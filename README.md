@@ -1,33 +1,29 @@
 # Rocky
 
-Local-first Markdown knowledge base: Trilium Notes' structure (free-form tree,
-clones, attributes) over Obsidian-style local Markdown files — filesystem-as-truth,
-broad-folder vaults, readable `[[Name]]` links.
+Local-first knowledge base written in **Typst**: Trilium Notes' structure (free-form
+tree, clones, attributes) over plain `.typ` files in a folder you own, with
+Typbase-style live preview. Built on Tauri for desktop and mobile.
 
-**Status: pre-MVP.** The architecture is being charted as a spec before any code
-lands. See [docs/adr/](docs/adr/) for the decisions locked so far.
-
-## Desktop app
-
-Rocky is a Rust desktop app (Linux first) that opens a local folder as a vault, the
-way Obsidian does (ADR-0010). If Rocky stops, the files remain a plain, usable
-Markdown tree.
+**Status: restarting (December 2026).** The project was re-planned around Tauri and
+Typst notes ([ADR-0013](docs/adr/0013-restart-tauri-and-typst-notes.md)). No product
+code yet. Earlier plans (a Markdown web app, then a Rust/GPUI desktop app) are kept in
+[docs/archive/](docs/archive/README.md).
 
 ## Documentation
 
-- [CONTEXT.md](CONTEXT.md) — domain glossary and vocabulary
-- [docs/markdown-contract.md](docs/markdown-contract.md) — on-disk Markdown contract
-- [docs/example-note.md](docs/example-note.md) — sample note
-- [docs/adr/](docs/adr/) — architecture decision records
-- [docs/agents/](docs/agents/) — how agents work in this repo
+- [CONTEXT.md](CONTEXT.md): domain glossary
+- [docs/adr/](docs/adr/): architecture decision records
+- [docs/research/](docs/research/): research reports
+- [docs/archive/](docs/archive/README.md): earlier eras and their decisions
+- [docs/agents/](docs/agents/): how agents work in this repo
 
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). Contributions accept the
 [Developer Certificate of Origin](CONTRIBUTING.md#developer-certificate-of-origin);
-sign-off each commit with `git commit -s`.
+sign off each commit with `git commit -s`.
 
 ## License
 
-[GNU Affero GPL v3.0 or later](./LICENSE) — see
+[GNU Affero GPL v3.0 or later](./LICENSE). See
 [CONTRIBUTING.md](CONTRIBUTING.md#license) for the reasoning.

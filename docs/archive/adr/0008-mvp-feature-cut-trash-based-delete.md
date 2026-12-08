@@ -1,5 +1,7 @@
 # MVP feature cut: solve the smallest useful loop, delete to system trash
 
+> **Archived 2026-12-08 (Tauri + Typst restart).** Status: **Partly carried forward** by [ADR-0013](../../adr/0013-restart-tauri-and-typst-notes.md). Trash-based delete and "simplify or it won't finish" still hold. The web-era feature cut and milestones are superseded.
+
 The driver's "simplify or it won't finish" constraint (three stalled prior attempts party) demands an explicit MVP boundary before any build ticket is sliced. Grilled and locked in issue #5: the MVP is a **single self-hosted server, one vault, one user** supporting browse/read → search → author, with **Live Preview + Source toggle** (ADR-0007) as the editing mode. Milestones: M1 vault core → M2 browse & find → M3 author → M4 ship.
 
 ## Considered Options

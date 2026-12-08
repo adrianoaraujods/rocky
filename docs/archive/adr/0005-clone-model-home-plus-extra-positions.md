@@ -1,5 +1,7 @@
 # Clone model: home plus extra positions
 
+> **Archived 2026-12-08 (Tauri + Typst restart).** Status: **Concept carried forward, mechanism reopened** by [ADR-0013](../../adr/0013-restart-tauri-and-typst-notes.md). One home plus extra clone positions still holds. Declaring them with a `parent:` frontmatter key must be redesigned for Typst.
+
 Rocky's folders-on-disk tree needs an answer to Trilium's clones that keeps the filesystem the single source of truth (ADR-0001). Decided in issue #4: a note's file has exactly one **home** — its physical vault-relative path, with the vault root a legal home — and zero or more **clone positions** declared by `parent:` frontmatter entries. Clones are strictly extra positions derived into the tree overlay; the overlay is a pure function and the disk is never mutated for a clone.
 
 ## Considered Options

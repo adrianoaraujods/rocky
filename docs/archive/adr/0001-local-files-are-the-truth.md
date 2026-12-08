@@ -1,5 +1,7 @@
 # Local files are the truth
 
+> **Archived 2026-12-08 (Tauri + Typst restart).** Status: **Carried forward** by [ADR-0013](../../adr/0013-restart-tauri-and-typst-notes.md). Files on disk stay the truth; notes are now `.typ` files instead of `.md`.
+
 Storage model for Rocky, locked in charting: the vault is a plain folder tree whose notes are real Markdown files; the `.rocky/` directory holds only a **derived** index (file catalog, note-name registry, clone edges, link edges) rebuilt from the filesystem, never authoritative. This replaces both Obsidian's path-fragile linking and Trilium's database: users get Trilium's tree/clones/attributes with files that survive the app dying. Context: three prior Rocky attempts (rocky_v0/v1/v2) stalled; the deciding constraint is brutal simplicity and "my files still work if I quit".
 
 ## Considered Options

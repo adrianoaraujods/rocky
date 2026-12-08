@@ -1,5 +1,7 @@
 # Rust desktop app: the web surface is dropped
 
+> **Archived 2026-12-08 (Tauri + Typst restart).** Status: **Superseded** by [ADR-0013](../../adr/0013-restart-tauri-and-typst-notes.md). Rocky is a Tauri app with mobile in scope, not a Rust-UI desktop-only app. A Rust core still holds.
+
 Rocky was charted (map #1, ADR-0006/0009) as a self-hosted Node/TypeScript web app — Express 5 + a React SPA, tRPC + SSE between them. Before any product code shipped (the #12 bootstrap was rolled back to `old`), the driver redrew the product: Rocky is a **desktop app that behaves like Obsidian**, built on the domain decisions already locked (ADR-0001/0002/0003/0005), written in **Rust** for performance and footprint at a ~100k-file vault. All web surfaces are dropped. Decided while charting the Rust re-architecture wayfinder map.
 
 ## Considered Options

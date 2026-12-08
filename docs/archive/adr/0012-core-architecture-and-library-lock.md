@@ -1,5 +1,7 @@
 # Core architecture and library lock
 
+> **Archived 2026-12-08 (Tauri + Typst restart).** Status: **Superseded** by [ADR-0013](../../adr/0013-restart-tauri-and-typst-notes.md). comrak/saphyr/syntect were picked for Markdown + GPUI. The non-Markdown parts (notify + sweep, sync core, `arc-swap` snapshot, perf budgets) are worth re-checking when the new core is designed.
+
 ADR-0010 made Rocky a Rust desktop app and ADR-0011 chose GPUI with a native editor split into core and view. This ADR locks the engine underneath: crate boundaries, parsing, watching, persistence, threading, change delivery, math and performance budgets. It revises the *implementation* half of ADR-0004 (the index model stays). Decided by grilling in the "Core architecture and library lock" ticket, from the four Rust research reports.
 
 ## Decisions

@@ -1,5 +1,7 @@
 # Note identity, frontmatter and properties
 
+> **Archived 2026-12-08 (Tauri + Typst restart).** Status: **Partly carried forward** by [ADR-0013](../../adr/0013-restart-tauri-and-typst-notes.md). Identity = filename (now minus `.typ`) still holds. YAML frontmatter and the reserved-key set are **reopened**: Typst files have no frontmatter.
+
 The identity and metadata model, locked in issue #2 and refined in #3: a note's identity is its filename minus `.md` (no `name` key), and the filesystem is the truth — so duplicate names are legal and **unique note names become a workspace setting** (warn by default, optional enforce), revising ADR-0001. Frontmatter carries a fixed set of lowercase reserved keys — `title`, `aliases`, `parent`, `tag`, `cssclasses`, `foldernote` — rendered capitalized in the UI; any other key is a free Trilium-style attribute. Folder notes are `X/X.md` inside folder `X`, auto-recognized with an in-file opt-out; tags are notes marked `tag: true`, linked by ordinary wikilinks. There is no general `type` property.
 
 ## Considered Options

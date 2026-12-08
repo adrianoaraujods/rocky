@@ -1,5 +1,7 @@
 # Markdown dialect and link contract
 
+> **Archived 2026-12-08 (Tauri + Typst restart).** Status: **Superseded** by [ADR-0013](../../adr/0013-restart-tauri-and-typst-notes.md). Notes are Typst, so this Markdown dialect no longer applies. How links, embeds, callouts and comments look in Typst is an open question.
+
 The on-disk file contract the MVP hangs on (Quit-App-Still-Works), locked in issue #2: a note is CommonMark + GFM (tables, strikethrough, task lists, autolinks) plus the Obsidian-flavoured extensions made first-class — wikilinks `[[Name]]`, embeds `![[…]]`, header references `[[Note#Section]]`, callouts, KaTeX math, footnotes, highlight, comments. HTML passes through raw; Mermaid/diagram fences are raw-preserved only. Full spec in `docs/markdown-contract.md`.
 
 ## Considered Options

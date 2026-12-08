@@ -1,5 +1,7 @@
 # UI and editor: GPUI, a native editor split into core and view
 
+> **Archived 2026-12-08 (Tauri + Typst restart).** Status: **Superseded** by [ADR-0013](../../adr/0013-restart-tauri-and-typst-notes.md). GPUI is dropped for Tauri; the native-from-scratch editor is dropped.
+
 ADR-0010 made Rocky a Rust desktop app and left the UI framework and editor route open. Research (the framework-landscape and editor-feasibility reports) found no Rust framework that ships a Live Preview-capable editor. So every native route means building the editor view ourselves, at roughly the size of CodeMirror itself (about 20–30k lines for full Live Preview). Decided by grilling in the "UI framework and editor route choice" ticket: Rocky's UI is **GPUI + gpui-component**. The editor is **re-implemented natively in Rust**, with `codemirror-obsidian-md` as the behaviour spec, not as code. **There is no webview fallback.** Building the editor is expected to be most of the MVP's effort.
 
 ## Considered Options

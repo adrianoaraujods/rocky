@@ -1,5 +1,7 @@
 # Derived vault index: flat JSON, watcher as accelerator
 
+> **Archived 2026-12-08 (Tauri + Typst restart).** Status: **Model carried forward, implementation reopened** by [ADR-0013](../../adr/0013-restart-tauri-and-typst-notes.md). The derived, rebuildable index with watcher + sweep still holds. Its Node implementation was already superseded (ADR-0012), and ADR-0012 is now archived too.
+
 The vault index design, locked in issue #3: a single `.rocky/index.json` — a versioned, flat map of **every file** keyed by vault-relative path (`name`, `ext`, `kind`, `size`, `createdAt`/`updatedAt`, `title`, `aliases`, `parents`, `tag`, `folderNote`, `outLinks`) plus a name/alias **registry** for O(1) link resolution. It stays 100% derived (ADR-0001): rebuilt by a full walk + reparse, atomically swapped, deletable, never a store of user truth. The physical tree and the backlink inverse (from `outLinks`) are computed in memory and **never persisted**.
 
 ## Considered Options

@@ -1,5 +1,7 @@
 # Host-agnostic core: one frontend, many hosts
 
+> **Archived 2026-12-08 (Tauri + Typst restart).** Status: **Superseded** (by ADR-0010, then ADR-0013). The web app is gone. Its idea of one codebase serving several hosts comes back with Tauri (desktop + mobile).
+
 > **Superseded by [ADR-0010](0010-rust-desktop-app-web-dropped.md)** — Rocky is now a Rust desktop app; the web surface is dropped.
 
 Rocky's MVP is a single self-hosted Node/TS process serving one browser frontend, but the driver's stated future landscape spans a native desktop app, a native mobile app, a self-hosted web app with optional auth, and a Fumadocs/Next.js read-only publish template. Decided by grilling in issue #9: the MVP is built as **one frontend, many hosts** — a host-agnostic core (vault engine + renderer) shared by every future surface, wrapped in per-surface shells. The web app built now *is* the self-hosted version; it is not a throwaway stepping stone, and future native shells are thin hosts embedding the same core rather than reimplementations.
