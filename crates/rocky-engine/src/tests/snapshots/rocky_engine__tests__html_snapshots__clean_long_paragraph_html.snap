@@ -1,0 +1,84 @@
+---
+source: packages/engine/src/tests/html_snapshots.rs
+expression: render_html_fixture(&fixture)
+---
+{
+  "items": [
+    {
+      "range": [
+        0,
+        10
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"1\" data-tb-to=\"10\" data-tb-exact=\"false\">Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magnam aliquam quaerat voluptatem. Ut enim aeque doleamus animo, cum corpore dolemus, fieri tamen permagna accessio potest, si aliquod aeternum et infinitum impendere malum nobis opinemur. Quod idem licet transferre in voluptatem, ut postea variari voluptas distinguique possit, augeri amplificarique non possit. At etiam Athenis, ut e patre audiebam facete et urbane Stoicos irridente, statua est in quo a nobis philosophia defensa et.</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            1,
+            10
+          ],
+          "exact": false
+        }
+      ]
+    },
+    {
+      "range": [
+        12,
+        115
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"12\" data-tb-to=\"24\" data-tb-exact=\"true\">A long token</span><span data-tb-seg=\"1\" data-tb-from=\"24\" data-tb-to=\"25\" data-tb-exact=\"true\">:</span> <span data-tb-seg=\"2\" data-tb-from=\"26\" data-tb-to=\"115\" data-tb-exact=\"true\">aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            12,
+            24
+          ],
+          "exact": true
+        },
+        {
+          "segment": 1,
+          "range": [
+            24,
+            25
+          ],
+          "exact": true
+        },
+        {
+          "segment": 2,
+          "range": [
+            26,
+            115
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        117,
+        127
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"118\" data-tb-to=\"127\" data-tb-exact=\"false\">Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magnam aliquam quaerat voluptatem. Ut enim aeque doleamus animo, cum corpore dolemus, fieri.</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            118,
+            127
+          ],
+          "exact": false
+        }
+      ]
+    }
+  ],
+  "fallbacks": [],
+  "paged_fallback": null,
+  "diagnostics": []
+}

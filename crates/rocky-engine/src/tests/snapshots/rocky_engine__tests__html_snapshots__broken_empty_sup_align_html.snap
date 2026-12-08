@@ -1,0 +1,46 @@
+---
+source: packages/engine/src/tests/html_snapshots.rs
+expression: render_html_fixture(&fixture)
+---
+{
+  "items": [
+    {
+      "range": [
+        0,
+        10
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div class=\"tb-html-item\"><div class=\"typst-math-scroll\" style=\"contain: inline-size; max-width: 100%; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; padding-bottom: 0.25em; width: 100%\"><math data-tb-seg=\"0\" data-tb-from=\"0\" data-tb-to=\"10\" data-tb-exact=\"false\" display=\"block\" style=\"color: #293133; font-family: &quot;concrete math&quot;; font-size: 18px\"><msup><mi data-tb-seg=\"1\" data-tb-from=\"2\" data-tb-to=\"3\" data-tb-exact=\"false\">𝑥</mi><mrow></mrow></msup><mi data-tb-seg=\"2\" data-tb-from=\"7\" data-tb-to=\"8\" data-tb-exact=\"false\">𝑦</mi></math></div></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            0,
+            10
+          ],
+          "exact": false
+        },
+        {
+          "segment": 1,
+          "range": [
+            2,
+            3
+          ],
+          "exact": false
+        },
+        {
+          "segment": 2,
+          "range": [
+            7,
+            8
+          ],
+          "exact": false
+        }
+      ]
+    }
+  ],
+  "fallbacks": [],
+  "paged_fallback": null,
+  "diagnostics": []
+}

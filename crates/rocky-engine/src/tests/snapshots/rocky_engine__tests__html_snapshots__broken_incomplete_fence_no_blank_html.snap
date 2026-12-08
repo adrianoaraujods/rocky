@@ -1,0 +1,89 @@
+---
+source: packages/engine/src/tests/html_snapshots.rs
+expression: render_html_fixture(&fixture)
+---
+{
+  "items": [
+    {
+      "range": [
+        0,
+        7
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"0\" data-tb-to=\"7\" data-tb-exact=\"true\">Before.</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            0,
+            7
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        9,
+        51
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div class=\"tb-html-item\"><pre style=\"background-color: #f1f4f2; border: 1px solid #dbe0dd; border-radius: 7.2px 7.2px 7.2px 7.2px; padding: 14.4px; width: 100%\"><code data-lang=\"typst\"><span style=\"font-family: &quot;iosevka concrete code&quot;; font-size: 14.4px\"><span data-tb-seg=\"0\" data-tb-from=\"13\" data-tb-to=\"18\" data-tb-exact=\"true\">let x</span></span><span style=\"font-family: &quot;iosevka concrete code&quot;; font-size: 14.4px\"><span data-tb-seg=\"1\" data-tb-from=\"18\" data-tb-to=\"19\" data-tb-exact=\"true\"> </span></span><span style=\"font-family: &quot;iosevka concrete code&quot;; font-size: 14.4px\"><span data-tb-seg=\"2\" data-tb-from=\"19\" data-tb-to=\"20\" data-tb-exact=\"true\">=</span></span><span style=\"font-family: &quot;iosevka concrete code&quot;; font-size: 14.4px\"><span data-tb-seg=\"3\" data-tb-from=\"20\" data-tb-to=\"21\" data-tb-exact=\"true\"> </span></span><span style=\"font-family: &quot;iosevka concrete code&quot;; font-size: 14.4px\"><span data-tb-seg=\"4\" data-tb-from=\"21\" data-tb-to=\"22\" data-tb-exact=\"true\">1</span></span><span style=\"font-family: &quot;iosevka concrete code&quot;; font-size: 14.4px\"></span>\n<span style=\"font-family: &quot;iosevka concrete code&quot;; font-size: 14.4px\"></span><span style=\"font-family: &quot;iosevka concrete code&quot;; font-size: 14.4px\"><span data-tb-seg=\"5\" data-tb-from=\"23\" data-tb-to=\"50\" data-tb-exact=\"true\">After the incomplete block.</span></span><span style=\"font-family: &quot;iosevka concrete code&quot;; font-size: 14.4px\"></span>\n<span style=\"font-family: &quot;iosevka concrete code&quot;; font-size: 14.4px\"></span></code></pre></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            13,
+            18
+          ],
+          "exact": true
+        },
+        {
+          "segment": 1,
+          "range": [
+            18,
+            19
+          ],
+          "exact": true
+        },
+        {
+          "segment": 2,
+          "range": [
+            19,
+            20
+          ],
+          "exact": true
+        },
+        {
+          "segment": 3,
+          "range": [
+            20,
+            21
+          ],
+          "exact": true
+        },
+        {
+          "segment": 4,
+          "range": [
+            21,
+            22
+          ],
+          "exact": true
+        },
+        {
+          "segment": 5,
+          "range": [
+            23,
+            50
+          ],
+          "exact": true
+        }
+      ]
+    }
+  ],
+  "fallbacks": [],
+  "paged_fallback": null,
+  "diagnostics": []
+}

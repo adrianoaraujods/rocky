@@ -1,0 +1,73 @@
+---
+source: packages/engine/src/tests/html_snapshots.rs
+expression: render_html_fixture(&fixture)
+---
+{
+  "items": [
+    {
+      "range": [
+        31,
+        48
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<h2 id=\"sec\"><span style=\"color: #1f6f6b; font-size: 32px\"><span data-tb-seg=\"0\" data-tb-from=\"31\" data-tb-to=\"42\" data-tb-exact=\"false\">1.</span></span> <span style=\"color: #1f6f6b; font-size: 32px\"><span data-tb-seg=\"1\" data-tb-from=\"33\" data-tb-to=\"42\" data-tb-exact=\"true\">A section</span></span></h2>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            31,
+            42
+          ],
+          "exact": false
+        },
+        {
+          "segment": 1,
+          "range": [
+            33,
+            42
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        50,
+        89
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"50\" data-tb-to=\"53\" data-tb-exact=\"true\">See</span> <span style=\"text-decoration: underline\"><a href=\"#sec\"><span style=\"color: #1f6f6b\">Section</span><span style=\"color: #1f6f6b\"> </span><span style=\"color: #1f6f6b\">1</span></a></span> <span data-tb-seg=\"1\" data-tb-from=\"59\" data-tb-to=\"76\" data-tb-exact=\"true\">for details. Also</span> <span style=\"text-decoration: underline\"><a href=\"#sec\"><span style=\"color: #1f6f6b\">Section</span><span style=\"color: #1f6f6b\"> </span><span style=\"color: #1f6f6b\">1</span></a></span><span data-tb-seg=\"2\" data-tb-from=\"88\" data-tb-to=\"89\" data-tb-exact=\"true\">.</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            50,
+            53
+          ],
+          "exact": true
+        },
+        {
+          "segment": 1,
+          "range": [
+            59,
+            76
+          ],
+          "exact": true
+        },
+        {
+          "segment": 2,
+          "range": [
+            88,
+            89
+          ],
+          "exact": true
+        }
+      ]
+    }
+  ],
+  "fallbacks": [],
+  "paged_fallback": null,
+  "diagnostics": []
+}

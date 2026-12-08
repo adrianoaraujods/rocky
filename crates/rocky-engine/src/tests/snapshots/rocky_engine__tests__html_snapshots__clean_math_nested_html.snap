@@ -1,0 +1,461 @@
+---
+source: packages/engine/src/tests/html_snapshots.rs
+expression: render_html_fixture(&fixture)
+---
+{
+  "items": [
+    {
+      "range": [
+        0,
+        26
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div class=\"tb-html-item\"><h2 style=\"width: 100%\"><span style=\"color: #1f6f6b; font-size: 32px\"><span data-tb-seg=\"0\" data-tb-from=\"2\" data-tb-to=\"14\" data-tb-exact=\"true\">Heading with</span></span> <math data-tb-seg=\"1\" data-tb-from=\"15\" data-tb-to=\"26\" data-tb-exact=\"false\" style=\"color: #1f6f6b; font-family: &quot;concrete math&quot;; font-size: 36px\"><mi data-tb-seg=\"2\" data-tb-from=\"16\" data-tb-to=\"17\" data-tb-exact=\"false\">𝐸</mi><mo data-tb-seg=\"3\" data-tb-from=\"18\" data-tb-to=\"19\" data-tb-exact=\"true\">=</mo><mi data-tb-seg=\"4\" data-tb-from=\"20\" data-tb-to=\"21\" data-tb-exact=\"false\">𝑚</mi><msup><mi data-tb-seg=\"5\" data-tb-from=\"22\" data-tb-to=\"23\" data-tb-exact=\"false\">𝑐</mi><mn data-tb-seg=\"6\" data-tb-from=\"24\" data-tb-to=\"25\" data-tb-exact=\"true\">2</mn></msup></math></h2></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            2,
+            14
+          ],
+          "exact": true
+        },
+        {
+          "segment": 1,
+          "range": [
+            15,
+            26
+          ],
+          "exact": false
+        },
+        {
+          "segment": 2,
+          "range": [
+            16,
+            17
+          ],
+          "exact": false
+        },
+        {
+          "segment": 3,
+          "range": [
+            18,
+            19
+          ],
+          "exact": true
+        },
+        {
+          "segment": 4,
+          "range": [
+            20,
+            21
+          ],
+          "exact": false
+        },
+        {
+          "segment": 5,
+          "range": [
+            22,
+            23
+          ],
+          "exact": false
+        },
+        {
+          "segment": 6,
+          "range": [
+            24,
+            25
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        28,
+        62
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<ul class=\"tb-html-list\"><li><span data-tb-seg=\"0\" data-tb-from=\"30\" data-tb-to=\"44\" data-tb-exact=\"true\">list item with</span> <math data-tb-seg=\"1\" data-tb-from=\"45\" data-tb-to=\"62\" data-tb-exact=\"false\" style=\"color: #293133; font-family: &quot;concrete math&quot;; font-size: 18px\"><mrow><mo data-tb-seg=\"2\" data-tb-from=\"46\" data-tb-to=\"61\" data-tb-exact=\"false\">(</mo><mtable><mtr><mtd><mn data-tb-seg=\"3\" data-tb-from=\"50\" data-tb-to=\"51\" data-tb-exact=\"true\">1</mn></mtd><mtd><mn data-tb-seg=\"4\" data-tb-from=\"53\" data-tb-to=\"54\" data-tb-exact=\"true\">2</mn></mtd></mtr><mtr><mtd><mn data-tb-seg=\"5\" data-tb-from=\"56\" data-tb-to=\"57\" data-tb-exact=\"true\">3</mn></mtd><mtd><mn data-tb-seg=\"6\" data-tb-from=\"59\" data-tb-to=\"60\" data-tb-exact=\"true\">4</mn></mtd></mtr></mtable><mo data-tb-seg=\"7\" data-tb-from=\"46\" data-tb-to=\"61\" data-tb-exact=\"false\">)</mo></mrow></math></li></ul>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            30,
+            44
+          ],
+          "exact": true
+        },
+        {
+          "segment": 1,
+          "range": [
+            45,
+            62
+          ],
+          "exact": false
+        },
+        {
+          "segment": 2,
+          "range": [
+            46,
+            61
+          ],
+          "exact": false
+        },
+        {
+          "segment": 3,
+          "range": [
+            50,
+            51
+          ],
+          "exact": true
+        },
+        {
+          "segment": 4,
+          "range": [
+            53,
+            54
+          ],
+          "exact": true
+        },
+        {
+          "segment": 5,
+          "range": [
+            56,
+            57
+          ],
+          "exact": true
+        },
+        {
+          "segment": 6,
+          "range": [
+            59,
+            60
+          ],
+          "exact": true
+        },
+        {
+          "segment": 7,
+          "range": [
+            46,
+            61
+          ],
+          "exact": false
+        }
+      ]
+    },
+    {
+      "range": [
+        63,
+        97
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<ul class=\"tb-html-list\"><li><span data-tb-seg=\"0\" data-tb-from=\"65\" data-tb-to=\"74\" data-tb-exact=\"true\">item with</span> <math data-tb-seg=\"1\" data-tb-from=\"75\" data-tb-to=\"97\" data-tb-exact=\"false\" style=\"color: #293133; font-family: &quot;concrete math&quot;; font-size: 18px\"><msubsup><mo data-tb-seg=\"2\" data-tb-from=\"76\" data-tb-to=\"84\" data-tb-exact=\"false\" lspace=\"0em\">∫</mo><mn data-tb-seg=\"3\" data-tb-from=\"85\" data-tb-to=\"86\" data-tb-exact=\"true\">0</mn><mn data-tb-seg=\"4\" data-tb-from=\"87\" data-tb-to=\"88\" data-tb-exact=\"true\">1</mn></msubsup><mi data-tb-seg=\"5\" data-tb-from=\"89\" data-tb-to=\"90\" data-tb-exact=\"false\">𝑥</mi><mspace width=\"0.1667em\"/><mo form=\"prefix\" lspace=\"0em\" rspace=\"0em\">d</mo><mi data-tb-seg=\"6\" data-tb-from=\"95\" data-tb-to=\"96\" data-tb-exact=\"false\">𝑥</mi></math></li></ul>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            65,
+            74
+          ],
+          "exact": true
+        },
+        {
+          "segment": 1,
+          "range": [
+            75,
+            97
+          ],
+          "exact": false
+        },
+        {
+          "segment": 2,
+          "range": [
+            76,
+            84
+          ],
+          "exact": false
+        },
+        {
+          "segment": 3,
+          "range": [
+            85,
+            86
+          ],
+          "exact": true
+        },
+        {
+          "segment": 4,
+          "range": [
+            87,
+            88
+          ],
+          "exact": true
+        },
+        {
+          "segment": 5,
+          "range": [
+            89,
+            90
+          ],
+          "exact": false
+        },
+        {
+          "segment": 6,
+          "range": [
+            95,
+            96
+          ],
+          "exact": false
+        }
+      ]
+    },
+    {
+      "range": [
+        99,
+        124
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<dl class=\"tb-html-list\"><dt><span data-tb-seg=\"0\" data-tb-from=\"101\" data-tb-to=\"105\" data-tb-exact=\"true\">Term</span></dt><dd><math data-tb-seg=\"1\" data-tb-from=\"107\" data-tb-to=\"112\" data-tb-exact=\"false\" style=\"color: #293133; font-family: &quot;concrete math&quot;; font-size: 18px\"><msup><mi data-tb-seg=\"2\" data-tb-from=\"108\" data-tb-to=\"109\" data-tb-exact=\"false\">𝑥</mi><mn data-tb-seg=\"3\" data-tb-from=\"110\" data-tb-to=\"111\" data-tb-exact=\"true\">2</mn></msup></math> <span data-tb-seg=\"4\" data-tb-from=\"113\" data-tb-to=\"124\" data-tb-exact=\"true\">description</span></dd></dl>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            101,
+            105
+          ],
+          "exact": true
+        },
+        {
+          "segment": 1,
+          "range": [
+            107,
+            112
+          ],
+          "exact": false
+        },
+        {
+          "segment": 2,
+          "range": [
+            108,
+            109
+          ],
+          "exact": false
+        },
+        {
+          "segment": 3,
+          "range": [
+            110,
+            111
+          ],
+          "exact": true
+        },
+        {
+          "segment": 4,
+          "range": [
+            113,
+            124
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        126,
+        165
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div class=\"tb-html-item\"><div class=\"typst-math-scroll\" style=\"contain: inline-size; max-width: 100%; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; padding-bottom: 0.25em; width: 100%\"><math data-tb-seg=\"0\" data-tb-from=\"131\" data-tb-to=\"164\" data-tb-exact=\"false\" display=\"block\" style=\"color: #293133; font-family: &quot;concrete math&quot;; font-size: 18px\"><msup><mrow><mo data-tb-seg=\"1\" data-tb-from=\"133\" data-tb-to=\"134\" data-tb-exact=\"true\">(</mo><mrow><mi data-tb-seg=\"2\" data-tb-from=\"134\" data-tb-to=\"135\" data-tb-exact=\"false\">𝑎</mi><mo data-tb-seg=\"3\" data-tb-from=\"136\" data-tb-to=\"137\" data-tb-exact=\"true\">+</mo><mi data-tb-seg=\"4\" data-tb-from=\"138\" data-tb-to=\"139\" data-tb-exact=\"false\">𝑏</mi></mrow><mo data-tb-seg=\"5\" data-tb-from=\"139\" data-tb-to=\"140\" data-tb-exact=\"true\">)</mo></mrow><mn data-tb-seg=\"6\" data-tb-from=\"141\" data-tb-to=\"142\" data-tb-exact=\"true\">2</mn></msup><mo data-tb-seg=\"7\" data-tb-from=\"143\" data-tb-to=\"144\" data-tb-exact=\"true\">=</mo><msup><mi data-tb-seg=\"8\" data-tb-from=\"145\" data-tb-to=\"146\" data-tb-exact=\"false\">𝑎</mi><mn data-tb-seg=\"9\" data-tb-from=\"147\" data-tb-to=\"148\" data-tb-exact=\"true\">2</mn></msup><mo data-tb-seg=\"10\" data-tb-from=\"149\" data-tb-to=\"150\" data-tb-exact=\"true\">+</mo><mn data-tb-seg=\"11\" data-tb-from=\"151\" data-tb-to=\"152\" data-tb-exact=\"true\">2</mn><mi data-tb-seg=\"12\" data-tb-from=\"153\" data-tb-to=\"154\" data-tb-exact=\"false\">𝑎</mi><mi data-tb-seg=\"13\" data-tb-from=\"155\" data-tb-to=\"156\" data-tb-exact=\"false\">𝑏</mi><mo data-tb-seg=\"14\" data-tb-from=\"157\" data-tb-to=\"158\" data-tb-exact=\"true\">+</mo><msup><mi data-tb-seg=\"15\" data-tb-from=\"159\" data-tb-to=\"160\" data-tb-exact=\"false\">𝑏</mi><mn data-tb-seg=\"16\" data-tb-from=\"161\" data-tb-to=\"162\" data-tb-exact=\"true\">2</mn></msup></math></div></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            131,
+            164
+          ],
+          "exact": false
+        },
+        {
+          "segment": 1,
+          "range": [
+            133,
+            134
+          ],
+          "exact": true
+        },
+        {
+          "segment": 2,
+          "range": [
+            134,
+            135
+          ],
+          "exact": false
+        },
+        {
+          "segment": 3,
+          "range": [
+            136,
+            137
+          ],
+          "exact": true
+        },
+        {
+          "segment": 4,
+          "range": [
+            138,
+            139
+          ],
+          "exact": false
+        },
+        {
+          "segment": 5,
+          "range": [
+            139,
+            140
+          ],
+          "exact": true
+        },
+        {
+          "segment": 6,
+          "range": [
+            141,
+            142
+          ],
+          "exact": true
+        },
+        {
+          "segment": 7,
+          "range": [
+            143,
+            144
+          ],
+          "exact": true
+        },
+        {
+          "segment": 8,
+          "range": [
+            145,
+            146
+          ],
+          "exact": false
+        },
+        {
+          "segment": 9,
+          "range": [
+            147,
+            148
+          ],
+          "exact": true
+        },
+        {
+          "segment": 10,
+          "range": [
+            149,
+            150
+          ],
+          "exact": true
+        },
+        {
+          "segment": 11,
+          "range": [
+            151,
+            152
+          ],
+          "exact": true
+        },
+        {
+          "segment": 12,
+          "range": [
+            153,
+            154
+          ],
+          "exact": false
+        },
+        {
+          "segment": 13,
+          "range": [
+            155,
+            156
+          ],
+          "exact": false
+        },
+        {
+          "segment": 14,
+          "range": [
+            157,
+            158
+          ],
+          "exact": true
+        },
+        {
+          "segment": 15,
+          "range": [
+            159,
+            160
+          ],
+          "exact": false
+        },
+        {
+          "segment": 16,
+          "range": [
+            161,
+            162
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        167,
+        196
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div class=\"tb-html-item\"><div class=\"typst-math-scroll\" style=\"contain: inline-size; max-width: 100%; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; padding-bottom: 0.25em; width: 100%\"><math data-tb-seg=\"0\" data-tb-from=\"167\" data-tb-to=\"196\" data-tb-exact=\"false\" display=\"block\" style=\"color: #293133; font-family: &quot;concrete math&quot;; font-size: 18px\"><mrow><mo data-tb-seg=\"1\" data-tb-from=\"169\" data-tb-to=\"194\" data-tb-exact=\"false\">(</mo><mtable><mtr><mtd><mi>𝛼</mi></mtd></mtr><mtr><mtd><strong><span data-tb-seg=\"2\" data-tb-from=\"188\" data-tb-to=\"192\" data-tb-exact=\"true\" style=\"font-family: &quot;concrete math&quot;; font-size: 18px; font-weight: 450\">beta</span></strong></mtd></mtr></mtable><mo data-tb-seg=\"3\" data-tb-from=\"169\" data-tb-to=\"194\" data-tb-exact=\"false\">)</mo></mrow></math></div></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            167,
+            196
+          ],
+          "exact": false
+        },
+        {
+          "segment": 1,
+          "range": [
+            169,
+            194
+          ],
+          "exact": false
+        },
+        {
+          "segment": 2,
+          "range": [
+            188,
+            192
+          ],
+          "exact": true
+        },
+        {
+          "segment": 3,
+          "range": [
+            169,
+            194
+          ],
+          "exact": false
+        }
+      ]
+    }
+  ],
+  "fallbacks": [],
+  "paged_fallback": null,
+  "diagnostics": []
+}

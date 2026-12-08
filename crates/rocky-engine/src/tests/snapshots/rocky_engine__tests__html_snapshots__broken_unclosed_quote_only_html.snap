@@ -1,0 +1,30 @@
+---
+source: packages/engine/src/tests/html_snapshots.rs
+expression: render_html_fixture(&fixture)
+---
+{
+  "items": [
+    {
+      "range": [
+        0,
+        3
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div class=\"tb-html-item\"><math data-tb-seg=\"0\" data-tb-from=\"0\" data-tb-to=\"3\" data-tb-exact=\"false\" style=\"color: #293133; display: block math; font-family: &quot;concrete math&quot;; font-size: 18px; width: 100%\"><mtable class=\"multiline-equation\"></mtable></math></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            0,
+            3
+          ],
+          "exact": false
+        }
+      ]
+    }
+  ],
+  "fallbacks": [],
+  "paged_fallback": null,
+  "diagnostics": []
+}

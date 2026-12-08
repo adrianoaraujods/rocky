@@ -1,0 +1,74 @@
+---
+source: packages/engine/src/tests/html_snapshots.rs
+expression: render_html_fixture(&fixture)
+---
+{
+  "items": [
+    {
+      "range": [
+        0,
+        7
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"0\" data-tb-to=\"7\" data-tb-exact=\"true\">Before.</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            0,
+            7
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        43,
+        49
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"43\" data-tb-to=\"49\" data-tb-exact=\"true\">After.</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            43,
+            49
+          ],
+          "exact": true
+        }
+      ]
+    }
+  ],
+  "fallbacks": [],
+  "paged_fallback": null,
+  "diagnostics": [
+    {
+      "range": {
+        "start": 11,
+        "end": 21
+      },
+      "severity": "error",
+      "message": "unknown variable: notdefined",
+      "hints": [
+        "if you meant to display multiple letters as is, try adding spaces between each letter: `n o t d e f i n e d`",
+        "or if you meant to display this as text, try placing it in quotes: `\"notdefined\"`"
+      ]
+    },
+    {
+      "range": {
+        "start": 26,
+        "end": 39
+      },
+      "severity": "error",
+      "message": "unknown variable: alsoundefined",
+      "hints": [
+        "if you meant to display multiple letters as is, try adding spaces between each letter: `a l s o u n d e f i n e d`",
+        "or if you meant to display this as text, try placing it in quotes: `\"alsoundefined\"`"
+      ]
+    }
+  ]
+}

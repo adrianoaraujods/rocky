@@ -1,0 +1,70 @@
+---
+source: packages/engine/src/tests/html_snapshots.rs
+expression: render_html_fixture(&fixture)
+---
+{
+  "items": [
+    {
+      "range": [
+        0,
+        12
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div class=\"tb-html-item\"><math data-tb-seg=\"0\" data-tb-from=\"0\" data-tb-to=\"12\" data-tb-exact=\"false\" style=\"color: #293133; display: block math; font-family: &quot;concrete math&quot;; font-size: 18px; width: 100%\"><mtext data-tb-seg=\"1\" data-tb-from=\"2\" data-tb-to=\"12\" data-tb-exact=\"false\" data-tb-error=\"true\">𝑛𝑜𝑡𝑑𝑒𝑓𝑖𝑛𝑒𝑑</mtext></math></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            0,
+            12
+          ],
+          "exact": false
+        },
+        {
+          "segment": 1,
+          "range": [
+            2,
+            12
+          ],
+          "exact": false
+        }
+      ]
+    },
+    {
+      "range": [
+        14,
+        20
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"14\" data-tb-to=\"20\" data-tb-exact=\"true\">After.</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            14,
+            20
+          ],
+          "exact": true
+        }
+      ]
+    }
+  ],
+  "fallbacks": [],
+  "paged_fallback": null,
+  "diagnostics": [
+    {
+      "range": {
+        "start": 2,
+        "end": 12
+      },
+      "severity": "error",
+      "message": "unknown variable: notdefined",
+      "hints": [
+        "if you meant to display multiple letters as is, try adding spaces between each letter: `n o t d e f i n e d`",
+        "or if you meant to display this as text, try placing it in quotes: `\"notdefined\"`"
+      ]
+    }
+  ]
+}

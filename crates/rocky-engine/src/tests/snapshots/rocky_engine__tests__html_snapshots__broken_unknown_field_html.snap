@@ -1,0 +1,105 @@
+---
+source: packages/engine/src/tests/html_snapshots.rs
+expression: render_html_fixture(&fixture)
+---
+{
+  "items": [
+    {
+      "range": [
+        0,
+        7
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"0\" data-tb-to=\"7\" data-tb-exact=\"true\">Before.</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            0,
+            7
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        9,
+        24
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div class=\"tb-html-item\"><div class=\"typst-math-scroll\" style=\"contain: inline-size; max-width: 100%; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; padding-bottom: 0.25em; width: 100%\"><math data-tb-seg=\"0\" data-tb-from=\"9\" data-tb-to=\"24\" data-tb-exact=\"false\" display=\"block\" style=\"color: #293133; font-family: &quot;concrete math&quot;; font-size: 18px\"><mi data-tb-seg=\"1\" data-tb-from=\"11\" data-tb-to=\"12\" data-tb-exact=\"false\">𝑥</mi><mi data-tb-seg=\"2\" data-tb-from=\"12\" data-tb-to=\"13\" data-tb-exact=\"true\">.</mi><mtext data-tb-seg=\"3\" data-tb-from=\"13\" data-tb-to=\"22\" data-tb-exact=\"false\" data-tb-error=\"true\">𝑢𝑛𝑑𝑒𝑓𝑖𝑛𝑒𝑑</mtext></math></div></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            9,
+            24
+          ],
+          "exact": false
+        },
+        {
+          "segment": 1,
+          "range": [
+            11,
+            12
+          ],
+          "exact": false
+        },
+        {
+          "segment": 2,
+          "range": [
+            12,
+            13
+          ],
+          "exact": true
+        },
+        {
+          "segment": 3,
+          "range": [
+            13,
+            22
+          ],
+          "exact": false
+        }
+      ]
+    },
+    {
+      "range": [
+        26,
+        32
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"26\" data-tb-to=\"32\" data-tb-exact=\"true\">After.</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            26,
+            32
+          ],
+          "exact": true
+        }
+      ]
+    }
+  ],
+  "fallbacks": [],
+  "paged_fallback": null,
+  "diagnostics": [
+    {
+      "range": {
+        "start": 13,
+        "end": 22
+      },
+      "severity": "error",
+      "message": "unknown variable: undefined",
+      "hints": [
+        "if you meant to display multiple letters as is, try adding spaces between each letter: `u n d e f i n e d`",
+        "or if you meant to display this as text, try placing it in quotes: `\"undefined\"`"
+      ]
+    }
+  ]
+}

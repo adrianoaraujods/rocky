@@ -1,0 +1,114 @@
+---
+source: packages/engine/src/tests/html_snapshots.rs
+expression: render_html_fixture(&fixture)
+---
+{
+  "items": [
+    {
+      "range": [
+        0,
+        11
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<ul class=\"tb-html-list\"><li><span data-tb-seg=\"0\" data-tb-from=\"2\" data-tb-to=\"11\" data-tb-exact=\"true\">tight one</span></li></ul>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            2,
+            11
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        12,
+        23
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<ul class=\"tb-html-list\"><li><span data-tb-seg=\"0\" data-tb-from=\"14\" data-tb-to=\"23\" data-tb-exact=\"true\">tight two</span></li></ul>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            14,
+            23
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        24,
+        37
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<ul class=\"tb-html-list\"><li><span data-tb-seg=\"0\" data-tb-from=\"26\" data-tb-to=\"37\" data-tb-exact=\"true\">tight three</span></li></ul>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            26,
+            37
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        39,
+        83
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<ul class=\"tb-html-list\"><li><p><span data-tb-seg=\"0\" data-tb-from=\"41\" data-tb-to=\"50\" data-tb-exact=\"true\">loose one</span></p><p><span data-tb-seg=\"1\" data-tb-from=\"54\" data-tb-to=\"83\" data-tb-exact=\"true\">second paragraph of loose one</span></p></li></ul>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            41,
+            50
+          ],
+          "exact": true
+        },
+        {
+          "segment": 1,
+          "range": [
+            54,
+            83
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        85,
+        96
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<ul class=\"tb-html-list\"><li><span data-tb-seg=\"0\" data-tb-from=\"87\" data-tb-to=\"96\" data-tb-exact=\"true\">loose two</span></li></ul>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            87,
+            96
+          ],
+          "exact": true
+        }
+      ]
+    }
+  ],
+  "fallbacks": [],
+  "paged_fallback": null,
+  "diagnostics": []
+}

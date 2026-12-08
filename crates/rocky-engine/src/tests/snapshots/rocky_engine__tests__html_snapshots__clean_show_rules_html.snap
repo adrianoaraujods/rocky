@@ -1,0 +1,65 @@
+---
+source: packages/engine/src/tests/html_snapshots.rs
+expression: render_html_fixture(&fixture)
+---
+{
+  "items": [
+    {
+      "range": [
+        63,
+        72
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div class=\"tb-html-item\"><h2 style=\"width: 100%\"><span style=\"color: #1f6f6b; font-size: 32px; font-weight: 700\"><span data-tb-seg=\"0\" data-tb-from=\"65\" data-tb-to=\"72\" data-tb-exact=\"true\">Heading</span></span></h2></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            65,
+            72
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        74,
+        120
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"74\" data-tb-to=\"75\" data-tb-exact=\"true\">A</span> <span style=\"text-decoration: underline\"><span style=\"text-decoration: underline\"><a href=\"https://example.com\"><span style=\"color: #1f6f6b\"><span data-tb-seg=\"1\" data-tb-from=\"105\" data-tb-to=\"109\" data-tb-exact=\"true\">link</span></span></a></span></span> <span data-tb-seg=\"2\" data-tb-from=\"111\" data-tb-to=\"120\" data-tb-exact=\"true\">and body.</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            74,
+            75
+          ],
+          "exact": true
+        },
+        {
+          "segment": 1,
+          "range": [
+            105,
+            109
+          ],
+          "exact": true
+        },
+        {
+          "segment": 2,
+          "range": [
+            111,
+            120
+          ],
+          "exact": true
+        }
+      ]
+    }
+  ],
+  "fallbacks": [],
+  "paged_fallback": null,
+  "diagnostics": []
+}

@@ -4,4 +4,7 @@ import { defineConfig } from "vite"
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  // The engine's worker (@rocky/engine/web) is an ES module that imports the
+  // WASM bindings.
+  worker: { format: "es" },
 })

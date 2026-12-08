@@ -1,0 +1,193 @@
+---
+source: packages/engine/src/tests/html_snapshots.rs
+expression: render_html_fixture(&fixture)
+---
+{
+  "items": [
+    {
+      "range": [
+        0,
+        38
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"0\" data-tb-to=\"6\" data-tb-exact=\"true\">Inline</span> <math data-tb-seg=\"1\" data-tb-from=\"7\" data-tb-to=\"24\" data-tb-exact=\"false\" style=\"color: #293133; font-family: &quot;concrete math&quot;; font-size: 18px\"><msup><mi data-tb-seg=\"2\" data-tb-from=\"8\" data-tb-to=\"9\" data-tb-exact=\"false\">𝑥</mi><mn data-tb-seg=\"3\" data-tb-from=\"10\" data-tb-to=\"11\" data-tb-exact=\"true\">2</mn></msup><mo data-tb-seg=\"4\" data-tb-from=\"12\" data-tb-to=\"13\" data-tb-exact=\"true\">+</mo><msup><mi data-tb-seg=\"5\" data-tb-from=\"14\" data-tb-to=\"15\" data-tb-exact=\"false\">𝑦</mi><mn data-tb-seg=\"6\" data-tb-from=\"16\" data-tb-to=\"17\" data-tb-exact=\"true\">2</mn></msup><mo data-tb-seg=\"7\" data-tb-from=\"18\" data-tb-to=\"19\" data-tb-exact=\"true\">=</mo><msup><mi data-tb-seg=\"8\" data-tb-from=\"20\" data-tb-to=\"21\" data-tb-exact=\"false\">𝑧</mi><mn data-tb-seg=\"9\" data-tb-from=\"22\" data-tb-to=\"23\" data-tb-exact=\"true\">2</mn></msup></math> <span data-tb-seg=\"10\" data-tb-from=\"25\" data-tb-to=\"38\" data-tb-exact=\"true\">stays inline.</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            0,
+            6
+          ],
+          "exact": true
+        },
+        {
+          "segment": 1,
+          "range": [
+            7,
+            24
+          ],
+          "exact": false
+        },
+        {
+          "segment": 2,
+          "range": [
+            8,
+            9
+          ],
+          "exact": false
+        },
+        {
+          "segment": 3,
+          "range": [
+            10,
+            11
+          ],
+          "exact": true
+        },
+        {
+          "segment": 4,
+          "range": [
+            12,
+            13
+          ],
+          "exact": true
+        },
+        {
+          "segment": 5,
+          "range": [
+            14,
+            15
+          ],
+          "exact": false
+        },
+        {
+          "segment": 6,
+          "range": [
+            16,
+            17
+          ],
+          "exact": true
+        },
+        {
+          "segment": 7,
+          "range": [
+            18,
+            19
+          ],
+          "exact": true
+        },
+        {
+          "segment": 8,
+          "range": [
+            20,
+            21
+          ],
+          "exact": false
+        },
+        {
+          "segment": 9,
+          "range": [
+            22,
+            23
+          ],
+          "exact": true
+        },
+        {
+          "segment": 10,
+          "range": [
+            25,
+            38
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        40,
+        70
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div class=\"tb-html-item\"><div class=\"typst-math-scroll\" style=\"contain: inline-size; max-width: 100%; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; padding-bottom: 0.25em; width: 100%\"><math data-tb-seg=\"0\" data-tb-from=\"40\" data-tb-to=\"70\" data-tb-exact=\"false\" display=\"block\" style=\"color: #293133; font-family: &quot;concrete math&quot;; font-size: 18px\"><msubsup><mo data-tb-seg=\"1\" data-tb-from=\"42\" data-tb-to=\"50\" data-tb-exact=\"false\" lspace=\"0em\">∫</mo><mn data-tb-seg=\"2\" data-tb-from=\"51\" data-tb-to=\"52\" data-tb-exact=\"true\">0</mn><mn data-tb-seg=\"3\" data-tb-from=\"53\" data-tb-to=\"54\" data-tb-exact=\"true\">1</mn></msubsup><mi data-tb-seg=\"4\" data-tb-from=\"55\" data-tb-to=\"56\" data-tb-exact=\"false\">𝑥</mi><mspace width=\"0.1667em\"/><mo form=\"prefix\" lspace=\"0em\" rspace=\"0em\">d</mo><mi data-tb-seg=\"5\" data-tb-from=\"61\" data-tb-to=\"62\" data-tb-exact=\"false\">𝑥</mi><mo data-tb-seg=\"6\" data-tb-from=\"63\" data-tb-to=\"64\" data-tb-exact=\"true\">=</mo><mfrac><mn data-tb-seg=\"7\" data-tb-from=\"65\" data-tb-to=\"66\" data-tb-exact=\"true\">1</mn><mn data-tb-seg=\"8\" data-tb-from=\"67\" data-tb-to=\"68\" data-tb-exact=\"true\">2</mn></mfrac></math></div></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            40,
+            70
+          ],
+          "exact": false
+        },
+        {
+          "segment": 1,
+          "range": [
+            42,
+            50
+          ],
+          "exact": false
+        },
+        {
+          "segment": 2,
+          "range": [
+            51,
+            52
+          ],
+          "exact": true
+        },
+        {
+          "segment": 3,
+          "range": [
+            53,
+            54
+          ],
+          "exact": true
+        },
+        {
+          "segment": 4,
+          "range": [
+            55,
+            56
+          ],
+          "exact": false
+        },
+        {
+          "segment": 5,
+          "range": [
+            61,
+            62
+          ],
+          "exact": false
+        },
+        {
+          "segment": 6,
+          "range": [
+            63,
+            64
+          ],
+          "exact": true
+        },
+        {
+          "segment": 7,
+          "range": [
+            65,
+            66
+          ],
+          "exact": true
+        },
+        {
+          "segment": 8,
+          "range": [
+            67,
+            68
+          ],
+          "exact": true
+        }
+      ]
+    }
+  ],
+  "fallbacks": [],
+  "paged_fallback": null,
+  "diagnostics": []
+}

@@ -1,0 +1,68 @@
+---
+source: packages/engine/src/tests/html_snapshots.rs
+expression: render_html_fixture(&fixture)
+---
+{
+  "items": [
+    {
+      "range": [
+        0,
+        7
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"0\" data-tb-to=\"7\" data-tb-exact=\"true\">Before.</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            0,
+            7
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        9,
+        16
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"11\" data-tb-to=\"16\" data-tb-exact=\"true\">hello</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            11,
+            16
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        18,
+        45
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"18\" data-tb-to=\"45\" data-tb-exact=\"true\">After the incomplete block.</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            18,
+            45
+          ],
+          "exact": true
+        }
+      ]
+    }
+  ],
+  "fallbacks": [],
+  "paged_fallback": null,
+  "diagnostics": []
+}

@@ -1,0 +1,100 @@
+---
+source: packages/engine/src/tests/html_snapshots.rs
+expression: render_html_fixture(&fixture)
+---
+{
+  "items": [
+    {
+      "range": [
+        0,
+        7
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"0\" data-tb-to=\"7\" data-tb-exact=\"true\">Before.</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            0,
+            7
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        9,
+        15
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div class=\"tb-html-item\"><code data-lang=\"typc\" style=\"background-color: #f1f4f2; border-radius: 3.6px 3.6px 3.6px 3.6px; display: block; padding-bottom: 1.44px; padding-left: 4.32px; padding-right: 4.32px; padding-top: 1.44px; width: 100%\"><span style=\"font-family: &quot;iosevka concrete code&quot;; font-size: 14.4px\"><span data-tb-seg=\"0\" data-tb-from=\"10\" data-tb-to=\"11\" data-tb-exact=\"true\">(</span></span><span style=\"color: #85600e\"><span style=\"font-family: &quot;iosevka concrete code&quot;; font-size: 14.4px\"><span data-tb-seg=\"1\" data-tb-from=\"11\" data-tb-to=\"12\" data-tb-exact=\"true\">1</span></span></span><span style=\"font-family: &quot;iosevka concrete code&quot;; font-size: 14.4px\"><span data-tb-seg=\"2\" data-tb-from=\"12\" data-tb-to=\"13\" data-tb-exact=\"true\">,</span></span><span style=\"font-family: &quot;iosevka concrete code&quot;; font-size: 14.4px\"><span data-tb-seg=\"3\" data-tb-from=\"13\" data-tb-to=\"14\" data-tb-exact=\"true\"> </span></span><span style=\"color: #85600e\"><span style=\"font-family: &quot;iosevka concrete code&quot;; font-size: 14.4px\"><span data-tb-seg=\"4\" data-tb-from=\"14\" data-tb-to=\"15\" data-tb-exact=\"true\">2</span></span></span><span style=\"font-family: &quot;iosevka concrete code&quot;; font-size: 14.4px\">)</span></code></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            10,
+            11
+          ],
+          "exact": true
+        },
+        {
+          "segment": 1,
+          "range": [
+            11,
+            12
+          ],
+          "exact": true
+        },
+        {
+          "segment": 2,
+          "range": [
+            12,
+            13
+          ],
+          "exact": true
+        },
+        {
+          "segment": 3,
+          "range": [
+            13,
+            14
+          ],
+          "exact": true
+        },
+        {
+          "segment": 4,
+          "range": [
+            14,
+            15
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        17,
+        44
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"17\" data-tb-to=\"44\" data-tb-exact=\"true\">After the incomplete block.</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            17,
+            44
+          ],
+          "exact": true
+        }
+      ]
+    }
+  ],
+  "fallbacks": [],
+  "paged_fallback": null,
+  "diagnostics": []
+}

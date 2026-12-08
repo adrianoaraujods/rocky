@@ -1,0 +1,23 @@
+{
+  "name": "@rocky/engine",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Hosts the rocky-engine Typst compiler (WASM) in a Web Worker behind a typed async API.",
+  "license": "AGPL-3.0-or-later",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./web": "./src/web.ts"
+  },
+  "scripts": {
+    "build": "node scripts/build-wasm.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "typescript": "6.0.3",
+    "vite": "8.4.2",
+    "vitest": "5.1.2"
+  }
+}

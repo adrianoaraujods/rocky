@@ -1,0 +1,100 @@
+---
+source: packages/engine/src/tests/html_snapshots.rs
+expression: render_html_fixture(&fixture)
+---
+{
+  "items": [
+    {
+      "range": [
+        0,
+        15
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"0\" data-tb-to=\"6\" data-tb-exact=\"true\">Hello,</span> <strong><span data-tb-seg=\"1\" data-tb-from=\"8\" data-tb-to=\"13\" data-tb-exact=\"true\">world</span></strong><span data-tb-seg=\"2\" data-tb-from=\"14\" data-tb-to=\"15\" data-tb-exact=\"true\">.</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            0,
+            6
+          ],
+          "exact": true
+        },
+        {
+          "segment": 1,
+          "range": [
+            8,
+            13
+          ],
+          "exact": true
+        },
+        {
+          "segment": 2,
+          "range": [
+            14,
+            15
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        17,
+        53
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"17\" data-tb-to=\"40\" data-tb-exact=\"true\">A second paragraph with</span> <code data-lang=\"typst\" style=\"background-color: #f1f4f2; border-radius: 3.6px 3.6px 3.6px 3.6px; padding-bottom: 1.44px; padding-left: 4.32px; padding-right: 4.32px; padding-top: 1.44px\"><span style=\"font-family: &quot;iosevka concrete code&quot;; font-size: 14.4px\"><span data-tb-seg=\"1\" data-tb-from=\"42\" data-tb-to=\"46\" data-tb-exact=\"true\">code</span></span></code> <span data-tb-seg=\"2\" data-tb-from=\"48\" data-tb-to=\"53\" data-tb-exact=\"true\">and a</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            17,
+            40
+          ],
+          "exact": true
+        },
+        {
+          "segment": 1,
+          "range": [
+            42,
+            46
+          ],
+          "exact": true
+        },
+        {
+          "segment": 2,
+          "range": [
+            48,
+            53
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        54,
+        75
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"54\" data-tb-to=\"75\" data-tb-exact=\"true\">line break inside it.</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            54,
+            75
+          ],
+          "exact": true
+        }
+      ]
+    }
+  ],
+  "fallbacks": [],
+  "paged_fallback": null,
+  "diagnostics": []
+}

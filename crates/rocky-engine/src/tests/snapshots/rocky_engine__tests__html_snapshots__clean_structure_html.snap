@@ -1,0 +1,305 @@
+---
+source: packages/engine/src/tests/html_snapshots.rs
+expression: render_html_fixture(&fixture)
+---
+{
+  "items": [
+    {
+      "range": [
+        24,
+        31
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div class=\"tb-html-item\"><h2 style=\"width: 100%\"><span style=\"color: #1f6f6b; font-size: 32px\"><span data-tb-seg=\"0\" data-tb-from=\"26\" data-tb-to=\"31\" data-tb-exact=\"true\">Title</span></span></h2></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            26,
+            31
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        33,
+        56
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"33\" data-tb-to=\"56\" data-tb-exact=\"true\">Body after the heading.</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            33,
+            56
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        58,
+        63
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<ul class=\"tb-html-list\"><li><span data-tb-seg=\"0\" data-tb-from=\"60\" data-tb-to=\"63\" data-tb-exact=\"true\">one</span></li></ul>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            60,
+            63
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        64,
+        80
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<ul class=\"tb-html-list\"><li><p><span data-tb-seg=\"0\" data-tb-from=\"66\" data-tb-to=\"69\" data-tb-exact=\"true\">two</span></p><ul><li><span data-tb-seg=\"1\" data-tb-from=\"74\" data-tb-to=\"80\" data-tb-exact=\"true\">nested</span></li></ul></li></ul>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            66,
+            69
+          ],
+          "exact": true
+        },
+        {
+          "segment": 1,
+          "range": [
+            74,
+            80
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        82,
+        88
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<ol class=\"tb-html-list\" start=\"1\"><li><span data-tb-seg=\"0\" data-tb-from=\"84\" data-tb-to=\"88\" data-tb-exact=\"true\">step</span></li></ol>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            84,
+            88
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        89,
+        95
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<ol class=\"tb-html-list\" start=\"2\"><li><span data-tb-seg=\"0\" data-tb-from=\"91\" data-tb-to=\"95\" data-tb-exact=\"true\">step</span></li></ol>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            91,
+            95
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        97,
+        106
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"97\" data-tb-to=\"100\" data-tb-exact=\"true\">| a</span> <span data-tb-seg=\"1\" data-tb-from=\"101\" data-tb-to=\"104\" data-tb-exact=\"true\">| b</span> <span data-tb-seg=\"2\" data-tb-from=\"105\" data-tb-to=\"106\" data-tb-exact=\"true\">|</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            97,
+            100
+          ],
+          "exact": true
+        },
+        {
+          "segment": 1,
+          "range": [
+            101,
+            104
+          ],
+          "exact": true
+        },
+        {
+          "segment": 2,
+          "range": [
+            105,
+            106
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        107,
+        116
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"107\" data-tb-to=\"108\" data-tb-exact=\"true\">|</span><span data-tb-seg=\"1\" data-tb-from=\"108\" data-tb-to=\"111\" data-tb-exact=\"false\">—</span><span data-tb-seg=\"2\" data-tb-from=\"111\" data-tb-to=\"112\" data-tb-exact=\"true\">|</span><span data-tb-seg=\"3\" data-tb-from=\"112\" data-tb-to=\"115\" data-tb-exact=\"false\">—</span><span data-tb-seg=\"4\" data-tb-from=\"115\" data-tb-to=\"116\" data-tb-exact=\"true\">|</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            107,
+            108
+          ],
+          "exact": true
+        },
+        {
+          "segment": 1,
+          "range": [
+            108,
+            111
+          ],
+          "exact": false
+        },
+        {
+          "segment": 2,
+          "range": [
+            111,
+            112
+          ],
+          "exact": true
+        },
+        {
+          "segment": 3,
+          "range": [
+            112,
+            115
+          ],
+          "exact": false
+        },
+        {
+          "segment": 4,
+          "range": [
+            115,
+            116
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        117,
+        126
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"117\" data-tb-to=\"120\" data-tb-exact=\"true\">| 1</span> <span data-tb-seg=\"1\" data-tb-from=\"121\" data-tb-to=\"124\" data-tb-exact=\"true\">| 2</span> <span data-tb-seg=\"2\" data-tb-from=\"125\" data-tb-to=\"126\" data-tb-exact=\"true\">|</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            117,
+            120
+          ],
+          "exact": true
+        },
+        {
+          "segment": 1,
+          "range": [
+            121,
+            124
+          ],
+          "exact": true
+        },
+        {
+          "segment": 2,
+          "range": [
+            125,
+            126
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        174,
+        232
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span style=\"font-size: 12px\"><span data-tb-seg=\"0\" data-tb-from=\"174\" data-tb-to=\"188\" data-tb-exact=\"true\">Paragraph with</span></span> <span style=\"font-size: 12px\"><span data-tb-seg=\"1\" data-tb-from=\"190\" data-tb-to=\"191\" data-tb-exact=\"true\">1</span></span> <span style=\"font-size: 12px\"><span data-tb-seg=\"2\" data-tb-from=\"192\" data-tb-to=\"197\" data-tb-exact=\"true\">and a</span></span> <span style=\"text-decoration: underline\"><a href=\"https://typbase.at\"><span style=\"color: #1f6f6b; font-size: 12px\"><span data-tb-seg=\"3\" data-tb-from=\"226\" data-tb-to=\"230\" data-tb-exact=\"true\">link</span></span></a></span><span style=\"font-size: 12px\"><span data-tb-seg=\"4\" data-tb-from=\"231\" data-tb-to=\"232\" data-tb-exact=\"true\">.</span></span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            174,
+            188
+          ],
+          "exact": true
+        },
+        {
+          "segment": 1,
+          "range": [
+            190,
+            191
+          ],
+          "exact": true
+        },
+        {
+          "segment": 2,
+          "range": [
+            192,
+            197
+          ],
+          "exact": true
+        },
+        {
+          "segment": 3,
+          "range": [
+            226,
+            230
+          ],
+          "exact": true
+        },
+        {
+          "segment": 4,
+          "range": [
+            231,
+            232
+          ],
+          "exact": true
+        }
+      ]
+    }
+  ],
+  "fallbacks": [],
+  "paged_fallback": null,
+  "diagnostics": []
+}

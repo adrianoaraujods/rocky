@@ -1,0 +1,97 @@
+---
+source: packages/engine/src/tests/html_snapshots.rs
+expression: render_html_fixture(&fixture)
+---
+{
+  "items": [
+    {
+      "range": [
+        0,
+        7
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<ul class=\"tb-html-list\"><li><span data-tb-seg=\"0\" data-tb-from=\"2\" data-tb-to=\"7\" data-tb-exact=\"true\">first</span></li></ul>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            2,
+            7
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        8,
+        36
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<ul class=\"tb-html-list\"><li><p><span data-tb-seg=\"0\" data-tb-from=\"10\" data-tb-to=\"21\" data-tb-exact=\"true\">second with</span></p><div class=\"typst-math-scroll\" style=\"contain: inline-size; max-width: 100%; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; padding-bottom: 0.25em\"><math data-tb-seg=\"1\" data-tb-from=\"22\" data-tb-to=\"36\" data-tb-exact=\"false\" display=\"block\" style=\"color: #293133; font-family: &quot;concrete math&quot;; font-size: 18px\"><mtext data-tb-seg=\"2\" data-tb-from=\"24\" data-tb-to=\"34\" data-tb-exact=\"false\" data-tb-error=\"true\">𝑛𝑜𝑡𝑑𝑒𝑓𝑖𝑛𝑒𝑑</mtext></math></div></li></ul>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            10,
+            21
+          ],
+          "exact": true
+        },
+        {
+          "segment": 1,
+          "range": [
+            22,
+            36
+          ],
+          "exact": false
+        },
+        {
+          "segment": 2,
+          "range": [
+            24,
+            34
+          ],
+          "exact": false
+        }
+      ]
+    },
+    {
+      "range": [
+        37,
+        44
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<ul class=\"tb-html-list\"><li><span data-tb-seg=\"0\" data-tb-from=\"39\" data-tb-to=\"44\" data-tb-exact=\"true\">third</span></li></ul>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            39,
+            44
+          ],
+          "exact": true
+        }
+      ]
+    }
+  ],
+  "fallbacks": [],
+  "paged_fallback": null,
+  "diagnostics": [
+    {
+      "range": {
+        "start": 24,
+        "end": 34
+      },
+      "severity": "error",
+      "message": "unknown variable: notdefined",
+      "hints": [
+        "if you meant to display multiple letters as is, try adding spaces between each letter: `n o t d e f i n e d`",
+        "or if you meant to display this as text, try placing it in quotes: `\"notdefined\"`"
+      ]
+    }
+  ]
+}

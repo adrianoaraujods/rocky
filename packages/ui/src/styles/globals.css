@@ -127,4 +127,10 @@
   body {
     @apply bg-background text-foreground;
   }
+  /* Typst frames from @rocky/engine size their SVG in em, one em per CSS
+     pixel (one Typst point). */
+  [data-typst-frame] {
+    font-size: 1px;
+    line-height: 0;
+  }
 }

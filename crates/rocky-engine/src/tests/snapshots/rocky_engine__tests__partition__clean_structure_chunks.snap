@@ -1,0 +1,116 @@
+---
+source: packages/engine/src/tests/partition.rs
+expression: summarize(&render.chunks)
+---
+[
+  {
+    "range": [
+      24,
+      31
+    ],
+    "items": 6,
+    "width": 48.42,
+    "height": 88.42,
+    "x": 0.0,
+    "y": -1.87
+  },
+  {
+    "range": [
+      33,
+      56
+    ],
+    "items": 9,
+    "width": 44.88,
+    "height": 131.44,
+    "x": 0.0,
+    "y": 102.94
+  },
+  {
+    "range": [
+      58,
+      63
+    ],
+    "items": 7,
+    "width": 26.02,
+    "height": 21.81,
+    "x": 18.99,
+    "y": 251.7
+  },
+  {
+    "range": [
+      64,
+      80
+    ],
+    "items": 19,
+    "width": 74.58,
+    "height": 61.54,
+    "x": 17.6,
+    "y": 273.51
+  },
+  {
+    "range": [
+      82,
+      88
+    ],
+    "items": 11,
+    "width": 35.49,
+    "height": 21.81,
+    "x": 25.52,
+    "y": 335.05
+  },
+  {
+    "range": [
+      89,
+      95
+    ],
+    "items": 6,
+    "width": 35.49,
+    "height": 22.4,
+    "x": 25.52,
+    "y": 356.86
+  },
+  {
+    "range": [
+      97,
+      106
+    ],
+    "items": 11,
+    "width": 8.98,
+    "height": 109.63,
+    "x": 0.0,
+    "y": 396.58
+  },
+  {
+    "range": [
+      107,
+      116
+    ],
+    "items": 4,
+    "width": 21.46,
+    "height": 66.02,
+    "x": 0.0,
+    "y": 523.54
+  },
+  {
+    "range": [
+      117,
+      126
+    ],
+    "items": 6,
+    "width": 8.14,
+    "height": 109.63,
+    "x": 0.0,
+    "y": 606.89
+  },
+  {
+    "range": [
+      174,
+      232
+    ],
+    "items": 18,
+    "width": 35.53,
+    "height": 114.94,
+    "x": 0.0,
+    "y": 734.08
+  }
+]

@@ -1,0 +1,19 @@
+/**
+ * `@rocky/engine`: the Typst engine (`rocky-engine`, WASM) behind a typed
+ * async API (ADR-0015). Web apps get a Worker-backed engine from
+ * `@rocky/engine/web`.
+ */
+export { createEngine } from "./client.ts"
+export type { Port } from "./protocol.ts"
+export { darkTheme, type EngineTheme, lightTheme } from "./theme.ts"
+export type {
+  CompileResult,
+  Diagnostic,
+  Engine,
+  EngineConfig,
+  EngineOptions,
+  FileReader,
+  FileRequest,
+  Frame,
+  NoteInput,
+} from "./types.ts"
