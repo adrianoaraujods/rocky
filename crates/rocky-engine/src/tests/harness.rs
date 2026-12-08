@@ -1,3 +1,5 @@
+// Modified by Rocky from Typbase (Apache-2.0), commit ddc758b.
+
 //! Shared setup for the in-crate suites: fonts, page ids, compile helpers.
 
 use std::path::{Path, PathBuf};
@@ -26,7 +28,7 @@ const FONTS: &[&str] = &[
 
 #[must_use]
 pub fn fonts_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/web/public/fonts")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/engine/fonts")
 }
 
 /// True when every font file exists on disk. Render tests bail early without
@@ -53,7 +55,7 @@ pub fn state() -> TypstState {
 
 /// Creates a page source in the `test` space and returns its id.
 pub fn page(state: &mut TypstState, name: &str) -> TypstFileId {
-    state.create_source_id(&format!("pages/{name}.typ"), String::from("test"))
+    state.create_source_id(&format!("pages/{name}.typ"))
 }
 
 /// Compiles a page the way the editor does: SVG target through the chunked

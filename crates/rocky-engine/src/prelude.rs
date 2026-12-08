@@ -1,122 +1,22 @@
-//! The document prelude: the app's Typst stdlib module and the style block
-//! every compile prepends.
+// Modified by Rocky from Typbase (Apache-2.0), commit ddc758b: the
+// `#typbase.*` stdlib and its import are removed (ADR-0017, ADR-0024), and the
+// settings come from the single engine config.
+
+//! The document prelude: the style block every compile prepends.
 //!
-//! `TYPBASE_LIB` is inserted into the world once at construction and imported
-//! by the generated prelude as `typbase`. It exports `query`, `page-link`,
-//! `embed`, and `section`. The prelude also binds `theme`, `note`,
-//! and the host values under `sys.inputs`. `style_prelude` builds the canonical
-//! document style (theme, body text, headings, links, strokes, math and raw
-//! fonts, code-block theme). The same text is exposed to JS through
-//! `stylePrelude` so exports and the project mirror cannot drift from the
-//! engine.
+//! `style_prelude` builds the canonical document style (theme, body text,
+//! headings, links, strokes, math and raw fonts, code-block theme). The same
+//! text is exposed to JS through `stylePrelude` so exports cannot drift from
+//! the engine. Rocky's prelude only carries app concerns (ADR-0024): there is
+//! no stdlib module and no user prelude.
 
 use indoc::formatdoc;
 use wasm_bindgen::prelude::*;
 
 use crate::{bindings::TypstFileId, source::RenderTarget, state::TypstState, theme::ThemeColors};
 
-// The stdlib module, inserted into the world once at TypstState::new and
-// imported by the generated prelude as `typbase`. Its functions are documented
-// inside the Typst source: that text is what note authors and models write
-// against, and `typbaseLib()` ships it to the AI dialect card and to exported
-// projects unchanged.
-//
-// `query` loads JSON the JS side synthesizes on demand (file request
-// `/typbase/query/<kind>.json`). `embed` includes another page's source
-// (source request `/typbase/src/<id>.typ`). Filters ride in the path because
-// the request channel only passes paths, so keep filter values slug-safe.
-//
-// The prelude around this module defines `theme` (the resolved palette),
-// `note` (the compiling page's own data), and the host values under
-// `sys.inputs` (`page`, `workspace`, `reason`, `target`). An included file sees none of
-// them: Typst evaluates `include` as its own module, so an embedded page that
-// uses `theme` or `note` fails unless it defines them itself.
-//
-// Paths are root-absolute so the same source compiles both in the wasm world
-// and in a plain Typst project rooted at the workspace (see `typbase/`).
-//
-// It is a module rather than a dict of closures: Typst cannot call dict
-// values with dot syntax (`typbase.query(...)`), but module functions can.
-pub const TYPBASE_LIB: &str = r#"
-// Typbase's document stdlib. Every compile imports it as `typbase`, and an
-// exported project ships the same source as `typbase/lib.typ`.
-
-// Workspace data as decoded JSON. `kind` is one of:
-//   "config"      -> { name, homePageId, font }
-//   "pages"       -> all pages. Filter "by-id/<page-id>" or "by-category/<id>"
-//   "categories"  -> [{ id, name }]
-//   "daily"       -> all daily notes. Filter "by-month/<YYYY-MM>"
-//   "backlinks"   -> pages that link the page id used as the filter
-//   "sections"    -> one page's sections when the filter is a page id, or
-//                    every page's without a filter
-//   "content"     -> { id, title, path, text } for a page id or daily date
-//   "plugin-data" -> one plugin instance's stored collections
-// The app synthesizes the JSON from the workspace while it compiles.
-#let query(
-  /// The workspace data to load. One of `config`, `pages`, `categories`,
-  /// `daily`, `backlinks`, `sections`, `content`, or `plugin-data`.
-  kind,
-  /// Optional filter, such as `by-id/<page-id>`, `by-category/<category-id>`,
-  /// or `by-month/<YYYY-MM>`.
-  filter: none,
-) = {
-  let target = if filter == none {
-    "/typbase/query/" + kind + ".json"
-  } else {
-    "/typbase/query/" + kind + "/" + str(filter) + ".json"
-  }
-  json(target)
-}
-
-// A link to another page.
-#let page-link(
-  /// The target page id, or `none` for an empty link.
-  page-id,
-  /// Link text. Defaults to the target page's title.
-  body: none,
-  /// A trailing content block, used instead of `body` when present.
-  ..rest,
-) = {
-  let body = rest.pos().at(0, default: body)
-  let id = if page-id == none { "none" } else { str(page-id) }
-  let meta = json("/typbase/query/pages/by-id/" + id + ".json")
-  if meta == none {
-    if body == none [none] else [#body]
-  } else {
-    let url = "typbase://page/" + id
-    if body == none [#link(url)[#meta.title]] else [#link(url)[#body]]
-  }
-}
-
-// Includes another page's raw source in place. `none` includes nothing.
-// Unlike `page-link`, the other page compiles as part of this one. It is
-// evaluated as its own module, so it can call `typbase` but not the host
-// page's `note`, `theme`, or `sys.inputs`.
-#let embed(
-  /// The page id to include, or `none` for nothing.
-  id,
-) = if id == none { [] } else { include("/typbase/src/" + str(id) + ".typ") }
-
-// A named block for app-side consumers: the kind and source range land in the
-// page's section list, which the AI context and plugins read. The body renders
-// where it sits.
-#let section(
-  /// Section kind, used by app-side consumers.
-  kind: none,
-  /// The section body.
-  body,
-) = body
-"#;
-
-// The import and the request paths are root-absolute: pages compile from their
-// workspace path (`daily/2026-09-27.typ`), so a relative import would resolve
-// next to the page instead of at the workspace root.
-const TYPBASE_PRELUDE: &str = r#"
-    #import "/typbase/lib.typ" as typbase
-"#;
-
 /// The canonical document style: theme, body text, fonts, and the code-block
-/// theme. `styled` adds the Typbase rules for headings, links, quotes, shapes,
+/// theme. `styled` adds the document rules for headings, links, quotes, shapes,
 /// math, and code blocks. Live compiles append the render-target page config in
 /// [`TypstState::prelude`]. Exports and the project mirror call it through the
 /// `stylePrelude` binding, so the app and the files it writes cannot drift.
@@ -221,10 +121,7 @@ fn style_prelude(
             #show raw:set text(font:"{code_font}")
 
             {decorations}
-
-            {typbase_prelude}
         "#,
-        typbase_prelude = TYPBASE_PRELUDE,
         syntax_theme = theme.syntax_theme_path(),
     )
 }
@@ -239,7 +136,7 @@ impl TypstState {
     /// style block plus the render-target page config.
     pub fn prelude(&self, id: &TypstFileId, render_target: RenderTarget) -> String {
         let source_ctx = self.source_context_map.get(id).unwrap();
-        let space_ctx = self.space_context_map.get(&source_ctx.space_id).unwrap();
+        let config = &self.config;
 
         let page_config = match render_target {
             RenderTarget::Svg => {
@@ -271,15 +168,15 @@ impl TypstState {
         };
 
         let style = style_prelude(
-            &space_ctx.theme,
-            space_ctx.text_size,
-            &space_ctx.font,
-            space_ctx.math_font.as_ref().unwrap_or(&space_ctx.font),
-            space_ctx.code_font.as_ref().unwrap_or(&space_ctx.font),
-            &space_ctx.locale,
-            space_ctx.ligatures,
-            space_ctx.kerning,
-            space_ctx.document_style,
+            &config.theme,
+            config.text_size,
+            &config.font,
+            config.math_font.as_ref().unwrap_or(&config.font),
+            config.code_font.as_ref().unwrap_or(&config.font),
+            &config.locale,
+            config.ligatures,
+            config.kerning,
+            config.document_style,
         );
 
         formatdoc!(
@@ -294,13 +191,6 @@ impl TypstState {
 
 #[wasm_bindgen]
 impl TypstState {
-    /// The stdlib source as shipped, for writing a compilable project to disk.
-    #[wasm_bindgen(js_name = "typbaseLib")]
-    #[must_use]
-    pub fn typbase_lib(&self) -> String {
-        TYPBASE_LIB.to_string()
-    }
-
     /// The style block alone, for exports and the project mirror: the same
     /// text the engine prepends, minus the render-target page config.
     #[must_use]

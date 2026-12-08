@@ -1,3 +1,5 @@
+// Modified by Rocky from Typbase (Apache-2.0), commit ddc758b.
+
 //! Tooltip extraction: tooltips are the per-equation frame groups the editor
 //! positions under the cursor.
 
@@ -18,11 +20,9 @@ struct TooltipSummary {
 fn summarize(chunks: &[FrameItemsChunk]) -> Vec<TooltipSummary> {
     chunks
         .iter()
-        .map(|chunk| {
-            TooltipSummary {
-                range: [chunk.range.start, chunk.range.end],
-                items: chunk.items.len(),
-            }
+        .map(|chunk| TooltipSummary {
+            range: [chunk.range.start, chunk.range.end],
+            items: chunk.items.len(),
         })
         .collect()
 }

@@ -1,3 +1,5 @@
+// Modified by Rocky from Typbase (Apache-2.0), commit ddc758b.
+
 use std::collections::{BTreeSet, HashSet};
 
 use serde::Serialize;
@@ -141,7 +143,9 @@ impl FontLoader {
     }
 
     pub fn install<T>(&mut self, bytes: T)
-    where T: AsRef<[u8]> + Send + Sync + 'static {
+    where
+        T: AsRef<[u8]> + Send + Sync + 'static,
+    {
         for font in Font::iter(Bytes::new(bytes)) {
             // Installing the same font twice (a repeated settings sync, a
             // worker restart) would duplicate it in the book and the font

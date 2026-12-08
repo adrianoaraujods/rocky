@@ -1,3 +1,5 @@
+// Modified by Rocky from Typbase (Apache-2.0), commit ddc758b.
+
 //! Partitioning: which frame items end up in which editor chunk.
 //!
 //! Snapshots are JSON (insta's `assert_json_snapshot!`). They pin the editor
@@ -32,24 +34,22 @@ fn editor_first_line(chunk: &FrameItemsChunk) -> Option<(f64, f64)> {
     chunk
         .items
         .iter()
-        .filter_map(|item| {
-            match &item.item {
-                FrameItem::Text(text) if !text.text.trim().is_empty() => {
-                    let metrics = text.font.metrics();
-                    let ascender = metrics.ascender.at(text.size);
-                    let descender = metrics.descender.at(text.size);
-                    let half = (Abs::pt(DEFAULT_LINE_HEIGHT_RATIO * text.size.to_pt())
-                        - (ascender - descender))
-                        / 2.0;
+        .filter_map(|item| match &item.item {
+            FrameItem::Text(text) if !text.text.trim().is_empty() => {
+                let metrics = text.font.metrics();
+                let ascender = metrics.ascender.at(text.size);
+                let descender = metrics.descender.at(text.size);
+                let half = (Abs::pt(DEFAULT_LINE_HEIGHT_RATIO * text.size.to_pt())
+                    - (ascender - descender))
+                    / 2.0;
 
-                    Some((
-                        item.point.y - ascender - half,
-                        item.point.y,
-                        ascender + half,
-                    ))
-                }
-                _ => None,
+                Some((
+                    item.point.y - ascender - half,
+                    item.point.y,
+                    ascender + half,
+                ))
             }
+            _ => None,
         })
         .min_by(|left, right| left.0.cmp(&right.0))
         .map(|(_, baseline, offset)| (baseline.to_pt(), offset.to_pt()))
@@ -58,15 +58,13 @@ fn editor_first_line(chunk: &FrameItemsChunk) -> Option<(f64, f64)> {
 fn summarize(chunks: &[FrameItemsChunk]) -> Vec<ChunkSummary> {
     chunks
         .iter()
-        .map(|chunk| {
-            ChunkSummary {
-                range: [chunk.range.start, chunk.range.end],
-                items: chunk.items.len(),
-                width: round(chunk.width),
-                height: round(chunk.height),
-                x: round(chunk.x_offset),
-                y: round(chunk.y_offset),
-            }
+        .map(|chunk| ChunkSummary {
+            range: [chunk.range.start, chunk.range.end],
+            items: chunk.items.len(),
+            width: round(chunk.width),
+            height: round(chunk.height),
+            x: round(chunk.x_offset),
+            y: round(chunk.y_offset),
         })
         .collect()
 }
@@ -94,11 +92,9 @@ fn empty_list_item_keeps_its_marker_separate() {
         chunk
             .items
             .iter()
-            .filter_map(|item| {
-                match &item.item {
-                    FrameItem::Text(text) => Some(text.text.as_str()),
-                    _ => None,
-                }
+            .filter_map(|item| match &item.item {
+                FrameItem::Text(text) => Some(text.text.as_str()),
+                _ => None,
             })
             .collect::<String>()
     };
@@ -124,11 +120,9 @@ fn comments_before_a_list_keep_the_next_marker() {
         chunk
             .items
             .iter()
-            .filter_map(|item| {
-                match &item.item {
-                    FrameItem::Text(text) => Some(text.text.as_str()),
-                    _ => None,
-                }
+            .filter_map(|item| match &item.item {
+                FrameItem::Text(text) => Some(text.text.as_str()),
+                _ => None,
             })
             .collect::<String>()
     };
@@ -500,11 +494,9 @@ fn list_markers_stay_with_their_items() {
         chunk
             .items
             .iter()
-            .filter_map(|item| {
-                match &item.item {
-                    FrameItem::Text(text) => Some(text.text.to_string()),
-                    _ => None,
-                }
+            .filter_map(|item| match &item.item {
+                FrameItem::Text(text) => Some(text.text.to_string()),
+                _ => None,
             })
             .collect::<Vec<_>>()
     };
@@ -562,11 +554,9 @@ fn list_marker_survives_a_trailing_comment() {
             chunk
                 .items
                 .iter()
-                .filter_map(|item| {
-                    match &item.item {
-                        FrameItem::Text(text) => Some(text.text.to_string()),
-                        _ => None,
-                    }
+                .filter_map(|item| match &item.item {
+                    FrameItem::Text(text) => Some(text.text.to_string()),
+                    _ => None,
                 })
                 .collect::<Vec<_>>()
         };
@@ -604,8 +594,8 @@ fn list_marker_survives_a_trailing_comment() {
 }
 
 /// A list item whose only content is generated has no frame item whose span
-/// sits inside the item: `#typbase.page-link` takes the text from its query,
-/// and that glyph span points back into the prelude. The title is not the
+/// sits inside the item: `#page-link` takes the text from a JSON file,
+/// and that glyph span points into another file. The title is not the
 /// previous block's source either, so the item must still get a chunk of its
 /// own with its marker and rendered title instead of leaving them in `before`.
 #[test]
@@ -618,35 +608,39 @@ fn page_link_item_keeps_its_own_chunk() {
     }
 
     for (name, source) in [
-        (
-            "page_link_only",
-            "before\n\n- #typbase.page-link(\"target\")\n",
-        ),
+        ("page_link_only", "before\n\n- #page-link(\"target\")\n"),
         (
             "page_link_between",
-            "before\n\n- #typbase.page-link(\"target\")\n\nafter\n",
+            "before\n\n- #page-link(\"target\")\n\nafter\n",
         ),
     ] {
         let mut state = harness::state();
         let id = harness::page(&mut state, name);
         state.resize(&id, Some(600.0), None);
 
-        // Answer the page-link query so the item renders the title instead of
-        // failing on a missing file.
-        let query = state.create_file_id("/typbase/query/pages/by-id/target.json");
-        state.insert_file(&query, br#"{"title":"Target"}"#.to_vec());
+        // Typbase's `#typbase.page-link` came from its stdlib. Rocky has none,
+        // so an imported helper of the same shape stands in for it: the title
+        // comes from a JSON file, not from the item's own source.
+        let lib = state.create_file_id("/lib/links.typ");
+        state.insert_source(
+            &lib,
+            String::from(
+                "#let page-link(id) = {\n  let meta = json(\"/meta/\" + id + \".json\")\n  link(\"rocky:\" + id)[#meta.title]\n}\n",
+            ),
+        );
+        let meta = state.create_file_id("/meta/target.json");
+        state.insert_file(&meta, br#"{"title":"Target"}"#.to_vec());
+        let prelude = "#import \"/lib/links.typ\": page-link\n";
 
-        let render = chunk_by_items(&id, source, "", None, RenderTarget::Svg, &mut state);
+        let render = chunk_by_items(&id, source, prelude, None, RenderTarget::Svg, &mut state);
 
         let texts = |chunk: &FrameItemsChunk| {
             chunk
                 .items
                 .iter()
-                .filter_map(|item| {
-                    match &item.item {
-                        FrameItem::Text(text) => Some(text.text.to_string()),
-                        _ => None,
-                    }
+                .filter_map(|item| match &item.item {
+                    FrameItem::Text(text) => Some(text.text.to_string()),
+                    _ => None,
                 })
                 .collect::<Vec<_>>()
         };
@@ -654,7 +648,7 @@ fn page_link_item_keeps_its_own_chunk() {
         let item = render
             .chunks
             .iter()
-            .find(|chunk| source[chunk.range.clone()].starts_with("- #typbase.page-link"))
+            .find(|chunk| source[chunk.range.clone()].starts_with("- #page-link"))
             .expect("list item chunk missing");
 
         assert!(item.list_item, "{name}: item lost its list flag");
@@ -859,11 +853,9 @@ fn heading_chunks_fill_the_editor_line_box() {
     let size = chunk
         .items
         .iter()
-        .find_map(|item| {
-            match &item.item {
-                FrameItem::Text(text) if !text.text.trim().is_empty() => Some(text.size.to_pt()),
-                _ => None,
-            }
+        .find_map(|item| match &item.item {
+            FrameItem::Text(text) if !text.text.trim().is_empty() => Some(text.size.to_pt()),
+            _ => None,
         })
         .expect("heading text");
 

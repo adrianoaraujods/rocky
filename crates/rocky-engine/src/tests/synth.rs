@@ -1,3 +1,5 @@
+// Modified by Rocky from Typbase (Apache-2.0), commit ddc758b.
+
 //! Synth building: block discovery, wrapping, and equation ranges.
 
 use crate::{
@@ -412,7 +414,7 @@ fn plain_document_style_omits_decorations() {
     assert!(styled.contains("#show link"));
     assert!(styled.contains("#show raw.where(block:true)"));
 
-    state.set_document_style(&id, false);
+    state.set_document_style(false);
     let plain = state.prelude(&id, RenderTarget::Svg);
     assert!(!plain.contains("#show heading"));
     assert!(!plain.contains("#show link"));
@@ -432,7 +434,7 @@ fn html_quotes_keep_the_blockquote_element() {
     }
 
     let mut state = harness::state();
-    state.set_inputs(None, None, "render".into(), "html".into());
+    state.set_inputs("render".into(), "html".into());
     let id = harness::page(&mut state, "source_layout_quote");
     let text = "#quote(block: true, attribution: [Plato])[A quote.]\n";
 

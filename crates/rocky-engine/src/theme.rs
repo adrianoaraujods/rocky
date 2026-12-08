@@ -1,3 +1,5 @@
+// Modified by Rocky from Typbase (Apache-2.0), commit ddc758b.
+
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
@@ -286,7 +288,7 @@ impl ThemeColors {
     /// Virtual path (project root, no leading slash) of the generated tmTheme.
     #[must_use]
     pub fn syntax_theme_path(&self) -> String {
-        format!("typbase/syntax-{:016x}.tmTheme", self.hash())
+        format!("rocky/syntax-{:016x}.tmTheme", self.hash())
     }
 
     /// A Sublime `.tmTheme` that colors code blocks with this palette.
@@ -380,7 +382,7 @@ impl ThemeColors {
         }
 
         format!(
-            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple Computer//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n  <key>name</key><string>typbase</string>\n  <key>settings</key>\n  <array>\n{settings}  </array>\n</dict>\n</plist>\n"
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple Computer//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n  <key>name</key><string>rocky</string>\n  <key>settings</key>\n  <array>\n{settings}  </array>\n</dict>\n</plist>\n"
         )
     }
 }

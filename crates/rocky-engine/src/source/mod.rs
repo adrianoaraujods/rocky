@@ -1,6 +1,8 @@
+// Modified by Rocky from Typbase (Apache-2.0), commit ddc758b.
+
 //! Source management: the raw/pristine-synth/render-source model.
 //!
-//! Every note in Typbase is backed by three Typst source files and up to four
+//! Every note is backed by three Typst source files and up to four
 //! coordinate spaces:
 //!
 //! - **Raw** (`raw_id`): Exactly what the user typed. Nothing is added or
@@ -39,7 +41,7 @@ mod frame_text;
 mod map;
 mod synth;
 
-pub use context::{DEFAULT_LINE_HEIGHT_RATIO, SourceContext, SpaceContext};
+pub use context::{DEFAULT_LINE_HEIGHT_RATIO, EngineConfig, SourceContext};
 pub use delimiters::{DelimiterFix, RawFixups, delimiter_diagnostics, find_fixes};
 pub use frame_text::{
     FrameText, FrameTextFrame, FrameTextGlyph, FrameTextRun, layout_hash, source_hash,

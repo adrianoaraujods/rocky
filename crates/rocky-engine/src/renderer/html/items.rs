@@ -1,3 +1,5 @@
+// Modified by Rocky from Typbase (Apache-2.0), commit ddc758b.
+
 //! Item-based HTML rendering for the editor.
 //!
 //! The paged renderer partitions a document into source lines because SVG
@@ -1686,11 +1688,9 @@ fn math_html_empty(html: &str) -> bool {
 
 fn equation_styles(document: &HtmlDocument) -> Option<String> {
     let root = document.root();
-    let head = root.children.iter().find_map(|node| {
-        match node {
-            HtmlNode::Element(element) if element.tag == tag::head => Some(element),
-            _ => None,
-        }
+    let head = root.children.iter().find_map(|node| match node {
+        HtmlNode::Element(element) if element.tag == tag::head => Some(element),
+        _ => None,
     })?;
 
     let mut styles = String::new();

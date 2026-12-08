@@ -1,3 +1,5 @@
+// Modified by Rocky from Typbase (Apache-2.0), commit ddc758b.
+
 use std::{
     io::{Cursor, Read},
     num::NonZeroUsize,
@@ -26,26 +28,26 @@ use wasm_bindgen::prelude::*;
 
 use crate::{
     bindings::{TypstCompletion, TypstFileId, TypstHighlight, TypstJump},
-    flatten::{CellSpan, CodeSpan, EquationSpan, FlattenedBlock, HeadingSpan, SectionSpan},
-    links::LinkSpan,
+    flatten::{CodeSpan, EquationSpan, FlattenedBlock, HeadingSpan},
     source::{
-        RenderTarget, Side as MapSide, SourceContext, SpaceContext, SynthResult, sync_source_state,
+        EngineConfig, RenderTarget, Side as MapSide, SourceContext, SynthResult, sync_source_state,
     },
     theme::ThemeColors,
     world::TypstWorld,
 };
 
-/// Global state for Typst rendering and compilation in Typbase.
+/// Global state for Typst rendering and compilation in Rocky.
 ///
-/// Contains the world, all open source and space contexts, and manages the mapping
-/// between user/editor state and Typst's compilation model.
+/// Contains the world, the engine config and every open note's source
+/// context, and manages the mapping between user/editor state and Typst's
+/// compilation model.
 #[wasm_bindgen]
 #[derive(Default, Debug)]
 pub struct TypstState {
     /// The Typst world, containing all loaded files and fonts.
     pub(crate) world: TypstWorld,
-    /// Mapping from space IDs to their context (fonts, theme, locale).
-    pub(crate) space_context_map: FxHashMap<String, SpaceContext>,
+    /// Fonts, theme, locale and text settings shared by every note.
+    pub(crate) config: EngineConfig,
     /// Mapping from file IDs to their source context (main/raw sources, index
     /// mapping, etc).
     pub(crate) source_context_map: FxHashMap<TypstFileId, SourceContext>,
@@ -53,9 +55,6 @@ pub struct TypstState {
     /// its compile cache on it, so installing system fonts mid-session makes
     /// open documents re-render.
     pub(crate) revision: u32,
-    /// Workspace values the host supplies for autocomplete. Replaced when the
-    /// page, category, daily, or plugin lists change, not on every query.
-    pub(crate) completion_data: crate::complete::CompletionData,
 }
 
 /// Highlight class for one syntax node.
@@ -86,12 +85,11 @@ pub(crate) fn highlight_class(node: &LinkedNode) -> Option<HighlightClass> {
 
     match text.get() {
         MathTextKind::Number(_) => Some(HighlightClass::Tag(Tag::Number)),
-        MathTextKind::Grapheme(text) => {
-            text.chars()
-                .next()
-                .is_some_and(char::is_alphabetic)
-                .then_some(HighlightClass::MathVariable)
-        }
+        MathTextKind::Grapheme(text) => text
+            .chars()
+            .next()
+            .is_some_and(char::is_alphabetic)
+            .then_some(HighlightClass::MathVariable),
     }
 }
 
@@ -103,115 +101,87 @@ impl TypstState {
         comemo::evict(0);
 
         let mut this = Self::default();
-
-        let id = FileId::new(RootedPath::new(
-            VirtualRoot::Project,
-            VirtualPath::new("typbase/lib.typ").expect("Invalid virtual path"),
-        ));
-        this.world
-            .insert_source(id, String::from(crate::prelude::TYPBASE_LIB));
         this.insert_syntax_theme(&ThemeColors::default());
 
         this
     }
 
     #[wasm_bindgen(js_name = "setTheme")]
-    pub fn set_theme(&mut self, id: &TypstFileId, theme: ThemeColors) {
+    pub fn set_theme(&mut self, theme: ThemeColors) {
         // The code-block theme travels with the palette: a per-theme virtual
         // file means switching themes can never serve the previous colors.
         self.insert_syntax_theme(&theme);
-        self.get_space_context_mut(id).theme = theme;
+        self.config.theme = theme;
         self.revision += 1;
     }
 
     #[wasm_bindgen(js_name = "setFont")]
-    pub fn set_font(&mut self, id: &TypstFileId, font: String) {
-        self.get_space_context_mut(id).font = font;
+    pub fn set_font(&mut self, font: String) {
+        self.config.font = font;
         self.revision += 1;
     }
 
     #[wasm_bindgen(js_name = "setMathFont")]
-    pub fn set_math_font(&mut self, id: &TypstFileId, math_font: Option<String>) {
-        self.get_space_context_mut(id).math_font = math_font;
+    pub fn set_math_font(&mut self, math_font: Option<String>) {
+        self.config.math_font = math_font;
         self.revision += 1;
     }
 
     #[wasm_bindgen(js_name = "setCodeFont")]
-    pub fn set_code_font(&mut self, id: &TypstFileId, code_font: Option<String>) {
-        self.get_space_context_mut(id).code_font = code_font;
+    pub fn set_code_font(&mut self, code_font: Option<String>) {
+        self.config.code_font = code_font;
         self.revision += 1;
     }
 
     #[wasm_bindgen(js_name = "setTextSize")]
-    pub fn set_text_size(&mut self, id: &TypstFileId, text_size: f64) {
-        self.get_space_context_mut(id).text_size = text_size;
+    pub fn set_text_size(&mut self, text_size: f64) {
+        self.config.text_size = text_size;
         self.revision += 1;
     }
 
     /// Typographic features the generated prelude turns on or off. They live in
-    /// the space context rather than in an app-side prelude so the editor,
-    /// previews, plugin surfaces, exports, and published pages all read the
-    /// same values from one place.
+    /// the engine config rather than in an app-side prelude so the editor,
+    /// previews and exports all read the same values from one place.
     #[wasm_bindgen(js_name = "setTypography")]
-    pub fn set_typography(&mut self, id: &TypstFileId, ligatures: bool, kerning: bool) {
-        let context = self.get_space_context_mut(id);
-        context.ligatures = ligatures;
-        context.kerning = kerning;
+    pub fn set_typography(&mut self, ligatures: bool, kerning: bool) {
+        self.config.ligatures = ligatures;
+        self.config.kerning = kerning;
         self.revision += 1;
     }
 
-    /// Applies or omits the Typbase document rules for headings, links,
-    /// quotes, shapes, math, and code blocks. The theme, fonts, and syntax
-    /// theme stay either way.
+    /// Applies or omits the document rules for headings, links, quotes,
+    /// shapes, math, and code blocks. The theme, fonts, and syntax theme stay
+    /// either way.
     #[wasm_bindgen(js_name = "setDocumentStyle")]
-    pub fn set_document_style(&mut self, id: &TypstFileId, styled: bool) {
-        let context = self.get_space_context_mut(id);
-        if context.document_style != styled {
-            context.document_style = styled;
+    pub fn set_document_style(&mut self, styled: bool) {
+        if self.config.document_style != styled {
+            self.config.document_style = styled;
             self.revision += 1;
         }
     }
 
-    /// Host values for `sys.inputs`: the compiling page and workspace (both
-    /// optional), the compile reason (`editor`, `resolve`, `render`, `chat`),
-    /// and the output target (`html` or `paged`). The library bakes them into
-    /// its global scope, so a change rebuilds it and drops memoized compiles.
+    /// Host values for `sys.inputs`: the compile reason (such as `editor` or
+    /// `render`) and the output target (`html` or `paged`). The library bakes
+    /// them into its global scope, so a change rebuilds it and drops memoized
+    /// compiles.
     #[wasm_bindgen(js_name = "setInputs")]
-    pub fn set_inputs(
-        &mut self,
-        page: Option<String>,
-        workspace: Option<String>,
-        reason: String,
-        target: String,
-    ) {
-        self.world.set_inputs(page, workspace, reason, target);
+    pub fn set_inputs(&mut self, reason: String, target: String) {
+        self.world.set_inputs(reason, target);
         self.revision += 1;
-    }
-
-    /// Replaces the workspace values autocomplete uses: page ids and titles,
-    /// categories, daily months and dates, and plugin instances. The host calls
-    /// this when one of those lists changes, not on every completion query.
-    #[wasm_bindgen(js_name = "setCompletionData")]
-    pub fn set_completion_data_js(&mut self, data: JsValue) -> Result<(), JsError> {
-        let data = serde_wasm_bindgen::from_value(data)
-            .map_err(|error| JsError::new(&error.to_string()))?;
-        self.set_completion_data(data);
-
-        Ok(())
     }
 
     /// The editor's line-height as a multiple of the text size. Frame crops
     /// move their top to the editor's line box so the rendered text sits on
     /// the same baseline as the source text.
     #[wasm_bindgen(js_name = "setLineHeightRatio")]
-    pub fn set_line_height_ratio(&mut self, id: &TypstFileId, ratio: f64) {
-        self.get_space_context_mut(id).line_height_ratio = ratio;
+    pub fn set_line_height_ratio(&mut self, ratio: f64) {
+        self.config.line_height_ratio = ratio;
         self.revision += 1;
     }
 
     #[wasm_bindgen(js_name = "setLocale")]
-    pub fn set_locale(&mut self, id: &TypstFileId, locale: String) {
-        self.get_space_context_mut(id).locale = locale;
+    pub fn set_locale(&mut self, locale: String) {
+        self.config.locale = locale;
         self.revision += 1;
     }
 
@@ -250,7 +220,7 @@ impl TypstState {
     }
 
     #[wasm_bindgen(js_name = "createSourceId")]
-    pub fn create_source_id(&mut self, path: &str, space_id: String) -> TypstFileId {
+    pub fn create_source_id(&mut self, path: &str) -> TypstFileId {
         let id = FileId::new(RootedPath::new(
             VirtualRoot::Project,
             VirtualPath::new(path)
@@ -259,21 +229,13 @@ impl TypstState {
         ));
         let id_wrapper = TypstFileId::new(id);
 
-        let source_ctx = SourceContext::new(id, space_id.clone());
+        let source_ctx = SourceContext::new(id);
         self.world.insert_source(source_ctx.raw_id, String::new());
         self.world.insert_source(source_ctx.synth_id, String::new());
         self.world
             .insert_source(source_ctx.render_id, String::new());
         self.world.insert_source(source_ctx.ide_id, String::new());
         self.source_context_map.insert(id_wrapper, source_ctx);
-
-        // The space context is workspace-shared: fonts/theme are applied to it
-        // once. Creating another source id in the same workspace must keep the
-        // existing context (with its theme), or the styles silently reset and
-        // pages render default-black until something re-applies them.
-        self.space_context_map
-            .entry(space_id.clone())
-            .or_insert_with(SpaceContext::new);
 
         id_wrapper
     }
@@ -452,12 +414,6 @@ impl TypstState {
 }
 
 impl TypstState {
-    /// Replaces the values completion reads. The wasm binding
-    /// `setCompletionData` deserializes the host object into this.
-    pub(crate) fn set_completion_data(&mut self, data: crate::complete::CompletionData) {
-        self.completion_data = data;
-    }
-
     /// The raw-to-synth map for a note. Read-only. The debug lab and the
     /// benches use it to inspect segment counts.
     #[must_use]
@@ -678,24 +634,6 @@ impl TypstState {
                 .clone();
             let raw_lines = raw_source.lines();
             let raw_cursor = Self::raw_cursor_byte(&raw_source, raw_cursor_utf16);
-            let raw_root = self
-                .source_context_map
-                .get_mut(id)?
-                .parse_cached(raw_source.text());
-
-            // The stdlib's string arguments are not expressions Typst's IDE can
-            // resolve, so they get a dedicated pass first.
-            if let Some((raw_offset, completions)) = crate::complete::typbase_completions(
-                &raw_root,
-                raw_source.text(),
-                raw_cursor,
-                &self.completion_data,
-            ) {
-                return Some(Autocomplete {
-                    offset: raw_lines.byte_to_utf16(raw_offset)?,
-                    completions: completions.into(),
-                });
-            }
 
             let context = self.source_context_map.get(id)?;
             // `Before` keeps the cursor at the end of the copied text. `After`
@@ -758,20 +696,6 @@ impl TypstState {
             .collect::<Result<Vec<_>, _>>()?)
     }
 
-    /// Extracts `#typbase.section` spans for the page doc's sections list.
-    #[wasm_bindgen(js_name = "extractSections")]
-    pub fn extract_sections(
-        &mut self,
-        id: Option<TypstFileId>,
-        text: &str,
-    ) -> Result<Vec<Ts<SectionSpan>>, JsError> {
-        let root = self.parse_shared(id, text);
-        Ok(crate::flatten::extract_sections_root(&root, text)
-            .into_iter()
-            .map(|span| span.into_ts())
-            .collect::<Result<Vec<_>, _>>()?)
-    }
-
     /// Extracts top-level headings as UTF-16 spans for the page outline.
     /// Shares the note's parse tree, like the other syntax passes.
     #[wasm_bindgen(js_name = "extractHeadings")]
@@ -815,37 +739,6 @@ impl TypstState {
         Ok(crate::flatten::extract_code_spans_root(&root, text)
             .into_iter()
             .map(|span| span.into_ts())
-            .collect::<Result<Vec<_>, _>>()?)
-    }
-
-    /// Extracts the app's link calls (`typbase.page-link`, `typbase.embed`,
-    /// and `typbase://page/` URLs) with UTF-16 ranges. Shares the note's parse
-    /// tree, like the other syntax passes.
-    #[wasm_bindgen(js_name = "extractLinks")]
-    pub fn extract_links(
-        &mut self,
-        id: Option<TypstFileId>,
-        text: &str,
-    ) -> Result<Vec<Ts<LinkSpan>>, JsError> {
-        let root = self.parse_shared(id, text);
-        Ok(crate::links::extract_links_root(&root, text)
-            .into_iter()
-            .map(|span| span.into_ts())
-            .collect::<Result<Vec<_>, _>>()?)
-    }
-
-    /// Extracts notebook cells as UTF-16 spans, ready for CodeMirror
-    /// positions. Shares the note's parse tree, like the other syntax passes.
-    #[wasm_bindgen(js_name = "extractCells")]
-    pub fn extract_cells(
-        &mut self,
-        id: &TypstFileId,
-        text: &str,
-    ) -> Result<Vec<Ts<CellSpan>>, JsError> {
-        let root = self.parse_shared(Some(id.clone()), text);
-        Ok(crate::flatten::extract_cells_root(&root, text)
-            .into_iter()
-            .map(|cell| cell.into_ts())
             .collect::<Result<Vec<_>, _>>()?)
     }
 
@@ -1017,15 +910,13 @@ impl TypstState {
                 side,
             );
 
-            tooltip.map(|tooltip| {
-                match tooltip {
-                    Tooltip::Text(text) => text.to_string(),
-                    Tooltip::Code(code) => {
-                        if code.starts_with('<') && code.ends_with('>') {
-                            code.to_string()
-                        } else {
-                            typst_syntax::highlight_html(&typst_syntax::parse_code(&code))
-                        }
+            tooltip.map(|tooltip| match tooltip {
+                Tooltip::Text(text) => text.to_string(),
+                Tooltip::Code(code) => {
+                    if code.starts_with('<') && code.ends_with('>') {
+                        code.to_string()
+                    } else {
+                        typst_syntax::highlight_html(&typst_syntax::parse_code(&code))
                     }
                 }
             })
@@ -1096,14 +987,10 @@ impl TypstState {
         self.source_context_map.get_mut(id).unwrap()
     }
 
-    pub fn get_space_context(&self, id: &TypstFileId) -> &SpaceContext {
-        let space_id = &self.get_source_context(id).space_id;
-        self.space_context_map.get(space_id).unwrap()
-    }
-
-    pub fn get_space_context_mut(&mut self, id: &TypstFileId) -> &mut SpaceContext {
-        let space_id = self.get_source_context(id).space_id.clone();
-        self.space_context_map.get_mut(&space_id).unwrap()
+    /// Fonts, theme, locale and text settings shared by every note.
+    #[must_use]
+    pub const fn config(&self) -> &EngineConfig {
+        &self.config
     }
 
     /// Splits the state into the two borrows a renderer needs: the world and

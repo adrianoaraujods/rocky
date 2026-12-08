@@ -1,3 +1,5 @@
+// Modified by Rocky from Typbase (Apache-2.0), commit ddc758b.
+
 use std::{
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
@@ -21,18 +23,21 @@ use crate::{
 /// editor's source text. `cmTheme` sets `line-height: 1.4`.
 pub const DEFAULT_LINE_HEIGHT_RATIO: f64 = 1.4;
 
-/// Per-space configuration for rendering (fonts, theme, locale).
+/// Rendering configuration shared by every note (fonts, theme, locale).
+///
+/// Rocky: Typbase kept one of these per workspace ("space"). Rocky has one
+/// engine per vault, so there is a single config on the state.
 #[derive(Debug)]
-pub struct SpaceContext {
-    /// Default font for this space.
+pub struct EngineConfig {
+    /// Default font.
     pub font: String,
-    /// Math font for this space.
+    /// Math font.
     pub math_font: Option<String>,
-    /// Code font for this space.
+    /// Code font.
     pub code_font: Option<String>,
-    /// Theme colors for this space.
+    /// Theme colors.
     pub theme: ThemeColors,
-    /// Locale for this space.
+    /// Locale.
     pub locale: String,
     /// Body text size in points. The value for `#set text(size: ...)` in the
     /// generated prelude. One app pt is one screen px, so the default 16pt
@@ -45,13 +50,13 @@ pub struct SpaceContext {
     /// The editor's line-height as a multiple of the text size. See
     /// [`DEFAULT_LINE_HEIGHT_RATIO`].
     pub line_height_ratio: f64,
-    /// Apply Typbase's heading, link, quote, shape, math, and code-block
+    /// Apply the heading, link, quote, shape, math, and code-block
     /// rules. Off keeps the theme, fonts, and syntax theme, and leaves the
     /// rest to the page prelude.
     pub document_style: bool,
 }
 
-impl SpaceContext {
+impl EngineConfig {
     #[must_use]
     pub fn new() -> Self {
         Self {
@@ -69,7 +74,7 @@ impl SpaceContext {
     }
 }
 
-impl Default for SpaceContext {
+impl Default for EngineConfig {
     fn default() -> Self {
         Self::new()
     }
@@ -84,7 +89,7 @@ pub(crate) struct SyncedInput {
     /// the cache: `highlight` rewrites it on every keystroke, before the
     /// editor's compile microtask runs.
     pub(crate) raw: String,
-    /// Full prelude: space settings plus the caller's prelude.
+    /// Full prelude: engine config plus the caller's prelude.
     pub(crate) prelude: String,
     /// Block layout the synth was built with. Editor and document output can
     /// share a raw text and prelude but not a synth.
@@ -152,10 +157,6 @@ pub struct SourceContext {
     /// marked range parse the pristine synth instead, where the token under
     /// the cursor is still the user's.
     pub ide_id: FileId,
-
-    /// Which space this note belongs to. Used to look up the associated
-    /// [`SpaceContext`] for theme and font settings.
-    pub space_id: String,
 
     /// Tracks the byte-offset correspondence between the raw source and the
     /// pristine synth. Rebuilt on each call to `sync_source_context`.
@@ -260,7 +261,7 @@ impl SpanIndex {
 
 impl SourceContext {
     #[must_use]
-    pub fn new(synth_id: FileId, space_id: String) -> Self {
+    pub fn new(synth_id: FileId) -> Self {
         let raw_id = FileId::new(RootedPath::new(
             synth_id.root().clone(),
             synth_id.vpath().with_extension("raw.typ"),
@@ -279,7 +280,6 @@ impl SourceContext {
             raw_id,
             render_id,
             ide_id,
-            space_id,
             index_map: SourceMap::default(),
             render_map: SourceMap::default(),
             render_fixups: RawFixups::default(),

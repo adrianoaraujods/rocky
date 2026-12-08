@@ -1,3 +1,5 @@
+// Modified by Rocky from Typbase (Apache-2.0), commit ddc758b.
+
 use std::path::PathBuf;
 
 use dashmap::DashSet;
@@ -18,7 +20,7 @@ use typst_syntax::{VirtualPath, VirtualRoot, package::PackageSpec};
 
 use crate::fonts::FontLoader;
 
-/// Implementation of Typst's `World` for Typbase, managing all loaded files,
+/// Implementation of Typst's `World` for the engine, managing all loaded files,
 /// fonts, and compilation state.
 #[derive(Debug)]
 pub struct TypstWorld {
@@ -76,24 +78,12 @@ fn build_library(features: Features, inputs: &Dict) -> LazyHash<Library> {
 }
 
 impl TypstWorld {
-    /// Replaces `sys.inputs`: the compiling page and workspace (both optional),
-    /// the compile reason (`editor`, `resolve`, `render`, `chat`), and the
-    /// output target (`html` or `paged`). Rebuilding the library drops memoized
-    /// compiles, so callers set this when the values actually change.
-    pub fn set_inputs(
-        &mut self,
-        page: Option<String>,
-        workspace: Option<String>,
-        reason: String,
-        target: String,
-    ) {
+    /// Replaces `sys.inputs`: the compile reason (such as `editor` or
+    /// `render`) and the output target (`html` or `paged`). Rebuilding the
+    /// library drops memoized compiles, so callers set this when the values
+    /// actually change.
+    pub fn set_inputs(&mut self, reason: String, target: String) {
         let mut inputs = Dict::new();
-        if let Some(page) = page {
-            inputs.insert("page".into(), Value::Str(page.into()));
-        }
-        if let Some(workspace) = workspace {
-            inputs.insert("workspace".into(), Value::Str(workspace.into()));
-        }
         inputs.insert("reason".into(), Value::Str(reason.into()));
         inputs.insert("target".into(), Value::Str(target.into()));
 
@@ -130,11 +120,9 @@ impl TypstWorld {
     /// changed.
     pub fn remove_package(&mut self, spec: &PackageSpec) -> usize {
         let before = self.files.len();
-        self.files.retain(|id, _| {
-            match id.root() {
-                VirtualRoot::Package(root) => root != spec,
-                VirtualRoot::Project => true,
-            }
+        self.files.retain(|id, _| match id.root() {
+            VirtualRoot::Package(root) => root != spec,
+            VirtualRoot::Project => true,
         });
 
         before - self.files.len()

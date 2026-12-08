@@ -1,6 +1,8 @@
+// Modified by Rocky from Typbase (Apache-2.0), commit ddc758b.
+
 //! Criterion benches for the engine hot paths.
 //!
-//! Run with `moon run engine:bench` (or `cargo bench --bench engine`). Compile
+//! Run with `cargo bench -p rocky-engine --bench engine`. Compile
 //! benches need the bundled fonts. They skip with a printed note when the
 //! font files are missing. Numbers are only comparable on the same machine
 //! and profile.
@@ -8,10 +10,10 @@
 use std::{hint::black_box, path::Path};
 
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
-use engine::{
+use flate2::{Compression, write::GzEncoder};
+use rocky_engine::{
     bindings::TypstFileId,
-    flatten::{extract_cells, flatten_document},
-    links::extract_links,
+    flatten::flatten_document,
     renderer::{
         html,
         html::items::{chunk_by_html_items, chunk_by_html_items_with_layout},
@@ -23,7 +25,6 @@ use engine::{
     source::{RenderTarget, Side, SynthLayout, find_fixes, sync_source_state},
     state::TypstState,
 };
-use flate2::{Compression, write::GzEncoder};
 use tar::{Builder, EntryType, Header};
 use typst_syntax::parse as parse_typst;
 
@@ -74,7 +75,7 @@ After.
 ";
 
 fn fonts_dir() -> std::path::PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/web/public/fonts")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages/engine/fonts")
 }
 
 fn fonts_available() -> bool {
@@ -94,7 +95,7 @@ fn state() -> TypstState {
 }
 
 fn page(state: &mut TypstState, name: &str) -> TypstFileId {
-    state.create_source_id(&format!("pages/{name}.typ"), String::from("bench"))
+    state.create_source_id(&format!("pages/{name}.typ"))
 }
 
 /// A long document: paragraph wrapping, inline math, and blank lines.
@@ -751,14 +752,6 @@ fn bench_syntax(c: &mut Criterion) {
     group.sample_size(20);
 
     for (name, text) in &cases {
-        group.bench_function(BenchmarkId::new("extract_cells", name), |b| {
-            b.iter(|| black_box(extract_cells(black_box(text)).len()));
-        });
-
-        group.bench_function(BenchmarkId::new("extract_links", name), |b| {
-            b.iter(|| black_box(extract_links(black_box(text)).len()));
-        });
-
         group.bench_function(BenchmarkId::new("flatten_document", name), |b| {
             b.iter(|| black_box(flatten_document(black_box(text)).len()));
         });

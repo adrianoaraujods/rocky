@@ -1,3 +1,5 @@
+// Modified by Rocky from Typbase (Apache-2.0), commit ddc758b.
+
 use std::{
     collections::{HashSet, VecDeque},
     hash::BuildHasher,
@@ -64,7 +66,7 @@ pub fn render_svgs_by_items_with_known(
     known: Option<&HashSet<u32, FxBuildHasher>>,
     state: &mut TypstState,
 ) -> SvgRender {
-    let line_height_ratio = state.get_space_context(id).line_height_ratio;
+    let line_height_ratio = state.config.line_height_ratio;
     let prelude = state.prelude(id, RenderTarget::Svg) + prelude + "\n";
     let mut ctx = state.render_context(id).unwrap();
 

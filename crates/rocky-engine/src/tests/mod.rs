@@ -1,7 +1,9 @@
+// Modified by Rocky from Typbase (Apache-2.0), commit ddc758b.
+
 //! Host-target test suites for the engine.
 //!
 //! These run with plain `cargo test` on the host target. Rendering tests need
-//! the bundled fonts from `apps/web/public/fonts/`. When those files are
+//! the bundled fonts from `packages/engine/fonts/`. When those files are
 //! missing (CI images without a checkout of the repo root) the render
 //! assertions skip with a printed note instead of failing.
 //!
@@ -11,7 +13,6 @@
 mod fixtures;
 mod harness;
 
-mod cells;
 mod characterize;
 mod code;
 mod equations;
@@ -29,9 +30,7 @@ mod mapper;
 mod memory;
 mod packages;
 mod partition;
-mod plugins;
 mod prefix;
-mod prelude;
 mod recovery;
 mod span_index;
 mod svgdefs;

@@ -1,3 +1,5 @@
+// Modified by Rocky from Typbase (Apache-2.0), commit ddc758b.
+
 //! Embedded code ranges are the editor's cue to set scripting in a monospaced
 //! face. They cover the whole `#...` expression, including text that has no
 //! highlight tag.
@@ -17,10 +19,13 @@ fn finds_inline_expression_and_statement() {
     let inline = text.find("#x").unwrap();
     let statement = text.find("#let y = 2").unwrap();
 
-    assert_eq!(ranges(text), vec![
-        (inline, inline + "#x".len()),
-        (statement, statement + "#let y = 2".len()),
-    ]);
+    assert_eq!(
+        ranges(text),
+        vec![
+            (inline, inline + "#x".len()),
+            (statement, statement + "#let y = 2".len()),
+        ]
+    );
 }
 
 #[test]

@@ -1,3 +1,5 @@
+// Modified by Rocky from Typbase (Apache-2.0), commit ddc758b.
+
 //! The full-document HTML render used by publishing, exports, and chat.
 //!
 //! Unlike the ranged-frames renderer in the parent module, this compiles the
@@ -99,6 +101,7 @@ impl TypstState {
 /// Compiles the render source to an HTML document, blanking offending blocks
 /// until it compiles or the divergence cap is hit. HTML output leaves this
 /// off, so it keeps upstream behavior; publishing and exports turn it on.
+#[cfg(test)]
 pub(crate) fn render_html_ctx(
     ctx: &mut RenderContext<'_>,
     blocks: &[SynthBlock],

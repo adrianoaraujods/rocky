@@ -1,3 +1,5 @@
+// Modified by Rocky from Typbase (Apache-2.0), commit ddc758b.
+
 use crate::{
     renderer::html::items::{HtmlItemKind, chunk_by_html_items},
     tests::harness,
@@ -293,11 +295,14 @@ fn embedded_page_gets_an_item() {
     }
 
     let mut state = harness::state();
-    let target = state.create_source_id("typbase/src/target.typ", String::from("test"));
+    let target = state.create_source_id("notes/target.typ");
     state.insert_source(&target, String::from("= Linked target\n"));
 
     let id = harness::page(&mut state, "html_items_embed");
-    let text = "= Embed source\n\nA paragraph.\n\n#typbase.embed(\"target\")\n";
+    // Typbase embedded through its `#typbase.embed` stdlib function. Rocky has
+    // no stdlib, so a local function of the same shape stands in for it. A
+    // bare `#include` statement does not get an item yet.
+    let text = "#let embed(path) = include path\n= Embed source\n\nA paragraph.\n\n#embed(\"/notes/target.typ\")\n";
     state.insert_source(&id, text.to_string());
 
     let render = chunk_by_html_items(&id, text, "", None, false, None, &mut state);
@@ -409,7 +414,7 @@ fn heading_weight_survives_the_host_reset() {
     // The host CSS resets h1-h6 to inherit, so the run must carry the weight.
     let mut state = harness::state();
     let id = harness::page(&mut state, "html_heading_weight");
-    state.set_document_style(&id, false);
+    state.set_document_style(false);
     let text = "= Heading\n\nBody text.\n";
     state.insert_source(&id, text.to_string());
 

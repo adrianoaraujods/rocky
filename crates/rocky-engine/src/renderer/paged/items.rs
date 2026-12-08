@@ -1,3 +1,5 @@
+// Modified by Rocky from Typbase (Apache-2.0), commit ddc758b.
+
 use std::{collections::VecDeque, ops::Range};
 
 use typst::{
@@ -37,7 +39,7 @@ pub fn chunk_by_items(
     render_target: RenderTarget,
     state: &mut TypstState,
 ) -> PagedRender {
-    let line_height_ratio = state.get_space_context(id).line_height_ratio;
+    let line_height_ratio = state.config.line_height_ratio;
     let prelude = state.prelude(id, render_target) + prelude + "\n";
     let mut ctx = state.render_context(id).unwrap();
 
@@ -152,11 +154,9 @@ pub fn chunk_by_items_with_blocks(
                 overlays = tags
                     .overlays()
                     .iter()
-                    .map(|(parent, span)| {
-                        EquationOverlay {
-                            parent: *parent,
-                            range: world.range(*span),
-                        }
+                    .map(|(parent, span)| EquationOverlay {
+                        parent: *parent,
+                        range: world.range(*span),
                     })
                     .collect();
 

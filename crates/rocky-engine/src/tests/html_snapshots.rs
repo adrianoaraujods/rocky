@@ -1,3 +1,5 @@
+// Modified by Rocky from Typbase (Apache-2.0), commit ddc758b.
+
 //! HTML item snapshots.
 //!
 //! These pin the flow-item boundaries, source mappings, rendered markup, and
@@ -45,25 +47,21 @@ fn summarize(render: HtmlItemsRender) -> RenderSummary {
         items: render
             .frames
             .into_iter()
-            .map(|frame| {
-                ItemSummary {
-                    range: [frame.range.start, frame.range.end],
-                    kind: frame.render.kind,
-                    inline: frame.render.inline,
-                    html: frame.render.html,
-                    segments: frame
-                        .render
-                        .segments
-                        .into_iter()
-                        .map(|segment| {
-                            SegmentSummary {
-                                segment: segment.segment,
-                                range: [segment.range.start, segment.range.end],
-                                exact: segment.exact,
-                            }
-                        })
-                        .collect(),
-                }
+            .map(|frame| ItemSummary {
+                range: [frame.range.start, frame.range.end],
+                kind: frame.render.kind,
+                inline: frame.render.inline,
+                html: frame.render.html,
+                segments: frame
+                    .render
+                    .segments
+                    .into_iter()
+                    .map(|segment| SegmentSummary {
+                        segment: segment.segment,
+                        range: [segment.range.start, segment.range.end],
+                        exact: segment.exact,
+                    })
+                    .collect(),
             })
             .collect(),
         fallbacks: render.fallbacks,

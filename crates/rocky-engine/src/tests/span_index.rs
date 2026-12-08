@@ -1,3 +1,5 @@
+// Modified by Rocky from Typbase (Apache-2.0), commit ddc758b.
+
 //! Span index reuse across frame walks.
 //!
 //! A caret move compiles again with the same sources, so the offsets the last
@@ -71,7 +73,7 @@ fn replacing_an_imported_file_drops_every_index() {
     context.begin_frame_walk();
     assert!(context.span_index_entries() > 0);
 
-    let imported = state.create_file_id("typbase/src/other.typ");
+    let imported = state.create_file_id("notes/other.typ");
     state.insert_source(&imported, "Another page's text.".to_string());
 
     let context = state.source_context_map.get(&id).unwrap();

@@ -1,3 +1,5 @@
+// Modified by Rocky from Typbase (Apache-2.0), commit ddc758b.
+
 //! Fonts: the family a file declares, and the typographic features the
 //! generated prelude turns on. Both feed settings the app cannot derive on its
 //! own, so they are pinned here.
@@ -147,7 +149,5 @@ fn a_covering_face_clears_the_script() {
     }]);
 
     assert!(uncovered_scripts(&book, "你").is_empty());
-    assert_eq!(uncovered_scripts(&book, "你好"), vec![String::from(
-        "Hani"
-    )]);
+    assert_eq!(uncovered_scripts(&book, "你好"), vec![String::from("Hani")]);
 }

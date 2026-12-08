@@ -1,3 +1,5 @@
+// Modified by Rocky from Typbase (Apache-2.0), commit ddc758b.
+
 // pub mod blocks;
 mod frame;
 pub mod items;
@@ -195,7 +197,7 @@ impl TypstState {
         text: &str,
         prelude: &str,
     ) -> Result<Ts<CheckResult>, JsError> {
-        let line_height_ratio = self.get_space_context(id).line_height_ratio;
+        let line_height_ratio = self.config.line_height_ratio;
         let prelude = self.prelude(id, RenderTarget::Svg) + prelude + "\n";
         let mut ctx = self.render_context(id).unwrap();
 
@@ -281,8 +283,8 @@ impl TypstState {
     }
 
     /// PDF publishing, compiled only when the `pdf` cargo feature is on.
-    /// Returns the PDF bytes plus diagnostics. The caller uploads the bytes
-    /// as a blob on `at.typbase.post`.
+    /// Returns the PDF bytes plus diagnostics. The caller saves the bytes
+    /// wherever it exports to.
     #[cfg(feature = "pdf")]
     #[wasm_bindgen(js_name = "renderPdf")]
     pub fn render_pdf(
@@ -308,19 +310,17 @@ impl TypstState {
         let (document, mut diagnostics) = compile_export_document(&mut ctx);
 
         let bytes = match document {
-            Some(document) => {
-                match pdf(&document, &PdfOptions::default()) {
-                    Ok(pdf) => Some(pdf),
-                    Err(source_diagnostics) => {
-                        diagnostics.extend(TypstDiagnostic::from_diagnostics(
-                            source_diagnostics,
-                            ctx.note,
-                            ctx.world,
-                        ));
-                        None
-                    }
+            Some(document) => match pdf(&document, &PdfOptions::default()) {
+                Ok(pdf) => Some(pdf),
+                Err(source_diagnostics) => {
+                    diagnostics.extend(TypstDiagnostic::from_diagnostics(
+                        source_diagnostics,
+                        ctx.note,
+                        ctx.world,
+                    ));
+                    None
                 }
-            }
+            },
             None => None,
         };
 
