@@ -169,9 +169,18 @@ describe("file requests", () => {
   })
 
   it("reports a file the host does not have as a diagnostic", async () => {
-    const rocky = engine({ readFile: async () => null })
+    const requests: FileRequest[] = []
+    const rocky = engine({
+      readFile: async (request) => {
+        requests.push(request)
+        return null
+      },
+    })
 
     const result = await rocky.compile(importing)
+
+    // The host is asked once per compile, not again for every retry.
+    expect(requests).toEqual([{ kind: "source", path: "/templates/lib.typ" }])
 
     expect(result.diagnostics.map((d) => d.severity)).toContain("error")
     expect(

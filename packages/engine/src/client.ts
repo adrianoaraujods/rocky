@@ -70,14 +70,22 @@ export function createEngine(port: Port, options: EngineOptions = {}): Engine {
         knownFrames: knownFrames ? [...knownFrames] : [],
       }
       let result = await call("compile", args)
+      // A file the host could not provide is asked for again by the next
+      // compile. Ask the host once per compile call, then give up on it.
+      const asked = new Set<string>()
       for (
         let round = 0;
-        result.requests.length > 0 &&
-        options.readFile &&
-        round < MAX_REQUEST_ROUNDS;
+        options.readFile && round < MAX_REQUEST_ROUNDS;
         round++
       ) {
-        await provide(result.requests)
+        const fresh = result.requests.filter((request) => {
+          const key = requestKey(request)
+          if (asked.has(key)) return false
+          asked.add(key)
+          return true
+        })
+        if (fresh.length === 0) break
+        await provide(fresh)
         result = await call("compile", args)
       }
       const { frames, defs, diagnostics }: CompileResult = result
@@ -98,4 +106,10 @@ export function createEngine(port: Port, options: EngineOptions = {}): Engine {
       port.close?.()
     },
   }
+}
+
+function requestKey(request: FileRequest): string {
+  return request.kind === "package"
+    ? `package:${request.spec}`
+    : `${request.kind}:${request.path}`
 }
