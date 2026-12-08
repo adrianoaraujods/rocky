@@ -1,0 +1,5 @@
+---
+source: packages/engine/src/tests/recovery.rs
+expression: frame.render.svg
+---
+<svg style="overflow: visible; width: 0em; height: 18em;" viewBox="0 0 1 18" width="1pt" height="18pt" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:h5="http://www.w3.org/1999/xhtml"><path fill="none" stroke="#000000" stroke-width="0" stroke-linecap="butt" stroke-linejoin="miter" stroke-miterlimit="4" d="M 0 0v 18v -18Z "/><g transform="matrix(1 0 0 -1 -10.287 13.5)"><use xlink:href="#gCFD2E215C05C6570D5B135155BF557AA" x="0" y="0" fill="#293133" fill-rule="nonzero"/></g><g transform="matrix(1 0 0 -1 -5.247 13.5)"><use xlink:href="#gB6B123EBBBC0D91753A0AF19D191683B" x="0" y="0" fill="#293133" fill-rule="nonzero"/></g><g transform="matrix(1 0 0 -1 5.247 13.5)"><use xlink:href="#gCFD2E215C05C6570D5B135155BF557AA" x="0" y="0" fill="#293133" fill-rule="nonzero"/></g></svg>

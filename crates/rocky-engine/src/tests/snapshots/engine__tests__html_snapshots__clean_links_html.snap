@@ -1,0 +1,140 @@
+---
+source: packages/engine/src/tests/html_snapshots.rs
+expression: render_html_fixture(&fixture)
+---
+{
+  "items": [
+    {
+      "range": [
+        0,
+        80
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"0\" data-tb-to=\"1\" data-tb-exact=\"true\">A</span> <span style=\"text-decoration: underline\"><a href=\"https://typbase.at\"><span style=\"color: #1f6f6b\"><span data-tb-seg=\"1\" data-tb-from=\"30\" data-tb-to=\"43\" data-tb-exact=\"true\">labelled link</span></span></a></span> <span data-tb-seg=\"2\" data-tb-from=\"45\" data-tb-to=\"56\" data-tb-exact=\"false\">and a bare</span> <span style=\"text-decoration: underline\"><a href=\"https://example.com\"><span style=\"color: #1f6f6b\">https://example.com</span></a></span> <span data-tb-seg=\"3\" data-tb-from=\"76\" data-tb-to=\"80\" data-tb-exact=\"true\">URL.</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            0,
+            1
+          ],
+          "exact": true
+        },
+        {
+          "segment": 1,
+          "range": [
+            30,
+            43
+          ],
+          "exact": true
+        },
+        {
+          "segment": 2,
+          "range": [
+            45,
+            56
+          ],
+          "exact": false
+        },
+        {
+          "segment": 3,
+          "range": [
+            76,
+            80
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        82,
+        120
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div class=\"tb-html-item\"><span style=\"display: block; text-decoration: underline; width: 100%\"><a href=\"mailto:hello@typbase.at\"><span style=\"color: #1f6f6b\"><span data-tb-seg=\"0\" data-tb-from=\"115\" data-tb-to=\"119\" data-tb-exact=\"true\">mail</span></span></a></span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            115,
+            119
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        122,
+        191
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"122\" data-tb-to=\"133\" data-tb-exact=\"true\">A link with</span> <strong><span data-tb-seg=\"1\" data-tb-from=\"135\" data-tb-to=\"139\" data-tb-exact=\"true\">bold</span></strong> <span style=\"text-decoration: underline\"><a href=\"https://example.com\"><span style=\"color: #1f6f6b\"><span data-tb-seg=\"2\" data-tb-from=\"170\" data-tb-to=\"180\" data-tb-exact=\"true\">label with</span></span> <math data-tb-seg=\"3\" data-tb-from=\"181\" data-tb-to=\"184\" data-tb-exact=\"false\" style=\"color: #1f6f6b; font-family: &quot;concrete math&quot;; font-size: 18px\"><mi data-tb-seg=\"4\" data-tb-from=\"182\" data-tb-to=\"183\" data-tb-exact=\"false\">𝑥</mi></math> <span style=\"color: #1f6f6b\"><span data-tb-seg=\"5\" data-tb-from=\"185\" data-tb-to=\"189\" data-tb-exact=\"true\">math</span></span></a></span><span data-tb-seg=\"6\" data-tb-from=\"190\" data-tb-to=\"191\" data-tb-exact=\"true\">.</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            122,
+            133
+          ],
+          "exact": true
+        },
+        {
+          "segment": 1,
+          "range": [
+            135,
+            139
+          ],
+          "exact": true
+        },
+        {
+          "segment": 2,
+          "range": [
+            170,
+            180
+          ],
+          "exact": true
+        },
+        {
+          "segment": 3,
+          "range": [
+            181,
+            184
+          ],
+          "exact": false
+        },
+        {
+          "segment": 4,
+          "range": [
+            182,
+            183
+          ],
+          "exact": false
+        },
+        {
+          "segment": 5,
+          "range": [
+            185,
+            189
+          ],
+          "exact": true
+        },
+        {
+          "segment": 6,
+          "range": [
+            190,
+            191
+          ],
+          "exact": true
+        }
+      ]
+    }
+  ],
+  "fallbacks": [],
+  "paged_fallback": null,
+  "diagnostics": []
+}

@@ -1,0 +1,30 @@
+---
+source: packages/engine/src/tests/html_snapshots.rs
+expression: render_html_fixture(&fixture)
+---
+{
+  "items": [
+    {
+      "range": [
+        83,
+        103
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"83\" data-tb-to=\"103\" data-tb-exact=\"true\">Text after comments.</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            83,
+            103
+          ],
+          "exact": true
+        }
+      ]
+    }
+  ],
+  "fallbacks": [],
+  "paged_fallback": null,
+  "diagnostics": []
+}

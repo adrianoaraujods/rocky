@@ -1,0 +1,106 @@
+---
+source: packages/engine/src/tests/html_snapshots.rs
+expression: render_html_fixture(&fixture)
+---
+{
+  "items": [
+    {
+      "range": [
+        0,
+        10
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"0\" data-tb-to=\"10\" data-tb-exact=\"true\">First line</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            0,
+            10
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        11,
+        45
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"11\" data-tb-to=\"45\" data-tb-exact=\"true\">second line of the same paragraph.</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            11,
+            45
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        47,
+        84
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"47\" data-tb-to=\"84\" data-tb-exact=\"true\">A new paragraph after one blank line.</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            47,
+            84
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        88,
+        124
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"88\" data-tb-to=\"124\" data-tb-exact=\"true\">A paragraph after three blank lines.</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            88,
+            124
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        126,
+        140
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"126\" data-tb-to=\"140\" data-tb-exact=\"true\">Trailing text.</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            126,
+            140
+          ],
+          "exact": true
+        }
+      ]
+    }
+  ],
+  "fallbacks": [],
+  "paged_fallback": null,
+  "diagnostics": []
+}

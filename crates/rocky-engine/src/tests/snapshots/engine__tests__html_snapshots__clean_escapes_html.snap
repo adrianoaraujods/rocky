@@ -1,0 +1,223 @@
+---
+source: packages/engine/src/tests/html_snapshots.rs
+expression: render_html_fixture(&fixture)
+---
+{
+  "items": [
+    {
+      "range": [
+        0,
+        39
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"0\" data-tb-to=\"7\" data-tb-exact=\"true\">Escaped</span><span data-tb-seg=\"1\" data-tb-from=\"7\" data-tb-to=\"8\" data-tb-exact=\"true\">:</span> <span data-tb-seg=\"2\" data-tb-from=\"9\" data-tb-to=\"11\" data-tb-exact=\"false\">#</span> <span data-tb-seg=\"3\" data-tb-from=\"12\" data-tb-to=\"14\" data-tb-exact=\"false\">$</span> <span data-tb-seg=\"4\" data-tb-from=\"15\" data-tb-to=\"17\" data-tb-exact=\"false\">*</span> <span data-tb-seg=\"5\" data-tb-from=\"18\" data-tb-to=\"20\" data-tb-exact=\"false\">_</span> <span data-tb-seg=\"6\" data-tb-from=\"21\" data-tb-to=\"23\" data-tb-exact=\"false\">`</span> <span data-tb-seg=\"7\" data-tb-from=\"24\" data-tb-to=\"26\" data-tb-exact=\"false\">\\</span> <span data-tb-seg=\"8\" data-tb-from=\"27\" data-tb-to=\"29\" data-tb-exact=\"false\">&lt;</span> <span data-tb-seg=\"9\" data-tb-from=\"30\" data-tb-to=\"32\" data-tb-exact=\"false\">&gt;</span> <span data-tb-seg=\"10\" data-tb-from=\"33\" data-tb-to=\"35\" data-tb-exact=\"false\">@</span> <span data-tb-seg=\"11\" data-tb-from=\"36\" data-tb-to=\"38\" data-tb-exact=\"false\">~</span><span data-tb-seg=\"12\" data-tb-from=\"38\" data-tb-to=\"39\" data-tb-exact=\"true\">.</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            0,
+            7
+          ],
+          "exact": true
+        },
+        {
+          "segment": 1,
+          "range": [
+            7,
+            8
+          ],
+          "exact": true
+        },
+        {
+          "segment": 2,
+          "range": [
+            9,
+            11
+          ],
+          "exact": false
+        },
+        {
+          "segment": 3,
+          "range": [
+            12,
+            14
+          ],
+          "exact": false
+        },
+        {
+          "segment": 4,
+          "range": [
+            15,
+            17
+          ],
+          "exact": false
+        },
+        {
+          "segment": 5,
+          "range": [
+            18,
+            20
+          ],
+          "exact": false
+        },
+        {
+          "segment": 6,
+          "range": [
+            21,
+            23
+          ],
+          "exact": false
+        },
+        {
+          "segment": 7,
+          "range": [
+            24,
+            26
+          ],
+          "exact": false
+        },
+        {
+          "segment": 8,
+          "range": [
+            27,
+            29
+          ],
+          "exact": false
+        },
+        {
+          "segment": 9,
+          "range": [
+            30,
+            32
+          ],
+          "exact": false
+        },
+        {
+          "segment": 10,
+          "range": [
+            33,
+            35
+          ],
+          "exact": false
+        },
+        {
+          "segment": 11,
+          "range": [
+            36,
+            38
+          ],
+          "exact": false
+        },
+        {
+          "segment": 12,
+          "range": [
+            38,
+            39
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        41,
+        103
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"41\" data-tb-to=\"57\" data-tb-exact=\"true\">A literal dollar</span> <span data-tb-seg=\"1\" data-tb-from=\"58\" data-tb-to=\"60\" data-tb-exact=\"false\">$</span> <span data-tb-seg=\"2\" data-tb-from=\"61\" data-tb-to=\"87\" data-tb-exact=\"true\">is not math, and a literal</span> <span data-tb-seg=\"3\" data-tb-from=\"88\" data-tb-to=\"90\" data-tb-exact=\"false\">#</span> <span data-tb-seg=\"4\" data-tb-from=\"91\" data-tb-to=\"103\" data-tb-exact=\"true\">is not code.</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            41,
+            57
+          ],
+          "exact": true
+        },
+        {
+          "segment": 1,
+          "range": [
+            58,
+            60
+          ],
+          "exact": false
+        },
+        {
+          "segment": 2,
+          "range": [
+            61,
+            87
+          ],
+          "exact": true
+        },
+        {
+          "segment": 3,
+          "range": [
+            88,
+            90
+          ],
+          "exact": false
+        },
+        {
+          "segment": 4,
+          "range": [
+            91,
+            103
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        105,
+        144
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<p><span data-tb-seg=\"0\" data-tb-from=\"105\" data-tb-to=\"141\" data-tb-exact=\"true\">A hard break at the end of this line</span><span data-tb-seg=\"1\" data-tb-from=\"141\" data-tb-to=\"142\" data-tb-exact=\"true\">:</span><br></p>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            105,
+            141
+          ],
+          "exact": true
+        },
+        {
+          "segment": 1,
+          "range": [
+            141,
+            142
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        145,
+        169
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"145\" data-tb-to=\"169\" data-tb-exact=\"true\">the paragraph continues.</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            145,
+            169
+          ],
+          "exact": true
+        }
+      ]
+    }
+  ],
+  "fallbacks": [],
+  "paged_fallback": null,
+  "diagnostics": []
+}

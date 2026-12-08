@@ -1,0 +1,46 @@
+---
+source: packages/engine/src/tests/html_snapshots.rs
+expression: render_html_fixture(&fixture)
+---
+{
+  "items": [
+    {
+      "range": [
+        45,
+        62
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"45\" data-tb-to=\"55\" data-tb-exact=\"true\">Hello from</span> <span data-tb-seg=\"1\" data-tb-from=\"57\" data-tb-to=\"61\" data-tb-exact=\"false\">typbase</span><span data-tb-seg=\"2\" data-tb-from=\"61\" data-tb-to=\"62\" data-tb-exact=\"true\">.</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            45,
+            55
+          ],
+          "exact": true
+        },
+        {
+          "segment": 1,
+          "range": [
+            57,
+            61
+          ],
+          "exact": false
+        },
+        {
+          "segment": 2,
+          "range": [
+            61,
+            62
+          ],
+          "exact": true
+        }
+      ]
+    }
+  ],
+  "fallbacks": [],
+  "paged_fallback": null,
+  "diagnostics": []
+}

@@ -1,0 +1,96 @@
+---
+source: packages/engine/src/tests/html_snapshots.rs
+expression: render_html_fixture(&fixture)
+---
+{
+  "items": [
+    {
+      "range": [
+        0,
+        73
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"0\" data-tb-to=\"41\" data-tb-exact=\"true\">A bare underscore as a math call argument</span><span data-tb-seg=\"1\" data-tb-from=\"41\" data-tb-to=\"42\" data-tb-exact=\"true\">:</span> <math data-tb-seg=\"2\" data-tb-from=\"43\" data-tb-to=\"49\" data-tb-exact=\"false\" style=\"color: #293133; font-family: &quot;concrete math&quot;; font-size: 18px\"><mi data-tb-seg=\"3\" data-tb-from=\"44\" data-tb-to=\"45\" data-tb-exact=\"false\">𝑆</mi><mrow><mo data-tb-seg=\"4\" data-tb-from=\"45\" data-tb-to=\"46\" data-tb-exact=\"true\">(</mo><mtext data-tb-seg=\"5\" data-tb-from=\"46\" data-tb-to=\"47\" data-tb-exact=\"true\" data-tb-error=\"true\">?</mtext><mo data-tb-seg=\"6\" data-tb-from=\"47\" data-tb-to=\"48\" data-tb-exact=\"true\">)</mo></mrow></math> <span data-tb-seg=\"7\" data-tb-from=\"50\" data-tb-to=\"73\" data-tb-exact=\"true\">and the line continues.</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            0,
+            41
+          ],
+          "exact": true
+        },
+        {
+          "segment": 1,
+          "range": [
+            41,
+            42
+          ],
+          "exact": true
+        },
+        {
+          "segment": 2,
+          "range": [
+            43,
+            49
+          ],
+          "exact": false
+        },
+        {
+          "segment": 3,
+          "range": [
+            44,
+            45
+          ],
+          "exact": false
+        },
+        {
+          "segment": 4,
+          "range": [
+            45,
+            46
+          ],
+          "exact": true
+        },
+        {
+          "segment": 5,
+          "range": [
+            46,
+            47
+          ],
+          "exact": true
+        },
+        {
+          "segment": 6,
+          "range": [
+            47,
+            48
+          ],
+          "exact": true
+        },
+        {
+          "segment": 7,
+          "range": [
+            50,
+            73
+          ],
+          "exact": true
+        }
+      ]
+    }
+  ],
+  "fallbacks": [],
+  "paged_fallback": null,
+  "diagnostics": [
+    {
+      "range": {
+        "start": 46,
+        "end": 47
+      },
+      "severity": "error",
+      "message": "unexpected underscore",
+      "hints": []
+    }
+  ]
+}

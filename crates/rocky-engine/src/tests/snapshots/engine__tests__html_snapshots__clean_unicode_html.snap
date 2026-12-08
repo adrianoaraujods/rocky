@@ -1,0 +1,298 @@
+---
+source: packages/engine/src/tests/html_snapshots.rs
+expression: render_html_fixture(&fixture)
+---
+{
+  "items": [
+    {
+      "range": [
+        0,
+        30
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"0\" data-tb-to=\"11\" data-tb-exact=\"true\">Héllo wörld</span> <span data-tb-seg=\"1\" data-tb-from=\"12\" data-tb-to=\"18\" data-tb-exact=\"true\">😀 and</span> <math data-tb-seg=\"2\" data-tb-from=\"19\" data-tb-to=\"24\" data-tb-exact=\"false\" style=\"color: #293133; font-family: &quot;concrete math&quot;; font-size: 18px\"><msup><mi data-tb-seg=\"3\" data-tb-from=\"20\" data-tb-to=\"21\" data-tb-exact=\"false\">𝑥</mi><mn data-tb-seg=\"4\" data-tb-from=\"22\" data-tb-to=\"23\" data-tb-exact=\"true\">2</mn></msup></math> <span data-tb-seg=\"5\" data-tb-from=\"25\" data-tb-to=\"30\" data-tb-exact=\"true\">here.</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            0,
+            11
+          ],
+          "exact": true
+        },
+        {
+          "segment": 1,
+          "range": [
+            12,
+            18
+          ],
+          "exact": true
+        },
+        {
+          "segment": 2,
+          "range": [
+            19,
+            24
+          ],
+          "exact": false
+        },
+        {
+          "segment": 3,
+          "range": [
+            20,
+            21
+          ],
+          "exact": false
+        },
+        {
+          "segment": 4,
+          "range": [
+            22,
+            23
+          ],
+          "exact": true
+        },
+        {
+          "segment": 5,
+          "range": [
+            25,
+            30
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        32,
+        59
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"32\" data-tb-to=\"35\" data-tb-exact=\"true\">CJK</span><span data-tb-seg=\"1\" data-tb-from=\"35\" data-tb-to=\"36\" data-tb-exact=\"true\">:</span> <span data-tb-seg=\"2\" data-tb-from=\"37\" data-tb-to=\"59\" data-tb-exact=\"true\">你好世界。日本語のテキスト。한국어 텍스트.</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            32,
+            35
+          ],
+          "exact": true
+        },
+        {
+          "segment": 1,
+          "range": [
+            35,
+            36
+          ],
+          "exact": true
+        },
+        {
+          "segment": 2,
+          "range": [
+            37,
+            59
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        61,
+        105
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"61\" data-tb-to=\"75\" data-tb-exact=\"true\">Emoji sequence</span><span data-tb-seg=\"1\" data-tb-from=\"75\" data-tb-to=\"76\" data-tb-exact=\"true\">:</span> <span data-tb-seg=\"2\" data-tb-from=\"77\" data-tb-to=\"99\" data-tb-exact=\"false\">👩</span><span data-tb-seg=\"3\" data-tb-from=\"77\" data-tb-to=\"99\" data-tb-exact=\"false\">‍</span><span data-tb-seg=\"4\" data-tb-from=\"77\" data-tb-to=\"99\" data-tb-exact=\"false\">👩</span><span data-tb-seg=\"5\" data-tb-from=\"77\" data-tb-to=\"99\" data-tb-exact=\"false\">‍</span><span data-tb-seg=\"6\" data-tb-from=\"77\" data-tb-to=\"99\" data-tb-exact=\"false\">👧</span><span data-tb-seg=\"7\" data-tb-from=\"77\" data-tb-to=\"99\" data-tb-exact=\"false\">‍</span><span data-tb-seg=\"8\" data-tb-from=\"77\" data-tb-to=\"99\" data-tb-exact=\"false\">👦 and a flag</span> <span data-tb-seg=\"9\" data-tb-from=\"100\" data-tb-to=\"105\" data-tb-exact=\"true\">🇳🇴.</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            61,
+            75
+          ],
+          "exact": true
+        },
+        {
+          "segment": 1,
+          "range": [
+            75,
+            76
+          ],
+          "exact": true
+        },
+        {
+          "segment": 2,
+          "range": [
+            77,
+            99
+          ],
+          "exact": false
+        },
+        {
+          "segment": 3,
+          "range": [
+            77,
+            99
+          ],
+          "exact": false
+        },
+        {
+          "segment": 4,
+          "range": [
+            77,
+            99
+          ],
+          "exact": false
+        },
+        {
+          "segment": 5,
+          "range": [
+            77,
+            99
+          ],
+          "exact": false
+        },
+        {
+          "segment": 6,
+          "range": [
+            77,
+            99
+          ],
+          "exact": false
+        },
+        {
+          "segment": 7,
+          "range": [
+            77,
+            99
+          ],
+          "exact": false
+        },
+        {
+          "segment": 8,
+          "range": [
+            77,
+            99
+          ],
+          "exact": false
+        },
+        {
+          "segment": 9,
+          "range": [
+            100,
+            105
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        107,
+        137
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"107\" data-tb-to=\"110\" data-tb-exact=\"true\">RTL</span><span data-tb-seg=\"1\" data-tb-from=\"110\" data-tb-to=\"111\" data-tb-exact=\"true\">:</span> <span data-tb-seg=\"2\" data-tb-from=\"112\" data-tb-to=\"137\" data-tb-exact=\"true\">مرحبا بالعالم. שלום עולם.</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            107,
+            110
+          ],
+          "exact": true
+        },
+        {
+          "segment": 1,
+          "range": [
+            110,
+            111
+          ],
+          "exact": true
+        },
+        {
+          "segment": 2,
+          "range": [
+            112,
+            137
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        139,
+        164
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"139\" data-tb-to=\"150\" data-tb-exact=\"true\">Astral math</span><span data-tb-seg=\"1\" data-tb-from=\"150\" data-tb-to=\"151\" data-tb-exact=\"true\">:</span> <span data-tb-seg=\"2\" data-tb-from=\"152\" data-tb-to=\"154\" data-tb-exact=\"true\">𝕏</span> <span data-tb-seg=\"3\" data-tb-from=\"155\" data-tb-to=\"156\" data-tb-exact=\"true\">+</span> <span data-tb-seg=\"4\" data-tb-from=\"157\" data-tb-to=\"159\" data-tb-exact=\"true\">𝕐</span> <span data-tb-seg=\"5\" data-tb-from=\"160\" data-tb-to=\"161\" data-tb-exact=\"true\">=</span> <span data-tb-seg=\"6\" data-tb-from=\"162\" data-tb-to=\"164\" data-tb-exact=\"true\">ℤ.</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            139,
+            150
+          ],
+          "exact": true
+        },
+        {
+          "segment": 1,
+          "range": [
+            150,
+            151
+          ],
+          "exact": true
+        },
+        {
+          "segment": 2,
+          "range": [
+            152,
+            154
+          ],
+          "exact": true
+        },
+        {
+          "segment": 3,
+          "range": [
+            155,
+            156
+          ],
+          "exact": true
+        },
+        {
+          "segment": 4,
+          "range": [
+            157,
+            159
+          ],
+          "exact": true
+        },
+        {
+          "segment": 5,
+          "range": [
+            160,
+            161
+          ],
+          "exact": true
+        },
+        {
+          "segment": 6,
+          "range": [
+            162,
+            164
+          ],
+          "exact": true
+        }
+      ]
+    }
+  ],
+  "fallbacks": [],
+  "paged_fallback": null,
+  "diagnostics": []
+}

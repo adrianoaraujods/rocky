@@ -1,0 +1,65 @@
+---
+source: packages/engine/src/tests/html_snapshots.rs
+expression: render_html_fixture(&fixture)
+---
+{
+  "items": [
+    {
+      "range": [
+        0,
+        40
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"0\" data-tb-to=\"40\" data-tb-exact=\"true\">Text before an equation at the very end.</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            0,
+            40
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        42,
+        49
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div class=\"tb-html-item\"><div class=\"typst-math-scroll\" style=\"contain: inline-size; max-width: 100%; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; padding-bottom: 0.25em; width: 100%\"><math data-tb-seg=\"0\" data-tb-from=\"42\" data-tb-to=\"49\" data-tb-exact=\"false\" display=\"block\" style=\"color: #293133; font-family: &quot;concrete math&quot;; font-size: 18px\"><msup><mi data-tb-seg=\"1\" data-tb-from=\"44\" data-tb-to=\"45\" data-tb-exact=\"false\">𝑧</mi><mn data-tb-seg=\"2\" data-tb-from=\"46\" data-tb-to=\"47\" data-tb-exact=\"true\">2</mn></msup></math></div></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            42,
+            49
+          ],
+          "exact": false
+        },
+        {
+          "segment": 1,
+          "range": [
+            44,
+            45
+          ],
+          "exact": false
+        },
+        {
+          "segment": 2,
+          "range": [
+            46,
+            47
+          ],
+          "exact": true
+        }
+      ]
+    }
+  ],
+  "fallbacks": [],
+  "paged_fallback": null,
+  "diagnostics": []
+}

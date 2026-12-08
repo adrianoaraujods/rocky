@@ -1,0 +1,308 @@
+---
+source: packages/engine/src/tests/html_snapshots.rs
+expression: render_html_fixture(&fixture)
+---
+{
+  "items": [
+    {
+      "range": [
+        0,
+        41
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"0\" data-tb-to=\"6\" data-tb-exact=\"true\">Inline</span> <code data-lang=\"typst\" style=\"background-color: #f1f4f2; border-radius: 3.6px 3.6px 3.6px 3.6px; padding-bottom: 1.44px; padding-left: 4.32px; padding-right: 4.32px; padding-top: 1.44px\"><span style=\"font-family: &quot;iosevka concrete code&quot;; font-size: 14.4px\"><span data-tb-seg=\"1\" data-tb-from=\"8\" data-tb-to=\"11\" data-tb-exact=\"true\">raw</span></span><span style=\"font-family: &quot;iosevka concrete code&quot;; font-size: 14.4px\"><span data-tb-seg=\"2\" data-tb-from=\"11\" data-tb-to=\"12\" data-tb-exact=\"true\"> </span></span><span style=\"color: #3f704e\"><span style=\"font-family: &quot;iosevka concrete code&quot;; font-size: 14.4px\"><span data-tb-seg=\"3\" data-tb-from=\"12\" data-tb-to=\"13\" data-tb-exact=\"true\">$</span></span></span><span style=\"font-family: &quot;iosevka concrete code&quot;; font-size: 14.4px\"><span data-tb-seg=\"4\" data-tb-from=\"13\" data-tb-to=\"14\" data-tb-exact=\"true\"> </span></span><span style=\"font-family: &quot;iosevka concrete code&quot;; font-size: 14.4px\"><span data-tb-seg=\"5\" data-tb-from=\"14\" data-tb-to=\"15\" data-tb-exact=\"true\">x</span></span><span style=\"font-family: &quot;iosevka concrete code&quot;; font-size: 14.4px\"><span data-tb-seg=\"6\" data-tb-from=\"15\" data-tb-to=\"16\" data-tb-exact=\"true\"> </span></span><span style=\"color: #3f704e\"><span style=\"font-family: &quot;iosevka concrete code&quot;; font-size: 14.4px\"><span data-tb-seg=\"7\" data-tb-from=\"16\" data-tb-to=\"17\" data-tb-exact=\"true\">$</span></span></span><span style=\"font-family: &quot;iosevka concrete code&quot;; font-size: 14.4px\"><span data-tb-seg=\"8\" data-tb-from=\"17\" data-tb-to=\"18\" data-tb-exact=\"true\"> </span></span><span style=\"color: #66716f\"><span style=\"font-family: &quot;iosevka concrete code&quot;; font-size: 14.4px\"><span data-tb-seg=\"9\" data-tb-from=\"18\" data-tb-to=\"29\" data-tb-exact=\"true\">// not math</span></span></span></code> <span data-tb-seg=\"10\" data-tb-from=\"31\" data-tb-to=\"41\" data-tb-exact=\"true\">stays raw.</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            0,
+            6
+          ],
+          "exact": true
+        },
+        {
+          "segment": 1,
+          "range": [
+            8,
+            11
+          ],
+          "exact": true
+        },
+        {
+          "segment": 2,
+          "range": [
+            11,
+            12
+          ],
+          "exact": true
+        },
+        {
+          "segment": 3,
+          "range": [
+            12,
+            13
+          ],
+          "exact": true
+        },
+        {
+          "segment": 4,
+          "range": [
+            13,
+            14
+          ],
+          "exact": true
+        },
+        {
+          "segment": 5,
+          "range": [
+            14,
+            15
+          ],
+          "exact": true
+        },
+        {
+          "segment": 6,
+          "range": [
+            15,
+            16
+          ],
+          "exact": true
+        },
+        {
+          "segment": 7,
+          "range": [
+            16,
+            17
+          ],
+          "exact": true
+        },
+        {
+          "segment": 8,
+          "range": [
+            17,
+            18
+          ],
+          "exact": true
+        },
+        {
+          "segment": 9,
+          "range": [
+            18,
+            29
+          ],
+          "exact": true
+        },
+        {
+          "segment": 10,
+          "range": [
+            31,
+            41
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        43,
+        97
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div class=\"tb-html-item\"><pre style=\"background-color: #f1f4f2; border: 1px solid #dbe0dd; border-radius: 7.2px 7.2px 7.2px 7.2px; padding: 14.4px; width: 100%\"><code data-lang=\"typ\"><span style=\"color: #1f6f6b\"><span style=\"font-family: &quot;iosevka concrete code&quot;; font-size: 14.4px\"><span data-tb-seg=\"0\" data-tb-from=\"50\" data-tb-to=\"51\" data-tb-exact=\"true\">#</span></span></span><span style=\"color: #1f6f6b\"><span style=\"font-family: &quot;iosevka concrete code&quot;; font-size: 14.4px\"><span data-tb-seg=\"1\" data-tb-from=\"51\" data-tb-to=\"54\" data-tb-exact=\"true\">let</span></span></span><span style=\"font-family: &quot;iosevka concrete code&quot;; font-size: 14.4px\"><span data-tb-seg=\"2\" data-tb-from=\"54\" data-tb-to=\"55\" data-tb-exact=\"true\"> </span></span><span style=\"color: #1f6f6b\"><span style=\"font-family: &quot;iosevka concrete code&quot;; font-size: 14.4px\"><span data-tb-seg=\"3\" data-tb-from=\"55\" data-tb-to=\"56\" data-tb-exact=\"true\">f</span></span></span><span style=\"font-family: &quot;iosevka concrete code&quot;; font-size: 14.4px\"><span data-tb-seg=\"4\" data-tb-from=\"56\" data-tb-to=\"57\" data-tb-exact=\"true\">(</span></span><span style=\"font-family: &quot;iosevka concrete code&quot;; font-size: 14.4px\"><span data-tb-seg=\"5\" data-tb-from=\"57\" data-tb-to=\"58\" data-tb-exact=\"true\">x</span></span><span style=\"font-family: &quot;iosevka concrete code&quot;; font-size: 14.4px\"><span data-tb-seg=\"6\" data-tb-from=\"58\" data-tb-to=\"59\" data-tb-exact=\"true\">)</span></span><span style=\"font-family: &quot;iosevka concrete code&quot;; font-size: 14.4px\"><span data-tb-seg=\"7\" data-tb-from=\"59\" data-tb-to=\"60\" data-tb-exact=\"true\"> </span></span><span style=\"color: #1f6f6b\"><span style=\"font-family: &quot;iosevka concrete code&quot;; font-size: 14.4px\"><span data-tb-seg=\"8\" data-tb-from=\"60\" data-tb-to=\"61\" data-tb-exact=\"true\">=</span></span></span><span style=\"font-family: &quot;iosevka concrete code&quot;; font-size: 14.4px\"><span data-tb-seg=\"9\" data-tb-from=\"61\" data-tb-to=\"62\" data-tb-exact=\"true\"> </span></span><span style=\"color: #3f704e\"><span style=\"font-family: &quot;iosevka concrete code&quot;; font-size: 14.4px\"><span data-tb-seg=\"10\" data-tb-from=\"62\" data-tb-to=\"63\" data-tb-exact=\"true\">$</span></span></span><span style=\"font-family: &quot;iosevka concrete code&quot;; font-size: 14.4px\"><span data-tb-seg=\"11\" data-tb-from=\"63\" data-tb-to=\"64\" data-tb-exact=\"true\"> </span></span><span style=\"font-family: &quot;iosevka concrete code&quot;; font-size: 14.4px\"><span data-tb-seg=\"12\" data-tb-from=\"64\" data-tb-to=\"65\" data-tb-exact=\"true\">x</span></span><span style=\"color: #1f6f6b\"><span style=\"font-family: &quot;iosevka concrete code&quot;; font-size: 14.4px\"><span data-tb-seg=\"13\" data-tb-from=\"65\" data-tb-to=\"66\" data-tb-exact=\"true\">^</span></span></span><span style=\"font-family: &quot;iosevka concrete code&quot;; font-size: 14.4px\"><span data-tb-seg=\"14\" data-tb-from=\"66\" data-tb-to=\"67\" data-tb-exact=\"true\">2</span></span><span style=\"font-family: &quot;iosevka concrete code&quot;; font-size: 14.4px\"><span data-tb-seg=\"15\" data-tb-from=\"67\" data-tb-to=\"68\" data-tb-exact=\"true\"> </span></span><span style=\"color: #3f704e\"><span style=\"font-family: &quot;iosevka concrete code&quot;; font-size: 14.4px\"><span data-tb-seg=\"16\" data-tb-from=\"68\" data-tb-to=\"69\" data-tb-exact=\"true\">$</span></span></span><span style=\"font-family: &quot;iosevka concrete code&quot;; font-size: 14.4px\"></span>\n<span style=\"font-family: &quot;iosevka concrete code&quot;; font-size: 14.4px\"></span><span style=\"color: #66716f\"><span style=\"font-family: &quot;iosevka concrete code&quot;; font-size: 14.4px\"><span data-tb-seg=\"17\" data-tb-from=\"70\" data-tb-to=\"82\" data-tb-exact=\"true\">// a comment</span></span></span><span style=\"font-family: &quot;iosevka concrete code&quot;; font-size: 14.4px\"></span>\n<span style=\"font-family: &quot;iosevka concrete code&quot;; font-size: 14.4px\"></span><span style=\"font-family: &quot;iosevka concrete code&quot;; font-size: 14.4px\"><span data-tb-seg=\"18\" data-tb-from=\"83\" data-tb-to=\"84\" data-tb-exact=\"true\">\"</span></span><span style=\"font-family: &quot;iosevka concrete code&quot;; font-size: 14.4px\"><span data-tb-seg=\"19\" data-tb-from=\"84\" data-tb-to=\"92\" data-tb-exact=\"true\">a string</span></span><span style=\"font-family: &quot;iosevka concrete code&quot;; font-size: 14.4px\"><span data-tb-seg=\"20\" data-tb-from=\"92\" data-tb-to=\"93\" data-tb-exact=\"true\">\"</span></span></code></pre></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            50,
+            51
+          ],
+          "exact": true
+        },
+        {
+          "segment": 1,
+          "range": [
+            51,
+            54
+          ],
+          "exact": true
+        },
+        {
+          "segment": 2,
+          "range": [
+            54,
+            55
+          ],
+          "exact": true
+        },
+        {
+          "segment": 3,
+          "range": [
+            55,
+            56
+          ],
+          "exact": true
+        },
+        {
+          "segment": 4,
+          "range": [
+            56,
+            57
+          ],
+          "exact": true
+        },
+        {
+          "segment": 5,
+          "range": [
+            57,
+            58
+          ],
+          "exact": true
+        },
+        {
+          "segment": 6,
+          "range": [
+            58,
+            59
+          ],
+          "exact": true
+        },
+        {
+          "segment": 7,
+          "range": [
+            59,
+            60
+          ],
+          "exact": true
+        },
+        {
+          "segment": 8,
+          "range": [
+            60,
+            61
+          ],
+          "exact": true
+        },
+        {
+          "segment": 9,
+          "range": [
+            61,
+            62
+          ],
+          "exact": true
+        },
+        {
+          "segment": 10,
+          "range": [
+            62,
+            63
+          ],
+          "exact": true
+        },
+        {
+          "segment": 11,
+          "range": [
+            63,
+            64
+          ],
+          "exact": true
+        },
+        {
+          "segment": 12,
+          "range": [
+            64,
+            65
+          ],
+          "exact": true
+        },
+        {
+          "segment": 13,
+          "range": [
+            65,
+            66
+          ],
+          "exact": true
+        },
+        {
+          "segment": 14,
+          "range": [
+            66,
+            67
+          ],
+          "exact": true
+        },
+        {
+          "segment": 15,
+          "range": [
+            67,
+            68
+          ],
+          "exact": true
+        },
+        {
+          "segment": 16,
+          "range": [
+            68,
+            69
+          ],
+          "exact": true
+        },
+        {
+          "segment": 17,
+          "range": [
+            70,
+            82
+          ],
+          "exact": true
+        },
+        {
+          "segment": 18,
+          "range": [
+            83,
+            84
+          ],
+          "exact": true
+        },
+        {
+          "segment": 19,
+          "range": [
+            84,
+            92
+          ],
+          "exact": true
+        },
+        {
+          "segment": 20,
+          "range": [
+            92,
+            93
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        99,
+        115
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"99\" data-tb-to=\"115\" data-tb-exact=\"true\">After the block.</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            99,
+            115
+          ],
+          "exact": true
+        }
+      ]
+    }
+  ],
+  "fallbacks": [],
+  "paged_fallback": null,
+  "diagnostics": []
+}

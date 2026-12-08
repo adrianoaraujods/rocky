@@ -1,0 +1,97 @@
+---
+source: packages/engine/src/tests/html_snapshots.rs
+expression: render_html_fixture(&fixture)
+---
+{
+  "items": [
+    {
+      "range": [
+        0,
+        27
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><math data-tb-seg=\"0\" data-tb-from=\"0\" data-tb-to=\"5\" data-tb-exact=\"false\" style=\"color: #293133; font-family: &quot;concrete math&quot;; font-size: 18px\"><msup><mi data-tb-seg=\"1\" data-tb-from=\"1\" data-tb-to=\"2\" data-tb-exact=\"false\">𝑥</mi><mn data-tb-seg=\"2\" data-tb-from=\"3\" data-tb-to=\"4\" data-tb-exact=\"true\">2</mn></msup></math> <span data-tb-seg=\"3\" data-tb-from=\"6\" data-tb-to=\"27\" data-tb-exact=\"true\">starts the paragraph.</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            0,
+            5
+          ],
+          "exact": false
+        },
+        {
+          "segment": 1,
+          "range": [
+            1,
+            2
+          ],
+          "exact": false
+        },
+        {
+          "segment": 2,
+          "range": [
+            3,
+            4
+          ],
+          "exact": true
+        },
+        {
+          "segment": 3,
+          "range": [
+            6,
+            27
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        29,
+        65
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"29\" data-tb-to=\"60\" data-tb-exact=\"true\">Trailing paragraph with a final</span> <math data-tb-seg=\"1\" data-tb-from=\"61\" data-tb-to=\"64\" data-tb-exact=\"false\" style=\"color: #293133; font-family: &quot;concrete math&quot;; font-size: 18px\"><mi data-tb-seg=\"2\" data-tb-from=\"62\" data-tb-to=\"63\" data-tb-exact=\"false\">𝑦</mi></math><span data-tb-seg=\"3\" data-tb-from=\"64\" data-tb-to=\"65\" data-tb-exact=\"true\">.</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            29,
+            60
+          ],
+          "exact": true
+        },
+        {
+          "segment": 1,
+          "range": [
+            61,
+            64
+          ],
+          "exact": false
+        },
+        {
+          "segment": 2,
+          "range": [
+            62,
+            63
+          ],
+          "exact": false
+        },
+        {
+          "segment": 3,
+          "range": [
+            64,
+            65
+          ],
+          "exact": true
+        }
+      ]
+    }
+  ],
+  "fallbacks": [],
+  "paged_fallback": null,
+  "diagnostics": []
+}
