@@ -66,11 +66,12 @@ not tolerated; enforcement is the maintainer's, via the issues address.
 
 ## License
 
-Rocky is **GNU Affero GPL v3.0 or later** (see [LICENSE](LICENSE)). The Affero (network
-copyleft) clause was chosen deliberately because the whole app is a server: anyone who
-runs a *modified* Rocky server as a hosted service must offer those modifications to
-their users. This is a "no open-washing" stance — the contract (the on-disk Markdown
-format and docs) is meant to be open too, but the running product stays free. Your
-contributions are accepted under the same terms.
+Rocky is **GNU Affero GPL v3.0 or later** (see [LICENSE](LICENSE)). The aim is that
+Rocky stays free, and that improvements flow back instead of disappearing into closed
+forks. Anyone may use, modify and even sell Rocky, but anyone who distributes a modified
+Rocky, or runs a modified Rocky server for other people, must publish their changes under
+the same license. That keeps every fork's code available to the project. The reasoning and
+the alternatives we weighed are in [ADR-0023](docs/adr/0023-keep-agpl-3.0-or-later.md).
+Your contributions are accepted under the same terms.
 
 By opening a pull request you agree to contribute under this license and the DCO.
