@@ -12,6 +12,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@rocky/engine": "workspace:*",
     "@rocky/ui": "workspace:*",
     "lucide-react": "1.89.0"
   },
