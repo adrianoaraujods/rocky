@@ -1,0 +1,837 @@
+/*
+ * Styles for the DOM @typbase/codemirror emits: rendered frames, Typst token
+ * classes, and notebook cells.
+ *
+ * Import once, before the host's own stylesheet:
+ *
+ *   import "@typbase/codemirror/theme.css";
+ *
+ * Editor chrome (cursor, selection, gutters, panels, tooltips) comes from the
+ * `typstTheme` extension instead. CodeMirror mounts its base theme at runtime,
+ * after a static stylesheet, so only a theme module replaces those rules
+ * reliably.
+ *
+ * Rules read `--typst-*` properties from the block below. Override the block to
+ * restyle; the selectors stay as they are.
+ */
+
+:root {
+  --typst-font-text: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --typst-font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --typst-font-math: "Latin Modern Math", math;
+  --typst-font-size: 1rem;
+  --typst-font-features: normal;
+  /* Material Symbols Rounded ligatures, used by notebook rails. */
+  --typst-icon-font: "Material Symbols Rounded";
+
+  --typst-color-text: #293133;
+  --typst-color-text-secondary: #66716f;
+  --typst-color-surface: #f9f9f8;
+  --typst-color-surface-2: #f1f3f2;
+  --typst-color-surface-3: #e7eae8;
+  --typst-color-border: #dbe0dd;
+  --typst-color-border-strong: #c6ccc8;
+  --typst-color-accent: #1f6f6b;
+  --typst-color-accent-soft: color-mix(
+    in srgb,
+    var(--typst-color-accent) 12%,
+    var(--typst-color-surface)
+  );
+  --typst-color-danger: #b3443e;
+  --typst-color-warning: #85600e;
+  --typst-color-ok: #3f704e;
+  --typst-color-focus-ring: color-mix(in srgb, var(--typst-color-accent) 55%, transparent);
+  --typst-color-red: #b3443e;
+  --typst-color-yellow: #85600e;
+  --typst-color-green: #3f704e;
+  --typst-color-cyan: #2d7582;
+  --typst-color-violet: #6b538f;
+
+  --typst-space-0-5: 0.125rem;
+  --typst-space-1: 0.25rem;
+  --typst-space-1-5: 0.375rem;
+  --typst-space-2: 0.5rem;
+  --typst-space-2-5: 0.625rem;
+  --typst-space-3: 0.75rem;
+  --typst-space-4: 1rem;
+  --typst-space-8: 2rem;
+
+  --typst-text-xs: 0.75rem;
+  --typst-text-sm: 0.8125rem;
+  --typst-text-md: 0.875rem;
+  --typst-text-lg: 1rem;
+
+  --typst-leading-none: 1;
+  --typst-leading-tight: 1.25;
+  --typst-leading-normal: 1.4;
+
+  --typst-radius-xs: 0.25rem;
+  --typst-radius-sm: 0.375rem;
+  --typst-radius-md: 0.5rem;
+  --typst-radius-full: 999px;
+
+  --typst-motion-fast: 120ms cubic-bezier(0.22, 1, 0.36, 1);
+
+  --typst-z-menu: 90;
+  --typst-z-tooltip: 100;
+}
+
+/* A compiled frame. The engine sets --render-w and --render-h from the SVG
+   viewBox, and the container stays max-width: 100% so CodeMirror's flex layout
+   does not widen with the render. */
+.typst-render {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  overflow: visible;
+  vertical-align: top;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+/* A block-level SVG anchors at the container's top. Inline, it sits on the
+   container's text baseline, so a frame shorter than the line box is pushed
+   down and overflows the bottom. The pinned size also keeps the render from
+   scaling down while the pane is narrower than what it was compiled for. */
+.typst-render svg {
+  display: block;
+  width: var(--render-w) !important;
+  height: var(--render-h) !important;
+  max-width: none !important;
+}
+
+.cm-content[contenteditable="true"] .typst-render {
+  border-radius: var(--typst-radius-xs);
+  transition: background-color var(--typst-motion-fast);
+}
+
+.cm-content[contenteditable="true"] .typst-render:hover {
+  background-color: color-mix(in srgb, var(--typst-color-accent) 8%, transparent);
+}
+
+.cm-content[contenteditable="true"] .typst-render svg {
+  cursor: text;
+}
+
+.typst-html,
+.typst-html * {
+  box-sizing: border-box;
+}
+
+.typst-html {
+  font-family: var(--typst-font-text);
+  font-size: var(--typst-font-size);
+  line-height: var(--typst-leading-normal);
+  color: var(--typst-color-text);
+  overflow-wrap: break-word;
+}
+
+.cm-editor .cm-content {
+  padding-right: var(--typst-space-3) !important;
+}
+
+.cm-content[contenteditable="true"] .typst-html {
+  user-select: none;
+  cursor: text;
+}
+
+/* CodeMirror hides native selection only inside .cm-line. HTML block widgets
+   are direct children of .cm-content, so a source selection set by page find
+   would paint over rendered math in the browser's default blue. */
+.cm-content .typst-html::selection,
+.cm-content .typst-html ::selection {
+  background-color: transparent !important;
+  color: inherit !important;
+}
+
+.typst-html .typst-html-find-mark {
+  background-color: color-mix(in srgb, var(--typst-color-accent) 24%, transparent);
+  border-radius: 2px;
+}
+
+.typst-html .typst-html-find-mark--active {
+  background-color: color-mix(in srgb, var(--typst-color-accent) 46%, transparent);
+}
+
+.typst-render.typst-html {
+  display: block;
+  max-width: 100%;
+  overflow: visible;
+}
+
+.typst-html--frame {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  contain: inline-size;
+  overflow: visible;
+}
+
+.typst-html--frame svg {
+  width: var(--render-w, 100%) !important;
+  max-width: none !important;
+  height: var(--render-h, auto) !important;
+}
+
+.cm-content .typst-html--frame {
+  min-height: var(--render-h, 0);
+}
+
+.typst-html
+  :where(
+    p,
+    h1,
+    h2,
+    h3,
+    h4,
+    h5,
+    h6,
+    ul,
+    ol,
+    dl,
+    dt,
+    dd,
+    pre,
+    blockquote,
+    figure,
+    table,
+    math[display="block"]
+  ) {
+  margin-block: 0;
+}
+
+.typst-html :where(h1, h2, h3, h4, h5, h6) {
+  font-size: inherit;
+  font-weight: inherit;
+  line-height: inherit;
+  color: inherit;
+}
+
+.typst-html :where(ul, ol) {
+  padding-inline-start: 1.5em;
+}
+
+.typst-html :where(blockquote, figure, dl, dd) {
+  margin-inline: 0;
+}
+
+.typst-html :where(dd) {
+  margin-inline-start: 1em;
+}
+
+.typst-html :where(th) {
+  font-weight: inherit;
+  text-align: inherit;
+}
+
+.typst-html :where(hr) {
+  border: 0;
+  border-top: 1px solid var(--typst-color-border);
+}
+
+.typst-html :where(sub, sup) {
+  line-height: 0;
+}
+
+.typst-html :where(mark) {
+  color: inherit;
+}
+
+.typst-html :where(caption, figcaption) {
+  text-align: inherit;
+}
+
+.typst-html :where(ul.tb-html-list, ol.tb-html-list, dl.tb-html-list) {
+  margin: 0;
+  padding-inline-start: 1.2em;
+}
+
+.typst-html :where(dl.tb-html-list) {
+  padding-inline-start: 0;
+}
+
+.typst-html :where(table) {
+  border-collapse: collapse;
+}
+
+.typst-html--decorated :where(th, td) {
+  border: 1px solid var(--typst-color-border);
+  padding: 0.25em 0.5em;
+}
+
+.typst-html--decorated :where(pre) {
+  background: var(--typst-color-surface-2);
+  border: 1px solid var(--typst-color-border);
+  border-radius: var(--typst-radius-sm);
+  padding: 0.9em;
+  overflow: auto;
+  font-family: var(--typst-font-mono);
+}
+
+.typst-html :where(code) {
+  font-family: var(--typst-font-mono);
+}
+
+.typst-html--decorated :where(blockquote) {
+  border-inline-start: 3px solid var(--typst-color-accent);
+  padding-inline-start: 1em;
+  color: var(--typst-color-text-secondary);
+}
+
+.typst-html--decorated :where(a) {
+  color: var(--typst-color-accent);
+}
+
+.typst-html :where(math) {
+  font-family: var(--typst-font-math, var(--typst-font-text));
+}
+
+.typst-html :where(img, svg) {
+  max-width: 100%;
+}
+
+.cm-editor .cm-content .cm-lintRange,
+.typst-html-lint {
+  background-image: none;
+  padding-bottom: 0;
+  text-decoration-line: underline;
+  text-decoration-style: wavy;
+  text-decoration-skip-ink: none;
+  text-underline-offset: 0.15em;
+}
+
+.cm-editor .cm-content .cm-lintRange,
+.typst-html-lint {
+  text-decoration-color: var(--typst-color-text-secondary);
+}
+
+.cm-editor .cm-content .cm-lintRange-error,
+.typst-html-lint--error {
+  text-decoration-color: var(--typst-color-danger);
+}
+
+.cm-editor .cm-content .cm-lintRange-warning,
+.typst-html-lint--warning {
+  text-decoration-color: var(--typst-color-warning);
+}
+
+.cm-editor .cm-content .cm-lintRange-info,
+.typst-html-lint--info {
+  text-decoration-color: var(--typst-color-text-secondary);
+}
+
+.cm-editor .cm-content .cm-lintRange-hint,
+.typst-html-lint--hint {
+  text-decoration-color: var(--typst-color-info);
+}
+
+.typst-html [data-tb-error] {
+  color: var(--typst-color-danger);
+}
+
+.typst-html .tb-html-item {
+  display: flow-root;
+}
+
+.typst-popup-render.typst-html {
+  min-width: 0;
+  max-width: min(70vw, 48rem);
+  overflow: auto;
+}
+
+/* Equation popup rendered above the caret. The inner div is positioned by the
+   tooltip code and translated by the equation's x offset. */
+.typst-popup-render {
+  padding: var(--typst-space-4);
+  max-height: min(70vh, 32rem);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.typst-popup-render div {
+  position: relative;
+}
+
+.typst-popup-render svg {
+  width: 100% !important;
+  height: 100% !important;
+}
+
+/* Hints under a diagnostic message. */
+.typst-hints {
+  margin: var(--typst-space-1) 0 0;
+  padding-inline-start: var(--typst-space-4);
+  color: var(--typst-color-text-secondary);
+  font-size: var(--typst-text-sm);
+}
+
+/* Typst tokens from the engine highlighter and the static fallback. */
+.typ-comment {
+  color: var(--typst-color-text-secondary);
+}
+
+.typ-punct,
+.typ-escape {
+  color: var(--typst-color-text-secondary);
+}
+
+.typ-strong {
+  font-weight: bold;
+}
+
+.typ-emph {
+  font-style: italic;
+}
+
+.typ-link {
+  color: var(--typst-color-accent);
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+
+.typ-raw {
+  color: var(--typst-color-text-secondary);
+  font-size: 0.875em;
+}
+
+/* Source in code, math, and raw blocks gets the code face even though the
+   editor's prose uses the text font. The `typ-code` and `typ-equation` marks
+   cover the whole span, so text without a token class follows too. */
+.typ-raw,
+.typ-code,
+.typ-equation,
+.typ-math-delim,
+.typ-math-op,
+.typ-math-group {
+  font-family: var(--typst-font-mono);
+}
+
+.typ-label,
+.typ-ref {
+  color: color-mix(in srgb, var(--typst-color-accent) 70%, var(--typst-color-text));
+}
+
+.typ-heading {
+  color: var(--typst-color-text);
+}
+
+/* Sizes match the engine's heading ratios, so a heading does not change size
+   when it switches between source and render. */
+.typ-heading-level-1 {
+  color: var(--typst-color-accent);
+  font-size: 2em;
+  font-weight: 400;
+}
+
+.typ-heading-level-2 {
+  color: var(--typst-color-violet);
+  font-size: 1.75em;
+  font-weight: 400;
+}
+
+.typ-heading-level-3 {
+  color: var(--typst-color-cyan);
+  font-size: 1.5em;
+  font-weight: 400;
+}
+
+.typ-heading-level-4 {
+  color: var(--typst-color-green);
+  font-size: 1.375em;
+  font-weight: 400;
+}
+
+.typ-heading-level-5 {
+  color: var(--typst-color-yellow);
+  font-size: 1em;
+  font-weight: 500;
+}
+
+.typ-heading-level-6 {
+  color: var(--typst-color-red);
+  font-size: 0.875em;
+  font-weight: 500;
+}
+
+.typ-marker {
+  color: var(--typst-color-text-secondary);
+  font-weight: bold;
+}
+
+.typ-term {
+  font-weight: bold;
+}
+
+.typ-equation {
+  font-style: normal;
+}
+
+.typ-math-var {
+  font-style: italic;
+}
+
+.typ-math-delim {
+  color: var(--typst-color-text-secondary);
+}
+
+.typ-math-op,
+.typ-op {
+  color: var(--typst-color-danger);
+}
+
+.typ-key {
+  color: var(--typst-color-accent);
+}
+
+.typ-num,
+.typ-str {
+  color: var(--typst-color-warning);
+}
+
+.typ-func {
+  color: color-mix(in srgb, var(--typst-color-accent) 70%, var(--typst-color-text));
+}
+
+.typ-pol {
+  color: var(--typst-color-text);
+}
+
+.typ-error {
+  color: var(--typst-color-danger);
+}
+
+.tb-cell-rail {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--typst-space-1);
+  width: auto;
+  min-height: 1.6rem;
+  margin-right: var(--typst-space-1);
+  color: var(--typst-color-text-secondary);
+  font-size: var(--typst-text-xs);
+  line-height: 1;
+  user-select: none;
+  vertical-align: middle;
+  opacity: 0.75;
+  transition: opacity var(--typst-motion-fast);
+}
+
+@media (hover: none) {
+  .tb-cell-rail {
+    opacity: 0.9;
+  }
+}
+
+.tb-cell-rail:hover,
+.tb-cell-rail:focus-within,
+.tb-cell-rail--active {
+  opacity: 1;
+}
+
+.tb-cell-number {
+  flex: none;
+  min-width: 1.25rem;
+  color: var(--typst-color-text-secondary);
+  font-family: var(--typst-font-mono);
+  font-size: var(--typst-text-xs);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.tb-cell-rail--active .tb-cell-number {
+  color: var(--typst-color-accent);
+}
+
+.tb-cell-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--typst-space-1);
+  min-width: 0;
+  max-width: min(18rem, 60vw);
+  padding: var(--typst-space-0-5) var(--typst-space-1-5);
+  color: inherit;
+  font: inherit;
+  white-space: nowrap;
+  background: transparent;
+  border: none;
+  border-radius: var(--typst-radius-sm);
+  cursor: pointer;
+  transition:
+    color var(--typst-motion-fast),
+    background-color var(--typst-motion-fast);
+}
+
+.tb-cell-chip:hover {
+  background: var(--typst-color-surface-2);
+}
+
+.tb-cell-chip[aria-expanded="true"] {
+  background: var(--typst-color-surface-3);
+}
+
+.tb-cell-chip:focus-visible {
+  outline: 2px solid var(--typst-color-accent);
+  outline-offset: 1px;
+}
+
+.tb-cell-rail--active .tb-cell-chip {
+  color: var(--typst-color-accent);
+  background: var(--typst-color-accent-soft);
+}
+
+.tb-cell-kind {
+  flex: none;
+}
+
+.tb-cell-name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--typst-color-text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tb-cell-name::before {
+  content: "·";
+  margin-right: var(--typst-space-1);
+}
+
+.tb-cell-rail--active .tb-cell-name {
+  color: inherit;
+}
+
+.tb-cell-chevron {
+  flex: none;
+  color: var(--typst-color-text-secondary);
+}
+
+.tb-cell-rail--active .tb-cell-chevron {
+  color: inherit;
+}
+
+.tb-cell-held {
+  flex: none;
+  padding: var(--typst-space-0-5) var(--typst-space-1-5);
+  color: var(--typst-color-warning);
+  font-size: var(--typst-text-xs);
+  white-space: nowrap;
+  background: color-mix(in srgb, var(--typst-color-warning) 12%, transparent);
+  border-radius: var(--typst-radius-full);
+}
+
+.tb-cell-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  padding: 0;
+  border: none;
+  border-radius: var(--typst-radius-sm);
+  background: transparent;
+  color: inherit;
+  font-size: var(--typst-text-xs);
+  cursor: pointer;
+  transition:
+    color var(--typst-motion-fast),
+    background-color var(--typst-motion-fast);
+}
+
+.tb-cell-btn:hover {
+  color: var(--typst-color-text);
+  background: var(--typst-color-surface-2);
+}
+
+.tb-cell-btn:focus-visible {
+  outline: 2px solid var(--typst-color-accent);
+  outline-offset: 1px;
+}
+
+.tb-cell-attribute {
+  color: var(--typst-color-text-secondary);
+  font-family: var(--typst-font-mono);
+  font-size: var(--typst-text-md);
+}
+
+.tb-cell-separator {
+  height: calc(var(--typst-space-3) + var(--typst-space-2));
+  margin-right: var(--typst-space-3);
+  border-top: 1px solid var(--typst-color-border);
+}
+
+.tb-cell-output {
+  margin: 0;
+  padding: var(--typst-space-1) 0 var(--typst-space-3);
+  /* border-left: 2px solid var(--typst-color-border); */
+}
+
+.tb-cell-output--cleared,
+.tb-cell-output--empty {
+  display: none;
+}
+
+.tb-cell-output--offscreen {
+  height: 0;
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+
+.tb-cell-output-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--typst-space-1);
+}
+
+.tb-cell-frame {
+  overflow: hidden;
+}
+
+.tb-cell-frame .typst-render {
+  cursor: text;
+}
+
+.tb-cell-empty {
+  font-size: var(--typst-text-xs);
+  font-style: italic;
+  color: var(--typst-color-text-secondary);
+}
+
+.tb-cell-stale {
+  display: flex;
+  align-items: center;
+  gap: var(--typst-space-1);
+  margin-top: var(--typst-space-1);
+  font-size: var(--typst-text-xs);
+  color: var(--typst-color-text-secondary);
+}
+
+.tb-cell-diagnostics {
+  display: flex;
+  flex-direction: column;
+  gap: var(--typst-space-1);
+  padding: var(--typst-space-1) 0 var(--typst-space-2);
+}
+
+.tb-cell-diagnostic {
+  padding: var(--typst-space-1-5) var(--typst-space-2);
+  font-size: var(--typst-text-sm);
+  color: var(--typst-color-danger);
+  background: color-mix(in srgb, var(--typst-color-danger) 8%, transparent);
+  border-radius: var(--typst-radius-sm);
+  white-space: pre-wrap;
+}
+
+.tb-cell-diagnostic--warning {
+  color: var(--typst-color-warning);
+  background: color-mix(in srgb, var(--typst-color-warning) 8%, transparent);
+}
+
+.tb-cell-diagnostic--info {
+  color: var(--typst-color-accent);
+  background: color-mix(in srgb, var(--typst-color-accent) 8%, transparent);
+}
+
+.tb-cell-diagnostic--hint {
+  color: var(--typst-color-text-secondary);
+  background: var(--typst-color-surface-2);
+}
+
+.tb-cell-diagnostic ul {
+  margin: var(--typst-space-1) 0 0;
+  padding-left: var(--typst-space-4);
+  color: var(--typst-color-text-secondary);
+}
+
+.tb-cell-menu {
+  display: flex;
+  flex-direction: column;
+  gap: var(--typst-space-0-5);
+  min-width: 10rem;
+  max-width: calc(100vw - var(--typst-space-4));
+  max-height: calc(100dvh - var(--typst-space-8));
+  padding: var(--typst-space-1);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  color: var(--typst-color-text);
+  font-family: var(--typst-font-text);
+  font-size: var(--typst-text-md);
+  background: var(--typst-color-surface);
+  border: 1px solid var(--typst-color-border);
+  border-radius: var(--typst-radius-md);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.12);
+  z-index: var(--typst-z-menu);
+}
+
+.tb-cell-menu .menu__separator {
+  height: 1px;
+  margin: var(--typst-space-0-5) 0;
+  background: var(--typst-color-border);
+}
+
+.tb-cell-menu-check {
+  margin-left: auto;
+  color: var(--typst-color-accent);
+}
+
+.tb-cell-menu .menu__danger {
+  color: var(--typst-color-danger);
+}
+
+.tb-cell-menu .menu__danger:hover {
+  background: color-mix(in srgb, var(--typst-color-danger) 12%, transparent);
+}
+
+.tb-cell-menu :where(.menu__item) {
+  display: flex;
+  align-items: center;
+  gap: var(--typst-space-2);
+  width: 100%;
+  padding: var(--typst-space-2);
+  font: inherit;
+  text-align: left;
+  color: inherit;
+  background: transparent;
+  border: none;
+  border-radius: var(--typst-radius-sm);
+  cursor: pointer;
+}
+
+.tb-cell-menu :where(.menu__item):hover,
+.tb-cell-menu :where(.menu__item):focus-visible {
+  background: var(--typst-color-surface-2);
+  outline: none;
+}
+
+/* Icons are Material Symbols ligatures. Scaling to the rail's inline size keeps
+   the glyph on the text baseline. */
+.tb-cell-rail .material-symbols-rounded,
+.tb-cell-menu .material-symbols-rounded {
+  display: inline-block;
+  font-family: var(--typst-icon-font);
+  font-weight: normal;
+  font-style: normal;
+  line-height: 1;
+  letter-spacing: normal;
+  text-transform: none;
+  white-space: nowrap;
+  word-wrap: normal;
+  direction: ltr;
+  font-feature-settings: "liga";
+  -webkit-font-feature-settings: "liga";
+  -webkit-font-smoothing: antialiased;
+}
+
+/* The package's gutter handles block-widget markers; the built-in lint gutter
+   remains for its marker theme and tooltip state but has no visible column. */
+.cm-gutters .cm-gutter-lint:not(.typst-lint-gutter) {
+  display: none !important;
+}
+
+::highlight(typst-find-editor) {
+  background-color: color-mix(in srgb, var(--typst-color-accent) 24%, transparent);
+}
+
+::highlight(typst-find-editor-active) {
+  background-color: color-mix(in srgb, var(--typst-color-accent) 46%, transparent);
+}
