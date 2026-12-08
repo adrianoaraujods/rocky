@@ -13,3 +13,16 @@ Default vocabulary: needs-triage, needs-info, ready-for-agent, ready-for-human, 
 ### Domain docs
 
 Single-context layout: one `CONTEXT.md` plus `docs/adr/` at the repo root. See `docs/agents/domain.md`.
+
+## Checks
+
+Run these before opening a PR; CI (`.github/workflows/ci.yml`) runs the same on every PR.
+
+- `pnpm install`, then `pnpm build` builds the workspace.
+- `pnpm lint`: Oxlint with `@shadcn/lint`, the only TS linter. Fix every error. It also enforces that `packages/app` and `packages/ui` never import Tauri or touch browser storage.
+- `pnpm format` / `pnpm format:check`: Biome, formatter only (its linter is off).
+- `pnpm typecheck` and `pnpm test` (Vitest).
+- `pnpm test:e2e`: Playwright against the web build in Chromium and Firefox (`pnpm --filter @rocky/web exec playwright install chromium firefox` once).
+- `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`.
+
+Versions are pinned exactly (npm packages, `rust-toolchain.toml`, `.node-version`); upgrades are deliberate commits.
