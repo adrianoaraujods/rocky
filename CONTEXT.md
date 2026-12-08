@@ -23,7 +23,7 @@ The one physical location of a note's file inside the vault. Every note has exac
 _Avoid_: Canonical position, original location, first clone
 
 **Clone**:
-A note that appears in more than one place in the tree: its home plus zero or more clone positions. A clone is not a copy: one identity, one file. Clone positions exist only in the tree overlay. _How a note declares them in Typst is open (was `parent:` frontmatter)._
+A note that appears in more than one place in the tree: its home plus zero or more clone positions. A clone is not a copy: one identity, one file. Clone positions exist only in the tree overlay; a note declares them in its `parents` property.
 _Avoid_: Symlink, copy, duplicate
 
 **Tree overlay**:
@@ -50,15 +50,58 @@ _Avoid_: Global setting
 The rendered output of one top-level block of a note, with the source byte range it came from. Live preview shows frames for every block except the one the cursor is in, which shows source (Typbase's model).
 _Avoid_: Widget (a widget is the editor's container for a frame)
 
-## Under review (Markdown-era terms)
+**Snippet**:
+A user-written CSS file stored in the vault and switched on or off per vault. An enabled snippet styles the whole app: chrome, editor and the box around each frame, but not the typesetting inside a frame, which Typst controls.
+_Avoid_: Theme (a theme is a packaged look; a snippet is the user's own CSS), stylesheet
 
-These concepts were defined around Markdown syntax. Whether and how each survives in Typst is an open question in ADR-0013. Definitions are in the archived glossary.
+**Note class**:
+A CSS class a note declares in its own properties. It is applied only while that note is shown, so snippets can style individual notes.
+_Avoid_: cssclass (the Obsidian key name), tag
 
-- **Title**, **Alias**, **Attribute**, **Reserved property**: were YAML frontmatter keys. Typst has no frontmatter.
-- **Tag**: was a note with `tag: true`, tagged by a wikilink.
-- **Wikilink**, **Path link**, **Heading id**: were `[[Name]]`, `[[path]]` and `## Heading [#id]` syntax.
-- **Folder note**: was `X/X.md`; likely `X/X.typ`.
+**Properties**:
+A note's YAML header, written at the very top of the file between `/*---` and `---*/` so the file stays valid Typst. The app shows it as a properties panel, not as source.
+_Avoid_: Frontmatter (implies bare `---`, which is not valid Typst), metadata
+
+**Reserved property**:
+A property key Rocky gives meaning to: `title`, `aliases`, `parents`, `cssclasses`, `tags`. Every other key is a free-form attribute.
+_Avoid_: System property
+
+**Title**:
+Display text for a note, from its `title` property; the note name when absent.
+_Avoid_: Name (the name is the identity)
+
+**Alias**:
+An extra name, from the `aliases` property, that note links also resolve to.
+
+**Attribute**:
+Any non-reserved property: a free-form key and value on a note.
+_Avoid_: Field, label (a label is Typst's `<name>` syntax)
+
+**Tag**:
+A plain string listed in a note's `tags` property.
+_Avoid_: Category, label
+
+**Link target**:
+The part after `rocky:` in a link. Four forms: a bare note name (`rocky:Ideas`); a shortest unique path when the name alone is ambiguous (`rocky:Work/Ideas`); a vault-root path with a leading slash (`rocky:/Work/Ideas.typ`); or a path relative to the linking note (`rocky:../Work/Ideas.typ`). A heading may follow after `#`. Which form new links get is a workspace setting, defaulting to the shortest form, as in Obsidian.
+
+**Note link**:
+A link to a note, written `#link("rocky:<target>")`. It is a real Typst link, so it survives export and plain Typst compiles. A link whose target matches more than one note is shown as ambiguous, never resolved silently.
+_Avoid_: Wikilink (`[[...]]` is only a typing shortcut, never stored)
+
+**Path link**:
+A link to any file in the vault that is not a note (a PDF, an image), using the path forms of a link target.
+
+**Embed**:
+Another note or file shown inside a note, written with Typst's own `#include` or `#image` and a vault-root or relative path. No Rocky syntax.
+_Avoid_: Transclusion
+
+**Trash**:
+Where deleted files go: the operating system's trash where one exists, otherwise `.rocky/trash/` in the vault. Rocky never destroys files.
+
+**Folder note**:
+A note that belongs to a folder and shares its name, stored inside it: `Projects/Projects.typ`. Opening the folder in the tree opens this note.
+_Avoid_: Index note, main file
 
 ## Architecture
 
-**Local file store**: notes and their hierarchy live as real files and folders; `.rocky/` holds only the derived vault index and app config.
+**Local file store**: notes and their hierarchy live as real files and folders; `.rocky/` holds the derived vault index, user config (settings, snippets) and the fallback trash.
