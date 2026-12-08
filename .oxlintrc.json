@@ -1,0 +1,134 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": [
+    "typescript",
+    "unicorn",
+    "oxc",
+    "react",
+    "react-perf",
+    "jsx-a11y",
+    "import",
+    "vitest"
+  ],
+  "jsPlugins": ["@shadcn/lint"],
+  "categories": {
+    "correctness": "error",
+    "suspicious": "error"
+  },
+  "env": {
+    "browser": true,
+    "es2024": true
+  },
+  "ignorePatterns": ["**/dist/**", "**/node_modules/**", "target/**"],
+  "settings": {
+    "shadcn": {
+      "componentImports": ["^@rocky/ui/components(/|$)"],
+      "themeImports": ["^@rocky/ui/"]
+    }
+  },
+  "rules": {
+    "react/react-in-jsx-scope": "off",
+    "import/no-unassigned-import": ["error", { "allow": ["**/*.css"] }],
+    "shadcn/no-raw-colors": "error",
+    "shadcn/no-arbitrary-values": "error",
+    "shadcn/no-inline-styles": "error",
+    "shadcn/no-unknown-classes": "error",
+    "shadcn/require-static-classes": "error"
+  },
+  "overrides": [
+    {
+      "files": ["packages/ui/src/components/**"],
+      "rules": {
+        "shadcn/no-arbitrary-values": "off"
+      }
+    },
+    {
+      "files": ["packages/app/**", "packages/ui/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "regex": "^@tauri-apps/",
+                "message": "`app` and `ui` run on every platform: never import Tauri. Go through the client interface; only apps/* pick a transport (ADR-0016, ADR-0018)."
+              },
+              {
+                "regex": "^(idb|idb-keyval|localforage|dexie)(/|$)",
+                "message": "`app` and `ui` never touch browser storage. Go through the client interface (ADR-0016, ADR-0018)."
+              }
+            ]
+          }
+        ],
+        "no-restricted-globals": [
+          "error",
+          {
+            "name": "localStorage",
+            "message": "`app` and `ui` never touch browser storage. Go through the client interface (ADR-0016, ADR-0018)."
+          },
+          {
+            "name": "sessionStorage",
+            "message": "`app` and `ui` never touch browser storage. Go through the client interface (ADR-0016, ADR-0018)."
+          },
+          {
+            "name": "indexedDB",
+            "message": "`app` and `ui` never touch browser storage. Go through the client interface (ADR-0016, ADR-0018)."
+          }
+        ],
+        "no-restricted-properties": [
+          "error",
+          {
+            "object": "window",
+            "property": "localStorage",
+            "message": "`app` and `ui` never touch browser storage (ADR-0018)."
+          },
+          {
+            "object": "window",
+            "property": "sessionStorage",
+            "message": "`app` and `ui` never touch browser storage (ADR-0018)."
+          },
+          {
+            "object": "window",
+            "property": "indexedDB",
+            "message": "`app` and `ui` never touch browser storage (ADR-0018)."
+          },
+          {
+            "object": "globalThis",
+            "property": "localStorage",
+            "message": "`app` and `ui` never touch browser storage (ADR-0018)."
+          },
+          {
+            "object": "globalThis",
+            "property": "sessionStorage",
+            "message": "`app` and `ui` never touch browser storage (ADR-0018)."
+          },
+          {
+            "object": "globalThis",
+            "property": "indexedDB",
+            "message": "`app` and `ui` never touch browser storage (ADR-0018)."
+          },
+          {
+            "object": "self",
+            "property": "indexedDB",
+            "message": "`app` and `ui` never touch browser storage (ADR-0018)."
+          },
+          {
+            "object": "navigator",
+            "property": "storage",
+            "message": "`app` and `ui` never touch browser storage (OPFS); storage backends live in rocky-wasm (ADR-0016)."
+          },
+          {
+            "object": "window",
+            "property": "__TAURI__",
+            "message": "`app` and `ui` run on every platform: never touch Tauri (ADR-0018)."
+          },
+          {
+            "object": "window",
+            "property": "__TAURI_INTERNALS__",
+            "message": "`app` and `ui` run on every platform: never touch Tauri (ADR-0018)."
+          }
+        ]
+      }
+    }
+  ]
+}
