@@ -1,5 +1,7 @@
 # Editor stack: CodeMirror 6 source-first with Live Preview
 
+> **Superseded by [ADR-0011](0011-gpui-native-editor-core-view-split.md)**: the editor is re-implemented natively in Rust on GPUI. The editing model (Live Preview default, Source toggle, the buffer is the file) carries over.
+
 Rocky's file contract (ADR-0002) demands readable `[[Name]]` wikilinks and byte-pristine Markdown on disk, against a browser-based self-hosted app where the driver wants a rendered-feeling editing experience (explicitly the reason Trilium Notes is disliked). Research (issue #6) mapped the 2026 editor/rendering landscape; the choice was grilled and locked in issue #8: **CodeMirror 6 as the editor (the source buffer *is* the file) + remark/unified (mdast) rendering, client-side**, with **Live Preview as the MVP's default editing mode** — overturning the research report's "live preview deferred" trade-off, which positions CM6's render-decoration layer as the edit surface from day one.
 
 ## Considered Options

@@ -7,10 +7,10 @@ broad-folder vaults, readable `[[Name]]` links.
 **Status: pre-MVP.** The architecture is being charted as a spec before any code
 lands. See [docs/adr/](docs/adr/) for the decisions locked so far.
 
-## Self-hosted
+## Desktop app
 
-Rocky is a self-hosted web app: the vault lives on the server's filesystem, and you
-serve the app to your browser. If Rocky stops, the files remain a plain, usable
+Rocky is a Rust desktop app (Linux first) that opens a local folder as a vault, the
+way Obsidian does (ADR-0010). If Rocky stops, the files remain a plain, usable
 Markdown tree.
 
 ## Documentation

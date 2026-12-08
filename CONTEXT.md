@@ -1,6 +1,6 @@
 # Rocky
 
-Rocky is an open-source, self-hosted web app for a personal knowledge base: Trilium Notes' structure (a free-form tree, clones, attributes) stored the way Obsidian users expect — plain Markdown files that stay yours even if the app goes away.
+Rocky is an open-source desktop app (Obsidian-like, Linux-first) for a personal knowledge base: Trilium Notes' structure (a free-form tree, clones, attributes) stored the way Obsidian users expect — plain Markdown files that stay yours even if the app goes away.
 
 ## Language
 

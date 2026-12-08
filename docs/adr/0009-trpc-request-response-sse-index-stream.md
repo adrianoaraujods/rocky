@@ -1,5 +1,7 @@
 # tRPC for the web shell's request/response surface, SSE for the index stream
 
+> **Superseded by [ADR-0010](0010-rust-desktop-app-web-dropped.md)** — Rocky is now a Rust desktop app; the web surface is dropped.
+
 The MVP web surface (ADR-0006) is one Node/TypeScript process: an Express 5 server serving a React 19 / Vite 8 SPA, with the host-agnostic core (vault engine + renderer) on the other side of the ADR-0006 seam. The shell's client state is one server-authoritative derived vault index (ADR-0004) pushed to the app — the frontend-landscape research verdicts that milestone state around Zustand 5 updated from an SSE delta stream, and explicitly skipped TanStack Query as "not worth a dependency in a brutal-simplicity build". That leaves the shell a long-lived push channel for the index and a spare, request/response surface: configure/open the vault, read settings, fetch a note body, run name/alias/title/path search, and the authoring mutations of M3. The research recommended hand-rolling that as "a few JSON routes". Decided in the #12 bootstrap grilling: the request/response surface is built on **tRPC** instead, and the index stream **stays SSE** (tRPC subscriptions are not used).
 
 ## Considered Options
