@@ -1,0 +1,28 @@
+{
+  "name": "rocky",
+  "private": true,
+  "license": "AGPL-3.0-or-later",
+  "type": "module",
+  "packageManager": "pnpm@12.26.0",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "turbo run build",
+    "dev": "turbo run dev",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "test:e2e": "turbo run test:e2e",
+    "lint": "oxlint --deny-warnings --ignore-pattern '**/.lint-probe/**'",
+    "format": "biome format --write .",
+    "format:check": "biome format ."
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.10",
+    "@shadcn/lint": "0.2.5",
+    "@types/node": "26.6.11",
+    "oxlint": "1.97.0",
+    "turbo": "2.11.14",
+    "typescript": "6.0.3"
+  }
+}

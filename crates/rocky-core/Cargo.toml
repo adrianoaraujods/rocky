@@ -1,0 +1,12 @@
+[package]
+name = "rocky-core"
+description = "Rocky's vault core: vault index, tree overlay, links and storage backends."
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
