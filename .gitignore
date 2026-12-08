@@ -31,3 +31,6 @@ blob-report
 .idea
 .DS_Store
 *.local
+
+# claude code worktrees
+.claude/worktrees/
