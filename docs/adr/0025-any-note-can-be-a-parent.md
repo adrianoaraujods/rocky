@@ -1,0 +1,16 @@
+---
+status: accepted
+---
+
+# Any note can be a parent
+
+As in Trilium, **any note can have children** in the tree, not only folders and folder notes. A note can list a plain note in its `parents` property, and it then appears under that note in the tree overlay as a clone. When the user creates a **real** child (a new file) under a plain note `X.typ`, Rocky first converts `X.typ` into a folder note: the file moves to `X/X.typ` and the child is created inside `X/`. Links survive because note links resolve by name, and the name doesn't change.
+
+## Considered Options
+
+- **Only folders and folder notes can be parents:** simpler and maps one-to-one onto the disk, but it isn't the Trilium structure Rocky promises, and users would have to create folders by hand before nesting anything.
+
+## Consequences
+
+- Creating a child can move its parent's file. That's a real filesystem move, so external tools see it, and path-form links to `X.typ` (`rocky:/…/X.typ`) are rewritten like any other move.
+- Clone children under a plain note need no conversion, because they exist only in the tree overlay.

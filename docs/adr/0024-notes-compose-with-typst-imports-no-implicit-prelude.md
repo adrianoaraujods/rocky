@@ -1,0 +1,15 @@
+---
+status: accepted
+---
+
+# Notes compose with Typst imports, and there is no implicit vault prelude
+
+Notes share code the way any Typst project does: `#import "/templates/base.typ": *` for definitions and `#include` to render another note in place, with the vault as the Typst project root. **Every `.typ` file is a note**, including templates and libraries that are mostly `#let`, so the identity rule stays one rule and templates stay linkable and searchable. The vault index tracks import and include edges as **dependencies**: editing a dependency re-renders the notes that use it, and a note shows which notes use it. Typst itself reports cyclic imports.
+
+Rocky has **no user-defined prelude** that is silently prepended to every note. Shared styles and helpers are imported explicitly; new-note templates can insert the import line. Rocky's own prelude only carries app concerns: theme colours, page width and the `rocky:` link rule.
+
+## Considered Options
+
+- **A vault prelude** (e.g. `.rocky/prelude.typ` prepended to every note): convenient, but every note then compiles only inside Rocky, and plain Typst fails on the definitions it can't see. That quietly breaks archived ADR-0001's "files stay usable without Rocky", note by note.
+- **Only some `.typ` files are notes** (a templates folder or a marker property): avoids empty-looking library notes, but adds a second identity rule to explain and maintain.
+- **Ignore imports** (let Typst resolve them but not track them): imported changes would leave stale frames in the notes that use them.

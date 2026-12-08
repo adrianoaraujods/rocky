@@ -15,7 +15,7 @@ A single piece of authored content: one Typst file (`.typ`) inside the vault. It
 _Avoid_: Node, document, entry
 
 **Note name**:
-The identifier of a note, equal to its filename minus `.typ`. Uniqueness across the vault is a workspace setting (default: warn on collision).
+The identifier of a note, equal to its filename minus `.typ`. Uniqueness across the vault is a workspace setting (default: warn on collision). A note name may not contain `#` (it separates a heading in a link target) or the characters Windows forbids (`\ : * ? " < > |`). Rocky refuses to create or rename a note with them and warns about existing files that have them.
 _Avoid_: Title (a title is display text), slug
 
 **Home**:
@@ -23,7 +23,7 @@ The one physical location of a note's file inside the vault. Every note has exac
 _Avoid_: Canonical position, original location, first clone
 
 **Clone**:
-A note that appears in more than one place in the tree: its home plus zero or more clone positions. A clone is not a copy: one identity, one file. Clone positions exist only in the tree overlay; a note declares them in its `parents` property.
+A note that appears in more than one place in the tree: its home plus zero or more clone positions. A clone is not a copy: one identity, one file. Clone positions exist only in the tree overlay; a note declares them in its `parents` property. Any note can be a parent, not only folders and folder notes.
 _Avoid_: Symlink, copy, duplicate
 
 **Tree overlay**:
@@ -35,7 +35,7 @@ A derived, rebuildable catalog in `.rocky/`: files keyed by vault-relative path 
 _Avoid_: Database, store, cache
 
 **Kind**:
-The index's classification of a file by what it is on disk: `note` (Typst) or `file` (everything else).
+The index's classification of a file by what it is on disk: `note` (any `.typ` file, including templates and libraries other notes import) or `file` (everything else).
 _Avoid_: Type
 
 **Ignore pattern**:
@@ -49,6 +49,10 @@ _Avoid_: Global setting
 **Frame**:
 The rendered output of one top-level block of a note, with the source byte range it came from. Live preview shows frames for every block except the one the cursor is in, which shows source (Typbase's model).
 _Avoid_: Widget (a widget is the editor's container for a frame)
+
+**Dependency**:
+A note that another note imports or includes with Typst's `#import` or `#include`. Editing a dependency re-renders the notes that use it, and a note shows which notes use it.
+_Avoid_: Embed (an embed is an `#include` shown in place; a dependency is the relationship), transclusion
 
 **Snippet**:
 A user-written CSS file stored in the vault and switched on or off per vault. An enabled snippet styles the whole app: chrome, editor and the box around each frame, but not the typesetting inside a frame, which Typst controls.
@@ -82,7 +86,7 @@ A plain string listed in a note's `tags` property.
 _Avoid_: Category, label
 
 **Link target**:
-The part after `rocky:` in a link. Four forms: a bare note name (`rocky:Ideas`); a shortest unique path when the name alone is ambiguous (`rocky:Work/Ideas`); a vault-root path with a leading slash (`rocky:/Work/Ideas.typ`); or a path relative to the linking note (`rocky:../Work/Ideas.typ`). A heading may follow after `#`. Which form new links get is a workspace setting, defaulting to the shortest form, as in Obsidian.
+The part after `rocky:` in a link. Four forms: a bare note name (`rocky:Ideas`); a shortest unique path when the name alone is ambiguous (`rocky:Work/Ideas`); a vault-root path with a leading slash (`rocky:/Work/Ideas.typ`); or a path relative to the linking note (`rocky:../Work/Ideas.typ`). A heading may follow after `#`; it matches a heading's Typst label first (`#intro`), then its text (`#Introduction`). Which form new links get is a workspace setting, defaulting to the shortest form, as in Obsidian.
 
 **Note link**:
 A link to a note, written `#link("rocky:<target>")`. It is a real Typst link, so it survives export and plain Typst compiles. A link whose target matches more than one note is shown as ambiguous, never resolved silently.
