@@ -30,6 +30,11 @@ export type AppProps = {
   pickVault?: () => Promise<VaultRef | undefined>
 }
 
+/** Where the folder note of `folder` is: `X/X.typ` for folder `X`. */
+function folderNote(folder: string): string {
+  return `${folder}/${folder.split("/").pop()}.typ`
+}
+
 /** The Rocky app shell, shared by every entry point (web, Tauri). */
 export function App({
   initialTheme = systemTheme(),
@@ -46,7 +51,11 @@ export function App({
   async function followRename(from: string, to: string) {
     if (!client || !note) return
     if (note.path !== from && !note.path.startsWith(`${from}/`)) return
-    const path = to + note.path.slice(from.length)
+    // A folder's folder note is renamed with it (ADR-0022).
+    const path =
+      note.path === folderNote(from)
+        ? folderNote(to)
+        : to + note.path.slice(from.length)
     const name = (path.split("/").pop() ?? path).replace(/\.typ$/, "")
     setNote({ path, name, text: await client.readNote(path) })
   }
