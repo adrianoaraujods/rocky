@@ -64,15 +64,18 @@ export interface Client {
 /**
  * Which vault to open. A browser vault lives in the browser's own storage
  * (OPFS), under its name; a folder vault is a folder on the device (desktop),
- * by its absolute path.
+ * by its absolute path. A server vault is the one vault of the Rocky server
+ * that served the page, under its name.
  */
 export type VaultRef =
   | { kind: "browser"; name: string }
   | { kind: "folder"; path: string }
+  | { kind: "server"; name: string }
 
 /** What to call `vault` in the UI: its name, or its folder's name. */
 export function vaultName(vault: VaultRef): string {
   if (vault.kind === "browser") return vault.name
+  if (vault.kind === "server") return vault.name
   return vault.path.split(/[/\\]/).findLast(Boolean) ?? vault.path
 }
 

@@ -1,0 +1,18 @@
+{
+  "name": "@rocky/server",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Rocky's self-hosted server (a Rust crate); this package runs its Playwright journeys.",
+  "license": "AGPL-3.0-or-later",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test:e2e": "cargo build --package rocky-server --locked && playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.2",
+    "@rocky/web": "workspace:*",
+    "@types/node": "26.6.11",
+    "typescript": "6.0.3"
+  }
+}
