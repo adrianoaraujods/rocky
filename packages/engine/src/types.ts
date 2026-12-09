@@ -63,12 +63,22 @@ export type FileRequest =
   | { kind: "file"; path: string }
   /** A Typst Universe package: answer with its `.tar.gz` bytes. */
   | { kind: "package"; spec: string }
+  /**
+   * A font family a note names that the engine does not have, lowercased as
+   * Typst reports it: answer with every font file of the family (desktop
+   * shells read them from the system). Asked once per engine.
+   */
+  | { kind: "font"; family: string }
 
 /**
  * Answers a file request with the file's bytes (UTF-8 text for sources), or
- * `null` when it does not exist. The app answers through the core client.
+ * `null` when it does not exist. Font requests may be answered with several
+ * files. The app answers through the core client.
  */
-export type FileReader = (request: FileRequest) => Promise<Uint8Array | null>
+export type FileReader = (request: FileRequest) => Promise<FileContents>
+
+/** What a `FileReader` answers: bytes, several font files, or `null`. */
+export type FileContents = Uint8Array | Uint8Array[] | null
 
 export type EngineConfig = {
   /** Colours frames are typeset in. Defaults to `lightTheme`. */

@@ -1,0 +1,41 @@
+import "@rocky/ui/globals.css"
+
+import { App } from "@rocky/app"
+import { createPackageReader } from "@rocky/engine"
+import { browserPackageCache, createWebEngine } from "@rocky/engine/web"
+import { StrictMode } from "react"
+import { createRoot } from "react-dom/client"
+
+import { readSystemFontFamily } from "./system-fonts.ts"
+
+const root = document.getElementById("root")
+if (!root) throw new Error("#root element is missing from index.html")
+
+// The Typst engine runs as WASM in a Web Worker inside the webview, as on the
+// web (ADR-0015). It asks this shell for what a note needs: `@preview`
+// packages come from Typst Universe, and font families the bundled fonts
+// lack come from the system's fonts. Vault files arrive with vaults (M1).
+const readPackage = createPackageReader({ cache: browserPackageCache() })
+const engine = createWebEngine({
+  readFile: async (request) => {
+    switch (request.kind) {
+      case "package":
+        return readPackage(request.spec)
+      case "font":
+        return readSystemFontFamily(request.family)
+      default:
+        return null
+    }
+  },
+})
+
+createRoot(root).render(
+  <StrictMode>
+    <App engine={engine} />
+  </StrictMode>,
+)
+
+if (window.rockyLaunchTest) {
+  const { runLaunchTest } = await import("./launch-test.ts")
+  void runLaunchTest(engine, window.rockyLaunchTest)
+}

@@ -113,7 +113,12 @@ export function createEngine(port: Port, options: EngineOptions = {}): Engine {
 }
 
 function requestKey(request: FileRequest): string {
-  return request.kind === "package"
-    ? `package:${request.spec}`
-    : `${request.kind}:${request.path}`
+  switch (request.kind) {
+    case "package":
+      return `package:${request.spec}`
+    case "font":
+      return `font:${request.family}`
+    default:
+      return `${request.kind}:${request.path}`
+  }
 }

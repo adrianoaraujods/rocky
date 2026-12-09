@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*"]
+members = ["crates/*", "apps/tauri/src-tauri"]
 # A path dependency of rocky-engine, patched in below, not a workspace member.
 exclude = ["crates/rocky-engine/vendor/typst-html"]
 

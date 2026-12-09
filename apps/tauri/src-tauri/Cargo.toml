@@ -1,0 +1,34 @@
+[package]
+name = "rocky"
+description = "Rocky's desktop and Android shell (Tauri 3 with the wry runtime, ADR-0014)."
+publish = false
+default-run = "rocky"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[lib]
+name = "rocky_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "=3.0.0-alpha.4", features = [] }
+
+[dependencies]
+fontdb = "=0.24.0"
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.154"
+tauri = { version = "=3.0.0-alpha.6", features = [] }
+tauri-plugin-deep-link = "=3.0.0-alpha.3"
+tauri-plugin-dialog = "=3.0.0-alpha.4"
+tauri-plugin-opener = "=3.0.0-alpha.3"
+tauri-plugin-process = "=3.0.0-alpha.3"
+tauri-runtime-wry = "=3.0.0-alpha.6"
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri-plugin-single-instance = { version = "=3.0.0-alpha.3", features = ["deep-link"] }
+
+[lints]
+workspace = true

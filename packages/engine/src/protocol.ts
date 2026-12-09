@@ -6,6 +6,7 @@ import type {
   CompileResult,
   Completions,
   EngineConfig,
+  FileContents,
   FileRequest,
   Highlight,
   HoverDoc,
@@ -17,7 +18,7 @@ import type {
 export type ProvidedFile = {
   request: FileRequest
   /** `null` when the file does not exist. */
-  bytes: Uint8Array | null
+  bytes: FileContents
 }
 
 export type Calls = {
