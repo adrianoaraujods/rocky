@@ -5,6 +5,7 @@
  */
 import type {
   ClientErrorCode,
+  LinkResolution,
   NoteProperties,
   Property,
   TreeNode,
@@ -23,6 +24,10 @@ export type Calls = {
   writeProperties: {
     args: [text: string, properties: Property[]]
     result: string
+  }
+  resolveLink: {
+    args: [from: string, target: string]
+    result: LinkResolution
   }
   recentVaults: { args: []; result: VaultRef[] }
 }

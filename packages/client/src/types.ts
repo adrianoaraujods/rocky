@@ -54,6 +54,16 @@ export interface Client {
    */
   writeProperties(text: string, properties: Property[]): Promise<string>
 
+  /**
+   * What the link `target` (the text after `rocky:`), written in the note
+   * at `from`, points at (ADR-0021): a bare note name (matching note names
+   * and aliases), the shortest unique path, a vault-root path
+   * (`/Work/Ideas.typ`) or a path relative to `from` (`../Ideas.typ`), with
+   * an optional `#heading`. A target matching several notes or files is
+   * ambiguous, never resolved silently.
+   */
+  resolveLink(from: string, target: string): Promise<LinkResolution>
+
   /** The vaults opened recently, most recent first. */
   recentVaults(): Promise<VaultRef[]>
 
@@ -124,6 +134,18 @@ export type NoteProperties = {
   /** Why the header could not be read in full; the note still renders. */
   error: { message: string; from: number; to: number } | null
 }
+
+/**
+ * What a `rocky:` link target points at. `path` and `candidates` are
+ * vault-relative; `heading` is the text after `#`, when there is one.
+ */
+export type LinkResolution =
+  | { status: "resolved"; path: string; heading: string | null }
+  | { status: "missing"; heading: string | null }
+  | { status: "ambiguous"; candidates: string[]; heading: string | null }
+
+/** The scheme of a link to something in the vault (ADR-0021). */
+export const ROCKY_SCHEME = "rocky:"
 
 /** Why a client call failed. */
 export type ClientErrorCode =

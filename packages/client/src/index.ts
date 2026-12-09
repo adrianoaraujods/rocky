@@ -9,6 +9,8 @@ export { createWorkerClient } from "./worker-client.ts"
 export {
   type Client,
   ClientError,
+  type LinkResolution,
+  ROCKY_SCHEME,
   type ClientErrorCode,
   type NoteProperties,
   type Property,
