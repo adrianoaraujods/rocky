@@ -1,0 +1,326 @@
+// Modified by Rocky from Typbase (Apache-2.0), commit ddc758b.
+//
+// Typbase compiled synchronously on the main thread inside the view plugin's
+// update. Rocky's engine runs in a Web Worker (ADR-0015), so a compile here is
+// a request: the result arrives later and is applied with a state effect, and a
+// result for a document that changed in the meantime is dropped.
+
+import {
+  type EditorState,
+  type Extension,
+  type Range,
+  StateEffect,
+  StateField,
+} from "@codemirror/state"
+import {
+  Decoration,
+  type DecorationSet,
+  EditorView,
+  ViewPlugin,
+  type ViewUpdate,
+} from "@codemirror/view"
+import type { Engine } from "@rocky/engine"
+
+import {
+  frameActiveDecorations,
+  frameIsInactive,
+  type OpenFrame,
+  type RenderedFrame,
+  SharedDefs,
+  TypstWidget,
+} from "./frames.ts"
+
+/** What the live preview knows about the note's last compile. */
+type Preview = {
+  /** Frames of the last applied compile, mapped through later edits. */
+  frames: RenderedFrame[]
+  /** Whether the editor has focus. An unfocused editor shows every frame. */
+  focused: boolean
+  /** Measured source line heights of the open blocks, by line start. */
+  lineHeights: ReadonlyMap<number, number>
+}
+
+const setFrames = StateEffect.define<RenderedFrame[]>()
+const setFocused = StateEffect.define<boolean>()
+const setLineHeights = StateEffect.define<ReadonlyMap<number, number>>()
+
+/**
+ * Dispatch this to compile again although the note did not change, for
+ * example after the engine's theme changed.
+ */
+export const recompileEffect = StateEffect.define<null>()
+
+const previewField = StateField.define<Preview>({
+  create: () => ({ frames: [], focused: false, lineHeights: new Map() }),
+  update(preview, transaction) {
+    let { frames, focused, lineHeights } = preview
+
+    if (transaction.docChanged) {
+      const { changes } = transaction
+      // Until the next compile lands, frames follow their source. Text typed
+      // at either edge of a block belongs to it, so the block stays open while
+      // the cursor is there. A frame whose whole source was deleted goes away.
+      frames = frames.flatMap((frame) => {
+        const from = changes.mapPos(frame.from, -1)
+        const to = changes.mapPos(frame.to, 1)
+        return to <= from ? [] : [{ ...frame, from, to }]
+      })
+      const shifted = new Map<number, number>()
+      for (const [from, height] of lineHeights)
+        shifted.set(changes.mapPos(from, -1), height)
+      lineHeights = shifted
+    }
+
+    for (const effect of transaction.effects) {
+      if (effect.is(setFrames)) frames = effect.value
+      else if (effect.is(setFocused)) focused = effect.value
+      else if (effect.is(setLineHeights)) lineHeights = effect.value
+    }
+
+    return frames === preview.frames &&
+      focused === preview.focused &&
+      lineHeights === preview.lineHeights
+      ? preview
+      : { frames, focused, lineHeights }
+  },
+})
+
+/** Frames that do not touch any selection, so they are drawn as widgets. */
+function openFrames(state: EditorState): RenderedFrame[] {
+  const { frames, focused } = state.field(previewField)
+  return frames.filter(
+    (frame) => !frameIsInactive(state, focused, frame.from, frame.to),
+  )
+}
+
+function buildDecorations(state: EditorState, open: OpenFrame): DecorationSet {
+  const { frames, focused, lineHeights } = state.field(previewField)
+  const decorations: Range<Decoration>[] = []
+  let lastEnd = -1
+
+  for (const frame of frames) {
+    if (!frameIsInactive(state, focused, frame.from, frame.to)) {
+      decorations.push(...frameActiveDecorations(state, frame, lineHeights))
+      continue
+    }
+
+    const startLine = state.doc.lineAt(frame.from)
+    const endLine = state.doc.lineAt(frame.to)
+    const leading = state.doc.sliceString(startLine.from, frame.from)
+    const trailing = state.doc.sliceString(frame.to, endLine.to)
+    // A frame that owns whole lines replaces them as a block; one that shares
+    // a line with other source replaces only its own text.
+    const block =
+      startLine.number !== endLine.number ||
+      (leading.trim() === "" && trailing.trim() === "")
+    const from = block ? startLine.from : frame.from
+    const to = block ? endLine.to : frame.to
+    if (from < lastEnd) continue
+
+    const widget = new TypstWidget(frame, open)
+    decorations.push(Decoration.replace({ widget, block }).range(from, to))
+    lastEnd = to
+  }
+
+  return Decoration.set(decorations, true)
+}
+
+/** Source line heights of the blocks open for editing, by line start. */
+function measureLineHeights(view: EditorView): Map<number, number> {
+  const heights = new Map<number, number>()
+  const { doc } = view.state
+  for (const frame of openFrames(view.state)) {
+    const start = doc.lineAt(frame.from).number
+    const end = doc.lineAt(frame.to).number
+    // The last line carries the reserved height, so it is never measured.
+    for (let number = start; number < end; number++) {
+      const line = doc.line(number)
+      heights.set(line.from, view.lineBlockAt(line.from).height)
+    }
+  }
+  return heights
+}
+
+function sameHeights(
+  a: ReadonlyMap<number, number>,
+  b: ReadonlyMap<number, number>,
+): boolean {
+  if (a.size !== b.size) return false
+  for (const [from, height] of a)
+    if (Math.abs((b.get(from) ?? Number.NaN) - height) > 0.5) return false
+  return true
+}
+
+/** Width of the editor's text column in CSS pixels. */
+function contentWidth(view: EditorView): number {
+  const style = getComputedStyle(view.contentDOM)
+  const padding =
+    (Number.parseFloat(style.paddingLeft) || 0) +
+    (Number.parseFloat(style.paddingRight) || 0)
+  return Math.max(0, Math.floor(view.contentDOM.clientWidth - padding))
+}
+
+export type LivePreviewOptions = {
+  /** The Typst engine that compiles the note. */
+  engine: Engine
+  /** Vault-relative path of the note, such as `Projects/Ideas.typ`. */
+  path: string
+  /** Called when a compile fails. Defaults to `console.error`. */
+  onError?: (error: unknown) => void
+}
+
+/**
+ * Compiles the note whenever it changes and applies the frames. One compile
+ * runs at a time; edits made meanwhile are compiled together once it ends.
+ */
+function compiler({ engine, path, onError }: LivePreviewOptions) {
+  return ViewPlugin.fromClass(
+    class {
+      /** SVG of the frames on screen, by hash, so the engine can skip them. */
+      private svgs = new Map<number, string>()
+      private readonly defs = new SharedDefs()
+      private running = false
+      private queued = false
+      private width = 0
+      private destroyed = false
+      private readonly view: EditorView
+
+      constructor(view: EditorView) {
+        this.view = view
+        this.schedule()
+      }
+
+      update(update: ViewUpdate) {
+        const recompile = update.transactions.some((transaction) =>
+          transaction.effects.some((effect) => effect.is(recompileEffect)),
+        )
+        if (update.docChanged || recompile) this.schedule()
+        else if (update.geometryChanged) this.schedule(true)
+
+        if (update.focusChanged) {
+          const focused = update.view.hasFocus
+          queueMicrotask(() => {
+            if (this.destroyed) return
+            if (this.view.state.field(previewField).focused === focused) return
+            this.view.dispatch({ effects: setFocused.of(focused) })
+          })
+        }
+
+        this.remeasure()
+      }
+
+      /**
+       * Once open blocks show their source, measures their lines so the last
+       * line reserves exactly the rest of the frame's height. Runs in the
+       * view's measure pass, before paint.
+       */
+      private remeasure() {
+        this.view.requestMeasure({
+          key: this,
+          read: (view) => measureLineHeights(view),
+          write: (heights, view) => {
+            if (
+              sameHeights(heights, view.state.field(previewField).lineHeights)
+            )
+              return
+            queueMicrotask(() => {
+              if (!this.destroyed)
+                view.dispatch({ effects: setLineHeights.of(heights) })
+            })
+          },
+        })
+      }
+
+      /**
+       * Asks for a compile. `onlyIfResized` compiles only when the text
+       * column's width changed since the last compile.
+       */
+      private schedule(onlyIfResized = false) {
+        this.view.requestMeasure({
+          read: (view) => contentWidth(view),
+          write: (width) => {
+            if (onlyIfResized && width === this.width) return
+            this.width = width
+            if (this.running) this.queued = true
+            else void this.compile()
+          },
+        })
+      }
+
+      private async compile() {
+        this.running = true
+        const doc = this.view.state.doc
+        try {
+          const result = await engine.compile({
+            path,
+            text: doc.toString(),
+            width: this.width,
+            knownFrames: this.svgs.keys(),
+          })
+          // A result for an older document would put frames at stale
+          // positions. The queued compile covers the newer text.
+          if (this.destroyed || this.view.state.doc !== doc) return
+
+          const svgs = new Map<number, string>()
+          const frames = result.frames.map((frame) => {
+            const svg = frame.svg ?? this.svgs.get(frame.hash) ?? ""
+            svgs.set(frame.hash, svg)
+            return { ...frame, svg }
+          })
+          this.svgs = svgs
+          this.defs.install(result.defs)
+          this.view.dispatch({ effects: setFrames.of(frames) })
+        } catch (error) {
+          if (!this.destroyed) (onError ?? console.error)(error)
+        } finally {
+          this.running = false
+          if (this.queued && !this.destroyed) {
+            this.queued = false
+            void this.compile()
+          }
+        }
+      }
+
+      destroy() {
+        this.destroyed = true
+        this.defs.destroy()
+      }
+    },
+  )
+}
+
+/**
+ * Puts the caret at the end of a clicked frame's source. The frame is found by
+ * where its DOM sits: the editor block at that height, and among the frames
+ * there (several inline frames can share a line), the one with its hash.
+ */
+const openFrame: OpenFrame = (view, dom, hash) => {
+  const { top, bottom } = dom.getBoundingClientRect()
+  const block = view.lineBlockAtHeight((top + bottom) / 2 - view.documentTop)
+  const here = view.state
+    .field(previewField)
+    .frames.filter((frame) => frame.from <= block.to && frame.to >= block.from)
+  const frame = here.find((candidate) => candidate.hash === hash) ?? here[0]
+  if (!frame) return
+
+  view.focus()
+  view.dispatch({
+    selection: { anchor: frame.to },
+    effects: setFocused.of(true),
+  })
+}
+
+/**
+ * Live preview: every top-level block of the note is shown as its rendered
+ * Typst frame, except the block under the cursor, which shows its source at
+ * the frame's height.
+ */
+export function livePreviewFrames(options: LivePreviewOptions): Extension {
+  return [
+    previewField,
+    EditorView.decorations.compute([previewField, "selection"], (state) =>
+      buildDecorations(state, openFrame),
+    ),
+    compiler(options),
+  ]
+}

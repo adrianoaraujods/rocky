@@ -1,0 +1,13 @@
+// Modified by Rocky from Typbase (Apache-2.0), commit ddc758b.
+
+/**
+ * `@rocky/editor`: CodeMirror 6 live preview for Typst notes. A fork of
+ * Typbase's `@typbase/codemirror` (ADR-0017) driven by `@rocky/engine`.
+ */
+export {
+  type LivePreviewOptions,
+  livePreview,
+  typstEditingExtensions,
+} from "./plugin.ts"
+export { TYPST_EDITOR_LINE_HEIGHT, typstTheme } from "./theme.ts"
+export { recompileEffect } from "./widgets.ts"

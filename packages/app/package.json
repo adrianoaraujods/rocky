@@ -12,6 +12,8 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@codemirror/view": "6.43.15",
+    "@rocky/editor": "workspace:*",
     "@rocky/engine": "workspace:*",
     "@rocky/ui": "workspace:*",
     "lucide-react": "1.89.0"

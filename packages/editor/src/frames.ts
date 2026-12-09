@@ -1,0 +1,201 @@
+// Modified by Rocky from Typbase (Apache-2.0), commit ddc758b.
+
+import type { EditorState, Range } from "@codemirror/state"
+import { Decoration, type EditorView, WidgetType } from "@codemirror/view"
+import type { Frame } from "@rocky/engine"
+
+/** A frame whose SVG is known: the engine's, or the cached copy for its hash. */
+export type RenderedFrame = Frame & { svg: string }
+
+const SVG_NS = "http://www.w3.org/2000/svg"
+
+/**
+ * The compiled size of a frame, from the markup's viewBox. The viewBox is the
+ * page width the engine laid out at (pt), and the editor renders one Typst
+ * point per CSS pixel, so the numbers map to px directly.
+ *
+ * `frame.width` is the chunk's bounding-box width, which does not change with
+ * the pane for fixed-size blocks (images, boxes). The viewBox width is the size
+ * to pin: a render laid out for a wider pane must keep its size, not be
+ * stretched by CSS while a resize is in flight.
+ */
+export function frameSize(frame: RenderedFrame): {
+  width: number
+  height: number
+} {
+  const match = frame.svg.match(/viewBox="0 0 ([\d.]+) ([\d.]+)"/)
+
+  return {
+    width: match ? Number(match[1]) : frame.width,
+    height: match ? Number(match[2]) : frame.height,
+  }
+}
+
+/**
+ * Places the glyph and gradient definitions a frame set references, in one
+ * hidden `<svg>` per editor. Ids are content hashes, so a newer block still
+ * answers every reference an older frame makes.
+ */
+export class SharedDefs {
+  private host: SVGSVGElement | undefined
+  private markup = ""
+
+  install(defs: string | null): void {
+    // A compile that needed no definitions leaves whatever is already there.
+    if (!defs || defs === this.markup) return
+
+    if (!this.host?.isConnected) {
+      // An `<svg>` sized to nothing, with a real `<defs>` inside. A `<symbol>`
+      // never paints, so nothing here can affect layout.
+      const host = document.createElementNS(SVG_NS, "svg")
+      host.setAttribute("width", "0")
+      host.setAttribute("height", "0")
+      host.setAttribute("aria-hidden", "true")
+      host.style.position = "absolute"
+      host.append(document.createElementNS(SVG_NS, "defs"))
+      document.body.append(host)
+      this.host = host
+    }
+
+    const element = this.host.firstElementChild
+    if (element) element.innerHTML = defs
+    this.markup = defs
+  }
+
+  destroy(): void {
+    this.host?.remove()
+    this.host = undefined
+    this.markup = ""
+  }
+}
+
+/**
+ * True when no selection range touches `from..to`, so the frame renders as a
+ * widget instead of showing source. An unfocused editor shows every frame.
+ */
+export function frameIsInactive(
+  state: EditorState,
+  focused: boolean,
+  from: number,
+  to: number,
+): boolean {
+  if (!focused) return true
+
+  return state.selection.ranges.every(
+    (range) => range.to < from || range.from > to,
+  )
+}
+
+/**
+ * Line decorations that stand in for a frame while the cursor is inside it:
+ * the source stays visible with the frame's height reserved, so the page does
+ * not jump between render and source. The first line is padded down to the
+ * frame's first line box, and the last line is stretched so the block's lines
+ * add up to the frame's height.
+ *
+ * `lineHeights` holds the measured heights of the block's source lines, keyed
+ * by line start. Lines not measured yet count as zero, which over-reserves
+ * until the view measures them (before the next paint).
+ */
+export function frameActiveDecorations(
+  state: EditorState,
+  frame: Frame,
+  lineHeights: ReadonlyMap<number, number>,
+): Range<Decoration>[] {
+  const decorations: Range<Decoration>[] = []
+  const textTop = Number.isFinite(frame.textTop)
+    ? Math.max(0, frame.textTop)
+    : 0
+
+  const startLine = state.doc.lineAt(frame.from).number
+  const endLine = state.doc.lineAt(frame.to).number
+  let above = 0
+
+  for (let number = startLine; number <= endLine; number++) {
+    const line = state.doc.line(number)
+    let style = ""
+    if (number === startLine && textTop > 0)
+      style += `box-sizing:border-box;padding-top:${textTop}px;`
+
+    if (number === endLine) {
+      style += `min-height:${Math.max(0, frame.height - above)}px;`
+    } else {
+      above += lineHeights.get(line.from) ?? 0
+    }
+
+    decorations.push(
+      Decoration.line({
+        class: "cm-activeLine typst-active-block",
+        attributes: { style },
+      }).range(line.from),
+    )
+  }
+
+  return decorations
+}
+
+/**
+ * Opens a clicked frame for editing, given the frame's DOM and content hash.
+ * The widget's DOM outlives position shifts (see `TypstWidget.eq`), so the
+ * live preview finds the frame's current source range itself.
+ */
+export type OpenFrame = (
+  view: EditorView,
+  dom: HTMLElement,
+  hash: number,
+) => void
+
+/** A rendered frame standing in for its block's source. */
+export class TypstWidget extends WidgetType {
+  readonly frame: RenderedFrame
+  private readonly open: OpenFrame
+  private readonly size: { width: number; height: number }
+
+  constructor(frame: RenderedFrame, open: OpenFrame) {
+    super()
+    this.frame = frame
+    this.open = open
+    this.size = frameSize(frame)
+  }
+
+  /**
+   * Frames with the same content and size draw the same thing. Positions are
+   * left out on purpose: typing above a frame moves its source, and the frame
+   * keeps its DOM instead of being drawn again.
+   */
+  override eq(other: TypstWidget): boolean {
+    return (
+      other.frame.hash === this.frame.hash &&
+      other.size.width === this.size.width &&
+      other.size.height === this.size.height
+    )
+  }
+
+  toDOM(view: EditorView): HTMLElement {
+    const container = document.createElement("div")
+    container.className = "typst-render"
+    container.dataset.typstFrame = ""
+    container.dataset.hash = String(this.frame.hash)
+    container.setAttribute("role", "figure")
+    container.setAttribute("aria-label", "Rendered Typst")
+    // The pinned size keeps the render from scaling while the pane is
+    // narrower than what it was compiled for (see theme.css).
+    container.style.setProperty("--render-w", `${this.size.width}px`)
+    container.style.setProperty("--render-h", `${this.size.height}px`)
+    container.style.height = `${this.size.height}px`
+    container.innerHTML = this.frame.svg
+
+    container.addEventListener("mousedown", (event) => {
+      // Links inside frames are left to the browser for now.
+      if ((event.target as Element | null)?.closest?.("a[href]")) return
+      event.preventDefault()
+      this.open(view, container, this.frame.hash)
+    })
+
+    return container
+  }
+
+  override get estimatedHeight(): number {
+    return this.size.height
+  }
+}

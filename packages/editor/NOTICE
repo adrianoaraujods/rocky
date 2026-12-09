@@ -1,0 +1,12 @@
+Copyright 2026 The Rocky contributors
+
+This package contains code from Typbase's CodeMirror package
+(packages/codemirror), Copyright Lemuel De Los Santos, licensed under the
+Apache License, Version 2.0 (see LICENSE in this directory).
+Source: https://github.com/lemueldls/typbase
+Commit: ddc758bcae96c42fdf65654e1ce9fefe29ba549e (2026-12-07)
+
+Typbase ships no NOTICE file of its own. Files Rocky changed carry a
+"Modified by Rocky from Typbase" comment at the top. Rocky removed Typbase's
+notebook cells, HTML renderer, spaces and typbase:// links, and made the
+live preview drive an asynchronous engine in a Web Worker.

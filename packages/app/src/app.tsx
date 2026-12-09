@@ -2,7 +2,7 @@ import type { Engine } from "@rocky/engine"
 import { Button } from "@rocky/ui/components/button"
 import { MoonIcon, SunIcon } from "lucide-react"
 
-import { NoteView } from "./note-view.tsx"
+import { NoteEditor } from "./note-editor.tsx"
 import sampleNote from "./sample-note.typ?raw"
 import { systemTheme, type Theme, useTheme } from "./theme.ts"
 
@@ -36,7 +36,7 @@ export function App({ initialTheme = systemTheme(), engine }: AppProps) {
       </header>
       <main className="flex-1">
         {engine && (
-          <NoteView
+          <NoteEditor
             engine={engine}
             title="Welcome to Rocky"
             path="Welcome.typ"
