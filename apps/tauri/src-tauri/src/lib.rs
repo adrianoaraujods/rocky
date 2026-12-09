@@ -6,9 +6,10 @@
 mod commands;
 pub mod fonts;
 mod launch_test;
+mod recent;
+mod vault;
 
-#[cfg(desktop)]
-use tauri::Manager;
+use tauri::Manager as _;
 use tauri::{WebviewUrl, WebviewWindowBuilder};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -38,11 +39,29 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(commands::FontIndex::default())
         .manage(launch_test.clone())
+        .manage(vault::OpenVault::default())
         .invoke_handler(tauri::generate_handler![
             commands::system_font_family,
             launch_test::launch_test_report,
+            vault::open_vault,
+            vault::vault_tree,
+            vault::read_note,
+            vault::write_note,
+            vault::recent_vaults,
+            vault::pick_vault_folder,
         ])
         .setup(move |app| {
+            // A launch test leaves the user's recent vaults alone.
+            let recent_file = if launch_test.enabled() {
+                None
+            } else {
+                app.path()
+                    .app_data_dir()
+                    .ok()
+                    .map(|dir| dir.join("recent-vaults.json"))
+            };
+            app.manage(recent::RecentVaults::new(recent_file));
+
             let mut window = WebviewWindowBuilder::new(app, "main", WebviewUrl::default());
             #[cfg(desktop)]
             {

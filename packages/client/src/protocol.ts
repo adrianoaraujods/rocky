@@ -24,6 +24,7 @@ export type Calls = {
     args: [text: string, properties: Property[]]
     result: string
   }
+  recentVaults: { args: []; result: VaultRef[] }
 }
 
 export type Method = keyof Calls

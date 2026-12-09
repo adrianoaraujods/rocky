@@ -1,0 +1,83 @@
+/**
+ * The Tauri commands transport: `rocky-core` runs natively in the Tauri
+ * shell (ADR-0016) and answers these commands
+ * (`apps/tauri/src-tauri/src/vault.rs`; keep the two in step). Vaults are
+ * folders on the device.
+ */
+import { invoke as tauriInvoke } from "@tauri-apps/api/core"
+
+import {
+  type Client,
+  ClientError,
+  type ClientErrorCode,
+  type VaultRef,
+} from "./types.ts"
+
+/** Calls a shell command; Tauri's `invoke` by default. */
+export type Invoke = <T>(
+  command: string,
+  args?: Record<string, unknown>,
+) => Promise<T>
+
+const CODES: ReadonlySet<string> = new Set<ClientErrorCode>([
+  "NoVault",
+  "NotFound",
+  "NotANote",
+  "InvalidPath",
+  "Storage",
+])
+
+export function createTauriClient(invoke: Invoke = tauriInvoke): Client {
+  let disposed = false
+
+  async function call<T>(
+    command: string,
+    args?: Record<string, unknown>,
+  ): Promise<T> {
+    if (disposed) throw new ClientError("Unknown", "The client was disposed")
+    try {
+      return await invoke<T>(command, args)
+    } catch (error) {
+      throw toClientError(error)
+    }
+  }
+
+  return {
+    openVault: (vault) => call("open_vault", { vault }),
+    tree: () => call("vault_tree"),
+    readNote: (path) => call("read_note", { path }),
+    writeNote: (path, text) => call("write_note", { path, text }),
+    recentVaults: () => call("recent_vaults"),
+    dispose() {
+      disposed = true
+    },
+  }
+}
+
+/**
+ * Asks the user for a folder to open as a vault, with the system dialog;
+ * undefined when they cancel.
+ */
+export async function pickFolderVault(
+  invoke: Invoke = tauriInvoke,
+): Promise<VaultRef | undefined> {
+  try {
+    return (await invoke<VaultRef | null>("pick_vault_folder")) ?? undefined
+  } catch (error) {
+    throw toClientError(error)
+  }
+}
+
+/** The shell rejects with `{ code, message }` (`CommandError`). */
+function toClientError(error: unknown): ClientError {
+  if (typeof error === "object" && error !== null && "message" in error) {
+    const { code, message } = error as { code?: unknown; message: unknown }
+    return new ClientError(
+      typeof code === "string" && CODES.has(code)
+        ? (code as ClientErrorCode)
+        : "Unknown",
+      String(message),
+    )
+  }
+  return new ClientError("Unknown", String(error))
+}

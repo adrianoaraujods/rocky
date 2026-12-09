@@ -53,6 +53,7 @@ export function createWorkerClient(port: Port): Client {
     readProperties: (text) => call("readProperties", text),
     writeProperties: (text, properties) =>
       call("writeProperties", text, properties),
+    recentVaults: () => call("recentVaults"),
     dispose() {
       if (disposed) return
       disposed = true

@@ -1,7 +1,8 @@
 /**
  * `@rocky/client`: the core client interface the UI uses to reach a vault
  * (ADR-0016). Shells pick a transport: web apps get the Worker transport
- * from `@rocky/client/web`.
+ * from `@rocky/client/web`, Tauri apps the commands transport from
+ * `@rocky/client/tauri`.
  */
 export type { Port } from "./protocol.ts"
 export { createWorkerClient } from "./worker-client.ts"
@@ -15,4 +16,5 @@ export {
   RESERVED_PROPERTIES,
   type TreeNode,
   type VaultRef,
+  vaultName,
 } from "./types.ts"

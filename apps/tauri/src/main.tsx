@@ -1,6 +1,7 @@
 import "@rocky/ui/globals.css"
 
 import { App } from "@rocky/app"
+import { createTauriClient, pickFolderVault } from "@rocky/client/tauri"
 import { createPackageReader } from "@rocky/engine"
 import { browserPackageCache, createWebEngine } from "@rocky/engine/web"
 import { StrictMode } from "react"
@@ -36,11 +37,16 @@ const launchTest = window.rockyLaunchTest
 const timed = launchTest?.timeCompiles(webEngine)
 const engine = timed ?? webEngine
 
+// The vault core runs natively in this shell and answers Tauri commands
+// (ADR-0016). Vaults are folders on the device, picked with the system
+// dialog.
+const client = createTauriClient()
+
 createRoot(root).render(
   <StrictMode>
-    <App engine={engine} />
+    <App engine={engine} client={client} pickVault={pickFolderVault} />
   </StrictMode>,
 )
 
 if (launchTest && timed && window.rockyLaunchTest)
-  void launchTest.runLaunchTest(timed, window.rockyLaunchTest)
+  void launchTest.runLaunchTest(timed, client, window.rockyLaunchTest)

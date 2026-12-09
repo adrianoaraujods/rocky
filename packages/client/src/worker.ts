@@ -15,6 +15,11 @@ serveVault(self, {
     return wasm
   },
   openStorage: async (vault) => {
+    if (vault.kind !== "browser")
+      throw new ClientError(
+        "InvalidPath",
+        "Only browser vaults can be opened on the web",
+      )
     const { name } = vault
     if (!name || name === "." || name === ".." || /[/\\]/.test(name))
       throw new ClientError("InvalidPath", `"${name}" is not a vault name`)

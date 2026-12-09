@@ -7,11 +7,15 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./web": "./src/web.ts"
+    "./web": "./src/web.ts",
+    "./tauri": "./src/tauri.ts"
   },
   "scripts": {
     "build": "node scripts/build-wasm.mjs",
     "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "3.0.0-alpha.3"
   },
   "devDependencies": {
     "@types/node": "26.6.11",
