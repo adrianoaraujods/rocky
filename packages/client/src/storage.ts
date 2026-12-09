@@ -135,8 +135,10 @@ export function directoryStorage(
     },
 
     async stat(path) {
+      if (segments(path).length === 0) return { kind: "folder", size: 0 }
+      // Nothing is inside a folder that is missing (or is a file).
       const found = await parentOf(path)
-      if (!found) return { kind: "folder", size: 0 }
+      if (!found) return null
       try {
         await found.parent.getDirectoryHandle(found.name)
         return { kind: "folder", size: 0 }

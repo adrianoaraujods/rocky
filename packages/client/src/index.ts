@@ -7,11 +7,13 @@
 export type { Port } from "./protocol.ts"
 export { createWorkerClient } from "./worker-client.ts"
 export {
+  type ChildNote,
   type Client,
   ClientError,
   type LinkResolution,
   ROCKY_SCHEME,
   type ClientErrorCode,
+  type NameCollisions,
   type NoteProperties,
   type Property,
   type PropertyValue,
@@ -19,4 +21,5 @@ export {
   type TreeNode,
   type VaultRef,
   vaultName,
+  type WorkspaceSettings,
 } from "./types.ts"

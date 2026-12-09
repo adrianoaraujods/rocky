@@ -54,10 +54,13 @@ function fakeClient(
     async recentVaults() {
       return recent
     },
-    // The picker never creates, renames or reads properties.
+    // The picker never creates, renames, or reads properties or settings.
     createNote: unused,
     createFolder: unused,
     rename: unused,
+    createChildNote: unused,
+    readSettings: unused,
+    writeSettings: unused,
     readProperties: unused,
     writeProperties: unused,
     resolveLink: unused,
@@ -80,6 +83,20 @@ describe("Opening a vault", () => {
     expect(await screen.findByRole("button", { name: "Ideas" })).toBeTruthy()
     expect(client.opened).toEqual([{ kind: "folder", path: "/home/me/Notes" }])
     expect(screen.getByRole("heading", { name: "Notes" })).toBeTruthy()
+  })
+
+  it("offers browser storage next to the folder picker when asked to", async () => {
+    const user = userEvent.setup()
+    const client = fakeClient({ "My vault": { "Ideas.typ": "" } })
+    render(
+      <App client={client} pickVault={picks("/unused")} offerBrowserVault />,
+    )
+
+    expect(screen.getByRole("button", { name: "Open folder…" })).toBeTruthy()
+    await user.click(screen.getByRole("button", { name: "Open browser vault" }))
+
+    expect(await screen.findByRole("button", { name: "Ideas" })).toBeTruthy()
+    expect(client.opened).toEqual([{ kind: "browser", name: "My vault" }])
   })
 
   it("does nothing when the user cancels the picker", async () => {

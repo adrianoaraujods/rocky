@@ -190,6 +190,8 @@ async function checkVault(client: Client, folder: string) {
   ])
   await client.writeNote(renamed, withTitle)
   const { title } = await client.readProperties(await client.readNote(renamed))
+  // A child of the plain note turns it into a folder note (ADR-0025).
+  const child = await client.createChildNote(renamed, "Child")
   return {
     ok:
       notes.includes("Ideas.typ") &&
@@ -197,11 +199,14 @@ async function checkVault(client: Client, folder: string) {
       (await client.readNote("Ideas.typ")).includes(SAVED_LINE) &&
       recent.length === 1 &&
       renamed === "Launch test/Final.typ" &&
-      title === "Launch test",
+      title === "Launch test" &&
+      child.path === "Launch test/Final/Child.typ" &&
+      child.parent === "Launch test/Final/Final.typ",
     notes,
     recent: recent.length,
     renamed,
     title,
+    child,
   }
 }
 

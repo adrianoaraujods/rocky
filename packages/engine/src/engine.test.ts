@@ -114,9 +114,11 @@ describe("rocky: links", () => {
     const web = frameOf(text, result, '#link("https://typst.app")[Typst]')
     expect(rocky.svg).toContain('href="rocky:Work/Ideas#intro"')
     expect(web.svg).toContain('href="https://typst.app"')
-    // The chip is a translucent fill behind the link text.
-    expect(rocky.svg).toMatch(/fill-opacity/)
-    expect(web.svg).not.toMatch(/fill-opacity/)
+    // The chip is a translucent fill (an 8-digit hex colour) behind the text.
+    expect(rocky.svg).toMatch(/<path fill="#[0-9a-f]{6}[0-9a-f]{2}" fill-rule/)
+    expect(web.svg).not.toMatch(
+      /<path fill="#[0-9a-f]{6}[0-9a-f]{2}" fill-rule/,
+    )
     expect(result.diagnostics).toEqual([])
   })
 })

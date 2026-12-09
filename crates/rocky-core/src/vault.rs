@@ -2,8 +2,22 @@ use std::collections::BTreeMap;
 
 use crate::ignore::IgnoreRules;
 use crate::links::{Link, Resolution, ResolvedLink, Target, extract_links, join_relative};
-use crate::tree::{self, NodeKind, TreeNode};
-use crate::{EntryKind, Error, NameProblem, NoteHeader, Properties, Result, Storage, VaultPath};
+use crate::settings::settings_path;
+use crate::tree::{self, NodeKind, TreeNode, name_key, note_name_key};
+use crate::{
+    EntryKind, Error, NameCollisions, NameProblem, NoteHeader, Properties, Result, Settings,
+    Storage, VaultPath,
+};
+
+/// A note created under a parent by [`Vault::create_child_note`].
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct ChildNote {
+    /// The new note.
+    pub path: VaultPath,
+    /// Where the parent is now: it moves to `X/X.typ` when it was a plain
+    /// note `X.typ`.
+    pub parent: VaultPath,
+}
 
 /// An open vault: its storage backend plus the vault index built from it.
 ///
@@ -11,6 +25,7 @@ use crate::{EntryKind, Error, NameProblem, NoteHeader, Properties, Result, Stora
 /// storage stay the source of truth.
 pub struct Vault<S> {
     storage: S,
+    settings: Settings,
     ignore: IgnoreRules,
     /// Every indexed folder, note and file (not the root).
     entries: BTreeMap<VaultPath, NodeKind>,
@@ -24,15 +39,40 @@ impl<S: Storage> Vault<S> {
     /// `.git/` are never indexed, nor is anything matching an ignore pattern
     /// from the workspace settings (`.rocky/settings.json`).
     pub async fn open(storage: S) -> Result<Self> {
-        let ignore = IgnoreRules::load(&storage).await?;
+        let settings = match storage.read(&settings_path()?).await? {
+            Some(bytes) => Settings::from_json(&bytes),
+            None => Settings::default(),
+        };
         let mut vault = Self {
             storage,
-            ignore,
+            ignore: IgnoreRules::new(&settings.ignore),
+            settings,
             entries: BTreeMap::new(),
             aliases: BTreeMap::new(),
         };
         vault.scan().await?;
         Ok(vault)
+    }
+
+    /// The workspace settings, as read from `.rocky/settings.json`.
+    pub fn settings(&self) -> &Settings {
+        &self.settings
+    }
+
+    /// Saves `settings` as the workspace settings in `.rocky/settings.json`
+    /// and applies them: changed ignore patterns rebuild the index.
+    pub async fn write_settings(&mut self, settings: Settings) -> Result<()> {
+        self.storage
+            .write(&settings_path()?, &settings.to_json())
+            .await?;
+        let rescan = settings.ignore != self.settings.ignore;
+        self.settings = settings;
+        if rescan {
+            self.ignore = IgnoreRules::new(&self.settings.ignore);
+            self.entries.clear();
+            self.scan().await?;
+        }
+        Ok(())
     }
 
     async fn scan(&mut self) -> Result<()> {
@@ -87,9 +127,70 @@ impl<S: Storage> Vault<S> {
     /// `folder`, and returns its path.
     pub async fn create_note(&mut self, folder: &VaultPath, name: &str) -> Result<VaultPath> {
         let path = self.new_child(folder, name, ".typ").await?;
+        self.check_unique(name, None)?;
         self.storage.write(&path, b"").await?;
         self.entries.insert(path.clone(), NodeKind::Note);
         Ok(path)
+    }
+
+    /// Creates an empty note named `name` as a child of `parent`, which may
+    /// be a folder or any note (ADR-0025). A plain note `X.typ` is turned
+    /// into the folder note `X/X.typ` first, so the child is created in
+    /// `X/`; a folder note's children go in its folder. Nothing moves when
+    /// the child can't be created.
+    pub async fn create_child_note(&mut self, parent: &VaultPath, name: &str) -> Result<ChildNote> {
+        let folder = match self.entries.get(parent) {
+            Some(NodeKind::Folder) => parent.clone(),
+            Some(NodeKind::Note) if self.is_folder_note(parent) => {
+                parent.parent().unwrap_or(VaultPath::ROOT)
+            }
+            Some(NodeKind::Note) => {
+                let stem = parent.name().strip_suffix(".typ").unwrap_or(parent.name());
+                let folder = parent.parent().unwrap_or(VaultPath::ROOT).join(stem)?;
+                return self.create_child_of_plain_note(parent, folder, name).await;
+            }
+            Some(NodeKind::File) => return Err(Error::NotANote(parent.clone())),
+            None if parent.is_root() => VaultPath::ROOT,
+            None => return Err(Error::NotFound(parent.clone())),
+        };
+        let path = self.create_note(&folder, name).await?;
+        Ok(ChildNote {
+            path,
+            parent: parent.clone(),
+        })
+    }
+
+    async fn create_child_of_plain_note(
+        &mut self,
+        parent: &VaultPath,
+        folder: VaultPath,
+        name: &str,
+    ) -> Result<ChildNote> {
+        check_name(name)?;
+        let moved = folder.join(parent.name())?;
+        let path = folder.join(&format!("{name}.typ"))?;
+        for taken in [&moved, &path] {
+            if self.storage.stat(taken).await?.is_some() {
+                return Err(Error::AlreadyExists(taken.clone()));
+            }
+        }
+        if path == moved {
+            return Err(Error::AlreadyExists(path));
+        }
+        match self.storage.stat(&folder).await? {
+            None => {
+                self.storage.create_folder(&folder).await?;
+                self.entries.insert(folder.clone(), NodeKind::Folder);
+            }
+            Some(stat) if stat.kind == EntryKind::Folder && self.is_folder(&folder) => {}
+            Some(_) => return Err(Error::AlreadyExists(folder)),
+        }
+        self.move_entry(parent, &moved).await?;
+        let path = self.create_note(&folder, name).await?;
+        Ok(ChildNote {
+            path,
+            parent: moved,
+        })
     }
 
     /// Creates an empty folder named `name` in `folder`, and returns its
@@ -103,38 +204,99 @@ impl<S: Storage> Vault<S> {
 
     /// Renames the note or folder at `path` to `name`, and returns its new
     /// path. A note's name is its filename without `.typ`, so renaming a
-    /// note renames its file. Other files are not renamed here.
+    /// note renames its file. A folder and its folder note (ADR-0022) are
+    /// renamed together, whichever of the two is renamed. Other files are
+    /// not renamed here.
     pub async fn rename(&mut self, path: &VaultPath, name: &str) -> Result<VaultPath> {
-        let extension = match self.entries.get(path) {
-            Some(NodeKind::Note) => ".typ",
-            Some(NodeKind::Folder) => "",
+        let kind = match self.entries.get(path) {
             Some(NodeKind::File) => return Err(Error::NotANote(path.clone())),
+            Some(kind) => *kind,
             None => return Err(Error::NotFound(path.clone())),
         };
-        if path.name() == format!("{name}{extension}") {
-            check_name(name)?;
+        check_name(name)?;
+        let folder = match kind {
+            NodeKind::Folder => Some(path.clone()),
+            _ if self.is_folder_note(path) => path.parent(),
+            _ => None,
+        };
+        let Some(folder) = folder else {
+            if path.name() == format!("{name}.typ") {
+                return Ok(path.clone());
+            }
+            let parent = path.parent().unwrap_or(VaultPath::ROOT);
+            let target = self.new_child(&parent, name, ".typ").await?;
+            self.check_unique(name, Some(path))?;
+            self.move_entry(path, &target).await?;
+            return Ok(target);
+        };
+        if folder.name() == name {
             return Ok(path.clone());
         }
-        let parent = path.parent().unwrap_or(VaultPath::ROOT);
-        let target = self.new_child(&parent, name, extension).await?;
-        self.storage.rename(path, &target).await?;
+        let note = self.folder_note(&folder);
+        let parent = folder.parent().unwrap_or(VaultPath::ROOT);
+        let target = self.new_child(&parent, name, "").await?;
+        if let Some(note) = &note {
+            self.check_unique(name, Some(note))?;
+        }
+        let renamed_note = format!("{name}.typ");
+        if note.is_some() {
+            // The note's new name must be free inside the folder too.
+            let inside = folder.join(&renamed_note)?;
+            if self.storage.stat(&inside).await?.is_some() {
+                return Err(Error::AlreadyExists(inside));
+            }
+        }
+        self.move_entry(&folder, &target).await?;
+        let Some(note) = note else {
+            return Ok(target);
+        };
+        let moved = target.join(note.name())?;
+        let note_target = target.join(&renamed_note)?;
+        self.move_entry(&moved, &note_target).await?;
+        Ok(if kind == NodeKind::Folder {
+            target
+        } else {
+            note_target
+        })
+    }
+
+    /// The folder note of `folder` (`X/X.typ` for folder `X`), when it has
+    /// one.
+    pub fn folder_note(&self, folder: &VaultPath) -> Option<VaultPath> {
+        if self.entries.get(folder) != Some(&NodeKind::Folder) {
+            return None;
+        }
+        tree::folder_note_of(folder).filter(|note| self.entries.get(note) == Some(&NodeKind::Note))
+    }
+
+    /// Whether the note at `path` is its folder's folder note.
+    fn is_folder_note(&self, path: &VaultPath) -> bool {
+        path.parent()
+            .and_then(|folder| self.folder_note(&folder))
+            .is_some_and(|note| note == *path)
+    }
+
+    /// Moves the file or folder at `from` to `to` in storage and in the
+    /// index.
+    async fn move_entry(&mut self, from: &VaultPath, to: &VaultPath) -> Result<()> {
+        self.storage.rename(from, to).await?;
         let moved: Vec<_> = self
             .entries
-            .range(path.clone()..)
-            .take_while(|(entry, _)| entry.as_str().starts_with(path.as_str()))
-            .filter(|(entry, _)| entry.starts_with(path))
+            .range(from.clone()..)
+            .take_while(|(entry, _)| entry.as_str().starts_with(from.as_str()))
+            .filter(|(entry, _)| entry.starts_with(from))
             .map(|(entry, kind)| (entry.clone(), *kind))
             .collect();
         for (entry, kind) in moved {
             self.entries.remove(&entry);
-            let rest = &entry.as_str()[path.as_str().len()..];
-            let moved_to = VaultPath::new(&format!("{target}{rest}"))?;
+            let rest = &entry.as_str()[from.as_str().len()..];
+            let moved_to = VaultPath::new(&format!("{to}{rest}"))?;
             if let Some(aliases) = self.aliases.remove(&entry) {
                 self.aliases.insert(moved_to.clone(), aliases);
             }
             self.entries.insert(moved_to, kind);
         }
-        Ok(target)
+        Ok(())
     }
 
     /// The path for a new `name` + `extension` in `folder`, checking that
@@ -154,6 +316,25 @@ impl<S: Storage> Vault<S> {
             return Err(Error::AlreadyExists(path));
         }
         Ok(path)
+    }
+
+    /// Fails with [`Error::DuplicateName`] when the workspace settings block
+    /// duplicate note names and a note other than `except` is named `name`.
+    fn check_unique(&self, name: &str, except: Option<&VaultPath>) -> Result<()> {
+        if self.settings.note_name_collisions != NameCollisions::Block {
+            return Ok(());
+        }
+        let key = note_name_key(name);
+        let existing = self.entries.iter().find(|(path, kind)| {
+            **kind == NodeKind::Note && Some(*path) != except && name_key(path) == key
+        });
+        match existing {
+            Some((existing, _)) => Err(Error::DuplicateName {
+                name: name.to_owned(),
+                existing: existing.clone(),
+            }),
+            None => Ok(()),
+        }
     }
 
     fn is_folder(&self, path: &VaultPath) -> bool {

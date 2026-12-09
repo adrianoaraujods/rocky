@@ -13,6 +13,7 @@
 //!   (ADR-0020).
 //! - [`extract_links`] reads a note's `rocky:` links, and
 //!   [`Vault::resolve_link`] resolves a link target (ADR-0021).
+//! - [`Settings`] are the workspace settings, in `.rocky/settings.json`.
 
 mod error;
 #[cfg(not(target_arch = "wasm32"))]
@@ -23,6 +24,7 @@ mod memory;
 mod name;
 mod path;
 mod properties;
+mod settings;
 mod storage;
 mod tree;
 mod vault;
@@ -37,6 +39,7 @@ pub use path::VaultPath;
 pub use properties::{
     NoteHeader, Properties, PropertiesError, RESERVED_PROPERTIES, Value, is_reserved,
 };
+pub use settings::{NameCollisions, Settings};
 pub use storage::{DirEntry, EntryKind, Stat, Storage, Watch};
 pub use tree::{NodeKind, TreeNode};
-pub use vault::Vault;
+pub use vault::{ChildNote, Vault};

@@ -4,12 +4,14 @@
  * package.
  */
 import type {
+  ChildNote,
   ClientErrorCode,
   LinkResolution,
   NoteProperties,
   Property,
   TreeNode,
   VaultRef,
+  WorkspaceSettings,
 } from "./types.ts"
 
 export type Calls = {
@@ -20,6 +22,12 @@ export type Calls = {
   createNote: { args: [folder: string, name: string]; result: string }
   createFolder: { args: [folder: string, name: string]; result: string }
   rename: { args: [path: string, name: string]; result: string }
+  createChildNote: {
+    args: [parent: string, name: string]
+    result: ChildNote
+  }
+  readSettings: { args: []; result: WorkspaceSettings }
+  writeSettings: { args: [settings: WorkspaceSettings]; result: undefined }
   readProperties: { args: [text: string]; result: NoteProperties }
   writeProperties: {
     args: [text: string, properties: Property[]]

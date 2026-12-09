@@ -1,0 +1,103 @@
+import type { Page } from "@playwright/test"
+
+import {
+  openBrowserVault,
+  readBrowserVault,
+  seedBrowserVault,
+  sidebar,
+} from "./browser-vault.ts"
+import { expect, test } from "./fixtures.ts"
+
+// The first compile loads the engine's WASM and fonts in a worker.
+test.setTimeout(120_000)
+
+/** Types `name` into the open name field and confirms it with Enter. */
+async function enterName(page: Page, field: string, name: string) {
+  const input = sidebar(page).getByRole("textbox", { name: field })
+  await input.fill(name)
+  await input.press("Enter")
+}
+
+/** Shows the open note as plain source, so its whole text is in the page. */
+async function showSource(page: Page) {
+  await page
+    .getByRole("group", { name: "View" })
+    .getByRole("button", { name: "Source" })
+    .click()
+}
+
+test("a folder opens its folder note, and the pair is renamed together", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    "Projects/Projects.typ": "= All projects\n",
+    "Projects/Rocky.typ": "= Rocky\n",
+  })
+  await openBrowserVault(page)
+  const tree = sidebar(page)
+
+  // The folder note is the folder's own page, not one of its children.
+  await tree.getByRole("button", { name: "Projects", exact: true }).click()
+  const note = page.getByRole("article", { name: "Projects", exact: true })
+  await expect(note).toBeVisible()
+  await showSource(page)
+  await expect(
+    note.getByRole("textbox", { name: "Projects source" }),
+  ).toContainText("All projects")
+  await expect(
+    tree.getByRole("button", { name: "Rocky", exact: true }),
+  ).toBeVisible()
+
+  // Renaming the folder renames its note, and the open note follows.
+  await tree.getByRole("button", { name: "Rename Projects" }).click()
+  await enterName(page, "New name for Projects", "Work")
+  await expect(
+    page.getByRole("article", { name: "Work", exact: true }),
+  ).toBeVisible()
+  await expect(
+    tree.getByRole("button", { name: "Work", exact: true }),
+  ).toBeVisible()
+  expect(await readBrowserVault(page, "Work/Work.typ")).toBe("= All projects\n")
+  expect(await readBrowserVault(page, "Work/Projects.typ")).toBeNull()
+  expect(await readBrowserVault(page, "Projects/Projects.typ")).toBeNull()
+})
+
+test("a child of a plain note turns it into a folder note", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await seedBrowserVault(page, { "Ideas.typ": "= Ideas\n" })
+  await openBrowserVault(page)
+  const tree = sidebar(page)
+
+  // Edits to the parent reach it before it moves.
+  await tree.getByRole("button", { name: "Ideas", exact: true }).click()
+  const ideas = page.getByRole("article", { name: "Ideas", exact: true })
+  await ideas.getByRole("textbox", { name: "Ideas source" }).focus()
+  await page.keyboard.press("ControlOrMeta+End")
+  await page.keyboard.type("Typed before the move.")
+
+  await tree.getByRole("button", { name: "New note in Ideas" }).click()
+  await enterName(page, "Note name", "Garden")
+  await expect(
+    page.getByRole("article", { name: "Garden", exact: true }),
+  ).toBeVisible()
+  expect(await readBrowserVault(page, "Ideas/Garden.typ")).toBe("")
+  expect(await readBrowserVault(page, "Ideas.typ")).toBeNull()
+  expect(await readBrowserVault(page, "Ideas/Ideas.typ")).toContain(
+    "Typed before the move.",
+  )
+
+  // Ideas is now a folder whose note opens from it, with Garden inside.
+  await tree.getByRole("button", { name: "Ideas", exact: true }).click()
+  await showSource(page)
+  await expect(
+    page
+      .getByRole("article", { name: "Ideas", exact: true })
+      .getByRole("textbox", { name: "Ideas source" }),
+  ).toContainText("Typed before the move.")
+  await expect(
+    tree.getByRole("button", { name: "Garden", exact: true }),
+  ).toBeVisible()
+})
