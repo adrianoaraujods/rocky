@@ -5,11 +5,14 @@
 //!   tree and read and write notes. Everything the UI asks of a vault goes
 //!   through it.
 //! - [`Storage`] is the storage backend seam (ADR-0019). This crate ships
-//!   [`MemoryStorage`]; `rocky-wasm` adds a JS-backed one (OPFS and the File
-//!   System Access API), and native shells add the real filesystem.
+//!   [`MemoryStorage`] and, natively, [`FolderStorage`] (a folder on the
+//!   device); `rocky-wasm` adds a JS-backed one (OPFS and the File System
+//!   Access API).
 //! - [`VaultPath`] names a file or folder inside a vault.
 
 mod error;
+#[cfg(not(target_arch = "wasm32"))]
+mod folder;
 mod ignore;
 mod memory;
 mod path;
@@ -18,6 +21,8 @@ mod tree;
 mod vault;
 
 pub use error::{Error, Result};
+#[cfg(not(target_arch = "wasm32"))]
+pub use folder::FolderStorage;
 pub use memory::MemoryStorage;
 pub use path::VaultPath;
 pub use storage::{DirEntry, EntryKind, Stat, Storage, Watch};

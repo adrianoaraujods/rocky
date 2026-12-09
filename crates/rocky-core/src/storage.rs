@@ -5,9 +5,9 @@ use crate::{Error, Result, VaultPath};
 /// Where a vault's files live (ADR-0019), modelled on Typbase's
 /// `StorageBackend`. Every path is relative to the vault root.
 ///
-/// Implementations: [`MemoryStorage`](crate::MemoryStorage) here, a JS-backed
-/// one in `rocky-wasm` (OPFS, File System Access API), and the native
-/// filesystem in the native shells.
+/// Implementations: [`MemoryStorage`](crate::MemoryStorage) and, natively,
+/// `FolderStorage` here, and a JS-backed one in `rocky-wasm` (OPFS, File
+/// System Access API).
 ///
 /// Futures are not required to be `Send`: the JS-backed backend awaits JS
 /// promises, which are bound to their thread.
