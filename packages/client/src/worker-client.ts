@@ -47,6 +47,9 @@ export function createWorkerClient(port: Port): Client {
     tree: () => call("tree"),
     readNote: (path) => call("readNote", path),
     writeNote: (path, text) => call("writeNote", path, text),
+    readProperties: (text) => call("readProperties", text),
+    writeProperties: (text, properties) =>
+      call("writeProperties", text, properties),
     dispose() {
       if (disposed) return
       disposed = true

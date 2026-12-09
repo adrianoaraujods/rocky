@@ -9,6 +9,10 @@ export {
   type Client,
   ClientError,
   type ClientErrorCode,
+  type NoteProperties,
+  type Property,
+  type PropertyValue,
+  RESERVED_PROPERTIES,
   type TreeNode,
   type VaultRef,
 } from "./types.ts"

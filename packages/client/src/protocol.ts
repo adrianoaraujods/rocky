@@ -3,13 +3,24 @@
  * (the app's side) and `serveVault` (the worker's side). Internal to this
  * package.
  */
-import type { ClientErrorCode, TreeNode, VaultRef } from "./types.ts"
+import type {
+  ClientErrorCode,
+  NoteProperties,
+  Property,
+  TreeNode,
+  VaultRef,
+} from "./types.ts"
 
 export type Calls = {
   openVault: { args: [vault: VaultRef]; result: undefined }
   tree: { args: []; result: TreeNode }
   readNote: { args: [path: string]; result: string }
   writeNote: { args: [path: string, text: string]; result: undefined }
+  readProperties: { args: [text: string]; result: NoteProperties }
+  writeProperties: {
+    args: [text: string, properties: Property[]]
+    result: string
+  }
 }
 
 export type Method = keyof Calls

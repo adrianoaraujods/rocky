@@ -6,9 +6,11 @@
 // result for a document that changed in the meantime is dropped.
 //
 // Rocky adds preview modes: the same editor shows live preview, source only,
-// or a read-only render of every block.
+// or a read-only render of every block. Outside source mode, a note's
+// properties header is hidden (the host shows it as a panel, ADR-0020).
 
 import {
+  EditorSelection,
   EditorState,
   type Extension,
   type Range,
@@ -24,7 +26,7 @@ import {
 } from "@codemirror/view"
 import type { Engine } from "@rocky/engine"
 
-import { showDiagnostics } from "./diagnostics.ts"
+import { hostDiagnostics, showDiagnostics } from "./diagnostics.ts"
 import {
   frameActiveDecorations,
   frameIsInactive,
@@ -33,6 +35,7 @@ import {
   SharedDefs,
   TypstWidget,
 } from "./frames.ts"
+import { propertiesHeaderEnd, propertiesHeaderField } from "./properties.ts"
 
 /** What the live preview knows about the note's last compile. */
 type Preview = {
@@ -152,7 +155,15 @@ function buildDecorations(state: EditorState, open: OpenFrame): DecorationSet {
   const decorations: Range<Decoration>[] = []
   let lastEnd = -1
 
+  // The properties header is the host's panel, not source or a frame.
+  const header = propertiesHeaderEnd(state)
+  if (header !== null) {
+    decorations.push(Decoration.replace({ block: true }).range(0, header))
+    lastEnd = header
+  }
+
   for (const frame of frames) {
+    if (header !== null && frame.from < header) continue
     if (!frameIsInactive(state, focused, frame.from, frame.to)) {
       decorations.push(...frameActiveDecorations(state, frame, lineHeights))
       continue
@@ -389,6 +400,38 @@ const openFrame: OpenFrame = (view, dom, hash) => {
 }
 
 /**
+ * Outside source mode the properties header is hidden, so a caret placed in
+ * it moves to just after it.
+ */
+const caretOutOfHeader = EditorState.transactionFilter.of((tr) => {
+  if (!tr.selection && !tr.docChanged) return tr
+  const { state } = tr
+  if (state.field(modeField) === "source") return tr
+  const header = propertiesHeaderEnd(state)
+  if (header === null) return tr
+  const after = Math.min(header + 1, state.doc.length)
+  const { selection } = state
+  if (selection.ranges.every((range) => range.from > header)) return tr
+  return [
+    tr,
+    {
+      selection: EditorSelection.create(
+        selection.ranges.map((range) =>
+          range.from > header
+            ? range
+            : EditorSelection.range(
+                Math.max(range.anchor, after),
+                Math.max(range.head, after),
+              ),
+        ),
+        selection.mainIndex,
+      ),
+      sequential: true,
+    },
+  ]
+})
+
+/**
  * Live preview: every top-level block of the note is shown as its rendered
  * Typst frame, except the block under the cursor, which shows its source at
  * the frame's height.
@@ -397,8 +440,11 @@ export function livePreviewFrames(options: LivePreviewOptions): Extension {
   return [
     modeField.init(() => options.mode ?? "live"),
     previewField,
+    propertiesHeaderField,
+    caretOutOfHeader,
+    hostDiagnostics,
     EditorView.decorations.compute(
-      [modeField, previewField, "selection"],
+      [modeField, previewField, propertiesHeaderField, "selection"],
       (state) => buildDecorations(state, openFrame),
     ),
     compiler(options),

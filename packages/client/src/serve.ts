@@ -13,9 +13,14 @@ import {
   type VaultRef,
 } from "./types.ts"
 
+type WasmExports = Pick<
+  typeof Wasm,
+  "Vault" | "readProperties" | "writeProperties"
+>
+
 export type ServeOptions = {
-  /** Loads `rocky-wasm`; runs once, on the first call. */
-  load: () => Promise<Pick<typeof Wasm, "Vault">>
+  /** Loads `rocky-wasm`; runs once, on the first call that needs it. */
+  load: () => Promise<WasmExports>
   /** The storage behind `vault`. Throws a `ClientError` to refuse it. */
   openStorage: (vault: VaultRef) => Promise<StorageBackend>
 }
@@ -25,6 +30,7 @@ const CODES: ReadonlySet<string> = new Set<ClientErrorCode>([
   "NotFound",
   "NotANote",
   "InvalidPath",
+  "InvalidProperties",
   "Storage",
 ])
 
@@ -33,7 +39,8 @@ const CODES: ReadonlySet<string> = new Set<ClientErrorCode>([
  * vault never sees overlapping calls).
  */
 export function serveVault(port: Port, options: ServeOptions): void {
-  let wasm: Promise<Pick<typeof Wasm, "Vault">> | undefined
+  let wasm: Promise<WasmExports> | undefined
+  const loaded = (): Promise<WasmExports> => (wasm ??= options.load())
   let vault: Wasm.Vault | undefined
   let queue: Promise<unknown> = Promise.resolve()
 
@@ -45,8 +52,7 @@ export function serveVault(port: Port, options: ServeOptions): void {
   const handle = async (request: Request): Promise<unknown> => {
     switch (request.method) {
       case "openVault": {
-        wasm ??= options.load()
-        const { Vault } = await wasm
+        const { Vault } = await loaded()
         const storage = await options.openStorage(...request.args)
         const opened = await Vault.open(storage)
         vault?.free()
@@ -59,6 +65,10 @@ export function serveVault(port: Port, options: ServeOptions): void {
         return open().readNote(...request.args)
       case "writeNote":
         return open().writeNote(...request.args)
+      case "readProperties":
+        return (await loaded()).readProperties(...request.args)
+      case "writeProperties":
+        return (await loaded()).writeProperties(...request.args)
     }
   }
 

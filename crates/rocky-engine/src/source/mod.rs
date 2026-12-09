@@ -39,6 +39,7 @@ mod context;
 mod delimiters;
 mod frame_text;
 mod map;
+mod properties;
 mod synth;
 
 pub use context::{DEFAULT_LINE_HEIGHT_RATIO, EngineConfig, SourceContext};
@@ -47,6 +48,7 @@ pub use frame_text::{
     FrameText, FrameTextFrame, FrameTextGlyph, FrameTextRun, layout_hash, source_hash,
 };
 pub use map::{Segment, SegmentKind, Side, SourceBuilder, SourceMap};
+pub use properties::mask_header;
 pub use synth::{
     RenderTarget, SynthBlock, SynthLayout, SynthResult, sync_source_context,
     sync_source_context_with_layout, sync_source_context_with_layout_host_blocks,

@@ -31,6 +31,7 @@ mod memory;
 mod packages;
 mod partition;
 mod prefix;
+mod properties;
 mod recovery;
 mod span_index;
 mod svgdefs;

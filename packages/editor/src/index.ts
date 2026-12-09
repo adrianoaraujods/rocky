@@ -10,6 +10,7 @@ export {
   typstEditingExtensions,
   typstLanguageHelp,
 } from "./plugin.ts"
+export { hostDiagnosticsEffect } from "./diagnostics.ts"
 export { TYPST_EDITOR_LINE_HEIGHT, typstTheme } from "./theme.ts"
 export {
   type PreviewMode,

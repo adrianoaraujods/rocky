@@ -39,6 +39,7 @@ export function VaultNote({ client, engine, note, theme }: VaultNoteProps) {
         text={note.text}
         theme={theme}
         onChange={save.edit}
+        properties={client}
       />
     </>
   )

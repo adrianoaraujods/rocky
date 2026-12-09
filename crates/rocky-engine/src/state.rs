@@ -1,4 +1,5 @@
-// Modified by Rocky from Typbase (Apache-2.0), commit ddc758b.
+// Modified by Rocky from Typbase (Apache-2.0), commit ddc758b. Syntax passes
+// read a note with its properties header blanked to a comment (ADR-0020).
 
 use std::{
     io::{Cursor, Read},
@@ -30,7 +31,8 @@ use crate::{
     bindings::{TypstCompletion, TypstFileId, TypstHighlight, TypstJump},
     flatten::{CodeSpan, EquationSpan, FlattenedBlock, HeadingSpan},
     source::{
-        EngineConfig, RenderTarget, Side as MapSide, SourceContext, SynthResult, sync_source_state,
+        EngineConfig, RenderTarget, Side as MapSide, SourceContext, SynthResult, mask_header,
+        sync_source_state,
     },
     theme::ThemeColors,
     world::TypstWorld,
@@ -672,12 +674,13 @@ impl TypstState {
     /// The note's parse tree for `text`, parsed only when the cached one is for
     /// other bytes.
     fn parse_shared(&mut self, id: Option<TypstFileId>, text: &str) -> typst_syntax::SyntaxNode {
+        let text = mask_header(text);
         match id
             .as_ref()
             .and_then(|id| self.source_context_map.get_mut(id))
         {
-            Some(context) => context.parse_cached(text),
-            None => typst_syntax::parse(text),
+            Some(context) => context.parse_cached(&text),
+            None => typst_syntax::parse(&text),
         }
     }
 
@@ -774,7 +777,7 @@ impl TypstState {
             .source_context_map
             .get_mut(id)
             .unwrap()
-            .parse_cached(text);
+            .parse_cached(&mask_header(text));
         let Some(context) = self.source_context_map.get(id) else {
             return Ok(Vec::new());
         };
