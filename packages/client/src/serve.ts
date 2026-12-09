@@ -98,6 +98,8 @@ export function serveVault(port: Port, options: ServeOptions): void {
         return open().trashed()
       case "restore":
         return open().restore(...request.args)
+      case "resolveLink":
+        return open().resolveLink(...request.args)
       case "recentVaults":
         return (await options.recentVaults?.()) ?? []
     }

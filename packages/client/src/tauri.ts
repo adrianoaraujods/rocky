@@ -64,6 +64,7 @@ export function createTauriClient(invoke: Invoke = tauriInvoke): Client {
     trash: (path) => call("trash", { path }),
     trashed: () => call("trashed"),
     restore: (path) => call("restore", { path }),
+    resolveLink: (from, target) => call("resolve_link", { from, target }),
     recentVaults: () => call("recent_vaults"),
     dispose() {
       disposed = true

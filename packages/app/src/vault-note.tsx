@@ -1,4 +1,5 @@
 import type { Client } from "@rocky/client"
+import type { RockyLinks } from "@rocky/editor"
 import type { Engine } from "@rocky/engine"
 import { type RefObject, useCallback, useEffect, useRef, useState } from "react"
 
@@ -20,6 +21,8 @@ export type VaultNoteProps = {
   theme: Theme
   /** Receives a function that saves pending edits now. */
   saveRef?: RefObject<(() => Promise<void>) | undefined>
+  /** Follows a `rocky:` link clicked in a frame of the note. */
+  onFollowLink?: (target: string, chip: Element) => void
 }
 
 /**
@@ -32,7 +35,13 @@ export function VaultNote({
   note,
   theme,
   saveRef,
+  onFollowLink,
 }: VaultNoteProps) {
+  const links: RockyLinks = {
+    resolve: async (target) =>
+      (await client.resolveLink(note.path, target)).status,
+    follow: (target, chip) => onFollowLink?.(target, chip),
+  }
   const save = useAutosave(client, note.path)
   const { flush } = save
   useEffect(() => {
@@ -56,6 +65,7 @@ export function VaultNote({
         theme={theme}
         onChange={save.edit}
         properties={client}
+        links={links}
       />
     </>
   )

@@ -120,6 +120,15 @@ export interface NoteProperties {
 }
 "#;
 
+#[wasm_bindgen(typescript_custom_section)]
+const LINK_RESOLUTION: &str = r#"
+/** What a `rocky:` link target points at (ADR-0021). */
+export type LinkResolution =
+  | { status: "resolved"; path: string; heading: string | null }
+  | { status: "missing"; heading: string | null }
+  | { status: "ambiguous"; candidates: string[]; heading: string | null }
+"#;
+
 #[derive(Serialize, Deserialize)]
 struct Entry {
     key: String,
@@ -377,6 +386,21 @@ impl Vault {
 struct Trash {
     system: bool,
     entries: Vec<rocky_core::TrashEntry>,
+}
+
+#[wasm_bindgen]
+impl Vault {
+    /// What the link `target` (the text after `rocky:`), written in the
+    /// note at `from`, points at.
+    #[wasm_bindgen(js_name = resolveLink, unchecked_return_type = "LinkResolution")]
+    pub fn resolve_link(&self, from: String, target: String) -> Result<JsValue, JsValue> {
+        let from = VaultPath::new(&from).map_err(to_js)?;
+        let vault = self.inner.try_borrow().map_err(|_| busy())?;
+        vault
+            .resolve_link(&from, &target)
+            .serialize(&serde_wasm_bindgen::Serializer::json_compatible())
+            .map_err(JsValue::from)
+    }
 }
 
 fn to_js(error: rocky_core::Error) -> JsValue {

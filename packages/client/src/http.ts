@@ -86,6 +86,7 @@ const ARGS: { [M in Method]: string[] } = {
   writeSettings: ["settings"],
   readProperties: ["text"],
   writeProperties: ["text", "properties"],
+  resolveLink: ["from", "target"],
   recentVaults: [],
 }
 
@@ -146,6 +147,7 @@ export function createHttpClient(options: HttpClientOptions = {}): Client {
     readProperties: (text) => call("readProperties", text),
     writeProperties: (text, properties) =>
       call("writeProperties", text, properties),
+    resolveLink: (from, target) => call("resolveLink", from, target),
     recentVaults: () => call("recentVaults"),
     dispose() {
       disposed = true

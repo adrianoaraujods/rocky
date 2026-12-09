@@ -6,6 +6,7 @@
 import type {
   ChildNote,
   ClientErrorCode,
+  LinkResolution,
   NoteProperties,
   Property,
   Trash,
@@ -36,6 +37,10 @@ export type Calls = {
   trash: { args: [path: string]; result: undefined }
   trashed: { args: []; result: Trash }
   restore: { args: [path: string]; result: string }
+  resolveLink: {
+    args: [from: string, target: string]
+    result: LinkResolution
+  }
   recentVaults: { args: []; result: VaultRef[] }
 }
 

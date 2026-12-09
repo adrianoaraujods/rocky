@@ -8,7 +8,9 @@ import {
   livePreview,
   type PreviewMode,
   previewModeEffect,
+  type RockyLinks,
   recompileEffect,
+  rockyLinks,
   TYPST_EDITOR_LINE_HEIGHT,
 } from "@rocky/editor"
 import { darkTheme, type Engine, lightTheme } from "@rocky/engine"
@@ -46,6 +48,11 @@ export type NoteEditorProps = {
    * header.
    */
   properties?: PropertiesClient
+  /**
+   * Resolves and follows the `rocky:` links in the note's frames (ADR-0021).
+   * `from` is the note's own path.
+   */
+  links?: RockyLinks
 }
 
 /** The mode of the editor that owns the note's text, per view mode. */
@@ -69,6 +76,7 @@ export function NoteEditor({
   theme,
   onChange,
   properties,
+  links,
 }: NoteEditorProps) {
   const note = useRef<HTMLElement>(null)
   const host = useRef<HTMLDivElement>(null)
@@ -78,6 +86,16 @@ export function NoteEditor({
   useEffect(() => {
     changed.current = onChange
   }, [onChange])
+  // Read at click time, like `onChange`.
+  const linksRef = useRef(links)
+  useEffect(() => {
+    linksRef.current = links
+  }, [links])
+  const [linkHost] = useState<RockyLinks>(() => ({
+    resolve: (target) =>
+      linksRef.current?.resolve(target) ?? Promise.resolve("resolved"),
+    follow: (target, chip) => linksRef.current?.follow(target, chip),
+  }))
   const view = useRef<EditorView | null>(null)
   const preview = useRef<EditorView | null>(null)
   const [mode, setMode] = useState<ViewMode>("live")
@@ -135,6 +153,7 @@ export function NoteEditor({
           mode: editorMode[modeRef.current],
           onError: (cause) => setError(String(cause)),
         }),
+        rockyLinks(linkHost),
         EditorView.contentAttributes.of({ "aria-label": `${title} source` }),
         EditorView.updateListener.of((update) => {
           if (!update.docChanged) return
@@ -156,7 +175,7 @@ export function NoteEditor({
       view.current = null
       editor.destroy()
     }
-  }, [configured, engine, path, text, title])
+  }, [configured, engine, path, text, title, linkHost])
 
   useEffect(() => {
     modeRef.current = mode
@@ -180,6 +199,7 @@ export function NoteEditor({
           mode: "read",
           onError: (cause) => setError(String(cause)),
         }),
+        rockyLinks(linkHost),
         EditorView.contentAttributes.of({ "aria-label": `${title} preview` }),
       ],
     })
@@ -188,7 +208,7 @@ export function NoteEditor({
       preview.current = null
       mirror.destroy()
     }
-  }, [mode, configured, engine, path, title])
+  }, [mode, configured, engine, path, title, linkHost])
 
   const split = mode === "split"
 

@@ -7,7 +7,9 @@
 
 use std::path::PathBuf;
 
-use rocky_core::{ChildNote, FolderStorage, Settings, TrashEntry, TreeNode, Vault, VaultPath};
+use rocky_core::{
+    ChildNote, FolderStorage, ResolvedLink, Settings, TrashEntry, TreeNode, Vault, VaultPath,
+};
 use serde::{Deserialize, Serialize};
 use tauri::async_runtime::Mutex;
 
@@ -201,6 +203,18 @@ pub async fn restore(open: tauri::State<'_, OpenVault>, path: String) -> Result<
     let vault = vault.as_mut().ok_or_else(no_vault)?;
     let restored = vault.restore(&VaultPath::new(&path)?).await?;
     Ok(restored.as_str().to_owned())
+}
+
+/// What the link `target` (the text after `rocky:`), written in the note at
+/// `from`, points at (ADR-0021).
+#[tauri::command]
+pub async fn resolve_link(
+    open: tauri::State<'_, OpenVault>,
+    from: String,
+    target: String,
+) -> Result<ResolvedLink> {
+    let vault = open.0.lock().await;
+    Ok(opened(&vault)?.resolve_link(&VaultPath::new(&from)?, &target))
 }
 
 /// Creates an empty note named `name` as a child of `parent`, a folder or
