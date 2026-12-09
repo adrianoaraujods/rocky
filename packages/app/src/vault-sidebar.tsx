@@ -1,7 +1,15 @@
 import type { Client, TreeNode } from "@rocky/client"
 import { Button } from "@rocky/ui/components/button"
-import { FileIcon, FileTextIcon, FolderIcon } from "lucide-react"
-import { useState } from "react"
+import {
+  FileIcon,
+  FilePlusIcon,
+  FileTextIcon,
+  FolderIcon,
+  FolderPlusIcon,
+  PencilIcon,
+  TriangleAlertIcon,
+} from "lucide-react"
+import { type ReactNode, useState } from "react"
 
 import sampleNote from "./sample-note.typ?raw"
 
@@ -14,12 +22,30 @@ export type OpenedNote = { path: string; name: string; text: string }
 export type VaultSidebarProps = {
   client: Client
   onOpenNote: (note: OpenedNote) => void
+  /**
+   * Runs before a note or folder is renamed, so the open note's unsaved
+   * edits reach its old path first.
+   */
+  onBeforeRename?: () => Promise<void>
+  /** A note or folder was renamed from `from` to `to`. */
+  onRenamed?: (from: string, to: string) => void
 }
 
+/** What the name field is open for. */
+type Draft =
+  | { action: "note" | "folder"; folder: string }
+  | { action: "rename"; node: TreeNode }
+
 /** The open vault's folder tree, or a way to open a vault. */
-export function VaultSidebar({ client, onOpenNote }: VaultSidebarProps) {
+export function VaultSidebar({
+  client,
+  onOpenNote,
+  onBeforeRename,
+  onRenamed,
+}: VaultSidebarProps) {
   const [tree, setTree] = useState<TreeNode>()
   const [error, setError] = useState<string>()
+  const [draft, setDraft] = useState<Draft>()
 
   async function openVault() {
     try {
@@ -40,11 +66,44 @@ export function VaultSidebar({ client, onOpenNote }: VaultSidebarProps) {
   async function openNote(node: TreeNode) {
     try {
       const text = await client.readNote(node.path)
-      onOpenNote({ path: node.path, name: noteName(node), text })
+      onOpenNote({ path: node.path, name: noteName(node.name), text })
     } catch (cause) {
       setError(`The note could not be opened: ${String(cause)}`)
     }
   }
+
+  /** Applies the name typed for `draft`; throws when it is refused. */
+  async function submit(target: Draft, name: string) {
+    switch (target.action) {
+      case "note": {
+        const path = await client.createNote(target.folder, name)
+        onOpenNote({ path, name, text: "" })
+        break
+      }
+      case "folder":
+        await client.createFolder(target.folder, name)
+        break
+      case "rename": {
+        await onBeforeRename?.()
+        const from = target.node.path
+        const to = await client.rename(from, name)
+        if (to !== from) onRenamed?.(from, to)
+        break
+      }
+    }
+    setDraft(undefined)
+    setTree(await client.tree())
+  }
+
+  const field = (target: Draft) => (
+    <NameField
+      key={target.action === "rename" ? target.node.path : target.action}
+      label={fieldLabel(target)}
+      initial={target.action === "rename" ? displayName(target.node) : ""}
+      onSubmit={(name) => submit(target, name)}
+      onCancel={() => setDraft(undefined)}
+    />
+  )
 
   return (
     <nav
@@ -57,7 +116,32 @@ export function VaultSidebar({ client, onOpenNote }: VaultSidebarProps) {
         </p>
       )}
       {tree ? (
-        <TreeList nodes={tree.children} onOpenNote={openNote} />
+        <>
+          <div className="flex justify-end gap-0.5 pb-1">
+            <ActionButton
+              label="New note"
+              onClick={() => setDraft({ action: "note", folder: "" })}
+            >
+              <FilePlusIcon />
+            </ActionButton>
+            <ActionButton
+              label="New folder"
+              onClick={() => setDraft({ action: "folder", folder: "" })}
+            >
+              <FolderPlusIcon />
+            </ActionButton>
+          </div>
+          {draft && draft.action !== "rename" && draft.folder === "" && (
+            <div className="pb-0.5">{field(draft)}</div>
+          )}
+          <TreeList
+            nodes={tree.children}
+            draft={draft}
+            field={field}
+            onDraft={setDraft}
+            onOpenNote={openNote}
+          />
+        </>
       ) : (
         <Button variant="outline" className="w-full" onClick={openVault}>
           Open browser vault
@@ -67,50 +151,221 @@ export function VaultSidebar({ client, onOpenNote }: VaultSidebarProps) {
   )
 }
 
-function noteName(node: TreeNode): string {
-  return node.name.replace(/\.typ$/, "")
+function noteName(fileName: string): string {
+  return fileName.replace(/\.typ$/, "")
 }
 
-function TreeList({
-  nodes,
-  onOpenNote,
-}: {
+/** A note by its note name, anything else by its file or folder name. */
+function displayName(node: TreeNode): string {
+  return node.kind === "note" ? noteName(node.name) : node.name
+}
+
+function fieldLabel(draft: Draft): string {
+  switch (draft.action) {
+    case "note":
+      return "Note name"
+    case "folder":
+      return "Folder name"
+    case "rename":
+      return `New name for ${displayName(draft.node)}`
+  }
+}
+
+type TreeListProps = {
   nodes: TreeNode[]
+  draft: Draft | undefined
+  field: (draft: Draft) => ReactNode
+  onDraft: (draft: Draft) => void
   onOpenNote: (node: TreeNode) => void
-}) {
+}
+
+function TreeList({ nodes, draft, field, onDraft, onOpenNote }: TreeListProps) {
   return (
     <ul className="flex flex-col gap-0.5">
-      {nodes.map((node) => (
-        <li key={node.path}>
-          {node.kind === "folder" ? (
-            <>
-              <span className="text-muted-foreground flex items-center gap-2 px-2 py-1">
-                <FolderIcon className="size-4" aria-hidden />
-                {node.name}
-              </span>
-              {node.children.length > 0 && (
-                <div className="pl-4">
-                  <TreeList nodes={node.children} onOpenNote={onOpenNote} />
-                </div>
-              )}
-            </>
-          ) : node.kind === "note" ? (
-            <button
-              type="button"
-              className="hover:bg-muted flex w-full items-center gap-2 rounded-md px-2 py-1 text-left"
-              onClick={() => onOpenNote(node)}
+      {nodes.map((node) => {
+        const name = displayName(node)
+        const renaming =
+          draft?.action === "rename" && draft.node.path === node.path
+        const creatingHere =
+          draft !== undefined &&
+          draft.action !== "rename" &&
+          node.kind === "folder" &&
+          draft.folder === node.path
+        const rename =
+          node.kind === "file" ? null : (
+            <ActionButton
+              label={`Rename ${name}`}
+              onClick={() => onDraft({ action: "rename", node })}
             >
-              <FileTextIcon className="size-4" aria-hidden />
-              {noteName(node)}
-            </button>
-          ) : (
-            <span className="text-muted-foreground flex items-center gap-2 px-2 py-1">
-              <FileIcon className="size-4" aria-hidden />
-              {node.name}
-            </span>
-          )}
-        </li>
-      ))}
+              <PencilIcon />
+            </ActionButton>
+          )
+        return (
+          <li key={node.path}>
+            {renaming ? (
+              field(draft)
+            ) : (
+              <div className="group hover:bg-muted/50 flex items-center gap-1 rounded-md pr-1">
+                {node.kind === "note" ? (
+                  <button
+                    type="button"
+                    className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1 text-left"
+                    onClick={() => onOpenNote(node)}
+                  >
+                    <FileTextIcon className="size-4 shrink-0" aria-hidden />
+                    <span className="truncate">{name}</span>
+                  </button>
+                ) : (
+                  <span className="text-muted-foreground flex min-w-0 flex-1 items-center gap-2 px-2 py-1">
+                    {node.kind === "folder" ? (
+                      <FolderIcon className="size-4 shrink-0" aria-hidden />
+                    ) : (
+                      <FileIcon className="size-4 shrink-0" aria-hidden />
+                    )}
+                    <span className="truncate">{name}</span>
+                  </span>
+                )}
+                {node.nameProblem && (
+                  <span
+                    title={`This name breaks the note-name rules: ${node.nameProblem}. Rename it.`}
+                    className="text-destructive shrink-0"
+                  >
+                    <TriangleAlertIcon
+                      className="size-4"
+                      aria-hidden={false}
+                      aria-label={`This name breaks the note-name rules: ${node.nameProblem}`}
+                    />
+                  </span>
+                )}
+                <div className="flex opacity-0 group-focus-within:opacity-100 group-hover:opacity-100">
+                  {node.kind === "folder" && (
+                    <>
+                      <ActionButton
+                        label={`New note in ${name}`}
+                        onClick={() =>
+                          onDraft({ action: "note", folder: node.path })
+                        }
+                      >
+                        <FilePlusIcon />
+                      </ActionButton>
+                      <ActionButton
+                        label={`New folder in ${name}`}
+                        onClick={() =>
+                          onDraft({ action: "folder", folder: node.path })
+                        }
+                      >
+                        <FolderPlusIcon />
+                      </ActionButton>
+                    </>
+                  )}
+                  {rename}
+                </div>
+              </div>
+            )}
+            {(creatingHere || node.children.length > 0) && (
+              <div className="pl-4">
+                {creatingHere && <div className="pb-0.5">{field(draft)}</div>}
+                {node.children.length > 0 && (
+                  <TreeList
+                    nodes={node.children}
+                    draft={draft}
+                    field={field}
+                    onDraft={onDraft}
+                    onOpenNote={onOpenNote}
+                  />
+                )}
+              </div>
+            )}
+          </li>
+        )
+      })}
     </ul>
+  )
+}
+
+function ActionButton({
+  label,
+  onClick,
+  children,
+}: {
+  label: string
+  onClick: () => void
+  children: ReactNode
+}) {
+  return (
+    <Button
+      variant="ghost"
+      size="icon-xs"
+      aria-label={label}
+      title={label}
+      onClick={onClick}
+    >
+      {children}
+    </Button>
+  )
+}
+
+type NameFieldProps = {
+  label: string
+  initial: string
+  /** Applies the name; a rejection is shown and the field stays open. */
+  onSubmit: (name: string) => Promise<void>
+  onCancel: () => void
+}
+
+/**
+ * A name typed in place in the tree. Enter applies it, Escape (or leaving
+ * the field) cancels, keeping the old name.
+ */
+function NameField({ label, initial, onSubmit, onCancel }: NameFieldProps) {
+  const [name, setName] = useState(initial)
+  const [problem, setProblem] = useState<string>()
+  const [busy, setBusy] = useState(false)
+
+  async function apply() {
+    setBusy(true)
+    try {
+      await onSubmit(name)
+    } catch (cause) {
+      setProblem(cause instanceof Error ? cause.message : String(cause))
+      setBusy(false)
+    }
+  }
+
+  return (
+    <form
+      className="flex flex-col gap-1 px-1 py-0.5"
+      onSubmit={(event) => {
+        event.preventDefault()
+        void apply()
+      }}
+    >
+      <input
+        aria-label={label}
+        aria-invalid={problem !== undefined}
+        // Opened by a click on purpose, so the name can be typed right away.
+        // oxlint-disable-next-line jsx-a11y/no-autofocus
+        autoFocus
+        value={name}
+        readOnly={busy}
+        onChange={(event) => {
+          setName(event.target.value)
+          setProblem(undefined)
+        }}
+        onFocus={(event) => event.target.select()}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") onCancel()
+        }}
+        onBlur={() => {
+          if (!busy) onCancel()
+        }}
+        className="border-input focus-visible:border-ring focus-visible:ring-ring/50 aria-invalid:border-destructive w-full rounded-md border bg-transparent px-2 py-1 outline-none focus-visible:ring-3"
+      />
+      {problem && (
+        <p role="alert" className="text-destructive px-1 text-xs">
+          {problem}
+        </p>
+      )}
+    </form>
   )
 }

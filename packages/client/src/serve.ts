@@ -26,6 +26,8 @@ const CODES: ReadonlySet<string> = new Set<ClientErrorCode>([
   "NotANote",
   "InvalidPath",
   "Storage",
+  "InvalidName",
+  "AlreadyExists",
 ])
 
 /**
@@ -59,6 +61,12 @@ export function serveVault(port: Port, options: ServeOptions): void {
         return open().readNote(...request.args)
       case "writeNote":
         return open().writeNote(...request.args)
+      case "createNote":
+        return open().createNote(...request.args)
+      case "createFolder":
+        return open().createFolder(...request.args)
+      case "rename":
+        return open().rename(...request.args)
     }
   }
 

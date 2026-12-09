@@ -3,7 +3,8 @@
 //! a folder picked with the File System Access API (ADR-0019).
 //!
 //! Errors reach JS as `Error`s whose `name` is the `rocky_core::Error`
-//! variant (`NotFound`, `NotANote`, `InvalidPath`, `Storage`).
+//! variant (`NotFound`, `NotANote`, `InvalidPath`, `Storage`, `InvalidName`,
+//! `AlreadyExists`).
 
 mod storage;
 
@@ -26,6 +27,11 @@ export interface TreeNode {
   /** Vault-relative, `/`-separated; empty for the root. */
   path: string
   kind: "folder" | "note" | "file"
+  /**
+   * Why the name of this note or folder breaks the note-name rules (it was
+   * made outside Rocky); absent when the name is fine.
+   */
+  nameProblem?: string
   /** Folders first, then files, each by name ignoring case. */
   children: TreeNode[]
 }
@@ -87,6 +93,45 @@ impl Vault {
             Ok(JsValue::UNDEFINED)
         })
     }
+
+    /// Creates an empty note named `name` (without `.typ`) in `folder`;
+    /// resolves to its path.
+    #[wasm_bindgen(js_name = createNote, unchecked_return_type = "Promise<string>")]
+    pub fn create_note(&self, folder: String, name: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let folder = VaultPath::new(&folder).map_err(to_js)?;
+            let mut vault = inner.try_borrow_mut().map_err(|_| busy())?;
+            let path = vault.create_note(&folder, &name).await.map_err(to_js)?;
+            Ok(JsValue::from(path.as_str()))
+        })
+    }
+
+    /// Creates an empty folder named `name` in `folder`; resolves to its
+    /// path.
+    #[wasm_bindgen(js_name = createFolder, unchecked_return_type = "Promise<string>")]
+    pub fn create_folder(&self, folder: String, name: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let folder = VaultPath::new(&folder).map_err(to_js)?;
+            let mut vault = inner.try_borrow_mut().map_err(|_| busy())?;
+            let path = vault.create_folder(&folder, &name).await.map_err(to_js)?;
+            Ok(JsValue::from(path.as_str()))
+        })
+    }
+
+    /// Renames the note or folder at `path` to `name` (a note name, without
+    /// `.typ`, for a note); resolves to its new path.
+    #[wasm_bindgen(unchecked_return_type = "Promise<string>")]
+    pub fn rename(&self, path: String, name: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let path = VaultPath::new(&path).map_err(to_js)?;
+            let mut vault = inner.try_borrow_mut().map_err(|_| busy())?;
+            let renamed = vault.rename(&path, &name).await.map_err(to_js)?;
+            Ok(JsValue::from(renamed.as_str()))
+        })
+    }
 }
 
 fn to_js(error: rocky_core::Error) -> JsValue {
@@ -95,6 +140,8 @@ fn to_js(error: rocky_core::Error) -> JsValue {
         rocky_core::Error::NotFound(_) => "NotFound",
         rocky_core::Error::NotANote(_) => "NotANote",
         rocky_core::Error::Storage(_) => "Storage",
+        rocky_core::Error::InvalidName { .. } => "InvalidName",
+        rocky_core::Error::AlreadyExists(_) => "AlreadyExists",
     };
     named_error(name, &error.to_string())
 }
