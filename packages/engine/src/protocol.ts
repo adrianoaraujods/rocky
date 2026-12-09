@@ -2,13 +2,18 @@
  * Messages between `createEngine` (the app's side) and `serveEngine` (the
  * worker's side). Internal to this package.
  */
-import type { CompileResult, EngineConfig, FileRequest } from "./types.ts"
+import type {
+  CompileResult,
+  EngineConfig,
+  FileContents,
+  FileRequest,
+} from "./types.ts"
 
 /** A file the host fetched in answer to a `FileRequest`. */
 export type ProvidedFile = {
   request: FileRequest
   /** `null` when the file does not exist. */
-  bytes: Uint8Array | null
+  bytes: FileContents
 }
 
 export type Calls = {

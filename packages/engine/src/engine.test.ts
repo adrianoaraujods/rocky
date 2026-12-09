@@ -25,17 +25,23 @@ const pkg = resolve(import.meta.dirname, "..")
 
 wasm.initSync({ module: readFileSync(join(pkg, "wasm/rocky_engine_bg.wasm")) })
 
-const fonts = ["text", "code", "math"].flatMap((family) =>
-  readdirSync(join(pkg, "fonts", family))
-    .filter((file) => /\.(ttf|otf)$/.test(file))
-    .map((file) => readFileSync(join(pkg, "fonts", family, file))),
-)
+/** The bundled font files in `fonts/<dirs>`. */
+function fontFiles(...dirs: string[]): Uint8Array[] {
+  return dirs.flatMap((dir) =>
+    readdirSync(join(pkg, "fonts", dir))
+      .filter((file) => /\.(ttf|otf)$/.test(file))
+      .map((file) => readFileSync(join(pkg, "fonts", dir, file))),
+  )
+}
+
+const fonts = fontFiles("text", "code", "math")
 
 const engines: Engine[] = []
 
-function engine(options?: EngineOptions): Engine {
+/** An engine; `installed` replaces the fonts it starts with. */
+function engine(options?: EngineOptions, installed = fonts): Engine {
   const { port1, port2 } = new MessageChannel()
-  serveEngine(port2, async () => ({ module: wasm, fonts }))
+  serveEngine(port2, async () => ({ module: wasm, fonts: installed }))
   const created = createEngine(port1, options)
   engines.push(created)
   return created
@@ -254,6 +260,69 @@ describe("file requests", () => {
     expect(
       result.diagnostics.some((d) => d.message.includes("templates/lib.typ")),
     ).toBe(true)
+  })
+})
+
+describe("font requests", () => {
+  // The engine starts without the code font, as a desktop shell's engine
+  // starts without the system's fonts.
+  const withoutCodeFont = fontFiles("text", "math")
+  const usesCodeFont = {
+    path: "fonts.typ",
+    text: '#set text(font: "Iosevka Concrete Code")\n\nSome text.\n',
+    width: 600,
+  }
+
+  it("asks the host for a font family a note names, then renders with it", async () => {
+    const requests: FileRequest[] = []
+    const rocky = engine(
+      {
+        readFile: async (request) => {
+          requests.push(request)
+          return request.kind === "font" ? fontFiles("code") : null
+        },
+      },
+      withoutCodeFont,
+    )
+
+    const result = await rocky.compile(usesCodeFont)
+
+    expect(requests).toEqual([
+      { kind: "font", family: "iosevka concrete code" },
+    ])
+    expect(result.diagnostics).toEqual([])
+    expect(result.frames.at(-1)?.svg).toMatch(/^<svg/)
+  })
+
+  it("warns about a family the host does not have, and stops asking", async () => {
+    const requests: FileRequest[] = []
+    const rocky = engine(
+      {
+        readFile: async (request) => {
+          requests.push(request)
+          return null
+        },
+      },
+      withoutCodeFont,
+    )
+
+    const first = await rocky.compile(usesCodeFont)
+    const second = await rocky.compile({
+      ...usesCodeFont,
+      text: `${usesCodeFont.text}More text.\n`,
+    })
+
+    expect(requests).toEqual([
+      { kind: "font", family: "iosevka concrete code" },
+    ])
+    for (const result of [first, second]) {
+      expect(result.diagnostics).toContainEqual(
+        expect.objectContaining({
+          severity: "warning",
+          message: "unknown font family: iosevka concrete code",
+        }),
+      )
+    }
   })
 })
 

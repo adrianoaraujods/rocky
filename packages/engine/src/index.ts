@@ -19,6 +19,7 @@ export type {
   Engine,
   EngineConfig,
   EngineOptions,
+  FileContents,
   FileReader,
   FileRequest,
   Frame,

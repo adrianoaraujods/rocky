@@ -25,6 +25,8 @@ class EngineHost {
   private readonly module: EngineModule
   private readonly state: Wasm.TypstState
   private readonly notes = new Map<string, { id: Wasm.FileId; width: number }>()
+  /** Font families the host was already asked for, found or not. */
+  private readonly askedFonts = new Set<string>()
 
   constructor(module: EngineModule, fonts: Uint8Array[]) {
     this.module = module
@@ -83,7 +85,10 @@ class EngineHost {
           hints,
         }),
       ),
-      requests: result.requests.map(toFileRequest),
+      requests: [
+        ...result.requests.map(toFileRequest),
+        ...this.fontRequests(result.diagnostics),
+      ],
     }
   }
 
@@ -93,9 +98,30 @@ class EngineHost {
       this.state.setLineHeightRatio(lineHeightRatio)
   }
 
+  /**
+   * Typst warns about font families it has no font for; each becomes a
+   * request, so a shell can install the family from the system.
+   */
+  private fontRequests(diagnostics: Wasm.TypstDiagnostic[]): FileRequest[] {
+    const families = new Set<string>()
+    for (const { severity, message } of diagnostics) {
+      const family = UNKNOWN_FONT.exec(message)?.[1]
+      if (severity === "warning" && family && !this.askedFonts.has(family))
+        families.add(family)
+    }
+    return [...families].map((family) => ({ kind: "font", family }))
+  }
+
   provide(files: ProvidedFile[]): void {
     for (const { request, bytes } of files) {
+      if (request.kind === "font") {
+        this.askedFonts.add(request.family)
+        for (const font of [bytes ?? []].flat()) this.state.installFont(font)
+        continue
+      }
       if (!bytes) continue
+      if (Array.isArray(bytes))
+        throw new Error("Only font requests take several files")
       switch (request.kind) {
         case "source":
           this.state.insertSource(
@@ -130,6 +156,8 @@ class EngineHost {
     )
   }
 }
+
+const UNKNOWN_FONT = /^unknown font family: (.+)$/
 
 function toFileRequest(request: Wasm.TypstRequest): FileRequest {
   switch (request.type) {
