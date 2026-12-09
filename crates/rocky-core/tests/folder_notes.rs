@@ -135,4 +135,81 @@ async_test! {
             ["Projects/", "  Rocky.typ", "Plans.typ"]
         );
     }
+
+    async fn a_child_of_a_plain_note_turns_it_into_a_folder_note_first() {
+        let files = storage(&[("Ideas.typ", "= Ideas"), ("Other.typ", "")]);
+        let mut vault = Vault::open(files.clone()).await.unwrap();
+
+        let child = vault
+            .create_child_note(&path("Ideas.typ"), "Garden")
+            .await
+            .unwrap();
+
+        assert_eq!(child.path, path("Ideas/Garden.typ"));
+        assert_eq!(child.parent, path("Ideas/Ideas.typ"));
+        assert_eq!(vault.read_note(&child.path).await.unwrap(), "");
+        assert_eq!(vault.read_note(&child.parent).await.unwrap(), "= Ideas");
+        let reopened = Vault::open(files).await.unwrap();
+        assert_eq!(
+            outline(&reopened.tree()),
+            ["Ideas/ -> Ideas/Ideas.typ", "  Garden.typ", "Other.typ"]
+        );
+    }
+
+    async fn a_child_of_a_folder_note_goes_in_its_folder() {
+        let files = storage(&[("Ideas/Ideas.typ", "= Ideas")]);
+        let mut vault = Vault::open(files.clone()).await.unwrap();
+
+        let child = vault
+            .create_child_note(&path("Ideas/Ideas.typ"), "Garden")
+            .await
+            .unwrap();
+
+        assert_eq!(child.path, path("Ideas/Garden.typ"));
+        assert_eq!(child.parent, path("Ideas/Ideas.typ"));
+        let reopened = Vault::open(files).await.unwrap();
+        assert_eq!(
+            outline(&reopened.tree()),
+            ["Ideas/ -> Ideas/Ideas.typ", "  Garden.typ"]
+        );
+    }
+
+    async fn a_plain_note_moves_into_a_folder_of_its_name_that_has_no_folder_note() {
+        let files = storage(&[("Ideas.typ", "= Ideas"), ("Ideas/Seed.typ", "")]);
+        let mut vault = Vault::open(files.clone()).await.unwrap();
+
+        let child = vault
+            .create_child_note(&path("Ideas.typ"), "Garden")
+            .await
+            .unwrap();
+
+        assert_eq!(child.parent, path("Ideas/Ideas.typ"));
+        let reopened = Vault::open(files).await.unwrap();
+        assert_eq!(
+            outline(&reopened.tree()),
+            ["Ideas/ -> Ideas/Ideas.typ", "  Garden.typ", "  Seed.typ"]
+        );
+    }
+
+    async fn a_refused_child_leaves_its_plain_parent_where_it_is() {
+        let files = storage(&[
+            ("Ideas.typ", "= Ideas"),
+            ("Plans.typ", "= Plans"),
+            ("Plans/Plans.typ", "= Other plans"),
+        ]);
+        let mut vault = Vault::open(files.clone()).await.unwrap();
+
+        let forbidden = vault.create_child_note(&path("Ideas.typ"), "A#B").await;
+        let same_name = vault.create_child_note(&path("Ideas.typ"), "Ideas").await;
+        let taken = vault.create_child_note(&path("Plans.typ"), "Garden").await;
+
+        assert!(matches!(forbidden, Err(Error::InvalidName { .. })));
+        assert_eq!(same_name, Err(Error::AlreadyExists(path("Ideas/Ideas.typ"))));
+        assert_eq!(taken, Err(Error::AlreadyExists(path("Plans/Plans.typ"))));
+        let reopened = Vault::open(files).await.unwrap();
+        assert_eq!(
+            outline(&reopened.tree()),
+            ["Plans/ -> Plans/Plans.typ", "Ideas.typ", "Plans.typ"]
+        );
+    }
 }

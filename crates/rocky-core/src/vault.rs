@@ -4,6 +4,16 @@ use crate::ignore::IgnoreRules;
 use crate::tree::{self, NodeKind, TreeNode};
 use crate::{EntryKind, Error, NameProblem, NoteHeader, Properties, Result, Storage, VaultPath};
 
+/// A note created under a parent by [`Vault::create_child_note`].
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct ChildNote {
+    /// The new note.
+    pub path: VaultPath,
+    /// Where the parent is now: it moves to `X/X.typ` when it was a plain
+    /// note `X.typ`.
+    pub parent: VaultPath,
+}
+
 /// An open vault: its storage backend plus the vault index built from it.
 ///
 /// The index lives in memory and is rebuilt on [`Vault::open`]; the files in
@@ -80,6 +90,66 @@ impl<S: Storage> Vault<S> {
         self.storage.write(&path, b"").await?;
         self.entries.insert(path.clone(), NodeKind::Note);
         Ok(path)
+    }
+
+    /// Creates an empty note named `name` as a child of `parent`, which may
+    /// be a folder or any note (ADR-0025). A plain note `X.typ` is turned
+    /// into the folder note `X/X.typ` first, so the child is created in
+    /// `X/`; a folder note's children go in its folder. Nothing moves when
+    /// the child can't be created.
+    pub async fn create_child_note(&mut self, parent: &VaultPath, name: &str) -> Result<ChildNote> {
+        let folder = match self.entries.get(parent) {
+            Some(NodeKind::Folder) => parent.clone(),
+            Some(NodeKind::Note) if self.is_folder_note(parent) => {
+                parent.parent().unwrap_or(VaultPath::ROOT)
+            }
+            Some(NodeKind::Note) => {
+                let stem = parent.name().strip_suffix(".typ").unwrap_or(parent.name());
+                let folder = parent.parent().unwrap_or(VaultPath::ROOT).join(stem)?;
+                return self.create_child_of_plain_note(parent, folder, name).await;
+            }
+            Some(NodeKind::File) => return Err(Error::NotANote(parent.clone())),
+            None if parent.is_root() => VaultPath::ROOT,
+            None => return Err(Error::NotFound(parent.clone())),
+        };
+        let path = self.create_note(&folder, name).await?;
+        Ok(ChildNote {
+            path,
+            parent: parent.clone(),
+        })
+    }
+
+    async fn create_child_of_plain_note(
+        &mut self,
+        parent: &VaultPath,
+        folder: VaultPath,
+        name: &str,
+    ) -> Result<ChildNote> {
+        check_name(name)?;
+        let moved = folder.join(parent.name())?;
+        let path = folder.join(&format!("{name}.typ"))?;
+        for taken in [&moved, &path] {
+            if self.storage.stat(taken).await?.is_some() {
+                return Err(Error::AlreadyExists(taken.clone()));
+            }
+        }
+        if path == moved {
+            return Err(Error::AlreadyExists(path));
+        }
+        match self.storage.stat(&folder).await? {
+            None => {
+                self.storage.create_folder(&folder).await?;
+                self.entries.insert(folder.clone(), NodeKind::Folder);
+            }
+            Some(stat) if stat.kind == EntryKind::Folder && self.is_folder(&folder) => {}
+            Some(_) => return Err(Error::AlreadyExists(folder)),
+        }
+        self.move_entry(parent, &moved).await?;
+        let path = self.create_note(&folder, name).await?;
+        Ok(ChildNote {
+            path,
+            parent: moved,
+        })
     }
 
     /// Creates an empty folder named `name` in `folder`, and returns its
@@ -175,7 +245,8 @@ impl<S: Storage> Vault<S> {
         for (entry, kind) in moved {
             self.entries.remove(&entry);
             let rest = &entry.as_str()[from.as_str().len()..];
-            self.entries.insert(VaultPath::new(&format!("{to}{rest}"))?, kind);
+            self.entries
+                .insert(VaultPath::new(&format!("{to}{rest}"))?, kind);
         }
         Ok(())
     }
