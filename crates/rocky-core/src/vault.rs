@@ -1,8 +1,11 @@
 use std::collections::BTreeMap;
 
 use crate::ignore::IgnoreRules;
+use crate::settings::settings_path;
 use crate::tree::{self, NodeKind, TreeNode};
-use crate::{EntryKind, Error, NameProblem, NoteHeader, Properties, Result, Storage, VaultPath};
+use crate::{
+    EntryKind, Error, NameProblem, NoteHeader, Properties, Result, Settings, Storage, VaultPath,
+};
 
 /// An open vault: its storage backend plus the vault index built from it.
 ///
@@ -10,6 +13,7 @@ use crate::{EntryKind, Error, NameProblem, NoteHeader, Properties, Result, Stora
 /// storage stay the source of truth.
 pub struct Vault<S> {
     storage: S,
+    settings: Settings,
     ignore: IgnoreRules,
     /// Every indexed folder, note and file (not the root).
     entries: BTreeMap<VaultPath, NodeKind>,
@@ -20,14 +24,23 @@ impl<S: Storage> Vault<S> {
     /// `.git/` are never indexed, nor is anything matching an ignore pattern
     /// from the workspace settings (`.rocky/settings.json`).
     pub async fn open(storage: S) -> Result<Self> {
-        let ignore = IgnoreRules::load(&storage).await?;
+        let settings = match storage.read(&settings_path()?).await? {
+            Some(bytes) => Settings::from_json(&bytes),
+            None => Settings::default(),
+        };
         let mut vault = Self {
             storage,
-            ignore,
+            ignore: IgnoreRules::new(&settings.ignore),
+            settings,
             entries: BTreeMap::new(),
         };
         vault.scan().await?;
         Ok(vault)
+    }
+
+    /// The workspace settings, as read from `.rocky/settings.json`.
+    pub fn settings(&self) -> &Settings {
+        &self.settings
     }
 
     async fn scan(&mut self) -> Result<()> {
