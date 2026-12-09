@@ -31,6 +31,8 @@ export type VaultSidebarProps = {
   client: Client
   /** Asks the user for a vault to open (see `VaultPicker`). */
   pickVault?: () => Promise<VaultRef | undefined>
+  /** What the button that calls `pickVault` says. */
+  pickVaultLabel?: string
   /** Offers the browser vault next to `pickVault` (see `VaultPicker`). */
   offerBrowserVault?: boolean
   /** Opens a note, or closes the open one (undefined). */
@@ -62,6 +64,7 @@ type Draft =
 export function VaultSidebar({
   client,
   pickVault,
+  pickVaultLabel,
   offerBrowserVault,
   onOpenNote,
   onBeforeRename,
@@ -73,6 +76,7 @@ export function VaultSidebar({
   const [error, setError] = useState<string>()
   const [draft, setDraft] = useState<Draft>()
   const [showTrash, setShowTrash] = useState(false)
+  const [showSettings, setShowSettings] = useState(false)
 
   async function refreshTree() {
     const tree = await client.tree()
@@ -91,7 +95,6 @@ export function VaultSidebar({
     }
     await refreshTree()
   }
-  const [showSettings, setShowSettings] = useState(false)
 
   async function openVault(ref: VaultRef) {
     try {
@@ -264,6 +267,7 @@ export function VaultSidebar({
         <VaultPicker
           client={client}
           pickVault={pickVault}
+          pickVaultLabel={pickVaultLabel}
           offerBrowserVault={offerBrowserVault}
           onOpen={(ref) => void openVault(ref)}
           onError={setError}
@@ -459,7 +463,7 @@ function ActionButton({
   children,
 }: {
   label: string
-  /** For a toggle: whether it is on. */
+  /** Set for a toggle: whether it is on. */
   pressed?: boolean
   onClick: () => void
   children: ReactNode

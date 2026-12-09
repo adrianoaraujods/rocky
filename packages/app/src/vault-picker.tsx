@@ -13,6 +13,8 @@ export type VaultPickerProps = {
    * they cancel. Without one, the browser vault is offered.
    */
   pickVault?: () => Promise<VaultRef | undefined>
+  /** What the button that calls `pickVault` says; "Open folder…" by default. */
+  pickVaultLabel?: string
   /** Offers the browser vault next to `pickVault` too. */
   offerBrowserVault?: boolean
   onOpen: (vault: VaultRef) => void
@@ -23,6 +25,7 @@ export type VaultPickerProps = {
 export function VaultPicker({
   client,
   pickVault,
+  pickVaultLabel = "Open folder…",
   offerBrowserVault = !pickVault,
   onOpen,
   onError,
@@ -54,7 +57,7 @@ export function VaultPicker({
     <div className="flex flex-col gap-3">
       {pickVault && (
         <Button variant="outline" className="w-full" onClick={pick}>
-          Open folder…
+          {pickVaultLabel}
         </Button>
       )}
       {offerBrowserVault && (

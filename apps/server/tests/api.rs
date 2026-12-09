@@ -1,0 +1,387 @@
+//! The server through its HTTP API: what a browser sees.
+
+use std::path::Path;
+
+use axum::Router;
+use axum::body::Body;
+use axum::http::{Request, StatusCode, header};
+use http_body_util::BodyExt;
+use rocky_server::{Config, app, hash_password};
+use serde_json::{Value, json};
+use tempfile::TempDir;
+use tower::ServiceExt;
+
+const PASSWORD: &str = "correct horse battery staple";
+
+/// A server on a vault folder holding `files`, with a web build to serve.
+struct Server {
+    router: Router,
+    vault: TempDir,
+    _web: TempDir,
+    /// The session cookie, once signed in.
+    cookie: Option<String>,
+}
+
+struct Reply {
+    status: StatusCode,
+    content_type: String,
+    body: Vec<u8>,
+}
+
+impl Reply {
+    fn json(&self) -> Value {
+        serde_json::from_slice(&self.body).expect("a JSON body")
+    }
+
+    fn text(&self) -> String {
+        String::from_utf8(self.body.clone()).expect("a UTF-8 body")
+    }
+}
+
+impl Server {
+    async fn start(files: &[(&str, &str)]) -> Self {
+        let vault = TempDir::new().unwrap();
+        for (path, text) in files {
+            write(vault.path(), path, text);
+        }
+        let web = TempDir::new().unwrap();
+        write(
+            web.path(),
+            "index.html",
+            "<!doctype html><html><head><title>Rocky</title></head><body></body></html>",
+        );
+        write(web.path(), "assets/app.js", "console.log('rocky')");
+        let config = Config {
+            vault: vault.path().to_owned(),
+            web_dir: web.path().to_owned(),
+            password_hash: hash_password(PASSWORD).unwrap(),
+            secure_cookie: false,
+        };
+        Self {
+            router: app(config).await.unwrap(),
+            vault,
+            _web: web,
+            cookie: None,
+        }
+    }
+
+    async fn signed_in(files: &[(&str, &str)]) -> Self {
+        let mut server = Self::start(files).await;
+        let reply = server.sign_in(PASSWORD).await;
+        assert_eq!(reply.status, StatusCode::NO_CONTENT);
+        server
+    }
+
+    async fn request(&mut self, method: &str, uri: &str, body: Option<Value>) -> Reply {
+        let mut request = Request::builder().method(method).uri(uri);
+        if let Some(cookie) = &self.cookie {
+            request = request.header(header::COOKIE, cookie);
+        }
+        let request = match body {
+            Some(body) => request
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(body.to_string())),
+            None => request.body(Body::empty()),
+        }
+        .unwrap();
+        let response = self.router.clone().oneshot(request).await.unwrap();
+        if let Some(cookie) = response.headers().get(header::SET_COOKIE) {
+            let cookie = cookie.to_str().unwrap();
+            self.cookie = Some(cookie.split(';').next().unwrap().to_owned());
+        }
+        let status = response.status();
+        let content_type = response
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .map(|value| value.to_str().unwrap().to_owned())
+            .unwrap_or_default();
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        Reply {
+            status,
+            content_type,
+            body: body.to_vec(),
+        }
+    }
+
+    /// The vault's name: its folder's.
+    fn vault_name(&self) -> String {
+        let name = self.vault.path().file_name().unwrap();
+        name.to_string_lossy().into_owned()
+    }
+
+    async fn sign_in(&mut self, password: &str) -> Reply {
+        self.request(
+            "POST",
+            "/api/session",
+            Some(json!({ "password": password })),
+        )
+        .await
+    }
+
+    async fn call(&mut self, method: &str, args: Value) -> Reply {
+        self.request("POST", &format!("/api/vault/{method}"), Some(args))
+            .await
+    }
+}
+
+fn write(root: &Path, path: &str, text: &str) {
+    let path = root.join(path);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
+}
+
+#[tokio::test]
+async fn the_vault_is_closed_to_anyone_not_signed_in() {
+    let mut server = Server::start(&[("Ideas.typ", "= Ideas\n")]).await;
+
+    let reply = server
+        .call("readNote", json!({ "path": "Ideas.typ" }))
+        .await;
+
+    assert_eq!(reply.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(reply.json()["code"], "Unauthorized");
+    let session = server.request("GET", "/api/session", None).await;
+    assert_eq!(session.json(), json!({ "signedIn": false }));
+}
+
+#[tokio::test]
+async fn a_wrong_password_signs_nobody_in() {
+    let mut server = Server::start(&[]).await;
+
+    let reply = server.sign_in("hunter2").await;
+
+    assert_eq!(reply.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(reply.json()["message"], "Wrong password");
+    let session = server.request("GET", "/api/session", None).await;
+    assert_eq!(session.json(), json!({ "signedIn": false }));
+}
+
+#[tokio::test]
+async fn signing_in_with_the_password_opens_the_vault_for_the_session() {
+    let mut server = Server::signed_in(&[("Ideas.typ", "= Ideas\n")]).await;
+
+    let session = server.request("GET", "/api/session", None).await;
+    let note = server
+        .call("readNote", json!({ "path": "Ideas.typ" }))
+        .await;
+
+    assert_eq!(session.json(), json!({ "signedIn": true }));
+    assert_eq!(note.status, StatusCode::OK);
+    assert_eq!(note.json(), "= Ideas\n");
+}
+
+#[tokio::test]
+async fn signing_out_ends_the_session() {
+    let mut server = Server::signed_in(&[("Ideas.typ", "= Ideas\n")]).await;
+
+    let out = server.request("DELETE", "/api/session", None).await;
+    let note = server
+        .call("readNote", json!({ "path": "Ideas.typ" }))
+        .await;
+
+    assert_eq!(out.status, StatusCode::NO_CONTENT);
+    assert_eq!(note.status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn the_server_lists_its_vault_and_opens_it() {
+    let mut server = Server::signed_in(&[]).await;
+    let vault = json!({ "kind": "server", "name": server.vault_name() });
+
+    let recent = server.call("recentVaults", json!({})).await;
+    let opened = server.call("openVault", json!({ "vault": vault })).await;
+    let elsewhere = server
+        .call(
+            "openVault",
+            json!({ "vault": { "kind": "folder", "path": "/etc" } }),
+        )
+        .await;
+
+    assert_eq!(recent.json(), json!([vault]));
+    assert_eq!(opened.status, StatusCode::OK);
+    assert_eq!(elsewhere.status, StatusCode::BAD_REQUEST);
+    assert_eq!(elsewhere.json()["code"], "InvalidPath");
+}
+
+#[tokio::test]
+async fn the_tree_shows_the_vault_folder() {
+    let mut server = Server::signed_in(&[
+        ("Ideas.typ", "= Ideas\n"),
+        ("Projects/Rocky.typ", "= Rocky\n"),
+        ("Projects/plan.pdf", "%PDF-1.7"),
+    ])
+    .await;
+
+    let tree = server.call("tree", json!({})).await.json();
+
+    let children = |node: &Value| -> Vec<String> {
+        node["children"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|child| {
+                format!(
+                    "{} {}",
+                    child["kind"].as_str().unwrap(),
+                    child["path"].as_str().unwrap()
+                )
+            })
+            .collect()
+    };
+    assert_eq!(children(&tree), ["folder Projects", "note Ideas.typ"]);
+    assert_eq!(
+        children(&tree["children"][0]),
+        ["file Projects/plan.pdf", "note Projects/Rocky.typ"]
+    );
+}
+
+#[tokio::test]
+async fn saved_notes_reach_the_vault_folder() {
+    let mut server = Server::signed_in(&[("Ideas.typ", "= Ideas\n")]).await;
+
+    let saved = server
+        .call(
+            "writeNote",
+            json!({ "path": "Ideas.typ", "text": "= Ideas\n\nEdited.\n" }),
+        )
+        .await;
+
+    assert_eq!(saved.status, StatusCode::OK);
+    assert_eq!(
+        std::fs::read_to_string(server.vault.path().join("Ideas.typ")).unwrap(),
+        "= Ideas\n\nEdited.\n"
+    );
+}
+
+#[tokio::test]
+async fn notes_and_folders_are_created_and_renamed() {
+    let mut server = Server::signed_in(&[]).await;
+
+    let folder = server
+        .call("createFolder", json!({ "folder": "", "name": "Projects" }))
+        .await;
+    let note = server
+        .call(
+            "createNote",
+            json!({ "folder": "Projects", "name": "Plan" }),
+        )
+        .await;
+    let renamed = server
+        .call(
+            "rename",
+            json!({ "path": "Projects/Plan.typ", "name": "Roadmap" }),
+        )
+        .await;
+    let refused = server
+        .call("createNote", json!({ "folder": "", "name": "a#b" }))
+        .await;
+    let taken = server
+        .call("createFolder", json!({ "folder": "", "name": "Projects" }))
+        .await;
+
+    assert_eq!(folder.json(), "Projects");
+    assert_eq!(note.json(), "Projects/Plan.typ");
+    assert_eq!(renamed.json(), "Projects/Roadmap.typ");
+    assert!(server.vault.path().join("Projects/Roadmap.typ").is_file());
+    assert_eq!(refused.json()["code"], "InvalidName");
+    assert_eq!(taken.json()["code"], "AlreadyExists");
+}
+
+#[tokio::test]
+async fn failed_calls_say_why_as_the_client_codes_them() {
+    let mut server = Server::signed_in(&[("plan.pdf", "%PDF-1.7")]).await;
+
+    let missing = server
+        .call("readNote", json!({ "path": "Nowhere.typ" }))
+        .await;
+    let not_a_note = server.call("readNote", json!({ "path": "plan.pdf" })).await;
+    let outside = server
+        .call("readNote", json!({ "path": "../secret.typ" }))
+        .await;
+
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+    assert_eq!(missing.json()["code"], "NotFound");
+    assert_eq!(not_a_note.json()["code"], "NotANote");
+    assert_eq!(outside.json()["code"], "InvalidPath");
+}
+
+#[tokio::test]
+async fn properties_are_read_and_written_as_the_client_types_them() {
+    let mut server = Server::signed_in(&[]).await;
+
+    let read = server
+        .call(
+            "readProperties",
+            json!({ "text": "/*---\ntitle: Café\n---*/\n= Body\n" }),
+        )
+        .await;
+    let written = server
+        .call(
+            "writeProperties",
+            json!({ "text": "= Body\n", "properties": [{ "key": "title", "value": "Plans" }] }),
+        )
+        .await;
+    let unclosed = server
+        .call(
+            "writeProperties",
+            json!({ "text": "/*---\ntitle: x\n", "properties": [] }),
+        )
+        .await;
+
+    let read = read.json();
+    assert_eq!(
+        read["properties"],
+        json!([{ "key": "title", "value": "Café" }])
+    );
+    assert_eq!(read["title"], "Café");
+    assert_eq!(read["error"], Value::Null);
+    let written = written.json();
+    let written = written.as_str().unwrap();
+    assert!(written.contains("title: Plans"));
+    assert!(written.ends_with("= Body\n"));
+    assert_eq!(unclosed.json()["code"], "InvalidProperties");
+}
+
+#[tokio::test]
+async fn reopening_the_vault_picks_up_changes_made_on_disk() {
+    let mut server = Server::signed_in(&[]).await;
+    write(server.vault.path(), "Later.typ", "= Later\n");
+    let vault = json!({ "kind": "server", "name": server.vault_name() });
+
+    server.call("openVault", json!({ "vault": vault })).await;
+    let tree = server.call("tree", json!({})).await.json();
+
+    assert_eq!(tree["children"][0]["path"], "Later.typ");
+}
+
+#[tokio::test]
+async fn the_server_serves_the_web_app_marked_as_served_by_it() {
+    let mut server = Server::start(&[]).await;
+
+    let index = server.request("GET", "/", None).await;
+    let deep = server.request("GET", "/some/route", None).await;
+    let asset = server.request("GET", "/assets/app.js", None).await;
+
+    assert_eq!(index.status, StatusCode::OK);
+    assert!(index.content_type.starts_with("text/html"));
+    assert!(
+        index
+            .text()
+            .contains(r#"<meta name="rocky-server" content=""></head>"#)
+    );
+    assert!(deep.text().contains("rocky-server"));
+    assert_eq!(asset.text(), "console.log('rocky')");
+    assert!(asset.content_type.contains("javascript"));
+}
+
+#[tokio::test]
+async fn unknown_api_paths_are_not_found() {
+    let mut server = Server::signed_in(&[]).await;
+
+    let reply = server
+        .request("POST", "/api/vault/format", Some(json!({})))
+        .await;
+
+    assert_eq!(reply.status, StatusCode::NOT_FOUND);
+    assert_eq!(reply.json()["code"], "Unknown");
+}
