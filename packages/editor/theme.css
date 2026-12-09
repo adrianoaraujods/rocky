@@ -109,12 +109,21 @@
   transition: background-color var(--typst-motion-fast);
 }
 
-.cm-content[contenteditable="true"] .typst-render:hover {
-  background-color: color-mix(
-    in srgb,
-    var(--typst-color-accent) 8%,
-    transparent
-  );
+/* Rocky: only where a pointer can hover. A touch screen keeps :hover on the
+   last frame touched, which then looked selected. */
+@media (hover: hover) {
+  .cm-content[contenteditable="true"] .typst-render:hover {
+    background-color: color-mix(
+      in srgb,
+      var(--typst-color-accent) 8%,
+      transparent
+    );
+  }
+}
+
+/* Rocky: no grey flash on the frame a finger taps. */
+.typst-render {
+  -webkit-tap-highlight-color: transparent;
 }
 
 .cm-content[contenteditable="true"] .typst-render svg {
