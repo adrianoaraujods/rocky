@@ -43,6 +43,22 @@ impl<S: Storage> Vault<S> {
         &self.settings
     }
 
+    /// Saves `settings` as the workspace settings in `.rocky/settings.json`
+    /// and applies them: changed ignore patterns rebuild the index.
+    pub async fn write_settings(&mut self, settings: Settings) -> Result<()> {
+        self.storage
+            .write(&settings_path()?, &settings.to_json())
+            .await?;
+        let rescan = settings.ignore != self.settings.ignore;
+        self.settings = settings;
+        if rescan {
+            self.ignore = IgnoreRules::new(&self.settings.ignore);
+            self.entries.clear();
+            self.scan().await?;
+        }
+        Ok(())
+    }
+
     async fn scan(&mut self) -> Result<()> {
         let mut folders = vec![VaultPath::ROOT];
         while let Some(folder) = folders.pop() {

@@ -4,8 +4,12 @@
 
 mod support;
 
-use rocky_core::{MemoryStorage, NameCollisions, Settings, Vault};
+use rocky_core::{MemoryStorage, NameCollisions, Settings, Storage, Vault, VaultPath};
 use support::async_test;
+
+fn path(path: &str) -> VaultPath {
+    VaultPath::new(path).unwrap()
+}
 
 fn storage(files: &[(&str, &str)]) -> MemoryStorage {
     MemoryStorage::with_files(files.iter().map(|(path, text)| (*path, text.as_bytes())))
@@ -28,5 +32,65 @@ async_test! {
         assert_eq!(vault.settings(), &Settings::default());
         assert!(vault.settings().ignore.is_empty());
         assert_eq!(vault.settings().note_name_collisions, NameCollisions::Warn);
+    }
+
+    async fn a_setting_with_an_invalid_value_keeps_its_default() {
+        let settings = r#"{ "ignore": ["build"], "noteNameCollisions": "sometimes" }"#;
+        let vault = Vault::open(storage(&[(".rocky/settings.json", settings)]))
+            .await
+            .unwrap();
+
+        assert_eq!(vault.settings().ignore, ["build"]);
+        assert_eq!(vault.settings().note_name_collisions, NameCollisions::Warn);
+    }
+
+    async fn written_settings_are_kept_in_the_vault() {
+        let files = MemoryStorage::new();
+        let mut vault = Vault::open(files.clone()).await.unwrap();
+
+        let mut settings = vault.settings().clone();
+        settings.note_name_collisions = NameCollisions::Block;
+        vault.write_settings(settings.clone()).await.unwrap();
+
+        assert_eq!(vault.settings(), &settings);
+        let reopened = Vault::open(files).await.unwrap();
+        assert_eq!(reopened.settings().note_name_collisions, NameCollisions::Block);
+    }
+
+    async fn writing_settings_keeps_keys_rocky_does_not_know() {
+        let settings = r#"{ "futureSetting": { "on": true }, "ignore": [] }"#;
+        let files = storage(&[(".rocky/settings.json", settings)]);
+        let mut vault = Vault::open(files.clone()).await.unwrap();
+
+        let mut changed = vault.settings().clone();
+        changed.ignore = vec!["build".to_owned()];
+        vault.write_settings(changed).await.unwrap();
+
+        let text = files.read(&path(".rocky/settings.json")).await.unwrap().unwrap();
+        let written: serde_json::Value = serde_json::from_slice(&text).unwrap();
+        assert_eq!(
+            written,
+            serde_json::json!({
+                "ignore": ["build"],
+                "noteNameCollisions": "warn",
+                "futureSetting": { "on": true },
+            })
+        );
+    }
+
+    async fn new_ignore_patterns_apply_to_the_tree_at_once() {
+        let mut vault = Vault::open(storage(&[
+            ("Ideas.typ", ""),
+            ("build/out.pdf", ""),
+        ]))
+        .await
+        .unwrap();
+
+        let mut settings = vault.settings().clone();
+        settings.ignore = vec!["build".to_owned()];
+        vault.write_settings(settings).await.unwrap();
+
+        let names: Vec<_> = vault.tree().children.iter().map(|n| n.name.clone()).collect();
+        assert_eq!(names, ["Ideas.typ"]);
     }
 }
