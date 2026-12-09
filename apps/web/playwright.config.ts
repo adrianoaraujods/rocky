@@ -1,10 +1,14 @@
 import { defineConfig, devices } from "@playwright/test"
 
-const port = 4173
+// ROCKY_E2E_PORT lets parallel checkouts run their own preview server.
+const port = Number(process.env.ROCKY_E2E_PORT ?? 4173)
 
 export default defineConfig({
   testDir: "./e2e",
   forbidOnly: !!process.env.CI,
+  // Tests tagged @network reach the live Typst Universe registry. CI skips
+  // them; every other test runs against a stubbed registry (e2e/fixtures.ts).
+  grepInvert: process.env.CI ? /@network/ : undefined,
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI
     ? [["github"], ["list"], ["html", { open: "never" }]]

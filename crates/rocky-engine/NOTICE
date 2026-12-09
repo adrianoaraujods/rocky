@@ -18,3 +18,8 @@ Version 2.0. Typbase's changes to it are described in vendor/typst-html/TYPBASE.
 The fonts bundled with the engine package (packages/engine/fonts) are
 licensed under the SIL Open Font License 1.1; see the OFL file next to
 each family.
+
+The test fixture packages/engine/test-fixtures/packages/preview/showybox-2.0.4.tar.gz
+is the showybox Typst package as published on Typst Universe,
+Copyright Pablo González Calderón and Showybox Contributors, MIT licence
+(the LICENSE file inside the tarball).
