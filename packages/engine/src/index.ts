@@ -4,6 +4,13 @@
  * `@rocky/engine/web`.
  */
 export { createEngine } from "./client.ts"
+export {
+  createPackageReader,
+  type PackageCache,
+  type PackageReader,
+  type PackageReaderOptions,
+  TYPST_UNIVERSE,
+} from "./packages.ts"
 export type { Port } from "./protocol.ts"
 export { darkTheme, type EngineTheme, lightTheme } from "./theme.ts"
 export type {

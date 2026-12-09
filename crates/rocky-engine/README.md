@@ -9,6 +9,8 @@ Rocky's Typst compiler and IDE engine, compiled to WebAssembly. It is a fork of
 - Typst syntax, highlighting, hover, autocomplete, and diagnostics.
 - Source maps from raw markup to the synthesized document.
 - Error recovery, delimiter repair, and the Typst package installer.
+  `@rocky/engine`'s `createPackageReader` downloads `@preview` packages from
+  Typst Universe for it, and the web build caches them in Cache Storage.
 
 Typbase's spaces, plugins, notebook cells, link extraction and `#typbase.*`
 library are removed. Upstream fixes are pulled in by hand.
