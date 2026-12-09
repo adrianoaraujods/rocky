@@ -17,6 +17,11 @@ pub struct TreeNode {
     /// Serialized as the explanation.
     #[serde(skip_serializing_if = "Option::is_none", serialize_with = "explain")]
     pub name_problem: Option<NameProblem>,
+    /// A folder's folder note (ADR-0022): the note inside it that shares
+    /// its name, `Projects/Projects.typ`, opened when the folder is opened.
+    /// It is not listed among the folder's children.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub folder_note: Option<VaultPath>,
     /// Folders first, then files, each by name ignoring case. Empty for
     /// notes and files.
     pub children: Vec<TreeNode>,
@@ -48,10 +53,21 @@ pub(crate) fn build(entries: &BTreeMap<VaultPath, NodeKind>) -> TreeNode {
         kind: NodeKind,
         children: &BTreeMap<VaultPath, Vec<(&VaultPath, NodeKind)>>,
     ) -> TreeNode {
+        let folder_note = (kind == NodeKind::Folder && !path.is_root())
+            .then(|| folder_note_of(path))
+            .flatten()
+            .filter(|note| {
+                children
+                    .get(path)
+                    .into_iter()
+                    .flatten()
+                    .any(|(child, kind)| *child == note && *kind == NodeKind::Note)
+            });
         let mut nodes: Vec<TreeNode> = children
             .get(path)
             .into_iter()
             .flatten()
+            .filter(|(child, _)| Some(*child) != folder_note.as_ref())
             .map(|(child, kind)| node(child, *kind, children))
             .collect();
         nodes.sort_by(|a, b| {
@@ -73,11 +89,20 @@ pub(crate) fn build(entries: &BTreeMap<VaultPath, NodeKind>) -> TreeNode {
             name: path.name().to_owned(),
             path: path.clone(),
             kind,
+            folder_note,
             children: nodes,
         }
     }
 
     node(&VaultPath::ROOT, NodeKind::Folder, &children)
+}
+
+/// Where the folder note of `folder` would be: `X/X.typ` for folder `X`.
+pub(crate) fn folder_note_of(folder: &VaultPath) -> Option<VaultPath> {
+    if folder.is_root() {
+        return None;
+    }
+    folder.join(&format!("{}.typ", folder.name())).ok()
 }
 
 fn explain<S: serde::Serializer>(

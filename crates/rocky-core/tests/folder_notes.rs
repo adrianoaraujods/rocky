@@ -1,0 +1,58 @@
+//! Seam 1 (spec #38, Testing Decisions): folder notes (ADR-0022) and creating
+//! a child under any note (ADR-0025), through the `rocky-core` public API
+//! against the in-memory storage backend. Every test runs natively and on
+//! wasm32.
+
+mod support;
+
+use rocky_core::{MemoryStorage, NodeKind, TreeNode, Vault, VaultPath};
+use support::async_test;
+
+/// The tree as indented lines; a folder with a folder note shows it after
+/// the folder's name.
+fn outline(node: &TreeNode) -> Vec<String> {
+    fn walk(node: &TreeNode, depth: usize, lines: &mut Vec<String>) {
+        for child in &node.children {
+            let suffix = match (&child.kind, &child.folder_note) {
+                (NodeKind::Folder, Some(note)) => format!("/ -> {note}"),
+                (NodeKind::Folder, None) => "/".to_owned(),
+                _ => String::new(),
+            };
+            lines.push(format!("{}{}{suffix}", "  ".repeat(depth), child.name));
+            walk(child, depth + 1, lines);
+        }
+    }
+    let mut lines = Vec::new();
+    walk(node, 0, &mut lines);
+    lines
+}
+
+fn path(path: &str) -> VaultPath {
+    VaultPath::new(path).unwrap()
+}
+
+fn storage(files: &[(&str, &str)]) -> MemoryStorage {
+    MemoryStorage::with_files(files.iter().map(|(path, text)| (*path, text.as_bytes())))
+}
+
+async_test! {
+    async fn a_folder_opens_the_note_inside_it_that_shares_its_name() {
+        let vault = Vault::open(storage(&[
+            ("Projects/Projects.typ", "= Projects"),
+            ("Projects/Rocky.typ", "= Rocky"),
+            ("Archive/Old.typ", ""),
+        ]))
+        .await
+        .unwrap();
+
+        assert_eq!(
+            outline(&vault.tree()),
+            [
+                "Archive/",
+                "  Old.typ",
+                "Projects/ -> Projects/Projects.typ",
+                "  Rocky.typ",
+            ]
+        );
+    }
+}
