@@ -1,61 +1,47 @@
-# @typbase/codemirror
+# @rocky/editor
 
-CodeMirror 6 editing for Typst, extracted from the Typbase editor.
+CodeMirror 6 live preview for Typst notes. It is a fork of
+[Typbase](https://github.com/lemueldls/typbase)'s `@typbase/codemirror` at
+commit `ddc758b`, see ADR-0017, driven by `@rocky/engine`.
 
-- Inline WYSIWYG frames rendered by the Typbase engine.
-- Typst highlighting, hover documentation, and autocomplete.
-- Notebook cells, diagnostics, and the static fallback highlighter.
-- The Typst keymap and the shared frame and widget helpers.
+- Every top-level block of the note is shown as its rendered Typst frame,
+  except the block under the cursor, which shows its source.
+- The open block keeps its frame's height, so the page does not jump.
+- The engine runs in a Web Worker (ADR-0015): compiles are asynchronous, one at
+  a time, and a result for text that changed meanwhile is dropped.
+- Frames whose content did not change keep their DOM; the engine is told which
+  frames the editor already holds and does not send their SVG again.
 
-`@typbase/engine` is a peer dependency.
+Typbase's notebook cells, HTML renderer, spaces and `typbase://` links are
+removed. Highlighting, autocomplete, hover and diagnostics (Typbase's
+`highlight.ts`, `language.ts`, `hover.ts`, `lint.ts` and friends) are not wired
+to the asynchronous engine yet; they were part of the verbatim import commit and
+come back with #43.
 
 ## Setup
 
-The theme extension styles the editor chrome. `theme.css` styles the DOM the
-extension creates: rendered frames, token classes, and notebook cells. Import
-both.
-
 ```ts
-import { EditorState } from "@codemirror/state";
-import { EditorView } from "@codemirror/view";
-import { typstPlugin, typstTheme } from "@typbase/codemirror";
-import "@typbase/codemirror/theme.css";
+import { EditorView } from "@codemirror/view"
+import { livePreview, TYPST_EDITOR_LINE_HEIGHT } from "@rocky/editor"
+import "@rocky/editor/theme.css"
 
+await engine.configure({ lineHeightRatio: TYPST_EDITOR_LINE_HEIGHT })
 const view = new EditorView({
   parent,
-  state: EditorState.create({
-    extensions: [typstTheme, typstPlugin(fileId, spaceId, path, text, prelude, false, typstState)],
-  }),
-});
+  doc: text,
+  extensions: livePreview({ engine, path: "Welcome.typ" }),
+})
 ```
 
-Put `typstTheme` before the host's own theme so host rules win.
-
-The engine crops frames to the editor's line box. Pass `TYPST_EDITOR_LINE_HEIGHT`
-to `TypstState.setLineHeightRatio` for the config. A host that changes the line
-height in its theme passes the same number.
-
-```ts
-import { TYPST_EDITOR_LINE_HEIGHT } from "@typbase/codemirror";
-
-typstState.setLineHeightRatio(configId, TYPST_EDITOR_LINE_HEIGHT);
-```
-
-The chrome is a theme extension, not part of the stylesheet, because CodeMirror
-mounts its base theme at runtime. A static stylesheet lands before it in the
-document and loses every rule at equal specificity.
+After changing the engine's theme, dispatch `recompileEffect` so the frames are
+typeset again.
 
 ## Theming
 
-`theme.css` ships a neutral light palette and reads every value from a
-`--typst-*` custom property on `:root`. Set the properties to restyle the editor
-without copying rules.
+`theme.css` reads every value from a `--typst-*` custom property on `:root`.
+Set the properties to restyle the editor without copying rules.
 
-- `--typst-font-text`, `--typst-font-mono`, `--typst-font-size`, `--typst-font-features`
-- `--typst-color-*` for text, surfaces, borders, accent, status colors, and the heading hues
-- `--typst-space-*`, `--typst-text-*`, `--typst-leading-*`, `--typst-radius-*`
-- `--typst-motion-fast`, `--typst-z-menu`, `--typst-z-tooltip`
+## Licence
 
-Notebook rails and their menu draw Material Symbols Rounded ligatures. Load the
-face in the host and point `--typst-icon-font` at it. Without the face, the rail
-shows the glyph name next to the cell label.
+Apache-2.0, like the Typbase code it comes from: see `LICENSE` and `NOTICE`.
+Files Rocky changed start with a `Modified by Rocky from Typbase` comment.

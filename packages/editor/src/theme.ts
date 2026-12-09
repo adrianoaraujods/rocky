@@ -1,18 +1,20 @@
-import { EditorView } from "@codemirror/view";
+// Modified by Rocky from Typbase (Apache-2.0), commit ddc758b.
+
+import { EditorView } from "@codemirror/view"
 
 /**
  * Editor line-height. The engine crops frames to the editor's line box, so pass
- * this to `TypstState.setLineHeightRatio`. A host that changes the line height
+ * this to the engine as `lineHeightRatio`. A host that changes the line height
  * in its own theme must pass the same number.
  */
-export const TYPST_EDITOR_LINE_HEIGHT = 1.4;
+export const TYPST_EDITOR_LINE_HEIGHT = 1.4
 
 /**
  * Default chrome for the Typst editor: cursor, selection, gutters, panels,
  * tooltips, completions, and diagnostics.
  *
  * Colors, fonts, and spacing come from the `--typst-*` properties defined in
- * `@typbase/codemirror/theme.css`. Add this extension before the host's own
+ * `@rocky/editor/theme.css`. Add this extension before the host's own
  * theme so the host wins where it has an opinion.
  *
  * The chrome lives in a theme extension rather than the stylesheet because
@@ -75,7 +77,8 @@ export const typstTheme = EditorView.theme({
       "radial-gradient(circle at 50% 55%, var(--typst-color-border-strong) 20%, transparent 0)",
   },
   ".cm-trailingSpace": {
-    backgroundColor: "color-mix(in srgb, var(--typst-color-danger) 22%, transparent)",
+    backgroundColor:
+      "color-mix(in srgb, var(--typst-color-danger) 22%, transparent)",
   },
 
   // Cursor and selection.
@@ -87,25 +90,33 @@ export const typstTheme = EditorView.theme({
     zIndex: "0",
   },
   ".cm-selectionBackground": {
-    backgroundColor: "color-mix(in srgb, var(--typst-color-accent) 26%, transparent)",
+    backgroundColor:
+      "color-mix(in srgb, var(--typst-color-accent) 26%, transparent)",
   },
   "&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground": {
-    backgroundColor: "color-mix(in srgb, var(--typst-color-accent) 30%, transparent)",
+    backgroundColor:
+      "color-mix(in srgb, var(--typst-color-accent) 30%, transparent)",
   },
   ".cm-selectionMatch": {
-    backgroundColor: "color-mix(in srgb, var(--typst-color-warning) 24%, transparent)",
+    backgroundColor:
+      "color-mix(in srgb, var(--typst-color-warning) 24%, transparent)",
   },
   ".cm-searchMatch": {
-    backgroundColor: "color-mix(in srgb, var(--typst-color-warning) 32%, transparent)",
-    outline: "1px solid color-mix(in srgb, var(--typst-color-warning) 45%, transparent)",
+    backgroundColor:
+      "color-mix(in srgb, var(--typst-color-warning) 32%, transparent)",
+    outline:
+      "1px solid color-mix(in srgb, var(--typst-color-warning) 45%, transparent)",
     borderRadius: "var(--typst-radius-xs)",
   },
   ".cm-searchMatch-selected": {
-    backgroundColor: "color-mix(in srgb, var(--typst-color-accent) 35%, transparent)",
-    outlineColor: "color-mix(in srgb, var(--typst-color-accent) 55%, transparent)",
+    backgroundColor:
+      "color-mix(in srgb, var(--typst-color-accent) 35%, transparent)",
+    outlineColor:
+      "color-mix(in srgb, var(--typst-color-accent) 55%, transparent)",
   },
   ".cm-activeLine": {
-    backgroundColor: "color-mix(in srgb, var(--typst-color-text) 5%, transparent)",
+    backgroundColor:
+      "color-mix(in srgb, var(--typst-color-text) 5%, transparent)",
   },
 
   // Gutters. CM sizes each element to its line block, so sharing the content
@@ -173,14 +184,18 @@ export const typstTheme = EditorView.theme({
 
   ".cm-matchingBracket": {
     display: "inline-block",
-    backgroundColor: "color-mix(in srgb, var(--typst-color-ok) 20%, transparent)",
-    outline: "1px solid color-mix(in srgb, var(--typst-color-ok) 45%, transparent)",
+    backgroundColor:
+      "color-mix(in srgb, var(--typst-color-ok) 20%, transparent)",
+    outline:
+      "1px solid color-mix(in srgb, var(--typst-color-ok) 45%, transparent)",
     borderRadius: "var(--typst-radius-xs)",
   },
   ".cm-nonmatchingBracket": {
     display: "inline-block",
-    backgroundColor: "color-mix(in srgb, var(--typst-color-danger) 22%, transparent)",
-    outline: "1px solid color-mix(in srgb, var(--typst-color-danger) 45%, transparent)",
+    backgroundColor:
+      "color-mix(in srgb, var(--typst-color-danger) 22%, transparent)",
+    outline:
+      "1px solid color-mix(in srgb, var(--typst-color-danger) 45%, transparent)",
     borderRadius: "var(--typst-radius-xs)",
   },
 
@@ -205,9 +220,10 @@ export const typstTheme = EditorView.theme({
     padding:
       "var(--typst-space-2) var(--typst-space-8) var(--typst-space-2) var(--typst-space-2-5)",
   },
-  ".cm-panel.cm-search input, .cm-panel.cm-search button, .cm-panel.cm-search label": {
-    margin: "0",
-  },
+  ".cm-panel.cm-search input, .cm-panel.cm-search button, .cm-panel.cm-search label":
+    {
+      margin: "0",
+    },
   ".cm-panel.cm-search label": {
     display: "inline-flex",
     alignItems: "center",
@@ -219,20 +235,21 @@ export const typstTheme = EditorView.theme({
     marginRight: "0",
     accentColor: "var(--typst-color-accent)",
   },
-  ".cm-panel.cm-search [name=close], .cm-dialog-close, .cm-panel.cm-panel-lint [name=close]": {
-    position: "absolute",
-    top: "var(--typst-space-1-5)",
-    right: "var(--typst-space-1-5)",
-    padding: "var(--typst-space-0-5) var(--typst-space-1-5)",
-    font: "inherit",
-    fontSize: "var(--typst-text-lg)",
-    lineHeight: "var(--typst-leading-none)",
-    color: "var(--typst-color-text-secondary)",
-    backgroundColor: "transparent",
-    border: "none",
-    borderRadius: "var(--typst-radius-sm)",
-    cursor: "pointer",
-  },
+  ".cm-panel.cm-search [name=close], .cm-dialog-close, .cm-panel.cm-panel-lint [name=close]":
+    {
+      position: "absolute",
+      top: "var(--typst-space-1-5)",
+      right: "var(--typst-space-1-5)",
+      padding: "var(--typst-space-0-5) var(--typst-space-1-5)",
+      font: "inherit",
+      fontSize: "var(--typst-text-lg)",
+      lineHeight: "var(--typst-leading-none)",
+      color: "var(--typst-color-text-secondary)",
+      backgroundColor: "transparent",
+      border: "none",
+      borderRadius: "var(--typst-radius-sm)",
+      cursor: "pointer",
+    },
   ".cm-panel.cm-search [name=close]:hover, .cm-dialog-close:hover, .cm-panel.cm-panel-lint [name=close]:hover":
     {
       color: "var(--typst-color-text)",
@@ -397,7 +414,8 @@ export const typstTheme = EditorView.theme({
   },
   ".cm-snippetField": {
     borderRadius: "var(--typst-radius-xs)",
-    backgroundColor: "color-mix(in srgb, var(--typst-color-accent) 22%, transparent)",
+    backgroundColor:
+      "color-mix(in srgb, var(--typst-color-accent) 22%, transparent)",
   },
 
   ".cm-tooltip-lint": {
@@ -442,7 +460,8 @@ export const typstTheme = EditorView.theme({
   },
   ".cm-lintRange-active": {
     borderRadius: "var(--typst-radius-xs)",
-    backgroundColor: "color-mix(in srgb, var(--typst-color-warning) 18%, transparent)",
+    backgroundColor:
+      "color-mix(in srgb, var(--typst-color-warning) 18%, transparent)",
   },
   ".cm-diagnostic": {
     position: "relative",
@@ -515,4 +534,4 @@ export const typstTheme = EditorView.theme({
   ".cm-lintPoint-hint:after": {
     borderBottomColor: "var(--typst-color-border-strong)",
   },
-});
+})

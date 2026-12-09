@@ -1,17 +1,13 @@
-export * from "./plugin";
-export * from "./sanitize";
-export * from "./commands";
-export * from "./diagnostics";
-export * from "./frames";
-export * from "./highlight";
-export * from "./hover";
-export * from "./keymap";
-export * from "./language";
-export * from "./lint";
-export * from "./notebook";
-export * from "./static-highlight";
-export * from "./sync";
-export * from "./theme";
-export * from "./tooltip";
-export * from "./widgets";
-export * from "./types";
+// Modified by Rocky from Typbase (Apache-2.0), commit ddc758b.
+
+/**
+ * `@rocky/editor`: CodeMirror 6 live preview for Typst notes. A fork of
+ * Typbase's `@typbase/codemirror` (ADR-0017) driven by `@rocky/engine`.
+ */
+export {
+  type LivePreviewOptions,
+  livePreview,
+  typstEditingExtensions,
+} from "./plugin.ts"
+export { TYPST_EDITOR_LINE_HEIGHT, typstTheme } from "./theme.ts"
+export { recompileEffect } from "./widgets.ts"

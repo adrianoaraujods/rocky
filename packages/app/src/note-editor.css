@@ -1,0 +1,11 @@
+/* The editor's --typst-* tokens, taken from the app's own theme so source,
+   cursor and selection follow light and dark mode. Frames get their colours
+   from the engine's theme instead. */
+[data-note-editor] {
+  --typst-color-text: var(--foreground);
+  --typst-color-text-secondary: var(--muted-foreground);
+  --typst-color-surface: var(--background);
+  --typst-color-border: var(--border);
+  --typst-color-border-strong: var(--border);
+  --typst-color-accent: var(--primary);
+}
