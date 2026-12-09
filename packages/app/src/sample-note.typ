@@ -23,6 +23,17 @@ $ integral_0^infinity e^(-x^2) dif x = sqrt(pi) / 2 $
 #greet("Rocky")
 ```
 
+== Packages
+
+Notes can import packages from Typst Universe. Rocky downloads one the first
+time a note uses it and keeps it for next time.
+
+#import "@preview/showybox:2.0.4": showybox
+
+#showybox(title: [A box from `@preview/showybox`])[
+  This box is drawn by a package, not by Rocky.
+]
+
 #quote(block: true, attribution: [Rocky's spec])[
   Notes are plain Typst files that stay yours even if the app disappears.
 ]

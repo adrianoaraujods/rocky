@@ -1,4 +1,6 @@
-import { expect, type Locator, test } from "@playwright/test"
+import type { Locator } from "@playwright/test"
+
+import { expect, test } from "./fixtures.ts"
 
 // The first compile loads the engine's WASM and fonts in a worker.
 test.setTimeout(90_000)
