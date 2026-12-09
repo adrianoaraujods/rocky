@@ -4,6 +4,11 @@
 
 use std::{collections::HashSet, path::Path};
 
+/// Where Android keeps its fonts: the system's, and those a device maker or
+/// carrier adds.
+#[cfg(target_os = "android")]
+const ANDROID_FONT_DIRS: [&str; 2] = ["/system/fonts", "/product/fonts"];
+
 /// An index of installed fonts. Building it reads only font metadata.
 pub struct SystemFonts {
     database: fontdb::Database,
@@ -14,6 +19,11 @@ impl SystemFonts {
     pub fn load() -> Self {
         let mut database = fontdb::Database::new();
         database.load_system_fonts();
+        // fontdb knows no font folders on Android, so name Android's own.
+        #[cfg(target_os = "android")]
+        for dir in ANDROID_FONT_DIRS {
+            database.load_fonts_dir(dir);
+        }
         Self { database }
     }
 

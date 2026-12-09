@@ -9,6 +9,7 @@
 // or a read-only render of every block.
 
 import {
+  EditorSelection,
   EditorState,
   type Extension,
   type Range,
@@ -119,6 +120,77 @@ const previewField = StateField.define<Preview>({
   },
 })
 
+const setTouch = StateEffect.define<boolean>()
+
+/**
+ * Rocky: whether the last pointer to go down in the editor was a finger.
+ * A touch selection also opens the blocks next to it (see `frameIsInactive`).
+ */
+const touchField = StateField.define<boolean>({
+  create: () => false,
+  update(touch, transaction) {
+    for (const effect of transaction.effects)
+      if (effect.is(setTouch)) touch = effect.value
+    return touch
+  },
+})
+
+/**
+ * Records whether each pointer that goes down in the editor is a finger.
+ * Listens on the editor's root, before CodeMirror and the frames see it.
+ */
+const pointerTracker = ViewPlugin.fromClass(
+  class {
+    private readonly view: EditorView
+    private readonly listener = (event: PointerEvent) => {
+      const touch = event.pointerType === "touch"
+      if (this.view.state.field(touchField) !== touch)
+        this.view.dispatch({ effects: setTouch.of(touch) })
+    }
+
+    constructor(view: EditorView) {
+      this.view = view
+      view.dom.addEventListener("pointerdown", this.listener, true)
+    }
+
+    destroy() {
+      this.view.dom.removeEventListener("pointerdown", this.listener, true)
+    }
+  },
+)
+
+/**
+ * Rocky: when the window gets shorter while the editor has focus (a
+ * virtual keyboard opening), scrolls the caret back into view, as the
+ * keyboard may now cover it.
+ */
+const keepCaretAboveKeyboard = ViewPlugin.fromClass(
+  class {
+    private readonly view: EditorView
+    private height = window.innerHeight
+    private readonly listener = () => {
+      const shorter = window.innerHeight < this.height
+      this.height = window.innerHeight
+      if (!shorter || !this.view.hasFocus) return
+      this.view.dispatch({
+        effects: EditorView.scrollIntoView(this.view.state.selection.main, {
+          y: "nearest",
+          yMargin: 48,
+        }),
+      })
+    }
+
+    constructor(view: EditorView) {
+      this.view = view
+      window.addEventListener("resize", this.listener)
+    }
+
+    destroy() {
+      window.removeEventListener("resize", this.listener)
+    }
+  },
+)
+
 /** True when `pos` is inside a block shown as its rendered frame. */
 export function isRendered(state: EditorState, pos: number): boolean {
   const mode = state.field(modeField)
@@ -126,21 +198,49 @@ export function isRendered(state: EditorState, pos: number): boolean {
   const { frames } = state.field(previewField)
   // A read-only note shows every frame, as an unfocused editor does.
   const focused = mode === "live" && state.field(previewField).focused
+  const open = framesShowingSource(state, frames, focused)
   return frames.some(
-    (frame) =>
-      frame.from <= pos &&
-      pos <= frame.to &&
-      frameIsInactive(state, focused, frame.from, frame.to),
+    (frame) => frame.from <= pos && pos <= frame.to && !open.has(frame),
   )
 }
 
-/** Frames that do not touch any selection, so they are drawn as widgets. */
+/**
+ * The frames whose blocks show their source: those a selection touches.
+ *
+ * Rocky: for a selection made by touch, also the frames just before and
+ * after each non-empty range. A touch selection handle cannot be dragged
+ * into a rendered frame, so the blocks next to the selection show their
+ * source to let it grow into them, one block at a time.
+ */
+function framesShowingSource(
+  state: EditorState,
+  frames: readonly RenderedFrame[],
+  focused: boolean,
+): Set<RenderedFrame> {
+  const open = new Set(
+    frames.filter(
+      (frame) => !frameIsInactive(state, focused, frame.from, frame.to),
+    ),
+  )
+  if (!focused || !state.field(touchField)) return open
+
+  for (const range of state.selection.ranges) {
+    if (range.empty) continue
+    const first = frames.findIndex((frame) => frame.to >= range.from)
+    const last = frames.findLastIndex((frame) => frame.from <= range.to)
+    if (first < 0 || last < 0) continue
+    for (const neighbour of [frames[first - 1], frames[last + 1]])
+      if (neighbour) open.add(neighbour)
+  }
+  return open
+}
+
+/** Frames that show their source instead of being drawn as widgets. */
 function openFrames(state: EditorState): RenderedFrame[] {
   if (state.field(modeField) !== "live") return []
   const { frames, focused } = state.field(previewField)
-  return frames.filter(
-    (frame) => !frameIsInactive(state, focused, frame.from, frame.to),
-  )
+  const open = framesShowingSource(state, frames, focused)
+  return frames.filter((frame) => open.has(frame))
 }
 
 function buildDecorations(state: EditorState, open: OpenFrame): DecorationSet {
@@ -149,11 +249,12 @@ function buildDecorations(state: EditorState, open: OpenFrame): DecorationSet {
   const { frames, lineHeights } = state.field(previewField)
   // A read-only note shows every frame, as an unfocused editor does.
   const focused = mode === "live" && state.field(previewField).focused
+  const showingSource = framesShowingSource(state, frames, focused)
   const decorations: Range<Decoration>[] = []
   let lastEnd = -1
 
   for (const frame of frames) {
-    if (!frameIsInactive(state, focused, frame.from, frame.to)) {
+    if (showingSource.has(frame)) {
       decorations.push(...frameActiveDecorations(state, frame, lineHeights))
       continue
     }
@@ -371,7 +472,7 @@ function compiler({ engine, path, onError }: LivePreviewOptions) {
  * where its DOM sits: the editor block at that height, and among the frames
  * there (several inline frames can share a line), the one with its hash.
  */
-const openFrame: OpenFrame = (view, dom, hash) => {
+const openFrame: OpenFrame = (view, dom, hash, touch) => {
   if (view.state.field(modeField) !== "live") return
   const { top, bottom } = dom.getBoundingClientRect()
   const block = view.lineBlockAtHeight((top + bottom) / 2 - view.documentTop)
@@ -384,7 +485,20 @@ const openFrame: OpenFrame = (view, dom, hash) => {
   view.focus()
   view.dispatch({
     selection: { anchor: frame.to },
-    effects: setFocused.of(true),
+    effects: [setFocused.of(true), setTouch.of(touch !== undefined)],
+  })
+  if (!touch) return
+
+  // Rocky: the block now shows its source at the frame's place, so the
+  // source under the finger is close to what it touched in the frame.
+  const pos = view.posAtCoords({ x: touch.x, y: touch.y })
+  if (pos === null) return
+  const at = Math.min(Math.max(pos, frame.from), frame.to)
+  const word = touch.selectWord ? view.state.wordAt(at) : null
+  view.dispatch({
+    selection: word
+      ? EditorSelection.range(word.from, word.to)
+      : EditorSelection.cursor(at),
   })
 }
 
@@ -397,8 +511,11 @@ export function livePreviewFrames(options: LivePreviewOptions): Extension {
   return [
     modeField.init(() => options.mode ?? "live"),
     previewField,
+    touchField,
+    pointerTracker,
+    keepCaretAboveKeyboard,
     EditorView.decorations.compute(
-      [modeField, previewField, "selection"],
+      [modeField, previewField, touchField, "selection"],
       (state) => buildDecorations(state, openFrame),
     ),
     compiler(options),

@@ -1,20 +1,53 @@
 /**
- * The webview's half of the CI launch test (src-tauri/src/launch_test.rs):
- * waits for the sample note to render, checks that a system font family
- * reaches the engine, measures how WebKitGTK paints frames, and reports to
- * the shell, which exits with the verdict. Loaded only under test.
+ * The webview's half of the CI launch tests: waits for the sample note to
+ * render, checks that a system font family reaches the engine, measures how
+ * fast the engine compiles and how the webview paints frames, and reports.
+ *
+ * - Desktop (src-tauri/src/launch_test.rs, scripts/launch-test.mjs): the
+ *   report goes to the shell, which prints it and exits with the verdict.
+ * - Android (scripts/android-launch-test.mjs): the driver sets the config
+ *   over the WebView's DevTools protocol and reads the report back from
+ *   `window.rockyLaunchTestReport`.
+ *
+ * Loaded only under test.
  */
-import type { Engine } from "@rocky/engine"
+import type { Engine, NoteInput } from "@rocky/engine"
 import { invoke } from "@tauri-apps/api/core"
 
 export type LaunchTestConfig = {
   /** A system font family a note should be able to use. */
   font: string
+  /** Where the report goes: the shell (default) or `window`. */
+  report?: "shell" | "window"
 }
 
 declare global {
   interface Window {
     rockyLaunchTest?: LaunchTestConfig
+    rockyLaunchTestReport?: Record<string, unknown>
+  }
+}
+
+/** What the app compiled while under test, and how long each compile took. */
+type CompileLog = { input: NoteInput; ms: number }[]
+
+export type TimedEngine = Engine & { log: CompileLog }
+
+/**
+ * Wraps `engine` so every compile the app asks for is timed. The first one
+ * includes loading the engine's WASM in its worker.
+ */
+export function timeCompiles(engine: Engine): TimedEngine {
+  const log: CompileLog = []
+  return {
+    ...engine,
+    log,
+    async compile(input) {
+      const started = performance.now()
+      const result = await engine.compile(input)
+      log.push({ input, ms: performance.now() - started })
+      return result
+    },
   }
 }
 
@@ -22,7 +55,7 @@ const RENDER_TIMEOUT = 90_000
 const FRAME_SELECTOR = '[data-typst-frame][aria-label="Rendered Typst"]'
 
 export async function runLaunchTest(
-  engine: Engine,
+  engine: TimedEngine,
   config: LaunchTestConfig,
 ): Promise<void> {
   let report: Record<string, unknown>
@@ -34,13 +67,17 @@ export async function runLaunchTest(
       error: error instanceof Error ? error.message : String(error),
     }
   }
-  await invoke("launch_test_report", {
-    report: { ...report, userAgent: navigator.userAgent },
-  })
+  report = {
+    ...report,
+    userAgent: navigator.userAgent,
+    hardwareConcurrency: navigator.hardwareConcurrency,
+  }
+  if (config.report === "window") window.rockyLaunchTestReport = report
+  else await invoke("launch_test_report", { report })
 }
 
 async function check(
-  engine: Engine,
+  engine: TimedEngine,
   config: LaunchTestConfig,
 ): Promise<Record<string, unknown>> {
   await until(
@@ -60,6 +97,7 @@ async function check(
 
   const systemFont = await checkSystemFont(engine, config.font)
   const painting = await measurePainting()
+  const compiling = await measureCompiling(engine)
 
   return {
     ok: frames > 0 && glyphs.length > 0 && missingGlyphs === 0 && systemFont.ok,
@@ -68,6 +106,37 @@ async function check(
     missingGlyphs,
     systemFont,
     painting: { firstFramesMs, ...painting },
+    compiling,
+  }
+}
+
+/**
+ * How fast the engine compiles the note the app opened: the app's first
+ * compile (which loads the WASM and typesets everything), then edits as
+ * typing makes them: each one changes a word in a new last paragraph and
+ * compiles with every other frame's SVG already held.
+ */
+async function measureCompiling(engine: TimedEngine) {
+  const first = engine.log[0]
+  if (!first) return { error: "the app compiled nothing" }
+  const { frames } = await engine.compile(first.input)
+  const knownFrames = frames.map((frame) => frame.hash)
+  const times: number[] = []
+  for (let edit = 0; edit < 20; edit++) {
+    const text = `${first.input.text}\n\nEdit number ${edit}.\n`
+    const started = performance.now()
+    await engine.compile({ ...first.input, text, knownFrames })
+    times.push(performance.now() - started)
+  }
+  const sorted = times.toSorted((a, b) => a - b)
+  const at = (q: number) =>
+    Math.round(sorted[Math.floor(q * (sorted.length - 1))] ?? 0)
+  return {
+    noteChars: first.input.text.length,
+    frames: frames.length,
+    width: first.input.width,
+    firstCompileMs: Math.round(first.ms),
+    edit: { runs: sorted.length, medianMs: at(0.5), p95Ms: at(0.95) },
   }
 }
 

@@ -1,0 +1,101 @@
+import { devices, type Locator, type Page } from "@playwright/test"
+
+import { expect, test } from "./fixtures.ts"
+
+// Editing on a phone (spec #38, user story 22): a finger on a rendered frame.
+// Chromium stands in for Android's WebView; Firefox has no mobile emulation.
+// A tablet-sized viewport, so the note column is wide (the vault sidebar
+// takes a phone-sized one); touch input is what is under test.
+const { deviceScaleFactor, isMobile, hasTouch, userAgent } = devices["Pixel 7"]
+test.use({
+  viewport: { width: 1000, height: 900 },
+  deviceScaleFactor,
+  isMobile,
+  hasTouch,
+  userAgent,
+})
+test.skip(({ browserName }) => browserName !== "chromium", "Chromium only")
+
+// The first compile loads the engine's WASM and fonts in a worker.
+test.setTimeout(90_000)
+
+function note(page: Page): Locator {
+  return page.getByRole("article", { name: "Welcome to Rocky" })
+}
+
+function frames(page: Page): Locator {
+  return note(page).getByRole("figure", { name: "Rendered Typst" })
+}
+
+function sourceLine(page: Page, text: string): Locator {
+  return note(page).locator(".cm-line", { hasText: text })
+}
+
+/** The first paragraph's first line ("Rocky keeps your notes ..."). */
+async function firstParagraph(page: Page) {
+  await page.emulateMedia({ colorScheme: "light" })
+  await page.goto("/")
+  const frame = frames(page).nth(1)
+  await expect(frame).toBeVisible({ timeout: 60_000 })
+  const box = await frame.boundingBox()
+  if (!box) throw new Error("The frame has no box")
+  // A point on the first word: in from the left edge, in the upper part of
+  // the line. The source shows in a different font and wraps differently, so
+  // the point lands on the same word only near where both start.
+  return { x: box.x + 4, y: box.y + box.height / 3 }
+}
+
+test("tapping a frame puts the caret where the finger landed", async ({
+  page,
+}) => {
+  const start = await firstParagraph(page)
+
+  await page.touchscreen.tap(start.x, start.y)
+  await page.keyboard.type("X")
+
+  await expect(sourceLine(page, "XRocky keeps")).toBeVisible()
+})
+
+test("long-pressing a frame selects the word under the finger", async ({
+  page,
+}) => {
+  const word = await firstParagraph(page)
+
+  // A finger held still. Android's WebView sends these events, and no mouse
+  // events (headless Chromium does not recognise a long press).
+  await page.evaluate(({ x, y }) => {
+    const target = document.elementFromPoint(x, y)
+    if (!target) throw new Error("Nothing under the finger")
+    const init = { bubbles: true, cancelable: true, clientX: x, clientY: y }
+    for (const type of ["pointerdown", "contextmenu", "pointerup"])
+      target.dispatchEvent(
+        new PointerEvent(type, { ...init, pointerType: "touch" }),
+      )
+  }, word)
+  await page.keyboard.type("Z")
+
+  await expect(sourceLine(page, "Z keeps your notes")).toBeVisible()
+})
+
+test("the block being edited stays in view when the keyboard opens", async ({
+  page,
+}) => {
+  await firstParagraph(page)
+  const viewport = page.viewportSize()
+  if (!viewport) throw new Error("No viewport")
+  // The last frame that fits on screen, near its bottom edge.
+  const tops = await frames(page).evaluateAll((all) =>
+    all.map((frame) => frame.getBoundingClientRect().bottom),
+  )
+  const last = tops.findLastIndex((bottom) => bottom < viewport.height)
+  const box = await frames(page).nth(last).boundingBox()
+  if (!box) throw new Error("The frame has no box")
+  await page.touchscreen.tap(box.x + 4, box.y + 6)
+  const open = note(page).locator(".typst-active-block").first()
+  await expect(open).toBeInViewport()
+
+  // The keyboard covers the lower half of the screen: the page gets shorter.
+  await page.setViewportSize({ ...viewport, height: viewport.height / 2 })
+
+  await expect(open).toBeInViewport()
+})

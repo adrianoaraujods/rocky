@@ -138,12 +138,22 @@ export function frameActiveDecorations(
  * Opens a clicked frame for editing, given the frame's DOM and content hash.
  * The widget's DOM outlives position shifts (see `TypstWidget.eq`), so the
  * live preview finds the frame's current source range itself.
+ *
+ * Rocky: a finger also gives `touch`, the point it landed on; the caret goes
+ * to the source under that point once the block shows its source, or, for a
+ * long press, the word there is selected.
  */
 export type OpenFrame = (
   view: EditorView,
   dom: HTMLElement,
   hash: number,
+  touch?: { x: number; y: number; selectWord: boolean },
 ) => void
+
+/** Whether `event` happened on a link inside a frame. */
+function onLink(event: Event): boolean {
+  return (event.target as Element | null)?.closest?.("a[href]") != null
+}
 
 /** A rendered frame standing in for its block's source. */
 export class TypstWidget extends WidgetType {
@@ -185,11 +195,32 @@ export class TypstWidget extends WidgetType {
     container.style.height = `${this.size.height}px`
     container.innerHTML = this.frame.svg
 
+    // Rocky: whether the last pointer down on this frame was a finger. A tap
+    // arrives as a mouse event after the finger lifts.
+    let touch = false
+    container.addEventListener("pointerdown", (event) => {
+      touch = event.pointerType === "touch"
+    })
     container.addEventListener("mousedown", (event) => {
       // Links inside frames are left to the browser for now.
-      if ((event.target as Element | null)?.closest?.("a[href]")) return
+      if (onLink(event)) return
       event.preventDefault()
-      this.open(view, container, this.frame.hash)
+      const { clientX: x, clientY: y } = event
+      this.open(
+        view,
+        container,
+        this.frame.hash,
+        touch ? { x, y, selectWord: false } : undefined,
+      )
+    })
+
+    // Rocky: a long press opens the block with the word under the finger
+    // selected, instead of the WebView's menu for the SVG.
+    container.addEventListener("contextmenu", (event) => {
+      if (!touch || onLink(event)) return
+      event.preventDefault()
+      const { clientX: x, clientY: y } = event
+      this.open(view, container, this.frame.hash, { x, y, selectWord: true })
     })
 
     return container

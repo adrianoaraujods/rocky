@@ -333,3 +333,70 @@ describe("preview modes", () => {
     expect(frames(view)).toHaveLength(3)
   })
 })
+
+/** Puts a finger (or the mouse) down in the editor. */
+function press(view: EditorView, pointerType: "touch" | "mouse"): void {
+  view.contentDOM.dispatchEvent(
+    new PointerEvent("pointerdown", { pointerType, bubbles: true }),
+  )
+}
+
+function select(view: EditorView, from: number, to: number): void {
+  if (!view.hasFocus) view.focus()
+  view.dispatch({ selection: EditorSelection.range(from, to) })
+}
+
+describe("touch selection", () => {
+  const blocks = [
+    "= Title",
+    "Ant ant.",
+    "Bee bee.",
+    "Cat cat.",
+    "Dog dog.",
+  ].join("\n\n")
+  // The second "bee": a word inside a block, as a long press selects.
+  const bee = blocks.indexOf("bee.")
+
+  it("opens the blocks on either side of a touch selection, so its handles can be dragged into them", async () => {
+    const view = editor(fakeEngine(), blocks)
+    await settle()
+
+    press(view, "touch")
+    select(view, bee, bee + 3)
+    await settle()
+
+    expect(frames(view)).toEqual(["= Title", "Dog dog."])
+  })
+
+  it("opens only the selected block for a mouse selection", async () => {
+    const view = editor(fakeEngine(), blocks)
+    await settle()
+
+    press(view, "mouse")
+    select(view, bee, bee + 3)
+    await settle()
+
+    expect(frames(view)).toEqual([
+      "= Title",
+      "Ant ant.",
+      "Cat cat.",
+      "Dog dog.",
+    ])
+  })
+
+  it("opens only the block under a touch caret", async () => {
+    const view = editor(fakeEngine(), blocks)
+    await settle()
+
+    press(view, "touch")
+    select(view, bee, bee)
+    await settle()
+
+    expect(frames(view)).toEqual([
+      "= Title",
+      "Ant ant.",
+      "Cat cat.",
+      "Dog dog.",
+    ])
+  })
+})
