@@ -84,6 +84,18 @@
   --sidebar-accent-foreground: oklch(0.205 0 0);
   --sidebar-border: oklch(0.922 0 0);
   --sidebar-ring: oklch(0.708 0 0);
+  /* Hues and status colours. Rendered notes (Typst frames) use them for
+     headings, callouts and syntax. */
+  --red: oklch(0.577 0.245 27.325);
+  --orange: oklch(0.646 0.222 41.116);
+  --yellow: oklch(0.554 0.135 66.442);
+  --green: oklch(0.527 0.154 150.069);
+  --cyan: oklch(0.52 0.105 223.128);
+  --blue: oklch(0.546 0.245 262.881);
+  --violet: oklch(0.541 0.281 293.009);
+  --success: var(--green);
+  --warning: var(--yellow);
+  --info: var(--blue);
 }
 
 .dark {
@@ -118,6 +130,13 @@
   --sidebar-accent-foreground: oklch(0.985 0 0);
   --sidebar-border: oklch(1 0 0 / 10%);
   --sidebar-ring: oklch(0.556 0 0);
+  --red: oklch(0.704 0.191 22.216);
+  --orange: oklch(0.75 0.183 55.934);
+  --yellow: oklch(0.852 0.199 91.936);
+  --green: oklch(0.792 0.209 151.711);
+  --cyan: oklch(0.789 0.154 211.53);
+  --blue: oklch(0.707 0.165 254.624);
+  --violet: oklch(0.702 0.183 293.541);
 }
 
 @layer base {

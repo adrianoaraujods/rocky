@@ -9,7 +9,12 @@ import { EditorView } from "@codemirror/view"
 import type { CompileResult, Engine, Frame, NoteInput } from "@rocky/engine"
 import { afterEach, describe, expect, it } from "vitest"
 
-import { livePreview, recompileEffect } from "./index.ts"
+import {
+  livePreview,
+  type PreviewMode,
+  previewModeEffect,
+  recompileEffect,
+} from "./index.ts"
 
 const note = ["= Title", "", "First paragraph.", "", "Second paragraph."].join(
   "\n",
@@ -91,13 +96,17 @@ afterEach(() => {
   }
 })
 
-function editor(engine: Engine, doc = note): EditorView {
+function editor(
+  engine: Engine,
+  doc = note,
+  mode: PreviewMode = "live",
+): EditorView {
   const parent = document.createElement("div")
   document.body.append(parent)
   const view = new EditorView({
     doc,
     parent,
-    extensions: livePreview({ engine, path: "Note.typ" }),
+    extensions: livePreview({ engine, path: "Note.typ", mode }),
   })
   views.push(view)
   return view
@@ -259,5 +268,65 @@ describe("live preview", () => {
     await settle()
 
     expect(engine.compiles).toHaveLength(2)
+  })
+})
+
+describe("preview modes", () => {
+  it("source mode shows only source and does not compile", async () => {
+    const engine = fakeEngine()
+    const view = editor(engine, note, "source")
+    await settle()
+
+    expect(frames(view)).toEqual([])
+    expect(view.contentDOM.textContent).toContain("First paragraph.")
+    expect(engine.compiles).toHaveLength(0)
+    expect(view.state.facet(EditorView.editable)).toBe(true)
+  })
+
+  it("leaving source mode renders the text as it is now", async () => {
+    const view = editor(fakeEngine(), note, "source")
+    await settle()
+
+    focusAt(view, 0)
+    type(view, "Hello ")
+    view.dispatch({ effects: previewModeEffect.of("live") })
+    view.contentDOM.blur()
+    await settle()
+
+    expect(frames(view)).toEqual([
+      "Hello = Title",
+      "First paragraph.",
+      "Second paragraph.",
+    ])
+  })
+
+  it("read mode renders every block and cannot be edited", async () => {
+    const view = editor(fakeEngine(), note, "read")
+    await settle()
+
+    const frame = frameFor(view, "First paragraph.")
+    frame?.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }))
+    await settle()
+
+    expect(frames(view)).toEqual([
+      "= Title",
+      "First paragraph.",
+      "Second paragraph.",
+    ])
+    expect(view.state.facet(EditorView.editable)).toBe(false)
+    expect(view.state.readOnly).toBe(true)
+  })
+
+  it("switches an open note from live preview to source and back", async () => {
+    const view = editor(fakeEngine())
+    await settle()
+
+    view.dispatch({ effects: previewModeEffect.of("source") })
+    await settle()
+    expect(frames(view)).toEqual([])
+
+    view.dispatch({ effects: previewModeEffect.of("live") })
+    await settle()
+    expect(frames(view)).toHaveLength(3)
   })
 })
