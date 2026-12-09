@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
-use crate::VaultPath;
+use crate::{NameProblem, VaultPath};
 
 /// One node of the vault's tree: a folder, a note or another file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -12,6 +12,11 @@ pub struct TreeNode {
     pub name: String,
     pub path: VaultPath,
     pub kind: NodeKind,
+    /// What is wrong with the name of a note or folder that breaks the
+    /// note-name rules (a file made outside Rocky), so it can be flagged.
+    /// Serialized as the explanation.
+    #[serde(skip_serializing_if = "Option::is_none", serialize_with = "explain")]
+    pub name_problem: Option<NameProblem>,
     /// Folders first, then files, each by name ignoring case. Empty for
     /// notes and files.
     pub children: Vec<TreeNode>,
@@ -55,7 +60,16 @@ pub(crate) fn build(entries: &BTreeMap<VaultPath, NodeKind>) -> TreeNode {
                 .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
                 .then_with(|| a.name.cmp(&b.name))
         });
+        let name_problem = match kind {
+            _ if path.is_root() => None,
+            NodeKind::Folder => NameProblem::of(path.name()),
+            NodeKind::Note => {
+                NameProblem::of(path.name().strip_suffix(".typ").unwrap_or(path.name()))
+            }
+            NodeKind::File => None,
+        };
         TreeNode {
+            name_problem,
             name: path.name().to_owned(),
             path: path.clone(),
             kind,
@@ -64,4 +78,14 @@ pub(crate) fn build(entries: &BTreeMap<VaultPath, NodeKind>) -> TreeNode {
     }
 
     node(&VaultPath::ROOT, NodeKind::Folder, &children)
+}
+
+fn explain<S: serde::Serializer>(
+    problem: &Option<NameProblem>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    match problem {
+        Some(problem) => serializer.collect_str(problem),
+        None => serializer.serialize_none(),
+    }
 }

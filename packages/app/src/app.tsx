@@ -2,7 +2,7 @@ import type { Client } from "@rocky/client"
 import type { Engine } from "@rocky/engine"
 import { Button } from "@rocky/ui/components/button"
 import { MoonIcon, SunIcon } from "lucide-react"
-import { useState } from "react"
+import { useRef, useState } from "react"
 
 import { NoteEditor } from "./note-editor.tsx"
 import sampleNote from "./sample-note.typ?raw"
@@ -33,7 +33,17 @@ export function App({
 }: AppProps) {
   const { theme, toggleTheme } = useTheme(initialTheme)
   const [note, setNote] = useState<OpenedNote>()
+  const saveNote = useRef<() => Promise<void>>(undefined)
   const nextTheme = theme === "dark" ? "light" : "dark"
+
+  /** Follows the open note when it, or a folder holding it, is renamed. */
+  async function followRename(from: string, to: string) {
+    if (!client || !note) return
+    if (note.path !== from && !note.path.startsWith(`${from}/`)) return
+    const path = to + note.path.slice(from.length)
+    const name = (path.split("/").pop() ?? path).replace(/\.typ$/, "")
+    setNote({ path, name, text: await client.readNote(path) })
+  }
 
   return (
     <div className="flex min-h-svh flex-col">
@@ -49,7 +59,14 @@ export function App({
         </Button>
       </header>
       <div className="flex flex-1">
-        {client && <VaultSidebar client={client} onOpenNote={setNote} />}
+        {client && (
+          <VaultSidebar
+            client={client}
+            onOpenNote={setNote}
+            onBeforeRename={async () => saveNote.current?.()}
+            onRenamed={(from, to) => void followRename(from, to)}
+          />
+        )}
         <main className="min-w-0 flex-1">
           {engine && client && note ? (
             <VaultNote
@@ -58,6 +75,7 @@ export function App({
               engine={engine}
               note={note}
               theme={theme}
+              saveRef={saveNote}
             />
           ) : (
             engine && (

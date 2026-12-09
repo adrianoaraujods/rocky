@@ -1,6 +1,6 @@
 import type { Client } from "@rocky/client"
 import type { Engine } from "@rocky/engine"
-import { useCallback, useEffect, useRef, useState } from "react"
+import { type RefObject, useCallback, useEffect, useRef, useState } from "react"
 
 import { NoteEditor } from "./note-editor.tsx"
 import type { Theme } from "./theme.ts"
@@ -18,14 +18,30 @@ export type VaultNoteProps = {
   engine: Engine
   note: OpenedNote
   theme: Theme
+  /** Receives a function that saves pending edits now. */
+  saveRef?: RefObject<(() => Promise<void>) | undefined>
 }
 
 /**
  * A note from the open vault in the editor. Edits are saved automatically
  * once typing pauses, and when the note is closed.
  */
-export function VaultNote({ client, engine, note, theme }: VaultNoteProps) {
+export function VaultNote({
+  client,
+  engine,
+  note,
+  theme,
+  saveRef,
+}: VaultNoteProps) {
   const save = useAutosave(client, note.path)
+  const { flush } = save
+  useEffect(() => {
+    if (!saveRef) return
+    saveRef.current = flush
+    return () => {
+      if (saveRef.current === flush) saveRef.current = undefined
+    }
+  }, [saveRef, flush])
 
   return (
     <>
@@ -63,7 +79,10 @@ function describe(state: SaveState): string {
 function useAutosave(
   client: Client,
   path: string,
-): SaveState & { edit: (text: string) => void } {
+): SaveState & {
+  edit: (text: string) => void
+  flush: () => Promise<void>
+} {
   const [state, setState] = useState<SaveState>({ status: "idle" })
   const pending = useRef<string | undefined>(undefined)
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
@@ -103,5 +122,5 @@ function useAutosave(
     [flush],
   )
 
-  return { ...state, edit }
+  return { ...state, edit, flush }
 }

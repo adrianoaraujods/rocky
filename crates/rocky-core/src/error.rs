@@ -1,6 +1,6 @@
 use std::fmt;
 
-use crate::VaultPath;
+use crate::{NameProblem, VaultPath};
 
 /// Why a vault or storage operation failed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -13,6 +13,10 @@ pub enum Error {
     NotANote(VaultPath),
     /// The storage backend failed; the message is the backend's.
     Storage(String),
+    /// `name` can't be used for a note or a folder.
+    InvalidName { name: String, problem: NameProblem },
+    /// Something already exists at this path.
+    AlreadyExists(VaultPath),
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
@@ -24,6 +28,10 @@ impl fmt::Display for Error {
             Self::NotFound(path) => write!(f, "\"{path}\" was not found in the vault"),
             Self::NotANote(path) => write!(f, "\"{path}\" is not a note"),
             Self::Storage(message) => write!(f, "storage error: {message}"),
+            Self::InvalidName { name, problem } => {
+                write!(f, "\"{name}\" can't be used as a name: {problem}")
+            }
+            Self::AlreadyExists(path) => write!(f, "\"{path}\" already exists"),
         }
     }
 }

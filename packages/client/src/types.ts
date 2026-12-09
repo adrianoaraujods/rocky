@@ -20,6 +20,25 @@ export interface Client {
   /** Saves `text` as the note at `path`, creating it when needed. */
   writeNote(path: string, text: string): Promise<void>
 
+  /**
+   * Creates an empty note named `name` (a note name, without `.typ`) in
+   * `folder` ("" for the vault root) and resolves to its path. Fails with
+   * `InvalidName` when the name breaks the note-name rules, `AlreadyExists`
+   * when something has that name, and `NotFound` when the folder is not in
+   * the tree.
+   */
+  createNote(folder: string, name: string): Promise<string>
+
+  /** Creates an empty folder in `folder`, like `createNote`. */
+  createFolder(folder: string, name: string): Promise<string>
+
+  /**
+   * Renames the note or folder at `path` to `name` and resolves to its new
+   * path. A note's name is its filename without `.typ`, so its file is
+   * renamed. Fails like `createNote`, keeping the old name.
+   */
+  rename(path: string, name: string): Promise<string>
+
   /** Stops the transport; pending and later calls fail. */
   dispose(): void
 }
@@ -37,6 +56,11 @@ export type TreeNode = {
   /** Vault-relative and `/`-separated; empty for the root. */
   path: string
   kind: "folder" | "note" | "file"
+  /**
+   * Why this note's or folder's name breaks the note-name rules (it was made
+   * outside Rocky); absent when the name is fine.
+   */
+  nameProblem?: string
   /** Folders first, then files, each by name ignoring case. */
   children: TreeNode[]
 }
@@ -51,6 +75,10 @@ export type ClientErrorCode =
   | "NotANote"
   /** The path, or the vault name, is not valid. */
   | "InvalidPath"
+  /** The name breaks the note-name rules; the message says why. */
+  | "InvalidName"
+  /** Something with that name already exists. */
+  | "AlreadyExists"
   /** The storage behind the vault failed. */
   | "Storage"
   /** Anything else, such as a disposed client. */

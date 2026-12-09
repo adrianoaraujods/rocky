@@ -12,6 +12,7 @@
 mod error;
 mod ignore;
 mod memory;
+mod name;
 mod path;
 mod storage;
 mod tree;
@@ -19,6 +20,7 @@ mod vault;
 
 pub use error::{Error, Result};
 pub use memory::MemoryStorage;
+pub use name::NameProblem;
 pub use path::VaultPath;
 pub use storage::{DirEntry, EntryKind, Stat, Storage, Watch};
 pub use tree::{NodeKind, TreeNode};
