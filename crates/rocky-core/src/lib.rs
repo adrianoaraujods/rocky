@@ -8,12 +8,15 @@
 //!   [`MemoryStorage`]; `rocky-wasm` adds a JS-backed one (OPFS and the File
 //!   System Access API), and native shells add the real filesystem.
 //! - [`VaultPath`] names a file or folder inside a vault.
+//! - [`NoteHeader`] and [`Properties`] read and write a note's properties
+//!   (ADR-0020).
 
 mod error;
 mod ignore;
 mod memory;
 mod name;
 mod path;
+mod properties;
 mod storage;
 mod tree;
 mod vault;
@@ -22,6 +25,9 @@ pub use error::{Error, Result};
 pub use memory::MemoryStorage;
 pub use name::NameProblem;
 pub use path::VaultPath;
+pub use properties::{
+    NoteHeader, Properties, PropertiesError, RESERVED_PROPERTIES, Value, is_reserved,
+};
 pub use storage::{DirEntry, EntryKind, Stat, Storage, Watch};
 pub use tree::{NodeKind, TreeNode};
 pub use vault::Vault;

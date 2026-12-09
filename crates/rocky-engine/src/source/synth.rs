@@ -1,8 +1,11 @@
+// Modified by Rocky from Typbase (Apache-2.0), commit ddc758b: a note's
+// properties header is blanked to a plain comment before parsing (ADR-0020).
+
 use std::ops::Range;
 
 use typst_syntax::{LinkedNode, Source, SyntaxKind};
 
-use super::context::SyncedInput;
+use super::{context::SyncedInput, properties::mask_header};
 use crate::{
     bindings::TypstFileId,
     source::{
@@ -222,18 +225,23 @@ fn sync_source_context_with_layout_inner(
     // `repaired` equals the raw text whenever nothing needed closing. Only a
     // note that actually needed a repair parses a second time, for the text the
     // repair produced.
+    //
+    // Everything below reads the text with its properties header blanked to a
+    // plain comment (ADR-0020). Offsets do not move, so the raw source keeps
+    // the real text.
+    let masked = mask_header(text);
     let fixups = RawFixups::new(
-        delimiters::find_fixes_in(&context.parse_cached(text), text),
-        text.len(),
+        delimiters::find_fixes_in(&context.parse_cached(&masked), &masked),
+        masked.len(),
     );
-    let repaired = fixups.repaired(text);
+    let repaired = fixups.repaired(&masked);
 
     let pristine = if fixups.is_empty() {
         None
     } else {
         Some(build_synth_in(
-            &context.parse_cached(text),
-            text,
+            &context.parse_cached(&masked),
+            &masked,
             &prelude,
             layout,
             host_blocks,

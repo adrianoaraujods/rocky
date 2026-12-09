@@ -55,6 +55,7 @@ export function VaultNote({
         text={note.text}
         theme={theme}
         onChange={save.edit}
+        properties={client}
       />
     </>
   )

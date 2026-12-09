@@ -3,8 +3,11 @@
 //! a folder picked with the File System Access API (ADR-0019).
 //!
 //! Errors reach JS as `Error`s whose `name` is the `rocky_core::Error`
-//! variant (`NotFound`, `NotANote`, `InvalidPath`, `Storage`, `InvalidName`,
-//! `AlreadyExists`).
+//! variant (`NotFound`, `NotANote`, `InvalidPath`, `InvalidProperties`,
+//! `Storage`, `InvalidName`, `AlreadyExists`).
+//!
+//! [`read_properties`] and [`write_properties`] read and write a note's
+//! properties (ADR-0020) in text the editor holds, without a vault.
 
 mod storage;
 
@@ -12,7 +15,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use js_sys::Promise;
-use rocky_core::VaultPath;
+use rocky_core::{NoteHeader, Properties, Value, VaultPath};
+use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::future_to_promise;
 
@@ -36,6 +40,107 @@ export interface TreeNode {
   children: TreeNode[]
 }
 "#;
+
+#[wasm_bindgen(typescript_custom_section)]
+const PROPERTIES: &str = r#"
+/** A property's value: any YAML value. Mappings keep their order. */
+export type PropertyValue =
+  | null
+  | boolean
+  | number
+  | string
+  | PropertyValue[]
+  | { [key: string]: PropertyValue }
+
+/** One property of a note, in header order. */
+export interface Property {
+  key: string
+  value: PropertyValue
+}
+
+/** A note's properties, read from its text (ADR-0020). */
+export interface NoteProperties {
+  /** Every property, reserved or not, in header order. */
+  properties: Property[]
+  /** The `title` property, when it is text. */
+  title: string | null
+  /** UTF-16 range of the header, from its first line to its closing line. */
+  header: { from: number; to: number } | null
+  /** Why the header could not be read in full (UTF-16 range). */
+  error: { message: string; from: number; to: number } | null
+}
+"#;
+
+#[derive(Serialize, Deserialize)]
+struct Entry {
+    key: String,
+    value: Value,
+}
+
+#[derive(Serialize)]
+struct Range16 {
+    from: usize,
+    to: usize,
+}
+
+#[derive(Serialize)]
+struct ErrorAt {
+    message: String,
+    from: usize,
+    to: usize,
+}
+
+#[derive(Serialize)]
+struct NoteProperties {
+    properties: Vec<Entry>,
+    title: Option<String>,
+    header: Option<Range16>,
+    error: Option<ErrorAt>,
+}
+
+/// The properties in a note's `text`.
+#[wasm_bindgen(js_name = readProperties, unchecked_return_type = "NoteProperties")]
+pub fn read_properties(text: &str) -> Result<JsValue, JsValue> {
+    let header = NoteHeader::parse(text);
+    let utf16 = |byte: usize| text[..byte].encode_utf16().count();
+    let read = NoteProperties {
+        title: header.properties().title().map(str::to_owned),
+        header: header.range().map(|range| Range16 {
+            from: utf16(range.start),
+            to: utf16(range.end),
+        }),
+        error: header.error().map(|error| ErrorAt {
+            message: error.message.clone(),
+            from: utf16(error.range.start),
+            to: utf16(error.range.end),
+        }),
+        properties: header
+            .properties()
+            .entries()
+            .map(|(key, value)| Entry {
+                key: key.to_owned(),
+                value: value.clone(),
+            })
+            .collect(),
+    };
+    read.serialize(&serde_wasm_bindgen::Serializer::json_compatible())
+        .map_err(JsValue::from)
+}
+
+/// `text` with its properties replaced by `properties` (see
+/// `rocky_core::Properties::write_to`).
+#[wasm_bindgen(js_name = writeProperties)]
+pub fn write_properties(
+    text: &str,
+    #[wasm_bindgen(unchecked_param_type = "Property[]")] properties: JsValue,
+) -> Result<String, JsValue> {
+    let entries: Vec<Entry> = serde_wasm_bindgen::from_value(properties).map_err(|error| {
+        named_error("InvalidProperties", &format!("invalid properties: {error}"))
+    })?;
+    Properties::from_entries(entries.into_iter().map(|entry| (entry.key, entry.value)))
+        .write_to(text)
+        .map_err(to_js)
+}
 
 /// An open vault. Calls must not overlap: await each one before the next
 /// (the worker queues them). An overlapping call fails with `Busy`.
@@ -139,6 +244,7 @@ fn to_js(error: rocky_core::Error) -> JsValue {
         rocky_core::Error::InvalidPath(_) => "InvalidPath",
         rocky_core::Error::NotFound(_) => "NotFound",
         rocky_core::Error::NotANote(_) => "NotANote",
+        rocky_core::Error::InvalidProperties(_) => "InvalidProperties",
         rocky_core::Error::Storage(_) => "Storage",
         rocky_core::Error::InvalidName { .. } => "InvalidName",
         rocky_core::Error::AlreadyExists(_) => "AlreadyExists",

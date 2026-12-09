@@ -39,6 +39,21 @@ export interface Client {
    */
   rename(path: string, name: string): Promise<string>
 
+  /**
+   * The properties in a note's `text` (ADR-0020): the YAML header at the top
+   * of the note, inside a Typst block comment. Needs no open vault.
+   */
+  readProperties(text: string): Promise<NoteProperties>
+
+  /**
+   * `text` with its properties replaced by `properties`, in that order: the
+   * header is added when there is none and removed when `properties` is
+   * empty; the rest of the text is kept as it is. Fails with
+   * `InvalidProperties` when the header is never closed, or a value would
+   * break the Typst comment around the header. Needs no open vault.
+   */
+  writeProperties(text: string, properties: Property[]): Promise<string>
+
   /** Stops the transport; pending and later calls fail. */
   dispose(): void
 }
@@ -65,6 +80,39 @@ export type TreeNode = {
   children: TreeNode[]
 }
 
+/** A property's value: any YAML value. Mappings keep their order. */
+export type PropertyValue =
+  | null
+  | boolean
+  | number
+  | string
+  | PropertyValue[]
+  | { [key: string]: PropertyValue }
+
+/** One property of a note, in header order. */
+export type Property = { key: string; value: PropertyValue }
+
+/** The keys Rocky gives meaning to; every other key is an attribute. */
+export const RESERVED_PROPERTIES = [
+  "title",
+  "aliases",
+  "parents",
+  "cssclasses",
+  "tags",
+] as const
+
+/** A note's properties, read from its text. Ranges are UTF-16 offsets. */
+export type NoteProperties = {
+  /** Every property, reserved or not, in header order. */
+  properties: Property[]
+  /** The `title` property, when it is text. */
+  title: string | null
+  /** Where the header is, from its first line to its closing line. */
+  header: { from: number; to: number } | null
+  /** Why the header could not be read in full; the note still renders. */
+  error: { message: string; from: number; to: number } | null
+}
+
 /** Why a client call failed. */
 export type ClientErrorCode =
   /** No vault is open yet. */
@@ -79,6 +127,8 @@ export type ClientErrorCode =
   | "InvalidName"
   /** Something with that name already exists. */
   | "AlreadyExists"
+  /** The properties cannot be written into the note. */
+  | "InvalidProperties"
   /** The storage behind the vault failed. */
   | "Storage"
   /** Anything else, such as a disposed client. */

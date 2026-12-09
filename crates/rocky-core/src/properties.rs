@@ -1,0 +1,518 @@
+//! Properties (ADR-0020): a note's YAML header, written at the very top of
+//! the file between a first line `/*---` and a closing line `---*/`, so the
+//! file stays valid Typst. `title`, `aliases`, `parents`, `cssclasses` and
+//! `tags` are reserved properties; every other key is an attribute.
+
+use std::fmt;
+use std::ops::Range;
+
+use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
+use serde::ser::{Serialize, SerializeMap, SerializeSeq, Serializer};
+
+use crate::{Error, Result};
+
+/// The keys Rocky gives meaning to. Every other key is an attribute.
+pub const RESERVED_PROPERTIES: [&str; 5] = ["title", "aliases", "parents", "cssclasses", "tags"];
+
+const OPEN: &str = "/*---";
+const CLOSE: &str = "---*/";
+
+/// A property value: any YAML value, with mappings kept in their order.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Value {
+    Null,
+    Bool(bool),
+    Integer(i64),
+    Float(f64),
+    String(String),
+    List(Vec<Value>),
+    Map(Vec<(String, Value)>),
+}
+
+/// A note's properties, in the order the header lists them.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Properties {
+    entries: Vec<(String, Value)>,
+}
+
+impl Properties {
+    /// Properties from `(key, value)` pairs, in order. A repeated key keeps
+    /// its first position and its last value.
+    pub fn from_entries(entries: impl IntoIterator<Item = (String, Value)>) -> Self {
+        let mut properties = Self::default();
+        for (key, value) in entries {
+            properties.set(key, value);
+        }
+        properties
+    }
+
+    /// Every property, reserved or not, in order.
+    pub fn entries(&self) -> impl Iterator<Item = (&str, &Value)> {
+        self.entries
+            .iter()
+            .map(|(key, value)| (key.as_str(), value))
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub fn get(&self, key: &str) -> Option<&Value> {
+        self.entries
+            .iter()
+            .find(|(name, _)| name == key)
+            .map(|(_, value)| value)
+    }
+
+    /// Sets `key`, in place when it exists, else at the end.
+    pub fn set(&mut self, key: impl Into<String>, value: Value) {
+        let key = key.into();
+        match self.entries.iter_mut().find(|(name, _)| *name == key) {
+            Some(entry) => entry.1 = value,
+            None => self.entries.push((key, value)),
+        }
+    }
+
+    pub fn remove(&mut self, key: &str) -> Option<Value> {
+        let index = self.entries.iter().position(|(name, _)| name == key)?;
+        Some(self.entries.remove(index).1)
+    }
+
+    /// The `title` property, when it is a string.
+    pub fn title(&self) -> Option<&str> {
+        match self.get("title") {
+            Some(Value::String(title)) => Some(title),
+            _ => None,
+        }
+    }
+
+    /// The `aliases` property's strings.
+    pub fn aliases(&self) -> Vec<&str> {
+        self.strings("aliases")
+    }
+
+    /// The `tags` property's strings.
+    pub fn tags(&self) -> Vec<&str> {
+        self.strings("tags")
+    }
+
+    /// The `parents` property's strings.
+    pub fn parents(&self) -> Vec<&str> {
+        self.strings("parents")
+    }
+
+    /// The `cssclasses` property's strings.
+    pub fn cssclasses(&self) -> Vec<&str> {
+        self.strings("cssclasses")
+    }
+
+    /// The attributes: every property that is not reserved, in order.
+    pub fn attributes(&self) -> impl Iterator<Item = (&str, &Value)> {
+        self.entries().filter(|(key, _)| !is_reserved(key))
+    }
+
+    /// A list property's strings. A single string counts as a list of one.
+    fn strings(&self, key: &str) -> Vec<&str> {
+        match self.get(key) {
+            Some(Value::String(value)) => vec![value.as_str()],
+            Some(Value::List(items)) => items
+                .iter()
+                .filter_map(|item| match item {
+                    Value::String(value) => Some(value.as_str()),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// `text` with its header replaced by these properties: added at the top
+    /// when the note has none, removed when there are no properties. The rest
+    /// of the text is kept byte for byte.
+    ///
+    /// Fails with [`Error::InvalidProperties`] when the note's header is
+    /// never closed, or when the YAML would hold `/*` or `*/` and so break
+    /// the Typst comment around it.
+    pub fn write_to(&self, text: &str) -> Result<String> {
+        let header = NoteHeader::parse(text);
+        if header.range.is_none() && has_open_line(text) {
+            return Err(Error::InvalidProperties(
+                "the properties header is never closed with `---*/`".into(),
+            ));
+        }
+        let body = match &header.range {
+            // The newline after the closing line goes with the header.
+            Some(range) => {
+                let rest = &text[range.end..];
+                rest.strip_prefix("\r\n")
+                    .or_else(|| rest.strip_prefix('\n'))
+                    .unwrap_or(rest)
+            }
+            None => text,
+        };
+        if self.is_empty() {
+            return Ok(body.to_owned());
+        }
+        let yaml = serde_saphyr::to_string(self)
+            .map_err(|error| Error::InvalidProperties(error.to_string()))?;
+        if let Some(delimiter) = comment_delimiter(&yaml) {
+            return Err(Error::InvalidProperties(format!(
+                "a property cannot contain `{delimiter}`: it would break the Typst comment around the properties"
+            )));
+        }
+        let newline = if yaml.ends_with('\n') { "" } else { "\n" };
+        Ok(format!("{OPEN}\n{yaml}{newline}{CLOSE}\n{body}"))
+    }
+}
+
+/// True for the keys Rocky gives meaning to (see [`RESERVED_PROPERTIES`]).
+pub fn is_reserved(key: &str) -> bool {
+    RESERVED_PROPERTIES.contains(&key)
+}
+
+/// Why a note's header could not be read in full. The note still renders.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PropertiesError {
+    pub message: String,
+    /// Byte range in the note's text the problem is at.
+    pub range: Range<usize>,
+}
+
+impl fmt::Display for PropertiesError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+/// A note's header, read from its text.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct NoteHeader {
+    properties: Properties,
+    range: Option<Range<usize>>,
+    error: Option<PropertiesError>,
+}
+
+impl NoteHeader {
+    /// Reads the header at the top of `text`. Text without one has no
+    /// properties. A header that cannot be read in full reports an
+    /// [`error`](Self::error) and keeps what it could read.
+    pub fn parse(text: &str) -> Self {
+        let Some(span) = header_span(text) else {
+            return match open_line_end(text) {
+                Some(end) => Self {
+                    error: Some(PropertiesError {
+                        message: "the properties header is never closed with `---*/`".into(),
+                        range: 0..end,
+                    }),
+                    ..Self::default()
+                },
+                None => Self::default(),
+            };
+        };
+        let yaml = &text[span.yaml.clone()];
+        let mut header = Self {
+            range: Some(span.whole.clone()),
+            ..Self::default()
+        };
+
+        match serde_saphyr::from_str::<Value>(yaml) {
+            Ok(Value::Null) => {}
+            Ok(Value::Map(entries)) => header.properties = Properties::from_entries(entries),
+            Ok(_) => {
+                header.error = Some(PropertiesError {
+                    message: "properties must be YAML keys and values, such as `title: Ideas`"
+                        .into(),
+                    range: span.yaml.clone(),
+                });
+            }
+            Err(error) => {
+                header.error = Some(yaml_error(&error, yaml, span.yaml.start));
+            }
+        }
+
+        if header.error.is_none() {
+            header.error = header.check_reserved(yaml, span.yaml.start);
+        }
+        if let Some(delimiter) = comment_delimiter(yaml) {
+            let at = span.yaml.start + yaml.find(delimiter).unwrap_or(0);
+            header.error = Some(PropertiesError {
+                message: format!(
+                    "`{delimiter}` inside the properties breaks the Typst comment around them, so the note does not compile outside Rocky"
+                ),
+                range: at..at + delimiter.len(),
+            });
+        }
+        header
+    }
+
+    pub fn properties(&self) -> &Properties {
+        &self.properties
+    }
+
+    pub fn into_properties(self) -> Properties {
+        self.properties
+    }
+
+    /// Byte range of the header, from `/*---` to the end of `---*/`.
+    pub fn range(&self) -> Option<Range<usize>> {
+        self.range.clone()
+    }
+
+    /// Why the header could not be read in full, if it could not.
+    pub fn error(&self) -> Option<&PropertiesError> {
+        self.error.as_ref()
+    }
+
+    /// The note's display title: its `title` property, else `name`.
+    pub fn title_or<'a>(&'a self, name: &'a str) -> &'a str {
+        self.properties.title().unwrap_or(name)
+    }
+
+    /// Reserved properties must hold strings (`title`) or lists of strings.
+    fn check_reserved(&self, yaml: &str, offset: usize) -> Option<PropertiesError> {
+        for (key, value) in self.properties.entries() {
+            let message = match (key, value) {
+                ("title", Value::String(_)) => continue,
+                ("title", _) => "`title` must be text",
+                (key, Value::String(_)) if is_reserved(key) => continue,
+                (key, Value::List(items)) if is_reserved(key) => {
+                    if items.iter().all(|item| matches!(item, Value::String(_))) {
+                        continue;
+                    }
+                    "must be a list of text"
+                }
+                (key, _) if is_reserved(key) => "must be a list of text",
+                _ => continue,
+            };
+            let message = if message.starts_with('`') {
+                message.to_owned()
+            } else {
+                format!("`{key}` {message}")
+            };
+            return Some(PropertiesError {
+                message,
+                range: key_range(yaml, key, offset),
+            });
+        }
+        None
+    }
+}
+
+struct HeaderSpan {
+    whole: Range<usize>,
+    yaml: Range<usize>,
+}
+
+/// End of the first line when it opens a header (`/*---`).
+fn open_line_end(text: &str) -> Option<usize> {
+    let end = text.find('\n').unwrap_or(text.len());
+    (text[..end].trim_end() == OPEN).then_some(end)
+}
+
+fn has_open_line(text: &str) -> bool {
+    open_line_end(text).is_some()
+}
+
+/// Where the header and its YAML are: a first line `/*---` and the first
+/// later line that is `---*/` (trailing whitespace allowed on both).
+fn header_span(text: &str) -> Option<HeaderSpan> {
+    let first_end = open_line_end(text)?;
+    let yaml_start = (first_end + 1).min(text.len());
+    let mut line_start = yaml_start;
+    while line_start < text.len() {
+        let line_end = text[line_start..]
+            .find('\n')
+            .map_or(text.len(), |at| line_start + at);
+        if text[line_start..line_end].trim_end() == CLOSE {
+            let close_end = line_start + text[line_start..line_end].trim_end().len();
+            return Some(HeaderSpan {
+                whole: 0..close_end,
+                yaml: yaml_start..line_start,
+            });
+        }
+        line_start = line_end + 1;
+    }
+    None
+}
+
+/// The Typst comment delimiter `yaml` contains, if any.
+fn comment_delimiter(yaml: &str) -> Option<&'static str> {
+    match (yaml.find("*/"), yaml.find("/*")) {
+        (Some(close), Some(open)) if open < close => Some("/*"),
+        (Some(_), _) => Some("*/"),
+        (None, Some(_)) => Some("/*"),
+        (None, None) => None,
+    }
+}
+
+/// The line a top-level `key:` is on, else the whole YAML.
+fn key_range(yaml: &str, key: &str, offset: usize) -> Range<usize> {
+    let mut start = 0;
+    for line in yaml.split_inclusive('\n') {
+        let rest = line.strip_prefix(key).unwrap_or_default();
+        if rest.trim_start().starts_with(':') {
+            let end = start + line.trim_end().len();
+            return offset + start..offset + end;
+        }
+        start += line.len();
+    }
+    offset..offset + yaml.trim_end().len()
+}
+
+fn yaml_error(error: &serde_saphyr::Error, yaml: &str, offset: usize) -> PropertiesError {
+    let message = error.without_snippet().to_string();
+    let range = match error.location() {
+        Some(location) => {
+            let span = location.span();
+            let start = span
+                .byte_offset()
+                .and_then(|at| usize::try_from(at).ok())
+                .unwrap_or_else(|| line_column_offset(yaml, location.line(), location.column()))
+                .min(yaml.len());
+            let len = span
+                .byte_len()
+                .and_then(|len| usize::try_from(len).ok())
+                .unwrap_or(0)
+                .max(1);
+            let end = (start + len).min(yaml.len()).max(start);
+            offset + start..offset + end
+        }
+        None => offset..offset + yaml.len(),
+    };
+    PropertiesError { message, range }
+}
+
+/// Byte offset of a 1-based line and column in `text`.
+fn line_column_offset(text: &str, line: u64, column: u64) -> usize {
+    let mut start = 0;
+    for (number, content) in text.split_inclusive('\n').enumerate() {
+        if number as u64 + 1 == line {
+            let column = usize::try_from(column.saturating_sub(1)).unwrap_or(0);
+            return start
+                + content
+                    .char_indices()
+                    .nth(column)
+                    .map_or(content.len(), |(at, _)| at);
+        }
+        start += content.len();
+    }
+    text.len()
+}
+
+impl Serialize for Properties {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut map = serializer.serialize_map(Some(self.entries.len()))?;
+        for (key, value) in &self.entries {
+            map.serialize_entry(key, value)?;
+        }
+        map.end()
+    }
+}
+
+impl Serialize for Value {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Null => serializer.serialize_unit(),
+            Self::Bool(value) => serializer.serialize_bool(*value),
+            Self::Integer(value) => serializer.serialize_i64(*value),
+            Self::Float(value) => serializer.serialize_f64(*value),
+            Self::String(value) => serializer.serialize_str(value),
+            Self::List(items) => {
+                let mut seq = serializer.serialize_seq(Some(items.len()))?;
+                for item in items {
+                    seq.serialize_element(item)?;
+                }
+                seq.end()
+            }
+            Self::Map(entries) => {
+                let mut map = serializer.serialize_map(Some(entries.len()))?;
+                for (key, value) in entries {
+                    map.serialize_entry(key, value)?;
+                }
+                map.end()
+            }
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Value {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_any(ValueVisitor)
+    }
+}
+
+struct ValueVisitor;
+
+impl<'de> Visitor<'de> for ValueVisitor {
+    type Value = Value;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a YAML value")
+    }
+
+    fn visit_unit<E>(self) -> Result<Value, E> {
+        Ok(Value::Null)
+    }
+
+    fn visit_none<E>(self) -> Result<Value, E> {
+        Ok(Value::Null)
+    }
+
+    fn visit_some<D: Deserializer<'de>>(self, deserializer: D) -> Result<Value, D::Error> {
+        Value::deserialize(deserializer)
+    }
+
+    fn visit_bool<E>(self, value: bool) -> Result<Value, E> {
+        Ok(Value::Bool(value))
+    }
+
+    fn visit_i64<E>(self, value: i64) -> Result<Value, E> {
+        Ok(Value::Integer(value))
+    }
+
+    fn visit_u64<E>(self, value: u64) -> Result<Value, E> {
+        Ok(i64::try_from(value).map_or(Value::Float(value as f64), Value::Integer))
+    }
+
+    fn visit_f64<E>(self, value: f64) -> Result<Value, E> {
+        Ok(Value::Float(value))
+    }
+
+    fn visit_str<E>(self, value: &str) -> Result<Value, E> {
+        Ok(Value::String(value.to_owned()))
+    }
+
+    fn visit_string<E>(self, value: String) -> Result<Value, E> {
+        Ok(Value::String(value))
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Value, A::Error> {
+        let mut items = Vec::new();
+        while let Some(item) = seq.next_element()? {
+            items.push(item);
+        }
+        Ok(Value::List(items))
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Value, A::Error> {
+        let mut entries: Vec<(String, Value)> = Vec::new();
+        while let Some(key) = map.next_key::<Value>()? {
+            let key = match key {
+                Value::String(key) => key,
+                Value::Bool(key) => key.to_string(),
+                Value::Integer(key) => key.to_string(),
+                Value::Float(key) => key.to_string(),
+                Value::Null => "null".to_owned(),
+                Value::List(_) | Value::Map(_) => {
+                    return Err(de::Error::custom("a property key must be text"));
+                }
+            };
+            let value = map.next_value()?;
+            match entries.iter_mut().find(|(name, _)| *name == key) {
+                Some(entry) => entry.1 = value,
+                None => entries.push((key, value)),
+            }
+        }
+        Ok(Value::Map(entries))
+    }
+}

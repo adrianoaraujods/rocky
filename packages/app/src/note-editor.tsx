@@ -2,7 +2,9 @@ import "@rocky/editor/theme.css"
 import "./note-editor.css"
 
 import { EditorView } from "@codemirror/view"
+import type { Client, NoteProperties, Property } from "@rocky/client"
 import {
+  hostDiagnosticsEffect,
   livePreview,
   type PreviewMode,
   previewModeEffect,
@@ -11,16 +13,26 @@ import {
 } from "@rocky/editor"
 import { darkTheme, type Engine, lightTheme } from "@rocky/engine"
 import { cn } from "@rocky/ui/lib/utils"
-import { useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 
 import { frameTheme } from "./frame-theme.ts"
+import { PropertiesPanel } from "./properties-panel.tsx"
 import type { Theme } from "./theme.ts"
 import { ViewModeSwitch } from "./view-mode-switch.tsx"
 import type { ViewMode } from "./view-mode.ts"
 
+/** What the note editor needs to read and write properties. */
+export type PropertiesClient = Pick<
+  Client,
+  "readProperties" | "writeProperties"
+>
+
 export type NoteEditorProps = {
   engine: Engine
-  /** Accessible name of the note, such as its title. */
+  /**
+   * The note's name, or another title for it. Its `title` property, when
+   * it has one, is shown instead.
+   */
   title: string
   path: string
   /** The note's text when the editor opens. */
@@ -28,6 +40,12 @@ export type NoteEditorProps = {
   theme: Theme
   /** Called with the whole text after every edit. */
   onChange?: (text: string) => void
+  /**
+   * Reads and writes the note's properties header (ADR-0020). With it, the
+   * note shows its display title and a properties panel in place of the
+   * header.
+   */
+  properties?: PropertiesClient
 }
 
 /** The mode of the editor that owns the note's text, per view mode. */
@@ -50,6 +68,7 @@ export function NoteEditor({
   text,
   theme,
   onChange,
+  properties,
 }: NoteEditorProps) {
   const note = useRef<HTMLElement>(null)
   const host = useRef<HTMLDivElement>(null)
@@ -68,6 +87,13 @@ export function NoteEditor({
   // The editor opens once the engine is configured, so its first compile is
   // already in the right theme and is the only one.
   const [configured, setConfigured] = useState(false)
+  const header = useProperties(properties, view)
+  const displayTitle = header.read?.title ?? title
+  // Read at edit time, like `onChange`.
+  const readProperties = useRef(header.refresh)
+  useEffect(() => {
+    readProperties.current = header.refresh
+  }, [header.refresh])
 
   // Frames are typeset in the note view's colour tokens, read once the app's
   // theme class is in place (the app applies it in a layout effect).
@@ -111,7 +137,10 @@ export function NoteEditor({
         }),
         EditorView.contentAttributes.of({ "aria-label": `${title} source` }),
         EditorView.updateListener.of((update) => {
-          if (update.docChanged) changed.current?.(update.state.doc.toString())
+          if (!update.docChanged) return
+          const edited = update.state.doc.toString()
+          changed.current?.(edited)
+          readProperties.current(edited)
         }),
       ],
       dispatchTransactions(transactions, target) {
@@ -122,6 +151,7 @@ export function NoteEditor({
       },
     })
     view.current = editor
+    readProperties.current(text)
     return () => {
       view.current = null
       editor.destroy()
@@ -165,7 +195,7 @@ export function NoteEditor({
   return (
     <article
       ref={note}
-      aria-label={title}
+      aria-label={displayTitle}
       data-note-editor=""
       data-view-mode={mode}
       className={cn(
@@ -173,9 +203,24 @@ export function NoteEditor({
         split ? "max-w-6xl" : "max-w-3xl",
       )}
     >
-      <div className="flex justify-end">
+      <div className="flex items-center justify-between gap-4">
+        {properties ? (
+          <h1 className="font-heading min-w-0 truncate text-2xl font-semibold">
+            {displayTitle}
+          </h1>
+        ) : (
+          <span />
+        )}
         <ViewModeSwitch mode={mode} onChange={setMode} />
       </div>
+      {header.read && (
+        <PropertiesPanel
+          read={header.read}
+          readOnly={mode === "read"}
+          writeError={header.writeError}
+          onChange={header.write}
+        />
+      )}
       {error && (
         <p role="alert" className="text-destructive text-sm">
           The note could not be rendered: {error}
@@ -191,4 +236,115 @@ export function NoteEditor({
       </div>
     </article>
   )
+}
+
+type PropertiesState = {
+  /** The properties in the editor's text, once read. */
+  read?: NoteProperties
+  /** Why the last panel edit could not be written. */
+  writeError?: string
+  /** Reads the properties in `text`, the editor's text after an edit. */
+  refresh: (text: string) => void
+  /** Writes `properties` into the editor's header. */
+  write: (properties: Property[]) => void
+}
+
+/**
+ * The properties in the editor's text, kept current as it changes, and a
+ * writer for the panel's edits. Invalid properties are shown as a diagnostic
+ * on the header.
+ */
+function useProperties(
+  client: PropertiesClient | undefined,
+  view: { readonly current: EditorView | null },
+): PropertiesState {
+  const [read, setRead] = useState<NoteProperties>()
+  const [writeError, setWriteError] = useState<string>()
+  const latest = useRef(0)
+  // The error each editor shows, so an unchanged one is not sent again.
+  const shownErrors = useRef(new WeakMap<EditorView, string | undefined>())
+
+  const refresh = useCallback(
+    (text: string) => {
+      if (!client) return
+      const request = ++latest.current
+      client
+        .readProperties(text)
+        .then((result) => {
+          if (request !== latest.current) return
+          setRead(result)
+          const error = result.error
+          const editor = view.current
+          const key = error ? JSON.stringify(error) : undefined
+          if (!editor || shownErrors.current.get(editor) === key) return
+          shownErrors.current.set(editor, key)
+          editor.dispatch({
+            effects: hostDiagnosticsEffect.of(
+              error
+                ? [
+                    {
+                      from: error.from,
+                      to: error.to,
+                      severity: "error",
+                      message: `Invalid properties: ${error.message}`,
+                      hints: [],
+                    },
+                  ]
+                : [],
+            ),
+          })
+        })
+        .catch((cause: unknown) => {
+          if (request === latest.current) setWriteError(String(cause))
+        })
+    },
+    [client, view],
+  )
+
+  const write = useCallback(
+    (properties: Property[]) => {
+      const editor = view.current
+      if (!client || !editor) return
+      const before = editor.state.doc.toString()
+      client
+        .writeProperties(before, properties)
+        .then((after) => {
+          setWriteError(undefined)
+          // An edit typed meanwhile wins; the panel follows it.
+          if (view.current !== editor) return
+          if (editor.state.doc.toString() !== before) return
+          editor.dispatch({
+            changes: smallestChange(before, after),
+            userEvent: "input.properties",
+          })
+        })
+        .catch((cause: unknown) =>
+          setWriteError(cause instanceof Error ? cause.message : String(cause)),
+        )
+    },
+    [client, view],
+  )
+
+  return { read, writeError, refresh, write }
+}
+
+/** The one change that turns `before` into `after`. */
+function smallestChange(
+  before: string,
+  after: string,
+): { from: number; to: number; insert: string } {
+  let start = 0
+  const shorter = Math.min(before.length, after.length)
+  while (start < shorter && before[start] === after[start]) start++
+  let end = 0
+  while (
+    end < shorter - start &&
+    before[before.length - 1 - end] === after[after.length - 1 - end]
+  )
+    end++
+  return {
+    from: start,
+    to: before.length - end,
+    insert: after.slice(start, after.length - end),
+  }
 }

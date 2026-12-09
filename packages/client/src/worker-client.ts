@@ -50,6 +50,9 @@ export function createWorkerClient(port: Port): Client {
     createNote: (folder, name) => call("createNote", folder, name),
     createFolder: (folder, name) => call("createFolder", folder, name),
     rename: (path, name) => call("rename", path, name),
+    readProperties: (text) => call("readProperties", text),
+    writeProperties: (text, properties) =>
+      call("writeProperties", text, properties),
     dispose() {
       if (disposed) return
       disposed = true

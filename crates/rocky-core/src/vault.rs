@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use crate::ignore::IgnoreRules;
 use crate::tree::{self, NodeKind, TreeNode};
-use crate::{EntryKind, Error, NameProblem, Result, Storage, VaultPath};
+use crate::{EntryKind, Error, NameProblem, NoteHeader, Properties, Result, Storage, VaultPath};
 
 /// An open vault: its storage backend plus the vault index built from it.
 ///
@@ -164,6 +164,33 @@ impl<S: Storage> Vault<S> {
         }
         self.entries.insert(path.clone(), NodeKind::Note);
         Ok(())
+    }
+
+    /// The header of the note at `path`: its properties, and why they could
+    /// not be read in full when they could not (the note still renders).
+    pub async fn read_properties(&self, path: &VaultPath) -> Result<NoteHeader> {
+        Ok(NoteHeader::parse(&self.read_note(path).await?))
+    }
+
+    /// Replaces the properties of the note at `path`, keeping the rest of
+    /// its text as it is.
+    pub async fn write_properties(
+        &mut self,
+        path: &VaultPath,
+        properties: &Properties,
+    ) -> Result<()> {
+        let text = self.read_note(path).await?;
+        let text = properties.write_to(&text)?;
+        self.write_note(path, &text).await
+    }
+
+    /// The display title of the note at `path`: its `title` property, else
+    /// its note name.
+    pub async fn title(&self, path: &VaultPath) -> Result<String> {
+        let header = self.read_properties(path).await?;
+        let name = path.name();
+        let name = name.strip_suffix(".typ").unwrap_or(name);
+        Ok(header.title_or(name).to_owned())
     }
 }
 
