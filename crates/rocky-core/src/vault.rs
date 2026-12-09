@@ -1,8 +1,12 @@
 use std::collections::BTreeMap;
 
 use crate::ignore::IgnoreRules;
-use crate::tree::{self, NodeKind, TreeNode};
-use crate::{EntryKind, Error, NameProblem, NoteHeader, Properties, Result, Storage, VaultPath};
+use crate::settings::settings_path;
+use crate::tree::{self, NodeKind, TreeNode, name_key, note_name_key};
+use crate::{
+    EntryKind, Error, NameCollisions, NameProblem, NoteHeader, Properties, Result, Settings,
+    Storage, VaultPath,
+};
 
 /// A note created under a parent by [`Vault::create_child_note`].
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -20,6 +24,7 @@ pub struct ChildNote {
 /// storage stay the source of truth.
 pub struct Vault<S> {
     storage: S,
+    settings: Settings,
     ignore: IgnoreRules,
     /// Every indexed folder, note and file (not the root).
     entries: BTreeMap<VaultPath, NodeKind>,
@@ -30,14 +35,39 @@ impl<S: Storage> Vault<S> {
     /// `.git/` are never indexed, nor is anything matching an ignore pattern
     /// from the workspace settings (`.rocky/settings.json`).
     pub async fn open(storage: S) -> Result<Self> {
-        let ignore = IgnoreRules::load(&storage).await?;
+        let settings = match storage.read(&settings_path()?).await? {
+            Some(bytes) => Settings::from_json(&bytes),
+            None => Settings::default(),
+        };
         let mut vault = Self {
             storage,
-            ignore,
+            ignore: IgnoreRules::new(&settings.ignore),
+            settings,
             entries: BTreeMap::new(),
         };
         vault.scan().await?;
         Ok(vault)
+    }
+
+    /// The workspace settings, as read from `.rocky/settings.json`.
+    pub fn settings(&self) -> &Settings {
+        &self.settings
+    }
+
+    /// Saves `settings` as the workspace settings in `.rocky/settings.json`
+    /// and applies them: changed ignore patterns rebuild the index.
+    pub async fn write_settings(&mut self, settings: Settings) -> Result<()> {
+        self.storage
+            .write(&settings_path()?, &settings.to_json())
+            .await?;
+        let rescan = settings.ignore != self.settings.ignore;
+        self.settings = settings;
+        if rescan {
+            self.ignore = IgnoreRules::new(&self.settings.ignore);
+            self.entries.clear();
+            self.scan().await?;
+        }
+        Ok(())
     }
 
     async fn scan(&mut self) -> Result<()> {
@@ -87,6 +117,7 @@ impl<S: Storage> Vault<S> {
     /// `folder`, and returns its path.
     pub async fn create_note(&mut self, folder: &VaultPath, name: &str) -> Result<VaultPath> {
         let path = self.new_child(folder, name, ".typ").await?;
+        self.check_unique(name, None)?;
         self.storage.write(&path, b"").await?;
         self.entries.insert(path.clone(), NodeKind::Note);
         Ok(path)
@@ -184,6 +215,7 @@ impl<S: Storage> Vault<S> {
             }
             let parent = path.parent().unwrap_or(VaultPath::ROOT);
             let target = self.new_child(&parent, name, ".typ").await?;
+            self.check_unique(name, Some(path))?;
             self.move_entry(path, &target).await?;
             return Ok(target);
         };
@@ -193,6 +225,9 @@ impl<S: Storage> Vault<S> {
         let note = self.folder_note(&folder);
         let parent = folder.parent().unwrap_or(VaultPath::ROOT);
         let target = self.new_child(&parent, name, "").await?;
+        if let Some(note) = &note {
+            self.check_unique(name, Some(note))?;
+        }
         let renamed_note = format!("{name}.typ");
         if note.is_some() {
             // The note's new name must be free inside the folder too.
@@ -268,6 +303,25 @@ impl<S: Storage> Vault<S> {
             return Err(Error::AlreadyExists(path));
         }
         Ok(path)
+    }
+
+    /// Fails with [`Error::DuplicateName`] when the workspace settings block
+    /// duplicate note names and a note other than `except` is named `name`.
+    fn check_unique(&self, name: &str, except: Option<&VaultPath>) -> Result<()> {
+        if self.settings.note_name_collisions != NameCollisions::Block {
+            return Ok(());
+        }
+        let key = note_name_key(name);
+        let existing = self.entries.iter().find(|(path, kind)| {
+            **kind == NodeKind::Note && Some(*path) != except && name_key(path) == key
+        });
+        match existing {
+            Some((existing, _)) => Err(Error::DuplicateName {
+                name: name.to_owned(),
+                existing: existing.clone(),
+            }),
+            None => Ok(()),
+        }
     }
 
     fn is_folder(&self, path: &VaultPath) -> bool {

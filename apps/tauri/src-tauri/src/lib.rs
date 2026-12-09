@@ -52,6 +52,8 @@ pub fn run() {
             vault::create_folder,
             vault::rename,
             vault::create_child_note,
+            vault::read_settings,
+            vault::write_settings,
             properties::read_properties,
             properties::write_properties,
             vault::recent_vaults,

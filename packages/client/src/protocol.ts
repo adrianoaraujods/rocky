@@ -10,6 +10,7 @@ import type {
   Property,
   TreeNode,
   VaultRef,
+  WorkspaceSettings,
 } from "./types.ts"
 
 export type Calls = {
@@ -24,6 +25,8 @@ export type Calls = {
     args: [parent: string, name: string]
     result: ChildNote
   }
+  readSettings: { args: []; result: WorkspaceSettings }
+  writeSettings: { args: [settings: WorkspaceSettings]; result: undefined }
   readProperties: { args: [text: string]; result: NoteProperties }
   writeProperties: {
     args: [text: string, properties: Property[]]

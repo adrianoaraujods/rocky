@@ -28,6 +28,7 @@ const CODES: ReadonlySet<string> = new Set<ClientErrorCode>([
   "Storage",
   "InvalidName",
   "AlreadyExists",
+  "DuplicateName",
 ])
 
 export function createTauriClient(invoke: Invoke = tauriInvoke): Client {
@@ -55,6 +56,8 @@ export function createTauriClient(invoke: Invoke = tauriInvoke): Client {
     rename: (path, name) => call("rename", { path, name }),
     createChildNote: (parent, name) =>
       call("create_child_note", { parent, name }),
+    readSettings: () => call("read_settings"),
+    writeSettings: (settings) => call("write_settings", { settings }),
     readProperties: (text) => call("read_properties", { text }),
     writeProperties: (text, properties) =>
       call("write_properties", { text, properties }),

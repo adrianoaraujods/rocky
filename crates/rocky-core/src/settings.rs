@@ -1,0 +1,100 @@
+//! Workspace settings: the vault's own preferences, stored in
+//! `.rocky/settings.json` (authoritative user config, not derived).
+//!
+//! Reading is lenient, so a vault always opens: a missing or unreadable file
+//! gives the defaults, and a key whose value is not valid keeps its default.
+//! Keys Rocky does not know are kept and written back as they were.
+//!
+//! To add a setting: add a field to [`Settings`] (camelCase in the file),
+//! give it a default in `Default`, and read it in `Deserialize` with
+//! `take`. The client mirrors it in `WorkspaceSettings`
+//! (`packages/client/src/types.ts`).
+
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::{Map, Value};
+
+use crate::{Result, VaultPath};
+
+/// Where the workspace settings live in a vault.
+pub(crate) const SETTINGS_PATH: &str = ".rocky/settings.json";
+
+pub(crate) fn settings_path() -> Result<VaultPath> {
+    VaultPath::new(SETTINGS_PATH)
+}
+
+/// The workspace settings of a vault.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Settings {
+    /// Ignore patterns: globs whose matches stay out of the tree and the
+    /// index, beyond `.rocky/` and `.git/` (see the glossary).
+    pub ignore: Vec<String>,
+    /// What creating or renaming a note does when another note already has
+    /// its note name.
+    pub note_name_collisions: NameCollisions,
+    /// Keys this version of Rocky does not know, kept as they were.
+    #[serde(flatten)]
+    pub other: Map<String, Value>,
+}
+
+/// How strictly note names must be unique across the vault.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum NameCollisions {
+    /// Allow the name; the notes sharing it are flagged, since links to
+    /// that name are ambiguous.
+    #[default]
+    Warn,
+    /// Refuse the name with [`Error::DuplicateName`](crate::Error).
+    Block,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            ignore: Vec::new(),
+            note_name_collisions: NameCollisions::Warn,
+            other: Map::new(),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Settings {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let mut map = Map::deserialize(deserializer)?;
+        let mut settings = Self::default();
+        take(&mut map, "ignore", &mut settings.ignore);
+        take(
+            &mut map,
+            "noteNameCollisions",
+            &mut settings.note_name_collisions,
+        );
+        settings.other = map;
+        Ok(settings)
+    }
+}
+
+/// Moves `key` out of `map` into `field` when its value is valid for it;
+/// an invalid value is dropped and `field` keeps its default.
+fn take<T: for<'de> Deserialize<'de>>(map: &mut Map<String, Value>, key: &str, field: &mut T) {
+    if let Some(value) = map.remove(key)
+        && let Ok(value) = serde_json::from_value(value)
+    {
+        *field = value;
+    }
+}
+
+impl Settings {
+    /// Reads settings from the bytes of `.rocky/settings.json`; anything
+    /// unreadable gives the defaults.
+    pub(crate) fn from_json(bytes: &[u8]) -> Self {
+        serde_json::from_slice(bytes).unwrap_or_default()
+    }
+
+    /// The text of `.rocky/settings.json`: pretty JSON with a final newline.
+    pub(crate) fn to_json(&self) -> Vec<u8> {
+        let mut bytes = serde_json::to_vec_pretty(self).unwrap_or_default();
+        bytes.push(b'\n');
+        bytes
+    }
+}

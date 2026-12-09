@@ -7,7 +7,7 @@
 
 use std::path::PathBuf;
 
-use rocky_core::{ChildNote, FolderStorage, TreeNode, Vault, VaultPath};
+use rocky_core::{ChildNote, FolderStorage, Settings, TreeNode, Vault, VaultPath};
 use serde::{Deserialize, Serialize};
 use tauri::async_runtime::Mutex;
 
@@ -55,6 +55,7 @@ impl From<rocky_core::Error> for CommandError {
             Error::Storage(_) => "Storage",
             Error::InvalidName { .. } => "InvalidName",
             Error::AlreadyExists(_) => "AlreadyExists",
+            Error::DuplicateName { .. } => "DuplicateName",
         };
         Self::new(code, error.to_string())
     }
@@ -172,6 +173,20 @@ pub async fn create_child_note(
         .await?)
 }
 
+/// The open vault's workspace settings.
+#[tauri::command]
+pub async fn read_settings(open: tauri::State<'_, OpenVault>) -> Result<Settings> {
+    Ok(opened(&*open.0.lock().await)?.settings().clone())
+}
+
+/// Saves and applies the open vault's workspace settings.
+#[tauri::command]
+pub async fn write_settings(open: tauri::State<'_, OpenVault>, settings: Settings) -> Result<()> {
+    let mut vault = open.0.lock().await;
+    let vault = vault.as_mut().ok_or_else(no_vault)?;
+    Ok(vault.write_settings(settings).await?)
+}
+
 /// The recently opened vaults, most recent first.
 #[tauri::command]
 pub fn recent_vaults(recent: tauri::State<'_, RecentVaults>) -> Vec<VaultRef> {
@@ -254,6 +269,13 @@ mod tests {
             }),
             "InvalidName"
         );
-        assert_eq!(code(Error::AlreadyExists(path)), "AlreadyExists");
+        assert_eq!(code(Error::AlreadyExists(path.clone())), "AlreadyExists");
+        assert_eq!(
+            code(Error::DuplicateName {
+                name: "Ideas".into(),
+                existing: path
+            }),
+            "DuplicateName"
+        );
     }
 }

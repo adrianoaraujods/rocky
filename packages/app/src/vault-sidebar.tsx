@@ -12,12 +12,14 @@ import {
   FolderIcon,
   FolderPlusIcon,
   PencilIcon,
+  SettingsIcon,
   TriangleAlertIcon,
 } from "lucide-react"
 import { type ReactNode, useState } from "react"
 
 import sampleNote from "./sample-note.typ?raw"
 import { VaultPicker } from "./vault-picker.tsx"
+import { WorkspaceSettingsPanel } from "./workspace-settings.tsx"
 
 /** A note opened from the vault, with its text as it was read. */
 export type OpenedNote = { path: string; name: string; text: string }
@@ -26,6 +28,8 @@ export type VaultSidebarProps = {
   client: Client
   /** Asks the user for a vault to open (see `VaultPicker`). */
   pickVault?: () => Promise<VaultRef | undefined>
+  /** Offers the browser vault next to `pickVault` (see `VaultPicker`). */
+  offerBrowserVault?: boolean
   /** Opens a note, or closes the open one (undefined). */
   onOpenNote: (note: OpenedNote | undefined) => void
   /**
@@ -48,6 +52,7 @@ type Draft =
 export function VaultSidebar({
   client,
   pickVault,
+  offerBrowserVault,
   onOpenNote,
   onBeforeRename,
   onRenamed,
@@ -55,6 +60,7 @@ export function VaultSidebar({
   const [vault, setVault] = useState<{ ref: VaultRef; tree: TreeNode }>()
   const [error, setError] = useState<string>()
   const [draft, setDraft] = useState<Draft>()
+  const [showSettings, setShowSettings] = useState(false)
 
   async function openVault(ref: VaultRef) {
     try {
@@ -155,12 +161,20 @@ export function VaultSidebar({
                 setVault(undefined)
                 setDraft(undefined)
                 setError(undefined)
+                setShowSettings(false)
               }}
             >
               Switch vault
             </Button>
           </div>
           <div className="flex justify-end gap-0.5 pb-1">
+            <ActionButton
+              label="Workspace settings"
+              pressed={showSettings}
+              onClick={() => setShowSettings((shown) => !shown)}
+            >
+              <SettingsIcon />
+            </ActionButton>
             <ActionButton
               label="New note"
               onClick={() => setDraft({ action: "note", folder: "" })}
@@ -174,6 +188,17 @@ export function VaultSidebar({
               <FolderPlusIcon />
             </ActionButton>
           </div>
+          {showSettings && (
+            <div className="pb-2">
+              <WorkspaceSettingsPanel
+                client={client}
+                onSaved={async () => {
+                  const tree = await client.tree()
+                  setVault((open) => open && { ...open, tree })
+                }}
+              />
+            </div>
+          )}
           {(draft?.action === "note" || draft?.action === "folder") &&
             draft.folder === "" && <div className="pb-0.5">{field(draft)}</div>}
           <TreeList
@@ -188,6 +213,7 @@ export function VaultSidebar({
         <VaultPicker
           client={client}
           pickVault={pickVault}
+          offerBrowserVault={offerBrowserVault}
           onOpen={(ref) => void openVault(ref)}
           onError={setError}
         />
@@ -287,6 +313,9 @@ function TreeList({ nodes, draft, field, onDraft, onOpenNote }: TreeListProps) {
                     />
                   </span>
                 )}
+                {node.sameName && node.sameName.length > 0 && (
+                  <SameNameWarning name={name} others={node.sameName} />
+                )}
                 <div className="flex opacity-0 group-focus-within:opacity-100 group-hover:opacity-100">
                   {node.kind === "folder" && (
                     <>
@@ -343,12 +372,29 @@ function TreeList({ nodes, draft, field, onDraft, onOpenNote }: TreeListProps) {
   )
 }
 
+/** Flags a note whose name other notes share: links to it are ambiguous. */
+function SameNameWarning({ name, others }: { name: string; others: string[] }) {
+  const warning = `Other notes are also named "${name}" (${others.join(", ")}), so links to "${name}" are ambiguous`
+  return (
+    <span title={warning} className="text-muted-foreground shrink-0">
+      <TriangleAlertIcon
+        className="size-4"
+        aria-hidden={false}
+        aria-label={warning}
+      />
+    </span>
+  )
+}
+
 function ActionButton({
   label,
+  pressed,
   onClick,
   children,
 }: {
   label: string
+  /** Set for a toggle: whether it is on. */
+  pressed?: boolean
   onClick: () => void
   children: ReactNode
 }) {
@@ -357,6 +403,7 @@ function ActionButton({
       variant="ghost"
       size="icon-xs"
       aria-label={label}
+      aria-pressed={pressed}
       title={label}
       onClick={onClick}
     >

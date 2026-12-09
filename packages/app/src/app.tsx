@@ -28,6 +28,11 @@ export type AppProps = {
    * undefined when they cancel. Without one, the browser vault is offered.
    */
   pickVault?: () => Promise<VaultRef | undefined>
+  /**
+   * Offers the browser vault next to `pickVault` too (the web in Chromium,
+   * where a folder can be picked but browser storage stays on offer).
+   */
+  offerBrowserVault?: boolean
 }
 
 /** Where the folder note of `folder` is: `X/X.typ` for folder `X`. */
@@ -41,6 +46,7 @@ export function App({
   engine,
   client,
   pickVault,
+  offerBrowserVault,
 }: AppProps) {
   const { theme, toggleTheme } = useTheme(initialTheme)
   const [note, setNote] = useState<OpenedNote>()
@@ -78,6 +84,7 @@ export function App({
           <VaultSidebar
             client={client}
             pickVault={pickVault}
+            offerBrowserVault={offerBrowserVault}
             onOpenNote={setNote}
             onBeforeRename={async () => saveNote.current?.()}
             onRenamed={(from, to) => void followRename(from, to)}
