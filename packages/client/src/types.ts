@@ -64,15 +64,18 @@ export interface Client {
 /**
  * Which vault to open. A browser vault lives in the browser's own storage
  * (OPFS), under its name; a folder vault is a folder on the device (desktop),
- * by its absolute path.
+ * by its absolute path; a picked vault is a folder the web user picked with
+ * the File System Access API (Chromium), by the id its handle is kept under
+ * in the browser, with the folder's name.
  */
 export type VaultRef =
   | { kind: "browser"; name: string }
   | { kind: "folder"; path: string }
+  | { kind: "picked"; id: string; name: string }
 
 /** What to call `vault` in the UI: its name, or its folder's name. */
 export function vaultName(vault: VaultRef): string {
-  if (vault.kind === "browser") return vault.name
+  if (vault.kind === "browser" || vault.kind === "picked") return vault.name
   return vault.path.split(/[/\\]/).findLast(Boolean) ?? vault.path
 }
 
@@ -141,6 +144,8 @@ export type ClientErrorCode =
   | "AlreadyExists"
   /** The properties cannot be written into the note. */
   | "InvalidProperties"
+  /** The user did not let Rocky reach the vault's folder. */
+  | "PermissionDenied"
   /** The storage behind the vault failed. */
   | "Storage"
   /** Anything else, such as a disposed client. */
