@@ -7,6 +7,7 @@ import type {
   ClientErrorCode,
   NoteProperties,
   Property,
+  Trash,
   TreeNode,
   VaultRef,
 } from "./types.ts"
@@ -24,6 +25,9 @@ export type Calls = {
     args: [text: string, properties: Property[]]
     result: string
   }
+  trash: { args: [path: string]; result: undefined }
+  trashed: { args: []; result: Trash }
+  restore: { args: [path: string]; result: string }
   recentVaults: { args: []; result: VaultRef[] }
 }
 

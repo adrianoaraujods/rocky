@@ -77,6 +77,12 @@ export function serveVault(port: Port, options: ServeOptions): void {
         return (await loaded()).readProperties(...request.args)
       case "writeProperties":
         return (await loaded()).writeProperties(...request.args)
+      case "trash":
+        return open().trash(...request.args)
+      case "trashed":
+        return open().trashed()
+      case "restore":
+        return open().restore(...request.args)
       case "recentVaults":
         // The web remembers no vaults yet: it has one browser vault (#51).
         return []

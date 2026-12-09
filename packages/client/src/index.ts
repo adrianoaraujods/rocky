@@ -14,6 +14,8 @@ export {
   type Property,
   type PropertyValue,
   RESERVED_PROPERTIES,
+  type Trash,
+  type TrashEntry,
   type TreeNode,
   type VaultRef,
   vaultName,

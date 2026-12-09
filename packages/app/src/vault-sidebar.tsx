@@ -12,11 +12,14 @@ import {
   FolderIcon,
   FolderPlusIcon,
   PencilIcon,
+  Trash2Icon,
+  TrashIcon,
   TriangleAlertIcon,
 } from "lucide-react"
 import { type ReactNode, useState } from "react"
 
 import sampleNote from "./sample-note.typ?raw"
+import { TrashView } from "./trash-view.tsx"
 import { VaultPicker } from "./vault-picker.tsx"
 
 /** A note opened from the vault, with its text as it was read. */
@@ -35,6 +38,13 @@ export type VaultSidebarProps = {
   onBeforeRename?: () => Promise<void>
   /** A note or folder was renamed from `from` to `to`. */
   onRenamed?: (from: string, to: string) => void
+  /**
+   * Runs before a note, file or folder is deleted, so the open note's
+   * unsaved edits reach it before it goes to the trash.
+   */
+  onBeforeTrash?: () => Promise<void>
+  /** The note, file or folder at `path` went to the trash. */
+  onTrashed?: (path: string) => void
 }
 
 /** What the name field is open for. */
@@ -49,10 +59,31 @@ export function VaultSidebar({
   onOpenNote,
   onBeforeRename,
   onRenamed,
+  onBeforeTrash,
+  onTrashed,
 }: VaultSidebarProps) {
   const [vault, setVault] = useState<{ ref: VaultRef; tree: TreeNode }>()
   const [error, setError] = useState<string>()
   const [draft, setDraft] = useState<Draft>()
+  const [showTrash, setShowTrash] = useState(false)
+
+  async function refreshTree() {
+    const tree = await client.tree()
+    setVault((open) => open && { ...open, tree })
+  }
+
+  /** Sends the note, file or folder `node` to the trash. */
+  async function trash(node: TreeNode) {
+    try {
+      await onBeforeTrash?.()
+      await client.trash(node.path)
+      onTrashed?.(node.path)
+      setError(undefined)
+    } catch (cause) {
+      setError(`${displayName(node)} could not be deleted: ${String(cause)}`)
+    }
+    await refreshTree()
+  }
 
   async function openVault(ref: VaultRef) {
     try {
@@ -100,8 +131,7 @@ export function VaultSidebar({
       }
     }
     setDraft(undefined)
-    const tree = await client.tree()
-    setVault((open) => open && { ...open, tree })
+    await refreshTree()
   }
 
   const field = (target: Draft) => (
@@ -137,6 +167,7 @@ export function VaultSidebar({
                 onOpenNote(undefined)
                 setVault(undefined)
                 setDraft(undefined)
+                setShowTrash(false)
                 setError(undefined)
               }}
             >
@@ -156,17 +187,35 @@ export function VaultSidebar({
             >
               <FolderPlusIcon />
             </ActionButton>
+            <ActionButton
+              label="Trash"
+              pressed={showTrash}
+              onClick={() => setShowTrash((shown) => !shown)}
+            >
+              <TrashIcon />
+            </ActionButton>
           </div>
-          {draft && draft.action !== "rename" && draft.folder === "" && (
-            <div className="pb-0.5">{field(draft)}</div>
+          {showTrash ? (
+            <TrashView
+              client={client}
+              onRestored={() => void refreshTree()}
+              onClose={() => setShowTrash(false)}
+            />
+          ) : (
+            <>
+              {draft && draft.action !== "rename" && draft.folder === "" && (
+                <div className="pb-0.5">{field(draft)}</div>
+              )}
+              <TreeList
+                nodes={vault.tree.children}
+                draft={draft}
+                field={field}
+                onDraft={setDraft}
+                onOpenNote={openNote}
+                onTrash={(node) => void trash(node)}
+              />
+            </>
           )}
-          <TreeList
-            nodes={vault.tree.children}
-            draft={draft}
-            field={field}
-            onDraft={setDraft}
-            onOpenNote={openNote}
-          />
         </>
       ) : (
         <VaultPicker
@@ -206,9 +255,17 @@ type TreeListProps = {
   field: (draft: Draft) => ReactNode
   onDraft: (draft: Draft) => void
   onOpenNote: (node: TreeNode) => void
+  onTrash: (node: TreeNode) => void
 }
 
-function TreeList({ nodes, draft, field, onDraft, onOpenNote }: TreeListProps) {
+function TreeList({
+  nodes,
+  draft,
+  field,
+  onDraft,
+  onOpenNote,
+  onTrash,
+}: TreeListProps) {
   return (
     <ul className="flex flex-col gap-0.5">
       {nodes.map((node) => {
@@ -288,6 +345,12 @@ function TreeList({ nodes, draft, field, onDraft, onOpenNote }: TreeListProps) {
                     </>
                   )}
                   {rename}
+                  <ActionButton
+                    label={`Delete ${name}`}
+                    onClick={() => onTrash(node)}
+                  >
+                    <Trash2Icon />
+                  </ActionButton>
                 </div>
               </div>
             )}
@@ -301,6 +364,7 @@ function TreeList({ nodes, draft, field, onDraft, onOpenNote }: TreeListProps) {
                     field={field}
                     onDraft={onDraft}
                     onOpenNote={onOpenNote}
+                    onTrash={onTrash}
                   />
                 )}
               </div>
@@ -314,10 +378,13 @@ function TreeList({ nodes, draft, field, onDraft, onOpenNote }: TreeListProps) {
 
 function ActionButton({
   label,
+  pressed,
   onClick,
   children,
 }: {
   label: string
+  /** For a toggle: whether it is on. */
+  pressed?: boolean
   onClick: () => void
   children: ReactNode
 }) {
@@ -326,6 +393,7 @@ function ActionButton({
       variant="ghost"
       size="icon-xs"
       aria-label={label}
+      aria-pressed={pressed}
       title={label}
       onClick={onClick}
     >

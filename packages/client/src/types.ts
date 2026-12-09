@@ -54,6 +54,26 @@ export interface Client {
    */
   writeProperties(text: string, properties: Property[]): Promise<string>
 
+  /**
+   * Moves the note, file or folder at `path` (with its contents) to the
+   * trash: the operating system's trash on desktop, else the vault's
+   * fallback trash in `.rocky/trash/`. Rocky never destroys files. Fails
+   * with `NotFound` when `path` is not in the tree.
+   */
+  trash(path: string): Promise<void>
+
+  /** The open vault's trash: where deletes go, and the fallback trash. */
+  trashed(): Promise<Trash>
+
+  /**
+   * Moves the fallback-trash entry at `path` (a `TrashEntry.path`) back to
+   * its original path, recreating the folders it was in, and resolves to
+   * that path. Fails with `AlreadyExists`, leaving it in the trash, when
+   * something is at that path now, and `NotFound` when no entry is at
+   * `path`.
+   */
+  restore(path: string): Promise<string>
+
   /** The vaults opened recently, most recent first. */
   recentVaults(): Promise<VaultRef[]>
 
@@ -90,6 +110,27 @@ export type TreeNode = {
   nameProblem?: string
   /** Folders first, then files, each by name ignoring case. */
   children: TreeNode[]
+}
+
+/** The open vault's trash (ADR-0019). */
+export type Trash = {
+  /**
+   * Whether deletes go to the operating system's trash (desktop), which is
+   * where to restore them from. The fallback trash may still hold files
+   * deleted elsewhere.
+   */
+  system: boolean
+  /** What the vault's fallback trash holds, by place in the trash. */
+  entries: TrashEntry[]
+}
+
+/** A file or folder in the vault's fallback trash. */
+export type TrashEntry = {
+  /** Where it is now, inside `.rocky/trash/`; `restore` takes this. */
+  path: string
+  /** The path it was deleted from, and is restored to. */
+  original: string
+  kind: "folder" | "note" | "file"
 }
 
 /** A property's value: any YAML value. Mappings keep their order. */

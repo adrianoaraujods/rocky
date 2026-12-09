@@ -56,6 +56,9 @@ export function createTauriClient(invoke: Invoke = tauriInvoke): Client {
     readProperties: (text) => call("read_properties", { text }),
     writeProperties: (text, properties) =>
       call("write_properties", { text, properties }),
+    trash: (path) => call("trash", { path }),
+    trashed: () => call("trashed"),
+    restore: (path) => call("restore", { path }),
     recentVaults: () => call("recent_vaults"),
     dispose() {
       disposed = true

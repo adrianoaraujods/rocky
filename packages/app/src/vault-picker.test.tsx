@@ -60,6 +60,9 @@ function fakeClient(
     rename: unused,
     readProperties: unused,
     writeProperties: unused,
+    trash: unused,
+    trashed: unused,
+    restore: unused,
     dispose() {},
   }
 }

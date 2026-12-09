@@ -72,6 +72,15 @@ export function App({
             onOpenNote={setNote}
             onBeforeRename={async () => saveNote.current?.()}
             onRenamed={(from, to) => void followRename(from, to)}
+            onBeforeTrash={async () => saveNote.current?.()}
+            onTrashed={(path) =>
+              setNote((open) =>
+                open &&
+                (open.path === path || open.path.startsWith(`${path}/`))
+                  ? undefined
+                  : open,
+              )
+            }
           />
         )}
         <main className="min-w-0 flex-1">

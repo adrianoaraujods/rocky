@@ -7,7 +7,7 @@
 
 use std::path::PathBuf;
 
-use rocky_core::{FolderStorage, TreeNode, Vault, VaultPath};
+use rocky_core::{FolderStorage, TrashEntry, TreeNode, Vault, VaultPath};
 use serde::{Deserialize, Serialize};
 use tauri::async_runtime::Mutex;
 
@@ -80,7 +80,7 @@ pub async fn open_vault(
     let path = std::fs::canonicalize(&path).map_err(|error| {
         CommandError::new("Storage", format!("\"{}\": {error}", path.display()))
     })?;
-    let opened = Vault::open(FolderStorage::new(&path)?).await?;
+    let opened = Vault::open(storage(&path)?).await?;
     *open.0.lock().await = Some(opened);
     if let Err(error) = recent.record(path) {
         eprintln!("rocky: could not save the recent vaults: {error}");
@@ -154,6 +154,52 @@ pub async fn rename(
     let vault = vault.as_mut().ok_or_else(no_vault)?;
     let renamed = vault.rename(&VaultPath::new(&path)?, &name).await?;
     Ok(renamed.as_str().to_owned())
+}
+
+/// A device folder's storage. Desktop deletes go to the operating system's
+/// trash; Android has none, so they go to the vault's fallback trash.
+fn storage(path: &std::path::Path) -> Result<FolderStorage> {
+    let storage = FolderStorage::new(path)?;
+    #[cfg(desktop)]
+    let storage = storage.with_system_trash();
+    Ok(storage)
+}
+
+/// Moves the note, file or folder at `path` to the trash.
+#[tauri::command]
+pub async fn trash(open: tauri::State<'_, OpenVault>, path: String) -> Result<()> {
+    let mut vault = open.0.lock().await;
+    let vault = vault.as_mut().ok_or_else(no_vault)?;
+    Ok(vault.trash(&VaultPath::new(&path)?).await?)
+}
+
+/// `Trash` in `@rocky/client`.
+#[derive(Debug, Serialize)]
+pub struct Trash {
+    system: bool,
+    entries: Vec<TrashEntry>,
+}
+
+/// The open vault's trash: whether deletes go to the system trash, and
+/// what the fallback trash holds.
+#[tauri::command]
+pub async fn trashed(open: tauri::State<'_, OpenVault>) -> Result<Trash> {
+    let vault = open.0.lock().await;
+    let vault = opened(&vault)?;
+    Ok(Trash {
+        system: vault.uses_system_trash(),
+        entries: vault.trashed().await?,
+    })
+}
+
+/// Moves the fallback-trash entry at `path` back to its original path;
+/// resolves to that path.
+#[tauri::command]
+pub async fn restore(open: tauri::State<'_, OpenVault>, path: String) -> Result<String> {
+    let mut vault = open.0.lock().await;
+    let vault = vault.as_mut().ok_or_else(no_vault)?;
+    let restored = vault.restore(&VaultPath::new(&path)?).await?;
+    Ok(restored.as_str().to_owned())
 }
 
 /// The recently opened vaults, most recent first.
