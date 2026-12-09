@@ -64,8 +64,12 @@ test("open a browser vault, edit a note, and find the edit after a reload", asyn
   // folders and .rocky/ stay out.
   const tree = sidebar(page)
   await expect(tree.getByText("Projects", { exact: true })).toBeVisible()
-  await expect(tree.getByRole("button", { name: "Ideas" })).toBeVisible()
-  await expect(tree.getByRole("button", { name: "Rocky" })).toBeVisible()
+  await expect(
+    tree.getByRole("button", { name: "Ideas", exact: true }),
+  ).toBeVisible()
+  await expect(
+    tree.getByRole("button", { name: "Rocky", exact: true }),
+  ).toBeVisible()
   await expect(tree.getByText("plan.pdf")).toBeVisible()
   await expect(tree.getByText("drafts")).toHaveCount(0)
   await expect(tree.getByText(".rocky")).toHaveCount(0)
