@@ -4,6 +4,8 @@ import type { EditorState, Range } from "@codemirror/state"
 import { Decoration, type EditorView, WidgetType } from "@codemirror/view"
 import type { Frame } from "@rocky/engine"
 
+import { chipOf, chipTarget, markChips, rockyLinksFacet } from "./links.ts"
+
 /** A frame whose SVG is known: the engine's, or the cached copy for its hash. */
 export type RenderedFrame = Frame & { svg: string }
 
@@ -194,6 +196,8 @@ export class TypstWidget extends WidgetType {
     container.style.setProperty("--render-h", `${this.size.height}px`)
     container.style.height = `${this.size.height}px`
     container.innerHTML = this.frame.svg
+    // Rocky: `rocky:` link chips, marked with what their targets resolve to.
+    markChips(container, view.state.facet(rockyLinksFacet))
 
     // Rocky: whether the last pointer down on this frame was a finger. A tap
     // arrives as a mouse event after the finger lifts.
@@ -202,7 +206,9 @@ export class TypstWidget extends WidgetType {
       touch = event.pointerType === "touch"
     })
     container.addEventListener("mousedown", (event) => {
-      // Links inside frames are left to the browser for now.
+      // Rocky: pressing a chip neither opens the block nor moves focus.
+      if (chipOf(event)) return event.preventDefault()
+      // Other links inside frames are left to the browser.
       if (onLink(event)) return
       event.preventDefault()
       const { clientX: x, clientY: y } = event
@@ -212,6 +218,15 @@ export class TypstWidget extends WidgetType {
         this.frame.hash,
         touch ? { x, y, selectWord: false } : undefined,
       )
+    })
+
+    // Rocky: clicking a chip follows its link in the app; the browser never
+    // sees a `rocky:` URL.
+    container.addEventListener("click", (event) => {
+      const chip = chipOf(event)
+      if (!chip) return
+      event.preventDefault()
+      view.state.facet(rockyLinksFacet)?.follow(chipTarget(chip), chip)
     })
 
     // Rocky: a long press opens the block with the word under the finger

@@ -134,6 +134,42 @@
   padding-right: var(--typst-space-3) !important;
 }
 
+/* Rocky: `rocky:` link chips (ADR-0021). The prelude draws the chip; the
+   link's transparent hit rect sits on top of it, so the states draw there: a
+   missing target is tinted with a dashed outline in the danger colour, an
+   ambiguous one in the warning colour. CSS wins over the rect's fill and stroke
+   attributes. */
+.typst-render a.rocky-link,
+.cm-content[contenteditable="true"] .typst-render a.rocky-link {
+  cursor: pointer;
+}
+
+.typst-render a.rocky-link rect {
+  rx: 2px;
+}
+
+.typst-render a.rocky-link:hover rect {
+  fill: color-mix(in srgb, var(--typst-color-accent) 14%, transparent);
+}
+
+.typst-render a.rocky-link[data-link-state="missing"] rect {
+  fill: color-mix(in srgb, var(--typst-color-danger) 18%, transparent);
+  stroke: var(--typst-color-danger);
+  stroke-width: 1px;
+  stroke-dasharray: 2 2;
+}
+
+.typst-render a.rocky-link[data-link-state="ambiguous"] rect {
+  fill: color-mix(in srgb, var(--typst-color-warning) 16%, transparent);
+  stroke: var(--typst-color-warning);
+  stroke-width: 1px;
+  stroke-dasharray: 4 2;
+}
+
+.typst-render a.rocky-link:focus-visible {
+  outline: 2px solid var(--typst-color-accent);
+}
+
 /* Equation popup rendered above the caret. The inner div is positioned by the
    tooltip code and translated by the equation's x offset. */
 .typst-popup-render {

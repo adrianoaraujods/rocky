@@ -1,8 +1,8 @@
 import type { Client, VaultRef } from "@rocky/client"
 import type { Engine } from "@rocky/engine"
 import { Button } from "@rocky/ui/components/button"
-import { MoonIcon, SunIcon } from "lucide-react"
-import { useRef, useState } from "react"
+import { ArrowLeftIcon, ArrowRightIcon, MoonIcon, SunIcon } from "lucide-react"
+import { type CSSProperties, useRef, useState } from "react"
 
 import { NoteEditor } from "./note-editor.tsx"
 import sampleNote from "./sample-note.typ?raw"
@@ -38,9 +38,72 @@ export function App({
   pickVault,
 }: AppProps) {
   const { theme, toggleTheme } = useTheme(initialTheme)
-  const [note, setNote] = useState<OpenedNote>()
+  const [trail, setTrail] = useState<{ notes: OpenedNote[]; at: number }>({
+    notes: [],
+    at: -1,
+  })
+  const note: OpenedNote | undefined = trail.notes[trail.at]
+  const [candidates, setCandidates] = useState<{
+    paths: string[]
+    x: number
+    y: number
+  }>()
+  const [notice, setNotice] = useState<string>()
   const saveNote = useRef<() => Promise<void>>(undefined)
   const nextTheme = theme === "dark" ? "light" : "dark"
+
+  /** Opens `next` (or closes the note), after the open one, in the history. */
+  function open(next: OpenedNote | undefined) {
+    setCandidates(undefined)
+    setNotice(undefined)
+    setTrail((current) => {
+      if (!next) return { notes: [], at: -1 }
+      const kept = current.notes.slice(0, current.at + 1)
+      return { notes: [...kept, next], at: kept.length }
+    })
+  }
+
+  /** Goes `step` entries through the history, re-reading the note. */
+  async function go(step: number) {
+    if (!client) return
+    const target = trail.notes[trail.at + step]
+    if (!target) return
+    await saveNote.current?.()
+    setCandidates(undefined)
+    setNotice(undefined)
+    const text = await client.readNote(target.path)
+    setTrail((current) => {
+      const notes = [...current.notes]
+      notes[current.at + step] = { ...target, text }
+      return { notes, at: current.at + step }
+    })
+  }
+
+  /** Opens the note at vault path `path`, as a link to it was followed. */
+  async function openPath(path: string) {
+    if (!client) return
+    if (!path.endsWith(".typ")) {
+      setNotice(`${path} is not a note; it cannot be opened here`)
+      return
+    }
+    await saveNote.current?.()
+    const name = (path.split("/").pop() ?? path).replace(/\.typ$/, "")
+    open({ path, name, text: await client.readNote(path) })
+  }
+
+  /** Follows a clicked `rocky:` link: opens it, or lists its candidates. */
+  async function followLink(target: string, chip: Element) {
+    if (!client || !note) return
+    setNotice(undefined)
+    const link = await client.resolveLink(note.path, target)
+    if (link.status === "resolved") return openPath(link.path)
+    if (link.status === "missing") {
+      setCandidates(undefined)
+      return setNotice(`Nothing in the vault matches "${target}"`)
+    }
+    const box = chip.getBoundingClientRect()
+    setCandidates({ paths: link.candidates, x: box.left, y: box.bottom })
+  }
 
   /** Follows the open note when it, or a folder holding it, is renamed. */
   async function followRename(from: string, to: string) {
@@ -48,13 +111,50 @@ export function App({
     if (note.path !== from && !note.path.startsWith(`${from}/`)) return
     const path = to + note.path.slice(from.length)
     const name = (path.split("/").pop() ?? path).replace(/\.typ$/, "")
-    setNote({ path, name, text: await client.readNote(path) })
+    const text = await client.readNote(path)
+    setTrail((current) => ({
+      ...current,
+      notes: current.notes.map((entry) =>
+        entry.path === from || entry.path.startsWith(`${from}/`)
+          ? { ...entry, path: to + entry.path.slice(from.length) }
+          : entry,
+      ),
+    }))
+    setTrail((current) => {
+      const notes = [...current.notes]
+      notes[current.at] = { path, name, text }
+      return { ...current, notes }
+    })
   }
 
   return (
     <div className="flex min-h-svh flex-col">
       <header className="flex items-center justify-between border-b px-4 py-2">
-        <span className="font-heading text-sm font-medium">Rocky</span>
+        <div className="flex items-center gap-2">
+          <span className="font-heading text-sm font-medium">Rocky</span>
+          {client && (
+            <>
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label="Back"
+                disabled={trail.at < 1}
+                onClick={() => void go(-1)}
+              >
+                <ArrowLeftIcon />
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label="Forward"
+                disabled={trail.at >= trail.notes.length - 1}
+                onClick={() => void go(1)}
+              >
+                <ArrowRightIcon />
+              </Button>
+            </>
+          )}
+        </div>
         <Button
           variant="ghost"
           size="icon"
@@ -69,7 +169,7 @@ export function App({
           <VaultSidebar
             client={client}
             pickVault={pickVault}
-            onOpenNote={setNote}
+            onOpenNote={open}
             onBeforeRename={async () => saveNote.current?.()}
             onRenamed={(from, to) => void followRename(from, to)}
           />
@@ -83,6 +183,7 @@ export function App({
               note={note}
               theme={theme}
               saveRef={saveNote}
+              onFollowLink={(target, chip) => void followLink(target, chip)}
             />
           ) : (
             engine && (
@@ -95,7 +196,36 @@ export function App({
               />
             )
           )}
+          {notice && (
+            <output className="text-muted-foreground mx-auto max-w-3xl px-6 text-sm">
+              {notice}
+            </output>
+          )}
         </main>
+        {candidates && (
+          <ul
+            aria-label="Link candidates"
+            className="bg-popover text-popover-foreground fixed top-(--y) left-(--x) z-50 min-w-48 rounded-md border p-1 shadow-md"
+            style={
+              {
+                "--x": `${candidates.x}px`,
+                "--y": `${candidates.y}px`,
+              } as CSSProperties
+            }
+          >
+            {candidates.paths.map((path) => (
+              <li key={path}>
+                <button
+                  type="button"
+                  className="hover:bg-accent w-full rounded px-2 py-1 text-left text-sm"
+                  onClick={() => void openPath(path)}
+                >
+                  {path}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
     </div>
   )
