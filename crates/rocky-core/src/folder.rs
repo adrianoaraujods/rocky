@@ -3,6 +3,7 @@ use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
+use crate::storage::fallback_trash;
 use crate::{DirEntry, EntryKind, Error, Result, Stat, Storage, VaultPath};
 
 /// A vault in a folder on the device, through `std::fs` (ADR-0016,
@@ -10,11 +11,13 @@ use crate::{DirEntry, EntryKind, Error, Result, Stat, Storage, VaultPath};
 ///
 /// Its futures do the file IO in place, without waiting on anything, and are
 /// `Send`, so a `Vault<FolderStorage>` can sit behind async Tauri commands.
-/// Renaming moves in place (`std::fs::rename`); deleting uses the vault's
-/// fallback trash for now.
+/// Renaming moves in place (`std::fs::rename`). Trashing uses the vault's
+/// fallback trash, or the operating system's trash on desktop when asked
+/// for with `FolderStorage::with_system_trash`.
 #[derive(Debug, Clone)]
 pub struct FolderStorage {
     root: PathBuf,
+    system_trash: bool,
 }
 
 impl FolderStorage {
@@ -27,7 +30,20 @@ impl FolderStorage {
                 root.display()
             )));
         }
-        Ok(Self { root })
+        Ok(Self {
+            root,
+            system_trash: false,
+        })
+    }
+
+    /// Sends trashed files to the operating system's trash (the Windows
+    /// Recycle Bin, the macOS Trash, the FreeDesktop trash on Linux)
+    /// instead of the vault's fallback trash. Desktop only.
+    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+    #[must_use]
+    pub fn with_system_trash(mut self) -> Self {
+        self.system_trash = true;
+        self
     }
 
     /// The folder holding the vault.
@@ -127,6 +143,34 @@ impl Storage for FolderStorage {
             return Err(Error::NotFound(from.clone()));
         }
         fs::rename(self.resolve(from), self.resolve(to)).map_err(|error| failed(from, &error))
+    }
+
+    /// The operating system's trash when set up with
+    /// `FolderStorage::with_system_trash`, else the vault's fallback trash.
+    /// When the system trash refuses (no trash on that drive), the file goes
+    /// to the fallback trash: it is never destroyed.
+    async fn trash(&self, path: &VaultPath) -> Result<()> {
+        #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+        if self.system_trash {
+            if path.is_root() {
+                return Err(Error::InvalidPath(path.to_string()));
+            }
+            let full = self.resolve(path);
+            if fs::symlink_metadata(&full).is_err() {
+                return Err(Error::NotFound(path.clone()));
+            }
+            match trash::delete(&full) {
+                Ok(()) => return Ok(()),
+                Err(error) => eprintln!(
+                    "rocky: the system trash refused \"{path}\" ({error}); using the vault's trash"
+                ),
+            }
+        }
+        fallback_trash(self, path).await
+    }
+
+    fn has_system_trash(&self) -> bool {
+        self.system_trash
     }
 
     /// Follows symbolic links; broken ones are left out.
