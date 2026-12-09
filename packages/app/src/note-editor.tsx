@@ -36,9 +36,10 @@ export function NoteEditor({
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView | null>(null)
   const [error, setError] = useState<string>()
+  // The editor opens once the engine is configured, so its first compile is
+  // already in the right theme and is the only one.
+  const [configured, setConfigured] = useState(false)
 
-  // Declared before the editor is created, so the engine is configured
-  // before the editor's first compile reaches it.
   useEffect(() => {
     let current = true
     engine
@@ -47,8 +48,10 @@ export function NoteEditor({
         lineHeightRatio: TYPST_EDITOR_LINE_HEIGHT,
       })
       .then(() => {
-        if (current)
-          view.current?.dispatch({ effects: recompileEffect.of(null) })
+        if (!current) return
+        if (view.current)
+          view.current.dispatch({ effects: recompileEffect.of(null) })
+        else setConfigured(true)
       })
       .catch((cause: unknown) => {
         if (current) setError(String(cause))
@@ -62,7 +65,7 @@ export function NoteEditor({
   // (saving edits comes with vaults, M1).
   useEffect(() => {
     const parent = host.current
-    if (!parent) return
+    if (!parent || !configured) return
     const editor = new EditorView({
       parent,
       doc: text,
@@ -80,7 +83,7 @@ export function NoteEditor({
       view.current = null
       editor.destroy()
     }
-  }, [engine, path, text, title])
+  }, [configured, engine, path, text, title])
 
   return (
     <article
