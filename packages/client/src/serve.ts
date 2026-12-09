@@ -11,6 +11,7 @@ import {
   type ClientErrorCode,
   type TreeNode,
   type VaultRef,
+  type WorkspaceSettings,
 } from "./types.ts"
 
 type WasmExports = Pick<
@@ -23,6 +24,10 @@ export type ServeOptions = {
   load: () => Promise<WasmExports>
   /** The storage behind `vault`. Throws a `ClientError` to refuse it. */
   openStorage: (vault: VaultRef) => Promise<StorageBackend>
+  /** The vaults opened recently, most recent first; none when absent. */
+  recentVaults?: () => Promise<VaultRef[]>
+  /** Called with each vault once it opens, to list it as recent. */
+  rememberVault?: (vault: VaultRef) => Promise<void>
 }
 
 const CODES: ReadonlySet<string> = new Set<ClientErrorCode>([
@@ -34,6 +39,8 @@ const CODES: ReadonlySet<string> = new Set<ClientErrorCode>([
   "Storage",
   "InvalidName",
   "AlreadyExists",
+  "DuplicateName",
+  "PermissionDenied",
 ])
 
 /**
@@ -59,6 +66,8 @@ export function serveVault(port: Port, options: ServeOptions): void {
         const opened = await Vault.open(storage)
         vault?.free()
         vault = opened
+        // Forgetting a vault is no reason to fail opening it.
+        await options.rememberVault?.(...request.args).catch(() => {})
         return undefined
       }
       case "tree":
@@ -73,13 +82,18 @@ export function serveVault(port: Port, options: ServeOptions): void {
         return open().createFolder(...request.args)
       case "rename":
         return open().rename(...request.args)
+      case "createChildNote":
+        return open().createChildNote(...request.args)
+      case "readSettings":
+        return open().settings() as WorkspaceSettings
+      case "writeSettings":
+        return open().writeSettings(...request.args)
       case "readProperties":
         return (await loaded()).readProperties(...request.args)
       case "writeProperties":
         return (await loaded()).writeProperties(...request.args)
       case "recentVaults":
-        // The web remembers no vaults yet: it has one browser vault (#51).
-        return []
+        return (await options.recentVaults?.()) ?? []
     }
   }
 

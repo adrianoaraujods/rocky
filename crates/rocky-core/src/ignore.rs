@@ -2,11 +2,8 @@
 //! `ignore` in the workspace settings (`.rocky/settings.json`).
 
 use glob::{MatchOptions, Pattern};
-use serde::Deserialize;
 
-use crate::{Result, Storage, VaultPath};
-
-const SETTINGS: &str = ".rocky/settings.json";
+use crate::VaultPath;
 
 /// Folders that are never part of a vault's tree or index, at any depth.
 const ALWAYS_IGNORED: [&str; 2] = [".rocky", ".git"];
@@ -16,12 +13,6 @@ const OPTIONS: MatchOptions = MatchOptions {
     require_literal_separator: true,
     require_literal_leading_dot: false,
 };
-
-#[derive(Debug, Default, Deserialize)]
-struct Settings {
-    #[serde(default)]
-    ignore: Vec<String>,
-}
 
 /// One ignore pattern. Like `.gitignore`, a pattern without a `/` (other
 /// than a trailing one) matches a file or folder name at any depth
@@ -38,15 +29,10 @@ pub(crate) struct IgnoreRules {
 }
 
 impl IgnoreRules {
-    /// Reads the vault's ignore patterns. Missing or unreadable settings, and
-    /// patterns that are not valid globs, are skipped: a vault always opens.
-    pub(crate) async fn load<S: Storage>(storage: &S) -> Result<Self> {
-        let settings = match storage.read(&VaultPath::new(SETTINGS)?).await? {
-            Some(bytes) => serde_json::from_slice::<Settings>(&bytes).unwrap_or_default(),
-            None => Settings::default(),
-        };
-        let rules = settings
-            .ignore
+    /// The rules for the ignore patterns in the workspace settings. Patterns
+    /// that are not valid globs are skipped: a vault always opens.
+    pub(crate) fn new(patterns: &[String]) -> Self {
+        let rules = patterns
             .iter()
             .filter_map(|pattern| {
                 let trimmed = pattern.trim().trim_end_matches('/');
@@ -61,7 +47,7 @@ impl IgnoreRules {
                 })
             })
             .collect();
-        Ok(Self { rules })
+        Self { rules }
     }
 
     /// Whether `path`, or a folder above it, is ignored.

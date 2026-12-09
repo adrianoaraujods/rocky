@@ -13,7 +13,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Router, middleware};
-use rocky_core::{FolderStorage, TreeNode, Vault, VaultPath};
+use rocky_core::{ChildNote, FolderStorage, Settings, TreeNode, Vault, VaultPath};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -64,6 +64,7 @@ impl From<rocky_core::Error> for ApiError {
             Error::Storage(_) => (StatusCode::INTERNAL_SERVER_ERROR, "Storage"),
             Error::InvalidName { .. } => (StatusCode::BAD_REQUEST, "InvalidName"),
             Error::AlreadyExists(_) => (StatusCode::CONFLICT, "AlreadyExists"),
+            Error::DuplicateName { .. } => (StatusCode::CONFLICT, "DuplicateName"),
         };
         Self::new(status, code, error.to_string())
     }
@@ -107,6 +108,9 @@ pub fn router(state: State) -> Router {
         .route("/vault/createNote", post(create_note))
         .route("/vault/createFolder", post(create_folder))
         .route("/vault/rename", post(rename))
+        .route("/vault/createChildNote", post(create_child_note))
+        .route("/vault/readSettings", post(read_settings))
+        .route("/vault/writeSettings", post(write_settings))
         .route("/vault/readProperties", post(read_properties))
         .route("/vault/writeProperties", post(write_properties))
         .route("/vault/recentVaults", post(recent_vaults))
@@ -195,6 +199,46 @@ async fn rename(Extract(state): Extract<State>, Json(args): Json<Rename>) -> Res
         .rename(&VaultPath::new(&args.path)?, &args.name)
         .await?;
     Ok(Json(path.as_str().to_owned()))
+}
+
+#[derive(Deserialize)]
+struct CreateChildNote {
+    parent: String,
+    name: String,
+}
+
+async fn create_child_note(
+    Extract(state): Extract<State>,
+    Json(args): Json<CreateChildNote>,
+) -> Result<ChildNote> {
+    let mut vault = state.vault.lock().await;
+    Ok(Json(
+        vault
+            .create_child_note(&VaultPath::new(&args.parent)?, &args.name)
+            .await?,
+    ))
+}
+
+async fn read_settings(Extract(state): Extract<State>) -> Result<Settings> {
+    Ok(Json(state.vault.lock().await.settings().clone()))
+}
+
+#[derive(Deserialize)]
+struct WriteSettings {
+    settings: Settings,
+}
+
+async fn write_settings(
+    Extract(state): Extract<State>,
+    Json(args): Json<WriteSettings>,
+) -> Result<()> {
+    state
+        .vault
+        .lock()
+        .await
+        .write_settings(args.settings)
+        .await?;
+    Ok(Json(()))
 }
 
 #[derive(Deserialize)]

@@ -1,26 +1,32 @@
-import type { Client } from "@rocky/client"
-import type { Engine } from "@rocky/engine"
-import { type RefObject, useCallback, useEffect, useRef, useState } from "react"
+import type { Client } from "@rocky/client";
+import type { Engine } from "@rocky/engine";
+import {
+  type RefObject,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 
-import { NoteEditor } from "./note-editor.tsx"
-import type { Theme } from "./theme.ts"
-import type { OpenedNote } from "./vault-sidebar.tsx"
+import { NoteEditor } from "./note-editor.tsx";
+import type { Theme } from "./theme.ts";
+import type { OpenedNote } from "./vault-sidebar.tsx";
 
 /** How long typing pauses before an edit is saved. */
-const SAVE_DELAY_MS = 400
+const SAVE_DELAY_MS = 400;
 
 type SaveState =
   | { status: "idle" | "unsaved" | "saving" | "saved" }
-  | { status: "failed"; error: string }
+  | { status: "failed"; error: string };
 
 export type VaultNoteProps = {
-  client: Client
-  engine: Engine
-  note: OpenedNote
-  theme: Theme
+  client: Client;
+  engine: Engine;
+  note: OpenedNote;
+  theme: Theme;
   /** Receives a function that saves pending edits now. */
-  saveRef?: RefObject<(() => Promise<void>) | undefined>
-}
+  saveRef?: RefObject<(() => Promise<void>) | undefined>;
+};
 
 /**
  * A note from the open vault in the editor. Edits are saved automatically
@@ -33,15 +39,15 @@ export function VaultNote({
   theme,
   saveRef,
 }: VaultNoteProps) {
-  const save = useAutosave(client, note.path)
-  const { flush } = save
+  const save = useAutosave(client, note.path);
+  const { flush } = save;
   useEffect(() => {
-    if (!saveRef) return
-    saveRef.current = flush
+    if (!saveRef) return;
+    saveRef.current = flush;
     return () => {
-      if (saveRef.current === flush) saveRef.current = undefined
-    }
-  }, [saveRef, flush])
+      if (saveRef.current === flush) saveRef.current = undefined;
+    };
+  }, [saveRef, flush]);
 
   return (
     <>
@@ -58,21 +64,21 @@ export function VaultNote({
         properties={client}
       />
     </>
-  )
+  );
 }
 
 function describe(state: SaveState): string {
   switch (state.status) {
     case "idle":
-      return ""
+      return "";
     case "unsaved":
-      return "Unsaved changes"
+      return "Unsaved changes";
     case "saving":
-      return "Saving…"
+      return "Saving…";
     case "saved":
-      return "Saved"
+      return "Saved";
     case "failed":
-      return `Could not save: ${state.error}`
+      return `Could not save: ${state.error}`;
   }
 }
 
@@ -81,47 +87,47 @@ function useAutosave(
   client: Client,
   path: string,
 ): SaveState & {
-  edit: (text: string) => void
-  flush: () => Promise<void>
+  edit: (text: string) => void;
+  flush: () => Promise<void>;
 } {
-  const [state, setState] = useState<SaveState>({ status: "idle" })
-  const pending = useRef<string | undefined>(undefined)
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const [state, setState] = useState<SaveState>({ status: "idle" });
+  const pending = useRef<string | undefined>(undefined);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   const flush = useCallback(async () => {
-    clearTimeout(timer.current)
-    const text = pending.current
-    if (text === undefined) return
-    pending.current = undefined
-    setState({ status: "saving" })
+    clearTimeout(timer.current);
+    const text = pending.current;
+    if (text === undefined) return;
+    pending.current = undefined;
+    setState({ status: "saving" });
     try {
       // The client runs calls in order, so saves land in the order made.
-      await client.writeNote(path, text)
+      await client.writeNote(path, text);
       setState({
         status: pending.current === undefined ? "saved" : "unsaved",
-      })
+      });
     } catch (cause) {
-      setState({ status: "failed", error: String(cause) })
+      setState({ status: "failed", error: String(cause) });
     }
-  }, [client, path])
+  }, [client, path]);
 
   const edit = useCallback(
     (text: string) => {
-      pending.current = text
-      setState({ status: "unsaved" })
-      clearTimeout(timer.current)
-      timer.current = setTimeout(() => void flush(), SAVE_DELAY_MS)
+      pending.current = text;
+      setState({ status: "unsaved" });
+      clearTimeout(timer.current);
+      timer.current = setTimeout(() => void flush(), SAVE_DELAY_MS);
     },
     [flush],
-  )
+  );
 
   // Closing the note saves what is left.
   useEffect(
     () => () => {
-      void flush()
+      void flush();
     },
     [flush],
-  )
+  );
 
-  return { ...state, edit, flush }
+  return { ...state, edit, flush };
 }

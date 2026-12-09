@@ -1,8 +1,8 @@
-import "@rocky/editor/theme.css"
-import "./note-editor.css"
+import "@rocky/editor/theme.css";
+import "./note-editor.css";
 
-import { EditorView } from "@codemirror/view"
-import type { Client, NoteProperties, Property } from "@rocky/client"
+import { EditorView } from "@codemirror/view";
+import type { Client, NoteProperties, Property } from "@rocky/client";
 import {
   hostDiagnosticsEffect,
   livePreview,
@@ -10,43 +10,43 @@ import {
   previewModeEffect,
   recompileEffect,
   TYPST_EDITOR_LINE_HEIGHT,
-} from "@rocky/editor"
-import { darkTheme, type Engine, lightTheme } from "@rocky/engine"
-import { cn } from "@rocky/ui/lib/utils"
-import { useCallback, useEffect, useRef, useState } from "react"
+} from "@rocky/editor";
+import { darkTheme, type Engine, lightTheme } from "@rocky/engine";
+import { cn } from "@rocky/ui/lib/utils";
+import { useCallback, useEffect, useRef, useState } from "react";
 
-import { frameTheme } from "./frame-theme.ts"
-import { PropertiesPanel } from "./properties-panel.tsx"
-import type { Theme } from "./theme.ts"
-import { ViewModeSwitch } from "./view-mode-switch.tsx"
-import type { ViewMode } from "./view-mode.ts"
+import { frameTheme } from "./frame-theme.ts";
+import { PropertiesPanel } from "./properties-panel.tsx";
+import type { Theme } from "./theme.ts";
+import { ViewModeSwitch } from "./view-mode-switch.tsx";
+import type { ViewMode } from "./view-mode.ts";
 
 /** What the note editor needs to read and write properties. */
 export type PropertiesClient = Pick<
   Client,
   "readProperties" | "writeProperties"
->
+>;
 
 export type NoteEditorProps = {
-  engine: Engine
+  engine: Engine;
   /**
    * The note's name, or another title for it. Its `title` property, when
    * it has one, is shown instead.
    */
-  title: string
-  path: string
+  title: string;
+  path: string;
   /** The note's text when the editor opens. */
-  text: string
-  theme: Theme
+  text: string;
+  theme: Theme;
   /** Called with the whole text after every edit. */
-  onChange?: (text: string) => void
+  onChange?: (text: string) => void;
   /**
    * Reads and writes the note's properties header (ADR-0020). With it, the
    * note shows its display title and a properties panel in place of the
    * header.
    */
-  properties?: PropertiesClient
-}
+  properties?: PropertiesClient;
+};
 
 /** The mode of the editor that owns the note's text, per view mode. */
 const editorMode: Record<ViewMode, PreviewMode> = {
@@ -54,7 +54,7 @@ const editorMode: Record<ViewMode, PreviewMode> = {
   source: "source",
   split: "source",
   read: "read",
-}
+};
 
 /**
  * A note in the editor, shown in one of four view modes: live preview (every
@@ -70,61 +70,61 @@ export function NoteEditor({
   onChange,
   properties,
 }: NoteEditorProps) {
-  const note = useRef<HTMLElement>(null)
-  const host = useRef<HTMLDivElement>(null)
-  const previewHost = useRef<HTMLDivElement>(null)
+  const note = useRef<HTMLElement>(null);
+  const host = useRef<HTMLDivElement>(null);
+  const previewHost = useRef<HTMLDivElement>(null);
   // Read at edit time, so a new callback never reopens the editor.
-  const changed = useRef(onChange)
+  const changed = useRef(onChange);
   useEffect(() => {
-    changed.current = onChange
-  }, [onChange])
-  const view = useRef<EditorView | null>(null)
-  const preview = useRef<EditorView | null>(null)
-  const [mode, setMode] = useState<ViewMode>("live")
+    changed.current = onChange;
+  }, [onChange]);
+  const view = useRef<EditorView | null>(null);
+  const preview = useRef<EditorView | null>(null);
+  const [mode, setMode] = useState<ViewMode>("live");
   // The mode a newly opened editor starts in.
-  const modeRef = useRef(mode)
-  const [error, setError] = useState<string>()
+  const modeRef = useRef(mode);
+  const [error, setError] = useState<string>();
   // The editor opens once the engine is configured, so its first compile is
   // already in the right theme and is the only one.
-  const [configured, setConfigured] = useState(false)
-  const header = useProperties(properties, view)
-  const displayTitle = header.read?.title ?? title
+  const [configured, setConfigured] = useState(false);
+  const header = useProperties(properties, view);
+  const displayTitle = header.read?.title ?? title;
   // Read at edit time, like `onChange`.
-  const readProperties = useRef(header.refresh)
+  const readProperties = useRef(header.refresh);
   useEffect(() => {
-    readProperties.current = header.refresh
-  }, [header.refresh])
+    readProperties.current = header.refresh;
+  }, [header.refresh]);
 
   // Frames are typeset in the note view's colour tokens, read once the app's
   // theme class is in place (the app applies it in a layout effect).
   useEffect(() => {
-    const element = note.current
-    if (!element) return
-    let current = true
+    const element = note.current;
+    if (!element) return;
+    let current = true;
     engine
       .configure({
         theme: frameTheme(element, theme === "dark" ? darkTheme : lightTheme),
         lineHeightRatio: TYPST_EDITOR_LINE_HEIGHT,
       })
       .then(() => {
-        if (!current) return
-        if (!view.current) return setConfigured(true)
+        if (!current) return;
+        if (!view.current) return setConfigured(true);
         for (const editor of [view.current, preview.current])
-          editor?.dispatch({ effects: recompileEffect.of(null) })
+          editor?.dispatch({ effects: recompileEffect.of(null) });
       })
       .catch((cause: unknown) => {
-        if (current) setError(String(cause))
-      })
+        if (current) setError(String(cause));
+      });
     return () => {
-      current = false
-    }
-  }, [engine, theme])
+      current = false;
+    };
+  }, [engine, theme]);
 
   // The editor owns the text once it opens; a new `text` opens a new editor
   // (saving edits comes with vaults, M1). Its edits reach the split preview.
   useEffect(() => {
-    const parent = host.current
-    if (!parent || !configured) return
+    const parent = host.current;
+    if (!parent || !configured) return;
     const editor = new EditorView({
       parent,
       doc: text,
@@ -137,39 +137,39 @@ export function NoteEditor({
         }),
         EditorView.contentAttributes.of({ "aria-label": `${title} source` }),
         EditorView.updateListener.of((update) => {
-          if (!update.docChanged) return
-          const edited = update.state.doc.toString()
-          changed.current?.(edited)
-          readProperties.current(edited)
+          if (!update.docChanged) return;
+          const edited = update.state.doc.toString();
+          changed.current?.(edited);
+          readProperties.current(edited);
         }),
       ],
       dispatchTransactions(transactions, target) {
-        target.update(transactions)
+        target.update(transactions);
         for (const transaction of transactions)
           if (transaction.docChanged)
-            preview.current?.dispatch({ changes: transaction.changes })
+            preview.current?.dispatch({ changes: transaction.changes });
       },
-    })
-    view.current = editor
-    readProperties.current(text)
+    });
+    view.current = editor;
+    readProperties.current(text);
     return () => {
-      view.current = null
-      editor.destroy()
-    }
-  }, [configured, engine, path, text, title])
+      view.current = null;
+      editor.destroy();
+    };
+  }, [configured, engine, path, text, title]);
 
   useEffect(() => {
-    modeRef.current = mode
+    modeRef.current = mode;
     view.current?.dispatch({
       effects: previewModeEffect.of(editorMode[mode]),
-    })
-  }, [mode])
+    });
+  }, [mode]);
 
   // Split mode adds a read-only preview of the editor's text.
   useEffect(() => {
-    const parent = previewHost.current
-    const editor = view.current
-    if (mode !== "split" || !configured || !parent || !editor) return
+    const parent = previewHost.current;
+    const editor = view.current;
+    if (mode !== "split" || !configured || !parent || !editor) return;
     const mirror = new EditorView({
       parent,
       doc: editor.state.doc,
@@ -182,15 +182,15 @@ export function NoteEditor({
         }),
         EditorView.contentAttributes.of({ "aria-label": `${title} preview` }),
       ],
-    })
-    preview.current = mirror
+    });
+    preview.current = mirror;
     return () => {
-      preview.current = null
-      mirror.destroy()
-    }
-  }, [mode, configured, engine, path, title])
+      preview.current = null;
+      mirror.destroy();
+    };
+  }, [mode, configured, engine, path, title]);
 
-  const split = mode === "split"
+  const split = mode === "split";
 
   return (
     <article
@@ -235,19 +235,19 @@ export function NoteEditor({
         />
       </div>
     </article>
-  )
+  );
 }
 
 type PropertiesState = {
   /** The properties in the editor's text, once read. */
-  read?: NoteProperties
+  read?: NoteProperties;
   /** Why the last panel edit could not be written. */
-  writeError?: string
+  writeError?: string;
   /** Reads the properties in `text`, the editor's text after an edit. */
-  refresh: (text: string) => void
+  refresh: (text: string) => void;
   /** Writes `properties` into the editor's header. */
-  write: (properties: Property[]) => void
-}
+  write: (properties: Property[]) => void;
+};
 
 /**
  * The properties in the editor's text, kept current as it changes, and a
@@ -258,26 +258,26 @@ function useProperties(
   client: PropertiesClient | undefined,
   view: { readonly current: EditorView | null },
 ): PropertiesState {
-  const [read, setRead] = useState<NoteProperties>()
-  const [writeError, setWriteError] = useState<string>()
-  const latest = useRef(0)
+  const [read, setRead] = useState<NoteProperties>();
+  const [writeError, setWriteError] = useState<string>();
+  const latest = useRef(0);
   // The error each editor shows, so an unchanged one is not sent again.
-  const shownErrors = useRef(new WeakMap<EditorView, string | undefined>())
+  const shownErrors = useRef(new WeakMap<EditorView, string | undefined>());
 
   const refresh = useCallback(
     (text: string) => {
-      if (!client) return
-      const request = ++latest.current
+      if (!client) return;
+      const request = ++latest.current;
       client
         .readProperties(text)
         .then((result) => {
-          if (request !== latest.current) return
-          setRead(result)
-          const error = result.error
-          const editor = view.current
-          const key = error ? JSON.stringify(error) : undefined
-          if (!editor || shownErrors.current.get(editor) === key) return
-          shownErrors.current.set(editor, key)
+          if (request !== latest.current) return;
+          setRead(result);
+          const error = result.error;
+          const editor = view.current;
+          const key = error ? JSON.stringify(error) : undefined;
+          if (!editor || shownErrors.current.get(editor) === key) return;
+          shownErrors.current.set(editor, key);
           editor.dispatch({
             effects: hostDiagnosticsEffect.of(
               error
@@ -292,40 +292,40 @@ function useProperties(
                   ]
                 : [],
             ),
-          })
+          });
         })
         .catch((cause: unknown) => {
-          if (request === latest.current) setWriteError(String(cause))
-        })
+          if (request === latest.current) setWriteError(String(cause));
+        });
     },
     [client, view],
-  )
+  );
 
   const write = useCallback(
     (properties: Property[]) => {
-      const editor = view.current
-      if (!client || !editor) return
-      const before = editor.state.doc.toString()
+      const editor = view.current;
+      if (!client || !editor) return;
+      const before = editor.state.doc.toString();
       client
         .writeProperties(before, properties)
         .then((after) => {
-          setWriteError(undefined)
+          setWriteError(undefined);
           // An edit typed meanwhile wins; the panel follows it.
-          if (view.current !== editor) return
-          if (editor.state.doc.toString() !== before) return
+          if (view.current !== editor) return;
+          if (editor.state.doc.toString() !== before) return;
           editor.dispatch({
             changes: smallestChange(before, after),
             userEvent: "input.properties",
-          })
+          });
         })
         .catch((cause: unknown) =>
           setWriteError(cause instanceof Error ? cause.message : String(cause)),
-        )
+        );
     },
     [client, view],
-  )
+  );
 
-  return { read, writeError, refresh, write }
+  return { read, writeError, refresh, write };
 }
 
 /** The one change that turns `before` into `after`. */
@@ -333,18 +333,18 @@ function smallestChange(
   before: string,
   after: string,
 ): { from: number; to: number; insert: string } {
-  let start = 0
-  const shorter = Math.min(before.length, after.length)
-  while (start < shorter && before[start] === after[start]) start++
-  let end = 0
+  let start = 0;
+  const shorter = Math.min(before.length, after.length);
+  while (start < shorter && before[start] === after[start]) start++;
+  let end = 0;
   while (
     end < shorter - start &&
     before[before.length - 1 - end] === after[after.length - 1 - end]
   )
-    end++
+    end++;
   return {
     from: start,
     to: before.length - end,
     insert: after.slice(start, after.length - end),
-  }
+  };
 }

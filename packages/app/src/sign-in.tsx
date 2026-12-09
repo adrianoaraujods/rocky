@@ -1,25 +1,25 @@
-import { Button } from "@rocky/ui/components/button"
-import { useState } from "react"
+import { Button } from "@rocky/ui/components/button";
+import { useState } from "react";
 
 export type SignInProps = {
   /** Signs in with `password`; throws an error saying why it failed. */
-  onSignIn: (password: string) => Promise<void>
-}
+  onSignIn: (password: string) => Promise<void>;
+};
 
 /** The sign-in screen of a Rocky server: its one password. */
 export function SignIn({ onSignIn }: SignInProps) {
-  const [password, setPassword] = useState("")
-  const [problem, setProblem] = useState<string>()
-  const [busy, setBusy] = useState(false)
+  const [password, setPassword] = useState("");
+  const [problem, setProblem] = useState<string>();
+  const [busy, setBusy] = useState(false);
 
   async function submit() {
-    setBusy(true)
-    setProblem(undefined)
+    setBusy(true);
+    setProblem(undefined);
     try {
-      await onSignIn(password)
+      await onSignIn(password);
     } catch (cause) {
-      setProblem(cause instanceof Error ? cause.message : String(cause))
-      setBusy(false)
+      setProblem(cause instanceof Error ? cause.message : String(cause));
+      setBusy(false);
     }
   }
 
@@ -29,8 +29,8 @@ export function SignIn({ onSignIn }: SignInProps) {
         aria-labelledby="sign-in-title"
         className="flex w-full max-w-xs flex-col gap-3"
         onSubmit={(event) => {
-          event.preventDefault()
-          void submit()
+          event.preventDefault();
+          void submit();
         }}
       >
         <h1 id="sign-in-title" className="font-heading text-lg font-medium">
@@ -63,5 +63,5 @@ export function SignIn({ onSignIn }: SignInProps) {
         </Button>
       </form>
     </main>
-  )
+  );
 }
