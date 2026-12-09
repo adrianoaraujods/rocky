@@ -35,6 +35,18 @@ pub trait Storage {
     /// What is at `path`, or `None` when nothing is.
     async fn stat(&self, path: &VaultPath) -> Result<Option<Stat>>;
 
+    /// Moves the file or folder at `from` (with its contents) to `to`, which
+    /// must not exist yet; its parent folder must. Backends that can move
+    /// in place (the native filesystem) override this; the default copies
+    /// `from` to `to`, then removes `from`.
+    async fn rename(&self, from: &VaultPath, to: &VaultPath) -> Result<()> {
+        if self.stat(to).await?.is_some() {
+            return Err(Error::AlreadyExists(to.clone()));
+        }
+        copy_recursive(self, from, to).await?;
+        self.delete(from).await
+    }
+
     /// Moves the file or folder at `path` to the trash. Backends with a
     /// system trash (desktop) override this; the default is the vault's
     /// fallback trash, `.rocky/trash/`, keeping the original path.

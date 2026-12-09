@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use crate::ignore::IgnoreRules;
 use crate::tree::{self, NodeKind, TreeNode};
-use crate::{EntryKind, Error, Result, Storage, VaultPath};
+use crate::{EntryKind, Error, NameProblem, Result, Storage, VaultPath};
 
 /// An open vault: its storage backend plus the vault index built from it.
 ///
@@ -73,6 +73,80 @@ impl<S: Storage> Vault<S> {
             .map_err(|_| Error::Storage(format!("\"{path}\" is not UTF-8 text")))
     }
 
+    /// Creates an empty note named `name` (a note name, without `.typ`) in
+    /// `folder`, and returns its path.
+    pub async fn create_note(&mut self, folder: &VaultPath, name: &str) -> Result<VaultPath> {
+        let path = self.new_child(folder, name, ".typ").await?;
+        self.storage.write(&path, b"").await?;
+        self.entries.insert(path.clone(), NodeKind::Note);
+        Ok(path)
+    }
+
+    /// Creates an empty folder named `name` in `folder`, and returns its
+    /// path.
+    pub async fn create_folder(&mut self, folder: &VaultPath, name: &str) -> Result<VaultPath> {
+        let path = self.new_child(folder, name, "").await?;
+        self.storage.create_folder(&path).await?;
+        self.entries.insert(path.clone(), NodeKind::Folder);
+        Ok(path)
+    }
+
+    /// Renames the note or folder at `path` to `name`, and returns its new
+    /// path. A note's name is its filename without `.typ`, so renaming a
+    /// note renames its file. Other files are not renamed here.
+    pub async fn rename(&mut self, path: &VaultPath, name: &str) -> Result<VaultPath> {
+        let extension = match self.entries.get(path) {
+            Some(NodeKind::Note) => ".typ",
+            Some(NodeKind::Folder) => "",
+            Some(NodeKind::File) => return Err(Error::NotANote(path.clone())),
+            None => return Err(Error::NotFound(path.clone())),
+        };
+        if path.name() == format!("{name}{extension}") {
+            check_name(name)?;
+            return Ok(path.clone());
+        }
+        let parent = path.parent().unwrap_or(VaultPath::ROOT);
+        let target = self.new_child(&parent, name, extension).await?;
+        self.storage.rename(path, &target).await?;
+        let moved: Vec<_> = self
+            .entries
+            .range(path.clone()..)
+            .take_while(|(entry, _)| entry.as_str().starts_with(path.as_str()))
+            .filter(|(entry, _)| entry.starts_with(path))
+            .map(|(entry, kind)| (entry.clone(), *kind))
+            .collect();
+        for (entry, kind) in moved {
+            self.entries.remove(&entry);
+            let rest = &entry.as_str()[path.as_str().len()..];
+            self.entries
+                .insert(VaultPath::new(&format!("{target}{rest}"))?, kind);
+        }
+        Ok(target)
+    }
+
+    /// The path for a new `name` + `extension` in `folder`, checking that
+    /// `folder` is shown in the tree, `name` is allowed and nothing is there.
+    async fn new_child(
+        &self,
+        folder: &VaultPath,
+        name: &str,
+        extension: &str,
+    ) -> Result<VaultPath> {
+        if !self.is_folder(folder) {
+            return Err(Error::NotFound(folder.clone()));
+        }
+        check_name(name)?;
+        let path = folder.join(&format!("{name}{extension}"))?;
+        if self.storage.stat(&path).await?.is_some() {
+            return Err(Error::AlreadyExists(path));
+        }
+        Ok(path)
+    }
+
+    fn is_folder(&self, path: &VaultPath) -> bool {
+        path.is_root() || self.entries.get(path) == Some(&NodeKind::Folder)
+    }
+
     /// Saves `text` as the note at `path`, creating the note (and its
     /// folders) when it does not exist yet.
     pub async fn write_note(&mut self, path: &VaultPath, text: &str) -> Result<()> {
@@ -90,5 +164,16 @@ impl<S: Storage> Vault<S> {
         }
         self.entries.insert(path.clone(), NodeKind::Note);
         Ok(())
+    }
+}
+
+/// Fails with [`Error::InvalidName`] when `name` breaks the note-name rules.
+fn check_name(name: &str) -> Result<()> {
+    match NameProblem::of(name) {
+        Some(problem) => Err(Error::InvalidName {
+            name: name.to_owned(),
+            problem,
+        }),
+        None => Ok(()),
     }
 }
