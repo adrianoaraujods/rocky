@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use crate::ignore::IgnoreRules;
+use crate::links::{Link, extract_links};
 use crate::tree::{self, NodeKind, TreeNode};
 use crate::{EntryKind, Error, NameProblem, NoteHeader, Properties, Result, Storage, VaultPath};
 
@@ -182,6 +183,11 @@ impl<S: Storage> Vault<S> {
         let text = self.read_note(path).await?;
         let text = properties.write_to(&text)?;
         self.write_note(path, &text).await
+    }
+
+    /// The `rocky:` links in the note at `path`, in source order.
+    pub async fn links(&self, path: &VaultPath) -> Result<Vec<Link>> {
+        Ok(extract_links(&self.read_note(path).await?))
     }
 
     /// The display title of the note at `path`: its `title` property, else
