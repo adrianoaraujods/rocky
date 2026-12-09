@@ -50,6 +50,15 @@ export interface Client {
   writeSettings(settings: WorkspaceSettings): Promise<void>
 
   /**
+   * Creates an empty note named `name` as a child of `parent`: a folder or
+   * any note (ADR-0025). A plain note `X.typ` first becomes the folder note
+   * `X/X.typ` and the child goes in `X/`; a folder note's child goes in its
+   * folder. Resolves to the new note and where the parent is now. Fails like
+   * `createNote`, moving nothing.
+   */
+  createChildNote(parent: string, name: string): Promise<ChildNote>
+
+  /**
    * The properties in a note's `text` (ADR-0020): the YAML header at the top
    * of the note, inside a Typst block comment. Needs no open vault.
    */
@@ -102,12 +111,25 @@ export type TreeNode = {
    */
   nameProblem?: string
   /**
+   * A folder's folder note (ADR-0022), `Projects/Projects.typ`: opened when
+   * the folder is opened, and not listed in `children`.
+   */
+  folderNote?: string
+  /**
    * The other notes with this note's name (ignoring case), so links to that
    * name are ambiguous; absent when the name is unique.
    */
   sameName?: string[]
   /** Folders first, then files, each by name ignoring case. */
   children: TreeNode[]
+}
+
+/** A note made by `createChildNote`. */
+export type ChildNote = {
+  /** The new note. */
+  path: string
+  /** Where its parent is now (`X/X.typ` when it was the plain `X.typ`). */
+  parent: string
 }
 
 /**

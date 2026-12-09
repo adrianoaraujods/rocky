@@ -38,4 +38,4 @@ pub use properties::{
 pub use settings::{NameCollisions, Settings};
 pub use storage::{DirEntry, EntryKind, Stat, Storage, Watch};
 pub use tree::{NodeKind, TreeNode};
-pub use vault::Vault;
+pub use vault::{ChildNote, Vault};

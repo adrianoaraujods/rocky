@@ -7,7 +7,7 @@
 
 use std::path::PathBuf;
 
-use rocky_core::{FolderStorage, Settings, TreeNode, Vault, VaultPath};
+use rocky_core::{ChildNote, FolderStorage, Settings, TreeNode, Vault, VaultPath};
 use serde::{Deserialize, Serialize};
 use tauri::async_runtime::Mutex;
 
@@ -155,6 +155,22 @@ pub async fn rename(
     let vault = vault.as_mut().ok_or_else(no_vault)?;
     let renamed = vault.rename(&VaultPath::new(&path)?, &name).await?;
     Ok(renamed.as_str().to_owned())
+}
+
+/// Creates an empty note named `name` as a child of `parent`, a folder or
+/// any note (a plain note `X.typ` first becomes `X/X.typ`); resolves to the
+/// new note and where the parent is now.
+#[tauri::command]
+pub async fn create_child_note(
+    open: tauri::State<'_, OpenVault>,
+    parent: String,
+    name: String,
+) -> Result<ChildNote> {
+    let mut vault = open.0.lock().await;
+    let vault = vault.as_mut().ok_or_else(no_vault)?;
+    Ok(vault
+        .create_child_note(&VaultPath::new(&parent)?, &name)
+        .await?)
 }
 
 /// The open vault's workspace settings.

@@ -37,12 +37,23 @@ export interface TreeNode {
    */
   nameProblem?: string
   /**
+   * A folder's folder note (`Projects/Projects.typ`), opened when the folder
+   * is opened and not listed in `children`.
+   */
+  folderNote?: string
+  /**
    * The other notes with this note's name (ignoring case), so links to that
    * name are ambiguous; absent when the name is unique.
    */
   sameName?: string[]
   /** Folders first, then files, each by name ignoring case. */
   children: TreeNode[]
+}
+
+/** A note made by `createChildNote`, and where its parent is now. */
+export interface ChildNote {
+  path: string
+  parent: string
 }
 "#;
 
@@ -281,6 +292,23 @@ impl Vault {
             let mut vault = inner.try_borrow_mut().map_err(|_| busy())?;
             let renamed = vault.rename(&path, &name).await.map_err(to_js)?;
             Ok(JsValue::from(renamed.as_str()))
+        })
+    }
+
+    /// Creates an empty note named `name` as a child of `parent`, a folder
+    /// or any note (a plain note `X.typ` first becomes `X/X.typ`); resolves
+    /// to the new note and where the parent is now.
+    #[wasm_bindgen(js_name = createChildNote, unchecked_return_type = "Promise<ChildNote>")]
+    pub fn create_child_note(&self, parent: String, name: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let parent = VaultPath::new(&parent).map_err(to_js)?;
+            let mut vault = inner.try_borrow_mut().map_err(|_| busy())?;
+            let child = vault
+                .create_child_note(&parent, &name)
+                .await
+                .map_err(to_js)?;
+            serde_wasm_bindgen::to_value(&child).map_err(JsValue::from)
         })
     }
 }

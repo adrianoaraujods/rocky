@@ -44,6 +44,8 @@ export type VaultSidebarProps = {
 /** What the name field is open for. */
 type Draft =
   | { action: "note" | "folder"; folder: string }
+  /** A child note under a note (ADR-0025). */
+  | { action: "child"; parent: string }
   | { action: "rename"; node: TreeNode }
 
 /** The open vault's folder tree, or a way to open a vault. */
@@ -77,10 +79,12 @@ export function VaultSidebar({
     }
   }
 
+  /** Opens a note, or a folder's folder note (ADR-0022). */
   async function openNote(node: TreeNode) {
+    const path = node.folderNote ?? node.path
     try {
-      const text = await client.readNote(node.path)
-      onOpenNote({ path: node.path, name: noteName(node.name), text })
+      const text = await client.readNote(path)
+      onOpenNote({ path, name: noteName(node.name), text })
     } catch (cause) {
       setError(`The note could not be opened: ${String(cause)}`)
     }
@@ -97,6 +101,13 @@ export function VaultSidebar({
       case "folder":
         await client.createFolder(target.folder, name)
         break
+      case "child": {
+        // The parent may move (`X.typ` to `X/X.typ`): save its edits first.
+        await onBeforeRename?.()
+        const { path } = await client.createChildNote(target.parent, name)
+        onOpenNote({ path, name, text: "" })
+        break
+      }
       case "rename": {
         await onBeforeRename?.()
         const from = target.node.path
@@ -112,7 +123,13 @@ export function VaultSidebar({
 
   const field = (target: Draft) => (
     <NameField
-      key={target.action === "rename" ? target.node.path : target.action}
+      key={
+        target.action === "rename"
+          ? target.node.path
+          : target.action === "child"
+            ? `child:${target.parent}`
+            : target.action
+      }
       label={fieldLabel(target)}
       initial={target.action === "rename" ? displayName(target.node) : ""}
       onSubmit={(name) => submit(target, name)}
@@ -182,9 +199,8 @@ export function VaultSidebar({
               />
             </div>
           )}
-          {draft && draft.action !== "rename" && draft.folder === "" && (
-            <div className="pb-0.5">{field(draft)}</div>
-          )}
+          {(draft?.action === "note" || draft?.action === "folder") &&
+            draft.folder === "" && <div className="pb-0.5">{field(draft)}</div>}
           <TreeList
             nodes={vault.tree.children}
             draft={draft}
@@ -218,6 +234,7 @@ function displayName(node: TreeNode): string {
 function fieldLabel(draft: Draft): string {
   switch (draft.action) {
     case "note":
+    case "child":
       return "Note name"
     case "folder":
       return "Folder name"
@@ -242,10 +259,10 @@ function TreeList({ nodes, draft, field, onDraft, onOpenNote }: TreeListProps) {
         const renaming =
           draft?.action === "rename" && draft.node.path === node.path
         const creatingHere =
-          draft !== undefined &&
-          draft.action !== "rename" &&
-          node.kind === "folder" &&
-          draft.folder === node.path
+          ((draft?.action === "note" || draft?.action === "folder") &&
+            node.kind === "folder" &&
+            draft.folder === node.path) ||
+          (draft?.action === "child" && draft.parent === node.path)
         const rename =
           node.kind === "file" ? null : (
             <ActionButton
@@ -261,13 +278,17 @@ function TreeList({ nodes, draft, field, onDraft, onOpenNote }: TreeListProps) {
               field(draft)
             ) : (
               <div className="group hover:bg-muted/50 flex items-center gap-1 rounded-md pr-1">
-                {node.kind === "note" ? (
+                {node.kind === "note" || node.folderNote ? (
                   <button
                     type="button"
                     className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1 text-left"
                     onClick={() => onOpenNote(node)}
                   >
-                    <FileTextIcon className="size-4 shrink-0" aria-hidden />
+                    {node.kind === "folder" ? (
+                      <FolderIcon className="size-4 shrink-0" aria-hidden />
+                    ) : (
+                      <FileTextIcon className="size-4 shrink-0" aria-hidden />
+                    )}
                     <span className="truncate">{name}</span>
                   </button>
                 ) : (
@@ -315,6 +336,16 @@ function TreeList({ nodes, draft, field, onDraft, onOpenNote }: TreeListProps) {
                         <FolderPlusIcon />
                       </ActionButton>
                     </>
+                  )}
+                  {node.kind === "note" && (
+                    <ActionButton
+                      label={`New note in ${name}`}
+                      onClick={() =>
+                        onDraft({ action: "child", parent: node.path })
+                      }
+                    >
+                      <FilePlusIcon />
+                    </ActionButton>
                   )}
                   {rename}
                 </div>
