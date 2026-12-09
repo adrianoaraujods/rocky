@@ -135,8 +135,11 @@ export function directoryStorage(
     },
 
     async stat(path) {
+      // The vault root is the one path with no name; any other path under a
+      // missing folder is missing too.
+      if (segments(path).length === 0) return { kind: "folder", size: 0 }
       const found = await parentOf(path)
-      if (!found) return { kind: "folder", size: 0 }
+      if (!found) return null
       try {
         await found.parent.getDirectoryHandle(found.name)
         return { kind: "folder", size: 0 }
