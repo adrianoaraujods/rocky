@@ -1,11 +1,11 @@
-import type { Client, NameCollisions, WorkspaceSettings } from "@rocky/client"
-import { type ReactNode, useEffect, useState } from "react"
+import type { Client, NameCollisions, WorkspaceSettings } from "@rocky/client";
+import { type ReactNode, useEffect, useState } from "react";
 
 export type WorkspaceSettingsPanelProps = {
-  client: Client
+  client: Client;
   /** The settings were saved; the tree may have changed with them. */
-  onSaved?: (settings: WorkspaceSettings) => void
-}
+  onSaved?: (settings: WorkspaceSettings) => void;
+};
 
 /**
  * The open vault's workspace settings (`.rocky/settings.json`). A change is
@@ -15,31 +15,31 @@ export function WorkspaceSettingsPanel({
   client,
   onSaved,
 }: WorkspaceSettingsPanelProps) {
-  const [settings, setSettings] = useState<WorkspaceSettings>()
-  const [error, setError] = useState<string>()
+  const [settings, setSettings] = useState<WorkspaceSettings>();
+  const [error, setError] = useState<string>();
 
   useEffect(() => {
-    let current = true
+    let current = true;
     client.readSettings().then(
       (read) => current && setSettings(read),
       (cause) =>
         current && setError(`The settings could not be read: ${String(cause)}`),
-    )
+    );
     return () => {
-      current = false
-    }
-  }, [client])
+      current = false;
+    };
+  }, [client]);
 
   async function save(changed: WorkspaceSettings) {
-    const previous = settings
-    setSettings(changed)
+    const previous = settings;
+    setSettings(changed);
     try {
-      await client.writeSettings(changed)
-      setError(undefined)
-      onSaved?.(changed)
+      await client.writeSettings(changed);
+      setError(undefined);
+      onSaved?.(changed);
     } catch (cause) {
-      setSettings(previous)
-      setError(`The settings could not be saved: ${String(cause)}`)
+      setSettings(previous);
+      setError(`The settings could not be saved: ${String(cause)}`);
     }
   }
 
@@ -61,16 +61,16 @@ export function WorkspaceSettingsPanel({
           </div>
         ))}
     </section>
-  )
+  );
 }
 
 type Setting = {
-  key: keyof WorkspaceSettings & string
+  key: keyof WorkspaceSettings & string;
   render: (
     settings: WorkspaceSettings,
     change: (settings: WorkspaceSettings) => void,
-  ) => ReactNode
-}
+  ) => ReactNode;
+};
 
 /** Every workspace setting the panel shows, in order. */
 const SETTINGS: Setting[] = [
@@ -90,7 +90,7 @@ const SETTINGS: Setting[] = [
       />
     ),
   },
-]
+];
 
 function Choice<T extends string>({
   legend,
@@ -98,10 +98,10 @@ function Choice<T extends string>({
   options,
   onChange,
 }: {
-  legend: string
-  value: T
-  options: { value: T; label: string }[]
-  onChange: (value: T) => void
+  legend: string;
+  value: T;
+  options: { value: T; label: string }[];
+  onChange: (value: T) => void;
 }) {
   return (
     <fieldset className="flex flex-col gap-1">
@@ -119,5 +119,5 @@ function Choice<T extends string>({
         </label>
       ))}
     </fieldset>
-  )
+  );
 }

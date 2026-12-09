@@ -1,0 +1,173 @@
+/**
+ * The HTTP transport: `rocky-core` runs natively in Rocky's self-hosted
+ * server (`apps/server`, ADR-0019), which answers each call at
+ * `POST /api/vault/<method>` (`apps/server/src/api.rs`; keep the two in
+ * step). The browser signs in once and its session cookie goes with every
+ * call. The server has one vault, which `recentVaults` lists.
+ */
+import type { Calls, Method } from "./protocol.ts"
+import {
+  type Client,
+  ClientError,
+  type ClientErrorCode,
+  type VaultRef,
+} from "./types.ts"
+
+export type HttpClientOptions = {
+  /** Where the server's API is; `/api` of the page's own origin by default. */
+  api?: string
+  /** Runs when the server says the browser is not signed in (any more). */
+  onSignedOut?: () => void
+}
+
+const CODES: ReadonlySet<string> = new Set<ClientErrorCode>([
+  "NoVault",
+  "NotFound",
+  "NotANote",
+  "InvalidPath",
+  "InvalidProperties",
+  "Storage",
+  "InvalidName",
+  "AlreadyExists",
+  "DuplicateName",
+])
+
+/** Whether a Rocky server served this page (it marks its `index.html`). */
+export function servedByServer(): boolean {
+  return document.querySelector('meta[name="rocky-server"]') !== null
+}
+
+/** Whether this browser is signed in to the server. */
+export async function isSignedIn(api = "/api"): Promise<boolean> {
+  const response = await fetch(`${api}/session`, {
+    credentials: "same-origin",
+  })
+  if (!response.ok) throw await toClientError(response)
+  return ((await response.json()) as { signedIn: boolean }).signedIn
+}
+
+/**
+ * Signs in with the server's password. Fails with a `ClientError` whose
+ * message says why, such as a wrong password.
+ */
+export async function signIn(password: string, api = "/api"): Promise<void> {
+  const response = await fetch(`${api}/session`, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ password }),
+  })
+  if (!response.ok) throw await toClientError(response)
+}
+
+/** Ends this browser's session. */
+export async function signOut(api = "/api"): Promise<void> {
+  const response = await fetch(`${api}/session`, {
+    method: "DELETE",
+    credentials: "same-origin",
+  })
+  if (!response.ok) throw await toClientError(response)
+}
+
+/** Argument names of each call, as the server reads them. */
+const ARGS: { [M in Method]: string[] } = {
+  openVault: ["vault"],
+  tree: [],
+  readNote: ["path"],
+  writeNote: ["path", "text"],
+  createNote: ["folder", "name"],
+  createFolder: ["folder", "name"],
+  rename: ["path", "name"],
+  createChildNote: ["parent", "name"],
+  readSettings: [],
+  writeSettings: ["settings"],
+  readProperties: ["text"],
+  writeProperties: ["text", "properties"],
+  resolveLink: ["from", "target"],
+  recentVaults: [],
+}
+
+export function createHttpClient(options: HttpClientOptions = {}): Client {
+  const api = options.api ?? "/api"
+  let disposed = false
+  // Calls run one at a time, in the order they were made, as on the other
+  // transports: a save is never overtaken by the one after it.
+  let queue: Promise<unknown> = Promise.resolve()
+
+  async function send<M extends Method>(
+    method: M,
+    args: Calls[M]["args"],
+  ): Promise<Calls[M]["result"]> {
+    if (disposed) throw new ClientError("Unknown", "The client was disposed")
+    const body = Object.fromEntries(
+      ARGS[method].map((name, index) => [name, args[index]]),
+    )
+    let response: Response
+    try {
+      response = await fetch(`${api}/vault/${method}`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      })
+    } catch (cause) {
+      throw new ClientError("Unknown", `The server is unreachable: ${cause}`)
+    }
+    if (response.status === 401) options.onSignedOut?.()
+    if (!response.ok) throw await toClientError(response)
+    return (await response.json()) as Calls[M]["result"]
+  }
+
+  function call<M extends Method>(
+    method: M,
+    ...args: Calls[M]["args"]
+  ): Promise<Calls[M]["result"]> {
+    const result = queue.then(() => send(method, args))
+    queue = result.catch(() => {})
+    return result
+  }
+
+  return {
+    openVault: (vault: VaultRef) => call("openVault", vault),
+    tree: () => call("tree"),
+    readNote: (path) => call("readNote", path),
+    writeNote: (path, text) => call("writeNote", path, text),
+    createNote: (folder, name) => call("createNote", folder, name),
+    createFolder: (folder, name) => call("createFolder", folder, name),
+    rename: (path, name) => call("rename", path, name),
+    createChildNote: (parent, name) => call("createChildNote", parent, name),
+    readSettings: () => call("readSettings"),
+    writeSettings: (settings) => call("writeSettings", settings),
+    readProperties: (text) => call("readProperties", text),
+    writeProperties: (text, properties) =>
+      call("writeProperties", text, properties),
+    resolveLink: (from, target) => call("resolveLink", from, target),
+    recentVaults: () => call("recentVaults"),
+    dispose() {
+      disposed = true
+    },
+  }
+}
+
+/** The server fails with `{ code, message }`; anything else is `Unknown`. */
+async function toClientError(response: Response): Promise<ClientError> {
+  try {
+    const { code, message } = (await response.json()) as {
+      code?: unknown
+      message?: unknown
+    }
+    if (typeof message === "string")
+      return new ClientError(
+        typeof code === "string" && CODES.has(code)
+          ? (code as ClientErrorCode)
+          : "Unknown",
+        message,
+      )
+  } catch {
+    // Not JSON: fall through.
+  }
+  return new ClientError(
+    "Unknown",
+    `The server answered ${response.status} ${response.statusText}`,
+  )
+}

@@ -28,6 +28,8 @@ export type AppProps = {
    * undefined when they cancel. Without one, the browser vault is offered.
    */
   pickVault?: () => Promise<VaultRef | undefined>
+  /** What the button that calls `pickVault` says; "Open folder…" by default. */
+  pickVaultLabel?: string
   /**
    * Offers the browser vault next to `pickVault` too (the web in Chromium,
    * where a folder can be picked but browser storage stays on offer).
@@ -46,6 +48,7 @@ export function App({
   engine,
   client,
   pickVault,
+  pickVaultLabel,
   offerBrowserVault,
 }: AppProps) {
   const { theme, toggleTheme } = useTheme(initialTheme)
@@ -184,6 +187,7 @@ export function App({
           <VaultSidebar
             client={client}
             pickVault={pickVault}
+            pickVaultLabel={pickVaultLabel}
             offerBrowserVault={offerBrowserVault}
             onOpenNote={open}
             onBeforeRename={async () => saveNote.current?.()}
