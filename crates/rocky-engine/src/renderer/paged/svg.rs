@@ -453,6 +453,12 @@ fn share_frame_defs(frames: &mut [RenderedFrame]) -> Option<String> {
     Some(defs)
 }
 
+/// A length in thousandths of a point, for hashing frame geometry.
+#[allow(clippy::cast_possible_truncation)]
+fn geometry_key(length: Abs) -> i64 {
+    (length.to_pt() * 1000.0).round() as i64
+}
+
 /// Renders a single SVG frame from a set of frame items and metadata.
 #[allow(clippy::too_many_arguments)]
 #[comemo::memoize]
@@ -468,23 +474,14 @@ fn render_svg(
     document_width: Abs,
     link_resolver: Tracked<LateLinkResolver>,
 ) -> RenderedFrame {
-    let item_hash = FxBuildHasher.hash_one(&items);
-    // The cache key includes geometry, not just item content: the same items at
-    // another page width produce different SVG.
-    #[allow(clippy::cast_possible_truncation)]
-    let hash = FxBuildHasher.hash_one((
-        item_hash,
-        width.to_pt().to_bits(),
-        height.to_pt().to_bits(),
-        x_offset.to_pt().to_bits(),
-        y_offset.to_pt().to_bits(),
-        text_top.to_pt().to_bits(),
-        document_width.to_pt().to_bits(),
-    )) as u32;
-
     let mut frame = Frame::soft(Size::new(document_width, height));
     frame.push_multiple(items.into_inner().into_iter().map(|block| {
-        let point = block.point - Point::new(Abs::zero(), y_offset);
+        // Rocky: snapped to a millionth of a point. The subtraction leaves
+        // float noise that depends on where the frame sits on the page, and
+        // the exporter writes `translate(0 0)` for a position of 1e-14, so
+        // the same frame lower down would come out as different markup.
+        let y = ((block.point.y - y_offset).to_pt() * 1e6).round() / 1e6;
+        let point = Point::new(block.point.x, Abs::pt(y));
 
         (point, block.item)
     }));
@@ -492,6 +489,24 @@ fn render_svg(
     let svg: EcoString =
         svg_in_html(&frame, Abs::pt(1.0), false, None, "", &[], link_resolver).into();
     let defs = frame_defs(&svg);
+
+    // Rocky: the hash is of the markup the frame draws, not of its layout
+    // items. Items carry their position on the page and their source spans, so
+    // a block that grows taller (or a half-typed one that reparses) changed the
+    // hash of every unchanged frame below it, and the editor redrew them on
+    // every keystroke that wrapped a line. The geometry is still part of the
+    // key (the same items at another page width produce different SVG), to a
+    // thousandth of a point: a frame's height comes out of float sums over the
+    // page, so the same frame further down can differ in the last bits.
+    #[allow(clippy::cast_possible_truncation)]
+    let hash = FxBuildHasher.hash_one((
+        svg.as_str(),
+        geometry_key(width),
+        geometry_key(height),
+        geometry_key(x_offset),
+        geometry_key(text_top),
+        geometry_key(document_width),
+    )) as u32;
 
     let width = width.to_pt();
     let height = height.to_pt();

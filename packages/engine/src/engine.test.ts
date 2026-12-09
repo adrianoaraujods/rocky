@@ -10,11 +10,13 @@ import { afterEach, describe, expect, it } from "vitest"
 
 import * as wasm from "../wasm/rocky_engine.js"
 import {
+  type CompileResult,
   createEngine,
   darkTheme,
   type Engine,
   type EngineOptions,
   type FileRequest,
+  type Frame,
   lightTheme,
 } from "./index.ts"
 import { serveEngine } from "./serve.ts"
@@ -51,6 +53,20 @@ const note = [
   "$ sum_(k=1)^n k = (n(n+1)) / 2 $",
   "",
 ].join("\n")
+
+/** The nth frame whose source is exactly `source`. */
+function frameOf(
+  text: string,
+  result: CompileResult,
+  source: string,
+  nth = 0,
+): Frame {
+  const found = result.frames.filter(
+    (frame) => text.slice(frame.from, frame.to) === source,
+  )[nth]
+  if (!found) throw new Error(`No frame renders "${source}"`)
+  return found
+}
 
 describe("compile", () => {
   it("turns a note into frames, one per top-level block, with SVG", async () => {
@@ -98,6 +114,58 @@ describe("frame hashes", () => {
     expect(equation?.svg).toBeNull()
     expect(paragraph?.hash).not.toBe(first.frames[1]?.hash)
     expect(paragraph?.svg).toMatch(/^<svg/)
+  })
+})
+
+describe("typing", () => {
+  it("keeps the hashes of the other frames while a block's text grows", async () => {
+    const rocky = engine()
+    const before = await rocky.compile({
+      path: "t.typ",
+      text: note,
+      width: 600,
+    })
+
+    let text = note
+    for (const typed of ["A", " p", "ar", "agraph of more text."]) {
+      text = text.replace(
+        "A paragraph of text.",
+        `A paragraph of text.${typed}`,
+      )
+      const after = await rocky.compile({ path: "t.typ", text, width: 600 })
+      expect(after.frames[0]?.hash).toBe(before.frames[0]?.hash)
+      expect(after.frames[2]?.hash).toBe(before.frames[2]?.hash)
+    }
+  })
+
+  it("keeps the hashes of frames below a block that grows taller", async () => {
+    const below = [
+      "== A heading",
+      "Some more text.",
+      "- A list item",
+      "- Another item",
+      "$ sum_(k=1)^n k = (n(n+1)) / 2 $",
+      "#table(columns: 2, [a], [b])",
+    ]
+    const text = ["= Title", "A paragraph of text.", ...below].join("\n\n")
+    const rocky = engine()
+    const before = await rocky.compile({ path: "t.typ", text, width: 300 })
+
+    for (const grown of [
+      // Wraps onto a second line.
+      text.replace("of text.", "of text that is long enough to wrap."),
+      text.replace("of text.", "of text. \\\nWith a line break."),
+    ]) {
+      const after = await rocky.compile({
+        path: "t.typ",
+        text: grown,
+        width: 300,
+      })
+      for (const block of below)
+        expect(frameOf(grown, after, block).hash).toBe(
+          frameOf(text, before, block).hash,
+        )
+    }
   })
 })
 
@@ -177,5 +245,82 @@ describe("file requests", () => {
     expect(
       result.diagnostics.some((d) => d.message.includes("templates/lib.typ")),
     ).toBe(true)
+  })
+})
+
+describe("a note compiles as one document", () => {
+  it("applies set rules, numbering and references across blocks", async () => {
+    const text = [
+      '#set heading(numbering: "1.")',
+      "",
+      "= Part <part>",
+      "",
+      "= Part",
+      "",
+      "See @part.",
+      "",
+    ].join("\n")
+    const rocky = engine()
+
+    const result = await rocky.compile({ path: "num.typ", text, width: 600 })
+
+    // The reference resolves to a heading in another block.
+    expect(result.diagnostics).toEqual([])
+    // Same source, different numbers: "1. Part" and "2. Part".
+    expect(frameOf(text, result, "= Part <part>").hash).not.toBe(
+      frameOf(text, result, "= Part").hash,
+    )
+    // Without the set rule in the first block, the heading renders unnumbered.
+    const unnumbered = text.replace('#set heading(numbering: "1.")', "")
+    const plain = await rocky.compile({
+      path: "num.typ",
+      text: unnumbered,
+      width: 600,
+    })
+    expect(frameOf(text, result, "= Part").hash).not.toBe(
+      frameOf(unnumbered, plain, "= Part").hash,
+    )
+  })
+
+  it("applies show rules from an earlier block", async () => {
+    const text = '#show "Rocky": set text(fill: rgb("#123456"))\n\nRocky.\n'
+
+    const result = await engine().compile({
+      path: "show.typ",
+      text,
+      width: 600,
+    })
+
+    expect(frameOf(text, result, "Rocky.").svg).toContain("#123456")
+  })
+
+  it("keeps rendering the rest of a note around a half-typed equation or string", async () => {
+    const clean = ["= Title", "", "$ a + b $", "", "Last paragraph.", ""].join(
+      "\n",
+    )
+    const rocky = engine()
+    const before = await rocky.compile({
+      path: "half.typ",
+      text: clean,
+      width: 600,
+    })
+
+    for (const broken of [
+      clean.replace("$ a + b $", "$ a + "),
+      clean.replace("$ a + b $", '#let s = "unfinished'),
+    ]) {
+      const result = await rocky.compile({
+        path: "half.typ",
+        text: broken,
+        width: 600,
+      })
+      // The blocks around the broken one render exactly as before.
+      expect(frameOf(broken, result, "= Title").svg).toBe(
+        frameOf(clean, before, "= Title").svg,
+      )
+      expect(frameOf(broken, result, "Last paragraph.").svg).toBe(
+        frameOf(clean, before, "Last paragraph.").svg,
+      )
+    }
   })
 })
