@@ -185,3 +185,79 @@ jobs:
           path: apps/tauri/launch-report-*.json
           retention-days: 7
           if-no-files-found: ignore
+
+  android:
+    name: Android debug APK, emulator launch test
+    needs: wasm
+    runs-on: ubuntu-latest
+    env:
+      ROCKY_ENGINE_WASM_PREBUILT: "1"
+      ROCKY_CLIENT_WASM_PREBUILT: "1"
+      NDK_VERSION: "28.2.13676358"
+      # Line tables only: full debug info makes the debug APK over 300 MB.
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      # The emulator runs the x86_64 build; arm64 is for installing on a phone.
+      ANDROID_RUST_TARGETS: x86_64-linux-android aarch64-linux-android
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: rocky-engine-wasm
+          path: packages/engine/wasm/
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: rocky-wasm
+          path: packages/client/wasm/
+      - uses: actions/setup-java@v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v4.0.4
+        with:
+          packages: platform-tools platforms;android-37.0 build-tools;37.0.0 ndk;28.2.13676358
+      - name: Point Tauri at the NDK
+        run: echo "NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+      - name: Install the toolchain from rust-toolchain.toml, with the Android targets
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add $ANDROID_RUST_TARGETS
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          key: android
+      - uses: pnpm/action-setup@v6.1.1
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build the debug APK (x86_64 and arm64)
+        working-directory: apps/tauri
+        run: pnpm tauri android build --debug --apk --target x86_64 --target aarch64
+      - name: Let the emulator use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Launch test (Android emulator)
+        uses: reactivecircus/android-emulator-runner@v2.38.0
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect
+          working-directory: apps/tauri
+          script: node scripts/android-launch-test.mjs src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk --report launch-report-android.json
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: rocky-android
+          path: apps/tauri/src-tauri/gen/android/app/build/outputs/apk/universal/debug/*.apk
+          retention-days: 7
+          if-no-files-found: error
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: launch-test-report-android
+          path: apps/tauri/launch-report-android.json
+          retention-days: 7
+          if-no-files-found: ignore

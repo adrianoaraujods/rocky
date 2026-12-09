@@ -16,7 +16,7 @@ if (!root) throw new Error("#root element is missing from index.html")
 // packages come from Typst Universe, and font families the bundled fonts
 // lack come from the system's fonts. Vault files arrive with vaults (M1).
 const readPackage = createPackageReader({ cache: browserPackageCache() })
-const engine = createWebEngine({
+const webEngine = createWebEngine({
   readFile: async (request) => {
     switch (request.kind) {
       case "package":
@@ -29,13 +29,18 @@ const engine = createWebEngine({
   },
 })
 
+// Under a launch test, every compile the app asks for is timed.
+const launchTest = window.rockyLaunchTest
+  ? await import("./launch-test.ts")
+  : undefined
+const timed = launchTest?.timeCompiles(webEngine)
+const engine = timed ?? webEngine
+
 createRoot(root).render(
   <StrictMode>
     <App engine={engine} />
   </StrictMode>,
 )
 
-if (window.rockyLaunchTest) {
-  const { runLaunchTest } = await import("./launch-test.ts")
-  void runLaunchTest(engine, window.rockyLaunchTest)
-}
+if (launchTest && timed && window.rockyLaunchTest)
+  void launchTest.runLaunchTest(timed, window.rockyLaunchTest)
