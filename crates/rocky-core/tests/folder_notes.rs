@@ -55,4 +55,22 @@ async_test! {
             ]
         );
     }
+
+    async fn renaming_a_folder_renames_its_folder_note() {
+        let files = storage(&[
+            ("Projects/Projects.typ", "= Projects"),
+            ("Projects/Rocky.typ", "= Rocky"),
+        ]);
+        let mut vault = Vault::open(files.clone()).await.unwrap();
+
+        let renamed = vault.rename(&path("Projects"), "Work").await.unwrap();
+
+        assert_eq!(renamed, path("Work"));
+        assert_eq!(vault.read_note(&path("Work/Work.typ")).await.unwrap(), "= Projects");
+        let reopened = Vault::open(files).await.unwrap();
+        assert_eq!(
+            outline(&reopened.tree()),
+            ["Work/ -> Work/Work.typ", "  Rocky.typ"]
+        );
+    }
 }
