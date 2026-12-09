@@ -6,6 +6,7 @@
 mod commands;
 pub mod fonts;
 mod launch_test;
+mod properties;
 mod recent;
 mod vault;
 
@@ -47,6 +48,11 @@ pub fn run() {
             vault::vault_tree,
             vault::read_note,
             vault::write_note,
+            vault::create_note,
+            vault::create_folder,
+            vault::rename,
+            properties::read_properties,
+            properties::write_properties,
             vault::recent_vaults,
             vault::pick_vault_folder,
         ])

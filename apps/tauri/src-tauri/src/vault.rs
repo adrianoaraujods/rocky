@@ -51,7 +51,10 @@ impl From<rocky_core::Error> for CommandError {
             Error::InvalidPath(_) => "InvalidPath",
             Error::NotFound(_) => "NotFound",
             Error::NotANote(_) => "NotANote",
+            Error::InvalidProperties(_) => "InvalidProperties",
             Error::Storage(_) => "Storage",
+            Error::InvalidName { .. } => "InvalidName",
+            Error::AlreadyExists(_) => "AlreadyExists",
         };
         Self::new(code, error.to_string())
     }
@@ -110,6 +113,49 @@ pub async fn write_note(
     Ok(vault.write_note(&VaultPath::new(&path)?, &text).await?)
 }
 
+/// Creates an empty note named `name` (without `.typ`) in `folder`;
+/// resolves to its path.
+#[tauri::command]
+pub async fn create_note(
+    open: tauri::State<'_, OpenVault>,
+    folder: String,
+    name: String,
+) -> Result<String> {
+    let mut vault = open.0.lock().await;
+    let vault = vault.as_mut().ok_or_else(no_vault)?;
+    let path = vault.create_note(&VaultPath::new(&folder)?, &name).await?;
+    Ok(path.as_str().to_owned())
+}
+
+/// Creates an empty folder named `name` in `folder`; resolves to its path.
+#[tauri::command]
+pub async fn create_folder(
+    open: tauri::State<'_, OpenVault>,
+    folder: String,
+    name: String,
+) -> Result<String> {
+    let mut vault = open.0.lock().await;
+    let vault = vault.as_mut().ok_or_else(no_vault)?;
+    let path = vault
+        .create_folder(&VaultPath::new(&folder)?, &name)
+        .await?;
+    Ok(path.as_str().to_owned())
+}
+
+/// Renames the note or folder at `path` to `name` (a note name, without
+/// `.typ`, for a note); resolves to its new path.
+#[tauri::command]
+pub async fn rename(
+    open: tauri::State<'_, OpenVault>,
+    path: String,
+    name: String,
+) -> Result<String> {
+    let mut vault = open.0.lock().await;
+    let vault = vault.as_mut().ok_or_else(no_vault)?;
+    let renamed = vault.rename(&VaultPath::new(&path)?, &name).await?;
+    Ok(renamed.as_str().to_owned())
+}
+
 /// The recently opened vaults, most recent first.
 #[tauri::command]
 pub fn recent_vaults(recent: tauri::State<'_, RecentVaults>) -> Vec<VaultRef> {
@@ -161,4 +207,37 @@ fn opened(vault: &Option<Vault<FolderStorage>>) -> Result<&Vault<FolderStorage>>
 
 fn no_vault() -> CommandError {
     CommandError::new("NoVault", "No vault is open")
+}
+
+#[cfg(test)]
+mod tests {
+    use rocky_core::{Error, NameProblem, VaultPath};
+
+    use super::CommandError;
+
+    fn code(error: Error) -> &'static str {
+        CommandError::from(error).code
+    }
+
+    #[test]
+    fn every_core_error_reaches_the_webview_as_its_client_code() {
+        let path = VaultPath::new("Ideas.typ").unwrap();
+        assert_eq!(code(Error::InvalidPath("/".into())), "InvalidPath");
+        assert_eq!(code(Error::NotFound(path.clone())), "NotFound");
+        assert_eq!(code(Error::NotANote(path.clone())), "NotANote");
+        assert_eq!(
+            code(Error::InvalidProperties("x".into())),
+            "InvalidProperties"
+        );
+        assert_eq!(code(Error::Storage("x".into())), "Storage");
+        let problem = NameProblem::of("a/b").unwrap();
+        assert_eq!(
+            code(Error::InvalidName {
+                name: "a/b".into(),
+                problem
+            }),
+            "InvalidName"
+        );
+        assert_eq!(code(Error::AlreadyExists(path)), "AlreadyExists");
+    }
 }

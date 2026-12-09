@@ -171,8 +171,8 @@ async function checkSystemFont(engine: Engine, family: string) {
 
 /**
  * Opens `folder` as a vault through the native core (the Tauri commands
- * transport), reads its note and saves an edit; the driver then checks the
- * file on disk.
+ * transport), reads its note and saves an edit (the driver then checks the
+ * file on disk), then creates, renames and titles a note in it.
  */
 async function checkVault(client: Client, folder: string) {
   await client.openVault({ kind: "folder", path: folder })
@@ -181,14 +181,27 @@ async function checkVault(client: Client, folder: string) {
   const text = await client.readNote("Ideas.typ")
   await client.writeNote("Ideas.typ", `${text}\n${SAVED_LINE}\n`)
   const recent = await client.recentVaults()
+  // Create, rename and properties go through the native commands too.
+  const newFolder = await client.createFolder("", "Launch test")
+  const created = await client.createNote(newFolder, "Draft")
+  const renamed = await client.rename(created, "Final")
+  const withTitle = await client.writeProperties("= Final\n", [
+    { key: "title", value: "Launch test" },
+  ])
+  await client.writeNote(renamed, withTitle)
+  const { title } = await client.readProperties(await client.readNote(renamed))
   return {
     ok:
       notes.includes("Ideas.typ") &&
       text === "= Ideas\n" &&
       (await client.readNote("Ideas.typ")).includes(SAVED_LINE) &&
-      recent.length === 1,
+      recent.length === 1 &&
+      renamed === "Launch test/Final.typ" &&
+      title === "Launch test",
     notes,
     recent: recent.length,
+    renamed,
+    title,
   }
 }
 

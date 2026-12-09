@@ -24,7 +24,10 @@ const CODES: ReadonlySet<string> = new Set<ClientErrorCode>([
   "NotFound",
   "NotANote",
   "InvalidPath",
+  "InvalidProperties",
   "Storage",
+  "InvalidName",
+  "AlreadyExists",
 ])
 
 export function createTauriClient(invoke: Invoke = tauriInvoke): Client {
@@ -47,6 +50,12 @@ export function createTauriClient(invoke: Invoke = tauriInvoke): Client {
     tree: () => call("vault_tree"),
     readNote: (path) => call("read_note", { path }),
     writeNote: (path, text) => call("write_note", { path, text }),
+    createNote: (folder, name) => call("create_note", { folder, name }),
+    createFolder: (folder, name) => call("create_folder", { folder, name }),
+    rename: (path, name) => call("rename", { path, name }),
+    readProperties: (text) => call("read_properties", { text }),
+    writeProperties: (text, properties) =>
+      call("write_properties", { text, properties }),
     recentVaults: () => call("recent_vaults"),
     dispose() {
       disposed = true
