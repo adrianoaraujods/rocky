@@ -28,6 +28,16 @@ export type AppProps = {
    * undefined when they cancel. Without one, the browser vault is offered.
    */
   pickVault?: () => Promise<VaultRef | undefined>
+  /**
+   * Offers the browser vault next to `pickVault` too (the web in Chromium,
+   * where a folder can be picked but browser storage stays on offer).
+   */
+  offerBrowserVault?: boolean
+}
+
+/** Where the folder note of `folder` is: `X/X.typ` for folder `X`. */
+function folderNote(folder: string): string {
+  return `${folder}/${folder.split("/").pop()}.typ`
 }
 
 /** The Rocky app shell, shared by every entry point (web, Tauri). */
@@ -36,6 +46,7 @@ export function App({
   engine,
   client,
   pickVault,
+  offerBrowserVault,
 }: AppProps) {
   const { theme, toggleTheme } = useTheme(initialTheme)
   const [note, setNote] = useState<OpenedNote>()
@@ -46,7 +57,11 @@ export function App({
   async function followRename(from: string, to: string) {
     if (!client || !note) return
     if (note.path !== from && !note.path.startsWith(`${from}/`)) return
-    const path = to + note.path.slice(from.length)
+    // A folder's folder note is renamed with it (ADR-0022).
+    const path =
+      note.path === folderNote(from)
+        ? folderNote(to)
+        : to + note.path.slice(from.length)
     const name = (path.split("/").pop() ?? path).replace(/\.typ$/, "")
     setNote({ path, name, text: await client.readNote(path) })
   }
@@ -69,14 +84,14 @@ export function App({
           <VaultSidebar
             client={client}
             pickVault={pickVault}
+            offerBrowserVault={offerBrowserVault}
             onOpenNote={setNote}
             onBeforeRename={async () => saveNote.current?.()}
             onRenamed={(from, to) => void followRename(from, to)}
             onBeforeTrash={async () => saveNote.current?.()}
             onTrashed={(path) =>
               setNote((open) =>
-                open &&
-                (open.path === path || open.path.startsWith(`${path}/`))
+                open && (open.path === path || open.path.startsWith(`${path}/`))
                   ? undefined
                   : open,
               )

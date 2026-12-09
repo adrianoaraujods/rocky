@@ -135,9 +135,8 @@ export function directoryStorage(
     },
 
     async stat(path) {
-      // The vault root is the one path with no name; any other path under a
-      // missing folder is missing too.
       if (segments(path).length === 0) return { kind: "folder", size: 0 }
+      // Nothing is inside a folder that is missing (or is a file).
       const found = await parentOf(path)
       if (!found) return null
       try {

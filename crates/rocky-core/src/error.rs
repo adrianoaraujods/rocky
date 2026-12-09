@@ -19,6 +19,9 @@ pub enum Error {
     InvalidName { name: String, problem: NameProblem },
     /// Something already exists at this path.
     AlreadyExists(VaultPath),
+    /// Another note already has the note name `name`, and the workspace
+    /// settings block duplicate note names.
+    DuplicateName { name: String, existing: VaultPath },
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
@@ -35,6 +38,10 @@ impl fmt::Display for Error {
                 write!(f, "\"{name}\" can't be used as a name: {problem}")
             }
             Self::AlreadyExists(path) => write!(f, "\"{path}\" already exists"),
+            Self::DuplicateName { name, existing } => write!(
+                f,
+                "\"{name}\" is already the name of \"{existing}\"; this vault's settings require note names to be unique"
+            ),
         }
     }
 }

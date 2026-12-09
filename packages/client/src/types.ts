@@ -39,6 +39,25 @@ export interface Client {
    */
   rename(path: string, name: string): Promise<string>
 
+  /** The open vault's workspace settings (`.rocky/settings.json`). */
+  readSettings(): Promise<WorkspaceSettings>
+
+  /**
+   * Saves `settings` as the open vault's workspace settings and applies
+   * them at once (changed ignore patterns change the tree). Keys Rocky does
+   * not know are kept, so pass back what `readSettings` gave, changed.
+   */
+  writeSettings(settings: WorkspaceSettings): Promise<void>
+
+  /**
+   * Creates an empty note named `name` as a child of `parent`: a folder or
+   * any note (ADR-0025). A plain note `X.typ` first becomes the folder note
+   * `X/X.typ` and the child goes in `X/`; a folder note's child goes in its
+   * folder. Resolves to the new note and where the parent is now. Fails like
+   * `createNote`, moving nothing.
+   */
+  createChildNote(parent: string, name: string): Promise<ChildNote>
+
   /**
    * The properties in a note's `text` (ADR-0020): the YAML header at the top
    * of the note, inside a Typst block comment. Needs no open vault.
@@ -84,15 +103,18 @@ export interface Client {
 /**
  * Which vault to open. A browser vault lives in the browser's own storage
  * (OPFS), under its name; a folder vault is a folder on the device (desktop),
- * by its absolute path.
+ * by its absolute path; a picked vault is a folder the web user picked with
+ * the File System Access API (Chromium), by the id its handle is kept under
+ * in the browser, with the folder's name.
  */
 export type VaultRef =
   | { kind: "browser"; name: string }
   | { kind: "folder"; path: string }
+  | { kind: "picked"; id: string; name: string }
 
 /** What to call `vault` in the UI: its name, or its folder's name. */
 export function vaultName(vault: VaultRef): string {
-  if (vault.kind === "browser") return vault.name
+  if (vault.kind === "browser" || vault.kind === "picked") return vault.name
   return vault.path.split(/[/\\]/).findLast(Boolean) ?? vault.path
 }
 
@@ -108,6 +130,16 @@ export type TreeNode = {
    * outside Rocky); absent when the name is fine.
    */
   nameProblem?: string
+  /**
+   * A folder's folder note (ADR-0022), `Projects/Projects.typ`: opened when
+   * the folder is opened, and not listed in `children`.
+   */
+  folderNote?: string
+  /**
+   * The other notes with this note's name (ignoring case), so links to that
+   * name are ambiguous; absent when the name is unique.
+   */
+  sameName?: string[]
   /** Folders first, then files, each by name ignoring case. */
   children: TreeNode[]
 }
@@ -131,6 +163,35 @@ export type TrashEntry = {
   /** The path it was deleted from, and is restored to. */
   original: string
   kind: "folder" | "note" | "file"
+}
+
+/** A note made by `createChildNote`. */
+export type ChildNote = {
+  /** The new note. */
+  path: string
+  /** Where its parent is now (`X/X.typ` when it was the plain `X.typ`). */
+  parent: string
+}
+
+/**
+ * How strictly note names must be unique: `warn` allows a name in use
+ * elsewhere and flags the notes sharing it; `block` refuses it with
+ * `DuplicateName`.
+ */
+export type NameCollisions = "warn" | "block"
+
+/**
+ * The workspace settings: the open vault's preferences, stored in
+ * `.rocky/settings.json`. A new setting is a new key here and on
+ * `rocky_core::Settings`.
+ */
+export type WorkspaceSettings = {
+  /** Ignore patterns: globs kept out of the tree, beyond `.rocky/` and `.git/`. */
+  ignore: string[]
+  /** What creating or renaming a note to a name in use elsewhere does. */
+  noteNameCollisions: NameCollisions
+  /** Keys this version of Rocky does not know, kept as they are. */
+  [key: string]: unknown
 }
 
 /** A property's value: any YAML value. Mappings keep their order. */
@@ -180,8 +241,15 @@ export type ClientErrorCode =
   | "InvalidName"
   /** Something with that name already exists. */
   | "AlreadyExists"
+  /**
+   * Another note has that note name and the workspace settings require
+   * note names to be unique.
+   */
+  | "DuplicateName"
   /** The properties cannot be written into the note. */
   | "InvalidProperties"
+  /** The user did not let Rocky reach the vault's folder. */
+  | "PermissionDenied"
   /** The storage behind the vault failed. */
   | "Storage"
   /** Anything else, such as a disposed client. */

@@ -46,9 +46,9 @@ test("deleted notes, files and folders go to the vault's trash and are restored 
   // A folder goes with everything in it.
   await tree.getByRole("button", { name: "Delete Projects" }).click()
   await expect(tree.getByText("Projects", { exact: true })).toHaveCount(0)
-  expect(await readBrowserVault(page, ".rocky/trash/Projects (2)/plan.pdf")).toBe(
-    "%PDF",
-  )
+  expect(
+    await readBrowserVault(page, ".rocky/trash/Projects (2)/plan.pdf"),
+  ).toBe("%PDF")
 
   // The Trash view lists both, by the path each was deleted from.
   await tree.getByRole("button", { name: "Trash", exact: true }).click()
@@ -57,7 +57,9 @@ test("deleted notes, files and folders go to the vault's trash and are restored 
   await expect(trash).toContainText("Projects/Rocky.typ")
 
   // Restoring puts each back at its original path.
-  await trash.getByRole("button", { name: "Restore Projects", exact: true }).click()
+  await trash
+    .getByRole("button", { name: "Restore Projects", exact: true })
+    .click()
   await trash
     .getByRole("button", { name: "Restore Projects/Rocky.typ", exact: true })
     .click()

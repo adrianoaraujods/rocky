@@ -69,15 +69,12 @@ export function TrashView({ client, onRestored, onClose }: TrashViewProps) {
       )}
       {trash?.system && (
         <p className="text-muted-foreground px-2 py-1 text-xs">
-          Files deleted here go to your system's trash. Restore them from
-          there.
+          Files deleted here go to your system's trash. Restore them from there.
         </p>
       )}
       {trash &&
         (trash.entries.length === 0 ? (
-          <p className="text-muted-foreground px-2 py-1">
-            The trash is empty.
-          </p>
+          <p className="text-muted-foreground px-2 py-1">The trash is empty.</p>
         ) : (
           <ul className="flex flex-col gap-0.5">
             {trash.entries.map((entry) => (
@@ -92,7 +89,10 @@ export function TrashView({ client, onRestored, onClose }: TrashViewProps) {
                 ) : (
                   <FileIcon className="size-4 shrink-0" aria-hidden />
                 )}
-                <span className="min-w-0 flex-1 truncate" title={entry.original}>
+                <span
+                  className="min-w-0 flex-1 truncate"
+                  title={entry.original}
+                >
                   {entry.original}
                 </span>
                 <Button

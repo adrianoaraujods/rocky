@@ -13,6 +13,7 @@
 //!   listed and restored through [`Vault`].
 //! - [`NoteHeader`] and [`Properties`] read and write a note's properties
 //!   (ADR-0020).
+//! - [`Settings`] are the workspace settings, in `.rocky/settings.json`.
 
 mod error;
 #[cfg(not(target_arch = "wasm32"))]
@@ -22,6 +23,7 @@ mod memory;
 mod name;
 mod path;
 mod properties;
+mod settings;
 mod storage;
 mod trash;
 mod tree;
@@ -36,7 +38,8 @@ pub use path::VaultPath;
 pub use properties::{
     NoteHeader, Properties, PropertiesError, RESERVED_PROPERTIES, Value, is_reserved,
 };
+pub use settings::{NameCollisions, Settings};
 pub use storage::{DirEntry, EntryKind, Stat, Storage, Watch};
 pub use trash::TrashEntry;
 pub use tree::{NodeKind, TreeNode};
-pub use vault::Vault;
+pub use vault::{ChildNote, Vault};

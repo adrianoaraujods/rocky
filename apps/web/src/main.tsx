@@ -1,7 +1,7 @@
 import "@rocky/ui/globals.css"
 
 import { App } from "@rocky/app"
-import { createWebClient } from "@rocky/client/web"
+import { createWebClient, webFolderPicker } from "@rocky/client/web"
 import { createPackageReader } from "@rocky/engine"
 import { browserPackageCache, createWebEngine } from "@rocky/engine/web"
 import { StrictMode } from "react"
@@ -21,11 +21,19 @@ const engine = createWebEngine({
 })
 
 // The vault core (rocky-core as WASM) runs in its own Web Worker; browser
-// vaults live in OPFS (ADR-0016, ADR-0019).
+// vaults live in OPFS (ADR-0016, ADR-0019). Where the browser can pick a real
+// folder (Chromium), that is offered too; recent vaults and the picked
+// folders' handles are kept in IndexedDB.
 const client = createWebClient()
+const pickVault = webFolderPicker()
 
 createRoot(root).render(
   <StrictMode>
-    <App engine={engine} client={client} />
+    <App
+      engine={engine}
+      client={client}
+      pickVault={pickVault}
+      offerBrowserVault
+    />
   </StrictMode>,
 )
