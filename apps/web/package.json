@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@rocky/app": "workspace:*",
+    "@rocky/client": "workspace:*",
     "@rocky/engine": "workspace:*",
     "@rocky/ui": "workspace:*",
     "react": "19.3.1",

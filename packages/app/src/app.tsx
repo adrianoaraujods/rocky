@@ -1,10 +1,14 @@
+import type { Client } from "@rocky/client"
 import type { Engine } from "@rocky/engine"
 import { Button } from "@rocky/ui/components/button"
 import { MoonIcon, SunIcon } from "lucide-react"
+import { useState } from "react"
 
 import { NoteEditor } from "./note-editor.tsx"
 import sampleNote from "./sample-note.typ?raw"
 import { systemTheme, type Theme, useTheme } from "./theme.ts"
+import { VaultNote } from "./vault-note.tsx"
+import { type OpenedNote, VaultSidebar } from "./vault-sidebar.tsx"
 
 export type AppProps = {
   /** Theme to start in. Defaults to the OS preference. */
@@ -14,11 +18,21 @@ export type AppProps = {
    * Without one, no note is rendered.
    */
   engine?: Engine
+  /**
+   * The vault core, behind the transport each shell picks (the web app's
+   * runs in a Web Worker). Without one, only the sample note is shown.
+   */
+  client?: Client
 }
 
 /** The Rocky app shell, shared by every entry point (web, Tauri). */
-export function App({ initialTheme = systemTheme(), engine }: AppProps) {
+export function App({
+  initialTheme = systemTheme(),
+  engine,
+  client,
+}: AppProps) {
   const { theme, toggleTheme } = useTheme(initialTheme)
+  const [note, setNote] = useState<OpenedNote>()
   const nextTheme = theme === "dark" ? "light" : "dark"
 
   return (
@@ -34,17 +48,30 @@ export function App({ initialTheme = systemTheme(), engine }: AppProps) {
           {theme === "dark" ? <SunIcon /> : <MoonIcon />}
         </Button>
       </header>
-      <main className="flex-1">
-        {engine && (
-          <NoteEditor
-            engine={engine}
-            title="Welcome to Rocky"
-            path="Welcome.typ"
-            text={sampleNote}
-            theme={theme}
-          />
-        )}
-      </main>
+      <div className="flex flex-1">
+        {client && <VaultSidebar client={client} onOpenNote={setNote} />}
+        <main className="min-w-0 flex-1">
+          {engine && client && note ? (
+            <VaultNote
+              key={note.path}
+              client={client}
+              engine={engine}
+              note={note}
+              theme={theme}
+            />
+          ) : (
+            engine && (
+              <NoteEditor
+                engine={engine}
+                title="Welcome to Rocky"
+                path="Welcome.typ"
+                text={sampleNote}
+                theme={theme}
+              />
+            )
+          )}
+        </main>
+      </div>
     </div>
   )
 }

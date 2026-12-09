@@ -1,0 +1,39 @@
+/**
+ * Messages between the Worker transport's two sides: `createWorkerClient`
+ * (the app's side) and `serveVault` (the worker's side). Internal to this
+ * package.
+ */
+import type { ClientErrorCode, TreeNode, VaultRef } from "./types.ts"
+
+export type Calls = {
+  openVault: { args: [vault: VaultRef]; result: undefined }
+  tree: { args: []; result: TreeNode }
+  readNote: { args: [path: string]; result: string }
+  writeNote: { args: [path: string, text: string]; result: undefined }
+}
+
+export type Method = keyof Calls
+
+export type Request = {
+  [M in Method]: { id: number; method: M; args: Calls[M]["args"] }
+}[Method]
+
+export type Response =
+  | { id: number; ok: true; value: unknown }
+  | {
+      id: number
+      ok: false
+      error: { code: ClientErrorCode; message: string }
+    }
+
+/** The part of `MessagePort`, `Worker` and a worker's global both sides use. */
+export type Port = {
+  postMessage(message: unknown): void
+  addEventListener(
+    type: "message",
+    listener: (event: MessageEvent) => void,
+  ): void
+  start?(): void
+  close?(): void
+  terminate?(): void
+}

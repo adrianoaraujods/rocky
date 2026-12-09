@@ -2064,6 +2064,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "rocky-wasm"
+version = "0.0.0"
+dependencies = [
+ "js-sys",
+ "rocky-core",
+ "serde",
+ "serde-wasm-bindgen",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+]
+
+[[package]]
 name = "roman-numerals-rs"
 version = "3.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

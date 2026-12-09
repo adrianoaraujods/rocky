@@ -18,11 +18,12 @@ Single-context layout: one `CONTEXT.md` plus `docs/adr/` at the repo root. See `
 
 Run these before opening a PR; CI (`.github/workflows/ci.yml`) runs the same on every PR.
 
-- `pnpm install`, then `pnpm build` builds the workspace. It builds `rocky-engine` for `wasm32` into `packages/engine/wasm/` (gitignored), which `typecheck`, `test` and `test:e2e` also need. That takes the `wasm32-unknown-unknown` target (in `rust-toolchain.toml`) and `wasm-bindgen-cli` at the exact `wasm-bindgen` version in `Cargo.lock` (`cargo install --locked wasm-bindgen-cli --version 0.2.130`).
+- `pnpm install`, then `pnpm build` builds the workspace. It builds `rocky-engine` for `wasm32` into `packages/engine/wasm/` and `rocky-wasm` (the vault core for the web) into `packages/client/wasm/` (both gitignored), which `typecheck`, `test` and `test:e2e` also need. That takes the `wasm32-unknown-unknown` target (in `rust-toolchain.toml`) and `wasm-bindgen-cli` at the exact `wasm-bindgen` version in `Cargo.lock` (`cargo install --locked wasm-bindgen-cli --version 0.2.130`).
 - `pnpm lint`: Oxlint with `@shadcn/lint`, the only TS linter. Fix every error. It also enforces that `packages/app` and `packages/ui` never import Tauri or touch browser storage.
 - `pnpm format` / `pnpm format:check`: Biome, formatter only (its linter is off).
 - `pnpm typecheck` and `pnpm test` (Vitest).
 - `pnpm test:e2e`: Playwright against the web build in Chromium and Firefox (`pnpm --filter @rocky/web exec playwright install chromium firefox` once).
 - `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`.
+- `cargo test -p rocky-core --target wasm32-unknown-unknown`: the `rocky-core` suite again on `wasm32`, under `wasm-bindgen-test` in Node (`.cargo/config.toml` sets `wasm-bindgen-test-runner`, which ships with `wasm-bindgen-cli`).
 
 Versions are pinned exactly (npm packages, `rust-toolchain.toml`, `.node-version`); upgrades are deliberate commits.
