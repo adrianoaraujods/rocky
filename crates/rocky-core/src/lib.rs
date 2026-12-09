@@ -9,6 +9,8 @@
 //!   device); `rocky-wasm` adds a JS-backed one (OPFS and the File System
 //!   Access API).
 //! - [`VaultPath`] names a file or folder inside a vault.
+//! - [`TrashEntry`] is a file in the vault's fallback trash (ADR-0019),
+//!   listed and restored through [`Vault`].
 //! - [`NoteHeader`] and [`Properties`] read and write a note's properties
 //!   (ADR-0020).
 
@@ -21,6 +23,7 @@ mod name;
 mod path;
 mod properties;
 mod storage;
+mod trash;
 mod tree;
 mod vault;
 
@@ -34,5 +37,6 @@ pub use properties::{
     NoteHeader, Properties, PropertiesError, RESERVED_PROPERTIES, Value, is_reserved,
 };
 pub use storage::{DirEntry, EntryKind, Stat, Storage, Watch};
+pub use trash::TrashEntry;
 pub use tree::{NodeKind, TreeNode};
 pub use vault::Vault;
