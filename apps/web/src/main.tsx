@@ -1,6 +1,7 @@
 import "@rocky/ui/globals.css"
 
 import { App } from "@rocky/app"
+import { createWebClient } from "@rocky/client/web"
 import { createPackageReader } from "@rocky/engine"
 import { browserPackageCache, createWebEngine } from "@rocky/engine/web"
 import { StrictMode } from "react"
@@ -12,16 +13,19 @@ if (!root) throw new Error("#root element is missing from index.html")
 // The Typst engine runs in a Web Worker on every platform (ADR-0015). It asks
 // this shell for files a note needs: `@preview` packages are downloaded from
 // Typst Universe once and kept in Cache Storage. Vault files (`#import`,
-// `#include`, `#image`) come through the client interface once vaults exist
-// (M1); until then there are none.
+// `#include`, `#image`) will come through the client interface.
 const readPackage = createPackageReader({ cache: browserPackageCache() })
 const engine = createWebEngine({
   readFile: async (request) =>
     request.kind === "package" ? readPackage(request.spec) : null,
 })
 
+// The vault core (rocky-core as WASM) runs in its own Web Worker; browser
+// vaults live in OPFS (ADR-0016, ADR-0019).
+const client = createWebClient()
+
 createRoot(root).render(
   <StrictMode>
-    <App engine={engine} />
+    <App engine={engine} client={client} />
   </StrictMode>,
 )

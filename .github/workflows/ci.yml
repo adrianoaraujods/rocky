@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   wasm:
-    name: Build rocky-engine for wasm32
+    name: wasm32 builds (rocky-engine, rocky-wasm) and rocky-core tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
@@ -31,11 +31,21 @@ jobs:
         with:
           node-version-file: .node-version
       - name: cargo build --target wasm32-unknown-unknown, then wasm-bindgen
-        run: node packages/engine/scripts/build-wasm.mjs
+        run: |
+          node packages/engine/scripts/build-wasm.mjs
+          node packages/client/scripts/build-wasm.mjs
+      - name: rocky-core tests on wasm32 (wasm-bindgen-test, in Node)
+        run: cargo test --package rocky-core --target wasm32-unknown-unknown --locked
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: rocky-engine-wasm
           path: packages/engine/wasm/
+          retention-days: 1
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: rocky-wasm
+          path: packages/client/wasm/
           retention-days: 1
           if-no-files-found: error
 
@@ -45,12 +55,17 @@ jobs:
     runs-on: ubuntu-latest
     env:
       ROCKY_ENGINE_WASM_PREBUILT: "1"
+      ROCKY_CLIENT_WASM_PREBUILT: "1"
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: actions/download-artifact@v8.0.2
         with:
           name: rocky-engine-wasm
           path: packages/engine/wasm/
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: rocky-wasm
+          path: packages/client/wasm/
       - uses: pnpm/action-setup@v6.1.1
       - uses: actions/setup-node@v7.2.0
         with:
@@ -87,12 +102,17 @@ jobs:
     runs-on: ubuntu-latest
     env:
       ROCKY_ENGINE_WASM_PREBUILT: "1"
+      ROCKY_CLIENT_WASM_PREBUILT: "1"
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: actions/download-artifact@v8.0.2
         with:
           name: rocky-engine-wasm
           path: packages/engine/wasm/
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: rocky-wasm
+          path: packages/client/wasm/
       - uses: pnpm/action-setup@v6.1.1
       - uses: actions/setup-node@v7.2.0
         with:

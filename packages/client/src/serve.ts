@@ -1,0 +1,93 @@
+/**
+ * The Worker transport, worker side: owns `rocky-core` (as `rocky-wasm`) and
+ * the open vault, and answers `createWorkerClient`'s calls. Runs in the Web
+ * Worker (see `worker.ts`), or on a `MessagePort` in tests.
+ */
+import type * as Wasm from "../wasm/rocky_wasm.js"
+import type { Port, Request, Response } from "./protocol.ts"
+import type { StorageBackend } from "./storage.ts"
+import {
+  ClientError,
+  type ClientErrorCode,
+  type TreeNode,
+  type VaultRef,
+} from "./types.ts"
+
+export type ServeOptions = {
+  /** Loads `rocky-wasm`; runs once, on the first call. */
+  load: () => Promise<Pick<typeof Wasm, "Vault">>
+  /** The storage behind `vault`. Throws a `ClientError` to refuse it. */
+  openStorage: (vault: VaultRef) => Promise<StorageBackend>
+}
+
+const CODES: ReadonlySet<string> = new Set<ClientErrorCode>([
+  "NoVault",
+  "NotFound",
+  "NotANote",
+  "InvalidPath",
+  "Storage",
+])
+
+/**
+ * Answers client calls arriving on `port`, one at a time, in order (the
+ * vault never sees overlapping calls).
+ */
+export function serveVault(port: Port, options: ServeOptions): void {
+  let wasm: Promise<Pick<typeof Wasm, "Vault">> | undefined
+  let vault: Wasm.Vault | undefined
+  let queue: Promise<unknown> = Promise.resolve()
+
+  const open = (): Wasm.Vault => {
+    if (!vault) throw new ClientError("NoVault", "No vault is open")
+    return vault
+  }
+
+  const handle = async (request: Request): Promise<unknown> => {
+    switch (request.method) {
+      case "openVault": {
+        wasm ??= options.load()
+        const { Vault } = await wasm
+        const storage = await options.openStorage(...request.args)
+        const opened = await Vault.open(storage)
+        vault?.free()
+        vault = opened
+        return undefined
+      }
+      case "tree":
+        return open().tree() as TreeNode
+      case "readNote":
+        return open().readNote(...request.args)
+      case "writeNote":
+        return open().writeNote(...request.args)
+    }
+  }
+
+  port.addEventListener("message", (event: MessageEvent<Request>) => {
+    const request = event.data
+    queue = queue.then(async () => {
+      let response: Response
+      try {
+        response = { id: request.id, ok: true, value: await handle(request) }
+      } catch (error) {
+        response = { id: request.id, ok: false, error: describe(error) }
+      }
+      port.postMessage(response)
+    })
+  })
+  port.start?.()
+}
+
+function describe(error: unknown): {
+  code: ClientErrorCode
+  message: string
+} {
+  if (error instanceof ClientError)
+    return { code: error.code, message: error.message }
+  if (error instanceof Error)
+    return {
+      // rocky-wasm names its errors after rocky_core::Error's variants.
+      code: CODES.has(error.name) ? (error.name as ClientErrorCode) : "Unknown",
+      message: error.message,
+    }
+  return { code: "Unknown", message: String(error) }
+}

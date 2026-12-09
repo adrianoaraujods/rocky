@@ -1,0 +1,60 @@
+import type { Calls, Method, Port, Response } from "./protocol.ts"
+import { type Client, ClientError } from "./types.ts"
+
+/**
+ * The Worker transport, app side: a `Client` whose calls run in the vault
+ * served on the other end of `port` (a Web Worker running this package's
+ * worker, or a `MessagePort` in tests).
+ */
+export function createWorkerClient(port: Port): Client {
+  let nextId = 0
+  let disposed = false
+  const pending = new Map<
+    number,
+    { resolve: (value: unknown) => void; reject: (error: Error) => void }
+  >()
+
+  port.addEventListener("message", (event: MessageEvent<Response>) => {
+    const response = event.data
+    const waiting = pending.get(response.id)
+    if (!waiting) return
+    pending.delete(response.id)
+    if (response.ok) waiting.resolve(response.value)
+    else
+      waiting.reject(
+        new ClientError(response.error.code, response.error.message),
+      )
+  })
+  port.start?.()
+
+  function call<M extends Method>(
+    method: M,
+    ...args: Calls[M]["args"]
+  ): Promise<Calls[M]["result"]> {
+    if (disposed)
+      return Promise.reject(
+        new ClientError("Unknown", "The client was disposed"),
+      )
+    const id = nextId++
+    return new Promise((resolve, reject) => {
+      pending.set(id, { resolve: resolve as (value: unknown) => void, reject })
+      port.postMessage({ id, method, args })
+    })
+  }
+
+  return {
+    openVault: (vault) => call("openVault", vault),
+    tree: () => call("tree"),
+    readNote: (path) => call("readNote", path),
+    writeNote: (path, text) => call("writeNote", path, text),
+    dispose() {
+      if (disposed) return
+      disposed = true
+      for (const { reject } of pending.values())
+        reject(new ClientError("Unknown", "The client was disposed"))
+      pending.clear()
+      port.terminate?.()
+      port.close?.()
+    },
+  }
+}

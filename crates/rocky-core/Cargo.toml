@@ -8,5 +8,19 @@ license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 
+[dependencies]
+glob = "=0.3.4"
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.154"
+
+# One suite runs natively and on wasm32 (spec #38, Testing Decisions): the
+# same async tests, driven by pollster natively and by wasm-bindgen-test (in
+# Node) on wasm32. `.cargo/config.toml` sets the wasm32 test runner.
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+pollster = "=1.0.3"
+
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = "=0.3.80"
+
 [lints]
 workspace = true

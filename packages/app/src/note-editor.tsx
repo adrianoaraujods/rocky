@@ -26,6 +26,8 @@ export type NoteEditorProps = {
   /** The note's text when the editor opens. */
   text: string
   theme: Theme
+  /** Called with the whole text after every edit. */
+  onChange?: (text: string) => void
 }
 
 /** The mode of the editor that owns the note's text, per view mode. */
@@ -47,10 +49,16 @@ export function NoteEditor({
   path,
   text,
   theme,
+  onChange,
 }: NoteEditorProps) {
   const note = useRef<HTMLElement>(null)
   const host = useRef<HTMLDivElement>(null)
   const previewHost = useRef<HTMLDivElement>(null)
+  // Read at edit time, so a new callback never reopens the editor.
+  const changed = useRef(onChange)
+  useEffect(() => {
+    changed.current = onChange
+  }, [onChange])
   const view = useRef<EditorView | null>(null)
   const preview = useRef<EditorView | null>(null)
   const [mode, setMode] = useState<ViewMode>("live")
@@ -102,6 +110,9 @@ export function NoteEditor({
           onError: (cause) => setError(String(cause)),
         }),
         EditorView.contentAttributes.of({ "aria-label": `${title} source` }),
+        EditorView.updateListener.of((update) => {
+          if (update.docChanged) changed.current?.(update.state.doc.toString())
+        }),
       ],
       dispatchTransactions(transactions, target) {
         target.update(transactions)
