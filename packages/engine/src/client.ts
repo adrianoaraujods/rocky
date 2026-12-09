@@ -92,6 +92,10 @@ export function createEngine(port: Port, options: EngineOptions = {}): Engine {
       return { frames, defs, diagnostics }
     },
 
+    highlight: (note) => call("highlight", note),
+    complete: (at) => call("complete", at),
+    hover: (at) => call("hover", at),
+
     async configure(config) {
       await call("configure", config)
     },

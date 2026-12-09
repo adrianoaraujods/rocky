@@ -85,10 +85,89 @@ export type EngineOptions = {
   readFile?: FileReader
 }
 
+/** A note's current text, for the language-help calls. */
+export type NoteText = {
+  /** Vault-relative path of the note. */
+  path: string
+  /** The note's full source text, as the editor has it now. */
+  text: string
+}
+
+/**
+ * A highlighted piece of a note's source. `tag` is a space-separated list of
+ * CSS classes, such as `typ-func` or `typ-heading typ-heading-level-2`. Whole
+ * code expressions (`typ-code`) and equations (`typ-equation`) are tagged as
+ * well, around the tokens inside them.
+ */
+export type Highlight = {
+  /** UTF-16 range in the note's text. */
+  from: number
+  to: number
+  tag: string
+}
+
+/** A position in a note, for completion and hover. */
+export type NotePosition = NoteText & {
+  /** UTF-16 offset of the cursor. */
+  pos: number
+}
+
+export type CompletionKind =
+  | "syntax"
+  | "func"
+  | "type"
+  | "param"
+  | "constant"
+  | "path"
+  | "package"
+  | "label"
+  | "font"
+  | "symbol"
+
+export type CompletionOption = {
+  label: string
+  kind: CompletionKind
+  /**
+   * Text to insert instead of the label. It can hold snippet fields such as
+   * `${}` or `${size}` where the user types next.
+   */
+  apply?: string
+  /** One-line documentation. */
+  detail?: string
+}
+
+export type Completions = {
+  /** Where the completed word starts: the options replace `from`..`pos`. */
+  from: number
+  options: CompletionOption[]
+}
+
+/** Documentation for the code under a position. */
+export type HoverDoc =
+  /** Prose, with inline code between backticks. */
+  | { kind: "text"; text: string }
+  /** A value, as syntax-highlighted HTML (`<code>` with tagged spans). */
+  | { kind: "code"; html: string }
+
 /** The Typst engine, running in a Web Worker. Every call is asynchronous. */
 export type Engine = {
   /** Compiles a note into frames, fetching other files it needs first. */
   compile(note: NoteInput): Promise<CompileResult>
+  /** Tags a note's syntax for highlighting. */
+  highlight(note: NoteText): Promise<Highlight[]>
+  /**
+   * Completions at a position: functions, their parameters, variables and
+   * more. `explicit` is true when the user asked for them (Ctrl+Space);
+   * otherwise fewer places offer completions. `null` when there are none.
+   */
+  complete(
+    at: NotePosition & { explicit: boolean },
+  ): Promise<Completions | null>
+  /**
+   * Documentation for what is at a position. `side` says which character the
+   * pointer is over: `-1` the one before `pos`, `1` the one after.
+   */
+  hover(at: NotePosition & { side: -1 | 1 }): Promise<HoverDoc | null>
   /** Changes the theme or line height. Later compiles use it. */
   configure(config: Partial<EngineConfig>): Promise<void>
   /** Stops the worker. Pending calls reject. */

@@ -15,6 +15,9 @@ export type { Port } from "./protocol.ts"
 export { darkTheme, type EngineTheme, lightTheme } from "./theme.ts"
 export type {
   CompileResult,
+  CompletionKind,
+  CompletionOption,
+  Completions,
   Diagnostic,
   Engine,
   EngineConfig,
@@ -22,5 +25,9 @@ export type {
   FileReader,
   FileRequest,
   Frame,
+  Highlight,
+  HoverDoc,
   NoteInput,
+  NotePosition,
+  NoteText,
 } from "./types.ts"

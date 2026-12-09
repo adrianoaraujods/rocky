@@ -6,7 +6,12 @@
 import type * as Wasm from "../wasm/rocky_engine.js"
 import type { Calls, Port, ProvidedFile, Request } from "./protocol.ts"
 import { type EngineTheme, themeColorOrder } from "./theme.ts"
-import type { CompileResult, EngineConfig, FileRequest } from "./types.ts"
+import type {
+  CompileResult,
+  EngineConfig,
+  FileRequest,
+  Highlight,
+} from "./types.ts"
 
 /** The parts of the generated WASM bindings the engine uses. */
 export type EngineModule = Pick<
@@ -38,11 +43,7 @@ class EngineHost {
     width,
     knownFrames,
   }: Calls["compile"]["args"]): Calls["compile"]["result"] {
-    let note = this.notes.get(path)
-    if (!note) {
-      note = { id: this.state.createSourceId(path), width: Number.NaN }
-      this.notes.set(path, note)
-    }
+    const note = this.note(path)
     if (note.width !== width) {
       this.state.resize(note.id, width, null)
       note.width = width
@@ -87,6 +88,54 @@ class EngineHost {
     }
   }
 
+  highlight({ path, text }: Calls["highlight"]["args"]): Highlight[] {
+    const { id } = this.note(path)
+    const tokens: Highlight[] = this.state
+      .highlight(id, text)
+      .map(({ range, tag }) => ({ from: range.start, to: range.end, tag }))
+    // The highlight pass parsed the text; these walks reuse its tree.
+    for (const { from, to } of this.state.extractCodeSpans(id, text))
+      tokens.push({ from, to, tag: "typ-code" })
+    for (const { from, to } of this.state.extractEquations(id, text))
+      tokens.push({ from, to, tag: "typ-equation" })
+    return tokens
+  }
+
+  complete({
+    path,
+    text,
+    pos,
+    explicit,
+  }: Calls["complete"]["args"]): Calls["complete"]["result"] {
+    const id = this.sync(path, text)
+    const result = this.state.autocomplete(id, pos, explicit)
+    if (!result || result.completions.length === 0) return null
+    return {
+      from: result.offset,
+      options: result.completions.map(({ type, label, apply, detail }) => ({
+        label,
+        kind: type,
+        ...(apply ? { apply } : {}),
+        ...(detail ? { detail } : {}),
+      })),
+    }
+  }
+
+  hover({
+    path,
+    text,
+    pos,
+    side,
+  }: Calls["hover"]["args"]): Calls["hover"]["result"] {
+    const id = this.sync(path, text)
+    const tooltip = this.state.hover(id, pos, side)
+    if (!tooltip) return null
+    // A value comes back as highlighted HTML; everything else is prose.
+    return tooltip.startsWith("<code>")
+      ? { kind: "code", html: tooltip }
+      : { kind: "text", text: tooltip }
+  }
+
   configure({ theme, lineHeightRatio }: Partial<EngineConfig>): void {
     if (theme) this.state.setTheme(this.themeColors(theme))
     if (lineHeightRatio !== undefined)
@@ -111,6 +160,27 @@ class EngineHost {
           break
       }
     }
+  }
+
+  /** The engine's id for a note, created on first use. */
+  private note(path: string): { id: Wasm.FileId; width: number } {
+    let note = this.notes.get(path)
+    if (!note) {
+      note = { id: this.state.createSourceId(path), width: Number.NaN }
+      this.notes.set(path, note)
+    }
+    return note
+  }
+
+  /**
+   * Brings the engine's copy of a note up to `text` without rendering, so
+   * completion and hover answer for what the user typed, not the last
+   * compile.
+   */
+  private sync(path: string, text: string): Wasm.FileId {
+    const { id } = this.note(path)
+    this.state.syncSource(id, text, "")
+    return id
   }
 
   private themeColors(theme: EngineTheme): Wasm.ThemeColors {
@@ -161,6 +231,12 @@ export function serveEngine(
     switch (request.method) {
       case "compile":
         return engine.compile(request.args)
+      case "highlight":
+        return engine.highlight(request.args)
+      case "complete":
+        return engine.complete(request.args)
+      case "hover":
+        return engine.hover(request.args)
       case "configure":
         return engine.configure(request.args)
       case "provide":
