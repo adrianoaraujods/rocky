@@ -21,6 +21,7 @@ import {
 } from "@codemirror/view"
 import type { Engine } from "@rocky/engine"
 
+import { showDiagnostics } from "./diagnostics.ts"
 import {
   frameActiveDecorations,
   frameIsInactive,
@@ -84,6 +85,17 @@ const previewField = StateField.define<Preview>({
       : { frames, focused, lineHeights }
   },
 })
+
+/** True when `pos` is inside a block shown as its rendered frame. */
+export function isRendered(state: EditorState, pos: number): boolean {
+  const { frames, focused } = state.field(previewField)
+  return frames.some(
+    (frame) =>
+      frame.from <= pos &&
+      pos <= frame.to &&
+      frameIsInactive(state, focused, frame.from, frame.to),
+  )
+}
 
 /** Frames that do not touch any selection, so they are drawn as widgets. */
 function openFrames(state: EditorState): RenderedFrame[] {
@@ -269,7 +281,10 @@ function compiler({ engine, path, onError }: LivePreviewOptions) {
           })
           this.svgs = svgs
           this.defs.install(result.defs)
-          this.view.dispatch({ effects: setFrames.of(frames) })
+          this.view.dispatch(
+            { effects: setFrames.of(frames) },
+            showDiagnostics(this.view.state, result.diagnostics),
+          )
         } catch (error) {
           if (!this.destroyed) (onError ?? console.error)(error)
         } finally {

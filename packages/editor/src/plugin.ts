@@ -5,8 +5,16 @@ import { type IndentContext, indentService } from "@codemirror/language"
 import type { Extension } from "@codemirror/state"
 import { EditorView, keymap } from "@codemirror/view"
 
+import { typstSyntaxHighlighting } from "./highlight.ts"
+import { typstHoverTooltip } from "./hover.ts"
+import { typstAutocomplete } from "./language.ts"
+import { typstLintGutter } from "./lint.ts"
 import { typstTheme } from "./theme.ts"
-import { type LivePreviewOptions, livePreviewFrames } from "./widgets.ts"
+import {
+  isRendered,
+  type LivePreviewOptions,
+  livePreviewFrames,
+} from "./widgets.ts"
 
 const bracketPairs: Record<string, string> = {
   "(": ")",
@@ -60,12 +68,32 @@ export const typstEditingExtensions: Extension = [
 export type { LivePreviewOptions }
 
 /**
- * Everything a note editor needs: live preview frames, Typst editing
- * behaviour, undo history, the default keymap and the editor theme.
+ * Typst language help: syntax highlighting, autocomplete, hover
+ * documentation, and compile diagnostics in the gutter (the diagnostics
+ * themselves arrive with each live preview compile).
+ */
+export function typstLanguageHelp({
+  engine,
+  path,
+  onError,
+}: LivePreviewOptions): Extension {
+  return [
+    typstSyntaxHighlighting(engine, path, onError ?? console.error),
+    typstAutocomplete(engine, path),
+    typstHoverTooltip(engine, path, isRendered),
+    typstLintGutter,
+  ]
+}
+
+/**
+ * Everything a note editor needs: live preview frames, Typst language help,
+ * Typst editing behaviour, undo history, the default keymap and the editor
+ * theme.
  */
 export function livePreview(options: LivePreviewOptions): Extension {
   return [
     livePreviewFrames(options),
+    typstLanguageHelp(options),
     typstEditingExtensions,
     history(),
     keymap.of([...defaultKeymap, ...historyKeymap]),
