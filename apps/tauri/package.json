@@ -1,0 +1,34 @@
+{
+  "name": "@rocky/tauri",
+  "version": "0.0.0",
+  "private": true,
+  "license": "AGPL-3.0-or-later",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "typecheck": "tsc --noEmit",
+    "tauri": "tauri",
+    "bundle": "tauri build --bundles appimage,deb",
+    "test:launch": "node scripts/launch-test.mjs"
+  },
+  "dependencies": {
+    "@rocky/app": "workspace:*",
+    "@rocky/engine": "workspace:*",
+    "@rocky/ui": "workspace:*",
+    "@tauri-apps/api": "3.0.0-alpha.3",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "4.3.5",
+    "@tauri-apps/cli": "3.0.0-alpha.6",
+    "@types/node": "26.6.11",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "tailwindcss": "4.3.5",
+    "typescript": "6.0.3",
+    "vite": "8.4.2"
+  }
+}

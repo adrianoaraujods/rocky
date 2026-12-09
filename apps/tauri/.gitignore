@@ -1,0 +1,4 @@
+# vite build output
+dist
+# launch test reports (scripts/launch-test.mjs --report)
+launch-report-*.json

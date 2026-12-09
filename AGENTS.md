@@ -23,6 +23,7 @@ Run these before opening a PR; CI (`.github/workflows/ci.yml`) runs the same on 
 - `pnpm format` / `pnpm format:check`: Biome, formatter only (its linter is off).
 - `pnpm typecheck` and `pnpm test` (Vitest).
 - `pnpm test:e2e`: Playwright against the web build in Chromium and Firefox (`pnpm --filter @rocky/web exec playwright install chromium firefox` once).
-- `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`.
+- `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`. The workspace includes the Tauri shell (`apps/tauri/src-tauri`), which needs WebKitGTK 4.1 (`libwebkit2gtk-4.1-dev librsvg2-dev libsoup-3.0-dev` on Ubuntu).
+- Linux desktop build: `pnpm --filter @rocky/tauri bundle` builds the AppImage and deb into `target/release/bundle/`. The launch test starts one and waits for the sample note to render: `node apps/tauri/scripts/launch-test.mjs <AppImage or binary>` (under `xvfb-run` when there is no display). It also checks that a system font reaches the engine: `DejaVu Sans` by default, or `ROCKY_LAUNCH_TEST_FONT=<family>`.
 
 Versions are pinned exactly (npm packages, `rust-toolchain.toml`, `.node-version`); upgrades are deliberate commits.
