@@ -107,6 +107,81 @@ fn trashing_moves_the_file_into_the_vault_trash_on_disk() {
 }
 
 #[test]
+fn renaming_moves_the_folder_in_place_on_disk() {
+    let dir = folder(&[
+        ("Projects/Rocky.typ", "= Rocky"),
+        ("Projects/plan.pdf", "%PDF"),
+    ]);
+    #[cfg(unix)]
+    let inode = {
+        use std::os::unix::fs::MetadataExt;
+        fs::metadata(dir.path().join("Projects/Rocky.typ"))
+            .unwrap()
+            .ino()
+    };
+    let mut vault = open(dir.path());
+
+    let renamed = pollster::block_on(vault.rename(&path("Projects"), "Work")).unwrap();
+
+    assert_eq!(renamed, path("Work"));
+    assert!(!dir.path().join("Projects").exists());
+    assert_eq!(
+        fs::read_to_string(dir.path().join("Work/Rocky.typ")).unwrap(),
+        "= Rocky"
+    );
+    assert_eq!(
+        fs::read_to_string(dir.path().join("Work/plan.pdf")).unwrap(),
+        "%PDF"
+    );
+    // The same file, moved rather than copied.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let moved = fs::metadata(dir.path().join("Work/Rocky.typ"))
+            .unwrap()
+            .ino();
+        assert_eq!(moved, inode);
+    }
+    assert_eq!(
+        pollster::block_on(vault.read_note(&path("Work/Rocky.typ"))).unwrap(),
+        "= Rocky"
+    );
+}
+
+#[test]
+fn renaming_never_replaces_what_is_already_there() {
+    let dir = folder(&[("Ideas.typ", "= Ideas"), ("Plans.typ", "= Plans")]);
+    let storage = FolderStorage::new(dir.path()).unwrap();
+
+    let error = pollster::block_on(storage.rename(&path("Ideas.typ"), &path("Plans.typ")));
+
+    assert_eq!(
+        error,
+        Err(rocky_core::Error::AlreadyExists(path("Plans.typ")))
+    );
+    assert_eq!(
+        fs::read_to_string(dir.path().join("Ideas.typ")).unwrap(),
+        "= Ideas"
+    );
+    assert_eq!(
+        fs::read_to_string(dir.path().join("Plans.typ")).unwrap(),
+        "= Plans"
+    );
+}
+
+#[test]
+fn renaming_something_missing_fails_with_not_found() {
+    let dir = folder(&[("Ideas.typ", "")]);
+    let storage = FolderStorage::new(dir.path()).unwrap();
+
+    assert_eq!(
+        pollster::block_on(storage.rename(&path("Gone.typ"), &path("Here.typ"))),
+        Err(rocky_core::Error::NotFound(path("Gone.typ")))
+    );
+    assert!(!dir.path().join("Here.typ").exists());
+}
+
+#[test]
 fn only_an_existing_folder_opens_as_a_vault() {
     let dir = folder(&[("Ideas.typ", "")]);
 

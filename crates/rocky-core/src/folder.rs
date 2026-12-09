@@ -10,7 +10,8 @@ use crate::{DirEntry, EntryKind, Error, Result, Stat, Storage, VaultPath};
 ///
 /// Its futures do the file IO in place, without waiting on anything, and are
 /// `Send`, so a `Vault<FolderStorage>` can sit behind async Tauri commands.
-/// Deleting uses the vault's fallback trash for now.
+/// Renaming moves in place (`std::fs::rename`); deleting uses the vault's
+/// fallback trash for now.
 #[derive(Debug, Clone)]
 pub struct FolderStorage {
     root: PathBuf,
@@ -108,6 +109,24 @@ impl Storage for FolderStorage {
             Err(error) if !is_missing(&error) => Err(failed(path, &error)),
             _ => Ok(()),
         }
+    }
+
+    /// Moves in place with `std::fs::rename`, so a folder keeps its files
+    /// as they are (no copy) and the move is atomic on one filesystem.
+    async fn rename(&self, from: &VaultPath, to: &VaultPath) -> Result<()> {
+        if from.is_root() || to.is_root() {
+            return Err(Error::InvalidPath(
+                if from.is_root() { from } else { to }.to_string(),
+            ));
+        }
+        // `fs::rename` replaces a file at `to`; the contract refuses instead.
+        if self.stat(to).await?.is_some() {
+            return Err(Error::AlreadyExists(to.clone()));
+        }
+        if self.stat(from).await?.is_none() {
+            return Err(Error::NotFound(from.clone()));
+        }
+        fs::rename(self.resolve(from), self.resolve(to)).map_err(|error| failed(from, &error))
     }
 
     /// Follows symbolic links; broken ones are left out.
