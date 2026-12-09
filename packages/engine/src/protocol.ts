@@ -2,7 +2,16 @@
  * Messages between `createEngine` (the app's side) and `serveEngine` (the
  * worker's side). Internal to this package.
  */
-import type { CompileResult, EngineConfig, FileRequest } from "./types.ts"
+import type {
+  CompileResult,
+  Completions,
+  EngineConfig,
+  FileRequest,
+  Highlight,
+  HoverDoc,
+  NotePosition,
+  NoteText,
+} from "./types.ts"
 
 /** A file the host fetched in answer to a `FileRequest`. */
 export type ProvidedFile = {
@@ -21,6 +30,12 @@ export type Calls = {
     }
     result: CompileResult & { requests: FileRequest[] }
   }
+  highlight: { args: NoteText; result: Highlight[] }
+  complete: {
+    args: NotePosition & { explicit: boolean }
+    result: Completions | null
+  }
+  hover: { args: NotePosition & { side: -1 | 1 }; result: HoverDoc | null }
   configure: { args: Partial<EngineConfig>; result: undefined }
   provide: { args: ProvidedFile[]; result: undefined }
 }

@@ -77,6 +77,9 @@ function fakeEngine(): FakeEngine {
         queue.push(() => resolve(render(snapshot))),
       )
     },
+    highlight: () => Promise.resolve([]),
+    complete: () => Promise.resolve(null),
+    hover: () => Promise.resolve(null),
     configure: () => Promise.resolve(),
     dispose() {},
   }

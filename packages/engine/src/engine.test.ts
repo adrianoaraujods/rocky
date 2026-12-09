@@ -333,3 +333,86 @@ describe("a note compiles as one document", () => {
     }
   })
 })
+
+describe("language help", () => {
+  it("tags the note's syntax for highlighting", async () => {
+    const text = "#set text(size: 12pt)\n\nSome *bold* text.\n\n$ x^2 $\n"
+    const tokens = await engine().highlight({ path: "h.typ", text })
+
+    const tagsOf = (source: string) =>
+      tokens
+        .filter((token) => text.slice(token.from, token.to) === source)
+        .map((token) => token.tag)
+    expect(tagsOf("text")).toContain("typ-func")
+    expect(tagsOf("*bold*")).toContain("typ-strong")
+    expect(tagsOf("12pt")).toContain("typ-num")
+    // Code and math are tagged as wholes too, so they can take the code font.
+    expect(tagsOf("#set text(size: 12pt)")).toContain("typ-code")
+    expect(tagsOf("$ x^2 $")).toContain("typ-equation")
+  })
+
+  it("completes Typst functions", async () => {
+    const text = "Before.\n\n#tex"
+    const result = await engine().complete({
+      path: "c.typ",
+      text,
+      pos: text.length,
+      explicit: false,
+    })
+
+    expect(result?.from).toBe(text.length - "tex".length)
+    const textFunction = result?.options.find(({ label }) => label === "text")
+    expect(textFunction?.kind).toBe("func")
+    expect(textFunction?.detail).toMatch(/text/i)
+  })
+
+  it("completes a function's parameters", async () => {
+    // The editor closes brackets as they are typed.
+    const text = "#text()"
+    const result = await engine().complete({
+      path: "p.typ",
+      text,
+      pos: text.length - 1,
+      explicit: true,
+    })
+
+    const params = result?.options.filter(({ kind }) => kind === "param")
+    expect(params?.map(({ label }) => label)).toEqual(
+      expect.arrayContaining(["size", "fill", "font"]),
+    )
+  })
+
+  it("completes against the text as typed, not as last compiled", async () => {
+    const rocky = engine()
+    await rocky.compile({ path: "s.typ", text: "#let alpha = 1\n", width: 600 })
+
+    const text = "#let alto = 1\n\n#al"
+    const result = await rocky.complete({
+      path: "s.typ",
+      text,
+      pos: text.length,
+      explicit: true,
+    })
+
+    const labels = result?.options.map(({ label }) => label) ?? []
+    expect(labels).toContain("alto")
+    expect(labels).not.toContain("alpha")
+  })
+
+  it("documents the function under the cursor", async () => {
+    const text = "#text(fill: red)[Hi]"
+    const doc = await engine().hover({ path: "d.typ", text, pos: 3, side: 1 })
+
+    expect(doc).toEqual({
+      kind: "text",
+      text: expect.stringMatching(/text/i),
+    })
+  })
+
+  it("documents nothing in plain prose", async () => {
+    const text = "Just words."
+    const doc = await engine().hover({ path: "w.typ", text, pos: 3, side: 1 })
+
+    expect(doc).toBeNull()
+  })
+})
