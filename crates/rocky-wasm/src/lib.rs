@@ -4,7 +4,7 @@
 //!
 //! Errors reach JS as `Error`s whose `name` is the `rocky_core::Error`
 //! variant (`NotFound`, `NotANote`, `InvalidPath`, `InvalidProperties`,
-//! `Storage`, `InvalidName`, `AlreadyExists`).
+//! `Storage`, `InvalidName`, `AlreadyExists`, `DuplicateName`).
 //!
 //! [`read_properties`] and [`write_properties`] read and write a note's
 //! properties (ADR-0020) in text the editor holds, without a vault.
@@ -36,8 +36,26 @@ export interface TreeNode {
    * made outside Rocky); absent when the name is fine.
    */
   nameProblem?: string
+  /**
+   * The other notes with this note's name (ignoring case), so links to that
+   * name are ambiguous; absent when the name is unique.
+   */
+  sameName?: string[]
   /** Folders first, then files, each by name ignoring case. */
   children: TreeNode[]
+}
+"#;
+
+#[wasm_bindgen(typescript_custom_section)]
+const SETTINGS: &str = r#"
+/** The workspace settings, from `.rocky/settings.json`. */
+export interface WorkspaceSettings {
+  /** Ignore patterns, beyond `.rocky/` and `.git/`. */
+  ignore: string[]
+  /** Whether a note name in use elsewhere is allowed (and flagged) or refused. */
+  noteNameCollisions: "warn" | "block"
+  /** Keys Rocky does not know are kept as they are. */
+  [key: string]: unknown
 }
 "#;
 
@@ -172,6 +190,34 @@ impl Vault {
         serde_wasm_bindgen::to_value(&vault.tree()).map_err(JsValue::from)
     }
 
+    /// The workspace settings.
+    #[wasm_bindgen(unchecked_return_type = "WorkspaceSettings")]
+    pub fn settings(&self) -> Result<JsValue, JsValue> {
+        let vault = self.inner.try_borrow().map_err(|_| busy())?;
+        vault
+            .settings()
+            .serialize(&serde_wasm_bindgen::Serializer::json_compatible())
+            .map_err(JsValue::from)
+    }
+
+    /// Saves and applies the workspace settings.
+    #[wasm_bindgen(js_name = writeSettings, unchecked_return_type = "Promise<void>")]
+    pub fn write_settings(
+        &self,
+        #[wasm_bindgen(unchecked_param_type = "WorkspaceSettings")] settings: JsValue,
+    ) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let settings: rocky_core::Settings =
+                serde_wasm_bindgen::from_value(settings).map_err(|error| {
+                    named_error("InvalidSettings", &format!("invalid settings: {error}"))
+                })?;
+            let mut vault = inner.try_borrow_mut().map_err(|_| busy())?;
+            vault.write_settings(settings).await.map_err(to_js)?;
+            Ok(JsValue::UNDEFINED)
+        })
+    }
+
     /// The text of the note at `path`.
     #[wasm_bindgen(js_name = readNote, unchecked_return_type = "Promise<string>")]
     pub fn read_note(&self, path: String) -> Promise {
@@ -248,6 +294,7 @@ fn to_js(error: rocky_core::Error) -> JsValue {
         rocky_core::Error::Storage(_) => "Storage",
         rocky_core::Error::InvalidName { .. } => "InvalidName",
         rocky_core::Error::AlreadyExists(_) => "AlreadyExists",
+        rocky_core::Error::DuplicateName { .. } => "DuplicateName",
     };
     named_error(name, &error.to_string())
 }

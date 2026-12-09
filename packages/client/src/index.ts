@@ -10,6 +10,7 @@ export {
   type Client,
   ClientError,
   type ClientErrorCode,
+  type NameCollisions,
   type NoteProperties,
   type Property,
   type PropertyValue,
@@ -17,4 +18,5 @@ export {
   type TreeNode,
   type VaultRef,
   vaultName,
+  type WorkspaceSettings,
 } from "./types.ts"

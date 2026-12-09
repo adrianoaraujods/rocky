@@ -2,9 +2,10 @@ use std::collections::BTreeMap;
 
 use crate::ignore::IgnoreRules;
 use crate::settings::settings_path;
-use crate::tree::{self, NodeKind, TreeNode};
+use crate::tree::{self, NodeKind, TreeNode, name_key, note_name_key};
 use crate::{
-    EntryKind, Error, NameProblem, NoteHeader, Properties, Result, Settings, Storage, VaultPath,
+    EntryKind, Error, NameCollisions, NameProblem, NoteHeader, Properties, Result, Settings,
+    Storage, VaultPath,
 };
 
 /// An open vault: its storage backend plus the vault index built from it.
@@ -106,6 +107,7 @@ impl<S: Storage> Vault<S> {
     /// `folder`, and returns its path.
     pub async fn create_note(&mut self, folder: &VaultPath, name: &str) -> Result<VaultPath> {
         let path = self.new_child(folder, name, ".typ").await?;
+        self.check_unique(name, None)?;
         self.storage.write(&path, b"").await?;
         self.entries.insert(path.clone(), NodeKind::Note);
         Ok(path)
@@ -136,6 +138,9 @@ impl<S: Storage> Vault<S> {
         }
         let parent = path.parent().unwrap_or(VaultPath::ROOT);
         let target = self.new_child(&parent, name, extension).await?;
+        if extension == ".typ" {
+            self.check_unique(name, Some(path))?;
+        }
         self.storage.rename(path, &target).await?;
         let moved: Vec<_> = self
             .entries
@@ -170,6 +175,25 @@ impl<S: Storage> Vault<S> {
             return Err(Error::AlreadyExists(path));
         }
         Ok(path)
+    }
+
+    /// Fails with [`Error::DuplicateName`] when the workspace settings block
+    /// duplicate note names and a note other than `except` is named `name`.
+    fn check_unique(&self, name: &str, except: Option<&VaultPath>) -> Result<()> {
+        if self.settings.note_name_collisions != NameCollisions::Block {
+            return Ok(());
+        }
+        let key = note_name_key(name);
+        let existing = self.entries.iter().find(|(path, kind)| {
+            **kind == NodeKind::Note && Some(*path) != except && name_key(path) == key
+        });
+        match existing {
+            Some((existing, _)) => Err(Error::DuplicateName {
+                name: name.to_owned(),
+                existing: existing.clone(),
+            }),
+            None => Ok(()),
+        }
     }
 
     fn is_folder(&self, path: &VaultPath) -> bool {

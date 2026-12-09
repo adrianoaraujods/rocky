@@ -17,6 +17,11 @@ pub struct TreeNode {
     /// Serialized as the explanation.
     #[serde(skip_serializing_if = "Option::is_none", serialize_with = "explain")]
     pub name_problem: Option<NameProblem>,
+    /// The other notes with this note's note name (ignoring case), so links
+    /// to that name are ambiguous. Empty for folders, files and notes whose
+    /// name is unique.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub same_name: Vec<VaultPath>,
     /// Folders first, then files, each by name ignoring case. Empty for
     /// notes and files.
     pub children: Vec<TreeNode>,
@@ -36,6 +41,12 @@ pub enum NodeKind {
 
 /// Builds the tree under the root from every indexed path and its kind.
 pub(crate) fn build(entries: &BTreeMap<VaultPath, NodeKind>) -> TreeNode {
+    let mut by_name: BTreeMap<String, Vec<&VaultPath>> = BTreeMap::new();
+    for (path, kind) in entries {
+        if *kind == NodeKind::Note {
+            by_name.entry(name_key(path)).or_default().push(path);
+        }
+    }
     let mut children: BTreeMap<VaultPath, Vec<(&VaultPath, NodeKind)>> = BTreeMap::new();
     for (path, kind) in entries {
         if let Some(parent) = path.parent() {
@@ -43,16 +54,20 @@ pub(crate) fn build(entries: &BTreeMap<VaultPath, NodeKind>) -> TreeNode {
         }
     }
 
+    type Children<'a> = BTreeMap<VaultPath, Vec<(&'a VaultPath, NodeKind)>>;
+    type ByName<'a> = BTreeMap<String, Vec<&'a VaultPath>>;
+
     fn node(
         path: &VaultPath,
         kind: NodeKind,
-        children: &BTreeMap<VaultPath, Vec<(&VaultPath, NodeKind)>>,
+        children: &Children<'_>,
+        by_name: &ByName<'_>,
     ) -> TreeNode {
         let mut nodes: Vec<TreeNode> = children
             .get(path)
             .into_iter()
             .flatten()
-            .map(|(child, kind)| node(child, *kind, children))
+            .map(|(child, kind)| node(child, *kind, children, by_name))
             .collect();
         nodes.sort_by(|a, b| {
             (a.kind != NodeKind::Folder)
@@ -68,8 +83,19 @@ pub(crate) fn build(entries: &BTreeMap<VaultPath, NodeKind>) -> TreeNode {
             }
             NodeKind::File => None,
         };
+        let same_name = match kind {
+            NodeKind::Note => by_name
+                .get(&name_key(path))
+                .into_iter()
+                .flatten()
+                .filter(|other| **other != path)
+                .map(|other| (*other).clone())
+                .collect(),
+            _ => Vec::new(),
+        };
         TreeNode {
             name_problem,
+            same_name,
             name: path.name().to_owned(),
             path: path.clone(),
             kind,
@@ -77,7 +103,18 @@ pub(crate) fn build(entries: &BTreeMap<VaultPath, NodeKind>) -> TreeNode {
         }
     }
 
-    node(&VaultPath::ROOT, NodeKind::Folder, &children)
+    node(&VaultPath::ROOT, NodeKind::Folder, &children, &by_name)
+}
+
+/// What two notes' names must share to collide: the note name, ignoring
+/// case (files that differ only in case clash on Windows and macOS).
+pub(crate) fn name_key(note: &VaultPath) -> String {
+    note_name_key(note.name().strip_suffix(".typ").unwrap_or(note.name()))
+}
+
+/// [`name_key`] for a note name.
+pub(crate) fn note_name_key(name: &str) -> String {
+    name.to_lowercase()
 }
 
 fn explain<S: serde::Serializer>(

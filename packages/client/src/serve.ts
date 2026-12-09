@@ -11,6 +11,7 @@ import {
   type ClientErrorCode,
   type TreeNode,
   type VaultRef,
+  type WorkspaceSettings,
 } from "./types.ts"
 
 type WasmExports = Pick<
@@ -34,6 +35,7 @@ const CODES: ReadonlySet<string> = new Set<ClientErrorCode>([
   "Storage",
   "InvalidName",
   "AlreadyExists",
+  "DuplicateName",
 ])
 
 /**
@@ -73,6 +75,10 @@ export function serveVault(port: Port, options: ServeOptions): void {
         return open().createFolder(...request.args)
       case "rename":
         return open().rename(...request.args)
+      case "readSettings":
+        return open().settings() as WorkspaceSettings
+      case "writeSettings":
+        return open().writeSettings(...request.args)
       case "readProperties":
         return (await loaded()).readProperties(...request.args)
       case "writeProperties":
