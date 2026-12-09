@@ -258,3 +258,29 @@ async_test! {
         assert_eq!(resolve(&vault, "Ideas.typ", "csharp"), resolved("Hints.typ"));
     }
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_resolution_serializes_as_the_client_reads_it() {
+    let vault = pollster::block_on(vault(&[("Work/Ideas.typ", ""), ("Home/Ideas.typ", "")]));
+    let json = |target: &str| {
+        serde_json::to_value(vault.resolve_link(&path("Work/Ideas.typ"), target)).unwrap()
+    };
+
+    assert_eq!(
+        json("Work/Ideas#intro"),
+        serde_json::json!({ "status": "resolved", "path": "Work/Ideas.typ", "heading": "intro" })
+    );
+    assert_eq!(
+        json("Nowhere"),
+        serde_json::json!({ "status": "missing", "heading": null })
+    );
+    assert_eq!(
+        json("Ideas"),
+        serde_json::json!({
+            "status": "ambiguous",
+            "candidates": ["Home/Ideas.typ", "Work/Ideas.typ"],
+            "heading": null,
+        })
+    );
+}

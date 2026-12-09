@@ -137,3 +137,27 @@ pub(crate) fn join_relative(folder: &VaultPath, path: &str) -> Option<VaultPath>
     }
     VaultPath::new(&segments.join("/")).ok()
 }
+
+/// Serialized as `@rocky/client`'s `LinkResolution`:
+/// `{ status: "resolved", path, heading }`, `{ status: "missing", heading }`
+/// or `{ status: "ambiguous", candidates, heading }`, with `heading` null
+/// when the target has none.
+impl serde::Serialize for ResolvedLink {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut map = serializer.serialize_map(Some(3))?;
+        match &self.resolution {
+            Resolution::Resolved(path) => {
+                map.serialize_entry("status", "resolved")?;
+                map.serialize_entry("path", path)?;
+            }
+            Resolution::Missing => map.serialize_entry("status", "missing")?,
+            Resolution::Ambiguous(candidates) => {
+                map.serialize_entry("status", "ambiguous")?;
+                map.serialize_entry("candidates", candidates)?;
+            }
+        }
+        map.serialize_entry("heading", &self.heading)?;
+        map.end()
+    }
+}
