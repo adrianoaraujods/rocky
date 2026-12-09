@@ -96,6 +96,33 @@ describe("compile", () => {
   })
 })
 
+describe("rocky: links", () => {
+  it("draws rocky: links as chips that keep their target, other links as they are", async () => {
+    const text = [
+      '#link("rocky:Work/Ideas#intro")[Ideas]',
+      "",
+      '#link("https://typst.app")[Typst]',
+      "",
+    ].join("\n")
+    const result = await engine().compile({ path: "l.typ", text, width: 600 })
+
+    const rocky = frameOf(
+      text,
+      result,
+      '#link("rocky:Work/Ideas#intro")[Ideas]',
+    )
+    const web = frameOf(text, result, '#link("https://typst.app")[Typst]')
+    expect(rocky.svg).toContain('href="rocky:Work/Ideas#intro"')
+    expect(web.svg).toContain('href="https://typst.app"')
+    // The chip is a translucent fill (an 8-digit hex colour) behind the text.
+    expect(rocky.svg).toMatch(/<path fill="#[0-9a-f]{6}[0-9a-f]{2}" fill-rule/)
+    expect(web.svg).not.toMatch(
+      /<path fill="#[0-9a-f]{6}[0-9a-f]{2}" fill-rule/,
+    )
+    expect(result.diagnostics).toEqual([])
+  })
+})
+
 describe("frame hashes", () => {
   it("sends no SVG for frames the caller already has", async () => {
     const rocky = engine()

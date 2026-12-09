@@ -63,6 +63,7 @@ function fakeClient(
     writeSettings: unused,
     readProperties: unused,
     writeProperties: unused,
+    resolveLink: unused,
     dispose() {},
   };
 }

@@ -92,6 +92,8 @@ export function serveVault(port: Port, options: ServeOptions): void {
         return (await loaded()).readProperties(...request.args)
       case "writeProperties":
         return (await loaded()).writeProperties(...request.args)
+      case "resolveLink":
+        return open().resolveLink(...request.args)
       case "recentVaults":
         return (await options.recentVaults?.()) ?? []
     }

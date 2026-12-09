@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use crate::ignore::IgnoreRules;
+use crate::links::{Link, Resolution, ResolvedLink, Target, extract_links, join_relative};
 use crate::settings::settings_path;
 use crate::tree::{self, NodeKind, TreeNode, name_key, note_name_key};
 use crate::{
@@ -28,6 +29,9 @@ pub struct Vault<S> {
     ignore: IgnoreRules,
     /// Every indexed folder, note and file (not the root).
     entries: BTreeMap<VaultPath, NodeKind>,
+    /// Each note's aliases (from its `aliases` property), which links
+    /// resolve to as well as its note name. Notes without any are left out.
+    aliases: BTreeMap<VaultPath, Vec<String>>,
 }
 
 impl<S: Storage> Vault<S> {
@@ -44,6 +48,7 @@ impl<S: Storage> Vault<S> {
             ignore: IgnoreRules::new(&settings.ignore),
             settings,
             entries: BTreeMap::new(),
+            aliases: BTreeMap::new(),
         };
         vault.scan().await?;
         Ok(vault)
@@ -86,6 +91,11 @@ impl<S: Storage> Vault<S> {
                     EntryKind::File if path.is_note() => NodeKind::Note,
                     EntryKind::File => NodeKind::File,
                 };
+                if kind == NodeKind::Note
+                    && let Some(bytes) = self.storage.read(&path).await?
+                {
+                    self.index_aliases(&path, &String::from_utf8_lossy(&bytes));
+                }
                 self.entries.insert(path, kind);
             }
         }
@@ -280,8 +290,11 @@ impl<S: Storage> Vault<S> {
         for (entry, kind) in moved {
             self.entries.remove(&entry);
             let rest = &entry.as_str()[from.as_str().len()..];
-            self.entries
-                .insert(VaultPath::new(&format!("{to}{rest}"))?, kind);
+            let moved_to = VaultPath::new(&format!("{to}{rest}"))?;
+            if let Some(aliases) = self.aliases.remove(&entry) {
+                self.aliases.insert(moved_to.clone(), aliases);
+            }
+            self.entries.insert(moved_to, kind);
         }
         Ok(())
     }
@@ -344,7 +357,120 @@ impl<S: Storage> Vault<S> {
             self.entries.insert(folder, NodeKind::Folder);
         }
         self.entries.insert(path.clone(), NodeKind::Note);
+        self.index_aliases(path, text);
         Ok(())
+    }
+
+    /// Records the aliases in `text`, the note at `path`.
+    fn index_aliases(&mut self, path: &VaultPath, text: &str) {
+        let header = NoteHeader::parse(text);
+        let aliases: Vec<String> = header
+            .properties()
+            .aliases()
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        if aliases.is_empty() {
+            self.aliases.remove(path);
+        } else {
+            self.aliases.insert(path.clone(), aliases);
+        }
+    }
+
+    /// What the link `target`, written in the note at `from`, points at
+    /// (ADR-0021). The target is the text after `rocky:`, in one of four
+    /// forms:
+    ///
+    /// - a bare note name (`Ideas`), matching note names and aliases, and
+    ///   the names of other files (`report.pdf`);
+    /// - the shortest unique path (`Work/Ideas`), matching the end of a
+    ///   path at a folder boundary, with or without `.typ`;
+    /// - a vault-root path (`/Work/Ideas.typ`);
+    /// - a path relative to `from`'s folder (`../Work/Ideas.typ`).
+    ///
+    /// A target that matches several notes or files is ambiguous, never
+    /// resolved silently. An optional `#heading` follows the target; a
+    /// heading alone (`#intro`) points into `from` itself. Matching is
+    /// exact, case included.
+    pub fn resolve_link(&self, from: &VaultPath, target: &str) -> ResolvedLink {
+        let Target { path, heading } = Target::parse(target);
+        let resolution = if path.is_empty() {
+            match heading {
+                Some(_) => Resolution::Resolved(from.clone()),
+                None => Resolution::Missing,
+            }
+        } else if path.starts_with("./") || path.starts_with("../") {
+            let folder = from.parent().unwrap_or(VaultPath::ROOT);
+            join_relative(&folder, path).map_or(Resolution::Missing, |path| self.exact(&path))
+        } else if path.starts_with('/') {
+            VaultPath::new(path).map_or(Resolution::Missing, |path| self.exact(&path))
+        } else {
+            self.by_name_or_path(path)
+        };
+        ResolvedLink {
+            resolution,
+            heading: heading.map(str::to_owned),
+        }
+    }
+
+    /// The note or file at `path`, or the note at `path` + `.typ`.
+    fn exact(&self, path: &VaultPath) -> Resolution {
+        let is_file = matches!(
+            self.entries.get(path),
+            Some(NodeKind::Note | NodeKind::File)
+        );
+        if is_file {
+            return Resolution::Resolved(path.clone());
+        }
+        match VaultPath::new(&format!("{path}.typ")) {
+            Ok(note) if !path.is_root() && self.entries.get(&note) == Some(&NodeKind::Note) => {
+                Resolution::Resolved(note)
+            }
+            _ => Resolution::Missing,
+        }
+    }
+
+    /// Every note or file whose path ends with `path` (with or without
+    /// `.typ`) at a folder boundary, and, for a bare name, every note with
+    /// it as an alias.
+    fn by_name_or_path(&self, path: &str) -> Resolution {
+        let note = format!("{path}.typ");
+        let ends_with = |entry: &str, tail: &str| {
+            entry == tail
+                || entry
+                    .strip_suffix(tail)
+                    .is_some_and(|head| head.ends_with('/'))
+        };
+        let mut candidates: Vec<VaultPath> = self
+            .entries
+            .iter()
+            .filter(|(entry, kind)| match kind {
+                NodeKind::Folder => false,
+                NodeKind::Note => {
+                    ends_with(entry.as_str(), &note) || ends_with(entry.as_str(), path)
+                }
+                NodeKind::File => ends_with(entry.as_str(), path),
+            })
+            .map(|(entry, _)| entry.clone())
+            .collect();
+        if !path.contains('/') {
+            candidates.extend(
+                self.aliases
+                    .iter()
+                    .filter(|(entry, aliases)| {
+                        self.entries.get(*entry) == Some(&NodeKind::Note)
+                            && aliases.iter().any(|alias| alias == path)
+                    })
+                    .map(|(entry, _)| entry.clone()),
+            );
+        }
+        candidates.sort();
+        candidates.dedup();
+        match candidates.len() {
+            0 => Resolution::Missing,
+            1 => Resolution::Resolved(candidates.remove(0)),
+            _ => Resolution::Ambiguous(candidates),
+        }
     }
 
     /// The header of the note at `path`: its properties, and why they could
@@ -363,6 +489,11 @@ impl<S: Storage> Vault<S> {
         let text = self.read_note(path).await?;
         let text = properties.write_to(&text)?;
         self.write_note(path, &text).await
+    }
+
+    /// The `rocky:` links in the note at `path`, in source order.
+    pub async fn links(&self, path: &VaultPath) -> Result<Vec<Link>> {
+        Ok(extract_links(&self.read_note(path).await?))
     }
 
     /// The display title of the note at `path`: its `title` property, else

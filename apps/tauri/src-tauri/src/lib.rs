@@ -50,6 +50,7 @@ pub fn run() {
             vault::write_note,
             vault::create_note,
             vault::create_folder,
+            vault::resolve_link,
             vault::rename,
             vault::create_child_note,
             vault::read_settings,

@@ -13,7 +13,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Router, middleware};
-use rocky_core::{ChildNote, FolderStorage, Settings, TreeNode, Vault, VaultPath};
+use rocky_core::{ChildNote, FolderStorage, ResolvedLink, Settings, TreeNode, Vault, VaultPath};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -107,6 +107,7 @@ pub fn router(state: State) -> Router {
         .route("/vault/writeNote", post(write_note))
         .route("/vault/createNote", post(create_note))
         .route("/vault/createFolder", post(create_folder))
+        .route("/vault/resolveLink", post(resolve_link))
         .route("/vault/rename", post(rename))
         .route("/vault/createChildNote", post(create_child_note))
         .route("/vault/readSettings", post(read_settings))
@@ -185,6 +186,23 @@ async fn create_folder(Extract(state): Extract<State>, Json(args): Json<Create>)
         .create_folder(&VaultPath::new(&args.folder)?, &args.name)
         .await?;
     Ok(Json(path.as_str().to_owned()))
+}
+
+#[derive(Deserialize)]
+struct ResolveLink {
+    from: String,
+    target: String,
+}
+
+/// What a `rocky:` link written in the note `from` points at (ADR-0021).
+async fn resolve_link(
+    Extract(state): Extract<State>,
+    Json(args): Json<ResolveLink>,
+) -> Result<ResolvedLink> {
+    let vault = state.vault.lock().await;
+    Ok(Json(
+        vault.resolve_link(&VaultPath::new(&args.from)?, &args.target),
+    ))
 }
 
 #[derive(Deserialize)]

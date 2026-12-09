@@ -10,6 +10,8 @@ export {
   type ChildNote,
   type Client,
   ClientError,
+  type LinkResolution,
+  ROCKY_SCHEME,
   type ClientErrorCode,
   type NameCollisions,
   type NoteProperties,

@@ -11,12 +11,15 @@
 //! - [`VaultPath`] names a file or folder inside a vault.
 //! - [`NoteHeader`] and [`Properties`] read and write a note's properties
 //!   (ADR-0020).
+//! - [`extract_links`] reads a note's `rocky:` links, and
+//!   [`Vault::resolve_link`] resolves a link target (ADR-0021).
 //! - [`Settings`] are the workspace settings, in `.rocky/settings.json`.
 
 mod error;
 #[cfg(not(target_arch = "wasm32"))]
 mod folder;
 mod ignore;
+mod links;
 mod memory;
 mod name;
 mod path;
@@ -29,6 +32,7 @@ mod vault;
 pub use error::{Error, Result};
 #[cfg(not(target_arch = "wasm32"))]
 pub use folder::FolderStorage;
+pub use links::{Link, ROCKY_SCHEME, Resolution, ResolvedLink, extract_links};
 pub use memory::MemoryStorage;
 pub use name::NameProblem;
 pub use path::VaultPath;
