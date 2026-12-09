@@ -4371,6 +4371,7 @@ name = "rocky"
 version = "0.0.0"
 dependencies = [
  "fontdb 0.24.0",
+ "rocky-core",
  "serde",
  "serde_json",
  "tauri",
@@ -4381,6 +4382,7 @@ dependencies = [
  "tauri-plugin-process",
  "tauri-plugin-single-instance",
  "tauri-runtime-wry",
+ "tempfile",
 ]
 
 [[package]]

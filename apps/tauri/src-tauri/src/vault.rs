@@ -1,0 +1,164 @@
+//! The vault core, running natively (ADR-0016): `rocky-core` on a folder on
+//! the device, served to the webview as commands. `@rocky/client/tauri` is
+//! the other side of these commands; keep the two in step.
+//!
+//! The open vault sits behind an async mutex, so calls run one at a time, in
+//! the order they arrive, as the Worker transport runs them on the web.
+
+use std::path::PathBuf;
+
+use rocky_core::{FolderStorage, TreeNode, Vault, VaultPath};
+use serde::{Deserialize, Serialize};
+use tauri::async_runtime::Mutex;
+
+use crate::recent::RecentVaults;
+
+/// The vault the webview has open, if any.
+#[derive(Default)]
+pub struct OpenVault(Mutex<Option<Vault<FolderStorage>>>);
+
+/// Which vault to open: `VaultRef` in `@rocky/client`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum VaultRef {
+    /// A folder on the device, by its absolute path.
+    Folder { path: PathBuf },
+    /// A vault in a browser's storage, which this shell has none of.
+    Browser { name: String },
+}
+
+/// A failed call, as `@rocky/client` reports it: `ClientErrorCode` and a
+/// message.
+#[derive(Debug, Serialize)]
+pub struct CommandError {
+    code: &'static str,
+    message: String,
+}
+
+impl CommandError {
+    fn new(code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+}
+
+impl From<rocky_core::Error> for CommandError {
+    fn from(error: rocky_core::Error) -> Self {
+        use rocky_core::Error;
+        let code = match &error {
+            Error::InvalidPath(_) => "InvalidPath",
+            Error::NotFound(_) => "NotFound",
+            Error::NotANote(_) => "NotANote",
+            Error::Storage(_) => "Storage",
+        };
+        Self::new(code, error.to_string())
+    }
+}
+
+type Result<T> = std::result::Result<T, CommandError>;
+
+/// Opens the vault in `vault`'s folder, replacing the open one, and puts it
+/// at the top of the recent vaults.
+#[tauri::command]
+pub async fn open_vault(
+    open: tauri::State<'_, OpenVault>,
+    recent: tauri::State<'_, RecentVaults>,
+    vault: VaultRef,
+) -> Result<()> {
+    let VaultRef::Folder { path } = vault else {
+        return Err(CommandError::new(
+            "InvalidPath",
+            "Browser vaults are not available in the desktop app",
+        ));
+    };
+    // One spelling per folder, so the recent list never repeats it.
+    let path = std::fs::canonicalize(&path).map_err(|error| {
+        CommandError::new("Storage", format!("\"{}\": {error}", path.display()))
+    })?;
+    let opened = Vault::open(FolderStorage::new(&path)?).await?;
+    *open.0.lock().await = Some(opened);
+    if let Err(error) = recent.record(path) {
+        eprintln!("rocky: could not save the recent vaults: {error}");
+    }
+    Ok(())
+}
+
+/// The open vault's folder tree.
+#[tauri::command]
+pub async fn vault_tree(open: tauri::State<'_, OpenVault>) -> Result<TreeNode> {
+    Ok(opened(&*open.0.lock().await)?.tree())
+}
+
+/// The text of the note at `path`.
+#[tauri::command]
+pub async fn read_note(open: tauri::State<'_, OpenVault>, path: String) -> Result<String> {
+    let vault = open.0.lock().await;
+    Ok(opened(&vault)?.read_note(&VaultPath::new(&path)?).await?)
+}
+
+/// Saves `text` as the note at `path`, creating it when needed.
+#[tauri::command]
+pub async fn write_note(
+    open: tauri::State<'_, OpenVault>,
+    path: String,
+    text: String,
+) -> Result<()> {
+    let mut vault = open.0.lock().await;
+    let vault = vault.as_mut().ok_or_else(no_vault)?;
+    Ok(vault.write_note(&VaultPath::new(&path)?, &text).await?)
+}
+
+/// The recently opened vaults, most recent first.
+#[tauri::command]
+pub fn recent_vaults(recent: tauri::State<'_, RecentVaults>) -> Vec<VaultRef> {
+    recent
+        .list()
+        .into_iter()
+        .map(|path| VaultRef::Folder { path })
+        .collect()
+}
+
+/// Asks the user for a folder with the system dialog; `None` when they
+/// cancel. Called from here rather than the webview, so the webview needs
+/// no dialog permission.
+#[tauri::command]
+pub async fn pick_vault_folder(app: tauri::AppHandle) -> Result<Option<VaultRef>> {
+    #[cfg(desktop)]
+    {
+        use tauri_plugin_dialog::DialogExt;
+        let picked = tauri::async_runtime::spawn_blocking(move || {
+            app.dialog()
+                .file()
+                .set_title("Open a folder as a vault")
+                .blocking_pick_folder()
+        })
+        .await
+        .map_err(|error| CommandError::new("Unknown", error.to_string()))?;
+        picked
+            .map(|folder| {
+                folder
+                    .into_path()
+                    .map(|path| VaultRef::Folder { path })
+                    .map_err(|error| CommandError::new("Storage", error.to_string()))
+            })
+            .transpose()
+    }
+    #[cfg(mobile)]
+    {
+        let _ = app;
+        Err(CommandError::new(
+            "Unknown",
+            "Picking a folder is not available on this device yet",
+        ))
+    }
+}
+
+fn opened(vault: &Option<Vault<FolderStorage>>) -> Result<&Vault<FolderStorage>> {
+    vault.as_ref().ok_or_else(no_vault)
+}
+
+fn no_vault() -> CommandError {
+    CommandError::new("NoVault", "No vault is open")
+}

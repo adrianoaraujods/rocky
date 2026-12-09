@@ -18,6 +18,7 @@ tauri-build = { version = "=3.0.0-alpha.4", features = [] }
 
 [dependencies]
 fontdb = "=0.24.0"
+rocky-core = { path = "../../../crates/rocky-core" }
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.154"
 tauri = { version = "=3.0.0-alpha.6", features = [] }
@@ -26,6 +27,9 @@ tauri-plugin-dialog = "=3.0.0-alpha.4"
 tauri-plugin-opener = "=3.0.0-alpha.3"
 tauri-plugin-process = "=3.0.0-alpha.3"
 tauri-runtime-wry = "=3.0.0-alpha.6"
+
+[dev-dependencies]
+tempfile = "=3.27.0"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-single-instance = { version = "=3.0.0-alpha.3", features = ["deep-link"] }
