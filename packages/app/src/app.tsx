@@ -1,4 +1,4 @@
-import type { Client } from "@rocky/client"
+import type { Client, VaultRef } from "@rocky/client"
 import type { Engine } from "@rocky/engine"
 import { Button } from "@rocky/ui/components/button"
 import { MoonIcon, SunIcon } from "lucide-react"
@@ -23,6 +23,11 @@ export type AppProps = {
    * runs in a Web Worker). Without one, only the sample note is shown.
    */
   client?: Client
+  /**
+   * Asks the user for a vault to open, such as the desktop's folder dialog;
+   * undefined when they cancel. Without one, the browser vault is offered.
+   */
+  pickVault?: () => Promise<VaultRef | undefined>
 }
 
 /** The Rocky app shell, shared by every entry point (web, Tauri). */
@@ -30,6 +35,7 @@ export function App({
   initialTheme = systemTheme(),
   engine,
   client,
+  pickVault,
 }: AppProps) {
   const { theme, toggleTheme } = useTheme(initialTheme)
   const [note, setNote] = useState<OpenedNote>()
@@ -49,7 +55,13 @@ export function App({
         </Button>
       </header>
       <div className="flex flex-1">
-        {client && <VaultSidebar client={client} onOpenNote={setNote} />}
+        {client && (
+          <VaultSidebar
+            client={client}
+            pickVault={pickVault}
+            onOpenNote={setNote}
+          />
+        )}
         <main className="min-w-0 flex-1">
           {engine && client && note ? (
             <VaultNote

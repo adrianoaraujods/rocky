@@ -9,9 +9,14 @@
 // target/release/rocky. Without a display it runs under xvfb-run.
 // ROCKY_LAUNCH_TEST_FONT names the system font family the test expects
 // (default "DejaVu Sans").
+//
+// It also opens a temporary folder as a vault through the native vault core
+// (ROCKY_LAUNCH_TEST_VAULT), and checks that the note the app saved there
+// reached the disk.
 import { spawn } from "node:child_process"
-import { writeFileSync } from "node:fs"
-import { resolve } from "node:path"
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join, resolve } from "node:path"
 
 const TIMEOUT_MS = 180_000
 const PREFIX = "ROCKY_LAUNCH_TEST_REPORT "
@@ -35,10 +40,16 @@ const commandArgs = headless
     ]
   : []
 
+const vault = mkdtempSync(join(tmpdir(), "rocky-launch-test-"))
+writeFileSync(join(vault, "Ideas.typ"), "= Ideas\n")
+/** What the app writes into the vault's note (src/launch-test.ts). */
+const SAVED_LINE = "Saved by the launch test."
+
 const child = spawn(command, commandArgs, {
   env: {
     ...process.env,
     ROCKY_LAUNCH_TEST: "1",
+    ROCKY_LAUNCH_TEST_VAULT: vault,
     // AppImages need FUSE to mount themselves; CI runners lack it.
     APPIMAGE_EXTRACT_AND_RUN: "1",
   },
@@ -64,6 +75,8 @@ const timer = setTimeout(() => {
 
 child.on("exit", (code, signal) => {
   clearTimeout(timer)
+  const saved = readFileSync(join(vault, "Ideas.typ"), "utf8")
+  rmSync(vault, { recursive: true, force: true })
   if (!report) {
     console.error(
       `launch test: Rocky exited (${signal ?? code}) without a report`,
@@ -73,9 +86,15 @@ child.on("exit", (code, signal) => {
   console.log(JSON.stringify(report, null, 2))
   if (reportFile)
     writeFileSync(reportFile, `${JSON.stringify(report, null, 2)}\n`)
+  if (!saved.includes(SAVED_LINE)) {
+    console.error("launch test: the vault note was not saved to disk")
+    process.exit(1)
+  }
   if (!report.ok || code !== 0) {
     console.error(`launch test: failed (exit ${code})`)
     process.exit(1)
   }
-  console.log("launch test: Rocky started and rendered the sample note")
+  console.log(
+    "launch test: Rocky started, rendered the sample note and saved a vault note",
+  )
 })

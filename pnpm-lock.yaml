@@ -209,6 +209,9 @@ importers:
       '@rocky/app':
         specifier: workspace:*
         version: link:../../packages/app
+      '@rocky/client':
+        specifier: workspace:*
+        version: link:../../packages/client
       '@rocky/engine':
         specifier: workspace:*
         version: link:../../packages/engine
@@ -358,6 +361,10 @@ importers:
         version: 5.1.2(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.4.2(@types/node@26.6.11)(jiti@2.7.0))
 
   packages/client:
+    dependencies:
+      '@tauri-apps/api':
+        specifier: 3.0.0-alpha.3
+        version: 3.0.0-alpha.3
     devDependencies:
       '@types/node':
         specifier: 26.6.11

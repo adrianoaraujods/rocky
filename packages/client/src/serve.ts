@@ -59,6 +59,9 @@ export function serveVault(port: Port, options: ServeOptions): void {
         return open().readNote(...request.args)
       case "writeNote":
         return open().writeNote(...request.args)
+      case "recentVaults":
+        // The web remembers no vaults yet: it has one browser vault (#51).
+        return []
     }
   }
 

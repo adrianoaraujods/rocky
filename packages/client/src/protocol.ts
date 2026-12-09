@@ -10,6 +10,7 @@ export type Calls = {
   tree: { args: []; result: TreeNode }
   readNote: { args: [path: string]; result: string }
   writeNote: { args: [path: string, text: string]; result: undefined }
+  recentVaults: { args: []; result: VaultRef[] }
 }
 
 export type Method = keyof Calls

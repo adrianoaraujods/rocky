@@ -1,16 +1,23 @@
 /**
  * The webview's half of the CI launch test (src-tauri/src/launch_test.rs):
  * waits for the sample note to render, checks that a system font family
- * reaches the engine, measures how WebKitGTK paints frames, and reports to
+ * reaches the engine, measures how WebKitGTK paints frames, opens a folder
+ * vault through the native core, and reports to
  * the shell, which exits with the verdict. Loaded only under test.
  */
+import type { Client } from "@rocky/client"
 import type { Engine } from "@rocky/engine"
 import { invoke } from "@tauri-apps/api/core"
 
 export type LaunchTestConfig = {
   /** A system font family a note should be able to use. */
   font: string
+  /** A folder holding `Ideas.typ` to open as a vault, if any. */
+  vault?: string | null
 }
+
+/** The line written into the vault's note (scripts/launch-test.mjs). */
+const SAVED_LINE = "Saved by the launch test."
 
 declare global {
   interface Window {
@@ -23,11 +30,16 @@ const FRAME_SELECTOR = '[data-typst-frame][aria-label="Rendered Typst"]'
 
 export async function runLaunchTest(
   engine: Engine,
+  client: Client,
   config: LaunchTestConfig,
 ): Promise<void> {
   let report: Record<string, unknown>
   try {
     report = await check(engine, config)
+    if (config.vault) {
+      const vault = await checkVault(client, config.vault)
+      report = { ...report, ok: report.ok === true && vault.ok, vault }
+    }
   } catch (error) {
     report = {
       ok: false,
@@ -85,6 +97,29 @@ async function checkSystemFont(engine: Engine, family: string) {
     family,
     ok: unknown.length === 0 && result.frames.length > 0,
     diagnostics: unknown.map((d) => d.message),
+  }
+}
+
+/**
+ * Opens `folder` as a vault through the native core (the Tauri commands
+ * transport), reads its note and saves an edit; the driver then checks the
+ * file on disk.
+ */
+async function checkVault(client: Client, folder: string) {
+  await client.openVault({ kind: "folder", path: folder })
+  const tree = await client.tree()
+  const notes = tree.children.map((node) => node.path)
+  const text = await client.readNote("Ideas.typ")
+  await client.writeNote("Ideas.typ", `${text}\n${SAVED_LINE}\n`)
+  const recent = await client.recentVaults()
+  return {
+    ok:
+      notes.includes("Ideas.typ") &&
+      text === "= Ideas\n" &&
+      (await client.readNote("Ideas.typ")).includes(SAVED_LINE) &&
+      recent.length === 1,
+    notes,
+    recent: recent.length,
   }
 }
 

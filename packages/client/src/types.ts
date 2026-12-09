@@ -1,6 +1,6 @@
 /**
  * The core client interface: everything the UI asks of a vault (ADR-0016).
- * Every transport (Web Worker, later Tauri commands and HTTP) serves this
+ * Every transport (Web Worker, Tauri commands, later HTTP) serves this
  * same interface; only the app entry points (`apps/*`) pick one.
  */
 export interface Client {
@@ -20,15 +20,27 @@ export interface Client {
   /** Saves `text` as the note at `path`, creating it when needed. */
   writeNote(path: string, text: string): Promise<void>
 
+  /** The vaults opened recently, most recent first. */
+  recentVaults(): Promise<VaultRef[]>
+
   /** Stops the transport; pending and later calls fail. */
   dispose(): void
 }
 
 /**
  * Which vault to open. A browser vault lives in the browser's own storage
- * (OPFS), under its name.
+ * (OPFS), under its name; a folder vault is a folder on the device (desktop),
+ * by its absolute path.
  */
-export type VaultRef = { kind: "browser"; name: string }
+export type VaultRef =
+  | { kind: "browser"; name: string }
+  | { kind: "folder"; path: string }
+
+/** What to call `vault` in the UI: its name, or its folder's name. */
+export function vaultName(vault: VaultRef): string {
+  if (vault.kind === "browser") return vault.name
+  return vault.path.split(/[/\\]/).findLast(Boolean) ?? vault.path
+}
 
 /** One node of the vault's tree: a folder, a note or another file. */
 export type TreeNode = {

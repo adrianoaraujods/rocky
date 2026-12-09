@@ -47,6 +47,7 @@ export function createWorkerClient(port: Port): Client {
     tree: () => call("tree"),
     readNote: (path) => call("readNote", path),
     writeNote: (path, text) => call("writeNote", path, text),
+    recentVaults: () => call("recentVaults"),
     dispose() {
       if (disposed) return
       disposed = true

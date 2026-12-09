@@ -1,36 +1,47 @@
-import type { Client, TreeNode } from "@rocky/client"
+import {
+  type Client,
+  type TreeNode,
+  type VaultRef,
+  vaultName,
+} from "@rocky/client"
 import { Button } from "@rocky/ui/components/button"
 import { FileIcon, FileTextIcon, FolderIcon } from "lucide-react"
 import { useState } from "react"
 
 import sampleNote from "./sample-note.typ?raw"
-
-/** The browser vault this app opens (one per browser until recent vaults). */
-const BROWSER_VAULT = "My vault"
+import { VaultPicker } from "./vault-picker.tsx"
 
 /** A note opened from the vault, with its text as it was read. */
 export type OpenedNote = { path: string; name: string; text: string }
 
 export type VaultSidebarProps = {
   client: Client
-  onOpenNote: (note: OpenedNote) => void
+  /** Asks the user for a vault to open (see `VaultPicker`). */
+  pickVault?: () => Promise<VaultRef | undefined>
+  /** Opens a note, or closes the open one (undefined). */
+  onOpenNote: (note: OpenedNote | undefined) => void
 }
 
 /** The open vault's folder tree, or a way to open a vault. */
-export function VaultSidebar({ client, onOpenNote }: VaultSidebarProps) {
-  const [tree, setTree] = useState<TreeNode>()
+export function VaultSidebar({
+  client,
+  pickVault,
+  onOpenNote,
+}: VaultSidebarProps) {
+  const [vault, setVault] = useState<{ ref: VaultRef; tree: TreeNode }>()
   const [error, setError] = useState<string>()
 
-  async function openVault() {
+  async function openVault(ref: VaultRef) {
     try {
-      await client.openVault({ kind: "browser", name: BROWSER_VAULT })
+      await client.openVault(ref)
       let opened = await client.tree()
-      if (opened.children.length === 0) {
-        // A new vault starts with a note to try the editor on.
+      if (opened.children.length === 0 && ref.kind === "browser") {
+        // A new browser vault starts with a note to try the editor on.
+        // Folders on the device are left as they are.
         await client.writeNote("Welcome.typ", sampleNote)
         opened = await client.tree()
       }
-      setTree(opened)
+      setVault({ ref, tree: opened })
       setError(undefined)
     } catch (cause) {
       setError(`The vault could not be opened: ${String(cause)}`)
@@ -56,12 +67,33 @@ export function VaultSidebar({ client, onOpenNote }: VaultSidebarProps) {
           {error}
         </p>
       )}
-      {tree ? (
-        <TreeList nodes={tree.children} onOpenNote={openNote} />
+      {vault ? (
+        <>
+          <div className="flex items-center justify-between gap-2 px-2 pb-1">
+            <h2 className="truncate font-medium">{vaultName(vault.ref)}</h2>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                // Closing the note saves it into this vault while it is
+                // still the open one.
+                onOpenNote(undefined)
+                setVault(undefined)
+                setError(undefined)
+              }}
+            >
+              Switch vault
+            </Button>
+          </div>
+          <TreeList nodes={vault.tree.children} onOpenNote={openNote} />
+        </>
       ) : (
-        <Button variant="outline" className="w-full" onClick={openVault}>
-          Open browser vault
-        </Button>
+        <VaultPicker
+          client={client}
+          pickVault={pickVault}
+          onOpen={(ref) => void openVault(ref)}
+          onError={setError}
+        />
       )}
     </nav>
   )

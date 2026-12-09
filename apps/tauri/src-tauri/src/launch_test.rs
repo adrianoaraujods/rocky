@@ -1,6 +1,7 @@
 //! The CI launch test (spec #38, "Smoke"): with `ROCKY_LAUNCH_TEST=1` set,
 //! the webview learns it is under test, checks that the sample note renders
-//! (and that a system font family reaches the engine), and reports back; the
+//! (that a system font family reaches the engine, and that a folder opens as
+//! a vault through the native core), and reports back; the
 //! shell prints the report and exits with its verdict.
 //! `apps/tauri/scripts/launch-test.mjs` drives it.
 
@@ -19,6 +20,8 @@ pub struct LaunchTest {
     enabled: bool,
     /// From `ROCKY_LAUNCH_TEST_FONT`, else `DEFAULT_FONT`.
     font: String,
+    /// A folder to open as a vault (`ROCKY_LAUNCH_TEST_VAULT`), if any.
+    vault: Option<String>,
 }
 
 impl LaunchTest {
@@ -27,6 +30,7 @@ impl LaunchTest {
             enabled: std::env::var_os("ROCKY_LAUNCH_TEST").is_some_and(|value| value == "1"),
             font: std::env::var("ROCKY_LAUNCH_TEST_FONT")
                 .unwrap_or_else(|_| DEFAULT_FONT.to_owned()),
+            vault: std::env::var("ROCKY_LAUNCH_TEST_VAULT").ok(),
         }
     }
 
