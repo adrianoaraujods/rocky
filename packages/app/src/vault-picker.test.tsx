@@ -54,10 +54,12 @@ function fakeClient(
     async recentVaults() {
       return recent
     },
-    // The picker never creates, renames or reads properties.
+    // The picker never creates, renames, or reads properties or settings.
     createNote: unused,
     createFolder: unused,
     rename: unused,
+    readSettings: unused,
+    writeSettings: unused,
     readProperties: unused,
     writeProperties: unused,
     dispose() {},
