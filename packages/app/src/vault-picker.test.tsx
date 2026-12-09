@@ -81,6 +81,20 @@ describe("Opening a vault", () => {
     expect(screen.getByRole("heading", { name: "Notes" })).toBeTruthy()
   })
 
+  it("offers browser storage next to the folder picker when asked to", async () => {
+    const user = userEvent.setup()
+    const client = fakeClient({ "My vault": { "Ideas.typ": "" } })
+    render(
+      <App client={client} pickVault={picks("/unused")} offerBrowserVault />,
+    )
+
+    expect(screen.getByRole("button", { name: "Open folder…" })).toBeTruthy()
+    await user.click(screen.getByRole("button", { name: "Open browser vault" }))
+
+    expect(await screen.findByRole("button", { name: "Ideas" })).toBeTruthy()
+    expect(client.opened).toEqual([{ kind: "browser", name: "My vault" }])
+  })
+
   it("does nothing when the user cancels the picker", async () => {
     const user = userEvent.setup()
     const client = fakeClient({})

@@ -26,6 +26,8 @@ export type VaultSidebarProps = {
   client: Client
   /** Asks the user for a vault to open (see `VaultPicker`). */
   pickVault?: () => Promise<VaultRef | undefined>
+  /** Offers the browser vault next to `pickVault` (see `VaultPicker`). */
+  offerBrowserVault?: boolean
   /** Opens a note, or closes the open one (undefined). */
   onOpenNote: (note: OpenedNote | undefined) => void
   /**
@@ -46,6 +48,7 @@ type Draft =
 export function VaultSidebar({
   client,
   pickVault,
+  offerBrowserVault,
   onOpenNote,
   onBeforeRename,
   onRenamed,
@@ -172,6 +175,7 @@ export function VaultSidebar({
         <VaultPicker
           client={client}
           pickVault={pickVault}
+          offerBrowserVault={offerBrowserVault}
           onOpen={(ref) => void openVault(ref)}
           onError={setError}
         />
