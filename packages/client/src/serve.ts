@@ -73,6 +73,8 @@ export function serveVault(port: Port, options: ServeOptions): void {
         return open().createFolder(...request.args)
       case "rename":
         return open().rename(...request.args)
+      case "createChildNote":
+        return open().createChildNote(...request.args)
       case "readProperties":
         return (await loaded()).readProperties(...request.args)
       case "writeProperties":

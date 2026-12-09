@@ -7,6 +7,7 @@
 export type { Port } from "./protocol.ts"
 export { createWorkerClient } from "./worker-client.ts"
 export {
+  type ChildNote,
   type Client,
   ClientError,
   type ClientErrorCode,

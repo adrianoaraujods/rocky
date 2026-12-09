@@ -58,6 +58,7 @@ function fakeClient(
     createNote: unused,
     createFolder: unused,
     rename: unused,
+    createChildNote: unused,
     readProperties: unused,
     writeProperties: unused,
     dispose() {},

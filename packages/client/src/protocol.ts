@@ -4,6 +4,7 @@
  * package.
  */
 import type {
+  ChildNote,
   ClientErrorCode,
   NoteProperties,
   Property,
@@ -19,6 +20,10 @@ export type Calls = {
   createNote: { args: [folder: string, name: string]; result: string }
   createFolder: { args: [folder: string, name: string]; result: string }
   rename: { args: [path: string, name: string]; result: string }
+  createChildNote: {
+    args: [parent: string, name: string]
+    result: ChildNote
+  }
   readProperties: { args: [text: string]; result: NoteProperties }
   writeProperties: {
     args: [text: string, properties: Property[]]
