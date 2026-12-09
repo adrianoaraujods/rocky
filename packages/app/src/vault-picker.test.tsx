@@ -16,6 +16,10 @@ function picks(path: string): () => Promise<VaultRef> {
   return async () => ({ kind: "folder", path })
 }
 
+async function unused(): Promise<never> {
+  throw new Error("not used by the vault picker")
+}
+
 /** A client over in-memory vaults, keyed by folder path or browser name. */
 function fakeClient(
   vaults: Record<string, Record<string, string>>,
@@ -50,6 +54,12 @@ function fakeClient(
     async recentVaults() {
       return recent
     },
+    // The picker never creates, renames or reads properties.
+    createNote: unused,
+    createFolder: unused,
+    rename: unused,
+    readProperties: unused,
+    writeProperties: unused,
     dispose() {},
   }
 }
