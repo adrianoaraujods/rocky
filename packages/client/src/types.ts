@@ -39,6 +39,16 @@ export interface Client {
    */
   rename(path: string, name: string): Promise<string>
 
+  /** The open vault's workspace settings (`.rocky/settings.json`). */
+  readSettings(): Promise<WorkspaceSettings>
+
+  /**
+   * Saves `settings` as the open vault's workspace settings and applies
+   * them at once (changed ignore patterns change the tree). Keys Rocky does
+   * not know are kept, so pass back what `readSettings` gave, changed.
+   */
+  writeSettings(settings: WorkspaceSettings): Promise<void>
+
   /**
    * The properties in a note's `text` (ADR-0020): the YAML header at the top
    * of the note, inside a Typst block comment. Needs no open vault.
@@ -88,8 +98,34 @@ export type TreeNode = {
    * outside Rocky); absent when the name is fine.
    */
   nameProblem?: string
+  /**
+   * The other notes with this note's name (ignoring case), so links to that
+   * name are ambiguous; absent when the name is unique.
+   */
+  sameName?: string[]
   /** Folders first, then files, each by name ignoring case. */
   children: TreeNode[]
+}
+
+/**
+ * How strictly note names must be unique: `warn` allows a name in use
+ * elsewhere and flags the notes sharing it; `block` refuses it with
+ * `DuplicateName`.
+ */
+export type NameCollisions = "warn" | "block"
+
+/**
+ * The workspace settings: the open vault's preferences, stored in
+ * `.rocky/settings.json`. A new setting is a new key here and on
+ * `rocky_core::Settings`.
+ */
+export type WorkspaceSettings = {
+  /** Ignore patterns: globs kept out of the tree, beyond `.rocky/` and `.git/`. */
+  ignore: string[]
+  /** What creating or renaming a note to a name in use elsewhere does. */
+  noteNameCollisions: NameCollisions
+  /** Keys this version of Rocky does not know, kept as they are. */
+  [key: string]: unknown
 }
 
 /** A property's value: any YAML value. Mappings keep their order. */
@@ -139,6 +175,11 @@ export type ClientErrorCode =
   | "InvalidName"
   /** Something with that name already exists. */
   | "AlreadyExists"
+  /**
+   * Another note has that note name and the workspace settings require
+   * note names to be unique.
+   */
+  | "DuplicateName"
   /** The properties cannot be written into the note. */
   | "InvalidProperties"
   /** The storage behind the vault failed. */
