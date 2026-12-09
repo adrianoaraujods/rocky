@@ -4,9 +4,12 @@
 // update. Rocky's engine runs in a Web Worker (ADR-0015), so a compile here is
 // a request: the result arrives later and is applied with a state effect, and a
 // result for a document that changed in the meantime is dropped.
+//
+// Rocky adds preview modes: the same editor shows live preview, source only,
+// or a read-only render of every block.
 
 import {
-  type EditorState,
+  EditorState,
   type Extension,
   type Range,
   StateEffect,
@@ -50,6 +53,36 @@ const setLineHeights = StateEffect.define<ReadonlyMap<number, number>>()
  * example after the engine's theme changed.
  */
 export const recompileEffect = StateEffect.define<null>()
+
+/**
+ * How the editor shows the note:
+ * - `live`: every block rendered except the one under the cursor;
+ * - `source`: source only, nothing compiled;
+ * - `read`: every block rendered, and the note cannot be edited.
+ */
+export type PreviewMode = "live" | "source" | "read"
+
+/** Dispatch this to switch the editor's preview mode. */
+export const previewModeEffect = StateEffect.define<PreviewMode>()
+
+const modeField = StateField.define<PreviewMode>({
+  create: () => "live",
+  update(mode, transaction) {
+    for (const effect of transaction.effects)
+      if (effect.is(previewModeEffect)) mode = effect.value
+    return mode
+  },
+  provide: (field) => [
+    EditorView.editable.compute(
+      [field],
+      (state) => state.field(field) !== "read",
+    ),
+    EditorState.readOnly.compute(
+      [field],
+      (state) => state.field(field) === "read",
+    ),
+  ],
+})
 
 const previewField = StateField.define<Preview>({
   create: () => ({ frames: [], focused: false, lineHeights: new Map() }),
@@ -99,6 +132,7 @@ export function isRendered(state: EditorState, pos: number): boolean {
 
 /** Frames that do not touch any selection, so they are drawn as widgets. */
 function openFrames(state: EditorState): RenderedFrame[] {
+  if (state.field(modeField) !== "live") return []
   const { frames, focused } = state.field(previewField)
   return frames.filter(
     (frame) => !frameIsInactive(state, focused, frame.from, frame.to),
@@ -106,7 +140,11 @@ function openFrames(state: EditorState): RenderedFrame[] {
 }
 
 function buildDecorations(state: EditorState, open: OpenFrame): DecorationSet {
-  const { frames, focused, lineHeights } = state.field(previewField)
+  const mode = state.field(modeField)
+  if (mode === "source") return Decoration.none
+  const { frames, lineHeights } = state.field(previewField)
+  // A read-only note shows every frame, as an unfocused editor does.
+  const focused = mode === "live" && state.field(previewField).focused
   const decorations: Range<Decoration>[] = []
   let lastEnd = -1
 
@@ -179,6 +217,8 @@ export type LivePreviewOptions = {
   path: string
   /** Called when a compile fails. Defaults to `console.error`. */
   onError?: (error: unknown) => void
+  /** The mode the editor opens in. Defaults to `live`. */
+  mode?: PreviewMode
 }
 
 /**
@@ -206,7 +246,9 @@ function compiler({ engine, path, onError }: LivePreviewOptions) {
         const recompile = update.transactions.some((transaction) =>
           transaction.effects.some((effect) => effect.is(recompileEffect)),
         )
-        if (update.docChanged || recompile) this.schedule()
+        const modeChanged =
+          update.startState.field(modeField) !== update.state.field(modeField)
+        if (update.docChanged || recompile || modeChanged) this.schedule()
         else if (update.geometryChanged) this.schedule(true)
 
         if (update.focusChanged) {
@@ -248,6 +290,8 @@ function compiler({ engine, path, onError }: LivePreviewOptions) {
        * column's width changed since the last compile.
        */
       private schedule(onlyIfResized = false) {
+        // Source mode shows no frames; leaving it schedules a compile.
+        if (this.view.state.field(modeField) === "source") return
         this.view.requestMeasure({
           read: (view) => contentWidth(view),
           write: (width) => {
@@ -260,6 +304,7 @@ function compiler({ engine, path, onError }: LivePreviewOptions) {
       }
 
       private async compile() {
+        if (this.view.state.field(modeField) === "source") return
         this.running = true
         const doc = this.view.state.doc
         try {
@@ -310,6 +355,7 @@ function compiler({ engine, path, onError }: LivePreviewOptions) {
  * there (several inline frames can share a line), the one with its hash.
  */
 const openFrame: OpenFrame = (view, dom, hash) => {
+  if (view.state.field(modeField) !== "live") return
   const { top, bottom } = dom.getBoundingClientRect()
   const block = view.lineBlockAtHeight((top + bottom) / 2 - view.documentTop)
   const here = view.state
@@ -332,9 +378,11 @@ const openFrame: OpenFrame = (view, dom, hash) => {
  */
 export function livePreviewFrames(options: LivePreviewOptions): Extension {
   return [
+    modeField.init(() => options.mode ?? "live"),
     previewField,
-    EditorView.decorations.compute([previewField, "selection"], (state) =>
-      buildDecorations(state, openFrame),
+    EditorView.decorations.compute(
+      [modeField, previewField, "selection"],
+      (state) => buildDecorations(state, openFrame),
     ),
     compiler(options),
   ]

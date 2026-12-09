@@ -4,6 +4,9 @@ import { expect, test } from "./fixtures.ts"
 
 // The first compile loads the engine's WASM and fonts in a worker.
 test.setTimeout(90_000)
+// The editor only draws what is near the viewport. A tall one holds the whole
+// note, so the package's box is among the frames compared.
+test.use({ viewport: { width: 1280, height: 4000 } })
 
 const showybox = "https://packages.typst.org/preview/showybox-2.0.4.tar.gz"
 

@@ -11,4 +11,8 @@ export {
   typstLanguageHelp,
 } from "./plugin.ts"
 export { TYPST_EDITOR_LINE_HEIGHT, typstTheme } from "./theme.ts"
-export { recompileEffect } from "./widgets.ts"
+export {
+  type PreviewMode,
+  previewModeEffect,
+  recompileEffect,
+} from "./widgets.ts"

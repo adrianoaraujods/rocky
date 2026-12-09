@@ -1,4 +1,4 @@
-import type { Locator } from "@playwright/test"
+import type { Locator, Page } from "@playwright/test"
 
 import { expect, test } from "./fixtures.ts"
 
@@ -6,7 +6,7 @@ import { expect, test } from "./fixtures.ts"
 test.setTimeout(90_000)
 
 /** The rendered frames of the sample note, in document order. */
-function frames(page: import("@playwright/test").Page): Locator {
+function frames(page: Page): Locator {
   return page
     .getByRole("article", { name: "Welcome to Rocky" })
     .getByRole("figure", { name: "Rendered Typst" })
@@ -37,17 +37,53 @@ test("the sample note renders as Typst frames", async ({ page }) => {
   expect(glyphs).toBeGreaterThan(0)
 })
 
-test("the sample note follows the app theme", async ({ page }) => {
+/**
+ * The app's text colour (`--foreground`, as the body uses it) as `#rrggbb`,
+ * converted by the browser itself: painted onto a canvas and read back.
+ */
+async function appTextColor(page: Page): Promise<string> {
+  return page.evaluate(() => {
+    const canvas = document.createElement("canvas")
+    canvas.width = 1
+    canvas.height = 1
+    const context = canvas.getContext("2d")
+    if (!context) throw new Error("No 2D canvas")
+    context.fillStyle = getComputedStyle(document.body).color
+    context.fillRect(0, 0, 1, 1)
+    const [r, g, b] = context.getImageData(0, 0, 1, 1).data
+    return `#${[r, g, b].map((c) => (c ?? 0).toString(16).padStart(2, "0")).join("")}`
+  })
+}
+
+/** Every fill colour the frames paint with, lower-cased. */
+async function frameFills(page: Page): Promise<string[]> {
+  return frames(page).evaluateAll((all) => [
+    ...new Set(
+      all.flatMap((frame) =>
+        [...frame.querySelectorAll("[fill]")].map((element) =>
+          (element.getAttribute("fill") ?? "").toLowerCase(),
+        ),
+      ),
+    ),
+  ])
+}
+
+test("frames are typeset in the app theme's colours, and follow a theme switch", async ({
+  page,
+}) => {
   await page.emulateMedia({ colorScheme: "light" })
   await page.goto("/")
+  await expect(frames(page).first()).toBeVisible({ timeout: 60_000 })
 
-  const rendered = frames(page)
-  await expect(rendered.first()).toBeVisible({ timeout: 60_000 })
-  const lightMarkup = await rendered.first().innerHTML()
+  const lightText = await appTextColor(page)
+  expect(await frameFills(page)).toContain(lightText)
 
   await page.getByRole("button", { name: "Switch to dark theme" }).click()
+  const darkText = await appTextColor(page)
+  expect(darkText).not.toBe(lightText)
 
   await expect
-    .poll(() => rendered.first().innerHTML(), { timeout: 30_000 })
-    .not.toBe(lightMarkup)
+    .poll(() => frameFills(page), { timeout: 30_000 })
+    .toContain(darkText)
+  expect(await frameFills(page)).not.toContain(lightText)
 })
