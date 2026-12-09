@@ -1,0 +1,266 @@
+//! The vault API: `POST /api/vault/<method>` for each method of `Client` in
+//! `@rocky/client`, with its arguments by name in a JSON object.
+//! `@rocky/client/http` is the other side; keep the two in step. Mirrors the
+//! Tauri shell's commands (`apps/tauri/src-tauri/src/vault.rs`).
+//!
+//! A call answers with its result as JSON (`null` when there is none), or
+//! fails with `{ code, message }`, `code` being a `ClientErrorCode`.
+
+use std::path::PathBuf;
+
+use axum::extract::{Json, State as Extract};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use axum::routing::post;
+use axum::{Router, middleware};
+use rocky_core::{ChildNote, FolderStorage, Settings, TreeNode, Vault, VaultPath};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use crate::SharedVault;
+use crate::auth::require_sign_in;
+use crate::properties::{self, Entry, NoteProperties};
+
+#[derive(Clone)]
+pub struct State {
+    pub vault: SharedVault,
+    /// The vault folder.
+    pub root: PathBuf,
+}
+
+/// A failed call.
+#[derive(Debug)]
+pub struct ApiError {
+    status: StatusCode,
+    code: &'static str,
+    message: String,
+}
+
+impl ApiError {
+    pub fn new(status: StatusCode, code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            status,
+            code,
+            message: message.into(),
+        }
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        let body = Json(json!({ "code": self.code, "message": self.message }));
+        (self.status, body).into_response()
+    }
+}
+
+impl From<rocky_core::Error> for ApiError {
+    fn from(error: rocky_core::Error) -> Self {
+        use rocky_core::Error;
+        let (status, code) = match &error {
+            Error::InvalidPath(_) => (StatusCode::BAD_REQUEST, "InvalidPath"),
+            Error::NotFound(_) => (StatusCode::NOT_FOUND, "NotFound"),
+            Error::NotANote(_) => (StatusCode::BAD_REQUEST, "NotANote"),
+            Error::InvalidProperties(_) => (StatusCode::BAD_REQUEST, "InvalidProperties"),
+            Error::Storage(_) => (StatusCode::INTERNAL_SERVER_ERROR, "Storage"),
+            Error::InvalidName { .. } => (StatusCode::BAD_REQUEST, "InvalidName"),
+            Error::AlreadyExists(_) => (StatusCode::CONFLICT, "AlreadyExists"),
+            Error::DuplicateName { .. } => (StatusCode::CONFLICT, "DuplicateName"),
+        };
+        Self::new(status, code, error.to_string())
+    }
+}
+
+type Result<T> = std::result::Result<Json<T>, ApiError>;
+
+/// Which vault to open: `VaultRef` in `@rocky/client`. This server has one,
+/// its vault folder, named after the folder.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum VaultRef {
+    Server {
+        name: String,
+    },
+    #[serde(other)]
+    Other,
+}
+
+impl State {
+    fn vault_ref(&self) -> VaultRef {
+        let name = self.root.file_name().map_or_else(
+            || "Vault".to_owned(),
+            |name| name.to_string_lossy().into_owned(),
+        );
+        VaultRef::Server { name }
+    }
+}
+
+/// Anything else under `/api`.
+pub async fn not_found() -> ApiError {
+    ApiError::new(StatusCode::NOT_FOUND, "Unknown", "No such API")
+}
+
+pub fn router(state: State) -> Router {
+    Router::new()
+        .route("/vault/openVault", post(open_vault))
+        .route("/vault/tree", post(tree))
+        .route("/vault/readNote", post(read_note))
+        .route("/vault/writeNote", post(write_note))
+        .route("/vault/createNote", post(create_note))
+        .route("/vault/createFolder", post(create_folder))
+        .route("/vault/rename", post(rename))
+        .route("/vault/createChildNote", post(create_child_note))
+        .route("/vault/readSettings", post(read_settings))
+        .route("/vault/writeSettings", post(write_settings))
+        .route("/vault/readProperties", post(read_properties))
+        .route("/vault/writeProperties", post(write_properties))
+        .route("/vault/recentVaults", post(recent_vaults))
+        .route_layer(middleware::from_fn(require_sign_in))
+        .with_state(state)
+}
+
+#[derive(Deserialize)]
+struct OpenVault {
+    vault: VaultRef,
+}
+
+/// Opens the server's vault again, rebuilding its index from the folder.
+async fn open_vault(Extract(state): Extract<State>, Json(args): Json<OpenVault>) -> Result<()> {
+    if args.vault != state.vault_ref() {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "InvalidPath",
+            "This server only has its own vault",
+        ));
+    }
+    let reopened = Vault::open(FolderStorage::new(&state.root)?).await?;
+    *state.vault.lock().await = reopened;
+    Ok(Json(()))
+}
+
+async fn tree(Extract(state): Extract<State>) -> Result<TreeNode> {
+    Ok(Json(state.vault.lock().await.tree()))
+}
+
+#[derive(Deserialize)]
+struct PathArgs {
+    path: String,
+}
+
+async fn read_note(Extract(state): Extract<State>, Json(args): Json<PathArgs>) -> Result<String> {
+    let vault = state.vault.lock().await;
+    Ok(Json(vault.read_note(&VaultPath::new(&args.path)?).await?))
+}
+
+#[derive(Deserialize)]
+struct WriteNote {
+    path: String,
+    text: String,
+}
+
+async fn write_note(Extract(state): Extract<State>, Json(args): Json<WriteNote>) -> Result<()> {
+    let mut vault = state.vault.lock().await;
+    vault
+        .write_note(&VaultPath::new(&args.path)?, &args.text)
+        .await?;
+    Ok(Json(()))
+}
+
+#[derive(Deserialize)]
+struct Create {
+    folder: String,
+    name: String,
+}
+
+async fn create_note(Extract(state): Extract<State>, Json(args): Json<Create>) -> Result<String> {
+    let mut vault = state.vault.lock().await;
+    let path = vault
+        .create_note(&VaultPath::new(&args.folder)?, &args.name)
+        .await?;
+    Ok(Json(path.as_str().to_owned()))
+}
+
+async fn create_folder(Extract(state): Extract<State>, Json(args): Json<Create>) -> Result<String> {
+    let mut vault = state.vault.lock().await;
+    let path = vault
+        .create_folder(&VaultPath::new(&args.folder)?, &args.name)
+        .await?;
+    Ok(Json(path.as_str().to_owned()))
+}
+
+#[derive(Deserialize)]
+struct Rename {
+    path: String,
+    name: String,
+}
+
+async fn rename(Extract(state): Extract<State>, Json(args): Json<Rename>) -> Result<String> {
+    let mut vault = state.vault.lock().await;
+    let path = vault
+        .rename(&VaultPath::new(&args.path)?, &args.name)
+        .await?;
+    Ok(Json(path.as_str().to_owned()))
+}
+
+#[derive(Deserialize)]
+struct CreateChildNote {
+    parent: String,
+    name: String,
+}
+
+async fn create_child_note(
+    Extract(state): Extract<State>,
+    Json(args): Json<CreateChildNote>,
+) -> Result<ChildNote> {
+    let mut vault = state.vault.lock().await;
+    Ok(Json(
+        vault
+            .create_child_note(&VaultPath::new(&args.parent)?, &args.name)
+            .await?,
+    ))
+}
+
+async fn read_settings(Extract(state): Extract<State>) -> Result<Settings> {
+    Ok(Json(state.vault.lock().await.settings().clone()))
+}
+
+#[derive(Deserialize)]
+struct WriteSettings {
+    settings: Settings,
+}
+
+async fn write_settings(
+    Extract(state): Extract<State>,
+    Json(args): Json<WriteSettings>,
+) -> Result<()> {
+    state
+        .vault
+        .lock()
+        .await
+        .write_settings(args.settings)
+        .await?;
+    Ok(Json(()))
+}
+
+#[derive(Deserialize)]
+struct ReadProperties {
+    text: String,
+}
+
+async fn read_properties(Json(args): Json<ReadProperties>) -> Json<NoteProperties> {
+    Json(properties::read(&args.text))
+}
+
+#[derive(Deserialize)]
+struct WriteProperties {
+    text: String,
+    properties: Vec<Entry>,
+}
+
+async fn write_properties(Json(args): Json<WriteProperties>) -> Result<String> {
+    Ok(Json(properties::write(&args.text, args.properties)?))
+}
+
+/// The server's one vault.
+async fn recent_vaults(Extract(state): Extract<State>) -> Json<Vec<VaultRef>> {
+    Json(vec![state.vault_ref()])
+}

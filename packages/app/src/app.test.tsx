@@ -1,35 +1,35 @@
-import { cleanup, render, screen } from "@testing-library/react"
-import userEvent from "@testing-library/user-event"
-import { afterEach, describe, expect, it } from "vitest"
+import { cleanup, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it } from "vitest";
 
-import { App } from "./index.ts"
+import { App } from "./index.ts";
 
 afterEach(() => {
-  cleanup()
-  document.documentElement.className = ""
-})
+  cleanup();
+  document.documentElement.className = "";
+});
 
 describe("App shell", () => {
   it("starts in the theme it is given", () => {
-    render(<App initialTheme="dark" />)
+    render(<App initialTheme="dark" />);
 
-    expect(document.documentElement.classList.contains("dark")).toBe(true)
-    expect(screen.getByRole("main")).toBeTruthy()
-  })
+    expect(document.documentElement.classList.contains("dark")).toBe(true);
+    expect(screen.getByRole("main")).toBeTruthy();
+  });
 
   it("switches between light and dark from the toggle", async () => {
-    const user = userEvent.setup()
-    render(<App initialTheme="light" />)
-    expect(document.documentElement.classList.contains("dark")).toBe(false)
+    const user = userEvent.setup();
+    render(<App initialTheme="light" />);
+    expect(document.documentElement.classList.contains("dark")).toBe(false);
 
     await user.click(
       screen.getByRole("button", { name: "Switch to dark theme" }),
-    )
-    expect(document.documentElement.classList.contains("dark")).toBe(true)
+    );
+    expect(document.documentElement.classList.contains("dark")).toBe(true);
 
     await user.click(
       screen.getByRole("button", { name: "Switch to light theme" }),
-    )
-    expect(document.documentElement.classList.contains("dark")).toBe(false)
-  })
-})
+    );
+    expect(document.documentElement.classList.contains("dark")).toBe(false);
+  });
+});
