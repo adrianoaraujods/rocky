@@ -1,4 +1,25 @@
-//! Rocky's vault core (ADR-0016).
+//! Rocky's vault core (ADR-0016): one crate that runs natively (Tauri, the
+//! self-hosted server) and as WASM in a Web Worker on the web.
 //!
-//! Placeholder so the Cargo workspace builds and CI runs clippy, rustfmt and
-//! `cargo test` from M0. The vault core itself arrives in M1.
+//! - [`Vault`] is the vault: open it on a [`Storage`] backend, then read its
+//!   tree and read and write notes. Everything the UI asks of a vault goes
+//!   through it.
+//! - [`Storage`] is the storage backend seam (ADR-0019). This crate ships
+//!   [`MemoryStorage`]; `rocky-wasm` adds a JS-backed one (OPFS and the File
+//!   System Access API), and native shells add the real filesystem.
+//! - [`VaultPath`] names a file or folder inside a vault.
+
+mod error;
+mod ignore;
+mod memory;
+mod path;
+mod storage;
+mod tree;
+mod vault;
+
+pub use error::{Error, Result};
+pub use memory::MemoryStorage;
+pub use path::VaultPath;
+pub use storage::{DirEntry, EntryKind, Stat, Storage, Watch};
+pub use tree::{NodeKind, TreeNode};
+pub use vault::Vault;
