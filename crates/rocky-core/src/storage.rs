@@ -1,5 +1,6 @@
 use std::any::Any;
 
+use crate::trash::{self, TRASH};
 use crate::{Error, Result, VaultPath};
 
 /// Where a vault's files live (ADR-0019), modelled on Typbase's
@@ -54,6 +55,12 @@ pub trait Storage {
         fallback_trash(self, path).await
     }
 
+    /// Whether [`Storage::trash`] sends files to the operating system's
+    /// trash rather than the vault's fallback trash. `false` by default.
+    fn has_system_trash(&self) -> bool {
+        false
+    }
+
     /// Calls `on_change` with each path changed outside Rocky, for as long
     /// as the returned [`Watch`] is kept. `None` when the backend cannot
     /// watch (the default).
@@ -96,12 +103,14 @@ impl Watch {
     }
 }
 
-const TRASH: &str = ".rocky/trash";
-
-/// Moves `path` under `.rocky/trash/`, at its original path. When something
-/// with that path is already in the trash, the new arrival gets a numbered
-/// name (`Ideas (2).typ`), so nothing in the trash is overwritten.
-async fn fallback_trash<S: Storage + ?Sized>(storage: &S, path: &VaultPath) -> Result<()> {
+/// Moves `path` under `.rocky/trash/`, at its original path, and records
+/// where it came from. When something with that path is already in the
+/// trash, the new arrival gets a numbered name (`Ideas (2).typ`), so nothing
+/// in the trash is overwritten.
+pub(crate) async fn fallback_trash<S: Storage + ?Sized>(
+    storage: &S,
+    path: &VaultPath,
+) -> Result<()> {
     if path.is_root() || path.starts_with(&VaultPath::new(TRASH)?) {
         return Err(Error::InvalidPath(path.to_string()));
     }
@@ -115,7 +124,8 @@ async fn fallback_trash<S: Storage + ?Sized>(storage: &S, path: &VaultPath) -> R
         target = numbered(path, copy)?;
     }
     copy_recursive(storage, path, &target).await?;
-    storage.delete(path).await
+    storage.delete(path).await?;
+    trash::record(storage, &target, path).await
 }
 
 fn numbered(path: &VaultPath, copy: u32) -> Result<VaultPath> {

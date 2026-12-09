@@ -16,6 +16,11 @@ serde-saphyr = { version = "=2.2.0", default-features = false, features = ["dese
 # Reads links out of notes (ADR-0021).
 typst-syntax = "=0.15.1"
 
+# The operating system's trash on desktop (ADR-0019); Android, the browser
+# and the server use the vault's fallback trash.
+[target.'cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))'.dependencies]
+trash = "=5.4.0"
+
 # One suite runs natively and on wasm32 (spec #38, Testing Decisions): the
 # same async tests, driven by pollster natively and by wasm-bindgen-test (in
 # Node) on wasm32. `.cargo/config.toml` sets the wasm32 test runner.

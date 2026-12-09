@@ -1,25 +1,25 @@
-import { type Client, type VaultRef, vaultName } from "@rocky/client";
-import { Button } from "@rocky/ui/components/button";
-import { FolderOpenIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { type Client, type VaultRef, vaultName } from "@rocky/client"
+import { Button } from "@rocky/ui/components/button"
+import { FolderOpenIcon } from "lucide-react"
+import { useEffect, useState } from "react"
 
 /** The browser vault the web app opens (one per browser). */
-const BROWSER_VAULT: VaultRef = { kind: "browser", name: "My vault" };
+const BROWSER_VAULT: VaultRef = { kind: "browser", name: "My vault" }
 
 export type VaultPickerProps = {
-  client: Client;
+  client: Client
   /**
    * Asks the user for a vault (the desktop's folder dialog); undefined when
    * they cancel. Without one, the browser vault is offered.
    */
-  pickVault?: () => Promise<VaultRef | undefined>;
+  pickVault?: () => Promise<VaultRef | undefined>
   /** What the button that calls `pickVault` says; "Open folder…" by default. */
-  pickVaultLabel?: string;
+  pickVaultLabel?: string
   /** Offers the browser vault next to `pickVault` too. */
-  offerBrowserVault?: boolean;
-  onOpen: (vault: VaultRef) => void;
-  onError: (message: string) => void;
-};
+  offerBrowserVault?: boolean
+  onOpen: (vault: VaultRef) => void
+  onError: (message: string) => void
+}
 
 /** Ways to open a vault: a new one, or one opened recently. */
 export function VaultPicker({
@@ -30,26 +30,26 @@ export function VaultPicker({
   onOpen,
   onError,
 }: VaultPickerProps) {
-  const [recent, setRecent] = useState<VaultRef[]>([]);
+  const [recent, setRecent] = useState<VaultRef[]>([])
 
   useEffect(() => {
-    let current = true;
+    let current = true
     client.recentVaults().then(
       (vaults) => current && setRecent(vaults),
       () => {},
-    );
+    )
     return () => {
-      current = false;
-    };
-  }, [client]);
+      current = false
+    }
+  }, [client])
 
   async function pick() {
-    if (!pickVault) return;
+    if (!pickVault) return
     try {
-      const vault = await pickVault();
-      if (vault) onOpen(vault);
+      const vault = await pickVault()
+      if (vault) onOpen(vault)
     } catch (cause) {
-      onError(`No folder could be picked: ${String(cause)}`);
+      onError(`No folder could be picked: ${String(cause)}`)
     }
   }
 
@@ -101,10 +101,10 @@ export function VaultPicker({
         </section>
       )}
     </div>
-  );
+  )
 }
 
 /** A key that tells recent vaults apart, whatever their kind. */
 function vaultKey(vault: VaultRef): string {
-  return JSON.stringify(vault);
+  return JSON.stringify(vault)
 }

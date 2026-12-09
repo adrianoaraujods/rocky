@@ -1,25 +1,25 @@
-import { Button } from "@rocky/ui/components/button";
+import { Button } from "@rocky/ui/components/button"
 import {
   BookOpenIcon,
   CodeIcon,
   Columns2Icon,
   type LucideIcon,
   PencilLineIcon,
-} from "lucide-react";
+} from "lucide-react"
 
-import type { ViewMode } from "./view-mode.ts";
+import type { ViewMode } from "./view-mode.ts"
 
 const modes: { mode: ViewMode; label: string; icon: LucideIcon }[] = [
   { mode: "live", label: "Live preview", icon: PencilLineIcon },
   { mode: "source", label: "Source", icon: CodeIcon },
   { mode: "split", label: "Split", icon: Columns2Icon },
   { mode: "read", label: "Read", icon: BookOpenIcon },
-];
+]
 
 export type ViewModeSwitchProps = {
-  mode: ViewMode;
-  onChange: (mode: ViewMode) => void;
-};
+  mode: ViewMode
+  onChange: (mode: ViewMode) => void
+}
 
 /** Toggle buttons that switch a note between its view modes. */
 export function ViewModeSwitch({ mode, onChange }: ViewModeSwitchProps) {
@@ -40,5 +40,5 @@ export function ViewModeSwitch({ mode, onChange }: ViewModeSwitchProps) {
         </Button>
       ))}
     </fieldset>
-  );
+  )
 }

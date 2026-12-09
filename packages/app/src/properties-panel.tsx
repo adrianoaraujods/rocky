@@ -1,7 +1,7 @@
-import type { NoteProperties, Property, PropertyValue } from "@rocky/client";
-import { Button } from "@rocky/ui/components/button";
-import { PlusIcon, XIcon } from "lucide-react";
-import { type FormEvent, type KeyboardEvent, useState } from "react";
+import type { NoteProperties, Property, PropertyValue } from "@rocky/client"
+import { Button } from "@rocky/ui/components/button"
+import { PlusIcon, XIcon } from "lucide-react"
+import { type FormEvent, type KeyboardEvent, useState } from "react"
 
 /** Reserved properties that hold a list of text (ADR-0020). */
 const LISTS: ReadonlySet<string> = new Set([
@@ -9,20 +9,20 @@ const LISTS: ReadonlySet<string> = new Set([
   "tags",
   "parents",
   "cssclasses",
-]);
+])
 
 const INPUT =
-  "border-input bg-transparent focus-visible:border-ring focus-visible:ring-ring/50 h-8 w-full min-w-0 rounded-md border px-2 text-sm outline-none focus-visible:ring-2 read-only:border-transparent";
+  "border-input bg-transparent focus-visible:border-ring focus-visible:ring-ring/50 h-8 w-full min-w-0 rounded-md border px-2 text-sm outline-none focus-visible:ring-2 read-only:border-transparent"
 
 export type PropertiesPanelProps = {
-  read: NoteProperties;
+  read: NoteProperties
   /** True in read mode: the properties are shown but cannot be changed. */
-  readOnly: boolean;
+  readOnly: boolean
   /** Why the last edit could not be written, if it could not. */
-  writeError?: string;
+  writeError?: string
   /** Called with every property, in order, after an edit. */
-  onChange: (properties: Property[]) => void;
-};
+  onChange: (properties: Property[]) => void
+}
 
 /**
  * A note's properties, shown above the note in place of its YAML header and
@@ -35,12 +35,12 @@ export function PropertiesPanel({
   writeError,
   onChange,
 }: PropertiesPanelProps) {
-  const { properties, error } = read;
+  const { properties, error } = read
   // A header that could not be read in full is fixed in source view, so an
   // edit never overwrites what the panel could not show.
-  const locked = readOnly || error !== null;
+  const locked = readOnly || error !== null
 
-  if (properties.length === 0 && !error && readOnly) return null;
+  if (properties.length === 0 && !error && readOnly) return null
 
   const change = (key: string, value: PropertyValue) =>
     onChange(
@@ -49,9 +49,9 @@ export function PropertiesPanel({
             property.key === key ? { key, value } : property,
           )
         : [...properties, { key, value }],
-    );
+    )
   const remove = (key: string) =>
-    onChange(properties.filter((property) => property.key !== key));
+    onChange(properties.filter((property) => property.key !== key))
 
   return (
     <section
@@ -99,20 +99,20 @@ export function PropertiesPanel({
       )}
       {!locked && <NewProperty onAdd={change} />}
     </section>
-  );
+  )
 }
 
 /** A property's value as one line of text. */
 function show(value: PropertyValue): string {
-  if (value === null) return "";
+  if (value === null) return ""
   if (Array.isArray(value) && value.every(isScalar))
-    return value.map((item) => show(item)).join(", ");
-  if (typeof value === "object") return JSON.stringify(value);
-  return String(value);
+    return value.map((item) => show(item)).join(", ")
+  if (typeof value === "object") return JSON.stringify(value)
+  return String(value)
 }
 
 function isScalar(value: PropertyValue): boolean {
-  return value === null || typeof value !== "object";
+  return value === null || typeof value !== "object"
 }
 
 /**
@@ -124,34 +124,34 @@ function parse(
   text: string,
   before: PropertyValue | undefined,
 ): PropertyValue {
-  const trimmed = text.trim();
+  const trimmed = text.trim()
   if (LISTS.has(key) || Array.isArray(before))
     return trimmed
       .split(",")
       .map((item) => item.trim())
-      .filter(Boolean);
-  if (trimmed === "" && (before === null || before === undefined)) return null;
-  const number = Number(trimmed);
+      .filter(Boolean)
+  if (trimmed === "" && (before === null || before === undefined)) return null
+  const number = Number(trimmed)
   if (
     (typeof before === "number" || before === undefined) &&
     trimmed !== "" &&
     Number.isFinite(number)
   )
-    return number;
+    return number
   if (
     (typeof before === "boolean" || before === undefined) &&
     (trimmed === "true" || trimmed === "false")
   )
-    return trimmed === "true";
-  return text;
+    return trimmed === "true"
+  return text
 }
 
 type PropertyFieldProps = {
-  name: string;
-  value: PropertyValue;
-  readOnly: boolean;
-  onCommit: (value: PropertyValue) => void;
-};
+  name: string
+  value: PropertyValue
+  readOnly: boolean
+  onCommit: (value: PropertyValue) => void
+}
 
 /** One property's value; Enter or leaving the field saves it. */
 function PropertyField({
@@ -160,14 +160,14 @@ function PropertyField({
   readOnly,
   onCommit,
 }: PropertyFieldProps) {
-  const shown = show(value);
+  const shown = show(value)
   // Nested mappings and lists are edited in source view.
   const nested =
-    !isScalar(value) && !(Array.isArray(value) && value.every(isScalar));
+    !isScalar(value) && !(Array.isArray(value) && value.every(isScalar))
 
   const commit = (text: string) => {
-    if (text !== shown) onCommit(parse(name, text, value));
-  };
+    if (text !== shown) onCommit(parse(name, text, value))
+  }
 
   return (
     <input
@@ -179,30 +179,30 @@ function PropertyField({
       className={INPUT}
       onBlur={(event) => commit(event.currentTarget.value)}
       onKeyDown={(event: KeyboardEvent<HTMLInputElement>) => {
-        if (event.key === "Enter") commit(event.currentTarget.value);
-        else if (event.key === "Escape") event.currentTarget.value = shown;
+        if (event.key === "Enter") commit(event.currentTarget.value)
+        else if (event.key === "Escape") event.currentTarget.value = shown
       }}
     />
-  );
+  )
 }
 
 /** A name and a value for a new property. */
 function NewProperty({
   onAdd,
 }: {
-  onAdd: (key: string, value: PropertyValue) => void;
+  onAdd: (key: string, value: PropertyValue) => void
 }) {
-  const [name, setName] = useState("");
-  const [value, setValue] = useState("");
+  const [name, setName] = useState("")
+  const [value, setValue] = useState("")
 
   const submit = (event: FormEvent) => {
-    event.preventDefault();
-    const key = name.trim();
-    if (!key) return;
-    onAdd(key, parse(key, value, undefined));
-    setName("");
-    setValue("");
-  };
+    event.preventDefault()
+    const key = name.trim()
+    if (!key) return
+    onAdd(key, parse(key, value, undefined))
+    setName("")
+    setValue("")
+  }
 
   return (
     <form className="grid grid-cols-3 items-center gap-x-3" onSubmit={submit}>
@@ -232,5 +232,5 @@ function NewProperty({
         </Button>
       </div>
     </form>
-  );
+  )
 }

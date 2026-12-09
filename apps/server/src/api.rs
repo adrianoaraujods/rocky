@@ -13,7 +13,9 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Router, middleware};
-use rocky_core::{ChildNote, FolderStorage, ResolvedLink, Settings, TreeNode, Vault, VaultPath};
+use rocky_core::{
+    ChildNote, FolderStorage, ResolvedLink, Settings, TrashEntry, TreeNode, Vault, VaultPath,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -109,6 +111,9 @@ pub fn router(state: State) -> Router {
         .route("/vault/createFolder", post(create_folder))
         .route("/vault/resolveLink", post(resolve_link))
         .route("/vault/rename", post(rename))
+        .route("/vault/trash", post(trash))
+        .route("/vault/trashed", post(trashed))
+        .route("/vault/restore", post(restore))
         .route("/vault/createChildNote", post(create_child_note))
         .route("/vault/readSettings", post(read_settings))
         .route("/vault/writeSettings", post(write_settings))
@@ -216,6 +221,37 @@ async fn rename(Extract(state): Extract<State>, Json(args): Json<Rename>) -> Res
     let path = vault
         .rename(&VaultPath::new(&args.path)?, &args.name)
         .await?;
+    Ok(Json(path.as_str().to_owned()))
+}
+
+/// Sends the note, file or folder at `path` to the vault's trash.
+async fn trash(Extract(state): Extract<State>, Json(args): Json<PathArgs>) -> Result<()> {
+    let mut vault = state.vault.lock().await;
+    vault.trash(&VaultPath::new(&args.path)?).await?;
+    Ok(Json(()))
+}
+
+/// `Trash` in `@rocky/client`.
+#[derive(Serialize)]
+struct Trash {
+    system: bool,
+    entries: Vec<TrashEntry>,
+}
+
+/// The server has no operating system trash: deletes go to the vault's
+/// fallback trash.
+async fn trashed(Extract(state): Extract<State>) -> Result<Trash> {
+    let vault = state.vault.lock().await;
+    Ok(Json(Trash {
+        system: vault.uses_system_trash(),
+        entries: vault.trashed().await?,
+    }))
+}
+
+/// Moves the fallback-trash entry at `path` back; resolves to where it went.
+async fn restore(Extract(state): Extract<State>, Json(args): Json<PathArgs>) -> Result<String> {
+    let mut vault = state.vault.lock().await;
+    let path = vault.restore(&VaultPath::new(&args.path)?).await?;
     Ok(Json(path.as_str().to_owned()))
 }
 

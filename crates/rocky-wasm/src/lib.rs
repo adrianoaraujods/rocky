@@ -71,6 +71,26 @@ export interface WorkspaceSettings {
 "#;
 
 #[wasm_bindgen(typescript_custom_section)]
+const TRASH: &str = r#"
+/** A file or folder in the vault's fallback trash. */
+export interface TrashEntry {
+  /** Where it is now, inside `.rocky/trash/`. */
+  path: string
+  /** The path it was deleted from, and is restored to. */
+  original: string
+  kind: "folder" | "note" | "file"
+}
+
+/** The vault's trash (ADR-0019). */
+export interface Trash {
+  /** Whether deletes go to the operating system's trash. */
+  system: boolean
+  /** What the fallback trash holds, by place in the trash. */
+  entries: TrashEntry[]
+}
+"#;
+
+#[wasm_bindgen(typescript_custom_section)]
 const PROPERTIES: &str = r#"
 /** A property's value: any YAML value. Mappings keep their order. */
 export type PropertyValue =
@@ -320,6 +340,52 @@ impl Vault {
             serde_wasm_bindgen::to_value(&child).map_err(JsValue::from)
         })
     }
+
+    /// Moves the note, file or folder at `path` to the trash.
+    #[wasm_bindgen(unchecked_return_type = "Promise<void>")]
+    pub fn trash(&self, path: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let path = VaultPath::new(&path).map_err(to_js)?;
+            let mut vault = inner.try_borrow_mut().map_err(|_| busy())?;
+            vault.trash(&path).await.map_err(to_js)?;
+            Ok(JsValue::UNDEFINED)
+        })
+    }
+
+    /// The vault's trash: whether deletes go to a system trash, and what
+    /// the fallback trash holds.
+    #[wasm_bindgen(unchecked_return_type = "Promise<Trash>")]
+    pub fn trashed(&self) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let vault = inner.try_borrow().map_err(|_| busy())?;
+            let trash = Trash {
+                system: vault.uses_system_trash(),
+                entries: vault.trashed().await.map_err(to_js)?,
+            };
+            serde_wasm_bindgen::to_value(&trash).map_err(JsValue::from)
+        })
+    }
+
+    /// Moves the fallback-trash entry at `path` back to its original path;
+    /// resolves to that path.
+    #[wasm_bindgen(unchecked_return_type = "Promise<string>")]
+    pub fn restore(&self, path: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let path = VaultPath::new(&path).map_err(to_js)?;
+            let mut vault = inner.try_borrow_mut().map_err(|_| busy())?;
+            let restored = vault.restore(&path).await.map_err(to_js)?;
+            Ok(JsValue::from(restored.as_str()))
+        })
+    }
+}
+
+#[derive(Serialize)]
+struct Trash {
+    system: bool,
+    entries: Vec<rocky_core::TrashEntry>,
 }
 
 #[wasm_bindgen]

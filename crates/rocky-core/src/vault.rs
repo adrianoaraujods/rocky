@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use crate::ignore::IgnoreRules;
 use crate::links::{Link, Resolution, ResolvedLink, Target, extract_links, join_relative};
 use crate::settings::settings_path;
+use crate::trash::{self, TrashEntry};
 use crate::tree::{self, NodeKind, TreeNode, name_key, note_name_key};
 use crate::{
     EntryKind, Error, NameCollisions, NameProblem, NoteHeader, Properties, Result, Settings,
@@ -50,7 +51,7 @@ impl<S: Storage> Vault<S> {
             entries: BTreeMap::new(),
             aliases: BTreeMap::new(),
         };
-        vault.scan().await?;
+        vault.scan(VaultPath::ROOT).await?;
         Ok(vault)
     }
 
@@ -70,13 +71,14 @@ impl<S: Storage> Vault<S> {
         if rescan {
             self.ignore = IgnoreRules::new(&self.settings.ignore);
             self.entries.clear();
-            self.scan().await?;
+            self.scan(VaultPath::ROOT).await?;
         }
         Ok(())
     }
 
-    async fn scan(&mut self) -> Result<()> {
-        let mut folders = vec![VaultPath::ROOT];
+    /// Indexes everything inside `folder`.
+    async fn scan(&mut self, folder: VaultPath) -> Result<()> {
+        let mut folders = vec![folder];
         while let Some(folder) = folders.pop() {
             for entry in self.storage.list(&folder).await? {
                 let path = folder.join(&entry.name)?;
@@ -297,6 +299,71 @@ impl<S: Storage> Vault<S> {
             self.entries.insert(moved_to, kind);
         }
         Ok(())
+    }
+
+    /// Moves the note, file or folder at `path` (with its contents) to the
+    /// trash: the operating system's trash where the storage has one
+    /// (desktop), else the vault's fallback trash, `.rocky/trash/`. Rocky
+    /// never destroys files.
+    pub async fn trash(&mut self, path: &VaultPath) -> Result<()> {
+        if path.is_root() {
+            return Err(Error::InvalidPath(path.to_string()));
+        }
+        if !self.entries.contains_key(path) {
+            return Err(Error::NotFound(path.clone()));
+        }
+        self.storage.trash(path).await?;
+        self.unindex(path);
+        Ok(())
+    }
+
+    /// Whether [`Vault::trash`] sends files to the operating system's trash
+    /// (desktop) rather than the vault's fallback trash.
+    pub fn uses_system_trash(&self) -> bool {
+        self.storage.has_system_trash()
+    }
+
+    /// What is in the vault's fallback trash, by place in the trash. Files
+    /// sent to the operating system's trash are restored from there, not
+    /// listed here.
+    pub async fn trashed(&self) -> Result<Vec<TrashEntry>> {
+        trash::list(&self.storage).await
+    }
+
+    /// Moves the fallback-trash entry at `path` (a [`TrashEntry::path`])
+    /// back to where it was deleted from, recreating the folders it was in,
+    /// and returns that path. Fails with [`Error::AlreadyExists`], leaving
+    /// it in the trash, when something is at that path now.
+    pub async fn restore(&mut self, path: &VaultPath) -> Result<VaultPath> {
+        let original = trash::restore(&self.storage, path).await?;
+        if !self.ignore.is_ignored(&original) {
+            let mut parent = original.parent();
+            while let Some(folder) = parent.filter(|folder| !folder.is_root()) {
+                parent = folder.parent();
+                self.entries.insert(folder, NodeKind::Folder);
+            }
+            match self.storage.stat(&original).await?.map(|stat| stat.kind) {
+                Some(EntryKind::Folder) => {
+                    self.entries.insert(original.clone(), NodeKind::Folder);
+                    self.scan(original.clone()).await?;
+                }
+                Some(EntryKind::File) => {
+                    let kind = if original.is_note() {
+                        NodeKind::Note
+                    } else {
+                        NodeKind::File
+                    };
+                    self.entries.insert(original.clone(), kind);
+                }
+                None => {}
+            }
+        }
+        Ok(original)
+    }
+
+    /// Drops `path` and everything inside it from the index.
+    fn unindex(&mut self, path: &VaultPath) {
+        self.entries.retain(|entry, _| !entry.starts_with(path));
     }
 
     /// The path for a new `name` + `extension` in `folder`, checking that

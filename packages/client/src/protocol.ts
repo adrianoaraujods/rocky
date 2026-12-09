@@ -9,6 +9,7 @@ import type {
   LinkResolution,
   NoteProperties,
   Property,
+  Trash,
   TreeNode,
   VaultRef,
   WorkspaceSettings,
@@ -33,6 +34,9 @@ export type Calls = {
     args: [text: string, properties: Property[]]
     result: string
   }
+  trash: { args: [path: string]; result: undefined }
+  trashed: { args: []; result: Trash }
+  restore: { args: [path: string]; result: string }
   resolveLink: {
     args: [from: string, target: string]
     result: LinkResolution

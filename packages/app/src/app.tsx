@@ -42,6 +42,19 @@ function folderNote(folder: string): string {
   return `${folder}/${folder.split("/").pop()}.typ`
 }
 
+/** The history without the notes at or under the trashed `path`. */
+function withoutTrashed(
+  trail: { notes: OpenedNote[]; at: number },
+  path: string,
+) {
+  const gone = (n: OpenedNote) =>
+    n.path === path || n.path.startsWith(`${path}/`)
+  const notes = trail.notes.filter((n) => !gone(n))
+  const removedBefore = trail.notes.slice(0, trail.at + 1).filter(gone).length
+  const at = Math.min(trail.at - removedBefore, notes.length - 1)
+  return { notes, at: notes.length ? Math.max(at, 0) : -1 }
+}
+
 /** The Rocky app shell, shared by every entry point (web, Tauri). */
 export function App({
   initialTheme = systemTheme(),
@@ -192,6 +205,10 @@ export function App({
             onOpenNote={open}
             onBeforeRename={async () => saveNote.current?.()}
             onRenamed={(from, to) => void followRename(from, to)}
+            onBeforeTrash={async () => saveNote.current?.()}
+            onTrashed={(path) =>
+              setTrail((current) => withoutTrashed(current, path))
+            }
           />
         )}
         <main className="min-w-0 flex-1">
