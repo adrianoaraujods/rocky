@@ -121,7 +121,11 @@ const previewField = StateField.define<Preview>({
 
 /** True when `pos` is inside a block shown as its rendered frame. */
 export function isRendered(state: EditorState, pos: number): boolean {
-  const { frames, focused } = state.field(previewField)
+  const mode = state.field(modeField)
+  if (mode === "source") return false
+  const { frames } = state.field(previewField)
+  // A read-only note shows every frame, as an unfocused editor does.
+  const focused = mode === "live" && state.field(previewField).focused
   return frames.some(
     (frame) =>
       frame.from <= pos &&
@@ -251,6 +255,14 @@ function compiler({ engine, path, onError }: LivePreviewOptions) {
         if (update.docChanged || recompile || modeChanged) this.schedule()
         else if (update.geometryChanged) this.schedule(true)
 
+        // Source mode does not compile, so the last compile's diagnostics
+        // would go stale: clear them until a compile brings new ones.
+        if (modeChanged && update.state.field(modeField) === "source")
+          queueMicrotask(() => {
+            if (this.destroyed) return
+            this.view.dispatch(showDiagnostics(this.view.state, []))
+          })
+
         if (update.focusChanged) {
           const focused = update.view.hasFocus
           queueMicrotask(() => {
@@ -326,9 +338,14 @@ function compiler({ engine, path, onError }: LivePreviewOptions) {
           })
           this.svgs = svgs
           this.defs.install(result.defs)
+          // Diagnostics that land after a switch to source mode are stale.
+          const diagnostics =
+            this.view.state.field(modeField) === "source"
+              ? []
+              : result.diagnostics
           this.view.dispatch(
             { effects: setFrames.of(frames) },
-            showDiagnostics(this.view.state, result.diagnostics),
+            showDiagnostics(this.view.state, diagnostics),
           )
         } catch (error) {
           if (!this.destroyed) (onError ?? console.error)(error)
