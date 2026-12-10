@@ -9,6 +9,7 @@ use typst_syntax::ast::{self, AstNode};
 use typst_syntax::{LinkedNode, Source, SyntaxKind};
 
 use crate::VaultPath;
+use crate::headings::Heading;
 
 /// The scheme that marks a link to something in the vault.
 pub const ROCKY_SCHEME: &str = "rocky:";
@@ -114,12 +115,14 @@ pub enum Resolution {
     Ambiguous(Vec<VaultPath>),
 }
 
-/// A resolved link target: what it points at, and the heading after `#`,
-/// when there is one (`rocky:Ideas#intro`).
+/// A resolved link target: what it points at, and the heading a `#heading`
+/// fragment points at when it matches one in the resolved note — label
+/// first, then text (issue #63). `None` when the target has no fragment or
+/// the fragment matches no heading (`rocky:Ideas#intro`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedLink {
     pub resolution: Resolution,
-    pub heading: Option<String>,
+    pub heading: Option<Heading>,
 }
 
 /// `path`, written relative to `folder` with `./` and `../` segments, as a
@@ -140,8 +143,8 @@ pub(crate) fn join_relative(folder: &VaultPath, path: &str) -> Option<VaultPath>
 
 /// Serialized as `@rocky/client`'s `LinkResolution`:
 /// `{ status: "resolved", path, heading }`, `{ status: "missing", heading }`
-/// or `{ status: "ambiguous", candidates, heading }`, with `heading` null
-/// when the target has none.
+/// or `{ status: "ambiguous", candidates, heading }`, with `heading` the
+/// matched heading `{ text, label }` or null when the fragment matches none.
 impl serde::Serialize for ResolvedLink {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeMap;

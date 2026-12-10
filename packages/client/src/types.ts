@@ -307,12 +307,21 @@ export type NoteProperties = {
 
 /**
  * What a `rocky:` link target points at. `path` and `candidates` are
- * vault-relative; `heading` is the text after `#`, when there is one.
+ * vault-relative; `heading` is the heading the `#fragment` matched — its
+ * label first, then its text — or null when the fragment matches none
+ * (issue #63).
  */
 export type LinkResolution =
-  | { status: "resolved"; path: string; heading: string | null }
-  | { status: "missing"; heading: string | null }
-  | { status: "ambiguous"; candidates: string[]; heading: string | null }
+  | { status: "resolved"; path: string; heading: Heading | null }
+  | { status: "missing"; heading: Heading | null }
+  | { status: "ambiguous"; candidates: string[]; heading: Heading | null }
+
+/**
+ * A heading in a note: its text and, when it has one, its Typst label — the
+ * `intro` of `= Introduction <intro>`, without the angle brackets (issue
+ * #63). A new link to it uses its label when it has one, else its text.
+ */
+export type Heading = { text: string; label: string | null }
 
 /** The scheme of a link to something in the vault (ADR-0021). */
 export const ROCKY_SCHEME = "rocky:"

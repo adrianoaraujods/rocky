@@ -15,12 +15,16 @@
 //! - [`NoteHeader`] and [`Properties`] read and write a note's properties
 //!   (ADR-0020).
 //! - [`extract_links`] reads a note's `rocky:` links, and
-//!   [`Vault::resolve_link`] resolves a link target (ADR-0021).
+//!   [`Vault::resolve_link`] resolves a link target (ADR-0021), including
+//!   its `#heading` fragment (issue #63).
+//! - [`extract_headings`] reads a note's headings, and [`match_heading`]
+//!   finds the heading a `#fragment` points at: label first, then text.
 //! - [`Settings`] are the workspace settings, in `.rocky/settings.json`.
 
 mod error;
 #[cfg(not(target_arch = "wasm32"))]
 mod folder;
+mod headings;
 mod ignore;
 mod links;
 mod memory;
@@ -36,6 +40,7 @@ mod vault;
 pub use error::{Error, Result};
 #[cfg(not(target_arch = "wasm32"))]
 pub use folder::FolderStorage;
+pub use headings::{Heading, extract_headings, match_heading};
 pub use links::{Link, ROCKY_SCHEME, Resolution, ResolvedLink, extract_links};
 pub use memory::MemoryStorage;
 pub use name::NameProblem;
