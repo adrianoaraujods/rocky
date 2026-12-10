@@ -26,8 +26,8 @@ const FILES: LinkFile[] = [
 ]
 
 const HEADINGS: Heading[] = [
-  { text: "Intro", label: "intro" },
-  { text: "Details", label: null },
+  { text: "Intro", offset: 0, label: "intro" },
+  { text: "Details", offset: 10, label: null },
 ]
 
 function openDialog(
@@ -157,6 +157,7 @@ describe("LinkPickerDialog", () => {
     await user.click(await screen.findByRole("button", { name: /Details/ }))
     expect(onPick).toHaveBeenCalledWith("Work/Plan.typ", {
       text: "Details",
+      offset: 10,
       label: null,
     })
   })
@@ -171,6 +172,7 @@ describe("LinkPickerDialog", () => {
     await user.keyboard("{ArrowDown}{ArrowDown}{Enter}")
     expect(onPick).toHaveBeenCalledWith("Work/Plan.typ", {
       text: "Details",
+      offset: 10,
       label: null,
     })
   })

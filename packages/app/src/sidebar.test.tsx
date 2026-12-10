@@ -164,7 +164,12 @@ describe("the sidebar's tools", () => {
         .getByRole("tab", { name: "Backlinks" })
         .getAttribute("aria-selected"),
     ).toBe("false")
-    expect(within(rail).getAllByRole("tab")).toHaveLength(2)
+    expect(
+      within(rail)
+        .getByRole("tab", { name: "Contents" })
+        .getAttribute("aria-selected"),
+    ).toBe("false")
+    expect(within(rail).getAllByRole("tab")).toHaveLength(3)
   })
 
   it("holds tools that can be neither moved nor closed", async () => {

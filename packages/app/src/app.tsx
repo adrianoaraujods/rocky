@@ -32,6 +32,7 @@ import {
 } from "react"
 
 import { BacklinksPanel } from "./backlinks-panel.tsx"
+import { TocPanel } from "./toc-panel.tsx"
 import {
   type LayoutAction,
   type Panel,
@@ -536,6 +537,30 @@ export function App({
                 path={focusedPath}
                 active={layoutState.sidebarToolId === "backlinks"}
                 onOpen={(path) => void openPath(path)}
+              />
+            </div>
+            <div
+              hidden={layoutState.sidebarToolId !== "toc"}
+              className={cn(
+                "flex min-h-0",
+                layoutState.sidebarToolId !== "toc" && "hidden",
+              )}
+            >
+              <TocPanel
+                client={client}
+                path={focusedPath}
+                active={layoutState.sidebarToolId === "toc"}
+                onJump={(offset) => {
+                  const view = focusedView.current
+                  if (view) {
+                    view.dispatch({
+                      selection: { anchor: offset },
+                      scrollIntoView: true,
+                    })
+                    view.focus()
+                  }
+                  if (narrow) setDrawerOpen(false)
+                }}
               />
             </div>
           </ToolSidebar>
