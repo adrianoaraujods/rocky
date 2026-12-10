@@ -59,14 +59,14 @@ export type NoteEditorProps = {
 const editorMode: Record<ViewMode, PreviewMode> = {
   live: "live",
   source: "source",
-  split: "source",
+  "side-by-side": "source",
   read: "read",
 }
 
 /**
  * A note in the editor, shown in one of four view modes: live preview (every
- * block rendered except the one under the cursor), source, split (source
- * beside a rendered preview) or read.
+ * block rendered except the one under the cursor), source, side-by-side
+ * (source beside a rendered preview) or read.
  */
 export function NoteEditor({
   engine,
@@ -139,7 +139,8 @@ export function NoteEditor({
   }, [engine, theme])
 
   // The editor owns the text once it opens; a new `text` opens a new editor
-  // (saving edits comes with vaults, M1). Its edits reach the split preview.
+  // (saving edits comes with vaults, M1). Its edits reach the side-by-side
+  // preview.
   useEffect(() => {
     const parent = host.current
     if (!parent || !configured) return
@@ -184,11 +185,11 @@ export function NoteEditor({
     })
   }, [mode])
 
-  // Split mode adds a read-only preview of the editor's text.
+  // Side-by-side mode adds a read-only preview of the editor's text.
   useEffect(() => {
     const parent = previewHost.current
     const editor = view.current
-    if (mode !== "split" || !configured || !parent || !editor) return
+    if (mode !== "side-by-side" || !configured || !parent || !editor) return
     const mirror = new EditorView({
       parent,
       doc: editor.state.doc,
@@ -210,7 +211,7 @@ export function NoteEditor({
     }
   }, [mode, configured, engine, path, title, linkHost])
 
-  const split = mode === "split"
+  const sideBySide = mode === "side-by-side"
 
   return (
     <article
@@ -220,7 +221,7 @@ export function NoteEditor({
       data-view-mode={mode}
       className={cn(
         "mx-auto flex w-full flex-col gap-4 px-6 py-4",
-        split ? "max-w-6xl" : "max-w-3xl",
+        sideBySide ? "max-w-6xl" : "max-w-3xl",
       )}
     >
       <div className="flex items-center justify-between gap-4">
@@ -246,11 +247,11 @@ export function NoteEditor({
           The note could not be rendered: {error}
         </p>
       )}
-      <div className={cn("grid gap-6", split && "md:grid-cols-2")}>
+      <div className={cn("grid gap-6", sideBySide && "md:grid-cols-2")}>
         <div ref={host} className="min-w-0" />
         <div
           ref={previewHost}
-          hidden={!split}
+          hidden={!sideBySide}
           className="min-w-0 md:border-l md:pl-6"
         />
       </div>
