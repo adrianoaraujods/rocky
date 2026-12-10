@@ -569,6 +569,18 @@ impl<S: Storage> Vault<S> {
         }
     }
 
+    /// The headings in the note at `path` (issue #63): each `=` heading, with
+    /// its text and, when it has one, its Typst label. Empty for a note
+    /// without headings, and for anything that is not a note or not there —
+    /// as with the alias index, an entry that outlived its note is never
+    /// returned.
+    pub fn note_headings(&self, path: &VaultPath) -> Vec<Heading> {
+        if self.entries.get(path) != Some(&NodeKind::Note) {
+            return Vec::new();
+        }
+        self.headings.get(path).cloned().unwrap_or_default()
+    }
+
     /// What the link `target`, written in the note at `from`, points at
     /// (ADR-0021). The target is the text after `rocky:`, in one of four
     /// forms:

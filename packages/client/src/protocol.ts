@@ -6,6 +6,7 @@
 import type {
   ChildNote,
   ClientErrorCode,
+  Heading,
   LinkResolution,
   NoteProperties,
   Property,
@@ -44,6 +45,7 @@ export type Calls = {
     result: LinkResolution
   }
   linkTarget: { args: [from: string, path: string]; result: string }
+  noteHeadings: { args: [path: string]; result: Heading[] }
   recentVaults: { args: []; result: VaultRef[] }
   exportVault: { args: []; result: Uint8Array }
 }

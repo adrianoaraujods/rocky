@@ -35,11 +35,53 @@ test("Ctrl+K opens the link picker, and the selected text becomes the link text"
   await picker.getByLabel("Filter files").fill("idea")
   await picker.getByRole("button", { name: /Ideas/ }).click()
 
+  // Ideas has a heading, so a heading step follows (#63); its first entry
+  // links to the whole note.
+  const headingStep = page.getByRole("dialog", {
+    name: "Link to a heading in Ideas",
+  })
+  await expect(headingStep).toBeVisible()
+  await headingStep.getByRole("button", { name: "Whole note" }).click()
+
   // The selection became the link's text; the target is the shortest one
   // (the bare name here, as it is unique — ADR-0021).
   await expect
     .poll(() => readBrowserVault(page, "Home.typ"))
     .toContain('#link("rocky:Ideas")[Welcome home]')
+})
+
+test("the picker links to a heading, in its label form when it has one", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    "Home.typ": "Welcome home",
+    "Ideas.typ": "= Intro <intro>\n= Details\n",
+  })
+  await openBrowserVault(page)
+  await sidebar(page).getByRole("button", { name: "Home", exact: true }).click()
+
+  const source = page.getByRole("textbox", { name: "Home source" })
+  await source.focus()
+  await page.keyboard.press("Control+k")
+
+  const picker = page.getByRole("dialog", { name: "Link to a file" })
+  await expect(picker).toBeVisible()
+  await picker.getByLabel("Filter files").fill("idea")
+  await picker.getByRole("button", { name: /Ideas/ }).click()
+
+  // The heading step lists the note's headings (#63).
+  const headingStep = page.getByRole("dialog", {
+    name: "Link to a heading in Ideas",
+  })
+  await expect(headingStep).toBeVisible()
+  await headingStep.getByRole("button", { name: /Intro/ }).click()
+
+  // The fragment is the heading's label, not its text (#63); with no
+  // selection, the link text is the note's name.
+  await expect
+    .poll(() => readBrowserVault(page, "Home.typ"))
+    .toContain('#link("rocky:Ideas#intro")[Ideas]')
 })
 
 test("typing [[ opens the picker only when the setting is on, and an ambiguous name gets a path-form target", async ({
@@ -82,6 +124,14 @@ test("typing [[ opens the picker only when the setting is on, and an ambiguous n
   await expect(picker).toBeVisible()
   await picker.getByLabel("Filter files").fill("Work")
   await picker.getByRole("button", { name: /Ideas/ }).click()
+
+  // Work/Ideas has a heading, so a heading step follows (#63); its first
+  // entry links to the whole note.
+  const headingStep = page.getByRole("dialog", {
+    name: "Link to a heading in Ideas",
+  })
+  await expect(headingStep).toBeVisible()
+  await headingStep.getByRole("button", { name: "Whole note" }).click()
 
   // The name Ideas is ambiguous here, so the target is a path form rather
   // than the bare name (ADR-0021).

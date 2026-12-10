@@ -455,6 +455,44 @@ async_test! {
         assert_eq!(heading("Introduction", Some("intro")).link_form(), "intro");
         assert_eq!(heading("Details", None).link_form(), "Details");
     }
+
+    async fn note_headings_lists_the_headings_of_the_note_at_a_path() {
+        let vault = vault(&[
+            ("Work/Ideas.typ", "= Intro <intro>\n= Details\n"),
+            ("Plain.typ", "just text, no headings\n"),
+        ])
+        .await;
+        assert_eq!(
+            vault.note_headings(&path("Work/Ideas.typ")),
+            vec![heading("Intro", Some("intro")), heading("Details", None)]
+        );
+        // A note without headings has none, and so does anything that is not
+        // a note or not there at all.
+        assert_eq!(vault.note_headings(&path("Plain.typ")), Vec::new());
+        assert_eq!(vault.note_headings(&path("photo.png")), Vec::new());
+        assert_eq!(vault.note_headings(&path("Nowhere.typ")), Vec::new());
+    }
+
+    async fn note_headings_follow_writes() {
+        let mut vault = vault(&[("Ideas.typ", "= Old\n")]).await;
+        assert_eq!(
+            vault.note_headings(&path("Ideas.typ")),
+            vec![heading("Old", None)]
+        );
+        vault
+            .write_note(&path("Ideas.typ"), "= New <new>\n")
+            .await
+            .unwrap();
+        assert_eq!(
+            vault.note_headings(&path("Ideas.typ")),
+            vec![heading("New", Some("new"))]
+        );
+        vault
+            .write_note(&path("Ideas.typ"), "no headings left\n")
+            .await
+            .unwrap();
+        assert_eq!(vault.note_headings(&path("Ideas.typ")), Vec::new());
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]

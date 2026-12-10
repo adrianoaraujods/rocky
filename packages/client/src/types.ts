@@ -124,6 +124,13 @@ export interface Client {
    */
   linkTarget(from: string, path: string): Promise<string>
 
+  /**
+   * The headings in the note at `path` (issue #63): each `=` heading, with
+   * its text and, when it has one, its Typst label. Empty for a note
+   * without headings, and for anything that is not a note or not there.
+   */
+  noteHeadings(path: string): Promise<Heading[]>
+
   /** The vaults opened recently, most recent first. */
   recentVaults(): Promise<VaultRef[]>
 

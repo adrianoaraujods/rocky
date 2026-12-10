@@ -11,7 +11,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use rocky_core::{
-    ChildNote, FolderStorage, ResolvedLink, Settings, TrashEntry, TreeNode, Vault, VaultPath,
+    ChildNote, FolderStorage, Heading, ResolvedLink, Settings, TrashEntry, TreeNode, Vault,
+    VaultPath,
 };
 use serde::{Deserialize, Serialize};
 use tauri::Emitter as _;
@@ -284,6 +285,17 @@ pub async fn link_target(
 ) -> Result<String> {
     let vault = open.0.lock().await;
     Ok(opened(&vault)?.link_target(&VaultPath::new(&from)?, &VaultPath::new(&path)?))
+}
+
+/// The headings in the note at `path`: each `=` heading, with its text and,
+/// when it has one, its Typst label (issue #63).
+#[tauri::command]
+pub async fn note_headings(
+    open: tauri::State<'_, OpenVault>,
+    path: String,
+) -> Result<Vec<Heading>> {
+    let vault = open.0.lock().await;
+    Ok(opened(&vault)?.note_headings(&VaultPath::new(&path)?))
 }
 
 /// Creates an empty note named `name` as a child of `parent`, a folder or

@@ -122,11 +122,21 @@ export interface NoteProperties {
 
 #[wasm_bindgen(typescript_custom_section)]
 const LINK_RESOLUTION: &str = r#"
+/**
+ * A heading in a note: its text and, when it has one, its Typst label — the
+ * `intro` of `= Introduction <intro>`, without the angle brackets (issue
+ * #63). A new link to it uses its label when it has one, else its text.
+ */
+export interface Heading {
+  text: string
+  label: string | null
+}
+
 /** What a `rocky:` link target points at (ADR-0021). */
 export type LinkResolution =
-  | { status: "resolved"; path: string; heading: string | null }
-  | { status: "missing"; heading: string | null }
-  | { status: "ambiguous"; candidates: string[]; heading: string | null }
+  | { status: "resolved"; path: string; heading: Heading | null }
+  | { status: "missing"; heading: Heading | null }
+  | { status: "ambiguous"; candidates: string[]; heading: Heading | null }
 "#;
 
 #[wasm_bindgen(typescript_custom_section)]
@@ -457,6 +467,16 @@ impl Vault {
         let path = VaultPath::new(&path).map_err(to_js)?;
         let vault = self.inner.try_borrow().map_err(|_| busy())?;
         Ok(vault.link_target(&from, &path))
+    }
+
+    /// The headings in the note at `path`: each `=` heading, with its text
+    /// and, when it has one, its Typst label (issue #63). Empty for a note
+    /// without headings, and for anything that is not a note or not there.
+    #[wasm_bindgen(js_name = noteHeadings, unchecked_return_type = "Heading[]")]
+    pub fn note_headings(&self, path: String) -> Result<JsValue, JsValue> {
+        let path = VaultPath::new(&path).map_err(to_js)?;
+        let vault = self.inner.try_borrow().map_err(|_| busy())?;
+        serde_wasm_bindgen::to_value(&vault.note_headings(&path)).map_err(JsValue::from)
     }
 }
 

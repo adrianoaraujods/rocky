@@ -69,6 +69,7 @@ export function createWorkerClient(port: Port): Client {
     restore: (path) => call("restore", path),
     resolveLink: (from, target) => call("resolveLink", from, target),
     linkTarget: (from, path) => call("linkTarget", from, path),
+    noteHeadings: (path) => call("noteHeadings", path),
     recentVaults: () => call("recentVaults"),
     exportVault: () => call("exportVault"),
     watchVault(onDelta) {

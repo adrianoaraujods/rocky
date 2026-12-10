@@ -14,7 +14,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Router, middleware};
 use rocky_core::{
-    ChildNote, FolderStorage, ResolvedLink, Settings, TrashEntry, TreeNode, Vault, VaultPath,
+    ChildNote, FolderStorage, Heading, ResolvedLink, Settings, TrashEntry, TreeNode, Vault,
+    VaultPath,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -111,6 +112,7 @@ pub fn router(state: State) -> Router {
         .route("/vault/createFolder", post(create_folder))
         .route("/vault/resolveLink", post(resolve_link))
         .route("/vault/linkTarget", post(link_target))
+        .route("/vault/noteHeadings", post(note_headings))
         .route("/vault/rename", post(rename))
         .route("/vault/moveTo", post(move_to))
         .route("/vault/trash", post(trash))
@@ -229,6 +231,21 @@ async fn link_target(
         &VaultPath::new(&args.from)?,
         &VaultPath::new(&args.path)?,
     )))
+}
+
+#[derive(Deserialize)]
+struct NoteHeadings {
+    path: String,
+}
+
+/// The headings in the note at `path`: each `=` heading, with its text and,
+/// when it has one, its Typst label (issue #63).
+async fn note_headings(
+    Extract(state): Extract<State>,
+    Json(args): Json<NoteHeadings>,
+) -> Result<Vec<Heading>> {
+    let vault = state.vault.lock().await;
+    Ok(Json(vault.note_headings(&VaultPath::new(&args.path)?)))
 }
 
 #[derive(Deserialize)]
