@@ -143,6 +143,28 @@ export type LinkResolution =
 "#;
 
 #[wasm_bindgen(typescript_custom_section)]
+const LINK_REWRITE: &str = r#"
+/**
+ * A link rewrite a rename or move would make (issue #67): the link in the
+ * note at `note` — at its path after the operation — whose target text at
+ * `from..to` changes from `oldTarget` to `newTarget`. The range is bytes,
+ * as the link extractor reports it: inside the string literal, after
+ * `rocky:`.
+ */
+export interface LinkRewrite {
+  /** The note holding the link, at its path after the operation. */
+  note: string
+  /** The byte range of the target inside the note's text. */
+  from: number
+  to: number
+  /** The link's target as written now, unescaped. */
+  oldTarget: string
+  /** The target that still points at the same note after the operation. */
+  newTarget: string
+}
+"#;
+
+#[wasm_bindgen(typescript_custom_section)]
 const VAULT_DELTA: &str = r#"
 /** What an index sweep found changed outside Rocky (issue #60): paths,
  * never file bytes. */
@@ -182,6 +204,39 @@ struct NoteProperties {
     title: Option<String>,
     header: Option<Range16>,
     error: Option<ErrorAt>,
+}
+
+/// A [`rocky_core::LinkRewrite`] over the wire (issue #67): camelCase, with
+/// the byte range as `from`/`to`, the shape `@rocky/client` expects.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LinkRewriteDto {
+    note: String,
+    from: usize,
+    to: usize,
+    old_target: String,
+    new_target: String,
+}
+
+impl LinkRewriteDto {
+    fn out(rewrite: &rocky_core::LinkRewrite) -> Self {
+        Self {
+            note: rewrite.note.as_str().to_owned(),
+            from: rewrite.range.start,
+            to: rewrite.range.end,
+            old_target: rewrite.old_target.clone(),
+            new_target: rewrite.new_target.clone(),
+        }
+    }
+
+    fn into_core(self) -> Result<rocky_core::LinkRewrite, JsValue> {
+        Ok(rocky_core::LinkRewrite {
+            note: VaultPath::new(&self.note).map_err(to_js)?,
+            range: self.from..self.to,
+            old_target: self.old_target,
+            new_target: self.new_target,
+        })
+    }
 }
 
 /// The properties in a note's `text`.
@@ -498,6 +553,76 @@ impl Vault {
             let vault = inner.try_borrow().map_err(|_| busy())?;
             serde_wasm_bindgen::to_value(&vault.backlinks(&path).await.map_err(to_js)?)
                 .map_err(JsValue::from)
+        })
+    }
+
+    /// The link rewrites renaming the note at `path` to `name` would make
+    /// (issue #67): planned, not applied — see `applyLinkRewrites`. Empty
+    /// when the rename changes nothing or breaks no link.
+    #[wasm_bindgen(js_name = renameRewrites, unchecked_return_type = "Promise<LinkRewrite[]>")]
+    pub fn rename_rewrites(&self, path: String, name: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let path = VaultPath::new(&path).map_err(to_js)?;
+            let vault = inner.try_borrow().map_err(|_| busy())?;
+            let rewrites = vault.rename_rewrites(&path, &name).await.map_err(to_js)?;
+            serde_wasm_bindgen::to_value(
+                &rewrites
+                    .iter()
+                    .map(LinkRewriteDto::out)
+                    .collect::<Vec<LinkRewriteDto>>(),
+            )
+            .map_err(JsValue::from)
+        })
+    }
+
+    /// The link rewrites moving the note, file or folder at `path` into
+    /// `folder` would make (issue #67): planned, not applied — see
+    /// `applyLinkRewrites`. Empty when the move changes nothing or breaks no
+    /// link.
+    #[wasm_bindgen(js_name = moveRewrites, unchecked_return_type = "Promise<LinkRewrite[]>")]
+    pub fn move_rewrites(&self, path: String, folder: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let path = VaultPath::new(&path).map_err(to_js)?;
+            let folder = VaultPath::new(&folder).map_err(to_js)?;
+            let vault = inner.try_borrow().map_err(|_| busy())?;
+            let rewrites = vault.move_rewrites(&path, &folder).await.map_err(to_js)?;
+            serde_wasm_bindgen::to_value(
+                &rewrites
+                    .iter()
+                    .map(LinkRewriteDto::out)
+                    .collect::<Vec<LinkRewriteDto>>(),
+            )
+            .map_err(JsValue::from)
+        })
+    }
+
+    /// Applies `rewrites` (from `renameRewrites` or `moveRewrites`, issue
+    /// #67): each note's links are rewritten in place. A rewrite whose note
+    /// no longer carries its old target at that range — edited outside Rocky
+    /// in the meantime — is skipped, stale.
+    #[wasm_bindgen(
+        js_name = applyLinkRewrites,
+        unchecked_return_type = "Promise<void>"
+    )]
+    pub fn apply_link_rewrites(
+        &self,
+        #[wasm_bindgen(unchecked_param_type = "LinkRewrite[]")] rewrites: JsValue,
+    ) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let dtos: Vec<LinkRewriteDto> =
+                serde_wasm_bindgen::from_value(rewrites).map_err(|error| {
+                    named_error("InvalidPath", &format!("invalid rewrites: {error}"))
+                })?;
+            let rewrites = dtos
+                .into_iter()
+                .map(LinkRewriteDto::into_core)
+                .collect::<Result<Vec<rocky_core::LinkRewrite>, JsValue>>()?;
+            let mut vault = inner.try_borrow_mut().map_err(|_| busy())?;
+            vault.apply_link_rewrites(&rewrites).await.map_err(to_js)?;
+            Ok(JsValue::UNDEFINED)
         })
     }
 }

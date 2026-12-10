@@ -91,6 +91,9 @@ const ARGS: { [M in Method]: string[] } = {
   linkTarget: ["from", "path"],
   noteHeadings: ["path"],
   backlinks: ["path"],
+  renameRewrites: ["path", "name"],
+  moveRewrites: ["path", "folder"],
+  applyLinkRewrites: ["rewrites"],
   recentVaults: [],
   // The server's vault is its own file on the server; exporting it is not a
   // server call, so this client never sends one (and offers none).
@@ -159,6 +162,9 @@ export function createHttpClient(options: HttpClientOptions = {}): Client {
     linkTarget: (from, path) => call("linkTarget", from, path),
     noteHeadings: (path) => call("noteHeadings", path),
     backlinks: (path) => call("backlinks", path),
+    renameRewrites: (path, name) => call("renameRewrites", path, name),
+    moveRewrites: (path, folder) => call("moveRewrites", path, folder),
+    applyLinkRewrites: (rewrites) => call("applyLinkRewrites", rewrites),
     recentVaults: () => call("recentVaults"),
     dispose() {
       disposed = true

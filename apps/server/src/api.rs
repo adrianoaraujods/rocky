@@ -114,6 +114,9 @@ pub fn router(state: State) -> Router {
         .route("/vault/linkTarget", post(link_target))
         .route("/vault/noteHeadings", post(note_headings))
         .route("/vault/backlinks", post(backlinks))
+        .route("/vault/renameRewrites", post(rename_rewrites))
+        .route("/vault/moveRewrites", post(move_rewrites))
+        .route("/vault/applyLinkRewrites", post(apply_link_rewrites))
         .route("/vault/rename", post(rename))
         .route("/vault/moveTo", post(move_to))
         .route("/vault/trash", post(trash))
@@ -261,6 +264,104 @@ async fn backlinks(
 ) -> Result<Vec<VaultPath>> {
     let vault = state.vault.lock().await;
     Ok(Json(vault.backlinks(&VaultPath::new(&args.path)?).await?))
+}
+
+/// A [`rocky_core::LinkRewrite`] over the wire (issue #67): camelCase, with
+/// the byte range as `from`/`to`, the shape `@rocky/client`'s HTTP transport
+/// sends and reads.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RewriteDto {
+    note: String,
+    from: usize,
+    to: usize,
+    old_target: String,
+    new_target: String,
+}
+
+impl From<&rocky_core::LinkRewrite> for RewriteDto {
+    fn from(rewrite: &rocky_core::LinkRewrite) -> Self {
+        Self {
+            note: rewrite.note.as_str().to_owned(),
+            from: rewrite.range.start,
+            to: rewrite.range.end,
+            old_target: rewrite.old_target.clone(),
+            new_target: rewrite.new_target.clone(),
+        }
+    }
+}
+
+impl TryFrom<RewriteDto> for rocky_core::LinkRewrite {
+    type Error = rocky_core::Error;
+
+    fn try_from(dto: RewriteDto) -> std::result::Result<Self, Self::Error> {
+        Ok(Self {
+            note: VaultPath::new(&dto.note)?,
+            range: dto.from..dto.to,
+            old_target: dto.old_target,
+            new_target: dto.new_target,
+        })
+    }
+}
+
+/// The link rewrites renaming the note at `path` to `name` would make
+/// (issue #67): planned, not applied — see `apply_link_rewrites`.
+#[derive(Deserialize)]
+struct RenameRewrites {
+    path: String,
+    name: String,
+}
+
+async fn rename_rewrites(
+    Extract(state): Extract<State>,
+    Json(args): Json<RenameRewrites>,
+) -> Result<Vec<RewriteDto>> {
+    let vault = state.vault.lock().await;
+    let rewrites = vault
+        .rename_rewrites(&VaultPath::new(&args.path)?, &args.name)
+        .await?;
+    Ok(Json(rewrites.iter().map(RewriteDto::from).collect()))
+}
+
+/// The link rewrites moving the note, file or folder at `path` into
+/// `folder` would make (issue #67): planned, not applied — see
+/// `apply_link_rewrites`.
+#[derive(Deserialize)]
+struct MoveRewrites {
+    path: String,
+    folder: String,
+}
+
+async fn move_rewrites(
+    Extract(state): Extract<State>,
+    Json(args): Json<MoveRewrites>,
+) -> Result<Vec<RewriteDto>> {
+    let vault = state.vault.lock().await;
+    let rewrites = vault
+        .move_rewrites(&VaultPath::new(&args.path)?, &VaultPath::new(&args.folder)?)
+        .await?;
+    Ok(Json(rewrites.iter().map(RewriteDto::from).collect()))
+}
+
+/// Applies `rewrites` (from `rename_rewrites` or `move_rewrites`, issue
+/// #67): each note's links are rewritten in place; stale ones are skipped.
+#[derive(Deserialize)]
+struct ApplyLinkRewrites {
+    rewrites: Vec<RewriteDto>,
+}
+
+async fn apply_link_rewrites(
+    Extract(state): Extract<State>,
+    Json(args): Json<ApplyLinkRewrites>,
+) -> Result<()> {
+    let mut vault = state.vault.lock().await;
+    let rewrites: Vec<rocky_core::LinkRewrite> = args
+        .rewrites
+        .into_iter()
+        .map(rocky_core::LinkRewrite::try_from)
+        .collect::<std::result::Result<_, _>>()?;
+    vault.apply_link_rewrites(&rewrites).await?;
+    Ok(Json(()))
 }
 
 #[derive(Deserialize)]

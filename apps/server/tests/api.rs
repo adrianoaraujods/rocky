@@ -444,3 +444,81 @@ async fn unknown_api_paths_are_not_found() {
     assert_eq!(reply.status, StatusCode::NOT_FOUND);
     assert_eq!(reply.json()["code"], "Unknown");
 }
+
+#[tokio::test]
+async fn rename_plans_link_rewrites_and_applying_them_rewrites_the_links() {
+    let mut server = Server::signed_in(&[
+        ("Home.typ", "#link(\"rocky:Ideas\")[link]\n"),
+        ("Ideas.typ", "= Ideas\n"),
+    ])
+    .await;
+
+    let planned = server
+        .call(
+            "renameRewrites",
+            json!({ "path": "Ideas.typ", "name": "Thoughts" }),
+        )
+        .await;
+
+    assert_eq!(
+        planned.json(),
+        json!([{
+            "note": "Home.typ",
+            "from": 13,
+            "to": 18,
+            "oldTarget": "Ideas",
+            "newTarget": "Thoughts"
+        }])
+    );
+
+    let applied = server
+        .call("applyLinkRewrites", json!({ "rewrites": planned.json() }))
+        .await;
+
+    assert_eq!(applied.status, StatusCode::OK);
+    let read = server.call("readNote", json!({ "path": "Home.typ" })).await;
+    assert_eq!(read.json(), "#link(\"rocky:Thoughts\")[link]\n");
+}
+
+#[tokio::test]
+async fn move_plans_link_rewrites_and_applying_them_rewrites_the_links() {
+    let mut server = Server::signed_in(&[
+        (".rocky/settings.json", "{ \"linkTarget\": \"vault-root\" }"),
+        ("Home.typ", "#link(\"rocky:/Work/Note.typ\")[link]\n"),
+        ("Work/Note.typ", "= Note\n"),
+    ])
+    .await;
+    server
+        .call("createFolder", json!({ "folder": "", "name": "B" }))
+        .await;
+
+    let planned = server
+        .call(
+            "moveRewrites",
+            json!({ "path": "Work/Note.typ", "folder": "B" }),
+        )
+        .await;
+
+    assert_eq!(
+        planned.json(),
+        json!([{
+            "note": "Home.typ",
+            "from": 13,
+            "to": 27,
+            "oldTarget": "/Work/Note.typ",
+            "newTarget": "/B/Note.typ"
+        }])
+    );
+
+    let applied = server
+        .call("applyLinkRewrites", json!({ "rewrites": planned.json() }))
+        .await;
+
+    assert_eq!(applied.status, StatusCode::OK);
+    let moved = server
+        .call("moveTo", json!({ "path": "Work/Note.typ", "folder": "B" }))
+        .await;
+    assert_eq!(moved.json(), "B/Note.typ");
+    let read = server.call("readNote", json!({ "path": "Home.typ" })).await;
+    assert_eq!(read.json(), "#link(\"rocky:/B/Note.typ\")[link]\n");
+}

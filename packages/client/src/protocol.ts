@@ -8,6 +8,7 @@ import type {
   ClientErrorCode,
   Heading,
   LinkResolution,
+  LinkRewrite,
   NoteProperties,
   Property,
   Trash,
@@ -47,6 +48,15 @@ export type Calls = {
   linkTarget: { args: [from: string, path: string]; result: string }
   noteHeadings: { args: [path: string]; result: Heading[] }
   backlinks: { args: [path: string]; result: string[] }
+  renameRewrites: {
+    args: [path: string, name: string]
+    result: LinkRewrite[]
+  }
+  moveRewrites: {
+    args: [path: string, folder: string]
+    result: LinkRewrite[]
+  }
+  applyLinkRewrites: { args: [rewrites: LinkRewrite[]]; result: undefined }
   recentVaults: { args: []; result: VaultRef[] }
   exportVault: { args: []; result: Uint8Array }
 }

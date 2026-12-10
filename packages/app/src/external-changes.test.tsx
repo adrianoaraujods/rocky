@@ -93,6 +93,9 @@ function fakeClient(): {
     linkTarget: unused,
     noteHeadings: unused,
     backlinks: unused,
+    renameRewrites: unused,
+    moveRewrites: unused,
+    applyLinkRewrites: unused,
     watchVault(onDelta) {
       watchers.add(onDelta)
       return () => {

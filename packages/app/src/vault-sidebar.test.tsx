@@ -91,6 +91,9 @@ function fakeClient(): Client {
     linkTarget: unused,
     noteHeadings: unused,
     backlinks: unused,
+    renameRewrites: unused,
+    moveRewrites: unused,
+    applyLinkRewrites: unused,
     dispose() {},
   }
 }
@@ -201,6 +204,9 @@ function moveFakeClient(
     linkTarget: unused,
     noteHeadings: unused,
     backlinks: unused,
+    renameRewrites: unused,
+    moveRewrites: unused,
+    applyLinkRewrites: unused,
     dispose() {},
   }
 }

@@ -59,6 +59,9 @@ function fakeClient(): Client & { exports: number } {
     linkTarget: unused,
     noteHeadings: unused,
     backlinks: unused,
+    renameRewrites: unused,
+    moveRewrites: unused,
+    applyLinkRewrites: unused,
     dispose() {},
   }
   return client
