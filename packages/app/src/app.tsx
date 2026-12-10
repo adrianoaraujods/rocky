@@ -2,13 +2,20 @@ import type { Client, VaultRef } from "@rocky/client"
 import type { Engine } from "@rocky/engine"
 import { Button } from "@rocky/ui/components/button"
 import { ArrowLeftIcon, ArrowRightIcon, MoonIcon, SunIcon } from "lucide-react"
-import { type CSSProperties, useRef, useState } from "react"
+import { type CSSProperties, useCallback, useRef, useState } from "react"
 
-import { NoteEditor } from "./note-editor.tsx"
-import sampleNote from "./sample-note.typ?raw"
+import {
+  type LayoutAction,
+  initialLayout,
+  folderNote,
+  layout,
+  noteNameOf,
+  SAMPLE_TAB_ID,
+} from "./layout.ts"
+import { PanelView } from "./panel-view.tsx"
 import { systemTheme, type Theme, useTheme } from "./theme.ts"
-import { VaultNote } from "./vault-note.tsx"
 import { type OpenedNote, VaultSidebar } from "./vault-sidebar.tsx"
+import type { SidebarActions } from "./vault-sidebar.tsx"
 
 export type AppProps = {
   /** Theme to start in. Defaults to the OS preference. */
@@ -37,11 +44,6 @@ export type AppProps = {
   offerBrowserVault?: boolean
 }
 
-/** Where the folder note of `folder` is: `X/X.typ` for folder `X`. */
-function folderNote(folder: string): string {
-  return `${folder}/${folder.split("/").pop()}.typ`
-}
-
 /** The history without the notes at or under the trashed `path`. */
 function withoutTrashed(
   trail: { notes: OpenedNote[]; at: number },
@@ -55,6 +57,18 @@ function withoutTrashed(
   return { notes, at: notes.length ? Math.max(at, 0) : -1 }
 }
 
+/** The path after `from` becomes `to`, or null when the path is untouched. */
+function renameTrailPath(
+  path: string,
+  from: string,
+  to: string,
+): string | null {
+  if (path === from) return to
+  if (path === folderNote(from)) return folderNote(to)
+  if (path.startsWith(`${from}/`)) return to + path.slice(from.length + 1)
+  return null
+}
+
 /** The Rocky app shell, shared by every entry point (web, Tauri). */
 export function App({
   initialTheme = systemTheme(),
@@ -65,28 +79,74 @@ export function App({
   offerBrowserVault,
 }: AppProps) {
   const { theme, toggleTheme } = useTheme(initialTheme)
+  const [layoutState, setLayoutState] = useState(initialLayout)
   const [trail, setTrail] = useState<{ notes: OpenedNote[]; at: number }>({
     notes: [],
     at: -1,
   })
-  const note: OpenedNote | undefined = trail.notes[trail.at]
   const [candidates, setCandidates] = useState<{
     paths: string[]
     x: number
     y: number
   }>()
   const [notice, setNotice] = useState<string>()
-  const saveNote = useRef<() => Promise<void>>(undefined)
+  // Each panel's open note hands its save-now function through its own slot.
+  const [saveSlots] = useState(
+    () => new Map<string, { current: (() => Promise<void>) | undefined }>(),
+  )
+  const sidebarActions = useRef<SidebarActions | undefined>(undefined)
   const nextTheme = theme === "dark" ? "light" : "dark"
 
-  /** Opens `next` (or closes the note), after the open one, in the history. */
-  function open(next: OpenedNote | undefined) {
+  const dispatch = useCallback((action: LayoutAction) => {
+    setLayoutState((current) => layout(current, action))
+  }, [])
+
+  /** The save slot of `panelId`, made on first use. */
+  function saveSlot(panelId: string): {
+    current: (() => Promise<void>) | undefined
+  } {
+    let slot = saveSlots.get(panelId)
+    if (!slot) {
+      slot = { current: undefined }
+      saveSlots.set(panelId, slot)
+    }
+    return slot
+  }
+
+  /** Saves every panel's pending edits now, in panel order. */
+  async function flushSaves() {
+    for (const slot of saveSlots.values()) await slot.current?.()
+  }
+
+  /** Opens `next` as a tab in the focused panel, or closes them all (undefined). */
+  async function open(next: OpenedNote | undefined) {
     setCandidates(undefined)
     setNotice(undefined)
+    await flushSaves()
+    if (!next) {
+      setTrail({ notes: [], at: -1 })
+      dispatch({ type: "closeAllTabs" })
+      return
+    }
     setTrail((current) => {
-      if (!next) return { notes: [], at: -1 }
       const kept = current.notes.slice(0, current.at + 1)
       return { notes: [...kept, next], at: kept.length }
+    })
+    dispatch({ type: "openNote", note: next })
+  }
+
+  /** Shows `tabId` in the panel, re-reading its note so its text is current. */
+  async function activateTab(panelId: string, tabId: string) {
+    if (tabId === SAMPLE_TAB_ID) {
+      dispatch({ type: "activateTab", panelId, tabId })
+      return
+    }
+    if (!client) return
+    await flushSaves()
+    const text = await client.readNote(tabId)
+    dispatch({
+      type: "openNote",
+      note: { path: tabId, name: noteNameOf(tabId), text },
     })
   }
 
@@ -95,7 +155,7 @@ export function App({
     if (!client) return
     const target = trail.notes[trail.at + step]
     if (!target) return
-    await saveNote.current?.()
+    await flushSaves()
     setCandidates(undefined)
     setNotice(undefined)
     const text = await client.readNote(target.path)
@@ -103,6 +163,10 @@ export function App({
       const notes = [...current.notes]
       notes[current.at + step] = { ...target, text }
       return { notes, at: current.at + step }
+    })
+    dispatch({
+      type: "openNote",
+      note: { path: target.path, name: target.name, text },
     })
   }
 
@@ -113,16 +177,19 @@ export function App({
       setNotice(`${path} is not a note; it cannot be opened here`)
       return
     }
-    await saveNote.current?.()
-    const name = (path.split("/").pop() ?? path).replace(/\.typ$/, "")
-    open({ path, name, text: await client.readNote(path) })
+    await flushSaves()
+    const name = noteNameOf(path)
+    await open({ path, name, text: await client.readNote(path) })
   }
 
   /** Follows a clicked `rocky:` link: opens it, or lists its candidates. */
-  async function followLink(target: string, chip: Element) {
-    if (!client || !note) return
+  async function followLink(panelId: string, target: string, chip: Element) {
+    if (!client) return
+    const panel = layoutState.panels.find((p) => p.id === panelId)
+    const from = panel?.tabs.find((tab) => tab.id === panel.activeTabId)?.note
+    if (!from) return
     setNotice(undefined)
-    const link = await client.resolveLink(note.path, target)
+    const link = await client.resolveLink(from.path, target)
     if (link.status === "resolved") return openPath(link.path)
     if (link.status === "missing") {
       setCandidates(undefined)
@@ -132,30 +199,17 @@ export function App({
     setCandidates({ paths: link.candidates, x: box.left, y: box.bottom })
   }
 
-  /** Follows the open note when it, or a folder holding it, is renamed. */
-  async function followRename(from: string, to: string) {
-    if (!client || !note) return
-    if (note.path !== from && !note.path.startsWith(`${from}/`)) return
-    // A folder's folder note is renamed with it (ADR-0022).
-    const path =
-      note.path === folderNote(from)
-        ? folderNote(to)
-        : to + note.path.slice(from.length)
-    const name = (path.split("/").pop() ?? path).replace(/\.typ$/, "")
-    const text = await client.readNote(path)
+  /** Follows a rename of `from` to `to` through the history and the tabs. */
+  function followRename(from: string, to: string) {
+    if (!client) return
     setTrail((current) => ({
       ...current,
-      notes: current.notes.map((entry) =>
-        entry.path === from || entry.path.startsWith(`${from}/`)
-          ? { ...entry, path: to + entry.path.slice(from.length) }
-          : entry,
-      ),
+      notes: current.notes.map((entry) => {
+        const path = renameTrailPath(entry.path, from, to)
+        return path ? { ...entry, path, name: noteNameOf(path) } : entry
+      }),
     }))
-    setTrail((current) => {
-      const notes = [...current.notes]
-      notes[current.at] = { path, name, text }
-      return { ...current, notes }
-    })
+    dispatch({ type: "renamePath", from, to })
   }
 
   return (
@@ -203,36 +257,38 @@ export function App({
             pickVaultLabel={pickVaultLabel}
             offerBrowserVault={offerBrowserVault}
             onOpenNote={open}
-            onBeforeRename={async () => saveNote.current?.()}
-            onRenamed={(from, to) => void followRename(from, to)}
-            onBeforeTrash={async () => saveNote.current?.()}
-            onTrashed={(path) =>
+            onBeforeRename={async () => flushSaves()}
+            onRenamed={(from, to) => followRename(from, to)}
+            onBeforeTrash={async () => flushSaves()}
+            onTrashed={(path) => {
               setTrail((current) => withoutTrashed(current, path))
-            }
+              dispatch({ type: "closePath", path })
+            }}
+            actionsRef={sidebarActions}
           />
         )}
-        <main className="min-w-0 flex-1">
-          {engine && client && note ? (
-            <VaultNote
-              key={note.path}
-              client={client}
-              engine={engine}
-              note={note}
-              theme={theme}
-              saveRef={saveNote}
-              onFollowLink={(target, chip) => void followLink(target, chip)}
-            />
-          ) : (
-            engine && (
-              <NoteEditor
+        <main className="flex min-w-0 flex-1 flex-col">
+          <div className="flex min-h-0 flex-1">
+            {layoutState.panels.map((panel, index) => (
+              <PanelView
+                key={panel.id}
+                panel={panel}
+                index={index}
+                focused={panel.id === layoutState.focusedPanelId}
                 engine={engine}
-                title="Welcome to Rocky"
-                path="Welcome.typ"
-                text={sampleNote}
+                client={client}
                 theme={theme}
+                saveSlot={saveSlot(panel.id)}
+                dispatch={dispatch}
+                onActivate={activateTab}
+                onFollowLink={(target, chip) =>
+                  void followLink(panel.id, target, chip)
+                }
+                onNewNote={() => sidebarActions.current?.newNote?.()}
+                onSwitchVault={() => sidebarActions.current?.switchVault?.()}
               />
-            )
-          )}
+            ))}
+          </div>
           {notice && (
             <output className="text-muted-foreground mx-auto max-w-3xl px-6 text-sm">
               {notice}
