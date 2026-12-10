@@ -341,11 +341,32 @@ pub async fn pick_vault_folder(app: tauri::AppHandle) -> Result<Option<VaultRef>
     }
     #[cfg(mobile)]
     {
-        let _ = app;
-        Err(CommandError::new(
-            "Unknown",
-            "Picking a folder is not available on this device yet",
-        ))
+        // The Android folder picker blocks until it is answered, so it runs
+        // where blocking is allowed; the plugin itself lives in
+        // `crates/rocky-folder-picker`.
+        Ok(
+            tauri::async_runtime::spawn_blocking(move || rocky_folder_picker::pick_folder(&app))
+                .await
+                .map_err(|error| CommandError::new("Unknown", error.to_string()))?
+                .map_err(|error| CommandError::new(pick_error_code(&error), error.to_string()))?
+                .map(|path| VaultRef::Folder { path: path.into() }),
+        )
+    }
+}
+
+/// The client error code for a folder-picker failure. The codes are the
+/// client's `ClientErrorCode` (`packages/client/src/types.ts`); keep the two
+/// in step. Only the mobile picker produces these errors, but the mapping is
+/// pure logic, so it compiles under test everywhere.
+#[cfg(any(mobile, test))]
+fn pick_error_code(error: &rocky_folder_picker::PickError) -> &'static str {
+    match error {
+        // The picker answered, but the folder cannot be a vault.
+        rocky_folder_picker::PickError::Unusable(_) => "InvalidPath",
+        // The user did not grant all-files access (Android 11+).
+        rocky_folder_picker::PickError::PermissionDenied(_) => "PermissionDenied",
+        // The picker never answered.
+        rocky_folder_picker::PickError::Unavailable(_) => "Unknown",
     }
 }
 
@@ -361,10 +382,28 @@ fn no_vault() -> CommandError {
 mod tests {
     use rocky_core::{Error, NameProblem, VaultPath};
 
-    use super::CommandError;
+    use super::{CommandError, pick_error_code};
 
     fn code(error: Error) -> &'static str {
         CommandError::from(error).code
+    }
+
+    #[test]
+    fn a_folder_picker_failure_reaches_the_webview_as_its_client_code() {
+        assert_eq!(
+            pick_error_code(&rocky_folder_picker::PickError::Unusable("x".into())),
+            "InvalidPath"
+        );
+        assert_eq!(
+            pick_error_code(&rocky_folder_picker::PickError::PermissionDenied(
+                "x".into()
+            )),
+            "PermissionDenied"
+        );
+        assert_eq!(
+            pick_error_code(&rocky_folder_picker::PickError::Unavailable("x".into())),
+            "Unknown"
+        );
     }
 
     #[test]

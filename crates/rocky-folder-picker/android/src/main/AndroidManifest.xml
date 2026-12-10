@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <!-- Android 11+ scoped storage hides files the app did not create (e.g.
+         .typ notes in a picked folder) from std::fs; the vault needs "All
+         files access" to read and write them (issue #53). The plugin asks
+         for it before opening the folder picker. -->
+    <uses-permission
+        android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
+        tools:ignore="ScopedStorage" />
+</manifest>

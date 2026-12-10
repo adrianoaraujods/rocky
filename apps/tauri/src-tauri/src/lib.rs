@@ -38,6 +38,7 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(rocky_folder_picker::init())
         .manage(commands::FontIndex::default())
         .manage(launch_test.clone())
         .manage(vault::OpenVault::default())
