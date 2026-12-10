@@ -2,6 +2,7 @@ import {
   type Client,
   type TreeNode,
   type VaultRef,
+  type WorkspaceSettings,
   vaultName,
 } from "@rocky/client"
 import { Button } from "@rocky/ui/components/button"
@@ -81,6 +82,9 @@ export type VaultSidebarProps = {
   /** Receives the sidebar's actions while a vault is open (see
    * `SidebarActions`), so shortcuts outside can invoke them. */
   actionsRef?: RefObject<SidebarActions | undefined>
+  /** The open vault's settings were read or changed (the `[[` picker habit
+   * and link targets reach the editor through them). */
+  onSettingsChanged?: (settings: WorkspaceSettings) => void
 }
 
 /** What the name field is open for. */
@@ -104,6 +108,7 @@ export function VaultSidebar({
   onBeforeTrash,
   onTrashed,
   actionsRef,
+  onSettingsChanged,
 }: VaultSidebarProps) {
   const [vault, setVault] = useState<{ ref: VaultRef; tree: TreeNode }>()
   const [error, setError] = useState<string>()
@@ -217,6 +222,12 @@ export function VaultSidebar({
       }
       setVault({ ref, tree: opened })
       setError(undefined)
+      // The vault's settings decide how the editor behaves (the `[[` picker
+      // habit above all); hand them on so the editor follows this vault.
+      void client.readSettings().then(
+        (settings) => onSettingsChanged?.(settings),
+        () => {},
+      )
     } catch (cause) {
       setError(`The vault could not be opened: ${String(cause)}`)
     }
@@ -353,7 +364,8 @@ export function VaultSidebar({
           >
             <WorkspaceSettingsPanel
               client={client}
-              onSaved={async () => {
+              onSaved={async (settings) => {
+                onSettingsChanged?.(settings)
                 const tree = await client.tree()
                 setVault((open) => open && { ...open, tree })
               }}

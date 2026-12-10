@@ -5,6 +5,7 @@ import { EditorView } from "@codemirror/view"
 import type { Client, NoteProperties, Property } from "@rocky/client"
 import {
   hostDiagnosticsEffect,
+  type LinkPickerController,
   livePreview,
   type PreviewMode,
   previewModeEffect,
@@ -53,6 +54,16 @@ export type NoteEditorProps = {
    * `from` is the note's own path.
    */
   links?: RockyLinks
+  /**
+   * Opens the link picker on Ctrl+K — and on typing `[[` when `doubleBracket`
+   * is on (issue #62). See `linkPickerController`.
+   */
+  linkPicker?: LinkPickerController
+  /** Typing `[[` opens the picker, the workspace's setting (ADR-0021). */
+  doubleBracket?: boolean
+  /** Reports the note's editor view as it opens and closes, for opening the
+   * picker from outside the note, such as the toolbar's button. */
+  onView?: (view: EditorView | null) => void
 }
 
 /** The mode of the editor that owns the note's text, per view mode. */
@@ -77,6 +88,9 @@ export function NoteEditor({
   onChange,
   properties,
   links,
+  linkPicker,
+  doubleBracket,
+  onView,
 }: NoteEditorProps) {
   const note = useRef<HTMLElement>(null)
   const host = useRef<HTMLDivElement>(null)
@@ -97,6 +111,17 @@ export function NoteEditor({
     follow: (target, chip) => linksRef.current?.follow(target, chip),
   }))
   const view = useRef<EditorView | null>(null)
+  // Read when the editor opens and as the setting changes, like `changed`.
+  const bracketed = useRef(doubleBracket ?? false)
+  useEffect(() => {
+    bracketed.current = doubleBracket ?? false
+    linkPicker?.setDoubleBracket(view.current, bracketed.current)
+  }, [linkPicker, doubleBracket])
+  // Read when the editor opens and closes, like `changed`.
+  const reported = useRef(onView)
+  useEffect(() => {
+    reported.current = onView
+  }, [onView])
   const preview = useRef<EditorView | null>(null)
   const [mode, setMode] = useState<ViewMode>("live")
   // The mode a newly opened editor starts in.
@@ -155,6 +180,7 @@ export function NoteEditor({
           onError: (cause) => setError(String(cause)),
         }),
         rockyLinks(linkHost),
+        ...(linkPicker?.extensions ?? []),
         EditorView.contentAttributes.of({ "aria-label": `${title} source` }),
         EditorView.updateListener.of((update) => {
           if (!update.docChanged) return
@@ -171,12 +197,15 @@ export function NoteEditor({
       },
     })
     view.current = editor
+    linkPicker?.setDoubleBracket(editor, bracketed.current)
+    reported.current?.(editor)
     readProperties.current(text)
     return () => {
       view.current = null
+      reported.current?.(null)
       editor.destroy()
     }
-  }, [configured, engine, path, text, title, linkHost])
+  }, [configured, engine, path, text, title, linkHost, linkPicker])
 
   useEffect(() => {
     modeRef.current = mode

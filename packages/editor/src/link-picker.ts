@@ -5,7 +5,7 @@
 // decides what is unique), so it only reports what was selected and applies
 // the text the host chooses.
 
-import { Prec, type Extension, Facet } from "@codemirror/state"
+import { Compartment, Prec, type Extension, Facet } from "@codemirror/state"
 import { EditorView, keymap } from "@codemirror/view"
 
 /** What the picker needs to place the link it builds. */
@@ -20,6 +20,46 @@ export type LinkPickerRequest = {
 export type LinkPickerHost = {
   /** The user asked to make a link; open the picker for it. */
   open(request: LinkPickerRequest): void
+}
+
+/** The picker's extension bundle: the triggers, plus a way to change the
+ * `[[` setting on an open view without recreating the editor. */
+export type LinkPickerController = {
+  /** The extensions to give the EditorView. */
+  extensions: Extension[]
+  /** Sets the `[[` setting on `view` (`null`: no view to set it on yet). */
+  setDoubleBracket(view: EditorView | null, enabled: boolean): void
+}
+
+/**
+ * The picker triggers as a controller: a compartment carries the `[[`
+ * setting, so the app can change it on an open view as the workspace
+ * setting changes, without recreating the editor.
+ */
+export function linkPickerController(
+  host: LinkPickerHost,
+): LinkPickerController {
+  const brackets = new Compartment()
+  return {
+    extensions: [linkPicker(host), brackets.of(doubleBracket(false))],
+    setDoubleBracket(view, enabled) {
+      view?.dispatch({
+        effects: brackets.reconfigure(doubleBracket(enabled)),
+      })
+    },
+  }
+}
+
+/** Opens the host's picker for the selection in `view` — the selection,
+ * empty when there is none. Ctrl+K and the toolbar's button both go
+ * through here, so they open the picker the same way. */
+export function openLinkPicker(view: EditorView, host: LinkPickerHost): void {
+  const sel = view.state.selection.main
+  openPicker(view, host, {
+    from: sel.from,
+    to: sel.to,
+    selection: view.state.sliceDoc(sel.from, sel.to),
+  })
 }
 
 /** Whether typing `[[` opens the picker, the workspace's setting (ADR-0021). */
@@ -45,12 +85,7 @@ export function linkPicker(host: LinkPickerHost): Extension {
           key: "Mod-k",
           preventDefault: true,
           run: (view) => {
-            const sel = view.state.selection.main
-            openPicker(view, host, {
-              from: sel.from,
-              to: sel.to,
-              selection: view.state.sliceDoc(sel.from, sel.to),
-            })
+            openLinkPicker(view, host)
             return true
           },
         },

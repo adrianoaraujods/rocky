@@ -1,5 +1,6 @@
+import type { EditorView } from "@codemirror/view"
 import type { Client } from "@rocky/client"
-import type { RockyLinks } from "@rocky/editor"
+import type { LinkPickerController, RockyLinks } from "@rocky/editor"
 import type { Engine } from "@rocky/engine"
 import { type RefObject, useCallback, useEffect, useRef, useState } from "react"
 
@@ -23,6 +24,12 @@ export type VaultNoteProps = {
   saveRef?: RefObject<(() => Promise<void>) | undefined>
   /** Follows a `rocky:` link clicked in a frame of the note. */
   onFollowLink?: (target: string, chip: Element) => void
+  /** Opens the link picker on Ctrl+K and `[[` (issue #62). */
+  linkPicker?: LinkPickerController
+  /** Typing `[[` opens the picker, the workspace's setting (ADR-0021). */
+  doubleBracket?: boolean
+  /** Reports the note's editor view as it opens and closes. */
+  onView?: (view: EditorView | null) => void
 }
 
 /**
@@ -36,6 +43,9 @@ export function VaultNote({
   theme,
   saveRef,
   onFollowLink,
+  linkPicker,
+  doubleBracket,
+  onView,
 }: VaultNoteProps) {
   const links: RockyLinks = {
     resolve: async (target) =>
@@ -66,6 +76,9 @@ export function VaultNote({
         onChange={save.edit}
         properties={client}
         links={links}
+        linkPicker={linkPicker}
+        doubleBracket={doubleBracket}
+        onView={onView}
       />
     </>
   )

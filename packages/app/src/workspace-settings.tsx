@@ -1,4 +1,9 @@
-import type { Client, NameCollisions, WorkspaceSettings } from "@rocky/client"
+import type {
+  Client,
+  LinkTargetStyle,
+  NameCollisions,
+  WorkspaceSettings,
+} from "@rocky/client"
 import { type ReactNode, useEffect, useState } from "react"
 
 export type WorkspaceSettingsPanelProps = {
@@ -85,6 +90,36 @@ const SETTINGS: Setting[] = [
           change({ ...settings, noteNameCollisions })
         }
       />
+    ),
+  },
+  {
+    key: "linkTarget",
+    render: (settings, change) => (
+      <Choice<LinkTargetStyle>
+        legend="New link targets"
+        value={settings.linkTarget}
+        options={[
+          { value: "shortest", label: "Shortest" },
+          { value: "vault-root", label: "Vault-root path" },
+          { value: "relative", label: "Relative to the note" },
+        ]}
+        onChange={(linkTarget) => change({ ...settings, linkTarget })}
+      />
+    ),
+  },
+  {
+    key: "doubleBracket",
+    render: (settings, change) => (
+      <label className="flex items-center gap-2">
+        <input
+          type="checkbox"
+          checked={settings.doubleBracket}
+          onChange={(event) =>
+            change({ ...settings, doubleBracket: event.target.checked })
+          }
+        />
+        Typing [[ opens the link picker
+      </label>
     ),
   },
 ]

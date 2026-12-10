@@ -1,7 +1,25 @@
-import type { Client, VaultRef } from "@rocky/client"
+import type { EditorView } from "@codemirror/view"
+import {
+  type Client,
+  type VaultRef,
+  type WorkspaceSettings,
+} from "@rocky/client"
+import {
+  type LinkPickerHost,
+  type LinkPickerController,
+  type LinkPickerRequest,
+  linkPickerController,
+  openLinkPicker,
+} from "@rocky/editor"
 import type { Engine } from "@rocky/engine"
 import { Button } from "@rocky/ui/components/button"
-import { ArrowLeftIcon, ArrowRightIcon, MoonIcon, SunIcon } from "lucide-react"
+import {
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  LinkIcon,
+  MoonIcon,
+  SunIcon,
+} from "lucide-react"
 import {
   type CSSProperties,
   useCallback,
@@ -20,6 +38,12 @@ import {
   SAMPLE_TAB_ID,
   SAMPLE_TAB_TITLE,
 } from "./layout.ts"
+import {
+  fallbackLinkText,
+  flattenFiles,
+  type LinkFile,
+  LinkPickerDialog,
+} from "./link-picker-dialog.tsx"
 import { PanelView } from "./panel-view.tsx"
 import { systemTheme, type Theme, useTheme } from "./theme.ts"
 import { ToolSidebar } from "./tool-sidebar.tsx"
@@ -100,6 +124,9 @@ export function App({
     y: number
   }>()
   const [notice, setNotice] = useState<string>()
+  // The open vault's settings: the `[[` picker habit reaches the editor
+  // through them (VaultSidebar reports them as they are read or changed).
+  const [settings, setSettings] = useState<WorkspaceSettings>()
   const narrow = useMediaQuery("(max-width: 640px)")
   const [drawerOpen, setDrawerOpen] = useState(false)
   // Each panel's open note hands its save-now function through its own slot.
@@ -119,6 +146,69 @@ export function App({
   useEffect(() => {
     layoutRef.current = layoutState
   }, [layoutState])
+
+  // The link picker (issue #62): the request the editor opened it with, the
+  // note it was opened from, and the vault's files as they are read. The
+  // host is stable, so the editor's Ctrl+K and the toolbar's button share it.
+  const clientRef = useRef<Client | undefined>(client)
+  useEffect(() => {
+    clientRef.current = client
+  }, [client])
+  const [picker, setPicker] = useState<{
+    request: LinkPickerRequest
+    from: string
+    files?: LinkFile[]
+  }>()
+  const [linkPickerHost] = useState<LinkPickerHost>(() => ({
+    open: (request) => {
+      const current = clientRef.current
+      if (!current) return
+      const currentLayout = layoutRef.current
+      const focused = currentLayout.panels.find(
+        (candidate) => candidate.id === currentLayout.focusedPanelId,
+      )
+      const from =
+        focused?.tabs.find((tab) => tab.id === focused.activeTabId)?.note
+          .path ?? ""
+      setPicker({ request, from })
+      void current.tree().then(
+        (tree) =>
+          setPicker((prev) => prev && { ...prev, files: flattenFiles(tree) }),
+        (cause: unknown) => {
+          setPicker(undefined)
+          setNotice(`The vault's files could not be read: ${String(cause)}`)
+        },
+      )
+    },
+  }))
+  const [linkPicker] = useState<LinkPickerController>(() =>
+    linkPickerController(linkPickerHost),
+  )
+  // The focused note's editor view, for the toolbar's button on narrow
+  // screens, where only the focused panel is shown.
+  const focusedView = useRef<EditorView | null>(null)
+  const reportView = useCallback((view: EditorView | null) => {
+    focusedView.current = view
+  }, [])
+
+  /** The user picked a file in the link picker: build the link and insert it. */
+  async function pickLink(path: string) {
+    const opened = picker
+    if (!opened) return
+    const { request, from } = opened
+    try {
+      const current = clientRef.current
+      if (!current) return
+      const target = await current.linkTarget(from, path)
+      const name = path.slice(path.lastIndexOf("/") + 1)
+      const text = request.selection || fallbackLinkText(name)
+      request.insert(`#link("rocky:${target}")[${text}]`)
+    } catch (cause) {
+      setNotice(`The link could not be made: ${String(cause)}`)
+    } finally {
+      setPicker(undefined)
+    }
+  }
 
   // The watcher's sweep (issue #60): an open note that changed outside
   // Rocky takes the new text; a note that was deleted closes, as trashed
@@ -305,14 +395,32 @@ export function App({
             </>
           )}
         </div>
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label={`Switch to ${nextTheme} theme`}
-          onClick={toggleTheme}
-        >
-          {theme === "dark" ? <SunIcon /> : <MoonIcon />}
-        </Button>
+        <div className="flex items-center gap-2">
+          {narrow && client && (
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="Insert link"
+              title="Insert link"
+              onClick={() => {
+                // The toolbar's button opens the picker at the focused
+                // note's cursor, as Ctrl+K does.
+                const view = focusedView.current
+                if (view) openLinkPicker(view, linkPickerHost)
+              }}
+            >
+              <LinkIcon />
+            </Button>
+          )}
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label={`Switch to ${nextTheme} theme`}
+            onClick={toggleTheme}
+          >
+            {theme === "dark" ? <SunIcon /> : <MoonIcon />}
+          </Button>
+        </div>
       </header>
       <div className="flex flex-1">
         {client && (
@@ -349,6 +457,7 @@ export function App({
                 dispatch({ type: "closePath", path })
               }}
               actionsRef={sidebarActions}
+              onSettingsChanged={setSettings}
             />
           </ToolSidebar>
         )}
@@ -381,6 +490,9 @@ export function App({
                   }
                   onNewNote={() => sidebarActions.current?.newNote?.()}
                   onSwitchVault={() => sidebarActions.current?.switchVault?.()}
+                  linkPicker={linkPicker}
+                  doubleBracket={settings?.doubleBracket ?? false}
+                  onView={reportView}
                 />
               ) : null,
             )}
@@ -414,6 +526,14 @@ export function App({
               </li>
             ))}
           </ul>
+        )}
+        {picker && (
+          <LinkPickerDialog
+            open
+            onOpenChange={(next) => !next && setPicker(undefined)}
+            files={picker.files}
+            onPick={(path) => void pickLink(path)}
+          />
         )}
       </div>
     </div>

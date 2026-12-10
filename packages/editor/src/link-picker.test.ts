@@ -8,7 +8,13 @@ import { type Extension, EditorSelection } from "@codemirror/state"
 import { EditorView, keymap } from "@codemirror/view"
 import { afterEach, describe, expect, it } from "vitest"
 
-import { type LinkPickerRequest, doubleBracket, linkPicker } from "./index.ts"
+import {
+  type LinkPickerRequest,
+  doubleBracket,
+  linkPicker,
+  linkPickerController,
+  openLinkPicker,
+} from "./index.ts"
 
 const views: EditorView[] = []
 
@@ -133,5 +139,38 @@ describe("link picker", () => {
     pressCtrlK(view)
     // Nothing threw and no picker exists; the default (no-op) stands.
     expect(view.state.doc.toString()).toBe("")
+  })
+
+  it("openLinkPicker opens the picker for the view's selection", () => {
+    const host = recorder()
+    const view = editor([linkPicker(host)])
+    view.dispatch({ selection: EditorSelection.range(0, 0) })
+
+    openLinkPicker(view, host)
+
+    // No selection: the picker opens with empty text (the host falls back).
+    expect(host.requests).toHaveLength(1)
+    expect(host.requests[0]?.selection).toBe("")
+  })
+
+  it("the controller changes the [[ setting on an open view", () => {
+    const host = recorder()
+    const controller = linkPickerController(host)
+    const view = editor(controller.extensions)
+
+    // The setting starts off: typing `[[` inserts the brackets.
+    expect(typeDoubleBracket(view)).toBe(false)
+    expect(host.requests).toHaveLength(0)
+
+    // Start from an empty doc: the typed brackets would otherwise pair with
+    // what is already there.
+    view.dispatch({
+      changes: { from: 0, to: view.state.doc.length, insert: "" },
+    })
+
+    // The app turns the setting on, as the workspace settings dialog saves.
+    controller.setDoubleBracket(view, true)
+    expect(typeDoubleBracket(view)).toBe(true)
+    expect(host.requests).toHaveLength(1)
   })
 })
