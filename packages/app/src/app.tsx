@@ -6,6 +6,7 @@ import {
   type WorkspaceSettings,
 } from "@rocky/client"
 import {
+  type LinkDropHost,
   type LinkPickerHost,
   type LinkPickerController,
   type LinkPickerRequest,
@@ -155,6 +156,38 @@ export function App({
   useEffect(() => {
     clientRef.current = client
   }, [client])
+
+  /** The path of the note in the focused panel's active tab, "" when none.
+   * Links are built as seen from that note (ADR-0021). */
+  function focusedNotePath(): string {
+    const currentLayout = layoutRef.current
+    const focused = currentLayout.panels.find(
+      (candidate) => candidate.id === currentLayout.focusedPanelId,
+    )
+    return (
+      focused?.tabs.find((tab) => tab.id === focused.activeTabId)?.note.path ??
+      ""
+    )
+  }
+
+  /** The link text for `path` as seen from the note at `from`: the given
+   * `fragment` after the target's `#`, the selection as the link's text when
+   * there is one, else the file's name. The target takes the workspace's
+   * configured form — the vault's index decides what is unique (ADR-0021). */
+  async function buildLinkText(
+    from: string,
+    path: string,
+    selection: string,
+    fragment = "",
+  ): Promise<string> {
+    const current = clientRef.current
+    if (!current) throw new Error("no vault is open")
+    const target = await current.linkTarget(from, path)
+    const name = path.slice(path.lastIndexOf("/") + 1)
+    const text = selection || fallbackLinkText(name)
+    return `#link("rocky:${target}${fragment}")[${text}]`
+  }
+
   const [picker, setPicker] = useState<{
     request: LinkPickerRequest
     from: string
@@ -164,14 +197,7 @@ export function App({
     open: (request) => {
       const current = clientRef.current
       if (!current) return
-      const currentLayout = layoutRef.current
-      const focused = currentLayout.panels.find(
-        (candidate) => candidate.id === currentLayout.focusedPanelId,
-      )
-      const from =
-        focused?.tabs.find((tab) => tab.id === focused.activeTabId)?.note
-          .path ?? ""
-      setPicker({ request, from })
+      setPicker({ request, from: focusedNotePath() })
       void current.tree().then(
         (tree) =>
           setPicker((prev) => prev && { ...prev, files: flattenFiles(tree) }),
@@ -179,6 +205,22 @@ export function App({
           setPicker(undefined)
           setNotice(`The vault's files could not be read: ${String(cause)}`)
         },
+      )
+    },
+  }))
+  // The link drop (issue #64): a tree item dropped into the editor becomes a
+  // link built the same way as one the picker chose. The host is stable, so
+  // the editor reads the layout and the client as they are at the drop.
+  const [linkDropHost] = useState<LinkDropHost>(() => ({
+    drop: (request) => {
+      void buildLinkText(
+        focusedNotePath(),
+        request.path,
+        request.selection,
+      ).then(
+        (text) => request.insert(text),
+        (cause: unknown) =>
+          setNotice(`The link could not be made: ${String(cause)}`),
       )
     },
   }))
@@ -200,13 +242,10 @@ export function App({
     if (!opened) return
     const { request, from } = opened
     try {
-      const current = clientRef.current
-      if (!current) return
-      const target = await current.linkTarget(from, path)
       const fragment = heading ? `#${heading.label ?? heading.text}` : ""
-      const name = path.slice(path.lastIndexOf("/") + 1)
-      const text = request.selection || fallbackLinkText(name)
-      request.insert(`#link("rocky:${target}${fragment}")[${text}]`)
+      request.insert(
+        await buildLinkText(from, path, request.selection, fragment),
+      )
     } catch (cause) {
       setNotice(`The link could not be made: ${String(cause)}`)
     } finally {
@@ -495,6 +534,7 @@ export function App({
                   onNewNote={() => sidebarActions.current?.newNote?.()}
                   onSwitchVault={() => sidebarActions.current?.switchVault?.()}
                   linkPicker={linkPicker}
+                  linkDropHost={linkDropHost}
                   doubleBracket={settings?.doubleBracket ?? false}
                   onView={reportView}
                 />

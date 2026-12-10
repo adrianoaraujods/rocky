@@ -492,7 +492,11 @@ function TreeList({
                 draggable
                 onDragStart={(event) => {
                   event.dataTransfer.setData(ROCKY_DRAG_PATH_TYPE, node.path)
-                  event.dataTransfer.effectAllowed = "move"
+                  // The drag serves two drops: moving the item onto a folder
+                  // and linking to it in the editor, which answers with its
+                  // own drop effect (issue #64). The browser only honours
+                  // effects the source allows, so both are allowed here.
+                  event.dataTransfer.effectAllowed = "linkMove"
                   onDragStartNode(node.path)
                 }}
                 onDragEnd={onDragEndNode}
