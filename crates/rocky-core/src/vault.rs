@@ -419,11 +419,7 @@ impl<S: Storage> Vault<S> {
     /// The link rewrites [`Vault::rename`] would make (issue #67): planned,
     /// not applied — see [`Vault::apply_link_rewrites`]. Empty when the
     /// rename changes nothing or breaks no link.
-    pub async fn rename_rewrites(
-        &self,
-        path: &VaultPath,
-        name: &str,
-    ) -> Result<Vec<LinkRewrite>> {
+    pub async fn rename_rewrites(&self, path: &VaultPath, name: &str) -> Result<Vec<LinkRewrite>> {
         let moves = self.rename_moves(path, name).await?;
         self.rewrites_for(&moves).await
     }
@@ -525,7 +521,10 @@ impl<S: Storage> Vault<S> {
     pub async fn apply_link_rewrites(&mut self, rewrites: &[LinkRewrite]) -> Result<()> {
         let mut by_note: BTreeMap<VaultPath, Vec<&LinkRewrite>> = BTreeMap::new();
         for rewrite in rewrites {
-            by_note.entry(rewrite.note.clone()).or_default().push(rewrite);
+            by_note
+                .entry(rewrite.note.clone())
+                .or_default()
+                .push(rewrite);
         }
         for (note, rewrites) in by_note {
             let mut text = self.read_note(&note).await?;
