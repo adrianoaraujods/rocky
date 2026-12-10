@@ -75,6 +75,9 @@ export function createTauriClient(invoke: Invoke = tauriInvoke): Client {
     linkTarget: (from, path) => call("link_target", { from, path }),
     noteHeadings: (path) => call("note_headings", { path }),
     backlinks: (path) => call("backlinks", { path }),
+    renameRewrites: (path, name) => call("rename_rewrites", { path, name }),
+    moveRewrites: (path, folder) => call("move_rewrites", { path, folder }),
+    applyLinkRewrites: (rewrites) => call("apply_link_rewrites", { rewrites }),
     recentVaults: () => call("recent_vaults"),
     watchVault(onDelta) {
       // The shell watches the vault's folder and emits `vault-changed`

@@ -83,6 +83,9 @@ function fakeClient(): Client {
     async backlinks(path) {
       return backlinkIndex[path] ?? []
     },
+    renameRewrites: unused,
+    moveRewrites: unused,
+    applyLinkRewrites: unused,
     createFolder: unused,
     rename: unused,
     moveTo: unused,

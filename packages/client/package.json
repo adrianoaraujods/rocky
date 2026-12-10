@@ -13,7 +13,8 @@
   },
   "scripts": {
     "build": "node scripts/build-wasm.mjs",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
   },
   "dependencies": {
     "@tauri-apps/api": "3.0.0-alpha.3"
@@ -21,6 +22,7 @@
   "devDependencies": {
     "@types/node": "26.6.11",
     "typescript": "6.0.3",
-    "vite": "8.4.2"
+    "vite": "8.4.2",
+    "vitest": "5.1.2"
   }
 }

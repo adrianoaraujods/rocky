@@ -1,5 +1,6 @@
 import type {
   Client,
+  LinkRewrite,
   Trash,
   TreeNode,
   VaultRef,
@@ -91,6 +92,9 @@ function fakeClient(): Client {
     linkTarget: unused,
     noteHeadings: unused,
     backlinks: unused,
+    renameRewrites: unused,
+    moveRewrites: unused,
+    applyLinkRewrites: unused,
     dispose() {},
   }
 }
@@ -190,6 +194,10 @@ function moveFakeClient(
       const name = path.slice(path.lastIndexOf("/") + 1)
       return folder ? `${folder}/${name}` : name
     },
+    // These tests move without links: no rewrites to preview.
+    async moveRewrites() {
+      return []
+    },
     createNote: unused,
     createFolder: unused,
     rename: unused,
@@ -201,6 +209,87 @@ function moveFakeClient(
     linkTarget: unused,
     noteHeadings: unused,
     backlinks: unused,
+    renameRewrites: unused,
+    applyLinkRewrites: unused,
+    dispose() {},
+  }
+}
+
+/** The rewrites renaming `Ideas.typ` to `Thoughts` would make: the link in
+ * `Home.typ` changes its target. */
+const rewrites: LinkRewrite[] = [
+  {
+    note: "Home.typ",
+    from: 7,
+    to: 12,
+    oldTarget: "Ideas",
+    newTarget: "Thoughts",
+  },
+]
+
+/** A client over an in-memory vault with one linked note: renaming records
+ * the rename and, when asked, the applied rewrites (issue #67). */
+function linkFakeClient(
+  calls: { renamed: string[]; applied: LinkRewrite[][] },
+  planned: LinkRewrite[],
+): Client {
+  const open: Record<string, string> = {
+    "Home.typ": '#link("rocky:Ideas")[to ideas]\n',
+    "Ideas.typ": "= Ideas\n",
+  }
+  return {
+    async openVault() {},
+    async tree() {
+      const children: TreeNode[] = Object.keys(open).map((path) => ({
+        name: path,
+        path,
+        kind: "note",
+        children: [],
+      }))
+      return { name: "", path: "", kind: "folder", children }
+    },
+    async readNote(path) {
+      return open[path] ?? ""
+    },
+    async writeNote() {},
+    async recentVaults() {
+      return []
+    },
+    async readSettings() {
+      return settings
+    },
+    async writeSettings() {},
+    async trashed() {
+      return trashed
+    },
+    async restore(path) {
+      return path
+    },
+    async rename(path, name) {
+      calls.renamed.push(path)
+      const to = `${name}.typ`
+      open[to] = open[path] ?? ""
+      delete open[path]
+      return to
+    },
+    async renameRewrites() {
+      return planned
+    },
+    async applyLinkRewrites(list) {
+      calls.applied.push(list)
+    },
+    createNote: unused,
+    createFolder: unused,
+    moveTo: unused,
+    createChildNote: unused,
+    readProperties: unused,
+    writeProperties: unused,
+    trash: unused,
+    resolveLink: unused,
+    linkTarget: unused,
+    noteHeadings: unused,
+    backlinks: unused,
+    moveRewrites: unused,
     dispose() {},
   }
 }
@@ -294,5 +383,96 @@ describe("Moving by dragging in the tree", () => {
 
     expect(await screen.findByRole("alert")).toBeTruthy()
     expect(screen.getByRole("alert").textContent).toContain("taken")
+  })
+})
+
+/** Renames `Ideas.typ` to `Thoughts` through the tree's name field. */
+async function renameIdeas(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole("button", { name: "Rename Ideas" }))
+  await user.type(
+    screen.getByRole("textbox", { name: "New name for Ideas" }),
+    "Thoughts{Enter}",
+  )
+}
+
+describe("Renaming previews the link rewrites (issue #67)", () => {
+  it("shows the dialog with the rewrite when the renamed note is linked", async () => {
+    const calls = { renamed: [] as string[], applied: [] as LinkRewrite[][] }
+    const user = userEvent.setup()
+    render(<App client={linkFakeClient(calls, rewrites)} pickVault={picks()} />)
+    await openVault(user)
+
+    await renameIdeas(user)
+
+    const dialog = await screen.findByRole("dialog", { name: "Update links?" })
+    expect(dialog.textContent).toContain("Home: rocky:Ideas → rocky:Thoughts")
+    // The rename waits for the choice: nothing has happened yet.
+    expect(calls.renamed).toEqual([])
+    expect(calls.applied).toEqual([])
+  })
+
+  it("renames and applies the rewrites on Update links", async () => {
+    const calls = { renamed: [] as string[], applied: [] as LinkRewrite[][] }
+    const user = userEvent.setup()
+    render(<App client={linkFakeClient(calls, rewrites)} pickVault={picks()} />)
+    await openVault(user)
+    await renameIdeas(user)
+    await screen.findByRole("dialog", { name: "Update links?" })
+
+    await user.click(screen.getByRole("button", { name: "Update links" }))
+
+    await waitFor(() => expect(calls.renamed).toEqual(["Ideas.typ"]))
+    await waitFor(() => expect(calls.applied).toEqual([rewrites]))
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("dialog", { name: "Update links?" }),
+      ).toBeNull(),
+    )
+  })
+
+  it("renames without applying on Don't update", async () => {
+    const calls = { renamed: [] as string[], applied: [] as LinkRewrite[][] }
+    const user = userEvent.setup()
+    render(<App client={linkFakeClient(calls, rewrites)} pickVault={picks()} />)
+    await openVault(user)
+    await renameIdeas(user)
+    await screen.findByRole("dialog", { name: "Update links?" })
+
+    await user.click(screen.getByRole("button", { name: "Don't update" }))
+
+    await waitFor(() => expect(calls.renamed).toEqual(["Ideas.typ"]))
+    expect(calls.applied).toEqual([])
+  })
+
+  it("aborts the rename when the dialog is closed", async () => {
+    const calls = { renamed: [] as string[], applied: [] as LinkRewrite[][] }
+    const user = userEvent.setup()
+    render(<App client={linkFakeClient(calls, rewrites)} pickVault={picks()} />)
+    await openVault(user)
+    await renameIdeas(user)
+    await screen.findByRole("dialog", { name: "Update links?" })
+
+    await user.keyboard("{Escape}")
+
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("dialog", { name: "Update links?" }),
+      ).toBeNull(),
+    )
+    expect(calls.renamed).toEqual([])
+    expect(calls.applied).toEqual([])
+  })
+
+  it("renames straight away when no links break", async () => {
+    const calls = { renamed: [] as string[], applied: [] as LinkRewrite[][] }
+    const user = userEvent.setup()
+    render(<App client={linkFakeClient(calls, [])} pickVault={picks()} />)
+    await openVault(user)
+
+    await renameIdeas(user)
+
+    await waitFor(() => expect(calls.renamed).toEqual(["Ideas.typ"]))
+    expect(calls.applied).toEqual([])
+    expect(screen.queryByRole("dialog", { name: "Update links?" })).toBeNull()
   })
 })

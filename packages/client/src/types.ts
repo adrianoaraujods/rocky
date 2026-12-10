@@ -140,6 +140,30 @@ export interface Client {
    */
   backlinks(path: string): Promise<string[]>
 
+  /**
+   * The link rewrites renaming the note at `path` to `name` would make
+   * (issue #67): planned, not applied — `applyLinkRewrites` applies them.
+   * Empty when the rename changes nothing or breaks no link.
+   */
+  renameRewrites(path: string, name: string): Promise<LinkRewrite[]>
+
+  /**
+   * The link rewrites moving the note, file or folder at `path` into
+   * `folder` ("" for the vault root) would make (issue #67): planned, not
+   * applied — `applyLinkRewrites` applies them. Empty when the move changes
+   * nothing or breaks no link.
+   */
+  moveRewrites(path: string, folder: string): Promise<LinkRewrite[]>
+
+  /**
+   * Applies `rewrites` (from `renameRewrites` or `moveRewrites`, issue
+   * #67): each note's links are rewritten in place, so the operation's links
+   * keep pointing at the same notes. A rewrite whose note no longer carries
+   * its old target at that range — edited outside Rocky in the meantime — is
+   * skipped, stale.
+   */
+  applyLinkRewrites(rewrites: LinkRewrite[]): Promise<void>
+
   /** The vaults opened recently, most recent first. */
   recentVaults(): Promise<VaultRef[]>
 
@@ -340,6 +364,25 @@ export type LinkResolution =
  * has one, else its text.
  */
 export type Heading = { text: string; offset: number; label: string | null }
+
+/**
+ * A link rewrite a rename or move would make (issue #67): the link in the
+ * note at `note` — at its path after the operation — whose target text at
+ * `from..to` changes from `oldTarget` to `newTarget`. The range is bytes,
+ * as the link extractor reports it: inside the string literal, after
+ * `rocky:`.
+ */
+export type LinkRewrite = {
+  /** The note holding the link, at its path after the operation. */
+  note: string
+  /** The byte range of the target inside the note's text: `from..to`. */
+  from: number
+  to: number
+  /** The link's target as written now, unescaped. */
+  oldTarget: string
+  /** The target that still points at the same note after the operation. */
+  newTarget: string
+}
 
 /** The scheme of a link to something in the vault (ADR-0021). */
 export const ROCKY_SCHEME = "rocky:"

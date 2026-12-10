@@ -52,4 +52,4 @@ pub use settings::{LinkTargetStyle, NameCollisions, Settings};
 pub use storage::{DirEntry, EntryKind, Stat, Storage, Watch};
 pub use trash::TrashEntry;
 pub use tree::{NodeKind, TreeNode};
-pub use vault::{ChildNote, IndexDelta, Vault};
+pub use vault::{ChildNote, IndexDelta, LinkRewrite, Vault};

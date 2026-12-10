@@ -71,6 +71,9 @@ export function createWorkerClient(port: Port): Client {
     linkTarget: (from, path) => call("linkTarget", from, path),
     noteHeadings: (path) => call("noteHeadings", path),
     backlinks: (path) => call("backlinks", path),
+    renameRewrites: (path, name) => call("renameRewrites", path, name),
+    moveRewrites: (path, folder) => call("moveRewrites", path, folder),
+    applyLinkRewrites: (rewrites) => call("applyLinkRewrites", rewrites),
     recentVaults: () => call("recentVaults"),
     exportVault: () => call("exportVault"),
     watchVault(onDelta) {
