@@ -262,6 +262,50 @@ impl<S: Storage> Vault<S> {
         })
     }
 
+    /// Moves the note, file or folder at `path` into `folder`, and returns
+    /// its new path. A note keeps its name, so its file keeps its name too.
+    /// A folder and its folder note (ADR-0022) move together, whichever of
+    /// the two is moved. Fails with [`Error::InvalidPath`] for the root or a
+    /// folder moved into itself or inside it, [`Error::NotFound`] when the
+    /// entry or the folder is not in the tree, and
+    /// [`Error::AlreadyExists`] when the move would land on a taken path.
+    /// Moving where the entry already is changes nothing.
+    pub async fn move_to(&mut self, path: &VaultPath, folder: &VaultPath) -> Result<VaultPath> {
+        if path.is_root() {
+            return Err(Error::InvalidPath(path.to_string()));
+        }
+        let kind = match self.entries.get(path) {
+            Some(kind) => *kind,
+            None => return Err(Error::NotFound(path.clone())),
+        };
+        if !self.is_folder(folder) {
+            return Err(Error::NotFound(folder.clone()));
+        }
+        // A folder and its folder note (ADR-0022) move together, whichever
+        // of the two is moved: the pair never splits.
+        let pair = matches!(kind, NodeKind::Folder) || self.is_folder_note(path);
+        let moved = if pair && kind == NodeKind::Note {
+            path.parent().unwrap_or(VaultPath::ROOT)
+        } else {
+            path.clone()
+        };
+        if pair && folder.starts_with(&moved) {
+            return Err(Error::InvalidPath(moved.to_string()));
+        }
+        let target = folder.join(moved.name())?;
+        if target == moved {
+            return Ok(path.clone());
+        }
+        if self.storage.stat(&target).await?.is_some() {
+            return Err(Error::AlreadyExists(target));
+        }
+        self.move_entry(&moved, &target).await?;
+        Ok(match (pair, kind) {
+            (true, NodeKind::Note) => target.join(&format!("{}.typ", moved.name()))?,
+            _ => target,
+        })
+    }
+
     /// The folder note of `folder` (`X/X.typ` for folder `X`), when it has
     /// one.
     pub fn folder_note(&self, folder: &VaultPath) -> Option<VaultPath> {
