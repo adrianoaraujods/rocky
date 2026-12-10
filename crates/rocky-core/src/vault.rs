@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 use crate::headings::{Heading, extract_headings, match_heading};
 use crate::ignore::IgnoreRules;
@@ -19,6 +20,25 @@ pub struct ChildNote {
     /// Where the parent is now: it moves to `X/X.typ` when it was a plain
     /// note `X.typ`.
     pub parent: VaultPath,
+}
+
+/// A link rewrite a rename or move would make (issue #67): the link in the
+/// note at `note` — at its path AFTER the operation — whose target text at
+/// `range` changes from `old_target` to `new_target`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct LinkRewrite {
+    /// The note holding the link, at its path after the operation.
+    pub note: VaultPath,
+    /// The byte range of the target inside the note's text, as
+    /// `extract_links` reports it: inside the string literal, after
+    /// `rocky:`.
+    pub range: Range<usize>,
+    /// The link's target as written now, unescaped.
+    pub old_target: String,
+    /// The target that still points at the same note after the operation,
+    /// in the workspace's link-target style, carrying the original
+    /// `#heading` fragment when the target had one.
+    pub new_target: String,
 }
 
 /// An open vault: its storage backend plus the vault index built from it.
@@ -263,6 +283,29 @@ impl<S: Storage> Vault<S> {
     /// renamed together, whichever of the two is renamed. Other files are
     /// not renamed here.
     pub async fn rename(&mut self, path: &VaultPath, name: &str) -> Result<VaultPath> {
+        let moves = self.rename_moves(path, name).await?;
+        let kind = self.entries.get(path).copied();
+        for (from, to) in &moves {
+            self.move_entry(from, to).await?;
+        }
+        Ok(match (kind, moves.first(), moves.last()) {
+            // A folder's new path is its own move's destination; a note's
+            // new path is the last move's — a folder note's ends up inside
+            // the renamed folder.
+            (Some(NodeKind::Folder), Some((_, to)), _) => to.clone(),
+            (_, _, Some((_, to))) => to.clone(),
+            _ => path.clone(),
+        })
+    }
+
+    /// The moves [`Vault::rename`] would make, in order: what it plans to
+    /// pass to [`Vault::move_entry`], with the same validation and errors
+    /// (issue #67). Empty when the rename changes nothing.
+    pub async fn rename_moves(
+        &self,
+        path: &VaultPath,
+        name: &str,
+    ) -> Result<Vec<(VaultPath, VaultPath)>> {
         let kind = match self.entries.get(path) {
             Some(NodeKind::File) => return Err(Error::NotANote(path.clone())),
             Some(kind) => *kind,
@@ -276,16 +319,15 @@ impl<S: Storage> Vault<S> {
         };
         let Some(folder) = folder else {
             if path.name() == format!("{name}.typ") {
-                return Ok(path.clone());
+                return Ok(Vec::new());
             }
             let parent = path.parent().unwrap_or(VaultPath::ROOT);
             let target = self.new_child(&parent, name, ".typ").await?;
             self.check_unique(name, Some(path))?;
-            self.move_entry(path, &target).await?;
-            return Ok(target);
+            return Ok(vec![(path.clone(), target)]);
         };
         if folder.name() == name {
-            return Ok(path.clone());
+            return Ok(Vec::new());
         }
         let note = self.folder_note(&folder);
         let parent = folder.parent().unwrap_or(VaultPath::ROOT);
@@ -301,18 +343,14 @@ impl<S: Storage> Vault<S> {
                 return Err(Error::AlreadyExists(inside));
             }
         }
-        self.move_entry(&folder, &target).await?;
+        let mut moves = vec![(folder, target.clone())];
         let Some(note) = note else {
-            return Ok(target);
+            return Ok(moves);
         };
         let moved = target.join(note.name())?;
         let note_target = target.join(&renamed_note)?;
-        self.move_entry(&moved, &note_target).await?;
-        Ok(if kind == NodeKind::Folder {
-            target
-        } else {
-            note_target
-        })
+        moves.push((moved, note_target));
+        Ok(moves)
     }
 
     /// Moves the note, file or folder at `path` into `folder`, and returns
@@ -324,6 +362,29 @@ impl<S: Storage> Vault<S> {
     /// [`Error::AlreadyExists`] when the move would land on a taken path.
     /// Moving where the entry already is changes nothing.
     pub async fn move_to(&mut self, path: &VaultPath, folder: &VaultPath) -> Result<VaultPath> {
+        let moves = self.move_moves(path, folder).await?;
+        let kind = self.entries.get(path).copied();
+        let pair = matches!(kind, Some(NodeKind::Folder)) || self.is_folder_note(path);
+        for (from, to) in &moves {
+            self.move_entry(from, to).await?;
+        }
+        Ok(match moves.last() {
+            // A folder note's new path is inside the folder it moved into.
+            Some((_, to)) if pair && kind == Some(NodeKind::Note) => {
+                to.join(&format!("{}.typ", to.name()))?
+            }
+            Some((_, to)) => to.clone(),
+            None => path.clone(),
+        })
+    }
+
+    /// The move [`Vault::move_to`] would make, with the same validation and
+    /// errors (issue #67). Empty when the move changes nothing.
+    pub async fn move_moves(
+        &self,
+        path: &VaultPath,
+        folder: &VaultPath,
+    ) -> Result<Vec<(VaultPath, VaultPath)>> {
         if path.is_root() {
             return Err(Error::InvalidPath(path.to_string()));
         }
@@ -347,16 +408,141 @@ impl<S: Storage> Vault<S> {
         }
         let target = folder.join(moved.name())?;
         if target == moved {
-            return Ok(path.clone());
+            return Ok(Vec::new());
         }
         if self.storage.stat(&target).await?.is_some() {
             return Err(Error::AlreadyExists(target));
         }
-        self.move_entry(&moved, &target).await?;
-        Ok(match (pair, kind) {
-            (true, NodeKind::Note) => target.join(&format!("{}.typ", moved.name()))?,
-            _ => target,
-        })
+        Ok(vec![(moved, target)])
+    }
+
+    /// The link rewrites [`Vault::rename`] would make (issue #67): planned,
+    /// not applied — see [`Vault::apply_link_rewrites`]. Empty when the
+    /// rename changes nothing or breaks no link.
+    pub async fn rename_rewrites(
+        &self,
+        path: &VaultPath,
+        name: &str,
+    ) -> Result<Vec<LinkRewrite>> {
+        let moves = self.rename_moves(path, name).await?;
+        self.rewrites_for(&moves).await
+    }
+
+    /// The link rewrites [`Vault::move_to`] would make (issue #67): planned,
+    /// not applied — see [`Vault::apply_link_rewrites`]. Empty when the move
+    /// changes nothing or breaks no link.
+    pub async fn move_rewrites(
+        &self,
+        path: &VaultPath,
+        folder: &VaultPath,
+    ) -> Result<Vec<LinkRewrite>> {
+        let moves = self.move_moves(path, folder).await?;
+        self.rewrites_for(&moves).await
+    }
+
+    /// The link rewrites the operation with these moves would make: for
+    /// every note's every link that resolves now, the change from its old
+    /// target to the target that still points at the same note after the
+    /// moves — only when the old target would no longer resolve. The
+    /// "after" index is a storage-less `Vault<()>` built from `self`'s
+    /// index with every key remapped through the moves (issue #67).
+    async fn rewrites_for(&self, moves: &[(VaultPath, VaultPath)]) -> Result<Vec<LinkRewrite>> {
+        if moves.is_empty() {
+            return Ok(Vec::new());
+        }
+        let after = self.planned_index(moves);
+        let mut sources: Vec<VaultPath> = self
+            .entries
+            .iter()
+            .filter(|(_, kind)| matches!(kind, NodeKind::Note))
+            .map(|(entry, _)| entry.clone())
+            .collect();
+        sources.sort();
+        let mut rewrites = Vec::new();
+        for source in sources {
+            let text = self.read_note(&source).await?;
+            for link in extract_links(&text) {
+                let Resolution::Resolved(old) = self.resolve_link(&source, &link.target).resolution
+                else {
+                    continue;
+                };
+                let source_after = map_through_moves(moves, &source);
+                let old_after = map_through_moves(moves, &old);
+                if matches!(
+                    after.resolve_link(&source_after, &link.target).resolution,
+                    Resolution::Resolved(found) if found == old_after
+                ) {
+                    continue;
+                }
+                let mut new_target = after.link_target(&source_after, &old_after);
+                if let Some(fragment) = link.target.split_once('#').map(|(_, f)| f) {
+                    new_target.push('#');
+                    new_target.push_str(fragment);
+                }
+                rewrites.push(LinkRewrite {
+                    note: source_after,
+                    range: link.range,
+                    old_target: link.target,
+                    new_target,
+                });
+            }
+        }
+        Ok(rewrites)
+    }
+
+    /// The index as it would be after `moves`: every indexed path remapped
+    /// through the moves, in order, on a storage-less `Vault<()>` used only
+    /// for link resolution and target styling (issue #67).
+    fn planned_index(&self, moves: &[(VaultPath, VaultPath)]) -> Vault<()> {
+        Vault {
+            storage: (),
+            settings: self.settings.clone(),
+            ignore: IgnoreRules::new(&self.settings.ignore),
+            entries: self
+                .entries
+                .iter()
+                .map(|(path, kind)| (map_through_moves(moves, path), *kind))
+                .collect(),
+            aliases: self
+                .aliases
+                .iter()
+                .map(|(path, aliases)| (map_through_moves(moves, path), aliases.clone()))
+                .collect(),
+            headings: self
+                .headings
+                .iter()
+                .map(|(path, headings)| (map_through_moves(moves, path), headings.clone()))
+                .collect(),
+            fingerprints: BTreeMap::new(),
+        }
+    }
+
+    /// Applies link rewrites (issue #67): each note's links are rewritten in
+    /// place, from the last range to the first, and written back with
+    /// [`Vault::write_note`], so the index follows. A rewrite whose note no
+    /// longer carries its old target at that range — edited outside Rocky in
+    /// the meantime — is skipped, stale.
+    pub async fn apply_link_rewrites(&mut self, rewrites: &[LinkRewrite]) -> Result<()> {
+        let mut by_note: BTreeMap<VaultPath, Vec<&LinkRewrite>> = BTreeMap::new();
+        for rewrite in rewrites {
+            by_note.entry(rewrite.note.clone()).or_default().push(rewrite);
+        }
+        for (note, rewrites) in by_note {
+            let mut text = self.read_note(&note).await?;
+            let mut sorted: Vec<&LinkRewrite> = rewrites;
+            sorted.sort_by_key(|rewrite| rewrite.range.start);
+            for rewrite in sorted.into_iter().rev() {
+                let old = escape_target(&rewrite.old_target);
+                if text
+                    .get(rewrite.range.clone())
+                    .is_some_and(|found| found == old.as_str())
+                {
+                    text.replace_range(rewrite.range.clone(), &escape_target(&rewrite.new_target));
+                }
+            }
+            self.write_note(&note, &text).await?;
+        }
+        Ok(())
     }
 
     /// The folder note of `folder` (`X/X.typ` for folder `X`), when it has
@@ -581,6 +767,75 @@ impl<S: Storage> Vault<S> {
         self.headings.get(path).cloned().unwrap_or_default()
     }
 
+    /// The header of the note at `path`: its properties, and why they could
+    /// not be read in full when they could not (the note still renders).
+    pub async fn read_properties(&self, path: &VaultPath) -> Result<NoteHeader> {
+        Ok(NoteHeader::parse(&self.read_note(path).await?))
+    }
+
+    /// Replaces the properties of the note at `path`, keeping the rest of
+    /// its text as it is.
+    pub async fn write_properties(
+        &mut self,
+        path: &VaultPath,
+        properties: &Properties,
+    ) -> Result<()> {
+        let text = self.read_note(path).await?;
+        let text = properties.write_to(&text)?;
+        self.write_note(path, &text).await
+    }
+
+    /// The `rocky:` links in the note at `path`, in source order.
+    pub async fn links(&self, path: &VaultPath) -> Result<Vec<Link>> {
+        Ok(extract_links(&self.read_note(path).await?))
+    }
+
+    /// The notes that link to the note at `path`, each by its path and sorted
+    /// (issue #65): every note whose text carries a `rocky:` link that
+    /// resolves to `path` (ADR-0021), however the target is written — a name,
+    /// a path, or one with a `#heading` fragment. A link that resolves to
+    /// several notes or to nothing points at none of them, a note that links
+    /// to itself is not its own backlink, and only notes link: files never
+    /// appear as backlinks.
+    pub async fn backlinks(&self, path: &VaultPath) -> Result<Vec<VaultPath>> {
+        let mut sources: Vec<VaultPath> = self
+            .entries
+            .iter()
+            .filter(|(_, kind)| matches!(kind, NodeKind::Note))
+            .filter(|&(entry, _)| entry != path)
+            .map(|(entry, _)| entry.clone())
+            .collect();
+        sources.sort();
+        let mut backlinks = Vec::new();
+        for source in sources {
+            let links = extract_links(&self.read_note(&source).await?);
+            if links.iter().any(|link| {
+                matches!(
+                    self.resolve_link(&source, &link.target).resolution,
+                    Resolution::Resolved(found) if found == *path
+                )
+            }) {
+                backlinks.push(source);
+            }
+        }
+        Ok(backlinks)
+    }
+
+    /// The display title of the note at `path`: its `title` property, else
+    /// its note name.
+    pub async fn title(&self, path: &VaultPath) -> Result<String> {
+        let header = self.read_properties(path).await?;
+        let name = path.name();
+        let name = name.strip_suffix(".typ").unwrap_or(name);
+        Ok(header.title_or(name).to_owned())
+    }
+}
+
+/// Link resolution and target styling: pure index reads, with no `Storage`
+/// bound, so they also run on a storage-less copy of the index — the
+/// "after" index [`Vault::rewrites_for`] builds to preview a rename's or
+/// move's effect on links (issue #67).
+impl<S> Vault<S> {
     /// What the link `target`, written in the note at `from`, points at
     /// (ADR-0021). The target is the text after `rocky:`, in one of four
     /// forms:
@@ -723,69 +978,36 @@ impl<S: Storage> Vault<S> {
         // reached, but a target is better than a panic.
         path.as_str().to_owned()
     }
+}
 
-    /// The header of the note at `path`: its properties, and why they could
-    /// not be read in full when they could not (the note still renders).
-    pub async fn read_properties(&self, path: &VaultPath) -> Result<NoteHeader> {
-        Ok(NoteHeader::parse(&self.read_note(path).await?))
-    }
-
-    /// Replaces the properties of the note at `path`, keeping the rest of
-    /// its text as it is.
-    pub async fn write_properties(
-        &mut self,
-        path: &VaultPath,
-        properties: &Properties,
-    ) -> Result<()> {
-        let text = self.read_note(path).await?;
-        let text = properties.write_to(&text)?;
-        self.write_note(path, &text).await
-    }
-
-    /// The `rocky:` links in the note at `path`, in source order.
-    pub async fn links(&self, path: &VaultPath) -> Result<Vec<Link>> {
-        Ok(extract_links(&self.read_note(path).await?))
-    }
-
-    /// The notes that link to the note at `path`, each by its path and sorted
-    /// (issue #65): every note whose text carries a `rocky:` link that
-    /// resolves to `path` (ADR-0021), however the target is written — a name,
-    /// a path, or one with a `#heading` fragment. A link that resolves to
-    /// several notes or to nothing points at none of them, a note that links
-    /// to itself is not its own backlink, and only notes link: files never
-    /// appear as backlinks.
-    pub async fn backlinks(&self, path: &VaultPath) -> Result<Vec<VaultPath>> {
-        let mut sources: Vec<VaultPath> = self
-            .entries
-            .iter()
-            .filter(|(_, kind)| matches!(kind, NodeKind::Note))
-            .filter(|&(entry, _)| entry != path)
-            .map(|(entry, _)| entry.clone())
-            .collect();
-        sources.sort();
-        let mut backlinks = Vec::new();
-        for source in sources {
-            let links = extract_links(&self.read_note(&source).await?);
-            if links.iter().any(|link| {
-                matches!(
-                    self.resolve_link(&source, &link.target).resolution,
-                    Resolution::Resolved(found) if found == *path
-                )
-            }) {
-                backlinks.push(source);
+/// `path` as it is after `moves`: a path equal to a move's `from`, or inside
+/// it, gets that prefix replaced by `to`, the moves applied in order
+/// (issue #67).
+fn map_through_moves(moves: &[(VaultPath, VaultPath)], path: &VaultPath) -> VaultPath {
+    let mut mapped = path.clone();
+    for (from, to) in moves {
+        if mapped == *from || mapped.starts_with(from) {
+            let rest = &mapped.as_str()[from.as_str().len()..];
+            if let Ok(moved) = VaultPath::new(&format!("{to}{rest}")) {
+                mapped = moved;
             }
         }
-        Ok(backlinks)
     }
+    mapped
+}
 
-    /// The display title of the note at `path`: its `title` property, else
-    /// its note name.
-    pub async fn title(&self, path: &VaultPath) -> Result<String> {
-        let header = self.read_properties(path).await?;
-        let name = path.name();
-        let name = name.strip_suffix(".typ").unwrap_or(name);
-        Ok(header.title_or(name).to_owned())
+/// A link target escaped for a Typst string literal: `\` doubles and `"`
+/// quotes (issue #67).
+fn escape_target(target: &str) -> String {
+    let mut escaped = String::with_capacity(target.len());
+    for ch in target.chars() {
+        match ch {
+            '\\' => escaped.push_str("\\\\"),
+            '"' => escaped.push_str("\\\""),
+            _ => escaped.push(ch),
+        }
     }
+    escaped
 }
 
 /// `path` relative to `from`'s folder, with `./` or `../` segments, as a
