@@ -114,6 +114,16 @@ export interface Client {
    */
   resolveLink(from: string, target: string): Promise<LinkResolution>
 
+  /**
+   * The target a new link to `path`, written in the note at `from`, should
+   * carry, in the workspace setting's style (`linkTarget`, ADR-0021): the
+   * shortest target (the bare note name when it is unique, else the shortest
+   * unique path), a vault-root path (`/Work/Ideas.typ`) or a path relative to
+   * `from` (`../Work/Ideas.typ`). An optional `#heading` follows the target;
+   * this is the target without one.
+   */
+  linkTarget(from: string, path: string): Promise<string>
+
   /** The vaults opened recently, most recent first. */
   recentVaults(): Promise<VaultRef[]>
 
@@ -248,9 +258,19 @@ export type WorkspaceSettings = {
   ignore: string[]
   /** What creating or renaming a note to a name in use elsewhere does. */
   noteNameCollisions: NameCollisions
+  /** The form a new link's target takes (ADR-0021). */
+  linkTarget: LinkTargetStyle
+  /** Typing `[[` opens the link picker, as an Obsidian habit (ADR-0021). */
+  doubleBracket: boolean
   /** Keys this version of Rocky does not know, kept as they are. */
   [key: string]: unknown
 }
+
+/**
+ * The form a new link's target takes (ADR-0021): the shortest target by
+ * default, a vault-root path or a path relative to the linking note.
+ */
+export type LinkTargetStyle = "shortest" | "vault-root" | "relative"
 
 /** A property's value: any YAML value. Mappings keep their order. */
 export type PropertyValue =

@@ -16,6 +16,8 @@ afterEach(cleanup)
 const settings: WorkspaceSettings = {
   ignore: [],
   noteNameCollisions: "warn",
+  linkTarget: "shortest",
+  doubleBracket: false,
 }
 
 const trashed: Trash = { system: false, entries: [] }
@@ -78,6 +80,7 @@ function fakeClient(): Client {
     writeProperties: unused,
     trash: unused,
     resolveLink: unused,
+    linkTarget: unused,
     dispose() {},
   }
 }

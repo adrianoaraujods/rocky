@@ -56,6 +56,7 @@ function fakeClient(): Client & { exports: number } {
     trashed: unused,
     restore: unused,
     resolveLink: unused,
+    linkTarget: unused,
     dispose() {},
   }
   return client

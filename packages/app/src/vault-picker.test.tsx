@@ -68,6 +68,7 @@ function fakeClient(
     trashed: unused,
     restore: unused,
     resolveLink: unused,
+    linkTarget: unused,
     dispose() {},
   }
 }

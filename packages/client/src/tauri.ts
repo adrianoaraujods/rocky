@@ -72,6 +72,7 @@ export function createTauriClient(invoke: Invoke = tauriInvoke): Client {
     trashed: () => call("trashed"),
     restore: (path) => call("restore", { path }),
     resolveLink: (from, target) => call("resolve_link", { from, target }),
+    linkTarget: (from, path) => call("link_target", { from, path }),
     recentVaults: () => call("recent_vaults"),
     watchVault(onDelta) {
       // The shell watches the vault's folder and emits `vault-changed`

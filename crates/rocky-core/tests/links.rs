@@ -19,6 +19,10 @@ async fn vault(files: &[(&str, &str)]) -> Vault<MemoryStorage> {
     .unwrap()
 }
 
+fn storage(files: &[(&str, &str)]) -> MemoryStorage {
+    MemoryStorage::with_files(files.iter().map(|(path, text)| (*path, text.as_bytes())))
+}
+
 /// What `target`, linked from `from`, resolves to.
 fn resolve(vault: &Vault<MemoryStorage>, from: &str, target: &str) -> Resolution {
     vault.resolve_link(&path(from), target).resolution
@@ -256,6 +260,94 @@ async_test! {
         vault.rename(&path("Work"), "Jobs").await.unwrap();
         assert_eq!(resolve(&vault, "Ideas.typ", "Plans"), resolved("Jobs/Plans.typ"));
         assert_eq!(resolve(&vault, "Ideas.typ", "csharp"), resolved("Hints.typ"));
+    }
+
+    async fn new_links_take_the_shortest_target_by_default() {
+        let vault = vault(&[
+            ("Ideas.typ", ""),
+            ("Work/Plans.typ", ""),
+            ("A/Dup.typ", ""),
+            ("B/Dup.typ", ""),
+            ("docs/report.pdf", ""),
+        ])
+        .await;
+
+        // A unique name is used bare, without the `.typ`.
+        assert_eq!(
+            vault.link_target(&path("Home.typ"), &path("Ideas.typ")),
+            "Ideas"
+        );
+        // An ambiguous name falls back to the shortest unique path.
+        assert_eq!(
+            vault.link_target(&path("Home.typ"), &path("A/Dup.typ")),
+            "A/Dup"
+        );
+        assert_eq!(
+            vault.link_target(&path("Work/Plans.typ"), &path("B/Dup.typ")),
+            "B/Dup"
+        );
+        // A file is linked by its own name.
+        assert_eq!(
+            vault.link_target(&path("Home.typ"), &path("docs/report.pdf")),
+            "docs/report.pdf"
+        );
+    }
+
+    async fn an_alias_can_make_a_bare_name_ambiguous() {
+        let vault = vault(&[
+            ("Hints.typ", "/*---\naliases: [Plans]\n---*/\n"),
+            ("Work/Plans.typ", ""),
+        ])
+        .await;
+
+        // "Plans" matches the note named Plans and the note aliased Plans.
+        assert_eq!(
+            vault.link_target(&path("Home.typ"), &path("Work/Plans.typ")),
+            "Work/Plans"
+        );
+        assert_eq!(
+            vault.link_target(&path("Home.typ"), &path("Hints.typ")),
+            "Hints"
+        );
+    }
+
+    async fn link_targets_can_be_vault_root_or_relative() {
+        let settings = r#"{ "linkTarget": "vault-root" }"#;
+        let root = Vault::open(storage(&[
+            (".rocky/settings.json", settings),
+            ("Work/Ideas.typ", ""),
+            ("Ideas.typ", ""),
+        ]))
+        .await
+        .unwrap();
+        assert_eq!(root.link_target(&path("Home.typ"), &path("Work/Ideas.typ")), "/Work/Ideas.typ");
+
+        let settings = r#"{ "linkTarget": "relative" }"#;
+        let relative = Vault::open(storage(&[
+            (".rocky/settings.json", settings),
+            ("Work/Ideas.typ", ""),
+            ("Notes/Home.typ", ""),
+            ("Notes/Draft.typ", ""),
+        ]))
+        .await
+        .unwrap();
+        assert_eq!(
+            relative.link_target(&path("Notes/Home.typ"), &path("Work/Ideas.typ")),
+            "../Work/Ideas.typ"
+        );
+        assert_eq!(
+            relative.link_target(&path("Notes/Home.typ"), &path("Notes/Draft.typ")),
+            "./Draft.typ"
+        );
+    }
+
+    async fn a_link_target_setting_with_an_invalid_value_keeps_the_default() {
+        let settings = r#"{ "linkTarget": "sideways" }"#;
+        let vault = Vault::open(storage(&[(".rocky/settings.json", settings), ("Ideas.typ", "")]))
+            .await
+            .unwrap();
+
+        assert_eq!(vault.link_target(&path("Home.typ"), &path("Ideas.typ")), "Ideas");
     }
 }
 

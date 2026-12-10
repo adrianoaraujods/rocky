@@ -4,7 +4,9 @@
 
 mod support;
 
-use rocky_core::{MemoryStorage, NameCollisions, Settings, Storage, Vault, VaultPath};
+use rocky_core::{
+    LinkTargetStyle, MemoryStorage, NameCollisions, Settings, Storage, Vault, VaultPath,
+};
 use support::async_test;
 
 fn path(path: &str) -> VaultPath {
@@ -73,9 +75,21 @@ async_test! {
             serde_json::json!({
                 "ignore": ["build"],
                 "noteNameCollisions": "warn",
+                "linkTarget": "shortest",
+                "doubleBracket": false,
                 "futureSetting": { "on": true },
             })
         );
+    }
+
+    async fn link_target_and_double_bracket_settings_are_read() {
+        let settings = r#"{ "linkTarget": "relative", "doubleBracket": true }"#;
+        let vault = Vault::open(storage(&[(".rocky/settings.json", settings)]))
+            .await
+            .unwrap();
+
+        assert_eq!(vault.settings().link_target, LinkTargetStyle::Relative);
+        assert!(vault.settings().double_bracket);
     }
 
     async fn new_ignore_patterns_apply_to_the_tree_at_once() {

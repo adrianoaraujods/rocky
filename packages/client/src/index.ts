@@ -11,6 +11,7 @@ export {
   type Client,
   ClientError,
   type LinkResolution,
+  type LinkTargetStyle,
   ROCKY_SCHEME,
   type ClientErrorCode,
   type NameCollisions,
