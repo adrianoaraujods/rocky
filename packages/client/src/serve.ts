@@ -4,6 +4,7 @@
  * Worker (see `worker.ts`), or on a `MessagePort` in tests.
  */
 import type * as Wasm from "../wasm/rocky_wasm.js"
+import { exportVaultZip } from "./export.ts"
 import type { Port, Request, Response } from "./protocol.ts"
 import type { StorageBackend } from "./storage.ts"
 import {
@@ -51,6 +52,8 @@ export function serveVault(port: Port, options: ServeOptions): void {
   let wasm: Promise<WasmExports> | undefined
   const loaded = (): Promise<WasmExports> => (wasm ??= options.load())
   let vault: Wasm.Vault | undefined
+  /** The storage behind the open vault, kept for exporting it. */
+  let storage: StorageBackend | undefined
   let queue: Promise<unknown> = Promise.resolve()
 
   const open = (): Wasm.Vault => {
@@ -62,8 +65,9 @@ export function serveVault(port: Port, options: ServeOptions): void {
     switch (request.method) {
       case "openVault": {
         const { Vault } = await loaded()
-        const storage = await options.openStorage(...request.args)
-        const opened = await Vault.open(storage)
+        const backend = await options.openStorage(...request.args)
+        storage = backend
+        const opened = await Vault.open(backend)
         vault?.free()
         vault = opened
         // Forgetting a vault is no reason to fail opening it.
@@ -102,6 +106,11 @@ export function serveVault(port: Port, options: ServeOptions): void {
         return open().resolveLink(...request.args)
       case "recentVaults":
         return (await options.recentVaults?.()) ?? []
+      case "exportVault": {
+        if (!vault || !storage)
+          throw new ClientError("NoVault", "No vault is open")
+        return exportVaultZip(storage)
+      }
     }
   }
 

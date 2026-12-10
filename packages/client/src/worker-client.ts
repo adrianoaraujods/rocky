@@ -61,6 +61,7 @@ export function createWorkerClient(port: Port): Client {
     restore: (path) => call("restore", path),
     resolveLink: (from, target) => call("resolveLink", from, target),
     recentVaults: () => call("recentVaults"),
+    exportVault: () => call("exportVault"),
     dispose() {
       if (disposed) return
       disposed = true
