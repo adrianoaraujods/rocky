@@ -206,6 +206,18 @@ impl<S: Storage> Vault<S> {
             .map_err(|_| Error::Storage(format!("\"{path}\" is not UTF-8 text")))
     }
 
+    /// The bytes of the file at `path` (issue #68): any indexed note or
+    /// file, as storage holds it. `None` when `path` is not in the index —
+    /// a folder, a path the vault ignores, or one storage no longer holds —
+    /// so `.rocky/` and ignored files are never read.
+    pub async fn read_file(&self, path: &VaultPath) -> Result<Option<Vec<u8>>> {
+        match self.entries.get(path) {
+            Some(NodeKind::Note) | Some(NodeKind::File) => {}
+            _ => return Ok(None),
+        }
+        self.storage.read(path).await
+    }
+
     /// Creates an empty note named `name` (a note name, without `.typ`) in
     /// `folder`, and returns its path.
     pub async fn create_note(&mut self, folder: &VaultPath, name: &str) -> Result<VaultPath> {
