@@ -46,6 +46,7 @@ export type Calls = {
   }
   linkTarget: { args: [from: string, path: string]; result: string }
   noteHeadings: { args: [path: string]; result: Heading[] }
+  backlinks: { args: [path: string]; result: string[] }
   recentVaults: { args: []; result: VaultRef[] }
   exportVault: { args: []; result: Uint8Array }
 }

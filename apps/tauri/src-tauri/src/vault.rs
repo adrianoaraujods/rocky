@@ -298,6 +298,14 @@ pub async fn note_headings(
     Ok(opened(&vault)?.note_headings(&VaultPath::new(&path)?))
 }
 
+/// The notes that link to the note at `path`, sorted by path (issue #65):
+/// every note whose `rocky:` links resolve to it.
+#[tauri::command]
+pub async fn backlinks(open: tauri::State<'_, OpenVault>, path: String) -> Result<Vec<VaultPath>> {
+    let vault = open.0.lock().await;
+    Ok(opened(&vault)?.backlinks(&VaultPath::new(&path)?).await?)
+}
+
 /// Creates an empty note named `name` as a child of `parent`, a folder or
 /// any note (a plain note `X.typ` first becomes `X/X.typ`); resolves to the
 /// new note and where the parent is now.

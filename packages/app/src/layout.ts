@@ -1,4 +1,4 @@
-import { FolderTreeIcon } from "lucide-react"
+import { FolderTreeIcon, HeadingIcon, Link2Icon } from "lucide-react"
 
 import type { OpenedNote } from "./vault-sidebar.tsx"
 
@@ -23,6 +23,8 @@ const MAX_PANELS = 4
  * tree is the first. */
 export const SIDEBAR_TOOLS = [
   { id: "files", label: "Files", icon: FolderTreeIcon },
+  { id: "backlinks", label: "Backlinks", icon: Link2Icon },
+  { id: "toc", label: "Contents", icon: HeadingIcon },
 ] as const
 
 /** The id of one of the sidebar's fixed tools. */

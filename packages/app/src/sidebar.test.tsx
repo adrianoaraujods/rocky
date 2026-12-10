@@ -97,6 +97,7 @@ function fakeClient(): Client {
     resolveLink: unused,
     linkTarget: unused,
     noteHeadings: unused,
+    backlinks: unused,
     dispose() {},
   }
 }
@@ -158,7 +159,17 @@ describe("the sidebar's tools", () => {
         .getByRole("tab", { name: "Files" })
         .getAttribute("aria-selected"),
     ).toBe("true")
-    expect(within(rail).getAllByRole("tab")).toHaveLength(1)
+    expect(
+      within(rail)
+        .getByRole("tab", { name: "Backlinks" })
+        .getAttribute("aria-selected"),
+    ).toBe("false")
+    expect(
+      within(rail)
+        .getByRole("tab", { name: "Contents" })
+        .getAttribute("aria-selected"),
+    ).toBe("false")
+    expect(within(rail).getAllByRole("tab")).toHaveLength(3)
   })
 
   it("holds tools that can be neither moved nor closed", async () => {

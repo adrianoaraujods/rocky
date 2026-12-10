@@ -131,6 +131,15 @@ export interface Client {
    */
   noteHeadings(path: string): Promise<Heading[]>
 
+  /**
+   * The notes that link to the note at `path`, sorted by path (issue #65):
+   * every note whose text carries a `rocky:` link that resolves to it,
+   * however the target is written. A link that resolves to several notes or
+   * to nothing is no note's backlink, a note is not its own backlink, and
+   * files never appear as backlinks.
+   */
+  backlinks(path: string): Promise<string[]>
+
   /** The vaults opened recently, most recent first. */
   recentVaults(): Promise<VaultRef[]>
 
@@ -324,11 +333,13 @@ export type LinkResolution =
   | { status: "ambiguous"; candidates: string[]; heading: Heading | null }
 
 /**
- * A heading in a note: its text and, when it has one, its Typst label — the
- * `intro` of `= Introduction <intro>`, without the angle brackets (issue
- * #63). A new link to it uses its label when it has one, else its text.
+ * A heading in a note: its text, its position in the note's text (UTF-16
+ * code units, the unit the editor positions are in), and, when it has one,
+ * its Typst label — the `intro` of `= Introduction <intro>`, without the
+ * angle brackets (issues #63, #65). A new link to it uses its label when it
+ * has one, else its text.
  */
-export type Heading = { text: string; label: string | null }
+export type Heading = { text: string; offset: number; label: string | null }
 
 /** The scheme of a link to something in the vault (ADR-0021). */
 export const ROCKY_SCHEME = "rocky:"
