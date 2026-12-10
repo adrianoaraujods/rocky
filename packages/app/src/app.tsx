@@ -2,18 +2,28 @@ import type { Client, VaultRef } from "@rocky/client"
 import type { Engine } from "@rocky/engine"
 import { Button } from "@rocky/ui/components/button"
 import { ArrowLeftIcon, ArrowRightIcon, MoonIcon, SunIcon } from "lucide-react"
-import { type CSSProperties, useCallback, useRef, useState } from "react"
+import {
+  type CSSProperties,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react"
 
 import {
   type LayoutAction,
+  type Panel,
   initialLayout,
   folderNote,
   layout,
   noteNameOf,
   SAMPLE_TAB_ID,
+  SAMPLE_TAB_TITLE,
 } from "./layout.ts"
 import { PanelView } from "./panel-view.tsx"
 import { systemTheme, type Theme, useTheme } from "./theme.ts"
+import { ToolSidebar } from "./tool-sidebar.tsx"
+import { useMediaQuery } from "./use-media-query.ts"
 import { type OpenedNote, VaultSidebar } from "./vault-sidebar.tsx"
 import type { SidebarActions } from "./vault-sidebar.tsx"
 
@@ -90,6 +100,8 @@ export function App({
     y: number
   }>()
   const [notice, setNotice] = useState<string>()
+  const narrow = useMediaQuery("(max-width: 640px)")
+  const [drawerOpen, setDrawerOpen] = useState(false)
   // Each panel's open note hands its save-now function through its own slot.
   const [saveSlots] = useState(
     () => new Map<string, { current: (() => Promise<void>) | undefined }>(),
@@ -100,6 +112,27 @@ export function App({
   const dispatch = useCallback((action: LayoutAction) => {
     setLayoutState((current) => layout(current, action))
   }, [])
+
+  // Ctrl+B (Cmd+B on Mac) collapses or expands the sidebar; on narrow
+  // screens it toggles the sidebar's drawer.
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "b")
+        return
+      event.preventDefault()
+      if (!client) return
+      if (narrow) {
+        setDrawerOpen((wasOpen) => !wasOpen)
+        return
+      }
+      dispatch({
+        type: "setSidebarCollapsed",
+        collapsed: !layoutState.sidebarCollapsed,
+      })
+    }
+    window.addEventListener("keydown", onKeyDown)
+    return () => window.removeEventListener("keydown", onKeyDown)
+  }, [client, narrow, layoutState.sidebarCollapsed, dispatch])
 
   /** The save slot of `panelId`, made on first use. */
   function saveSlot(panelId: string): {
@@ -120,6 +153,7 @@ export function App({
 
   /** Opens `next` as a tab in the focused panel, or closes them all (undefined). */
   async function open(next: OpenedNote | undefined) {
+    if (narrow && next) setDrawerOpen(false)
     setCandidates(undefined)
     setNotice(undefined)
     await flushSaves()
@@ -251,43 +285,72 @@ export function App({
       </header>
       <div className="flex flex-1">
         {client && (
-          <VaultSidebar
-            client={client}
-            pickVault={pickVault}
-            pickVaultLabel={pickVaultLabel}
-            offerBrowserVault={offerBrowserVault}
-            onOpenNote={open}
-            onBeforeRename={async () => flushSaves()}
-            onRenamed={(from, to) => followRename(from, to)}
-            onBeforeTrash={async () => flushSaves()}
-            onTrashed={(path) => {
-              setTrail((current) => withoutTrashed(current, path))
-              dispatch({ type: "closePath", path })
-            }}
-            actionsRef={sidebarActions}
-          />
+          <ToolSidebar
+            collapsed={layoutState.sidebarCollapsed}
+            activeToolId={layoutState.sidebarToolId}
+            onActivateTool={(toolId) =>
+              dispatch({ type: "activateSidebarTool", toolId })
+            }
+            onToggleCollapsed={() =>
+              dispatch({
+                type: "setSidebarCollapsed",
+                collapsed: !layoutState.sidebarCollapsed,
+              })
+            }
+            narrow={narrow}
+            drawerOpen={drawerOpen}
+            onOpenDrawer={() => setDrawerOpen(true)}
+            onCloseDrawer={() => setDrawerOpen(false)}
+          >
+            <VaultSidebar
+              client={client}
+              pickVault={pickVault}
+              pickVaultLabel={pickVaultLabel}
+              offerBrowserVault={offerBrowserVault}
+              onOpenNote={open}
+              onBeforeRename={async () => flushSaves()}
+              onRenamed={(from, to) => followRename(from, to)}
+              onBeforeTrash={async () => flushSaves()}
+              onTrashed={(path) => {
+                setTrail((current) => withoutTrashed(current, path))
+                dispatch({ type: "closePath", path })
+              }}
+              actionsRef={sidebarActions}
+            />
+          </ToolSidebar>
         )}
         <main className="flex min-w-0 flex-1 flex-col">
+          {narrow && (
+            <TabSwitcher
+              panels={layoutState.panels}
+              focusedPanelId={layoutState.focusedPanelId}
+              onActivate={(panelId, tabId) => void activateTab(panelId, tabId)}
+            />
+          )}
           <div className="flex min-h-0 flex-1">
-            {layoutState.panels.map((panel, index) => (
-              <PanelView
-                key={panel.id}
-                panel={panel}
-                index={index}
-                focused={panel.id === layoutState.focusedPanelId}
-                engine={engine}
-                client={client}
-                theme={theme}
-                saveSlot={saveSlot(panel.id)}
-                dispatch={dispatch}
-                onActivate={activateTab}
-                onFollowLink={(target, chip) =>
-                  void followLink(panel.id, target, chip)
-                }
-                onNewNote={() => sidebarActions.current?.newNote?.()}
-                onSwitchVault={() => sidebarActions.current?.switchVault?.()}
-              />
-            ))}
+            {layoutState.panels.map((panel, index) =>
+              // On narrow screens the main zone shows one panel at a time:
+              // the focused one.
+              !narrow || panel.id === layoutState.focusedPanelId ? (
+                <PanelView
+                  key={panel.id}
+                  panel={panel}
+                  index={index}
+                  focused={panel.id === layoutState.focusedPanelId}
+                  engine={engine}
+                  client={client}
+                  theme={theme}
+                  saveSlot={saveSlot(panel.id)}
+                  dispatch={dispatch}
+                  onActivate={activateTab}
+                  onFollowLink={(target, chip) =>
+                    void followLink(panel.id, target, chip)
+                  }
+                  onNewNote={() => sidebarActions.current?.newNote?.()}
+                  onSwitchVault={() => sidebarActions.current?.switchVault?.()}
+                />
+              ) : null,
+            )}
           </div>
           {notice && (
             <output className="text-muted-foreground mx-auto max-w-3xl px-6 text-sm">
@@ -320,6 +383,55 @@ export function App({
           </ul>
         )}
       </div>
+    </div>
+  )
+}
+
+/**
+ * On narrow screens the main zone shows one panel at a time, so a select
+ * picks among the open tabs: each option names the tab's note (and its
+ * panel when there is more than one), and picking one shows it.
+ */
+function TabSwitcher({
+  panels,
+  focusedPanelId,
+  onActivate,
+}: {
+  panels: Panel[]
+  focusedPanelId: string
+  onActivate: (panelId: string, tabId: string) => void
+}) {
+  const entries = panels.flatMap((panel, index) =>
+    panel.tabs.map((tab) => ({
+      tab,
+      panelId: panel.id,
+      panelNumber: index + 1,
+    })),
+  )
+  if (entries.length === 0) return null
+  const focusedPanel = panels.find((panel) => panel.id === focusedPanelId)
+  const value = focusedPanel?.activeTabId ?? ""
+  const many = panels.length > 1
+  return (
+    <div className="border-b p-1">
+      <select
+        aria-label="Switch tab"
+        title="Switch tab"
+        value={value}
+        onChange={(event) => {
+          const entry = entries.find(({ tab }) => tab.id === event.target.value)
+          if (entry) onActivate(entry.panelId, entry.tab.id)
+        }}
+        className="border-input bg-background w-full rounded-md border px-2 py-1 text-sm"
+      >
+        {value === "" && <option value="">No note open</option>}
+        {entries.map(({ tab, panelId, panelNumber }) => (
+          <option key={`${panelId}:${tab.id}`} value={tab.id}>
+            {tab.note.name || SAMPLE_TAB_TITLE}
+            {many ? ` (Panel ${panelNumber})` : ""}
+          </option>
+        ))}
+      </select>
     </div>
   )
 }

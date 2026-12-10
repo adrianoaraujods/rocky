@@ -1,3 +1,5 @@
+import { FolderTreeIcon } from "lucide-react"
+
 import type { OpenedNote } from "./vault-sidebar.tsx"
 
 /**
@@ -9,13 +11,19 @@ import type { OpenedNote } from "./vault-sidebar.tsx"
 /** The tab showing the sample note, replaced by the first note opened. */
 export const SAMPLE_TAB_ID = "sample"
 
+/** The title of the sample tab the layout starts with. */
+export const SAMPLE_TAB_TITLE = "Welcome to Rocky"
+
 /** The most panels the main zone may show side by side. */
 const MAX_PANELS = 4
 
 /** A tool whose panel lives in the left sidebar. Tools are fixed: one
- * instance each, permanent, not closable or movable. Later tools plug in
- * here (the file tree is the first). */
-export const SIDEBAR_TOOLS = [{ id: "files", label: "Files" }] as const
+ * instance each, permanent, not closable or movable. Later tools (search,
+ * backlinks, table of contents) plug in by adding an entry here. The file
+ * tree is the first. */
+export const SIDEBAR_TOOLS = [
+  { id: "files", label: "Files", icon: FolderTreeIcon },
+] as const
 
 /** The id of one of the sidebar's fixed tools. */
 export type SidebarToolId = (typeof SIDEBAR_TOOLS)[number]["id"]

@@ -10,14 +10,16 @@ import {
 } from "lucide-react"
 import { type RefObject } from "react"
 
-import { type LayoutAction, type Panel, SAMPLE_TAB_ID } from "./layout.ts"
+import {
+  type LayoutAction,
+  type Panel,
+  SAMPLE_TAB_ID,
+  SAMPLE_TAB_TITLE,
+} from "./layout.ts"
 import { NoteEditor } from "./note-editor.tsx"
 import sampleNote from "./sample-note.typ?raw"
 import type { Theme } from "./theme.ts"
 import { VaultNote } from "./vault-note.tsx"
-
-/** The title of the sample tab the layout starts with. */
-const SAMPLE_TAB_TITLE = "Welcome to Rocky"
 
 export type PanelViewProps = {
   panel: Panel
