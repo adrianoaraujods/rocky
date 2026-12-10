@@ -64,6 +64,10 @@ export function VaultNote({
     resolve: async (target) =>
       (await client.resolveLink(note.path, target)).status,
     follow: (target, chip, beside) => onFollowLink?.(target, chip, beside),
+    preview: async (target) => {
+      const r = await client.resolveLink(note.path, target)
+      return r.status === "resolved" ? client.readNote(r.path) : null
+    },
   }
   // Completions inside `rocky:` strings (issue #63): note names while a name is
   // typed, the note's headings once the target carries a `#`.
