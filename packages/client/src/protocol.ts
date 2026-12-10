@@ -42,6 +42,7 @@ export type Calls = {
     result: LinkResolution
   }
   recentVaults: { args: []; result: VaultRef[] }
+  exportVault: { args: []; result: Uint8Array }
 }
 
 export type Method = keyof Calls

@@ -106,6 +106,15 @@ export interface Client {
   /** The vaults opened recently, most recent first. */
   recentVaults(): Promise<VaultRef[]>
 
+  /**
+   * The open vault as a zip (its bytes), for the browser to download: every
+   * file it holds, except Rocky's own state (`.rocky/`) and git's (`.git/`).
+   * Only transports whose storage lives in the browser provide it (the
+   * Worker transport); elsewhere the files are already on the device or the
+   * server, and this is undefined.
+   */
+  exportVault?(): Promise<Uint8Array>
+
   /** Stops the transport; pending and later calls fail. */
   dispose(): void
 }
