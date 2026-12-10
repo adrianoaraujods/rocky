@@ -39,12 +39,17 @@ export function WorkspaceSettingsPanel({
   async function save(changed: WorkspaceSettings) {
     const previous = settings
     setSettings(changed)
+    // The app hears of the change as it is made, not once the write to disk
+    // resolves: a keystroke typed straight after the change (typing "[[" the
+    // moment the setting is on, say) must not race the persistence. A failed
+    // write rolls the change back.
+    onSaved?.(changed)
     try {
       await client.writeSettings(changed)
       setError(undefined)
-      onSaved?.(changed)
     } catch (cause) {
       setSettings(previous)
+      if (previous) onSaved?.(previous)
       setError(`The settings could not be saved: ${String(cause)}`)
     }
   }

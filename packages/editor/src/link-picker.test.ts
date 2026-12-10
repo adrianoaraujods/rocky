@@ -126,6 +126,30 @@ describe("link picker", () => {
     expect(on.requests).toHaveLength(1)
   })
 
+  it("the second bracket takes out the pair the editor auto-closed", () => {
+    // Typst's editor auto-closes a typed "[" into a "[]" pair (closeBrackets),
+    // so when the picker opens on the second bracket the document already
+    // holds the closing one; it must go out with the pair, or it lingers
+    // after the link. The document here holds the pair the auto-close leaves.
+    const host = recorder()
+    const view = editor([linkPicker(host), doubleBracket(true)])
+    view.dispatch({
+      changes: { from: 0, insert: "[]" },
+      selection: EditorSelection.cursor(1),
+    })
+
+    // The second "[": the first is before the cursor, so the picker opens.
+    let handled = false
+    for (const handler of view.state.facet(EditorView.inputHandler))
+      if (handler(view, 1, 1, "[", unusedInsert)) handled = true
+    expect(handled).toBe(true)
+    expect(host.requests).toHaveLength(1)
+
+    host.requests[0]?.insert('#link("rocky:Ideas")[Ideas]')
+    // The pair went out with the link: no stray "]" is left behind.
+    expect(view.state.doc.toString()).toBe('#link("rocky:Ideas")[Ideas]')
+  })
+
   it("Ctrl+K works whether or not the [[ setting is on", () => {
     const host = recorder()
     const view = editor([linkPicker(host), doubleBracket(true)])

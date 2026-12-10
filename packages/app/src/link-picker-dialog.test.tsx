@@ -24,11 +24,11 @@ const FILES: LinkFile[] = [
 ]
 
 function openDialog(overrides: Partial<{ files: LinkFile[] }> = {}) {
-  const onPick = vi.fn()
+  const onPick = vi.fn<(path: string) => void>()
   render(
     <LinkPickerDialog
       open
-      onOpenChange={vi.fn()}
+      onOpenChange={vi.fn<(open: boolean) => void>()}
       files={"files" in overrides ? overrides.files : FILES}
       onPick={onPick}
     />,
@@ -51,7 +51,12 @@ describe("flattenFiles", () => {
           kind: "folder",
           folderNote: "Work/Work.typ",
           children: [
-            { name: "Plan.typ", path: "Work/Plan.typ", kind: "note", children: [] },
+            {
+              name: "Plan.typ",
+              path: "Work/Plan.typ",
+              kind: "note",
+              children: [],
+            },
           ],
         },
       ],

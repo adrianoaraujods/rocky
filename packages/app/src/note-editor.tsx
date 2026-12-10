@@ -16,7 +16,13 @@ import {
 } from "@rocky/editor"
 import { darkTheme, type Engine, lightTheme } from "@rocky/engine"
 import { cn } from "@rocky/ui/lib/utils"
-import { useCallback, useEffect, useRef, useState } from "react"
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react"
 
 import { frameTheme } from "./frame-theme.ts"
 import { PropertiesPanel } from "./properties-panel.tsx"
@@ -113,7 +119,10 @@ export function NoteEditor({
   const view = useRef<EditorView | null>(null)
   // Read when the editor opens and as the setting changes, like `changed`.
   const bracketed = useRef(doubleBracket ?? false)
-  useEffect(() => {
+  // A layout effect: the editor follows the setting before the next keystroke
+  // arrives, not after a paint, so typing "[[" right after the change already
+  // opens the picker.
+  useLayoutEffect(() => {
     bracketed.current = doubleBracket ?? false
     linkPicker?.setDoubleBracket(view.current, bracketed.current)
   }, [linkPicker, doubleBracket])
