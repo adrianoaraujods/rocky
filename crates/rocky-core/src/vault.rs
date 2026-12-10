@@ -747,6 +747,37 @@ impl<S: Storage> Vault<S> {
         Ok(extract_links(&self.read_note(path).await?))
     }
 
+    /// The notes that link to the note at `path`, each by its path and sorted
+    /// (issue #65): every note whose text carries a `rocky:` link that
+    /// resolves to `path` (ADR-0021), however the target is written — a name,
+    /// a path, or one with a `#heading` fragment. A link that resolves to
+    /// several notes or to nothing points at none of them, a note that links
+    /// to itself is not its own backlink, and only notes link: files never
+    /// appear as backlinks.
+    pub async fn backlinks(&self, path: &VaultPath) -> Result<Vec<VaultPath>> {
+        let mut sources: Vec<VaultPath> = self
+            .entries
+            .iter()
+            .filter(|(_, kind)| matches!(kind, NodeKind::Note))
+            .filter(|&(entry, _)| entry != path)
+            .map(|(entry, _)| entry.clone())
+            .collect();
+        sources.sort();
+        let mut backlinks = Vec::new();
+        for source in sources {
+            let links = extract_links(&self.read_note(&source).await?);
+            if links.iter().any(|link| {
+                matches!(
+                    self.resolve_link(&source, &link.target).resolution,
+                    Resolution::Resolved(found) if found == *path
+                )
+            }) {
+                backlinks.push(source);
+            }
+        }
+        Ok(backlinks)
+    }
+
     /// The display title of the note at `path`: its `title` property, else
     /// its note name.
     pub async fn title(&self, path: &VaultPath) -> Result<String> {

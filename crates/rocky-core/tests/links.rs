@@ -11,8 +11,13 @@ use rocky_core::{
 use support::async_test;
 
 fn heading(text: &str, label: Option<&str>) -> Heading {
+    heading_at(text, label, 0)
+}
+
+fn heading_at(text: &str, label: Option<&str>, offset: usize) -> Heading {
     Heading {
         text: text.to_owned(),
+        offset,
         label: label.map(str::to_owned),
     }
 }
@@ -275,7 +280,7 @@ async_test! {
 
         // With no label matching, the heading's text matches.
         let link = vault.resolve_link(&path("Ideas.typ"), "Plans#Introduction");
-        assert_eq!(link.heading, Some(heading("Introduction", None)));
+        assert_eq!(link.heading, Some(heading_at("Introduction", None, 27)));
 
         // A fragment matching no heading resolves the note without one.
         let link = vault.resolve_link(&path("Ideas.typ"), "Plans#nowhere");
@@ -427,12 +432,19 @@ async_test! {
         assert_eq!(
             extract_headings(text),
             [
-                heading("Introduction", Some("intro")),
-                heading("Details", None),
-                heading("Sub", Some("sub")),
+                heading_at("Introduction", Some("intro"), 0),
+                heading_at("Details", None, 23),
+                heading_at("Sub", Some("sub"), 33),
             ]
         );
         assert_eq!(extract_headings("plain text"), Vec::<Heading>::new());
+    }
+
+    async fn a_heading_offset_is_utf16_code_units() {
+        // The editor positions are UTF-16 code units, not UTF-8 bytes: "héllo"
+        // takes 8 bytes but 6 code units, so the heading below starts at 6.
+        let text = "héllo\n= Details\n";
+        assert_eq!(extract_headings(text), [heading_at("Details", None, 6)]);
     }
 
     async fn a_fragment_matches_a_label_first_then_text() {
@@ -464,7 +476,7 @@ async_test! {
         .await;
         assert_eq!(
             vault.note_headings(&path("Work/Ideas.typ")),
-            vec![heading("Intro", Some("intro")), heading("Details", None)]
+            vec![heading_at("Intro", Some("intro"), 0), heading_at("Details", None, 16)]
         );
         // A note without headings has none, and so does anything that is not
         // a note or not there at all.
@@ -511,7 +523,7 @@ fn a_resolution_serializes_as_the_client_reads_it() {
         serde_json::json!({
             "status": "resolved",
             "path": "Work/Ideas.typ",
-            "heading": { "text": "Intro", "label": "intro" },
+            "heading": { "text": "Intro", "offset": 0, "label": "intro" },
         })
     );
     assert_eq!(

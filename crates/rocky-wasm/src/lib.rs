@@ -123,12 +123,15 @@ export interface NoteProperties {
 #[wasm_bindgen(typescript_custom_section)]
 const LINK_RESOLUTION: &str = r#"
 /**
- * A heading in a note: its text and, when it has one, its Typst label — the
- * `intro` of `= Introduction <intro>`, without the angle brackets (issue
- * #63). A new link to it uses its label when it has one, else its text.
+ * A heading in a note: its text, where it starts as a UTF-16 code unit
+ * offset (the unit the editor positions are in), and, when it has one, its
+ * Typst label — the `intro` of `= Introduction <intro>`, without the angle
+ * brackets (issue #63). A new link to it uses its label when it has one,
+ * else its text.
  */
 export interface Heading {
   text: string
+  offset: number
   label: string | null
 }
 

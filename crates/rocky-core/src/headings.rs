@@ -3,11 +3,16 @@
 
 use typst_syntax::{LinkedNode, Source, SyntaxKind};
 
-/// A heading in a note: its text and, when it has one, its Typst label.
+/// A heading in a note: its text, where it starts, and, when it has one, its
+/// Typst label.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Heading {
     /// The heading's text, without the `=` markers or the label.
     pub text: String,
+    /// Where the heading starts in the note's text — at its first `=` — as a
+    /// UTF-16 code unit offset, the unit the editor positions are in. A table
+    /// of contents jumps to a heading with it (issue #65).
+    pub offset: usize,
     /// The heading's Typst label — the `intro` of `= Introduction <intro>`,
     /// without the angle brackets.
     pub label: Option<String>,
@@ -49,7 +54,14 @@ pub fn extract_headings(text: &str) -> Vec<Heading> {
                             .and_then(|inner| inner.strip_suffix('>'))
                             .map(str::to_owned)
                     });
-                headings.push(Heading { text: title, label });
+                // The offset the editor positions are in: UTF-16 code units
+                // before the heading's first byte.
+                let offset = text[..node.range().start].encode_utf16().count();
+                headings.push(Heading {
+                    text: title,
+                    offset,
+                    label,
+                });
             }
         }
         let mut children: Vec<_> = node.children().collect();
