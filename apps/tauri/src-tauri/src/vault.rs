@@ -341,11 +341,24 @@ pub async fn pick_vault_folder(app: tauri::AppHandle) -> Result<Option<VaultRef>
     }
     #[cfg(mobile)]
     {
-        let _ = app;
-        Err(CommandError::new(
-            "Unknown",
-            "Picking a folder is not available on this device yet",
-        ))
+        // The Android folder picker blocks until it is answered, so it runs
+        // where blocking is allowed; the plugin itself lives in
+        // `crates/rocky-folder-picker`.
+        Ok(
+            tauri::async_runtime::spawn_blocking(move || rocky_folder_picker::pick_folder(&app))
+                .await
+                .map_err(|error| CommandError::new("Unknown", error.to_string()))?
+                .map_err(|error| {
+                    let code = match error {
+                        // The picker answered, but the folder cannot be a vault.
+                        rocky_folder_picker::PickError::Unusable(_) => "InvalidPath",
+                        // The picker never answered.
+                        rocky_folder_picker::PickError::Unavailable(_) => "Unknown",
+                    };
+                    CommandError::new(code, error.to_string())
+                })?
+                .map(|path| VaultRef::Folder { path: path.into() }),
+        )
     }
 }
 

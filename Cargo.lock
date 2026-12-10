@@ -4717,6 +4717,7 @@ version = "0.0.0"
 dependencies = [
  "fontdb 0.24.0",
  "rocky-core",
+ "rocky-folder-picker",
  "serde",
  "serde_json",
  "tauri",
@@ -4778,6 +4779,16 @@ dependencies = [
  "unicode-script",
  "walkdir",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "rocky-folder-picker"
+version = "0.0.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-plugin",
 ]
 
 [[package]]
