@@ -417,7 +417,10 @@ fn plain_document_style_omits_decorations() {
     state.set_document_style(false);
     let plain = state.prelude(&id, RenderTarget::Svg);
     assert!(!plain.contains("#show heading"));
-    assert!(!plain.contains("#show link"));
+    // The `rocky:` link-chip rule is functional, not decorative, so it stays;
+    // the decorative link colour and underline go.
+    assert!(!plain.contains("#show link:set text(fill:theme.accent)"));
+    assert!(!plain.contains("underline("));
     assert!(!plain.contains("#show raw.where(block:true)"));
     assert!(plain.contains("#set text("));
     assert!(plain.contains("#set raw("));
