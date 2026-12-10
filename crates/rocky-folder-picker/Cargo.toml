@@ -1,0 +1,24 @@
+[package]
+name = "rocky-folder-picker"
+description = "Device-folder vaults on Android: the SAF tree picker, as a native filesystem path (issue #53)."
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+# The `links` key is how the Tauri CLI finds this crate's Android project:
+# the build script below emits `cargo:android_library_path`, and depending on
+# `tauri` makes its own build output available as `DEP_TAURI_*`.
+links = "rocky-folder-picker"
+
+[lints]
+workspace = true
+
+[build-dependencies]
+tauri-plugin = { version = "=3.0.0-alpha.4", features = ["build"] }
+
+[dependencies]
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.154"
+tauri = { version = "=3.0.0-alpha.6" }
