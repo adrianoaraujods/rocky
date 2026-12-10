@@ -21,6 +21,7 @@ export {
   type Trash,
   type TrashEntry,
   type TreeNode,
+  type VaultDelta,
   type VaultRef,
   vaultName,
   type WorkspaceSettings,

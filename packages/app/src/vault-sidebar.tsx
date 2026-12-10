@@ -140,10 +140,18 @@ export function VaultSidebar({
     }
   }, [actionsRef, vault, closeVault])
 
-  async function refreshTree() {
+  const refreshTree = useCallback(async () => {
     const tree = await client.tree()
     setVault((open) => open && { ...open, tree })
-  }
+  }, [client])
+
+  // The watcher's sweep (issue #60): when the vault's storage changes
+  // outside Rocky, re-read the tree so added, changed and deleted entries
+  // show up.
+  useEffect(() => {
+    if (!vault || !client.watchVault) return
+    return client.watchVault(() => void refreshTree())
+  }, [client, vault, refreshTree])
 
   /** Sends the note, file or folder `node` to the trash. */
   async function trash(node: TreeNode) {

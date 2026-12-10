@@ -129,6 +129,21 @@ export type LinkResolution =
   | { status: "ambiguous"; candidates: string[]; heading: string | null }
 "#;
 
+#[wasm_bindgen(typescript_custom_section)]
+const VAULT_DELTA: &str = r#"
+/** What an index sweep found changed outside Rocky (issue #60): paths,
+ * never file bytes. */
+export interface VaultDelta {
+  /** Paths storage holds but the index did not: created outside Rocky. */
+  added: string[]
+  /** Paths the index held but storage no longer does; a deleted folder is
+   * listed with everything inside it. */
+  removed: string[]
+  /** Paths whose content changed outside Rocky. */
+  changed: string[]
+}
+"#;
+
 #[derive(Serialize, Deserialize)]
 struct Entry {
     key: String,
@@ -392,6 +407,24 @@ impl Vault {
             let mut vault = inner.try_borrow_mut().map_err(|_| busy())?;
             let restored = vault.restore(&path).await.map_err(to_js)?;
             Ok(JsValue::from(restored.as_str()))
+        })
+    }
+
+    /// Reconciles the index with storage — the watcher's sweep (issue #60):
+    /// resolves to what changed outside Rocky since the index was last in
+    /// step as a `VaultDelta` (paths, never file bytes), or `null` when
+    /// nothing changed. Fails with `Busy` when another call is running, so
+    /// the sweep can skip that tick and try again.
+    #[wasm_bindgen(unchecked_return_type = "Promise<VaultDelta | null>")]
+    pub fn rescan(&self) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let mut vault = inner.try_borrow_mut().map_err(|_| busy())?;
+            let delta = vault.rescan().await.map_err(to_js)?;
+            match delta {
+                Some(delta) => serde_wasm_bindgen::to_value(&delta).map_err(JsValue::from),
+                None => Ok(JsValue::NULL),
+            }
         })
     }
 }

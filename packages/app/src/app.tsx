@@ -113,6 +113,37 @@ export function App({
     setLayoutState((current) => layout(current, action))
   }, [])
 
+  // The layout as it stands, readable from the watcher's callback without
+  // re-subscribing on every state change.
+  const layoutRef = useRef(layoutState)
+  useEffect(() => {
+    layoutRef.current = layoutState
+  }, [layoutState])
+
+  // The watcher's sweep (issue #60): an open note that changed outside
+  // Rocky takes the new text; a note that was deleted closes, as trashed
+  // ones do. The tree refreshes itself in `VaultSidebar`.
+  useEffect(() => {
+    if (!client?.watchVault) return
+    return client.watchVault((delta) => {
+      for (const path of delta.changed) {
+        const isOpen = layoutRef.current.panels.some((panel) =>
+          panel.tabs.some((tab) => tab.id === path),
+        )
+        if (!isOpen) continue
+        void client.readNote(path).then(
+          (text) => dispatch({ type: "updateNoteText", path, text }),
+          // The note is gone after all: close it rather than show stale text.
+          () => dispatch({ type: "closePath", path }),
+        )
+      }
+      for (const path of delta.removed) {
+        dispatch({ type: "closePath", path })
+        setTrail((current) => withoutTrashed(current, path))
+      }
+    })
+  }, [client, dispatch])
+
   // Ctrl+B (Cmd+B on Mac) collapses or expands the sidebar; on narrow
   // screens it toggles the sidebar's drawer.
   useEffect(() => {

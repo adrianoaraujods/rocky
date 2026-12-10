@@ -44,6 +44,9 @@ const CODES: ReadonlySet<string> = new Set<ClientErrorCode>([
   "PermissionDenied",
 ])
 
+/** How often the watcher sweeps storage for external changes (issue #60). */
+const WATCH_MS = 1000
+
 /**
  * Answers client calls arriving on `port`, one at a time, in order (the
  * vault never sees overlapping calls).
@@ -55,10 +58,31 @@ export function serveVault(port: Port, options: ServeOptions): void {
   /** The storage behind the open vault, kept for exporting it. */
   let storage: StorageBackend | undefined
   let queue: Promise<unknown> = Promise.resolve()
+  let watching: ReturnType<typeof setInterval> | undefined
 
   const open = (): Wasm.Vault => {
     if (!vault) throw new ClientError("NoVault", "No vault is open")
     return vault
+  }
+
+  // The watcher's sweep (issue #60): while a vault is open, reconcile its
+  // index with storage now and then, and post what changed outside Rocky as
+  // an event. The sweep joins the same queue as the calls, so the vault
+  // never sees overlapping calls, and a tick that fails (a storage hiccup,
+  // a vault being replaced) is simply skipped — the next one reconciles.
+  const startWatching = (): void => {
+    if (watching) return
+    watching = setInterval(() => {
+      queue = queue.then(async () => {
+        if (!vault) return
+        try {
+          const delta = await vault.rescan()
+          if (delta) port.postMessage({ event: "vaultChanged", delta })
+        } catch {
+          // Skipped; the next sweep catches up.
+        }
+      })
+    }, WATCH_MS)
   }
 
   const handle = async (request: Request): Promise<unknown> => {
@@ -70,6 +94,7 @@ export function serveVault(port: Port, options: ServeOptions): void {
         const opened = await Vault.open(backend)
         vault?.free()
         vault = opened
+        startWatching()
         // Forgetting a vault is no reason to fail opening it.
         await options.rememberVault?.(...request.args).catch(() => {})
         return undefined

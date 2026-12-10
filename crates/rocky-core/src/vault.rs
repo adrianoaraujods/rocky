@@ -22,8 +22,8 @@ pub struct ChildNote {
 
 /// An open vault: its storage backend plus the vault index built from it.
 ///
-/// The index lives in memory and is rebuilt on [`Vault::open`]; the files in
-/// storage stay the source of truth.
+/// The index lives in memory and is rebuilt on [`Vault::open`] and by
+/// [`Vault::rescan`]; the files in storage stay the source of truth.
 pub struct Vault<S> {
     storage: S,
     settings: Settings,
@@ -33,6 +33,9 @@ pub struct Vault<S> {
     /// Each note's aliases (from its `aliases` property), which links
     /// resolve to as well as its note name. Notes without any are left out.
     aliases: BTreeMap<VaultPath, Vec<String>>,
+    /// Each note's content hash, so [`Vault::rescan`] tells an external edit
+    /// from no change even when the note's size does not change.
+    fingerprints: BTreeMap<VaultPath, u64>,
 }
 
 impl<S: Storage> Vault<S> {
@@ -50,6 +53,7 @@ impl<S: Storage> Vault<S> {
             settings,
             entries: BTreeMap::new(),
             aliases: BTreeMap::new(),
+            fingerprints: BTreeMap::new(),
         };
         vault.scan(VaultPath::ROOT).await?;
         Ok(vault)
@@ -71,9 +75,48 @@ impl<S: Storage> Vault<S> {
         if rescan {
             self.ignore = IgnoreRules::new(&self.settings.ignore);
             self.entries.clear();
+            self.fingerprints.clear();
             self.scan(VaultPath::ROOT).await?;
         }
         Ok(())
+    }
+
+    /// Reconciles the index with storage — the watcher's sweep (the
+    /// snapshot-and-diff reconciler of ADR-0004): it reads storage afresh, so
+    /// a missing or stale index is rebuilt here, and reports what changed
+    /// since the index was last in step as an [`IndexDelta`]: paths, never
+    /// file bytes. `None` when nothing changed.
+    pub async fn rescan(&mut self) -> Result<Option<IndexDelta>> {
+        let entries = std::mem::take(&mut self.entries);
+        let fingerprints = std::mem::take(&mut self.fingerprints);
+        self.aliases.clear();
+        self.scan(VaultPath::ROOT).await?;
+        let mut added = Vec::new();
+        let mut changed = Vec::new();
+        for (entry, kind) in &self.entries {
+            match entries.get(entry) {
+                None => added.push(entry.clone()),
+                Some(old_kind) if old_kind != kind => changed.push(entry.clone()),
+                Some(_) if self.fingerprints.get(entry) != fingerprints.get(entry) => {
+                    changed.push(entry.clone())
+                }
+                Some(_) => {}
+            }
+        }
+        let mut removed: Vec<_> = entries
+            .keys()
+            .filter(|entry| !self.entries.contains_key(entry))
+            .cloned()
+            .collect();
+        added.sort();
+        changed.sort();
+        removed.sort();
+        let delta = IndexDelta {
+            added,
+            removed,
+            changed,
+        };
+        Ok((!delta.is_empty()).then_some(delta))
     }
 
     /// Indexes everything inside `folder`.
@@ -97,6 +140,7 @@ impl<S: Storage> Vault<S> {
                     && let Some(bytes) = self.storage.read(&path).await?
                 {
                     self.index_aliases(&path, &String::from_utf8_lossy(&bytes));
+                    self.fingerprints.insert(path.clone(), content_hash(&bytes));
                 }
                 self.entries.insert(path, kind);
             }
@@ -132,6 +176,7 @@ impl<S: Storage> Vault<S> {
         self.check_unique(name, None)?;
         self.storage.write(&path, b"").await?;
         self.entries.insert(path.clone(), NodeKind::Note);
+        self.fingerprints.insert(path.clone(), content_hash(&[]));
         Ok(path)
     }
 
@@ -340,6 +385,9 @@ impl<S: Storage> Vault<S> {
             if let Some(aliases) = self.aliases.remove(&entry) {
                 self.aliases.insert(moved_to.clone(), aliases);
             }
+            if let Some(fingerprint) = self.fingerprints.remove(&entry) {
+                self.fingerprints.insert(moved_to.clone(), fingerprint);
+            }
             self.entries.insert(moved_to, kind);
         }
         Ok(())
@@ -398,6 +446,12 @@ impl<S: Storage> Vault<S> {
                         NodeKind::File
                     };
                     self.entries.insert(original.clone(), kind);
+                    if kind == NodeKind::Note
+                        && let Some(bytes) = self.storage.read(&original).await?
+                    {
+                        self.fingerprints
+                            .insert(original.clone(), content_hash(&bytes));
+                    }
                 }
                 None => {}
             }
@@ -408,6 +462,8 @@ impl<S: Storage> Vault<S> {
     /// Drops `path` and everything inside it from the index.
     fn unindex(&mut self, path: &VaultPath) {
         self.entries.retain(|entry, _| !entry.starts_with(path));
+        self.fingerprints
+            .retain(|entry, _| !entry.starts_with(path));
     }
 
     /// The path for a new `name` + `extension` in `folder`, checking that
@@ -468,6 +524,8 @@ impl<S: Storage> Vault<S> {
             self.entries.insert(folder, NodeKind::Folder);
         }
         self.entries.insert(path.clone(), NodeKind::Note);
+        self.fingerprints
+            .insert(path.clone(), content_hash(text.as_bytes()));
         self.index_aliases(path, text);
         Ok(())
     }
@@ -626,4 +684,36 @@ fn check_name(name: &str) -> Result<()> {
         }),
         None => Ok(()),
     }
+}
+
+/// What an index sweep found changed outside Rocky, as index deltas: paths,
+/// never file bytes. The watcher hands these through the client, and the UI
+/// refreshes its tree and open notes from them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+pub struct IndexDelta {
+    /// Paths storage holds but the index did not: created outside Rocky.
+    pub added: Vec<VaultPath>,
+    /// Paths the index held but storage no longer does: deleted outside
+    /// Rocky. A deleted folder is listed with everything inside it.
+    pub removed: Vec<VaultPath>,
+    /// Paths whose content changed outside Rocky (notes, by content hash).
+    pub changed: Vec<VaultPath>,
+}
+
+impl IndexDelta {
+    /// Whether nothing changed.
+    pub fn is_empty(&self) -> bool {
+        self.added.is_empty() && self.removed.is_empty() && self.changed.is_empty()
+    }
+}
+
+/// A note's content hash: FNV-1a over its bytes, so an external edit is seen
+/// even when the note's size does not change.
+fn content_hash(bytes: &[u8]) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash
 }

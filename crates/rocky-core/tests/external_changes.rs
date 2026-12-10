@@ -1,0 +1,184 @@
+//! External changes (issue #60): the watcher's sweep reconciles the index
+//! with storage and reports what changed as index deltas — paths, never file
+//! bytes. Every test runs natively and on wasm32.
+
+mod support;
+
+use rocky_core::{IndexDelta, MemoryStorage, Resolution, Storage as _, Vault, VaultPath};
+use support::async_test;
+
+fn path(path: &str) -> VaultPath {
+    VaultPath::new(path).unwrap()
+}
+
+fn storage(files: &[(&str, &str)]) -> MemoryStorage {
+    MemoryStorage::with_files(files.iter().map(|(path, text)| (*path, text.as_bytes())))
+}
+
+fn resolve(vault: &Vault<MemoryStorage>, from: &str, target: &str) -> Resolution {
+    vault.resolve_link(&path(from), target).resolution
+}
+
+async_test! {
+    // Editing a file outside Rocky reports the changed path, as an index
+    // delta: the path, not the note's new bytes.
+    async fn an_external_edit_reports_the_changed_path() {
+        let storage = storage(&[("Notes.typ", "= First")]);
+        let mut vault = Vault::open(storage.clone()).await.unwrap();
+
+        // Another tool writes the note.
+        storage.write(&path("Notes.typ"), b"= Second").await.unwrap();
+
+        assert_eq!(
+            vault.rescan().await.unwrap(),
+            Some(IndexDelta {
+                changed: vec![path("Notes.typ")],
+                ..Default::default()
+            })
+        );
+        // The next sweep has nothing left to report.
+        assert_eq!(vault.rescan().await.unwrap(), None);
+    }
+
+    // An external edit re-indexes the note: its new aliases resolve and its
+    // old ones do not, which only a rebuilt index can do.
+    async fn an_external_edit_reindexes_the_notes_aliases() {
+        let storage = storage(&[(
+            "Tips.typ",
+            "/*---\naliases: [csharp]\n---*/\n= Tips\n",
+        )]);
+        let mut vault = Vault::open(storage.clone()).await.unwrap();
+        assert_eq!(resolve(&vault, "Tips.typ", "csharp"), Resolution::Resolved(path("Tips.typ")));
+
+        storage
+            .write(
+                &path("Tips.typ"),
+                b"/*---\naliases: [sharpness]\n---*/\n= Tips\n",
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(
+            vault.rescan().await.unwrap(),
+            Some(IndexDelta {
+                changed: vec![path("Tips.typ")],
+                ..Default::default()
+            })
+        );
+        assert_eq!(resolve(&vault, "Tips.typ", "csharp"), Resolution::Missing);
+        assert_eq!(
+            resolve(&vault, "Tips.typ", "sharpness"),
+            Resolution::Resolved(path("Tips.typ"))
+        );
+    }
+
+    // A file or folder created outside Rocky appears in the index and the
+    // tree, reported as added paths.
+    async fn an_external_add_appears_in_the_index() {
+        let storage = storage(&[]);
+        let mut vault = Vault::open(storage.clone()).await.unwrap();
+
+        storage.write(&path("New.typ"), b"= New").await.unwrap();
+        storage.write(&path("Docs/guide.pdf"), b"%PDF").await.unwrap();
+
+        assert_eq!(
+            vault.rescan().await.unwrap(),
+            Some(IndexDelta {
+                added: vec![
+                    path("Docs"),
+                    path("Docs/guide.pdf"),
+                    path("New.typ")
+                ],
+                ..Default::default()
+            })
+        );
+        let tree = vault.tree();
+        let names: Vec<_> = tree.children.iter().map(|child| child.name.as_str()).collect();
+        assert_eq!(names, ["Docs", "New.typ"]);
+    }
+
+    // A file or folder deleted outside Rocky leaves the index, reported as
+    // removed paths: the folder and everything inside it.
+    async fn an_external_delete_leaves_the_index() {
+        let storage = storage(&[
+            ("Keep.typ", ""),
+            ("Gone/Inside.typ", ""),
+            ("Gone/Notes.typ", ""),
+        ]);
+        let mut vault = Vault::open(storage.clone()).await.unwrap();
+
+        storage.delete(&path("Gone")).await.unwrap();
+
+        assert_eq!(
+            vault.rescan().await.unwrap(),
+            Some(IndexDelta {
+                removed: vec![path("Gone"), path("Gone/Inside.typ"), path("Gone/Notes.typ")],
+                ..Default::default()
+            })
+        );
+        let tree = vault.tree();
+        let names: Vec<_> = tree.children.iter().map(|child| child.name.as_str()).collect();
+        assert_eq!(names, ["Keep.typ"]);
+    }
+
+    // A missing or stale index is rebuilt automatically: changes that piled
+    // up behind Rocky's back are reconciled in one sweep, and the tree
+    // matches storage afterwards.
+    async fn a_stale_index_is_rebuilt_from_storage() {
+        let storage = storage(&[("Old.typ", "")]);
+        let mut vault = Vault::open(storage.clone()).await.unwrap();
+
+        // Files change behind Rocky's back, in several steps.
+        storage.delete(&path("Old.typ")).await.unwrap();
+        storage.write(&path("Fresh.typ"), b"").await.unwrap();
+        storage.write(&path("More/Deep.typ"), b"").await.unwrap();
+
+        assert_eq!(
+            vault.rescan().await.unwrap(),
+            Some(IndexDelta {
+                added: vec![path("Fresh.typ"), path("More"), path("More/Deep.typ")],
+                removed: vec![path("Old.typ")],
+                ..Default::default()
+            })
+        );
+        let tree = vault.tree();
+        let names: Vec<_> = tree.children.iter().map(|child| child.name.as_str()).collect();
+        assert_eq!(names, ["More", "Fresh.typ"]);
+    }
+
+    // Rocky's own writes keep the index in step, so the watcher never
+    // reports them as external changes.
+    async fn rockys_own_writes_are_not_external_changes() {
+        let storage = storage(&[("Ideas.typ", "")]);
+        let mut vault = Vault::open(storage.clone()).await.unwrap();
+
+        let created = vault.create_note(&VaultPath::ROOT, "New").await.unwrap();
+        vault.write_note(&created, "= New\n").await.unwrap();
+        let folder = vault.create_folder(&VaultPath::ROOT, "Docs").await.unwrap();
+        vault
+            .write_note(&folder.join("Inside.typ").unwrap(), "")
+            .await
+            .unwrap();
+        vault.rename(&created, "Renamed").await.unwrap();
+        vault.trash(&path("Ideas.typ")).await.unwrap();
+
+        assert_eq!(vault.rescan().await.unwrap(), None);
+    }
+
+    // An external edit to a note Rocky has open in the index is seen even
+    // when its size does not change: the content, not the size, decides.
+    async fn an_external_edit_of_the_same_size_is_still_changed() {
+        let storage = storage(&[("Notes.typ", "= One")]);
+        let mut vault = Vault::open(storage.clone()).await.unwrap();
+
+        storage.write(&path("Notes.typ"), b"= Two").await.unwrap();
+
+        assert_eq!(
+            vault.rescan().await.unwrap(),
+            Some(IndexDelta {
+                changed: vec![path("Notes.typ")],
+                ..Default::default()
+            })
+        );
+    }
+}

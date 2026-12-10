@@ -3,7 +3,8 @@
 //!
 //! - [`Vault`] is the vault: open it on a [`Storage`] backend, then read its
 //!   tree and read and write notes. Everything the UI asks of a vault goes
-//!   through it.
+//!   through it. [`Vault::rescan`] reconciles the index with storage after
+//!   changes made outside Rocky and reports what changed as an [`IndexDelta`].
 //! - [`Storage`] is the storage backend seam (ADR-0019). This crate ships
 //!   [`MemoryStorage`] and, natively, [`FolderStorage`] (a folder on the
 //!   device); `rocky-wasm` adds a JS-backed one (OPFS and the File System
@@ -46,4 +47,4 @@ pub use settings::{NameCollisions, Settings};
 pub use storage::{DirEntry, EntryKind, Stat, Storage, Watch};
 pub use trash::TrashEntry;
 pub use tree::{NodeKind, TreeNode};
-pub use vault::{ChildNote, Vault};
+pub use vault::{ChildNote, IndexDelta, Vault};

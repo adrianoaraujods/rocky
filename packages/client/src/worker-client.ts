@@ -1,5 +1,5 @@
-import type { Calls, Method, Port, Response } from "./protocol.ts"
-import { type Client, ClientError } from "./types.ts"
+import type { Calls, Event, Method, Port, Response } from "./protocol.ts"
+import { type Client, ClientError, type VaultDelta } from "./types.ts"
 
 /**
  * The Worker transport, app side: a `Client` whose calls run in the vault
@@ -13,17 +13,24 @@ export function createWorkerClient(port: Port): Client {
     number,
     { resolve: (value: unknown) => void; reject: (error: Error) => void }
   >()
+  const watchers = new Set<(delta: VaultDelta) => void>()
 
-  port.addEventListener("message", (event: MessageEvent<Response>) => {
-    const response = event.data
-    const waiting = pending.get(response.id)
-    if (!waiting) return
-    pending.delete(response.id)
-    if (response.ok) waiting.resolve(response.value)
-    else
-      waiting.reject(
-        new ClientError(response.error.code, response.error.message),
-      )
+  port.addEventListener("message", (event: MessageEvent<Response | Event>) => {
+    const message = event.data
+    if ("id" in message) {
+      const waiting = pending.get(message.id)
+      if (!waiting) return
+      pending.delete(message.id)
+      if (message.ok) waiting.resolve(message.value)
+      else
+        waiting.reject(
+          new ClientError(message.error.code, message.error.message),
+        )
+      return
+    }
+    // The watcher's sweep found external changes (issue #60).
+    if (message.event === "vaultChanged")
+      for (const watch of watchers) watch(message.delta)
   })
   port.start?.()
 
@@ -63,12 +70,17 @@ export function createWorkerClient(port: Port): Client {
     resolveLink: (from, target) => call("resolveLink", from, target),
     recentVaults: () => call("recentVaults"),
     exportVault: () => call("exportVault"),
+    watchVault(onDelta) {
+      watchers.add(onDelta)
+      return () => watchers.delete(onDelta)
+    },
     dispose() {
       if (disposed) return
       disposed = true
       for (const { reject } of pending.values())
         reject(new ClientError("Unknown", "The client was disposed"))
       pending.clear()
+      watchers.clear()
       port.terminate?.()
       port.close?.()
     },

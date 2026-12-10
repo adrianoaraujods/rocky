@@ -126,8 +126,29 @@ export interface Client {
    */
   exportVault?(): Promise<Uint8Array>
 
+  /**
+   * Subscribes to the watcher's index deltas (issue #60): what changed in
+   * the vault's storage outside Rocky — notes edited, files added or
+   * deleted — as paths, never file bytes. Transports without a watcher
+   * leave this undefined. Resolves to a function that unsubscribes; the
+   * subscription otherwise lives until `dispose`.
+   */
+  watchVault?(onDelta: (delta: VaultDelta) => void): () => void
+
   /** Stops the transport; pending and later calls fail. */
   dispose(): void
+}
+
+/** What an index sweep found changed outside Rocky (issue #60): paths,
+ * never file bytes. */
+export type VaultDelta = {
+  /** Paths storage holds but the index did not: created outside Rocky. */
+  added: string[]
+  /** Paths the index held but storage no longer does; a deleted folder is
+   * listed with everything inside it. */
+  removed: string[]
+  /** Paths whose content changed outside Rocky. */
+  changed: string[]
 }
 
 /**
