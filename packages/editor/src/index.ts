@@ -10,6 +10,13 @@ export {
   typstEditingExtensions,
   typstLanguageHelp,
 } from "./plugin.ts"
+export {
+  type LinkDropHost,
+  type LinkDropRequest,
+  linkDrop,
+  pasteUrlLink,
+  ROCKY_DRAG_PATH_TYPE,
+} from "./drag-paste.ts"
 export { hostDiagnosticsEffect } from "./diagnostics.ts"
 export {
   type LinkPickerHost,

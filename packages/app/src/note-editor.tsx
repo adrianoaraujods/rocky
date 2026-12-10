@@ -5,8 +5,11 @@ import { EditorView } from "@codemirror/view"
 import type { Client, NoteProperties, Property } from "@rocky/client"
 import {
   hostDiagnosticsEffect,
+  type LinkDropHost,
   type LinkPickerController,
+  linkDrop,
   livePreview,
+  pasteUrlLink,
   type PreviewMode,
   previewModeEffect,
   type RockyCompletionSource,
@@ -73,6 +76,11 @@ export type NoteEditorProps = {
    * is on (issue #62). See `linkPickerController`.
    */
   linkPicker?: LinkPickerController
+  /**
+   * Builds the link a tree item dropped into the editor becomes (issue
+   * #64): the host turns the dragged item's vault path into link text.
+   */
+  linkDropHost?: LinkDropHost
   /** Typing `[[` opens the picker, the workspace's setting (ADR-0021). */
   doubleBracket?: boolean
   /** Reports the note's editor view as it opens and closes, for opening the
@@ -104,6 +112,7 @@ export function NoteEditor({
   links,
   completions,
   linkPicker,
+  linkDropHost,
   doubleBracket,
   onView,
 }: NoteEditorProps) {
@@ -210,6 +219,8 @@ export function NoteEditor({
         rockyLinks(linkHost),
         rockyCompletions(rockySource),
         ...(linkPicker?.extensions ?? []),
+        ...(linkDropHost ? [linkDrop(linkDropHost)] : []),
+        pasteUrlLink(),
         EditorView.contentAttributes.of({ "aria-label": `${title} source` }),
         EditorView.updateListener.of((update) => {
           if (!update.docChanged) return
@@ -234,7 +245,17 @@ export function NoteEditor({
       reported.current?.(null)
       editor.destroy()
     }
-  }, [configured, engine, path, text, title, linkHost, rockySource, linkPicker])
+  }, [
+    configured,
+    engine,
+    path,
+    text,
+    title,
+    linkHost,
+    rockySource,
+    linkPicker,
+    linkDropHost,
+  ])
 
   useEffect(() => {
     modeRef.current = mode

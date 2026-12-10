@@ -1,6 +1,7 @@
 import type { EditorView } from "@codemirror/view"
 import type { Client, TreeNode } from "@rocky/client"
 import type {
+  LinkDropHost,
   LinkPickerController,
   RockyCompletionSource,
   RockyLinks,
@@ -31,6 +32,8 @@ export type VaultNoteProps = {
   onFollowLink?: (target: string, chip: Element) => void
   /** Opens the link picker on Ctrl+K and `[[` (issue #62). */
   linkPicker?: LinkPickerController
+  /** Builds the link a tree item dropped into the editor becomes (issue #64). */
+  linkDropHost?: LinkDropHost
   /** Typing `[[` opens the picker, the workspace's setting (ADR-0021). */
   doubleBracket?: boolean
   /** Reports the note's editor view as it opens and closes. */
@@ -49,6 +52,7 @@ export function VaultNote({
   saveRef,
   onFollowLink,
   linkPicker,
+  linkDropHost,
   doubleBracket,
   onView,
 }: VaultNoteProps) {
@@ -112,6 +116,7 @@ export function VaultNote({
         links={links}
         completions={completions}
         linkPicker={linkPicker}
+        linkDropHost={linkDropHost}
         doubleBracket={doubleBracket}
         onView={onView}
       />

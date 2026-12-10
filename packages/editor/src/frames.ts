@@ -183,6 +183,16 @@ export class TypstWidget extends WidgetType {
     )
   }
 
+  /**
+   * Events inside a frame belong to the frame itself — except drags: dropping
+   * onto a rendered frame is dropping into the editor there, so CodeMirror
+   * must see the whole drag sequence, `drop` included (issue #64). Everything
+   * else stays ignored, keeping the frame's own pointer handling.
+   */
+  override ignoreEvent(event: Event): boolean {
+    return event.type !== "drop" && !event.type.startsWith("drag")
+  }
+
   toDOM(view: EditorView): HTMLElement {
     const container = document.createElement("div")
     container.className = "typst-render"
