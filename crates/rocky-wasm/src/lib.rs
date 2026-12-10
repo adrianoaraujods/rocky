@@ -448,6 +448,16 @@ impl Vault {
             .serialize(&serde_wasm_bindgen::Serializer::json_compatible())
             .map_err(JsValue::from)
     }
+
+    /// The target a new link to `path`, written in the note at `from`, should
+    /// carry, in the workspace setting's style (ADR-0021).
+    #[wasm_bindgen(js_name = linkTarget)]
+    pub fn link_target(&self, from: String, path: String) -> Result<String, JsValue> {
+        let from = VaultPath::new(&from).map_err(to_js)?;
+        let path = VaultPath::new(&path).map_err(to_js)?;
+        let vault = self.inner.try_borrow().map_err(|_| busy())?;
+        Ok(vault.link_target(&from, &path))
+    }
 }
 
 fn to_js(error: rocky_core::Error) -> JsValue {

@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use crate::ignore::IgnoreRules;
 use crate::links::{Link, Resolution, ResolvedLink, Target, extract_links, join_relative};
-use crate::settings::settings_path;
+use crate::settings::{LinkTargetStyle, settings_path};
 use crate::trash::{self, TrashEntry};
 use crate::tree::{self, NodeKind, TreeNode, name_key, note_name_key};
 use crate::{
@@ -642,6 +642,44 @@ impl<S: Storage> Vault<S> {
         }
     }
 
+    /// The target a new link to `path`, written in the note at `from`, should
+    /// carry, in the workspace setting's style (ADR-0021): the shortest
+    /// target (the bare note name when it is unique, else the shortest
+    /// unique path), a vault-root path (`/Work/Ideas.typ`) or a path
+    /// relative to `from` (`../Work/Ideas.typ`). An optional `#heading`
+    /// follows the target; this is the target without one.
+    pub fn link_target(&self, from: &VaultPath, path: &VaultPath) -> String {
+        match self.settings.link_target {
+            LinkTargetStyle::Shortest => self.shortest_target(path),
+            LinkTargetStyle::VaultRoot => format!("/{}", path),
+            LinkTargetStyle::Relative => relative_target(from, path),
+        }
+    }
+
+    /// The shortest target for `path`: the first suffix of its path that
+    /// resolves to exactly this file. A note's suffix drops its `.typ`
+    /// (`Work/Ideas`, not `Work/Ideas.typ`).
+    fn shortest_target(&self, path: &VaultPath) -> String {
+        let segments: Vec<&str> = path.segments().collect();
+        for start in 0..segments.len() {
+            let suffix = segments[start..].join("/");
+            let bare = suffix.strip_suffix(".typ").unwrap_or(suffix.as_str());
+            // The bare name first (a note's shortest form), then the suffix
+            // as it is on disk (a file's name).
+            for candidate in [bare, suffix.as_str()] {
+                if matches!(
+                    self.by_name_or_path(candidate),
+                    Resolution::Resolved(found) if found == *path
+                ) {
+                    return candidate.to_owned();
+                }
+            }
+        }
+        // The file's own name always resolves to itself; this is never
+        // reached, but a target is better than a panic.
+        path.as_str().to_owned()
+    }
+
     /// The header of the note at `path`: its properties, and why they could
     /// not be read in full when they could not (the note still renders).
     pub async fn read_properties(&self, path: &VaultPath) -> Result<NoteHeader> {
@@ -673,6 +711,31 @@ impl<S: Storage> Vault<S> {
         let name = name.strip_suffix(".typ").unwrap_or(name);
         Ok(header.title_or(name).to_owned())
     }
+}
+
+/// `path` relative to `from`'s folder, with `./` or `../` segments, as a
+/// link target (`../Work/Ideas.typ`, `./Ideas.typ`).
+fn relative_target(from: &VaultPath, path: &VaultPath) -> String {
+    let parent = from.parent();
+    let here: Vec<&str> = match &parent {
+        Some(folder) => folder.segments().collect(),
+        None => Vec::new(),
+    };
+    let there: Vec<&str> = path.segments().collect();
+    let common = here
+        .iter()
+        .zip(there.iter())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let mut target = String::new();
+    for _ in common..here.len() {
+        target += "../";
+    }
+    if common == here.len() {
+        target += "./";
+    }
+    target += &there[common..].join("/");
+    target
 }
 
 /// Fails with [`Error::InvalidName`] when `name` breaks the note-name rules.

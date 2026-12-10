@@ -43,6 +43,7 @@ export type Calls = {
     args: [from: string, target: string]
     result: LinkResolution
   }
+  linkTarget: { args: [from: string, path: string]; result: string }
   recentVaults: { args: []; result: VaultRef[] }
   exportVault: { args: []; result: Uint8Array }
 }

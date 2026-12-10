@@ -32,9 +32,27 @@ pub struct Settings {
     /// What creating or renaming a note does when another note already has
     /// its note name.
     pub note_name_collisions: NameCollisions,
+    /// The form a new link's target takes (ADR-0021).
+    pub link_target: LinkTargetStyle,
+    /// Typing `[[` opens the link picker, as an Obsidian habit (ADR-0021).
+    pub double_bracket: bool,
     /// Keys this version of Rocky does not know, kept as they were.
     #[serde(flatten)]
     pub other: Map<String, Value>,
+}
+
+/// The form a new link's target takes (ADR-0021): the shortest target by
+/// default, a vault-root path or a path relative to the linking note.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LinkTargetStyle {
+    /// The bare note name when it is unique, else the shortest unique path.
+    #[default]
+    Shortest,
+    /// A vault-root path with a leading slash (`/Work/Ideas.typ`).
+    VaultRoot,
+    /// A path relative to the linking note (`../Work/Ideas.typ`).
+    Relative,
 }
 
 /// How strictly note names must be unique across the vault.
@@ -54,6 +72,8 @@ impl Default for Settings {
         Self {
             ignore: Vec::new(),
             note_name_collisions: NameCollisions::Warn,
+            link_target: LinkTargetStyle::default(),
+            double_bracket: false,
             other: Map::new(),
         }
     }
@@ -69,6 +89,8 @@ impl<'de> Deserialize<'de> for Settings {
             "noteNameCollisions",
             &mut settings.note_name_collisions,
         );
+        take(&mut map, "linkTarget", &mut settings.link_target);
+        take(&mut map, "doubleBracket", &mut settings.double_bracket);
         settings.other = map;
         Ok(settings)
     }

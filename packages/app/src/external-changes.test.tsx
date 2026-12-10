@@ -17,6 +17,8 @@ afterEach(cleanup)
 const settings: WorkspaceSettings = {
   ignore: [],
   noteNameCollisions: "warn",
+  linkTarget: "shortest",
+  doubleBracket: false,
 }
 
 const trashed: Trash = { system: false, entries: [] }
@@ -88,6 +90,7 @@ function fakeClient(): {
     writeProperties: unused,
     trash: unused,
     resolveLink: unused,
+    linkTarget: unused,
     watchVault(onDelta) {
       watchers.add(onDelta)
       return () => {

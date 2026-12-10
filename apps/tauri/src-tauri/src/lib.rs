@@ -52,6 +52,7 @@ pub fn run() {
             vault::create_note,
             vault::create_folder,
             vault::resolve_link,
+            vault::link_target,
             vault::rename,
             vault::move_to,
             vault::trash,

@@ -33,6 +33,8 @@ const trashed: Trash = {
 const settings: WorkspaceSettings = {
   ignore: [],
   noteNameCollisions: "warn",
+  linkTarget: "shortest",
+  doubleBracket: false,
 }
 
 function picks(): () => Promise<VaultRef> {
@@ -86,6 +88,7 @@ function fakeClient(): Client {
     writeProperties: unused,
     trash: unused,
     resolveLink: unused,
+    linkTarget: unused,
     dispose() {},
   }
 }
@@ -193,6 +196,7 @@ function moveFakeClient(
     writeProperties: unused,
     trash: unused,
     resolveLink: unused,
+    linkTarget: unused,
     dispose() {},
   }
 }

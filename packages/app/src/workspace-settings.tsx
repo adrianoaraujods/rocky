@@ -1,4 +1,9 @@
-import type { Client, NameCollisions, WorkspaceSettings } from "@rocky/client"
+import type {
+  Client,
+  LinkTargetStyle,
+  NameCollisions,
+  WorkspaceSettings,
+} from "@rocky/client"
 import { type ReactNode, useEffect, useState } from "react"
 
 export type WorkspaceSettingsPanelProps = {
@@ -34,12 +39,17 @@ export function WorkspaceSettingsPanel({
   async function save(changed: WorkspaceSettings) {
     const previous = settings
     setSettings(changed)
+    // The app hears of the change as it is made, not once the write to disk
+    // resolves: a keystroke typed straight after the change (typing "[[" the
+    // moment the setting is on, say) must not race the persistence. A failed
+    // write rolls the change back.
+    onSaved?.(changed)
     try {
       await client.writeSettings(changed)
       setError(undefined)
-      onSaved?.(changed)
     } catch (cause) {
       setSettings(previous)
+      if (previous) onSaved?.(previous)
       setError(`The settings could not be saved: ${String(cause)}`)
     }
   }
@@ -85,6 +95,36 @@ const SETTINGS: Setting[] = [
           change({ ...settings, noteNameCollisions })
         }
       />
+    ),
+  },
+  {
+    key: "linkTarget",
+    render: (settings, change) => (
+      <Choice<LinkTargetStyle>
+        legend="New link targets"
+        value={settings.linkTarget}
+        options={[
+          { value: "shortest", label: "Shortest" },
+          { value: "vault-root", label: "Vault-root path" },
+          { value: "relative", label: "Relative to the note" },
+        ]}
+        onChange={(linkTarget) => change({ ...settings, linkTarget })}
+      />
+    ),
+  },
+  {
+    key: "doubleBracket",
+    render: (settings, change) => (
+      <label className="flex items-center gap-2">
+        <input
+          type="checkbox"
+          checked={settings.doubleBracket}
+          onChange={(event) =>
+            change({ ...settings, doubleBracket: event.target.checked })
+          }
+        />
+        Typing [[ opens the link picker
+      </label>
     ),
   },
 ]

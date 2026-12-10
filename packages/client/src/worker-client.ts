@@ -68,6 +68,7 @@ export function createWorkerClient(port: Port): Client {
     trashed: () => call("trashed"),
     restore: (path) => call("restore", path),
     resolveLink: (from, target) => call("resolveLink", from, target),
+    linkTarget: (from, path) => call("linkTarget", from, path),
     recentVaults: () => call("recentVaults"),
     exportVault: () => call("exportVault"),
     watchVault(onDelta) {

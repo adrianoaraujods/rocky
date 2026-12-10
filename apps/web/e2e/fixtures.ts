@@ -1,12 +1,24 @@
 /**
- * Playwright's `test`, with the Typst Universe registry stubbed so no test
- * touches the live network. The stub serves the tarballs in
- * `packages/engine/test-fixtures/packages/` and records what was asked for.
- * Tests tagged `@network` opt out with `test.use({ registryMode: "live" })`.
+ * Playwright's `test`, with two adjustments over the defaults:
+ *
+ * - The Typst Universe registry is stubbed so no test touches the live
+ *   network. The stub serves the tarballs in
+ *   `packages/engine/test-fixtures/packages/` and records what was asked for.
+ *   Tests tagged `@network` opt out with `test.use({ registryMode: "live" })`.
+ * - Chromium gets a persistent profile: the throwaway one that
+ *   `browser.newContext()` uses reports an OPFS quota so small that seeding a
+ *   vault fails with QuotaExceededError. A persistent profile gets the real
+ *   quota. Each test gets its own directory, so tests stay isolated.
  */
-import { existsSync, readFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
-import { test as base } from "@playwright/test"
+import {
+  chromium,
+  firefox,
+  test as base,
+  type BrowserContextOptions,
+} from "@playwright/test"
 
 const fixtures = resolve(
   import.meta.dirname,
@@ -48,6 +60,90 @@ export const test = base.extend<{
     },
     { auto: true },
   ],
+  // Each option is taken from the built-in fixture of the same name, which
+  // merges it over the device, project and `test.use()` scopes — so a spec
+  // that raises its viewport or switches on touch keeps doing so here, where
+  // reading the project's `use` alone would drop those overrides. The browser
+  // is launched per test rather than through the built-in `browser` fixture,
+  // whose lazy start would double the browser processes on busy machines.
+  context: async (
+    {
+      acceptDownloads,
+      baseURL,
+      bypassCSP,
+      clientCertificates,
+      colorScheme,
+      contrast,
+      deviceScaleFactor,
+      extraHTTPHeaders,
+      forcedColors,
+      geolocation,
+      hasTouch,
+      httpCredentials,
+      ignoreHTTPSErrors,
+      isMobile,
+      javaScriptEnabled,
+      locale,
+      offline,
+      permissions,
+      proxy,
+      reducedMotion,
+      screen,
+      serviceWorkers,
+      storageState,
+      timezoneId,
+      userAgent,
+      viewport,
+      headless,
+      browserName,
+    },
+    use,
+  ) => {
+    const options: BrowserContextOptions = Object.fromEntries(
+      Object.entries({
+        acceptDownloads,
+        baseURL,
+        bypassCSP,
+        clientCertificates,
+        colorScheme,
+        contrast,
+        deviceScaleFactor,
+        extraHTTPHeaders,
+        forcedColors,
+        geolocation,
+        hasTouch,
+        httpCredentials,
+        ignoreHTTPSErrors,
+        isMobile,
+        javaScriptEnabled,
+        locale,
+        offline,
+        permissions,
+        proxy,
+        reducedMotion,
+        screen,
+        serviceWorkers,
+        storageState,
+        timezoneId,
+        userAgent,
+        viewport,
+      }).filter(([, value]) => value !== undefined),
+    ) as BrowserContextOptions
+    const dir = mkdtempSync(join(tmpdir(), "rocky-e2e-"))
+    const context =
+      browserName === "firefox"
+        ? await firefox.launchPersistentContext(dir, { ...options, headless })
+        : await chromium.launchPersistentContext(dir, {
+            ...options,
+            headless,
+          })
+    try {
+      await use(context)
+    } finally {
+      await context.close()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  },
 })
 
 export { expect } from "@playwright/test"

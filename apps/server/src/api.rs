@@ -110,6 +110,7 @@ pub fn router(state: State) -> Router {
         .route("/vault/createNote", post(create_note))
         .route("/vault/createFolder", post(create_folder))
         .route("/vault/resolveLink", post(resolve_link))
+        .route("/vault/linkTarget", post(link_target))
         .route("/vault/rename", post(rename))
         .route("/vault/moveTo", post(move_to))
         .route("/vault/trash", post(trash))
@@ -209,6 +210,25 @@ async fn resolve_link(
     Ok(Json(
         vault.resolve_link(&VaultPath::new(&args.from)?, &args.target),
     ))
+}
+
+#[derive(Deserialize)]
+struct LinkTarget {
+    from: String,
+    path: String,
+}
+
+/// The target a new link to `path`, written in the note at `from`, should
+/// carry, in the workspace setting's style (ADR-0021).
+async fn link_target(
+    Extract(state): Extract<State>,
+    Json(args): Json<LinkTarget>,
+) -> Result<String> {
+    let vault = state.vault.lock().await;
+    Ok(Json(vault.link_target(
+        &VaultPath::new(&args.from)?,
+        &VaultPath::new(&args.path)?,
+    )))
 }
 
 #[derive(Deserialize)]

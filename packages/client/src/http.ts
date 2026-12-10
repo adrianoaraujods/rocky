@@ -88,6 +88,7 @@ const ARGS: { [M in Method]: string[] } = {
   readProperties: ["text"],
   writeProperties: ["text", "properties"],
   resolveLink: ["from", "target"],
+  linkTarget: ["from", "path"],
   recentVaults: [],
   // The server's vault is its own file on the server; exporting it is not a
   // server call, so this client never sends one (and offers none).
@@ -153,6 +154,7 @@ export function createHttpClient(options: HttpClientOptions = {}): Client {
     writeProperties: (text, properties) =>
       call("writeProperties", text, properties),
     resolveLink: (from, target) => call("resolveLink", from, target),
+    linkTarget: (from, path) => call("linkTarget", from, path),
     recentVaults: () => call("recentVaults"),
     dispose() {
       disposed = true

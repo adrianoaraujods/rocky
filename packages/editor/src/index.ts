@@ -11,6 +11,16 @@ export {
   typstLanguageHelp,
 } from "./plugin.ts"
 export { hostDiagnosticsEffect } from "./diagnostics.ts"
+export {
+  type LinkPickerHost,
+  type LinkPickerController,
+  type LinkPickerRequest,
+  doubleBracket,
+  doubleBracketFacet,
+  linkPicker,
+  linkPickerController,
+  openLinkPicker,
+} from "./link-picker.ts"
 export { type LinkChipState, type RockyLinks, rockyLinks } from "./links.ts"
 export { TYPST_EDITOR_LINE_HEIGHT, typstTheme } from "./theme.ts"
 export {

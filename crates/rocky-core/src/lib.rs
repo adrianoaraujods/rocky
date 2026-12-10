@@ -43,7 +43,7 @@ pub use path::VaultPath;
 pub use properties::{
     NoteHeader, Properties, PropertiesError, RESERVED_PROPERTIES, Value, is_reserved,
 };
-pub use settings::{NameCollisions, Settings};
+pub use settings::{LinkTargetStyle, NameCollisions, Settings};
 pub use storage::{DirEntry, EntryKind, Stat, Storage, Watch};
 pub use trash::TrashEntry;
 pub use tree::{NodeKind, TreeNode};

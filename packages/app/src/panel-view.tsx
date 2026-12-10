@@ -1,4 +1,6 @@
+import type { EditorView } from "@codemirror/view"
 import type { Client } from "@rocky/client"
+import type { LinkPickerController } from "@rocky/editor"
 import type { Engine } from "@rocky/engine"
 import { Button } from "@rocky/ui/components/button"
 import { cn } from "@rocky/ui/lib/utils"
@@ -42,6 +44,12 @@ export type PanelViewProps = {
   onNewNote: () => void
   /** The empty panel's "Switch vault" shortcut. */
   onSwitchVault: () => void
+  /** Opens the link picker on Ctrl+K and `[[` (issue #62). */
+  linkPicker?: LinkPickerController
+  /** Typing `[[` opens the picker, the workspace's setting (ADR-0021). */
+  doubleBracket?: boolean
+  /** Reports the note's editor view as it opens and closes. */
+  onView?: (view: EditorView | null) => void
 }
 
 /**
@@ -61,6 +69,9 @@ export function PanelView({
   onFollowLink,
   onNewNote,
   onSwitchVault,
+  linkPicker,
+  doubleBracket,
+  onView,
 }: PanelViewProps) {
   const active = panel.tabs.find((tab) => tab.id === panel.activeTabId)
   return (
@@ -166,6 +177,9 @@ export function PanelView({
                 path="Welcome.typ"
                 text={sampleNote}
                 theme={theme}
+                linkPicker={linkPicker}
+                doubleBracket={doubleBracket}
+                onView={onView}
               />
             )
           ) : engine && client ? (
@@ -177,6 +191,9 @@ export function PanelView({
               theme={theme}
               saveRef={saveSlot}
               onFollowLink={onFollowLink}
+              linkPicker={linkPicker}
+              doubleBracket={doubleBracket}
+              onView={onView}
             />
           ) : null
         ) : (

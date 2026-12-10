@@ -274,6 +274,18 @@ pub async fn resolve_link(
     Ok(opened(&vault)?.resolve_link(&VaultPath::new(&from)?, &target))
 }
 
+/// The target a new link to `path`, written in the note at `from`, should
+/// carry, in the workspace setting's style (ADR-0021).
+#[tauri::command]
+pub async fn link_target(
+    open: tauri::State<'_, OpenVault>,
+    from: String,
+    path: String,
+) -> Result<String> {
+    let vault = open.0.lock().await;
+    Ok(opened(&vault)?.link_target(&VaultPath::new(&from)?, &VaultPath::new(&path)?))
+}
+
 /// Creates an empty note named `name` as a child of `parent`, a folder or
 /// any note (a plain note `X.typ` first becomes `X/X.typ`); resolves to the
 /// new note and where the parent is now.
