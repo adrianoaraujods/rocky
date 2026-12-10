@@ -111,6 +111,7 @@ pub fn router(state: State) -> Router {
         .route("/vault/createFolder", post(create_folder))
         .route("/vault/resolveLink", post(resolve_link))
         .route("/vault/rename", post(rename))
+        .route("/vault/moveTo", post(move_to))
         .route("/vault/trash", post(trash))
         .route("/vault/trashed", post(trashed))
         .route("/vault/restore", post(restore))
@@ -222,6 +223,20 @@ async fn rename(Extract(state): Extract<State>, Json(args): Json<Rename>) -> Res
         .rename(&VaultPath::new(&args.path)?, &args.name)
         .await?;
     Ok(Json(path.as_str().to_owned()))
+}
+
+#[derive(Deserialize)]
+struct MoveTo {
+    path: String,
+    folder: String,
+}
+
+async fn move_to(Extract(state): Extract<State>, Json(args): Json<MoveTo>) -> Result<String> {
+    let mut vault = state.vault.lock().await;
+    let moved = vault
+        .move_to(&VaultPath::new(&args.path)?, &VaultPath::new(&args.folder)?)
+        .await?;
+    Ok(Json(moved.as_str().to_owned()))
 }
 
 /// Sends the note, file or folder at `path` to the vault's trash.

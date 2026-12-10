@@ -52,6 +52,7 @@ pub fn run() {
             vault::create_folder,
             vault::resolve_link,
             vault::rename,
+            vault::move_to,
             vault::trash,
             vault::trashed,
             vault::restore,

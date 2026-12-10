@@ -39,6 +39,17 @@ export interface Client {
    */
   rename(path: string, name: string): Promise<string>
 
+  /**
+   * Moves the note, file or folder at `path` into `folder` ("" for the vault
+   * root) and resolves to its new path. A note keeps its name, so its file
+   * keeps its name; a folder and its folder note (ADR-0022) move together,
+   * whichever of the two is moved. Fails with `InvalidPath` for the root or a
+   * folder moved into itself or inside it, `NotFound` when the entry or the
+   * folder is not in the tree, and `AlreadyExists` when the move would land on
+   * a taken path, moving nothing.
+   */
+  moveTo(path: string, folder: string): Promise<string>
+
   /** The open vault's workspace settings (`.rocky/settings.json`). */
   readSettings(): Promise<WorkspaceSettings>
 
