@@ -6,6 +6,7 @@ import {
 } from "@rocky/client"
 import { Button } from "@rocky/ui/components/button"
 import {
+  DownloadIcon,
   FileIcon,
   FilePlusIcon,
   FileTextIcon,
@@ -94,6 +95,29 @@ export function VaultSidebar({
       setError(`${displayName(node)} could not be deleted: ${String(cause)}`)
     }
     await refreshTree()
+  }
+
+  /** Saves the browser vault as a zip, downloaded like any browser download. */
+  async function exportVault(ref: VaultRef) {
+    try {
+      const bytes = await client.exportVault?.()
+      if (!bytes) return
+      // A copy on a plain ArrayBuffer: a worker's bytes may be a view of
+      // shared or WASM memory, which `Blob` does not take.
+      const url = URL.createObjectURL(
+        new Blob([new Uint8Array(bytes)], { type: "application/zip" }),
+      )
+      const link = document.createElement("a")
+      link.href = url
+      link.download = `${vaultName(ref)}.zip`
+      document.body.append(link)
+      link.click()
+      link.remove()
+      URL.revokeObjectURL(url)
+      setError(undefined)
+    } catch (cause) {
+      setError(`The vault could not be exported: ${String(cause)}`)
+    }
   }
 
   async function openVault(ref: VaultRef) {
@@ -201,6 +225,32 @@ export function VaultSidebar({
               Switch vault
             </Button>
           </div>
+          {vault.ref.kind === "browser" && (
+            <div className="border-border bg-muted/50 mx-2 mb-1 flex flex-col gap-1.5 rounded-md border p-2 text-xs">
+              <p className="flex items-start gap-1.5">
+                <TriangleAlertIcon
+                  className="mt-0.5 size-4 shrink-0"
+                  aria-hidden
+                />
+                <span>
+                  This vault's files live inside this browser, on this device
+                  only. They are lost when the browser's storage is cleared;
+                  export a copy to keep them.
+                </span>
+              </p>
+              {client.exportVault && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="self-start"
+                  onClick={() => void exportVault(vault.ref)}
+                >
+                  <DownloadIcon aria-hidden />
+                  Export vault
+                </Button>
+              )}
+            </div>
+          )}
           <div className="flex justify-end gap-0.5 pb-1">
             <ActionButton
               label="Workspace settings"
