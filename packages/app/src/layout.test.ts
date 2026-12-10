@@ -153,6 +153,20 @@ describe("layout state", () => {
     expect(tabs(state)).toEqual(["A.typ"])
   })
 
+  it("updateNoteText takes a note's new text in, without moving focus", () => {
+    let state = open(initialLayout(), note("Ideas.typ", "old"))
+    state = open(state, note("Plan.typ", "p"))
+
+    state = layout(state, {
+      type: "updateNoteText",
+      path: "Ideas.typ",
+      text: "changed outside",
+    })
+
+    expect(state.panels[0].tabs[0].note.text).toBe("changed outside")
+    expect(activeTab(state)).toBe("Plan.typ")
+  })
+
   it("closePath closes the tabs at and below a path", () => {
     let state = open(initialLayout(), note("Work/Ideas.typ"))
     state = open(state, note("Work/Plan.typ"))

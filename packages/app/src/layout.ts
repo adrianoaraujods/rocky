@@ -63,6 +63,7 @@ export type LayoutAction =
   | { type: "closeTab"; tabId: string }
   | { type: "closePath"; path: string }
   | { type: "renamePath"; from: string; to: string }
+  | { type: "updateNoteText"; path: string; text: string }
   | { type: "closeAllTabs" }
   | { type: "splitPanel" }
   | { type: "reorderTab"; panelId: string; tabId: string; toIndex: number }
@@ -247,6 +248,21 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
             : panel.activeTabId
           return { ...panel, tabs, activeTabId }
         }),
+      }
+    }
+    case "updateNoteText": {
+      // The text of a note that changed outside Rocky (issue #60): every
+      // tab showing it takes the new text in place, without moving focus.
+      return {
+        ...state,
+        panels: state.panels.map((panel) => ({
+          ...panel,
+          tabs: panel.tabs.map((tab) =>
+            tab.id === action.path
+              ? { ...tab, note: { ...tab.note, text: action.text } }
+              : tab,
+          ),
+        })),
       }
     }
     case "closeAllTabs": {
