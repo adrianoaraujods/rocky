@@ -40,3 +40,29 @@ test("Ctrl+click on a link chip opens its target in a panel beside the current o
   await expect(ideas).toBeVisible()
   await expect(second).toHaveAttribute("data-focused", "true")
 })
+
+test("hovering a link chip previews its target note in a tooltip", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    "Home.typ": ['#link("rocky:Ideas")[to ideas]', ""].join("\n"),
+    "Ideas.typ": "= Ideas\n\nSome ideas.\n",
+  })
+  await openBrowserVault(page)
+  await sidebar(page).getByRole("button", { name: "Home", exact: true }).click()
+  const home = page.getByRole("article", { name: "Home", exact: true })
+  const chip = home.getByRole("link", { name: "Ideas", exact: true })
+  await expect(chip).toHaveAttribute("data-link-state", "resolved", {
+    timeout: 60_000,
+  })
+
+  // Hovering the chip previews the target note's source in a tooltip.
+  await chip.hover()
+  const tooltip = page.getByRole("tooltip")
+  await expect(tooltip).toContainText("Some ideas.", { timeout: 60_000 })
+
+  // Moving the mouse away hides it again.
+  await page.mouse.move(0, 0)
+  await expect(tooltip).toHaveCount(0)
+})
