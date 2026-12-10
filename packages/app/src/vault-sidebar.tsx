@@ -1,5 +1,6 @@
 import {
   type Client,
+  type LinkRewrite,
   type TreeNode,
   type VaultRef,
   type WorkspaceSettings,
@@ -92,6 +93,18 @@ type Draft =
   | { action: "child"; parent: string }
   | { action: "rename"; node: TreeNode }
 
+/** A rename or move whose links would break (issue #67): the rewrites were
+ * fetched before the operation and are previewed in a dialog, which waits
+ * for the user's choice before the operation runs. */
+type PendingRewrite = {
+  /** The rewrites the operation would make, previewed in the dialog. */
+  rewrites: LinkRewrite[]
+  /** Does the rename or move, resolving to the path it lands at. */
+  run: () => Promise<string>
+  /** The path the entry has now, before the operation. */
+  from: string
+}
+
 /** The open vault's folder tree, or a way to open a vault. */
 export function VaultSidebar({
   client,
@@ -116,6 +129,8 @@ export function VaultSidebar({
   // Drag-and-drop in the tree: the path picked up and the folder it hovers.
   const [dragging, setDragging] = useState<string>()
   const [dropTarget, setDropTarget] = useState<string>()
+  // A rename or move waiting on the link-rewrite preview dialog (issue #67).
+  const [pending, setPending] = useState<PendingRewrite>()
 
   /** Closes the open vault, back to the vault picker. */
   const closeVault = useCallback(() => {
@@ -156,6 +171,24 @@ export function VaultSidebar({
     return client.watchVault(() => void refreshTree())
   }, [client, vault, refreshTree])
 
+  /** Runs the pending rename or move (issue #67), rewriting links when the
+   * user chose to update them. Closing the dialog leaves it unrun. */
+  async function finishPending(updateLinks: boolean) {
+    const action = pending
+    setPending(undefined)
+    if (!action) return
+    try {
+      await action.run()
+      if (updateLinks) await client.applyLinkRewrites(action.rewrites)
+      setError(undefined)
+    } catch (cause) {
+      setError(
+        `${displayNameOf(action.from)} could not be updated: ${String(cause)}`,
+      )
+    }
+    await refreshTree()
+  }
+
   /** Sends the note, file or folder `node` to the trash. */
   async function trash(node: TreeNode) {
     try {
@@ -175,6 +208,22 @@ export function VaultSidebar({
     setDropTarget(undefined)
     try {
       await onBeforeMove?.()
+      // Issue #67: preview the link rewrites the move would make. When
+      // there are some, the dialog waits for the user's choice; closing it
+      // aborts the move.
+      const rewrites = await client.moveRewrites(path, folder)
+      if (rewrites.length > 0) {
+        setPending({
+          rewrites,
+          from: path,
+          run: async () => {
+            const to = await client.moveTo(path, folder)
+            if (to !== path) onMoved?.(path, to)
+            return to
+          },
+        })
+        return
+      }
       const to = await client.moveTo(path, folder)
       if (to !== path) onMoved?.(path, to)
       setError(undefined)
@@ -263,6 +312,22 @@ export function VaultSidebar({
       case "rename": {
         await onBeforeRename?.()
         const from = target.node.path
+        // Issue #67: preview the link rewrites the rename would make. When
+        // there are some, the dialog waits for the user's choice; closing it
+        // aborts the rename.
+        const rewrites = await client.renameRewrites(from, name)
+        if (rewrites.length > 0) {
+          setPending({
+            rewrites,
+            from,
+            run: async () => {
+              const to = await client.rename(from, name)
+              if (to !== from) onRenamed?.(from, to)
+              return to
+            },
+          })
+          break
+        }
         const to = await client.rename(from, name)
         if (to !== from) onRenamed?.(from, to)
         break
@@ -372,6 +437,42 @@ export function VaultSidebar({
           <AppDialog open={showTrash} onOpenChange={setShowTrash} title="Trash">
             <TrashView client={client} onRestored={() => void refreshTree()} />
           </AppDialog>
+          <AppDialog
+            open={pending !== undefined}
+            onOpenChange={(open) => {
+              // Closing the dialog aborts the operation: nothing is renamed
+              // or moved (issue #67).
+              if (!open) setPending(undefined)
+            }}
+            title="Update links?"
+          >
+            {pending && (
+              <>
+                <p>
+                  These links point at {displayNameOf(pending.from)}, which is
+                  being renamed or moved:
+                </p>
+                <ul className="max-h-40 list-disc overflow-y-auto pl-5">
+                  {pending.rewrites.map((rewrite, index) => (
+                    <li key={index}>
+                      {`${noteName(rewrite.note)}: rocky:${rewrite.oldTarget} → rocky:${rewrite.newTarget}`}
+                    </li>
+                  ))}
+                </ul>
+                <div className="flex justify-end gap-2">
+                  <Button
+                    variant="outline"
+                    onClick={() => void finishPending(false)}
+                  >
+                    {"Don't update"}
+                  </Button>
+                  <Button onClick={() => void finishPending(true)}>
+                    Update links
+                  </Button>
+                </div>
+              </>
+            )}
+          </AppDialog>
           {(draft?.action === "note" || draft?.action === "folder") &&
             draft.folder === "" && <div className="pb-0.5">{field(draft)}</div>}
           <TreeList
@@ -408,6 +509,12 @@ export function VaultSidebar({
 
 function noteName(fileName: string): string {
   return fileName.replace(/\.typ$/, "")
+}
+
+/** An entry by its path: a note by its note name, anything else by its
+ * file or folder name. */
+function displayNameOf(path: string): string {
+  return noteName(path.slice(path.lastIndexOf("/") + 1))
 }
 
 /** A note by its note name, anything else by its file or folder name. */
