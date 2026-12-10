@@ -113,6 +113,7 @@ pub fn router(state: State) -> Router {
         .route("/vault/resolveLink", post(resolve_link))
         .route("/vault/linkTarget", post(link_target))
         .route("/vault/noteHeadings", post(note_headings))
+        .route("/vault/backlinks", post(backlinks))
         .route("/vault/rename", post(rename))
         .route("/vault/moveTo", post(move_to))
         .route("/vault/trash", post(trash))
@@ -246,6 +247,20 @@ async fn note_headings(
 ) -> Result<Vec<Heading>> {
     let vault = state.vault.lock().await;
     Ok(Json(vault.note_headings(&VaultPath::new(&args.path)?)))
+}
+
+/// The notes that link to the note at `path`, sorted by path (issue #65).
+#[derive(Deserialize)]
+struct Backlinks {
+    path: String,
+}
+
+async fn backlinks(
+    Extract(state): Extract<State>,
+    Json(args): Json<Backlinks>,
+) -> Result<Vec<VaultPath>> {
+    let vault = state.vault.lock().await;
+    Ok(Json(vault.backlinks(&VaultPath::new(&args.path)?).await?))
 }
 
 #[derive(Deserialize)]

@@ -131,6 +131,15 @@ export interface Client {
    */
   noteHeadings(path: string): Promise<Heading[]>
 
+  /**
+   * The notes that link to the note at `path`, sorted by path (issue #65):
+   * every note whose text carries a `rocky:` link that resolves to it,
+   * however the target is written. A link that resolves to several notes or
+   * to nothing is no note's backlink, a note is not its own backlink, and
+   * files never appear as backlinks.
+   */
+  backlinks(path: string): Promise<string[]>
+
   /** The vaults opened recently, most recent first. */
   recentVaults(): Promise<VaultRef[]>
 

@@ -15,6 +15,7 @@ import {
 } from "@rocky/editor"
 import type { Engine } from "@rocky/engine"
 import { Button } from "@rocky/ui/components/button"
+import { cn } from "@rocky/ui/lib/utils"
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
@@ -30,6 +31,7 @@ import {
   useState,
 } from "react"
 
+import { BacklinksPanel } from "./backlinks-panel.tsx"
 import {
   type LayoutAction,
   type Panel,
@@ -148,6 +150,15 @@ export function App({
   useEffect(() => {
     layoutRef.current = layoutState
   }, [layoutState])
+
+  // The focused note's path as it stands, for rendering: the sidebar's
+  // backlinks tool reads it, so it follows the focused tab as it changes.
+  const focusedPanel = layoutState.panels.find(
+    (panel) => panel.id === layoutState.focusedPanelId,
+  )
+  const focusedPath =
+    focusedPanel?.tabs.find((tab) => tab.id === focusedPanel.activeTabId)?.note
+      .path ?? ""
 
   // The link picker (issue #62): the request the editor opened it with, the
   // note it was opened from, and the vault's files as they are read. The
@@ -484,24 +495,49 @@ export function App({
             onOpenDrawer={() => setDrawerOpen(true)}
             onCloseDrawer={() => setDrawerOpen(false)}
           >
-            <VaultSidebar
-              client={client}
-              pickVault={pickVault}
-              pickVaultLabel={pickVaultLabel}
-              offerBrowserVault={offerBrowserVault}
-              onOpenNote={open}
-              onBeforeRename={async () => flushSaves()}
-              onRenamed={(from, to) => followRename(from, to)}
-              onBeforeMove={async () => flushSaves()}
-              onMoved={(from, to) => followRename(from, to)}
-              onBeforeTrash={async () => flushSaves()}
-              onTrashed={(path) => {
-                setTrail((current) => withoutTrashed(current, path))
-                dispatch({ type: "closePath", path })
-              }}
-              actionsRef={sidebarActions}
-              onSettingsChanged={setSettings}
-            />
+            {/* Each tool's content stays mounted while hidden, so its state
+                (the open vault's tree, the backlinks list) survives switching
+                tools; only the active one shows. */}
+            <div
+              hidden={layoutState.sidebarToolId !== "files"}
+              className={cn(
+                "flex min-h-0",
+                layoutState.sidebarToolId !== "files" && "hidden",
+              )}
+            >
+              <VaultSidebar
+                client={client}
+                pickVault={pickVault}
+                pickVaultLabel={pickVaultLabel}
+                offerBrowserVault={offerBrowserVault}
+                onOpenNote={open}
+                onBeforeRename={async () => flushSaves()}
+                onRenamed={(from, to) => followRename(from, to)}
+                onBeforeMove={async () => flushSaves()}
+                onMoved={(from, to) => followRename(from, to)}
+                onBeforeTrash={async () => flushSaves()}
+                onTrashed={(path) => {
+                  setTrail((current) => withoutTrashed(current, path))
+                  dispatch({ type: "closePath", path })
+                }}
+                actionsRef={sidebarActions}
+                onSettingsChanged={setSettings}
+              />
+            </div>
+            <div
+              hidden={layoutState.sidebarToolId !== "backlinks"}
+              className={cn(
+                "flex min-h-0",
+                layoutState.sidebarToolId !== "backlinks" && "hidden",
+              )}
+            >
+              <BacklinksPanel
+                client={client}
+                path={focusedPath}
+                active={layoutState.sidebarToolId === "backlinks"}
+                onOpen={(path) => void openPath(path)}
+              />
+            </div>
           </ToolSidebar>
         )}
         <main className="flex min-w-0 flex-1 flex-col">

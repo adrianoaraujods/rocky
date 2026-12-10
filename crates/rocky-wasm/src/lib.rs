@@ -448,6 +448,10 @@ struct Trash {
     entries: Vec<rocky_core::TrashEntry>,
 }
 
+// A call holds its borrow across the storage awaits on purpose: the borrow
+// is taken with `try_borrow*`, so an overlapping call fails with `Busy`
+// instead of panicking.
+#[allow(clippy::await_holding_refcell_ref)]
 #[wasm_bindgen]
 impl Vault {
     /// What the link `target` (the text after `rocky:`), written in the
@@ -480,6 +484,21 @@ impl Vault {
         let path = VaultPath::new(&path).map_err(to_js)?;
         let vault = self.inner.try_borrow().map_err(|_| busy())?;
         serde_wasm_bindgen::to_value(&vault.note_headings(&path)).map_err(JsValue::from)
+    }
+
+    /// The notes that link to the note at `path`, sorted by path (issue
+    /// #65): every note whose `rocky:` links resolve to it, however the
+    /// target is written. Empty when none do, or when the target is not a
+    /// note.
+    #[wasm_bindgen(js_name = backlinks, unchecked_return_type = "Promise<string[]>")]
+    pub fn backlinks(&self, path: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let path = VaultPath::new(&path).map_err(to_js)?;
+            let vault = inner.try_borrow().map_err(|_| busy())?;
+            serde_wasm_bindgen::to_value(&vault.backlinks(&path).await.map_err(to_js)?)
+                .map_err(JsValue::from)
+        })
     }
 }
 
