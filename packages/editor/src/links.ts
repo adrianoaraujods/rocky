@@ -21,6 +21,26 @@ export type RockyLinks = {
    * the target in a panel beside the current one (#66).
    */
   follow(target: string, chip: Element, beside: boolean): void
+  /**
+   * The source text of the note `target` points to, or null when nothing
+   * matches. When present, hovering a chip previews its target (#66).
+   */
+  preview?(target: string): Promise<string | null>
+}
+
+/**
+ * The text a chip's hover preview shows: `null` says the target was not
+ * found, otherwise the first `maxLines` non-empty lines of the note's source,
+ * trimmed, with an ellipsis when they were left out.
+ */
+export function previewExcerpt(text: string | null, maxLines = 8): string {
+  if (text === null) return "Note not found"
+  const lines = text
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line !== "")
+  if (lines.length <= maxLines) return lines.join("\n")
+  return `${lines.slice(0, maxLines).join("\n")}…`
 }
 
 export const rockyLinksFacet = Facet.define<RockyLinks, RockyLinks | null>({
