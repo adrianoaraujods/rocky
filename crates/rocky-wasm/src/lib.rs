@@ -324,6 +324,20 @@ impl Vault {
         })
     }
 
+    /// Moves the note, file or folder at `path` into `folder`; resolves to
+    /// its new path.
+    #[wasm_bindgen(js_name = moveTo, unchecked_return_type = "Promise<string>")]
+    pub fn move_to(&self, path: String, folder: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let path = VaultPath::new(&path).map_err(to_js)?;
+            let folder = VaultPath::new(&folder).map_err(to_js)?;
+            let mut vault = inner.try_borrow_mut().map_err(|_| busy())?;
+            let moved = vault.move_to(&path, &folder).await.map_err(to_js)?;
+            Ok(JsValue::from(moved.as_str()))
+        })
+    }
+
     /// Creates an empty note named `name` as a child of `parent`, a folder
     /// or any note (a plain note `X.typ` first becomes `X/X.typ`); resolves
     /// to the new note and where the parent is now.

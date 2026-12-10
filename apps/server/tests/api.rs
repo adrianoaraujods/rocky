@@ -288,6 +288,65 @@ async fn notes_and_folders_are_created_and_renamed() {
 }
 
 #[tokio::test]
+async fn notes_and_folders_move_into_another_folder() {
+    let mut server = Server::signed_in(&[
+        ("Work/Ideas.typ", "= Ideas\n"),
+        ("Archive/Seed.typ", ""),
+        ("Projects/Projects.typ", "= Projects\n"),
+        ("Projects/Rocky.typ", "= Rocky\n"),
+        ("Shelf/Rocky.typ", "= Rocky on the shelf\n"),
+    ])
+    .await;
+
+    let moved_note = server
+        .call(
+            "moveTo",
+            json!({ "path": "Work/Ideas.typ", "folder": "Archive" }),
+        )
+        .await;
+    let moved_folder = server
+        .call(
+            "moveTo",
+            json!({ "path": "Projects/Projects.typ", "folder": "Work" }),
+        )
+        .await;
+    let collision = server
+        .call(
+            "moveTo",
+            json!({ "path": "Work/Projects/Rocky.typ", "folder": "Shelf" }),
+        )
+        .await;
+
+    assert_eq!(moved_note.json(), "Archive/Ideas.typ");
+    assert!(server.vault.path().join("Archive/Ideas.typ").is_file());
+    // Moving a folder note moves its folder, pair and all.
+    assert_eq!(moved_folder.json(), "Work/Projects/Projects.typ");
+    assert!(
+        server
+            .vault
+            .path()
+            .join("Work/Projects/Projects.typ")
+            .is_file()
+    );
+    assert!(
+        server
+            .vault
+            .path()
+            .join("Work/Projects/Rocky.typ")
+            .is_file()
+    );
+    // Moving onto a taken path is refused, leaving the entry where it was.
+    assert_eq!(collision.json()["code"], "AlreadyExists");
+    assert!(
+        server
+            .vault
+            .path()
+            .join("Work/Projects/Rocky.typ")
+            .is_file()
+    );
+}
+
+#[tokio::test]
 async fn failed_calls_say_why_as_the_client_codes_them() {
     let mut server = Server::signed_in(&[("plan.pdf", "%PDF-1.7")]).await;
 

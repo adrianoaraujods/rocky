@@ -159,6 +159,22 @@ pub async fn rename(
     Ok(renamed.as_str().to_owned())
 }
 
+/// Moves the note, file or folder at `path` into `folder`; resolves to its
+/// new path.
+#[tauri::command]
+pub async fn move_to(
+    open: tauri::State<'_, OpenVault>,
+    path: String,
+    folder: String,
+) -> Result<String> {
+    let mut vault = open.0.lock().await;
+    let vault = vault.as_mut().ok_or_else(no_vault)?;
+    let moved = vault
+        .move_to(&VaultPath::new(&path)?, &VaultPath::new(&folder)?)
+        .await?;
+    Ok(moved.as_str().to_owned())
+}
+
 /// A device folder's storage. Desktop deletes go to the operating system's
 /// trash; Android has none, so they go to the vault's fallback trash.
 fn storage(path: &std::path::Path) -> Result<FolderStorage> {
