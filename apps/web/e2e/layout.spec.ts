@@ -1,0 +1,124 @@
+import type { Locator, Page } from "@playwright/test"
+
+import { openBrowserVault, seedBrowserVault, sidebar } from "./browser-vault.ts"
+import { expect, test } from "./fixtures.ts"
+
+// The first compile loads the engine's WASM and fonts in a worker.
+test.setTimeout(120_000)
+
+/** One panel of the main zone, numbered from the left. */
+function panel(page: Page, number: number): Locator {
+  return page.getByRole("region", { name: `Panel ${number}`, exact: true })
+}
+
+/** A tab in a panel's strip, named after its note. */
+function tab(page: Page, number: number, name: string): Locator {
+  return panel(page, number)
+    .getByRole("tablist")
+    .getByRole("tab", { name, exact: true })
+}
+
+/** Opens the note `name` from the vault's file tree. */
+async function openNote(page: Page, name: string): Promise<void> {
+  await sidebar(page).getByRole("button", { name, exact: true }).click()
+}
+
+test("two notes open as tabs in one panel, and a split panel opens its own note", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    "Alpha.typ": "= Alpha\n",
+    "Beta.typ": "= Beta\n",
+    "Gamma.typ": "= Gamma\n",
+  })
+  await openBrowserVault(page)
+
+  // The first note opens as a tab, replacing the sample tab.
+  await openNote(page, "Alpha")
+  await expect(tab(page, 1, "Alpha")).toBeVisible()
+  await expect(page.getByRole("tab", { name: "Welcome to Rocky" })).toHaveCount(
+    0,
+  )
+
+  // The second note opens beside it in the same panel.
+  await openNote(page, "Beta")
+  await expect(tab(page, 1, "Beta")).toHaveAttribute("aria-selected", "true")
+
+  // A split adds an empty panel, focused for new notes; an empty panel shows
+  // its shortcuts instead of a note.
+  await page.getByRole("button", { name: "Split panel" }).click()
+  await expect(panel(page, 2).getByText("No note is open.")).toBeVisible()
+  await expect(
+    panel(page, 2).getByRole("button", { name: "New note" }),
+  ).toBeVisible()
+  await expect(
+    panel(page, 2).getByRole("button", { name: "Switch vault" }),
+  ).toBeVisible()
+  await expect(
+    panel(page, 2).getByRole("button", { name: "Quick open" }),
+  ).toBeVisible()
+  await expect(tab(page, 1, "Alpha")).toBeVisible()
+  await expect(tab(page, 1, "Beta")).toBeVisible()
+
+  // A note opened now lands in the split panel, as its own tab.
+  await openNote(page, "Gamma")
+  await expect(tab(page, 2, "Gamma")).toHaveAttribute("aria-selected", "true")
+})
+
+test("closing tabs removes the panel they emptied; the last panel shows shortcuts", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    "Alpha.typ": "= Alpha\n",
+    "Beta.typ": "= Beta\n",
+    "Gamma.typ": "= Gamma\n",
+  })
+  await openBrowserVault(page)
+
+  await openNote(page, "Alpha")
+  await openNote(page, "Beta")
+  await page.getByRole("button", { name: "Split panel" }).click()
+  await openNote(page, "Gamma")
+  await expect(tab(page, 2, "Gamma")).toHaveAttribute("aria-selected", "true")
+
+  // Closing the split panel's only tab removes the panel; focus stays where
+  // the panel's place was, on the first one.
+  await page.getByRole("button", { name: "Close Gamma" }).click()
+  await expect(panel(page, 2)).toHaveCount(0)
+  await expect(tab(page, 1, "Beta")).toHaveAttribute("aria-selected", "true")
+
+  // Closing the first panel's tabs one by one empties it, but the main zone
+  // always keeps one panel, which shows its shortcuts.
+  await page.getByRole("button", { name: "Close Beta" }).click()
+  await expect(tab(page, 1, "Alpha")).toHaveAttribute("aria-selected", "true")
+  await page.getByRole("button", { name: "Close Alpha" }).click()
+  await expect(page.getByRole("region", { name: /^Panel / })).toHaveCount(1)
+  await expect(panel(page, 1).getByText("No note is open.")).toBeVisible()
+})
+
+test("the sidebar collapses and expands with its button and Ctrl+B", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await seedBrowserVault(page, { "Alpha.typ": "= Alpha\n" })
+  await openBrowserVault(page)
+  await expect(sidebar(page)).toBeVisible()
+
+  // The edge handle collapses the sidebar to its handle...
+  await page.getByRole("button", { name: "Collapse sidebar" }).click()
+  await expect(sidebar(page)).toBeHidden()
+  await expect(
+    page.getByRole("button", { name: "Expand sidebar" }),
+  ).toBeVisible()
+
+  // ...and the keybind expands it again, both ways.
+  await page.keyboard.press("ControlOrMeta+b")
+  await expect(sidebar(page)).toBeVisible()
+  await expect(
+    page.getByRole("button", { name: "Collapse sidebar" }),
+  ).toBeVisible()
+  await page.keyboard.press("ControlOrMeta+b")
+  await expect(sidebar(page)).toBeHidden()
+})

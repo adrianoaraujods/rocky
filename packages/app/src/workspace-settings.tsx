@@ -10,6 +10,7 @@ export type WorkspaceSettingsPanelProps = {
 /**
  * The open vault's workspace settings (`.rocky/settings.json`). A change is
  * saved as soon as it is made. Each setting is one entry of `SETTINGS`.
+ * Shown in a dialog, which provides its heading and close button.
  */
 export function WorkspaceSettingsPanel({
   client,
@@ -44,11 +45,7 @@ export function WorkspaceSettingsPanel({
   }
 
   return (
-    <section
-      aria-label="Workspace settings"
-      className="flex flex-col gap-3 rounded-md border p-2"
-    >
-      <h3 className="font-medium">Workspace settings</h3>
+    <div className="flex flex-col gap-3">
       {error && (
         <p role="alert" className="text-destructive text-xs">
           {error}
@@ -60,7 +57,7 @@ export function WorkspaceSettingsPanel({
             {setting.render(settings, (changed) => void save(changed))}
           </div>
         ))}
-    </section>
+    </div>
   )
 }
 

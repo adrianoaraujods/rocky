@@ -5,6 +5,7 @@ import {
   vaultName,
 } from "@rocky/client"
 import { Button } from "@rocky/ui/components/button"
+import { AppDialog } from "@rocky/ui/components/dialog"
 import {
   DownloadIcon,
   FileIcon,
@@ -18,7 +19,13 @@ import {
   TrashIcon,
   TriangleAlertIcon,
 } from "lucide-react"
-import { type ReactNode, useState } from "react"
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useState,
+  type RefObject,
+} from "react"
 
 import sampleNote from "./sample-note.typ?raw"
 import { TrashView } from "./trash-view.tsx"
@@ -27,6 +34,15 @@ import { WorkspaceSettingsPanel } from "./workspace-settings.tsx"
 
 /** A note opened from the vault, with its text as it was read. */
 export type OpenedNote = { path: string; name: string; text: string }
+
+/** What the sidebar can be asked to do from outside, such as by the
+ * empty main zone's shortcuts. */
+export type SidebarActions = {
+  /** Opens the new note's name field in the tree. */
+  newNote: () => void
+  /** Closes the open vault, back to the vault picker. */
+  switchVault: () => void
+}
 
 export type VaultSidebarProps = {
   client: Client
@@ -52,6 +68,9 @@ export type VaultSidebarProps = {
   onBeforeTrash?: () => Promise<void>
   /** The note, file or folder at `path` went to the trash. */
   onTrashed?: (path: string) => void
+  /** Receives the sidebar's actions while a vault is open (see
+   * `SidebarActions`), so shortcuts outside can invoke them. */
+  actionsRef?: RefObject<SidebarActions | undefined>
 }
 
 /** What the name field is open for. */
@@ -72,12 +91,39 @@ export function VaultSidebar({
   onRenamed,
   onBeforeTrash,
   onTrashed,
+  actionsRef,
 }: VaultSidebarProps) {
   const [vault, setVault] = useState<{ ref: VaultRef; tree: TreeNode }>()
   const [error, setError] = useState<string>()
   const [draft, setDraft] = useState<Draft>()
   const [showTrash, setShowTrash] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
+
+  /** Closes the open vault, back to the vault picker. */
+  const closeVault = useCallback(() => {
+    // Closing the note saves it into this vault while it is still the open
+    // one, and closes its tabs: they belong to the vault going away.
+    onOpenNote(undefined)
+    setVault(undefined)
+    setDraft(undefined)
+    setShowTrash(false)
+    setError(undefined)
+    setShowSettings(false)
+  }, [onOpenNote])
+
+  // Hands the actions to whoever asked for them while a vault is open.
+  useEffect(() => {
+    if (!actionsRef) return
+    actionsRef.current = vault
+      ? {
+          newNote: () => setDraft({ action: "note", folder: "" }),
+          switchVault: closeVault,
+        }
+      : undefined
+    return () => {
+      actionsRef.current = undefined
+    }
+  }, [actionsRef, vault, closeVault])
 
   async function refreshTree() {
     const tree = await client.tree()
@@ -208,20 +254,7 @@ export function VaultSidebar({
         <>
           <div className="flex items-center justify-between gap-2 px-2 pb-1">
             <h2 className="truncate font-medium">{vaultName(vault.ref)}</h2>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => {
-                // Closing the note saves it into this vault while it is
-                // still the open one.
-                onOpenNote(undefined)
-                setVault(undefined)
-                setDraft(undefined)
-                setShowTrash(false)
-                setError(undefined)
-                setShowSettings(false)
-              }}
-            >
+            <Button variant="ghost" size="sm" onClick={closeVault}>
               Switch vault
             </Button>
           </div>
@@ -254,8 +287,7 @@ export function VaultSidebar({
           <div className="flex justify-end gap-0.5 pb-1">
             <ActionButton
               label="Workspace settings"
-              pressed={showSettings}
-              onClick={() => setShowSettings((shown) => !shown)}
+              onClick={() => setShowSettings(true)}
             >
               <SettingsIcon />
             </ActionButton>
@@ -271,47 +303,36 @@ export function VaultSidebar({
             >
               <FolderPlusIcon />
             </ActionButton>
-            <ActionButton
-              label="Trash"
-              pressed={showTrash}
-              onClick={() => setShowTrash((shown) => !shown)}
-            >
+            <ActionButton label="Trash" onClick={() => setShowTrash(true)}>
               <TrashIcon />
             </ActionButton>
           </div>
-          {showSettings && (
-            <div className="pb-2">
-              <WorkspaceSettingsPanel
-                client={client}
-                onSaved={async () => {
-                  const tree = await client.tree()
-                  setVault((open) => open && { ...open, tree })
-                }}
-              />
-            </div>
-          )}
-          {showTrash ? (
-            <TrashView
+          <AppDialog
+            open={showSettings}
+            onOpenChange={setShowSettings}
+            title="Workspace settings"
+          >
+            <WorkspaceSettingsPanel
               client={client}
-              onRestored={() => void refreshTree()}
-              onClose={() => setShowTrash(false)}
+              onSaved={async () => {
+                const tree = await client.tree()
+                setVault((open) => open && { ...open, tree })
+              }}
             />
-          ) : (
-            <>
-              {(draft?.action === "note" || draft?.action === "folder") &&
-                draft.folder === "" && (
-                  <div className="pb-0.5">{field(draft)}</div>
-                )}
-              <TreeList
-                nodes={vault.tree.children}
-                draft={draft}
-                field={field}
-                onDraft={setDraft}
-                onOpenNote={openNote}
-                onTrash={(node) => void trash(node)}
-              />
-            </>
-          )}
+          </AppDialog>
+          <AppDialog open={showTrash} onOpenChange={setShowTrash} title="Trash">
+            <TrashView client={client} onRestored={() => void refreshTree()} />
+          </AppDialog>
+          {(draft?.action === "note" || draft?.action === "folder") &&
+            draft.folder === "" && <div className="pb-0.5">{field(draft)}</div>}
+          <TreeList
+            nodes={vault.tree.children}
+            draft={draft}
+            field={field}
+            onDraft={setDraft}
+            onOpenNote={openNote}
+            onTrash={(node) => void trash(node)}
+          />
         </>
       ) : (
         <VaultPicker
@@ -508,13 +529,10 @@ function SameNameWarning({ name, others }: { name: string; others: string[] }) {
 
 function ActionButton({
   label,
-  pressed,
   onClick,
   children,
 }: {
   label: string
-  /** Set for a toggle: whether it is on. */
-  pressed?: boolean
   onClick: () => void
   children: ReactNode
 }) {
@@ -523,7 +541,6 @@ function ActionButton({
       variant="ghost"
       size="icon-xs"
       aria-label={label}
-      aria-pressed={pressed}
       title={label}
       onClick={onClick}
     >

@@ -12,7 +12,7 @@ import type { ViewMode } from "./view-mode.ts"
 const modes: { mode: ViewMode; label: string; icon: LucideIcon }[] = [
   { mode: "live", label: "Live preview", icon: PencilLineIcon },
   { mode: "source", label: "Source", icon: CodeIcon },
-  { mode: "split", label: "Split", icon: Columns2Icon },
+  { mode: "side-by-side", label: "Side by side", icon: Columns2Icon },
   { mode: "read", label: "Read", icon: BookOpenIcon },
 ]
 

@@ -1,26 +1,20 @@
 import type { Client, Trash } from "@rocky/client"
 import { Button } from "@rocky/ui/components/button"
-import {
-  FileIcon,
-  FileTextIcon,
-  FolderIcon,
-  RotateCcwIcon,
-  XIcon,
-} from "lucide-react"
+import { FileIcon, FileTextIcon, FolderIcon, RotateCcwIcon } from "lucide-react"
 import { useEffect, useState } from "react"
 
 export type TrashViewProps = {
   client: Client
   /** A trash entry was restored to `path`. */
   onRestored: (path: string) => void
-  onClose: () => void
 }
 
 /**
  * The open vault's trash (ADR-0019): what the vault's fallback trash holds,
- * each restorable to the path it was deleted from.
+ * each restorable to the path it was deleted from. Shown in a dialog, which
+ * provides its heading and close button.
  */
-export function TrashView({ client, onRestored, onClose }: TrashViewProps) {
+export function TrashView({ client, onRestored }: TrashViewProps) {
   const [trash, setTrash] = useState<Trash>()
   const [error, setError] = useState<string>()
 
@@ -47,21 +41,7 @@ export function TrashView({ client, onRestored, onClose }: TrashViewProps) {
   }
 
   return (
-    <section aria-labelledby="trash-heading" className="flex flex-col gap-1">
-      <div className="flex items-center justify-between gap-2 px-2 pb-1">
-        <h3 id="trash-heading" className="font-medium">
-          Trash
-        </h3>
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          aria-label="Close trash"
-          title="Close trash"
-          onClick={onClose}
-        >
-          <XIcon />
-        </Button>
-      </div>
+    <div className="flex flex-col gap-1">
       {error && (
         <p role="alert" className="text-destructive px-2 py-1">
           {error}
@@ -108,6 +88,6 @@ export function TrashView({ client, onRestored, onClose }: TrashViewProps) {
             ))}
           </ul>
         ))}
-    </section>
+    </div>
   )
 }

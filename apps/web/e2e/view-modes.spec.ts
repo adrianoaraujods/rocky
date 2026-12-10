@@ -83,12 +83,12 @@ test("read view renders every block, and clicking one does not open it", async (
   )
 })
 
-test("split view edits source beside a rendered preview that follows it", async ({
+test("side-by-side view edits source beside a rendered preview that follows it", async ({
   page,
 }) => {
   const count = await open(page)
 
-  await viewButton(page, "Split").click()
+  await viewButton(page, "Side by side").click()
 
   // Every frame is in the preview pane; the source pane has none.
   await expect(frames(page)).toHaveCount(count)
