@@ -5,6 +5,7 @@ import {
   vaultName,
 } from "@rocky/client"
 import { Button } from "@rocky/ui/components/button"
+import { AppDialog } from "@rocky/ui/components/dialog"
 import {
   DownloadIcon,
   FileIcon,
@@ -254,8 +255,7 @@ export function VaultSidebar({
           <div className="flex justify-end gap-0.5 pb-1">
             <ActionButton
               label="Workspace settings"
-              pressed={showSettings}
-              onClick={() => setShowSettings((shown) => !shown)}
+              onClick={() => setShowSettings(true)}
             >
               <SettingsIcon />
             </ActionButton>
@@ -271,47 +271,36 @@ export function VaultSidebar({
             >
               <FolderPlusIcon />
             </ActionButton>
-            <ActionButton
-              label="Trash"
-              pressed={showTrash}
-              onClick={() => setShowTrash((shown) => !shown)}
-            >
+            <ActionButton label="Trash" onClick={() => setShowTrash(true)}>
               <TrashIcon />
             </ActionButton>
           </div>
-          {showSettings && (
-            <div className="pb-2">
-              <WorkspaceSettingsPanel
-                client={client}
-                onSaved={async () => {
-                  const tree = await client.tree()
-                  setVault((open) => open && { ...open, tree })
-                }}
-              />
-            </div>
-          )}
-          {showTrash ? (
-            <TrashView
+          <AppDialog
+            open={showSettings}
+            onOpenChange={setShowSettings}
+            title="Workspace settings"
+          >
+            <WorkspaceSettingsPanel
               client={client}
-              onRestored={() => void refreshTree()}
-              onClose={() => setShowTrash(false)}
+              onSaved={async () => {
+                const tree = await client.tree()
+                setVault((open) => open && { ...open, tree })
+              }}
             />
-          ) : (
-            <>
-              {(draft?.action === "note" || draft?.action === "folder") &&
-                draft.folder === "" && (
-                  <div className="pb-0.5">{field(draft)}</div>
-                )}
-              <TreeList
-                nodes={vault.tree.children}
-                draft={draft}
-                field={field}
-                onDraft={setDraft}
-                onOpenNote={openNote}
-                onTrash={(node) => void trash(node)}
-              />
-            </>
-          )}
+          </AppDialog>
+          <AppDialog open={showTrash} onOpenChange={setShowTrash} title="Trash">
+            <TrashView client={client} onRestored={() => void refreshTree()} />
+          </AppDialog>
+          {(draft?.action === "note" || draft?.action === "folder") &&
+            draft.folder === "" && <div className="pb-0.5">{field(draft)}</div>}
+          <TreeList
+            nodes={vault.tree.children}
+            draft={draft}
+            field={field}
+            onDraft={setDraft}
+            onOpenNote={openNote}
+            onTrash={(node) => void trash(node)}
+          />
         </>
       ) : (
         <VaultPicker
@@ -508,13 +497,10 @@ function SameNameWarning({ name, others }: { name: string; others: string[] }) {
 
 function ActionButton({
   label,
-  pressed,
   onClick,
   children,
 }: {
   label: string
-  /** Set for a toggle: whether it is on. */
-  pressed?: boolean
   onClick: () => void
   children: ReactNode
 }) {
@@ -523,7 +509,6 @@ function ActionButton({
       variant="ghost"
       size="icon-xs"
       aria-label={label}
-      aria-pressed={pressed}
       title={label}
       onClick={onClick}
     >

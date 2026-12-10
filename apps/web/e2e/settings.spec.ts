@@ -45,7 +45,7 @@ test("notes sharing a name are flagged, and a workspace setting can refuse dupli
 
   // The setting is saved in the vault and refuses duplicates from then on.
   await tree.getByRole("button", { name: "Workspace settings" }).click()
-  const settings = tree.getByRole("region", { name: "Workspace settings" })
+  const settings = page.getByRole("dialog", { name: "Workspace settings" })
   await expect(settings.getByLabel("Allow, with a warning")).toBeChecked()
   await settings.getByLabel("Don't allow").check()
   await expect
@@ -55,6 +55,7 @@ test("notes sharing a name are flagged, and a workspace setting can refuse dupli
       ),
     )
     .toMatchObject({ noteNameCollisions: "block" })
+  await page.keyboard.press("Escape")
 
   await tree.getByRole("button", { name: "New note", exact: true }).click()
   await enterName(page, "Note name", "IDEAS")
@@ -69,8 +70,8 @@ test("notes sharing a name are flagged, and a workspace setting can refuse dupli
   await openBrowserVault(page)
   await tree.getByRole("button", { name: "Workspace settings" }).click()
   await expect(
-    tree
-      .getByRole("region", { name: "Workspace settings" })
+    page
+      .getByRole("dialog", { name: "Workspace settings" })
       .getByLabel("Don't allow"),
   ).toBeChecked()
 })

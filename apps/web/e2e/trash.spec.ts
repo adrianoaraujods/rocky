@@ -12,7 +12,7 @@ import { expect, test } from "./fixtures.ts"
 test.setTimeout(120_000)
 
 function trashView(page: Page) {
-  return page.getByRole("region", { name: "Trash" })
+  return page.getByRole("dialog", { name: "Trash" })
 }
 
 test("deleted notes, files and folders go to the vault's trash and are restored from it", async ({
@@ -64,7 +64,7 @@ test("deleted notes, files and folders go to the vault's trash and are restored 
     .getByRole("button", { name: "Restore Projects/Rocky.typ", exact: true })
     .click()
   await expect(trash.getByText("The trash is empty.")).toBeVisible()
-  await trash.getByRole("button", { name: "Close trash" }).click()
+  await trash.getByRole("button", { name: "Close Trash" }).click()
   await expect(
     tree.getByRole("button", { name: "Rocky", exact: true }),
   ).toBeVisible()
