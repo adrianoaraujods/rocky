@@ -26,6 +26,22 @@ export async function seedBrowserVault(
   }, files)
 }
 
+/** Removes a file from the browser vault, as another tool would. */
+export async function removeBrowserVault(
+  page: Page,
+  path: string,
+): Promise<void> {
+  await page.evaluate(async (wanted) => {
+    const opfs = await navigator.storage.getDirectory()
+    let folder = await opfs.getDirectoryHandle("vaults")
+    folder = await folder.getDirectoryHandle("My vault")
+    const parts = wanted.split("/")
+    const name = parts.pop() as string
+    for (const part of parts) folder = await folder.getDirectoryHandle(part)
+    await folder.removeEntry(name)
+  }, path)
+}
+
 /** The text of a file in the browser vault, or null when there is none. */
 export async function readBrowserVault(
   page: Page,
