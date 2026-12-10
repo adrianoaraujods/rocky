@@ -68,6 +68,76 @@ describe("layout state", () => {
     expect(state.panels[1].tabs.map((tab) => tab.id)).toEqual(["Plan.typ"])
   })
 
+  it("opening a note beside opens it in a fresh panel next to the focused one", () => {
+    let state = open(initialLayout(), note("Home.typ"))
+
+    state = layout(state, {
+      type: "openNote",
+      note: note("Ideas.typ"),
+      beside: true,
+    })
+
+    expect(state.panels).toHaveLength(2)
+    expect(state.panels[0].tabs.map((tab) => tab.id)).toEqual(["Home.typ"])
+    expect(state.panels[1].tabs.map((tab) => tab.id)).toEqual(["Ideas.typ"])
+    expect(state.focusedPanelId).toBe(state.panels[1].id)
+    expect(state.panels[1].activeTabId).toBe("Ideas.typ")
+  })
+
+  it("opening beside keeps the focused panel's sample tab where it was", () => {
+    const state = layout(initialLayout(), {
+      type: "openNote",
+      note: note("Ideas.typ"),
+      beside: true,
+    })
+
+    expect(state.panels).toHaveLength(2)
+    expect(state.panels[0].tabs.map((tab) => tab.id)).toEqual([SAMPLE_TAB_ID])
+    expect(state.panels[1].tabs.map((tab) => tab.id)).toEqual(["Ideas.typ"])
+    expect(state.focusedPanelId).toBe(state.panels[1].id)
+  })
+
+  it("opening beside a note that is already open focuses its panel instead", () => {
+    let state = open(initialLayout(), note("Home.typ"))
+    state = layout(state, { type: "splitPanel" })
+    state = open(state, note("Ideas.typ"))
+    expect(state.focusedPanelId).toBe(state.panels[1].id)
+
+    state = layout(state, {
+      type: "openNote",
+      note: note("Home.typ"),
+      beside: true,
+    })
+
+    expect(state.panels).toHaveLength(2)
+    expect(state.focusedPanelId).toBe(state.panels[0].id)
+    expect(state.panels[0].activeTabId).toBe("Home.typ")
+  })
+
+  it("opening beside at the panel cap opens in the focused panel", () => {
+    let state = open(initialLayout(), note("A.typ"))
+    state = layout(state, { type: "splitPanel" })
+    state = open(state, note("B.typ"))
+    state = layout(state, { type: "splitPanel" })
+    state = open(state, note("C.typ"))
+    state = layout(state, { type: "splitPanel" })
+    state = open(state, note("D.typ"))
+    expect(state.panels).toHaveLength(4)
+
+    state = layout(state, {
+      type: "openNote",
+      note: note("E.typ"),
+      beside: true,
+    })
+
+    expect(state.panels).toHaveLength(4)
+    expect(state.panels[3].tabs.map((tab) => tab.id)).toEqual([
+      "D.typ",
+      "E.typ",
+    ])
+    expect(state.focusedPanelId).toBe(state.panels[3].id)
+  })
+
   it("closing a tab activates a neighbouring one", () => {
     let state = open(initialLayout(), note("Ideas.typ"))
     state = open(state, note("Plan.typ"))

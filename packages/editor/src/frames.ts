@@ -4,7 +4,13 @@ import type { EditorState, Range } from "@codemirror/state"
 import { Decoration, type EditorView, WidgetType } from "@codemirror/view"
 import type { Frame } from "@rocky/engine"
 
-import { chipOf, chipTarget, markChips, rockyLinksFacet } from "./links.ts"
+import {
+  chipOf,
+  chipTarget,
+  markChips,
+  previewExcerpt,
+  rockyLinksFacet,
+} from "./links.ts"
 
 /** A frame whose SVG is known: the engine's, or the cached copy for its hash. */
 export type RenderedFrame = Frame & { svg: string }
@@ -157,6 +163,20 @@ function onLink(event: Event): boolean {
   return (event.target as Element | null)?.closest?.("a[href]") != null
 }
 
+// Rocky: the one link preview on screen (#66). Module-level, so hovering
+// another chip replaces whatever is showing. `token` tells a preview that
+// resolved after its chip was left that it is stale.
+let previewTooltip: HTMLElement | null = null
+let previewChip: Element | null = null
+let previewToken: object | null = null
+
+function removeLinkPreview(): void {
+  previewTooltip?.remove()
+  previewTooltip = null
+  previewChip = null
+  previewToken = null
+}
+
 /** A rendered frame standing in for its block's source. */
 export class TypstWidget extends WidgetType {
   readonly frame: RenderedFrame
@@ -231,12 +251,56 @@ export class TypstWidget extends WidgetType {
     })
 
     // Rocky: clicking a chip follows its link in the app; the browser never
-    // sees a `rocky:` URL.
+    // sees a `rocky:` URL. A click that also holds Ctrl or Cmd opens the
+    // target beside the current panel (#66).
     container.addEventListener("click", (event) => {
       const chip = chipOf(event)
       if (!chip) return
       event.preventDefault()
-      view.state.facet(rockyLinksFacet)?.follow(chipTarget(chip), chip)
+      view.state
+        .facet(rockyLinksFacet)
+        ?.follow(chipTarget(chip), chip, event.ctrlKey || event.metaKey)
+    })
+
+    // Rocky: hovering a chip previews its target (#66). The host's optional
+    // `preview` answers with the target note's source; its excerpt shows in a
+    // tooltip under the chip, replaced by the next chip's and gone on mouseout.
+    container.addEventListener("mouseover", (event) => {
+      const chip = chipOf(event)
+      if (!chip || chip === previewChip) return
+      const links = view.state.facet(rockyLinksFacet)
+      if (!links?.preview) return
+      removeLinkPreview()
+      const token = {}
+      previewChip = chip
+      previewToken = token
+      links.preview(chipTarget(chip)).then(
+        (text) => {
+          if (previewToken !== token || !chip.isConnected) return
+          const tooltip = document.createElement("div")
+          tooltip.className = "rocky-link-preview"
+          tooltip.setAttribute("role", "tooltip")
+          tooltip.textContent = previewExcerpt(text)
+          // Absolute inside the editor: CodeMirror does not position it, and
+          // a static box would anchor the tooltip to some outer ancestor.
+          if (getComputedStyle(view.dom).position === "static")
+            view.dom.style.position = "relative"
+          const host = view.dom.getBoundingClientRect()
+          const rect = chip.getBoundingClientRect()
+          tooltip.style.left = `${rect.left - host.left}px`
+          tooltip.style.top = `${rect.bottom - host.top}px`
+          view.dom.append(tooltip)
+          previewTooltip = tooltip
+        },
+        () => undefined,
+      )
+    })
+    container.addEventListener("mouseout", (event) => {
+      const chip = chipOf(event)
+      if (!chip) return
+      const to = event.relatedTarget
+      if (to instanceof Node && chip.contains(to)) return
+      removeLinkPreview()
     })
 
     // Rocky: a long press opens the block with the word under the finger

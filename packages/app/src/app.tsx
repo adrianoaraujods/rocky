@@ -327,8 +327,12 @@ export function App({
     for (const slot of saveSlots.values()) await slot.current?.()
   }
 
-  /** Opens `next` as a tab in the focused panel, or closes them all (undefined). */
-  async function open(next: OpenedNote | undefined) {
+  /**
+   * Opens `next` as a tab in the focused panel, or closes them all
+   * (undefined). With `beside`, the tab opens in a fresh panel beside the
+   * focused one (#66).
+   */
+  async function open(next: OpenedNote | undefined, beside = false) {
     if (narrow && next) setDrawerOpen(false)
     setCandidates(undefined)
     setNotice(undefined)
@@ -342,7 +346,7 @@ export function App({
       const kept = current.notes.slice(0, current.at + 1)
       return { notes: [...kept, next], at: kept.length }
     })
-    dispatch({ type: "openNote", note: next })
+    dispatch({ type: "openNote", note: next, beside })
   }
 
   /** Shows `tabId` in the panel, re-reading its note so its text is current. */
@@ -380,8 +384,11 @@ export function App({
     })
   }
 
-  /** Opens the note at vault path `path`, as a link to it was followed. */
-  async function openPath(path: string) {
+  /**
+   * Opens the note at vault path `path`, as a link to it was followed.
+   * `beside` opens it in a panel beside the focused one (#66).
+   */
+  async function openPath(path: string, beside = false) {
     if (!client) return
     if (!path.endsWith(".typ")) {
       setNotice(`${path} is not a note; it cannot be opened here`)
@@ -389,18 +396,27 @@ export function App({
     }
     await flushSaves()
     const name = noteNameOf(path)
-    await open({ path, name, text: await client.readNote(path) })
+    await open({ path, name, text: await client.readNote(path) }, beside)
   }
 
-  /** Follows a clicked `rocky:` link: opens it, or lists its candidates. */
-  async function followLink(panelId: string, target: string, chip: Element) {
+  /**
+   * Follows a clicked `rocky:` link: opens it, or lists its candidates.
+   * `beside` (a Ctrl+click) opens it in a panel beside the current one;
+   * when it is already open, that panel is focused instead.
+   */
+  async function followLink(
+    panelId: string,
+    target: string,
+    chip: Element,
+    beside: boolean,
+  ) {
     if (!client) return
     const panel = layoutState.panels.find((p) => p.id === panelId)
     const from = panel?.tabs.find((tab) => tab.id === panel.activeTabId)?.note
     if (!from) return
     setNotice(undefined)
     const link = await client.resolveLink(from.path, target)
-    if (link.status === "resolved") return openPath(link.path)
+    if (link.status === "resolved") return openPath(link.path, beside)
     if (link.status === "missing") {
       setCandidates(undefined)
       return setNotice(`Nothing in the vault matches "${target}"`)
@@ -595,8 +611,8 @@ export function App({
                   saveSlot={saveSlot(panel.id)}
                   dispatch={dispatch}
                   onActivate={activateTab}
-                  onFollowLink={(target, chip) =>
-                    void followLink(panel.id, target, chip)
+                  onFollowLink={(target, chip, beside) =>
+                    void followLink(panel.id, target, chip, beside)
                   }
                   onNewNote={() => sidebarActions.current?.newNote?.()}
                   onSwitchVault={() => sidebarActions.current?.switchVault?.()}

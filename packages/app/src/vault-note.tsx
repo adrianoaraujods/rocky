@@ -28,8 +28,12 @@ export type VaultNoteProps = {
   theme: Theme
   /** Receives a function that saves pending edits now. */
   saveRef?: RefObject<(() => Promise<void>) | undefined>
-  /** Follows a `rocky:` link clicked in a frame of the note. */
-  onFollowLink?: (target: string, chip: Element) => void
+  /**
+   * Follows a `rocky:` link clicked in a frame of the note. `beside` is true
+   * when the click held Ctrl (Cmd on macOS), asking for a panel beside this
+   * one (#66).
+   */
+  onFollowLink?: (target: string, chip: Element, beside: boolean) => void
   /** Opens the link picker on Ctrl+K and `[[` (issue #62). */
   linkPicker?: LinkPickerController
   /** Builds the link a tree item dropped into the editor becomes (issue #64). */
@@ -59,7 +63,11 @@ export function VaultNote({
   const links: RockyLinks = {
     resolve: async (target) =>
       (await client.resolveLink(note.path, target)).status,
-    follow: (target, chip) => onFollowLink?.(target, chip),
+    follow: (target, chip, beside) => onFollowLink?.(target, chip, beside),
+    preview: async (target) => {
+      const r = await client.resolveLink(note.path, target)
+      return r.status === "resolved" ? client.readNote(r.path) : null
+    },
   }
   // Completions inside `rocky:` strings (issue #63): note names while a name is
   // typed, the note's headings once the target carries a `#`.
