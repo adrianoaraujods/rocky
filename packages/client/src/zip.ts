@@ -25,9 +25,14 @@ function crc32(bytes: Uint8Array): number {
 function dosStamp(): { time: number; date: number } {
   const now = new Date()
   return {
-    time: (now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1),
+    time:
+      (now.getHours() << 11) |
+      (now.getMinutes() << 5) |
+      (now.getSeconds() >> 1),
     date:
-      ((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate(),
+      ((now.getFullYear() - 1980) << 9) |
+      ((now.getMonth() + 1) << 5) |
+      now.getDate(),
   }
 }
 
@@ -132,7 +137,14 @@ export function buildZip(entries: ZipEntry[]): Uint8Array {
   const offsets: number[] = []
   entries.forEach((entry, index) => {
     offsets.push(zip.size)
-    localHeader(zip, names[index], entry.bytes?.length ?? 0, entry.bytes === null ? 0 : crc32(entry.bytes), time, date)
+    localHeader(
+      zip,
+      names[index],
+      entry.bytes?.length ?? 0,
+      entry.bytes === null ? 0 : crc32(entry.bytes),
+      time,
+      date,
+    )
     if (entry.bytes !== null) zip.push(entry.bytes)
   })
   const centralAt = zip.size

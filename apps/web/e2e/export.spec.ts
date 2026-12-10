@@ -43,9 +43,7 @@ test("a browser vault warns that its files live in the browser and exports a zip
   const tree = sidebar(page)
 
   // The warning says where the files are and what to do about it.
-  await expect(
-    tree.getByText(/live inside this browser/),
-  ).toBeVisible()
+  await expect(tree.getByText(/live inside this browser/)).toBeVisible()
 
   const [download] = await Promise.all([
     page.waitForEvent("download"),

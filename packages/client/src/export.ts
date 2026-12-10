@@ -18,9 +18,7 @@ async function walk(
   const listed = await backend.list(folder)
   if (!listed) return []
   const entries: ZipEntry[] = []
-  for (const entry of listed.toSorted((a, b) =>
-    a.name.localeCompare(b.name),
-  )) {
+  for (const entry of listed.toSorted((a, b) => a.name.localeCompare(b.name))) {
     if (KEPT_ASIDE.has(entry.name)) continue
     const path = folder ? `${folder}/${entry.name}` : entry.name
     if (entry.kind === "folder") {

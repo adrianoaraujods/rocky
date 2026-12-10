@@ -26,7 +26,9 @@ function fakeClient(): Client & { exports: number } {
     exports: 0,
     async openVault() {},
     async tree() {
-      const children: TreeNode[] = [{ name: "Ideas.typ", path: "Ideas.typ", kind: "note", children: [] }]
+      const children: TreeNode[] = [
+        { name: "Ideas.typ", path: "Ideas.typ", kind: "note", children: [] },
+      ]
       return { name: "", path: "", kind: "folder", children }
     },
     async readNote() {
@@ -69,10 +71,10 @@ describe("a browser vault warns and offers an export", () => {
 
     await user.click(screen.getByRole("button", { name: "Open browser vault" }))
 
-    expect(await screen.findByRole("heading", { name: "My vault" })).toBeTruthy()
     expect(
-      within(sidebar()).getByText(/live inside this browser/),
+      await screen.findByRole("heading", { name: "My vault" }),
     ).toBeTruthy()
+    expect(within(sidebar()).getByText(/live inside this browser/)).toBeTruthy()
   })
 
   it("downloads the vault as a zip named after the vault", async () => {
