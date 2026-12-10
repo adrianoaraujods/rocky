@@ -54,6 +54,7 @@ export type LayoutAction =
   | { type: "focusPanel"; panelId: string }
   | { type: "closeTab"; tabId: string }
   | { type: "closePath"; path: string }
+  | { type: "renamePath"; from: string; to: string }
   | { type: "closeAllTabs" }
   | { type: "splitPanel" }
   | { type: "reorderTab"; panelId: string; tabId: string; toIndex: number }
@@ -73,6 +74,35 @@ function focused(panels: Panel[], focusedPanelId: string): Panel {
 /** The tabs whose note is at `path` or inside the folder `path`. */
 function isAtOrUnder(note: OpenedNote, path: string): boolean {
   return note.path === path || note.path.startsWith(`${path}/`)
+}
+
+/** The name of a note's file: its path without the folder or extension. */
+export function noteNameOf(path: string): string {
+  const withoutExtension = path.replace(/\.[^.]*$/, "")
+  return withoutExtension.slice(withoutExtension.lastIndexOf("/") + 1)
+}
+
+/** The note that represents a folder: the file inside it named after it. */
+export function folderNote(folder: string): string {
+  return `${folder}/${noteNameOf(folder)}.typ`
+}
+
+/**
+ * The tab id after `from` becomes `to`, or null when the tab is untouched:
+ * the tab at the path, the folder's own note tab, or tabs nested inside a
+ * renamed folder (which keep their own names).
+ */
+function renameTab(
+  id: string,
+  from: string,
+  to: string,
+): { id: string; keepsName: boolean } | null {
+  if (id === from) return { id: to, keepsName: false }
+  if (id === folderNote(from)) return { id: folderNote(to), keepsName: false }
+  if (id.startsWith(`${from}/`)) {
+    return { id: `${to}/${id.slice(from.length + 1)}`, keepsName: true }
+  }
+  return null
 }
 
 /**
@@ -181,6 +211,35 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
         return { ...panel, tabs, activeTabId }
       })
       return afterClose(state, panels)
+    }
+    case "renamePath": {
+      // A rename moves the tabs at and below the old path: the note's own
+      // tab, tabs inside a renamed folder (keeping their names), and the
+      // folder's own note tab. The active tab follows its rename.
+      return {
+        ...state,
+        panels: state.panels.map((panel) => {
+          const tabs = panel.tabs.map((tab) => {
+            const renamed = renameTab(tab.id, action.from, action.to)
+            if (!renamed) return tab
+            return {
+              id: renamed.id,
+              note: renamed.keepsName
+                ? tab.note
+                : {
+                    ...tab.note,
+                    path: renamed.id,
+                    name: noteNameOf(renamed.id),
+                  },
+            }
+          })
+          const activeTabId = panel.activeTabId
+            ? (renameTab(panel.activeTabId, action.from, action.to)?.id ??
+              panel.activeTabId)
+            : panel.activeTabId
+          return { ...panel, tabs, activeTabId }
+        }),
+      }
     }
     case "closeAllTabs": {
       const panel = newPanel()

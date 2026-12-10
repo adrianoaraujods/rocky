@@ -163,6 +163,27 @@ describe("layout state", () => {
     expect(tabs(state)).toEqual(["Ideas.typ"])
   })
 
+  it("renamePath moves the tabs at and below a path to their new paths", () => {
+    let state = open(initialLayout(), note("Work/Ideas.typ"))
+    state = open(state, note("Work/Plan.typ"))
+    state = open(state, note("Ideas.typ"))
+    state = layout(state, {
+      type: "activateTab",
+      panelId: state.panels[0].id,
+      tabId: "Work/Plan.typ",
+    })
+
+    state = layout(state, { type: "renamePath", from: "Work", to: "Jobs" })
+
+    expect(tabs(state)).toEqual([
+      "Jobs/Ideas.typ",
+      "Jobs/Plan.typ",
+      "Ideas.typ",
+    ])
+    expect(activeTab(state)).toBe("Jobs/Plan.typ")
+    expect(state.panels[0].tabs[1].note.name).toBe("Plan")
+  })
+
   it("closeAllTabs empties the main zone to one panel", () => {
     let state = open(initialLayout(), note("Ideas.typ"))
     state = layout(state, { type: "splitPanel" })
