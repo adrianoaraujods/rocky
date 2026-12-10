@@ -72,6 +72,7 @@ function fakeClient(): Client {
     },
     createFolder: unused,
     rename: unused,
+    moveTo: unused,
     createChildNote: unused,
     readProperties: unused,
     writeProperties: unused,

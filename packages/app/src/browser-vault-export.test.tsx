@@ -46,6 +46,7 @@ function fakeClient(): Client & { exports: number } {
     createNote: unused,
     createFolder: unused,
     rename: unused,
+    moveTo: unused,
     createChildNote: unused,
     readSettings: unused,
     writeSettings: unused,

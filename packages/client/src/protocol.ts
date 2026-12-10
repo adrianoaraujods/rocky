@@ -23,6 +23,7 @@ export type Calls = {
   createNote: { args: [folder: string, name: string]; result: string }
   createFolder: { args: [folder: string, name: string]; result: string }
   rename: { args: [path: string, name: string]; result: string }
+  moveTo: { args: [path: string, folder: string]; result: string }
   createChildNote: {
     args: [parent: string, name: string]
     result: ChildNote
