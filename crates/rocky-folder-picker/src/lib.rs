@@ -5,10 +5,13 @@
 //! `pickFolder` command, which opens the document-tree picker, takes the
 //! persistable URI grant, and resolves the chosen tree to a real path under
 //! `/storage` — the same kind of path the desktop dialog returns, so
-//! `FolderStorage`, autosave and recent vaults work unchanged. The grant is
-//! what makes that path readable: Android's FUSE layer checks the app's own
-//! URI grants (ADR-0019, "native filesystem access"), so no extra storage
-//! permission is needed.
+//! `FolderStorage`, autosave and recent vaults work unchanged.
+//!
+//! The URI grant alone is not enough on Android 11+ (scoped storage): the app
+//! can only read files it created itself through it, so `.typ` notes written
+//! elsewhere stay invisible to `std::fs`. The picker therefore first asks for
+//! "All files access" (`ensureAllFilesAccess`), and a refusal surfaces as
+//! [PickError::PermissionDenied] (ADR-0019, "native filesystem access").
 
 use serde::Deserialize;
 #[cfg(target_os = "android")]
@@ -55,12 +58,17 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
 
 /// Why the picker did not hand over a folder: either the picker answered and
 /// the folder cannot be a vault (a cloud folder, a provider that grants no
-/// persistent access), or the call never reached the picker at all.
+/// persistent access), the user did not grant the access the folder needs, or
+/// the call never reached the picker at all.
 #[derive(Debug)]
 pub enum PickError {
     /// The picker answered, but the folder is not usable as a vault. The
     /// message says why, in words for the user.
     Unusable(String),
+    /// The user did not grant all-files access (Android 11+ scoped storage),
+    /// so the folder cannot back a vault. The message says why, in words for
+    /// the user; the shell maps this to the client's `PermissionDenied` code.
+    PermissionDenied(String),
     /// The call never reached the picker, or its answer could not be read.
     Unavailable(String),
 }
@@ -68,7 +76,9 @@ pub enum PickError {
 impl std::fmt::Display for PickError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            PickError::Unusable(message) | PickError::Unavailable(message) => f.write_str(message),
+            PickError::Unusable(message)
+            | PickError::PermissionDenied(message)
+            | PickError::Unavailable(message) => f.write_str(message),
         }
     }
 }
@@ -95,6 +105,20 @@ pub fn pick_folder<R: Runtime>(app: &AppHandle<R>) -> Result<Option<String>, Pic
     #[cfg(target_os = "android")]
     {
         let picker = app.state::<FolderPicker<R>>();
+        // Android 11+ scoped storage: without "All files access" the app can
+        // only read files it created itself, so the picked path could not back
+        // a vault. The Kotlin side asks for the grant first and only opens the
+        // picker once it is on; a refusal is a permission denial, not an
+        // unusable answer, so it maps separately from the `From` impl below.
+        picker
+            .0
+            .run_mobile_plugin::<serde_json::Value>("ensureAllFilesAccess", ())
+            .map_err(|error| match error {
+                tauri::plugin::mobile::PluginInvokeError::InvokeRejected(rejected) => {
+                    PickError::PermissionDenied(rejected.to_string())
+                }
+                other => PickError::Unavailable(other.to_string()),
+            })?;
         let answer = picker
             .0
             .run_mobile_plugin::<serde_json::Value>("pickFolder", ())?;
@@ -179,5 +203,14 @@ mod tests {
             chosen_path(json!("not an object")),
             Err(PickError::Unavailable(_))
         ));
+    }
+
+    #[test]
+    fn a_permission_refusal_carries_its_message_to_the_user() {
+        // The Kotlin side rejects with words for the user; the shell maps this
+        // variant to the client's `PermissionDenied` code (apps/tauri
+        // vault.rs), so the message must survive untouched.
+        let error = PickError::PermissionDenied("Allow \"All files access\"".into());
+        assert_eq!(error.to_string(), "Allow \"All files access\"");
     }
 }

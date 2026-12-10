@@ -4,9 +4,11 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Environment
 import android.os.storage.StorageManager
 import android.provider.DocumentsContract
+import android.provider.Settings
 import androidx.activity.result.ActivityResult
 import app.tauri.Logger
 import app.tauri.annotation.ActivityCallback
@@ -21,13 +23,64 @@ import app.tauri.plugin.Plugin
  *
  * Rust invokes [pickFolder]; this opens the document-tree picker, keeps the
  * URI grant, and resolves the chosen tree to a real path under `/storage`.
- * The grant is what makes that path readable: Android's FUSE layer honors
- * the app's own URI permissions, so no storage permission is needed.
+ *
+ * On Android 11+ (scoped storage) the URI grant alone is not enough: the app
+ * can only read files it created itself through it, so a `.typ` note written
+ * by another app is invisible to `std::fs`. The vault therefore needs "All
+ * files access", which the user grants on a system screen; [pickFolder]
+ * asks for it first and only opens the picker once it is on.
  */
 @TauriPlugin
 class FolderPickerPlugin(private val activity: Activity) : Plugin(activity) {
   @Command
   fun pickFolder(invoke: Invoke) {
+    if (hasAllFilesAccess()) {
+      openFolderPicker(invoke)
+      return
+    }
+    // Android 11+: ask for all-files access first. The settings screen comes
+    // back with no result, so the callback re-checks the grant; the pick is
+    // only opened once the user allowed it (issue #53).
+    try {
+      val intent = Intent(
+        Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+        Uri.parse("package:${activity.packageName}"),
+      )
+      startActivityForResult(invoke, intent, "allFilesAccessResult")
+    } catch (ex: Exception) {
+      // Some devices ship no app-specific screen; the general one still works.
+      try {
+        startActivityForResult(
+          invoke,
+          Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION),
+          "allFilesAccessResult",
+        )
+      } catch (fallback: Exception) {
+        Logger.error("No all-files-access settings screen: ${fallback.message}")
+        invoke.reject(ALL_FILES_ACCESS_REFUSED)
+      }
+    }
+  }
+
+  /** The user came back from the all-files-access screen; continue or fail. */
+  @ActivityCallback
+  fun allFilesAccessResult(invoke: Invoke, result: ActivityResult) {
+    if (hasAllFilesAccess()) {
+      openFolderPicker(invoke)
+    } else {
+      invoke.reject(ALL_FILES_ACCESS_REFUSED)
+    }
+  }
+
+  /**
+   * Whether the app may read files it did not create. Below Android 11 there
+   * is no scoped storage to work around, so the check does not apply.
+   */
+  private fun hasAllFilesAccess(): Boolean =
+    Build.VERSION.SDK_INT < Build.VERSION_CODES.R ||
+      Environment.isExternalStorageManager()
+
+  private fun openFolderPicker(invoke: Invoke) {
     try {
       val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
       startActivityForResult(invoke, intent, "pickFolderResult")
@@ -109,5 +162,12 @@ class FolderPickerPlugin(private val activity: Activity) : Plugin(activity) {
       return if (relativePath.isEmpty()) base else "$base/$relativePath"
     }
     return null
+  }
+
+  companion object {
+    /** Shown when the user did not grant all-files access (issue #53). */
+    private const val ALL_FILES_ACCESS_REFUSED =
+      "Rocky needs \"All files access\" to open a folder on this device. " +
+        "Allow it in the system settings, then try again."
   }
 }
