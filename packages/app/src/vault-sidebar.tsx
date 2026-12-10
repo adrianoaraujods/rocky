@@ -35,6 +35,9 @@ import { WorkspaceSettingsPanel } from "./workspace-settings.tsx"
 /** A note opened from the vault, with its text as it was read. */
 export type OpenedNote = { path: string; name: string; text: string }
 
+/** The drag data type carrying the dragged entry's vault path. */
+const DRAG_PATH_TYPE = "text/rocky-path"
+
 /** What the sidebar can be asked to do from outside, such as by the
  * empty main zone's shortcuts. */
 export type SidebarActions = {
@@ -61,6 +64,13 @@ export type VaultSidebarProps = {
   onBeforeRename?: () => Promise<void>
   /** A note or folder was renamed from `from` to `to`. */
   onRenamed?: (from: string, to: string) => void
+  /**
+   * Runs before a note, file or folder is moved into another folder, so
+   * the open note's unsaved edits reach its old path first.
+   */
+  onBeforeMove?: () => Promise<void>
+  /** A note, file or folder was moved from `from` to `to`. */
+  onMoved?: (from: string, to: string) => void
   /**
    * Runs before a note, file or folder is deleted, so the open note's
    * unsaved edits reach it before it goes to the trash.
@@ -89,6 +99,8 @@ export function VaultSidebar({
   onOpenNote,
   onBeforeRename,
   onRenamed,
+  onBeforeMove,
+  onMoved,
   onBeforeTrash,
   onTrashed,
   actionsRef,
@@ -98,6 +110,9 @@ export function VaultSidebar({
   const [draft, setDraft] = useState<Draft>()
   const [showTrash, setShowTrash] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
+  // Drag-and-drop in the tree: the path picked up and the folder it hovers.
+  const [dragging, setDragging] = useState<string>()
+  const [dropTarget, setDropTarget] = useState<string>()
 
   /** Closes the open vault, back to the vault picker. */
   const closeVault = useCallback(() => {
@@ -139,6 +154,22 @@ export function VaultSidebar({
       setError(undefined)
     } catch (cause) {
       setError(`${displayName(node)} could not be deleted: ${String(cause)}`)
+    }
+    await refreshTree()
+  }
+
+  /** Moves the entry at `path` into `folder` ("" for the vault root). */
+  async function moveNode(path: string, folder: string) {
+    setDragging(undefined)
+    setDropTarget(undefined)
+    try {
+      await onBeforeMove?.()
+      const to = await client.moveTo(path, folder)
+      if (to !== path) onMoved?.(path, to)
+      setError(undefined)
+    } catch (cause) {
+      const name = path.slice(path.lastIndexOf("/") + 1)
+      setError(`${name} could not be moved: ${String(cause)}`)
     }
     await refreshTree()
   }
@@ -332,6 +363,15 @@ export function VaultSidebar({
             onDraft={setDraft}
             onOpenNote={openNote}
             onTrash={(node) => void trash(node)}
+            onMove={(path, folder) => void moveNode(path, folder)}
+            dragging={dragging}
+            dropTarget={dropTarget}
+            onDragStartNode={setDragging}
+            onDragEndNode={() => {
+              setDragging(undefined)
+              setDropTarget(undefined)
+            }}
+            onDragOverFolder={setDropTarget}
           />
         </>
       ) : (
@@ -376,6 +416,18 @@ type TreeListProps = {
   onDraft: (draft: Draft) => void
   onOpenNote: (node: TreeNode) => void
   onTrash: (node: TreeNode) => void
+  /** Moves the entry at `path` into the folder `folder`. */
+  onMove: (path: string, folder: string) => void
+  /** The path picked up by a drag, undefined when nothing is dragged. */
+  dragging: string | undefined
+  /** The folder a drag hovers, marked as the drop target. */
+  dropTarget: string | undefined
+  /** A row was picked up by a drag. */
+  onDragStartNode: (path: string) => void
+  /** The drag ended, wherever it was dropped. */
+  onDragEndNode: () => void
+  /** The pointer moved over (`undefined` when off) the folder `path`. */
+  onDragOverFolder: (path: string | undefined) => void
 }
 
 function TreeList({
@@ -385,6 +437,12 @@ function TreeList({
   onDraft,
   onOpenNote,
   onTrash,
+  onMove,
+  dragging,
+  dropTarget,
+  onDragStartNode,
+  onDragEndNode,
+  onDragOverFolder,
 }: TreeListProps) {
   return (
     <ul className="flex flex-col gap-0.5">
@@ -411,7 +469,45 @@ function TreeList({
             {renaming ? (
               field(draft)
             ) : (
-              <div className="group hover:bg-muted/50 flex items-center gap-1 rounded-md pr-1">
+              <div
+                data-path={node.path}
+                draggable
+                onDragStart={(event) => {
+                  event.dataTransfer.setData(DRAG_PATH_TYPE, node.path)
+                  event.dataTransfer.effectAllowed = "move"
+                  onDragStartNode(node.path)
+                }}
+                onDragEnd={onDragEndNode}
+                onDragOver={(event) => {
+                  if (node.kind !== "folder") return
+                  event.preventDefault()
+                  event.dataTransfer.dropEffect = "move"
+                  onDragOverFolder(node.path)
+                }}
+                onDragLeave={(event) => {
+                  if (
+                    !(event.relatedTarget instanceof Node) ||
+                    !event.currentTarget.contains(event.relatedTarget)
+                  ) {
+                    onDragOverFolder(undefined)
+                  }
+                }}
+                onDrop={(event) => {
+                  if (node.kind !== "folder") return
+                  event.preventDefault()
+                  const path = event.dataTransfer.getData(DRAG_PATH_TYPE)
+                  if (path) onMove(path, node.path)
+                }}
+                className={`group hover:bg-muted/50 flex items-center gap-1 rounded-md pr-1 ${
+                  dragging === node.path ? "opacity-60" : ""
+                } ${
+                  dropTarget === node.path &&
+                  node.kind === "folder" &&
+                  dragging !== node.path
+                    ? "bg-accent ring-1 ring-primary/40 ring-inset"
+                    : ""
+                }`}
+              >
                 {node.kind === "note" || node.folderNote ? (
                   <button
                     type="button"
@@ -502,6 +598,12 @@ function TreeList({
                     onDraft={onDraft}
                     onOpenNote={onOpenNote}
                     onTrash={onTrash}
+                    onMove={onMove}
+                    dragging={dragging}
+                    dropTarget={dropTarget}
+                    onDragStartNode={onDragStartNode}
+                    onDragEndNode={onDragEndNode}
+                    onDragOverFolder={onDragOverFolder}
                   />
                 )}
               </div>

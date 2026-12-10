@@ -310,6 +310,8 @@ export function App({
               onOpenNote={open}
               onBeforeRename={async () => flushSaves()}
               onRenamed={(from, to) => followRename(from, to)}
+              onBeforeMove={async () => flushSaves()}
+              onMoved={(from, to) => followRename(from, to)}
               onBeforeTrash={async () => flushSaves()}
               onTrashed={(path) => {
                 setTrail((current) => withoutTrashed(current, path))
