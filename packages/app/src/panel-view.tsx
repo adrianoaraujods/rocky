@@ -38,8 +38,12 @@ export type PanelViewProps = {
   dispatch: (action: LayoutAction) => void
   /** Shows `tabId` in the panel, re-reading its note so the text is current. */
   onActivate: (panelId: string, tabId: string) => void
-  /** Follows a `rocky:` link clicked in a frame of the note. */
-  onFollowLink: (target: string, chip: Element) => void
+  /**
+   * Follows a `rocky:` link clicked in a frame of the note. `beside` is true
+   * when the click held Ctrl (Cmd on macOS), asking for a panel beside this
+   * one (#66).
+   */
+  onFollowLink: (target: string, chip: Element, beside: boolean) => void
   /** The empty panel's "New note" shortcut. */
   onNewNote: () => void
   /** The empty panel's "Switch vault" shortcut. */

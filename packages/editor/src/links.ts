@@ -16,9 +16,11 @@ export type RockyLinks = {
   resolve(target: string): Promise<LinkChipState>
   /**
    * The user clicked a chip linking to `target`. `chip` is its element, to
-   * place a popup next to (an ambiguous link's candidates).
+   * place a popup next to (an ambiguous link's candidates). `beside` is true
+   * when the click also held Ctrl (Cmd on macOS), asking the host to open
+   * the target in a panel beside the current one (#66).
    */
-  follow(target: string, chip: Element): void
+  follow(target: string, chip: Element, beside: boolean): void
 }
 
 export const rockyLinksFacet = Facet.define<RockyLinks, RockyLinks | null>({

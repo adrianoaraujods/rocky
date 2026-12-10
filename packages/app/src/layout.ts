@@ -59,7 +59,16 @@ export interface LayoutState {
 
 /** What the UI can ask the layout to do. */
 export type LayoutAction =
-  | { type: "openNote"; note: OpenedNote }
+  | {
+      type: "openNote"
+      note: OpenedNote
+      /**
+       * True for a Ctrl+click on a link chip (#66): the note opens in a
+       * fresh panel beside the focused one. When it is already open
+       * anywhere, that panel is focused instead, as with a plain open.
+       */
+      beside?: boolean
+    }
   | { type: "activateTab"; panelId: string; tabId: string }
   | { type: "focusPanel"; panelId: string }
   | { type: "closeTab"; tabId: string }
@@ -135,7 +144,9 @@ function afterClose(state: LayoutState, panels: Panel[]): LayoutState {
  * Applies one action to the layout state and returns the new state.
  * Opening a note that is already open focuses its tab wherever it is;
  * otherwise the tab opens in the focused panel, replacing the sample tab
- * when that is all the panel holds.
+ * when that is all the panel holds. Opening beside (a Ctrl+click on a link
+ * chip, #66) opens the note in a fresh panel next to the focused one,
+ * unless the note is already open or the panel cap is reached.
  */
 export function layout(state: LayoutState, action: LayoutAction): LayoutState {
   switch (action.type) {
@@ -162,8 +173,22 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
           ),
         }
       }
-      const target = focused(state.panels, state.focusedPanelId)
       const tab: Tab = { id: action.note.path, note: action.note }
+      // Beside: a fresh panel takes the tab, so the focused panel keeps its
+      // tabs — the sample among them. At the cap the note opens in the
+      // focused panel instead, as a plain open would.
+      if (action.beside && state.panels.length < MAX_PANELS) {
+        const index = state.panels.findIndex(
+          (panel) => panel.id === state.focusedPanelId,
+        )
+        const panel = newPanel()
+        panel.tabs = [tab]
+        panel.activeTabId = tab.id
+        const panels = [...state.panels]
+        panels.splice(index + 1, 0, panel)
+        return { ...state, panels, focusedPanelId: panel.id }
+      }
+      const target = focused(state.panels, state.focusedPanelId)
       const tabs =
         target.tabs.length === 1 && target.tabs[0].id === SAMPLE_TAB_ID
           ? [tab]

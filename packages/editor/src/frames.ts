@@ -231,12 +231,15 @@ export class TypstWidget extends WidgetType {
     })
 
     // Rocky: clicking a chip follows its link in the app; the browser never
-    // sees a `rocky:` URL.
+    // sees a `rocky:` URL. A click that also holds Ctrl or Cmd opens the
+    // target beside the current panel (#66).
     container.addEventListener("click", (event) => {
       const chip = chipOf(event)
       if (!chip) return
       event.preventDefault()
-      view.state.facet(rockyLinksFacet)?.follow(chipTarget(chip), chip)
+      view.state
+        .facet(rockyLinksFacet)
+        ?.follow(chipTarget(chip), chip, event.ctrlKey || event.metaKey)
     })
 
     // Rocky: a long press opens the block with the word under the finger

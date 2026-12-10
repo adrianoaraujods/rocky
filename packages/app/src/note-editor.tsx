@@ -132,7 +132,8 @@ export function NoteEditor({
   const [linkHost] = useState<RockyLinks>(() => ({
     resolve: (target) =>
       linksRef.current?.resolve(target) ?? Promise.resolve("resolved"),
-    follow: (target, chip) => linksRef.current?.follow(target, chip),
+    follow: (target, chip, beside) =>
+      linksRef.current?.follow(target, chip, beside),
   }))
   // Read at completion time, like `changed`.
   const completionsRef = useRef(completions)
