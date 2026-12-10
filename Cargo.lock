@@ -4728,6 +4728,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tauri-runtime-wry",
  "tempfile",
+ "tokio",
 ]
 
 [[package]]

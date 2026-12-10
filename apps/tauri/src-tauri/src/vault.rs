@@ -6,18 +6,57 @@
 //! the order they arrive, as the Worker transport runs them on the web.
 
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use rocky_core::{
     ChildNote, FolderStorage, ResolvedLink, Settings, TrashEntry, TreeNode, Vault, VaultPath,
 };
 use serde::{Deserialize, Serialize};
+use tauri::Emitter as _;
 use tauri::async_runtime::Mutex;
 
 use crate::recent::RecentVaults;
 
-/// The vault the webview has open, if any.
-#[derive(Default)]
-pub struct OpenVault(Mutex<Option<Vault<FolderStorage>>>);
+/// The vault the webview has open, if any. Cloneable, so the watcher's
+/// sweep task (issue #60) can hold the same state; the second field counts
+/// opens, and a sweep for an earlier generation stops itself.
+#[derive(Clone, Default)]
+pub struct OpenVault(Arc<Mutex<Option<Vault<FolderStorage>>>>, Arc<AtomicU64>);
+
+/// How often the watcher sweeps the vault's folder for external changes
+/// (issue #60).
+const WATCH_SECS: u64 = 1;
+
+/// Spawns the watcher's sweep for this open: every [`WATCH_SECS`], it
+/// reconciles the index with the folder (`Vault::rescan`) and emits
+/// `vault-changed` with what changed outside Rocky, as index deltas —
+/// paths, never file bytes. Every open bumps the generation, so a sweep
+/// for a vault that was replaced or closed stops itself, and tasks never
+/// pile up.
+fn spawn_watcher(app: tauri::AppHandle, open: OpenVault) {
+    let generation = open.1.fetch_add(1, Ordering::SeqCst) + 1;
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(WATCH_SECS)).await;
+            if open.1.load(Ordering::SeqCst) != generation {
+                break;
+            }
+            let mut vault = open.0.lock().await;
+            let Some(vault) = vault.as_mut() else {
+                continue;
+            };
+            // Busy or a storage hiccup: the next sweep reconciles.
+            if let Ok(Some(delta)) = vault.rescan().await {
+                // A window that is gone takes this sweep with it.
+                if app.emit("vault-changed", &delta).is_err() {
+                    break;
+                }
+            }
+        }
+    });
+}
 
 /// Which vault to open: `VaultRef` in `@rocky/client`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -69,6 +108,7 @@ type Result<T> = std::result::Result<T, CommandError>;
 /// at the top of the recent vaults.
 #[tauri::command]
 pub async fn open_vault(
+    app: tauri::AppHandle,
     open: tauri::State<'_, OpenVault>,
     recent: tauri::State<'_, RecentVaults>,
     vault: VaultRef,
@@ -85,6 +125,7 @@ pub async fn open_vault(
     })?;
     let opened = Vault::open(storage(&path)?).await?;
     *open.0.lock().await = Some(opened);
+    spawn_watcher(app, open.inner().clone());
     if let Err(error) = recent.record(path) {
         eprintln!("rocky: could not save the recent vaults: {error}");
     }

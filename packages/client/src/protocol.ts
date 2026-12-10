@@ -11,6 +11,7 @@ import type {
   Property,
   Trash,
   TreeNode,
+  VaultDelta,
   VaultRef,
   WorkspaceSettings,
 } from "./types.ts"
@@ -59,6 +60,13 @@ export type Response =
       ok: false
       error: { code: ClientErrorCode; message: string }
     }
+
+/**
+ * A message the worker sends on its own, not answering a call: the
+ * watcher's sweep (issue #60) found what changed in the vault's storage
+ * outside Rocky, as index deltas.
+ */
+export type Event = { event: "vaultChanged"; delta: VaultDelta }
 
 /** The part of `MessagePort`, `Worker` and a worker's global both sides use. */
 export type Port = {

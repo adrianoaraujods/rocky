@@ -5,11 +5,13 @@
  * folders on the device.
  */
 import { invoke as tauriInvoke } from "@tauri-apps/api/core"
+import { listen } from "@tauri-apps/api/event"
 
 import {
   type Client,
   ClientError,
   type ClientErrorCode,
+  type VaultDelta,
   type VaultRef,
 } from "./types.ts"
 
@@ -33,6 +35,7 @@ const CODES: ReadonlySet<string> = new Set<ClientErrorCode>([
 
 export function createTauriClient(invoke: Invoke = tauriInvoke): Client {
   let disposed = false
+  const unsubscribes = new Set<() => void>()
 
   async function call<T>(
     command: string,
@@ -67,8 +70,29 @@ export function createTauriClient(invoke: Invoke = tauriInvoke): Client {
     restore: (path) => call("restore", { path }),
     resolveLink: (from, target) => call("resolve_link", { from, target }),
     recentVaults: () => call("recent_vaults"),
+    watchVault(onDelta) {
+      // The shell watches the vault's folder and emits `vault-changed`
+      // with each index delta (issue #60); this listens for them.
+      let stopped = false
+      let unlisten: (() => void) | undefined
+      void listen<VaultDelta>("vault-changed", (event) => {
+        if (!stopped) onDelta(event.payload)
+      }).then((fn) => {
+        if (stopped) fn()
+        else unlisten = fn
+      })
+      const unsubscribe = () => {
+        stopped = true
+        unlisten?.()
+        unsubscribes.delete(unsubscribe)
+      }
+      unsubscribes.add(unsubscribe)
+      return unsubscribe
+    },
     dispose() {
       disposed = true
+      for (const unsubscribe of unsubscribes) unsubscribe()
+      unsubscribes.clear()
     },
   }
 }
