@@ -5,6 +5,7 @@ import {
   type WorkspaceSettings,
   vaultName,
 } from "@rocky/client"
+import { ROCKY_DRAG_PATH_TYPE } from "@rocky/editor"
 import { Button } from "@rocky/ui/components/button"
 import { AppDialog } from "@rocky/ui/components/dialog"
 import {
@@ -35,9 +36,6 @@ import { WorkspaceSettingsPanel } from "./workspace-settings.tsx"
 
 /** A note opened from the vault, with its text as it was read. */
 export type OpenedNote = { path: string; name: string; text: string }
-
-/** The drag data type carrying the dragged entry's vault path. */
-const DRAG_PATH_TYPE = "text/rocky-path"
 
 /** What the sidebar can be asked to do from outside, such as by the
  * empty main zone's shortcuts. */
@@ -493,7 +491,7 @@ function TreeList({
                 data-path={node.path}
                 draggable
                 onDragStart={(event) => {
-                  event.dataTransfer.setData(DRAG_PATH_TYPE, node.path)
+                  event.dataTransfer.setData(ROCKY_DRAG_PATH_TYPE, node.path)
                   event.dataTransfer.effectAllowed = "move"
                   onDragStartNode(node.path)
                 }}
@@ -515,7 +513,7 @@ function TreeList({
                 onDrop={(event) => {
                   if (node.kind !== "folder") return
                   event.preventDefault()
-                  const path = event.dataTransfer.getData(DRAG_PATH_TYPE)
+                  const path = event.dataTransfer.getData(ROCKY_DRAG_PATH_TYPE)
                   if (path) onMove(path, node.path)
                 }}
                 className={`group hover:bg-muted/50 flex items-center gap-1 rounded-md pr-1 ${
