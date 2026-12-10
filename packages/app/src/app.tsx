@@ -1,4 +1,4 @@
-import type { EditorView } from "@codemirror/view"
+import { EditorView } from "@codemirror/view"
 import {
   type Client,
   type Heading,
@@ -553,9 +553,15 @@ export function App({
                 onJump={(offset) => {
                   const view = focusedView.current
                   if (view) {
+                    // The heading may sit below the fold, in a rendered frame
+                    // or in source; CodeMirror scrolls to whichever the
+                    // position resolves to. Focusing opens the frame under
+                    // the cursor, showing its source at the same height.
                     view.dispatch({
                       selection: { anchor: offset },
-                      scrollIntoView: true,
+                      effects: EditorView.scrollIntoView(offset, {
+                        y: "start",
+                      }),
                     })
                     view.focus()
                   }

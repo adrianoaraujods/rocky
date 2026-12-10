@@ -46,7 +46,10 @@ export function TocPanel({ client, path, active, onJump }: TocPanelProps) {
   }, [client, active, path])
 
   return (
-    <div className="w-64 shrink-0 overflow-y-auto border-r p-2 text-sm">
+    <section
+      aria-label="Contents"
+      className="w-64 shrink-0 overflow-y-auto border-r p-2 text-sm"
+    >
       {error && (
         <p role="alert" className="text-destructive px-2 py-1">
           {error}
@@ -78,6 +81,6 @@ export function TocPanel({ client, path, active, onJump }: TocPanelProps) {
             {heading.text}
           </button>
         ))}
-    </div>
+    </section>
   )
 }
