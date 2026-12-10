@@ -9,8 +9,10 @@ import {
   livePreview,
   type PreviewMode,
   previewModeEffect,
+  type RockyCompletionSource,
   type RockyLinks,
   recompileEffect,
+  rockyCompletions,
   rockyLinks,
   TYPST_EDITOR_LINE_HEIGHT,
 } from "@rocky/editor"
@@ -61,6 +63,12 @@ export type NoteEditorProps = {
    */
   links?: RockyLinks
   /**
+   * The host's suggestions for text typed inside a `rocky:` string: note
+   * names while a name is typed, the note's headings once the target carries
+   * a `#` (issue #63).
+   */
+  completions?: RockyCompletionSource
+  /**
    * Opens the link picker on Ctrl+K — and on typing `[[` when `doubleBracket`
    * is on (issue #62). See `linkPickerController`.
    */
@@ -94,6 +102,7 @@ export function NoteEditor({
   onChange,
   properties,
   links,
+  completions,
   linkPicker,
   doubleBracket,
   onView,
@@ -116,6 +125,16 @@ export function NoteEditor({
       linksRef.current?.resolve(target) ?? Promise.resolve("resolved"),
     follow: (target, chip) => linksRef.current?.follow(target, chip),
   }))
+  // Read at completion time, like `changed`.
+  const completionsRef = useRef(completions)
+  useEffect(() => {
+    completionsRef.current = completions
+  }, [completions])
+  // One stable source: the completion state matches sources by identity, so a
+  // fresh one per read would lose the offer on every update.
+  const [rockySource] = useState<RockyCompletionSource>(
+    () => (target: string) => completionsRef.current?.(target) ?? [],
+  )
   const view = useRef<EditorView | null>(null)
   // Read when the editor opens and as the setting changes, like `changed`.
   const bracketed = useRef(doubleBracket ?? false)
@@ -189,6 +208,7 @@ export function NoteEditor({
           onError: (cause) => setError(String(cause)),
         }),
         rockyLinks(linkHost),
+        rockyCompletions(rockySource),
         ...(linkPicker?.extensions ?? []),
         EditorView.contentAttributes.of({ "aria-label": `${title} source` }),
         EditorView.updateListener.of((update) => {
@@ -214,7 +234,7 @@ export function NoteEditor({
       reported.current?.(null)
       editor.destroy()
     }
-  }, [configured, engine, path, text, title, linkHost, linkPicker])
+  }, [configured, engine, path, text, title, linkHost, rockySource, linkPicker])
 
   useEffect(() => {
     modeRef.current = mode

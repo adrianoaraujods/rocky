@@ -1,9 +1,14 @@
 import type { EditorView } from "@codemirror/view"
-import type { Client } from "@rocky/client"
-import type { LinkPickerController, RockyLinks } from "@rocky/editor"
+import type { Client, TreeNode } from "@rocky/client"
+import type {
+  LinkPickerController,
+  RockyCompletionSource,
+  RockyLinks,
+} from "@rocky/editor"
 import type { Engine } from "@rocky/engine"
 import { type RefObject, useCallback, useEffect, useRef, useState } from "react"
 
+import { noteNameOf } from "./layout.ts"
 import { NoteEditor } from "./note-editor.tsx"
 import type { Theme } from "./theme.ts"
 import type { OpenedNote } from "./vault-sidebar.tsx"
@@ -52,6 +57,35 @@ export function VaultNote({
       (await client.resolveLink(note.path, target)).status,
     follow: (target, chip) => onFollowLink?.(target, chip),
   }
+  // Completions inside `rocky:` strings (issue #63): note names while a name is
+  // typed, the note's headings once the target carries a `#`.
+  const completions = useCallback<RockyCompletionSource>(
+    async (target) => {
+      const hash = target.indexOf("#")
+      if (hash === -1) {
+        const names = new Set<string>()
+        collectNoteNames(await client.tree(), names)
+        return [...names].map((label) => ({ label }))
+      }
+      // A `#` starts the heading's fragment: resolve the note named before it
+      // and offer that note's headings. An empty name points into this note.
+      const name = target.slice(0, hash)
+      try {
+        const resolved =
+          name === ""
+            ? { status: "resolved" as const, path: note.path }
+            : await client.resolveLink(note.path, name)
+        if (resolved.status !== "resolved") return []
+        const headings = await client.noteHeadings(resolved.path)
+        return headings.map((heading) => ({
+          label: heading.label ?? heading.text,
+        }))
+      } catch {
+        return []
+      }
+    },
+    [client, note.path],
+  )
   const save = useAutosave(client, note.path)
   const { flush } = save
   useEffect(() => {
@@ -76,12 +110,21 @@ export function VaultNote({
         onChange={save.edit}
         properties={client}
         links={links}
+        completions={completions}
         linkPicker={linkPicker}
         doubleBracket={doubleBracket}
         onView={onView}
       />
     </>
   )
+}
+
+/** Gathers every note's name in the vault tree, folder notes included, so the
+ * completions inside `rocky:` strings can offer them (issue #63). */
+function collectNoteNames(node: TreeNode, names: Set<string>): void {
+  if (node.kind === "note" && node.path) names.add(noteNameOf(node.path))
+  if (node.folderNote) names.add(noteNameOf(node.folderNote))
+  for (const child of node.children) collectNoteNames(child, names)
 }
 
 function describe(state: SaveState): string {
