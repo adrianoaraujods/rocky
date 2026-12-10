@@ -170,6 +170,24 @@
   outline: 2px solid var(--typst-color-accent);
 }
 
+/* Rocky: the preview a hovered link chip shows of its target (#66). A tooltip
+   under the chip, placed by the frame's hover code inside the editor. */
+.rocky-link-preview {
+  position: absolute;
+  z-index: 10;
+  max-width: 24rem;
+  padding: var(--typst-space-2) var(--typst-space-3);
+  border: 1px solid var(--typst-color-border);
+  border-radius: 4px;
+  background: var(--typst-color-surface-2);
+  color: var(--typst-color-text);
+  box-shadow: 0 2px 8px
+    color-mix(in srgb, var(--typst-color-text) 12%, transparent);
+  font-size: var(--typst-text-sm);
+  white-space: pre-wrap;
+  pointer-events: none;
+}
+
 /* Equation popup rendered above the caret. The inner div is positioned by the
    tooltip code and translated by the equation's x offset. */
 .typst-popup-render {
