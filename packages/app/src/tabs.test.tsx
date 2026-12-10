@@ -81,6 +81,7 @@ function fakeClient(): Client {
     trash: unused,
     resolveLink: unused,
     linkTarget: unused,
+    noteHeadings: unused,
     dispose() {},
   }
 }

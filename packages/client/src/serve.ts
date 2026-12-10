@@ -133,6 +133,8 @@ export function serveVault(port: Port, options: ServeOptions): void {
         return open().resolveLink(...request.args)
       case "linkTarget":
         return open().linkTarget(...request.args)
+      case "noteHeadings":
+        return open().noteHeadings(...request.args)
       case "recentVaults":
         return (await options.recentVaults?.()) ?? []
       case "exportVault": {

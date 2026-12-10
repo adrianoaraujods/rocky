@@ -1,6 +1,7 @@
 import type { EditorView } from "@codemirror/view"
 import {
   type Client,
+  type Heading,
   type VaultRef,
   type WorkspaceSettings,
 } from "@rocky/client"
@@ -191,8 +192,10 @@ export function App({
     focusedView.current = view
   }, [])
 
-  /** The user picked a file in the link picker: build the link and insert it. */
-  async function pickLink(path: string) {
+  /** The user picked a file in the link picker: build the link and insert it.
+   * When they picked a heading in it (issue #63), the target carries the
+   * heading's link form — its label when it has one, else its text. */
+  async function pickLink(path: string, heading?: Heading) {
     const opened = picker
     if (!opened) return
     const { request, from } = opened
@@ -200,9 +203,10 @@ export function App({
       const current = clientRef.current
       if (!current) return
       const target = await current.linkTarget(from, path)
+      const fragment = heading ? `#${heading.label ?? heading.text}` : ""
       const name = path.slice(path.lastIndexOf("/") + 1)
       const text = request.selection || fallbackLinkText(name)
-      request.insert(`#link("rocky:${target}")[${text}]`)
+      request.insert(`#link("rocky:${target}${fragment}")[${text}]`)
     } catch (cause) {
       setNotice(`The link could not be made: ${String(cause)}`)
     } finally {
@@ -532,7 +536,10 @@ export function App({
             open
             onOpenChange={(next) => !next && setPicker(undefined)}
             files={picker.files}
-            onPick={(path) => void pickLink(path)}
+            loadHeadings={(path) =>
+              clientRef.current?.noteHeadings(path) ?? Promise.resolve([])
+            }
+            onPick={(path, heading) => void pickLink(path, heading)}
           />
         )}
       </div>

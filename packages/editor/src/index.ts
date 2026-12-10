@@ -22,6 +22,11 @@ export {
   openLinkPicker,
 } from "./link-picker.ts"
 export { type LinkChipState, type RockyLinks, rockyLinks } from "./links.ts"
+export {
+  type RockyCompletion,
+  type RockyCompletionSource,
+  rockyCompletions,
+} from "./rocky-completion.ts"
 export { TYPST_EDITOR_LINE_HEIGHT, typstTheme } from "./theme.ts"
 export {
   type PreviewMode,

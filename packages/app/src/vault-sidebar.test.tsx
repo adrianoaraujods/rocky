@@ -89,6 +89,7 @@ function fakeClient(): Client {
     trash: unused,
     resolveLink: unused,
     linkTarget: unused,
+    noteHeadings: unused,
     dispose() {},
   }
 }
@@ -197,6 +198,7 @@ function moveFakeClient(
     trash: unused,
     resolveLink: unused,
     linkTarget: unused,
+    noteHeadings: unused,
     dispose() {},
   }
 }

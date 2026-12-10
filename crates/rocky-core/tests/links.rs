@@ -4,8 +4,18 @@
 
 mod support;
 
-use rocky_core::{MemoryStorage, Resolution, Vault, VaultPath, extract_links};
+use rocky_core::{
+    Heading, MemoryStorage, Resolution, Vault, VaultPath, extract_headings, extract_links,
+    match_heading,
+};
 use support::async_test;
+
+fn heading(text: &str, label: Option<&str>) -> Heading {
+    Heading {
+        text: text.to_owned(),
+        label: label.map(str::to_owned),
+    }
+}
 
 fn path(path: &str) -> VaultPath {
     VaultPath::new(path).unwrap()
@@ -223,12 +233,19 @@ async_test! {
         );
     }
 
-    async fn a_heading_after_the_hash_is_kept_apart_from_the_target() {
-        let vault = vault(&[("Ideas.typ", ""), ("Plans.typ", "")]).await;
+    async fn a_heading_fragment_matches_the_heading_and_is_kept_apart_from_the_target() {
+        let vault = vault(&[
+            ("Ideas.typ", "= Introduction <intro>\n"),
+            ("Plans.typ", "= Introduction <intro>\n"),
+        ])
+        .await;
 
         let link = vault.resolve_link(&path("Ideas.typ"), "Plans#intro");
         assert_eq!(link.resolution, resolved("Plans.typ"));
-        assert_eq!(link.heading.as_deref(), Some("intro"));
+        assert_eq!(
+            link.heading,
+            Some(heading("Introduction", Some("intro")))
+        );
 
         let link = vault.resolve_link(&path("Ideas.typ"), "Plans");
         assert_eq!(link.heading, None);
@@ -236,7 +253,62 @@ async_test! {
         // A heading alone points into the linking note.
         let link = vault.resolve_link(&path("Ideas.typ"), "#Introduction");
         assert_eq!(link.resolution, resolved("Ideas.typ"));
-        assert_eq!(link.heading.as_deref(), Some("Introduction"));
+        assert_eq!(
+            link.heading,
+            Some(heading("Introduction", Some("intro")))
+        );
+    }
+
+    async fn a_fragment_matches_a_heading_label_first_then_text() {
+        let vault = vault(&[(
+            "Plans.typ",
+            "= Overview <intro>\n= intro\n= Introduction\n",
+        )])
+        .await;
+
+        // The label wins over another heading's text.
+        let link = vault.resolve_link(&path("Ideas.typ"), "Plans#intro");
+        assert_eq!(
+            link.heading,
+            Some(heading("Overview", Some("intro")))
+        );
+
+        // With no label matching, the heading's text matches.
+        let link = vault.resolve_link(&path("Ideas.typ"), "Plans#Introduction");
+        assert_eq!(link.heading, Some(heading("Introduction", None)));
+
+        // A fragment matching no heading resolves the note without one.
+        let link = vault.resolve_link(&path("Ideas.typ"), "Plans#nowhere");
+        assert_eq!(link.resolution, resolved("Plans.typ"));
+        assert_eq!(link.heading, None);
+    }
+
+    async fn heading_matching_follows_writes_and_renames() {
+        let mut vault = vault(&[("Plans.typ", "")]).await;
+        assert_eq!(
+            vault.resolve_link(&path("Ideas.typ"), "Plans#intro").heading,
+            None
+        );
+
+        vault
+            .write_note(&path("Plans.typ"), "= Intro <intro>\n")
+            .await
+            .unwrap();
+        assert_eq!(
+            vault.resolve_link(&path("Ideas.typ"), "Plans#intro").heading,
+            Some(heading("Intro", Some("intro")))
+        );
+
+        let renamed = vault.rename(&path("Plans.typ"), "Hints").await.unwrap();
+        assert_eq!(
+            vault.resolve_link(&path("Ideas.typ"), "Plans#intro").heading,
+            None
+        );
+        assert_eq!(
+            vault.resolve_link(&path("Ideas.typ"), "Hints#intro").heading,
+            Some(heading("Intro", Some("intro")))
+        );
+        assert_eq!(renamed.as_str(), "Hints.typ");
     }
 
     async fn resolution_follows_edits_renames_and_new_notes() {
@@ -349,19 +421,98 @@ async_test! {
 
         assert_eq!(vault.link_target(&path("Home.typ"), &path("Ideas.typ")), "Ideas");
     }
+
+    async fn headings_are_extracted_with_their_labels() {
+        let text = "= Introduction <intro>\n= Details\n== Sub <sub>\nno heading here\n";
+        assert_eq!(
+            extract_headings(text),
+            [
+                heading("Introduction", Some("intro")),
+                heading("Details", None),
+                heading("Sub", Some("sub")),
+            ]
+        );
+        assert_eq!(extract_headings("plain text"), Vec::<Heading>::new());
+    }
+
+    async fn a_fragment_matches_a_label_first_then_text() {
+        let headings = [
+            heading("Overview", Some("intro")),
+            heading("intro", None),
+        ];
+        // The label wins over another heading's text.
+        assert_eq!(match_heading(&headings, "intro"), Some(&headings[0]));
+        // A heading's own text matches it.
+        assert_eq!(match_heading(&headings, "Overview"), Some(&headings[0]));
+        assert_eq!(match_heading(&headings, "intro"), Some(&headings[0]));
+        let headings = [heading("Details", None)];
+        assert_eq!(match_heading(&headings, "Details"), Some(&headings[0]));
+        assert_eq!(match_heading(&headings, "nowhere"), None);
+        assert_eq!(match_heading(&[], "intro"), None);
+    }
+
+    async fn a_heading_links_by_its_label_when_it_has_one() {
+        assert_eq!(heading("Introduction", Some("intro")).link_form(), "intro");
+        assert_eq!(heading("Details", None).link_form(), "Details");
+    }
+
+    async fn note_headings_lists_the_headings_of_the_note_at_a_path() {
+        let vault = vault(&[
+            ("Work/Ideas.typ", "= Intro <intro>\n= Details\n"),
+            ("Plain.typ", "just text, no headings\n"),
+        ])
+        .await;
+        assert_eq!(
+            vault.note_headings(&path("Work/Ideas.typ")),
+            vec![heading("Intro", Some("intro")), heading("Details", None)]
+        );
+        // A note without headings has none, and so does anything that is not
+        // a note or not there at all.
+        assert_eq!(vault.note_headings(&path("Plain.typ")), Vec::new());
+        assert_eq!(vault.note_headings(&path("photo.png")), Vec::new());
+        assert_eq!(vault.note_headings(&path("Nowhere.typ")), Vec::new());
+    }
+
+    async fn note_headings_follow_writes() {
+        let mut vault = vault(&[("Ideas.typ", "= Old\n")]).await;
+        assert_eq!(
+            vault.note_headings(&path("Ideas.typ")),
+            vec![heading("Old", None)]
+        );
+        vault
+            .write_note(&path("Ideas.typ"), "= New <new>\n")
+            .await
+            .unwrap();
+        assert_eq!(
+            vault.note_headings(&path("Ideas.typ")),
+            vec![heading("New", Some("new"))]
+        );
+        vault
+            .write_note(&path("Ideas.typ"), "no headings left\n")
+            .await
+            .unwrap();
+        assert_eq!(vault.note_headings(&path("Ideas.typ")), Vec::new());
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn a_resolution_serializes_as_the_client_reads_it() {
-    let vault = pollster::block_on(vault(&[("Work/Ideas.typ", ""), ("Home/Ideas.typ", "")]));
+    let vault = pollster::block_on(vault(&[
+        ("Work/Ideas.typ", "= Intro <intro>\n"),
+        ("Home/Ideas.typ", ""),
+    ]));
     let json = |target: &str| {
         serde_json::to_value(vault.resolve_link(&path("Work/Ideas.typ"), target)).unwrap()
     };
 
     assert_eq!(
         json("Work/Ideas#intro"),
-        serde_json::json!({ "status": "resolved", "path": "Work/Ideas.typ", "heading": "intro" })
+        serde_json::json!({
+            "status": "resolved",
+            "path": "Work/Ideas.typ",
+            "heading": { "text": "Intro", "label": "intro" },
+        })
     );
     assert_eq!(
         json("Nowhere"),

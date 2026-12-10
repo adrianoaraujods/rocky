@@ -91,6 +91,7 @@ function fakeClient(): {
     trash: unused,
     resolveLink: unused,
     linkTarget: unused,
+    noteHeadings: unused,
     watchVault(onDelta) {
       watchers.add(onDelta)
       return () => {

@@ -1,9 +1,11 @@
 /**
  * The link picker dialog (issue #62): it lists the vault's files — notes and
  * others alike — filtered by what is typed, and the user picks one by
- * clicking it or with the arrow keys and Enter.
+ * clicking it or with the arrow keys and Enter. When the picked file is a
+ * note with headings, a heading step follows (issue #63): the user picks
+ * the heading to link to, and `onPick` carries it.
  */
-import type { TreeNode } from "@rocky/client"
+import type { Heading, TreeNode } from "@rocky/client"
 import { cleanup, render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -23,13 +25,26 @@ const FILES: LinkFile[] = [
   { path: "photo.png", name: "photo.png" },
 ]
 
-function openDialog(overrides: Partial<{ files: LinkFile[] }> = {}) {
-  const onPick = vi.fn<(path: string) => void>()
+const HEADINGS: Heading[] = [
+  { text: "Intro", label: "intro" },
+  { text: "Details", label: null },
+]
+
+function openDialog(
+  overrides: Partial<{
+    files: LinkFile[]
+    loadHeadings: (path: string) => Promise<Heading[]>
+  }> = {},
+) {
+  const onPick = vi.fn<(path: string, heading?: Heading) => void>()
   render(
     <LinkPickerDialog
       open
       onOpenChange={vi.fn<(open: boolean) => void>()}
       files={"files" in overrides ? overrides.files : FILES}
+      loadHeadings={
+        "loadHeadings" in overrides ? overrides.loadHeadings : undefined
+      }
       onPick={onPick}
     />,
   )
@@ -121,5 +136,82 @@ describe("LinkPickerDialog", () => {
   it("says it is reading the files while they are not there yet", () => {
     openDialog({ files: undefined })
     expect(screen.getByText("Loading files…")).toBeTruthy()
+  })
+
+  it("asks for a heading when the picked file has one", async () => {
+    const user = userEvent.setup()
+    const onPick = openDialog({ loadHeadings: async () => HEADINGS })
+    await user.click(await screen.findByRole("button", { name: /Plan/ }))
+    // The heading step lists the note's headings, not the files (issue #63).
+    expect(await screen.findByRole("button", { name: /Intro/ })).toBeTruthy()
+    expect(screen.getByRole("button", { name: /Details/ })).toBeTruthy()
+    expect(screen.queryByRole("button", { name: /photo/ })).toBeNull()
+    // Nothing was picked yet: only the heading choice links.
+    expect(onPick).not.toHaveBeenCalled()
+  })
+
+  it("picks the heading the user clicks, with the file it lives in", async () => {
+    const user = userEvent.setup()
+    const onPick = openDialog({ loadHeadings: async () => HEADINGS })
+    await user.click(await screen.findByRole("button", { name: /Plan/ }))
+    await user.click(await screen.findByRole("button", { name: /Details/ }))
+    expect(onPick).toHaveBeenCalledWith("Work/Plan.typ", {
+      text: "Details",
+      label: null,
+    })
+  })
+
+  it("moves through the headings with the arrow keys and picks with Enter", async () => {
+    const user = userEvent.setup()
+    const onPick = openDialog({ loadHeadings: async () => HEADINGS })
+    await user.click(await screen.findByRole("button", { name: /Plan/ }))
+    await screen.findByRole("button", { name: /Intro/ })
+    // Down twice: past the whole note, onto Intro, then Details; Enter
+    // picks Details.
+    await user.keyboard("{ArrowDown}{ArrowDown}{Enter}")
+    expect(onPick).toHaveBeenCalledWith("Work/Plan.typ", {
+      text: "Details",
+      label: null,
+    })
+  })
+
+  it("links to the whole note when the first heading entry is picked", async () => {
+    const user = userEvent.setup()
+    const onPick = openDialog({ loadHeadings: async () => HEADINGS })
+    await user.click(await screen.findByRole("button", { name: /Plan/ }))
+    await screen.findByRole("button", { name: /Intro/ })
+    // The first entry is the whole note: Enter links to the note itself.
+    await user.keyboard("{Enter}")
+    expect(onPick).toHaveBeenCalledWith("Work/Plan.typ")
+  })
+
+  it("filters the headings by what is typed", async () => {
+    const user = userEvent.setup()
+    openDialog({ loadHeadings: async () => HEADINGS })
+    await user.click(await screen.findByRole("button", { name: /Plan/ }))
+    await screen.findByRole("button", { name: /Intro/ })
+    await user.type(screen.getByLabelText("Filter headings"), "det")
+    expect(screen.getByRole("button", { name: /Details/ })).toBeTruthy()
+    expect(screen.queryByRole("button", { name: /Intro/ })).toBeNull()
+  })
+
+  it("goes back to the files", async () => {
+    const user = userEvent.setup()
+    openDialog({ loadHeadings: async () => HEADINGS })
+    await user.click(await screen.findByRole("button", { name: /Plan/ }))
+    await screen.findByRole("button", { name: /Intro/ })
+    await user.click(screen.getByRole("button", { name: "Back to files" }))
+    expect(await screen.findByRole("button", { name: /photo/ })).toBeTruthy()
+    expect(screen.queryByRole("button", { name: /Intro/ })).toBeNull()
+  })
+
+  it("links straight to a file whose headings could not be read", async () => {
+    const user = userEvent.setup()
+    const onPick = openDialog({
+      loadHeadings: () => Promise.reject(new Error("unreachable")),
+    })
+    await user.click(await screen.findByRole("button", { name: /Plan/ }))
+    // The link still works, just without a heading (issue #63).
+    expect(onPick).toHaveBeenCalledWith("Work/Plan.typ")
   })
 })

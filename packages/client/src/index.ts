@@ -10,6 +10,7 @@ export {
   type ChildNote,
   type Client,
   ClientError,
+  type Heading,
   type LinkResolution,
   type LinkTargetStyle,
   ROCKY_SCHEME,

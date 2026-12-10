@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use crate::headings::{Heading, extract_headings, match_heading};
 use crate::ignore::IgnoreRules;
 use crate::links::{Link, Resolution, ResolvedLink, Target, extract_links, join_relative};
 use crate::settings::{LinkTargetStyle, settings_path};
@@ -33,6 +34,10 @@ pub struct Vault<S> {
     /// Each note's aliases (from its `aliases` property), which links
     /// resolve to as well as its note name. Notes without any are left out.
     aliases: BTreeMap<VaultPath, Vec<String>>,
+    /// Each note's headings, so a link's `#heading` fragment can be matched
+    /// against them: label first, then text (issue #63). Notes without any
+    /// are left out.
+    headings: BTreeMap<VaultPath, Vec<Heading>>,
     /// Each note's content hash, so [`Vault::rescan`] tells an external edit
     /// from no change even when the note's size does not change.
     fingerprints: BTreeMap<VaultPath, u64>,
@@ -53,6 +58,7 @@ impl<S: Storage> Vault<S> {
             settings,
             entries: BTreeMap::new(),
             aliases: BTreeMap::new(),
+            headings: BTreeMap::new(),
             fingerprints: BTreeMap::new(),
         };
         vault.scan(VaultPath::ROOT).await?;
@@ -90,6 +96,7 @@ impl<S: Storage> Vault<S> {
         let entries = std::mem::take(&mut self.entries);
         let fingerprints = std::mem::take(&mut self.fingerprints);
         self.aliases.clear();
+        self.headings.clear();
         self.scan(VaultPath::ROOT).await?;
         let mut added = Vec::new();
         let mut changed = Vec::new();
@@ -140,6 +147,7 @@ impl<S: Storage> Vault<S> {
                     && let Some(bytes) = self.storage.read(&path).await?
                 {
                     self.index_aliases(&path, &String::from_utf8_lossy(&bytes));
+                    self.index_headings(&path, &String::from_utf8_lossy(&bytes));
                     self.fingerprints.insert(path.clone(), content_hash(&bytes));
                 }
                 self.entries.insert(path, kind);
@@ -385,6 +393,9 @@ impl<S: Storage> Vault<S> {
             if let Some(aliases) = self.aliases.remove(&entry) {
                 self.aliases.insert(moved_to.clone(), aliases);
             }
+            if let Some(headings) = self.headings.remove(&entry) {
+                self.headings.insert(moved_to.clone(), headings);
+            }
             if let Some(fingerprint) = self.fingerprints.remove(&entry) {
                 self.fingerprints.insert(moved_to.clone(), fingerprint);
             }
@@ -527,6 +538,7 @@ impl<S: Storage> Vault<S> {
         self.fingerprints
             .insert(path.clone(), content_hash(text.as_bytes()));
         self.index_aliases(path, text);
+        self.index_headings(path, text);
         Ok(())
     }
 
@@ -546,6 +558,29 @@ impl<S: Storage> Vault<S> {
         }
     }
 
+    /// Records the headings in `text`, the note at `path`, so a link's
+    /// `#heading` fragment can be matched against them (issue #63).
+    fn index_headings(&mut self, path: &VaultPath, text: &str) {
+        let headings = extract_headings(text);
+        if headings.is_empty() {
+            self.headings.remove(path);
+        } else {
+            self.headings.insert(path.clone(), headings);
+        }
+    }
+
+    /// The headings in the note at `path` (issue #63): each `=` heading, with
+    /// its text and, when it has one, its Typst label. Empty for a note
+    /// without headings, and for anything that is not a note or not there —
+    /// as with the alias index, an entry that outlived its note is never
+    /// returned.
+    pub fn note_headings(&self, path: &VaultPath) -> Vec<Heading> {
+        if self.entries.get(path) != Some(&NodeKind::Note) {
+            return Vec::new();
+        }
+        self.headings.get(path).cloned().unwrap_or_default()
+    }
+
     /// What the link `target`, written in the note at `from`, points at
     /// (ADR-0021). The target is the text after `rocky:`, in one of four
     /// forms:
@@ -560,7 +595,9 @@ impl<S: Storage> Vault<S> {
     /// A target that matches several notes or files is ambiguous, never
     /// resolved silently. An optional `#heading` follows the target; a
     /// heading alone (`#intro`) points into `from` itself. Matching is
-    /// exact, case included.
+    /// exact, case included: the fragment matches a heading's label first
+    /// and its text second (issue #63), and the [`ResolvedLink`] carries
+    /// the heading it matched, or none when the fragment matches nothing.
     pub fn resolve_link(&self, from: &VaultPath, target: &str) -> ResolvedLink {
         let Target { path, heading } = Target::parse(target);
         let resolution = if path.is_empty() {
@@ -576,9 +613,16 @@ impl<S: Storage> Vault<S> {
         } else {
             self.by_name_or_path(path)
         };
+        let heading = heading.and_then(|fragment| match &resolution {
+            Resolution::Resolved(note) => {
+                let headings: &[Heading] = self.headings.get(note).map_or(&[], Vec::as_slice);
+                match_heading(headings, fragment).cloned()
+            }
+            _ => None,
+        });
         ResolvedLink {
             resolution,
-            heading: heading.map(str::to_owned),
+            heading,
         }
     }
 

@@ -89,12 +89,19 @@ export const typstLanguageData = EditorState.languageData.of(() => [
  * Autocomplete for Typst functions, parameters, variables and more, from the
  * engine. Brackets close as they are typed, which is also what lets the
  * engine see a function's argument list and offer its parameters.
+ *
+ * The source joins as language data rather than an `override`: `override` has
+ * no merge rule, so another extension adding its own source would clash.
  */
 export function typstAutocomplete(engine: Engine, path: string): Extension {
+  // One stable source: the completion state matches sources by identity, so
+  // a fresh closure per read would lose the result on every update.
+  const completions = completionSource(engine, path)
   return [
     typstLanguageData,
     closeBrackets(),
-    autocompletion({ override: [completionSource(engine, path)] }),
+    EditorState.languageData.of(() => [{ autocomplete: completions }]),
+    autocompletion(),
     keymap.of(closeBracketsKeymap),
   ]
 }
