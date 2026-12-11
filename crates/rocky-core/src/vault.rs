@@ -5,6 +5,7 @@ use crate::dependencies::{extract_dependencies, resolve_dependency};
 use crate::headings::{Heading, extract_headings, match_heading};
 use crate::ignore::IgnoreRules;
 use crate::links::{Link, Resolution, ResolvedLink, Target, extract_links, join_relative};
+use crate::search::{SearchResult, search_note};
 use crate::settings::{LinkTargetStyle, settings_path};
 use crate::trash::{self, TrashEntry};
 use crate::tree::{self, NodeKind, TreeNode, name_key, note_name_key};
@@ -967,6 +968,35 @@ impl<S: Storage> Vault<S> {
     /// The `rocky:` links in the note at `path`, in source order.
     pub async fn links(&self, path: &VaultPath) -> Result<Vec<Link>> {
         Ok(extract_links(&self.read_note(path).await?))
+    }
+
+    /// Searches every indexed note's content for `query`, case-insensitively
+    /// (issue #71). Results are sorted by path and carry each matching line,
+    /// with its one-based line number and original casing, as context. Other
+    /// files are not searched. An empty or whitespace-only query matches
+    /// nothing.
+    pub async fn search(&self, query: &str) -> Result<Vec<SearchResult>> {
+        let query = query.trim().to_lowercase();
+        if query.is_empty() {
+            return Ok(Vec::new());
+        }
+        let notes: Vec<VaultPath> = self
+            .entries
+            .iter()
+            .filter(|(_, kind)| matches!(kind, NodeKind::Note))
+            .map(|(entry, _)| entry.clone())
+            .collect();
+        let mut results = Vec::new();
+        for note in notes {
+            let matches = search_note(&self.read_note(&note).await?, &query);
+            if !matches.is_empty() {
+                results.push(SearchResult {
+                    path: note,
+                    matches,
+                });
+            }
+        }
+        Ok(results)
     }
 
     /// The notes that link to the note at `path`, each by its path and sorted

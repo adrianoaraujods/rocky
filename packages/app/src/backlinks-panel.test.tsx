@@ -85,6 +85,7 @@ function fakeClient(): Client {
       open[path] = ""
       return path
     },
+    search: unused,
     async backlinks(path) {
       return backlinkIndex[path] ?? []
     },

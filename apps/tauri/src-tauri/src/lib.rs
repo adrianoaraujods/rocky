@@ -54,6 +54,7 @@ pub fn run() {
             vault::resolve_link,
             vault::link_target,
             vault::note_headings,
+            vault::search,
             vault::backlinks,
             vault::used_by,
             vault::dependents,
