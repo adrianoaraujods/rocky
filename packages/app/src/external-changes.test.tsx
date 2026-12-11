@@ -19,6 +19,7 @@ const settings: WorkspaceSettings = {
   noteNameCollisions: "warn",
   linkTarget: "shortest",
   doubleBracket: false,
+  snippets: [],
 }
 
 const trashed: Trash = { system: false, entries: [] }
@@ -71,6 +72,9 @@ function fakeClient(): {
       return settings
     },
     async writeSettings() {},
+    async listSnippets() {
+      return []
+    },
     async trashed() {
       return trashed
     },

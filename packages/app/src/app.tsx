@@ -2,6 +2,7 @@ import { EditorView } from "@codemirror/view"
 import {
   type Client,
   type Heading,
+  type Snippet,
   type VaultRef,
   type WorkspaceSettings,
 } from "@rocky/client"
@@ -16,6 +17,7 @@ import {
 } from "@rocky/editor"
 import type { Engine } from "@rocky/engine"
 import { Button } from "@rocky/ui/components/button"
+import { SnippetStyles } from "@rocky/ui/components/snippet-styles"
 import { cn } from "@rocky/ui/lib/utils"
 import {
   ArrowLeftIcon,
@@ -154,6 +156,7 @@ export function App({
   // The open vault's settings: the `[[` picker habit reaches the editor
   // through them (VaultSidebar reports them as they are read or changed).
   const [settings, setSettings] = useState<WorkspaceSettings>()
+  const [snippets, setSnippets] = useState<Snippet[]>([])
   const narrow = useMediaQuery("(max-width: 640px)")
   const [drawerOpen, setDrawerOpen] = useState(false)
   // Each panel's open note hands its save-now function through its own slot.
@@ -197,6 +200,27 @@ export function App({
   useEffect(() => {
     vaultFiles?.setClient(client ?? null)
   }, [vaultFiles, client])
+
+  // Snippet contents come from the open vault. Settings name the enabled
+  // files; changing a toggle filters the styles already read immediately,
+  // while this refresh also picks up files added or edited in the vault.
+  useEffect(() => {
+    let current = true
+    if (!client || !settings) {
+      setSnippets([])
+      return
+    }
+    void client.listSnippets().then(
+      (read) => current && setSnippets(read),
+      (cause: unknown) => {
+        if (current)
+          setNotice(`The vault's CSS snippets could not be read: ${String(cause)}`)
+      },
+    )
+    return () => {
+      current = false
+    }
+  }, [client, settings])
 
   /** The path of the note in the focused panel's active tab, "" when none.
    * Links are built as seen from that note (ADR-0021). */
@@ -434,6 +458,8 @@ export function App({
     setNotice(undefined)
     await flushSaves()
     if (!next) {
+      setSettings(undefined)
+      setSnippets([])
       setTrail({ notes: [], at: -1 })
       dispatch({ type: "closeAllTabs" })
       return
@@ -675,8 +701,14 @@ export function App({
     }
   }
 
+  const snippetStyleKey = snippets
+    .filter((snippet) => settings?.snippets.includes(snippet.name))
+    .map((snippet) => `${snippet.name}\0${snippet.css}`)
+    .join("\0")
+
   return (
     <div className="flex min-h-svh flex-col">
+      <SnippetStyles snippets={snippets} enabled={settings?.snippets ?? []} />
       <header className="flex items-center justify-between border-b px-4 py-2">
         <div className="flex items-center gap-2">
           <span className="font-heading text-sm font-medium">Rocky</span>
@@ -857,6 +889,7 @@ export function App({
                   linkPicker={linkPicker}
                   linkDropHost={linkDropHost}
                   doubleBracket={settings?.doubleBracket ?? false}
+                  styleKey={snippetStyleKey}
                   onView={reportView}
                   onSaved={refreshDependents}
                 />

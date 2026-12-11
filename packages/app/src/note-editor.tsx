@@ -83,6 +83,8 @@ export type NoteEditorProps = {
   linkDropHost?: LinkDropHost
   /** Typing `[[` opens the picker, the workspace's setting (ADR-0021). */
   doubleBracket?: boolean
+  /** Enabled snippet contents, changing when frame tokens need re-reading. */
+  styleKey?: string
   /** Reports the note's editor view and its path as it opens and closes,
    * for opening the picker from outside the note, such as the toolbar's
    * button, and for re-rendering dependents after a save (issue #68). */
@@ -115,6 +117,7 @@ export function NoteEditor({
   linkPicker,
   linkDropHost,
   doubleBracket,
+  styleKey,
   onView,
 }: NoteEditorProps) {
   const note = useRef<HTMLElement>(null)
@@ -173,6 +176,8 @@ export function NoteEditor({
   const [configured, setConfigured] = useState(false)
   const header = useProperties(properties, view)
   const displayTitle = header.read?.title ?? title
+  const noteClasses = cssClasses(header.read)
+  const noteClassKey = noteClasses.join(" ")
   // Read at edit time, like `onChange`.
   const readProperties = useRef(header.refresh)
   useEffect(() => {
@@ -202,7 +207,7 @@ export function NoteEditor({
     return () => {
       current = false
     }
-  }, [engine, theme])
+  }, [engine, theme, styleKey, noteClassKey])
 
   // The editor owns the text once it opens; a new `text` opens a new editor
   // (saving edits comes with vaults, M1). Its edits reach the side-by-side
@@ -305,6 +310,7 @@ export function NoteEditor({
       className={cn(
         "mx-auto flex w-full flex-col gap-4 px-6 py-4",
         sideBySide ? "max-w-6xl" : "max-w-3xl",
+        noteClasses,
       )}
     >
       <div className="flex items-center justify-between gap-4">
@@ -340,6 +346,23 @@ export function NoteEditor({
       </div>
     </article>
   )
+}
+
+/** The note classes declared by `cssclasses`: a string or a YAML list of
+ * strings. They live on the note article only while that note is mounted. */
+function cssClasses(read: NoteProperties | undefined): string[] {
+  const value = read?.properties.find(
+    (property) => property.key === "cssclasses",
+  )?.value
+  const declared = typeof value === "string" ? [value] : value
+  if (!Array.isArray(declared)) return []
+  return [
+    ...new Set(
+      declared.flatMap((item) =>
+        typeof item === "string" ? item.split(/\s+/).filter(Boolean) : [],
+      ),
+    ),
+  ]
 }
 
 type PropertiesState = {

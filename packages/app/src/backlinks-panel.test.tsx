@@ -26,6 +26,7 @@ const settings: WorkspaceSettings = {
   noteNameCollisions: "warn",
   linkTarget: "shortest",
   doubleBracket: false,
+  snippets: [],
 }
 
 function picks(): () => Promise<{ kind: "folder"; path: string }> {
@@ -74,6 +75,9 @@ function fakeClient(): Client {
       return settings
     },
     async writeSettings() {},
+    async listSnippets() {
+      return []
+    },
     async trashed() {
       return { system: false, entries: [] }
     },

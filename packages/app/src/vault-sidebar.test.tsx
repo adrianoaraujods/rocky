@@ -37,6 +37,7 @@ const settings: WorkspaceSettings = {
   noteNameCollisions: "warn",
   linkTarget: "shortest",
   doubleBracket: false,
+  snippets: [],
 }
 
 function picks(): () => Promise<VaultRef> {
@@ -72,6 +73,9 @@ function fakeClient(): Client {
       return settings
     },
     async writeSettings() {},
+    async listSnippets() {
+      return []
+    },
     async trashed() {
       return trashed
     },
@@ -187,6 +191,9 @@ function moveFakeClient(
       return settings
     },
     async writeSettings() {},
+    async listSnippets() {
+      return []
+    },
     async trashed() {
       return trashed
     },
@@ -268,6 +275,9 @@ function linkFakeClient(
       return settings
     },
     async writeSettings() {},
+    async listSnippets() {
+      return []
+    },
     async trashed() {
       return trashed
     },

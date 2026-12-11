@@ -40,6 +40,8 @@ export type VaultNoteProps = {
   linkDropHost?: LinkDropHost
   /** Typing `[[` opens the picker, the workspace's setting (ADR-0021). */
   doubleBracket?: boolean
+  /** Enabled snippet contents, changing when frame tokens need re-reading. */
+  styleKey?: string
   /** Reports the note's editor view as it opens and closes. */
   onView?: (view: EditorView | null, path: string) => void
   /** Called with the note's path after a save landed (issue #68). */
@@ -60,6 +62,7 @@ export function VaultNote({
   linkPicker,
   linkDropHost,
   doubleBracket,
+  styleKey,
   onView,
   onSaved,
 }: VaultNoteProps) {
@@ -129,6 +132,7 @@ export function VaultNote({
         linkPicker={linkPicker}
         linkDropHost={linkDropHost}
         doubleBracket={doubleBracket}
+        styleKey={styleKey}
         onView={onView}
       />
     </>

@@ -32,6 +32,7 @@ const settings: WorkspaceSettings = {
   noteNameCollisions: "warn",
   linkTarget: "shortest",
   doubleBracket: false,
+  snippets: [],
 }
 
 /** The headings each note has, as the vault's index sees them. */
@@ -74,6 +75,9 @@ function fakeClient(): Client {
       return settings
     },
     async writeSettings() {},
+    async listSnippets() {
+      return []
+    },
     async trashed() {
       return { system: false, entries: [] }
     },

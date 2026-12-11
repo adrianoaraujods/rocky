@@ -50,6 +50,7 @@ function fakeClient(): Client & { exports: number } {
     createChildNote: unused,
     readSettings: unused,
     writeSettings: unused,
+    listSnippets: unused,
     readProperties: unused,
     writeProperties: unused,
     trash: unused,

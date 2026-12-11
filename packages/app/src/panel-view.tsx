@@ -56,6 +56,8 @@ export type PanelViewProps = {
   linkDropHost?: LinkDropHost
   /** Typing `[[` opens the picker, the workspace's setting (ADR-0021). */
   doubleBracket?: boolean
+  /** Enabled snippet contents, changing when frame tokens need re-reading. */
+  styleKey?: string
   /** Reports the note's editor view and its path as it opens and closes. */
   onView?: (view: EditorView | null, path: string) => void
   /** Called with the note's path after a save landed (issue #68). */
@@ -83,6 +85,7 @@ export function PanelView({
   linkPicker,
   linkDropHost,
   doubleBracket,
+  styleKey,
   onView,
   onSaved,
 }: PanelViewProps) {
@@ -193,6 +196,7 @@ export function PanelView({
                 linkPicker={linkPicker}
                 linkDropHost={linkDropHost}
                 doubleBracket={doubleBracket}
+                styleKey={styleKey}
                 onView={onView}
               />
             )
@@ -208,6 +212,7 @@ export function PanelView({
               linkPicker={linkPicker}
               linkDropHost={linkDropHost}
               doubleBracket={doubleBracket}
+              styleKey={styleKey}
               onView={onView}
               onSaved={onSaved}
             />

@@ -2,6 +2,7 @@ import type {
   Client,
   LinkTargetStyle,
   NameCollisions,
+  Snippet,
   WorkspaceSettings,
 } from "@rocky/client"
 import { type ReactNode, useEffect, useState } from "react"
@@ -22,12 +23,17 @@ export function WorkspaceSettingsPanel({
   onSaved,
 }: WorkspaceSettingsPanelProps) {
   const [settings, setSettings] = useState<WorkspaceSettings>()
+  const [snippets, setSnippets] = useState<Snippet[]>([])
   const [error, setError] = useState<string>()
 
   useEffect(() => {
     let current = true
-    client.readSettings().then(
-      (read) => current && setSettings(read),
+    Promise.all([client.readSettings(), client.listSnippets()]).then(
+      ([read, available]) => {
+        if (!current) return
+        setSettings(read)
+        setSnippets(available)
+      },
       (cause) =>
         current && setError(`The settings could not be read: ${String(cause)}`),
     )
@@ -61,12 +67,20 @@ export function WorkspaceSettingsPanel({
           {error}
         </p>
       )}
-      {settings &&
-        SETTINGS.map((setting) => (
-          <div key={setting.key}>
-            {setting.render(settings, (changed) => void save(changed))}
-          </div>
-        ))}
+      {settings && (
+        <>
+          {SETTINGS.map((setting) => (
+            <div key={setting.key}>
+              {setting.render(settings, (changed) => void save(changed))}
+            </div>
+          ))}
+          <SnippetToggles
+            settings={settings}
+            snippets={snippets}
+            onChange={(changed) => void save(changed)}
+          />
+        </>
+      )}
     </div>
   )
 }
@@ -128,6 +142,46 @@ const SETTINGS: Setting[] = [
     ),
   },
 ]
+
+/** The vault's CSS files, each switched on or off in workspace settings. */
+function SnippetToggles({
+  settings,
+  snippets,
+  onChange,
+}: {
+  settings: WorkspaceSettings
+  snippets: Snippet[]
+  onChange: (settings: WorkspaceSettings) => void
+}) {
+  return (
+    <fieldset className="flex flex-col gap-1">
+      <legend className="text-muted-foreground pb-1 text-xs">CSS snippets</legend>
+      {snippets.length === 0 ? (
+        <p className="text-muted-foreground text-xs">
+          Add CSS files to .rocky/snippets/ to style this vault.
+        </p>
+      ) : (
+        snippets.map((snippet) => (
+          <label key={snippet.name} className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={settings.snippets.includes(snippet.name)}
+              onChange={(event) =>
+                onChange({
+                  ...settings,
+                  snippets: event.target.checked
+                    ? [...settings.snippets, snippet.name]
+                    : settings.snippets.filter((name) => name !== snippet.name),
+                })
+              }
+            />
+            {snippet.name}
+          </label>
+        ))
+      )}
+    </fieldset>
+  )
+}
 
 function Choice<T extends string>({
   legend,

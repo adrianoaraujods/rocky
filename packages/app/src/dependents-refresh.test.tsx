@@ -48,6 +48,7 @@ const settings: WorkspaceSettings = {
   noteNameCollisions: "warn",
   linkTarget: "shortest",
   doubleBracket: false,
+  snippets: [],
 }
 
 async function unused(): Promise<never> {
@@ -85,6 +86,9 @@ function fakeClient(): { client: Client; dependentReads: string[] } {
       return settings
     },
     async writeSettings() {},
+    async listSnippets() {
+      return []
+    },
     async trashed() {
       return { system: false, entries: [] }
     },

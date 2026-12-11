@@ -154,7 +154,7 @@ describe("vault CSS snippets and note classes", () => {
     const dialog = await screen.findByRole("dialog", {
       name: "Workspace settings",
     })
-    const toggle = within(dialog).getByLabel("accent.css")
+    const toggle = within(dialog).getByLabelText("accent.css")
     expect((toggle as HTMLInputElement).checked).toBe(true)
     await user.click(toggle)
     await waitFor(() =>
@@ -164,7 +164,7 @@ describe("vault CSS snippets and note classes", () => {
     )
     expect(saved.at(-1)?.snippets).toEqual([])
 
-    await user.click(within(dialog).getByLabel("accent.css"))
+    await user.click(within(dialog).getByLabelText("accent.css"))
     await waitFor(() =>
       expect(
         document.head.querySelector('style[data-rocky-snippet="accent.css"]'),
