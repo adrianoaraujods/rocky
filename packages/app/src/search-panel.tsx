@@ -21,16 +21,8 @@ export function SearchPanel({ client, onOpen }: SearchPanelProps) {
   const trimmed = query.trim()
 
   useEffect(() => {
-    if (!trimmed) {
-      setResults(undefined)
-      setLoading(false)
-      setError(undefined)
-      return
-    }
+    if (!trimmed) return
     let stale = false
-    setResults(undefined)
-    setLoading(true)
-    setError(undefined)
     client.search(trimmed).then(
       (found) => {
         if (stale) return
@@ -49,6 +41,13 @@ export function SearchPanel({ client, onOpen }: SearchPanelProps) {
     }
   }, [client, trimmed])
 
+  function changeQuery(next: string) {
+    setQuery(next)
+    setResults(undefined)
+    setError(undefined)
+    setLoading(Boolean(next.trim()))
+  }
+
   return (
     <section
       aria-label="Search"
@@ -60,7 +59,7 @@ export function SearchPanel({ client, onOpen }: SearchPanelProps) {
           aria-label="Search notes"
           placeholder="Search notes…"
           value={query}
-          onChange={(event) => setQuery(event.target.value)}
+          onChange={(event) => changeQuery(event.target.value)}
           className="border-input bg-background focus-visible:ring-ring/50 w-full rounded-md border px-2 py-1 outline-none focus-visible:ring-2"
         />
       </div>
@@ -70,7 +69,9 @@ export function SearchPanel({ client, onOpen }: SearchPanelProps) {
             Search the content of every note.
           </p>
         )}
-        {loading && <p className="text-muted-foreground px-2 py-1">Searching…</p>}
+        {loading && (
+          <p className="text-muted-foreground px-2 py-1">Searching…</p>
+        )}
         {error && (
           <p role="alert" className="text-destructive px-2 py-1">
             {error}
@@ -91,7 +92,9 @@ export function SearchPanel({ client, onOpen }: SearchPanelProps) {
                   onClick={() => onOpen(result.path)}
                   className="hover:bg-muted/50 block w-full rounded-md px-2 py-1 text-left"
                 >
-                  <span className="block font-medium">{noteNameOf(result.path)}</span>
+                  <span className="block font-medium">
+                    {noteNameOf(result.path)}
+                  </span>
                   <span className="text-muted-foreground block truncate text-xs">
                     {result.path}
                   </span>
@@ -100,7 +103,9 @@ export function SearchPanel({ client, onOpen }: SearchPanelProps) {
                       <span className="text-muted-foreground mr-1 text-xs">
                         Line {match.line}
                       </span>
-                      <span className="block break-words text-xs">{match.context}</span>
+                      <span className="block break-words text-xs">
+                        {match.context}
+                      </span>
                     </span>
                   ))}
                 </button>

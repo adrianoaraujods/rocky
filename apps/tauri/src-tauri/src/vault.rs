@@ -315,10 +315,7 @@ pub async fn note_headings(
 /// Searches every note's content for `query`, case-insensitively (issue
 /// #71). Matching notes carry each matching line as context.
 #[tauri::command]
-pub async fn search(
-    open: tauri::State<'_, OpenVault>,
-    query: String,
-) -> Result<Vec<SearchResult>> {
+pub async fn search(open: tauri::State<'_, OpenVault>, query: String) -> Result<Vec<SearchResult>> {
     let vault = open.0.lock().await;
     Ok(opened(&vault)?.search(&query).await?)
 }

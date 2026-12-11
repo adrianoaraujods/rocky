@@ -1,4 +1,9 @@
-import { FolderTreeIcon, HeadingIcon, Link2Icon, SearchIcon } from "lucide-react"
+import {
+  FolderTreeIcon,
+  HeadingIcon,
+  Link2Icon,
+  SearchIcon,
+} from "lucide-react"
 
 import type { OpenedNote } from "./vault-sidebar.tsx"
 

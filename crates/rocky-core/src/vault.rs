@@ -990,7 +990,10 @@ impl<S: Storage> Vault<S> {
         for note in notes {
             let matches = search_note(&self.read_note(&note).await?, &query);
             if !matches.is_empty() {
-                results.push(SearchResult { path: note, matches });
+                results.push(SearchResult {
+                    path: note,
+                    matches,
+                });
             }
         }
         Ok(results)

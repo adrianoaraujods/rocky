@@ -283,13 +283,14 @@ async fn removing_a_clone_over_http_edits_parents_without_trashing_the_note() {
 async fn search_returns_matching_notes_with_context() {
     let mut server = Server::signed_in(&[
         ("Ideas.typ", "nothing relevant\n"),
-        ("Work/Plan.typ", "= Plan\nFirst milestone\nThe MILESTONE ships Friday\n"),
+        (
+            "Work/Plan.typ",
+            "= Plan\nFirst milestone\nThe MILESTONE ships Friday\n",
+        ),
     ])
     .await;
 
-    let found = server
-        .call("search", json!({ "query": "milestone" }))
-        .await;
+    let found = server.call("search", json!({ "query": "milestone" })).await;
 
     assert_eq!(found.status, StatusCode::OK);
     assert_eq!(

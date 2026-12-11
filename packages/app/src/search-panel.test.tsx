@@ -62,11 +62,13 @@ function fakeClient(): Client {
       const needle = query.trim().toLowerCase()
       if (!needle) return []
       return Object.entries(open).flatMap(([path, text]) => {
-        const matches = text.split("\n").flatMap((context, index) =>
-          context.toLowerCase().includes(needle)
-            ? [{ line: index + 1, context }]
-            : [],
-        )
+        const matches = text
+          .split("\n")
+          .flatMap((context, index) =>
+            context.toLowerCase().includes(needle)
+              ? [{ line: index + 1, context }]
+              : [],
+          )
         return matches.length > 0 ? [{ path, matches }] : []
       })
     },
