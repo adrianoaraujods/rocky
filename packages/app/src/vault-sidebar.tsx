@@ -320,6 +320,16 @@ export function VaultSidebar({
     }
   }
 
+  /** Opens a non-note file in its system application (issue #78). */
+  async function openFile(node: TreeNode) {
+    try {
+      await client.openFile?.(node.path)
+      setError(undefined)
+    } catch (cause) {
+      setError(`${displayName(node)} could not be opened: ${String(cause)}`)
+    }
+  }
+
   /** Applies the name typed for `draft`; throws when it is refused. */
   async function submit(target: Draft, name: string) {
     switch (target.action) {
@@ -510,6 +520,9 @@ export function VaultSidebar({
             field={field}
             onDraft={setDraft}
             onOpenNote={openNote}
+            onOpenFile={
+              client.openFile ? (node) => void openFile(node) : undefined
+            }
             onTrash={(node) => void trash(node)}
             onMove={(path, folder) => void moveNode(path, folder)}
             dragging={dragging}
@@ -569,6 +582,8 @@ type TreeListProps = {
   field: (draft: Draft) => ReactNode
   onDraft: (draft: Draft) => void
   onOpenNote: (node: TreeNode) => void
+  /** Opens a non-note file where the transport has a system application. */
+  onOpenFile: ((node: TreeNode) => void) | undefined
   onTrash: (node: TreeNode) => void
   /** Moves the entry at `path` into the folder `folder`. */
   onMove: (path: string, folder: string) => void
@@ -590,6 +605,7 @@ function TreeList({
   field,
   onDraft,
   onOpenNote,
+  onOpenFile,
   onTrash,
   onMove,
   dragging,
@@ -668,14 +684,20 @@ function TreeList({
                     : ""
                 }`}
               >
-                {node.kind === "note" || node.folderNote ? (
+                {node.kind === "note" ||
+                node.folderNote ||
+                (node.kind === "file" && onOpenFile) ? (
                   <button
                     type="button"
                     className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1 text-left"
-                    onClick={() => onOpenNote(node)}
+                    onClick={() =>
+                      node.kind === "file" ? onOpenFile?.(node) : onOpenNote(node)
+                    }
                   >
                     {node.kind === "folder" ? (
                       <FolderIcon className="size-4 shrink-0" aria-hidden />
+                    ) : node.kind === "file" ? (
+                      <FileIcon className="size-4 shrink-0" aria-hidden />
                     ) : (
                       <FileTextIcon className="size-4 shrink-0" aria-hidden />
                     )}
@@ -774,6 +796,7 @@ function TreeList({
                     field={field}
                     onDraft={onDraft}
                     onOpenNote={onOpenNote}
+                    onOpenFile={onOpenFile}
                     onTrash={onTrash}
                     onMove={onMove}
                     dragging={dragging}
