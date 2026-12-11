@@ -36,6 +36,8 @@ pub struct Settings {
     pub link_target: LinkTargetStyle,
     /// Typing `[[` opens the link picker, as an Obsidian habit (ADR-0021).
     pub double_bracket: bool,
+    /// Names of the enabled CSS files in `.rocky/snippets/` (issue #72).
+    pub snippets: Vec<String>,
     /// Keys this version of Rocky does not know, kept as they were.
     #[serde(flatten)]
     pub other: Map<String, Value>,
@@ -74,6 +76,7 @@ impl Default for Settings {
             note_name_collisions: NameCollisions::Warn,
             link_target: LinkTargetStyle::default(),
             double_bracket: false,
+            snippets: Vec::new(),
             other: Map::new(),
         }
     }
@@ -91,6 +94,7 @@ impl<'de> Deserialize<'de> for Settings {
         );
         take(&mut map, "linkTarget", &mut settings.link_target);
         take(&mut map, "doubleBracket", &mut settings.double_bracket);
+        take(&mut map, "snippets", &mut settings.snippets);
         settings.other = map;
         Ok(settings)
     }

@@ -77,6 +77,7 @@ async_test! {
                 "noteNameCollisions": "warn",
                 "linkTarget": "shortest",
                 "doubleBracket": false,
+                "snippets": [],
                 "futureSetting": { "on": true },
             })
         );

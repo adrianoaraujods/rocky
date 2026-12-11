@@ -33,6 +33,7 @@ mod name;
 mod path;
 mod properties;
 mod settings;
+mod snippets;
 mod storage;
 mod trash;
 mod tree;
@@ -51,6 +52,7 @@ pub use properties::{
     NoteHeader, Properties, PropertiesError, RESERVED_PROPERTIES, Value, is_reserved,
 };
 pub use settings::{LinkTargetStyle, NameCollisions, Settings};
+pub use snippets::Snippet;
 pub use storage::{DirEntry, EntryKind, Stat, Storage, Watch};
 pub use trash::TrashEntry;
 pub use tree::{NodeKind, TreeNode};

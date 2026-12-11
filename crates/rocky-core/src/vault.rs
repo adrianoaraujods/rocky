@@ -102,6 +102,11 @@ impl<S: Storage> Vault<S> {
         &self.settings
     }
 
+    /// The CSS files in `.rocky/snippets/`, sorted by name (issue #72).
+    pub async fn list_snippets(&self) -> Result<Vec<crate::Snippet>> {
+        crate::snippets::list(&self.storage).await
+    }
+
     /// Saves `settings` as the workspace settings in `.rocky/settings.json`
     /// and applies them: changed ignore patterns rebuild the index.
     pub async fn write_settings(&mut self, settings: Settings) -> Result<()> {
