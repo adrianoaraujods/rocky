@@ -16,7 +16,9 @@ test("the web tree hides non-note files but keeps their folders and index entrie
   await openBrowserVault(page)
 
   const tree = sidebar(page)
-  await expect(tree.getByRole("button", { name: "Ideas", exact: true })).toBeVisible()
+  await expect(
+    tree.getByRole("button", { name: "Ideas", exact: true }),
+  ).toBeVisible()
   // The folder holds only a non-note file, but the disk hierarchy stays visible.
   await expect(tree.getByText("Assets", { exact: true })).toBeVisible()
   await expect(tree.getByText("report.pdf", { exact: true })).toHaveCount(0)

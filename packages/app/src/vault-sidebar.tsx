@@ -697,7 +697,9 @@ function TreeList({
                     type="button"
                     className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1 text-left"
                     onClick={() =>
-                      node.kind === "file" ? onOpenFile?.(node) : onOpenNote(node)
+                      node.kind === "file"
+                        ? onOpenFile?.(node)
+                        : onOpenNote(node)
                     }
                   >
                     {node.kind === "folder" ? (
