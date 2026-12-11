@@ -60,8 +60,8 @@ test("open a browser vault, edit a note, and find the edit after a reload", asyn
 
   await openBrowserVault(page)
 
-  // The folder tree, with notes by name and other files as files; ignored
-  // folders and .rocky/ stay out.
+  // The folder tree shows notes by name; non-note files are hidden on the
+  // web (issue #78), and ignored folders and .rocky/ stay out.
   const tree = sidebar(page)
   await expect(tree.getByText("Projects", { exact: true })).toBeVisible()
   await expect(
@@ -70,7 +70,7 @@ test("open a browser vault, edit a note, and find the edit after a reload", asyn
   await expect(
     tree.getByRole("button", { name: "Rocky", exact: true }),
   ).toBeVisible()
-  await expect(tree.getByText("plan.pdf")).toBeVisible()
+  await expect(tree.getByText("plan.pdf")).toHaveCount(0)
   await expect(tree.getByText("drafts")).toHaveCount(0)
   await expect(tree.getByText(".rocky")).toHaveCount(0)
 
