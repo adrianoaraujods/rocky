@@ -1,7 +1,11 @@
-import { expect, test } from "@playwright/test"
 import { readFileSync } from "node:fs"
 
-import { password, vaultFile } from "./server.ts"
+import {
+  openBrowserVault,
+  seedBrowserVault,
+} from "../../web/e2e/browser-vault.ts"
+import { expect, test } from "../../web/e2e/fixtures.ts"
+import { password, seed, vaultFile } from "./server.ts"
 
 // The first compile loads the engine's WASM and fonts in a worker.
 test.setTimeout(120_000)
@@ -11,6 +15,7 @@ test("sign in, open a note, edit it, and find the edit after a reload", async ({
   browserName,
 }) => {
   const name = browserName === "firefox" ? "firefox" : "chromium"
+  await seedBrowserVault(page, seed)
   await page.goto("/")
 
   // Signed out: the sign-in screen, and a wrong password is refused.
@@ -43,7 +48,7 @@ test("sign in, open a note, edit it, and find the edit after a reload", async ({
 
   // The session cookie keeps the browser signed in across a reload.
   await page.reload()
-  await page.getByRole("button", { name: "Open server vault" }).click()
+  await openBrowserVault(page)
   await tree.getByText("Journeys", { exact: true }).click()
   await tree.getByRole("button", { name, exact: true }).click()
   const reopened = page.getByRole("article", { name, exact: true })

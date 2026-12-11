@@ -56,16 +56,18 @@ test("CSS snippets toggle live and cssclasses follow the visible note", async ({
   )
   // The unlayered snippet follows every app stylesheet, so no !important is
   // needed to beat Tailwind's layered body rule.
-  expect(
-    await injected.evaluate((style) =>
-      [...document.head.querySelectorAll('link[rel="stylesheet"]')].every(
-        (app) =>
-          (app.compareDocumentPosition(style) &
-            Node.DOCUMENT_POSITION_FOLLOWING) !==
-          0,
+  await expect
+    .poll(() =>
+      injected.evaluate((style) =>
+        [...document.head.querySelectorAll('link[rel="stylesheet"]')].every(
+          (app) =>
+            (app.compareDocumentPosition(style) &
+              Node.DOCUMENT_POSITION_FOLLOWING) !==
+            0,
+        ),
       ),
-    ),
-  ).toBe(true)
+    )
+    .toBe(true)
   await expect
     .poll(async () =>
       JSON.parse(
