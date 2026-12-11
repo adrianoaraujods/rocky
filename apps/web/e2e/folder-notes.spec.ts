@@ -83,6 +83,16 @@ test("a child of a plain note turns it into a folder note", async ({
   await expect(
     page.getByRole("article", { name: "Garden", exact: true }),
   ).toBeVisible()
+
+  // The already-open parent tab follows the move to Ideas/Ideas.typ.
+  await page.getByRole("tab", { name: "Ideas", exact: true }).click()
+  await showSource(page)
+  await expect(
+    page
+      .getByRole("article", { name: "Ideas", exact: true })
+      .getByRole("textbox", { name: "Ideas source" }),
+  ).toContainText("Typed before the move.")
+
   expect(await readBrowserVault(page, "Ideas/Garden.typ")).toBe("")
   expect(await readBrowserVault(page, "Ideas.typ")).toBeNull()
   expect(await readBrowserVault(page, "Ideas/Ideas.typ")).toContain(

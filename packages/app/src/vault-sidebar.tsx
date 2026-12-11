@@ -344,7 +344,8 @@ export function VaultSidebar({
       case "child": {
         // The parent may move (`X.typ` to `X/X.typ`): save its edits first.
         await onBeforeRename?.()
-        const { path } = await client.createChildNote(target.parent, name)
+        const { path, parent } = await client.createChildNote(target.parent, name)
+        if (parent !== target.parent) onRenamed?.(target.parent, parent)
         onOpenNote({ path, name, text: "" })
         break
       }
