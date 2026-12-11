@@ -11,8 +11,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use rocky_core::{
-    ChildNote, FolderStorage, Heading, ResolvedLink, Settings, TrashEntry, TreeNode, Vault,
-    VaultPath,
+    ChildNote, FolderStorage, Heading, ResolvedLink, SearchResult, Settings, TrashEntry, TreeNode,
+    Vault, VaultPath,
 };
 use serde::{Deserialize, Serialize};
 use tauri::Emitter as _;
@@ -310,6 +310,17 @@ pub async fn note_headings(
 ) -> Result<Vec<Heading>> {
     let vault = open.0.lock().await;
     Ok(opened(&vault)?.note_headings(&VaultPath::new(&path)?))
+}
+
+/// Searches every note's content for `query`, case-insensitively (issue
+/// #71). Matching notes carry each matching line as context.
+#[tauri::command]
+pub async fn search(
+    open: tauri::State<'_, OpenVault>,
+    query: String,
+) -> Result<Vec<SearchResult>> {
+    let vault = open.0.lock().await;
+    Ok(opened(&vault)?.search(&query).await?)
 }
 
 /// The notes that link to the note at `path`, sorted by path (issue #65):
