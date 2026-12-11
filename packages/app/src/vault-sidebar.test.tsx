@@ -12,6 +12,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, describe, expect, it } from "vitest"
@@ -305,6 +306,125 @@ function linkFakeClient(
     dispose() {},
   }
 }
+
+/** A home note plus a clone of it under a plain note (issue #69). */
+function cloneFakeClient(calls: {
+  removed: { path: string; parent: string }[]
+  trashed: string[]
+}): Client {
+  const base = fakeClient()
+  let removed = false
+  let trashed = false
+  const home: TreeNode = {
+    name: "Shared.typ",
+    path: "Shared.typ",
+    kind: "note",
+    children: [],
+  }
+  return {
+    ...base,
+    async tree() {
+      return {
+        name: "",
+        path: "",
+        kind: "folder",
+        children: trashed
+          ? []
+          : [
+              home,
+              {
+                name: "Plain.typ",
+                path: "Plain.typ",
+                kind: "note",
+                children: removed
+                  ? []
+                  : [
+                      {
+                        ...home,
+                        clone: true,
+                        cloneParent: "Plain.typ",
+                      },
+                    ],
+              },
+            ],
+      }
+    },
+    async removeClone(path, parent) {
+      calls.removed.push({ path, parent })
+      removed = true
+    },
+    async trash(path) {
+      calls.trashed.push(path)
+      trashed = true
+    },
+  }
+}
+
+describe("Clones in the tree", () => {
+  it("marks a clone and removes only that position, never the file", async () => {
+    const calls = {
+      removed: [] as { path: string; parent: string }[],
+      trashed: [] as string[],
+    }
+    const user = userEvent.setup()
+    render(<App client={cloneFakeClient(calls)} pickVault={picks()} />)
+    await openVault(user)
+
+    const positions = document.querySelectorAll('[data-path="Shared.typ"]')
+    expect(positions).toHaveLength(2)
+    const [home, clone] = positions
+    expect(within(home as HTMLElement).queryByText("Clone")).toBeNull()
+    expect(within(clone as HTMLElement).getByText("Clone")).toBeTruthy()
+    expect(
+      within(clone as HTMLElement).queryByRole("button", {
+        name: "Delete Shared",
+      }),
+    ).toBeNull()
+
+    await user.click(
+      within(clone as HTMLElement).getByRole("button", {
+        name: "Remove clone Shared",
+      }),
+    )
+
+    await waitFor(() =>
+      expect(calls.removed).toEqual([
+        { path: "Shared.typ", parent: "Plain.typ" },
+      ]),
+    )
+    expect(calls.trashed).toEqual([])
+    await waitFor(() =>
+      expect(document.querySelectorAll('[data-path="Shared.typ"]')).toHaveLength(
+        1,
+      ),
+    )
+  })
+
+  it("still deletes the file from its home position", async () => {
+    const calls = {
+      removed: [] as { path: string; parent: string }[],
+      trashed: [] as string[],
+    }
+    const user = userEvent.setup()
+    render(<App client={cloneFakeClient(calls)} pickVault={picks()} />)
+    await openVault(user)
+
+    const home = document.querySelector('[data-path="Shared.typ"]')
+    await user.click(
+      within(home as HTMLElement).getByRole("button", {
+        name: "Delete Shared",
+      }),
+    )
+
+    await waitFor(() => expect(calls.trashed).toEqual(["Shared.typ"]))
+    expect(calls.removed).toEqual([])
+    await waitFor(() =>
+      expect(document.querySelectorAll('[data-path="Shared.typ"]')).toHaveLength(
+        0,
+      ),
+    )
+  })
+})
 
 describe("Trash and settings open as dialogs", () => {
   it("opens the Trash as a dialog, and closing it returns to the vault", async () => {
