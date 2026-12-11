@@ -439,6 +439,69 @@ describe("Clones in the tree", () => {
   })
 })
 
+/** A vault with a note, a root file and a folder containing only a file. */
+function nonNoteFileFakeClient(openFile?: Client["openFile"]): Client {
+  const base = fakeClient()
+  return {
+    ...base,
+    async tree() {
+      return {
+        name: "",
+        path: "",
+        kind: "folder",
+        children: [
+          {
+            name: "Ideas.typ",
+            path: "Ideas.typ",
+            kind: "note",
+            children: [],
+          },
+          {
+            name: "report.pdf",
+            path: "report.pdf",
+            kind: "file",
+            children: [],
+          },
+          {
+            name: "Assets",
+            path: "Assets",
+            kind: "folder",
+            children: [
+              {
+                name: "photo.png",
+                path: "Assets/photo.png",
+                kind: "file",
+                children: [],
+              },
+            ],
+          },
+        ],
+      }
+    },
+    ...(openFile ? { openFile } : {}),
+  }
+}
+
+describe("Non-note files in the tree (issue #78)", () => {
+  it("opens a desktop file in its system app through the client", async () => {
+    const opened: string[] = []
+    const user = userEvent.setup()
+    render(
+      <App
+        client={nonNoteFileFakeClient(async (path) => {
+          opened.push(path)
+        })}
+        pickVault={picks()}
+      />,
+    )
+    await openVault(user)
+
+    await user.click(screen.getByRole("button", { name: "report.pdf" }))
+
+    expect(opened).toEqual(["report.pdf"])
+  })
+})
+
 describe("Trash and settings open as dialogs", () => {
   it("opens the Trash as a dialog, and closing it returns to the vault", async () => {
     const user = userEvent.setup()
