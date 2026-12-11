@@ -63,15 +63,16 @@ async_test! {
         );
         let mut vault = vault.await.unwrap();
 
-        let projects = find(&vault.tree(), &path("Projects"));
+        let tree = vault.tree();
+        let projects = find(&tree, &path("Projects"));
         assert_eq!(projects.folder_note, Some(path("Projects/Projects.fake")));
         assert_eq!(projects.kind, NodeKind::Folder);
         assert_eq!(
-            find(&vault.tree(), &path("Plan#2.fake")).name_problem,
+            find(&tree, &path("Plan#2.fake")).name_problem,
             Some(NameProblem::Forbidden('#'))
         );
         assert_eq!(
-            find(&vault.tree(), &path("Projects/Rocky.typ")).same_name,
+            find(&tree, &path("Projects/Rocky.typ")).same_name,
             [path("Other/Rocky.fake")]
         );
         assert_eq!(vault.document_type(&path("Projects/Projects.fake")), Some(&fake));
@@ -79,9 +80,11 @@ async_test! {
 
         let created = vault.create_note(&path("Projects"), "Garden").await.unwrap();
         assert_eq!(created, path("Projects/Garden.fake"));
+        assert_eq!(vault.document_type(&created), Some(&fake));
 
         let renamed = vault.rename(&path("Projects/Rocky.typ"), "Stone").await.unwrap();
         assert_eq!(renamed, path("Projects/Stone.typ"));
+        assert_eq!(vault.document_type(&renamed), Some(&typst));
 
         let child = vault
             .create_child_note(&path("Plain.fake"), "Child")
@@ -89,10 +92,27 @@ async_test! {
             .unwrap();
         assert_eq!(child.parent, path("Plain/Plain.fake"));
         assert_eq!(child.path, path("Plain/Child.fake"));
+        let tree = vault.tree();
         assert_eq!(
-            find(&vault.tree(), &path("Plain")).folder_note,
+            find(&tree, &path("Plain")).folder_note,
             Some(path("Plain/Plain.fake"))
         );
         assert_eq!(vault.title(&child.parent).await.unwrap(), "Plain");
+    }
+
+    async fn a_folder_note_can_use_a_nondefault_note_type() {
+        let mut document_types = DocumentTypes::default();
+        document_types.register_note_type(DocumentType::new("fake"), ".fake");
+        let vault = Vault::open_with_document_types(
+            storage(&[("Projects/Projects.fake", "= Projects")]),
+            document_types,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(
+            find(&vault.tree(), &path("Projects")).folder_note,
+            Some(path("Projects/Projects.fake"))
+        );
     }
 }

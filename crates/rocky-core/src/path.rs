@@ -2,7 +2,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Error, Result};
+use crate::{DocumentTypes, Error, Result};
 
 /// A file or folder inside a vault: `/`-separated and relative to the vault
 /// root, which is the empty path. It never has a leading or trailing slash,
@@ -88,10 +88,10 @@ impl VaultPath {
             || (self.0.starts_with(&other.0) && self.0.as_bytes().get(other.0.len()) == Some(&b'/'))
     }
 
-    /// Whether this is a note's path: a `.typ` file.
+    /// Whether this path matches a built-in note document type. A vault with
+    /// a custom [`DocumentTypes`] lookup uses that lookup instead.
     pub fn is_note(&self) -> bool {
-        let name = self.name();
-        name.len() > ".typ".len() && name.ends_with(".typ")
+        DocumentTypes::default().document_type(self).is_some()
     }
 }
 
