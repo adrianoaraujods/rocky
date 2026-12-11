@@ -290,6 +290,53 @@ describe("file requests", () => {
   })
 })
 
+describe("invalidate", () => {
+  const importing = {
+    path: "notes/uses-lib.typ",
+    text: '#import "/templates/lib.typ": greet\n\n#greet("Rocky")\n',
+    width: 600,
+  }
+
+  it("makes the next compile ask for a file again", async () => {
+    const asked: string[] = []
+    const rocky = engine({
+      readFile: async (request) => {
+        if (request.kind === "source") asked.push(request.path)
+        return new TextEncoder().encode("#let greet(name) = [Hello, #name!]\n")
+      },
+    })
+
+    await rocky.compile(importing)
+    expect(asked).toEqual(["/templates/lib.typ"])
+
+    await rocky.invalidate(["/templates/lib.typ"])
+
+    await rocky.compile(importing)
+    // The engine dropped its cached copy, so it asked for the file again
+    // instead of rendering from the one it already held.
+    expect(asked).toEqual(["/templates/lib.typ", "/templates/lib.typ"])
+  })
+
+  it("makes the next compile report a file that is now gone", async () => {
+    let present = true
+    const rocky = engine({
+      readFile: async (request) =>
+        request.kind === "source" && present
+          ? new TextEncoder().encode("#let greet(name) = [Hello, #name!]\n")
+          : null,
+    })
+
+    await rocky.compile(importing)
+    await rocky.invalidate(["/templates/lib.typ"])
+    present = false
+
+    const result = await rocky.compile(importing)
+    // With the cached copy gone and the host answering null, the compile
+    // fails on the missing import rather than rendering stale content.
+    expect(result.diagnostics.map((d) => d.severity)).toContain("error")
+  })
+})
+
 describe("font requests", () => {
   // The engine starts without the code font, as a desktop shell's engine
   // starts without the system's fonts.

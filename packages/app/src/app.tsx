@@ -52,6 +52,7 @@ import {
 import { PanelView } from "./panel-view.tsx"
 import { systemTheme, type Theme, useTheme } from "./theme.ts"
 import { ToolSidebar } from "./tool-sidebar.tsx"
+import { type VaultFileReader } from "./vault-files.ts"
 import { useMediaQuery } from "./use-media-query.ts"
 import { type OpenedNote, VaultSidebar } from "./vault-sidebar.tsx"
 import type { SidebarActions } from "./vault-sidebar.tsx"
@@ -81,6 +82,12 @@ export type AppProps = {
    * where a folder can be picked but browser storage stays on offer).
    */
   offerBrowserVault?: boolean
+  /**
+   * The engine's file reader backed by the open vault (issue #68): a
+   * `vaultFileReader()` holder. `App` points it at `client` as the client
+   * changes, so engine source and file requests read the vault's files.
+   */
+  vaultFiles?: VaultFileReader
 }
 
 /** The history without the notes at or under the trashed `path`. */
@@ -116,6 +123,7 @@ export function App({
   pickVault,
   pickVaultLabel,
   offerBrowserVault,
+  vaultFiles,
 }: AppProps) {
   const { theme, toggleTheme } = useTheme(initialTheme)
   const [layoutState, setLayoutState] = useState(initialLayout)
@@ -168,6 +176,13 @@ export function App({
   useEffect(() => {
     clientRef.current = client
   }, [client])
+
+  // The engine's file reader follows the open vault (issue #68): it is a
+  // holder the shells created before the engine, so App only points it at
+  // the current client — and back at nothing when none is open.
+  useEffect(() => {
+    vaultFiles?.setClient(client ?? null)
+  }, [vaultFiles, client])
 
   /** The path of the note in the focused panel's active tab, "" when none.
    * Links are built as seen from that note (ADR-0021). */

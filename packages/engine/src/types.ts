@@ -180,6 +180,13 @@ export type Engine = {
   hover(at: NotePosition & { side: -1 | 1 }): Promise<HoverDoc | null>
   /** Changes the theme or line height. Later compiles use it. */
   configure(config: Partial<EngineConfig>): Promise<void>
+  /**
+   * Forgets the vault files at these vault-root paths (the paths of
+   * `FileRequest`, such as `/folder/x.typ`), so the next compile asks the
+   * host for them again. Call it when a file a note imports or embeds has
+   * changed on disk (issue #68).
+   */
+  invalidate(paths: string[]): Promise<void>
   /** Stops the worker. Pending calls reject. */
   dispose(): void
 }

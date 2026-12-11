@@ -39,6 +39,7 @@ export type Calls = {
   hover: { args: NotePosition & { side: -1 | 1 }; result: HoverDoc | null }
   configure: { args: Partial<EngineConfig>; result: undefined }
   provide: { args: ProvidedFile[]; result: undefined }
+  invalidate: { args: string[]; result: undefined }
 }
 
 export type Method = keyof Calls

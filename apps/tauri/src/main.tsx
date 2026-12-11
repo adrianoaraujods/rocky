@@ -1,6 +1,6 @@
 import "@rocky/ui/globals.css"
 
-import { App } from "@rocky/app"
+import { App, vaultFileReader } from "@rocky/app"
 import { createTauriClient, pickFolderVault } from "@rocky/client/tauri"
 import { createPackageReader } from "@rocky/engine"
 import { browserPackageCache, createWebEngine } from "@rocky/engine/web"
@@ -14,9 +14,12 @@ if (!root) throw new Error("#root element is missing from index.html")
 
 // The Typst engine runs as WASM in a Web Worker inside the webview, as on the
 // web (ADR-0015). It asks this shell for what a note needs: `@preview`
-// packages come from Typst Universe, and font families the bundled fonts
-// lack come from the system's fonts. Vault files arrive with vaults (M1).
+// packages come from Typst Universe, font families the bundled fonts lack
+// come from the system's fonts, and vault files (`#import`, `#include`,
+// `#image`) are answered from the open vault through the `vaultFileReader`
+// holder below (issue #68), which `App` points at the client as it changes.
 const readPackage = createPackageReader({ cache: browserPackageCache() })
+const vaultFiles = vaultFileReader()
 const webEngine = createWebEngine({
   readFile: async (request) => {
     switch (request.kind) {
@@ -24,6 +27,9 @@ const webEngine = createWebEngine({
         return readPackage(request.spec)
       case "font":
         return readSystemFontFamily(request.family)
+      case "source":
+      case "file":
+        return vaultFiles.read(request)
       default:
         return null
     }
@@ -44,7 +50,12 @@ const client = createTauriClient()
 
 createRoot(root).render(
   <StrictMode>
-    <App engine={engine} client={client} pickVault={pickFolderVault} />
+    <App
+      engine={engine}
+      client={client}
+      pickVault={pickFolderVault}
+      vaultFiles={vaultFiles}
+    />
   </StrictMode>,
 )
 

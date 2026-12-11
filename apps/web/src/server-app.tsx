@@ -1,4 +1,4 @@
-import { App, SignIn } from "@rocky/app"
+import { App, SignIn, type VaultFileReader } from "@rocky/app"
 import type { VaultRef } from "@rocky/client"
 import { createHttpClient, isSignedIn, signIn } from "@rocky/client/http"
 import type { Engine } from "@rocky/engine"
@@ -11,7 +11,13 @@ type Session = "checking" | "signed-out" | "signed-in"
  * app on the server's vault over the HTTP transport (ADR-0019). The sign-in
  * screen comes back when the session ends.
  */
-export function ServerApp({ engine }: { engine: Engine }) {
+export function ServerApp({
+  engine,
+  vaultFiles,
+}: {
+  engine: Engine
+  vaultFiles: VaultFileReader
+}) {
   const [session, setSession] = useState<Session>("checking")
   const [client] = useState(() =>
     createHttpClient({ onSignedOut: () => setSession("signed-out") }),
@@ -48,6 +54,7 @@ export function ServerApp({ engine }: { engine: Engine }) {
           client={client}
           pickVault={serverVault}
           pickVaultLabel="Open server vault"
+          vaultFiles={vaultFiles}
         />
       )
   }

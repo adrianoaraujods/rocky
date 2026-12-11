@@ -65,6 +65,7 @@ function fakeEngine(answers: Answers = {}): Engine & { completions: number } {
     },
     hover: () => Promise.resolve(null),
     configure: () => Promise.resolve(),
+    invalidate: () => Promise.resolve(),
     dispose() {},
   }
   return engine
