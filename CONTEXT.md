@@ -11,11 +11,11 @@ A root directory opened in Rocky. The folder tree on disk IS the hierarchy. A va
 _Avoid_: Workspace, project, database
 
 **Note**:
-A single piece of authored content: one Typst file (`.typ`) inside the vault. Its identity is its name.
+A single piece of authored content: one file of a note document type inside the vault, such as a Typst file (`.typ`). Its identity is its name. Notes of different document types can live in the same vault and link to each other.
 _Avoid_: Node, document, entry
 
 **Note name**:
-The identifier of a note, equal to its filename minus `.typ`. Uniqueness across the vault is a workspace setting (default: warn on collision). A note name may not contain `#` (it separates a heading in a link target) or the characters Windows forbids (`\ : * ? " < > |`). Rocky refuses to create or rename a note with them and warns about existing files that have them.
+The identifier of a note, equal to its filename minus its extension. Notes of different document types share one name space, so `Ideas.typ` and `Ideas.md` have the same name. Uniqueness across the vault is a workspace setting (default: warn on collision). A note name may not contain `#` (it separates a heading in a link target) or the characters Windows forbids (`\ : * ? " < > |`). Rocky refuses to create or rename a note with them and warns about existing files that have them.
 _Avoid_: Title (a title is display text), slug
 
 **Home**:
@@ -31,16 +31,56 @@ The app's view of the vault: the real folder tree with clone edges injected as e
 _Avoid_: Virtual tree
 
 **Vault index**:
-A derived, rebuildable catalog in `.rocky/`: files keyed by vault-relative path plus the note-name registry. The filesystem stays the source of truth; the index can be regenerated at any time.
+A derived, rebuildable catalog in `.rocky/`: every file keyed by vault-relative path with its document type, plus what Rocky reads from inside notes (names, properties, links, dependencies). Other files are listed but not read. The filesystem stays the source of truth; the index can be regenerated at any time.
 _Avoid_: Database, store, cache
 
 **Kind**:
-The index's classification of a file by what it is on disk: `note` (any `.typ` file, including templates and libraries other notes import) or `file` (everything else).
-_Avoid_: Type
+The index's classification of a file by what it is on disk: `note` (any file of a note document type, including Typst templates and libraries other notes import) or `file` (everything else).
+_Avoid_: Type, document type (a document type is what a file is and how it is shown; kind only says whether it is a note)
+
+**Document type**:
+What a piece of content is, such as a Typst note, an image, a PDF, code or a web page, which decides how Rocky shows it. A document type is built in or comes from a plugin, and it says whether its files are notes.
+_Avoid_: View type, file type, kind
+
+**Tab**:
+One open item in a panel: a file (in the vault), a web page, a terminal or a tool. A tab never holds an app screen; settings and the Trash are dialogs.
+_Avoid_: Document
+
+**Web page**:
+A page from the web open in a tab, reached from an `https://` link or a `.url` file in the vault. Always written in full, because a page alone is a Typst or PDF page.
+_Avoid_: Page, site, bookmark (a bookmark is a `.url` file)
+
+**Terminal**:
+A shell session open in a tab, starting in the vault root. One terminal per tab; to see two side by side, open them in two panels.
+_Avoid_: Shell (the shell is the program running inside the terminal), console
+
+**Panel**:
+A region of a zone with its own tabs. Every panel works the same way: any tab can go in any panel. Panels can be split, resized and dragged.
+_Avoid_: Pane, split (a split is the act of dividing a panel), tool panel, sidebar panel
+
+**Zone**:
+A tiled area of the window where panels are split, resized and dragged. The window has one main zone in the middle and up to four sidebars around it.
+_Avoid_: Workspace, layout, canvas
+
+**Main zone**:
+The zone in the middle of the window, between the sidebars.
+_Avoid_: Editor area, centre
+
+**Sidebar**:
+A zone on one edge of the window: left, right, top or bottom. Dragging a tab to the edge of the window creates the sidebar there; a sidebar with no tabs left disappears. Each edge has one keybind that collapses and expands its sidebar, and a collapsed sidebar leaves a thin handle on its edge.
+_Avoid_: Sidebar panel, pinned panel, dock, drawer (a drawer is how a sidebar shows on a phone)
+
+**Tool**:
+An app feature that works on the vault or on the open content, such as the file tree, backlinks, the table of contents or search. A tool opens in a tab like content does.
+_Avoid_: Widget, view
 
 **Ignore pattern**:
 A user-configured glob in `.rocky/settings.json` (beyond the built-in `.rocky/` and `.git/` excludes) that removes matching paths from watching, the index and the tree.
 _Avoid_: Exclude
+
+**Profile**:
+A preset chosen when a vault is created or first opened, such as writing or developing with agents. It writes the vault's workspace settings (the default note type and which plugins are on) and keeps no link to them afterwards.
+_Avoid_: Template, mode
 
 **Workspace setting**:
 A preference scoped to the opened vault, stored in `.rocky/settings.json` (authoritative user config, not derived).
@@ -49,6 +89,10 @@ _Avoid_: Global setting
 **Frame**:
 The rendered output of one top-level block of a note, with the source byte range it came from. Live preview shows frames for every block except the one the cursor is in, which shows source (Typbase's model).
 _Avoid_: Widget (a widget is the editor's container for a frame)
+
+**Mode**:
+How a note is shown in its tab: live preview, source, side-by-side (source next to the rendered note) or read.
+_Avoid_: View (a view is what a tab shows), split (a split divides panels, not a note)
 
 **Dependency**:
 A note that another note imports or includes with Typst's `#import` or `#include`. Editing a dependency re-renders the notes that use it, and a note shows which notes use it.
