@@ -42,6 +42,9 @@ test("CSS snippets toggle live and cssclasses follow the visible note", async ({
     .click()
   const settings = page.getByRole("dialog", { name: "Workspace settings" })
   const toggle = settings.getByLabel("accent.css")
+  const originalBackground = await page
+    .locator("body")
+    .evaluate((body) => getComputedStyle(body).backgroundColor)
   await expect(toggle).not.toBeChecked()
   await toggle.check()
 
@@ -84,7 +87,7 @@ test("CSS snippets toggle live and cssclasses follow the visible note", async ({
   await expect(injected).toHaveCount(0)
   await expect(page.locator("body")).toHaveCSS(
     "background-color",
-    "rgb(255, 255, 255)",
+    originalBackground,
   )
   await toggle.check()
   await page.keyboard.press("Escape")
