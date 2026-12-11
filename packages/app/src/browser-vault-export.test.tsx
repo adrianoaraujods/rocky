@@ -53,6 +53,7 @@ function fakeClient(): Client & { exports: number } {
     readProperties: unused,
     writeProperties: unused,
     trash: unused,
+    removeClone: unused,
     trashed: unused,
     restore: unused,
     resolveLink: unused,

@@ -101,6 +101,7 @@ function fakeClient(): Client {
     readProperties: unused,
     writeProperties: unused,
     trash: unused,
+    removeClone: unused,
     resolveLink: unused,
     linkTarget: unused,
     noteHeadings: unused,

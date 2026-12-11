@@ -236,6 +236,50 @@ async fn the_tree_shows_the_vault_folder() {
 }
 
 #[tokio::test]
+async fn removing_a_clone_over_http_edits_parents_without_trashing_the_note() {
+    let mut server = Server::signed_in(&[
+        (
+            "Shared.typ",
+            "/*---\ntitle: Shared\nparents: [Plain]\n---*/\nBody",
+        ),
+        ("Plain.typ", "Plain"),
+    ])
+    .await;
+
+    let before = server.call("tree", json!({})).await.json();
+    let plain = before["children"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|node| node["path"] == "Plain.typ")
+        .unwrap();
+    assert_eq!(plain["children"][0]["path"], "Shared.typ");
+    assert_eq!(plain["children"][0]["clone"], true);
+    assert_eq!(plain["children"][0]["cloneParent"], "Plain.typ");
+
+    let removed = server
+        .call(
+            "removeClone",
+            json!({ "path": "Shared.typ", "parent": "Plain.typ" }),
+        )
+        .await;
+
+    assert_eq!(removed.status, StatusCode::OK);
+    let text = std::fs::read_to_string(server.vault.path().join("Shared.typ")).unwrap();
+    assert!(text.contains("title: Shared"));
+    assert!(!text.contains("parents:"));
+    assert!(text.ends_with("Body"));
+    let after = server.call("tree", json!({})).await.json();
+    let plain = after["children"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|node| node["path"] == "Plain.typ")
+        .unwrap();
+    assert_eq!(plain["children"], json!([]));
+}
+
+#[tokio::test]
 async fn saved_notes_reach_the_vault_folder() {
     let mut server = Server::signed_in(&[("Ideas.typ", "= Ideas\n")]).await;
 

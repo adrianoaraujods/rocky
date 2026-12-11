@@ -39,6 +39,10 @@ export type Calls = {
     result: string
   }
   trash: { args: [path: string]; result: undefined }
+  removeClone: {
+    args: [path: string, parent: string]
+    result: undefined
+  }
   trashed: { args: []; result: Trash }
   restore: { args: [path: string]; result: string }
   resolveLink: {
