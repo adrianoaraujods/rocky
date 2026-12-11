@@ -94,7 +94,8 @@ async_test! {
             .remove_clone(&path("Shared.typ"), &path("Plain.typ"))
             .await
             .unwrap();
-        let positions = positions_of(&vault.tree(), "Shared.typ");
+        let tree = vault.tree();
+        let positions = positions_of(&tree, "Shared.typ");
         assert_eq!(positions.len(), 1);
         assert!(!positions[0].clone);
         assert!(NoteHeader::parse(&vault.read_note(&path("Shared.typ")).await.unwrap())
@@ -136,7 +137,8 @@ async_test! {
         assert_eq!(positions_of(&vault.tree(), "Shared.typ").len(), 2);
 
         vault.move_to(&path("Shared.typ"), &path("Archive")).await.unwrap();
-        let positions = positions_of(&vault.tree(), "Archive/Shared.typ");
+        let tree = vault.tree();
+        let positions = positions_of(&tree, "Archive/Shared.typ");
         assert_eq!(positions.len(), 2);
         assert!(positions.iter().any(|node| {
             node.clone && node.clone_parent == Some(path("Plain.typ"))
