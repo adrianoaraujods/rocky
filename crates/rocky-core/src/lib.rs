@@ -32,6 +32,7 @@ mod memory;
 mod name;
 mod path;
 mod properties;
+mod search;
 mod settings;
 mod storage;
 mod trash;
@@ -50,6 +51,7 @@ pub use path::VaultPath;
 pub use properties::{
     NoteHeader, Properties, PropertiesError, RESERVED_PROPERTIES, Value, is_reserved,
 };
+pub use search::{SearchMatch, SearchResult};
 pub use settings::{LinkTargetStyle, NameCollisions, Settings};
 pub use storage::{DirEntry, EntryKind, Stat, Storage, Watch};
 pub use trash::TrashEntry;
