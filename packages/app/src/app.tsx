@@ -42,7 +42,6 @@ import {
   type LayoutAction,
   type Panel,
   initialLayout,
-  folderNote,
   layout,
   noteNameOf,
   SAMPLE_TAB_ID,
@@ -55,6 +54,7 @@ import {
   LinkPickerDialog,
 } from "./link-picker-dialog.tsx"
 import { PanelView } from "./panel-view.tsx"
+import { mapRenamedPath } from "./paths.ts"
 import { SearchPanel } from "./search-panel.tsx"
 import {
   loadQuickOpenNotes,
@@ -112,18 +112,6 @@ function withoutTrashed(
   const removedBefore = trail.notes.slice(0, trail.at + 1).filter(gone).length
   const at = Math.min(trail.at - removedBefore, notes.length - 1)
   return { notes, at: notes.length ? Math.max(at, 0) : -1 }
-}
-
-/** The path after `from` becomes `to`, or null when the path is untouched. */
-function renameTrailPath(
-  path: string,
-  from: string,
-  to: string,
-): string | null {
-  if (path === from) return to
-  if (path === folderNote(from)) return folderNote(to)
-  if (path.startsWith(`${from}/`)) return to + path.slice(from.length + 1)
-  return null
 }
 
 /** The Rocky app shell, shared by every entry point (web, Tauri). */
@@ -553,8 +541,14 @@ export function App({
     setTrail((current) => ({
       ...current,
       notes: current.notes.map((entry) => {
-        const path = renameTrailPath(entry.path, from, to)
-        return path ? { ...entry, path, name: noteNameOf(path) } : entry
+        const renamed = mapRenamedPath(entry.path, from, to)
+        return renamed
+          ? {
+              ...entry,
+              path: renamed.path,
+              name: noteNameOf(renamed.path),
+            }
+          : entry
       }),
     }))
     dispatch({ type: "renamePath", from, to })
