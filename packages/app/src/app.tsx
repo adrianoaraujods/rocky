@@ -114,6 +114,18 @@ function withoutTrashed(
   return { notes, at: notes.length ? Math.max(at, 0) : -1 }
 }
 
+/** Puts the editor's cursor at a heading and scrolls it into view. */
+function scrollToHeading(view: EditorView, offset: number) {
+  // The heading may sit below the fold, in a rendered frame or in source;
+  // CodeMirror scrolls to whichever the position resolves to. Focusing opens
+  // the frame under the cursor, showing its source at the same height.
+  view.dispatch({
+    selection: { anchor: offset },
+    effects: EditorView.scrollIntoView(offset, { y: "start" }),
+  })
+  view.focus()
+}
+
 /** The Rocky app shell, shared by every entry point (web, Tauri). */
 export function App({
   initialTheme = systemTheme(),
@@ -286,10 +298,21 @@ export function App({
   // The open notes' editor views, by vault path (issue #68): a save
   // re-renders the open notes that use the saved one.
   const views = useRef(new Map<string, EditorView>())
+  // A heading link can open a note whose editor has not mounted yet. Keep its
+  // resolved offset until that editor reports its view (issue #63).
+  const pendingHeading = useRef<{ path: string; offset: number } | undefined>(
+    undefined,
+  )
   const reportView = useCallback((view: EditorView | null, path: string) => {
     focusedView.current = view
-    if (view) views.current.set(path, view)
-    else views.current.delete(path)
+    if (view) {
+      views.current.set(path, view)
+      const heading = pendingHeading.current
+      if (heading?.path === path) {
+        scrollToHeading(view, heading.offset)
+        pendingHeading.current = undefined
+      }
+    } else views.current.delete(path)
   }, [])
 
   // A save landed (issue #68, ADR-0024): the engine forgets the note's cached
@@ -526,7 +549,27 @@ export function App({
     if (!from) return
     setNotice(undefined)
     const link = await client.resolveLink(from.path, target)
-    if (link.status === "resolved") return openPath(link.path, beside)
+    if (link.status === "resolved") {
+      pendingHeading.current = link.heading
+        ? { path: link.path, offset: link.heading.offset }
+        : undefined
+      try {
+        await openPath(link.path, beside)
+        // An already-open editor does not report its view again, so jump now;
+        // a newly opened one jumps in `reportView` once it has mounted.
+        if (link.heading) {
+          const view = views.current.get(link.path)
+          if (view) {
+            scrollToHeading(view, link.heading.offset)
+            pendingHeading.current = undefined
+          }
+        }
+      } catch (cause) {
+        pendingHeading.current = undefined
+        throw cause
+      }
+      return
+    }
     if (link.status === "missing") {
       setCandidates(undefined)
       return setNotice(`Nothing in the vault matches "${target}"`)
@@ -845,19 +888,7 @@ export function App({
                 active={layoutState.sidebarToolId === "toc"}
                 onJump={(offset) => {
                   const view = focusedView.current
-                  if (view) {
-                    // The heading may sit below the fold, in a rendered frame
-                    // or in source; CodeMirror scrolls to whichever the
-                    // position resolves to. Focusing opens the frame under
-                    // the cursor, showing its source at the same height.
-                    view.dispatch({
-                      selection: { anchor: offset },
-                      effects: EditorView.scrollIntoView(offset, {
-                        y: "start",
-                      }),
-                    })
-                    view.focus()
-                  }
+                  if (view) scrollToHeading(view, offset)
                   if (narrow) setDrawerOpen(false)
                 }}
               />

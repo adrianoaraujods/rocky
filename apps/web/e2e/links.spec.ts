@@ -52,3 +52,38 @@ test("rocky: links open their target, with back and forward, and flag ambiguous 
   await page.getByRole("button", { name: "Forward" }).click()
   await expect(ideas).toBeVisible()
 })
+
+test("a heading link opens its note and scrolls to the heading", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    "Home.typ": '#link("rocky:Long#target")[to target]\n',
+    "Long.typ": [
+      "= Top",
+      "",
+      ...Array.from({ length: 40 }, (_, i) => `Line ${i + 1}.`),
+      "",
+      "= Target <target>",
+      "",
+      "After the jump.",
+      "",
+    ].join("\n"),
+  })
+  await openBrowserVault(page)
+  await sidebar(page).getByRole("button", { name: "Home", exact: true }).click()
+  const home = page.getByRole("article", { name: "Home", exact: true })
+  const chip = home.getByRole("link", { name: "Long#target", exact: true })
+  await expect(chip).toHaveAttribute("data-link-state", "resolved", {
+    timeout: 60_000,
+  })
+
+  await chip.click()
+
+  await expect(
+    page.getByRole("article", { name: "Long", exact: true }),
+  ).toBeVisible({ timeout: 60_000 })
+  await expect(
+    page.locator(".cm-line", { hasText: "Target" }).last(),
+  ).toBeInViewport()
+})
