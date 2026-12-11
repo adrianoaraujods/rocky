@@ -234,6 +234,20 @@ pub async fn trash(open: tauri::State<'_, OpenVault>, path: String) -> Result<()
     Ok(vault.trash(&VaultPath::new(&path)?).await?)
 }
 
+/// Removes a clone position by editing only the note's `parents` property.
+#[tauri::command]
+pub async fn remove_clone(
+    open: tauri::State<'_, OpenVault>,
+    path: String,
+    parent: String,
+) -> Result<()> {
+    let mut vault = open.0.lock().await;
+    let vault = vault.as_mut().ok_or_else(no_vault)?;
+    Ok(vault
+        .remove_clone(&VaultPath::new(&path)?, &VaultPath::new(&parent)?)
+        .await?)
+}
+
 /// `Trash` in `@rocky/client`.
 #[derive(Debug, Serialize)]
 pub struct Trash {

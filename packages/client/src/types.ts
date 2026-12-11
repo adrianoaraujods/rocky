@@ -92,6 +92,14 @@ export interface Client {
    */
   trash(path: string): Promise<void>
 
+  /**
+   * Removes the clone position of the note at `path` from under the exact
+   * folder or note `parent` (its tree node's `cloneParent`) by editing only
+   * its `parents` property. The file and its other positions stay. Fails
+   * with `NotFound` when that clone position does not exist.
+   */
+  removeClone(path: string, parent: string): Promise<void>
+
   /** The open vault's trash: where deletes go, and the fallback trash. */
   trashed(): Promise<Trash>
 
@@ -256,6 +264,10 @@ export type TreeNode = {
   /** Vault-relative and `/`-separated; empty for the root. */
   path: string
   kind: "folder" | "note" | "file"
+  /** True for an extra position from `parents`; absent or false at home. */
+  clone?: boolean
+  /** The exact folder or note holding this clone; absent at home. */
+  cloneParent?: string
   /**
    * Why this note's or folder's name breaks the note-name rules (it was made
    * outside Rocky); absent when the name is fine.

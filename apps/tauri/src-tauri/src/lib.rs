@@ -64,6 +64,7 @@ pub fn run() {
             vault::rename,
             vault::move_to,
             vault::trash,
+            vault::remove_clone,
             vault::trashed,
             vault::restore,
             vault::create_child_note,

@@ -31,6 +31,10 @@ export interface TreeNode {
   /** Vault-relative, `/`-separated; empty for the root. */
   path: string
   kind: "folder" | "note" | "file"
+  /** True for an extra position from `parents`; absent or false at home. */
+  clone?: boolean
+  /** The exact folder or note holding this clone; absent at home. */
+  cloneParent?: string
   /**
    * Why the name of this note or folder breaks the note-name rules (it was
    * made outside Rocky); absent when the name is fine.
@@ -446,6 +450,20 @@ impl Vault {
             let path = VaultPath::new(&path).map_err(to_js)?;
             let mut vault = inner.try_borrow_mut().map_err(|_| busy())?;
             vault.trash(&path).await.map_err(to_js)?;
+            Ok(JsValue::UNDEFINED)
+        })
+    }
+
+    /// Removes the note's clone position under `parent` by editing only its
+    /// `parents` property; the file and its other positions stay.
+    #[wasm_bindgen(js_name = removeClone, unchecked_return_type = "Promise<void>")]
+    pub fn remove_clone(&self, path: String, parent: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let path = VaultPath::new(&path).map_err(to_js)?;
+            let parent = VaultPath::new(&parent).map_err(to_js)?;
+            let mut vault = inner.try_borrow_mut().map_err(|_| busy())?;
+            vault.remove_clone(&path, &parent).await.map_err(to_js)?;
             Ok(JsValue::UNDEFINED)
         })
     }

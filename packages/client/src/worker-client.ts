@@ -65,6 +65,7 @@ export function createWorkerClient(port: Port): Client {
     writeProperties: (text, properties) =>
       call("writeProperties", text, properties),
     trash: (path) => call("trash", path),
+    removeClone: (path, parent) => call("removeClone", path, parent),
     trashed: () => call("trashed"),
     restore: (path) => call("restore", path),
     resolveLink: (from, target) => call("resolveLink", from, target),

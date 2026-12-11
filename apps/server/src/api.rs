@@ -123,6 +123,7 @@ pub fn router(state: State) -> Router {
         .route("/vault/rename", post(rename))
         .route("/vault/moveTo", post(move_to))
         .route("/vault/trash", post(trash))
+        .route("/vault/removeClone", post(remove_clone))
         .route("/vault/trashed", post(trashed))
         .route("/vault/restore", post(restore))
         .route("/vault/createChildNote", post(create_child_note))
@@ -445,6 +446,27 @@ async fn move_to(Extract(state): Extract<State>, Json(args): Json<MoveTo>) -> Re
 async fn trash(Extract(state): Extract<State>, Json(args): Json<PathArgs>) -> Result<()> {
     let mut vault = state.vault.lock().await;
     vault.trash(&VaultPath::new(&args.path)?).await?;
+    Ok(Json(()))
+}
+
+/// Removes a clone position by editing only the note's `parents` property.
+#[derive(Deserialize)]
+struct RemoveClone {
+    path: String,
+    parent: String,
+}
+
+async fn remove_clone(
+    Extract(state): Extract<State>,
+    Json(args): Json<RemoveClone>,
+) -> Result<()> {
+    let mut vault = state.vault.lock().await;
+    vault
+        .remove_clone(
+            &VaultPath::new(&args.path)?,
+            &VaultPath::new(&args.parent)?,
+        )
+        .await?;
     Ok(Json(()))
 }
 
