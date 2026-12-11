@@ -392,6 +392,7 @@ function useProperties(
   const [read, setRead] = useState<NoteProperties>()
   const [writeError, setWriteError] = useState<string>()
   const latest = useRef(0)
+  const latestWrite = useRef(0)
   // The error each editor shows, so an unchanged one is not sent again.
   const shownErrors = useRef(new WeakMap<EditorView, string | undefined>())
 
@@ -437,23 +438,42 @@ function useProperties(
       const editor = view.current
       if (!client || !editor) return
       const before = editor.state.doc.toString()
+      const request = ++latestWrite.current
+      // Invalidate reads of the old header and apply this edit to the panel
+      // now: the next click must build on it even over a slower transport.
+      latest.current++
+      setRead((current) => {
+        if (!current) return current
+        const title = properties.find((property) => property.key === "title")
+        return {
+          ...current,
+          properties,
+          title: typeof title?.value === "string" ? title.value : null,
+        }
+      })
       client
         .writeProperties(before, properties)
         .then((after) => {
+          // Only the latest panel edit may change the editor. Earlier HTTP
+          // responses are stale, even when they arrive in call order.
+          if (request !== latestWrite.current) return
           setWriteError(undefined)
-          // An edit typed meanwhile wins; the panel follows it.
           if (view.current !== editor) return
-          if (editor.state.doc.toString() !== before) return
+          const current = editor.state.doc.toString()
+          // An edit typed meanwhile wins; the panel follows it.
+          if (current !== before) return refresh(current)
           editor.dispatch({
             changes: smallestChange(before, after),
             userEvent: "input.properties",
           })
         })
-        .catch((cause: unknown) =>
-          setWriteError(cause instanceof Error ? cause.message : String(cause)),
-        )
+        .catch((cause: unknown) => {
+          if (request !== latestWrite.current) return
+          setWriteError(cause instanceof Error ? cause.message : String(cause))
+          refresh(before)
+        })
     },
-    [client, view],
+    [client, view, refresh],
   )
 
   return { read, writeError, refresh, write }

@@ -69,9 +69,11 @@ test("a note's properties show in a panel and edits are written back as YAML", a
     page.getByRole("article", { name: "C# tips & tricks", exact: true }),
   ).toBeVisible()
   await expect(page.getByRole("status")).toHaveText("Saved")
-  expect(await readBrowserVault(page, "Tips.typ")).toBe(
-    "/*---\ntitle: C# tips & tricks\ntags:\n- work\n- dotnet\nrating: 5\n---*/\n= Tips\n\nUse `var`.\n",
-  )
+  await expect
+    .poll(() => readBrowserVault(page, "Tips.typ"))
+    .toBe(
+      "/*---\ntitle: C# tips & tricks\ntags:\n- work\n- dotnet\nrating: 5\n---*/\n= Tips\n\nUse `var`.\n",
+    )
 
   // After a reload the panel reads the saved header.
   await page.reload()
