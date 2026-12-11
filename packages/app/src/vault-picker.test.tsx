@@ -65,6 +65,7 @@ function fakeClient(
     readProperties: unused,
     writeProperties: unused,
     trash: unused,
+    removeClone: unused,
     trashed: unused,
     restore: unused,
     resolveLink: unused,

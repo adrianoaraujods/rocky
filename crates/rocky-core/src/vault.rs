@@ -10,7 +10,7 @@ use crate::trash::{self, TrashEntry};
 use crate::tree::{self, NodeKind, TreeNode, name_key, note_name_key};
 use crate::{
     EntryKind, Error, NameCollisions, NameProblem, NoteHeader, Properties, Result, Settings,
-    Storage, VaultPath,
+    Storage, Value, VaultPath,
 };
 
 /// A note created under a parent by [`Vault::create_child_note`].
@@ -55,6 +55,10 @@ pub struct Vault<S> {
     /// Each note's aliases (from its `aliases` property), which links
     /// resolve to as well as its note name. Notes without any are left out.
     aliases: BTreeMap<VaultPath, Vec<String>>,
+    /// Each note's raw `parents` targets. They resolve against the current
+    /// index whenever the tree is built, so moves and newly-created parents
+    /// cannot leave a resolved clone edge stale (issue #69).
+    parents: BTreeMap<VaultPath, Vec<String>>,
     /// Each note's headings, so a link's `#heading` fragment can be matched
     /// against them: label first, then text (issue #63). Notes without any
     /// are left out.
@@ -84,6 +88,7 @@ impl<S: Storage> Vault<S> {
             settings,
             entries: BTreeMap::new(),
             aliases: BTreeMap::new(),
+            parents: BTreeMap::new(),
             headings: BTreeMap::new(),
             dependencies: BTreeMap::new(),
             fingerprints: BTreeMap::new(),
@@ -123,6 +128,7 @@ impl<S: Storage> Vault<S> {
         let entries = std::mem::take(&mut self.entries);
         let fingerprints = std::mem::take(&mut self.fingerprints);
         self.aliases.clear();
+        self.parents.clear();
         self.headings.clear();
         self.dependencies.clear();
         self.scan(VaultPath::ROOT).await?;
@@ -175,6 +181,7 @@ impl<S: Storage> Vault<S> {
                     && let Some(bytes) = self.storage.read(&path).await?
                 {
                     self.index_aliases(&path, &String::from_utf8_lossy(&bytes));
+                    self.index_parents(&path, &String::from_utf8_lossy(&bytes));
                     self.index_headings(&path, &String::from_utf8_lossy(&bytes));
                     self.index_dependencies(&path, &String::from_utf8_lossy(&bytes));
                     self.fingerprints.insert(path.clone(), content_hash(&bytes));
@@ -185,9 +192,10 @@ impl<S: Storage> Vault<S> {
         Ok(())
     }
 
-    /// The vault's folder tree, rooted at the vault root.
+    /// The vault's tree overlay, rooted at the vault root: the physical
+    /// folder tree plus the extra note positions declared by `parents`.
     pub fn tree(&self) -> TreeNode {
-        tree::build(&self.entries)
+        tree::build(&self.entries, &self.clone_edges())
     }
 
     /// The text of the note at `path`.
@@ -525,6 +533,11 @@ impl<S: Storage> Vault<S> {
                 .iter()
                 .map(|(path, aliases)| (map_through_moves(moves, path), aliases.clone()))
                 .collect(),
+            parents: self
+                .parents
+                .iter()
+                .map(|(path, parents)| (map_through_moves(moves, path), parents.clone()))
+                .collect(),
             headings: self
                 .headings
                 .iter()
@@ -611,6 +624,9 @@ impl<S: Storage> Vault<S> {
             if let Some(aliases) = self.aliases.remove(&entry) {
                 self.aliases.insert(moved_to.clone(), aliases);
             }
+            if let Some(parents) = self.parents.remove(&entry) {
+                self.parents.insert(moved_to.clone(), parents);
+            }
             if let Some(headings) = self.headings.remove(&entry) {
                 self.headings.insert(moved_to.clone(), headings);
             }
@@ -687,6 +703,7 @@ impl<S: Storage> Vault<S> {
                     if kind == NodeKind::Note
                         && let Some(bytes) = self.storage.read(&original).await?
                     {
+                        self.index_parents(&original, &String::from_utf8_lossy(&bytes));
                         self.fingerprints
                             .insert(original.clone(), content_hash(&bytes));
                     }
@@ -702,6 +719,7 @@ impl<S: Storage> Vault<S> {
         self.entries.retain(|entry, _| !entry.starts_with(path));
         self.fingerprints
             .retain(|entry, _| !entry.starts_with(path));
+        self.parents.retain(|entry, _| !entry.starts_with(path));
         self.dependencies
             .retain(|entry, _| !entry.starts_with(path));
     }
@@ -767,6 +785,7 @@ impl<S: Storage> Vault<S> {
         self.fingerprints
             .insert(path.clone(), content_hash(text.as_bytes()));
         self.index_aliases(path, text);
+        self.index_parents(path, text);
         self.index_headings(path, text);
         self.index_dependencies(path, text);
         Ok(())
@@ -785,6 +804,21 @@ impl<S: Storage> Vault<S> {
             self.aliases.remove(path);
         } else {
             self.aliases.insert(path.clone(), aliases);
+        }
+    }
+
+    /// Records the raw clone parents in `text`, the note at `path`.
+    fn index_parents(&mut self, path: &VaultPath, text: &str) {
+        let parents: Vec<String> = NoteHeader::parse(text)
+            .properties()
+            .parents()
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        if parents.is_empty() {
+            self.parents.remove(path);
+        } else {
+            self.parents.insert(path.clone(), parents);
         }
     }
 
@@ -881,6 +915,55 @@ impl<S: Storage> Vault<S> {
         self.write_note(path, &text).await
     }
 
+    /// Removes the clone position of the note at `path` from under `parent`
+    /// by editing only its `parents` property (issue #69). `parent` is the
+    /// exact folder or note path carried by the tree node's `cloneParent`.
+    /// The file stays at its home and no other property or clone changes.
+    /// Fails with [`Error::NotFound`] when that position does not exist.
+    pub async fn remove_clone(&mut self, path: &VaultPath, parent: &VaultPath) -> Result<()> {
+        if self.entries.get(path) != Some(&NodeKind::Note) {
+            return Err(Error::NotFound(path.clone()));
+        }
+        let text = self.read_note(path).await?;
+        let mut properties = NoteHeader::parse(&text).into_properties();
+        let is_position = |target: &str| {
+            self.resolve_parent(path, target).as_ref() == Some(parent)
+                && parent != path
+                && path.parent().as_ref() != Some(parent)
+        };
+        let mut removed = false;
+        match properties.get("parents").cloned() {
+            Some(Value::String(target)) if is_position(&target) => {
+                properties.remove("parents");
+                removed = true;
+            }
+            Some(Value::List(items)) => {
+                let kept: Vec<Value> = items
+                    .into_iter()
+                    .filter(|item| match item {
+                        Value::String(target) if is_position(target) => {
+                            removed = true;
+                            false
+                        }
+                        _ => true,
+                    })
+                    .collect();
+                if removed {
+                    if kept.is_empty() {
+                        properties.remove("parents");
+                    } else {
+                        properties.set("parents", Value::List(kept));
+                    }
+                }
+            }
+            _ => {}
+        }
+        if !removed {
+            return Err(Error::NotFound(parent.clone()));
+        }
+        self.write_properties(path, &properties).await
+    }
+
     /// The `rocky:` links in the note at `path`, in source order.
     pub async fn links(&self, path: &VaultPath) -> Result<Vec<Link>> {
         Ok(extract_links(&self.read_note(path).await?))
@@ -932,6 +1015,99 @@ impl<S: Storage> Vault<S> {
 /// "after" index [`Vault::rewrites_for`] builds to preview a rename's or
 /// move's effect on links (issue #67).
 impl<S> Vault<S> {
+    /// The resolved clone edges in the current index: each extra parent to
+    /// the notes that declared it. A note's physical parent is not an extra
+    /// position, nor is the note itself. Missing and ambiguous targets add
+    /// no edge; cycles are cut when the tree is walked.
+    fn clone_edges(&self) -> BTreeMap<VaultPath, Vec<VaultPath>> {
+        let mut edges: BTreeMap<VaultPath, Vec<VaultPath>> = BTreeMap::new();
+        for (note, targets) in &self.parents {
+            if self.entries.get(note) != Some(&NodeKind::Note) {
+                continue;
+            }
+            for target in targets {
+                let Some(parent) = self.resolve_parent(note, target) else {
+                    continue;
+                };
+                if parent == *note || note.parent().as_ref() == Some(&parent) {
+                    continue;
+                }
+                edges.entry(parent).or_default().push(note.clone());
+            }
+        }
+        for notes in edges.values_mut() {
+            notes.sort();
+            notes.dedup();
+        }
+        edges
+    }
+
+    /// Resolves one `parents` target to a folder or note. Targets use the
+    /// same rooted, relative, name and unique-suffix forms as note links;
+    /// `/` names the vault root. Files and ambiguous targets are not parents.
+    fn resolve_parent(&self, from: &VaultPath, target: &str) -> Option<VaultPath> {
+        if target.is_empty() {
+            return None;
+        }
+        if target.starts_with("./") || target.starts_with("../") {
+            let folder = from.parent().unwrap_or(VaultPath::ROOT);
+            return join_relative(&folder, target).and_then(|path| self.exact_parent(&path));
+        }
+        if target.starts_with('/') {
+            return VaultPath::new(target)
+                .ok()
+                .and_then(|path| self.exact_parent(&path));
+        }
+
+        let mut candidates = match self.by_name_or_path(target) {
+            Resolution::Resolved(path) if self.entries.get(&path) == Some(&NodeKind::Note) => {
+                vec![path]
+            }
+            Resolution::Ambiguous(paths) => paths
+                .into_iter()
+                .filter(|path| self.entries.get(path) == Some(&NodeKind::Note))
+                .collect(),
+            _ => Vec::new(),
+        };
+        let ends_with = |entry: &str, tail: &str| {
+            entry == tail
+                || entry
+                    .strip_suffix(tail)
+                    .is_some_and(|head| head.ends_with('/'))
+        };
+        candidates.extend(
+            self.entries
+                .iter()
+                .filter(|(path, kind)| {
+                    **kind == NodeKind::Folder && ends_with(path.as_str(), target)
+                })
+                .map(|(path, _)| path.clone()),
+        );
+        candidates.sort();
+        candidates.dedup();
+        (candidates.len() == 1).then(|| candidates.remove(0))
+    }
+
+    /// The folder or note at an explicit `path`, accepting a note without
+    /// its `.typ` suffix. A folder and a note with the same stem are
+    /// ambiguous, as they are elsewhere in link resolution.
+    fn exact_parent(&self, path: &VaultPath) -> Option<VaultPath> {
+        if path.is_root() {
+            return Some(VaultPath::ROOT);
+        }
+        let mut candidates = match self.entries.get(path) {
+            Some(NodeKind::Folder | NodeKind::Note) => vec![path.clone()],
+            _ => Vec::new(),
+        };
+        if !path.is_note()
+            && let Ok(note) = VaultPath::new(&format!("{path}.typ"))
+            && self.entries.get(&note) == Some(&NodeKind::Note)
+        {
+            candidates.push(note);
+        }
+        (candidates.len() == 1).then(|| candidates.remove(0))
+    }
+
     /// What the link `target`, written in the note at `from`, points at
     /// (ADR-0021). The target is the text after `rocky:`, in one of four
     /// forms:
