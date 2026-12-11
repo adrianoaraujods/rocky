@@ -71,6 +71,7 @@ export function createWorkerClient(port: Port): Client {
     resolveLink: (from, target) => call("resolveLink", from, target),
     linkTarget: (from, path) => call("linkTarget", from, path),
     noteHeadings: (path) => call("noteHeadings", path),
+    search: (query) => call("search", query),
     backlinks: (path) => call("backlinks", path),
     usedBy: (path) => call("usedBy", path),
     dependents: (path) => call("dependents", path),

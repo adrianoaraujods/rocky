@@ -98,6 +98,7 @@ function fakeClient(): Client {
     resolveLink: unused,
     linkTarget: unused,
     noteHeadings: unused,
+    search: unused,
     backlinks: unused,
     usedBy: unused,
     dependents: unused,
@@ -168,6 +169,11 @@ describe("the sidebar's tools", () => {
     ).toBe("true")
     expect(
       within(rail)
+        .getByRole("tab", { name: "Search" })
+        .getAttribute("aria-selected"),
+    ).toBe("false")
+    expect(
+      within(rail)
         .getByRole("tab", { name: "Backlinks" })
         .getAttribute("aria-selected"),
     ).toBe("false")
@@ -176,7 +182,7 @@ describe("the sidebar's tools", () => {
         .getByRole("tab", { name: "Contents" })
         .getAttribute("aria-selected"),
     ).toBe("false")
-    expect(within(rail).getAllByRole("tab")).toHaveLength(3)
+    expect(within(rail).getAllByRole("tab")).toHaveLength(4)
   })
 
   it("holds tools that can be neither moved nor closed", async () => {
