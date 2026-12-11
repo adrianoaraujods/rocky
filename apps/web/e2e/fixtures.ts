@@ -46,7 +46,7 @@ export const test = base.extend<{
   // Server journeys share one vault folder, so reset it between tests. OPFS
   // needs no reset: the persistent context below is already per-test.
   vault: [
-    async (_fixtures, use) => {
+    async ({ baseURL: _baseURL }, use) => {
       const vault = process.env.ROCKY_SERVER_E2E_VAULT
       if (vault) {
         rmSync(vault, { recursive: true, force: true })

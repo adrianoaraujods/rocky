@@ -90,6 +90,13 @@ test("CSS snippets toggle live and cssclasses follow the visible note", async ({
     originalBackground,
   )
   await toggle.check()
+  await expect
+    .poll(async () =>
+      JSON.parse(
+        (await readBrowserVault(page, ".rocky/settings.json")) ?? "{}",
+      ),
+    )
+    .toMatchObject({ snippets: ["accent.css"] })
   await page.keyboard.press("Escape")
   await page.reload()
   await openBrowserVault(page)
