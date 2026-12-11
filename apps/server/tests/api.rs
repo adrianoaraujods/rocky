@@ -238,7 +238,10 @@ async fn the_tree_shows_the_vault_folder() {
 #[tokio::test]
 async fn removing_a_clone_over_http_edits_parents_without_trashing_the_note() {
     let mut server = Server::signed_in(&[
-        ("Shared.typ", "/*---\ntitle: Shared\nparents: [Plain]\n---*/\nBody"),
+        (
+            "Shared.typ",
+            "/*---\ntitle: Shared\nparents: [Plain]\n---*/\nBody",
+        ),
         ("Plain.typ", "Plain"),
     ])
     .await;

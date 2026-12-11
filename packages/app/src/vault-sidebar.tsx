@@ -198,9 +198,7 @@ export function VaultSidebar({
         await client.removeClone(node.path, node.cloneParent)
         setError(undefined)
       } catch (cause) {
-        setError(
-          `${displayName(node)} could not be unlinked: ${String(cause)}`,
-        )
+        setError(`${displayName(node)} could not be unlinked: ${String(cause)}`)
       }
       await refreshTree()
       return

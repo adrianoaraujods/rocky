@@ -134,17 +134,7 @@ pub(crate) fn build(
                 .into_iter()
                 .flatten()
                 .filter(|(child, _)| Some(*child) != folder_note.as_ref())
-                .map(|(child, kind)| {
-                    node(
-                        child,
-                        *kind,
-                        None,
-                        children,
-                        by_name,
-                        clones,
-                        lineage,
-                    )
-                })
+                .map(|(child, kind)| node(child, *kind, None, children, by_name, clones, lineage))
                 .collect()
         };
         nodes.extend(clone_nodes(path, children, by_name, clones, lineage));

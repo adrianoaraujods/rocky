@@ -95,7 +95,9 @@ describe("clone removal across transports", () => {
   })
 
   it("uses the HTTP method and named arguments", async () => {
-    const fetchMock = vi.fn(async () => new Response("null", { status: 200 }))
+    const fetchMock = vi.fn<() => Promise<Response>>(
+      async () => new Response("null", { status: 200 }),
+    )
     vi.stubGlobal("fetch", fetchMock)
     const client = createHttpClient({ api: "/api" })
 

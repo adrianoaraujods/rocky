@@ -456,16 +456,10 @@ struct RemoveClone {
     parent: String,
 }
 
-async fn remove_clone(
-    Extract(state): Extract<State>,
-    Json(args): Json<RemoveClone>,
-) -> Result<()> {
+async fn remove_clone(Extract(state): Extract<State>, Json(args): Json<RemoveClone>) -> Result<()> {
     let mut vault = state.vault.lock().await;
     vault
-        .remove_clone(
-            &VaultPath::new(&args.path)?,
-            &VaultPath::new(&args.parent)?,
-        )
+        .remove_clone(&VaultPath::new(&args.path)?, &VaultPath::new(&args.parent)?)
         .await?;
     Ok(Json(()))
 }

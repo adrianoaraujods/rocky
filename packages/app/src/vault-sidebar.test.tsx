@@ -314,7 +314,7 @@ function cloneFakeClient(calls: {
 }): Client {
   const base = fakeClient()
   let removed = false
-  let trashed = false
+  let homeTrashed = false
   const home: TreeNode = {
     name: "Shared.typ",
     path: "Shared.typ",
@@ -328,7 +328,7 @@ function cloneFakeClient(calls: {
         name: "",
         path: "",
         kind: "folder",
-        children: trashed
+        children: homeTrashed
           ? []
           : [
               home,
@@ -355,7 +355,7 @@ function cloneFakeClient(calls: {
     },
     async trash(path) {
       calls.trashed.push(path)
-      trashed = true
+      homeTrashed = true
     },
   }
 }
@@ -394,9 +394,9 @@ describe("Clones in the tree", () => {
     )
     expect(calls.trashed).toEqual([])
     await waitFor(() =>
-      expect(document.querySelectorAll('[data-path="Shared.typ"]')).toHaveLength(
-        1,
-      ),
+      expect(
+        document.querySelectorAll('[data-path="Shared.typ"]'),
+      ).toHaveLength(1),
     )
   })
 
@@ -419,9 +419,9 @@ describe("Clones in the tree", () => {
     await waitFor(() => expect(calls.trashed).toEqual(["Shared.typ"]))
     expect(calls.removed).toEqual([])
     await waitFor(() =>
-      expect(document.querySelectorAll('[data-path="Shared.typ"]')).toHaveLength(
-        0,
-      ),
+      expect(
+        document.querySelectorAll('[data-path="Shared.typ"]'),
+      ).toHaveLength(0),
     )
   })
 })

@@ -4,7 +4,7 @@
 
 mod support;
 
-use rocky_core::{MemoryStorage, NoteHeader, NodeKind, Storage, TreeNode, Vault, VaultPath};
+use rocky_core::{MemoryStorage, NodeKind, NoteHeader, Storage, TreeNode, Vault, VaultPath};
 use support::async_test;
 
 fn path(path: &str) -> VaultPath {
