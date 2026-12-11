@@ -76,6 +76,7 @@ export function createTauriClient(invoke: Invoke = tauriInvoke): Client {
     resolveLink: (from, target) => call("resolve_link", { from, target }),
     linkTarget: (from, path) => call("link_target", { from, path }),
     noteHeadings: (path) => call("note_headings", { path }),
+    search: (query) => call("search", { query }),
     backlinks: (path) => call("backlinks", { path }),
     usedBy: (path) => call("used_by", { path }),
     dependents: (path) => call("dependents", { path }),

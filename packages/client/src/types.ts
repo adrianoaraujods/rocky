@@ -146,6 +146,13 @@ export interface Client {
   noteHeadings(path: string): Promise<Heading[]>
 
   /**
+   * Searches every note's content for `query`, case-insensitively (issue
+   * #71). Matching notes are sorted by path and carry each matching line as
+   * context. Other files are not searched; an empty query matches nothing.
+   */
+  search(query: string): Promise<SearchResult[]>
+
+  /**
    * The notes that link to the note at `path`, sorted by path (issue #65):
    * every note whose text carries a `rocky:` link that resolves to it,
    * however the target is written. A link that resolves to several notes or
@@ -406,6 +413,22 @@ export type LinkResolution =
   | { status: "resolved"; path: string; heading: Heading | null }
   | { status: "missing"; heading: Heading | null }
   | { status: "ambiguous"; candidates: string[]; heading: Heading | null }
+
+/** A note whose content matches a full-text search (issue #71). */
+export type SearchResult = {
+  /** The matching note's vault-relative path. */
+  path: string
+  /** Every line containing the query, in source order. */
+  matches: SearchMatch[]
+}
+
+/** One line of context for a full-text search match. */
+export type SearchMatch = {
+  /** The line's one-based number in the note. */
+  line: number
+  /** The complete matching line, with its original casing. */
+  context: string
+}
 
 /**
  * A heading in a note: its text, its position in the note's text (UTF-16

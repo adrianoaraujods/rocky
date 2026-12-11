@@ -102,6 +102,7 @@ function fakeClient(): Client {
     removeClone: unused,
     resolveLink: unused,
     linkTarget: unused,
+    search: unused,
     backlinks: unused,
     usedBy: unused,
     dependents: unused,

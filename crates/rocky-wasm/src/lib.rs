@@ -180,6 +180,25 @@ export interface LinkRewrite {
 "#;
 
 #[wasm_bindgen(typescript_custom_section)]
+const SEARCH: &str = r#"
+/** A note whose content matches a full-text search. */
+export interface SearchResult {
+  /** The matching note's vault-relative path. */
+  path: string
+  /** Every line containing the query, in source order. */
+  matches: SearchMatch[]
+}
+
+/** One line of context for a full-text search match. */
+export interface SearchMatch {
+  /** The line's one-based number in the note. */
+  line: number
+  /** The complete matching line, with its original casing. */
+  context: string
+}
+"#;
+
+#[wasm_bindgen(typescript_custom_section)]
 const VAULT_DELTA: &str = r#"
 /** What an index sweep found changed outside Rocky (issue #60): paths,
  * never file bytes. */
@@ -579,6 +598,18 @@ impl Vault {
         let path = VaultPath::new(&path).map_err(to_js)?;
         let vault = self.inner.try_borrow().map_err(|_| busy())?;
         serde_wasm_bindgen::to_value(&vault.note_headings(&path)).map_err(JsValue::from)
+    }
+
+    /// Searches every note's content for `query`, case-insensitively
+    /// (issue #71). Matching notes carry each matching line as context.
+    #[wasm_bindgen(js_name = search, unchecked_return_type = "Promise<SearchResult[]>")]
+    pub fn search(&self, query: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let vault = inner.try_borrow().map_err(|_| busy())?;
+            serde_wasm_bindgen::to_value(&vault.search(&query).await.map_err(to_js)?)
+                .map_err(JsValue::from)
+        })
     }
 
     /// The notes that link to the note at `path`, sorted by path (issue

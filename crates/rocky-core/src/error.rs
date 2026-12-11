@@ -9,7 +9,7 @@ pub enum Error {
     InvalidPath(String),
     /// Nothing exists at this path, or the vault ignores it.
     NotFound(VaultPath),
-    /// The path exists but is not a note (a `.typ` file).
+    /// The path exists but its document type is not a note type.
     NotANote(VaultPath),
     /// Properties that cannot be written into a note; the message says why.
     InvalidProperties(String),

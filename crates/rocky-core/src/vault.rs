@@ -5,12 +5,13 @@ use crate::dependencies::{extract_dependencies, resolve_dependency};
 use crate::headings::{Heading, extract_headings, match_heading};
 use crate::ignore::IgnoreRules;
 use crate::links::{Link, Resolution, ResolvedLink, Target, extract_links, join_relative};
+use crate::search::{SearchResult, search_note};
 use crate::settings::{LinkTargetStyle, settings_path};
 use crate::trash::{self, TrashEntry};
 use crate::tree::{self, NodeKind, TreeNode, name_key, note_name_key};
 use crate::{
-    EntryKind, Error, NameCollisions, NameProblem, NoteHeader, Properties, Result, Settings,
-    Storage, Value, VaultPath,
+    DocumentType, DocumentTypes, EntryKind, Error, NameCollisions, NameProblem, NoteHeader,
+    Properties, Result, Settings, Storage, Value, VaultPath,
 };
 
 /// A note created under a parent by [`Vault::create_child_note`].
@@ -50,8 +51,13 @@ pub struct Vault<S> {
     storage: S,
     settings: Settings,
     ignore: IgnoreRules,
+    /// How paths map to document types and new notes get their extension.
+    types: DocumentTypes,
     /// Every indexed folder, note and file (not the root).
     entries: BTreeMap<VaultPath, NodeKind>,
+    /// Every indexed file's document type: Typst for Typst notes, another
+    /// registered type for other notes, and `None` for non-note files.
+    file_types: BTreeMap<VaultPath, Option<DocumentType>>,
     /// Each note's aliases (from its `aliases` property), which links
     /// resolve to as well as its note name. Notes without any are left out.
     aliases: BTreeMap<VaultPath, Vec<String>>,
@@ -78,6 +84,13 @@ impl<S: Storage> Vault<S> {
     /// `.git/` are never indexed, nor is anything matching an ignore pattern
     /// from the workspace settings (`.rocky/settings.json`).
     pub async fn open(storage: S) -> Result<Self> {
+        Self::open_with_document_types(storage, DocumentTypes::default()).await
+    }
+
+    /// Opens a vault with a custom document-type lookup. Production uses
+    /// [`Vault::open`], whose lookup contains Typst only; custom lookups let
+    /// tests and future document types exercise the same vault rules.
+    pub async fn open_with_document_types(storage: S, types: DocumentTypes) -> Result<Self> {
         let settings = match storage.read(&settings_path()?).await? {
             Some(bytes) => Settings::from_json(&bytes),
             None => Settings::default(),
@@ -86,7 +99,9 @@ impl<S: Storage> Vault<S> {
             storage,
             ignore: IgnoreRules::new(&settings.ignore),
             settings,
+            types,
             entries: BTreeMap::new(),
+            file_types: BTreeMap::new(),
             aliases: BTreeMap::new(),
             parents: BTreeMap::new(),
             headings: BTreeMap::new(),
@@ -118,6 +133,7 @@ impl<S: Storage> Vault<S> {
         if rescan {
             self.ignore = IgnoreRules::new(&self.settings.ignore);
             self.entries.clear();
+            self.file_types.clear();
             self.fingerprints.clear();
             self.scan(VaultPath::ROOT).await?;
         }
@@ -132,6 +148,7 @@ impl<S: Storage> Vault<S> {
     pub async fn rescan(&mut self) -> Result<Option<IndexDelta>> {
         let entries = std::mem::take(&mut self.entries);
         let fingerprints = std::mem::take(&mut self.fingerprints);
+        self.file_types.clear();
         self.aliases.clear();
         self.parents.clear();
         self.headings.clear();
@@ -174,12 +191,16 @@ impl<S: Storage> Vault<S> {
                 if self.ignore.is_ignored(&path) {
                     continue;
                 }
+                let document_type = match entry.kind {
+                    EntryKind::File => self.types.document_type(&path).cloned(),
+                    EntryKind::Folder => None,
+                };
                 let kind = match entry.kind {
                     EntryKind::Folder => {
                         folders.push(path.clone());
                         NodeKind::Folder
                     }
-                    EntryKind::File if path.is_note() => NodeKind::Note,
+                    EntryKind::File if document_type.is_some() => NodeKind::Note,
                     EntryKind::File => NodeKind::File,
                 };
                 if kind == NodeKind::Note
@@ -191,7 +212,10 @@ impl<S: Storage> Vault<S> {
                     self.index_dependencies(&path, &String::from_utf8_lossy(&bytes));
                     self.fingerprints.insert(path.clone(), content_hash(&bytes));
                 }
-                self.entries.insert(path, kind);
+                self.entries.insert(path.clone(), kind);
+                if entry.kind == EntryKind::File {
+                    self.file_types.insert(path, document_type);
+                }
             }
         }
         Ok(())
@@ -200,7 +224,14 @@ impl<S: Storage> Vault<S> {
     /// The vault's tree overlay, rooted at the vault root: the physical
     /// folder tree plus the extra note positions declared by `parents`.
     pub fn tree(&self) -> TreeNode {
-        tree::build(&self.entries, &self.clone_edges())
+        tree::build(&self.entries, &self.clone_edges(), &self.types)
+    }
+
+    /// The indexed file's document type: Typst for a Typst note, another
+    /// registered note type for a custom lookup, or `None` for a non-note
+    /// file, folder or path outside the index (ADR-0027).
+    pub fn document_type(&self, path: &VaultPath) -> Option<&DocumentType> {
+        self.file_types.get(path)?.as_ref()
     }
 
     /// The text of the note at `path`.
@@ -231,13 +262,16 @@ impl<S: Storage> Vault<S> {
         self.storage.read(path).await
     }
 
-    /// Creates an empty note named `name` (a note name, without `.typ`) in
-    /// `folder`, and returns its path.
+    /// Creates an empty note named `name` (a note name, without its document
+    /// type's extension) in `folder`, and returns its path.
     pub async fn create_note(&mut self, folder: &VaultPath, name: &str) -> Result<VaultPath> {
-        let path = self.new_child(folder, name, ".typ").await?;
+        let extension = self.types.default_extension().to_owned();
+        let document_type = self.types.default_note_type().clone();
+        let path = self.new_child(folder, name, &extension).await?;
         self.check_unique(name, None)?;
         self.storage.write(&path, b"").await?;
         self.entries.insert(path.clone(), NodeKind::Note);
+        self.file_types.insert(path.clone(), Some(document_type));
         self.fingerprints.insert(path.clone(), content_hash(&[]));
         Ok(path)
     }
@@ -254,7 +288,7 @@ impl<S: Storage> Vault<S> {
                 parent.parent().unwrap_or(VaultPath::ROOT)
             }
             Some(NodeKind::Note) => {
-                let stem = parent.name().strip_suffix(".typ").unwrap_or(parent.name());
+                let stem = self.types.note_name(parent).unwrap_or(parent.name());
                 let folder = parent.parent().unwrap_or(VaultPath::ROOT).join(stem)?;
                 return self.create_child_of_plain_note(parent, folder, name).await;
             }
@@ -277,7 +311,7 @@ impl<S: Storage> Vault<S> {
     ) -> Result<ChildNote> {
         check_name(name)?;
         let moved = folder.join(parent.name())?;
-        let path = folder.join(&format!("{name}.typ"))?;
+        let path = folder.join(&format!("{name}{}", self.types.default_extension()))?;
         for taken in [&moved, &path] {
             if self.storage.stat(taken).await?.is_some() {
                 return Err(Error::AlreadyExists(taken.clone()));
@@ -352,11 +386,16 @@ impl<S: Storage> Vault<S> {
             _ => None,
         };
         let Some(folder) = folder else {
-            if path.name() == format!("{name}.typ") {
+            let extension = self
+                .types
+                .extension(path)
+                .ok_or_else(|| Error::NotANote(path.clone()))?
+                .to_owned();
+            if path.name() == format!("{name}{extension}") {
                 return Ok(Vec::new());
             }
             let parent = path.parent().unwrap_or(VaultPath::ROOT);
-            let target = self.new_child(&parent, name, ".typ").await?;
+            let target = self.new_child(&parent, name, &extension).await?;
             self.check_unique(name, Some(path))?;
             return Ok(vec![(path.clone(), target)]);
         };
@@ -369,7 +408,11 @@ impl<S: Storage> Vault<S> {
         if let Some(note) = &note {
             self.check_unique(name, Some(note))?;
         }
-        let renamed_note = format!("{name}.typ");
+        let note_extension = note
+            .as_ref()
+            .and_then(|note| self.types.extension(note))
+            .unwrap_or_default();
+        let renamed_note = format!("{name}{note_extension}");
         if note.is_some() {
             // The note's new name must be free inside the folder too.
             let inside = folder.join(&renamed_note)?;
@@ -404,9 +447,11 @@ impl<S: Storage> Vault<S> {
         }
         Ok(match moves.last() {
             // A folder note's new path is inside the folder it moved into.
-            Some((_, to)) if pair && kind == Some(NodeKind::Note) => {
-                to.join(&format!("{}.typ", to.name()))?
-            }
+            Some((_, to)) if pair && kind == Some(NodeKind::Note) => to.join(&format!(
+                "{}{}",
+                to.name(),
+                self.types.extension(path).unwrap_or_default()
+            ))?,
             Some((_, to)) => to.clone(),
             None => path.clone(),
         })
@@ -528,10 +573,18 @@ impl<S: Storage> Vault<S> {
             storage: (),
             settings: self.settings.clone(),
             ignore: IgnoreRules::new(&self.settings.ignore),
+            types: self.types.clone(),
             entries: self
                 .entries
                 .iter()
                 .map(|(path, kind)| (map_through_moves(moves, path), *kind))
+                .collect(),
+            file_types: self
+                .file_types
+                .iter()
+                .map(|(path, document_type)| {
+                    (map_through_moves(moves, path), document_type.clone())
+                })
                 .collect(),
             aliases: self
                 .aliases
@@ -601,7 +654,9 @@ impl<S: Storage> Vault<S> {
         if self.entries.get(folder) != Some(&NodeKind::Folder) {
             return None;
         }
-        tree::folder_note_of(folder).filter(|note| self.entries.get(note) == Some(&NodeKind::Note))
+        tree::folder_note_of(folder, &self.types, |note| {
+            self.entries.get(note) == Some(&NodeKind::Note)
+        })
     }
 
     /// Whether the note at `path` is its folder's folder note.
@@ -626,6 +681,9 @@ impl<S: Storage> Vault<S> {
             self.entries.remove(&entry);
             let rest = &entry.as_str()[from.as_str().len()..];
             let moved_to = VaultPath::new(&format!("{to}{rest}"))?;
+            if let Some(document_type) = self.file_types.remove(&entry) {
+                self.file_types.insert(moved_to.clone(), document_type);
+            }
             if let Some(aliases) = self.aliases.remove(&entry) {
                 self.aliases.insert(moved_to.clone(), aliases);
             }
@@ -678,7 +736,7 @@ impl<S: Storage> Vault<S> {
     /// sent to the operating system's trash are restored from there, not
     /// listed here.
     pub async fn trashed(&self) -> Result<Vec<TrashEntry>> {
-        trash::list(&self.storage).await
+        trash::list(&self.storage, &self.types).await
     }
 
     /// Moves the fallback-trash entry at `path` (a [`TrashEntry::path`])
@@ -686,7 +744,7 @@ impl<S: Storage> Vault<S> {
     /// and returns that path. Fails with [`Error::AlreadyExists`], leaving
     /// it in the trash, when something is at that path now.
     pub async fn restore(&mut self, path: &VaultPath) -> Result<VaultPath> {
-        let original = trash::restore(&self.storage, path).await?;
+        let original = trash::restore(&self.storage, path, &self.types).await?;
         if !self.ignore.is_ignored(&original) {
             let mut parent = original.parent();
             while let Some(folder) = parent.filter(|folder| !folder.is_root()) {
@@ -699,12 +757,14 @@ impl<S: Storage> Vault<S> {
                     self.scan(original.clone()).await?;
                 }
                 Some(EntryKind::File) => {
-                    let kind = if original.is_note() {
+                    let document_type = self.types.document_type(&original).cloned();
+                    let kind = if document_type.is_some() {
                         NodeKind::Note
                     } else {
                         NodeKind::File
                     };
                     self.entries.insert(original.clone(), kind);
+                    self.file_types.insert(original.clone(), document_type);
                     if kind == NodeKind::Note
                         && let Some(bytes) = self.storage.read(&original).await?
                     {
@@ -722,6 +782,7 @@ impl<S: Storage> Vault<S> {
     /// Drops `path` and everything inside it from the index.
     fn unindex(&mut self, path: &VaultPath) {
         self.entries.retain(|entry, _| !entry.starts_with(path));
+        self.file_types.retain(|entry, _| !entry.starts_with(path));
         self.fingerprints
             .retain(|entry, _| !entry.starts_with(path));
         self.parents.retain(|entry, _| !entry.starts_with(path));
@@ -756,7 +817,7 @@ impl<S: Storage> Vault<S> {
         }
         let key = note_name_key(name);
         let existing = self.entries.iter().find(|(path, kind)| {
-            **kind == NodeKind::Note && Some(*path) != except && name_key(path) == key
+            **kind == NodeKind::Note && Some(*path) != except && name_key(path, &self.types) == key
         });
         match existing {
             Some((existing, _)) => Err(Error::DuplicateName {
@@ -774,7 +835,8 @@ impl<S: Storage> Vault<S> {
     /// Saves `text` as the note at `path`, creating the note (and its
     /// folders) when it does not exist yet.
     pub async fn write_note(&mut self, path: &VaultPath, text: &str) -> Result<()> {
-        if !path.is_note() || self.ignore.is_ignored(path) {
+        let document_type = self.types.document_type(path).cloned();
+        if document_type.is_none() || self.ignore.is_ignored(path) {
             return Err(Error::NotANote(path.clone()));
         }
         if let Some(NodeKind::Folder) = self.entries.get(path) {
@@ -787,6 +849,7 @@ impl<S: Storage> Vault<S> {
             self.entries.insert(folder, NodeKind::Folder);
         }
         self.entries.insert(path.clone(), NodeKind::Note);
+        self.file_types.insert(path.clone(), document_type);
         self.fingerprints
             .insert(path.clone(), content_hash(text.as_bytes()));
         self.index_aliases(path, text);
@@ -974,6 +1037,35 @@ impl<S: Storage> Vault<S> {
         Ok(extract_links(&self.read_note(path).await?))
     }
 
+    /// Searches every indexed note's content for `query`, case-insensitively
+    /// (issue #71). Results are sorted by path and carry each matching line,
+    /// with its one-based line number and original casing, as context. Other
+    /// files are not searched. An empty or whitespace-only query matches
+    /// nothing.
+    pub async fn search(&self, query: &str) -> Result<Vec<SearchResult>> {
+        let query = query.trim().to_lowercase();
+        if query.is_empty() {
+            return Ok(Vec::new());
+        }
+        let notes: Vec<VaultPath> = self
+            .entries
+            .iter()
+            .filter(|(_, kind)| matches!(kind, NodeKind::Note))
+            .map(|(entry, _)| entry.clone())
+            .collect();
+        let mut results = Vec::new();
+        for note in notes {
+            let matches = search_note(&self.read_note(&note).await?, &query);
+            if !matches.is_empty() {
+                results.push(SearchResult {
+                    path: note,
+                    matches,
+                });
+            }
+        }
+        Ok(results)
+    }
+
     /// The notes that link to the note at `path`, each by its path and sorted
     /// (issue #65): every note whose text carries a `rocky:` link that
     /// resolves to `path` (ADR-0021), however the target is written — a name,
@@ -1009,8 +1101,7 @@ impl<S: Storage> Vault<S> {
     /// its note name.
     pub async fn title(&self, path: &VaultPath) -> Result<String> {
         let header = self.read_properties(path).await?;
-        let name = path.name();
-        let name = name.strip_suffix(".typ").unwrap_or(name);
+        let name = self.types.note_name(path).unwrap_or(path.name());
         Ok(header.title_or(name).to_owned())
     }
 }
@@ -1104,11 +1195,15 @@ impl<S> Vault<S> {
             Some(NodeKind::Folder | NodeKind::Note) => vec![path.clone()],
             _ => Vec::new(),
         };
-        if !path.is_note()
-            && let Ok(note) = VaultPath::new(&format!("{path}.typ"))
-            && self.entries.get(&note) == Some(&NodeKind::Note)
-        {
-            candidates.push(note);
+        if self.types.document_type(path).is_none() {
+            for extension in self.types.note_extensions() {
+                if let Ok(note) = VaultPath::new(&format!("{path}{extension}"))
+                    && self.entries.get(&note) == Some(&NodeKind::Note)
+                    && !candidates.contains(&note)
+                {
+                    candidates.push(note);
+                }
+            }
         }
         (candidates.len() == 1).then(|| candidates.remove(0))
     }
@@ -1158,7 +1253,8 @@ impl<S> Vault<S> {
         }
     }
 
-    /// The note or file at `path`, or the note at `path` + `.typ`.
+    /// The note or file at `path`, or notes at `path` plus a registered
+    /// note extension.
     fn exact(&self, path: &VaultPath) -> Resolution {
         let is_file = matches!(
             self.entries.get(path),
@@ -1167,19 +1263,27 @@ impl<S> Vault<S> {
         if is_file {
             return Resolution::Resolved(path.clone());
         }
-        match VaultPath::new(&format!("{path}.typ")) {
-            Ok(note) if !path.is_root() && self.entries.get(&note) == Some(&NodeKind::Note) => {
-                Resolution::Resolved(note)
-            }
-            _ => Resolution::Missing,
+        if path.is_root() || self.types.document_type(path).is_some() {
+            return Resolution::Missing;
+        }
+        let mut candidates: Vec<VaultPath> = self
+            .types
+            .note_extensions()
+            .filter_map(|extension| VaultPath::new(&format!("{path}{extension}")).ok())
+            .filter(|note| self.entries.get(note) == Some(&NodeKind::Note))
+            .collect();
+        candidates.dedup();
+        match candidates.len() {
+            0 => Resolution::Missing,
+            1 => Resolution::Resolved(candidates.remove(0)),
+            _ => Resolution::Ambiguous(candidates),
         }
     }
 
-    /// Every note or file whose path ends with `path` (with or without
-    /// `.typ`) at a folder boundary, and, for a bare name, every note with
-    /// it as an alias.
+    /// Every note or file whose path ends with `path` (with or without its
+    /// note extension) at a folder boundary, and, for a bare name, every
+    /// note with it as an alias.
     fn by_name_or_path(&self, path: &str) -> Resolution {
-        let note = format!("{path}.typ");
         let ends_with = |entry: &str, tail: &str| {
             entry == tail
                 || entry
@@ -1192,7 +1296,11 @@ impl<S> Vault<S> {
             .filter(|(entry, kind)| match kind {
                 NodeKind::Folder => false,
                 NodeKind::Note => {
-                    ends_with(entry.as_str(), &note) || ends_with(entry.as_str(), path)
+                    let stem = self
+                        .types
+                        .note_stem(entry.as_str())
+                        .unwrap_or(entry.as_str());
+                    ends_with(stem, path) || ends_with(entry.as_str(), path)
                 }
                 NodeKind::File => ends_with(entry.as_str(), path),
             })
@@ -1233,13 +1341,13 @@ impl<S> Vault<S> {
     }
 
     /// The shortest target for `path`: the first suffix of its path that
-    /// resolves to exactly this file. A note's suffix drops its `.typ`
-    /// (`Work/Ideas`, not `Work/Ideas.typ`).
+    /// resolves to exactly this file. A note's suffix drops its document
+    /// type's extension (`Work/Ideas`, not `Work/Ideas.typ`).
     fn shortest_target(&self, path: &VaultPath) -> String {
         let segments: Vec<&str> = path.segments().collect();
         for start in 0..segments.len() {
             let suffix = segments[start..].join("/");
-            let bare = suffix.strip_suffix(".typ").unwrap_or(suffix.as_str());
+            let bare = self.types.note_stem(&suffix).unwrap_or(suffix.as_str());
             // The bare name first (a note's shortest form), then the suffix
             // as it is on disk (a file's name).
             for candidate in [bare, suffix.as_str()] {

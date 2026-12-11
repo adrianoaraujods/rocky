@@ -55,6 +55,7 @@ import {
   LinkPickerDialog,
 } from "./link-picker-dialog.tsx"
 import { PanelView } from "./panel-view.tsx"
+import { SearchPanel } from "./search-panel.tsx"
 import {
   loadQuickOpenNotes,
   QuickOpenDialog,
@@ -560,7 +561,7 @@ export function App({
   }
 
   /** Shows a sidebar tool, expanding the sidebar or drawer when necessary. */
-  function showTool(toolId: "files" | "backlinks" | "toc") {
+  function showTool(toolId: "files" | "search" | "backlinks" | "toc") {
     dispatch({ type: "activateSidebarTool", toolId })
     if (narrow) setDrawerOpen(true)
     else dispatch({ type: "setSidebarCollapsed", collapsed: false })
@@ -607,6 +608,7 @@ export function App({
       disabled: !focusedPanel?.activeTabId,
     },
     { id: "files", label: "Show Files", disabled: !client },
+    { id: "search", label: "Show Search", disabled: !client },
     { id: "backlinks", label: "Show Backlinks", disabled: !client },
     { id: "toc", label: "Show Contents", disabled: !client },
     {
@@ -667,6 +669,7 @@ export function App({
         }
         break
       case "files":
+      case "search":
       case "backlinks":
       case "toc":
         showTool(id)
@@ -807,6 +810,18 @@ export function App({
                 }}
                 actionsRef={sidebarActions}
                 onSettingsChanged={setSettings}
+              />
+            </div>
+            <div
+              hidden={layoutState.sidebarToolId !== "search"}
+              className={cn(
+                "flex min-h-0",
+                layoutState.sidebarToolId !== "search" && "hidden",
+              )}
+            >
+              <SearchPanel
+                client={client}
+                onOpen={(path) => void openPath(path)}
               />
             </div>
             <div

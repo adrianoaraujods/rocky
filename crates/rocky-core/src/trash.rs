@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{EntryKind, Error, NodeKind, Result, Storage, VaultPath};
+use crate::{DocumentTypes, EntryKind, Error, NodeKind, Result, Storage, VaultPath};
 
 /// Where trashed files go.
 pub(crate) const TRASH: &str = ".rocky/trash";
@@ -73,7 +73,10 @@ pub(crate) async fn record<S: Storage + ?Sized>(
 /// Every entry in the trash, by its place there. A file or empty folder in
 /// the trash that no record covers (put there outside Rocky) is an entry of
 /// its own, restored to its path inside the trash.
-pub(crate) async fn list<S: Storage + ?Sized>(storage: &S) -> Result<Vec<TrashEntry>> {
+pub(crate) async fn list<S: Storage + ?Sized>(
+    storage: &S,
+    document_types: &DocumentTypes,
+) -> Result<Vec<TrashEntry>> {
     let record = load(storage).await?;
     let mut entries = Vec::new();
     let mut folders = vec![trash_root()];
@@ -97,7 +100,9 @@ pub(crate) async fn list<S: Storage + ?Sized>(storage: &S) -> Result<Vec<TrashEn
             };
             let kind = match item.kind {
                 EntryKind::Folder => NodeKind::Folder,
-                EntryKind::File if original.is_note() => NodeKind::Note,
+                EntryKind::File if document_types.document_type(&original).is_some() => {
+                    NodeKind::Note
+                }
                 EntryKind::File => NodeKind::File,
             };
             entries.push(TrashEntry {
@@ -117,8 +122,9 @@ pub(crate) async fn list<S: Storage + ?Sized>(storage: &S) -> Result<Vec<TrashEn
 pub(crate) async fn restore<S: Storage + ?Sized>(
     storage: &S,
     path: &VaultPath,
+    document_types: &DocumentTypes,
 ) -> Result<VaultPath> {
-    let entry = list(storage)
+    let entry = list(storage, document_types)
         .await?
         .into_iter()
         .find(|entry| entry.path == *path)

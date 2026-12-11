@@ -1,0 +1,153 @@
+use std::fmt;
+
+use serde::{Deserialize, Serialize};
+
+use crate::VaultPath;
+
+/// The identity of a document type, independent of how a file is shown
+/// (ADR-0027). The MVP has only [`DocumentType::typst`]; other values make the
+/// lookup testable without adding a plugin registry.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct DocumentType(String);
+
+impl DocumentType {
+    /// The built-in Typst note document type.
+    pub fn typst() -> Self {
+        Self("typst".to_owned())
+    }
+
+    /// A document type with `id`, for a custom lookup.
+    pub fn new(id: impl Into<String>) -> Self {
+        Self(id.into())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for DocumentType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// The document-type lookup used by a vault. Only note document types are
+/// represented in the MVP: a path that matches none of them is a file.
+///
+/// The default lookup contains Typst only. A custom lookup can register more
+/// note types, which keeps the vault rules independent of `.typ` without
+/// adding global registration or plugin loading (ADR-0027).
+#[derive(Debug, Clone)]
+pub struct DocumentTypes {
+    notes: Vec<NoteDocumentType>,
+}
+
+#[derive(Debug, Clone)]
+struct NoteDocumentType {
+    document_type: DocumentType,
+    extension: String,
+}
+
+impl DocumentTypes {
+    /// A lookup whose default new-note type is `document_type` + `extension`.
+    /// Extensions include their leading dot, as in `.typ`.
+    pub fn new(document_type: DocumentType, extension: impl Into<String>) -> Self {
+        Self {
+            notes: vec![NoteDocumentType {
+                document_type,
+                extension: extension.into(),
+            }],
+        }
+    }
+
+    /// Registers a note document type and its extension. Registering an
+    /// already-known type replaces its extension.
+    pub fn register_note_type(
+        &mut self,
+        document_type: DocumentType,
+        extension: impl Into<String>,
+    ) {
+        let extension = extension.into();
+        if let Some(existing) = self
+            .notes
+            .iter_mut()
+            .find(|note| note.document_type == document_type)
+        {
+            existing.extension = extension;
+        } else {
+            self.notes.push(NoteDocumentType {
+                document_type,
+                extension,
+            });
+        }
+    }
+
+    /// Makes a registered note type the default for newly-created notes.
+    /// Returns false and changes nothing when the type is not registered.
+    pub fn set_default_note_type(&mut self, document_type: &DocumentType) -> bool {
+        let Some(index) = self
+            .notes
+            .iter()
+            .position(|note| note.document_type == *document_type)
+        else {
+            return false;
+        };
+        self.notes.swap(0, index);
+        true
+    }
+
+    /// The document type a path matches, or `None` for a non-note file.
+    pub fn document_type(&self, path: &VaultPath) -> Option<&DocumentType> {
+        self.lookup(path).map(|note| &note.document_type)
+    }
+
+    /// The extension of the note document type a path matches.
+    pub fn extension(&self, path: &VaultPath) -> Option<&str> {
+        self.lookup(path).map(|note| note.extension.as_str())
+    }
+
+    /// The default type used by note creation.
+    pub fn default_note_type(&self) -> &DocumentType {
+        &self.notes[0].document_type
+    }
+
+    /// The filename without its note extension, or `None` for a non-note.
+    /// A file named only `.typ` (or another extension) is not a note.
+    pub(crate) fn note_name<'a>(&self, path: &'a VaultPath) -> Option<&'a str> {
+        self.split_file_name(path.name()).map(|(name, _)| name)
+    }
+
+    /// The whole path without its note extension, or `None` for a non-note.
+    pub(crate) fn note_stem<'a>(&self, path: &'a str) -> Option<&'a str> {
+        let file_name = path.rsplit('/').next().unwrap_or_default();
+        let (_, note) = self.split_file_name(file_name)?;
+        Some(&path[..path.len() - note.extension.len()])
+    }
+
+    pub(crate) fn default_extension(&self) -> &str {
+        &self.notes[0].extension
+    }
+
+    pub(crate) fn note_extensions(&self) -> impl Iterator<Item = &str> {
+        self.notes.iter().map(|note| note.extension.as_str())
+    }
+
+    fn lookup(&self, path: &VaultPath) -> Option<&NoteDocumentType> {
+        self.split_file_name(path.name()).map(|(_, note)| note)
+    }
+
+    fn split_file_name<'a>(&self, name: &'a str) -> Option<(&'a str, &NoteDocumentType)> {
+        self.notes.iter().find_map(|note| {
+            let stem = name.strip_suffix(&note.extension)?;
+            (!stem.is_empty()).then_some((stem, note))
+        })
+    }
+}
+
+impl Default for DocumentTypes {
+    fn default() -> Self {
+        Self::new(DocumentType::typst(), ".typ")
+    }
+}

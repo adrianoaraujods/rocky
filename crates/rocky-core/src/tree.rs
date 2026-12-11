@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
-use crate::{NameProblem, VaultPath};
+use crate::{DocumentTypes, NameProblem, VaultPath};
 
 /// One node of the vault's tree: a folder, a note or another file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -45,7 +45,7 @@ pub struct TreeNode {
 #[serde(rename_all = "camelCase")]
 pub enum NodeKind {
     Folder,
-    /// Any `.typ` file.
+    /// Any file whose document type is a note type.
     Note,
     /// Every other file.
     File,
@@ -56,11 +56,15 @@ pub enum NodeKind {
 pub(crate) fn build(
     entries: &BTreeMap<VaultPath, NodeKind>,
     clones: &BTreeMap<VaultPath, Vec<VaultPath>>,
+    document_types: &DocumentTypes,
 ) -> TreeNode {
     let mut by_name: BTreeMap<String, Vec<&VaultPath>> = BTreeMap::new();
     for (path, kind) in entries {
         if *kind == NodeKind::Note {
-            by_name.entry(name_key(path)).or_default().push(path);
+            by_name
+                .entry(name_key(path, document_types))
+                .or_default()
+                .push(path);
         }
     }
     let mut children: BTreeMap<VaultPath, Vec<(&VaultPath, NodeKind)>> = BTreeMap::new();
@@ -72,16 +76,20 @@ pub(crate) fn build(
 
     type Children<'a> = BTreeMap<VaultPath, Vec<(&'a VaultPath, NodeKind)>>;
     type ByName<'a> = BTreeMap<String, Vec<&'a VaultPath>>;
+    struct Overlay<'a> {
+        clones: &'a BTreeMap<VaultPath, Vec<VaultPath>>,
+        document_types: &'a DocumentTypes,
+    }
 
     fn clone_nodes(
         parent: &VaultPath,
         children: &Children<'_>,
         by_name: &ByName<'_>,
-        clones: &BTreeMap<VaultPath, Vec<VaultPath>>,
+        overlay: &Overlay<'_>,
         lineage: &mut Vec<VaultPath>,
     ) -> Vec<TreeNode> {
         let mut nodes = Vec::new();
-        for note in clones.get(parent).into_iter().flatten() {
+        for note in overlay.clones.get(parent).into_iter().flatten() {
             // A cycle declared in properties must not recurse forever. The
             // cycle's repeated position is simply not injected.
             if lineage.contains(note) {
@@ -93,7 +101,7 @@ pub(crate) fn build(
                 Some(parent.clone()),
                 children,
                 by_name,
-                clones,
+                overlay,
                 lineage,
             ));
         }
@@ -106,20 +114,21 @@ pub(crate) fn build(
         clone_parent: Option<VaultPath>,
         children: &Children<'_>,
         by_name: &ByName<'_>,
-        clones: &BTreeMap<VaultPath, Vec<VaultPath>>,
+        overlay: &Overlay<'_>,
         lineage: &mut Vec<VaultPath>,
     ) -> TreeNode {
         let is_clone = clone_parent.is_some();
         let folder_note = (kind == NodeKind::Folder && !path.is_root() && !is_clone)
-            .then(|| folder_note_of(path))
-            .flatten()
-            .filter(|note| {
-                children
-                    .get(path)
-                    .into_iter()
-                    .flatten()
-                    .any(|(child, kind)| *child == note && *kind == NodeKind::Note)
-            });
+            .then(|| {
+                folder_note_of(path, overlay.document_types, |note| {
+                    children
+                        .get(path)
+                        .into_iter()
+                        .flatten()
+                        .any(|(child, kind)| *child == note && *kind == NodeKind::Note)
+                })
+            })
+            .flatten();
         if kind == NodeKind::Note {
             lineage.push(path.clone());
         }
@@ -134,15 +143,15 @@ pub(crate) fn build(
                 .into_iter()
                 .flatten()
                 .filter(|(child, _)| Some(*child) != folder_note.as_ref())
-                .map(|(child, kind)| node(child, *kind, None, children, by_name, clones, lineage))
+                .map(|(child, kind)| node(child, *kind, None, children, by_name, overlay, lineage))
                 .collect()
         };
-        nodes.extend(clone_nodes(path, children, by_name, clones, lineage));
+        nodes.extend(clone_nodes(path, children, by_name, overlay, lineage));
         if let Some(note) = &folder_note {
             // A folder stands for its folder note in the UI, so clones that
             // name the folder note appear under the folder too.
             lineage.push(note.clone());
-            nodes.extend(clone_nodes(note, children, by_name, clones, lineage));
+            nodes.extend(clone_nodes(note, children, by_name, overlay, lineage));
             lineage.pop();
         }
         if kind == NodeKind::Note {
@@ -157,14 +166,15 @@ pub(crate) fn build(
         let name_problem = match kind {
             _ if path.is_root() => None,
             NodeKind::Folder => NameProblem::of(path.name()),
-            NodeKind::Note => {
-                NameProblem::of(path.name().strip_suffix(".typ").unwrap_or(path.name()))
-            }
+            NodeKind::Note => overlay
+                .document_types
+                .note_name(path)
+                .and_then(NameProblem::of),
             NodeKind::File => None,
         };
         let same_name = match kind {
             NodeKind::Note => by_name
-                .get(&name_key(path))
+                .get(&name_key(path, overlay.document_types))
                 .into_iter()
                 .flatten()
                 .filter(|other| **other != path)
@@ -185,21 +195,25 @@ pub(crate) fn build(
         }
     }
 
+    let overlay = Overlay {
+        clones,
+        document_types,
+    };
     node(
         &VaultPath::ROOT,
         NodeKind::Folder,
         None,
         &children,
         &by_name,
-        clones,
+        &overlay,
         &mut Vec::new(),
     )
 }
 
 /// What two notes' names must share to collide: the note name, ignoring
 /// case (files that differ only in case clash on Windows and macOS).
-pub(crate) fn name_key(note: &VaultPath) -> String {
-    note_name_key(note.name().strip_suffix(".typ").unwrap_or(note.name()))
+pub(crate) fn name_key(note: &VaultPath, document_types: &DocumentTypes) -> String {
+    note_name_key(document_types.note_name(note).unwrap_or(note.name()))
 }
 
 /// [`name_key`] for a note name.
@@ -207,12 +221,20 @@ pub(crate) fn note_name_key(name: &str) -> String {
     name.to_lowercase()
 }
 
-/// Where the folder note of `folder` would be: `X/X.typ` for folder `X`.
-pub(crate) fn folder_note_of(folder: &VaultPath) -> Option<VaultPath> {
+/// The note inside `folder` that shares its name, trying the default note
+/// type first and then every other registered note type.
+pub(crate) fn folder_note_of(
+    folder: &VaultPath,
+    document_types: &DocumentTypes,
+    is_note: impl Fn(&VaultPath) -> bool,
+) -> Option<VaultPath> {
     if folder.is_root() {
         return None;
     }
-    folder.join(&format!("{}.typ", folder.name())).ok()
+    document_types
+        .note_extensions()
+        .filter_map(|extension| folder.join(&format!("{}{extension}", folder.name())).ok())
+        .find(|note| is_note(note))
 }
 
 fn is_false(value: &bool) -> bool {

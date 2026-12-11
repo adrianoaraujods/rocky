@@ -11,6 +11,7 @@ import type {
   LinkRewrite,
   NoteProperties,
   Property,
+  SearchResult,
   Snippet,
   Trash,
   TreeNode,
@@ -53,6 +54,7 @@ export type Calls = {
   }
   linkTarget: { args: [from: string, path: string]; result: string }
   noteHeadings: { args: [path: string]; result: Heading[] }
+  search: { args: [query: string]; result: SearchResult[] }
   backlinks: { args: [path: string]; result: string[] }
   usedBy: { args: [path: string]; result: string[] }
   dependents: { args: [path: string]; result: string[] }
