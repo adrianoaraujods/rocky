@@ -78,6 +78,10 @@ export interface WorkspaceSettings {
   ignore: string[]
   /** Whether a note name in use elsewhere is allowed (and flagged) or refused. */
   noteNameCollisions: "warn" | "block"
+  /** The form a new link's target takes (ADR-0021). */
+  linkTarget: "shortest" | "vault-root" | "relative"
+  /** Typing `[[` opens the link picker, as an Obsidian habit (ADR-0021). */
+  doubleBracket: boolean
   /** Names of the enabled CSS files in `.rocky/snippets/`. */
   snippets: string[]
   /** Keys Rocky does not know are kept as they are. */
