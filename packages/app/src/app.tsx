@@ -360,6 +360,11 @@ export function App({
   useEffect(() => {
     if (!client?.watchVault) return
     return client.watchVault((delta) => {
+      // A dependency need not be open itself: invalidate it and recompile every
+      // open note that uses it. This includes images and other non-note files.
+      for (const path of [...delta.added, ...delta.changed, ...delta.removed]) {
+        void refreshDependents(path)
+      }
       for (const path of delta.changed) {
         const isOpen = layoutRef.current.panels.some((panel) =>
           panel.tabs.some((tab) => tab.id === path),
@@ -376,7 +381,7 @@ export function App({
         setTrail((current) => withoutTrashed(current, path))
       }
     })
-  }, [client, dispatch])
+  }, [client, dispatch, refreshDependents])
 
   const showQuickOpen = useCallback(() => {
     if (!client) return

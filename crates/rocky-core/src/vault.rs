@@ -74,8 +74,9 @@ pub struct Vault<S> {
     /// #68). Editing a dependency invalidates these notes. Notes without any
     /// are left out.
     dependencies: BTreeMap<VaultPath, Vec<VaultPath>>,
-    /// Each note's content hash, so [`Vault::rescan`] tells an external edit
-    /// from no change even when the note's size does not change.
+    /// Each indexed file's content hash, so [`Vault::rescan`] tells an external
+    /// edit from no change even when the file's size does not change. Images
+    /// and other non-note files are dependencies too (issue #68).
     fingerprints: BTreeMap<VaultPath, u64>,
 }
 
@@ -208,13 +209,16 @@ impl<S: Storage> Vault<S> {
                     EntryKind::File if document_type.is_some() => NodeKind::Note,
                     EntryKind::File => NodeKind::File,
                 };
-                if kind == NodeKind::Note
+                if entry.kind == EntryKind::File
                     && let Some(bytes) = self.storage.read(&path).await?
                 {
-                    self.index_aliases(&path, &String::from_utf8_lossy(&bytes));
-                    self.index_parents(&path, &String::from_utf8_lossy(&bytes));
-                    self.index_headings(&path, &String::from_utf8_lossy(&bytes));
-                    self.index_dependencies(&path, &String::from_utf8_lossy(&bytes));
+                    if kind == NodeKind::Note {
+                        let text = String::from_utf8_lossy(&bytes);
+                        self.index_aliases(&path, &text);
+                        self.index_parents(&path, &text);
+                        self.index_headings(&path, &text);
+                        self.index_dependencies(&path, &text);
+                    }
                     self.fingerprints.insert(path.clone(), content_hash(&bytes));
                 }
                 self.entries.insert(path.clone(), kind);
@@ -770,10 +774,10 @@ impl<S: Storage> Vault<S> {
                     };
                     self.entries.insert(original.clone(), kind);
                     self.file_types.insert(original.clone(), document_type);
-                    if kind == NodeKind::Note
-                        && let Some(bytes) = self.storage.read(&original).await?
-                    {
-                        self.index_parents(&original, &String::from_utf8_lossy(&bytes));
+                    if let Some(bytes) = self.storage.read(&original).await? {
+                        if kind == NodeKind::Note {
+                            self.index_parents(&original, &String::from_utf8_lossy(&bytes));
+                        }
                         self.fingerprints
                             .insert(original.clone(), content_hash(&bytes));
                     }

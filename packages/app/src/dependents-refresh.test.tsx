@@ -3,9 +3,15 @@
 // Saving a note refreshes the open notes that use it (issue #68, ADR-0024),
 // through the public App UI and a real CodeMirror editor.
 
-import type { Client, TreeNode, WorkspaceSettings } from "@rocky/client"
+import type {
+  Client,
+  TreeNode,
+  VaultDelta,
+  WorkspaceSettings,
+} from "@rocky/client"
 import type { Engine, NoteInput } from "@rocky/engine"
 import {
+  act,
   cleanup,
   render,
   screen,
@@ -55,13 +61,18 @@ async function unused(): Promise<never> {
   throw new Error("not used by these tests")
 }
 
-function fakeClient(): { client: Client; dependentReads: string[] } {
+function fakeClient(): {
+  client: Client
+  dependentReads: string[]
+  changed: (delta: VaultDelta) => Promise<void>
+} {
   const open: Record<string, string> = {
     "Ideas.typ": "= Ideas\n",
     "Plan.typ": "= Plan\n",
     "Work.typ": "= Work\n",
   }
   const dependentReads: string[] = []
+  const watchers = new Set<(delta: VaultDelta) => void>()
   const client: Client = {
     async openVault() {},
     async tree() {
@@ -71,6 +82,12 @@ function fakeClient(): { client: Client; dependentReads: string[] } {
         kind: "note",
         children: [],
       }))
+      children.push({
+        name: "logo.png",
+        path: "logo.png",
+        kind: "file",
+        children: [],
+      })
       return { name: "", path: "", kind: "folder", children }
     },
     async readNote(path) {
@@ -102,7 +119,13 @@ function fakeClient(): { client: Client; dependentReads: string[] } {
     },
     async dependents(path) {
       dependentReads.push(path)
-      return path === "Plan.typ" ? ["Work.typ"] : []
+      return path === "Plan.typ" || path === "logo.png" ? ["Work.typ"] : []
+    },
+    watchVault(onDelta) {
+      watchers.add(onDelta)
+      return () => {
+        watchers.delete(onDelta)
+      }
     },
     createFolder: unused,
     rename: unused,
@@ -124,7 +147,15 @@ function fakeClient(): { client: Client; dependentReads: string[] } {
     applyLinkRewrites: unused,
     dispose() {},
   }
-  return { client, dependentReads }
+  return {
+    client,
+    dependentReads,
+    async changed(delta) {
+      await act(async () => {
+        for (const watch of watchers) watch(delta)
+      })
+    },
+  }
 }
 
 function fakeEngine(): Engine & {
@@ -208,5 +239,35 @@ describe("refreshing dependents after a save", () => {
     expect(engine.invalidated).toEqual([["/Plan.typ"]])
     expect(dependentReads).toEqual(["Plan.typ"])
     expect(compileCount(engine, "Ideas.typ")).toBe(ideasBefore)
+  })
+
+  it("refreshes an open dependent when an image changes outside Rocky", async () => {
+    const { client, dependentReads, changed } = fakeClient()
+    const engine = fakeEngine()
+    const user = userEvent.setup()
+    render(
+      <App
+        initialTheme="light"
+        client={client}
+        engine={engine}
+        pickVault={picks()}
+      />,
+    )
+
+    await user.click(screen.getByRole("button", { name: "Open folder…" }))
+    expect(await screen.findByRole("heading", { name: "Notes" })).toBeTruthy()
+    await user.click(screen.getByRole("button", { name: "Work" }))
+    await waitFor(() =>
+      expect(compileCount(engine, "Work.typ")).toBeGreaterThan(0),
+    )
+    const workBefore = compileCount(engine, "Work.typ")
+
+    await changed({ added: [], removed: [], changed: ["logo.png"] })
+
+    await waitFor(() =>
+      expect(compileCount(engine, "Work.typ")).toBe(workBefore + 1),
+    )
+    expect(engine.invalidated).toEqual([["/logo.png"]])
+    expect(dependentReads).toEqual(["logo.png"])
   })
 })

@@ -181,4 +181,25 @@ async_test! {
             })
         );
     }
+
+    // Images are dependencies too (issue #68): fingerprint every indexed file,
+    // not only notes, so an external image edit reaches its open dependents.
+    async fn an_external_image_edit_reports_the_changed_path() {
+        let storage = storage(&[
+            ("Home.typ", "#image(\"logo.png\")"),
+            ("logo.png", "first"),
+        ]);
+        let mut vault = Vault::open(storage.clone()).await.unwrap();
+
+        storage.write(&path("logo.png"), b"other").await.unwrap();
+
+        assert_eq!(
+            vault.rescan().await.unwrap(),
+            Some(IndexDelta {
+                changed: vec![path("logo.png")],
+                ..Default::default()
+            })
+        );
+        assert_eq!(vault.dependents(&path("logo.png")), [path("Home.typ")]);
+    }
 }
