@@ -119,6 +119,8 @@ export function serveVault(port: Port, options: ServeOptions): void {
         return open().settings() as WorkspaceSettings
       case "writeSettings":
         return open().writeSettings(...request.args)
+      case "listSnippets":
+        return open().listSnippets()
       case "readProperties":
         return (await loaded()).readProperties(...request.args)
       case "writeProperties":

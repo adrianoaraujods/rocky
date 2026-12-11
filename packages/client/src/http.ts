@@ -86,6 +86,7 @@ const ARGS: { [M in Method]: string[] } = {
   createChildNote: ["parent", "name"],
   readSettings: [],
   writeSettings: ["settings"],
+  listSnippets: [],
   readProperties: ["text"],
   writeProperties: ["text", "properties"],
   resolveLink: ["from", "target"],
@@ -189,6 +190,7 @@ export function createHttpClient(options: HttpClientOptions = {}): Client {
     createChildNote: (parent, name) => call("createChildNote", parent, name),
     readSettings: () => call("readSettings"),
     writeSettings: (settings) => call("writeSettings", settings),
+    listSnippets: () => call("listSnippets"),
     readProperties: (text) => call("readProperties", text),
     writeProperties: (text, properties) =>
       call("writeProperties", text, properties),

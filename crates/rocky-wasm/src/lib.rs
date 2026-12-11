@@ -62,6 +62,15 @@ export interface ChildNote {
 "#;
 
 #[wasm_bindgen(typescript_custom_section)]
+const SNIPPET: &str = r#"
+/** One user-written CSS file from `.rocky/snippets/` (issue #72). */
+export interface Snippet {
+  name: string
+  css: string
+}
+"#;
+
+#[wasm_bindgen(typescript_custom_section)]
 const SETTINGS: &str = r#"
 /** The workspace settings, from `.rocky/settings.json`. */
 export interface WorkspaceSettings {
@@ -69,6 +78,8 @@ export interface WorkspaceSettings {
   ignore: string[]
   /** Whether a note name in use elsewhere is allowed (and flagged) or refused. */
   noteNameCollisions: "warn" | "block"
+  /** Names of the enabled CSS files in `.rocky/snippets/`. */
+  snippets: string[]
   /** Keys Rocky does not know are kept as they are. */
   [key: string]: unknown
 }
@@ -342,6 +353,17 @@ impl Vault {
             let mut vault = inner.try_borrow_mut().map_err(|_| busy())?;
             vault.write_settings(settings).await.map_err(to_js)?;
             Ok(JsValue::UNDEFINED)
+        })
+    }
+
+    /// The CSS files in `.rocky/snippets/`, sorted by name (issue #72).
+    #[wasm_bindgen(js_name = listSnippets, unchecked_return_type = "Promise<Snippet[]>")]
+    pub fn list_snippets(&self) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let vault = inner.try_borrow().map_err(|_| busy())?;
+            serde_wasm_bindgen::to_value(&vault.list_snippets().await.map_err(to_js)?)
+                .map_err(JsValue::from)
         })
     }
 

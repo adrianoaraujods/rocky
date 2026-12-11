@@ -11,6 +11,7 @@ import type {
   LinkRewrite,
   NoteProperties,
   Property,
+  Snippet,
   Trash,
   TreeNode,
   VaultDelta,
@@ -33,6 +34,7 @@ export type Calls = {
   }
   readSettings: { args: []; result: WorkspaceSettings }
   writeSettings: { args: [settings: WorkspaceSettings]; result: undefined }
+  listSnippets: { args: []; result: Snippet[] }
   readProperties: { args: [text: string]; result: NoteProperties }
   writeProperties: {
     args: [text: string, properties: Property[]]

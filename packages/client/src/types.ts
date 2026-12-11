@@ -61,6 +61,12 @@ export interface Client {
   writeSettings(settings: WorkspaceSettings): Promise<void>
 
   /**
+   * The CSS files in the open vault's `.rocky/snippets/`, sorted by name
+   * (issue #72). Workspace settings name the enabled ones.
+   */
+  listSnippets(): Promise<Snippet[]>
+
+  /**
    * Creates an empty note named `name` as a child of `parent`: a folder or
    * any note (ADR-0025). A plain note `X.typ` first becomes the folder note
    * `X/X.typ` and the child goes in `X/`; a folder note's child goes in its
@@ -337,6 +343,8 @@ export type WorkspaceSettings = {
   linkTarget: LinkTargetStyle
   /** Typing `[[` opens the link picker, as an Obsidian habit (ADR-0021). */
   doubleBracket: boolean
+  /** Names of the enabled CSS files in `.rocky/snippets/` (issue #72). */
+  snippets: string[]
   /** Keys this version of Rocky does not know, kept as they are. */
   [key: string]: unknown
 }
@@ -346,6 +354,14 @@ export type WorkspaceSettings = {
  * default, a vault-root path or a path relative to the linking note.
  */
 export type LinkTargetStyle = "shortest" | "vault-root" | "relative"
+
+/** One user-written CSS file from `.rocky/snippets/` (issue #72). */
+export type Snippet = {
+  /** The CSS file's name, such as `wide.css`. */
+  name: string
+  /** The file's CSS, as written. */
+  css: string
+}
 
 /** A property's value: any YAML value. Mappings keep their order. */
 export type PropertyValue =

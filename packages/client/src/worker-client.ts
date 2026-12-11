@@ -61,6 +61,7 @@ export function createWorkerClient(port: Port): Client {
     createChildNote: (parent, name) => call("createChildNote", parent, name),
     readSettings: () => call("readSettings"),
     writeSettings: (settings) => call("writeSettings", settings),
+    listSnippets: () => call("listSnippets"),
     readProperties: (text) => call("readProperties", text),
     writeProperties: (text, properties) =>
       call("writeProperties", text, properties),

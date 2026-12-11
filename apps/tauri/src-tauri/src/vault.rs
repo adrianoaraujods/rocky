@@ -11,8 +11,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use rocky_core::{
-    ChildNote, FolderStorage, Heading, ResolvedLink, Settings, TrashEntry, TreeNode, Vault,
-    VaultPath,
+    ChildNote, FolderStorage, Heading, ResolvedLink, Settings, Snippet, TrashEntry, TreeNode,
+    Vault, VaultPath,
 };
 use serde::{Deserialize, Serialize};
 use tauri::Emitter as _;
@@ -471,6 +471,13 @@ pub async fn write_settings(open: tauri::State<'_, OpenVault>, settings: Setting
     let mut vault = open.0.lock().await;
     let vault = vault.as_mut().ok_or_else(no_vault)?;
     Ok(vault.write_settings(settings).await?)
+}
+
+/// The CSS files in `.rocky/snippets/`, sorted by name (issue #72).
+#[tauri::command]
+pub async fn list_snippets(open: tauri::State<'_, OpenVault>) -> Result<Vec<Snippet>> {
+    let vault = open.0.lock().await;
+    Ok(opened(&vault)?.list_snippets().await?)
 }
 
 /// The recently opened vaults, most recent first.

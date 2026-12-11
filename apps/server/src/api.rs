@@ -14,8 +14,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Router, middleware};
 use rocky_core::{
-    ChildNote, FolderStorage, Heading, ResolvedLink, Settings, TrashEntry, TreeNode, Vault,
-    VaultPath,
+    ChildNote, FolderStorage, Heading, ResolvedLink, Settings, Snippet, TrashEntry, TreeNode,
+    Vault, VaultPath,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -129,6 +129,7 @@ pub fn router(state: State) -> Router {
         .route("/vault/createChildNote", post(create_child_note))
         .route("/vault/readSettings", post(read_settings))
         .route("/vault/writeSettings", post(write_settings))
+        .route("/vault/listSnippets", post(list_snippets))
         .route("/vault/readProperties", post(read_properties))
         .route("/vault/writeProperties", post(write_properties))
         .route("/vault/recentVaults", post(recent_vaults))
@@ -526,6 +527,12 @@ async fn write_settings(
         .write_settings(args.settings)
         .await?;
     Ok(Json(()))
+}
+
+/// The CSS files in `.rocky/snippets/`, sorted by name (issue #72).
+async fn list_snippets(Extract(state): Extract<State>) -> Result<Vec<Snippet>> {
+    let vault = state.vault.lock().await;
+    Ok(Json(vault.list_snippets().await?))
 }
 
 #[derive(Deserialize)]

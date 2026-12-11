@@ -65,6 +65,7 @@ export function createTauriClient(invoke: Invoke = tauriInvoke): Client {
       call("create_child_note", { parent, name }),
     readSettings: () => call("read_settings"),
     writeSettings: (settings) => call("write_settings", { settings }),
+    listSnippets: () => call("list_snippets"),
     readProperties: (text) => call("read_properties", { text }),
     writeProperties: (text, properties) =>
       call("write_properties", { text, properties }),

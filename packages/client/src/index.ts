@@ -21,6 +21,7 @@ export {
   type Property,
   type PropertyValue,
   RESERVED_PROPERTIES,
+  type Snippet,
   type Trash,
   type TrashEntry,
   type TreeNode,
