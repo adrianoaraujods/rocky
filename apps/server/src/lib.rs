@@ -9,6 +9,7 @@
 mod api;
 mod auth;
 mod properties;
+mod watch;
 mod web;
 
 use std::path::PathBuf;
@@ -115,9 +116,12 @@ pub async fn app(config: Config) -> Result<Router, String> {
     let backend = auth::Backend::new(&config.password_hash)?;
     let auth = AuthManagerLayerBuilder::new(backend, sessions).build();
 
+    let shared_vault = Arc::new(Mutex::new(opened));
+    let changes = watch::spawn(shared_vault.clone());
     let api = api::router(api::State {
-        vault: Arc::new(Mutex::new(opened)),
+        vault: shared_vault,
         root: vault,
+        changes,
     });
     Ok(Router::new()
         .nest("/api", auth::router().merge(api).fallback(api::not_found))

@@ -3,13 +3,15 @@
  * server (`apps/server`, ADR-0019), which answers each call at
  * `POST /api/vault/<method>` (`apps/server/src/api.rs`; keep the two in
  * step). The browser signs in once and its session cookie goes with every
- * call. The server has one vault, which `recentVaults` lists.
+ * call. The server has one vault, which `recentVaults` lists. Its watcher
+ * streams index deltas to `watchVault` over `GET /api/vault/events`.
  */
 import type { Calls, Method } from "./protocol.ts"
 import {
   type Client,
   ClientError,
   type ClientErrorCode,
+  type VaultDelta,
   type VaultRef,
 } from "./types.ts"
 
@@ -113,6 +115,36 @@ export function createHttpClient(options: HttpClientOptions = {}): Client {
   // Calls run one at a time, in the order they were made, as on the other
   // transports: a save is never overtaken by the one after it.
   let queue: Promise<unknown> = Promise.resolve()
+  const watchers = new Set<(delta: VaultDelta) => void>()
+  let events: WebSocket | undefined
+
+  function stopWatching(): void {
+    events?.close()
+    events = undefined
+  }
+
+  function startWatching(): void {
+    if (disposed || events || watchers.size === 0) return
+    const url = new URL(
+      `${api.replace(/\/$/, "")}/vault/events`,
+      window.location.href,
+    )
+    url.protocol = url.protocol === "https:" ? "wss:" : "ws:"
+    const socket = new WebSocket(url)
+    events = socket
+    socket.addEventListener("message", (event) => {
+      if (events !== socket || typeof event.data !== "string") return
+      try {
+        const delta = JSON.parse(event.data) as VaultDelta
+        for (const watch of watchers) watch(delta)
+      } catch {
+        // A malformed event is no index delta; ignore it.
+      }
+    })
+    socket.addEventListener("close", () => {
+      if (events === socket) events = undefined
+    })
+  }
 
   async function send<M extends Method>(
     method: M,
@@ -211,8 +243,22 @@ export function createHttpClient(options: HttpClientOptions = {}): Client {
     moveRewrites: (path, folder) => call("moveRewrites", path, folder),
     applyLinkRewrites: (rewrites) => call("applyLinkRewrites", rewrites),
     recentVaults: () => call("recentVaults"),
+    watchVault(onDelta) {
+      if (disposed) return () => {}
+      watchers.add(onDelta)
+      startWatching()
+      let subscribed = true
+      return () => {
+        if (!subscribed) return
+        subscribed = false
+        watchers.delete(onDelta)
+        if (watchers.size === 0) stopWatching()
+      }
+    },
     dispose() {
       disposed = true
+      watchers.clear()
+      stopWatching()
     },
   }
 }

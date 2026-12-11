@@ -10,12 +10,12 @@ rust-version.workspace = true
 
 [dependencies]
 argon2 = "=0.6.0"
-axum = "=0.8.9"
+axum = { version = "=0.8.9", features = ["ws"] }
 axum-login = "=0.19.0"
 rocky-core = { path = "../../crates/rocky-core" }
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.154"
-tokio = { version = "=1.54.1", features = ["macros", "rt-multi-thread", "net", "signal", "sync", "fs"] }
+tokio = { version = "=1.54.1", features = ["macros", "rt-multi-thread", "net", "signal", "sync", "fs", "time"] }
 tower-http = { version = "=0.6.11", features = ["fs"] }
 tower-sessions = "=0.15.0"
 

@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use axum::extract::{Json, State as Extract};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::post;
+use axum::routing::{get, post};
 use axum::{Router, middleware};
 use rocky_core::{
     ChildNote, FolderStorage, Heading, ResolvedLink, SearchResult, Settings, Snippet, TrashEntry,
@@ -29,6 +29,8 @@ pub struct State {
     pub vault: SharedVault,
     /// The vault folder.
     pub root: PathBuf,
+    /// External-change deltas from the vault watcher.
+    pub changes: tokio::sync::broadcast::Sender<rocky_core::IndexDelta>,
 }
 
 /// A failed call.
@@ -105,6 +107,7 @@ pub async fn not_found() -> ApiError {
 pub fn router(state: State) -> Router {
     Router::new()
         .route("/vault/openVault", post(open_vault))
+        .route("/vault/events", get(crate::watch::events))
         .route("/vault/tree", post(tree))
         .route("/vault/readNote", post(read_note))
         .route("/vault/writeNote", post(write_note))
