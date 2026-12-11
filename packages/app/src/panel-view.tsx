@@ -48,6 +48,8 @@ export type PanelViewProps = {
   onNewNote: () => void
   /** The empty panel's "Switch vault" shortcut. */
   onSwitchVault: () => void
+  /** The empty panel's "Quick open" shortcut (issue #70). */
+  onQuickOpen: () => void
   /** Opens the link picker on Ctrl+K and `[[` (issue #62). */
   linkPicker?: LinkPickerController
   /** Builds the link a tree item dropped into the editor becomes (issue #64). */
@@ -77,6 +79,7 @@ export function PanelView({
   onFollowLink,
   onNewNote,
   onSwitchVault,
+  onQuickOpen,
   linkPicker,
   linkDropHost,
   doubleBracket,
@@ -221,9 +224,10 @@ export function PanelView({
             <Button
               variant="outline"
               size="sm"
-              disabled
+              disabled={!client}
               aria-label="Quick open"
-              title="Quick open (coming soon)"
+              title="Quick open (Ctrl+O)"
+              onClick={onQuickOpen}
             >
               Quick open
             </Button>

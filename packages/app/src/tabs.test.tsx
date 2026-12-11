@@ -241,7 +241,7 @@ describe("tabs in the main zone", () => {
     expect(main.getByRole("button", { name: "New note" })).toBeTruthy()
     expect(main.getByRole("button", { name: "Switch vault" })).toBeTruthy()
     const quickOpen = main.getByRole("button", { name: "Quick open" })
-    expect((quickOpen as HTMLButtonElement).disabled).toBe(true)
+    expect((quickOpen as HTMLButtonElement).disabled).toBe(false)
   })
 
   it("the New note shortcut opens the sidebar's name field and opens the note", async () => {

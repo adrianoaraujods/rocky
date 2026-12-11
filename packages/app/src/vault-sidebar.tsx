@@ -43,6 +43,14 @@ export type OpenedNote = { path: string; name: string; text: string }
 export type SidebarActions = {
   /** Opens the new note's name field in the tree. */
   newNote: () => void
+  /** Opens the new folder's name field in the tree. */
+  newFolder: () => void
+  /** Opens the workspace settings dialog. */
+  showSettings: () => void
+  /** Opens the Trash dialog. */
+  showTrash: () => void
+  /** Exports a browser vault, where that transport supports it. */
+  exportVault?: () => void
   /** Closes the open vault, back to the vault picker. */
   switchVault: () => void
 }
@@ -150,13 +158,19 @@ export function VaultSidebar({
     actionsRef.current = vault
       ? {
           newNote: () => setDraft({ action: "note", folder: "" }),
+          newFolder: () => setDraft({ action: "folder", folder: "" }),
+          showSettings: () => setShowSettings(true),
+          showTrash: () => setShowTrash(true),
+          ...(client.exportVault && vault.ref.kind === "browser"
+            ? { exportVault: () => void exportVault(vault.ref) }
+            : {}),
           switchVault: closeVault,
         }
       : undefined
     return () => {
       actionsRef.current = undefined
     }
-  }, [actionsRef, vault, closeVault])
+  }, [actionsRef, vault, closeVault, client])
 
   const refreshTree = useCallback(async () => {
     const tree = await client.tree()

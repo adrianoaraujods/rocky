@@ -33,6 +33,7 @@ import {
 } from "react"
 
 import { BacklinksPanel } from "./backlinks-panel.tsx"
+import { CommandDialog, type CommandDialogEntry } from "./command-dialog.tsx"
 import { openDependents } from "./dependents.ts"
 import { TocPanel } from "./toc-panel.tsx"
 import {
@@ -52,6 +53,11 @@ import {
   LinkPickerDialog,
 } from "./link-picker-dialog.tsx"
 import { PanelView } from "./panel-view.tsx"
+import {
+  loadQuickOpenNotes,
+  QuickOpenDialog,
+  type QuickOpenNote,
+} from "./quick-open.tsx"
 import { systemTheme, type Theme, useTheme } from "./theme.ts"
 import { ToolSidebar } from "./tool-sidebar.tsx"
 import { type VaultFileReader } from "./vault-files.ts"
@@ -139,6 +145,12 @@ export function App({
     y: number
   }>()
   const [notice, setNotice] = useState<string>()
+  // Quick open and the command palette (issue #70) are app-level dialogs:
+  // their shortcuts work from the editor as well as from the app chrome.
+  const [quickOpen, setQuickOpen] = useState<{
+    notes?: QuickOpenNote[]
+  }>()
+  const [commandsOpen, setCommandsOpen] = useState(false)
   // The open vault's settings: the `[[` picker habit reaches the editor
   // through them (VaultSidebar reports them as they are read or changed).
   const [settings, setSettings] = useState<WorkspaceSettings>()
@@ -331,12 +343,47 @@ export function App({
     })
   }, [client, dispatch])
 
-  // Ctrl+B (Cmd+B on Mac) collapses or expands the sidebar; on narrow
-  // screens it toggles the sidebar's drawer.
+  const showQuickOpen = useCallback(() => {
+    if (!client) return
+    setCommandsOpen(false)
+    setPicker(undefined)
+    setCandidates(undefined)
+    setNotice(undefined)
+    setQuickOpen({})
+    void loadQuickOpenNotes(client).then(
+      (notes) => setQuickOpen((current) => (current ? { notes } : current)),
+      (cause: unknown) => {
+        setQuickOpen(undefined)
+        setNotice(`The vault's notes could not be read: ${String(cause)}`)
+      },
+    )
+  }, [client])
+
+  const showCommands = useCallback(() => {
+    setQuickOpen(undefined)
+    setPicker(undefined)
+    setCandidates(undefined)
+    setCommandsOpen(true)
+  }, [])
+
+  // Ctrl+O quick open, Ctrl+P commands, and Ctrl+B sidebar (Cmd on macOS).
+  // Listening at the window means they also work while CodeMirror has focus;
+  // preventing Ctrl+P's default keeps the browser's Print dialog closed.
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
-      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "b")
+      if (!(event.ctrlKey || event.metaKey)) return
+      const key = event.key.toLowerCase()
+      if (key === "o") {
+        event.preventDefault()
+        showQuickOpen()
         return
+      }
+      if (key === "p") {
+        event.preventDefault()
+        showCommands()
+        return
+      }
+      if (key !== "b") return
       event.preventDefault()
       if (!client) return
       if (narrow) {
@@ -350,7 +397,14 @@ export function App({
     }
     window.addEventListener("keydown", onKeyDown)
     return () => window.removeEventListener("keydown", onKeyDown)
-  }, [client, narrow, layoutState.sidebarCollapsed, dispatch])
+  }, [
+    client,
+    narrow,
+    layoutState.sidebarCollapsed,
+    dispatch,
+    showQuickOpen,
+    showCommands,
+  ])
 
   /** The save slot of `panelId`, made on first use. */
   function saveSlot(panelId: string): {
@@ -478,6 +532,147 @@ export function App({
       }),
     }))
     dispatch({ type: "renamePath", from, to })
+  }
+
+  /** Shows a sidebar tool, expanding the sidebar or drawer when necessary. */
+  function showTool(toolId: "files" | "backlinks" | "toc") {
+    dispatch({ type: "activateSidebarTool", toolId })
+    if (narrow) setDrawerOpen(true)
+    else dispatch({ type: "setSidebarCollapsed", collapsed: false })
+  }
+
+  // Every app-level action is also a palette command (issue #70). Commands
+  // that need an open vault or a navigation destination stay visible but
+  // disabled, so the palette is a stable inventory of what Rocky can do.
+  const commandEntries: CommandDialogEntry[] = [
+    {
+      id: "quick-open",
+      label: "Quick open",
+      shortcut: "Ctrl+O",
+      disabled: !client,
+    },
+    {
+      id: "new-note",
+      label: "New note",
+      keywords: ["create"],
+      disabled: !client,
+    },
+    {
+      id: "new-folder",
+      label: "New folder",
+      keywords: ["create"],
+      disabled: !client,
+    },
+    {
+      id: "insert-link",
+      label: "Insert link",
+      shortcut: "Ctrl+K",
+      disabled: !client || !focusedView.current,
+    },
+    { id: "back", label: "Back", disabled: trail.at < 1 },
+    {
+      id: "forward",
+      label: "Forward",
+      disabled: trail.at >= trail.notes.length - 1,
+    },
+    { id: "split-panel", label: "Split panel" },
+    {
+      id: "close-tab",
+      label: "Close current tab",
+      disabled: !focusedPanel?.activeTabId,
+    },
+    { id: "files", label: "Show Files", disabled: !client },
+    { id: "backlinks", label: "Show Backlinks", disabled: !client },
+    { id: "toc", label: "Show Contents", disabled: !client },
+    {
+      id: "toggle-sidebar",
+      label: layoutState.sidebarCollapsed
+        ? "Expand sidebar"
+        : "Collapse sidebar",
+      shortcut: "Ctrl+B",
+      disabled: !client,
+    },
+    {
+      id: "workspace-settings",
+      label: "Workspace settings",
+      disabled: !client,
+    },
+    { id: "trash", label: "Open Trash", disabled: !client },
+    {
+      id: "export-vault",
+      label: "Export vault",
+      disabled: !sidebarActions.current?.exportVault,
+    },
+    { id: "switch-vault", label: "Switch vault", disabled: !client },
+    { id: "toggle-theme", label: `Switch to ${nextTheme} theme` },
+  ]
+
+  /** Runs a palette entry, closing the palette before opening its destination. */
+  function runCommand(id: string) {
+    setCommandsOpen(false)
+    switch (id) {
+      case "quick-open":
+        showQuickOpen()
+        break
+      case "new-note":
+        showTool("files")
+        sidebarActions.current?.newNote()
+        break
+      case "new-folder":
+        showTool("files")
+        sidebarActions.current?.newFolder()
+        break
+      case "insert-link": {
+        const view = focusedView.current
+        if (view) openLinkPicker(view, linkPickerHost)
+        break
+      }
+      case "back":
+        void go(-1)
+        break
+      case "forward":
+        void go(1)
+        break
+      case "split-panel":
+        dispatch({ type: "splitPanel" })
+        break
+      case "close-tab":
+        if (focusedPanel?.activeTabId) {
+          dispatch({ type: "closeTab", tabId: focusedPanel.activeTabId })
+        }
+        break
+      case "files":
+      case "backlinks":
+      case "toc":
+        showTool(id)
+        break
+      case "toggle-sidebar":
+        if (narrow) setDrawerOpen((wasOpen) => !wasOpen)
+        else {
+          dispatch({
+            type: "setSidebarCollapsed",
+            collapsed: !layoutState.sidebarCollapsed,
+          })
+        }
+        break
+      case "workspace-settings":
+        setDrawerOpen(false)
+        sidebarActions.current?.showSettings()
+        break
+      case "trash":
+        setDrawerOpen(false)
+        sidebarActions.current?.showTrash()
+        break
+      case "export-vault":
+        sidebarActions.current?.exportVault?.()
+        break
+      case "switch-vault":
+        sidebarActions.current?.switchVault()
+        break
+      case "toggle-theme":
+        toggleTheme()
+        break
+    }
   }
 
   return (
@@ -656,8 +851,9 @@ export function App({
                   onFollowLink={(target, chip, beside) =>
                     void followLink(panel.id, target, chip, beside)
                   }
-                  onNewNote={() => sidebarActions.current?.newNote?.()}
-                  onSwitchVault={() => sidebarActions.current?.switchVault?.()}
+                  onNewNote={() => sidebarActions.current?.newNote()}
+                  onSwitchVault={() => sidebarActions.current?.switchVault()}
+                  onQuickOpen={showQuickOpen}
                   linkPicker={linkPicker}
                   linkDropHost={linkDropHost}
                   doubleBracket={settings?.doubleBracket ?? false}
@@ -706,6 +902,29 @@ export function App({
               clientRef.current?.noteHeadings(path) ?? Promise.resolve([])
             }
             onPick={(path, heading) => void pickLink(path, heading)}
+          />
+        )}
+        {quickOpen && (
+          <QuickOpenDialog
+            notes={quickOpen.notes}
+            onOpenChange={(next) => !next && setQuickOpen(undefined)}
+            onPick={(path) => {
+              setQuickOpen(undefined)
+              void openPath(path).catch((cause: unknown) => {
+                setNotice(`The note could not be opened: ${String(cause)}`)
+              })
+            }}
+          />
+        )}
+        {commandsOpen && (
+          <CommandDialog
+            open
+            title="Command palette"
+            inputLabel="Filter commands"
+            entries={commandEntries}
+            emptyMessage="No commands match"
+            onOpenChange={setCommandsOpen}
+            onPick={(entry) => runCommand(entry.id)}
           />
         )}
       </div>

@@ -17,6 +17,21 @@ describe("App shell", () => {
     expect(screen.getByRole("main")).toBeTruthy()
   })
 
+  it("opens the command palette with Ctrl+P and runs a command", async () => {
+    const user = userEvent.setup()
+    render(<App initialTheme="light" />)
+
+    await user.keyboard("{Control>}p{/Control}")
+    const palette = await screen.findByRole("dialog", {
+      name: "Command palette",
+    })
+    await user.type(palette.querySelector("input") as HTMLInputElement, "dark")
+    await user.keyboard("{Enter}")
+
+    expect(document.documentElement.classList.contains("dark")).toBe(true)
+    expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull()
+  })
+
   it("switches between light and dark from the toggle", async () => {
     const user = userEvent.setup()
     render(<App initialTheme="light" />)
