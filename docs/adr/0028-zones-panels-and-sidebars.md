@@ -1,0 +1,29 @@
+---
+status: accepted
+---
+
+# Zones, uniform panels and edge sidebars
+
+The window is laid out in **zones**: one **main zone** in the middle and up to four **sidebars**, one on each edge (left, right, top, bottom). Each zone is tiled with **panels**, and every panel works the same way: any **tab** can go in any panel. A tab holds a file, a web page, a terminal or a **tool** (the file tree, search, backlinks, the table of contents). Settings and the Trash are dialogs, never tabs.
+
+- **Sidebars appear and disappear with their tabs.** Dragging a tab to the edge of the window creates the sidebar on that edge; a sidebar with no tabs left disappears. Dragging a tab anywhere else only makes a new panel.
+- **Each edge has one keybind** that collapses and expands its sidebar. A collapsed sidebar leaves a thin handle on its edge. The main zone never collapses or disappears; when empty it shows one panel with shortcuts.
+- **Tab orientation follows the position.** Left and right sidebars stack tabs vertically on their side; top and bottom sidebars and the main zone have tabs along the top.
+- **Each tool has one permanent instance** that cannot be closed and moves only between sidebars. Tools that allow it (search, the file tree) can also open extra instances anywhere, which close normally. Dragging a permanent instance into the main zone opens an extra instance instead. Because permanent instances always need a home, at least one sidebar always exists, without a special rule.
+- **Each tool declares a default edge.** A tool's permanent instance goes to that edge the first time, on a new vault or when its plugin is turned on.
+- On a phone, each sidebar is a drawer from its edge and the main zone shows one panel at a time with a tab switcher.
+
+The MVP builds only the main zone with tabs and splits and one fixed left sidebar holding every tool (one instance each), with its collapse keybind and handle. Dragging, other edges, extra instances, default edges and restoring the layout are in the post-MVP spec, on the same model.
+
+## Considered Options
+
+- **Separate kinds of panel (content panels, tool panels, sidebar panels):** a tool could not be stacked with content or placed in a normal panel, and every new kind of tab would need a rule for which panels accept it.
+- **Sidebar panels that tile anywhere and can be pinned to an edge, limited to four with numbered keybinds:** the limit and the slot numbering were arbitrary, and unpinned sidebar panels needed their own collapse rule.
+- **Tools that can be closed and reopen in a fixed "first sidebar":** needs an order of sidebars and a way to find closed tools again. Permanent instances remove both problems.
+- **Settings and Trash as tabs:** they are app screens, not content; dialogs keep tabs for things the user works on.
+
+## Consequences
+
+- The layout code models zones, panels and tabs from the start, even though the MVP shows a fixed layout, so the post-MVP work adds to it instead of replacing it.
+- The existing Trash view and any settings screen become dialogs.
+- Persisting the layout needs a file in `.rocky/` separate from `settings.json`, so layout changes don't churn the user's configuration. It is post-MVP.
