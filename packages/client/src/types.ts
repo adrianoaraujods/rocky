@@ -141,6 +141,29 @@ export interface Client {
   backlinks(path: string): Promise<string[]>
 
   /**
+   * The notes that import, include or embed `path` directly (ADR-0024,
+   * issue #68), sorted by path: every note whose `#import`, `#include` or
+   * `image()` call resolves to `path`. Empty when none do, and for
+   * anything that is not in the index.
+   */
+  usedBy(path: string): Promise<string[]>
+
+  /**
+   * Every note that depends on `path` directly or transitively (issue
+   * #68), sorted: with A importing B importing C, editing C invalidates
+   * both B and A. Without duplicates, never `path` itself, and safe on
+   * import cycles.
+   */
+  dependents(path: string): Promise<string[]>
+
+  /**
+   * The bytes of the file at `path` (issue #68): any indexed note or file,
+   * as stored. `null` when the path is not in the index or storage no
+   * longer holds it; `.rocky/` and ignored files are never read.
+   */
+  readFile(path: string): Promise<Uint8Array | null>
+
+  /**
    * The link rewrites renaming the note at `path` to `name` would make
    * (issue #67): planned, not applied — `applyLinkRewrites` applies them.
    * Empty when the rename changes nothing or breaks no link.

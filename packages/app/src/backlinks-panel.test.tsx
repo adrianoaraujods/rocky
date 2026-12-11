@@ -96,6 +96,9 @@ function fakeClient(): Client {
     resolveLink: unused,
     linkTarget: unused,
     noteHeadings: unused,
+    usedBy: unused,
+    dependents: unused,
+    readFile: unused,
     dispose() {},
   }
 }

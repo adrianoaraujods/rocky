@@ -538,7 +538,9 @@ async fn used_by_lists_the_notes_that_embed_a_path_directly() {
         .await;
     assert_eq!(used_by.json(), json!(["Home.typ"]));
 
-    let none = server.call("usedBy", json!({ "path": "Nowhere.typ" })).await;
+    let none = server
+        .call("usedBy", json!({ "path": "Nowhere.typ" }))
+        .await;
     assert_eq!(none.json(), json!([]));
 }
 
@@ -552,14 +554,10 @@ async fn dependents_lists_every_note_that_depends_on_a_path() {
     .await;
 
     // A imports B imports C: editing C invalidates both B and A.
-    let dependents = server
-        .call("dependents", json!({ "path": "C.typ" }))
-        .await;
+    let dependents = server.call("dependents", json!({ "path": "C.typ" })).await;
     assert_eq!(dependents.json(), json!(["A.typ", "B.typ"]));
 
-    let direct = server
-        .call("dependents", json!({ "path": "B.typ" }))
-        .await;
+    let direct = server.call("dependents", json!({ "path": "B.typ" })).await;
     assert_eq!(direct.json(), json!(["A.typ"]));
 }
 

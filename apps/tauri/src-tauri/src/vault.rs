@@ -306,6 +306,44 @@ pub async fn backlinks(open: tauri::State<'_, OpenVault>, path: String) -> Resul
     Ok(opened(&vault)?.backlinks(&VaultPath::new(&path)?).await?)
 }
 
+/// The notes that import, include or embed `path` directly (ADR-0024,
+/// issue #68), sorted by path. Empty when none do.
+#[tauri::command]
+pub async fn used_by(open: tauri::State<'_, OpenVault>, path: String) -> Result<Vec<VaultPath>> {
+    let vault = open.0.lock().await;
+    Ok(opened(&vault)?.used_by(&VaultPath::new(&path)?))
+}
+
+/// Every note that depends on `path` directly or transitively (issue #68,
+/// for re-rendering after an edit). Sorted, without duplicates, never
+/// `path` itself.
+#[tauri::command]
+pub async fn dependents(open: tauri::State<'_, OpenVault>, path: String) -> Result<Vec<VaultPath>> {
+    let vault = open.0.lock().await;
+    Ok(opened(&vault)?.dependents(&VaultPath::new(&path)?))
+}
+
+/// The bytes of the file at `path` (issue #68): any indexed note or file,
+/// as a binary response (`tauri::ipc::Response`, an `ArrayBuffer` to the
+/// webview, as `system_font_family` returns). Fails with `NotFound` — which
+/// `@rocky/client/tauri` resolves to `null` — when the path is not in the
+/// index or storage no longer holds it. `.rocky/` and ignored files are
+/// never read.
+#[tauri::command]
+pub async fn read_file(
+    open: tauri::State<'_, OpenVault>,
+    path: String,
+) -> Result<tauri::ipc::Response> {
+    let vault = open.0.lock().await;
+    match opened(&vault)?.read_file(&VaultPath::new(&path)?).await? {
+        Some(bytes) => Ok(tauri::ipc::Response::new(bytes)),
+        None => Err(CommandError::new(
+            "NotFound",
+            format!("\"{path}\" is not in the vault"),
+        )),
+    }
+}
+
 /// A [`rocky_core::LinkRewrite`] over the wire (issue #67): camelCase, with
 /// the byte range as `from`/`to`, the shape `@rocky/client/tauri` expects.
 #[derive(Serialize, Deserialize)]

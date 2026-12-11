@@ -271,7 +271,10 @@ async fn backlinks(
 
 /// The notes that import, include or embed `path` directly (ADR-0024,
 /// issue #68), sorted by path. Empty when none do.
-async fn used_by(Extract(state): Extract<State>, Json(args): Json<PathArgs>) -> Result<Vec<VaultPath>> {
+async fn used_by(
+    Extract(state): Extract<State>,
+    Json(args): Json<PathArgs>,
+) -> Result<Vec<VaultPath>> {
     let vault = state.vault.lock().await;
     Ok(Json(vault.used_by(&VaultPath::new(&args.path)?)))
 }
@@ -299,11 +302,9 @@ async fn read_file(Extract(state): Extract<State>, Json(args): Json<PathArgs>) -
     };
     let vault = state.vault.lock().await;
     match vault.read_file(&path).await {
-        Ok(Some(bytes)) => (
-            [(header::CONTENT_TYPE, "application/octet-stream")],
-            bytes,
-        )
-            .into_response(),
+        Ok(Some(bytes)) => {
+            ([(header::CONTENT_TYPE, "application/octet-stream")], bytes).into_response()
+        }
         Ok(None) => ApiError::new(
             StatusCode::NOT_FOUND,
             "NotFound",

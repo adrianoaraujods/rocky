@@ -556,6 +556,51 @@ impl Vault {
         })
     }
 
+    /// The notes that import, include or embed `path` directly (ADR-0024,
+    /// issue #68), sorted by path. Empty when none do, and for anything
+    /// that is not in the index.
+    #[wasm_bindgen(js_name = usedBy, unchecked_return_type = "string[]")]
+    pub fn used_by(&self, path: String) -> Result<JsValue, JsValue> {
+        let path = VaultPath::new(&path).map_err(to_js)?;
+        let vault = self.inner.try_borrow().map_err(|_| busy())?;
+        serde_wasm_bindgen::to_value(&vault.used_by(&path)).map_err(JsValue::from)
+    }
+
+    /// Every note that depends on `path` directly or transitively (issue
+    /// #68, for re-rendering after an edit): with A importing B importing
+    /// C, editing C invalidates both B and A. Sorted, without duplicates,
+    /// never `path` itself, and safe on import cycles.
+    #[wasm_bindgen(js_name = dependents, unchecked_return_type = "string[]")]
+    pub fn dependents(&self, path: String) -> Result<JsValue, JsValue> {
+        let path = VaultPath::new(&path).map_err(to_js)?;
+        let vault = self.inner.try_borrow().map_err(|_| busy())?;
+        serde_wasm_bindgen::to_value(&vault.dependents(&path)).map_err(JsValue::from)
+    }
+
+    /// The bytes of the file at `path` (issue #68): any indexed note or
+    /// file, as a `Uint8Array`, or `undefined` when `path` is not in the
+    /// index or storage no longer holds it. `.rocky/` and ignored files
+    /// are never read.
+    #[wasm_bindgen(
+        js_name = readFile,
+        unchecked_return_type = "Promise<Uint8Array | undefined>"
+    )]
+    pub fn read_file(&self, path: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let path = VaultPath::new(&path).map_err(to_js)?;
+            let vault = inner.try_borrow().map_err(|_| busy())?;
+            match vault.read_file(&path).await.map_err(to_js)? {
+                Some(bytes) => {
+                    let array = js_sys::Uint8Array::new_with_length(bytes.len() as u32);
+                    array.copy_from(&bytes);
+                    Ok(array.into())
+                }
+                None => Ok(JsValue::UNDEFINED),
+            }
+        })
+    }
+
     /// The link rewrites renaming the note at `path` to `name` would make
     /// (issue #67): planned, not applied — see `applyLinkRewrites`. Empty
     /// when the rename changes nothing or breaks no link.
