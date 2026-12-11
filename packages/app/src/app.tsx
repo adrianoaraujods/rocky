@@ -524,7 +524,12 @@ export function App({
   async function openPath(path: string, beside = false) {
     if (!client) return
     if (!path.endsWith(".typ")) {
-      setNotice(`${path} is not a note; it cannot be opened here`)
+      if (client.openFile) {
+        await flushSaves()
+        await client.openFile(path)
+      } else {
+        setNotice(`${path} is not a note; it cannot be opened here`)
+      }
       return
     }
     await flushSaves()
