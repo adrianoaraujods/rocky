@@ -21,6 +21,7 @@ import {
   Trash2Icon,
   TrashIcon,
   TriangleAlertIcon,
+  UnlinkIcon,
 } from "lucide-react"
 import {
   type ReactNode,
@@ -189,8 +190,21 @@ export function VaultSidebar({
     await refreshTree()
   }
 
-  /** Sends the note, file or folder `node` to the trash. */
+  /** Removes a clone position, or sends a home note, file or folder to trash. */
   async function trash(node: TreeNode) {
+    if (node.clone) {
+      try {
+        if (!node.cloneParent) throw new Error("the clone's parent is unknown")
+        await client.removeClone(node.path, node.cloneParent)
+        setError(undefined)
+      } catch (cause) {
+        setError(
+          `${displayName(node)} could not be unlinked: ${String(cause)}`,
+        )
+      }
+      await refreshTree()
+      return
+    }
     try {
       await onBeforeTrash?.()
       await client.trash(node.path)
@@ -590,14 +604,16 @@ function TreeList({
             </ActionButton>
           )
         return (
-          <li key={node.path}>
+          <li key={`${node.cloneParent ?? ""}:${node.path}`}>
             {renaming ? (
               field(draft)
             ) : (
               <div
                 data-path={node.path}
-                draggable
+                data-clone-parent={node.cloneParent}
+                draggable={!node.clone}
                 onDragStart={(event) => {
+                  if (node.clone) return
                   event.dataTransfer.setData(ROCKY_DRAG_PATH_TYPE, node.path)
                   // The drag serves two drops: moving the item onto a folder
                   // and linking to it in the editor, which answers with its
@@ -660,6 +676,14 @@ function TreeList({
                     <span className="truncate">{name}</span>
                   </span>
                 )}
+                {node.clone && (
+                  <span
+                    className="border-border text-muted-foreground shrink-0 rounded border px-1 text-xs"
+                    title="Extra tree position from the note's parents property; the note still has one home file"
+                  >
+                    Clone
+                  </span>
+                )}
                 {node.nameProblem && (
                   <span
                     title={`This name breaks the note-name rules: ${node.nameProblem}. Rename it.`}
@@ -707,12 +731,21 @@ function TreeList({
                     </ActionButton>
                   )}
                   {rename}
-                  <ActionButton
-                    label={`Delete ${name}`}
-                    onClick={() => onTrash(node)}
-                  >
-                    <Trash2Icon />
-                  </ActionButton>
+                  {node.clone ? (
+                    <ActionButton
+                      label={`Remove clone ${name}`}
+                      onClick={() => onTrash(node)}
+                    >
+                      <UnlinkIcon />
+                    </ActionButton>
+                  ) : (
+                    <ActionButton
+                      label={`Delete ${name}`}
+                      onClick={() => onTrash(node)}
+                    >
+                      <Trash2Icon />
+                    </ActionButton>
+                  )}
                 </div>
               </div>
             )}
