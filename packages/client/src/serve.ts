@@ -137,6 +137,16 @@ export function serveVault(port: Port, options: ServeOptions): void {
         return open().noteHeadings(...request.args)
       case "backlinks":
         return open().backlinks(...request.args)
+      case "usedBy":
+        return open().usedBy(...request.args)
+      case "dependents":
+        return open().dependents(...request.args)
+      case "readFile": {
+        // The wasm read answers `undefined` for a path that is not in the
+        // index; the client resolves it to `null`, as everywhere else.
+        const bytes = await open().readFile(...request.args)
+        return bytes ?? null
+      }
       case "renameRewrites":
         return open().renameRewrites(...request.args)
       case "moveRewrites":

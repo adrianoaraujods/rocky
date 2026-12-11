@@ -91,6 +91,10 @@ const ARGS: { [M in Method]: string[] } = {
   linkTarget: ["from", "path"],
   noteHeadings: ["path"],
   backlinks: ["path"],
+  usedBy: ["path"],
+  dependents: ["path"],
+  // Sent as raw bytes rather than read as JSON (see `sendBytes`).
+  readFile: ["path"],
   renameRewrites: ["path", "name"],
   moveRewrites: ["path", "folder"],
   applyLinkRewrites: ["rewrites"],
@@ -140,6 +144,34 @@ export function createHttpClient(options: HttpClientOptions = {}): Client {
     return result
   }
 
+  /**
+   * Sends a call the server answers with raw bytes rather than JSON
+   * (`readFile`): the body is read as an `ArrayBuffer`, and a 404 — a path
+   * that is not in the index — resolves to `null`, as every other
+   * transport's missing file does.
+   */
+  async function sendBytes(
+    method: string,
+    args: Record<string, string>,
+  ): Promise<Uint8Array | null> {
+    if (disposed) throw new ClientError("Unknown", "The client was disposed")
+    let response: Response
+    try {
+      response = await fetch(`${api}/vault/${method}`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(args),
+      })
+    } catch (cause) {
+      throw new ClientError("Unknown", `The server is unreachable: ${cause}`)
+    }
+    if (response.status === 401) options.onSignedOut?.()
+    if (response.status === 404) return null
+    if (!response.ok) throw await toClientError(response)
+    return new Uint8Array(await response.arrayBuffer())
+  }
+
   return {
     openVault: (vault: VaultRef) => call("openVault", vault),
     tree: () => call("tree"),
@@ -162,6 +194,13 @@ export function createHttpClient(options: HttpClientOptions = {}): Client {
     linkTarget: (from, path) => call("linkTarget", from, path),
     noteHeadings: (path) => call("noteHeadings", path),
     backlinks: (path) => call("backlinks", path),
+    usedBy: (path) => call("usedBy", path),
+    dependents: (path) => call("dependents", path),
+    readFile: (path) => {
+      const result = queue.then(() => sendBytes("readFile", { path }))
+      queue = result.catch(() => {})
+      return result
+    },
     renameRewrites: (path, name) => call("renameRewrites", path, name),
     moveRewrites: (path, folder) => call("moveRewrites", path, folder),
     applyLinkRewrites: (rewrites) => call("applyLinkRewrites", rewrites),

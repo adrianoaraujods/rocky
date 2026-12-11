@@ -21,6 +21,7 @@
 //!   finds the heading a `#fragment` points at: label first, then text.
 //! - [`Settings`] are the workspace settings, in `.rocky/settings.json`.
 
+mod dependencies;
 mod error;
 #[cfg(not(target_arch = "wasm32"))]
 mod folder;
@@ -37,6 +38,7 @@ mod trash;
 mod tree;
 mod vault;
 
+pub use dependencies::{extract_dependencies, resolve_dependency};
 pub use error::{Error, Result};
 #[cfg(not(target_arch = "wasm32"))]
 pub use folder::FolderStorage;

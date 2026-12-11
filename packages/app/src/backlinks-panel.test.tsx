@@ -37,8 +37,13 @@ const backlinkIndex: Record<string, string[]> = {
   "Ideas.typ": ["Plan.typ"],
 }
 
-/** A client over one in-memory vault; only the focused note's backlinks
- * matter, and `backlinkIndex` answers them. */
+/** The notes using each note, as the vault's index sees them (issue #68). */
+const usedByIndex: Record<string, string[]> = {
+  "Plan.typ": ["Work.typ"],
+}
+
+/** A client over one in-memory vault; only the focused note's links matter,
+ * and `backlinkIndex` and `usedByIndex` answer them. */
 function fakeClient(): Client {
   const open: Record<string, string> = {
     "Ideas.typ": "= Ideas\n",
@@ -83,6 +88,9 @@ function fakeClient(): Client {
     async backlinks(path) {
       return backlinkIndex[path] ?? []
     },
+    async usedBy(path) {
+      return usedByIndex[path] ?? []
+    },
     renameRewrites: unused,
     moveRewrites: unused,
     applyLinkRewrites: unused,
@@ -96,6 +104,8 @@ function fakeClient(): Client {
     resolveLink: unused,
     linkTarget: unused,
     noteHeadings: unused,
+    dependents: unused,
+    readFile: unused,
     dispose() {},
   }
 }
@@ -162,6 +172,24 @@ describe("the backlinks tool", () => {
     await user.click(within(rail()).getByRole("tab", { name: "Backlinks" }))
 
     expect(await screen.findByText("No notes link here.")).toBeTruthy()
+    expect(await screen.findByText("No notes use this note.")).toBeTruthy()
+  })
+
+  it("lists the notes using the focused note under 'Used by', and opens one on click", async () => {
+    const user = userEvent.setup()
+    render(<App client={fakeClient()} pickVault={picks()} />)
+    await openVault(user)
+    await openNote(user, "Plan")
+
+    await user.click(within(rail()).getByRole("tab", { name: "Backlinks" }))
+
+    expect(await screen.findByRole("heading", { name: "Used by" })).toBeTruthy()
+    const listed = await screen.findByRole("button", { name: "Work" })
+    expect(listed.getAttribute("title")).toBe("Work.typ")
+
+    await user.click(listed)
+    // The using note opens as a tab, as following a link does.
+    expect(await screen.findByRole("tab", { name: "Work" })).toBeTruthy()
   })
 
   it("asks for a note when none is open", async () => {

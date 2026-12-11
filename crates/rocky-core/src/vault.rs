@@ -1,6 +1,7 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
+use crate::dependencies::{extract_dependencies, resolve_dependency};
 use crate::headings::{Heading, extract_headings, match_heading};
 use crate::ignore::IgnoreRules;
 use crate::links::{Link, Resolution, ResolvedLink, Target, extract_links, join_relative};
@@ -58,6 +59,11 @@ pub struct Vault<S> {
     /// against them: label first, then text (issue #63). Notes without any
     /// are left out.
     headings: BTreeMap<VaultPath, Vec<Heading>>,
+    /// Each note's dependencies: the files its `#import`, `#include` and
+    /// `image()` calls point at, resolved against the vault (ADR-0024, issue
+    /// #68). Editing a dependency invalidates these notes. Notes without any
+    /// are left out.
+    dependencies: BTreeMap<VaultPath, Vec<VaultPath>>,
     /// Each note's content hash, so [`Vault::rescan`] tells an external edit
     /// from no change even when the note's size does not change.
     fingerprints: BTreeMap<VaultPath, u64>,
@@ -79,6 +85,7 @@ impl<S: Storage> Vault<S> {
             entries: BTreeMap::new(),
             aliases: BTreeMap::new(),
             headings: BTreeMap::new(),
+            dependencies: BTreeMap::new(),
             fingerprints: BTreeMap::new(),
         };
         vault.scan(VaultPath::ROOT).await?;
@@ -117,6 +124,7 @@ impl<S: Storage> Vault<S> {
         let fingerprints = std::mem::take(&mut self.fingerprints);
         self.aliases.clear();
         self.headings.clear();
+        self.dependencies.clear();
         self.scan(VaultPath::ROOT).await?;
         let mut added = Vec::new();
         let mut changed = Vec::new();
@@ -168,6 +176,7 @@ impl<S: Storage> Vault<S> {
                 {
                     self.index_aliases(&path, &String::from_utf8_lossy(&bytes));
                     self.index_headings(&path, &String::from_utf8_lossy(&bytes));
+                    self.index_dependencies(&path, &String::from_utf8_lossy(&bytes));
                     self.fingerprints.insert(path.clone(), content_hash(&bytes));
                 }
                 self.entries.insert(path, kind);
@@ -195,6 +204,18 @@ impl<S: Storage> Vault<S> {
             .ok_or_else(|| Error::NotFound(path.clone()))?;
         String::from_utf8(bytes)
             .map_err(|_| Error::Storage(format!("\"{path}\" is not UTF-8 text")))
+    }
+
+    /// The bytes of the file at `path` (issue #68): any indexed note or
+    /// file, as storage holds it. `None` when `path` is not in the index —
+    /// a folder, a path the vault ignores, or one storage no longer holds —
+    /// so `.rocky/` and ignored files are never read.
+    pub async fn read_file(&self, path: &VaultPath) -> Result<Option<Vec<u8>>> {
+        match self.entries.get(path) {
+            Some(NodeKind::Note) | Some(NodeKind::File) => {}
+            _ => return Ok(None),
+        }
+        self.storage.read(path).await
     }
 
     /// Creates an empty note named `name` (a note name, without `.typ`) in
@@ -509,6 +530,18 @@ impl<S: Storage> Vault<S> {
                 .iter()
                 .map(|(path, headings)| (map_through_moves(moves, path), headings.clone()))
                 .collect(),
+            dependencies: self
+                .dependencies
+                .iter()
+                .map(|(path, deps)| {
+                    (
+                        map_through_moves(moves, path),
+                        deps.iter()
+                            .map(|dep| map_through_moves(moves, dep))
+                            .collect(),
+                    )
+                })
+                .collect(),
             fingerprints: BTreeMap::new(),
         }
     }
@@ -580,6 +613,15 @@ impl<S: Storage> Vault<S> {
             }
             if let Some(headings) = self.headings.remove(&entry) {
                 self.headings.insert(moved_to.clone(), headings);
+            }
+            // A moved note's own relative dependencies are textually the same
+            // but resolve elsewhere now, so re-resolve them from the new
+            // location.
+            self.dependencies.remove(&entry);
+            if kind == NodeKind::Note
+                && let Some(bytes) = self.storage.read(&moved_to).await?
+            {
+                self.index_dependencies(&moved_to, &String::from_utf8_lossy(&bytes));
             }
             if let Some(fingerprint) = self.fingerprints.remove(&entry) {
                 self.fingerprints.insert(moved_to.clone(), fingerprint);
@@ -660,6 +702,8 @@ impl<S: Storage> Vault<S> {
         self.entries.retain(|entry, _| !entry.starts_with(path));
         self.fingerprints
             .retain(|entry, _| !entry.starts_with(path));
+        self.dependencies
+            .retain(|entry, _| !entry.starts_with(path));
     }
 
     /// The path for a new `name` + `extension` in `folder`, checking that
@@ -724,6 +768,7 @@ impl<S: Storage> Vault<S> {
             .insert(path.clone(), content_hash(text.as_bytes()));
         self.index_aliases(path, text);
         self.index_headings(path, text);
+        self.index_dependencies(path, text);
         Ok(())
     }
 
@@ -752,6 +797,58 @@ impl<S: Storage> Vault<S> {
         } else {
             self.headings.insert(path.clone(), headings);
         }
+    }
+
+    /// Records the dependencies in `text`, the note at `path`: the files its
+    /// `#import`, `#include` and `image()` calls point at, resolved against
+    /// the vault (ADR-0024, issue #68). Notes without any are left out.
+    fn index_dependencies(&mut self, path: &VaultPath, text: &str) {
+        let mut deps: Vec<VaultPath> = extract_dependencies(text)
+            .iter()
+            .filter_map(|dep| resolve_dependency(path, dep))
+            .collect();
+        deps.sort();
+        deps.dedup();
+        if deps.is_empty() {
+            self.dependencies.remove(path);
+        } else {
+            self.dependencies.insert(path.clone(), deps);
+        }
+    }
+
+    /// The notes that import, include or embed `path` directly (ADR-0024,
+    /// issue #68): every note whose source has an `#import "<path>"`,
+    /// `#include "<path>"` or `image("<path>")` that resolves to `path`,
+    /// sorted.
+    pub fn used_by(&self, path: &VaultPath) -> Vec<VaultPath> {
+        self.dependencies
+            .iter()
+            .filter(|(_, deps)| deps.iter().any(|dep| dep == path))
+            .map(|(note, _)| note.clone())
+            .collect()
+    }
+
+    /// Every note that depends on `path` directly or transitively (for
+    /// re-rendering after an edit): with A importing B importing C, editing C
+    /// invalidates both B and A. Sorted, without duplicates, never `path`
+    /// itself, and safe on import cycles.
+    pub fn dependents(&self, path: &VaultPath) -> Vec<VaultPath> {
+        let mut seen = BTreeSet::new();
+        let mut queue = vec![path.clone()];
+        while let Some(current) = queue.pop() {
+            for user in self
+                .dependencies
+                .iter()
+                .filter(|(_, deps)| deps.iter().any(|dep| dep == &current))
+                .map(|(note, _)| note.clone())
+            {
+                if seen.insert(user.clone()) {
+                    queue.push(user);
+                }
+            }
+        }
+        seen.remove(path);
+        seen.into_iter().collect()
     }
 
     /// The headings in the note at `path` (issue #63): each `=` heading, with

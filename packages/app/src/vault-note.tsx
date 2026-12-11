@@ -41,7 +41,9 @@ export type VaultNoteProps = {
   /** Typing `[[` opens the picker, the workspace's setting (ADR-0021). */
   doubleBracket?: boolean
   /** Reports the note's editor view as it opens and closes. */
-  onView?: (view: EditorView | null) => void
+  onView?: (view: EditorView | null, path: string) => void
+  /** Called with the note's path after a save landed (issue #68). */
+  onSaved?: (path: string) => void
 }
 
 /**
@@ -59,6 +61,7 @@ export function VaultNote({
   linkDropHost,
   doubleBracket,
   onView,
+  onSaved,
 }: VaultNoteProps) {
   const links: RockyLinks = {
     resolve: async (target) =>
@@ -98,7 +101,7 @@ export function VaultNote({
     },
     [client, note.path],
   )
-  const save = useAutosave(client, note.path)
+  const save = useAutosave(client, note.path, onSaved)
   const { flush } = save
   useEffect(() => {
     if (!saveRef) return
@@ -159,6 +162,7 @@ function describe(state: SaveState): string {
 function useAutosave(
   client: Client,
   path: string,
+  onSaved?: (path: string) => void,
 ): SaveState & {
   edit: (text: string) => void
   flush: () => Promise<void>
@@ -166,6 +170,11 @@ function useAutosave(
   const [state, setState] = useState<SaveState>({ status: "idle" })
   const pending = useRef<string | undefined>(undefined)
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  // Read at save time, so a new callback never restarts the autosave.
+  const saved = useRef(onSaved)
+  useEffect(() => {
+    saved.current = onSaved
+  }, [onSaved])
 
   const flush = useCallback(async () => {
     clearTimeout(timer.current)
@@ -179,6 +188,7 @@ function useAutosave(
       setState({
         status: pending.current === undefined ? "saved" : "unsaved",
       })
+      saved.current?.(path)
     } catch (cause) {
       setState({ status: "failed", error: String(cause) })
     }

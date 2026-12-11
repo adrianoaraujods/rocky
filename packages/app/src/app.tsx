@@ -12,6 +12,7 @@ import {
   type LinkPickerRequest,
   linkPickerController,
   openLinkPicker,
+  recompileEffect,
 } from "@rocky/editor"
 import type { Engine } from "@rocky/engine"
 import { Button } from "@rocky/ui/components/button"
@@ -32,6 +33,7 @@ import {
 } from "react"
 
 import { BacklinksPanel } from "./backlinks-panel.tsx"
+import { openDependents } from "./dependents.ts"
 import { TocPanel } from "./toc-panel.tsx"
 import {
   type LayoutAction,
@@ -52,6 +54,7 @@ import {
 import { PanelView } from "./panel-view.tsx"
 import { systemTheme, type Theme, useTheme } from "./theme.ts"
 import { ToolSidebar } from "./tool-sidebar.tsx"
+import { type VaultFileReader } from "./vault-files.ts"
 import { useMediaQuery } from "./use-media-query.ts"
 import { type OpenedNote, VaultSidebar } from "./vault-sidebar.tsx"
 import type { SidebarActions } from "./vault-sidebar.tsx"
@@ -81,6 +84,12 @@ export type AppProps = {
    * where a folder can be picked but browser storage stays on offer).
    */
   offerBrowserVault?: boolean
+  /**
+   * The engine's file reader backed by the open vault (issue #68): a
+   * `vaultFileReader()` holder. `App` points it at `client` as the client
+   * changes, so engine source and file requests read the vault's files.
+   */
+  vaultFiles?: VaultFileReader
 }
 
 /** The history without the notes at or under the trashed `path`. */
@@ -116,6 +125,7 @@ export function App({
   pickVault,
   pickVaultLabel,
   offerBrowserVault,
+  vaultFiles,
 }: AppProps) {
   const { theme, toggleTheme } = useTheme(initialTheme)
   const [layoutState, setLayoutState] = useState(initialLayout)
@@ -168,6 +178,13 @@ export function App({
   useEffect(() => {
     clientRef.current = client
   }, [client])
+
+  // The engine's file reader follows the open vault (issue #68): it is a
+  // holder the shells created before the engine, so App only points it at
+  // the current client — and back at nothing when none is open.
+  useEffect(() => {
+    vaultFiles?.setClient(client ?? null)
+  }, [vaultFiles, client])
 
   /** The path of the note in the focused panel's active tab, "" when none.
    * Links are built as seen from that note (ADR-0021). */
@@ -242,9 +259,34 @@ export function App({
   // The focused note's editor view, for the toolbar's button on narrow
   // screens, where only the focused panel is shown.
   const focusedView = useRef<EditorView | null>(null)
-  const reportView = useCallback((view: EditorView | null) => {
+  // The open notes' editor views, by vault path (issue #68): a save
+  // re-renders the open notes that use the saved one.
+  const views = useRef(new Map<string, EditorView>())
+  const reportView = useCallback((view: EditorView | null, path: string) => {
     focusedView.current = view
+    if (view) views.current.set(path, view)
+    else views.current.delete(path)
   }, [])
+
+  // A save landed (issue #68, ADR-0024): the engine forgets the note's cached
+  // file, and every open note that uses it re-renders. Failures are logged,
+  // not shown — the save itself already landed.
+  const refreshDependents = useCallback(
+    async (path: string) => {
+      try {
+        const current = clientRef.current
+        if (!engine || !current) return
+        await engine.invalidate(["/" + path])
+        const deps = await current.dependents(path)
+        for (const p of openDependents(deps, views.current.keys())) {
+          views.current.get(p)?.dispatch({ effects: recompileEffect.of(null) })
+        }
+      } catch (cause) {
+        console.warn(`The dependents could not be refreshed: ${String(cause)}`)
+      }
+    },
+    [engine],
+  )
 
   /** The user picked a file in the link picker: build the link and insert it.
    * When they picked a heading in it (issue #63), the target carries the
@@ -620,6 +662,7 @@ export function App({
                   linkDropHost={linkDropHost}
                   doubleBracket={settings?.doubleBracket ?? false}
                   onView={reportView}
+                  onSaved={refreshDependents}
                 />
               ) : null,
             )}

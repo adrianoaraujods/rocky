@@ -148,6 +148,17 @@ class EngineHost {
   }
 
   /**
+   * Forgets the cached source or file at each vault-root path, so the next
+   * compile asks the host for it again. `provide` inserted both kinds with
+   * `createFileId`, so removal keys on the same id; `removeFile` drops
+   * sources and binary files alike and bumps the source revisions.
+   */
+  invalidate(paths: string[]): void {
+    for (const path of paths)
+      this.state.removeFile(this.state.createFileId(path))
+  }
+
+  /**
    * Typst warns about font families it has no font for; each becomes a
    * request, so a shell can install the family from the system.
    */
@@ -269,6 +280,8 @@ export function serveEngine(
         return engine.configure(request.args)
       case "provide":
         return engine.provide(request.args)
+      case "invalidate":
+        return engine.invalidate(request.args)
     }
   }
 

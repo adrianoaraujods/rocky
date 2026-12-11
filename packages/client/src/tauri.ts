@@ -75,6 +75,21 @@ export function createTauriClient(invoke: Invoke = tauriInvoke): Client {
     linkTarget: (from, path) => call("link_target", { from, path }),
     noteHeadings: (path) => call("note_headings", { path }),
     backlinks: (path) => call("backlinks", { path }),
+    usedBy: (path) => call("used_by", { path }),
+    dependents: (path) => call("dependents", { path }),
+    readFile: async (path) => {
+      // The shell sends bytes as an `ArrayBuffer` (its `tauri::ipc::Response`,
+      // as `system_font_family` does), and reports a path that is not in the
+      // index as its `NotFound` error; this resolves that to `null`, as every
+      // other transport's missing file does.
+      try {
+        return new Uint8Array(await call<ArrayBuffer>("read_file", { path }))
+      } catch (error) {
+        if (error instanceof ClientError && error.code === "NotFound")
+          return null
+        throw error
+      }
+    },
     renameRewrites: (path, name) => call("rename_rewrites", { path, name }),
     moveRewrites: (path, folder) => call("move_rewrites", { path, folder }),
     applyLinkRewrites: (rewrites) => call("apply_link_rewrites", { rewrites }),

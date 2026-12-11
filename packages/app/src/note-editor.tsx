@@ -83,9 +83,10 @@ export type NoteEditorProps = {
   linkDropHost?: LinkDropHost
   /** Typing `[[` opens the picker, the workspace's setting (ADR-0021). */
   doubleBracket?: boolean
-  /** Reports the note's editor view as it opens and closes, for opening the
-   * picker from outside the note, such as the toolbar's button. */
-  onView?: (view: EditorView | null) => void
+  /** Reports the note's editor view and its path as it opens and closes,
+   * for opening the picker from outside the note, such as the toolbar's
+   * button, and for re-rendering dependents after a save (issue #68). */
+  onView?: (view: EditorView | null, path: string) => void
 }
 
 /** The mode of the editor that owns the note's text, per view mode. */
@@ -241,11 +242,11 @@ export function NoteEditor({
     })
     view.current = editor
     linkPicker?.setDoubleBracket(editor, bracketed.current)
-    reported.current?.(editor)
+    reported.current?.(editor, path)
     readProperties.current(text)
     return () => {
       view.current = null
-      reported.current?.(null)
+      reported.current?.(null, path)
       editor.destroy()
     }
   }, [

@@ -100,6 +100,8 @@ export function createEngine(port: Port, options: EngineOptions = {}): Engine {
       await call("configure", config)
     },
 
+    invalidate: (paths) => call("invalidate", paths),
+
     dispose() {
       if (disposed) return
       disposed = true

@@ -54,8 +54,10 @@ export type PanelViewProps = {
   linkDropHost?: LinkDropHost
   /** Typing `[[` opens the picker, the workspace's setting (ADR-0021). */
   doubleBracket?: boolean
-  /** Reports the note's editor view as it opens and closes. */
-  onView?: (view: EditorView | null) => void
+  /** Reports the note's editor view and its path as it opens and closes. */
+  onView?: (view: EditorView | null, path: string) => void
+  /** Called with the note's path after a save landed (issue #68). */
+  onSaved?: (path: string) => void
 }
 
 /**
@@ -79,6 +81,7 @@ export function PanelView({
   linkDropHost,
   doubleBracket,
   onView,
+  onSaved,
 }: PanelViewProps) {
   const active = panel.tabs.find((tab) => tab.id === panel.activeTabId)
   return (
@@ -203,6 +206,7 @@ export function PanelView({
               linkDropHost={linkDropHost}
               doubleBracket={doubleBracket}
               onView={onView}
+              onSaved={onSaved}
             />
           ) : null
         ) : (

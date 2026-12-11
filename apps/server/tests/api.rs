@@ -522,3 +522,59 @@ async fn move_plans_link_rewrites_and_applying_them_rewrites_the_links() {
     let read = server.call("readNote", json!({ "path": "Home.typ" })).await;
     assert_eq!(read.json(), "#link(\"rocky:/B/Note.typ\")[link]\n");
 }
+
+#[tokio::test]
+async fn used_by_lists_the_notes_that_embed_a_path_directly() {
+    let mut server = Server::signed_in(&[
+        ("Home.typ", "#import \"/lib/base.typ\": *\n#include \"parts/intro.typ\"\n#image(\"assets/logo.png\")\n"),
+        ("lib/base.typ", "= Base\n"),
+        ("parts/intro.typ", "= Intro\n"),
+        ("assets/logo.png", ""),
+    ])
+    .await;
+
+    let used_by = server
+        .call("usedBy", json!({ "path": "lib/base.typ" }))
+        .await;
+    assert_eq!(used_by.json(), json!(["Home.typ"]));
+
+    let none = server
+        .call("usedBy", json!({ "path": "Nowhere.typ" }))
+        .await;
+    assert_eq!(none.json(), json!([]));
+}
+
+#[tokio::test]
+async fn dependents_lists_every_note_that_depends_on_a_path() {
+    let mut server = Server::signed_in(&[
+        ("A.typ", "#import \"B.typ\"\n"),
+        ("B.typ", "#import \"C.typ\"\n"),
+        ("C.typ", "= C\n"),
+    ])
+    .await;
+
+    // A imports B imports C: editing C invalidates both B and A.
+    let dependents = server.call("dependents", json!({ "path": "C.typ" })).await;
+    assert_eq!(dependents.json(), json!(["A.typ", "B.typ"]));
+
+    let direct = server.call("dependents", json!({ "path": "B.typ" })).await;
+    assert_eq!(direct.json(), json!(["A.typ"]));
+}
+
+#[tokio::test]
+async fn read_file_answers_raw_bytes_and_a_404_for_a_missing_path() {
+    let mut server = Server::signed_in(&[("Ideas.typ", "= Ideas\n")]).await;
+
+    let read = server
+        .call("readFile", json!({ "path": "Ideas.typ" }))
+        .await;
+    assert_eq!(read.status, StatusCode::OK);
+    assert!(read.content_type.starts_with("application/octet-stream"));
+    assert_eq!(read.body, b"= Ideas\n");
+
+    let missing = server
+        .call("readFile", json!({ "path": "Nowhere.typ" }))
+        .await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+    assert_eq!(missing.json()["code"], json!("NotFound"));
+}

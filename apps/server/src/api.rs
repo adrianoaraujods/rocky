@@ -9,7 +9,7 @@
 use std::path::PathBuf;
 
 use axum::extract::{Json, State as Extract};
-use axum::http::StatusCode;
+use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Router, middleware};
@@ -114,6 +114,9 @@ pub fn router(state: State) -> Router {
         .route("/vault/linkTarget", post(link_target))
         .route("/vault/noteHeadings", post(note_headings))
         .route("/vault/backlinks", post(backlinks))
+        .route("/vault/usedBy", post(used_by))
+        .route("/vault/dependents", post(dependents))
+        .route("/vault/readFile", post(read_file))
         .route("/vault/renameRewrites", post(rename_rewrites))
         .route("/vault/moveRewrites", post(move_rewrites))
         .route("/vault/applyLinkRewrites", post(apply_link_rewrites))
@@ -264,6 +267,52 @@ async fn backlinks(
 ) -> Result<Vec<VaultPath>> {
     let vault = state.vault.lock().await;
     Ok(Json(vault.backlinks(&VaultPath::new(&args.path)?).await?))
+}
+
+/// The notes that import, include or embed `path` directly (ADR-0024,
+/// issue #68), sorted by path. Empty when none do.
+async fn used_by(
+    Extract(state): Extract<State>,
+    Json(args): Json<PathArgs>,
+) -> Result<Vec<VaultPath>> {
+    let vault = state.vault.lock().await;
+    Ok(Json(vault.used_by(&VaultPath::new(&args.path)?)))
+}
+
+/// Every note that depends on `path` directly or transitively (issue #68,
+/// for re-rendering after an edit). Sorted, without duplicates, never
+/// `path` itself.
+async fn dependents(
+    Extract(state): Extract<State>,
+    Json(args): Json<PathArgs>,
+) -> Result<Vec<VaultPath>> {
+    let vault = state.vault.lock().await;
+    Ok(Json(vault.dependents(&VaultPath::new(&args.path)?)))
+}
+
+/// The bytes of the file at `path` (issue #68): raw `application/octet-stream`
+/// bytes rather than JSON — `@rocky/client`'s HTTP transport reads them as an
+/// `ArrayBuffer` — and a 404 `NotFound` when the path is not in the index or
+/// storage no longer holds it, which that transport resolves to `null`.
+/// `.rocky/` and ignored files are never read.
+async fn read_file(Extract(state): Extract<State>, Json(args): Json<PathArgs>) -> Response {
+    let path = match VaultPath::new(&args.path) {
+        Ok(path) => path,
+        Err(error) => return ApiError::from(error).into_response(),
+    };
+    let vault = state.vault.lock().await;
+    match vault.read_file(&path).await {
+        Ok(Some(bytes)) => {
+            ([(header::CONTENT_TYPE, "application/octet-stream")], bytes).into_response()
+        }
+        Ok(None) => ApiError::new(
+            StatusCode::NOT_FOUND,
+            "NotFound",
+            format!("\"{}\" is not in the vault", args.path),
+        )
+        .into_response(),
+        Err(error) => ApiError::from(error).into_response(),
+    }
 }
 
 /// A [`rocky_core::LinkRewrite`] over the wire (issue #67): camelCase, with
