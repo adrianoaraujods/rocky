@@ -1,0 +1,73 @@
+---
+source: packages/engine/src/tests/html_snapshots.rs
+expression: render_html_fixture(&fixture)
+---
+{
+  "items": [
+    {
+      "range": [
+        0,
+        7
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div class=\"tb-html-item\"><math data-tb-seg=\"0\" data-tb-from=\"0\" data-tb-to=\"7\" data-tb-exact=\"false\" style=\"color: #293133; display: block math; font-family: &quot;concrete math&quot;; font-size: 18px; width: 100%\"><mi data-tb-seg=\"1\" data-tb-from=\"2\" data-tb-to=\"3\" data-tb-exact=\"false\">𝑥</mi><mo data-tb-seg=\"2\" data-tb-from=\"4\" data-tb-to=\"5\" data-tb-exact=\"true\">+</mo><mi data-tb-seg=\"3\" data-tb-from=\"6\" data-tb-to=\"7\" data-tb-exact=\"false\">𝑦</mi></math></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            0,
+            7
+          ],
+          "exact": false
+        },
+        {
+          "segment": 1,
+          "range": [
+            2,
+            3
+          ],
+          "exact": false
+        },
+        {
+          "segment": 2,
+          "range": [
+            4,
+            5
+          ],
+          "exact": true
+        },
+        {
+          "segment": 3,
+          "range": [
+            6,
+            7
+          ],
+          "exact": false
+        }
+      ]
+    },
+    {
+      "range": [
+        9,
+        15
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"9\" data-tb-to=\"15\" data-tb-exact=\"true\">After.</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            9,
+            15
+          ],
+          "exact": true
+        }
+      ]
+    }
+  ],
+  "fallbacks": [],
+  "paged_fallback": null,
+  "diagnostics": []
+}

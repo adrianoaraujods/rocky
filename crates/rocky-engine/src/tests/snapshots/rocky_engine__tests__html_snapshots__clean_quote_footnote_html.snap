@@ -1,0 +1,10 @@
+---
+source: packages/engine/src/tests/html_snapshots.rs
+expression: render_html_fixture(&fixture)
+---
+{
+  "items": [],
+  "fallbacks": [],
+  "paged_fallback": "footnotes need paged layout",
+  "diagnostics": []
+}

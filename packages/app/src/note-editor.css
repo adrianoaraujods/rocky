@@ -1,0 +1,57 @@
+/* The note view's --typst-* colour tokens, taken from the app's own theme
+   tokens. They colour the editor's source, cursor and selection, and the note
+   view reads them back as the engine's theme config, so frames are typeset in
+   the same colours (see frame-theme.ts). Both follow light and dark mode. */
+[data-note-editor] {
+  --typst-color-surface: var(--background);
+  --typst-color-surface-2: var(--muted);
+  --typst-color-surface-3: color-mix(
+    in oklab,
+    var(--muted) 92%,
+    var(--foreground)
+  );
+  --typst-color-border: var(--border);
+  --typst-color-border-strong: var(--input);
+  --typst-color-text: var(--foreground);
+  --typst-color-text-secondary: var(--muted-foreground);
+  --typst-color-accent: var(--primary);
+  --typst-color-accent-soft: color-mix(
+    in oklab,
+    var(--primary) 12%,
+    var(--background)
+  );
+  --typst-color-on-accent: var(--primary-foreground);
+  --typst-color-ok: var(--success);
+  --typst-color-ok-soft: color-mix(
+    in oklab,
+    var(--success) 14%,
+    var(--background)
+  );
+  --typst-color-warning: var(--warning);
+  --typst-color-warning-soft: color-mix(
+    in oklab,
+    var(--warning) 14%,
+    var(--background)
+  );
+  --typst-color-danger: var(--destructive);
+  --typst-color-danger-soft: color-mix(
+    in oklab,
+    var(--destructive) 14%,
+    var(--background)
+  );
+  --typst-color-on-danger: var(--background);
+  --typst-color-info: var(--info);
+  --typst-color-info-soft: color-mix(
+    in oklab,
+    var(--info) 14%,
+    var(--background)
+  );
+  --typst-color-red: var(--red);
+  --typst-color-orange: var(--orange);
+  --typst-color-yellow: var(--yellow);
+  --typst-color-green: var(--green);
+  --typst-color-cyan: var(--cyan);
+  --typst-color-blue: var(--blue);
+  --typst-color-violet: var(--violet);
+  --typst-color-code: var(--muted);
+}

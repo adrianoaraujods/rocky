@@ -1,0 +1,579 @@
+//! The vault API: `POST /api/vault/<method>` for each method of `Client` in
+//! `@rocky/client`, with its arguments by name in a JSON object.
+//! `@rocky/client/http` is the other side; keep the two in step. Mirrors the
+//! Tauri shell's commands (`apps/tauri/src-tauri/src/vault.rs`).
+//!
+//! A call answers with its result as JSON (`null` when there is none), or
+//! fails with `{ code, message }`, `code` being a `ClientErrorCode`.
+
+use std::path::PathBuf;
+
+use axum::extract::{Json, State as Extract};
+use axum::http::{StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Router, middleware};
+use rocky_core::{
+    ChildNote, FolderStorage, Heading, ResolvedLink, SearchResult, Settings, Snippet, TrashEntry,
+    TreeNode, Vault, VaultPath,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use crate::SharedVault;
+use crate::auth::require_sign_in;
+use crate::properties::{self, Entry, NoteProperties};
+
+#[derive(Clone)]
+pub struct State {
+    pub vault: SharedVault,
+    /// The vault folder.
+    pub root: PathBuf,
+    /// External-change deltas from the vault watcher.
+    pub changes: tokio::sync::broadcast::Sender<rocky_core::IndexDelta>,
+}
+
+/// A failed call.
+#[derive(Debug)]
+pub struct ApiError {
+    status: StatusCode,
+    code: &'static str,
+    message: String,
+}
+
+impl ApiError {
+    pub fn new(status: StatusCode, code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            status,
+            code,
+            message: message.into(),
+        }
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        let body = Json(json!({ "code": self.code, "message": self.message }));
+        (self.status, body).into_response()
+    }
+}
+
+impl From<rocky_core::Error> for ApiError {
+    fn from(error: rocky_core::Error) -> Self {
+        use rocky_core::Error;
+        let (status, code) = match &error {
+            Error::InvalidPath(_) => (StatusCode::BAD_REQUEST, "InvalidPath"),
+            Error::NotFound(_) => (StatusCode::NOT_FOUND, "NotFound"),
+            Error::NotANote(_) => (StatusCode::BAD_REQUEST, "NotANote"),
+            Error::InvalidProperties(_) => (StatusCode::BAD_REQUEST, "InvalidProperties"),
+            Error::Storage(_) => (StatusCode::INTERNAL_SERVER_ERROR, "Storage"),
+            Error::InvalidName { .. } => (StatusCode::BAD_REQUEST, "InvalidName"),
+            Error::AlreadyExists(_) => (StatusCode::CONFLICT, "AlreadyExists"),
+            Error::DuplicateName { .. } => (StatusCode::CONFLICT, "DuplicateName"),
+        };
+        Self::new(status, code, error.to_string())
+    }
+}
+
+type Result<T> = std::result::Result<Json<T>, ApiError>;
+
+/// Which vault to open: `VaultRef` in `@rocky/client`. This server has one,
+/// its vault folder, named after the folder.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum VaultRef {
+    Server {
+        name: String,
+    },
+    #[serde(other)]
+    Other,
+}
+
+impl State {
+    fn vault_ref(&self) -> VaultRef {
+        let name = self.root.file_name().map_or_else(
+            || "Vault".to_owned(),
+            |name| name.to_string_lossy().into_owned(),
+        );
+        VaultRef::Server { name }
+    }
+}
+
+/// Anything else under `/api`.
+pub async fn not_found() -> ApiError {
+    ApiError::new(StatusCode::NOT_FOUND, "Unknown", "No such API")
+}
+
+pub fn router(state: State) -> Router {
+    Router::new()
+        .route("/vault/openVault", post(open_vault))
+        .route("/vault/events", get(crate::watch::events))
+        .route("/vault/tree", post(tree))
+        .route("/vault/readNote", post(read_note))
+        .route("/vault/writeNote", post(write_note))
+        .route("/vault/createNote", post(create_note))
+        .route("/vault/createFolder", post(create_folder))
+        .route("/vault/resolveLink", post(resolve_link))
+        .route("/vault/linkTarget", post(link_target))
+        .route("/vault/noteHeadings", post(note_headings))
+        .route("/vault/search", post(search))
+        .route("/vault/backlinks", post(backlinks))
+        .route("/vault/usedBy", post(used_by))
+        .route("/vault/dependents", post(dependents))
+        .route("/vault/readFile", post(read_file))
+        .route("/vault/renameRewrites", post(rename_rewrites))
+        .route("/vault/moveRewrites", post(move_rewrites))
+        .route("/vault/applyLinkRewrites", post(apply_link_rewrites))
+        .route("/vault/rename", post(rename))
+        .route("/vault/moveTo", post(move_to))
+        .route("/vault/trash", post(trash))
+        .route("/vault/removeClone", post(remove_clone))
+        .route("/vault/trashed", post(trashed))
+        .route("/vault/restore", post(restore))
+        .route("/vault/createChildNote", post(create_child_note))
+        .route("/vault/readSettings", post(read_settings))
+        .route("/vault/writeSettings", post(write_settings))
+        .route("/vault/listSnippets", post(list_snippets))
+        .route("/vault/readProperties", post(read_properties))
+        .route("/vault/writeProperties", post(write_properties))
+        .route("/vault/recentVaults", post(recent_vaults))
+        .route_layer(middleware::from_fn(require_sign_in))
+        .with_state(state)
+}
+
+#[derive(Deserialize)]
+struct OpenVault {
+    vault: VaultRef,
+}
+
+/// Opens the server's vault again, rebuilding its index from the folder.
+async fn open_vault(Extract(state): Extract<State>, Json(args): Json<OpenVault>) -> Result<()> {
+    if args.vault != state.vault_ref() {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "InvalidPath",
+            "This server only has its own vault",
+        ));
+    }
+    let reopened = Vault::open(FolderStorage::new(&state.root)?).await?;
+    *state.vault.lock().await = reopened;
+    Ok(Json(()))
+}
+
+async fn tree(Extract(state): Extract<State>) -> Result<TreeNode> {
+    Ok(Json(state.vault.lock().await.tree()))
+}
+
+#[derive(Deserialize)]
+struct PathArgs {
+    path: String,
+}
+
+async fn read_note(Extract(state): Extract<State>, Json(args): Json<PathArgs>) -> Result<String> {
+    let vault = state.vault.lock().await;
+    Ok(Json(vault.read_note(&VaultPath::new(&args.path)?).await?))
+}
+
+#[derive(Deserialize)]
+struct WriteNote {
+    path: String,
+    text: String,
+}
+
+async fn write_note(Extract(state): Extract<State>, Json(args): Json<WriteNote>) -> Result<()> {
+    let mut vault = state.vault.lock().await;
+    vault
+        .write_note(&VaultPath::new(&args.path)?, &args.text)
+        .await?;
+    Ok(Json(()))
+}
+
+#[derive(Deserialize)]
+struct Create {
+    folder: String,
+    name: String,
+}
+
+async fn create_note(Extract(state): Extract<State>, Json(args): Json<Create>) -> Result<String> {
+    let mut vault = state.vault.lock().await;
+    let path = vault
+        .create_note(&VaultPath::new(&args.folder)?, &args.name)
+        .await?;
+    Ok(Json(path.as_str().to_owned()))
+}
+
+async fn create_folder(Extract(state): Extract<State>, Json(args): Json<Create>) -> Result<String> {
+    let mut vault = state.vault.lock().await;
+    let path = vault
+        .create_folder(&VaultPath::new(&args.folder)?, &args.name)
+        .await?;
+    Ok(Json(path.as_str().to_owned()))
+}
+
+#[derive(Deserialize)]
+struct ResolveLink {
+    from: String,
+    target: String,
+}
+
+/// What a `rocky:` link written in the note `from` points at (ADR-0021).
+async fn resolve_link(
+    Extract(state): Extract<State>,
+    Json(args): Json<ResolveLink>,
+) -> Result<ResolvedLink> {
+    let vault = state.vault.lock().await;
+    Ok(Json(
+        vault.resolve_link(&VaultPath::new(&args.from)?, &args.target),
+    ))
+}
+
+#[derive(Deserialize)]
+struct LinkTarget {
+    from: String,
+    path: String,
+}
+
+/// The target a new link to `path`, written in the note at `from`, should
+/// carry, in the workspace setting's style (ADR-0021).
+async fn link_target(
+    Extract(state): Extract<State>,
+    Json(args): Json<LinkTarget>,
+) -> Result<String> {
+    let vault = state.vault.lock().await;
+    Ok(Json(vault.link_target(
+        &VaultPath::new(&args.from)?,
+        &VaultPath::new(&args.path)?,
+    )))
+}
+
+#[derive(Deserialize)]
+struct NoteHeadings {
+    path: String,
+}
+
+/// The headings in the note at `path`: each `=` heading, with its text and,
+/// when it has one, its Typst label (issue #63).
+async fn note_headings(
+    Extract(state): Extract<State>,
+    Json(args): Json<NoteHeadings>,
+) -> Result<Vec<Heading>> {
+    let vault = state.vault.lock().await;
+    Ok(Json(vault.note_headings(&VaultPath::new(&args.path)?)))
+}
+
+/// Searches every note's content for `query`, case-insensitively (issue
+/// #71). Matching notes carry each matching line as context.
+#[derive(Deserialize)]
+struct Search {
+    query: String,
+}
+
+async fn search(
+    Extract(state): Extract<State>,
+    Json(args): Json<Search>,
+) -> Result<Vec<SearchResult>> {
+    let vault = state.vault.lock().await;
+    Ok(Json(vault.search(&args.query).await?))
+}
+
+/// The notes that link to the note at `path`, sorted by path (issue #65).
+#[derive(Deserialize)]
+struct Backlinks {
+    path: String,
+}
+
+async fn backlinks(
+    Extract(state): Extract<State>,
+    Json(args): Json<Backlinks>,
+) -> Result<Vec<VaultPath>> {
+    let vault = state.vault.lock().await;
+    Ok(Json(vault.backlinks(&VaultPath::new(&args.path)?).await?))
+}
+
+/// The notes that import, include or embed `path` directly (ADR-0024,
+/// issue #68), sorted by path. Empty when none do.
+async fn used_by(
+    Extract(state): Extract<State>,
+    Json(args): Json<PathArgs>,
+) -> Result<Vec<VaultPath>> {
+    let vault = state.vault.lock().await;
+    Ok(Json(vault.used_by(&VaultPath::new(&args.path)?)))
+}
+
+/// Every note that depends on `path` directly or transitively (issue #68,
+/// for re-rendering after an edit). Sorted, without duplicates, never
+/// `path` itself.
+async fn dependents(
+    Extract(state): Extract<State>,
+    Json(args): Json<PathArgs>,
+) -> Result<Vec<VaultPath>> {
+    let vault = state.vault.lock().await;
+    Ok(Json(vault.dependents(&VaultPath::new(&args.path)?)))
+}
+
+/// The bytes of the file at `path` (issue #68): raw `application/octet-stream`
+/// bytes rather than JSON — `@rocky/client`'s HTTP transport reads them as an
+/// `ArrayBuffer` — and a 404 `NotFound` when the path is not in the index or
+/// storage no longer holds it, which that transport resolves to `null`.
+/// `.rocky/` and ignored files are never read.
+async fn read_file(Extract(state): Extract<State>, Json(args): Json<PathArgs>) -> Response {
+    let path = match VaultPath::new(&args.path) {
+        Ok(path) => path,
+        Err(error) => return ApiError::from(error).into_response(),
+    };
+    let vault = state.vault.lock().await;
+    match vault.read_file(&path).await {
+        Ok(Some(bytes)) => {
+            ([(header::CONTENT_TYPE, "application/octet-stream")], bytes).into_response()
+        }
+        Ok(None) => ApiError::new(
+            StatusCode::NOT_FOUND,
+            "NotFound",
+            format!("\"{}\" is not in the vault", args.path),
+        )
+        .into_response(),
+        Err(error) => ApiError::from(error).into_response(),
+    }
+}
+
+/// A [`rocky_core::LinkRewrite`] over the wire (issue #67): camelCase, with
+/// the byte range as `from`/`to`, the shape `@rocky/client`'s HTTP transport
+/// sends and reads.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RewriteDto {
+    note: String,
+    from: usize,
+    to: usize,
+    old_target: String,
+    new_target: String,
+}
+
+impl From<&rocky_core::LinkRewrite> for RewriteDto {
+    fn from(rewrite: &rocky_core::LinkRewrite) -> Self {
+        Self {
+            note: rewrite.note.as_str().to_owned(),
+            from: rewrite.range.start,
+            to: rewrite.range.end,
+            old_target: rewrite.old_target.clone(),
+            new_target: rewrite.new_target.clone(),
+        }
+    }
+}
+
+impl TryFrom<RewriteDto> for rocky_core::LinkRewrite {
+    type Error = rocky_core::Error;
+
+    fn try_from(dto: RewriteDto) -> std::result::Result<Self, Self::Error> {
+        Ok(Self {
+            note: VaultPath::new(&dto.note)?,
+            range: dto.from..dto.to,
+            old_target: dto.old_target,
+            new_target: dto.new_target,
+        })
+    }
+}
+
+/// The link rewrites renaming the note at `path` to `name` would make
+/// (issue #67): planned, not applied — see `apply_link_rewrites`.
+#[derive(Deserialize)]
+struct RenameRewrites {
+    path: String,
+    name: String,
+}
+
+async fn rename_rewrites(
+    Extract(state): Extract<State>,
+    Json(args): Json<RenameRewrites>,
+) -> Result<Vec<RewriteDto>> {
+    let vault = state.vault.lock().await;
+    let rewrites = vault
+        .rename_rewrites(&VaultPath::new(&args.path)?, &args.name)
+        .await?;
+    Ok(Json(rewrites.iter().map(RewriteDto::from).collect()))
+}
+
+/// The link rewrites moving the note, file or folder at `path` into
+/// `folder` would make (issue #67): planned, not applied — see
+/// `apply_link_rewrites`.
+#[derive(Deserialize)]
+struct MoveRewrites {
+    path: String,
+    folder: String,
+}
+
+async fn move_rewrites(
+    Extract(state): Extract<State>,
+    Json(args): Json<MoveRewrites>,
+) -> Result<Vec<RewriteDto>> {
+    let vault = state.vault.lock().await;
+    let rewrites = vault
+        .move_rewrites(&VaultPath::new(&args.path)?, &VaultPath::new(&args.folder)?)
+        .await?;
+    Ok(Json(rewrites.iter().map(RewriteDto::from).collect()))
+}
+
+/// Applies `rewrites` (from `rename_rewrites` or `move_rewrites`, issue
+/// #67): each note's links are rewritten in place; stale ones are skipped.
+#[derive(Deserialize)]
+struct ApplyLinkRewrites {
+    rewrites: Vec<RewriteDto>,
+}
+
+async fn apply_link_rewrites(
+    Extract(state): Extract<State>,
+    Json(args): Json<ApplyLinkRewrites>,
+) -> Result<()> {
+    let mut vault = state.vault.lock().await;
+    let rewrites: Vec<rocky_core::LinkRewrite> = args
+        .rewrites
+        .into_iter()
+        .map(rocky_core::LinkRewrite::try_from)
+        .collect::<std::result::Result<_, _>>()?;
+    vault.apply_link_rewrites(&rewrites).await?;
+    Ok(Json(()))
+}
+
+#[derive(Deserialize)]
+struct Rename {
+    path: String,
+    name: String,
+}
+
+async fn rename(Extract(state): Extract<State>, Json(args): Json<Rename>) -> Result<String> {
+    let mut vault = state.vault.lock().await;
+    let path = vault
+        .rename(&VaultPath::new(&args.path)?, &args.name)
+        .await?;
+    Ok(Json(path.as_str().to_owned()))
+}
+
+#[derive(Deserialize)]
+struct MoveTo {
+    path: String,
+    folder: String,
+}
+
+async fn move_to(Extract(state): Extract<State>, Json(args): Json<MoveTo>) -> Result<String> {
+    let mut vault = state.vault.lock().await;
+    let moved = vault
+        .move_to(&VaultPath::new(&args.path)?, &VaultPath::new(&args.folder)?)
+        .await?;
+    Ok(Json(moved.as_str().to_owned()))
+}
+
+/// Sends the note, file or folder at `path` to the vault's trash.
+async fn trash(Extract(state): Extract<State>, Json(args): Json<PathArgs>) -> Result<()> {
+    let mut vault = state.vault.lock().await;
+    vault.trash(&VaultPath::new(&args.path)?).await?;
+    Ok(Json(()))
+}
+
+/// Removes a clone position by editing only the note's `parents` property.
+#[derive(Deserialize)]
+struct RemoveClone {
+    path: String,
+    parent: String,
+}
+
+async fn remove_clone(Extract(state): Extract<State>, Json(args): Json<RemoveClone>) -> Result<()> {
+    let mut vault = state.vault.lock().await;
+    vault
+        .remove_clone(&VaultPath::new(&args.path)?, &VaultPath::new(&args.parent)?)
+        .await?;
+    Ok(Json(()))
+}
+
+/// `Trash` in `@rocky/client`.
+#[derive(Serialize)]
+struct Trash {
+    system: bool,
+    entries: Vec<TrashEntry>,
+}
+
+/// The server has no operating system trash: deletes go to the vault's
+/// fallback trash.
+async fn trashed(Extract(state): Extract<State>) -> Result<Trash> {
+    let vault = state.vault.lock().await;
+    Ok(Json(Trash {
+        system: vault.uses_system_trash(),
+        entries: vault.trashed().await?,
+    }))
+}
+
+/// Moves the fallback-trash entry at `path` back; resolves to where it went.
+async fn restore(Extract(state): Extract<State>, Json(args): Json<PathArgs>) -> Result<String> {
+    let mut vault = state.vault.lock().await;
+    let path = vault.restore(&VaultPath::new(&args.path)?).await?;
+    Ok(Json(path.as_str().to_owned()))
+}
+
+#[derive(Deserialize)]
+struct CreateChildNote {
+    parent: String,
+    name: String,
+}
+
+async fn create_child_note(
+    Extract(state): Extract<State>,
+    Json(args): Json<CreateChildNote>,
+) -> Result<ChildNote> {
+    let mut vault = state.vault.lock().await;
+    Ok(Json(
+        vault
+            .create_child_note(&VaultPath::new(&args.parent)?, &args.name)
+            .await?,
+    ))
+}
+
+async fn read_settings(Extract(state): Extract<State>) -> Result<Settings> {
+    Ok(Json(state.vault.lock().await.settings().clone()))
+}
+
+#[derive(Deserialize)]
+struct WriteSettings {
+    settings: Settings,
+}
+
+async fn write_settings(
+    Extract(state): Extract<State>,
+    Json(args): Json<WriteSettings>,
+) -> Result<()> {
+    state
+        .vault
+        .lock()
+        .await
+        .write_settings(args.settings)
+        .await?;
+    Ok(Json(()))
+}
+
+/// The CSS files in `.rocky/snippets/`, sorted by name (issue #72).
+async fn list_snippets(Extract(state): Extract<State>) -> Result<Vec<Snippet>> {
+    let vault = state.vault.lock().await;
+    Ok(Json(vault.list_snippets().await?))
+}
+
+#[derive(Deserialize)]
+struct ReadProperties {
+    text: String,
+}
+
+async fn read_properties(Json(args): Json<ReadProperties>) -> Json<NoteProperties> {
+    Json(properties::read(&args.text))
+}
+
+#[derive(Deserialize)]
+struct WriteProperties {
+    text: String,
+    properties: Vec<Entry>,
+}
+
+async fn write_properties(Json(args): Json<WriteProperties>) -> Result<String> {
+    Ok(Json(properties::write(&args.text, args.properties)?))
+}
+
+/// The server's one vault.
+async fn recent_vaults(Extract(state): Extract<State>) -> Json<Vec<VaultRef>> {
+    Json(vec![state.vault_ref()])
+}

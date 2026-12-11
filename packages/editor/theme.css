@@ -1,0 +1,374 @@
+/* Modified by Rocky from Typbase (Apache-2.0), commit ddc758b. */
+
+/*
+ * Styles for the DOM @rocky/editor emits: rendered frames and Typst token
+ * classes.
+ *
+ * Import once, before the host's own stylesheet:
+ *
+ *   import "@rocky/editor/theme.css";
+ *
+ * Editor chrome (cursor, selection, gutters, panels, tooltips) comes from the
+ * `typstTheme` extension instead. CodeMirror mounts its base theme at runtime,
+ * after a static stylesheet, so only a theme module replaces those rules
+ * reliably.
+ *
+ * Rules read `--typst-*` properties from the block below. Override the block to
+ * restyle; the selectors stay as they are.
+ */
+
+:root {
+  --typst-font-text: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --typst-font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --typst-font-math: "Latin Modern Math", math;
+  --typst-font-size: 1rem;
+  --typst-font-features: normal;
+
+  --typst-color-text: #293133;
+  --typst-color-text-secondary: #66716f;
+  --typst-color-surface: #f9f9f8;
+  --typst-color-surface-2: #f1f3f2;
+  --typst-color-surface-3: #e7eae8;
+  --typst-color-border: #dbe0dd;
+  --typst-color-border-strong: #c6ccc8;
+  --typst-color-accent: #1f6f6b;
+  --typst-color-accent-soft: color-mix(
+    in srgb,
+    var(--typst-color-accent) 12%,
+    var(--typst-color-surface)
+  );
+  --typst-color-danger: #b3443e;
+  --typst-color-warning: #85600e;
+  --typst-color-ok: #3f704e;
+  --typst-color-focus-ring: color-mix(
+    in srgb,
+    var(--typst-color-accent) 55%,
+    transparent
+  );
+  --typst-color-red: #b3443e;
+  --typst-color-yellow: #85600e;
+  --typst-color-green: #3f704e;
+  --typst-color-cyan: #2d7582;
+  --typst-color-violet: #6b538f;
+
+  --typst-space-0-5: 0.125rem;
+  --typst-space-1: 0.25rem;
+  --typst-space-1-5: 0.375rem;
+  --typst-space-2: 0.5rem;
+  --typst-space-2-5: 0.625rem;
+  --typst-space-3: 0.75rem;
+  --typst-space-4: 1rem;
+  --typst-space-8: 2rem;
+
+  --typst-text-xs: 0.75rem;
+  --typst-text-sm: 0.8125rem;
+  --typst-text-md: 0.875rem;
+  --typst-text-lg: 1rem;
+
+  --typst-leading-none: 1;
+  --typst-leading-tight: 1.25;
+  --typst-leading-normal: 1.4;
+
+  --typst-radius-xs: 0.25rem;
+  --typst-radius-sm: 0.375rem;
+  --typst-radius-md: 0.5rem;
+  --typst-radius-full: 999px;
+
+  --typst-motion-fast: 120ms cubic-bezier(0.22, 1, 0.36, 1);
+
+  --typst-z-menu: 90;
+  --typst-z-tooltip: 100;
+}
+
+/* A compiled frame. The engine sets --render-w and --render-h from the SVG
+   viewBox, and the container stays max-width: 100% so CodeMirror's flex layout
+   does not widen with the render. */
+.typst-render {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  overflow: visible;
+  vertical-align: top;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+/* A block-level SVG anchors at the container's top. Inline, it sits on the
+   container's text baseline, so a frame shorter than the line box is pushed
+   down and overflows the bottom. The pinned size also keeps the render from
+   scaling down while the pane is narrower than what it was compiled for. */
+.typst-render svg {
+  display: block;
+  width: var(--render-w) !important;
+  height: var(--render-h) !important;
+  max-width: none !important;
+}
+
+.cm-content[contenteditable="true"] .typst-render {
+  border-radius: var(--typst-radius-xs);
+  transition: background-color var(--typst-motion-fast);
+}
+
+/* Rocky: only where a pointer can hover. A touch screen keeps :hover on the
+   last frame touched, which then looked selected. */
+@media (hover: hover) {
+  .cm-content[contenteditable="true"] .typst-render:hover {
+    background-color: color-mix(
+      in srgb,
+      var(--typst-color-accent) 8%,
+      transparent
+    );
+  }
+}
+
+/* Rocky: no grey flash on the frame a finger taps. */
+.typst-render {
+  -webkit-tap-highlight-color: transparent;
+}
+
+.cm-content[contenteditable="true"] .typst-render svg {
+  cursor: text;
+}
+
+.cm-editor .cm-content {
+  padding-right: var(--typst-space-3) !important;
+}
+
+/* Rocky: `rocky:` link chips (ADR-0021). The prelude draws the chip; the
+   link's transparent hit rect sits on top of it, so the states draw there: a
+   missing target is tinted with a dashed outline in the danger colour, an
+   ambiguous one in the warning colour. CSS wins over the rect's fill and stroke
+   attributes. */
+.typst-render a.rocky-link,
+.cm-content[contenteditable="true"] .typst-render a.rocky-link {
+  cursor: pointer;
+}
+
+.typst-render a.rocky-link rect {
+  rx: 2px;
+}
+
+.typst-render a.rocky-link:hover rect {
+  fill: color-mix(in srgb, var(--typst-color-accent) 14%, transparent);
+}
+
+.typst-render a.rocky-link[data-link-state="missing"] rect {
+  fill: color-mix(in srgb, var(--typst-color-danger) 18%, transparent);
+  stroke: var(--typst-color-danger);
+  stroke-width: 1px;
+  stroke-dasharray: 2 2;
+}
+
+.typst-render a.rocky-link[data-link-state="ambiguous"] rect {
+  fill: color-mix(in srgb, var(--typst-color-warning) 16%, transparent);
+  stroke: var(--typst-color-warning);
+  stroke-width: 1px;
+  stroke-dasharray: 4 2;
+}
+
+.typst-render a.rocky-link:focus-visible {
+  outline: 2px solid var(--typst-color-accent);
+}
+
+/* Rocky: the preview a hovered link chip shows of its target (#66). A tooltip
+   under the chip, placed by the frame's hover code inside the editor. */
+.rocky-link-preview {
+  position: absolute;
+  z-index: 10;
+  max-width: 24rem;
+  padding: var(--typst-space-2) var(--typst-space-3);
+  border: 1px solid var(--typst-color-border);
+  border-radius: 4px;
+  background: var(--typst-color-surface-2);
+  color: var(--typst-color-text);
+  box-shadow: 0 2px 8px
+    color-mix(in srgb, var(--typst-color-text) 12%, transparent);
+  font-size: var(--typst-text-sm);
+  white-space: pre-wrap;
+  pointer-events: none;
+}
+
+/* Equation popup rendered above the caret. The inner div is positioned by the
+   tooltip code and translated by the equation's x offset. */
+.typst-popup-render {
+  padding: var(--typst-space-4);
+  max-height: min(70vh, 32rem);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.typst-popup-render div {
+  position: relative;
+}
+
+.typst-popup-render svg {
+  width: 100% !important;
+  height: 100% !important;
+}
+
+/* Hints under a diagnostic message. */
+.typst-hints {
+  margin: var(--typst-space-1) 0 0;
+  padding-inline-start: var(--typst-space-4);
+  color: var(--typst-color-text-secondary);
+  font-size: var(--typst-text-sm);
+}
+
+/* Typst tokens from the engine highlighter and the static fallback. */
+.typ-comment {
+  color: var(--typst-color-text-secondary);
+}
+
+.typ-punct,
+.typ-escape {
+  color: var(--typst-color-text-secondary);
+}
+
+.typ-strong {
+  font-weight: bold;
+}
+
+.typ-emph {
+  font-style: italic;
+}
+
+.typ-link {
+  color: var(--typst-color-accent);
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+
+.typ-raw {
+  color: var(--typst-color-text-secondary);
+  font-size: 0.875em;
+}
+
+/* Source in code, math, and raw blocks gets the code face even though the
+   editor's prose uses the text font. The `typ-code` and `typ-equation` marks
+   cover the whole span, so text without a token class follows too. */
+.typ-raw,
+.typ-code,
+.typ-equation,
+.typ-math-delim,
+.typ-math-op,
+.typ-math-group {
+  font-family: var(--typst-font-mono);
+}
+
+.typ-label,
+.typ-ref {
+  color: color-mix(
+    in srgb,
+    var(--typst-color-accent) 70%,
+    var(--typst-color-text)
+  );
+}
+
+.typ-heading {
+  color: var(--typst-color-text);
+}
+
+/* Sizes match the engine's heading ratios, so a heading does not change size
+   when it switches between source and render. */
+.typ-heading-level-1 {
+  color: var(--typst-color-accent);
+  font-size: 2em;
+  font-weight: 400;
+}
+
+.typ-heading-level-2 {
+  color: var(--typst-color-violet);
+  font-size: 1.75em;
+  font-weight: 400;
+}
+
+.typ-heading-level-3 {
+  color: var(--typst-color-cyan);
+  font-size: 1.5em;
+  font-weight: 400;
+}
+
+.typ-heading-level-4 {
+  color: var(--typst-color-green);
+  font-size: 1.375em;
+  font-weight: 400;
+}
+
+.typ-heading-level-5 {
+  color: var(--typst-color-yellow);
+  font-size: 1em;
+  font-weight: 500;
+}
+
+.typ-heading-level-6 {
+  color: var(--typst-color-red);
+  font-size: 0.875em;
+  font-weight: 500;
+}
+
+.typ-marker {
+  color: var(--typst-color-text-secondary);
+  font-weight: bold;
+}
+
+.typ-term {
+  font-weight: bold;
+}
+
+.typ-equation {
+  font-style: normal;
+}
+
+.typ-math-var {
+  font-style: italic;
+}
+
+.typ-math-delim {
+  color: var(--typst-color-text-secondary);
+}
+
+.typ-math-op,
+.typ-op {
+  color: var(--typst-color-danger);
+}
+
+.typ-key {
+  color: var(--typst-color-accent);
+}
+
+.typ-num,
+.typ-str {
+  color: var(--typst-color-warning);
+}
+
+.typ-func {
+  color: color-mix(
+    in srgb,
+    var(--typst-color-accent) 70%,
+    var(--typst-color-text)
+  );
+}
+
+.typ-pol {
+  color: var(--typst-color-text);
+}
+
+.typ-error {
+  color: var(--typst-color-danger);
+}
+
+::highlight(typst-find-editor) {
+  background-color: color-mix(
+    in srgb,
+    var(--typst-color-accent) 24%,
+    transparent
+  );
+}
+
+::highlight(typst-find-editor-active) {
+  background-color: color-mix(
+    in srgb,
+    var(--typst-color-accent) 46%,
+    transparent
+  );
+}

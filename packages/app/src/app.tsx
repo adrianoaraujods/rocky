@@ -1,0 +1,1064 @@
+import { EditorView } from "@codemirror/view"
+import {
+  type Client,
+  type Heading,
+  type Snippet,
+  type VaultRef,
+  type WorkspaceSettings,
+} from "@rocky/client"
+import {
+  type LinkDropHost,
+  type LinkPickerHost,
+  type LinkPickerController,
+  type LinkPickerRequest,
+  linkPickerController,
+  openLinkPicker,
+  recompileEffect,
+} from "@rocky/editor"
+import type { Engine } from "@rocky/engine"
+import { Button } from "@rocky/ui/components/button"
+import { SnippetStyles } from "@rocky/ui/components/snippet-styles"
+import { cn } from "@rocky/ui/lib/utils"
+import {
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  LinkIcon,
+  MoonIcon,
+  SunIcon,
+} from "lucide-react"
+import {
+  type CSSProperties,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react"
+
+import { BacklinksPanel } from "./backlinks-panel.tsx"
+import { CommandDialog, type CommandDialogEntry } from "./command-dialog.tsx"
+import { openDependents } from "./dependents.ts"
+import { TocPanel } from "./toc-panel.tsx"
+import {
+  type LayoutAction,
+  type Panel,
+  initialLayout,
+  layout,
+  noteNameOf,
+  SAMPLE_TAB_ID,
+  SAMPLE_TAB_TITLE,
+} from "./layout.ts"
+import {
+  fallbackLinkText,
+  flattenFiles,
+  type LinkFile,
+  LinkPickerDialog,
+} from "./link-picker-dialog.tsx"
+import { PanelView } from "./panel-view.tsx"
+import { mapRenamedPath } from "./paths.ts"
+import { SearchPanel } from "./search-panel.tsx"
+import {
+  loadQuickOpenNotes,
+  QuickOpenDialog,
+  type QuickOpenNote,
+} from "./quick-open.tsx"
+import { systemTheme, type Theme, useTheme } from "./theme.ts"
+import { ToolSidebar } from "./tool-sidebar.tsx"
+import { type VaultFileReader } from "./vault-files.ts"
+import { useMediaQuery } from "./use-media-query.ts"
+import { type OpenedNote, VaultSidebar } from "./vault-sidebar.tsx"
+import type { SidebarActions } from "./vault-sidebar.tsx"
+
+export type AppProps = {
+  /** Theme to start in. Defaults to the OS preference. */
+  initialTheme?: Theme
+  /**
+   * The Typst engine. Each shell creates it (the web app in a Web Worker).
+   * Without one, no note is rendered.
+   */
+  engine?: Engine
+  /**
+   * The vault core, behind the transport each shell picks (the web app's
+   * runs in a Web Worker). Without one, only the sample note is shown.
+   */
+  client?: Client
+  /**
+   * Asks the user for a vault to open, such as the desktop's folder dialog;
+   * undefined when they cancel. Without one, the browser vault is offered.
+   */
+  pickVault?: () => Promise<VaultRef | undefined>
+  /** What the button that calls `pickVault` says; "Open folder…" by default. */
+  pickVaultLabel?: string
+  /**
+   * Offers the browser vault next to `pickVault` too (the web in Chromium,
+   * where a folder can be picked but browser storage stays on offer).
+   */
+  offerBrowserVault?: boolean
+  /**
+   * The engine's file reader backed by the open vault (issue #68): a
+   * `vaultFileReader()` holder. `App` points it at `client` as the client
+   * changes, so engine source and file requests read the vault's files.
+   */
+  vaultFiles?: VaultFileReader
+}
+
+/** The history without the notes at or under the trashed `path`. */
+function withoutTrashed(
+  trail: { notes: OpenedNote[]; at: number },
+  path: string,
+) {
+  const gone = (n: OpenedNote) =>
+    n.path === path || n.path.startsWith(`${path}/`)
+  const notes = trail.notes.filter((n) => !gone(n))
+  const removedBefore = trail.notes.slice(0, trail.at + 1).filter(gone).length
+  const at = Math.min(trail.at - removedBefore, notes.length - 1)
+  return { notes, at: notes.length ? Math.max(at, 0) : -1 }
+}
+
+/** Puts the editor's cursor at a heading and scrolls it into view. */
+function scrollToHeading(view: EditorView, offset: number) {
+  // The heading may sit below the fold, in a rendered frame or in source;
+  // CodeMirror scrolls to whichever the position resolves to. Focusing opens
+  // the frame under the cursor, showing its source at the same height.
+  view.dispatch({
+    selection: { anchor: offset },
+    effects: EditorView.scrollIntoView(offset, { y: "start" }),
+  })
+  view.focus()
+}
+
+/** The Rocky app shell, shared by every entry point (web, Tauri). */
+export function App({
+  initialTheme = systemTheme(),
+  engine,
+  client,
+  pickVault,
+  pickVaultLabel,
+  offerBrowserVault,
+  vaultFiles,
+}: AppProps) {
+  const { theme, toggleTheme } = useTheme(initialTheme)
+  const [layoutState, setLayoutState] = useState(initialLayout)
+  const [trail, setTrail] = useState<{ notes: OpenedNote[]; at: number }>({
+    notes: [],
+    at: -1,
+  })
+  const [candidates, setCandidates] = useState<{
+    paths: string[]
+    x: number
+    y: number
+  }>()
+  const [notice, setNotice] = useState<string>()
+  // Quick open and the command palette (issue #70) are app-level dialogs:
+  // their shortcuts work from the editor as well as from the app chrome.
+  const [quickOpen, setQuickOpen] = useState<{
+    notes?: QuickOpenNote[]
+  }>()
+  const [commandsOpen, setCommandsOpen] = useState(false)
+  // The open vault's settings: the `[[` picker habit reaches the editor
+  // through them (VaultSidebar reports them as they are read or changed).
+  const [settings, setSettings] = useState<WorkspaceSettings>()
+  const [snippets, setSnippets] = useState<Snippet[]>([])
+  const narrow = useMediaQuery("(max-width: 640px)")
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  // Each panel's open note hands its save-now function through its own slot.
+  const [saveSlots] = useState(
+    () => new Map<string, { current: (() => Promise<void>) | undefined }>(),
+  )
+  const sidebarActions = useRef<SidebarActions | undefined>(undefined)
+  const nextTheme = theme === "dark" ? "light" : "dark"
+
+  const dispatch = useCallback((action: LayoutAction) => {
+    setLayoutState((current) => layout(current, action))
+  }, [])
+
+  // The layout as it stands, readable from the watcher's callback without
+  // re-subscribing on every state change.
+  const layoutRef = useRef(layoutState)
+  useEffect(() => {
+    layoutRef.current = layoutState
+  }, [layoutState])
+
+  // The focused note's path as it stands, for rendering: the sidebar's
+  // backlinks tool reads it, so it follows the focused tab as it changes.
+  const focusedPanel = layoutState.panels.find(
+    (panel) => panel.id === layoutState.focusedPanelId,
+  )
+  const focusedPath =
+    focusedPanel?.tabs.find((tab) => tab.id === focusedPanel.activeTabId)?.note
+      .path ?? ""
+
+  // The link picker (issue #62): the request the editor opened it with, the
+  // note it was opened from, and the vault's files as they are read. The
+  // host is stable, so the editor's Ctrl+K and the toolbar's button share it.
+  const clientRef = useRef<Client | undefined>(client)
+  useEffect(() => {
+    clientRef.current = client
+  }, [client])
+
+  // The engine's file reader follows the open vault (issue #68): it is a
+  // holder the shells created before the engine, so App only points it at
+  // the current client — and back at nothing when none is open.
+  useEffect(() => {
+    vaultFiles?.setClient(client ?? null)
+  }, [vaultFiles, client])
+
+  // Snippet contents come from the open vault. Settings name the enabled
+  // files; changing a toggle filters the styles already read immediately,
+  // while this refresh also picks up files added or edited in the vault.
+  useEffect(() => {
+    let current = true
+    if (!client || !settings) return
+    void client.listSnippets().then(
+      (read) => current && setSnippets(read),
+      (cause: unknown) => {
+        if (current)
+          setNotice(
+            `The vault's CSS snippets could not be read: ${String(cause)}`,
+          )
+      },
+    )
+    return () => {
+      current = false
+    }
+  }, [client, settings])
+
+  /** The path of the note in the focused panel's active tab, "" when none.
+   * Links are built as seen from that note (ADR-0021). */
+  function focusedNotePath(): string {
+    const currentLayout = layoutRef.current
+    const focused = currentLayout.panels.find(
+      (candidate) => candidate.id === currentLayout.focusedPanelId,
+    )
+    return (
+      focused?.tabs.find((tab) => tab.id === focused.activeTabId)?.note.path ??
+      ""
+    )
+  }
+
+  /** The link text for `path` as seen from the note at `from`: the given
+   * `fragment` after the target's `#`, the selection as the link's text when
+   * there is one, else the file's name. The target takes the workspace's
+   * configured form — the vault's index decides what is unique (ADR-0021). */
+  async function buildLinkText(
+    from: string,
+    path: string,
+    selection: string,
+    fragment = "",
+  ): Promise<string> {
+    const current = clientRef.current
+    if (!current) throw new Error("no vault is open")
+    const target = await current.linkTarget(from, path)
+    const name = path.slice(path.lastIndexOf("/") + 1)
+    const text = selection || fallbackLinkText(name)
+    return `#link("rocky:${target}${fragment}")[${text}]`
+  }
+
+  const [picker, setPicker] = useState<{
+    request: LinkPickerRequest
+    from: string
+    files?: LinkFile[]
+  }>()
+  const [linkPickerHost] = useState<LinkPickerHost>(() => ({
+    open: (request) => {
+      const current = clientRef.current
+      if (!current) return
+      setPicker({ request, from: focusedNotePath() })
+      void current.tree().then(
+        (tree) =>
+          setPicker((prev) => prev && { ...prev, files: flattenFiles(tree) }),
+        (cause: unknown) => {
+          setPicker(undefined)
+          setNotice(`The vault's files could not be read: ${String(cause)}`)
+        },
+      )
+    },
+  }))
+  // The link drop (issue #64): a tree item dropped into the editor becomes a
+  // link built the same way as one the picker chose. The host is stable, so
+  // the editor reads the layout and the client as they are at the drop.
+  const [linkDropHost] = useState<LinkDropHost>(() => ({
+    drop: (request) => {
+      void buildLinkText(
+        focusedNotePath(),
+        request.path,
+        request.selection,
+      ).then(
+        (text) => request.insert(text),
+        (cause: unknown) =>
+          setNotice(`The link could not be made: ${String(cause)}`),
+      )
+    },
+  }))
+  const [linkPicker] = useState<LinkPickerController>(() =>
+    linkPickerController(linkPickerHost),
+  )
+  // The focused note's editor view, for the toolbar's button on narrow
+  // screens, where only the focused panel is shown.
+  const focusedView = useRef<EditorView | null>(null)
+  // The open notes' editor views, by vault path (issue #68): a save
+  // re-renders the open notes that use the saved one.
+  const views = useRef(new Map<string, EditorView>())
+  // A heading link can open a note whose editor has not mounted yet. Keep its
+  // resolved offset until that editor reports its view (issue #63).
+  const pendingHeading = useRef<{ path: string; offset: number } | undefined>(
+    undefined,
+  )
+  const reportView = useCallback((view: EditorView | null, path: string) => {
+    focusedView.current = view
+    if (view) {
+      views.current.set(path, view)
+      const heading = pendingHeading.current
+      if (heading?.path === path) {
+        scrollToHeading(view, heading.offset)
+        pendingHeading.current = undefined
+      }
+    } else views.current.delete(path)
+  }, [])
+
+  // A save landed (issue #68, ADR-0024): the engine forgets the note's cached
+  // file, and every open note that uses it re-renders. Failures are logged,
+  // not shown — the save itself already landed.
+  const refreshDependents = useCallback(
+    async (path: string) => {
+      try {
+        const current = clientRef.current
+        if (!engine || !current) return
+        await engine.invalidate(["/" + path])
+        const deps = await current.dependents(path)
+        for (const p of openDependents(deps, views.current.keys())) {
+          views.current.get(p)?.dispatch({ effects: recompileEffect.of(null) })
+        }
+      } catch (cause) {
+        console.warn(`The dependents could not be refreshed: ${String(cause)}`)
+      }
+    },
+    [engine],
+  )
+
+  /** The user picked a file in the link picker: build the link and insert it.
+   * When they picked a heading in it (issue #63), the target carries the
+   * heading's link form — its label when it has one, else its text. */
+  async function pickLink(path: string, heading?: Heading) {
+    const opened = picker
+    if (!opened) return
+    const { request, from } = opened
+    try {
+      const fragment = heading ? `#${heading.label ?? heading.text}` : ""
+      request.insert(
+        await buildLinkText(from, path, request.selection, fragment),
+      )
+    } catch (cause) {
+      setNotice(`The link could not be made: ${String(cause)}`)
+    } finally {
+      setPicker(undefined)
+    }
+  }
+
+  // The watcher's sweep (issue #60): an open note that changed outside
+  // Rocky takes the new text; a note that was deleted closes, as trashed
+  // ones do. The tree refreshes itself in `VaultSidebar`.
+  useEffect(() => {
+    if (!client?.watchVault) return
+    return client.watchVault((delta) => {
+      // A dependency need not be open itself: invalidate it and recompile every
+      // open note that uses it. This includes images and other non-note files.
+      for (const path of [...delta.added, ...delta.changed, ...delta.removed]) {
+        void refreshDependents(path)
+      }
+      for (const path of delta.changed) {
+        const isOpen = layoutRef.current.panels.some((panel) =>
+          panel.tabs.some((tab) => tab.id === path),
+        )
+        if (!isOpen) continue
+        void client.readNote(path).then(
+          (text) => dispatch({ type: "updateNoteText", path, text }),
+          // The note is gone after all: close it rather than show stale text.
+          () => dispatch({ type: "closePath", path }),
+        )
+      }
+      for (const path of delta.removed) {
+        dispatch({ type: "closePath", path })
+        setTrail((current) => withoutTrashed(current, path))
+      }
+    })
+  }, [client, dispatch, refreshDependents])
+
+  const showQuickOpen = useCallback(() => {
+    if (!client) return
+    setCommandsOpen(false)
+    setPicker(undefined)
+    setCandidates(undefined)
+    setNotice(undefined)
+    setQuickOpen({})
+    void loadQuickOpenNotes(client).then(
+      (notes) => setQuickOpen((current) => (current ? { notes } : current)),
+      (cause: unknown) => {
+        setQuickOpen(undefined)
+        setNotice(`The vault's notes could not be read: ${String(cause)}`)
+      },
+    )
+  }, [client])
+
+  const showCommands = useCallback(() => {
+    setQuickOpen(undefined)
+    setPicker(undefined)
+    setCandidates(undefined)
+    setCommandsOpen(true)
+  }, [])
+
+  // Ctrl+O quick open, Ctrl+P commands, and Ctrl+B sidebar (Cmd on macOS).
+  // Listening at the window means they also work while CodeMirror has focus;
+  // preventing Ctrl+P's default keeps the browser's Print dialog closed.
+  useEffect(() => {
+    function onKeyDown(event: KeyboardEvent) {
+      if (!(event.ctrlKey || event.metaKey)) return
+      const key = event.key.toLowerCase()
+      if (key === "o") {
+        event.preventDefault()
+        showQuickOpen()
+        return
+      }
+      if (key === "p") {
+        event.preventDefault()
+        showCommands()
+        return
+      }
+      if (key !== "b") return
+      event.preventDefault()
+      if (!client) return
+      if (narrow) {
+        setDrawerOpen((wasOpen) => !wasOpen)
+        return
+      }
+      dispatch({
+        type: "setSidebarCollapsed",
+        collapsed: !layoutState.sidebarCollapsed,
+      })
+    }
+    window.addEventListener("keydown", onKeyDown)
+    return () => window.removeEventListener("keydown", onKeyDown)
+  }, [
+    client,
+    narrow,
+    layoutState.sidebarCollapsed,
+    dispatch,
+    showQuickOpen,
+    showCommands,
+  ])
+
+  /** The save slot of `panelId`, made on first use. */
+  function saveSlot(panelId: string): {
+    current: (() => Promise<void>) | undefined
+  } {
+    let slot = saveSlots.get(panelId)
+    if (!slot) {
+      slot = { current: undefined }
+      saveSlots.set(panelId, slot)
+    }
+    return slot
+  }
+
+  /** Saves every panel's pending edits now, in panel order. */
+  async function flushSaves() {
+    for (const slot of saveSlots.values()) await slot.current?.()
+  }
+
+  /**
+   * Opens `next` as a tab in the focused panel, or closes them all
+   * (undefined). With `beside`, the tab opens in a fresh panel beside the
+   * focused one (#66).
+   */
+  async function open(next: OpenedNote | undefined, beside = false) {
+    if (narrow && next) setDrawerOpen(false)
+    setCandidates(undefined)
+    setNotice(undefined)
+    await flushSaves()
+    if (!next) {
+      setSettings(undefined)
+      setSnippets([])
+      setTrail({ notes: [], at: -1 })
+      dispatch({ type: "closeAllTabs" })
+      return
+    }
+    setTrail((current) => {
+      const kept = current.notes.slice(0, current.at + 1)
+      return { notes: [...kept, next], at: kept.length }
+    })
+    dispatch({ type: "openNote", note: next, beside })
+  }
+
+  /** Shows `tabId` in the panel, re-reading its note so its text is current. */
+  async function activateTab(panelId: string, tabId: string) {
+    if (tabId === SAMPLE_TAB_ID) {
+      dispatch({ type: "activateTab", panelId, tabId })
+      return
+    }
+    if (!client) return
+    await flushSaves()
+    const text = await client.readNote(tabId)
+    dispatch({
+      type: "openNote",
+      note: { path: tabId, name: noteNameOf(tabId), text },
+    })
+  }
+
+  /** Goes `step` entries through the history, re-reading the note. */
+  async function go(step: number) {
+    if (!client) return
+    const target = trail.notes[trail.at + step]
+    if (!target) return
+    await flushSaves()
+    setCandidates(undefined)
+    setNotice(undefined)
+    const text = await client.readNote(target.path)
+    setTrail((current) => {
+      const notes = [...current.notes]
+      notes[current.at + step] = { ...target, text }
+      return { notes, at: current.at + step }
+    })
+    dispatch({
+      type: "openNote",
+      note: { path: target.path, name: target.name, text },
+    })
+  }
+
+  /**
+   * Opens the note at vault path `path`, as a link to it was followed.
+   * `beside` opens it in a panel beside the focused one (#66).
+   */
+  async function openPath(path: string, beside = false) {
+    if (!client) return
+    if (!path.endsWith(".typ")) {
+      if (client.openFile) {
+        await flushSaves()
+        await client.openFile(path)
+      } else {
+        setNotice(`${path} is not a note; it cannot be opened here`)
+      }
+      return
+    }
+    await flushSaves()
+    const name = noteNameOf(path)
+    await open({ path, name, text: await client.readNote(path) }, beside)
+  }
+
+  /**
+   * Follows a clicked `rocky:` link: opens it, or lists its candidates.
+   * `beside` (a Ctrl+click) opens it in a panel beside the current one;
+   * when it is already open, that panel is focused instead.
+   */
+  async function followLink(
+    panelId: string,
+    target: string,
+    chip: Element,
+    beside: boolean,
+  ) {
+    if (!client) return
+    const panel = layoutState.panels.find((p) => p.id === panelId)
+    const from = panel?.tabs.find((tab) => tab.id === panel.activeTabId)?.note
+    if (!from) return
+    setNotice(undefined)
+    const link = await client.resolveLink(from.path, target)
+    if (link.status === "resolved") {
+      pendingHeading.current = link.heading
+        ? { path: link.path, offset: link.heading.offset }
+        : undefined
+      try {
+        await openPath(link.path, beside)
+        // An already-open editor does not report its view again, so jump now;
+        // a newly opened one jumps in `reportView` once it has mounted.
+        if (link.heading) {
+          const view = views.current.get(link.path)
+          if (view) {
+            scrollToHeading(view, link.heading.offset)
+            pendingHeading.current = undefined
+          }
+        }
+      } catch (cause) {
+        pendingHeading.current = undefined
+        throw cause
+      }
+      return
+    }
+    if (link.status === "missing") {
+      setCandidates(undefined)
+      return setNotice(`Nothing in the vault matches "${target}"`)
+    }
+    const box = chip.getBoundingClientRect()
+    setCandidates({ paths: link.candidates, x: box.left, y: box.bottom })
+  }
+
+  /** Follows a rename of `from` to `to` through the history and the tabs. */
+  function followRename(from: string, to: string) {
+    if (!client) return
+    setTrail((current) => ({
+      ...current,
+      notes: current.notes.map((entry) => {
+        const renamed = mapRenamedPath(entry.path, from, to)
+        return renamed
+          ? {
+              ...entry,
+              path: renamed.path,
+              name: noteNameOf(renamed.path),
+            }
+          : entry
+      }),
+    }))
+    dispatch({ type: "renamePath", from, to })
+  }
+
+  /** Shows a sidebar tool, expanding the sidebar or drawer when necessary. */
+  function showTool(toolId: "files" | "search" | "backlinks" | "toc") {
+    dispatch({ type: "activateSidebarTool", toolId })
+    if (narrow) setDrawerOpen(true)
+    else dispatch({ type: "setSidebarCollapsed", collapsed: false })
+  }
+
+  // Every app-level action is also a palette command (issue #70). Commands
+  // that need an open vault or a navigation destination stay visible but
+  // disabled, so the palette is a stable inventory of what Rocky can do.
+  const commandEntries: CommandDialogEntry[] = [
+    {
+      id: "quick-open",
+      label: "Quick open",
+      shortcut: "Ctrl+O",
+      disabled: !client,
+    },
+    {
+      id: "new-note",
+      label: "New note",
+      keywords: ["create"],
+      disabled: !client,
+    },
+    {
+      id: "new-folder",
+      label: "New folder",
+      keywords: ["create"],
+      disabled: !client,
+    },
+    {
+      id: "insert-link",
+      label: "Insert link",
+      shortcut: "Ctrl+K",
+      disabled: !client,
+    },
+    { id: "back", label: "Back", disabled: trail.at < 1 },
+    {
+      id: "forward",
+      label: "Forward",
+      disabled: trail.at >= trail.notes.length - 1,
+    },
+    { id: "split-panel", label: "Split panel" },
+    {
+      id: "close-tab",
+      label: "Close current tab",
+      disabled: !focusedPanel?.activeTabId,
+    },
+    { id: "files", label: "Show Files", disabled: !client },
+    { id: "search", label: "Show Search", disabled: !client },
+    { id: "backlinks", label: "Show Backlinks", disabled: !client },
+    { id: "toc", label: "Show Contents", disabled: !client },
+    {
+      id: "toggle-sidebar",
+      label: layoutState.sidebarCollapsed
+        ? "Expand sidebar"
+        : "Collapse sidebar",
+      shortcut: "Ctrl+B",
+      disabled: !client,
+    },
+    {
+      id: "workspace-settings",
+      label: "Workspace settings",
+      disabled: !client,
+    },
+    { id: "trash", label: "Open Trash", disabled: !client },
+    {
+      id: "export-vault",
+      label: "Export vault",
+      disabled: !client?.exportVault,
+    },
+    { id: "switch-vault", label: "Switch vault", disabled: !client },
+    { id: "toggle-theme", label: `Switch to ${nextTheme} theme` },
+  ]
+
+  /** Runs a palette entry, closing the palette before opening its destination. */
+  function runCommand(id: string) {
+    setCommandsOpen(false)
+    switch (id) {
+      case "quick-open":
+        showQuickOpen()
+        break
+      case "new-note":
+        showTool("files")
+        sidebarActions.current?.newNote()
+        break
+      case "new-folder":
+        showTool("files")
+        sidebarActions.current?.newFolder()
+        break
+      case "insert-link": {
+        const view = focusedView.current
+        if (view) openLinkPicker(view, linkPickerHost)
+        break
+      }
+      case "back":
+        void go(-1)
+        break
+      case "forward":
+        void go(1)
+        break
+      case "split-panel":
+        dispatch({ type: "splitPanel" })
+        break
+      case "close-tab":
+        if (focusedPanel?.activeTabId) {
+          dispatch({ type: "closeTab", tabId: focusedPanel.activeTabId })
+        }
+        break
+      case "files":
+      case "search":
+      case "backlinks":
+      case "toc":
+        showTool(id)
+        break
+      case "toggle-sidebar":
+        if (narrow) setDrawerOpen((wasOpen) => !wasOpen)
+        else {
+          dispatch({
+            type: "setSidebarCollapsed",
+            collapsed: !layoutState.sidebarCollapsed,
+          })
+        }
+        break
+      case "workspace-settings":
+        setDrawerOpen(false)
+        sidebarActions.current?.showSettings()
+        break
+      case "trash":
+        setDrawerOpen(false)
+        sidebarActions.current?.showTrash()
+        break
+      case "export-vault":
+        sidebarActions.current?.exportVault?.()
+        break
+      case "switch-vault":
+        sidebarActions.current?.switchVault()
+        break
+      case "toggle-theme":
+        toggleTheme()
+        break
+    }
+  }
+
+  const snippetStyleKey = snippets
+    .filter((snippet) => settings?.snippets.includes(snippet.name))
+    .map((snippet) => `${snippet.name}\0${snippet.css}`)
+    .join("\0")
+
+  return (
+    <div className="flex min-h-svh flex-col">
+      <SnippetStyles snippets={snippets} enabled={settings?.snippets ?? []} />
+      <header className="flex items-center justify-between border-b px-4 py-2">
+        <div className="flex items-center gap-2">
+          <span className="font-heading text-sm font-medium">Rocky</span>
+          {client && (
+            <>
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label="Back"
+                disabled={trail.at < 1}
+                onClick={() => void go(-1)}
+              >
+                <ArrowLeftIcon />
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label="Forward"
+                disabled={trail.at >= trail.notes.length - 1}
+                onClick={() => void go(1)}
+              >
+                <ArrowRightIcon />
+              </Button>
+            </>
+          )}
+        </div>
+        <div className="flex items-center gap-2">
+          {narrow && client && (
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="Insert link"
+              title="Insert link"
+              onClick={() => {
+                // The toolbar's button opens the picker at the focused
+                // note's cursor, as Ctrl+K does.
+                const view = focusedView.current
+                if (view) openLinkPicker(view, linkPickerHost)
+              }}
+            >
+              <LinkIcon />
+            </Button>
+          )}
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label={`Switch to ${nextTheme} theme`}
+            onClick={toggleTheme}
+          >
+            {theme === "dark" ? <SunIcon /> : <MoonIcon />}
+          </Button>
+        </div>
+      </header>
+      <div className="flex flex-1">
+        {client && (
+          <ToolSidebar
+            collapsed={layoutState.sidebarCollapsed}
+            activeToolId={layoutState.sidebarToolId}
+            onActivateTool={(toolId) =>
+              dispatch({ type: "activateSidebarTool", toolId })
+            }
+            onToggleCollapsed={() =>
+              dispatch({
+                type: "setSidebarCollapsed",
+                collapsed: !layoutState.sidebarCollapsed,
+              })
+            }
+            narrow={narrow}
+            drawerOpen={drawerOpen}
+            onOpenDrawer={() => setDrawerOpen(true)}
+            onCloseDrawer={() => setDrawerOpen(false)}
+          >
+            {/* Each tool's content stays mounted while hidden, so its state
+                (the open vault's tree, the backlinks list) survives switching
+                tools; only the active one shows. */}
+            <div
+              hidden={layoutState.sidebarToolId !== "files"}
+              className={cn(
+                "flex min-h-0",
+                layoutState.sidebarToolId !== "files" && "hidden",
+              )}
+            >
+              <VaultSidebar
+                client={client}
+                pickVault={pickVault}
+                pickVaultLabel={pickVaultLabel}
+                offerBrowserVault={offerBrowserVault}
+                onOpenNote={open}
+                onBeforeRename={async () => flushSaves()}
+                onRenamed={(from, to) => followRename(from, to)}
+                onBeforeMove={async () => flushSaves()}
+                onMoved={(from, to) => followRename(from, to)}
+                onBeforeTrash={async () => flushSaves()}
+                onTrashed={(path) => {
+                  setTrail((current) => withoutTrashed(current, path))
+                  dispatch({ type: "closePath", path })
+                }}
+                actionsRef={sidebarActions}
+                onSettingsChanged={setSettings}
+              />
+            </div>
+            <div
+              hidden={layoutState.sidebarToolId !== "search"}
+              className={cn(
+                "flex min-h-0",
+                layoutState.sidebarToolId !== "search" && "hidden",
+              )}
+            >
+              <SearchPanel
+                client={client}
+                onOpen={(path) => void openPath(path)}
+              />
+            </div>
+            <div
+              hidden={layoutState.sidebarToolId !== "backlinks"}
+              className={cn(
+                "flex min-h-0",
+                layoutState.sidebarToolId !== "backlinks" && "hidden",
+              )}
+            >
+              <BacklinksPanel
+                client={client}
+                path={focusedPath}
+                active={layoutState.sidebarToolId === "backlinks"}
+                onOpen={(path) => void openPath(path)}
+              />
+            </div>
+            <div
+              hidden={layoutState.sidebarToolId !== "toc"}
+              className={cn(
+                "flex min-h-0",
+                layoutState.sidebarToolId !== "toc" && "hidden",
+              )}
+            >
+              <TocPanel
+                client={client}
+                path={focusedPath}
+                active={layoutState.sidebarToolId === "toc"}
+                onJump={(offset) => {
+                  const view = focusedView.current
+                  if (view) scrollToHeading(view, offset)
+                  if (narrow) setDrawerOpen(false)
+                }}
+              />
+            </div>
+          </ToolSidebar>
+        )}
+        <main className="flex min-w-0 flex-1 flex-col">
+          {narrow && (
+            <TabSwitcher
+              panels={layoutState.panels}
+              focusedPanelId={layoutState.focusedPanelId}
+              onActivate={(panelId, tabId) => void activateTab(panelId, tabId)}
+            />
+          )}
+          <div className="flex min-h-0 flex-1">
+            {layoutState.panels.map((panel, index) =>
+              // On narrow screens the main zone shows one panel at a time:
+              // the focused one.
+              !narrow || panel.id === layoutState.focusedPanelId ? (
+                <PanelView
+                  key={panel.id}
+                  panel={panel}
+                  index={index}
+                  focused={panel.id === layoutState.focusedPanelId}
+                  engine={engine}
+                  client={client}
+                  theme={theme}
+                  saveSlot={saveSlot(panel.id)}
+                  dispatch={dispatch}
+                  onActivate={activateTab}
+                  onFollowLink={(target, chip, beside) =>
+                    void followLink(panel.id, target, chip, beside)
+                  }
+                  onNewNote={() => sidebarActions.current?.newNote()}
+                  onSwitchVault={() => sidebarActions.current?.switchVault()}
+                  onQuickOpen={showQuickOpen}
+                  linkPicker={linkPicker}
+                  linkDropHost={linkDropHost}
+                  doubleBracket={settings?.doubleBracket ?? false}
+                  styleKey={snippetStyleKey}
+                  onView={reportView}
+                  onSaved={refreshDependents}
+                />
+              ) : null,
+            )}
+          </div>
+          {notice && (
+            <output className="text-muted-foreground mx-auto max-w-3xl px-6 text-sm">
+              {notice}
+            </output>
+          )}
+        </main>
+        {candidates && (
+          <ul
+            aria-label="Link candidates"
+            className="bg-popover text-popover-foreground fixed top-(--y) left-(--x) z-50 min-w-48 rounded-md border p-1 shadow-md"
+            style={
+              {
+                "--x": `${candidates.x}px`,
+                "--y": `${candidates.y}px`,
+              } as CSSProperties
+            }
+          >
+            {candidates.paths.map((path) => (
+              <li key={path}>
+                <button
+                  type="button"
+                  className="hover:bg-accent w-full rounded px-2 py-1 text-left text-sm"
+                  onClick={() => void openPath(path)}
+                >
+                  {path}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        {picker && (
+          <LinkPickerDialog
+            open
+            onOpenChange={(next) => !next && setPicker(undefined)}
+            files={picker.files}
+            loadHeadings={(path) =>
+              clientRef.current?.noteHeadings(path) ?? Promise.resolve([])
+            }
+            onPick={(path, heading) => void pickLink(path, heading)}
+          />
+        )}
+        {quickOpen && (
+          <QuickOpenDialog
+            notes={quickOpen.notes}
+            onOpenChange={(next) => !next && setQuickOpen(undefined)}
+            onPick={(path) => {
+              setQuickOpen(undefined)
+              void openPath(path).catch((cause: unknown) => {
+                setNotice(`The note could not be opened: ${String(cause)}`)
+              })
+            }}
+          />
+        )}
+        {commandsOpen && (
+          <CommandDialog
+            open
+            title="Command palette"
+            inputLabel="Filter commands"
+            entries={commandEntries}
+            emptyMessage="No commands match"
+            onOpenChange={setCommandsOpen}
+            onPick={(entry) => runCommand(entry.id)}
+          />
+        )}
+      </div>
+    </div>
+  )
+}
+
+/**
+ * On narrow screens the main zone shows one panel at a time, so a select
+ * picks among the open tabs: each option names the tab's note (and its
+ * panel when there is more than one), and picking one shows it.
+ */
+function TabSwitcher({
+  panels,
+  focusedPanelId,
+  onActivate,
+}: {
+  panels: Panel[]
+  focusedPanelId: string
+  onActivate: (panelId: string, tabId: string) => void
+}) {
+  const entries = panels.flatMap((panel, index) =>
+    panel.tabs.map((tab) => ({
+      tab,
+      panelId: panel.id,
+      panelNumber: index + 1,
+    })),
+  )
+  if (entries.length === 0) return null
+  const focusedPanel = panels.find((panel) => panel.id === focusedPanelId)
+  const value = focusedPanel?.activeTabId ?? ""
+  const many = panels.length > 1
+  return (
+    <div className="border-b p-1">
+      <select
+        aria-label="Switch tab"
+        title="Switch tab"
+        value={value}
+        onChange={(event) => {
+          const entry = entries.find(({ tab }) => tab.id === event.target.value)
+          if (entry) onActivate(entry.panelId, entry.tab.id)
+        }}
+        className="border-input bg-background w-full rounded-md border px-2 py-1 text-sm"
+      >
+        {value === "" && <option value="">No note open</option>}
+        {entries.map(({ tab, panelId, panelNumber }) => (
+          <option key={`${panelId}:${tab.id}`} value={tab.id}>
+            {tab.note.name || SAMPLE_TAB_TITLE}
+            {many ? ` (Panel ${panelNumber})` : ""}
+          </option>
+        ))}
+      </select>
+    </div>
+  )
+}

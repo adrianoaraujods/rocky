@@ -1,0 +1,89 @@
+---
+source: packages/engine/src/tests/html_snapshots.rs
+expression: render_html_fixture(&fixture)
+---
+{
+  "items": [
+    {
+      "range": [
+        0,
+        7
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"0\" data-tb-to=\"7\" data-tb-exact=\"true\">Before.</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            0,
+            7
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        9,
+        26
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div class=\"tb-html-item\"><div class=\"typst-math-scroll\" style=\"contain: inline-size; max-width: 100%; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; padding-bottom: 0.25em; width: 100%\"><math data-tb-seg=\"0\" data-tb-from=\"9\" data-tb-to=\"26\" data-tb-exact=\"false\" display=\"block\" style=\"color: #293133; font-family: &quot;concrete math&quot;; font-size: 18px\"><mtext data-tb-seg=\"1\" data-tb-from=\"11\" data-tb-to=\"24\" data-tb-exact=\"false\" data-tb-error=\"true\">𝑛𝑜𝑡𝑑𝑒𝑓𝑖𝑛𝑒𝑑(𝑥)</mtext></math></div></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            9,
+            26
+          ],
+          "exact": false
+        },
+        {
+          "segment": 1,
+          "range": [
+            11,
+            24
+          ],
+          "exact": false
+        }
+      ]
+    },
+    {
+      "range": [
+        28,
+        34
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"28\" data-tb-to=\"34\" data-tb-exact=\"true\">After.</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            28,
+            34
+          ],
+          "exact": true
+        }
+      ]
+    }
+  ],
+  "fallbacks": [],
+  "paged_fallback": null,
+  "diagnostics": [
+    {
+      "range": {
+        "start": 11,
+        "end": 21
+      },
+      "severity": "error",
+      "message": "unknown variable: notdefined",
+      "hints": [
+        "if you meant to display multiple letters as is, try adding spaces between each letter: `n o t d e f i n e d`",
+        "or if you meant to display this as text, try placing it in quotes: `\"notdefined\"`"
+      ]
+    }
+  ]
+}

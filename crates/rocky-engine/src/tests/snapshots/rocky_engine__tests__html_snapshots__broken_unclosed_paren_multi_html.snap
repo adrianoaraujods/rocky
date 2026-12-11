@@ -1,0 +1,118 @@
+---
+source: packages/engine/src/tests/html_snapshots.rs
+expression: render_html_fixture(&fixture)
+---
+{
+  "items": [
+    {
+      "range": [
+        0,
+        7
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"0\" data-tb-to=\"7\" data-tb-exact=\"true\">Before.</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            0,
+            7
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        9,
+        21
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div class=\"tb-html-item\"><div class=\"typst-math-scroll\" style=\"contain: inline-size; max-width: 100%; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; padding-bottom: 0.25em; width: 100%\"><math data-tb-seg=\"0\" data-tb-from=\"9\" data-tb-to=\"21\" data-tb-exact=\"false\" display=\"block\" style=\"color: #293133; font-family: &quot;concrete math&quot;; font-size: 18px\"><code data-lang=\"typc\" style=\"background-color: #f1f4f2; border-radius: 4.5px 4.5px 4.5px 4.5px; padding-bottom: 1.8000000000000003px; padding-left: 5.3999999999999995px; padding-right: 5.3999999999999995px; padding-top: 1.8000000000000003px\"><span data-tb-seg=\"1\" data-tb-from=\"11\" data-tb-to=\"14\" data-tb-exact=\"true\" style=\"font-family: &quot;concrete math&quot;; font-size: 18px; font-weight: 450\">mat</span></code><mtext data-tb-seg=\"2\" data-tb-from=\"14\" data-tb-to=\"15\" data-tb-exact=\"true\" data-tb-error=\"true\">(</mtext><mn data-tb-seg=\"3\" data-tb-from=\"15\" data-tb-to=\"16\" data-tb-exact=\"true\">1</mn><mo data-tb-seg=\"4\" data-tb-from=\"16\" data-tb-to=\"17\" data-tb-exact=\"true\">,</mo><mn data-tb-seg=\"5\" data-tb-from=\"18\" data-tb-to=\"19\" data-tb-exact=\"true\">2</mn></math></div></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            9,
+            21
+          ],
+          "exact": false
+        },
+        {
+          "segment": 1,
+          "range": [
+            11,
+            14
+          ],
+          "exact": true
+        },
+        {
+          "segment": 2,
+          "range": [
+            14,
+            15
+          ],
+          "exact": true
+        },
+        {
+          "segment": 3,
+          "range": [
+            15,
+            16
+          ],
+          "exact": true
+        },
+        {
+          "segment": 4,
+          "range": [
+            16,
+            17
+          ],
+          "exact": true
+        },
+        {
+          "segment": 5,
+          "range": [
+            18,
+            19
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        23,
+        29
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"23\" data-tb-to=\"29\" data-tb-exact=\"true\">After.</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            23,
+            29
+          ],
+          "exact": true
+        }
+      ]
+    }
+  ],
+  "fallbacks": [],
+  "paged_fallback": null,
+  "diagnostics": [
+    {
+      "range": {
+        "start": 14,
+        "end": 15
+      },
+      "severity": "error",
+      "message": "unclosed delimiter",
+      "hints": []
+    }
+  ]
+}

@@ -1,0 +1,81 @@
+---
+source: packages/engine/src/tests/html_snapshots.rs
+expression: render_html_fixture(&fixture)
+---
+{
+  "items": [
+    {
+      "range": [
+        0,
+        14
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"0\" data-tb-to=\"6\" data-tb-exact=\"true\">Before</span> <math data-tb-seg=\"1\" data-tb-from=\"7\" data-tb-to=\"14\" data-tb-exact=\"false\" style=\"color: #293133; font-family: &quot;concrete math&quot;; font-size: 18px\"><mi data-tb-seg=\"2\" data-tb-from=\"9\" data-tb-to=\"10\" data-tb-exact=\"false\">𝑥</mi><mo data-tb-seg=\"3\" data-tb-from=\"11\" data-tb-to=\"12\" data-tb-exact=\"true\">+</mo><mi data-tb-seg=\"4\" data-tb-from=\"13\" data-tb-to=\"14\" data-tb-exact=\"false\">𝑦</mi></math></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            0,
+            6
+          ],
+          "exact": true
+        },
+        {
+          "segment": 1,
+          "range": [
+            7,
+            14
+          ],
+          "exact": false
+        },
+        {
+          "segment": 2,
+          "range": [
+            9,
+            10
+          ],
+          "exact": false
+        },
+        {
+          "segment": 3,
+          "range": [
+            11,
+            12
+          ],
+          "exact": true
+        },
+        {
+          "segment": 4,
+          "range": [
+            13,
+            14
+          ],
+          "exact": false
+        }
+      ]
+    },
+    {
+      "range": [
+        16,
+        22
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"16\" data-tb-to=\"22\" data-tb-exact=\"true\">After.</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            16,
+            22
+          ],
+          "exact": true
+        }
+      ]
+    }
+  ],
+  "fallbacks": [],
+  "paged_fallback": null,
+  "diagnostics": []
+}

@@ -1,0 +1,106 @@
+/**
+ * Messages between the Worker transport's two sides: `createWorkerClient`
+ * (the app's side) and `serveVault` (the worker's side). Internal to this
+ * package.
+ */
+import type {
+  ChildNote,
+  ClientErrorCode,
+  Heading,
+  LinkResolution,
+  LinkRewrite,
+  NoteProperties,
+  Property,
+  SearchResult,
+  Snippet,
+  Trash,
+  TreeNode,
+  VaultDelta,
+  VaultRef,
+  WorkspaceSettings,
+} from "./types.ts"
+
+export type Calls = {
+  openVault: { args: [vault: VaultRef]; result: undefined }
+  tree: { args: []; result: TreeNode }
+  readNote: { args: [path: string]; result: string }
+  writeNote: { args: [path: string, text: string]; result: undefined }
+  createNote: { args: [folder: string, name: string]; result: string }
+  createFolder: { args: [folder: string, name: string]; result: string }
+  rename: { args: [path: string, name: string]; result: string }
+  moveTo: { args: [path: string, folder: string]; result: string }
+  createChildNote: {
+    args: [parent: string, name: string]
+    result: ChildNote
+  }
+  readSettings: { args: []; result: WorkspaceSettings }
+  writeSettings: { args: [settings: WorkspaceSettings]; result: undefined }
+  listSnippets: { args: []; result: Snippet[] }
+  readProperties: { args: [text: string]; result: NoteProperties }
+  writeProperties: {
+    args: [text: string, properties: Property[]]
+    result: string
+  }
+  trash: { args: [path: string]; result: undefined }
+  removeClone: {
+    args: [path: string, parent: string]
+    result: undefined
+  }
+  trashed: { args: []; result: Trash }
+  restore: { args: [path: string]; result: string }
+  resolveLink: {
+    args: [from: string, target: string]
+    result: LinkResolution
+  }
+  linkTarget: { args: [from: string, path: string]; result: string }
+  noteHeadings: { args: [path: string]; result: Heading[] }
+  search: { args: [query: string]; result: SearchResult[] }
+  backlinks: { args: [path: string]; result: string[] }
+  usedBy: { args: [path: string]; result: string[] }
+  dependents: { args: [path: string]; result: string[] }
+  readFile: { args: [path: string]; result: Uint8Array | null }
+  renameRewrites: {
+    args: [path: string, name: string]
+    result: LinkRewrite[]
+  }
+  moveRewrites: {
+    args: [path: string, folder: string]
+    result: LinkRewrite[]
+  }
+  applyLinkRewrites: { args: [rewrites: LinkRewrite[]]; result: undefined }
+  recentVaults: { args: []; result: VaultRef[] }
+  exportVault: { args: []; result: Uint8Array }
+}
+
+export type Method = keyof Calls
+
+export type Request = {
+  [M in Method]: { id: number; method: M; args: Calls[M]["args"] }
+}[Method]
+
+export type Response =
+  | { id: number; ok: true; value: unknown }
+  | {
+      id: number
+      ok: false
+      error: { code: ClientErrorCode; message: string }
+    }
+
+/**
+ * A message the worker sends on its own, not answering a call: the
+ * watcher's sweep (issue #60) found what changed in the vault's storage
+ * outside Rocky, as index deltas.
+ */
+export type Event = { event: "vaultChanged"; delta: VaultDelta }
+
+/** The part of `MessagePort`, `Worker` and a worker's global both sides use. */
+export type Port = {
+  postMessage(message: unknown): void
+  addEventListener(
+    type: "message",
+    listener: (event: MessageEvent) => void,
+  ): void
+  start?(): void
+  close?(): void
+  terminate?(): void
+}

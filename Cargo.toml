@@ -1,0 +1,33 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "apps/tauri/src-tauri", "apps/server"]
+# A path dependency of rocky-engine, patched in below, not a workspace member.
+exclude = ["crates/rocky-engine/vendor/typst-html"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/adrianoaraujods/rocky"
+rust-version = "1.95"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+
+# The engine ships as WASM: optimise for size (from Typbase's profile).
+[profile.release]
+codegen-units = 1
+debug = 0
+incremental = false
+lto = true
+opt-level = "s"
+panic = "abort"
+
+# Typbase's engine vendors a modified typst-html (see
+# crates/rocky-engine/vendor/typst-html/TYPBASE.md). It keeps crates.io
+# dependencies, so typst-library is not duplicated in the graph.
+[patch.crates-io]
+typst-html = { path = "crates/rocky-engine/vendor/typst-html" }

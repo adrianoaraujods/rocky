@@ -1,0 +1,508 @@
+/**
+ * The core client interface: everything the UI asks of a vault (ADR-0016).
+ * Every transport (Web Worker, Tauri commands, later HTTP) serves this
+ * same interface; only the app entry points (`apps/*`) pick one.
+ */
+export interface Client {
+  /**
+   * Opens `vault` and builds its index, replacing the vault that was open.
+   * Every other call works on the open vault and fails with `NoVault`
+   * before one is opened.
+   */
+  openVault(vault: VaultRef): Promise<void>
+
+  /** The open vault's folder tree, rooted at the vault root. */
+  tree(): Promise<TreeNode>
+
+  /** The text of the note at `path` (vault-relative, `/`-separated). */
+  readNote(path: string): Promise<string>
+
+  /** Saves `text` as the note at `path`, creating it when needed. */
+  writeNote(path: string, text: string): Promise<void>
+
+  /**
+   * Creates an empty note named `name` (a note name, without `.typ`) in
+   * `folder` ("" for the vault root) and resolves to its path. Fails with
+   * `InvalidName` when the name breaks the note-name rules, `AlreadyExists`
+   * when something has that name, and `NotFound` when the folder is not in
+   * the tree.
+   */
+  createNote(folder: string, name: string): Promise<string>
+
+  /** Creates an empty folder in `folder`, like `createNote`. */
+  createFolder(folder: string, name: string): Promise<string>
+
+  /**
+   * Renames the note or folder at `path` to `name` and resolves to its new
+   * path. A note's name is its filename without `.typ`, so its file is
+   * renamed. Fails like `createNote`, keeping the old name.
+   */
+  rename(path: string, name: string): Promise<string>
+
+  /**
+   * Moves the note, file or folder at `path` into `folder` ("" for the vault
+   * root) and resolves to its new path. A note keeps its name, so its file
+   * keeps its name; a folder and its folder note (ADR-0022) move together,
+   * whichever of the two is moved. Fails with `InvalidPath` for the root or a
+   * folder moved into itself or inside it, `NotFound` when the entry or the
+   * folder is not in the tree, and `AlreadyExists` when the move would land on
+   * a taken path, moving nothing.
+   */
+  moveTo(path: string, folder: string): Promise<string>
+
+  /** The open vault's workspace settings (`.rocky/settings.json`). */
+  readSettings(): Promise<WorkspaceSettings>
+
+  /**
+   * Saves `settings` as the open vault's workspace settings and applies
+   * them at once (changed ignore patterns change the tree). Keys Rocky does
+   * not know are kept, so pass back what `readSettings` gave, changed.
+   */
+  writeSettings(settings: WorkspaceSettings): Promise<void>
+
+  /**
+   * The CSS files in the open vault's `.rocky/snippets/`, sorted by name
+   * (issue #72). Workspace settings name the enabled ones.
+   */
+  listSnippets(): Promise<Snippet[]>
+
+  /**
+   * Creates an empty note named `name` as a child of `parent`: a folder or
+   * any note (ADR-0025). A plain note `X.typ` first becomes the folder note
+   * `X/X.typ` and the child goes in `X/`; a folder note's child goes in its
+   * folder. Resolves to the new note and where the parent is now. Fails like
+   * `createNote`, moving nothing.
+   */
+  createChildNote(parent: string, name: string): Promise<ChildNote>
+
+  /**
+   * The properties in a note's `text` (ADR-0020): the YAML header at the top
+   * of the note, inside a Typst block comment. Needs no open vault.
+   */
+  readProperties(text: string): Promise<NoteProperties>
+
+  /**
+   * `text` with its properties replaced by `properties`, in that order: the
+   * header is added when there is none and removed when `properties` is
+   * empty; the rest of the text is kept as it is. Fails with
+   * `InvalidProperties` when the header is never closed, or a value would
+   * break the Typst comment around the header. Needs no open vault.
+   */
+  writeProperties(text: string, properties: Property[]): Promise<string>
+
+  /**
+   * Moves the note, file or folder at `path` (with its contents) to the
+   * trash: the operating system's trash on desktop, else the vault's
+   * fallback trash in `.rocky/trash/`. Rocky never destroys files. Fails
+   * with `NotFound` when `path` is not in the tree.
+   */
+  trash(path: string): Promise<void>
+
+  /**
+   * Removes the clone position of the note at `path` from under the exact
+   * folder or note `parent` (its tree node's `cloneParent`) by editing only
+   * its `parents` property. The file and its other positions stay. Fails
+   * with `NotFound` when that clone position does not exist.
+   */
+  removeClone(path: string, parent: string): Promise<void>
+
+  /** The open vault's trash: where deletes go, and the fallback trash. */
+  trashed(): Promise<Trash>
+
+  /**
+   * Moves the fallback-trash entry at `path` (a `TrashEntry.path`) back to
+   * its original path, recreating the folders it was in, and resolves to
+   * that path. Fails with `AlreadyExists`, leaving it in the trash, when
+   * something is at that path now, and `NotFound` when no entry is at
+   * `path`.
+   */
+  restore(path: string): Promise<string>
+
+  /**
+   * What the link `target` (the text after `rocky:`), written in the note
+   * at `from`, points at (ADR-0021): a bare note name (matching note names
+   * and aliases), the shortest unique path, a vault-root path
+   * (`/Work/Ideas.typ`) or a path relative to `from` (`../Ideas.typ`), with
+   * an optional `#heading`. A target matching several notes or files is
+   * ambiguous, never resolved silently.
+   */
+  resolveLink(from: string, target: string): Promise<LinkResolution>
+
+  /**
+   * The target a new link to `path`, written in the note at `from`, should
+   * carry, in the workspace setting's style (`linkTarget`, ADR-0021): the
+   * shortest target (the bare note name when it is unique, else the shortest
+   * unique path), a vault-root path (`/Work/Ideas.typ`) or a path relative to
+   * `from` (`../Work/Ideas.typ`). An optional `#heading` follows the target;
+   * this is the target without one.
+   */
+  linkTarget(from: string, path: string): Promise<string>
+
+  /**
+   * The headings in the note at `path` (issue #63): each `=` heading, with
+   * its text and, when it has one, its Typst label. Empty for a note
+   * without headings, and for anything that is not a note or not there.
+   */
+  noteHeadings(path: string): Promise<Heading[]>
+
+  /**
+   * Searches every note's content for `query`, case-insensitively (issue
+   * #71). Matching notes are sorted by path and carry each matching line as
+   * context. Other files are not searched; an empty query matches nothing.
+   */
+  search(query: string): Promise<SearchResult[]>
+
+  /**
+   * The notes that link to the note at `path`, sorted by path (issue #65):
+   * every note whose text carries a `rocky:` link that resolves to it,
+   * however the target is written. A link that resolves to several notes or
+   * to nothing is no note's backlink, a note is not its own backlink, and
+   * files never appear as backlinks.
+   */
+  backlinks(path: string): Promise<string[]>
+
+  /**
+   * The notes that import, include or embed `path` directly (ADR-0024,
+   * issue #68), sorted by path: every note whose `#import`, `#include` or
+   * `image()` call resolves to `path`. Empty when none do, and for
+   * anything that is not in the index.
+   */
+  usedBy(path: string): Promise<string[]>
+
+  /**
+   * Every note that depends on `path` directly or transitively (issue
+   * #68), sorted: with A importing B importing C, editing C invalidates
+   * both B and A. Without duplicates, never `path` itself, and safe on
+   * import cycles.
+   */
+  dependents(path: string): Promise<string[]>
+
+  /**
+   * The bytes of the file at `path` (issue #68): any indexed note or file,
+   * as stored. `null` when the path is not in the index or storage no
+   * longer holds it; `.rocky/` and ignored files are never read.
+   */
+  readFile(path: string): Promise<Uint8Array | null>
+
+  /**
+   * Opens the indexed non-note file at `path` in its system application
+   * (issue #78). Only transports running on the device provide it; where it
+   * is undefined, such as on the web, the tree hides non-note files while
+   * the vault index still includes them for links and embeds.
+   */
+  openFile?(path: string): Promise<void>
+
+  /**
+   * The link rewrites renaming the note at `path` to `name` would make
+   * (issue #67): planned, not applied — `applyLinkRewrites` applies them.
+   * Empty when the rename changes nothing or breaks no link.
+   */
+  renameRewrites(path: string, name: string): Promise<LinkRewrite[]>
+
+  /**
+   * The link rewrites moving the note, file or folder at `path` into
+   * `folder` ("" for the vault root) would make (issue #67): planned, not
+   * applied — `applyLinkRewrites` applies them. Empty when the move changes
+   * nothing or breaks no link.
+   */
+  moveRewrites(path: string, folder: string): Promise<LinkRewrite[]>
+
+  /**
+   * Applies `rewrites` (from `renameRewrites` or `moveRewrites`, issue
+   * #67): each note's links are rewritten in place, so the operation's links
+   * keep pointing at the same notes. A rewrite whose note no longer carries
+   * its old target at that range — edited outside Rocky in the meantime — is
+   * skipped, stale.
+   */
+  applyLinkRewrites(rewrites: LinkRewrite[]): Promise<void>
+
+  /** The vaults opened recently, most recent first. */
+  recentVaults(): Promise<VaultRef[]>
+
+  /**
+   * The open vault as a zip (its bytes), for the browser to download: every
+   * file it holds, except Rocky's own state (`.rocky/`) and git's (`.git/`).
+   * Only transports whose storage lives in the browser provide it (the
+   * Worker transport); elsewhere the files are already on the device or the
+   * server, and this is undefined.
+   */
+  exportVault?(): Promise<Uint8Array>
+
+  /**
+   * Subscribes to the watcher's index deltas (issue #60): what changed in
+   * the vault's storage outside Rocky — notes edited, files added or
+   * deleted — as paths, never file bytes. Transports without a watcher
+   * leave this undefined. Resolves to a function that unsubscribes; the
+   * subscription otherwise lives until `dispose`.
+   */
+  watchVault?(onDelta: (delta: VaultDelta) => void): () => void
+
+  /** Stops the transport; pending and later calls fail. */
+  dispose(): void
+}
+
+/** What an index sweep found changed outside Rocky (issue #60): paths,
+ * never file bytes. */
+export type VaultDelta = {
+  /** Paths storage holds but the index did not: created outside Rocky. */
+  added: string[]
+  /** Paths the index held but storage no longer does; a deleted folder is
+   * listed with everything inside it. */
+  removed: string[]
+  /** Paths whose content changed outside Rocky. */
+  changed: string[]
+}
+
+/**
+ * Which vault to open. A browser vault lives in the browser's own storage
+ * (OPFS), under its name; a folder vault is a folder on the device (desktop),
+ * by its absolute path; a picked vault is a folder the web user picked with
+ * the File System Access API (Chromium), by the id its handle is kept under
+ * in the browser, with the folder's name. A server vault is the one vault of
+ * the Rocky server that served the page, under its name.
+ */
+export type VaultRef =
+  | { kind: "browser"; name: string }
+  | { kind: "folder"; path: string }
+  | { kind: "server"; name: string }
+  | { kind: "picked"; id: string; name: string }
+
+/** What to call `vault` in the UI: its name, or its folder's name. */
+export function vaultName(vault: VaultRef): string {
+  if (
+    vault.kind === "browser" ||
+    vault.kind === "picked" ||
+    vault.kind === "server"
+  )
+    return vault.name
+  return vault.path.split(/[/\\]/).findLast(Boolean) ?? vault.path
+}
+
+/** One node of the vault's tree: a folder, a note or another file. */
+export type TreeNode = {
+  /** The file or folder name, with its extension; empty for the root. */
+  name: string
+  /** Vault-relative and `/`-separated; empty for the root. */
+  path: string
+  kind: "folder" | "note" | "file"
+  /** True for an extra position from `parents`; absent or false at home. */
+  clone?: boolean
+  /** The exact folder or note holding this clone; absent at home. */
+  cloneParent?: string
+  /**
+   * Why this note's or folder's name breaks the note-name rules (it was made
+   * outside Rocky); absent when the name is fine.
+   */
+  nameProblem?: string
+  /**
+   * A folder's folder note (ADR-0022), `Projects/Projects.typ`: opened when
+   * the folder is opened, and not listed in `children`.
+   */
+  folderNote?: string
+  /**
+   * The other notes with this note's name (ignoring case), so links to that
+   * name are ambiguous; absent when the name is unique.
+   */
+  sameName?: string[]
+  /** Folders first, then files, each by name ignoring case. */
+  children: TreeNode[]
+}
+
+/** The open vault's trash (ADR-0019). */
+export type Trash = {
+  /**
+   * Whether deletes go to the operating system's trash (desktop), which is
+   * where to restore them from. The fallback trash may still hold files
+   * deleted elsewhere.
+   */
+  system: boolean
+  /** What the vault's fallback trash holds, by place in the trash. */
+  entries: TrashEntry[]
+}
+
+/** A file or folder in the vault's fallback trash. */
+export type TrashEntry = {
+  /** Where it is now, inside `.rocky/trash/`; `restore` takes this. */
+  path: string
+  /** The path it was deleted from, and is restored to. */
+  original: string
+  kind: "folder" | "note" | "file"
+}
+
+/** A note made by `createChildNote`. */
+export type ChildNote = {
+  /** The new note. */
+  path: string
+  /** Where its parent is now (`X/X.typ` when it was the plain `X.typ`). */
+  parent: string
+}
+
+/**
+ * How strictly note names must be unique: `warn` allows a name in use
+ * elsewhere and flags the notes sharing it; `block` refuses it with
+ * `DuplicateName`.
+ */
+export type NameCollisions = "warn" | "block"
+
+/**
+ * The workspace settings: the open vault's preferences, stored in
+ * `.rocky/settings.json`. A new setting is a new key here and on
+ * `rocky_core::Settings`.
+ */
+export type WorkspaceSettings = {
+  /** Ignore patterns: globs kept out of the tree, beyond `.rocky/` and `.git/`. */
+  ignore: string[]
+  /** What creating or renaming a note to a name in use elsewhere does. */
+  noteNameCollisions: NameCollisions
+  /** The form a new link's target takes (ADR-0021). */
+  linkTarget: LinkTargetStyle
+  /** Typing `[[` opens the link picker, as an Obsidian habit (ADR-0021). */
+  doubleBracket: boolean
+  /** Names of the enabled CSS files in `.rocky/snippets/` (issue #72). */
+  snippets: string[]
+  /** Keys this version of Rocky does not know, kept as they are. */
+  [key: string]: unknown
+}
+
+/**
+ * The form a new link's target takes (ADR-0021): the shortest target by
+ * default, a vault-root path or a path relative to the linking note.
+ */
+export type LinkTargetStyle = "shortest" | "vault-root" | "relative"
+
+/** One user-written CSS file from `.rocky/snippets/` (issue #72). */
+export type Snippet = {
+  /** The CSS file's name, such as `wide.css`. */
+  name: string
+  /** The file's CSS, as written. */
+  css: string
+}
+
+/** A property's value: any YAML value. Mappings keep their order. */
+export type PropertyValue =
+  | null
+  | boolean
+  | number
+  | string
+  | PropertyValue[]
+  | { [key: string]: PropertyValue }
+
+/** One property of a note, in header order. */
+export type Property = { key: string; value: PropertyValue }
+
+/** The keys Rocky gives meaning to; every other key is an attribute. */
+export const RESERVED_PROPERTIES = [
+  "title",
+  "aliases",
+  "parents",
+  "cssclasses",
+  "tags",
+] as const
+
+/** A note's properties, read from its text. Ranges are UTF-16 offsets. */
+export type NoteProperties = {
+  /** Every property, reserved or not, in header order. */
+  properties: Property[]
+  /** The `title` property, when it is text. */
+  title: string | null
+  /** Where the header is, from its first line to its closing line. */
+  header: { from: number; to: number } | null
+  /** Why the header could not be read in full; the note still renders. */
+  error: { message: string; from: number; to: number } | null
+}
+
+/**
+ * What a `rocky:` link target points at. `path` and `candidates` are
+ * vault-relative; `heading` is the heading the `#fragment` matched — its
+ * label first, then its text — or null when the fragment matches none
+ * (issue #63).
+ */
+export type LinkResolution =
+  | { status: "resolved"; path: string; heading: Heading | null }
+  | { status: "missing"; heading: Heading | null }
+  | { status: "ambiguous"; candidates: string[]; heading: Heading | null }
+
+/** A note whose content matches a full-text search (issue #71). */
+export type SearchResult = {
+  /** The matching note's vault-relative path. */
+  path: string
+  /** Every line containing the query, in source order. */
+  matches: SearchMatch[]
+}
+
+/** One line of context for a full-text search match. */
+export type SearchMatch = {
+  /** The line's one-based number in the note. */
+  line: number
+  /** The complete matching line, with its original casing. */
+  context: string
+}
+
+/**
+ * A heading in a note: its text, its position in the note's text (UTF-16
+ * code units, the unit the editor positions are in), and, when it has one,
+ * its Typst label — the `intro` of `= Introduction <intro>`, without the
+ * angle brackets (issues #63, #65). A new link to it uses its label when it
+ * has one, else its text.
+ */
+export type Heading = { text: string; offset: number; label: string | null }
+
+/**
+ * A link rewrite a rename or move would make (issue #67): the link in the
+ * note at `note` — at its path after the operation — whose target text at
+ * `from..to` changes from `oldTarget` to `newTarget`. The range is bytes,
+ * as the link extractor reports it: inside the string literal, after
+ * `rocky:`.
+ */
+export type LinkRewrite = {
+  /** The note holding the link, at its path after the operation. */
+  note: string
+  /** The byte range of the target inside the note's text: `from..to`. */
+  from: number
+  to: number
+  /** The link's target as written now, unescaped. */
+  oldTarget: string
+  /** The target that still points at the same note after the operation. */
+  newTarget: string
+}
+
+/** The scheme of a link to something in the vault (ADR-0021). */
+export const ROCKY_SCHEME = "rocky:"
+
+/** Why a client call failed. */
+export type ClientErrorCode =
+  /** No vault is open yet. */
+  | "NoVault"
+  /** Nothing is at the path, or the vault ignores it. */
+  | "NotFound"
+  /** The path is not a note (a `.typ` file). */
+  | "NotANote"
+  /** The path, or the vault name, is not valid. */
+  | "InvalidPath"
+  /** The name breaks the note-name rules; the message says why. */
+  | "InvalidName"
+  /** Something with that name already exists. */
+  | "AlreadyExists"
+  /**
+   * Another note has that note name and the workspace settings require
+   * note names to be unique.
+   */
+  | "DuplicateName"
+  /** The properties cannot be written into the note. */
+  | "InvalidProperties"
+  /** The user did not let Rocky reach the vault's folder. */
+  | "PermissionDenied"
+  /** The storage behind the vault failed. */
+  | "Storage"
+  /** Anything else, such as a disposed client. */
+  | "Unknown"
+
+export class ClientError extends Error {
+  readonly code: ClientErrorCode
+
+  constructor(code: ClientErrorCode, message: string) {
+    super(message)
+    this.name = "ClientError"
+    this.code = code
+  }
+}

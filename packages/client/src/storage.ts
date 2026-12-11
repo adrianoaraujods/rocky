@@ -1,0 +1,180 @@
+/**
+ * Storage backends written in JS for `rocky-wasm` (ADR-0019). Paths are
+ * vault-relative and `/`-separated; the vault root is "".
+ */
+
+/** Must stay in step with `StorageBackend` in crates/rocky-wasm. */
+export interface StorageBackend {
+  /** The file's bytes, or null when there is no file at `path`. */
+  read(path: string): Promise<Uint8Array | null>
+  /** Creates or replaces the file, creating missing folders. */
+  write(path: string, bytes: Uint8Array): Promise<void>
+  /** Creates the folder and any missing folders above it. */
+  createFolder(path: string): Promise<void>
+  /** Removes the file or folder (with its contents); nothing there is fine. */
+  delete(path: string): Promise<void>
+  /** What the folder directly contains, or null when there is no folder. */
+  list(path: string): Promise<StorageEntry[] | null>
+  /** What is at `path`, or null when nothing is. */
+  stat(path: string): Promise<StorageStat | null>
+}
+
+export type StorageEntry = { name: string; kind: "file" | "folder" }
+
+export type StorageStat = {
+  kind: "file" | "folder"
+  size: number
+  /** Milliseconds since the Unix epoch. */
+  modified?: number
+}
+
+/**
+ * A vault inside a directory handle: an OPFS directory, or (later) a folder
+ * the user picked with the File System Access API.
+ */
+export function directoryStorage(
+  root: FileSystemDirectoryHandle,
+): StorageBackend {
+  /** The folder at `parts`, or null when it (or a folder above) is missing. */
+  async function folder(
+    parts: string[],
+    create = false,
+  ): Promise<FileSystemDirectoryHandle | null> {
+    let current = root
+    for (const name of parts) {
+      try {
+        current = await current.getDirectoryHandle(name, { create })
+      } catch (error) {
+        if (isMissing(error)) return null
+        throw error
+      }
+    }
+    return current
+  }
+
+  /** The parent folder and the name of the last segment of `path`. */
+  async function parentOf(path: string, create = false) {
+    const parts = segments(path)
+    const name = parts.pop()
+    if (name === undefined) return null
+    const parent = await folder(parts, create)
+    return parent && { parent, name }
+  }
+
+  async function fileHandle(path: string) {
+    const found = await parentOf(path)
+    if (!found) return null
+    try {
+      return await found.parent.getFileHandle(found.name)
+    } catch (error) {
+      if (isMissing(error)) return null
+      throw error
+    }
+  }
+
+  return {
+    async read(path) {
+      const handle = await fileHandle(path)
+      if (!handle) return null
+      return new Uint8Array(await (await handle.getFile()).arrayBuffer())
+    },
+
+    async write(path, bytes) {
+      const found = await parentOf(path, true)
+      if (!found) throw new Error(`Cannot write the vault root`)
+      const handle = await found.parent.getFileHandle(found.name, {
+        create: true,
+      })
+      // A plain ArrayBuffer copy: the bytes may be a view of WASM memory.
+      const data = new Uint8Array(bytes)
+      if ("createWritable" in handle) {
+        const writable = await handle.createWritable()
+        await writable.write(data)
+        await writable.close()
+      } else {
+        // Workers in browsers without createWritable (older Safari).
+        const access = await (
+          handle as FileSystemFileHandle & {
+            createSyncAccessHandle(): Promise<FileSystemSyncAccessHandle>
+          }
+        ).createSyncAccessHandle()
+        try {
+          access.truncate(0)
+          access.write(data, { at: 0 })
+          access.flush()
+        } finally {
+          access.close()
+        }
+      }
+    },
+
+    async createFolder(path) {
+      await folder(segments(path), true)
+    },
+
+    async delete(path) {
+      const found = await parentOf(path)
+      if (!found) return
+      try {
+        await found.parent.removeEntry(found.name, { recursive: true })
+      } catch (error) {
+        if (!isMissing(error)) throw error
+      }
+    },
+
+    async list(path) {
+      const dir = await folder(segments(path))
+      if (!dir) return null
+      const entries: StorageEntry[] = []
+      for await (const [name, handle] of dir.entries())
+        entries.push({
+          name,
+          kind: handle.kind === "directory" ? "folder" : "file",
+        })
+      return entries
+    },
+
+    async stat(path) {
+      if (segments(path).length === 0) return { kind: "folder", size: 0 }
+      // Nothing is inside a folder that is missing (or is a file).
+      const found = await parentOf(path)
+      if (!found) return null
+      try {
+        await found.parent.getDirectoryHandle(found.name)
+        return { kind: "folder", size: 0 }
+      } catch (error) {
+        if (!isMissing(error)) throw error
+      }
+      const handle = await fileHandle(path)
+      if (!handle) return null
+      const file = await handle.getFile()
+      return { kind: "file", size: file.size, modified: file.lastModified }
+    },
+  }
+}
+
+function segments(path: string): string[] {
+  return path.split("/").filter(Boolean)
+}
+
+/** Errors that mean "nothing (of that kind) is there". */
+function isMissing(error: unknown): boolean {
+  return (
+    error instanceof DOMException &&
+    (error.name === "NotFoundError" || error.name === "TypeMismatchError")
+  )
+}
+
+/**
+ * The storage of the browser vault `name`: the OPFS folder `vaults/<name>`,
+ * created on first use.
+ */
+export async function browserVaultStorage(
+  name: string,
+): Promise<StorageBackend> {
+  const opfs = await navigator.storage.getDirectory()
+  const vaults = await opfs.getDirectoryHandle("vaults", { create: true })
+  return directoryStorage(
+    await vaults.getDirectoryHandle(name, { create: true }),
+  )
+}

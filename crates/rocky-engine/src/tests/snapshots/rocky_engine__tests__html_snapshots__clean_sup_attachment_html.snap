@@ -1,0 +1,116 @@
+---
+source: packages/engine/src/tests/html_snapshots.rs
+expression: render_html_fixture(&fixture)
+---
+{
+  "items": [
+    {
+      "range": [
+        0,
+        7
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"0\" data-tb-to=\"7\" data-tb-exact=\"true\">Before.</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            0,
+            7
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        9,
+        22
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div class=\"tb-html-item\"><div class=\"typst-math-scroll\" style=\"contain: inline-size; max-width: 100%; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; padding-bottom: 0.25em; width: 100%\"><math data-tb-seg=\"0\" data-tb-from=\"9\" data-tb-to=\"22\" data-tb-exact=\"false\" display=\"block\" style=\"color: #293133; font-family: &quot;concrete math&quot;; font-size: 18px\"><msup><mrow><mo data-tb-seg=\"1\" data-tb-from=\"11\" data-tb-to=\"12\" data-tb-exact=\"true\">(</mo><mrow><mi data-tb-seg=\"2\" data-tb-from=\"12\" data-tb-to=\"13\" data-tb-exact=\"false\">𝑎</mi><mo data-tb-seg=\"3\" data-tb-from=\"14\" data-tb-to=\"15\" data-tb-exact=\"true\">+</mo><mi data-tb-seg=\"4\" data-tb-from=\"16\" data-tb-to=\"17\" data-tb-exact=\"false\">𝑏</mi></mrow><mo data-tb-seg=\"5\" data-tb-from=\"17\" data-tb-to=\"18\" data-tb-exact=\"true\">)</mo></mrow><mn data-tb-seg=\"6\" data-tb-from=\"19\" data-tb-to=\"20\" data-tb-exact=\"true\">2</mn></msup></math></div></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            9,
+            22
+          ],
+          "exact": false
+        },
+        {
+          "segment": 1,
+          "range": [
+            11,
+            12
+          ],
+          "exact": true
+        },
+        {
+          "segment": 2,
+          "range": [
+            12,
+            13
+          ],
+          "exact": false
+        },
+        {
+          "segment": 3,
+          "range": [
+            14,
+            15
+          ],
+          "exact": true
+        },
+        {
+          "segment": 4,
+          "range": [
+            16,
+            17
+          ],
+          "exact": false
+        },
+        {
+          "segment": 5,
+          "range": [
+            17,
+            18
+          ],
+          "exact": true
+        },
+        {
+          "segment": 6,
+          "range": [
+            19,
+            20
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        24,
+        30
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"24\" data-tb-to=\"30\" data-tb-exact=\"true\">After.</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            24,
+            30
+          ],
+          "exact": true
+        }
+      ]
+    }
+  ],
+  "fallbacks": [],
+  "paged_fallback": null,
+  "diagnostics": []
+}

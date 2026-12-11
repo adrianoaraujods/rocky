@@ -1,0 +1,92 @@
+---
+source: packages/engine/src/tests/html_snapshots.rs
+expression: render_html_fixture(&fixture)
+---
+{
+  "items": [
+    {
+      "range": [
+        0,
+        7
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"0\" data-tb-to=\"7\" data-tb-exact=\"true\">Before.</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            0,
+            7
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        9,
+        16
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div class=\"tb-html-item\"><math data-tb-seg=\"0\" data-tb-from=\"9\" data-tb-to=\"16\" data-tb-exact=\"false\" style=\"color: #293133; display: block math; font-family: &quot;concrete math&quot;; font-size: 18px; width: 100%\"><mi data-tb-seg=\"1\" data-tb-from=\"11\" data-tb-to=\"12\" data-tb-exact=\"false\">𝑥</mi><mo data-tb-seg=\"2\" data-tb-from=\"13\" data-tb-to=\"14\" data-tb-exact=\"true\">+</mo><mi data-tb-seg=\"3\" data-tb-from=\"15\" data-tb-to=\"16\" data-tb-exact=\"false\">𝑦</mi></math></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            9,
+            16
+          ],
+          "exact": false
+        },
+        {
+          "segment": 1,
+          "range": [
+            11,
+            12
+          ],
+          "exact": false
+        },
+        {
+          "segment": 2,
+          "range": [
+            13,
+            14
+          ],
+          "exact": true
+        },
+        {
+          "segment": 3,
+          "range": [
+            15,
+            16
+          ],
+          "exact": false
+        }
+      ]
+    },
+    {
+      "range": [
+        18,
+        34
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"18\" data-tb-to=\"34\" data-tb-exact=\"true\">After paragraph.</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            18,
+            34
+          ],
+          "exact": true
+        }
+      ]
+    }
+  ],
+  "fallbacks": [],
+  "paged_fallback": null,
+  "diagnostics": []
+}

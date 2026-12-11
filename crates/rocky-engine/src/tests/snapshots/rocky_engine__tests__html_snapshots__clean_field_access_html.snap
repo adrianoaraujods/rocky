@@ -1,0 +1,84 @@
+---
+source: packages/engine/src/tests/html_snapshots.rs
+expression: render_html_fixture(&fixture)
+---
+{
+  "items": [
+    {
+      "range": [
+        0,
+        20
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"0\" data-tb-to=\"20\" data-tb-exact=\"true\">Before the equation.</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            0,
+            20
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        22,
+        47
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div class=\"tb-html-item\"><div class=\"typst-math-scroll\" style=\"contain: inline-size; max-width: 100%; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; padding-bottom: 0.25em; width: 100%\"><math data-tb-seg=\"0\" data-tb-from=\"22\" data-tb-to=\"47\" data-tb-exact=\"false\" display=\"block\" style=\"color: #293133; font-family: &quot;concrete math&quot;; font-size: 18px\"><mo data-tb-seg=\"1\" data-tb-from=\"24\" data-tb-to=\"39\" data-tb-exact=\"false\" lspace=\"0em\" rspace=\"0em\">∭</mo><mspace width=\"0.1667em\"/><mo form=\"prefix\" lspace=\"0em\" rspace=\"0em\">d</mo><mi data-tb-seg=\"2\" data-tb-from=\"44\" data-tb-to=\"45\" data-tb-exact=\"false\">𝑥</mi></math></div></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            22,
+            47
+          ],
+          "exact": false
+        },
+        {
+          "segment": 1,
+          "range": [
+            24,
+            39
+          ],
+          "exact": false
+        },
+        {
+          "segment": 2,
+          "range": [
+            44,
+            45
+          ],
+          "exact": false
+        }
+      ]
+    },
+    {
+      "range": [
+        49,
+        68
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"49\" data-tb-to=\"68\" data-tb-exact=\"true\">After the equation.</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            49,
+            68
+          ],
+          "exact": true
+        }
+      ]
+    }
+  ],
+  "fallbacks": [],
+  "paged_fallback": null,
+  "diagnostics": []
+}

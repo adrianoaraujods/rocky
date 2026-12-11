@@ -1,0 +1,126 @@
+import type { Calls, Method, Port, ProvidedFile, Response } from "./protocol.ts"
+import type {
+  CompileResult,
+  Engine,
+  EngineOptions,
+  FileRequest,
+} from "./types.ts"
+
+/**
+ * A compile that keeps asking for new files is cut off after this many
+ * rounds (an import chain this deep is almost certainly a loop the host
+ * keeps answering).
+ */
+const MAX_REQUEST_ROUNDS = 16
+
+/**
+ * Connects to an engine served on the other end of `port` (a Web Worker
+ * running this package's worker, or a `MessagePort` in tests).
+ */
+export function createEngine(port: Port, options: EngineOptions = {}): Engine {
+  let nextId = 0
+  let disposed = false
+  const pending = new Map<
+    number,
+    { resolve: (value: unknown) => void; reject: (error: Error) => void }
+  >()
+
+  port.addEventListener("message", (event: MessageEvent<Response>) => {
+    const response = event.data
+    const waiting = pending.get(response.id)
+    if (!waiting) return
+    pending.delete(response.id)
+    if (response.ok) waiting.resolve(response.value)
+    else waiting.reject(new Error(response.error))
+  })
+  port.start?.()
+
+  function call<M extends Method>(
+    method: M,
+    args: Calls[M]["args"],
+  ): Promise<Calls[M]["result"]> {
+    if (disposed) return Promise.reject(new Error("The engine was disposed"))
+    const id = nextId++
+    return new Promise((resolve, reject) => {
+      pending.set(id, {
+        resolve: resolve as (value: unknown) => void,
+        reject,
+      })
+      port.postMessage({ id, method, args })
+    })
+  }
+
+  async function provide(requests: FileRequest[]): Promise<void> {
+    const readFile = options.readFile
+    const files: ProvidedFile[] = await Promise.all(
+      requests.map(async (request) => ({
+        request,
+        bytes: readFile ? await readFile(request) : null,
+      })),
+    )
+    await call("provide", files)
+  }
+
+  return {
+    async compile({ path, text, width, knownFrames }) {
+      const args = {
+        path,
+        text,
+        width,
+        knownFrames: knownFrames ? [...knownFrames] : [],
+      }
+      let result = await call("compile", args)
+      // A file the host could not provide is asked for again by the next
+      // compile. Ask the host once per compile call, then give up on it.
+      const asked = new Set<string>()
+      for (
+        let round = 0;
+        options.readFile && round < MAX_REQUEST_ROUNDS;
+        round++
+      ) {
+        const fresh = result.requests.filter((request) => {
+          const key = requestKey(request)
+          if (asked.has(key)) return false
+          asked.add(key)
+          return true
+        })
+        if (fresh.length === 0) break
+        await provide(fresh)
+        result = await call("compile", args)
+      }
+      const { frames, defs, diagnostics }: CompileResult = result
+      return { frames, defs, diagnostics }
+    },
+
+    highlight: (note) => call("highlight", note),
+    complete: (at) => call("complete", at),
+    hover: (at) => call("hover", at),
+
+    async configure(config) {
+      await call("configure", config)
+    },
+
+    invalidate: (paths) => call("invalidate", paths),
+
+    dispose() {
+      if (disposed) return
+      disposed = true
+      for (const { reject } of pending.values())
+        reject(new Error("The engine was disposed"))
+      pending.clear()
+      port.terminate?.()
+      port.close?.()
+    },
+  }
+}
+
+function requestKey(request: FileRequest): string {
+  switch (request.kind) {
+    case "package":
+      return `package:${request.spec}`
+    case "font":
+      return `font:${request.family}`
+    default:
+      return `${request.kind}:${request.path}`
+  }
+}

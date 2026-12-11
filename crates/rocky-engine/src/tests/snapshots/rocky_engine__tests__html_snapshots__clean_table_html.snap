@@ -1,0 +1,322 @@
+---
+source: packages/engine/src/tests/html_snapshots.rs
+expression: render_html_fixture(&fixture)
+---
+{
+  "items": [
+    {
+      "range": [
+        0,
+        57
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div class=\"tb-html-item\"><table style=\"width: 100%\"><tr><td><span data-tb-seg=\"0\" data-tb-from=\"25\" data-tb-to=\"26\" data-tb-exact=\"true\">a</span></td><td><span data-tb-seg=\"1\" data-tb-from=\"30\" data-tb-to=\"31\" data-tb-exact=\"true\">b</span></td><td><span data-tb-seg=\"2\" data-tb-from=\"35\" data-tb-to=\"36\" data-tb-exact=\"true\">c</span></td></tr><tr><td><span data-tb-seg=\"3\" data-tb-from=\"42\" data-tb-to=\"43\" data-tb-exact=\"true\">1</span></td><td><span data-tb-seg=\"4\" data-tb-from=\"47\" data-tb-to=\"48\" data-tb-exact=\"true\">2</span></td><td><span data-tb-seg=\"5\" data-tb-from=\"52\" data-tb-to=\"53\" data-tb-exact=\"true\">3</span></td></tr></table></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            25,
+            26
+          ],
+          "exact": true
+        },
+        {
+          "segment": 1,
+          "range": [
+            30,
+            31
+          ],
+          "exact": true
+        },
+        {
+          "segment": 2,
+          "range": [
+            35,
+            36
+          ],
+          "exact": true
+        },
+        {
+          "segment": 3,
+          "range": [
+            42,
+            43
+          ],
+          "exact": true
+        },
+        {
+          "segment": 4,
+          "range": [
+            47,
+            48
+          ],
+          "exact": true
+        },
+        {
+          "segment": 5,
+          "range": [
+            52,
+            53
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        59,
+        84
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"59\" data-tb-to=\"65\" data-tb-exact=\"true\">| left</span> <span data-tb-seg=\"1\" data-tb-from=\"66\" data-tb-to=\"74\" data-tb-exact=\"true\">| center</span> <span data-tb-seg=\"2\" data-tb-from=\"75\" data-tb-to=\"82\" data-tb-exact=\"true\">| right</span> <span data-tb-seg=\"3\" data-tb-from=\"83\" data-tb-to=\"84\" data-tb-exact=\"true\">|</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            59,
+            65
+          ],
+          "exact": true
+        },
+        {
+          "segment": 1,
+          "range": [
+            66,
+            74
+          ],
+          "exact": true
+        },
+        {
+          "segment": 2,
+          "range": [
+            75,
+            82
+          ],
+          "exact": true
+        },
+        {
+          "segment": 3,
+          "range": [
+            83,
+            84
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        85,
+        110
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"85\" data-tb-to=\"86\" data-tb-exact=\"true\">|</span><span data-tb-seg=\"1\" data-tb-from=\"86\" data-tb-to=\"87\" data-tb-exact=\"true\">:</span><span data-tb-seg=\"2\" data-tb-from=\"87\" data-tb-to=\"90\" data-tb-exact=\"false\">—</span><span data-tb-seg=\"3\" data-tb-from=\"90\" data-tb-to=\"92\" data-tb-exact=\"false\">–</span><span data-tb-seg=\"4\" data-tb-from=\"92\" data-tb-to=\"93\" data-tb-exact=\"true\">|</span><span data-tb-seg=\"5\" data-tb-from=\"93\" data-tb-to=\"94\" data-tb-exact=\"true\">:</span><span data-tb-seg=\"6\" data-tb-from=\"94\" data-tb-to=\"97\" data-tb-exact=\"false\">—</span><span data-tb-seg=\"7\" data-tb-from=\"97\" data-tb-to=\"100\" data-tb-exact=\"false\">—</span><span data-tb-seg=\"8\" data-tb-from=\"100\" data-tb-to=\"101\" data-tb-exact=\"true\">:</span><span data-tb-seg=\"9\" data-tb-from=\"101\" data-tb-to=\"102\" data-tb-exact=\"true\">|</span><span data-tb-seg=\"10\" data-tb-from=\"102\" data-tb-to=\"105\" data-tb-exact=\"false\">—</span><span data-tb-seg=\"11\" data-tb-from=\"105\" data-tb-to=\"108\" data-tb-exact=\"false\">—</span><span data-tb-seg=\"12\" data-tb-from=\"108\" data-tb-to=\"109\" data-tb-exact=\"true\">:</span><span data-tb-seg=\"13\" data-tb-from=\"109\" data-tb-to=\"110\" data-tb-exact=\"true\">|</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            85,
+            86
+          ],
+          "exact": true
+        },
+        {
+          "segment": 1,
+          "range": [
+            86,
+            87
+          ],
+          "exact": true
+        },
+        {
+          "segment": 2,
+          "range": [
+            87,
+            90
+          ],
+          "exact": false
+        },
+        {
+          "segment": 3,
+          "range": [
+            90,
+            92
+          ],
+          "exact": false
+        },
+        {
+          "segment": 4,
+          "range": [
+            92,
+            93
+          ],
+          "exact": true
+        },
+        {
+          "segment": 5,
+          "range": [
+            93,
+            94
+          ],
+          "exact": true
+        },
+        {
+          "segment": 6,
+          "range": [
+            94,
+            97
+          ],
+          "exact": false
+        },
+        {
+          "segment": 7,
+          "range": [
+            97,
+            100
+          ],
+          "exact": false
+        },
+        {
+          "segment": 8,
+          "range": [
+            100,
+            101
+          ],
+          "exact": true
+        },
+        {
+          "segment": 9,
+          "range": [
+            101,
+            102
+          ],
+          "exact": true
+        },
+        {
+          "segment": 10,
+          "range": [
+            102,
+            105
+          ],
+          "exact": false
+        },
+        {
+          "segment": 11,
+          "range": [
+            105,
+            108
+          ],
+          "exact": false
+        },
+        {
+          "segment": 12,
+          "range": [
+            108,
+            109
+          ],
+          "exact": true
+        },
+        {
+          "segment": 13,
+          "range": [
+            109,
+            110
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        111,
+        136
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"111\" data-tb-to=\"114\" data-tb-exact=\"true\">| a</span> <span data-tb-seg=\"1\" data-tb-from=\"118\" data-tb-to=\"121\" data-tb-exact=\"true\">| b</span> <span data-tb-seg=\"2\" data-tb-from=\"127\" data-tb-to=\"130\" data-tb-exact=\"true\">| c</span> <span data-tb-seg=\"3\" data-tb-from=\"135\" data-tb-to=\"136\" data-tb-exact=\"true\">|</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            111,
+            114
+          ],
+          "exact": true
+        },
+        {
+          "segment": 1,
+          "range": [
+            118,
+            121
+          ],
+          "exact": true
+        },
+        {
+          "segment": 2,
+          "range": [
+            127,
+            130
+          ],
+          "exact": true
+        },
+        {
+          "segment": 3,
+          "range": [
+            135,
+            136
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        137,
+        160
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"137\" data-tb-to=\"150\" data-tb-exact=\"true\">| longer cell</span> <span data-tb-seg=\"1\" data-tb-from=\"151\" data-tb-to=\"154\" data-tb-exact=\"true\">| x</span> <span data-tb-seg=\"2\" data-tb-from=\"155\" data-tb-to=\"158\" data-tb-exact=\"true\">| y</span> <span data-tb-seg=\"3\" data-tb-from=\"159\" data-tb-to=\"160\" data-tb-exact=\"true\">|</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            137,
+            150
+          ],
+          "exact": true
+        },
+        {
+          "segment": 1,
+          "range": [
+            151,
+            154
+          ],
+          "exact": true
+        },
+        {
+          "segment": 2,
+          "range": [
+            155,
+            158
+          ],
+          "exact": true
+        },
+        {
+          "segment": 3,
+          "range": [
+            159,
+            160
+          ],
+          "exact": true
+        }
+      ]
+    }
+  ],
+  "fallbacks": [],
+  "paged_fallback": null,
+  "diagnostics": []
+}

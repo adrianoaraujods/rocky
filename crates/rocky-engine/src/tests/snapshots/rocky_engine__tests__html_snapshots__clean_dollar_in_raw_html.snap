@@ -1,0 +1,148 @@
+---
+source: packages/engine/src/tests/html_snapshots.rs
+expression: render_html_fixture(&fixture)
+---
+{
+  "items": [
+    {
+      "range": [
+        0,
+        38
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"0\" data-tb-to=\"10\" data-tb-exact=\"true\">A raw span</span> <code data-lang=\"typst\" style=\"background-color: #f1f4f2; border-radius: 3.6px 3.6px 3.6px 3.6px; padding-bottom: 1.44px; padding-left: 4.32px; padding-right: 4.32px; padding-top: 1.44px\"><span style=\"color: #3f704e\"><span style=\"font-family: &quot;iosevka concrete code&quot;; font-size: 14.4px\"><span data-tb-seg=\"1\" data-tb-from=\"12\" data-tb-to=\"13\" data-tb-exact=\"true\">$</span></span></span><span style=\"font-family: &quot;iosevka concrete code&quot;; font-size: 14.4px\"><span data-tb-seg=\"2\" data-tb-from=\"13\" data-tb-to=\"14\" data-tb-exact=\"true\"> </span></span><span style=\"color: #1f6f6b\"><span style=\"font-family: &quot;iosevka concrete code&quot;; font-size: 14.4px\"><span data-tb-seg=\"3\" data-tb-from=\"14\" data-tb-to=\"17\" data-tb-exact=\"true\">not</span></span></span><span style=\"font-family: &quot;iosevka concrete code&quot;; font-size: 14.4px\"><span data-tb-seg=\"4\" data-tb-from=\"17\" data-tb-to=\"18\" data-tb-exact=\"true\"> </span></span><span style=\"color: #1f6f6b\"><span style=\"font-family: &quot;iosevka concrete code&quot;; font-size: 14.4px\"><span data-tb-seg=\"5\" data-tb-from=\"18\" data-tb-to=\"22\" data-tb-exact=\"true\">math</span></span></span><span style=\"font-family: &quot;iosevka concrete code&quot;; font-size: 14.4px\"><span data-tb-seg=\"6\" data-tb-from=\"22\" data-tb-to=\"23\" data-tb-exact=\"true\"> </span></span><span style=\"color: #3f704e\"><span style=\"font-family: &quot;iosevka concrete code&quot;; font-size: 14.4px\"><span data-tb-seg=\"7\" data-tb-from=\"23\" data-tb-to=\"24\" data-tb-exact=\"true\">$</span></span></span></code> <span data-tb-seg=\"8\" data-tb-from=\"26\" data-tb-to=\"37\" data-tb-exact=\"true\">and a block</span><span data-tb-seg=\"9\" data-tb-from=\"37\" data-tb-to=\"38\" data-tb-exact=\"true\">:</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            0,
+            10
+          ],
+          "exact": true
+        },
+        {
+          "segment": 1,
+          "range": [
+            12,
+            13
+          ],
+          "exact": true
+        },
+        {
+          "segment": 2,
+          "range": [
+            13,
+            14
+          ],
+          "exact": true
+        },
+        {
+          "segment": 3,
+          "range": [
+            14,
+            17
+          ],
+          "exact": true
+        },
+        {
+          "segment": 4,
+          "range": [
+            17,
+            18
+          ],
+          "exact": true
+        },
+        {
+          "segment": 5,
+          "range": [
+            18,
+            22
+          ],
+          "exact": true
+        },
+        {
+          "segment": 6,
+          "range": [
+            22,
+            23
+          ],
+          "exact": true
+        },
+        {
+          "segment": 7,
+          "range": [
+            23,
+            24
+          ],
+          "exact": true
+        },
+        {
+          "segment": 8,
+          "range": [
+            26,
+            37
+          ],
+          "exact": true
+        },
+        {
+          "segment": 9,
+          "range": [
+            37,
+            38
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        40,
+        80
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div class=\"tb-html-item\"><pre style=\"background-color: #f1f4f2; border: 1px solid #dbe0dd; border-radius: 7.2px 7.2px 7.2px 7.2px; padding: 14.4px; width: 100%\"><code data-lang=\"text\"><span style=\"font-family: &quot;iosevka concrete code&quot;; font-size: 14.4px\"><span data-tb-seg=\"0\" data-tb-from=\"48\" data-tb-to=\"65\" data-tb-exact=\"true\">$ also not math $</span></span>\n<span style=\"font-family: &quot;iosevka concrete code&quot;; font-size: 14.4px\"><span data-tb-seg=\"1\" data-tb-from=\"66\" data-tb-to=\"76\" data-tb-exact=\"true\"># not code</span></span></code></pre></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            48,
+            65
+          ],
+          "exact": true
+        },
+        {
+          "segment": 1,
+          "range": [
+            66,
+            76
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        82,
+        87
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"82\" data-tb-to=\"87\" data-tb-exact=\"true\">Done.</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            82,
+            87
+          ],
+          "exact": true
+        }
+      ]
+    }
+  ],
+  "fallbacks": [],
+  "paged_fallback": null,
+  "diagnostics": []
+}

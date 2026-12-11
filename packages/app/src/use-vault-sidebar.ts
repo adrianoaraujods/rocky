@@ -1,0 +1,345 @@
+import {
+  type LinkRewrite,
+  type TreeNode,
+  type VaultRef,
+  type WorkspaceSettings,
+  vaultName,
+} from "@rocky/client"
+import { useCallback, useEffect, useState } from "react"
+
+import sampleNote from "./sample-note.typ?raw"
+import type { VaultSidebarProps } from "./vault-sidebar.tsx"
+
+/** What the name field is open for. */
+export type Draft =
+  | { action: "note" | "folder"; folder: string }
+  /** A child note under a note (ADR-0025). */
+  | { action: "child"; parent: string }
+  | { action: "rename"; node: TreeNode }
+
+/** A rename or move whose links would break (issue #67): the rewrites were
+ * fetched before the operation and are previewed in a dialog, which waits
+ * for the user's choice before the operation runs. */
+type PendingRewrite = {
+  /** The rewrites the operation would make, previewed in the dialog. */
+  rewrites: LinkRewrite[]
+  /** Does the rename or move, resolving to the path it lands at. */
+  run: () => Promise<string>
+  /** The path the entry has now, before the operation. */
+  from: string
+}
+
+/** Vault lifecycle and file-tree operations, separate from tree rendering. */
+export function useVaultSidebar({
+  client,
+  onOpenNote,
+  onBeforeRename,
+  onRenamed,
+  onBeforeMove,
+  onMoved,
+  onBeforeTrash,
+  onTrashed,
+  actionsRef,
+  onSettingsChanged,
+}: VaultSidebarProps) {
+  const [vault, setVault] = useState<{ ref: VaultRef; tree: TreeNode }>()
+  const [error, setError] = useState<string>()
+  const [draft, setDraft] = useState<Draft>()
+  const [showTrash, setShowTrash] = useState(false)
+  const [showSettings, setShowSettings] = useState(false)
+  // Drag-and-drop in the tree: the path picked up and the folder it hovers.
+  const [dragging, setDragging] = useState<string>()
+  const [dropTarget, setDropTarget] = useState<string>()
+  // A rename or move waiting on the link-rewrite preview dialog (issue #67).
+  const [pending, setPending] = useState<PendingRewrite>()
+
+  /** Closes the open vault, back to the vault picker. */
+  const closeVault = useCallback(() => {
+    // Closing the note saves it into this vault while it is still the open
+    // one, and closes its tabs: they belong to the vault going away.
+    onOpenNote(undefined)
+    setVault(undefined)
+    setDraft(undefined)
+    setShowTrash(false)
+    setError(undefined)
+    setShowSettings(false)
+  }, [onOpenNote])
+
+  /** Saves the browser vault as a zip, downloaded like any browser download. */
+  const exportVault = useCallback(
+    async (ref: VaultRef) => {
+      try {
+        const bytes = await client.exportVault?.()
+        if (!bytes) return
+        // A copy on a plain ArrayBuffer: a worker's bytes may be a view of
+        // shared or WASM memory, which `Blob` does not take.
+        const url = URL.createObjectURL(
+          new Blob([new Uint8Array(bytes)], { type: "application/zip" }),
+        )
+        const link = document.createElement("a")
+        link.href = url
+        link.download = `${vaultName(ref)}.zip`
+        document.body.append(link)
+        link.click()
+        link.remove()
+        URL.revokeObjectURL(url)
+        setError(undefined)
+      } catch (cause) {
+        setError(`The vault could not be exported: ${String(cause)}`)
+      }
+    },
+    [client],
+  )
+
+  // Hands the actions to whoever asked for them while a vault is open.
+  useEffect(() => {
+    if (!actionsRef) return
+    actionsRef.current = vault
+      ? {
+          newNote: () => setDraft({ action: "note", folder: "" }),
+          newFolder: () => setDraft({ action: "folder", folder: "" }),
+          showSettings: () => setShowSettings(true),
+          showTrash: () => setShowTrash(true),
+          ...(client.exportVault && vault.ref.kind === "browser"
+            ? { exportVault: () => void exportVault(vault.ref) }
+            : {}),
+          switchVault: closeVault,
+        }
+      : undefined
+    return () => {
+      actionsRef.current = undefined
+    }
+  }, [actionsRef, vault, closeVault, client, exportVault])
+
+  const refreshTree = useCallback(async () => {
+    const tree = await client.tree()
+    setVault((open) => open && { ...open, tree })
+  }, [client])
+
+  // The watcher's sweep (issue #60): when the vault's storage changes
+  // outside Rocky, re-read the tree so added, changed and deleted entries
+  // show up.
+  useEffect(() => {
+    if (!vault || !client.watchVault) return
+    return client.watchVault(() => void refreshTree())
+  }, [client, vault, refreshTree])
+
+  /** Runs the pending rename or move (issue #67), rewriting links when the
+   * user chose to update them. Closing the dialog leaves it unrun. */
+  async function finishPending(updateLinks: boolean) {
+    const action = pending
+    setPending(undefined)
+    if (!action) return
+    try {
+      await action.run()
+      if (updateLinks) await client.applyLinkRewrites(action.rewrites)
+      setError(undefined)
+    } catch (cause) {
+      setError(
+        `${displayNameOf(action.from)} could not be updated: ${String(cause)}`,
+      )
+    }
+    await refreshTree()
+  }
+
+  /** Removes a clone position, or sends a home note, file or folder to trash. */
+  async function trash(node: TreeNode) {
+    if (node.clone) {
+      try {
+        if (!node.cloneParent) throw new Error("the clone's parent is unknown")
+        await client.removeClone(node.path, node.cloneParent)
+        setError(undefined)
+      } catch (cause) {
+        setError(`${displayName(node)} could not be unlinked: ${String(cause)}`)
+      }
+      await refreshTree()
+      return
+    }
+    try {
+      await onBeforeTrash?.()
+      await client.trash(node.path)
+      onTrashed?.(node.path)
+      setError(undefined)
+    } catch (cause) {
+      setError(`${displayName(node)} could not be deleted: ${String(cause)}`)
+    }
+    await refreshTree()
+  }
+
+  /** Moves the entry at `path` into `folder` ("" for the vault root). */
+  async function moveNode(path: string, folder: string) {
+    setDragging(undefined)
+    setDropTarget(undefined)
+    try {
+      await onBeforeMove?.()
+      // Issue #67: preview the link rewrites the move would make. When
+      // there are some, the dialog waits for the user's choice; closing it
+      // aborts the move.
+      const rewrites = await client.moveRewrites(path, folder)
+      if (rewrites.length > 0) {
+        setPending({
+          rewrites,
+          from: path,
+          run: async () => {
+            const to = await client.moveTo(path, folder)
+            if (to !== path) onMoved?.(path, to)
+            return to
+          },
+        })
+        return
+      }
+      const to = await client.moveTo(path, folder)
+      if (to !== path) onMoved?.(path, to)
+      setError(undefined)
+    } catch (cause) {
+      const name = path.slice(path.lastIndexOf("/") + 1)
+      setError(`${name} could not be moved: ${String(cause)}`)
+    }
+    await refreshTree()
+  }
+
+  async function openVault(ref: VaultRef) {
+    try {
+      await client.openVault(ref)
+      let opened = await client.tree()
+      if (opened.children.length === 0 && ref.kind === "browser") {
+        // A new browser vault starts with a note to try the editor on.
+        // Folders on the device are left as they are.
+        await client.writeNote("Welcome.typ", sampleNote)
+        opened = await client.tree()
+      }
+      setVault({ ref, tree: opened })
+      setError(undefined)
+      // The vault's settings decide how the editor behaves (the `[[` picker
+      // habit above all); hand them on so the editor follows this vault.
+      void client.readSettings().then(
+        (settings) => onSettingsChanged?.(settings),
+        () => {},
+      )
+    } catch (cause) {
+      setError(`The vault could not be opened: ${String(cause)}`)
+    }
+  }
+
+  /** Applies saved settings to the editor and refreshes name warnings. */
+  async function settingsSaved(settings: WorkspaceSettings) {
+    onSettingsChanged?.(settings)
+    const tree = await client.tree()
+    setVault((open) => open && { ...open, tree })
+  }
+
+  /** Opens a note, or a folder's folder note (ADR-0022). */
+  async function openNote(node: TreeNode) {
+    const path = node.folderNote ?? node.path
+    try {
+      const text = await client.readNote(path)
+      onOpenNote({ path, name: noteName(node.name), text })
+    } catch (cause) {
+      setError(`The note could not be opened: ${String(cause)}`)
+    }
+  }
+
+  /** Opens a non-note file in its system application (issue #78). */
+  async function openFile(node: TreeNode) {
+    try {
+      await client.openFile?.(node.path)
+      setError(undefined)
+    } catch (cause) {
+      setError(`${displayName(node)} could not be opened: ${String(cause)}`)
+    }
+  }
+
+  /** Applies the name typed for `draft`; throws when it is refused. */
+  async function submit(target: Draft, name: string) {
+    switch (target.action) {
+      case "note": {
+        const path = await client.createNote(target.folder, name)
+        onOpenNote({ path, name, text: "" })
+        break
+      }
+      case "folder":
+        await client.createFolder(target.folder, name)
+        break
+      case "child": {
+        // The parent may move (`X.typ` to `X/X.typ`): save its edits first.
+        await onBeforeRename?.()
+        const { path, parent } = await client.createChildNote(
+          target.parent,
+          name,
+        )
+        if (parent !== target.parent) onRenamed?.(target.parent, parent)
+        onOpenNote({ path, name, text: "" })
+        break
+      }
+      case "rename": {
+        await onBeforeRename?.()
+        const from = target.node.path
+        // Issue #67: preview the link rewrites the rename would make. When
+        // there are some, the dialog waits for the user's choice; closing it
+        // aborts the rename.
+        const rewrites = await client.renameRewrites(from, name)
+        if (rewrites.length > 0) {
+          setPending({
+            rewrites,
+            from,
+            run: async () => {
+              const to = await client.rename(from, name)
+              if (to !== from) onRenamed?.(from, to)
+              return to
+            },
+          })
+          break
+        }
+        const to = await client.rename(from, name)
+        if (to !== from) onRenamed?.(from, to)
+        break
+      }
+    }
+    setDraft(undefined)
+    await refreshTree()
+  }
+
+  return {
+    vault,
+    error,
+    setError,
+    draft,
+    setDraft,
+    showTrash,
+    setShowTrash,
+    showSettings,
+    setShowSettings,
+    dragging,
+    setDragging,
+    dropTarget,
+    setDropTarget,
+    pending,
+    setPending,
+    closeVault,
+    exportVault,
+    refreshTree,
+    finishPending,
+    trash,
+    moveNode,
+    openVault,
+    settingsSaved,
+    openNote,
+    openFile,
+    submit,
+  }
+}
+
+export function noteName(fileName: string): string {
+  return fileName.replace(/\.typ$/, "")
+}
+
+/** An entry by its path: a note by its note name, anything else by its
+ * file or folder name. */
+export function displayNameOf(path: string): string {
+  return noteName(path.slice(path.lastIndexOf("/") + 1))
+}
+
+/** A note by its note name, anything else by its file or folder name. */
+export function displayName(node: TreeNode): string {
+  return node.kind === "note" ? noteName(node.name) : node.name
+}

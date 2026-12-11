@@ -1,0 +1,124 @@
+---
+source: packages/engine/src/tests/html_snapshots.rs
+expression: render_html_fixture(&fixture)
+---
+{
+  "items": [
+    {
+      "range": [
+        0,
+        18
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div class=\"tb-html-item\"><div class=\"typst-math-scroll\" style=\"contain: inline-size; max-width: 100%; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; padding-bottom: 0.25em; width: 100%\"><math data-tb-seg=\"0\" data-tb-from=\"0\" data-tb-to=\"18\" data-tb-exact=\"false\" display=\"block\" style=\"color: #293133; font-family: &quot;concrete math&quot;; font-size: 18px\"><mtext data-tb-seg=\"1\" data-tb-from=\"2\" data-tb-to=\"16\" data-tb-exact=\"false\">text in math</mtext></math></div></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            0,
+            18
+          ],
+          "exact": false
+        },
+        {
+          "segment": 1,
+          "range": [
+            2,
+            16
+          ],
+          "exact": false
+        }
+      ]
+    },
+    {
+      "range": [
+        20,
+        33
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div class=\"tb-html-item\"><div class=\"typst-math-scroll\" style=\"contain: inline-size; max-width: 100%; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; padding-bottom: 0.25em; width: 100%\"><math data-tb-seg=\"0\" data-tb-from=\"20\" data-tb-to=\"33\" data-tb-exact=\"false\" display=\"block\" style=\"color: #293133; font-family: &quot;concrete math&quot;; font-size: 18px\"><mi data-tb-seg=\"1\" data-tb-from=\"22\" data-tb-to=\"23\" data-tb-exact=\"false\">𝑓</mi><mrow><mo data-tb-seg=\"2\" data-tb-from=\"23\" data-tb-to=\"24\" data-tb-exact=\"true\">(</mo><mtext data-tb-seg=\"3\" data-tb-from=\"24\" data-tb-to=\"30\" data-tb-exact=\"false\">a, b</mtext><mo data-tb-seg=\"4\" data-tb-from=\"30\" data-tb-to=\"31\" data-tb-exact=\"true\">)</mo></mrow></math></div></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            20,
+            33
+          ],
+          "exact": false
+        },
+        {
+          "segment": 1,
+          "range": [
+            22,
+            23
+          ],
+          "exact": false
+        },
+        {
+          "segment": 2,
+          "range": [
+            23,
+            24
+          ],
+          "exact": true
+        },
+        {
+          "segment": 3,
+          "range": [
+            24,
+            30
+          ],
+          "exact": false
+        },
+        {
+          "segment": 4,
+          "range": [
+            30,
+            31
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        35,
+        50
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div class=\"tb-html-item\"><div class=\"typst-math-scroll\" style=\"contain: inline-size; max-width: 100%; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; padding-bottom: 0.25em; width: 100%\"><math data-tb-seg=\"0\" data-tb-from=\"35\" data-tb-to=\"50\" data-tb-exact=\"false\" display=\"block\" style=\"color: #293133; font-family: &quot;concrete math&quot;; font-size: 18px\"><mtext data-tb-seg=\"1\" data-tb-from=\"37\" data-tb-to=\"42\" data-tb-exact=\"false\">one</mtext><mspace width=\"0.2222em\"/><mtext data-tb-seg=\"2\" data-tb-from=\"43\" data-tb-to=\"48\" data-tb-exact=\"false\">two</mtext></math></div></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            35,
+            50
+          ],
+          "exact": false
+        },
+        {
+          "segment": 1,
+          "range": [
+            37,
+            42
+          ],
+          "exact": false
+        },
+        {
+          "segment": 2,
+          "range": [
+            43,
+            48
+          ],
+          "exact": false
+        }
+      ]
+    }
+  ],
+  "fallbacks": [],
+  "paged_fallback": null,
+  "diagnostics": []
+}

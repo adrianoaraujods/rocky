@@ -1,0 +1,211 @@
+---
+source: packages/engine/src/tests/html_snapshots.rs
+expression: render_html_fixture(&fixture)
+---
+{
+  "items": [
+    {
+      "range": [
+        0,
+        12
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<ul class=\"tb-html-list\"><li><span data-tb-seg=\"0\" data-tb-from=\"2\" data-tb-to=\"12\" data-tb-exact=\"true\">bullet one</span></li></ul>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            2,
+            12
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        13,
+        62
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<ul class=\"tb-html-list\"><li><p><span data-tb-seg=\"0\" data-tb-from=\"15\" data-tb-to=\"25\" data-tb-exact=\"true\">bullet two</span></p><ul><li><span data-tb-seg=\"1\" data-tb-from=\"30\" data-tb-to=\"43\" data-tb-exact=\"true\">nested bullet</span></li><li><span data-tb-seg=\"2\" data-tb-from=\"48\" data-tb-to=\"62\" data-tb-exact=\"true\">another nested</span></li></ul></li></ul>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            15,
+            25
+          ],
+          "exact": true
+        },
+        {
+          "segment": 1,
+          "range": [
+            30,
+            43
+          ],
+          "exact": true
+        },
+        {
+          "segment": 2,
+          "range": [
+            48,
+            62
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        64,
+        78
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<ol class=\"tb-html-list\" start=\"1\"><li><span data-tb-seg=\"0\" data-tb-from=\"66\" data-tb-to=\"78\" data-tb-exact=\"true\">numbered one</span></li></ol>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            66,
+            78
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        79,
+        93
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<ol class=\"tb-html-list\" start=\"2\"><li><span data-tb-seg=\"0\" data-tb-from=\"81\" data-tb-to=\"93\" data-tb-exact=\"true\">numbered two</span></li></ol>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            81,
+            93
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        95,
+        114
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<dl class=\"tb-html-list\"><dt><span data-tb-seg=\"0\" data-tb-from=\"97\" data-tb-to=\"101\" data-tb-exact=\"true\">Term</span></dt><dd><span data-tb-seg=\"1\" data-tb-from=\"103\" data-tb-to=\"114\" data-tb-exact=\"true\">description</span></dd></dl>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            97,
+            101
+          ],
+          "exact": true
+        },
+        {
+          "segment": 1,
+          "range": [
+            103,
+            114
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        115,
+        179
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<dl class=\"tb-html-list\"><dt><span data-tb-seg=\"0\" data-tb-from=\"117\" data-tb-to=\"127\" data-tb-exact=\"true\">Other term</span></dt><dd><span data-tb-seg=\"1\" data-tb-from=\"129\" data-tb-to=\"158\" data-tb-exact=\"true\">longer description that wraps</span> <span data-tb-seg=\"2\" data-tb-from=\"161\" data-tb-to=\"179\" data-tb-exact=\"true\">onto the next line</span></dd></dl>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            117,
+            127
+          ],
+          "exact": true
+        },
+        {
+          "segment": 1,
+          "range": [
+            129,
+            158
+          ],
+          "exact": true
+        },
+        {
+          "segment": 2,
+          "range": [
+            161,
+            179
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        181,
+        220
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<ul class=\"tb-html-list\"><li><p><span data-tb-seg=\"0\" data-tb-from=\"183\" data-tb-to=\"193\" data-tb-exact=\"true\">loose item</span></p><p><span data-tb-seg=\"1\" data-tb-from=\"197\" data-tb-to=\"220\" data-tb-exact=\"true\">with a second paragraph</span></p></li></ul>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            183,
+            193
+          ],
+          "exact": true
+        },
+        {
+          "segment": 1,
+          "range": [
+            197,
+            220
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        222,
+        241
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<ul class=\"tb-html-list\"><li><span data-tb-seg=\"0\" data-tb-from=\"224\" data-tb-to=\"241\" data-tb-exact=\"true\">second loose item</span></li></ul>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            224,
+            241
+          ],
+          "exact": true
+        }
+      ]
+    }
+  ],
+  "fallbacks": [],
+  "paged_fallback": null,
+  "diagnostics": []
+}

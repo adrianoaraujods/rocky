@@ -1,0 +1,170 @@
+use std::any::Any;
+
+use crate::trash::{self, TRASH};
+use crate::{Error, Result, VaultPath};
+
+/// Where a vault's files live (ADR-0019), modelled on Typbase's
+/// `StorageBackend`. Every path is relative to the vault root.
+///
+/// Implementations: [`MemoryStorage`](crate::MemoryStorage) and, natively,
+/// `FolderStorage` here, and a JS-backed one in `rocky-wasm` (OPFS, File
+/// System Access API).
+///
+/// Futures are not required to be `Send`: the JS-backed backend awaits JS
+/// promises, which are bound to their thread.
+#[allow(async_fn_in_trait)]
+pub trait Storage {
+    /// The file's bytes, or `None` when no file exists at `path`.
+    async fn read(&self, path: &VaultPath) -> Result<Option<Vec<u8>>>;
+
+    /// Creates or replaces the file at `path`, creating missing folders.
+    async fn write(&self, path: &VaultPath, bytes: &[u8]) -> Result<()>;
+
+    /// Creates the folder at `path` and any missing folders above it.
+    /// Creating a folder that exists succeeds.
+    async fn create_folder(&self, path: &VaultPath) -> Result<()>;
+
+    /// Removes the file or folder (with its contents) at `path`, for good.
+    /// Removing nothing succeeds. The vault never calls this to delete a
+    /// user's file: it calls [`Storage::trash`].
+    async fn delete(&self, path: &VaultPath) -> Result<()>;
+
+    /// What the folder at `path` directly contains, in no particular order.
+    /// Fails with [`Error::NotFound`] when there is no folder at `path`.
+    async fn list(&self, path: &VaultPath) -> Result<Vec<DirEntry>>;
+
+    /// What is at `path`, or `None` when nothing is.
+    async fn stat(&self, path: &VaultPath) -> Result<Option<Stat>>;
+
+    /// Moves the file or folder at `from` (with its contents) to `to`, which
+    /// must not exist yet; its parent folder must. Backends that can move
+    /// in place (the native filesystem) override this; the default copies
+    /// `from` to `to`, then removes `from`.
+    async fn rename(&self, from: &VaultPath, to: &VaultPath) -> Result<()> {
+        if self.stat(to).await?.is_some() {
+            return Err(Error::AlreadyExists(to.clone()));
+        }
+        copy_recursive(self, from, to).await?;
+        self.delete(from).await
+    }
+
+    /// Moves the file or folder at `path` to the trash. Backends with a
+    /// system trash (desktop) override this; the default is the vault's
+    /// fallback trash, `.rocky/trash/`, keeping the original path.
+    async fn trash(&self, path: &VaultPath) -> Result<()> {
+        fallback_trash(self, path).await
+    }
+
+    /// Whether [`Storage::trash`] sends files to the operating system's
+    /// trash rather than the vault's fallback trash. `false` by default.
+    fn has_system_trash(&self) -> bool {
+        false
+    }
+
+    /// Calls `on_change` with each path changed outside Rocky, for as long
+    /// as the returned [`Watch`] is kept. `None` when the backend cannot
+    /// watch (the default).
+    fn watch(&self, on_change: Box<dyn Fn(VaultPath)>) -> Option<Watch> {
+        let _ = on_change;
+        None
+    }
+}
+
+/// One item of a folder listing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DirEntry {
+    pub name: String,
+    pub kind: EntryKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EntryKind {
+    File,
+    Folder,
+}
+
+/// What [`Storage::stat`] reports.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stat {
+    pub kind: EntryKind,
+    /// Size in bytes (0 for folders).
+    pub size: u64,
+    /// Last modification, in milliseconds since the Unix epoch, when known.
+    pub modified: Option<u64>,
+}
+
+/// Keeps a [`Storage::watch`] running; dropping it stops watching.
+pub struct Watch(#[allow(dead_code)] Box<dyn Any>);
+
+impl Watch {
+    /// Wraps whatever keeps the backend's watcher alive.
+    pub fn new(guard: impl Any) -> Self {
+        Self(Box::new(guard))
+    }
+}
+
+/// Moves `path` under `.rocky/trash/`, at its original path, and records
+/// where it came from. When something with that path is already in the
+/// trash, the new arrival gets a numbered name (`Ideas (2).typ`), so nothing
+/// in the trash is overwritten.
+pub(crate) async fn fallback_trash<S: Storage + ?Sized>(
+    storage: &S,
+    path: &VaultPath,
+) -> Result<()> {
+    if path.is_root() || path.starts_with(&VaultPath::new(TRASH)?) {
+        return Err(Error::InvalidPath(path.to_string()));
+    }
+    if storage.stat(path).await?.is_none() {
+        return Err(Error::NotFound(path.clone()));
+    }
+    let mut target = VaultPath::new(&format!("{TRASH}/{path}"))?;
+    let mut copy = 1;
+    while storage.stat(&target).await?.is_some() {
+        copy += 1;
+        target = numbered(path, copy)?;
+    }
+    copy_recursive(storage, path, &target).await?;
+    storage.delete(path).await?;
+    trash::record(storage, &target, path).await
+}
+
+fn numbered(path: &VaultPath, copy: u32) -> Result<VaultPath> {
+    let name = path.name();
+    let renamed = match name.rsplit_once('.') {
+        Some((stem, extension)) if !stem.is_empty() => format!("{stem} ({copy}).{extension}"),
+        _ => format!("{name} ({copy})"),
+    };
+    let parent = path.parent().unwrap_or(VaultPath::ROOT);
+    let mut folder = VaultPath::new(TRASH)?;
+    for segment in parent.segments() {
+        folder = folder.join(segment)?;
+    }
+    folder.join(&renamed)
+}
+
+async fn copy_recursive<S: Storage + ?Sized>(
+    storage: &S,
+    from: &VaultPath,
+    to: &VaultPath,
+) -> Result<()> {
+    let mut pending = vec![(from.clone(), to.clone())];
+    while let Some((from, to)) = pending.pop() {
+        match storage.stat(&from).await?.map(|stat| stat.kind) {
+            Some(EntryKind::File) => {
+                let bytes = storage
+                    .read(&from)
+                    .await?
+                    .ok_or_else(|| Error::NotFound(from.clone()))?;
+                storage.write(&to, &bytes).await?;
+            }
+            Some(EntryKind::Folder) => {
+                storage.create_folder(&to).await?;
+                for entry in storage.list(&from).await? {
+                    pending.push((from.join(&entry.name)?, to.join(&entry.name)?));
+                }
+            }
+            None => return Err(Error::NotFound(from)),
+        }
+    }
+    Ok(())
+}

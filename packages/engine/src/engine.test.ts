@@ -1,0 +1,561 @@
+/**
+ * The engine's public API, driven exactly as the app drives it: `createEngine`
+ * over a message port. The other end of the port runs `serveEngine`, the code
+ * the Web Worker runs, with the real WASM engine and bundled fonts. Only the
+ * transport differs: a MessageChannel instead of a Worker.
+ */
+import { readdirSync, readFileSync } from "node:fs"
+import { join, resolve } from "node:path"
+import { afterEach, describe, expect, it } from "vitest"
+
+import * as wasm from "../wasm/rocky_engine.js"
+import {
+  type CompileResult,
+  createEngine,
+  darkTheme,
+  type Engine,
+  type EngineOptions,
+  type FileRequest,
+  type Frame,
+  lightTheme,
+} from "./index.ts"
+import { serveEngine } from "./serve.ts"
+
+const pkg = resolve(import.meta.dirname, "..")
+
+wasm.initSync({ module: readFileSync(join(pkg, "wasm/rocky_engine_bg.wasm")) })
+
+/** The bundled font files in `fonts/<dirs>`. */
+function fontFiles(...dirs: string[]): Uint8Array[] {
+  return dirs.flatMap((dir) =>
+    readdirSync(join(pkg, "fonts", dir))
+      .filter((file) => /\.(ttf|otf)$/.test(file))
+      .map((file) => readFileSync(join(pkg, "fonts", dir, file))),
+  )
+}
+
+const fonts = fontFiles("text", "code", "math")
+
+const engines: Engine[] = []
+
+/** An engine; `installed` replaces the fonts it starts with. */
+function engine(options?: EngineOptions, installed = fonts): Engine {
+  const { port1, port2 } = new MessageChannel()
+  serveEngine(port2, async () => ({ module: wasm, fonts: installed }))
+  const created = createEngine(port1, options)
+  engines.push(created)
+  return created
+}
+
+afterEach(() => {
+  for (const created of engines.splice(0)) created.dispose()
+})
+
+const note = [
+  "= Welcome",
+  "",
+  "A paragraph of text.",
+  "",
+  "$ sum_(k=1)^n k = (n(n+1)) / 2 $",
+  "",
+].join("\n")
+
+/** The nth frame whose source is exactly `source`. */
+function frameOf(
+  text: string,
+  result: CompileResult,
+  source: string,
+  nth = 0,
+): Frame {
+  const found = result.frames.filter(
+    (frame) => text.slice(frame.from, frame.to) === source,
+  )[nth]
+  if (!found) throw new Error(`No frame renders "${source}"`)
+  return found
+}
+
+describe("compile", () => {
+  it("turns a note into frames, one per top-level block, with SVG", async () => {
+    const result = await engine().compile({
+      path: "welcome.typ",
+      text: note,
+      width: 600,
+    })
+
+    expect(result.frames).toHaveLength(3)
+    expect(result.frames.map(({ from, to }) => note.slice(from, to))).toEqual([
+      "= Welcome",
+      "A paragraph of text.",
+      "$ sum_(k=1)^n k = (n(n+1)) / 2 $",
+    ])
+    for (const frame of result.frames) {
+      expect(frame.svg).toMatch(/^<svg/)
+      expect(frame.height).toBeGreaterThan(0)
+    }
+    expect(result.diagnostics).toEqual([])
+  })
+})
+
+describe("rocky: links", () => {
+  it("draws rocky: links as chips that keep their target, other links as they are", async () => {
+    const text = [
+      '#link("rocky:Work/Ideas#intro")[Ideas]',
+      "",
+      '#link("https://typst.app")[Typst]',
+      "",
+    ].join("\n")
+    const result = await engine().compile({ path: "l.typ", text, width: 600 })
+
+    const rocky = frameOf(
+      text,
+      result,
+      '#link("rocky:Work/Ideas#intro")[Ideas]',
+    )
+    const web = frameOf(text, result, '#link("https://typst.app")[Typst]')
+    expect(rocky.svg).toContain('href="rocky:Work/Ideas#intro"')
+    expect(web.svg).toContain('href="https://typst.app"')
+    // The chip is a translucent fill (an 8-digit hex colour) behind the text.
+    expect(rocky.svg).toMatch(/<path fill="#[0-9a-f]{6}[0-9a-f]{2}" fill-rule/)
+    expect(web.svg).not.toMatch(
+      /<path fill="#[0-9a-f]{6}[0-9a-f]{2}" fill-rule/,
+    )
+    expect(result.diagnostics).toEqual([])
+  })
+})
+
+describe("frame hashes", () => {
+  it("sends no SVG for frames the caller already has", async () => {
+    const rocky = engine()
+    const first = await rocky.compile({
+      path: "edit.typ",
+      text: note,
+      width: 600,
+    })
+
+    const edited = note.replace("A paragraph of text.", "An edited paragraph.")
+    const second = await rocky.compile({
+      path: "edit.typ",
+      text: edited,
+      width: 600,
+      knownFrames: first.frames.map((frame) => frame.hash),
+    })
+
+    const [heading, paragraph, equation] = second.frames
+    expect(heading?.hash).toBe(first.frames[0]?.hash)
+    expect(heading?.svg).toBeNull()
+    expect(equation?.hash).toBe(first.frames[2]?.hash)
+    expect(equation?.svg).toBeNull()
+    expect(paragraph?.hash).not.toBe(first.frames[1]?.hash)
+    expect(paragraph?.svg).toMatch(/^<svg/)
+  })
+})
+
+describe("typing", () => {
+  it("keeps the hashes of the other frames while a block's text grows", async () => {
+    const rocky = engine()
+    const before = await rocky.compile({
+      path: "t.typ",
+      text: note,
+      width: 600,
+    })
+
+    let text = note
+    for (const typed of ["A", " p", "ar", "agraph of more text."]) {
+      text = text.replace(
+        "A paragraph of text.",
+        `A paragraph of text.${typed}`,
+      )
+      const after = await rocky.compile({ path: "t.typ", text, width: 600 })
+      expect(after.frames[0]?.hash).toBe(before.frames[0]?.hash)
+      expect(after.frames[2]?.hash).toBe(before.frames[2]?.hash)
+    }
+  })
+
+  it("keeps the hashes of frames below a block that grows taller", async () => {
+    const below = [
+      "== A heading",
+      "Some more text.",
+      "- A list item",
+      "- Another item",
+      "$ sum_(k=1)^n k = (n(n+1)) / 2 $",
+      "#table(columns: 2, [a], [b])",
+    ]
+    const text = ["= Title", "A paragraph of text.", ...below].join("\n\n")
+    const rocky = engine()
+    const before = await rocky.compile({ path: "t.typ", text, width: 300 })
+
+    for (const grown of [
+      // Wraps onto a second line.
+      text.replace("of text.", "of text that is long enough to wrap."),
+      text.replace("of text.", "of text. \\\nWith a line break."),
+    ]) {
+      const after = await rocky.compile({
+        path: "t.typ",
+        text: grown,
+        width: 300,
+      })
+      for (const block of below)
+        expect(frameOf(grown, after, block).hash).toBe(
+          frameOf(text, before, block).hash,
+        )
+    }
+  })
+})
+
+describe("configure", () => {
+  const paragraph = { path: "theme.typ", text: "Some text.\n", width: 600 }
+
+  it("typesets frames in the configured theme's colours", async () => {
+    const rocky = engine()
+
+    const light = await rocky.compile(paragraph)
+    expect(light.frames[0]?.svg).toContain(lightTheme.text)
+
+    await rocky.configure({ theme: darkTheme })
+    const dark = await rocky.compile(paragraph)
+    expect(dark.frames[0]?.svg).toContain(darkTheme.text)
+    expect(dark.frames[0]?.svg).not.toContain(lightTheme.text)
+    expect(dark.frames[0]?.hash).not.toBe(light.frames[0]?.hash)
+  })
+
+  it("aligns frames to the configured editor line height", async () => {
+    const rocky = engine()
+
+    await rocky.configure({ lineHeightRatio: 1.4 })
+    const tight = await rocky.compile(paragraph)
+    await rocky.configure({ lineHeightRatio: 2 })
+    const loose = await rocky.compile(paragraph)
+
+    const [tightFrame] = tight.frames
+    const [looseFrame] = loose.frames
+    // The frame grows by the extra leading (0.6em of 16px), half above.
+    expect(tightFrame!.yOffset - looseFrame!.yOffset).toBeCloseTo(4.8, 1)
+    expect(looseFrame!.height - tightFrame!.height).toBeCloseTo(9.6, 1)
+  })
+
+  it("rejects a colour that is not #rrggbb", async () => {
+    await expect(
+      engine().configure({ theme: { ...lightTheme, text: "red" } }),
+    ).rejects.toThrow('theme.text must be #rrggbb, got "red"')
+  })
+})
+
+describe("file requests", () => {
+  const importing = {
+    path: "notes/uses-lib.typ",
+    text: '#import "/templates/lib.typ": greet\n\n#greet("Rocky")\n',
+    width: 600,
+  }
+
+  it("asks the host for files a note imports, then renders with them", async () => {
+    const requests: FileRequest[] = []
+    const rocky = engine({
+      readFile: async (request) => {
+        requests.push(request)
+        return new TextEncoder().encode("#let greet(name) = [Hello, #name!]\n")
+      },
+    })
+
+    const result = await rocky.compile(importing)
+
+    expect(requests).toEqual([{ kind: "source", path: "/templates/lib.typ" }])
+    expect(result.diagnostics).toEqual([])
+    // The import renders nothing, so the call is the only frame.
+    expect(result.frames).toHaveLength(1)
+    const [greeting] = result.frames
+    expect(importing.text.slice(greeting!.from, greeting!.to)).toBe(
+      '#greet("Rocky")',
+    )
+    expect(greeting!.svg).toMatch(/^<svg/)
+  })
+
+  it("reports a file the host does not have as a diagnostic", async () => {
+    const requests: FileRequest[] = []
+    const rocky = engine({
+      readFile: async (request) => {
+        requests.push(request)
+        return null
+      },
+    })
+
+    const result = await rocky.compile(importing)
+
+    // The host is asked once per compile, not again for every retry.
+    expect(requests).toEqual([{ kind: "source", path: "/templates/lib.typ" }])
+
+    expect(result.diagnostics.map((d) => d.severity)).toContain("error")
+    expect(
+      result.diagnostics.some((d) => d.message.includes("templates/lib.typ")),
+    ).toBe(true)
+  })
+})
+
+describe("invalidate", () => {
+  const importing = {
+    path: "notes/uses-lib.typ",
+    text: '#import "/templates/lib.typ": greet\n\n#greet("Rocky")\n',
+    width: 600,
+  }
+
+  it("makes the next compile ask for a file again", async () => {
+    const asked: string[] = []
+    const rocky = engine({
+      readFile: async (request) => {
+        if (request.kind === "source") asked.push(request.path)
+        return new TextEncoder().encode("#let greet(name) = [Hello, #name!]\n")
+      },
+    })
+
+    await rocky.compile(importing)
+    expect(asked).toEqual(["/templates/lib.typ"])
+
+    await rocky.invalidate(["/templates/lib.typ"])
+
+    await rocky.compile(importing)
+    // The engine dropped its cached copy, so it asked for the file again
+    // instead of rendering from the one it already held.
+    expect(asked).toEqual(["/templates/lib.typ", "/templates/lib.typ"])
+  })
+
+  it("makes the next compile report a file that is now gone", async () => {
+    let present = true
+    const rocky = engine({
+      readFile: async (request) =>
+        request.kind === "source" && present
+          ? new TextEncoder().encode("#let greet(name) = [Hello, #name!]\n")
+          : null,
+    })
+
+    await rocky.compile(importing)
+    await rocky.invalidate(["/templates/lib.typ"])
+    present = false
+
+    const result = await rocky.compile(importing)
+    // With the cached copy gone and the host answering null, the compile
+    // fails on the missing import rather than rendering stale content.
+    expect(result.diagnostics.map((d) => d.severity)).toContain("error")
+  })
+})
+
+describe("font requests", () => {
+  // The engine starts without the code font, as a desktop shell's engine
+  // starts without the system's fonts.
+  const withoutCodeFont = fontFiles("text", "math")
+  const usesCodeFont = {
+    path: "fonts.typ",
+    text: '#set text(font: "Iosevka Concrete Code")\n\nSome text.\n',
+    width: 600,
+  }
+
+  it("asks the host for a font family a note names, then renders with it", async () => {
+    const requests: FileRequest[] = []
+    const rocky = engine(
+      {
+        readFile: async (request) => {
+          requests.push(request)
+          return request.kind === "font" ? fontFiles("code") : null
+        },
+      },
+      withoutCodeFont,
+    )
+
+    const result = await rocky.compile(usesCodeFont)
+
+    expect(requests).toEqual([
+      { kind: "font", family: "iosevka concrete code" },
+    ])
+    expect(result.diagnostics).toEqual([])
+    expect(result.frames.at(-1)?.svg).toMatch(/^<svg/)
+  })
+
+  it("warns about a family the host does not have, and stops asking", async () => {
+    const requests: FileRequest[] = []
+    const rocky = engine(
+      {
+        readFile: async (request) => {
+          requests.push(request)
+          return null
+        },
+      },
+      withoutCodeFont,
+    )
+
+    const first = await rocky.compile(usesCodeFont)
+    const second = await rocky.compile({
+      ...usesCodeFont,
+      text: `${usesCodeFont.text}More text.\n`,
+    })
+
+    expect(requests).toEqual([
+      { kind: "font", family: "iosevka concrete code" },
+    ])
+    for (const result of [first, second]) {
+      expect(result.diagnostics).toContainEqual(
+        expect.objectContaining({
+          severity: "warning",
+          message: "unknown font family: iosevka concrete code",
+        }),
+      )
+    }
+  })
+})
+
+describe("a note compiles as one document", () => {
+  it("applies set rules, numbering and references across blocks", async () => {
+    const text = [
+      '#set heading(numbering: "1.")',
+      "",
+      "= Part <part>",
+      "",
+      "= Part",
+      "",
+      "See @part.",
+      "",
+    ].join("\n")
+    const rocky = engine()
+
+    const result = await rocky.compile({ path: "num.typ", text, width: 600 })
+
+    // The reference resolves to a heading in another block.
+    expect(result.diagnostics).toEqual([])
+    // Same source, different numbers: "1. Part" and "2. Part".
+    expect(frameOf(text, result, "= Part <part>").hash).not.toBe(
+      frameOf(text, result, "= Part").hash,
+    )
+    // Without the set rule in the first block, the heading renders unnumbered.
+    const unnumbered = text.replace('#set heading(numbering: "1.")', "")
+    const plain = await rocky.compile({
+      path: "num.typ",
+      text: unnumbered,
+      width: 600,
+    })
+    expect(frameOf(text, result, "= Part").hash).not.toBe(
+      frameOf(unnumbered, plain, "= Part").hash,
+    )
+  })
+
+  it("applies show rules from an earlier block", async () => {
+    const text = '#show "Rocky": set text(fill: rgb("#123456"))\n\nRocky.\n'
+
+    const result = await engine().compile({
+      path: "show.typ",
+      text,
+      width: 600,
+    })
+
+    expect(frameOf(text, result, "Rocky.").svg).toContain("#123456")
+  })
+
+  it("keeps rendering the rest of a note around a half-typed equation or string", async () => {
+    const clean = ["= Title", "", "$ a + b $", "", "Last paragraph.", ""].join(
+      "\n",
+    )
+    const rocky = engine()
+    const before = await rocky.compile({
+      path: "half.typ",
+      text: clean,
+      width: 600,
+    })
+
+    for (const broken of [
+      clean.replace("$ a + b $", "$ a + "),
+      clean.replace("$ a + b $", '#let s = "unfinished'),
+    ]) {
+      const result = await rocky.compile({
+        path: "half.typ",
+        text: broken,
+        width: 600,
+      })
+      // The blocks around the broken one render exactly as before.
+      expect(frameOf(broken, result, "= Title").svg).toBe(
+        frameOf(clean, before, "= Title").svg,
+      )
+      expect(frameOf(broken, result, "Last paragraph.").svg).toBe(
+        frameOf(clean, before, "Last paragraph.").svg,
+      )
+    }
+  })
+})
+
+describe("language help", () => {
+  it("tags the note's syntax for highlighting", async () => {
+    const text = "#set text(size: 12pt)\n\nSome *bold* text.\n\n$ x^2 $\n"
+    const tokens = await engine().highlight({ path: "h.typ", text })
+
+    const tagsOf = (source: string) =>
+      tokens
+        .filter((token) => text.slice(token.from, token.to) === source)
+        .map((token) => token.tag)
+    expect(tagsOf("text")).toContain("typ-func")
+    expect(tagsOf("*bold*")).toContain("typ-strong")
+    expect(tagsOf("12pt")).toContain("typ-num")
+    // Code and math are tagged as wholes too, so they can take the code font.
+    expect(tagsOf("#set text(size: 12pt)")).toContain("typ-code")
+    expect(tagsOf("$ x^2 $")).toContain("typ-equation")
+  })
+
+  it("completes Typst functions", async () => {
+    const text = "Before.\n\n#tex"
+    const result = await engine().complete({
+      path: "c.typ",
+      text,
+      pos: text.length,
+      explicit: false,
+    })
+
+    expect(result?.from).toBe(text.length - "tex".length)
+    const textFunction = result?.options.find(({ label }) => label === "text")
+    expect(textFunction?.kind).toBe("func")
+    expect(textFunction?.detail).toMatch(/text/i)
+  })
+
+  it("completes a function's parameters", async () => {
+    // The editor closes brackets as they are typed.
+    const text = "#text()"
+    const result = await engine().complete({
+      path: "p.typ",
+      text,
+      pos: text.length - 1,
+      explicit: true,
+    })
+
+    const params = result?.options.filter(({ kind }) => kind === "param")
+    expect(params?.map(({ label }) => label)).toEqual(
+      expect.arrayContaining(["size", "fill", "font"]),
+    )
+  })
+
+  it("completes against the text as typed, not as last compiled", async () => {
+    const rocky = engine()
+    await rocky.compile({ path: "s.typ", text: "#let alpha = 1\n", width: 600 })
+
+    const text = "#let alto = 1\n\n#al"
+    const result = await rocky.complete({
+      path: "s.typ",
+      text,
+      pos: text.length,
+      explicit: true,
+    })
+
+    const labels = result?.options.map(({ label }) => label) ?? []
+    expect(labels).toContain("alto")
+    expect(labels).not.toContain("alpha")
+  })
+
+  it("documents the function under the cursor", async () => {
+    const text = "#text(fill: red)[Hi]"
+    const doc = await engine().hover({ path: "d.typ", text, pos: 3, side: 1 })
+
+    expect(doc).toEqual({
+      kind: "text",
+      text: expect.stringMatching(/text/i),
+    })
+  })
+
+  it("documents nothing in plain prose", async () => {
+    const text = "Just words."
+    const doc = await engine().hover({ path: "w.typ", text, pos: 3, side: 1 })
+
+    expect(doc).toBeNull()
+  })
+})

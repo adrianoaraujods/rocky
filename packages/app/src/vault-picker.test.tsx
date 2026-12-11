@@ -1,0 +1,191 @@
+import type { Client, TreeNode, VaultRef } from "@rocky/client"
+import { cleanup, render, screen } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import { afterEach, describe, expect, it } from "vitest"
+
+import { App } from "./index.ts"
+
+afterEach(cleanup)
+
+function key(vault: VaultRef): string {
+  return vault.kind === "folder" ? vault.path : vault.name
+}
+
+/** A folder picker where the user always picks `path`. */
+function picks(path: string): () => Promise<VaultRef> {
+  return async () => ({ kind: "folder", path })
+}
+
+async function unused(): Promise<never> {
+  throw new Error("not used by the vault picker")
+}
+
+/** A client over in-memory vaults, keyed by folder path or browser name. */
+function fakeClient(
+  vaults: Record<string, Record<string, string>>,
+  recent: VaultRef[] = [],
+): Client & { opened: VaultRef[]; written: Map<string, string> } {
+  let open: Record<string, string> | undefined
+  const opened: VaultRef[] = []
+  const written = new Map<string, string>()
+  return {
+    opened,
+    written,
+    async openVault(vault) {
+      open = vaults[key(vault)]
+      if (!open) throw new Error(`no vault at ${key(vault)}`)
+      opened.push(vault)
+    },
+    async tree() {
+      const children: TreeNode[] = Object.keys(open ?? {}).map((path) => ({
+        name: path,
+        path,
+        kind: "note",
+        children: [],
+      }))
+      return { name: "", path: "", kind: "folder", children }
+    },
+    async readNote(path) {
+      return open?.[path] ?? ""
+    },
+    async writeNote(path, text) {
+      written.set(path, text)
+    },
+    async recentVaults() {
+      return recent
+    },
+    // The picker never creates, renames, or reads properties or settings.
+    createNote: unused,
+    createFolder: unused,
+    rename: unused,
+    moveTo: unused,
+    createChildNote: unused,
+    readSettings: unused,
+    writeSettings: unused,
+    listSnippets: unused,
+    readProperties: unused,
+    writeProperties: unused,
+    trash: unused,
+    removeClone: unused,
+    trashed: unused,
+    restore: unused,
+    resolveLink: unused,
+    linkTarget: unused,
+    noteHeadings: unused,
+    search: unused,
+    backlinks: unused,
+    usedBy: unused,
+    dependents: unused,
+    readFile: unused,
+    renameRewrites: unused,
+    moveRewrites: unused,
+    applyLinkRewrites: unused,
+    dispose() {},
+  }
+}
+
+function sidebar() {
+  return screen.getByRole("navigation", { name: "Vault" })
+}
+
+describe("Opening a vault", () => {
+  it("opens the folder the user picks", async () => {
+    const user = userEvent.setup()
+    const client = fakeClient({ "/home/me/Notes": { "Ideas.typ": "" } })
+    render(<App client={client} pickVault={picks("/home/me/Notes")} />)
+
+    await user.click(screen.getByRole("button", { name: "Open folder…" }))
+
+    expect(await screen.findByRole("button", { name: "Ideas" })).toBeTruthy()
+    expect(client.opened).toEqual([{ kind: "folder", path: "/home/me/Notes" }])
+    expect(screen.getByRole("heading", { name: "Notes" })).toBeTruthy()
+  })
+
+  it("offers browser storage next to the folder picker when asked to", async () => {
+    const user = userEvent.setup()
+    const client = fakeClient({ "My vault": { "Ideas.typ": "" } })
+    render(
+      <App client={client} pickVault={picks("/unused")} offerBrowserVault />,
+    )
+
+    expect(screen.getByRole("button", { name: "Open folder…" })).toBeTruthy()
+    await user.click(screen.getByRole("button", { name: "Open browser vault" }))
+
+    expect(await screen.findByRole("button", { name: "Ideas" })).toBeTruthy()
+    expect(client.opened).toEqual([{ kind: "browser", name: "My vault" }])
+  })
+
+  it("does nothing when the user cancels the picker", async () => {
+    const user = userEvent.setup()
+    const client = fakeClient({})
+    render(<App client={client} pickVault={async () => undefined} />)
+
+    await user.click(screen.getByRole("button", { name: "Open folder…" }))
+
+    expect(client.opened).toEqual([])
+    expect(screen.queryByRole("alert")).toBeNull()
+    expect(screen.getByRole("button", { name: "Open folder…" })).toBeTruthy()
+  })
+
+  it("lists recent vaults by folder name and reopens one", async () => {
+    const user = userEvent.setup()
+    const client = fakeClient({ "/home/me/Work": { "Plan.typ": "" } }, [
+      { kind: "folder", path: "/home/me/Work" },
+      { kind: "folder", path: "/home/me/Notes" },
+    ])
+    render(<App client={client} pickVault={async () => undefined} />)
+
+    const recent = await screen.findByRole("list", { name: "Recent vaults" })
+    expect(recent.textContent).toContain("Work")
+    expect(recent.textContent).toContain("Notes")
+    await user.click(screen.getByRole("button", { name: /^Work/ }))
+
+    expect(await screen.findByRole("button", { name: "Plan" })).toBeTruthy()
+    expect(client.opened).toEqual([{ kind: "folder", path: "/home/me/Work" }])
+  })
+
+  it("explains when a recent vault cannot be opened", async () => {
+    const user = userEvent.setup()
+    const client = fakeClient({}, [{ kind: "folder", path: "/gone/Old" }])
+    render(<App client={client} pickVault={async () => undefined} />)
+
+    await user.click(await screen.findByRole("button", { name: /^Old/ }))
+
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "could not be opened",
+    )
+  })
+
+  it("can switch to another vault", async () => {
+    const user = userEvent.setup()
+    const client = fakeClient(
+      { "/a/One": { "First.typ": "" }, "/b/Two": { "Second.typ": "" } },
+      [{ kind: "folder", path: "/b/Two" }],
+    )
+    render(<App client={client} pickVault={picks("/a/One")} />)
+    await user.click(screen.getByRole("button", { name: "Open folder…" }))
+    await screen.findByRole("button", { name: "First" })
+
+    await user.click(screen.getByRole("button", { name: "Switch vault" }))
+    await user.click(await screen.findByRole("button", { name: /^Two/ }))
+
+    expect(await screen.findByRole("button", { name: "Second" })).toBeTruthy()
+    expect(sidebar().textContent).not.toContain("First")
+  })
+
+  it("never writes a welcome note into an empty folder", async () => {
+    const user = userEvent.setup()
+    const client = fakeClient({ "/home/me/Empty": {} })
+    render(
+      <App
+        client={client}
+        pickVault={async () => ({ kind: "folder", path: "/home/me/Empty" })}
+      />,
+    )
+
+    await user.click(screen.getByRole("button", { name: "Open folder…" }))
+    await screen.findByRole("heading", { name: "Empty" })
+
+    expect(client.written.size).toBe(0)
+  })
+})

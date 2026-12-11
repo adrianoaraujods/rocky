@@ -1,0 +1,13 @@
+---
+source: packages/engine/src/tests/tooltip.rs
+expression: summarize(&render.tooltips)
+---
+[
+  {
+    "range": [
+      22,
+      36
+    ],
+    "items": 2
+  }
+]

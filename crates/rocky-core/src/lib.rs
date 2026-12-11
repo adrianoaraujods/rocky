@@ -1,0 +1,65 @@
+//! Rocky's vault core (ADR-0016): one crate that runs natively (Tauri, the
+//! self-hosted server) and as WASM in a Web Worker on the web.
+//!
+//! - [`Vault`] is the vault: open it on a [`Storage`] backend, then read its
+//!   tree and read and write notes. Everything the UI asks of a vault goes
+//!   through it. [`Vault::rescan`] reconciles the index with storage after
+//!   changes made outside Rocky and reports what changed as an [`IndexDelta`].
+//! - [`Storage`] is the storage backend seam (ADR-0019). This crate ships
+//!   [`MemoryStorage`] and, natively, [`FolderStorage`] (a folder on the
+//!   device); `rocky-wasm` adds a JS-backed one (OPFS and the File System
+//!   Access API).
+//! - [`VaultPath`] names a file or folder inside a vault.
+//! - [`DocumentTypes`] decides which paths are notes and which extension new
+//!   notes use; the default lookup contains Typst only (ADR-0027).
+//! - [`TrashEntry`] is a file in the vault's fallback trash (ADR-0019),
+//!   listed and restored through [`Vault`].
+//! - [`NoteHeader`] and [`Properties`] read and write a note's properties
+//!   (ADR-0020).
+//! - [`extract_links`] reads a note's `rocky:` links, and
+//!   [`Vault::resolve_link`] resolves a link target (ADR-0021), including
+//!   its `#heading` fragment (issue #63).
+//! - [`extract_headings`] reads a note's headings, and [`match_heading`]
+//!   finds the heading a `#fragment` points at: label first, then text.
+//! - [`Settings`] are the workspace settings, in `.rocky/settings.json`.
+
+mod dependencies;
+mod document;
+mod error;
+#[cfg(not(target_arch = "wasm32"))]
+mod folder;
+mod headings;
+mod ignore;
+mod links;
+mod memory;
+mod name;
+mod path;
+mod properties;
+mod search;
+mod settings;
+mod snippets;
+mod storage;
+mod trash;
+mod tree;
+mod vault;
+
+pub use dependencies::{extract_dependencies, resolve_dependency};
+pub use document::{DocumentType, DocumentTypes};
+pub use error::{Error, Result};
+#[cfg(not(target_arch = "wasm32"))]
+pub use folder::FolderStorage;
+pub use headings::{Heading, extract_headings, match_heading};
+pub use links::{Link, ROCKY_SCHEME, Resolution, ResolvedLink, extract_links};
+pub use memory::MemoryStorage;
+pub use name::NameProblem;
+pub use path::VaultPath;
+pub use properties::{
+    NoteHeader, Properties, PropertiesError, RESERVED_PROPERTIES, Value, is_reserved,
+};
+pub use search::{SearchMatch, SearchResult};
+pub use settings::{LinkTargetStyle, NameCollisions, Settings};
+pub use snippets::Snippet;
+pub use storage::{DirEntry, EntryKind, Stat, Storage, Watch};
+pub use trash::TrashEntry;
+pub use tree::{NodeKind, TreeNode};
+pub use vault::{ChildNote, IndexDelta, LinkRewrite, Vault};

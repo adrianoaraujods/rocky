@@ -1,0 +1,63 @@
+import "@rocky/ui/globals.css"
+
+import { App, vaultFileReader } from "@rocky/app"
+import { createTauriClient, pickFolderVault } from "@rocky/client/tauri"
+import { createPackageReader } from "@rocky/engine"
+import { browserPackageCache, createWebEngine } from "@rocky/engine/web"
+import { StrictMode } from "react"
+import { createRoot } from "react-dom/client"
+
+import { readSystemFontFamily } from "./system-fonts.ts"
+
+const root = document.getElementById("root")
+if (!root) throw new Error("#root element is missing from index.html")
+
+// The Typst engine runs as WASM in a Web Worker inside the webview, as on the
+// web (ADR-0015). It asks this shell for what a note needs: `@preview`
+// packages come from Typst Universe, font families the bundled fonts lack
+// come from the system's fonts, and vault files (`#import`, `#include`,
+// `#image`) are answered from the open vault through the `vaultFileReader`
+// holder below (issue #68), which `App` points at the client as it changes.
+const readPackage = createPackageReader({ cache: browserPackageCache() })
+const vaultFiles = vaultFileReader()
+const webEngine = createWebEngine({
+  readFile: async (request) => {
+    switch (request.kind) {
+      case "package":
+        return readPackage(request.spec)
+      case "font":
+        return readSystemFontFamily(request.family)
+      case "source":
+      case "file":
+        return vaultFiles.read(request)
+      default:
+        return null
+    }
+  },
+})
+
+// Under a launch test, every compile the app asks for is timed.
+const launchTest = window.rockyLaunchTest
+  ? await import("./launch-test.ts")
+  : undefined
+const timed = launchTest?.timeCompiles(webEngine)
+const engine = timed ?? webEngine
+
+// The vault core runs natively in this shell and answers Tauri commands
+// (ADR-0016). Vaults are folders on the device, picked with the system
+// dialog.
+const client = createTauriClient()
+
+createRoot(root).render(
+  <StrictMode>
+    <App
+      engine={engine}
+      client={client}
+      pickVault={pickFolderVault}
+      vaultFiles={vaultFiles}
+    />
+  </StrictMode>,
+)
+
+if (launchTest && timed && window.rockyLaunchTest)
+  void launchTest.runLaunchTest(timed, client, window.rockyLaunchTest)

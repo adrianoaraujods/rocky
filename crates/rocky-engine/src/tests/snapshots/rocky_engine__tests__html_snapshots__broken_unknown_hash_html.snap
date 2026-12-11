@@ -1,0 +1,86 @@
+---
+source: packages/engine/src/tests/html_snapshots.rs
+expression: render_html_fixture(&fixture)
+---
+{
+  "items": [
+    {
+      "range": [
+        0,
+        7
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"0\" data-tb-to=\"7\" data-tb-exact=\"true\">Before.</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            0,
+            7
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        9,
+        23
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div class=\"tb-html-item\"><div class=\"typst-math-scroll\" style=\"contain: inline-size; max-width: 100%; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; padding-bottom: 0.25em; width: 100%\"><math data-tb-seg=\"0\" data-tb-from=\"9\" data-tb-to=\"23\" data-tb-exact=\"false\" display=\"block\" style=\"color: #293133; font-family: &quot;concrete math&quot;; font-size: 18px\"><mtext data-tb-seg=\"1\" data-tb-from=\"12\" data-tb-to=\"21\" data-tb-exact=\"false\" data-tb-error=\"true\">𝑢𝑛𝑑𝑒𝑓𝑖𝑛𝑒𝑑</mtext></math></div></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            9,
+            23
+          ],
+          "exact": false
+        },
+        {
+          "segment": 1,
+          "range": [
+            12,
+            21
+          ],
+          "exact": false
+        }
+      ]
+    },
+    {
+      "range": [
+        25,
+        31
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"25\" data-tb-to=\"31\" data-tb-exact=\"true\">After.</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            25,
+            31
+          ],
+          "exact": true
+        }
+      ]
+    }
+  ],
+  "fallbacks": [],
+  "paged_fallback": null,
+  "diagnostics": [
+    {
+      "range": {
+        "start": 12,
+        "end": 21
+      },
+      "severity": "error",
+      "message": "unknown variable: undefined",
+      "hints": []
+    }
+  ]
+}

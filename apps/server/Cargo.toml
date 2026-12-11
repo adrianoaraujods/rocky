@@ -1,0 +1,28 @@
+[package]
+name = "rocky-server"
+description = "Rocky's self-hosted server: rocky-core on a vault folder, the web app and its HTTP API (ADR-0019)."
+publish = false
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+argon2 = "=0.6.0"
+axum = { version = "=0.8.9", features = ["ws"] }
+axum-login = "=0.19.0"
+rocky-core = { path = "../../crates/rocky-core" }
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.154"
+tokio = { version = "=1.54.1", features = ["macros", "rt-multi-thread", "net", "signal", "sync", "fs", "time"] }
+tower-http = { version = "=0.6.11", features = ["fs"] }
+tower-sessions = "=0.15.0"
+
+[dev-dependencies]
+http-body-util = "=0.1.5"
+tempfile = "=3.27.0"
+tower = { version = "=0.5.3", features = ["util"] }
+
+[lints]
+workspace = true

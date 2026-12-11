@@ -1,0 +1,157 @@
+---
+source: packages/engine/src/tests/html_snapshots.rs
+expression: render_html_fixture(&fixture)
+---
+{
+  "items": [
+    {
+      "range": [
+        0,
+        13
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div class=\"tb-html-item\"><h2 style=\"width: 100%\"><span style=\"color: #1f6f6b; font-size: 32px\"><span data-tb-seg=\"0\" data-tb-from=\"2\" data-tb-to=\"13\" data-tb-exact=\"true\">First level</span></span></h2></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            2,
+            13
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        14,
+        29
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div class=\"tb-html-item\"><h3 style=\"width: 100%\"><span style=\"color: #6b538f; font-size: 28px\"><span data-tb-seg=\"0\" data-tb-from=\"17\" data-tb-to=\"29\" data-tb-exact=\"true\">Second level</span></span></h3></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            17,
+            29
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        30,
+        45
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div class=\"tb-html-item\"><h4 style=\"width: 100%\"><span style=\"color: #2d7582; font-size: 24px\"><span data-tb-seg=\"0\" data-tb-from=\"34\" data-tb-to=\"45\" data-tb-exact=\"true\">Third level</span></span></h4></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            34,
+            45
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        46,
+        63
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div class=\"tb-html-item\"><h5 style=\"width: 100%\"><span style=\"color: #3f704e; font-size: 22px\"><span data-tb-seg=\"0\" data-tb-from=\"51\" data-tb-to=\"63\" data-tb-exact=\"true\">Fourth level</span></span></h5></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            51,
+            63
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        65,
+        113
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"65\" data-tb-to=\"79\" data-tb-exact=\"true\">A heading with</span> <strong><span data-tb-seg=\"1\" data-tb-from=\"81\" data-tb-to=\"87\" data-tb-exact=\"true\">markup</span></strong> <span data-tb-seg=\"2\" data-tb-from=\"89\" data-tb-to=\"92\" data-tb-exact=\"true\">and</span> <code data-lang=\"typst\" style=\"background-color: #f1f4f2; border-radius: 3.6px 3.6px 3.6px 3.6px; padding-bottom: 1.44px; padding-left: 4.32px; padding-right: 4.32px; padding-top: 1.44px\"><span style=\"font-family: &quot;iosevka concrete code&quot;; font-size: 14.4px\"><span data-tb-seg=\"3\" data-tb-from=\"94\" data-tb-to=\"98\" data-tb-exact=\"true\">code</span></span></code> <span data-tb-seg=\"4\" data-tb-from=\"112\" data-tb-to=\"113\" data-tb-exact=\"true\">.</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            65,
+            79
+          ],
+          "exact": true
+        },
+        {
+          "segment": 1,
+          "range": [
+            81,
+            87
+          ],
+          "exact": true
+        },
+        {
+          "segment": 2,
+          "range": [
+            89,
+            92
+          ],
+          "exact": true
+        },
+        {
+          "segment": 3,
+          "range": [
+            94,
+            98
+          ],
+          "exact": true
+        },
+        {
+          "segment": 4,
+          "range": [
+            112,
+            113
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        115,
+        133
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"115\" data-tb-to=\"133\" data-tb-exact=\"true\">Back to body text.</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            115,
+            133
+          ],
+          "exact": true
+        }
+      ]
+    }
+  ],
+  "fallbacks": [],
+  "paged_fallback": null,
+  "diagnostics": []
+}

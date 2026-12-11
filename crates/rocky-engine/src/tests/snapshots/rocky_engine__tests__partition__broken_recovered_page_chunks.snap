@@ -1,0 +1,39 @@
+---
+source: packages/engine/src/tests/partition.rs
+expression: summarize(&render.chunks)
+---
+[
+  {
+    "range": [
+      0,
+      18
+    ],
+    "items": 6,
+    "width": 117.24,
+    "height": 16.2,
+    "x": -59.06,
+    "y": 0.0
+  },
+  {
+    "range": [
+      20,
+      44
+    ],
+    "items": 6,
+    "width": 69.54,
+    "height": 40.0,
+    "x": -34.9,
+    "y": 35.4
+  },
+  {
+    "range": [
+      46,
+      52
+    ],
+    "items": 2,
+    "width": 52.45,
+    "height": 22.4,
+    "x": 0.0,
+    "y": 93.66
+  }
+]

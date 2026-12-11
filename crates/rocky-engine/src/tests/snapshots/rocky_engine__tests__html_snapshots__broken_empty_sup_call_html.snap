@@ -1,0 +1,92 @@
+---
+source: packages/engine/src/tests/html_snapshots.rs
+expression: render_html_fixture(&fixture)
+---
+{
+  "items": [
+    {
+      "range": [
+        0,
+        7
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"0\" data-tb-to=\"7\" data-tb-exact=\"true\">Before.</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            0,
+            7
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        9,
+        22
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div class=\"tb-html-item\"><div class=\"typst-math-scroll\" style=\"contain: inline-size; max-width: 100%; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; padding-bottom: 0.25em; width: 100%\"><math data-tb-seg=\"0\" data-tb-from=\"9\" data-tb-to=\"22\" data-tb-exact=\"false\" display=\"block\" style=\"color: #293133; font-family: &quot;concrete math&quot;; font-size: 18px\"><mrow><mo>|</mo><mrow><mo data-tb-seg=\"1\" data-tb-from=\"15\" data-tb-to=\"16\" data-tb-exact=\"true\">(</mo><msup><mi data-tb-seg=\"2\" data-tb-from=\"16\" data-tb-to=\"17\" data-tb-exact=\"false\">𝑥</mi><mrow></mrow></msup><mo data-tb-seg=\"3\" data-tb-from=\"18\" data-tb-to=\"19\" data-tb-exact=\"true\">)</mo></mrow><mo>|</mo></mrow></math></div></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            9,
+            22
+          ],
+          "exact": false
+        },
+        {
+          "segment": 1,
+          "range": [
+            15,
+            16
+          ],
+          "exact": true
+        },
+        {
+          "segment": 2,
+          "range": [
+            16,
+            17
+          ],
+          "exact": false
+        },
+        {
+          "segment": 3,
+          "range": [
+            18,
+            19
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        24,
+        30
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"24\" data-tb-to=\"30\" data-tb-exact=\"true\">After.</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            24,
+            30
+          ],
+          "exact": true
+        }
+      ]
+    }
+  ],
+  "fallbacks": [],
+  "paged_fallback": null,
+  "diagnostics": []
+}

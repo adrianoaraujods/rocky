@@ -1,0 +1,121 @@
+//! Rocky's Tauri shell (ADR-0014): the shared React app in the system
+//! webview, through the `wry` runtime. The Typst engine runs as WASM inside
+//! the webview (ADR-0015); the shell answers what only native code can, such
+//! as the system's fonts.
+
+mod commands;
+pub mod fonts;
+mod launch_test;
+mod properties;
+mod recent;
+mod vault;
+
+use tauri::Manager as _;
+use tauri::{WebviewUrl, WebviewWindowBuilder};
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let launch_test = launch_test::LaunchTest::from_env();
+
+    #[allow(unused_mut)]
+    let mut builder = tauri::Builder::default();
+
+    // Registered first, as the plugin asks: a second launch hands its
+    // arguments (and deep links) to the running instance and exits. A launch
+    // test runs on its own even when Rocky is already open.
+    #[cfg(desktop)]
+    if !launch_test.enabled() {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+        }));
+    }
+
+    builder
+        .plugin(tauri_plugin_deep_link::init())
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(rocky_folder_picker::init())
+        .manage(commands::FontIndex::default())
+        .manage(launch_test.clone())
+        .manage(vault::OpenVault::default())
+        .invoke_handler(tauri::generate_handler![
+            commands::system_font_family,
+            launch_test::launch_test_report,
+            vault::open_vault,
+            vault::vault_tree,
+            vault::read_note,
+            vault::write_note,
+            vault::create_note,
+            vault::create_folder,
+            vault::resolve_link,
+            vault::link_target,
+            vault::note_headings,
+            vault::search,
+            vault::backlinks,
+            vault::used_by,
+            vault::dependents,
+            vault::read_file,
+            vault::open_file,
+            vault::rename_rewrites,
+            vault::move_rewrites,
+            vault::apply_link_rewrites,
+            vault::rename,
+            vault::move_to,
+            vault::trash,
+            vault::remove_clone,
+            vault::trashed,
+            vault::restore,
+            vault::create_child_note,
+            vault::read_settings,
+            vault::write_settings,
+            vault::list_snippets,
+            properties::read_properties,
+            properties::write_properties,
+            vault::recent_vaults,
+            vault::pick_vault_folder,
+        ])
+        .setup(move |app| {
+            // A launch test leaves the user's recent vaults alone.
+            let recent_file = if launch_test.enabled() {
+                None
+            } else {
+                app.path()
+                    .app_data_dir()
+                    .ok()
+                    .map(|dir| dir.join("recent-vaults.json"))
+            };
+            app.manage(recent::RecentVaults::new(recent_file));
+
+            let mut window = WebviewWindowBuilder::new(app, "main", WebviewUrl::default());
+            #[cfg(desktop)]
+            {
+                window = window
+                    .title("Rocky")
+                    .inner_size(1000.0, 760.0)
+                    .min_inner_size(360.0, 480.0);
+            }
+            if launch_test.enabled() {
+                window = window.initialization_script(launch_test.init_script());
+            }
+            window.build()?;
+
+            // AppImages and dev builds are not installed, so `rocky:` links
+            // are registered with the desktop at startup. A launch test
+            // leaves the desktop's settings alone.
+            #[cfg(target_os = "linux")]
+            if !launch_test.enabled() {
+                use tauri_plugin_deep_link::DeepLinkExt;
+                if let Err(error) = app.deep_link().register_all() {
+                    eprintln!("rocky: could not register rocky: links: {error}");
+                }
+            }
+            Ok(())
+        })
+        .runtime(tauri_runtime_wry::Wry::default())
+        .run(tauri::generate_context!())
+        .expect("error while running the Rocky shell");
+}

@@ -1,0 +1,73 @@
+# Modified by Rocky from Typbase (Apache-2.0), commit ddc758b: renamed to
+# rocky-engine, versions pinned exactly, Rocky lint settings.
+[package]
+name = "rocky-engine"
+description = "Rocky's Typst engine (a fork of Typbase's engine), compiled to WebAssembly."
+publish = false
+# The forked code stays under Typbase's licence (ADR-0017, ADR-0023).
+license = "Apache-2.0"
+keywords = ["typst", "wasm", "compiler", "editor", "ide"]
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = ["pdf"]
+pdf = ["dep:typst-pdf"]
+
+[dependencies]
+comemo = "=0.5.1"
+dashmap = "=6.2.1"
+ecow = { version = "=0.2.6", features = ["serde"] }
+flate2 = "=1.1.11"
+indoc = "=2.0.8"
+itertools = "=0.15.0"
+js-sys = { version = "=0.3.107", default-features = false }
+rustc-hash = "=2.1.3"
+serde = { version = "=1.0.229", features = ["derive"] }
+serde-wasm-bindgen = "=0.6.5"
+serde_bytes = "=0.11.19"
+tar = "=0.4.46"
+time = { version = "=0.3.55", features = ["serde", "wasm-bindgen"] }
+tsify = { version = "=0.5.8", features = ["js"] }
+unicode-script = "=0.5.9"
+typst = "=0.15.1"
+typst-html = "=0.15.1"
+typst-ide = "=0.15.1"
+typst-layout = "=0.15.1"
+typst-macros = "=0.15.1"
+typst-pdf = { version = "=0.15.1", optional = true }
+typst-svg = "=0.15.1"
+typst-syntax = "=0.15.1"
+typst-timing = "=0.15.1"
+wasm-bindgen = "=0.2.130"
+
+[dev-dependencies]
+criterion = { version = "=0.8.2", features = ["html_reports"] }
+insta = { version = "=1.49.0", features = ["json"] }
+walkdir = "=2.5.0"
+
+[[bench]]
+harness = false
+name = "engine"
+
+# Not the workspace lints: the forked code keeps Typbase's style, and its
+# allocation-failure recorder (`alloc.rs`) needs `unsafe` for `GlobalAlloc`.
+# Typbase built with these lints at warn level; allowing them here keeps the
+# fork close to upstream so fixes can still be pulled in by hand.
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+clone_on_copy = "allow"
+collapsible_if = "allow"
+extend_with_drain = "allow"
+if_same_then_else = "allow"
+manual_is_multiple_of = "allow"
+needless_borrow = "allow"
+question_mark = "allow"
+single_range_in_vec_init = "allow"
+too_many_arguments = "allow"
+unnecessary_to_owned = "allow"

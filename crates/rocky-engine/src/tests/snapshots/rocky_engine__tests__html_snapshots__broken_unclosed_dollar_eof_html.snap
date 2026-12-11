@@ -1,0 +1,73 @@
+---
+source: packages/engine/src/tests/html_snapshots.rs
+expression: render_html_fixture(&fixture)
+---
+{
+  "items": [
+    {
+      "range": [
+        0,
+        12
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"0\" data-tb-to=\"12\" data-tb-exact=\"true\">Text before.</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            0,
+            12
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        14,
+        21
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div class=\"tb-html-item\"><math data-tb-seg=\"0\" data-tb-from=\"14\" data-tb-to=\"21\" data-tb-exact=\"false\" style=\"color: #293133; display: block math; font-family: &quot;concrete math&quot;; font-size: 18px; width: 100%\"><mi data-tb-seg=\"1\" data-tb-from=\"16\" data-tb-to=\"17\" data-tb-exact=\"false\">𝑥</mi><mo data-tb-seg=\"2\" data-tb-from=\"18\" data-tb-to=\"19\" data-tb-exact=\"true\">+</mo><mi data-tb-seg=\"3\" data-tb-from=\"20\" data-tb-to=\"21\" data-tb-exact=\"false\">𝑦</mi></math></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            14,
+            21
+          ],
+          "exact": false
+        },
+        {
+          "segment": 1,
+          "range": [
+            16,
+            17
+          ],
+          "exact": false
+        },
+        {
+          "segment": 2,
+          "range": [
+            18,
+            19
+          ],
+          "exact": true
+        },
+        {
+          "segment": 3,
+          "range": [
+            20,
+            21
+          ],
+          "exact": false
+        }
+      ]
+    }
+  ],
+  "fallbacks": [],
+  "paged_fallback": null,
+  "diagnostics": []
+}

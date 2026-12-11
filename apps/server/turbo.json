@@ -1,0 +1,11 @@
+{
+  "$schema": "https://turbo.build/schema.json",
+  "extends": ["//"],
+  "tasks": {
+    "test:e2e": {
+      "dependsOn": ["^build"],
+      "cache": false,
+      "passThroughEnv": ["ROCKY_SERVER_E2E_PORT", "ROCKY_E2E_PASSWORD"]
+    }
+  }
+}

@@ -12,6 +12,8 @@ code yet. Earlier plans (a Markdown web app, then a Rust/GPUI desktop app) are k
 ## Documentation
 
 - [CONTEXT.md](CONTEXT.md): domain glossary
+- [docs/styling.md](docs/styling.md): CSS snippets, note classes and the stable token API
+- [apps/server/README.md](apps/server/README.md): self-hosting, including HTTPS reverse proxies
 - [docs/adr/](docs/adr/): architecture decision records
 - [docs/research/](docs/research/): research reports
 - [docs/archive/](docs/archive/README.md): earlier eras and their decisions

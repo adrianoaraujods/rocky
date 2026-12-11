@@ -1,0 +1,114 @@
+/**
+ * Helpers for the vault the app opens in a journey. On the web this is the
+ * browser vault (OPFS); the server Playwright config points the same journeys
+ * at its vault folder, so every M1/M2 journey exercises both transports.
+ */
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { dirname, join } from "node:path"
+import type { Locator, Page } from "@playwright/test"
+
+import { expect } from "./fixtures.ts"
+
+const serverVault = process.env.ROCKY_SERVER_E2E_VAULT
+const serverPassword = process.env.ROCKY_E2E_PASSWORD ?? "rocky-e2e-only"
+
+/** Puts files into the vault the app opens, as another tool would. */
+export async function seedBrowserVault(
+  page: Page,
+  files: Record<string, string>,
+): Promise<void> {
+  if (serverVault) {
+    for (const [path, text] of Object.entries(files)) {
+      const file = join(serverVault, path)
+      mkdirSync(dirname(file), { recursive: true })
+      writeFileSync(file, text)
+    }
+    return
+  }
+  await page.evaluate(async (seeded) => {
+    const opfs = await navigator.storage.getDirectory()
+    const vaults = await opfs.getDirectoryHandle("vaults", { create: true })
+    const vault = await vaults.getDirectoryHandle("My vault", { create: true })
+    for (const [path, text] of Object.entries(seeded)) {
+      const parts = path.split("/")
+      const name = parts.pop() as string
+      let folder = vault
+      for (const part of parts)
+        folder = await folder.getDirectoryHandle(part, { create: true })
+      const file = await folder.getFileHandle(name, { create: true })
+      const writable = await file.createWritable()
+      await writable.write(text)
+      await writable.close()
+    }
+  }, files)
+}
+
+/** Removes a file from the vault the app opened, as another tool would. */
+export async function removeBrowserVault(
+  page: Page,
+  path: string,
+): Promise<void> {
+  if (serverVault) {
+    rmSync(join(serverVault, path), { recursive: true, force: true })
+    return
+  }
+  await page.evaluate(async (wanted) => {
+    const opfs = await navigator.storage.getDirectory()
+    let folder = await opfs.getDirectoryHandle("vaults")
+    folder = await folder.getDirectoryHandle("My vault")
+    const parts = wanted.split("/")
+    const name = parts.pop() as string
+    for (const part of parts) folder = await folder.getDirectoryHandle(part)
+    await folder.removeEntry(name)
+  }, path)
+}
+
+/** The text of a file in the vault the app opened, or null when there is none. */
+export async function readBrowserVault(
+  page: Page,
+  path: string,
+): Promise<string | null> {
+  if (serverVault) {
+    try {
+      return readFileSync(join(serverVault, path), "utf8")
+    } catch {
+      return null
+    }
+  }
+  return page.evaluate(async (wanted) => {
+    const opfs = await navigator.storage.getDirectory()
+    let folder = await opfs.getDirectoryHandle("vaults")
+    folder = await folder.getDirectoryHandle("My vault")
+    const parts = wanted.split("/")
+    const name = parts.pop() as string
+    try {
+      for (const part of parts) folder = await folder.getDirectoryHandle(part)
+      const file = await folder.getFileHandle(name)
+      return await (await file.getFile()).text()
+    } catch {
+      return null
+    }
+  }, path)
+}
+
+export function sidebar(page: Page): Locator {
+  return page.getByRole("navigation", { name: "Vault" })
+}
+
+export async function openBrowserVault(page: Page): Promise<void> {
+  if (serverVault) {
+    // A reload keeps the session; a new context starts at the sign-in screen.
+    await expect(
+      page.getByRole("button", { name: /^(Sign in|Open server vault)$/ }),
+    ).toBeVisible()
+    const password = page.getByLabel("Password")
+    if (await password.isVisible()) {
+      await password.fill(serverPassword)
+      await page.getByRole("button", { name: "Sign in" }).click()
+    }
+    await page.getByRole("button", { name: "Open server vault" }).click()
+  } else {
+    await page.getByRole("button", { name: "Open browser vault" }).click()
+  }
+  await expect(sidebar(page).getByRole("list").first()).toBeVisible()
+}

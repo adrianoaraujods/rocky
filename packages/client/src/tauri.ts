@@ -1,0 +1,154 @@
+/**
+ * The Tauri commands transport: `rocky-core` runs natively in the Tauri
+ * shell (ADR-0016) and answers these commands
+ * (`apps/tauri/src-tauri/src/vault.rs`; keep the two in step). Vaults are
+ * folders on the device.
+ */
+import { invoke as tauriInvoke } from "@tauri-apps/api/core"
+import { listen } from "@tauri-apps/api/event"
+
+import {
+  type Client,
+  ClientError,
+  type ClientErrorCode,
+  type VaultDelta,
+  type VaultRef,
+} from "./types.ts"
+
+/** Calls a shell command; Tauri's `invoke` by default. */
+export type Invoke = <T>(
+  command: string,
+  args?: Record<string, unknown>,
+) => Promise<T>
+
+const CODES: ReadonlySet<string> = new Set<ClientErrorCode>([
+  "NoVault",
+  "NotFound",
+  "NotANote",
+  "InvalidPath",
+  "InvalidProperties",
+  "Storage",
+  "InvalidName",
+  "AlreadyExists",
+  "DuplicateName",
+  // The shell's folder picker refuses when the user did not grant all-files
+  // access (Android 11+); the code exists on every client (web.ts throws it).
+  "PermissionDenied",
+])
+
+export function createTauriClient(invoke: Invoke = tauriInvoke): Client {
+  let disposed = false
+  const unsubscribes = new Set<() => void>()
+
+  async function call<T>(
+    command: string,
+    args?: Record<string, unknown>,
+  ): Promise<T> {
+    if (disposed) throw new ClientError("Unknown", "The client was disposed")
+    try {
+      return await invoke<T>(command, args)
+    } catch (error) {
+      throw toClientError(error)
+    }
+  }
+
+  return {
+    openVault: (vault) => call("open_vault", { vault }),
+    tree: () => call("vault_tree"),
+    readNote: (path) => call("read_note", { path }),
+    writeNote: (path, text) => call("write_note", { path, text }),
+    createNote: (folder, name) => call("create_note", { folder, name }),
+    createFolder: (folder, name) => call("create_folder", { folder, name }),
+    rename: (path, name) => call("rename", { path, name }),
+    moveTo: (path, folder) => call("move_to", { path, folder }),
+    createChildNote: (parent, name) =>
+      call("create_child_note", { parent, name }),
+    readSettings: () => call("read_settings"),
+    writeSettings: (settings) => call("write_settings", { settings }),
+    listSnippets: () => call("list_snippets"),
+    readProperties: (text) => call("read_properties", { text }),
+    writeProperties: (text, properties) =>
+      call("write_properties", { text, properties }),
+    trash: (path) => call("trash", { path }),
+    removeClone: (path, parent) => call("remove_clone", { path, parent }),
+    trashed: () => call("trashed"),
+    restore: (path) => call("restore", { path }),
+    resolveLink: (from, target) => call("resolve_link", { from, target }),
+    linkTarget: (from, path) => call("link_target", { from, path }),
+    noteHeadings: (path) => call("note_headings", { path }),
+    search: (query) => call("search", { query }),
+    backlinks: (path) => call("backlinks", { path }),
+    usedBy: (path) => call("used_by", { path }),
+    dependents: (path) => call("dependents", { path }),
+    readFile: async (path) => {
+      // The shell sends bytes as an `ArrayBuffer` (its `tauri::ipc::Response`,
+      // as `system_font_family` does), and reports a path that is not in the
+      // index as its `NotFound` error; this resolves that to `null`, as every
+      // other transport's missing file does.
+      try {
+        return new Uint8Array(await call<ArrayBuffer>("read_file", { path }))
+      } catch (error) {
+        if (error instanceof ClientError && error.code === "NotFound")
+          return null
+        throw error
+      }
+    },
+    openFile: (path) => call("open_file", { path }),
+    renameRewrites: (path, name) => call("rename_rewrites", { path, name }),
+    moveRewrites: (path, folder) => call("move_rewrites", { path, folder }),
+    applyLinkRewrites: (rewrites) => call("apply_link_rewrites", { rewrites }),
+    recentVaults: () => call("recent_vaults"),
+    watchVault(onDelta) {
+      // The shell watches the vault's folder and emits `vault-changed`
+      // with each index delta (issue #60); this listens for them.
+      let stopped = false
+      let unlisten: (() => void) | undefined
+      void listen<VaultDelta>("vault-changed", (event) => {
+        if (!stopped) onDelta(event.payload)
+      }).then((fn) => {
+        if (stopped) fn()
+        else unlisten = fn
+      })
+      const unsubscribe = () => {
+        stopped = true
+        unlisten?.()
+        unsubscribes.delete(unsubscribe)
+      }
+      unsubscribes.add(unsubscribe)
+      return unsubscribe
+    },
+    dispose() {
+      disposed = true
+      for (const unsubscribe of unsubscribes) unsubscribe()
+      unsubscribes.clear()
+    },
+  }
+}
+
+/**
+ * Asks the user for a folder to open as a vault, with the system dialog;
+ * undefined when they cancel.
+ */
+export async function pickFolderVault(
+  invoke: Invoke = tauriInvoke,
+): Promise<VaultRef | undefined> {
+  try {
+    return (await invoke<VaultRef | null>("pick_vault_folder")) ?? undefined
+  } catch (error) {
+    throw toClientError(error)
+  }
+}
+
+/** The shell rejects with `{ code, message }` (`CommandError`). */
+function toClientError(error: unknown): ClientError {
+  if (typeof error === "object" && error !== null && "message" in error) {
+    const { code, message } = error as { code?: unknown; message: unknown }
+    return new ClientError(
+      typeof code === "string" && CODES.has(code)
+        ? (code as ClientErrorCode)
+        : "Unknown",
+      String(message),
+    )
+  }
+  return new ClientError("Unknown", String(error))
+}

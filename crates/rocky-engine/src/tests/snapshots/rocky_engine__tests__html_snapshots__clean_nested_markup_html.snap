@@ -1,0 +1,207 @@
+---
+source: packages/engine/src/tests/html_snapshots.rs
+expression: render_html_fixture(&fixture)
+---
+{
+  "items": [
+    {
+      "range": [
+        0,
+        39
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div class=\"tb-html-item\"><strong style=\"display: block; width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"1\" data-tb-to=\"10\" data-tb-exact=\"true\">Bold with</span> <em><span data-tb-seg=\"1\" data-tb-from=\"12\" data-tb-to=\"25\" data-tb-exact=\"true\">italic inside</span></em> <span data-tb-seg=\"2\" data-tb-from=\"27\" data-tb-to=\"30\" data-tb-exact=\"true\">and</span> <code data-lang=\"typst\" style=\"background-color: #f1f4f2; border-radius: 3.6px 3.6px 3.6px 3.6px; padding-bottom: 1.44px; padding-left: 4.32px; padding-right: 4.32px; padding-top: 1.44px\"><span style=\"font-family: &quot;iosevka concrete code&quot;; font-size: 14.4px\"><span data-tb-seg=\"3\" data-tb-from=\"32\" data-tb-to=\"36\" data-tb-exact=\"true\">code</span></span></code><span data-tb-seg=\"4\" data-tb-from=\"37\" data-tb-to=\"38\" data-tb-exact=\"true\">.</span></strong></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            1,
+            10
+          ],
+          "exact": true
+        },
+        {
+          "segment": 1,
+          "range": [
+            12,
+            25
+          ],
+          "exact": true
+        },
+        {
+          "segment": 2,
+          "range": [
+            27,
+            30
+          ],
+          "exact": true
+        },
+        {
+          "segment": 3,
+          "range": [
+            32,
+            36
+          ],
+          "exact": true
+        },
+        {
+          "segment": 4,
+          "range": [
+            37,
+            38
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        41,
+        62
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div class=\"tb-html-item\"><em style=\"display: block; width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"42\" data-tb-to=\"53\" data-tb-exact=\"true\">Italic with</span> <strong><span data-tb-seg=\"1\" data-tb-from=\"55\" data-tb-to=\"59\" data-tb-exact=\"true\">bold</span></strong><span data-tb-seg=\"2\" data-tb-from=\"60\" data-tb-to=\"61\" data-tb-exact=\"true\">.</span></em></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            42,
+            53
+          ],
+          "exact": true
+        },
+        {
+          "segment": 1,
+          "range": [
+            55,
+            59
+          ],
+          "exact": true
+        },
+        {
+          "segment": 2,
+          "range": [
+            60,
+            61
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        64,
+        138
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div class=\"tb-html-item\"><strong style=\"display: block; width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"72\" data-tb-to=\"83\" data-tb-exact=\"true\">Strong with</span> <em><span data-tb-seg=\"1\" data-tb-from=\"90\" data-tb-to=\"94\" data-tb-exact=\"true\">emph</span></em> <span data-tb-seg=\"2\" data-tb-from=\"96\" data-tb-to=\"101\" data-tb-exact=\"true\">and a</span> <span style=\"text-decoration: underline\"><a href=\"https://example.com\"><span style=\"color: #1f6f6b\"><span data-tb-seg=\"3\" data-tb-from=\"131\" data-tb-to=\"135\" data-tb-exact=\"true\">link</span></span></a></span><span data-tb-seg=\"4\" data-tb-from=\"136\" data-tb-to=\"137\" data-tb-exact=\"true\">.</span></strong></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            72,
+            83
+          ],
+          "exact": true
+        },
+        {
+          "segment": 1,
+          "range": [
+            90,
+            94
+          ],
+          "exact": true
+        },
+        {
+          "segment": 2,
+          "range": [
+            96,
+            101
+          ],
+          "exact": true
+        },
+        {
+          "segment": 3,
+          "range": [
+            131,
+            135
+          ],
+          "exact": true
+        },
+        {
+          "segment": 4,
+          "range": [
+            136,
+            137
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        140,
+        209
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<ul class=\"tb-html-list\"><li><p><span data-tb-seg=\"0\" data-tb-from=\"142\" data-tb-to=\"151\" data-tb-exact=\"true\">List with</span> <strong><span data-tb-seg=\"1\" data-tb-from=\"153\" data-tb-to=\"157\" data-tb-exact=\"true\">bold</span></strong> <span data-tb-seg=\"2\" data-tb-from=\"159\" data-tb-to=\"177\" data-tb-exact=\"true\">and a table inside</span><span data-tb-seg=\"3\" data-tb-from=\"177\" data-tb-to=\"178\" data-tb-exact=\"true\">:</span></p><table><tr><td><span data-tb-seg=\"4\" data-tb-from=\"201\" data-tb-to=\"202\" data-tb-exact=\"true\">a</span></td><td><span data-tb-seg=\"5\" data-tb-from=\"206\" data-tb-to=\"207\" data-tb-exact=\"true\">b</span></td></tr></table></li></ul>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            142,
+            151
+          ],
+          "exact": true
+        },
+        {
+          "segment": 1,
+          "range": [
+            153,
+            157
+          ],
+          "exact": true
+        },
+        {
+          "segment": 2,
+          "range": [
+            159,
+            177
+          ],
+          "exact": true
+        },
+        {
+          "segment": 3,
+          "range": [
+            177,
+            178
+          ],
+          "exact": true
+        },
+        {
+          "segment": 4,
+          "range": [
+            201,
+            202
+          ],
+          "exact": true
+        },
+        {
+          "segment": 5,
+          "range": [
+            206,
+            207
+          ],
+          "exact": true
+        }
+      ]
+    }
+  ],
+  "fallbacks": [],
+  "paged_fallback": null,
+  "diagnostics": []
+}

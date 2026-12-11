@@ -1,0 +1,304 @@
+import type {
+  Client,
+  Trash,
+  TreeNode,
+  VaultRef,
+  WorkspaceSettings,
+} from "@rocky/client"
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import { afterEach, describe, expect, it } from "vitest"
+
+import { App } from "./index.ts"
+
+const originalMatchMedia = window.matchMedia
+
+afterEach(() => {
+  cleanup()
+  Object.defineProperty(window, "matchMedia", {
+    configurable: true,
+    writable: true,
+    value: originalMatchMedia,
+  })
+})
+
+const settings: WorkspaceSettings = {
+  ignore: [],
+  noteNameCollisions: "warn",
+  linkTarget: "shortest",
+  doubleBracket: false,
+  snippets: [],
+}
+
+const trashed: Trash = { system: false, entries: [] }
+
+function picks(): () => Promise<VaultRef> {
+  return async () => ({ kind: "folder", path: "/home/me/Notes" })
+}
+
+async function unused(): Promise<never> {
+  throw new Error("not used by these tests")
+}
+
+/** A client over one in-memory vault with three notes to open as tabs. */
+function fakeClient(): Client {
+  const open: Record<string, string> = {
+    "Ideas.typ": "= Ideas\n",
+    "Plan.typ": "= Plan\n",
+    "Work.typ": "= Work\n",
+  }
+  return {
+    async openVault() {},
+    async tree() {
+      const children: TreeNode[] = Object.keys(open).map((path) => ({
+        name: path,
+        path,
+        kind: "note",
+        children: [],
+      }))
+      return { name: "", path: "", kind: "folder", children }
+    },
+    async readNote(path) {
+      return open[path] ?? ""
+    },
+    async writeNote(path, text) {
+      open[path] = text
+    },
+    async recentVaults() {
+      return []
+    },
+    async readSettings() {
+      return settings
+    },
+    async writeSettings() {},
+    async listSnippets() {
+      return []
+    },
+    async trashed() {
+      return trashed
+    },
+    async restore(path) {
+      return path
+    },
+    async createNote(folder, name) {
+      const path = folder ? `${folder}/${name}.typ` : `${name}.typ`
+      open[path] = ""
+      return path
+    },
+    createFolder: unused,
+    rename: unused,
+    moveTo: unused,
+    createChildNote: unused,
+    readProperties: unused,
+    writeProperties: unused,
+    trash: unused,
+    removeClone: unused,
+    resolveLink: unused,
+    linkTarget: unused,
+    noteHeadings: unused,
+    search: unused,
+    backlinks: unused,
+    usedBy: unused,
+    dependents: unused,
+    readFile: unused,
+    renameRewrites: unused,
+    moveRewrites: unused,
+    applyLinkRewrites: unused,
+    dispose() {},
+  }
+}
+
+/** Fakes a viewport narrow enough for the sidebar to be a drawer. */
+function mockNarrowViewport() {
+  Object.defineProperty(window, "matchMedia", {
+    configurable: true,
+    writable: true,
+    value: (query: string) => ({
+      matches: query.includes("max-width: 640px"),
+      media: query,
+      onchange: null,
+      addEventListener() {},
+      removeEventListener() {},
+      addListener() {},
+      removeListener() {},
+      dispatchEvent: () => false,
+    }),
+  })
+}
+
+/** Opens the vault the picker offers, from inside the closed drawer. */
+async function openVaultFromDrawer(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole("button", { name: "Open sidebar" }))
+  await user.click(screen.getByRole("button", { name: "Open folder…" }))
+  expect(await screen.findByRole("heading", { name: "Notes" })).toBeTruthy()
+}
+
+/** Opens the vault the picker offers, so the sidebar shows its tree. */
+async function openVault(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole("button", { name: "Open folder…" }))
+  expect(await screen.findByRole("heading", { name: "Notes" })).toBeTruthy()
+}
+
+/** The main zone's panels, each a labelled region. */
+function panels(): HTMLElement[] {
+  return screen
+    .getAllByRole("region", { name: /Panel \d+/ })
+    .filter((element) => element.tagName === "SECTION")
+}
+
+function tabNames(container: HTMLElement): string[] {
+  return within(container)
+    .getAllByRole("tab")
+    .map((tab) => tab.textContent)
+}
+
+describe("the sidebar's tools", () => {
+  it("holds its tools as a vertical tablist", async () => {
+    const user = userEvent.setup()
+    render(<App client={fakeClient()} pickVault={picks()} />)
+    await openVault(user)
+
+    const rail = screen.getByRole("tablist", { name: "Tools" })
+    expect(rail.getAttribute("aria-orientation")).toBe("vertical")
+    expect(
+      within(rail)
+        .getByRole("tab", { name: "Files" })
+        .getAttribute("aria-selected"),
+    ).toBe("true")
+    expect(
+      within(rail)
+        .getByRole("tab", { name: "Search" })
+        .getAttribute("aria-selected"),
+    ).toBe("false")
+    expect(
+      within(rail)
+        .getByRole("tab", { name: "Backlinks" })
+        .getAttribute("aria-selected"),
+    ).toBe("false")
+    expect(
+      within(rail)
+        .getByRole("tab", { name: "Contents" })
+        .getAttribute("aria-selected"),
+    ).toBe("false")
+    expect(within(rail).getAllByRole("tab")).toHaveLength(4)
+  })
+
+  it("holds tools that can be neither moved nor closed", async () => {
+    const user = userEvent.setup()
+    render(<App client={fakeClient()} pickVault={picks()} />)
+    await openVault(user)
+
+    const rail = screen.getByRole("tablist", { name: "Tools" })
+    expect(within(rail).queryByRole("button")).toBeNull()
+    expect(within(rail).queryByText(/close|move/i)).toBeNull()
+  })
+
+  it("collapses and expands with the edge handle", async () => {
+    const user = userEvent.setup()
+    render(<App client={fakeClient()} pickVault={picks()} />)
+    await openVault(user)
+
+    await user.click(screen.getByRole("button", { name: "Collapse sidebar" }))
+
+    expect(screen.queryByRole("tab", { name: "Files" })).toBeNull()
+    expect(screen.queryByRole("heading", { name: "Notes" })).toBeNull()
+    expect(screen.getByRole("button", { name: "Expand sidebar" })).toBeTruthy()
+
+    await user.click(screen.getByRole("button", { name: "Expand sidebar" }))
+
+    expect(screen.getByRole("tab", { name: "Files" })).toBeTruthy()
+    expect(screen.getByRole("heading", { name: "Notes" })).toBeTruthy()
+  })
+
+  it("collapses and expands with Ctrl+B and Cmd+B", () => {
+    render(<App client={fakeClient()} pickVault={picks()} />)
+
+    fireEvent.keyDown(window, { key: "b", ctrlKey: true })
+    expect(screen.getByRole("button", { name: "Expand sidebar" })).toBeTruthy()
+    expect(screen.queryByRole("heading", { name: "Notes" })).toBeNull()
+
+    fireEvent.keyDown(window, { key: "b", metaKey: true })
+    expect(
+      screen.getByRole("button", { name: "Collapse sidebar" }),
+    ).toBeTruthy()
+    expect(screen.getByRole("button", { name: "Open folder…" })).toBeTruthy()
+  })
+})
+
+describe("the sidebar on a narrow screen", () => {
+  it("is a drawer opened by a button and closed after picking a note", async () => {
+    mockNarrowViewport()
+    const user = userEvent.setup()
+    render(<App client={fakeClient()} pickVault={picks()} />)
+
+    expect(screen.queryByRole("button", { name: "Open folder…" })).toBeNull()
+
+    await user.click(screen.getByRole("button", { name: "Open sidebar" }))
+    await user.click(screen.getByRole("button", { name: "Open folder…" }))
+    expect(await screen.findByRole("heading", { name: "Notes" })).toBeTruthy()
+
+    await user.click(screen.getByRole("button", { name: "Ideas" }))
+
+    expect(screen.queryByRole("heading", { name: "Notes" })).toBeNull()
+    expect(screen.getByRole("tab", { name: "Ideas" })).toBeTruthy()
+  })
+
+  it("toggles its drawer with the keybind", () => {
+    mockNarrowViewport()
+    render(<App client={fakeClient()} pickVault={picks()} />)
+
+    expect(screen.queryByRole("button", { name: "Open folder…" })).toBeNull()
+    fireEvent.keyDown(window, { key: "b", ctrlKey: true })
+    expect(screen.getByRole("button", { name: "Open folder…" })).toBeTruthy()
+    fireEvent.keyDown(window, { key: "b", metaKey: true })
+    expect(screen.queryByRole("button", { name: "Open folder…" })).toBeNull()
+  })
+
+  it("shows one panel at a time in the main zone", async () => {
+    mockNarrowViewport()
+    const user = userEvent.setup()
+    render(<App client={fakeClient()} pickVault={picks()} />)
+    await openVaultFromDrawer(user)
+
+    await user.click(screen.getByRole("button", { name: "Ideas" }))
+    expect(panels()).toHaveLength(1)
+    expect(tabNames(panels()[0])).toEqual(["Ideas"])
+
+    await user.click(screen.getByRole("button", { name: "Split panel" }))
+    await user.click(screen.getByRole("button", { name: "Open sidebar" }))
+    await user.click(screen.getByRole("button", { name: "Plan" }))
+
+    expect(panels()).toHaveLength(1)
+    expect(tabNames(panels()[0])).toEqual(["Plan"])
+  })
+
+  it("picks among open tabs with the tab switcher", async () => {
+    mockNarrowViewport()
+    const user = userEvent.setup()
+    render(<App client={fakeClient()} pickVault={picks()} />)
+    await openVaultFromDrawer(user)
+
+    await user.click(screen.getByRole("button", { name: "Ideas" }))
+    await user.click(screen.getByRole("button", { name: "Split panel" }))
+    await user.click(screen.getByRole("button", { name: "Open sidebar" }))
+    await user.click(screen.getByRole("button", { name: "Plan" }))
+    expect(tabNames(panels()[0])).toEqual(["Plan"])
+
+    const switcher = screen.getByRole("combobox", { name: "Switch tab" })
+    expect(
+      screen.getAllByRole("option").map((option) => option.textContent),
+    ).toEqual(["Ideas (Panel 1)", "Plan (Panel 2)"])
+
+    await user.selectOptions(switcher, "Ideas.typ")
+    expect(tabNames(panels()[0])).toEqual(["Ideas"])
+
+    await user.selectOptions(switcher, "Plan.typ")
+    expect(tabNames(panels()[0])).toEqual(["Plan"])
+  })
+})

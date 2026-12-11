@@ -1,0 +1,124 @@
+---
+source: packages/engine/src/tests/html_snapshots.rs
+expression: render_html_fixture(&fixture)
+---
+{
+  "items": [
+    {
+      "range": [
+        0,
+        7
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"0\" data-tb-to=\"7\" data-tb-exact=\"true\">Before.</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            0,
+            7
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        9,
+        36
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<dl class=\"tb-html-list\"><dt><span data-tb-seg=\"0\" data-tb-from=\"11\" data-tb-to=\"15\" data-tb-exact=\"true\">Term</span></dt><dd><div class=\"typst-math-scroll\" style=\"contain: inline-size; max-width: 100%; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; padding-bottom: 0.25em\"><math data-tb-seg=\"1\" data-tb-from=\"17\" data-tb-to=\"31\" data-tb-exact=\"false\" display=\"block\" style=\"color: #293133; font-family: &quot;concrete math&quot;; font-size: 18px\"><mtext data-tb-seg=\"2\" data-tb-from=\"19\" data-tb-to=\"29\" data-tb-exact=\"false\" data-tb-error=\"true\">𝑛𝑜𝑡𝑑𝑒𝑓𝑖𝑛𝑒𝑑</mtext></math></div><p><span data-tb-seg=\"3\" data-tb-from=\"32\" data-tb-to=\"36\" data-tb-exact=\"true\">desc</span></p></dd></dl>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            11,
+            15
+          ],
+          "exact": true
+        },
+        {
+          "segment": 1,
+          "range": [
+            17,
+            31
+          ],
+          "exact": false
+        },
+        {
+          "segment": 2,
+          "range": [
+            19,
+            29
+          ],
+          "exact": false
+        },
+        {
+          "segment": 3,
+          "range": [
+            32,
+            36
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        38,
+        44
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"38\" data-tb-to=\"44\" data-tb-exact=\"true\">After.</span></div>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            38,
+            44
+          ],
+          "exact": true
+        }
+      ]
+    },
+    {
+      "range": [
+        46,
+        62
+      ],
+      "kind": "html",
+      "inline": false,
+      "html": "<span style=\"display: block; width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"51\" data-tb-to=\"61\" data-tb-exact=\"true\">still here</span></span>",
+      "segments": [
+        {
+          "segment": 0,
+          "range": [
+            51,
+            61
+          ],
+          "exact": true
+        }
+      ]
+    }
+  ],
+  "fallbacks": [],
+  "paged_fallback": null,
+  "diagnostics": [
+    {
+      "range": {
+        "start": 19,
+        "end": 29
+      },
+      "severity": "error",
+      "message": "unknown variable: notdefined",
+      "hints": [
+        "if you meant to display multiple letters as is, try adding spaces between each letter: `n o t d e f i n e d`",
+        "or if you meant to display this as text, try placing it in quotes: `\"notdefined\"`"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,100 @@
+import type { Calls, Event, Method, Port, Response } from "./protocol.ts"
+import { type Client, ClientError, type VaultDelta } from "./types.ts"
+
+/**
+ * The Worker transport, app side: a `Client` whose calls run in the vault
+ * served on the other end of `port` (a Web Worker running this package's
+ * worker, or a `MessagePort` in tests).
+ */
+export function createWorkerClient(port: Port): Client {
+  let nextId = 0
+  let disposed = false
+  const pending = new Map<
+    number,
+    { resolve: (value: unknown) => void; reject: (error: Error) => void }
+  >()
+  const watchers = new Set<(delta: VaultDelta) => void>()
+
+  port.addEventListener("message", (event: MessageEvent<Response | Event>) => {
+    const message = event.data
+    if ("id" in message) {
+      const waiting = pending.get(message.id)
+      if (!waiting) return
+      pending.delete(message.id)
+      if (message.ok) waiting.resolve(message.value)
+      else
+        waiting.reject(
+          new ClientError(message.error.code, message.error.message),
+        )
+      return
+    }
+    // The watcher's sweep found external changes (issue #60).
+    if (message.event === "vaultChanged")
+      for (const watch of watchers) watch(message.delta)
+  })
+  port.start?.()
+
+  function call<M extends Method>(
+    method: M,
+    ...args: Calls[M]["args"]
+  ): Promise<Calls[M]["result"]> {
+    if (disposed)
+      return Promise.reject(
+        new ClientError("Unknown", "The client was disposed"),
+      )
+    const id = nextId++
+    return new Promise((resolve, reject) => {
+      pending.set(id, { resolve: resolve as (value: unknown) => void, reject })
+      port.postMessage({ id, method, args })
+    })
+  }
+
+  return {
+    openVault: (vault) => call("openVault", vault),
+    tree: () => call("tree"),
+    readNote: (path) => call("readNote", path),
+    writeNote: (path, text) => call("writeNote", path, text),
+    createNote: (folder, name) => call("createNote", folder, name),
+    createFolder: (folder, name) => call("createFolder", folder, name),
+    rename: (path, name) => call("rename", path, name),
+    moveTo: (path, folder) => call("moveTo", path, folder),
+    createChildNote: (parent, name) => call("createChildNote", parent, name),
+    readSettings: () => call("readSettings"),
+    writeSettings: (settings) => call("writeSettings", settings),
+    listSnippets: () => call("listSnippets"),
+    readProperties: (text) => call("readProperties", text),
+    writeProperties: (text, properties) =>
+      call("writeProperties", text, properties),
+    trash: (path) => call("trash", path),
+    removeClone: (path, parent) => call("removeClone", path, parent),
+    trashed: () => call("trashed"),
+    restore: (path) => call("restore", path),
+    resolveLink: (from, target) => call("resolveLink", from, target),
+    linkTarget: (from, path) => call("linkTarget", from, path),
+    noteHeadings: (path) => call("noteHeadings", path),
+    search: (query) => call("search", query),
+    backlinks: (path) => call("backlinks", path),
+    usedBy: (path) => call("usedBy", path),
+    dependents: (path) => call("dependents", path),
+    readFile: (path) => call("readFile", path),
+    renameRewrites: (path, name) => call("renameRewrites", path, name),
+    moveRewrites: (path, folder) => call("moveRewrites", path, folder),
+    applyLinkRewrites: (rewrites) => call("applyLinkRewrites", rewrites),
+    recentVaults: () => call("recentVaults"),
+    exportVault: () => call("exportVault"),
+    watchVault(onDelta) {
+      watchers.add(onDelta)
+      return () => watchers.delete(onDelta)
+    },
+    dispose() {
+      if (disposed) return
+      disposed = true
+      for (const { reject } of pending.values())
+        reject(new ClientError("Unknown", "The client was disposed"))
+      pending.clear()
+      watchers.clear()
+      port.terminate?.()
+      port.close?.()
+    },
+  }
+}

@@ -1,0 +1,5 @@
+# The build script copies the Tauri Android library here so the plugin's
+# Gradle module can compile against it (standalone Android Studio builds);
+# it is generated, not source.
+/android/.tauri
+/android/build
