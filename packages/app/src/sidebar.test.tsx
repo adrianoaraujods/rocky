@@ -98,6 +98,7 @@ function fakeClient(): Client {
     resolveLink: unused,
     linkTarget: unused,
     noteHeadings: unused,
+    search: unused,
     backlinks: unused,
     usedBy: unused,
     dependents: unused,

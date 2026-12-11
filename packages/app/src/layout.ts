@@ -1,4 +1,4 @@
-import { FolderTreeIcon, HeadingIcon, Link2Icon } from "lucide-react"
+import { FolderTreeIcon, HeadingIcon, Link2Icon, SearchIcon } from "lucide-react"
 
 import type { OpenedNote } from "./vault-sidebar.tsx"
 
@@ -18,11 +18,11 @@ export const SAMPLE_TAB_TITLE = "Welcome to Rocky"
 const MAX_PANELS = 4
 
 /** A tool whose panel lives in the left sidebar. Tools are fixed: one
- * instance each, permanent, not closable or movable. Later tools (search,
- * backlinks, table of contents) plug in by adding an entry here. The file
- * tree is the first. */
+ * instance each, permanent, not closable or movable. Later tools plug in by
+ * adding an entry here. The file tree is the first. */
 export const SIDEBAR_TOOLS = [
   { id: "files", label: "Files", icon: FolderTreeIcon },
+  { id: "search", label: "Search", icon: SearchIcon },
   { id: "backlinks", label: "Backlinks", icon: Link2Icon },
   { id: "toc", label: "Contents", icon: HeadingIcon },
 ] as const

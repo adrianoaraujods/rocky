@@ -111,6 +111,7 @@ function fakeClient(): { client: Client; dependentReads: string[] } {
     resolveLink: unused,
     linkTarget: unused,
     noteHeadings: unused,
+    search: unused,
     backlinks: unused,
     usedBy: unused,
     readFile: unused,

@@ -157,8 +157,10 @@ describe("the full-text search tool", () => {
 
     await user.click(result)
     expect(
-      await screen.findByRole("tab", { name: "Plan", exact: true }),
-    ).toHaveAttribute("aria-selected", "true")
+      (await screen.findByRole("tab", { name: "Plan" })).getAttribute(
+        "aria-selected",
+      ),
+    ).toBe("true")
   })
 
   it("reports when no note content matches", async () => {
