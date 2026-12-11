@@ -59,6 +59,7 @@ pub fn run() {
             vault::used_by,
             vault::dependents,
             vault::read_file,
+            vault::open_file,
             vault::rename_rewrites,
             vault::move_rewrites,
             vault::apply_link_rewrites,

@@ -93,6 +93,7 @@ export function createTauriClient(invoke: Invoke = tauriInvoke): Client {
         throw error
       }
     },
+    openFile: (path) => call("open_file", { path }),
     renameRewrites: (path, name) => call("rename_rewrites", { path, name }),
     moveRewrites: (path, folder) => call("move_rewrites", { path, folder }),
     applyLinkRewrites: (rewrites) => call("apply_link_rewrites", { rewrites }),

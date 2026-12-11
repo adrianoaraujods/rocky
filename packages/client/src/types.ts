@@ -185,6 +185,14 @@ export interface Client {
   readFile(path: string): Promise<Uint8Array | null>
 
   /**
+   * Opens the indexed non-note file at `path` in its system application
+   * (issue #78). Only transports running on the device provide it; where it
+   * is undefined, such as on the web, the tree hides non-note files while
+   * the vault index still includes them for links and embeds.
+   */
+  openFile?(path: string): Promise<void>
+
+  /**
    * The link rewrites renaming the note at `path` to `name` would make
    * (issue #67): planned, not applied — `applyLinkRewrites` applies them.
    * Empty when the rename changes nothing or breaks no link.

@@ -112,6 +112,11 @@ impl<S: Storage> Vault<S> {
         Ok(vault)
     }
 
+    /// The storage behind the open vault.
+    pub fn storage(&self) -> &S {
+        &self.storage
+    }
+
     /// The workspace settings, as read from `.rocky/settings.json`.
     pub fn settings(&self) -> &Settings {
         &self.settings

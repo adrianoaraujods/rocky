@@ -11,12 +11,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use rocky_core::{
-    ChildNote, FolderStorage, Heading, ResolvedLink, SearchResult, Settings, Snippet, TrashEntry,
-    TreeNode, Vault, VaultPath,
+    ChildNote, FolderStorage, Heading, NodeKind, ResolvedLink, SearchResult, Settings, Snippet,
+    TrashEntry, TreeNode, Vault, VaultPath,
 };
 use serde::{Deserialize, Serialize};
 use tauri::Emitter as _;
 use tauri::async_runtime::Mutex;
+use tauri_plugin_opener::OpenerExt as _;
 
 use crate::recent::RecentVaults;
 
@@ -364,6 +365,44 @@ pub async fn read_file(
             format!("\"{path}\" is not in the vault"),
         )),
     }
+}
+
+/// Opens an indexed non-note file in its system application (issue #78).
+/// Resolving the path through the open vault keeps ignored paths and paths
+/// outside the vault from reaching the opener.
+#[tauri::command]
+pub async fn open_file(
+    app: tauri::AppHandle,
+    open: tauri::State<'_, OpenVault>,
+    path: String,
+) -> Result<()> {
+    let path = VaultPath::new(&path)?;
+    let full = {
+        let vault = open.0.lock().await;
+        let vault = opened(&vault)?;
+        if !contains_non_note_file(&vault.tree(), &path) {
+            return Err(CommandError::new(
+                "NotFound",
+                format!("\"{path}\" is not an indexed non-note file"),
+            ));
+        }
+        path.segments()
+            .fold(vault.storage().root().to_path_buf(), |full, segment| {
+                full.join(segment)
+            })
+    };
+    app.opener()
+        .open_path(full.to_string_lossy().into_owned(), None::<&str>)
+        .map_err(|error| CommandError::new("Storage", format!("\"{path}\": {error}")))
+}
+
+fn contains_non_note_file(node: &TreeNode, path: &VaultPath) -> bool {
+    if node.path == *path {
+        return node.kind == NodeKind::File;
+    }
+    node.children
+        .iter()
+        .any(|child| contains_non_note_file(child, path))
 }
 
 /// A [`rocky_core::LinkRewrite`] over the wire (issue #67): camelCase, with
