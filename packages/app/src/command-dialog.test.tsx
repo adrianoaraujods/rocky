@@ -2,7 +2,7 @@ import { cleanup, render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { CommandDialog } from "./command-dialog.tsx"
+import { CommandDialog, type CommandDialogEntry } from "./command-dialog.tsx"
 
 afterEach(cleanup)
 
@@ -14,7 +14,7 @@ const entries = [
 describe("CommandDialog", () => {
   it("filters by labels and keywords, then picks with the keyboard", async () => {
     const user = userEvent.setup()
-    const onPick = vi.fn()
+    const onPick = vi.fn<(entry: CommandDialogEntry) => void>()
     render(
       <CommandDialog
         open
@@ -22,7 +22,7 @@ describe("CommandDialog", () => {
         inputLabel="Filter commands"
         entries={entries}
         emptyMessage="No commands match"
-        onOpenChange={vi.fn()}
+        onOpenChange={vi.fn<(open: boolean) => void>()}
         onPick={onPick}
       />,
     )
@@ -37,7 +37,7 @@ describe("CommandDialog", () => {
 
   it("moves through entries with arrows and reports an empty result", async () => {
     const user = userEvent.setup()
-    const onPick = vi.fn()
+    const onPick = vi.fn<(entry: CommandDialogEntry) => void>()
     render(
       <CommandDialog
         open
@@ -45,7 +45,7 @@ describe("CommandDialog", () => {
         inputLabel="Filter commands"
         entries={entries}
         emptyMessage="No commands match"
-        onOpenChange={vi.fn()}
+        onOpenChange={vi.fn<(open: boolean) => void>()}
         onPick={onPick}
       />,
     )

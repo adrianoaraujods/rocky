@@ -152,6 +152,32 @@ export function VaultSidebar({
     setShowSettings(false)
   }, [onOpenNote])
 
+  /** Saves the browser vault as a zip, downloaded like any browser download. */
+  const exportVault = useCallback(
+    async (ref: VaultRef) => {
+      try {
+        const bytes = await client.exportVault?.()
+        if (!bytes) return
+        // A copy on a plain ArrayBuffer: a worker's bytes may be a view of
+        // shared or WASM memory, which `Blob` does not take.
+        const url = URL.createObjectURL(
+          new Blob([new Uint8Array(bytes)], { type: "application/zip" }),
+        )
+        const link = document.createElement("a")
+        link.href = url
+        link.download = `${vaultName(ref)}.zip`
+        document.body.append(link)
+        link.click()
+        link.remove()
+        URL.revokeObjectURL(url)
+        setError(undefined)
+      } catch (cause) {
+        setError(`The vault could not be exported: ${String(cause)}`)
+      }
+    },
+    [client],
+  )
+
   // Hands the actions to whoever asked for them while a vault is open.
   useEffect(() => {
     if (!actionsRef) return
@@ -170,7 +196,7 @@ export function VaultSidebar({
     return () => {
       actionsRef.current = undefined
     }
-  }, [actionsRef, vault, closeVault, client])
+  }, [actionsRef, vault, closeVault, client, exportVault])
 
   const refreshTree = useCallback(async () => {
     const tree = await client.tree()
@@ -246,29 +272,6 @@ export function VaultSidebar({
       setError(`${name} could not be moved: ${String(cause)}`)
     }
     await refreshTree()
-  }
-
-  /** Saves the browser vault as a zip, downloaded like any browser download. */
-  async function exportVault(ref: VaultRef) {
-    try {
-      const bytes = await client.exportVault?.()
-      if (!bytes) return
-      // A copy on a plain ArrayBuffer: a worker's bytes may be a view of
-      // shared or WASM memory, which `Blob` does not take.
-      const url = URL.createObjectURL(
-        new Blob([new Uint8Array(bytes)], { type: "application/zip" }),
-      )
-      const link = document.createElement("a")
-      link.href = url
-      link.download = `${vaultName(ref)}.zip`
-      document.body.append(link)
-      link.click()
-      link.remove()
-      URL.revokeObjectURL(url)
-      setError(undefined)
-    } catch (cause) {
-      setError(`The vault could not be exported: ${String(cause)}`)
-    }
   }
 
   async function openVault(ref: VaultRef) {

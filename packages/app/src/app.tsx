@@ -567,7 +567,7 @@ export function App({
       id: "insert-link",
       label: "Insert link",
       shortcut: "Ctrl+K",
-      disabled: !client || !focusedView.current,
+      disabled: !client,
     },
     { id: "back", label: "Back", disabled: trail.at < 1 },
     {
@@ -601,7 +601,7 @@ export function App({
     {
       id: "export-vault",
       label: "Export vault",
-      disabled: !sidebarActions.current?.exportVault,
+      disabled: !client?.exportVault,
     },
     { id: "switch-vault", label: "Switch vault", disabled: !client },
     { id: "toggle-theme", label: `Switch to ${nextTheme} theme` },
