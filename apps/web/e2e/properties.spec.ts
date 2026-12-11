@@ -1,55 +1,21 @@
 import type { Locator, Page } from "@playwright/test"
 
+import {
+  openBrowserVault,
+  readBrowserVault,
+  seedBrowserVault,
+} from "./browser-vault.ts"
 import { expect, test } from "./fixtures.ts"
 
 // The first compile loads the engine's WASM and fonts in a worker.
 test.setTimeout(120_000)
-
-const VAULT = "My vault"
-
-/** Puts files into the browser vault the app opens, as another tool would. */
-async function seedBrowserVault(
-  page: Page,
-  files: Record<string, string>,
-): Promise<void> {
-  await page.evaluate(
-    async ({ vaultName, seeded }) => {
-      const opfs = await navigator.storage.getDirectory()
-      const vaults = await opfs.getDirectoryHandle("vaults", { create: true })
-      const vault = await vaults.getDirectoryHandle(vaultName, {
-        create: true,
-      })
-      for (const [name, text] of Object.entries(seeded)) {
-        const file = await vault.getFileHandle(name, { create: true })
-        const writable = await file.createWritable()
-        await writable.write(text)
-        await writable.close()
-      }
-    },
-    { vaultName: VAULT, seeded: files },
-  )
-}
-
-/** The text of a file in the browser vault, as another tool would read it. */
-async function readBrowserVault(page: Page, name: string): Promise<string> {
-  return page.evaluate(
-    async ({ vaultName, file }) => {
-      const opfs = await navigator.storage.getDirectory()
-      const vaults = await opfs.getDirectoryHandle("vaults")
-      const vault = await vaults.getDirectoryHandle(vaultName)
-      const handle = await vault.getFileHandle(file)
-      return (await handle.getFile()).text()
-    },
-    { vaultName: VAULT, file: name },
-  )
-}
 
 async function openNote(
   page: Page,
   name: string,
   title = name,
 ): Promise<Locator> {
-  await page.getByRole("button", { name: "Open browser vault" }).click()
+  await openBrowserVault(page)
   await page
     .getByRole("navigation", { name: "Vault" })
     .getByRole("button", { name, exact: true })

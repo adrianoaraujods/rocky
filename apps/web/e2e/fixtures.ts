@@ -10,7 +10,13 @@
  *   vault fails with QuotaExceededError. A persistent profile gets the real
  *   quota. Each test gets its own directory, so tests stay isolated.
  */
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import {
@@ -35,7 +41,21 @@ export type Registry = {
 export const test = base.extend<{
   registry: Registry
   registryMode: "stub" | "live"
+  vault: void
 }>({
+  // Server journeys share one vault folder, so reset it between tests. OPFS
+  // needs no reset: the persistent context below is already per-test.
+  vault: [
+    async (_fixtures, use) => {
+      const vault = process.env.ROCKY_SERVER_E2E_VAULT
+      if (vault) {
+        rmSync(vault, { recursive: true, force: true })
+        mkdirSync(vault, { recursive: true })
+      }
+      await use()
+    },
+    { auto: true },
+  ],
   registryMode: ["stub", { option: true }],
   registry: [
     async ({ context, registryMode }, use) => {

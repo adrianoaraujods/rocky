@@ -37,6 +37,7 @@ test("Ctrl+O finds a note by name, title and alias and opens it", async ({
 
 test("Ctrl+P overrides Print and runs an app command", async ({ page }) => {
   await page.goto("/")
+  await openBrowserVault(page)
   await page.evaluate(() => {
     window.addEventListener("keydown", (event) => {
       if (event.key.toLowerCase() === "p" && event.ctrlKey) {

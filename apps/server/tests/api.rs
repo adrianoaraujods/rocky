@@ -306,6 +306,52 @@ async fn search_returns_matching_notes_with_context() {
 }
 
 #[tokio::test]
+async fn deletes_use_the_fallback_trash_and_restore_to_their_original_path() {
+    let mut server = Server::signed_in(&[("Projects/Ideas.typ", "= Ideas\n")]).await;
+
+    let deleted = server
+        .call("trash", json!({ "path": "Projects/Ideas.typ" }))
+        .await;
+    let listed = server.call("trashed", json!({})).await;
+
+    assert_eq!(deleted.status, StatusCode::OK);
+    assert_eq!(
+        listed.json(),
+        json!({
+            "system": false,
+            "entries": [{
+                "path": ".rocky/trash/Projects/Ideas.typ",
+                "original": "Projects/Ideas.typ",
+                "kind": "note"
+            }]
+        })
+    );
+    assert!(!server.vault.path().join("Projects/Ideas.typ").exists());
+    assert_eq!(
+        std::fs::read_to_string(server.vault.path().join(".rocky/trash/Projects/Ideas.typ"))
+            .unwrap(),
+        "= Ideas\n"
+    );
+
+    let restored = server
+        .call(
+            "restore",
+            json!({ "path": ".rocky/trash/Projects/Ideas.typ" }),
+        )
+        .await;
+
+    assert_eq!(restored.json(), "Projects/Ideas.typ");
+    assert_eq!(
+        std::fs::read_to_string(server.vault.path().join("Projects/Ideas.typ")).unwrap(),
+        "= Ideas\n"
+    );
+    assert_eq!(
+        server.call("trashed", json!({})).await.json()["entries"],
+        json!([])
+    );
+}
+
+#[tokio::test]
 async fn saved_notes_reach_the_vault_folder() {
     let mut server = Server::signed_in(&[("Ideas.typ", "= Ideas\n")]).await;
 
