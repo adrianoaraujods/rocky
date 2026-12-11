@@ -614,9 +614,15 @@ function TreeList({
   onDragEndNode,
   onDragOverFolder,
 }: TreeListProps) {
+  // A transport that can open files (desktop) shows them; the web keeps them
+  // in the core tree for links and embeds but hides them here (issue #78).
+  // Folders are never filtered, including those containing only files.
+  const visibleNodes = onOpenFile
+    ? nodes
+    : nodes.filter((node) => node.kind !== "file")
   return (
     <ul className="flex flex-col gap-0.5">
-      {nodes.map((node) => {
+      {visibleNodes.map((node) => {
         const name = displayName(node)
         const renaming =
           draft?.action === "rename" && draft.node.path === node.path
