@@ -1,0 +1,98 @@
+//! Seam 1 (spec #38, Testing Decisions): document types decide which files
+//! are notes (ADR-0027), through the `rocky-core` public API against the
+//! in-memory storage backend. Every test runs natively and on wasm32.
+
+mod support;
+
+use rocky_core::{
+    DocumentType, DocumentTypes, MemoryStorage, NameProblem, NodeKind, TreeNode, Vault, VaultPath,
+};
+use support::async_test;
+
+fn path(path: &str) -> VaultPath {
+    VaultPath::new(path).unwrap()
+}
+
+fn storage(files: &[(&str, &str)]) -> MemoryStorage {
+    MemoryStorage::with_files(files.iter().map(|(path, text)| (*path, text.as_bytes())))
+}
+
+fn find<'a>(node: &'a TreeNode, path: &VaultPath) -> &'a TreeNode {
+    fn maybe<'a>(node: &'a TreeNode, path: &VaultPath) -> Option<&'a TreeNode> {
+        if node.path == *path {
+            return Some(node);
+        }
+        node.children.iter().find_map(|child| maybe(child, path))
+    }
+
+    maybe(node, path).unwrap_or_else(|| panic!("missing tree node {path}"))
+}
+
+async_test! {
+    async fn every_indexed_file_records_its_document_type() {
+        let typst = DocumentType::typst();
+        let vault = Vault::open(storage(&[
+            ("Ideas.typ", "= Ideas"),
+            ("photo.png", "not really a png"),
+            (".typ", "a file named only by an extension"),
+        ]))
+        .await
+        .unwrap();
+
+        assert_eq!(vault.document_type(&path("Ideas.typ")), Some(&typst));
+        assert_eq!(vault.document_type(&path("photo.png")), None);
+        assert_eq!(vault.document_type(&path(".typ")), None);
+        assert_eq!(vault.document_type(&path("Missing.typ")), None);
+    }
+
+    async fn a_registered_note_type_drives_name_rules_creation_folder_notes_and_the_tree() {
+        let fake = DocumentType::new("fake");
+        let typst = DocumentType::typst();
+        let mut document_types = DocumentTypes::default();
+        document_types.register_note_type(fake.clone(), ".fake");
+        assert!(document_types.set_default_note_type(&fake));
+        let vault = Vault::open_with_document_types(
+            storage(&[
+                ("Projects/Projects.fake", "= Projects"),
+                ("Projects/Rocky.typ", "= Rocky"),
+                ("Other/Rocky.fake", "= The other Rocky"),
+                ("Plan#2.fake", "= Invalid name"),
+                ("Plain.fake", "= Plain"),
+            ]),
+            document_types,
+        );
+        let mut vault = vault.await.unwrap();
+
+        let projects = find(&vault.tree(), &path("Projects"));
+        assert_eq!(projects.folder_note, Some(path("Projects/Projects.fake")));
+        assert_eq!(projects.kind, NodeKind::Folder);
+        assert_eq!(
+            find(&vault.tree(), &path("Plan#2.fake")).name_problem,
+            Some(NameProblem::Forbidden('#'))
+        );
+        assert_eq!(
+            find(&vault.tree(), &path("Projects/Rocky.typ")).same_name,
+            [path("Other/Rocky.fake")]
+        );
+        assert_eq!(vault.document_type(&path("Projects/Projects.fake")), Some(&fake));
+        assert_eq!(vault.document_type(&path("Projects/Rocky.typ")), Some(&typst));
+
+        let created = vault.create_note(&path("Projects"), "Garden").await.unwrap();
+        assert_eq!(created, path("Projects/Garden.fake"));
+
+        let renamed = vault.rename(&path("Projects/Rocky.typ"), "Stone").await.unwrap();
+        assert_eq!(renamed, path("Projects/Stone.typ"));
+
+        let child = vault
+            .create_child_note(&path("Plain.fake"), "Child")
+            .await
+            .unwrap();
+        assert_eq!(child.parent, path("Plain/Plain.fake"));
+        assert_eq!(child.path, path("Plain/Child.fake"));
+        assert_eq!(
+            find(&vault.tree(), &path("Plain")).folder_note,
+            Some(path("Plain/Plain.fake"))
+        );
+        assert_eq!(vault.title(&child.parent).await.unwrap(), "Plain");
+    }
+}
