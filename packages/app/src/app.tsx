@@ -206,15 +206,14 @@ export function App({
   // while this refresh also picks up files added or edited in the vault.
   useEffect(() => {
     let current = true
-    if (!client || !settings) {
-      setSnippets([])
-      return
-    }
+    if (!client || !settings) return
     void client.listSnippets().then(
       (read) => current && setSnippets(read),
       (cause: unknown) => {
         if (current)
-          setNotice(`The vault's CSS snippets could not be read: ${String(cause)}`)
+          setNotice(
+            `The vault's CSS snippets could not be read: ${String(cause)}`,
+          )
       },
     )
     return () => {

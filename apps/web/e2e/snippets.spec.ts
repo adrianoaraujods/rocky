@@ -22,18 +22,24 @@ test("CSS snippets toggle live and cssclasses follow the visible note", async ({
     "Plain.typ": "= Plain\n",
   })
   await openBrowserVault(page)
-  await sidebar(page).getByRole("button", { name: "Ideas", exact: true }).click()
+  await sidebar(page)
+    .getByRole("button", { name: "Ideas", exact: true })
+    .click()
   const ideas = page.getByRole("article", { name: "Ideas" })
   await expect(ideas).toHaveClass(/research/)
   await expect(ideas).toHaveClass(/wide/)
 
   // Classes belong to the note view, not to the app or the next note shown.
-  await sidebar(page).getByRole("button", { name: "Plain", exact: true }).click()
+  await sidebar(page)
+    .getByRole("button", { name: "Plain", exact: true })
+    .click()
   const plain = page.getByRole("article", { name: "Plain" })
   await expect(plain).not.toHaveClass(/research/)
   await expect(plain).not.toHaveClass(/wide/)
 
-  await sidebar(page).getByRole("button", { name: "Workspace settings" }).click()
+  await sidebar(page)
+    .getByRole("button", { name: "Workspace settings" })
+    .click()
   const settings = page.getByRole("dialog", { name: "Workspace settings" })
   const toggle = settings.getByLabel("accent.css")
   await expect(toggle).not.toBeChecked()
@@ -66,10 +72,14 @@ test("CSS snippets toggle live and cssclasses follow the visible note", async ({
     .toMatchObject({ snippets: ["accent.css"] })
 
   await page.keyboard.press("Escape")
-  await sidebar(page).getByRole("button", { name: "Ideas", exact: true }).click()
+  await sidebar(page)
+    .getByRole("button", { name: "Ideas", exact: true })
+    .click()
   await expect(ideas).toHaveCSS("outline-width", "5px")
 
-  await sidebar(page).getByRole("button", { name: "Workspace settings" }).click()
+  await sidebar(page)
+    .getByRole("button", { name: "Workspace settings" })
+    .click()
   await toggle.uncheck()
   await expect(injected).toHaveCount(0)
   await expect(page.locator("body")).toHaveCSS(
@@ -80,7 +90,9 @@ test("CSS snippets toggle live and cssclasses follow the visible note", async ({
   await page.keyboard.press("Escape")
   await page.reload()
   await openBrowserVault(page)
-  await expect(page.locator('style[data-rocky-snippet="accent.css"]')).toBeAttached()
+  await expect(
+    page.locator('style[data-rocky-snippet="accent.css"]'),
+  ).toBeAttached()
   await expect(page.locator("body")).toHaveCSS(
     "background-color",
     "rgb(255, 0, 0)",

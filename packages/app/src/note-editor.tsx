@@ -174,6 +174,7 @@ export function NoteEditor({
   // The editor opens once the engine is configured, so its first compile is
   // already in the right theme and is the only one.
   const [configured, setConfigured] = useState(false)
+  const configuredStyle = useRef<string | undefined>(undefined)
   const header = useProperties(properties, view)
   const displayTitle = header.read?.title ?? title
   const noteClasses = cssClasses(header.read)
@@ -190,6 +191,9 @@ export function NoteEditor({
     const element = note.current
     if (!element) return
     let current = true
+    const style = `${styleKey ?? ""}\0${noteClassKey}`
+    const recompile = configuredStyle.current === style
+    configuredStyle.current = style
     engine
       .configure({
         theme: frameTheme(element, theme === "dark" ? darkTheme : lightTheme),
@@ -197,7 +201,7 @@ export function NoteEditor({
       })
       .then(() => {
         if (!current) return
-        if (!view.current) return setConfigured(true)
+        if (!view.current || !recompile) return setConfigured(true)
         for (const editor of [view.current, preview.current])
           editor?.dispatch({ effects: recompileEffect.of(null) })
       })

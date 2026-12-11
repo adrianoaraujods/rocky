@@ -155,7 +155,9 @@ function SnippetToggles({
 }) {
   return (
     <fieldset className="flex flex-col gap-1">
-      <legend className="text-muted-foreground pb-1 text-xs">CSS snippets</legend>
+      <legend className="text-muted-foreground pb-1 text-xs">
+        CSS snippets
+      </legend>
       {snippets.length === 0 ? (
         <p className="text-muted-foreground text-xs">
           Add CSS files to .rocky/snippets/ to style this vault.

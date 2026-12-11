@@ -11,7 +11,13 @@ import type {
   WorkspaceSettings,
 } from "@rocky/client"
 import type { Engine } from "@rocky/engine"
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react"
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, describe, expect, it } from "vitest"
 
@@ -121,7 +127,9 @@ async function openVault(user: ReturnType<typeof userEvent.setup>) {
 
 afterEach(() => {
   cleanup()
-  document.head.querySelectorAll("[data-app-styles]").forEach((el) => el.remove())
+  document.head
+    .querySelectorAll("[data-app-styles]")
+    .forEach((el) => el.remove())
 })
 
 describe("vault CSS snippets and note classes", () => {
