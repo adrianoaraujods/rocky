@@ -45,7 +45,7 @@ export function useVaultSidebar({
   onSettingsChanged,
 }: VaultSidebarProps) {
   const [vault, setVault] = useState<{ ref: VaultRef; tree: TreeNode }>()
-  const [settings, setSettings] = useState<WorkspaceSettings>()
+  const [vaultSettings, setVaultSettings] = useState<WorkspaceSettings>()
   const [error, setError] = useState<string>()
   const [draft, setDraft] = useState<Draft>()
   const [showTrash, setShowTrash] = useState(false)
@@ -62,7 +62,7 @@ export function useVaultSidebar({
     // one, and closes its tabs: they belong to the vault going away.
     onOpenNote(undefined)
     setVault(undefined)
-    setSettings(undefined)
+    setVaultSettings(undefined)
     setDraft(undefined)
     setShowTrash(false)
     setError(undefined)
@@ -219,7 +219,7 @@ export function useVaultSidebar({
       // background.
       const settings = await client.readSettings().catch(() => undefined)
       if (settings) {
-        setSettings(settings)
+        setVaultSettings(settings)
         onSettingsChanged?.(settings)
       }
       setVault({ ref, tree: opened })
@@ -231,7 +231,7 @@ export function useVaultSidebar({
 
   /** Applies saved settings to the editor and refreshes name warnings. */
   async function settingsSaved(settings: WorkspaceSettings) {
-    setSettings(settings)
+    setVaultSettings(settings)
     onSettingsChanged?.(settings)
     const tree = await client.tree()
     setVault((open) => open && { ...open, tree })
@@ -253,7 +253,7 @@ export function useVaultSidebar({
     const documentType = documentTypeAt(BUILT_IN_PLUGINS, node.path)
     if (
       documentType &&
-      pluginEnabled(settings?.enabledPlugins, documentType.pluginId) &&
+      pluginEnabled(vaultSettings?.enabledPlugins, documentType.pluginId) &&
       onOpenPluginFile
     ) {
       onOpenPluginFile(
@@ -324,7 +324,7 @@ export function useVaultSidebar({
 
   return {
     vault,
-    settings,
+    settings: vaultSettings,
     error,
     setError,
     draft,

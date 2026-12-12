@@ -151,6 +151,7 @@ function PluginToggles({
               type="checkbox"
               role="switch"
               aria-label={plugin.name}
+              aria-checked={on}
               checked={on}
               disabled={!compatible}
               onChange={(event) =>

@@ -19,19 +19,23 @@ export function ImageTab({
   file: OpenedPluginFile
   readFile: (path: string) => Promise<Uint8Array | null>
 }) {
-  const [url, setUrl] = useState<string>()
-  const [error, setError] = useState<string>()
+  const [result, setResult] = useState<{
+    path: string
+    url?: string
+    error?: string
+  }>()
 
   useEffect(() => {
     let current = true
     let objectUrl: string | undefined
-    setUrl(undefined)
-    setError(undefined)
     void readFile(file.path).then(
       (bytes) => {
         if (!current) return
         if (!bytes) {
-          setError(`${file.name} is no longer in the vault.`)
+          setResult({
+            path: file.path,
+            error: `${file.name} is no longer in the vault.`,
+          })
           return
         }
         const extension = file.path
@@ -41,10 +45,15 @@ export function ImageTab({
           type: MIME_TYPES[extension] ?? "application/octet-stream",
         })
         objectUrl = URL.createObjectURL(blob)
-        setUrl(objectUrl)
+        setResult({ path: file.path, url: objectUrl })
       },
       (cause: unknown) => {
-        if (current) setError(`The image could not be read: ${String(cause)}`)
+        if (current) {
+          setResult({
+            path: file.path,
+            error: `The image could not be read: ${String(cause)}`,
+          })
+        }
       },
     )
     return () => {
@@ -53,18 +62,23 @@ export function ImageTab({
     }
   }, [file.path, file.name, readFile])
 
+  // A result from the previously-open file must not flash while this file's
+  // bytes load; keying the result by path resets the view without an extra
+  // synchronous state update in the effect.
+  const displayed = result?.path === file.path ? result : undefined
+
   return (
     <div className="flex size-full items-center justify-center overflow-auto p-4">
-      {url ? (
+      {displayed?.url ? (
         <img
-          src={url}
+          src={displayed.url}
           alt={file.name}
           className="max-h-full max-w-full object-contain"
         />
       ) : (
-        error && (
+        displayed?.error && (
           <p role="alert" className="text-destructive text-sm">
-            {error}
+            {displayed.error}
           </p>
         )
       )}

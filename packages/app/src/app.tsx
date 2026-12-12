@@ -539,7 +539,7 @@ export function App({
     if (!client) return
     const tab = layoutRef.current.main.panels
       .find((panel) => panel.id === panelId)
-      ?.tabs.find((open) => open.id === tabId)
+      ?.tabs.find((candidate) => candidate.id === tabId)
     if (tab?.content.type === "plugin-file") {
       dispatch({ type: "activateTab", panelId, tabId })
       return

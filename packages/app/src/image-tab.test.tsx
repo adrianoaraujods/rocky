@@ -6,9 +6,13 @@ import { ImageTab } from "./image-tab.tsx"
 afterEach(cleanup)
 
 it("shows the indexed image bytes in an image tab and releases their URL", async () => {
-  URL.createObjectURL = vi.fn().mockReturnValue("blob:rocky-image")
-  URL.revokeObjectURL = vi.fn()
-  const readFile = vi.fn().mockResolvedValue(new Uint8Array([1, 2, 3]))
+  URL.createObjectURL = vi
+    .fn<typeof URL.createObjectURL>()
+    .mockReturnValue("blob:rocky-image")
+  URL.revokeObjectURL = vi.fn<typeof URL.revokeObjectURL>()
+  const readFile = vi
+    .fn<(path: string) => Promise<Uint8Array>>()
+    .mockResolvedValue(new Uint8Array([1, 2, 3]))
   const file = { path: "Assets/photo.png", name: "photo.png" }
   const view = render(<ImageTab file={file} readFile={readFile} />)
 

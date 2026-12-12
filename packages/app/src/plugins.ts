@@ -182,9 +182,9 @@ export function validatePluginManifest(
   if (!Array.isArray(contributes.documentTypes)) {
     problem(source, "contributes.documentTypes", "must be an array")
   }
-  const documentTypes = contributes.documentTypes.map((input, index) => {
+  const documentTypes = contributes.documentTypes.map((contribution, index) => {
     const path = `contributes.documentTypes[${index}]`
-    const documentType = object(input, source, path, DOCUMENT_TYPE_KEYS)
+    const documentType = object(contribution, source, path, DOCUMENT_TYPE_KEYS)
     const documentId = string(documentType.id, source, `${path}.id`, true)
     const documentName = string(documentType.name, source, `${path}.name`)
     const extensions = strings(
