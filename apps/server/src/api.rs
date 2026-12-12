@@ -216,7 +216,8 @@ struct ResolveLink {
     target: String,
 }
 
-/// What a `rocky:` link written in the note `from` points at (ADR-0021).
+/// What a link written in the note `from` with destination `target` points
+/// at (ADR-0021, ADR-0030).
 async fn resolve_link(
     Extract(state): Extract<State>,
     Json(args): Json<ResolveLink>,

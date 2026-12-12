@@ -9,9 +9,9 @@ test("the backlinks tool lists the notes linking to the focused note, and opens 
 }) => {
   await page.goto("/")
   await seedBrowserVault(page, {
-    "Home.typ": '#link("rocky:Ideas")[to ideas]\n',
+    "Home.typ": '#link("Ideas")[to ideas]\n',
     "Ideas.typ": "= Ideas\n\nSome ideas.\n",
-    "Plan.typ": '#link("rocky:Ideas")[to ideas]\n',
+    "Plan.typ": '#link("Ideas")[to ideas]\n',
   })
   await openBrowserVault(page)
   await sidebar(page)

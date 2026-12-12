@@ -29,7 +29,7 @@ export type VaultNoteProps = {
   /** Receives a function that saves pending edits now. */
   saveRef?: RefObject<(() => Promise<void>) | undefined>
   /**
-   * Follows a `rocky:` link clicked in a frame of the note. `beside` is true
+   * Follows a vault link clicked in a frame of the note. `beside` is true
    * when the click held Ctrl (Cmd on macOS), asking for a panel beside this
    * one (#66).
    */
@@ -75,8 +75,8 @@ export function VaultNote({
       return r.status === "resolved" ? client.readNote(r.path) : null
     },
   }
-  // Completions inside `rocky:` strings (issue #63): note names while a name is
-  // typed, the note's headings once the target carries a `#`.
+  // Completions inside link destinations (issue #63): note names while a
+  // name is typed, the note's headings once the target carries a `#`.
   const completions = useCallback<RockyCompletionSource>(
     async (target) => {
       const hash = target.indexOf("#")
@@ -140,7 +140,7 @@ export function VaultNote({
 }
 
 /** Gathers every note's name in the vault tree, folder notes included, so the
- * completions inside `rocky:` strings can offer them (issue #63). */
+ * completions inside link destinations can offer them (issue #63). */
 function collectNoteNames(node: TreeNode, names: Set<string>): void {
   if (node.kind === "note" && node.path) names.add(noteNameOf(node.path))
   if (node.folderNote) names.add(noteNameOf(node.folderNote))

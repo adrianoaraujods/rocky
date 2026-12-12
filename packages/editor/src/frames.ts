@@ -226,7 +226,7 @@ export class TypstWidget extends WidgetType {
     container.style.setProperty("--render-h", `${this.size.height}px`)
     container.style.height = `${this.size.height}px`
     container.innerHTML = this.frame.svg
-    // Rocky: `rocky:` link chips, marked with what their targets resolve to.
+    // Rocky: vault link chips, marked with what their targets resolve to.
     markChips(container, view.state.facet(rockyLinksFacet))
 
     // Rocky: whether the last pointer down on this frame was a finger. A tap
@@ -251,7 +251,7 @@ export class TypstWidget extends WidgetType {
     })
 
     // Rocky: clicking a chip follows its link in the app; the browser never
-    // sees a `rocky:` URL. A click that also holds Ctrl or Cmd opens the
+    // sees the vault's URL. A click that also holds Ctrl or Cmd opens the
     // target beside the current panel (#66).
     container.addEventListener("click", (event) => {
       const chip = chipOf(event)

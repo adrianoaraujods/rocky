@@ -109,9 +109,9 @@ describe("link picker", () => {
     const view = editor([linkPicker(host)])
     pressCtrlK(view)
 
-    host.requests[0]?.insert('#link("rocky:Ideas")[Ideas]')
+    host.requests[0]?.insert('#link("Ideas")[Ideas]')
 
-    expect(view.state.doc.toString()).toBe('#link("rocky:Ideas")[Ideas]')
+    expect(view.state.doc.toString()).toBe('#link("Ideas")[Ideas]')
   })
 
   it("typing [[ opens the picker only when the setting enables it", () => {
@@ -145,9 +145,9 @@ describe("link picker", () => {
     expect(handled).toBe(true)
     expect(host.requests).toHaveLength(1)
 
-    host.requests[0]?.insert('#link("rocky:Ideas")[Ideas]')
+    host.requests[0]?.insert('#link("Ideas")[Ideas]')
     // The pair went out with the link: no stray "]" is left behind.
-    expect(view.state.doc.toString()).toBe('#link("rocky:Ideas")[Ideas]')
+    expect(view.state.doc.toString()).toBe('#link("Ideas")[Ideas]')
   })
 
   it("Ctrl+K works whether or not the [[ setting is on", () => {

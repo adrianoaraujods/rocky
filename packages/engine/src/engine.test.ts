@@ -96,27 +96,36 @@ describe("compile", () => {
   })
 })
 
-describe("rocky: links", () => {
-  it("draws rocky: links as chips that keep their target, other links as they are", async () => {
+describe("vault links", () => {
+  it("draws scheme-less links as chips that keep their target, links with a URL scheme as they are", async () => {
     const text = [
-      '#link("rocky:Work/Ideas#intro")[Ideas]',
+      '#link("Work/Ideas#intro")[Ideas]',
       "",
       '#link("https://typst.app")[Typst]',
+      "",
+      '#link("rocky:Ideas")[the retired scheme]',
       "",
     ].join("\n")
     const result = await engine().compile({ path: "l.typ", text, width: 600 })
 
-    const rocky = frameOf(
+    const chip = frameOf(text, result, '#link("Work/Ideas#intro")[Ideas]')
+    const web = frameOf(text, result, '#link("https://typst.app")[Typst]')
+    const retired = frameOf(
       text,
       result,
-      '#link("rocky:Work/Ideas#intro")[Ideas]',
+      '#link("rocky:Ideas")[the retired scheme]',
     )
-    const web = frameOf(text, result, '#link("https://typst.app")[Typst]')
-    expect(rocky.svg).toContain('href="rocky:Work/Ideas#intro"')
+    expect(chip.svg).toContain('href="Work/Ideas#intro"')
     expect(web.svg).toContain('href="https://typst.app"')
-    // The chip is a translucent fill (an 8-digit hex colour) behind the text.
-    expect(rocky.svg).toMatch(/<path fill="#[0-9a-f]{6}[0-9a-f]{2}" fill-rule/)
+    expect(retired.svg).toContain('href="rocky:Ideas"')
+    // The chip is a translucent fill (an 8-digit hex colour) behind the
+    // text; links with a URL scheme — including the retired `rocky:` scheme
+    // (ADR-0030) — stay ordinary links.
+    expect(chip.svg).toMatch(/<path fill="#[0-9a-f]{6}[0-9a-f]{2}" fill-rule/)
     expect(web.svg).not.toMatch(
+      /<path fill="#[0-9a-f]{6}[0-9a-f]{2}" fill-rule/,
+    )
+    expect(retired.svg).not.toMatch(
       /<path fill="#[0-9a-f]{6}[0-9a-f]{2}" fill-rule/,
     )
     expect(result.diagnostics).toEqual([])

@@ -261,7 +261,7 @@ export function App({
     const target = await current.linkTarget(from, path)
     const name = path.slice(path.lastIndexOf("/") + 1)
     const text = selection || fallbackLinkText(name)
-    return `#link("rocky:${target}${fragment}")[${text}]`
+    return `#link("${target}${fragment}")[${text}]`
   }
 
   const [picker, setPicker] = useState<{
@@ -547,7 +547,7 @@ export function App({
   }
 
   /**
-   * Follows a clicked `rocky:` link: opens it, or lists its candidates.
+   * Follows a clicked vault link: opens it, or lists its candidates.
    * `beside` (a Ctrl+click) opens it in a panel beside the current one;
    * when it is already open, that panel is focused instead.
    */

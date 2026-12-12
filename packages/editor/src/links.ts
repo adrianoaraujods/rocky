@@ -1,18 +1,28 @@
-// Rocky: link chips (ADR-0021). The engine's prelude draws every `rocky:`
-// link as a chip, and the frame's SVG keeps it as an `<a href="rocky:…">`.
-// Here the editor marks each chip with what its target resolves to, and hands
-// clicks on it to the host, which opens the target.
+// Rocky: link chips (ADR-0021, scheme-less per ADR-0030). The engine's
+// prelude draws every vault link — a `#link` whose destination has no URL
+// scheme — as a chip, and the frame's SVG keeps it as an `<a href="…">`.
+// Here the editor marks each chip with what its target resolves to, and
+// hands clicks on it to the host, which opens the target.
 
 import { type Extension, Facet } from "@codemirror/state"
 
-const SCHEME = "rocky:"
+/**
+ * Whether a link destination names something outside the vault: it begins
+ * with a URL scheme — a letter, then letters, digits, `+`, `-` or `.`, then
+ * `:` (the grammar of RFC 3986). `https:`, `mailto:` and the retired
+ * `rocky:` scheme are external; a bare name, a path and a `#heading`
+ * fragment are not.
+ */
+export function hasUrlScheme(dest: string): boolean {
+  return /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(dest)
+}
 
 /** What a chip's target resolves to, as the editor shows it. */
 export type LinkChipState = "resolved" | "missing" | "ambiguous"
 
-/** How the host resolves and follows `rocky:` links in frames. */
+/** How the host resolves and follows vault links in frames. */
 export type RockyLinks = {
-  /** The state of a link to `target` (the text after `rocky:`). */
+  /** The state of a link to `target` (the destination string). */
   resolve(target: string): Promise<LinkChipState>
   /**
    * The user clicked a chip linking to `target`. `chip` is its element, to
@@ -48,7 +58,7 @@ export const rockyLinksFacet = Facet.define<RockyLinks, RockyLinks | null>({
 })
 
 /**
- * Marks the `rocky:` link chips in frames resolved, missing or ambiguous, and
+ * Marks the vault link chips in frames resolved, missing or ambiguous, and
  * follows them on click. Without it, chips show as resolved and a click does
  * nothing.
  */
@@ -56,24 +66,26 @@ export function rockyLinks(links: RockyLinks): Extension {
   return rockyLinksFacet.of(links)
 }
 
-/** The `rocky:` chip `event` happened on, if any. */
+/** The vault-link chip `event` happened on, if any. */
 export function chipOf(event: Event): Element | null {
   const chip = (event.target as Element | null)?.closest?.("a[href]")
-  return chip?.getAttribute("href")?.startsWith(SCHEME) ? chip : null
+  const href = chip?.getAttribute("href")
+  return chip != null && href != null && !hasUrlScheme(href) ? chip : null
 }
 
-/** The target of a chip found by `chipOf`. */
+/** The target of a chip found by `chipOf`: its whole href. */
 export function chipTarget(chip: Element): string {
-  return (chip.getAttribute("href") ?? "").slice(SCHEME.length)
+  return chip.getAttribute("href") ?? ""
 }
 
 /**
- * Names each `rocky:` chip in a frame's DOM after its target, and marks it
+ * Names each vault-link chip in a frame's DOM after its target, and marks it
  * with its state once `links` resolves it (`data-link-state`).
  */
 export function markChips(container: Element, links: RockyLinks | null): void {
-  for (const chip of container.querySelectorAll(`a[href^="${SCHEME}"]`)) {
+  for (const chip of container.querySelectorAll("a[href]")) {
     const target = chipTarget(chip)
+    if (hasUrlScheme(target)) continue
     chip.classList.add("rocky-link")
     chip.setAttribute("role", "link")
     chip.setAttribute("aria-label", target)

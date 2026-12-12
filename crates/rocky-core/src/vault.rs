@@ -32,8 +32,8 @@ pub struct LinkRewrite {
     /// The note holding the link, at its path after the operation.
     pub note: VaultPath,
     /// The byte range of the target inside the note's text, as
-    /// `extract_links` reports it: inside the string literal, after
-    /// `rocky:`.
+    /// `extract_links` reports it: the whole string literal inside the
+    /// quotes.
     pub range: Range<usize>,
     /// The link's target as written now, unescaped.
     pub old_target: String,
@@ -1041,7 +1041,7 @@ impl<S: Storage> Vault<S> {
         self.write_properties(path, &properties).await
     }
 
-    /// The `rocky:` links in the note at `path`, in source order.
+    /// The vault links in the note at `path`, in source order.
     pub async fn links(&self, path: &VaultPath) -> Result<Vec<Link>> {
         Ok(extract_links(&self.read_note(path).await?))
     }
@@ -1076,7 +1076,7 @@ impl<S: Storage> Vault<S> {
     }
 
     /// The notes that link to the note at `path`, each by its path and sorted
-    /// (issue #65): every note whose text carries a `rocky:` link that
+    /// (issue #65): every note whose text carries a link that
     /// resolves to `path` (ADR-0021), however the target is written — a name,
     /// a path, or one with a `#heading` fragment. A link that resolves to
     /// several notes or to nothing points at none of them, a note that links
@@ -1218,8 +1218,8 @@ impl<S> Vault<S> {
     }
 
     /// What the link `target`, written in the note at `from`, points at
-    /// (ADR-0021). The target is the text after `rocky:`, in one of four
-    /// forms:
+    /// (ADR-0021, ADR-0030). The target is the destination string, in one of
+    /// four forms:
     ///
     /// - a bare note name (`Ideas`), matching note names and aliases, and
     ///   the names of other files (`report.pdf`);

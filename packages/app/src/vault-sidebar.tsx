@@ -237,7 +237,7 @@ export function VaultSidebar(props: VaultSidebarProps) {
                 <ul className="max-h-40 list-disc overflow-y-auto pl-5">
                   {pending.rewrites.map((rewrite, index) => (
                     <li key={index}>
-                      {`${noteName(rewrite.note)}: rocky:${rewrite.oldTarget} → rocky:${rewrite.newTarget}`}
+                      {`${noteName(rewrite.note)}: ${rewrite.oldTarget} → ${rewrite.newTarget}`}
                     </li>
                   ))}
                 </ul>

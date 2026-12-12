@@ -1,6 +1,7 @@
 /**
- * Completions inside `rocky:` strings (issue #63): note names while a name is
- * typed, and the note's headings once the target carries a `#`.
+ * Completions inside `link("…")` destinations (issue #63, scheme-less per
+ * ADR-0030): note names while a name is typed, and the note's headings once
+ * the target carries a `#`.
  */
 import type { Page } from "@playwright/test"
 
@@ -20,7 +21,7 @@ function completions(page: Page) {
   return page.locator(".cm-tooltip-autocomplete")
 }
 
-test("typing a note name inside a rocky: string completes it", async ({
+test("typing a note name inside a link destination completes it", async ({
   page,
 }) => {
   await page.goto("/")
@@ -35,7 +36,7 @@ test("typing a note name inside a rocky: string completes it", async ({
   await source.focus()
   await page.keyboard.press("ControlOrMeta+End")
   // The quote closes itself, so the string is typed inside a pair.
-  await page.keyboard.type('#link("rocky:Ide')
+  await page.keyboard.type('#link("Ide')
 
   // The note name is offered while it is typed (#63). Enter accepts the
   // highlighted option — but CodeMirror ignores keystrokes for its first
@@ -47,10 +48,10 @@ test("typing a note name inside a rocky: string completes it", async ({
   // The chosen name is inserted; the autosave writes it to the vault.
   await expect
     .poll(() => readBrowserVault(page, "Home.typ"))
-    .toContain('#link("rocky:Ideas")')
+    .toContain('#link("Ideas")')
 })
 
-test("typing # inside a rocky: string offers the note's headings", async ({
+test("typing # inside a link destination offers the note's headings", async ({
   page,
 }) => {
   await page.goto("/")
@@ -64,7 +65,7 @@ test("typing # inside a rocky: string offers the note's headings", async ({
   const source = page.getByRole("textbox", { name: "Home source" })
   await source.focus()
   await page.keyboard.press("ControlOrMeta+End")
-  await page.keyboard.type('#link("rocky:Ideas#De')
+  await page.keyboard.type('#link("Ideas#De')
 
   // The offer switches to the note's headings once the target carries a `#`
   // (#63): filtered here to the one matching what is typed.
@@ -77,5 +78,5 @@ test("typing # inside a rocky: string offers the note's headings", async ({
   // The heading's text is inserted; the autosave writes it to the vault.
   await expect
     .poll(() => readBrowserVault(page, "Home.typ"))
-    .toContain('#link("rocky:Ideas#Details")')
+    .toContain('#link("Ideas#Details")')
 })
