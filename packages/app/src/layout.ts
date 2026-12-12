@@ -641,7 +641,22 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
         from.tab.content.type === "tool" &&
         from.tab.content.permanent
       ) {
-        return state
+        const toolId = from.tab.content.toolId
+        if ((toolId !== "files" && toolId !== "search") || action.beside) {
+          return state
+        }
+        const tab = newExtraToolTab(toolId)
+        const tabs = [...to.panel.tabs]
+        const wanted = action.toIndex ?? tabs.length
+        tabs.splice(Math.max(0, Math.min(wanted, tabs.length)), 0, tab)
+        return {
+          ...replacePanel(state, {
+            ...to.panel,
+            tabs,
+            activeTabId: tab.id,
+          }),
+          focusedPanelId: to.panel.id,
+        }
       }
 
       const fromIndex = from.panel.tabs.findIndex(
