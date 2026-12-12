@@ -35,6 +35,14 @@ function noteAt(state: LayoutState, tabIndex: number): OpenedNote {
   return content.note
 }
 
+/** Panel 1 holds A and B; a split panel 2 holds C and is focused. */
+function splitState(): LayoutState {
+  let state = open(initialLayout(), note("A.typ"))
+  state = open(state, note("B.typ"))
+  state = layout(state, { type: "splitPanel" })
+  return open(state, note("C.typ"))
+}
+
 describe("layout state", () => {
   it("starts with one panel showing the sample note and the sidebar open", () => {
     const state = initialLayout()
@@ -294,14 +302,6 @@ describe("layout state", () => {
   })
 
   describe("moving tabs between panels and splits", () => {
-    /** Panel 1 holds A and B; a split panel 2 holds C and is focused. */
-    function splitState(): LayoutState {
-      let state = open(initialLayout(), note("A.typ"))
-      state = open(state, note("B.typ"))
-      state = layout(state, { type: "splitPanel" })
-      return open(state, note("C.typ"))
-    }
-
     it("a tab dropped on another panel's strip moves there at the drop position", () => {
       let state = splitState()
       const second = state.main.panels[1]

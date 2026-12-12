@@ -5,7 +5,13 @@ import type {
   VaultRef,
   WorkspaceSettings,
 } from "@rocky/client"
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react"
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, describe, expect, it } from "vitest"
 
@@ -312,17 +318,17 @@ function found(container: HTMLElement, selector: string): HTMLElement {
   return element
 }
 
-describe("dragging tabs between panels", () => {
-  /** Opens Ideas and Plan in the first panel, splits, and opens Work there. */
-  async function twoPanels(user: ReturnType<typeof userEvent.setup>) {
-    render(<App client={fakeClient()} pickVault={picks()} />)
-    await openVault(user)
-    await user.click(screen.getByRole("button", { name: "Ideas" }))
-    await user.click(screen.getByRole("button", { name: "Plan" }))
-    await user.click(screen.getByRole("button", { name: "Split panel" }))
-    await user.click(screen.getByRole("button", { name: "Work" }))
-  }
+/** Opens Ideas and Plan in the first panel, splits, and opens Work there. */
+async function twoPanels(user: ReturnType<typeof userEvent.setup>) {
+  render(<App client={fakeClient()} pickVault={picks()} />)
+  await openVault(user)
+  await user.click(screen.getByRole("button", { name: "Ideas" }))
+  await user.click(screen.getByRole("button", { name: "Plan" }))
+  await user.click(screen.getByRole("button", { name: "Split panel" }))
+  await user.click(screen.getByRole("button", { name: "Work" }))
+}
 
+describe("dragging tabs between panels", () => {
   it("dragging a tab onto another panel's strip moves it there at the drop position", async () => {
     const user = userEvent.setup()
     await twoPanels(user)
@@ -335,7 +341,7 @@ describe("dragging tabs between panels", () => {
     // The split panel's strip holds Work; dropping before it lands Ideas
     // there, ahead of Work.
     const work = found(panels()[1], '[data-tab-id="Work.typ"]')
-    work.getBoundingClientRect = () => ({ left: 100, width: 50 } as DOMRect)
+    work.getBoundingClientRect = () => ({ left: 100, width: 50 }) as DOMRect
     fireEvent.dragOver(strip(panels()[1]), {
       dataTransfer: transfer,
       clientX: 50,

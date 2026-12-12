@@ -132,6 +132,9 @@ export function PanelView({
           role="tablist"
           aria-label={`Tabs of panel ${index + 1}`}
           className="flex min-w-0 items-center overflow-x-auto"
+          // Focusable so the a11y rules accept its drag handlers; out of the
+          // tab order, as the panel's section is.
+          tabIndex={-1}
           // A dragged tab dropped on the strip joins it at the drop
           // position (issue #83).
           onDragOver={(event) => {
