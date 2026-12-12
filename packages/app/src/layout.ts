@@ -135,12 +135,13 @@ export function noteOf(tab: Tab): OpenedNote | undefined {
 
 /** The title shown on a note or tool tab. */
 export function tabTitle(tab: Tab): string {
-  if (tab.content.type === "note") {
-    return tab.content.note.name || SAMPLE_TAB_TITLE
+  const { content } = tab
+  if (content.type === "note") {
+    return content.note.name || SAMPLE_TAB_TITLE
   }
   return (
-    SIDEBAR_TOOLS.find((tool) => tool.id === tab.content.toolId)?.label ??
-    tab.content.toolId
+    SIDEBAR_TOOLS.find((tool) => tool.id === content.toolId)?.label ??
+    content.toolId
   )
 }
 
@@ -340,7 +341,7 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
               ...tab,
               id: renamed.path,
               content: {
-                type: "note",
+                type: "note" as const,
                 note: renamed.descendant
                   ? tab.content.note
                   : {
