@@ -212,17 +212,18 @@ export function useVaultSidebar({
         await client.writeNote("Welcome.typ", sampleNote)
         opened = await client.tree()
       }
+      // Settings decide which files have plugin views. Apply them before the
+      // tree becomes interactive so an Image-disabled vault never opens an
+      // image tab while its settings are still arriving. A settings read
+      // failure stays non-fatal, as it was when this read happened in the
+      // background.
+      const settings = await client.readSettings().catch(() => undefined)
+      if (settings) {
+        setSettings(settings)
+        onSettingsChanged?.(settings)
+      }
       setVault({ ref, tree: opened })
       setError(undefined)
-      // The vault's settings decide how the editor behaves (the `[[` picker
-      // habit above all); hand them on so the editor follows this vault.
-      void client.readSettings().then(
-        (settings) => {
-          setSettings(settings)
-          onSettingsChanged?.(settings)
-        },
-        () => {},
-      )
     } catch (cause) {
       setError(`The vault could not be opened: ${String(cause)}`)
     }

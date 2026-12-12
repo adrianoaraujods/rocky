@@ -531,6 +531,33 @@ describe("Non-note files in the tree (issue #78)", () => {
     expect(screen.queryByRole("tab", { name: "photo.png" })).toBeNull()
   })
 
+  it("waits for vault settings before allowing an image to open", async () => {
+    const opened: string[] = []
+    let settingsReady!: (settings: WorkspaceSettings) => void
+    const base = nonNoteFileFakeClient(async (path) => {
+      opened.push(path)
+    })
+    const client: Client = {
+      ...base,
+      readSettings: () =>
+        new Promise((resolve) => {
+          settingsReady = resolve
+        }),
+    }
+    const user = userEvent.setup()
+    render(<App client={client} pickVault={picks()} />)
+
+    await user.click(screen.getByRole("button", { name: "Open folder…" }))
+    expect(screen.queryByRole("heading", { name: "Notes" })).toBeNull()
+
+    settingsReady({ ...settings, enabledPlugins: [] })
+    expect(await screen.findByRole("heading", { name: "Notes" })).toBeTruthy()
+    await user.click(screen.getByRole("button", { name: "photo.png" }))
+
+    expect(opened).toEqual(["Assets/photo.png"])
+    expect(screen.queryByRole("tab", { name: "photo.png" })).toBeNull()
+  })
+
   it("opens a desktop file in its system app through the client", async () => {
     const opened: string[] = []
     const user = userEvent.setup()
