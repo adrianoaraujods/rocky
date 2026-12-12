@@ -42,6 +42,10 @@ _Avoid_: Type, document type (a document type is what a file is and how it is sh
 What a piece of content is, such as a Typst note, an image, a PDF, code or a web page, which decides how Rocky shows it. A document type is built in or comes from a plugin, and it says whether its files are notes.
 _Avoid_: View type, file type, kind
 
+**Plugin**:
+A package that adds document types, tools, commands, keybindings or settings, described by a `rocky-plugin.json` manifest with a tier (`data`, `declarative`, `sandboxed-ui`, `trusted-worker`) and permissions (ADR-0029). Built-in plugins ship with Rocky; third-party plugins live in `.rocky/plugins/` and run only once the vault allows them. Which plugins are on is a workspace setting.
+_Avoid_: Extension, add-on
+
 **Tab**:
 One open item in a panel: a file (in the vault), a web page, a terminal or a tool. A tab never holds an app screen; settings and the Trash are dialogs.
 _Avoid_: Document
@@ -130,17 +134,20 @@ A plain string listed in a note's `tags` property.
 _Avoid_: Category, label
 
 **Link target**:
-The part after `rocky:` in a link. Four forms: a bare note name (`rocky:Ideas`); a shortest unique path when the name alone is ambiguous (`rocky:Work/Ideas`); a vault-root path with a leading slash (`rocky:/Work/Ideas.typ`); or a path relative to the linking note (`rocky:../Work/Ideas.typ`). A heading may follow after `#`; it matches a heading's Typst label first (`#intro`), then its text (`#Introduction`). Which form new links get is a workspace setting, defaulting to the shortest form, as in Obsidian.
+Where a link points: any link destination without a URL scheme (ADR-0030). Four forms: a note name, found anywhere in the vault, with or without its extension (`Ideas`, `My Note`); a shortest unique path when the name alone is ambiguous (`Work/Ideas`); a vault-root path with a leading slash (`/Work/Ideas.typ`); or a path relative to the linking note, starting with `./` or `../` (`../Work/Ideas.typ`). A heading may follow after `#`. In Typst notes it matches a heading's label first (`#intro`), then its text (`#Introduction`); in Markdown notes a `{#id}` first, then the text, then the GitHub slug. Which form new links get is a workspace setting, defaulting to the shortest form, as in Obsidian.
 
 **Note link**:
-A link to a note, written `#link("rocky:<target>")`. It is a real Typst link, so it survives export and plain Typst compiles. A link whose target matches more than one note is shown as ambiguous, never resolved silently.
-_Avoid_: Wikilink (`[[...]]` is only a typing shortcut, never stored)
+A link to a note. In a Typst note it is a real Typst link, `#link("Ideas")`, so it survives export and plain Typst compiles. In a Markdown note it is a Markdown link (`[text](Ideas.md)`) or a wikilink (`[[Ideas]]`). A link whose target matches more than one note is shown as ambiguous, never resolved silently.
+_Avoid_: `rocky:` link (the scheme was dropped)
+
+**Wikilink**:
+`[[Ideas]]`, Obsidian's link syntax. Stored as a note link in Markdown notes; in Typst notes only a typing shortcut that opens the link picker, never stored.
 
 **Path link**:
 A link to any file in the vault that is not a note (a PDF, an image), using the path forms of a link target.
 
 **Embed**:
-Another note or file shown inside a note, written with Typst's own `#include` or `#image` and a vault-root or relative path. No Rocky syntax.
+Another note or file shown inside a note: in a Typst note, Typst's own `#include` or `#image` with a vault-root or relative path; in a Markdown note, `![[…]]`. Embeds across the two formats come later.
 _Avoid_: Transclusion
 
 **Trash**:
