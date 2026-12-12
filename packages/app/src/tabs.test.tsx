@@ -5,6 +5,7 @@ import type {
   VaultRef,
   WorkspaceSettings,
 } from "@rocky/client"
+import type { Engine } from "@rocky/engine"
 import {
   cleanup,
   fireEvent,
@@ -102,6 +103,18 @@ function fakeClient(): Client {
     renameRewrites: unused,
     moveRewrites: unused,
     applyLinkRewrites: unused,
+    dispose() {},
+  }
+}
+
+function fakeEngine(): Engine {
+  return {
+    compile: async () => ({ frames: [], defs: null, diagnostics: [] }),
+    highlight: async () => [],
+    complete: async () => null,
+    hover: async () => null,
+    configure: async () => {},
+    invalidate: async () => {},
     dispose() {},
   }
 }
@@ -485,6 +498,33 @@ describe("edge sidebars", () => {
     }
     expect(screen.queryByRole("region", { name: /Right sidebar panel/ })).toBeNull()
     expect(tabNames(panels()[0])).toEqual(["Ideas", "Plan"])
+  })
+
+  it("keeps a note editable after moving it into a sidebar", async () => {
+    const user = userEvent.setup()
+    render(
+      <App client={fakeClient()} engine={fakeEngine()} pickVault={picks()} />,
+    )
+    await openVault(user)
+    await user.click(screen.getByRole("button", { name: "Ideas" }))
+    const transfer = tabDragData("Ideas.typ")
+    fireEvent.dragStart(within(panels()[0]).getByRole("tab", { name: "Ideas" }), {
+      dataTransfer: transfer,
+    })
+    fireEvent.drop(document.querySelector('[data-window-edge="right"]')!, {
+      dataTransfer: transfer,
+    })
+    const sidebar = screen.getByRole("region", {
+      name: "Right sidebar panel",
+      exact: true,
+    })
+
+    await user.type(
+      within(sidebar).getByRole("textbox", { name: "Ideas source" }),
+      "!",
+    )
+
+    expect(await within(sidebar).findByText("Saved")).toBeTruthy()
   })
 
   it("moves a permanent tool between sidebars but refuses a main-zone drop", async () => {
