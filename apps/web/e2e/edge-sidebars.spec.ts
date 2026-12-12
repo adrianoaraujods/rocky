@@ -52,7 +52,9 @@ test("a note dragged to a window edge stays editable and closing it removes the 
   await page.goto("/")
   await seedBrowserVault(page, { "Alpha.typ": "= Alpha\n" })
   await openBrowserVault(page)
-  await sidebar(page).getByRole("button", { name: "Alpha", exact: true }).click()
+  await sidebar(page)
+    .getByRole("button", { name: "Alpha", exact: true })
+    .click()
   const sourceTab = panel(page, 1).getByRole("tab", {
     name: "Alpha",
     exact: true,
@@ -64,7 +66,9 @@ test("a note dragged to a window edge stays editable and closing it removes the 
     name: "Right sidebar panel",
     exact: true,
   })
-  await expect(edge.getByRole("tab", { name: "Alpha", exact: true })).toBeVisible()
+  await expect(
+    edge.getByRole("tab", { name: "Alpha", exact: true }),
+  ).toBeVisible()
   await expect(edge.getByRole("tablist")).toHaveAttribute(
     "aria-orientation",
     "vertical",
@@ -91,20 +95,26 @@ test("a sidebar on a phone opens as a drawer from its edge", async ({
   await seedBrowserVault(page, { "Alpha.typ": "= Alpha\n" })
   await page.getByRole("button", { name: "Open sidebar", exact: true }).click()
   await openBrowserVault(page)
-  await sidebar(page).getByRole("button", { name: "Alpha", exact: true }).click()
+  await sidebar(page)
+    .getByRole("button", { name: "Alpha", exact: true })
+    .click()
   const sourceTab = panel(page, 1).getByRole("tab", {
     name: "Alpha",
     exact: true,
   })
 
   await dragToWindowEdge(page, sourceTab, "right")
-  await page.getByRole("button", { name: "Open right sidebar", exact: true }).click()
+  await page
+    .getByRole("button", { name: "Open right sidebar", exact: true })
+    .click()
 
   const edge = page.getByRole("region", {
     name: "Right sidebar panel",
     exact: true,
   })
-  await expect(edge.getByRole("tab", { name: "Alpha", exact: true })).toBeVisible()
+  await expect(
+    edge.getByRole("tab", { name: "Alpha", exact: true }),
+  ).toBeVisible()
   const box = await edge.boundingBox()
   if (!box) throw new Error("The drawer panel has no box")
   expect(box.x + box.width).toBe(500)

@@ -470,9 +470,9 @@ describe("edge sidebars", () => {
       const name = `${edge[0].toUpperCase()}${edge.slice(1)} sidebar panel`
       const sidebar = screen.getByRole("region", { name, exact: true })
       expect(tabNames(sidebar)).toContain("Ideas")
-      expect(within(sidebar).getByRole("tablist").getAttribute("aria-orientation")).toBe(
-        edge === "left" || edge === "right" ? "vertical" : "horizontal",
-      )
+      expect(
+        within(sidebar).getByRole("tablist").getAttribute("aria-orientation"),
+      ).toBe(edge === "left" || edge === "right" ? "vertical" : "horizontal")
     },
   )
 
@@ -520,7 +520,9 @@ describe("edge sidebars", () => {
       })
       fireEvent.drop(strip(panels()[0]), { dataTransfer: moved })
     }
-    expect(screen.queryByRole("region", { name: /Right sidebar panel/ })).toBeNull()
+    expect(
+      screen.queryByRole("region", { name: /Right sidebar panel/ }),
+    ).toBeNull()
     expect(tabNames(panels()[0])).toEqual(["Ideas", "Plan"])
   })
 
@@ -532,9 +534,12 @@ describe("edge sidebars", () => {
     await openVault(user)
     await user.click(screen.getByRole("button", { name: "Ideas" }))
     const transfer = tabDragData("Ideas.typ")
-    fireEvent.dragStart(within(panels()[0]).getByRole("tab", { name: "Ideas" }), {
-      dataTransfer: transfer,
-    })
+    fireEvent.dragStart(
+      within(panels()[0]).getByRole("tab", { name: "Ideas" }),
+      {
+        dataTransfer: transfer,
+      },
+    )
     fireEvent.drop(document.querySelector('[data-window-edge="right"]')!, {
       dataTransfer: transfer,
     })

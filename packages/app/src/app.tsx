@@ -847,7 +847,9 @@ export function App({
           />
         )
       case "search":
-        return <SearchPanel client={client} onOpen={(path) => void openPath(path)} />
+        return (
+          <SearchPanel client={client} onOpen={(path) => void openPath(path)} />
+        )
       case "backlinks":
         return (
           <BacklinksPanel
@@ -993,27 +995,29 @@ export function App({
         <div className="flex min-h-0 min-w-0 flex-1">
           {renderSidebar("left")}
           <main className="flex min-w-0 flex-1 flex-col">
-          {narrow && (
-            <TabSwitcher
-              panels={layoutState.main.panels}
-              focusedPanelId={layoutState.focusedPanelId}
-              onActivate={(panelId, tabId) => void activateTab(panelId, tabId)}
-            />
-          )}
-          <div className="flex min-h-0 flex-1">
-            {layoutState.main.panels.map((panel, index) =>
-              // On narrow screens the main zone shows one panel at a time:
-              // the focused one.
-              !narrow || panel.id === layoutState.focusedPanelId
-                ? renderPanel(panel, index)
-                : null,
+            {narrow && (
+              <TabSwitcher
+                panels={layoutState.main.panels}
+                focusedPanelId={layoutState.focusedPanelId}
+                onActivate={(panelId, tabId) =>
+                  void activateTab(panelId, tabId)
+                }
+              />
             )}
-          </div>
-          {notice && (
-            <output className="text-muted-foreground mx-auto max-w-3xl px-6 text-sm">
-              {notice}
-            </output>
-          )}
+            <div className="flex min-h-0 flex-1">
+              {layoutState.main.panels.map((panel, index) =>
+                // On narrow screens the main zone shows one panel at a time:
+                // the focused one.
+                !narrow || panel.id === layoutState.focusedPanelId
+                  ? renderPanel(panel, index)
+                  : null,
+              )}
+            </div>
+            {notice && (
+              <output className="text-muted-foreground mx-auto max-w-3xl px-6 text-sm">
+                {notice}
+              </output>
+            )}
           </main>
           {renderSidebar("right")}
         </div>

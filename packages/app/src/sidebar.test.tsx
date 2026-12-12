@@ -209,8 +209,12 @@ describe("the sidebar's tools", () => {
     await openVault(user)
 
     const rail = screen.getByRole("tablist", { name: "Tools" })
-    expect(within(rail).getByRole("tab", { name: "Files" }).draggable).toBe(true)
-    expect(within(rail).queryByRole("button", { name: "Close Files" })).toBeNull()
+    expect(within(rail).getByRole("tab", { name: "Files" }).draggable).toBe(
+      true,
+    )
+    expect(
+      within(rail).queryByRole("button", { name: "Close Files" }),
+    ).toBeNull()
   })
 
   it("collapses and expands with the edge handle", async () => {
@@ -262,7 +266,8 @@ describe("the sidebar on a narrow screen", () => {
         dataTransfer: transfer,
       })
       const edgeName = `${edge[0].toUpperCase()}${edge.slice(1)}`
-      const openLabel = edge === "left" ? "Open sidebar" : `Open ${edge} sidebar`
+      const openLabel =
+        edge === "left" ? "Open sidebar" : `Open ${edge} sidebar`
       const closeLabel =
         edge === "left" ? "Close sidebar" : `Close ${edge} sidebar`
 

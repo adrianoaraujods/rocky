@@ -51,7 +51,8 @@ export function SidebarView({
   const closeLabel = edge === "left" ? "Close sidebar" : `Close ${edge} sidebar`
   const collapseLabel =
     edge === "left" ? "Collapse sidebar" : `Collapse ${edge} sidebar`
-  const expandLabel = edge === "left" ? "Expand sidebar" : `Expand ${edge} sidebar`
+  const expandLabel =
+    edge === "left" ? "Expand sidebar" : `Expand ${edge} sidebar`
 
   const ExpandIcon =
     edge === "left"
@@ -128,7 +129,9 @@ export function SidebarView({
             "bg-background relative flex min-h-0 min-w-0",
             isVertical ? "max-w-full flex-row" : "h-64 max-h-[50svh] flex-col",
             narrow &&
-              (isVertical ? "h-full w-[min(90vw,32rem)]" : "h-[min(70svh,32rem)] w-full"),
+              (isVertical
+                ? "h-full w-[min(90vw,32rem)]"
+                : "h-[min(70svh,32rem)] w-full"),
             narrow && "absolute shadow-xl",
             narrow && edge === "left" && "inset-y-0 left-0",
             narrow && edge === "right" && "inset-y-0 right-0",
@@ -148,8 +151,7 @@ export function SidebarView({
           >
             {children}
           </div>
-          {!narrow &&
-            handle(collapseLabel, onToggleCollapsed, CollapseIcon)}
+          {!narrow && handle(collapseLabel, onToggleCollapsed, CollapseIcon)}
         </div>
       </div>
     </>

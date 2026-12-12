@@ -41,7 +41,9 @@ function stripDropIndex(
   const tabs = tablist.querySelectorAll<HTMLElement>("[data-tab-id]")
   for (let i = 0; i < tabs.length; i++) {
     const box = tabs[i].getBoundingClientRect()
-    const middle = vertical ? box.top + box.height / 2 : box.left + box.width / 2
+    const middle = vertical
+      ? box.top + box.height / 2
+      : box.left + box.width / 2
     if ((vertical ? y : x) < middle) return i
   }
   return tabs.length
@@ -275,7 +277,9 @@ export function PanelView({
                     size="icon-xs"
                     aria-label={`Close ${title}`}
                     title={`Close ${title}`}
-                    onClick={() => dispatch({ type: "closeTab", tabId: tab.id })}
+                    onClick={() =>
+                      dispatch({ type: "closeTab", tabId: tab.id })
+                    }
                   >
                     <XIcon aria-hidden />
                   </Button>

@@ -306,7 +306,12 @@ function pruneEmpty(state: LayoutState): LayoutState {
     }),
   ) as LayoutState["sidebars"]
   let focusedPanelId = state.focusedPanelId
-  if (!panelHolder({ ...state, main: { panels: mainPanels }, sidebars }, focusedPanelId)) {
+  if (
+    !panelHolder(
+      { ...state, main: { panels: mainPanels }, sidebars },
+      focusedPanelId,
+    )
+  ) {
     const oldIndex = state.main.panels.findIndex(
       (panel) => panel.id === focusedPanelId,
     )
@@ -491,42 +496,42 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
       // tab, tabs inside a renamed folder (keeping their names), and the
       // folder's own note tab. The active tab follows its rename.
       return mapPanels(state, (panel) => {
-          const tabs = panel.tabs.map((tab) => {
-            if (tab.content.type === "plugin-file") {
-              const renamed = mapRenamedPath(tab.id, action.from, action.to)
-              if (!renamed) return tab
-              return {
-                ...tab,
-                id: renamed.path,
-                content: {
-                  ...tab.content,
-                  file: { ...tab.content.file, path: renamed.path },
-                },
-              }
-            }
-            if (tab.content.type !== "note") return tab
+        const tabs = panel.tabs.map((tab) => {
+          if (tab.content.type === "plugin-file") {
             const renamed = mapRenamedPath(tab.id, action.from, action.to)
             if (!renamed) return tab
             return {
               ...tab,
               id: renamed.path,
               content: {
-                type: "note" as const,
-                note: renamed.descendant
-                  ? tab.content.note
-                  : {
-                      ...tab.content.note,
-                      path: renamed.path,
-                      name: noteNameOf(renamed.path),
-                    },
+                ...tab.content,
+                file: { ...tab.content.file, path: renamed.path },
               },
             }
-          })
-          const activeTabId = panel.activeTabId
-            ? (mapRenamedPath(panel.activeTabId, action.from, action.to)
-                ?.path ?? panel.activeTabId)
-            : panel.activeTabId
-          return { ...panel, tabs, activeTabId }
+          }
+          if (tab.content.type !== "note") return tab
+          const renamed = mapRenamedPath(tab.id, action.from, action.to)
+          if (!renamed) return tab
+          return {
+            ...tab,
+            id: renamed.path,
+            content: {
+              type: "note" as const,
+              note: renamed.descendant
+                ? tab.content.note
+                : {
+                    ...tab.content.note,
+                    path: renamed.path,
+                    name: noteNameOf(renamed.path),
+                  },
+            },
+          }
+        })
+        const activeTabId = panel.activeTabId
+          ? (mapRenamedPath(panel.activeTabId, action.from, action.to)?.path ??
+            panel.activeTabId)
+          : panel.activeTabId
+        return { ...panel, tabs, activeTabId }
       })
     }
     case "updateNoteText": {
@@ -583,9 +588,7 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
     case "reorderTab": {
       const holder = panelHolder(state, action.panelId)
       if (!holder) return state
-      const from = holder.panel.tabs.findIndex(
-        (tab) => tab.id === action.tabId,
-      )
+      const from = holder.panel.tabs.findIndex((tab) => tab.id === action.tabId)
       if (from === -1) return state
       const tabs = [...holder.panel.tabs]
       const [tab] = tabs.splice(from, 1)

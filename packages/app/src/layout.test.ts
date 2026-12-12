@@ -631,9 +631,7 @@ describe("layout state", () => {
             : ["Ideas.typ"],
         )
         expect(state.sidebars[edge]?.panels[0].activeTabId).toBe("Ideas.typ")
-        expect(state.focusedPanelId).toBe(
-          state.sidebars[edge]?.panels[0].id,
-        )
+        expect(state.focusedPanelId).toBe(state.sidebars[edge]?.panels[0].id)
         expect(state.main.panels).toHaveLength(1)
         expect(state.main.panels[0].tabs).toEqual([])
       },
@@ -666,9 +664,9 @@ describe("layout state", () => {
         edge: "right",
       })
 
-      expect(state.sidebars.right?.panels[0].tabs.map((tab) => tab.id)).toEqual([
-        "tool:search",
-      ])
+      expect(state.sidebars.right?.panels[0].tabs.map((tab) => tab.id)).toEqual(
+        ["tool:search"],
+      )
       expect(state.sidebars.left?.panels[0].tabs.map((tab) => tab.id)).toEqual([
         "tool:files",
         "tool:backlinks",
