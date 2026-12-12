@@ -20,6 +20,7 @@ const settings: WorkspaceSettings = {
   linkTarget: "shortest",
   doubleBracket: false,
   snippets: [],
+  enabledPlugins: ["image"],
 }
 
 const trashed: Trash = { system: false, entries: [] }

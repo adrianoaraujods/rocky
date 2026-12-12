@@ -30,6 +30,7 @@ const settings: WorkspaceSettings = {
   linkTarget: "shortest",
   doubleBracket: false,
   snippets: [],
+  enabledPlugins: ["image"],
 }
 
 function picks(): () => Promise<{ kind: "folder"; path: string }> {

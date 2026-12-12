@@ -38,6 +38,7 @@ const settings: WorkspaceSettings = {
   linkTarget: "shortest",
   doubleBracket: false,
   snippets: [],
+  enabledPlugins: ["image"],
 }
 
 async function unused(): Promise<never> {

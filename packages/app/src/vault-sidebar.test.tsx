@@ -38,6 +38,7 @@ const settings: WorkspaceSettings = {
   linkTarget: "shortest",
   doubleBracket: false,
   snippets: [],
+  enabledPlugins: ["image"],
 }
 
 function picks(): () => Promise<VaultRef> {
@@ -517,6 +518,25 @@ describe("Trash and settings open as dialogs", () => {
     expect(screen.getByRole("heading", { name: "Notes" })).toBeTruthy()
     expect(screen.getByRole("button", { name: "Ideas" })).toBeTruthy()
     expect(screen.getByRole("button", { name: "Trash" })).toBeTruthy()
+  })
+
+  it("lists built-in plugins with their trust and per-vault switch", async () => {
+    const user = userEvent.setup()
+    render(<App client={fakeClient()} pickVault={picks()} />)
+    await openVault(user)
+
+    await user.click(screen.getByRole("button", { name: "Workspace settings" }))
+    await user.click(await screen.findByRole("tab", { name: "Plugins" }))
+    const dialog = screen.getByRole("dialog", { name: "Workspace settings" })
+    expect(dialog.textContent).toContain("Image")
+    expect(dialog.textContent).toContain("declarative")
+    expect(dialog.textContent).toContain("vault:read")
+    const toggle = within(dialog).getByRole("switch", { name: "Image" })
+    expect((toggle as HTMLInputElement).checked).toBe(true)
+
+    await user.click(toggle)
+
+    expect((toggle as HTMLInputElement).checked).toBe(false)
   })
 
   it("opens the workspace settings as a dialog, and closing it returns to the vault", async () => {

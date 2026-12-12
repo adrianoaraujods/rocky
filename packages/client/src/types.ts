@@ -360,6 +360,8 @@ export type WorkspaceSettings = {
   doubleBracket: boolean
   /** Names of the enabled CSS files in `.rocky/snippets/` (issue #72). */
   snippets: string[]
+  /** Ids of the plugins enabled in this vault; Image is on by default. */
+  enabledPlugins: string[]
   /** Keys this version of Rocky does not know, kept as they are. */
   [key: string]: unknown
 }
