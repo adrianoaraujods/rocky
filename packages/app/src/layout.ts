@@ -233,6 +233,20 @@ function tabHolder(state: LayoutState, tabId: string) {
   return undefined
 }
 
+/** Every panel in the window, main zone first and then edge order. */
+export function layoutPanels(state: LayoutState): Panel[] {
+  return zoneEntries(state).flatMap(([, zone]) => zone.panels)
+}
+
+/** The edge whose sidebar holds `tabId`, or undefined in the main zone. */
+export function tabSidebarEdge(
+  state: LayoutState,
+  tabId: string,
+): SidebarEdge | undefined {
+  const key = tabHolder(state, tabId)?.key
+  return key !== "main" ? key : undefined
+}
+
 function withZonePanels(
   state: LayoutState,
   key: ZoneKey,
@@ -558,19 +572,17 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
       return { ...withMainPanels(state, panels), focusedPanelId: panel.id }
     }
     case "reorderTab": {
-      return withMainPanels(
-        state,
-        state.main.panels.map((panel) => {
-          if (panel.id !== action.panelId) return panel
-          const from = panel.tabs.findIndex((tab) => tab.id === action.tabId)
-          if (from === -1) return panel
-          const tabs = [...panel.tabs]
-          const [tab] = tabs.splice(from, 1)
-          const to = Math.max(0, Math.min(action.toIndex, tabs.length))
-          tabs.splice(to, 0, tab)
-          return { ...panel, tabs }
-        }),
+      const holder = panelHolder(state, action.panelId)
+      if (!holder) return state
+      const from = holder.panel.tabs.findIndex(
+        (tab) => tab.id === action.tabId,
       )
+      if (from === -1) return state
+      const tabs = [...holder.panel.tabs]
+      const [tab] = tabs.splice(from, 1)
+      const to = Math.max(0, Math.min(action.toIndex, tabs.length))
+      tabs.splice(to, 0, tab)
+      return replacePanel(state, { ...holder.panel, tabs })
     }
     case "moveTab": {
       const from = tabHolder(state, action.tabId)
@@ -677,27 +689,14 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
       }
     }
     case "activateSidebarTool": {
-      const sidebar = state.sidebars.left
       const tabId = toolTabId(action.toolId)
-      if (
-        !sidebar ||
-        !SIDEBAR_TOOLS.some((tool) => tool.id === action.toolId)
-      ) {
+      const holder = tabHolder(state, tabId)
+      if (!holder || !SIDEBAR_TOOLS.some((tool) => tool.id === action.toolId)) {
         return state
       }
       return {
-        ...state,
-        sidebars: {
-          ...state.sidebars,
-          left: {
-            ...sidebar,
-            panels: sidebar.panels.map((panel) =>
-              panel.tabs.some((tab) => tab.id === tabId)
-                ? { ...panel, activeTabId: tabId }
-                : panel,
-            ),
-          },
-        },
+        ...replacePanel(state, { ...holder.panel, activeTabId: tabId }),
+        focusedPanelId: holder.panel.id,
       }
     }
   }

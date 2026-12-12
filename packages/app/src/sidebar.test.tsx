@@ -191,14 +191,14 @@ describe("the sidebar's tools", () => {
     expect(within(rail).getAllByRole("tab")).toHaveLength(4)
   })
 
-  it("holds tools that can be neither moved nor closed", async () => {
+  it("holds permanent tools that can be dragged but not closed", async () => {
     const user = userEvent.setup()
     render(<App client={fakeClient()} pickVault={picks()} />)
     await openVault(user)
 
     const rail = screen.getByRole("tablist", { name: "Tools" })
-    expect(within(rail).queryByRole("button")).toBeNull()
-    expect(within(rail).queryByText(/close|move/i)).toBeNull()
+    expect(within(rail).getByRole("tab", { name: "Files" }).draggable).toBe(true)
+    expect(within(rail).queryByRole("button", { name: "Close Files" })).toBeNull()
   })
 
   it("collapses and expands with the edge handle", async () => {
