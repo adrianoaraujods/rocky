@@ -1,116 +1,115 @@
 import { cn } from "@rocky/ui/lib/utils"
-import { ChevronsLeftIcon, ChevronsRightIcon } from "lucide-react"
+import {
+  ChevronsDownIcon,
+  ChevronsLeftIcon,
+  ChevronsRightIcon,
+  ChevronsUpIcon,
+} from "lucide-react"
 import { type ReactNode } from "react"
 
-import { SIDEBAR_TOOLS, type Panel, type ToolId } from "./layout.ts"
+import type { Sidebar, SidebarEdge } from "./layout.ts"
 
-export type ToolSidebarProps = {
-  /** Desktop: whether the sidebar is collapsed to its edge handle. */
-  collapsed: boolean
-  /** The sidebar's ordinary panel, holding the permanent tool tabs. */
-  panel: Panel
-  /** Shows the tool `toolId` in the sidebar. */
-  onActivateTool: (toolId: ToolId) => void
-  /** Toggles between the sidebar and its edge handle (desktop). */
-  onToggleCollapsed: () => void
+export type SidebarViewProps = {
+  edge: SidebarEdge
+  sidebar: Sidebar
   /** Whether the screen is too narrow for a fixed sidebar. */
   narrow: boolean
-  /** Narrow screens: whether the sidebar's drawer is open. */
+  /** Narrow screens: whether this sidebar's drawer is open. */
   drawerOpen: boolean
-  /** Opens the sidebar's drawer (narrow screens). */
+  /** Toggles between the sidebar and its edge handle (desktop). */
+  onToggleCollapsed: () => void
+  /** Opens this sidebar's drawer (narrow screens). */
   onOpenDrawer: () => void
-  /** Closes the sidebar's drawer (narrow screens). */
+  /** Closes this sidebar's drawer (narrow screens). */
   onCloseDrawer: () => void
-  /** The active tool's content. */
+  /** The sidebar's tiled panels. */
   children: ReactNode
 }
 
-/** The panel's permanent tool tabs as a vertical tablist. The fixed tool
- * instances have no close or move controls. */
-function ToolRail({
-  panel,
-  onActivateTool,
-}: {
-  panel: Panel
-  onActivateTool: (toolId: ToolId) => void
-}) {
-  return (
-    <div
-      role="tablist"
-      aria-label="Tools"
-      aria-orientation="vertical"
-      className="flex shrink-0 flex-col gap-1 border-r p-1"
-    >
-      {panel.tabs.map((tab) => {
-        const { content } = tab
-        if (content.type !== "tool") return null
-        const tool = SIDEBAR_TOOLS.find(
-          (candidate) => candidate.id === content.toolId,
-        )
-        if (!tool) return null
-        const selected = tab.id === panel.activeTabId
-        return (
-          <button
-            key={tab.id}
-            type="button"
-            role="tab"
-            aria-selected={selected}
-            aria-label={tool.label}
-            title={tool.label}
-            onClick={() => onActivateTool(content.toolId)}
-            className={cn(
-              "flex size-8 items-center justify-center rounded-md",
-              selected
-                ? "bg-muted font-medium"
-                : "text-muted-foreground hover:bg-muted/50",
-            )}
-          >
-            <tool.icon className="size-4" aria-hidden />
-          </button>
-        )
-      })}
-    </div>
-  )
-}
+const vertical = (edge: SidebarEdge) => edge === "left" || edge === "right"
 
 /**
- * The left sidebar: its fixed tools as vertical tabs over the active
- * tool's content, with an edge handle that collapses and expands it. On
- * narrow screens it is instead a drawer, opened by a button at the edge
- * and closed after picking a note. The content stays mounted while
- * hidden, so the tool's state (the open vault, drafts) survives.
+ * One edge sidebar: ordinary tiled panels, with a collapse handle on desktop
+ * and a drawer on narrow screens. Hidden content stays mounted so tool state
+ * and pending note edits survive collapsing or closing the drawer.
  */
-export function ToolSidebar({
-  collapsed,
-  panel,
-  onActivateTool,
-  onToggleCollapsed,
+export function SidebarView({
+  edge,
+  sidebar,
   narrow,
   drawerOpen,
+  onToggleCollapsed,
   onOpenDrawer,
   onCloseDrawer,
   children,
-}: ToolSidebarProps) {
-  const visible = narrow ? drawerOpen : !collapsed
+}: SidebarViewProps) {
+  const isVertical = vertical(edge)
+  const visible = narrow ? drawerOpen : !sidebar.collapsed
+  const edgeName = edge[0].toUpperCase() + edge.slice(1)
+  // Keep the original left-sidebar control names for its keybind and tests.
+  const openLabel = edge === "left" ? "Open sidebar" : `Open ${edge} sidebar`
+  const closeLabel = edge === "left" ? "Close sidebar" : `Close ${edge} sidebar`
+  const collapseLabel =
+    edge === "left" ? "Collapse sidebar" : `Collapse ${edge} sidebar`
+  const expandLabel = edge === "left" ? "Expand sidebar" : `Expand ${edge} sidebar`
+
+  const ExpandIcon =
+    edge === "left"
+      ? ChevronsRightIcon
+      : edge === "right"
+        ? ChevronsLeftIcon
+        : edge === "top"
+          ? ChevronsDownIcon
+          : ChevronsUpIcon
+  const CollapseIcon =
+    edge === "left"
+      ? ChevronsLeftIcon
+      : edge === "right"
+        ? ChevronsRightIcon
+        : edge === "top"
+          ? ChevronsUpIcon
+          : ChevronsDownIcon
+
+  const handle = (label: string, onClick: () => void, Icon: ExpandIconType) => (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      onClick={onClick}
+      className={cn(
+        "hover:bg-muted/50 flex shrink-0 items-center justify-center",
+        isVertical ? "h-full w-6" : "h-6 w-full",
+      )}
+    >
+      <Icon className="size-4" aria-hidden />
+    </button>
+  )
+
   return (
     <>
-      {narrow && !drawerOpen && (
-        <div className="flex shrink-0 flex-col border-r">
-          <button
-            type="button"
-            aria-label="Open sidebar"
-            title="Open sidebar"
-            onClick={onOpenDrawer}
-            className="hover:bg-muted/50 flex w-6 items-start justify-center pt-2"
-          >
-            <ChevronsRightIcon className="size-4" aria-hidden />
-          </button>
+      {((narrow && !drawerOpen) || (!narrow && sidebar.collapsed)) && (
+        <div
+          className={cn(
+            "bg-background flex shrink-0",
+            isVertical ? "flex-col" : "flex-row",
+            edge === "left" && "border-r",
+            edge === "right" && "border-l",
+            edge === "top" && "border-b",
+            edge === "bottom" && "border-t",
+          )}
+        >
+          {handle(
+            narrow ? openLabel : expandLabel,
+            narrow ? onOpenDrawer : onToggleCollapsed,
+            ExpandIcon,
+          )}
         </div>
       )}
       <div
         hidden={!visible}
         className={cn(
-          "flex shrink-0",
+          "bg-background flex min-h-0 min-w-0 shrink-0",
+          isVertical ? "max-w-full flex-row" : "h-64 max-h-[50svh] flex-col",
           narrow && drawerOpen && "fixed inset-0 z-40",
           !visible && "hidden",
         )}
@@ -118,47 +117,43 @@ export function ToolSidebar({
         {narrow && drawerOpen && (
           <button
             type="button"
-            aria-label="Close sidebar"
-            title="Close sidebar"
+            aria-label={closeLabel}
+            title={closeLabel}
             onClick={onCloseDrawer}
             className="absolute inset-0 bg-black/30"
           />
         )}
-        <section
-          aria-label="Left sidebar panel"
+        <div
           className={cn(
-            "flex",
-            narrow && "bg-background absolute inset-y-0 left-0 shadow-xl",
+            "bg-background relative flex min-h-0 min-w-0",
+            isVertical ? "max-w-full flex-row" : "h-64 max-h-[50svh] flex-col",
+            narrow &&
+              (isVertical ? "h-full w-[min(90vw,32rem)]" : "h-[min(70svh,32rem)] w-full"),
+            narrow && "absolute shadow-xl",
+            narrow && edge === "left" && "inset-y-0 left-0",
+            narrow && edge === "right" && "inset-y-0 right-0",
+            narrow && edge === "top" && "inset-x-0 top-0",
+            narrow && edge === "bottom" && "inset-x-0 bottom-0",
+            edge === "left" && "border-r",
+            edge === "right" && "order-2 border-l",
+            edge === "top" && "border-b",
+            edge === "bottom" && "order-2 border-t",
           )}
         >
-          <ToolRail panel={panel} onActivateTool={onActivateTool} />
-          {children}
-        </section>
-        {!narrow && !collapsed && (
-          <button
-            type="button"
-            aria-label="Collapse sidebar"
-            title="Collapse sidebar"
-            onClick={onToggleCollapsed}
-            className="hover:bg-muted/50 flex w-6 items-start justify-center pt-2"
+          <div
+            className={cn(
+              "flex min-h-0 min-w-0 flex-1",
+              isVertical ? "flex-row" : "flex-col",
+            )}
           >
-            <ChevronsLeftIcon className="size-4" aria-hidden />
-          </button>
-        )}
-      </div>
-      {!narrow && collapsed && (
-        <div className="flex shrink-0 flex-col border-r">
-          <button
-            type="button"
-            aria-label="Expand sidebar"
-            title="Expand sidebar"
-            onClick={onToggleCollapsed}
-            className="hover:bg-muted/50 flex w-6 items-center justify-center py-2"
-          >
-            <ChevronsRightIcon className="size-4" aria-hidden />
-          </button>
+            {children}
+          </div>
+          {!narrow &&
+            handle(collapseLabel, onToggleCollapsed, CollapseIcon)}
         </div>
-      )}
+      </div>
     </>
   )
 }
+
+type ExpandIconType = typeof ChevronsRightIcon

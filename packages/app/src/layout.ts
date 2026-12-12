@@ -432,16 +432,25 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
       if (!holder?.panel.tabs.some((tab) => tab.id === action.tabId)) {
         return state
       }
+      const tab = holder.panel.tabs.find((tab) => tab.id === action.tabId)!
       return {
         ...replacePanel(state, {
           ...holder.panel,
           activeTabId: action.tabId,
         }),
-        focusedPanelId: action.panelId,
+        // Tool interactions must not steal the content panel's focus: opening
+        // a tree item or search result still targets the last content panel.
+        focusedPanelId:
+          tab.content.type === "tool" ? state.focusedPanelId : action.panelId,
       }
     }
     case "focusPanel": {
-      if (!panelHolder(state, action.panelId)) return state
+      const holder = panelHolder(state, action.panelId)
+      if (!holder) return state
+      const active = holder.panel.tabs.find(
+        (tab) => tab.id === holder.panel.activeTabId,
+      )
+      if (active?.content.type === "tool") return state
       return { ...state, focusedPanelId: action.panelId }
     }
     case "closeTab": {
@@ -694,10 +703,7 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
       if (!holder || !SIDEBAR_TOOLS.some((tool) => tool.id === action.toolId)) {
         return state
       }
-      return {
-        ...replacePanel(state, { ...holder.panel, activeTabId: tabId }),
-        focusedPanelId: holder.panel.id,
-      }
+      return replacePanel(state, { ...holder.panel, activeTabId: tabId })
     }
   }
 }
