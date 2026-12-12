@@ -17,6 +17,7 @@ import {
   type Panel,
   SAMPLE_TAB_ID,
   SAMPLE_TAB_TITLE,
+  tabTitle,
 } from "./layout.ts"
 import { NoteEditor } from "./note-editor.tsx"
 import sampleNote from "./sample-note.typ?raw"
@@ -108,7 +109,7 @@ export function PanelView({
           className="flex min-w-0 items-center overflow-x-auto"
         >
           {panel.tabs.map((tab, tabIndex) => {
-            const title = tab.note.name || SAMPLE_TAB_TITLE
+            const title = tabTitle(tab)
             const selected = tab.id === panel.activeTabId
             return (
               <div key={tab.id} className="flex items-center">
@@ -184,7 +185,7 @@ export function PanelView({
         </Button>
       </header>
       <div className="min-w-0 flex-1">
-        {active ? (
+        {active?.content.type === "note" ? (
           active.id === SAMPLE_TAB_ID ? (
             engine && (
               <NoteEditor
@@ -205,7 +206,7 @@ export function PanelView({
               key={active.id}
               client={client}
               engine={engine}
-              note={active.note}
+              note={active.content.note}
               theme={theme}
               saveRef={saveSlot}
               onFollowLink={onFollowLink}
@@ -217,7 +218,7 @@ export function PanelView({
               onSaved={onSaved}
             />
           ) : null
-        ) : (
+        ) : active ? null : (
           <div className="flex flex-col items-start gap-2 p-4">
             <p className="text-muted-foreground text-sm">No note is open.</p>
             <Button variant="outline" size="sm" onClick={onNewNote}>
