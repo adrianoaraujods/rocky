@@ -126,14 +126,22 @@ async_test! {
     }
 
     async fn a_bare_note_name_resolves_to_the_note_wherever_it_is() {
+        // Issue #88 (ADR-0030): a bare name reaches a note however deep it
+        // is nested, as in Obsidian.
         let vault = vault(&[
             ("Ideas.typ", ""),
             ("Work/Plans/Plans.typ", ""),
+            ("A/B/C/D/Deep/Deep.typ", ""),
         ])
         .await;
 
         assert_eq!(resolve(&vault, "Ideas.typ", "Plans"), resolved("Work/Plans/Plans.typ"));
         assert_eq!(resolve(&vault, "Work/Plans/Plans.typ", "Ideas"), resolved("Ideas.typ"));
+        assert_eq!(resolve(&vault, "Ideas.typ", "Deep"), resolved("A/B/C/D/Deep/Deep.typ"));
+        assert_eq!(
+            resolve(&vault, "A/B/C/D/Deep/Deep.typ", "Ideas"),
+            resolved("Ideas.typ")
+        );
     }
 
     async fn a_bare_name_also_matches_aliases() {
