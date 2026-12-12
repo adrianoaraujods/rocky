@@ -162,6 +162,9 @@ export function App({
   const [snippets, setSnippets] = useState<Snippet[]>([])
   const narrow = useMediaQuery("(max-width: 640px)")
   const [drawerOpen, setDrawerOpen] = useState(false)
+  // The tab a drag carries between panels (issue #83): while it is set,
+  // every panel shows its side drop zones.
+  const [draggingTabId, setDraggingTabId] = useState<string | null>(null)
   // Each panel's open note hands its save-now function through its own slot.
   const [saveSlots] = useState(
     () => new Map<string, { current: (() => Promise<void>) | undefined }>(),
@@ -930,6 +933,9 @@ export function App({
                   theme={theme}
                   saveSlot={saveSlot(panel.id)}
                   dispatch={dispatch}
+                  dragging={draggingTabId !== null}
+                  onDragTabStart={setDraggingTabId}
+                  onDragTabEnd={() => setDraggingTabId(null)}
                   onActivate={activateTab}
                   onFollowLink={(target, chip, beside) =>
                     void followLink(panel.id, target, chip, beside)

@@ -5,7 +5,13 @@ import type {
   VaultRef,
   WorkspaceSettings,
 } from "@rocky/client"
-import { cleanup, render, screen, within } from "@testing-library/react"
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, describe, expect, it } from "vitest"
 
@@ -285,5 +291,122 @@ describe("tabs in the main zone", () => {
 
     expect(screen.getByRole("button", { name: "Open folder…" })).toBeTruthy()
     expect(screen.queryByRole("button", { name: "Ideas" })).toBeNull()
+  })
+})
+
+/** A stand-in for the browser's drag data, carrying one dragged tab. */
+function tabDragData(tabId: string) {
+  const values = new Map<string, string>([["text/rocky-tab", tabId]])
+  return {
+    types: [...values.keys()],
+    getData: (type: string) => values.get(type) ?? "",
+    setData: (type: string, value: string) => void values.set(type, value),
+    effectAllowed: "move",
+    dropEffect: "move",
+  }
+}
+
+/** The strip of one of the main zone's panels. */
+function strip(panel: HTMLElement): HTMLElement {
+  return within(panel).getByRole("tablist") as unknown as HTMLElement
+}
+
+/** The element matching `selector` inside `container`, or an error. */
+function found(container: HTMLElement, selector: string): HTMLElement {
+  const element = container.querySelector<HTMLElement>(selector)
+  if (!element) throw new Error(`no ${selector} here`)
+  return element
+}
+
+/** Opens Ideas and Plan in the first panel, splits, and opens Work there. */
+async function twoPanels(user: ReturnType<typeof userEvent.setup>) {
+  render(<App client={fakeClient()} pickVault={picks()} />)
+  await openVault(user)
+  await user.click(screen.getByRole("button", { name: "Ideas" }))
+  await user.click(screen.getByRole("button", { name: "Plan" }))
+  await user.click(screen.getByRole("button", { name: "Split panel" }))
+  await user.click(screen.getByRole("button", { name: "Work" }))
+}
+
+describe("dragging tabs between panels", () => {
+  it("dragging a tab onto another panel's strip moves it there at the drop position", async () => {
+    const user = userEvent.setup()
+    await twoPanels(user)
+
+    const transfer = tabDragData("Ideas.typ")
+    fireEvent.dragStart(
+      within(panels()[0]).getByRole("tab", { name: "Ideas" }),
+      { dataTransfer: transfer },
+    )
+    // The split panel's strip holds Work; dropping before it lands Ideas
+    // there, ahead of Work.
+    const work = found(panels()[1], '[data-tab-id="Work.typ"]')
+    work.getBoundingClientRect = () => ({ left: 100, width: 50 }) as DOMRect
+    fireEvent.dragOver(strip(panels()[1]), {
+      dataTransfer: transfer,
+      clientX: 50,
+    })
+    fireEvent.drop(strip(panels()[1]), {
+      dataTransfer: transfer,
+      clientX: 50,
+    })
+
+    expect(tabNames(panels()[0])).toEqual(["Plan"])
+    expect(tabNames(panels()[1])).toEqual(["Ideas", "Work"])
+  })
+
+  it("dropping a tab on a panel's side makes a fresh panel beside it", async () => {
+    const user = userEvent.setup()
+    await twoPanels(user)
+
+    const transfer = tabDragData("Plan.typ")
+    fireEvent.dragStart(
+      within(panels()[0]).getByRole("tab", { name: "Plan" }),
+      { dataTransfer: transfer },
+    )
+    // The drag shows the side drop zones; Plan lands in a fresh panel right
+    // of the split one.
+    const zone = found(panels()[1], '[data-drop-zone="right"]')
+    fireEvent.dragOver(zone, { dataTransfer: transfer })
+    fireEvent.drop(zone, { dataTransfer: transfer })
+
+    expect(panels()).toHaveLength(3)
+    expect(tabNames(panels()[0])).toEqual(["Ideas"])
+    expect(tabNames(panels()[1])).toEqual(["Work"])
+    expect(tabNames(panels()[2])).toEqual(["Plan"])
+  })
+
+  it("a panel emptied by a drag disappears", async () => {
+    const user = userEvent.setup()
+    render(<App client={fakeClient()} pickVault={picks()} />)
+    await openVault(user)
+    await user.click(screen.getByRole("button", { name: "Ideas" }))
+    await user.click(screen.getByRole("button", { name: "Split panel" }))
+    await user.click(screen.getByRole("button", { name: "Work" }))
+
+    const transfer = tabDragData("Ideas.typ")
+    fireEvent.dragStart(
+      within(panels()[0]).getByRole("tab", { name: "Ideas" }),
+      { dataTransfer: transfer },
+    )
+    fireEvent.drop(strip(panels()[1]), { dataTransfer: transfer })
+
+    expect(panels()).toHaveLength(1)
+    expect(tabNames(panels()[0])).toEqual(["Work", "Ideas"])
+  })
+
+  it("the side drop zones show only while a tab is dragged", async () => {
+    const user = userEvent.setup()
+    await twoPanels(user)
+
+    const transfer = tabDragData("Ideas.typ")
+    const ideas = within(panels()[0]).getByRole("tab", { name: "Ideas" })
+    fireEvent.dragStart(ideas, { dataTransfer: transfer })
+    expect(panels()[0].querySelector('[data-drop-zone="left"]')).toBeTruthy()
+    expect(panels()[1].querySelector('[data-drop-zone="right"]')).toBeTruthy()
+
+    fireEvent.dragEnd(ideas)
+    expect(panels()[0].querySelector('[data-drop-zone="left"]')).toBeNull()
+    expect(panels()[1].querySelector('[data-drop-zone="right"]')).toBeNull()
   })
 })

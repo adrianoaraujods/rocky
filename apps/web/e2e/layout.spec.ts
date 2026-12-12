@@ -98,6 +98,89 @@ test("closing tabs removes the panel they emptied; the last panel shows shortcut
   await expect(panel(page, 1).getByText("No note is open.")).toBeVisible()
 })
 
+test("a tab dragged onto another panel's strip moves there, emptying its panel", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    "Alpha.typ": "= Alpha\n",
+    "Beta.typ": "= Beta\n",
+    "Gamma.typ": "= Gamma\n",
+  })
+  await openBrowserVault(page)
+
+  // Alpha opens alone in the first panel; the split panel holds Gamma and Beta.
+  await openNote(page, "Alpha")
+  await page.getByRole("button", { name: "Split panel" }).click()
+  await openNote(page, "Gamma")
+  await openNote(page, "Beta")
+  await expect(panel(page, 2).getByRole("tab")).toHaveText(["Gamma", "Beta"])
+
+  // Alpha drags to the far end of the split panel's strip and joins after
+  // Beta, as the drop position says.
+  const strip = panel(page, 2).getByRole("tablist")
+  const box = await strip.boundingBox()
+  if (!box) throw new Error("The strip has no box")
+  await tab(page, 1, "Alpha").dragTo(strip, {
+    targetPosition: { x: box.width - 2, y: box.height / 2 },
+  })
+
+  // The first panel lost its only tab and went away; the main zone keeps one
+  // panel, showing the moved tab.
+  await expect(page.getByRole("region", { name: /^Panel / })).toHaveCount(1)
+  await expect(panel(page, 1).getByRole("tab")).toHaveText([
+    "Gamma",
+    "Beta",
+    "Alpha",
+  ])
+  await expect(tab(page, 1, "Alpha")).toHaveAttribute("aria-selected", "true")
+})
+
+test("dropping a tab on a panel's side makes a fresh panel beside it", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    "Alpha.typ": "= Alpha\n",
+    "Beta.typ": "= Beta\n",
+    "Gamma.typ": "= Gamma\n",
+  })
+  await openBrowserVault(page)
+
+  // The first panel holds Alpha and Beta; the split panel holds Gamma.
+  await openNote(page, "Alpha")
+  await openNote(page, "Beta")
+  await page.getByRole("button", { name: "Split panel" }).click()
+  await openNote(page, "Gamma")
+
+  // Picking Beta up shows every panel's side drop zones, so the drag moves
+  // the mouse by hand: dragTo could not find a zone that appears mid-drag.
+  const source = tab(page, 1, "Beta")
+  const zone = panel(page, 2).locator('[data-drop-zone="right"]')
+  const box = await source.boundingBox()
+  if (!box) throw new Error("The tab has no box")
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(box.x + box.width / 2, box.y + 40, { steps: 3 })
+  await expect(zone).toBeVisible()
+
+  // Dropping on the split panel's right side makes a third panel with Beta.
+  const zoneBox = await zone.boundingBox()
+  if (!zoneBox) throw new Error("The drop zone has no box")
+  await page.mouse.move(
+    zoneBox.x + zoneBox.width / 2,
+    zoneBox.y + zoneBox.height / 2,
+    { steps: 5 },
+  )
+  await page.mouse.up()
+
+  await expect(page.getByRole("region", { name: /^Panel / })).toHaveCount(3)
+  await expect(panel(page, 1).getByRole("tab")).toHaveText(["Alpha"])
+  await expect(panel(page, 2).getByRole("tab")).toHaveText(["Gamma"])
+  await expect(panel(page, 3).getByRole("tab")).toHaveText(["Beta"])
+  await expect(tab(page, 3, "Beta")).toHaveAttribute("aria-selected", "true")
+})
+
 test("the sidebar collapses and expands with its button and Ctrl+B", async ({
   page,
 }) => {
