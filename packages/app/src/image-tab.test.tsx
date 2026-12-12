@@ -1,0 +1,24 @@
+import { cleanup, render, screen } from "@testing-library/react"
+import { afterEach, expect, it, vi } from "vitest"
+
+import { ImageTab } from "./image-tab.tsx"
+
+afterEach(cleanup)
+
+it("shows the indexed image bytes in an image tab and releases their URL", async () => {
+  URL.createObjectURL = vi.fn().mockReturnValue("blob:rocky-image")
+  URL.revokeObjectURL = vi.fn()
+  const readFile = vi.fn().mockResolvedValue(new Uint8Array([1, 2, 3]))
+  const file = { path: "Assets/photo.png", name: "photo.png" }
+  const view = render(<ImageTab file={file} readFile={readFile} />)
+
+  const image = await screen.findByRole("img", { name: "photo.png" })
+
+  expect(readFile).toHaveBeenCalledWith("Assets/photo.png")
+  expect(image.getAttribute("src")).toBe("blob:rocky-image")
+  expect(URL.createObjectURL).toHaveBeenCalledWith(
+    expect.objectContaining({ type: "image/png" }),
+  )
+  view.unmount()
+  expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:rocky-image")
+})
