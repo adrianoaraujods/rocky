@@ -47,7 +47,7 @@ test("Ctrl+K opens the link picker, and the selected text becomes the link text"
   // (the bare name here, as it is unique — ADR-0021).
   await expect
     .poll(() => readBrowserVault(page, "Home.typ"))
-    .toContain('#link("rocky:Ideas")[Welcome home]')
+    .toContain('#link("Ideas")[Welcome home]')
 })
 
 test("the picker links to a heading, in its label form when it has one", async ({
@@ -81,7 +81,7 @@ test("the picker links to a heading, in its label form when it has one", async (
   // selection, the link text is the note's name.
   await expect
     .poll(() => readBrowserVault(page, "Home.typ"))
-    .toContain('#link("rocky:Ideas#intro")[Ideas]')
+    .toContain('#link("Ideas#intro")[Ideas]')
 })
 
 test("typing [[ opens the picker only when the setting is on, and an ambiguous name gets a path-form target", async ({
@@ -137,5 +137,5 @@ test("typing [[ opens the picker only when the setting is on, and an ambiguous n
   // than the bare name (ADR-0021).
   await expect
     .poll(() => readBrowserVault(page, "Home.typ"))
-    .toContain('#link("rocky:Work/Ideas")[Ideas]')
+    .toContain('#link("Work/Ideas")[Ideas]')
 })

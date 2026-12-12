@@ -2,15 +2,15 @@ import { cn } from "@rocky/ui/lib/utils"
 import { ChevronsLeftIcon, ChevronsRightIcon } from "lucide-react"
 import { type ReactNode } from "react"
 
-import { SIDEBAR_TOOLS, type SidebarToolId } from "./layout.ts"
+import { SIDEBAR_TOOLS, type Panel, type ToolId } from "./layout.ts"
 
 export type ToolSidebarProps = {
   /** Desktop: whether the sidebar is collapsed to its edge handle. */
   collapsed: boolean
-  /** The tool showing in the sidebar. */
-  activeToolId: SidebarToolId
+  /** The sidebar's ordinary panel, holding the permanent tool tabs. */
+  panel: Panel
   /** Shows the tool `toolId` in the sidebar. */
-  onActivateTool: (toolId: SidebarToolId) => void
+  onActivateTool: (toolId: ToolId) => void
   /** Toggles between the sidebar and its edge handle (desktop). */
   onToggleCollapsed: () => void
   /** Whether the screen is too narrow for a fixed sidebar. */
@@ -25,14 +25,14 @@ export type ToolSidebarProps = {
   children: ReactNode
 }
 
-/** The tools as a vertical tablist: one fixed tab each, not closable or
- * movable. Later tools plug in by adding an entry to `SIDEBAR_TOOLS`. */
+/** The panel's permanent tool tabs as a vertical tablist. The fixed tool
+ * instances have no close or move controls. */
 function ToolRail({
-  activeToolId,
+  panel,
   onActivateTool,
 }: {
-  activeToolId: SidebarToolId
-  onActivateTool: (toolId: SidebarToolId) => void
+  panel: Panel
+  onActivateTool: (toolId: ToolId) => void
 }) {
   return (
     <div
@@ -41,25 +41,34 @@ function ToolRail({
       aria-orientation="vertical"
       className="flex shrink-0 flex-col gap-1 border-r p-1"
     >
-      {SIDEBAR_TOOLS.map((tool) => (
-        <button
-          key={tool.id}
-          type="button"
-          role="tab"
-          aria-selected={tool.id === activeToolId}
-          aria-label={tool.label}
-          title={tool.label}
-          onClick={() => onActivateTool(tool.id)}
-          className={cn(
-            "flex size-8 items-center justify-center rounded-md",
-            tool.id === activeToolId
-              ? "bg-muted font-medium"
-              : "text-muted-foreground hover:bg-muted/50",
-          )}
-        >
-          <tool.icon className="size-4" aria-hidden />
-        </button>
-      ))}
+      {panel.tabs.map((tab) => {
+        const { content } = tab
+        if (content.type !== "tool") return null
+        const tool = SIDEBAR_TOOLS.find(
+          (candidate) => candidate.id === content.toolId,
+        )
+        if (!tool) return null
+        const selected = tab.id === panel.activeTabId
+        return (
+          <button
+            key={tab.id}
+            type="button"
+            role="tab"
+            aria-selected={selected}
+            aria-label={tool.label}
+            title={tool.label}
+            onClick={() => onActivateTool(content.toolId)}
+            className={cn(
+              "flex size-8 items-center justify-center rounded-md",
+              selected
+                ? "bg-muted font-medium"
+                : "text-muted-foreground hover:bg-muted/50",
+            )}
+          >
+            <tool.icon className="size-4" aria-hidden />
+          </button>
+        )
+      })}
     </div>
   )
 }
@@ -73,7 +82,7 @@ function ToolRail({
  */
 export function ToolSidebar({
   collapsed,
-  activeToolId,
+  panel,
   onActivateTool,
   onToggleCollapsed,
   narrow,
@@ -115,18 +124,16 @@ export function ToolSidebar({
             className="absolute inset-0 bg-black/30"
           />
         )}
-        <div
+        <section
+          aria-label="Left sidebar panel"
           className={cn(
             "flex",
             narrow && "bg-background absolute inset-y-0 left-0 shadow-xl",
           )}
         >
-          <ToolRail
-            activeToolId={activeToolId}
-            onActivateTool={onActivateTool}
-          />
+          <ToolRail panel={panel} onActivateTool={onActivateTool} />
           {children}
-        </div>
+        </section>
         {!narrow && !collapsed && (
           <button
             type="button"

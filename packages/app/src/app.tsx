@@ -40,12 +40,15 @@ import { openDependents } from "./dependents.ts"
 import { TocPanel } from "./toc-panel.tsx"
 import {
   type LayoutAction,
+  type OpenedPluginFile,
   type Panel,
+  type ToolId,
   initialLayout,
   layout,
   noteNameOf,
+  noteOf,
   SAMPLE_TAB_ID,
-  SAMPLE_TAB_TITLE,
+  tabTitle,
 } from "./layout.ts"
 import {
   fallbackLinkText,
@@ -55,6 +58,7 @@ import {
 } from "./link-picker-dialog.tsx"
 import { PanelView } from "./panel-view.tsx"
 import { mapRenamedPath } from "./paths.ts"
+import { BUILT_IN_PLUGINS, documentTypeAt, pluginEnabled } from "./plugins.ts"
 import { SearchPanel } from "./search-panel.tsx"
 import {
   loadQuickOpenNotes,
@@ -160,6 +164,9 @@ export function App({
   const [snippets, setSnippets] = useState<Snippet[]>([])
   const narrow = useMediaQuery("(max-width: 640px)")
   const [drawerOpen, setDrawerOpen] = useState(false)
+  // The tab a drag carries between panels (issue #83): while it is set,
+  // every panel shows its side drop zones.
+  const [draggingTabId, setDraggingTabId] = useState<string | null>(null)
   // Each panel's open note hands its save-now function through its own slot.
   const [saveSlots] = useState(
     () => new Map<string, { current: (() => Promise<void>) | undefined }>(),
@@ -171,6 +178,16 @@ export function App({
     setLayoutState((current) => layout(current, action))
   }, [])
 
+  /** Applies vault settings, closing views whose plugin was just turned off. */
+  function settingsChanged(changed: WorkspaceSettings) {
+    setSettings(changed)
+    for (const plugin of BUILT_IN_PLUGINS) {
+      if (!pluginEnabled(changed.enabledPlugins, plugin.id)) {
+        dispatch({ type: "closePluginTabs", pluginId: plugin.id })
+      }
+    }
+  }
+
   // The layout as it stands, readable from the watcher's callback without
   // re-subscribing on every state change.
   const layoutRef = useRef(layoutState)
@@ -180,12 +197,23 @@ export function App({
 
   // The focused note's path as it stands, for rendering: the sidebar's
   // backlinks tool reads it, so it follows the focused tab as it changes.
-  const focusedPanel = layoutState.panels.find(
+  const focusedPanel = layoutState.main.panels.find(
     (panel) => panel.id === layoutState.focusedPanelId,
   )
-  const focusedPath =
-    focusedPanel?.tabs.find((tab) => tab.id === focusedPanel.activeTabId)?.note
-      .path ?? ""
+  const focusedTab = focusedPanel?.tabs.find(
+    (tab) => tab.id === focusedPanel.activeTabId,
+  )
+  const focusedPath = (focusedTab ? noteOf(focusedTab)?.path : undefined) ?? ""
+  const leftSidebar = layoutState.sidebars.left
+  const sidebarPanel = leftSidebar?.panels[0]
+  const sidebarCollapsed = leftSidebar?.collapsed ?? true
+  const activeToolTab = sidebarPanel?.tabs.find(
+    (tab) => tab.id === sidebarPanel.activeTabId,
+  )
+  const activeToolId: ToolId =
+    activeToolTab?.content.type === "tool"
+      ? activeToolTab.content.toolId
+      : "files"
 
   // The link picker (issue #62): the request the editor opened it with, the
   // note it was opened from, and the vault's files as they are read. The
@@ -226,13 +254,13 @@ export function App({
    * Links are built as seen from that note (ADR-0021). */
   function focusedNotePath(): string {
     const currentLayout = layoutRef.current
-    const focused = currentLayout.panels.find(
+    const focused = currentLayout.main.panels.find(
       (candidate) => candidate.id === currentLayout.focusedPanelId,
     )
-    return (
-      focused?.tabs.find((tab) => tab.id === focused.activeTabId)?.note.path ??
-      ""
+    const activeTab = focused?.tabs.find(
+      (tab) => tab.id === focused.activeTabId,
     )
+    return (activeTab ? noteOf(activeTab)?.path : undefined) ?? ""
   }
 
   /** The link text for `path` as seen from the note at `from`: the given
@@ -250,7 +278,7 @@ export function App({
     const target = await current.linkTarget(from, path)
     const name = path.slice(path.lastIndexOf("/") + 1)
     const text = selection || fallbackLinkText(name)
-    return `#link("rocky:${target}${fragment}")[${text}]`
+    return `#link("${target}${fragment}")[${text}]`
   }
 
   const [picker, setPicker] = useState<{
@@ -366,8 +394,10 @@ export function App({
         void refreshDependents(path)
       }
       for (const path of delta.changed) {
-        const isOpen = layoutRef.current.panels.some((panel) =>
-          panel.tabs.some((tab) => tab.id === path),
+        const isOpen = layoutRef.current.main.panels.some((panel) =>
+          panel.tabs.some(
+            (tab) => tab.id === path && tab.content.type === "note",
+          ),
         )
         if (!isOpen) continue
         void client.readNote(path).then(
@@ -432,19 +462,12 @@ export function App({
       }
       dispatch({
         type: "setSidebarCollapsed",
-        collapsed: !layoutState.sidebarCollapsed,
+        collapsed: !sidebarCollapsed,
       })
     }
     window.addEventListener("keydown", onKeyDown)
     return () => window.removeEventListener("keydown", onKeyDown)
-  }, [
-    client,
-    narrow,
-    layoutState.sidebarCollapsed,
-    dispatch,
-    showQuickOpen,
-    showCommands,
-  ])
+  }, [client, narrow, sidebarCollapsed, dispatch, showQuickOpen, showCommands])
 
   /** The save slot of `panelId`, made on first use. */
   function saveSlot(panelId: string): {
@@ -487,6 +510,26 @@ export function App({
     dispatch({ type: "openNote", note: next, beside })
   }
 
+  /** Opens a file through its enabled plugin's document-type contribution. */
+  async function openPluginFile(
+    file: OpenedPluginFile,
+    pluginId: string,
+    documentType: string,
+    beside = false,
+  ) {
+    if (narrow) setDrawerOpen(false)
+    setCandidates(undefined)
+    setNotice(undefined)
+    await flushSaves()
+    dispatch({
+      type: "openPluginFile",
+      file,
+      pluginId,
+      documentType,
+      beside,
+    })
+  }
+
   /** Shows `tabId` in the panel, re-reading its note so its text is current. */
   async function activateTab(panelId: string, tabId: string) {
     if (tabId === SAMPLE_TAB_ID) {
@@ -494,6 +537,13 @@ export function App({
       return
     }
     if (!client) return
+    const tab = layoutRef.current.main.panels
+      .find((panel) => panel.id === panelId)
+      ?.tabs.find((candidate) => candidate.id === tabId)
+    if (tab?.content.type === "plugin-file") {
+      dispatch({ type: "activateTab", panelId, tabId })
+      return
+    }
     await flushSaves()
     const text = await client.readNote(tabId)
     dispatch({
@@ -528,6 +578,22 @@ export function App({
    */
   async function openPath(path: string, beside = false) {
     if (!client) return
+    const documentType = documentTypeAt(BUILT_IN_PLUGINS, path)
+    if (
+      documentType &&
+      pluginEnabled(settings?.enabledPlugins, documentType.pluginId)
+    ) {
+      await openPluginFile(
+        {
+          path,
+          name: path.slice(path.lastIndexOf("/") + 1),
+        },
+        documentType.pluginId,
+        documentType.id,
+        beside,
+      )
+      return
+    }
     if (!path.endsWith(".typ")) {
       if (client.openFile) {
         await flushSaves()
@@ -543,7 +609,7 @@ export function App({
   }
 
   /**
-   * Follows a clicked `rocky:` link: opens it, or lists its candidates.
+   * Follows a clicked vault link: opens it, or lists its candidates.
    * `beside` (a Ctrl+click) opens it in a panel beside the current one;
    * when it is already open, that panel is focused instead.
    */
@@ -554,8 +620,9 @@ export function App({
     beside: boolean,
   ) {
     if (!client) return
-    const panel = layoutState.panels.find((p) => p.id === panelId)
-    const from = panel?.tabs.find((tab) => tab.id === panel.activeTabId)?.note
+    const panel = layoutState.main.panels.find((p) => p.id === panelId)
+    const activeTab = panel?.tabs.find((tab) => tab.id === panel.activeTabId)
+    const from = activeTab ? noteOf(activeTab) : undefined
     if (!from) return
     setNotice(undefined)
     const link = await client.resolveLink(from.path, target)
@@ -608,7 +675,7 @@ export function App({
   }
 
   /** Shows a sidebar tool, expanding the sidebar or drawer when necessary. */
-  function showTool(toolId: "files" | "search" | "backlinks" | "toc") {
+  function showTool(toolId: ToolId) {
     dispatch({ type: "activateSidebarTool", toolId })
     if (narrow) setDrawerOpen(true)
     else dispatch({ type: "setSidebarCollapsed", collapsed: false })
@@ -660,9 +727,7 @@ export function App({
     { id: "toc", label: "Show Contents", disabled: !client },
     {
       id: "toggle-sidebar",
-      label: layoutState.sidebarCollapsed
-        ? "Expand sidebar"
-        : "Collapse sidebar",
+      label: sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar",
       shortcut: "Ctrl+B",
       disabled: !client,
     },
@@ -726,7 +791,7 @@ export function App({
         else {
           dispatch({
             type: "setSidebarCollapsed",
-            collapsed: !layoutState.sidebarCollapsed,
+            collapsed: !sidebarCollapsed,
           })
         }
         break
@@ -812,17 +877,17 @@ export function App({
         </div>
       </header>
       <div className="flex flex-1">
-        {client && (
+        {client && leftSidebar && sidebarPanel && (
           <ToolSidebar
-            collapsed={layoutState.sidebarCollapsed}
-            activeToolId={layoutState.sidebarToolId}
+            collapsed={sidebarCollapsed}
+            panel={sidebarPanel}
             onActivateTool={(toolId) =>
               dispatch({ type: "activateSidebarTool", toolId })
             }
             onToggleCollapsed={() =>
               dispatch({
                 type: "setSidebarCollapsed",
-                collapsed: !layoutState.sidebarCollapsed,
+                collapsed: !sidebarCollapsed,
               })
             }
             narrow={narrow}
@@ -834,10 +899,10 @@ export function App({
                 (the open vault's tree, the backlinks list) survives switching
                 tools; only the active one shows. */}
             <div
-              hidden={layoutState.sidebarToolId !== "files"}
+              hidden={activeToolId !== "files"}
               className={cn(
                 "flex min-h-0",
-                layoutState.sidebarToolId !== "files" && "hidden",
+                activeToolId !== "files" && "hidden",
               )}
             >
               <VaultSidebar
@@ -846,6 +911,9 @@ export function App({
                 pickVaultLabel={pickVaultLabel}
                 offerBrowserVault={offerBrowserVault}
                 onOpenNote={open}
+                onOpenPluginFile={(file, pluginId, documentType) =>
+                  void openPluginFile(file, pluginId, documentType)
+                }
                 onBeforeRename={async () => flushSaves()}
                 onRenamed={(from, to) => followRename(from, to)}
                 onBeforeMove={async () => flushSaves()}
@@ -856,14 +924,14 @@ export function App({
                   dispatch({ type: "closePath", path })
                 }}
                 actionsRef={sidebarActions}
-                onSettingsChanged={setSettings}
+                onSettingsChanged={settingsChanged}
               />
             </div>
             <div
-              hidden={layoutState.sidebarToolId !== "search"}
+              hidden={activeToolId !== "search"}
               className={cn(
                 "flex min-h-0",
-                layoutState.sidebarToolId !== "search" && "hidden",
+                activeToolId !== "search" && "hidden",
               )}
             >
               <SearchPanel
@@ -872,30 +940,27 @@ export function App({
               />
             </div>
             <div
-              hidden={layoutState.sidebarToolId !== "backlinks"}
+              hidden={activeToolId !== "backlinks"}
               className={cn(
                 "flex min-h-0",
-                layoutState.sidebarToolId !== "backlinks" && "hidden",
+                activeToolId !== "backlinks" && "hidden",
               )}
             >
               <BacklinksPanel
                 client={client}
                 path={focusedPath}
-                active={layoutState.sidebarToolId === "backlinks"}
+                active={activeToolId === "backlinks"}
                 onOpen={(path) => void openPath(path)}
               />
             </div>
             <div
-              hidden={layoutState.sidebarToolId !== "toc"}
-              className={cn(
-                "flex min-h-0",
-                layoutState.sidebarToolId !== "toc" && "hidden",
-              )}
+              hidden={activeToolId !== "toc"}
+              className={cn("flex min-h-0", activeToolId !== "toc" && "hidden")}
             >
               <TocPanel
                 client={client}
                 path={focusedPath}
-                active={layoutState.sidebarToolId === "toc"}
+                active={activeToolId === "toc"}
                 onJump={(offset) => {
                   const view = focusedView.current
                   if (view) scrollToHeading(view, offset)
@@ -908,13 +973,13 @@ export function App({
         <main className="flex min-w-0 flex-1 flex-col">
           {narrow && (
             <TabSwitcher
-              panels={layoutState.panels}
+              panels={layoutState.main.panels}
               focusedPanelId={layoutState.focusedPanelId}
               onActivate={(panelId, tabId) => void activateTab(panelId, tabId)}
             />
           )}
           <div className="flex min-h-0 flex-1">
-            {layoutState.panels.map((panel, index) =>
+            {layoutState.main.panels.map((panel, index) =>
               // On narrow screens the main zone shows one panel at a time:
               // the focused one.
               !narrow || panel.id === layoutState.focusedPanelId ? (
@@ -928,6 +993,9 @@ export function App({
                   theme={theme}
                   saveSlot={saveSlot(panel.id)}
                   dispatch={dispatch}
+                  dragging={draggingTabId !== null}
+                  onDragTabStart={setDraggingTabId}
+                  onDragTabEnd={() => setDraggingTabId(null)}
                   onActivate={activateTab}
                   onFollowLink={(target, chip, beside) =>
                     void followLink(panel.id, target, chip, beside)
@@ -1054,7 +1122,7 @@ function TabSwitcher({
         {value === "" && <option value="">No note open</option>}
         {entries.map(({ tab, panelId, panelNumber }) => (
           <option key={`${panelId}:${tab.id}`} value={tab.id}>
-            {tab.note.name || SAMPLE_TAB_TITLE}
+            {tabTitle(tab)}
             {many ? ` (Panel ${panelNumber})` : ""}
           </option>
         ))}

@@ -29,6 +29,7 @@ const initialSettings: WorkspaceSettings = {
   linkTarget: "shortest",
   doubleBracket: false,
   snippets: ["accent.css"],
+  enabledPlugins: ["image"],
 }
 
 const snippets = [

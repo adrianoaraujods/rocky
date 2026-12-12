@@ -84,6 +84,8 @@ export interface WorkspaceSettings {
   doubleBracket: boolean
   /** Names of the enabled CSS files in `.rocky/snippets/`. */
   snippets: string[]
+  /** Ids of the plugins enabled in this vault; Image is on by default. */
+  enabledPlugins: string[]
   /** Keys Rocky does not know are kept as they are. */
   [key: string]: unknown
 }
@@ -154,7 +156,7 @@ export interface Heading {
   label: string | null
 }
 
-/** What a `rocky:` link target points at (ADR-0021). */
+/** What a link target points at (ADR-0021). */
 export type LinkResolution =
   | { status: "resolved"; path: string; heading: Heading | null }
   | { status: "missing"; heading: Heading | null }
@@ -167,8 +169,8 @@ const LINK_REWRITE: &str = r#"
  * A link rewrite a rename or move would make (issue #67): the link in the
  * note at `note` — at its path after the operation — whose target text at
  * `from..to` changes from `oldTarget` to `newTarget`. The range is bytes,
- * as the link extractor reports it: inside the string literal, after
- * `rocky:`.
+ * as the link extractor reports it: the whole string literal inside the
+ * quotes.
  */
 export interface LinkRewrite {
   /** The note holding the link, at its path after the operation. */
@@ -572,7 +574,7 @@ struct Trash {
 #[allow(clippy::await_holding_refcell_ref)]
 #[wasm_bindgen]
 impl Vault {
-    /// What the link `target` (the text after `rocky:`), written in the
+    /// What the link `target`, written in the
     /// note at `from`, points at.
     #[wasm_bindgen(js_name = resolveLink, unchecked_return_type = "LinkResolution")]
     pub fn resolve_link(&self, from: String, target: String) -> Result<JsValue, JsValue> {
@@ -617,7 +619,7 @@ impl Vault {
     }
 
     /// The notes that link to the note at `path`, sorted by path (issue
-    /// #65): every note whose `rocky:` links resolve to it, however the
+    /// #65): every note whose links resolve to it, however the
     /// target is written. Empty when none do, or when the target is not a
     /// note.
     #[wasm_bindgen(js_name = backlinks, unchecked_return_type = "Promise<string[]>")]

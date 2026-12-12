@@ -7,6 +7,12 @@ import type {
 } from "@rocky/client"
 import { type ReactNode, useEffect, useState } from "react"
 
+import {
+  BUILT_IN_PLUGINS,
+  DEFAULT_ENABLED_PLUGINS,
+  PLUGIN_API_VERSION,
+} from "./plugins.ts"
+
 export type WorkspaceSettingsPanelProps = {
   client: Client
   /** The settings were saved; the tree may have changed with them. */
@@ -25,6 +31,7 @@ export function WorkspaceSettingsPanel({
   const [settings, setSettings] = useState<WorkspaceSettings>()
   const [snippets, setSnippets] = useState<Snippet[]>([])
   const [error, setError] = useState<string>()
+  const [tab, setTab] = useState<"general" | "plugins">("general")
 
   useEffect(() => {
     let current = true
@@ -62,12 +69,30 @@ export function WorkspaceSettingsPanel({
 
   return (
     <div className="flex flex-col gap-3">
+      <div
+        role="tablist"
+        aria-label="Workspace settings"
+        className="flex gap-1 border-b"
+      >
+        {(["general", "plugins"] as const).map((id) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            aria-selected={tab === id}
+            onClick={() => setTab(id)}
+            className={`px-3 py-1.5 text-sm ${tab === id ? "border-b-2 border-primary font-medium" : "text-muted-foreground"}`}
+          >
+            {id === "general" ? "General" : "Plugins"}
+          </button>
+        ))}
+      </div>
       {error && (
         <p role="alert" className="text-destructive text-xs">
           {error}
         </p>
       )}
-      {settings && (
+      {settings && tab === "general" && (
         <>
           {SETTINGS.map((setting) => (
             <div key={setting.key}>
@@ -81,7 +106,67 @@ export function WorkspaceSettingsPanel({
           />
         </>
       )}
+      {settings && tab === "plugins" && (
+        <PluginToggles
+          settings={settings}
+          onChange={(changed) => void save(changed)}
+        />
+      )}
     </div>
+  )
+}
+
+/** Built-in plugins and the access each asks for, switched per vault. */
+function PluginToggles({
+  settings,
+  onChange,
+}: {
+  settings: WorkspaceSettings
+  onChange: (settings: WorkspaceSettings) => void
+}) {
+  const enabled = settings.enabledPlugins ?? [...DEFAULT_ENABLED_PLUGINS]
+  return (
+    <ul className="flex flex-col gap-3">
+      {BUILT_IN_PLUGINS.map((plugin) => {
+        const on = enabled.includes(plugin.id)
+        const compatible = plugin.apiVersion === PLUGIN_API_VERSION
+        return (
+          <li
+            key={plugin.id}
+            className="flex items-start justify-between gap-4"
+          >
+            <div className="flex flex-col gap-1">
+              <span className="font-medium">{plugin.name}</span>
+              <span className="text-muted-foreground text-xs">
+                Tier: {plugin.tier} · Permissions:{" "}
+                {plugin.permissions.join(", ") || "none"}
+              </span>
+              {!compatible && (
+                <span className="text-destructive text-xs">
+                  This plugin needs a different Rocky plugin API version.
+                </span>
+              )}
+            </div>
+            <input
+              type="checkbox"
+              role="switch"
+              aria-label={plugin.name}
+              aria-checked={on}
+              checked={on}
+              disabled={!compatible}
+              onChange={(event) =>
+                onChange({
+                  ...settings,
+                  enabledPlugins: event.target.checked
+                    ? [...enabled, plugin.id]
+                    : enabled.filter((id) => id !== plugin.id),
+                })
+              }
+            />
+          </li>
+        )
+      })}
+    </ul>
   )
 }
 

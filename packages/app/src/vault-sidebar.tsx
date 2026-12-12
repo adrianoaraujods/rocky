@@ -24,6 +24,8 @@ import {
 } from "lucide-react"
 import { type ReactNode, useState, type RefObject } from "react"
 
+import type { OpenedPluginFile } from "./layout.ts"
+import { documentTypeAt, pluginEnabled, BUILT_IN_PLUGINS } from "./plugins.ts"
 import { TrashView } from "./trash-view.tsx"
 import {
   displayName,
@@ -65,6 +67,12 @@ export type VaultSidebarProps = {
   offerBrowserVault?: boolean
   /** Opens a note, or closes the open one (undefined). */
   onOpenNote: (note: OpenedNote | undefined) => void
+  /** Opens a file through its enabled plugin's document-type contribution. */
+  onOpenPluginFile?: (
+    file: OpenedPluginFile,
+    pluginId: string,
+    documentType: string,
+  ) => void
   /**
    * Runs before a note or folder is renamed, so the open note's unsaved
    * edits reach its old path first.
@@ -99,6 +107,7 @@ export function VaultSidebar(props: VaultSidebarProps) {
   const { client, pickVault, pickVaultLabel, offerBrowserVault } = props
   const {
     vault,
+    settings,
     error,
     setError,
     draft,
@@ -141,6 +150,16 @@ export function VaultSidebar(props: VaultSidebarProps) {
       onCancel={() => setDraft(undefined)}
     />
   )
+
+  const contributedType = (node: TreeNode) => {
+    const documentType = documentTypeAt(BUILT_IN_PLUGINS, node.path)
+    return documentType &&
+      pluginEnabled(settings?.enabledPlugins, documentType.pluginId)
+      ? documentType
+      : undefined
+  }
+  const showFile = (node: TreeNode) =>
+    client.openFile !== undefined || contributedType(node) !== undefined
 
   return (
     <nav
@@ -237,7 +256,7 @@ export function VaultSidebar(props: VaultSidebarProps) {
                 <ul className="max-h-40 list-disc overflow-y-auto pl-5">
                   {pending.rewrites.map((rewrite, index) => (
                     <li key={index}>
-                      {`${noteName(rewrite.note)}: rocky:${rewrite.oldTarget} → rocky:${rewrite.newTarget}`}
+                      {`${noteName(rewrite.note)}: ${rewrite.oldTarget} → ${rewrite.newTarget}`}
                     </li>
                   ))}
                 </ul>
@@ -263,9 +282,8 @@ export function VaultSidebar(props: VaultSidebarProps) {
             field={field}
             onDraft={setDraft}
             onOpenNote={openNote}
-            onOpenFile={
-              client.openFile ? (node) => void openFile(node) : undefined
-            }
+            onOpenFile={(node) => void openFile(node)}
+            showFile={showFile}
             onTrash={(node) => void trash(node)}
             onMove={(path, folder) => void moveNode(path, folder)}
             dragging={dragging}
@@ -310,8 +328,10 @@ type TreeListProps = {
   field: (draft: Draft) => ReactNode
   onDraft: (draft: Draft) => void
   onOpenNote: (node: TreeNode) => void
-  /** Opens a non-note file where the transport has a system application. */
-  onOpenFile: ((node: TreeNode) => void) | undefined
+  /** Opens a non-note file in its plugin view or system application. */
+  onOpenFile: (node: TreeNode) => void
+  /** Whether this file belongs in the tree on this transport and settings. */
+  showFile: (node: TreeNode) => boolean
   onTrash: (node: TreeNode) => void
   /** Moves the entry at `path` into the folder `folder`. */
   onMove: (path: string, folder: string) => void
@@ -334,6 +354,7 @@ function TreeList({
   onDraft,
   onOpenNote,
   onOpenFile,
+  showFile,
   onTrash,
   onMove,
   dragging,
@@ -342,12 +363,12 @@ function TreeList({
   onDragEndNode,
   onDragOverFolder,
 }: TreeListProps) {
-  // A transport that can open files (desktop) shows them; the web keeps them
-  // in the core tree for links and embeds but hides them here (issue #78).
-  // Folders are never filtered, including those containing only files.
-  const visibleNodes = onOpenFile
-    ? nodes
-    : nodes.filter((node) => node.kind !== "file")
+  // Desktop shows every file for its system app. Elsewhere, enabled plugins
+  // make the types they can show visible; other files stay indexed for links.
+  // Folders are never filtered, including those containing only hidden files.
+  const visibleNodes = nodes.filter(
+    (node) => node.kind !== "file" || showFile(node),
+  )
   return (
     <ul className="flex flex-col gap-0.5">
       {visibleNodes.map((node) => {
@@ -420,14 +441,12 @@ function TreeList({
               >
                 {node.kind === "note" ||
                 node.folderNote ||
-                (node.kind === "file" && onOpenFile) ? (
+                (node.kind === "file" && showFile(node)) ? (
                   <button
                     type="button"
                     className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1 text-left"
                     onClick={() =>
-                      node.kind === "file"
-                        ? onOpenFile?.(node)
-                        : onOpenNote(node)
+                      node.kind === "file" ? onOpenFile(node) : onOpenNote(node)
                     }
                   >
                     {node.kind === "folder" ? (
@@ -533,6 +552,7 @@ function TreeList({
                     onDraft={onDraft}
                     onOpenNote={onOpenNote}
                     onOpenFile={onOpenFile}
+                    showFile={showFile}
                     onTrash={onTrash}
                     onMove={onMove}
                     dragging={dragging}

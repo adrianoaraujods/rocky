@@ -34,6 +34,7 @@ const settings: WorkspaceSettings = {
   linkTarget: "shortest",
   doubleBracket: false,
   snippets: [],
+  enabledPlugins: ["image"],
 }
 
 const trashed: Trash = { system: false, entries: [] }
@@ -164,7 +165,8 @@ describe("the sidebar's tools", () => {
     render(<App client={fakeClient()} pickVault={picks()} />)
     await openVault(user)
 
-    const rail = screen.getByRole("tablist", { name: "Tools" })
+    const panel = screen.getByRole("region", { name: "Left sidebar panel" })
+    const rail = within(panel).getByRole("tablist", { name: "Tools" })
     expect(rail.getAttribute("aria-orientation")).toBe("vertical")
     expect(
       within(rail)

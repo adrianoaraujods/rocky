@@ -12,16 +12,32 @@ import {
 } from "lucide-react"
 import { type RefObject } from "react"
 
+import { ImageTab } from "./image-tab.tsx"
 import {
   type LayoutAction,
   type Panel,
   SAMPLE_TAB_ID,
   SAMPLE_TAB_TITLE,
+  tabTitle,
 } from "./layout.ts"
 import { NoteEditor } from "./note-editor.tsx"
 import sampleNote from "./sample-note.typ?raw"
+import { isTabDrag, ROCKY_DRAG_TAB_TYPE } from "./tab-drag.ts"
 import type { Theme } from "./theme.ts"
 import { VaultNote } from "./vault-note.tsx"
+
+/**
+ * The place a dropped tab takes in a strip: before the first tab whose
+ * middle the pointer has not passed, or at the end.
+ */
+function stripDropIndex(tablist: HTMLElement, x: number): number {
+  const tabs = tablist.querySelectorAll<HTMLElement>("[data-tab-id]")
+  for (let i = 0; i < tabs.length; i++) {
+    const box = tabs[i].getBoundingClientRect()
+    if (x < box.left + box.width / 2) return i
+  }
+  return tabs.length
+}
 
 export type PanelViewProps = {
   panel: Panel
@@ -36,10 +52,18 @@ export type PanelViewProps = {
   saveSlot: RefObject<(() => Promise<void>) | undefined>
   /** Sends an action to the layout state. */
   dispatch: (action: LayoutAction) => void
+  /**
+   * True while a tab is dragged anywhere, showing the panel's side drop
+   * zones (issue #83).
+   */
+  dragging: boolean
+  /** Reports the id of the tab a drag picked up, and when it ended. */
+  onDragTabStart: (tabId: string) => void
+  onDragTabEnd: () => void
   /** Shows `tabId` in the panel, re-reading its note so the text is current. */
   onActivate: (panelId: string, tabId: string) => void
   /**
-   * Follows a `rocky:` link clicked in a frame of the note. `beside` is true
+   * Follows a vault link clicked in a frame of the note. `beside` is true
    * when the click held Ctrl (Cmd on macOS), asking for a panel beside this
    * one (#66).
    */
@@ -77,6 +101,9 @@ export function PanelView({
   theme,
   saveSlot,
   dispatch,
+  dragging,
+  onDragTabStart,
+  onDragTabEnd,
   onActivate,
   onFollowLink,
   onNewNote,
@@ -106,16 +133,52 @@ export function PanelView({
           role="tablist"
           aria-label={`Tabs of panel ${index + 1}`}
           className="flex min-w-0 items-center overflow-x-auto"
+          // Focusable so the a11y rules accept its drag handlers; out of the
+          // tab order, as the panel's section is.
+          tabIndex={-1}
+          // A dragged tab dropped on the strip joins it at the drop
+          // position (issue #83).
+          onDragOver={(event) => {
+            if (!isTabDrag(event)) return
+            event.preventDefault()
+            event.dataTransfer.dropEffect = "move"
+          }}
+          onDrop={(event) => {
+            if (!isTabDrag(event)) return
+            const tabId = event.dataTransfer.getData(ROCKY_DRAG_TAB_TYPE)
+            if (!tabId) return
+            event.preventDefault()
+            dispatch({
+              type: "moveTab",
+              tabId,
+              toPanelId: panel.id,
+              toIndex: stripDropIndex(event.currentTarget, event.clientX),
+            })
+            // The drop can unmount the dragged tab before its dragend
+            // reaches React, so the drag ends here too.
+            onDragTabEnd()
+          }}
         >
           {panel.tabs.map((tab, tabIndex) => {
-            const title = tab.note.name || SAMPLE_TAB_TITLE
+            const title = tabTitle(tab)
             const selected = tab.id === panel.activeTabId
             return (
-              <div key={tab.id} className="flex items-center">
+              <div
+                key={tab.id}
+                data-tab-id={tab.id}
+                className="flex items-center"
+              >
                 <button
                   type="button"
                   role="tab"
                   aria-selected={selected}
+                  draggable
+                  onDragStart={(event) => {
+                    event.dataTransfer.setData(ROCKY_DRAG_TAB_TYPE, tab.id)
+                    event.dataTransfer.effectAllowed = "move"
+                    onDragTabStart(tab.id)
+                  }}
+                  onDragEnd={onDragTabEnd}
                   onClick={() => onActivate(panel.id, tab.id)}
                   className={cn(
                     "truncate px-2 py-1 text-sm",
@@ -183,8 +246,8 @@ export function PanelView({
           <Columns2Icon aria-hidden />
         </Button>
       </header>
-      <div className="min-w-0 flex-1">
-        {active ? (
+      <div className="relative min-w-0 flex-1">
+        {active?.content.type === "note" ? (
           active.id === SAMPLE_TAB_ID ? (
             engine && (
               <NoteEditor
@@ -205,7 +268,7 @@ export function PanelView({
               key={active.id}
               client={client}
               engine={engine}
-              note={active.note}
+              note={active.content.note}
               theme={theme}
               saveRef={saveSlot}
               onFollowLink={onFollowLink}
@@ -217,7 +280,11 @@ export function PanelView({
               onSaved={onSaved}
             />
           ) : null
-        ) : (
+        ) : active?.content.type === "plugin-file" ? (
+          active.content.documentType === "image" && client ? (
+            <ImageTab file={active.content.file} readFile={client.readFile} />
+          ) : null
+        ) : active ? null : (
           <div className="flex flex-col items-start gap-2 p-4">
             <p className="text-muted-foreground text-sm">No note is open.</p>
             <Button variant="outline" size="sm" onClick={onNewNote}>
@@ -238,6 +305,39 @@ export function PanelView({
             </Button>
           </div>
         )}
+        {/* While a tab is dragged, the panel's sides take it: a drop makes
+            a fresh panel beside this one holding the tab (issue #83). */}
+        {dragging &&
+          (["left", "right"] as const).map((side) => (
+            <div
+              key={side}
+              data-drop-zone={side}
+              aria-hidden
+              onDragOver={(event) => {
+                if (!isTabDrag(event)) return
+                event.preventDefault()
+                event.dataTransfer.dropEffect = "move"
+              }}
+              onDrop={(event) => {
+                if (!isTabDrag(event)) return
+                const tabId = event.dataTransfer.getData(ROCKY_DRAG_TAB_TYPE)
+                if (!tabId) return
+                event.preventDefault()
+                dispatch({
+                  type: "moveTab",
+                  tabId,
+                  toPanelId: panel.id,
+                  beside: true,
+                  side,
+                })
+                onDragTabEnd()
+              }}
+              className={cn(
+                "bg-accent/30 absolute inset-y-0 w-1/5",
+                side === "left" ? "left-0" : "right-0",
+              )}
+            />
+          ))}
       </div>
     </section>
   )

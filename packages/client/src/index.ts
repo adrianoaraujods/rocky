@@ -14,7 +14,6 @@ export {
   type LinkResolution,
   type LinkRewrite,
   type LinkTargetStyle,
-  ROCKY_SCHEME,
   type ClientErrorCode,
   type NameCollisions,
   type NoteProperties,

@@ -38,6 +38,7 @@ const settings: WorkspaceSettings = {
   linkTarget: "shortest",
   doubleBracket: false,
   snippets: [],
+  enabledPlugins: ["image"],
 }
 
 async function unused(): Promise<never> {
@@ -46,7 +47,7 @@ async function unused(): Promise<never> {
 
 function fakeClient(opened: string[]): Client {
   const notes: Record<string, string> = {
-    "Home.typ": '#link("rocky:report.pdf")[report]\n',
+    "Home.typ": '#link("report.pdf")[report]\n',
   }
   const children: TreeNode[] = [
     {
@@ -129,7 +130,7 @@ function fakeEngine(): Engine {
             from: 0,
             to: input.text.length,
             hash: 1,
-            svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 20"><a href="rocky:report.pdf"><text>report</text></a></svg>',
+            svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 20"><a href="report.pdf"><text>report</text></a></svg>',
             width: 400,
             height: 20,
             xOffset: 0,

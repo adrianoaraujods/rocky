@@ -4,17 +4,17 @@ import { expect, test } from "./fixtures.ts"
 // The first compile loads the engine's WASM and fonts in a worker.
 test.setTimeout(120_000)
 
-test("rocky: links open their target, with back and forward, and flag ambiguous and missing ones", async ({
+test("scheme-less links open their target, with back and forward, and flag ambiguous and missing ones", async ({
   page,
 }) => {
   await page.goto("/")
   await seedBrowserVault(page, {
     "Home.typ": [
-      '#link("rocky:Ideas")[to ideas]',
+      '#link("Ideas")[to ideas]',
       "",
-      '#link("rocky:Dup")[to dup]',
+      '#link("Dup")[to dup]',
       "",
-      '#link("rocky:Nowhere")[to nowhere]',
+      '#link("Nowhere")[to nowhere]',
       "",
     ].join("\n"),
     "Ideas.typ": "= Ideas\n\nSome ideas.\n",
@@ -58,7 +58,7 @@ test("a heading link opens its note and scrolls to the heading", async ({
 }) => {
   await page.goto("/")
   await seedBrowserVault(page, {
-    "Home.typ": '#link("rocky:Long#target")[to target]\n',
+    "Home.typ": '#link("Long#target")[to target]\n',
     "Long.typ": [
       "= Top",
       "",

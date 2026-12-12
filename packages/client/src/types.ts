@@ -119,9 +119,9 @@ export interface Client {
   restore(path: string): Promise<string>
 
   /**
-   * What the link `target` (the text after `rocky:`), written in the note
-   * at `from`, points at (ADR-0021): a bare note name (matching note names
-   * and aliases), the shortest unique path, a vault-root path
+   * What the link `target`, written in the note at `from`, points at
+   * (ADR-0021, scheme-less per ADR-0030): a bare note name (matching note
+   * names and aliases), the shortest unique path, a vault-root path
    * (`/Work/Ideas.typ`) or a path relative to `from` (`../Ideas.typ`), with
    * an optional `#heading`. A target matching several notes or files is
    * ambiguous, never resolved silently.
@@ -154,7 +154,7 @@ export interface Client {
 
   /**
    * The notes that link to the note at `path`, sorted by path (issue #65):
-   * every note whose text carries a `rocky:` link that resolves to it,
+   * every note whose text carries a link that resolves to it,
    * however the target is written. A link that resolves to several notes or
    * to nothing is no note's backlink, a note is not its own backlink, and
    * files never appear as backlinks.
@@ -360,6 +360,8 @@ export type WorkspaceSettings = {
   doubleBracket: boolean
   /** Names of the enabled CSS files in `.rocky/snippets/` (issue #72). */
   snippets: string[]
+  /** Ids of the plugins enabled in this vault; Image is on by default. */
+  enabledPlugins: string[]
   /** Keys this version of Rocky does not know, kept as they are. */
   [key: string]: unknown
 }
@@ -412,7 +414,7 @@ export type NoteProperties = {
 }
 
 /**
- * What a `rocky:` link target points at. `path` and `candidates` are
+ * What a link target points at. `path` and `candidates` are
  * vault-relative; `heading` is the heading the `#fragment` matched — its
  * label first, then its text — or null when the fragment matches none
  * (issue #63).
@@ -451,8 +453,8 @@ export type Heading = { text: string; offset: number; label: string | null }
  * A link rewrite a rename or move would make (issue #67): the link in the
  * note at `note` — at its path after the operation — whose target text at
  * `from..to` changes from `oldTarget` to `newTarget`. The range is bytes,
- * as the link extractor reports it: inside the string literal, after
- * `rocky:`.
+ * as the link extractor reports it: the whole string literal inside the
+ * quotes.
  */
 export type LinkRewrite = {
   /** The note holding the link, at its path after the operation. */
@@ -465,9 +467,6 @@ export type LinkRewrite = {
   /** The target that still points at the same note after the operation. */
   newTarget: string
 }
-
-/** The scheme of a link to something in the vault (ADR-0021). */
-export const ROCKY_SCHEME = "rocky:"
 
 /** Why a client call failed. */
 export type ClientErrorCode =

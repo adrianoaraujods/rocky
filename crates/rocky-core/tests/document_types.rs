@@ -31,18 +31,50 @@ fn find<'a>(node: &'a TreeNode, path: &VaultPath) -> &'a TreeNode {
 async_test! {
     async fn every_indexed_file_records_its_document_type() {
         let typst = DocumentType::typst();
+        let image = DocumentType::new("image");
         let vault = Vault::open(storage(&[
             ("Ideas.typ", "= Ideas"),
             ("photo.png", "not really a png"),
+            ("scan.JPEG", "not really a jpeg"),
+            ("animation.gif", "not really a gif"),
+            ("photo.webp", "not really a webp image"),
+            ("icon.svg", "<svg />"),
+            ("unknown.xyz", "no registered document type"),
             (".typ", "a file named only by an extension"),
         ]))
         .await
         .unwrap();
 
         assert_eq!(vault.document_type(&path("Ideas.typ")), Some(&typst));
-        assert_eq!(vault.document_type(&path("photo.png")), None);
+        for image_path in ["photo.png", "scan.JPEG", "animation.gif", "photo.webp", "icon.svg"] {
+            assert_eq!(vault.document_type(&path(image_path)), Some(&image));
+            assert_eq!(vault.tree().children.iter().find(|node| node.path == path(image_path)).unwrap().kind, rocky_core::NodeKind::File);
+        }
+        assert_eq!(vault.document_type(&path("unknown.xyz")), None);
         assert_eq!(vault.document_type(&path(".typ")), None);
         assert_eq!(vault.document_type(&path("Missing.typ")), None);
+    }
+
+    async fn image_document_types_never_turn_files_into_notes() {
+        let image_path = path("photo.png");
+        let mut vault = Vault::open(storage(&[("photo.png", "not really a png")]))
+            .await
+            .unwrap();
+
+        assert!(!image_path.is_note());
+        assert!(matches!(
+            vault.write_note(&image_path, "not an image edit").await,
+            Err(rocky_core::Error::NotANote(path)) if path == image_path
+        ));
+
+        vault.trash(&image_path).await.unwrap();
+        let trashed = vault.trashed().await.unwrap();
+        assert_eq!(trashed.len(), 1);
+        assert_eq!(trashed[0].kind, NodeKind::File);
+
+        vault.restore(&trashed[0].path).await.unwrap();
+        assert_eq!(vault.tree().children[0].kind, NodeKind::File);
+        assert_eq!(vault.document_type(&image_path), Some(&DocumentType::new("image")));
     }
 
     async fn a_registered_note_type_drives_name_rules_creation_folder_notes_and_the_tree() {
