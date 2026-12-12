@@ -724,6 +724,36 @@ describe("layout state", () => {
       },
     )
 
+    it("a permanent tool dropped beside a main panel opens an extra in a fresh panel", () => {
+      const initial = initialLayout()
+      const target = initial.main.panels[0]
+
+      const state = layout(initial, {
+        type: "moveTab",
+        tabId: "tool:search",
+        toPanelId: target.id,
+        beside: true,
+        side: "right",
+      })
+
+      expect(state.main.panels).toHaveLength(2)
+      expect(state.main.panels[0].tabs.map((tab) => tab.id)).toEqual([
+        SAMPLE_TAB_ID,
+      ])
+      const extra = state.main.panels[1].tabs[0]
+      expect(extra.content).toEqual({
+        type: "tool",
+        toolId: "search",
+        permanent: false,
+      })
+      expect(state.main.panels[1].activeTabId).toBe(extra.id)
+      expect(
+        state.sidebars.left?.panels[0].tabs.some(
+          (tab) => tab.id === "tool:search",
+        ),
+      ).toBe(true)
+    })
+
     it("still refuses a main-zone drop of a permanent tool without extras", () => {
       const state = initialLayout()
 
