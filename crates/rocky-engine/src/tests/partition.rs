@@ -625,7 +625,7 @@ fn page_link_item_keeps_its_own_chunk() {
         state.insert_source(
             &lib,
             String::from(
-                "#let page-link(id) = {\n  let meta = json(\"/meta/\" + id + \".json\")\n  link(\"rocky:\" + id)[#meta.title]\n}\n",
+                "#let page-link(id) = {\n  let meta = json(\"/meta/\" + id + \".json\")\n  link(id)[#meta.title]\n}\n",
             ),
         );
         let meta = state.create_file_id("/meta/target.json");

@@ -39,7 +39,7 @@ export type PanelViewProps = {
   /** Shows `tabId` in the panel, re-reading its note so the text is current. */
   onActivate: (panelId: string, tabId: string) => void
   /**
-   * Follows a `rocky:` link clicked in a frame of the note. `beside` is true
+   * Follows a vault link clicked in a frame of the note. `beside` is true
    * when the click held Ctrl (Cmd on macOS), asking for a panel beside this
    * one (#66).
    */

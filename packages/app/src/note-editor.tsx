@@ -61,14 +61,14 @@ export type NoteEditorProps = {
    */
   properties?: PropertiesClient
   /**
-   * Resolves and follows the `rocky:` links in the note's frames (ADR-0021).
+   * Resolves and follows the vault links in the note's frames (ADR-0021).
    * `from` is the note's own path.
    */
   links?: RockyLinks
   /**
-   * The host's suggestions for text typed inside a `rocky:` string: note
-   * names while a name is typed, the note's headings once the target carries
-   * a `#` (issue #63).
+   * The host's suggestions for text typed inside a `link("…")` destination:
+   * note names while a name is typed, the note's headings once the target
+   * carries a `#` (issue #63).
    */
   completions?: RockyCompletionSource
   /**
