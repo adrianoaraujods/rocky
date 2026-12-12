@@ -196,7 +196,9 @@ export function App({
     (tab) => tab.id === sidebarPanel.activeTabId,
   )
   const activeToolId: ToolId =
-    activeToolTab?.content.type === "tool" ? activeToolTab.content.toolId : "files"
+    activeToolTab?.content.type === "tool"
+      ? activeToolTab.content.toolId
+      : "files"
 
   // The link picker (issue #62): the request the editor opened it with, the
   // note it was opened from, and the vault's files as they are read. The
@@ -446,14 +448,7 @@ export function App({
     }
     window.addEventListener("keydown", onKeyDown)
     return () => window.removeEventListener("keydown", onKeyDown)
-  }, [
-    client,
-    narrow,
-    sidebarCollapsed,
-    dispatch,
-    showQuickOpen,
-    showCommands,
-  ])
+  }, [client, narrow, sidebarCollapsed, dispatch, showQuickOpen, showCommands])
 
   /** The save slot of `panelId`, made on first use. */
   function saveSlot(panelId: string): {
@@ -670,9 +665,7 @@ export function App({
     { id: "toc", label: "Show Contents", disabled: !client },
     {
       id: "toggle-sidebar",
-      label: sidebarCollapsed
-        ? "Expand sidebar"
-        : "Collapse sidebar",
+      label: sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar",
       shortcut: "Ctrl+B",
       disabled: !client,
     },
@@ -897,10 +890,7 @@ export function App({
             </div>
             <div
               hidden={activeToolId !== "toc"}
-              className={cn(
-                "flex min-h-0",
-                activeToolId !== "toc" && "hidden",
-              )}
+              className={cn("flex min-h-0", activeToolId !== "toc" && "hidden")}
             >
               <TocPanel
                 client={client}

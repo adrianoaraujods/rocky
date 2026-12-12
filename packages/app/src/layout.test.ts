@@ -86,7 +86,9 @@ describe("layout state", () => {
 
     expect(state.main.panels).toHaveLength(2)
     expect(state.main.panels[0].tabs.map((tab) => tab.id)).toEqual(["Home.typ"])
-    expect(state.main.panels[1].tabs.map((tab) => tab.id)).toEqual(["Ideas.typ"])
+    expect(state.main.panels[1].tabs.map((tab) => tab.id)).toEqual([
+      "Ideas.typ",
+    ])
     expect(state.focusedPanelId).toBe(state.main.panels[1].id)
     expect(state.main.panels[1].activeTabId).toBe("Ideas.typ")
   })
@@ -99,8 +101,12 @@ describe("layout state", () => {
     })
 
     expect(state.main.panels).toHaveLength(2)
-    expect(state.main.panels[0].tabs.map((tab) => tab.id)).toEqual([SAMPLE_TAB_ID])
-    expect(state.main.panels[1].tabs.map((tab) => tab.id)).toEqual(["Ideas.typ"])
+    expect(state.main.panels[0].tabs.map((tab) => tab.id)).toEqual([
+      SAMPLE_TAB_ID,
+    ])
+    expect(state.main.panels[1].tabs.map((tab) => tab.id)).toEqual([
+      "Ideas.typ",
+    ])
     expect(state.focusedPanelId).toBe(state.main.panels[1].id)
   })
 

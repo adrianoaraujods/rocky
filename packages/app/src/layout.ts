@@ -215,8 +215,7 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
     case "openNote": {
       const holder = state.main.panels.find((panel) =>
         panel.tabs.some(
-          (tab) =>
-            tab.content.type === "note" && tab.id === action.note.path,
+          (tab) => tab.content.type === "note" && tab.id === action.note.path,
         ),
       )
       if (holder) {
@@ -230,7 +229,10 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
                     activeTabId: action.note.path,
                     tabs: panel.tabs.map((tab) =>
                       tab.id === action.note.path
-                        ? { ...tab, content: { type: "note", note: action.note } }
+                        ? {
+                            ...tab,
+                            content: { type: "note", note: action.note },
+                          }
                         : tab,
                     ),
                   }
