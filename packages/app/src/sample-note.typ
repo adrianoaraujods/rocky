@@ -37,3 +37,10 @@ time a note uses it and keeps it for next time.
 #quote(block: true, attribution: [Rocky's spec])[
   Notes are plain Typst files that stay yours even if the app disappears.
 ]
+
+== Links
+
+Links between notes are plain Typst links without a scheme:
+#link("Ideas")[this chip is a note link], and a destination with a URL
+scheme — #link("https://typst.app")[like this one] — stays an ordinary
+external link.

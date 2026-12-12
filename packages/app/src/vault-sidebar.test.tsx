@@ -252,7 +252,7 @@ function linkFakeClient(
   planned: LinkRewrite[],
 ): Client {
   const open: Record<string, string> = {
-    "Home.typ": '#link("rocky:Ideas")[to ideas]\n',
+    "Home.typ": '#link("Ideas")[to ideas]\n',
     "Ideas.typ": "= Ideas\n",
   }
   return {
@@ -613,7 +613,7 @@ describe("Renaming previews the link rewrites (issue #67)", () => {
     await renameIdeas(user)
 
     const dialog = await screen.findByRole("dialog", { name: "Update links?" })
-    expect(dialog.textContent).toContain("Home: rocky:Ideas → rocky:Thoughts")
+    expect(dialog.textContent).toContain("Home: Ideas → Thoughts")
     // The rename waits for the choice: nothing has happened yet.
     expect(calls.renamed).toEqual([])
     expect(calls.applied).toEqual([])
