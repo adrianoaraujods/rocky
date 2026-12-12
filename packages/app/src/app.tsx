@@ -43,6 +43,7 @@ import {
   type OpenedPluginFile,
   type Panel,
   type SidebarEdge,
+  type Tab,
   type ToolId,
   initialLayout,
   layout,
@@ -722,6 +723,18 @@ export function App({
     },
     { id: "files", label: "Show Files", disabled: !client },
     { id: "search", label: "Show Search", disabled: !client },
+    {
+      id: "new-file-tree",
+      label: "New file tree",
+      keywords: ["extra", "instance"],
+      disabled: !client,
+    },
+    {
+      id: "new-search",
+      label: "New search",
+      keywords: ["extra", "instance"],
+      disabled: !client,
+    },
     { id: "backlinks", label: "Show Backlinks", disabled: !client },
     { id: "toc", label: "Show Contents", disabled: !client },
     {
@@ -785,6 +798,12 @@ export function App({
       case "toc":
         showTool(id)
         break
+      case "new-file-tree":
+        dispatch({ type: "openExtraTool", toolId: "files" })
+        break
+      case "new-search":
+        dispatch({ type: "openExtraTool", toolId: "search" })
+        break
       case "toggle-sidebar":
         if (narrow) {
           setDrawerEdge((currentEdge) =>
@@ -823,8 +842,9 @@ export function App({
     .join("\0")
 
   /** One tool's content. PanelView keeps inactive tools mounted and hidden. */
-  function renderTool(toolId: ToolId, active: boolean) {
-    if (!client) return null
+  function renderTool(tab: Tab, active: boolean) {
+    if (!client || tab.content.type !== "tool") return null
+    const { toolId } = tab.content
     switch (toolId) {
       case "files":
         return (
@@ -852,7 +872,14 @@ export function App({
         )
       case "search":
         return (
-          <SearchPanel client={client} onOpen={(path) => void openPath(path)} />
+          <SearchPanel
+            client={client}
+            query={tab.content.query ?? ""}
+            onQueryChange={(query) =>
+              dispatch({ type: "setToolQuery", tabId: tab.id, query })
+            }
+            onOpen={(path) => void openPath(path)}
+          />
         )
       case "backlinks":
         return (

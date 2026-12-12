@@ -65,6 +65,10 @@ export interface ToolContent {
   type: "tool"
   toolId: ToolId
   permanent: boolean
+  /** This search instance's query; other tools leave it undefined. */
+  query?: string
+  /** This file-tree instance's vault-relative root folder ("" is the vault). */
+  root?: string
 }
 
 /** What a tab shows. */
@@ -170,6 +174,7 @@ export type LayoutAction =
     }
   | { type: "activateSidebarTool"; toolId: ToolId }
   | { type: "openExtraTool"; toolId: ExtraToolId }
+  | { type: "setToolQuery"; tabId: string; query: string }
 
 /** The stable tab id of a built-in tool instance. */
 export function toolTabId(toolId: ToolId): string {
@@ -201,10 +206,12 @@ function newPanel(): Panel {
   return { id: `panel-${nextPanelId++}`, tabs: [] }
 }
 
-function newExtraToolTab(toolId: ExtraToolId): Tab {
+function newExtraToolTab(toolId: ExtraToolId, source?: ToolContent): Tab {
   return {
     id: `tool:${toolId}:extra-${nextToolInstanceId++}`,
-    content: { type: "tool", toolId, permanent: false },
+    content: source
+      ? { ...source, permanent: false }
+      : { type: "tool", toolId, permanent: false },
   }
 }
 
@@ -643,7 +650,7 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
       ) {
         const toolId = from.tab.content.toolId
         if (toolId !== "files" && toolId !== "search") return state
-        const tab = newExtraToolTab(toolId)
+        const tab = newExtraToolTab(toolId, from.tab.content)
         if (action.beside && to.zone.panels.length < MAX_PANELS) {
           const fresh: Panel = {
             ...newPanel(),
@@ -776,6 +783,20 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
     }
     case "openExtraTool":
       return openExtraTool(state, action.toolId)
+    case "setToolQuery":
+      return mapPanels(state, (panel) => ({
+        ...panel,
+        tabs: panel.tabs.map((tab) =>
+          tab.id === action.tabId &&
+          tab.content.type === "tool" &&
+          tab.content.toolId === "search"
+            ? {
+                ...tab,
+                content: { ...tab.content, query: action.query },
+              }
+            : tab,
+        ),
+      }))
   }
 }
 

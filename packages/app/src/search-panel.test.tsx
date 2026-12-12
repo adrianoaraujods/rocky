@@ -130,6 +130,15 @@ function rail(): HTMLElement {
   return screen.getByRole("tablist", { name: "Tools" })
 }
 
+async function runCommand(
+  user: ReturnType<typeof userEvent.setup>,
+  name: string,
+) {
+  await user.keyboard("{Control>}p{/Control}")
+  const palette = await screen.findByRole("dialog", { name: "Command palette" })
+  await user.click(within(palette).getByRole("button", { name, exact: true }))
+}
+
 describe("the full-text search tool", () => {
   it("is a tab in the left sidebar", async () => {
     const user = userEvent.setup()
@@ -179,5 +188,53 @@ describe("the full-text search tool", () => {
     await user.type(screen.getByLabelText("Search notes"), "absent")
 
     expect(await screen.findByText("No notes match “absent”.")).toBeTruthy()
+  })
+
+  it("opens extra instances whose queries and close buttons are independent", async () => {
+    const user = userEvent.setup()
+    render(<App client={fakeClient()} pickVault={picks()} />)
+    await openVault(user)
+
+    await runCommand(user, "New search")
+    await runCommand(user, "New search")
+    const panel = screen.getByRole("region", { name: "Panel 1" })
+    const tabs = within(panel).getAllByRole("tab", {
+      name: "Search",
+      exact: true,
+    })
+    expect(tabs).toHaveLength(2)
+
+    await user.click(tabs[0])
+    let search = within(panel).getByRole("region", { name: "Search" })
+    await user.type(within(search).getByLabelText("Search notes"), "milestone")
+    expect(
+      await within(search).findByRole("button", {
+        name: /A milestone reached/,
+      }),
+    ).toBeTruthy()
+
+    await user.click(tabs[1])
+    search = within(panel).getByRole("region", { name: "Search" })
+    await user.type(within(search).getByLabelText("Search notes"), "absent")
+    expect(
+      await within(search).findByText("No notes match “absent”."),
+    ).toBeTruthy()
+
+    await user.click(tabs[0])
+    search = within(panel).getByRole("region", { name: "Search" })
+    expect(
+      (within(search).getByLabelText("Search notes") as HTMLInputElement).value,
+    ).toBe("milestone")
+    await user.click(tabs[1])
+    await user.click(
+      within(tabs[1].parentElement!).getByRole("button", {
+        name: "Close Search",
+        exact: true,
+      }),
+    )
+    expect(
+      within(panel).getAllByRole("tab", { name: "Search", exact: true }),
+    ).toHaveLength(1)
+    expect(within(rail()).getByRole("tab", { name: "Search" })).toBeTruthy()
   })
 })
