@@ -484,6 +484,53 @@ function nonNoteFileFakeClient(openFile?: Client["openFile"]): Client {
 }
 
 describe("Non-note files in the tree (issue #78)", () => {
+  it("shows web images and opens them in a tab while Image is on, then closes the tab when it turns off", async () => {
+    URL.createObjectURL = () => "blob:rocky-image"
+    URL.revokeObjectURL = () => {}
+    const base = nonNoteFileFakeClient()
+    const client: Client = {
+      ...base,
+      readFile: async () => new Uint8Array([1, 2, 3]),
+    }
+    const user = userEvent.setup()
+    render(<App client={client} pickVault={picks()} />)
+    await openVault(user)
+
+    expect(screen.queryByRole("button", { name: "report.pdf" })).toBeNull()
+    await user.click(screen.getByRole("button", { name: "photo.png" }))
+    expect(await screen.findByRole("img", { name: "photo.png" })).toBeTruthy()
+    expect(screen.getByRole("tab", { name: "photo.png" })).toBeTruthy()
+
+    await user.click(screen.getByRole("button", { name: "Workspace settings" }))
+    await user.click(await screen.findByRole("tab", { name: "Plugins" }))
+    await user.click(screen.getByRole("switch", { name: "Image" }))
+    await user.keyboard("{Escape}")
+
+    await waitFor(() =>
+      expect(screen.queryByRole("tab", { name: "photo.png" })).toBeNull(),
+    )
+    expect(screen.queryByRole("img", { name: "photo.png" })).toBeNull()
+  })
+
+  it("opens desktop images in the system app while Image is off", async () => {
+    const opened: string[] = []
+    const base = nonNoteFileFakeClient(async (path) => {
+      opened.push(path)
+    })
+    const client: Client = {
+      ...base,
+      readSettings: async () => ({ ...settings, enabledPlugins: [] }),
+    }
+    const user = userEvent.setup()
+    render(<App client={client} pickVault={picks()} />)
+    await openVault(user)
+
+    await user.click(screen.getByRole("button", { name: "photo.png" }))
+
+    expect(opened).toEqual(["Assets/photo.png"])
+    expect(screen.queryByRole("tab", { name: "photo.png" })).toBeNull()
+  })
+
   it("opens a desktop file in its system app through the client", async () => {
     const opened: string[] = []
     const user = userEvent.setup()

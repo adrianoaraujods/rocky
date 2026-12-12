@@ -199,8 +199,8 @@ function withMainPanels(state: LayoutState, panels: Panel[]): LayoutState {
 }
 
 /** The tabs whose note is at `path` or inside the folder `path`. */
-function isAtOrUnder(note: OpenedNote, path: string): boolean {
-  return note.path === path || note.path.startsWith(`${path}/`)
+function isAtOrUnder(file: { path: string }, path: string): boolean {
+  return file.path === path || file.path.startsWith(`${path}/`)
 }
 
 /**
@@ -367,11 +367,13 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
     }
     case "closePath": {
       const panels = state.main.panels.map((panel) => {
-        const tabs = panel.tabs.filter(
-          (tab) =>
-            tab.content.type !== "note" ||
-            !isAtOrUnder(tab.content.note, action.path),
-        )
+        const tabs = panel.tabs.filter((tab) => {
+          if (tab.content.type === "note")
+            return !isAtOrUnder(tab.content.note, action.path)
+          if (tab.content.type === "plugin-file")
+            return !isAtOrUnder(tab.content.file, action.path)
+          return true
+        })
         if (tabs.length === panel.tabs.length) return panel
         const activeTabId = tabs.some((tab) => tab.id === panel.activeTabId)
           ? panel.activeTabId
@@ -388,6 +390,18 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
         state,
         state.main.panels.map((panel) => {
           const tabs = panel.tabs.map((tab) => {
+            if (tab.content.type === "plugin-file") {
+              const renamed = mapRenamedPath(tab.id, action.from, action.to)
+              if (!renamed) return tab
+              return {
+                ...tab,
+                id: renamed.path,
+                content: {
+                  ...tab.content,
+                  file: { ...tab.content.file, path: renamed.path },
+                },
+              }
+            }
             if (tab.content.type !== "note") return tab
             const renamed = mapRenamedPath(tab.id, action.from, action.to)
             if (!renamed) return tab

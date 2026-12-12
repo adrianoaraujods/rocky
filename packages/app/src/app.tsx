@@ -40,6 +40,7 @@ import { openDependents } from "./dependents.ts"
 import { TocPanel } from "./toc-panel.tsx"
 import {
   type LayoutAction,
+  type OpenedPluginFile,
   type Panel,
   type ToolId,
   initialLayout,
@@ -57,6 +58,7 @@ import {
 } from "./link-picker-dialog.tsx"
 import { PanelView } from "./panel-view.tsx"
 import { mapRenamedPath } from "./paths.ts"
+import { BUILT_IN_PLUGINS, documentTypeAt, pluginEnabled } from "./plugins.ts"
 import { SearchPanel } from "./search-panel.tsx"
 import {
   loadQuickOpenNotes,
@@ -175,6 +177,16 @@ export function App({
   const dispatch = useCallback((action: LayoutAction) => {
     setLayoutState((current) => layout(current, action))
   }, [])
+
+  /** Applies vault settings, closing views whose plugin was just turned off. */
+  function settingsChanged(changed: WorkspaceSettings) {
+    setSettings(changed)
+    for (const plugin of BUILT_IN_PLUGINS) {
+      if (!pluginEnabled(changed.enabledPlugins, plugin.id)) {
+        dispatch({ type: "closePluginTabs", pluginId: plugin.id })
+      }
+    }
+  }
 
   // The layout as it stands, readable from the watcher's callback without
   // re-subscribing on every state change.
@@ -383,7 +395,9 @@ export function App({
       }
       for (const path of delta.changed) {
         const isOpen = layoutRef.current.main.panels.some((panel) =>
-          panel.tabs.some((tab) => tab.id === path),
+          panel.tabs.some(
+            (tab) => tab.id === path && tab.content.type === "note",
+          ),
         )
         if (!isOpen) continue
         void client.readNote(path).then(
@@ -496,6 +510,26 @@ export function App({
     dispatch({ type: "openNote", note: next, beside })
   }
 
+  /** Opens a file through its enabled plugin's document-type contribution. */
+  async function openPluginFile(
+    file: OpenedPluginFile,
+    pluginId: string,
+    documentType: string,
+    beside = false,
+  ) {
+    if (narrow) setDrawerOpen(false)
+    setCandidates(undefined)
+    setNotice(undefined)
+    await flushSaves()
+    dispatch({
+      type: "openPluginFile",
+      file,
+      pluginId,
+      documentType,
+      beside,
+    })
+  }
+
   /** Shows `tabId` in the panel, re-reading its note so its text is current. */
   async function activateTab(panelId: string, tabId: string) {
     if (tabId === SAMPLE_TAB_ID) {
@@ -503,6 +537,13 @@ export function App({
       return
     }
     if (!client) return
+    const tab = layoutRef.current.main.panels
+      .find((panel) => panel.id === panelId)
+      ?.tabs.find((open) => open.id === tabId)
+    if (tab?.content.type === "plugin-file") {
+      dispatch({ type: "activateTab", panelId, tabId })
+      return
+    }
     await flushSaves()
     const text = await client.readNote(tabId)
     dispatch({
@@ -537,6 +578,22 @@ export function App({
    */
   async function openPath(path: string, beside = false) {
     if (!client) return
+    const documentType = documentTypeAt(BUILT_IN_PLUGINS, path)
+    if (
+      documentType &&
+      pluginEnabled(settings?.enabledPlugins, documentType.pluginId)
+    ) {
+      await openPluginFile(
+        {
+          path,
+          name: path.slice(path.lastIndexOf("/") + 1),
+        },
+        documentType.pluginId,
+        documentType.id,
+        beside,
+      )
+      return
+    }
     if (!path.endsWith(".typ")) {
       if (client.openFile) {
         await flushSaves()
@@ -854,6 +911,9 @@ export function App({
                 pickVaultLabel={pickVaultLabel}
                 offerBrowserVault={offerBrowserVault}
                 onOpenNote={open}
+                onOpenPluginFile={(file, pluginId, documentType) =>
+                  void openPluginFile(file, pluginId, documentType)
+                }
                 onBeforeRename={async () => flushSaves()}
                 onRenamed={(from, to) => followRename(from, to)}
                 onBeforeMove={async () => flushSaves()}
@@ -864,7 +924,7 @@ export function App({
                   dispatch({ type: "closePath", path })
                 }}
                 actionsRef={sidebarActions}
-                onSettingsChanged={setSettings}
+                onSettingsChanged={settingsChanged}
               />
             </div>
             <div

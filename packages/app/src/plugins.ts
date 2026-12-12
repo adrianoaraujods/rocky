@@ -268,6 +268,14 @@ export const BUILT_IN_PLUGINS: readonly PluginManifest[] = [
   validatePluginManifest(imageManifest),
 ]
 
+/** Whether a plugin is on in this vault, including the default for old settings. */
+export function pluginEnabled(
+  enabledPlugins: readonly string[] | undefined,
+  pluginId: string,
+): boolean {
+  return (enabledPlugins ?? DEFAULT_ENABLED_PLUGINS).includes(pluginId)
+}
+
 /** Finds the registered document type for a vault path, if there is one. */
 export function documentTypeAt(
   plugins: readonly PluginManifest[],
