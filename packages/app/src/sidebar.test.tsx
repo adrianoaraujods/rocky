@@ -274,7 +274,6 @@ describe("the sidebar on a narrow screen", () => {
       await user.click(screen.getByRole("button", { name: openLabel }))
       const drawer = screen.getByRole("region", {
         name: `${edgeName} sidebar panel`,
-        exact: true,
       })
       expect(within(drawer).getByRole("tab", { name: "Ideas" })).toBeTruthy()
 
@@ -283,7 +282,6 @@ describe("the sidebar on a narrow screen", () => {
       expect(
         screen.queryByRole("region", {
           name: `${edgeName} sidebar panel`,
-          exact: true,
         }),
       ).toBeNull()
     },

@@ -468,7 +468,7 @@ describe("edge sidebars", () => {
       fireEvent.drop(zone as HTMLElement, { dataTransfer: transfer })
 
       const name = `${edge[0].toUpperCase()}${edge.slice(1)} sidebar panel`
-      const sidebar = screen.getByRole("region", { name, exact: true })
+      const sidebar = screen.getByRole("region", { name })
       expect(tabNames(sidebar)).toContain("Ideas")
       expect(
         within(sidebar).getByRole("tablist").getAttribute("aria-orientation"),
@@ -496,7 +496,6 @@ describe("edge sidebars", () => {
     }
     const first = screen.getByRole("region", {
       name: "Right sidebar panel",
-      exact: true,
     })
     const transfer = tabDragData("Plan.typ")
     fireEvent.dragStart(within(first).getByRole("tab", { name: "Plan" }), {
@@ -545,7 +544,6 @@ describe("edge sidebars", () => {
     })
     const sidebar = screen.getByRole("region", {
       name: "Right sidebar panel",
-      exact: true,
     })
 
     await user.click(within(sidebar).getByRole("button", { name: "Source" }))
@@ -571,7 +569,6 @@ describe("edge sidebars", () => {
     })
     const top = screen.getByRole("region", {
       name: "Top sidebar panel",
-      exact: true,
     })
     expect(tabNames(top)).toEqual(["Search"])
 

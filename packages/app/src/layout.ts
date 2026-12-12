@@ -211,7 +211,7 @@ function zoneEntries(state: LayoutState): [ZoneKey, Zone][] {
     ["main", state.main],
     ...(["left", "right", "top", "bottom"] as const)
       .filter((edge) => state.sidebars[edge] !== undefined)
-      .map((edge) => [edge, state.sidebars[edge]!] as const),
+      .map((edge): [ZoneKey, Zone] => [edge, state.sidebars[edge]!]),
   ]
 }
 
