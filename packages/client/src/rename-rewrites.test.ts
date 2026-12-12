@@ -154,9 +154,7 @@ describe("the link-rewrite API over the Worker transport", () => {
 
     await client.applyLinkRewrites(rewrites)
 
-    expect(await client.readNote("Home.typ")).toBe(
-      '#link("Thoughts")[link]\n',
-    )
+    expect(await client.readNote("Home.typ")).toBe('#link("Thoughts")[link]\n')
     client.dispose()
     vi.useRealTimers()
   })
