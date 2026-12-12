@@ -293,6 +293,238 @@ describe("layout state", () => {
     expect(state.focusedPanelId).toBe(state.main.panels[0].id)
   })
 
+  describe("moving tabs between panels and splits", () => {
+    /** Panel 1 holds A and B; a split panel 2 holds C and is focused. */
+    function splitState(): LayoutState {
+      let state = open(initialLayout(), note("A.typ"))
+      state = open(state, note("B.typ"))
+      state = layout(state, { type: "splitPanel" })
+      return open(state, note("C.typ"))
+    }
+
+    it("a tab dropped on another panel's strip moves there at the drop position", () => {
+      let state = splitState()
+      const second = state.main.panels[1]
+
+      state = layout(state, {
+        type: "moveTab",
+        tabId: "A.typ",
+        toPanelId: second.id,
+        toIndex: 0,
+      })
+
+      expect(state.main.panels).toHaveLength(2)
+      expect(state.main.panels[0].tabs.map((tab) => tab.id)).toEqual(["B.typ"])
+      expect(state.main.panels[1].tabs.map((tab) => tab.id)).toEqual([
+        "A.typ",
+        "C.typ",
+      ])
+      expect(state.main.panels[1].activeTabId).toBe("A.typ")
+      expect(state.focusedPanelId).toBe(second.id)
+    })
+
+    it("a strip drop past the target's tabs clamps to the end", () => {
+      let state = splitState()
+      const second = state.main.panels[1]
+
+      state = layout(state, {
+        type: "moveTab",
+        tabId: "A.typ",
+        toPanelId: second.id,
+        toIndex: 99,
+      })
+
+      expect(state.main.panels[1].tabs.map((tab) => tab.id)).toEqual([
+        "C.typ",
+        "A.typ",
+      ])
+    })
+
+    it("moving a tab within its own panel reorders it", () => {
+      let state = open(initialLayout(), note("A.typ"))
+      state = open(state, note("B.typ"))
+      state = open(state, note("C.typ"))
+      const panelId = state.main.panels[0].id
+
+      // A lands where C sits before the move: between B and C.
+      state = layout(state, {
+        type: "moveTab",
+        tabId: "A.typ",
+        toPanelId: panelId,
+        toIndex: 2,
+      })
+      expect(tabs(state)).toEqual(["B.typ", "A.typ", "C.typ"])
+
+      // A lands after C: at the end.
+      state = layout(state, {
+        type: "moveTab",
+        tabId: "A.typ",
+        toPanelId: panelId,
+        toIndex: 3,
+      })
+      expect(tabs(state)).toEqual(["B.typ", "C.typ", "A.typ"])
+    })
+
+    it("moving the active tab leaves a neighbouring one showing in its panel", () => {
+      let state = splitState()
+      const [first, second] = state.main.panels
+      state = layout(state, {
+        type: "activateTab",
+        panelId: first.id,
+        tabId: "A.typ",
+      })
+
+      state = layout(state, {
+        type: "moveTab",
+        tabId: "A.typ",
+        toPanelId: second.id,
+        toIndex: 0,
+      })
+
+      expect(state.main.panels[0].activeTabId).toBe("B.typ")
+    })
+
+    it("dropping a tab on a panel's side makes a fresh panel beside it", () => {
+      let state = splitState()
+      const second = state.main.panels[1]
+
+      state = layout(state, {
+        type: "moveTab",
+        tabId: "A.typ",
+        toPanelId: second.id,
+        beside: true,
+        side: "left",
+      })
+
+      expect(state.main.panels).toHaveLength(3)
+      expect(state.main.panels[0].tabs.map((tab) => tab.id)).toEqual(["B.typ"])
+      expect(state.main.panels[1].tabs.map((tab) => tab.id)).toEqual(["A.typ"])
+      expect(state.main.panels[1].activeTabId).toBe("A.typ")
+      expect(state.main.panels[2].tabs.map((tab) => tab.id)).toEqual(["C.typ"])
+      expect(state.focusedPanelId).toBe(state.main.panels[1].id)
+    })
+
+    it("a side drop on the right puts the fresh panel after the target", () => {
+      let state = splitState()
+      const second = state.main.panels[1]
+
+      state = layout(state, {
+        type: "moveTab",
+        tabId: "A.typ",
+        toPanelId: second.id,
+        beside: true,
+        side: "right",
+      })
+
+      expect(
+        state.main.panels.map((panel) => panel.tabs.map((t) => t.id)),
+      ).toEqual([["B.typ"], ["C.typ"], ["A.typ"]])
+    })
+
+    it("a panel emptied by a drag disappears", () => {
+      let state = open(initialLayout(), note("A.typ"))
+      state = layout(state, { type: "splitPanel" })
+      state = open(state, note("B.typ"))
+      state = open(state, note("C.typ"))
+      const target = state.main.panels[1]
+
+      // The first panel holds only A: dragging it away empties it.
+      state = layout(state, {
+        type: "moveTab",
+        tabId: "A.typ",
+        toPanelId: target.id,
+        toIndex: 0,
+      })
+
+      expect(state.main.panels).toHaveLength(1)
+      expect(state.main.panels[0].tabs.map((tab) => tab.id)).toEqual([
+        "A.typ",
+        "B.typ",
+        "C.typ",
+      ])
+      expect(state.focusedPanelId).toBe(target.id)
+    })
+
+    it("the main zone keeps a panel when the last tab drags to a fresh one", () => {
+      let state = open(initialLayout(), note("A.typ"))
+      const only = state.main.panels[0]
+
+      state = layout(state, {
+        type: "moveTab",
+        tabId: "A.typ",
+        toPanelId: only.id,
+        beside: true,
+        side: "right",
+      })
+
+      expect(state.main.panels).toHaveLength(1)
+      expect(state.main.panels[0].tabs.map((tab) => tab.id)).toEqual(["A.typ"])
+      expect(state.focusedPanelId).toBe(state.main.panels[0].id)
+    })
+
+    it("a side drop at the panel cap joins the target's strip", () => {
+      let state = open(initialLayout(), note("A.typ"))
+      state = open(state, note("B.typ"))
+      state = layout(state, { type: "splitPanel" })
+      state = open(state, note("C.typ"))
+      state = layout(state, { type: "splitPanel" })
+      state = open(state, note("D.typ"))
+      state = layout(state, { type: "splitPanel" })
+      state = open(state, note("E.typ"))
+      expect(state.main.panels).toHaveLength(4)
+      const target = state.main.panels[3]
+
+      state = layout(state, {
+        type: "moveTab",
+        tabId: "A.typ",
+        toPanelId: target.id,
+        beside: true,
+        side: "right",
+      })
+
+      expect(state.main.panels).toHaveLength(4)
+      expect(state.main.panels[3].tabs.map((tab) => tab.id)).toEqual([
+        "E.typ",
+        "A.typ",
+      ])
+      expect(state.focusedPanelId).toBe(target.id)
+    })
+
+    it("moving a tab that is not in the main zone does nothing", () => {
+      const state = initialLayout()
+
+      const after = layout(state, {
+        type: "moveTab",
+        tabId: "tool:files",
+        toPanelId: state.main.panels[0].id,
+        toIndex: 0,
+      })
+
+      expect(after).toBe(state)
+    })
+
+    it("moving an unknown tab or to an unknown panel does nothing", () => {
+      const state = initialLayout()
+
+      expect(
+        layout(state, {
+          type: "moveTab",
+          tabId: "Nowhere.typ",
+          toPanelId: state.main.panels[0].id,
+          toIndex: 0,
+        }),
+      ).toBe(state)
+      expect(
+        layout(state, {
+          type: "moveTab",
+          tabId: SAMPLE_TAB_ID,
+          toPanelId: "panel-404",
+          toIndex: 0,
+        }),
+      ).toBe(state)
+    })
+  })
+
   it("the sidebar collapses and expands", () => {
     const state = layout(initialLayout(), {
       type: "setSidebarCollapsed",

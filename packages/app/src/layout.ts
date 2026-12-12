@@ -116,6 +116,25 @@ export type LayoutAction =
   | { type: "splitPanel" }
   | { type: "reorderTab"; panelId: string; tabId: string; toIndex: number }
   | {
+      type: "moveTab"
+      tabId: string
+      /** The panel the tab is dropped on. */
+      toPanelId: string
+      /**
+       * The tab's place in the target's strip, counted before the move
+       * (clamped). A side drop ignores it.
+       */
+      toIndex?: number
+      /**
+       * True for a drop on a panel's side (issue #83): the tab moves to a
+       * fresh panel beside the target instead of joining its strip. At the
+       * panel cap the tab joins the target's strip, as an open beside does.
+       */
+      beside?: boolean
+      /** Which side of the target a `beside` drop named. */
+      side?: "left" | "right"
+    }
+  | {
       type: "setSidebarCollapsed"
       collapsed: boolean
       /** Defaults to the MVP's left sidebar. */
@@ -414,6 +433,73 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
           return { ...panel, tabs }
         }),
       )
+    }
+    case "moveTab": {
+      const from = state.main.panels.findIndex((panel) =>
+        panel.tabs.some((tab) => tab.id === action.tabId),
+      )
+      const to = state.main.panels.findIndex(
+        (panel) => panel.id === action.toPanelId,
+      )
+      if (from === -1 || to === -1) return state
+      const source = state.main.panels[from]
+      const target = state.main.panels[to]
+      const fromIndex = source.tabs.findIndex((tab) => tab.id === action.tabId)
+      const tab = source.tabs[fromIndex]
+
+      // The tab leaves its panel; when it was the one showing, the tab
+      // that took its place on the strip takes over showing.
+      const rest = source.tabs.filter((item) => item.id !== tab.id)
+      const leaving: Panel = {
+        ...source,
+        tabs: rest,
+        activeTabId:
+          source.activeTabId === tab.id
+            ? rest[Math.min(fromIndex, rest.length - 1)]?.id
+            : source.activeTabId,
+      }
+      const sourceGone = rest.length === 0
+
+      // A side drop: a fresh panel takes the tab beside the target — unless
+      // the main zone is at the panel cap, and then the tab joins the
+      // target's strip, as an open beside at the cap does (#66).
+      if (action.beside && state.main.panels.length < MAX_PANELS) {
+        const fresh: Panel = {
+          id: `panel-${nextPanelId++}`,
+          tabs: [tab],
+          activeTabId: tab.id,
+        }
+        let panels = state.main.panels.map((panel) =>
+          panel.id === source.id ? leaving : panel,
+        )
+        if (sourceGone)
+          panels = panels.filter((panel) => panel.id !== source.id)
+        // The target's place once an emptied source is gone; a drop on the
+        // panel's own side lands where that panel was.
+        const targetAt = sourceGone && from < to ? to - 1 : to
+        const at = action.side === "left" ? targetAt : targetAt + 1
+        panels.splice(Math.max(0, Math.min(at, panels.length)), 0, fresh)
+        return { ...withMainPanels(state, panels), focusedPanelId: fresh.id }
+      }
+
+      // Into a strip: the target takes the tab at `toIndex`, its place in
+      // the strip before the move. Within the panel, removing the tab
+      // shifts the tabs after it one place left.
+      const wanted = action.toIndex ?? target.tabs.length
+      const insertAt =
+        source.id === target.id && fromIndex < wanted ? wanted - 1 : wanted
+      const tabs = [...(source.id === target.id ? rest : target.tabs)]
+      tabs.splice(Math.max(0, Math.min(insertAt, tabs.length)), 0, tab)
+      let panels = state.main.panels.map((panel) => {
+        if (panel.id === target.id)
+          return { ...panel, tabs, activeTabId: tab.id }
+        if (panel.id === source.id) return leaving
+        return panel
+      })
+      if (sourceGone && source.id !== target.id) {
+        panels = panels.filter((panel) => panel.id !== source.id)
+      }
+      return { ...withMainPanels(state, panels), focusedPanelId: target.id }
     }
     case "setSidebarCollapsed": {
       const edge = action.edge ?? "left"
