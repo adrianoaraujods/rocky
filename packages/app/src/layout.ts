@@ -154,6 +154,12 @@ export type LayoutAction =
       side?: "left" | "right"
     }
   | {
+      type: "moveTabToEdge"
+      tabId: string
+      /** The window edge whose sidebar receives the tab, creating it if needed. */
+      edge: SidebarEdge
+    }
+  | {
       type: "setSidebarCollapsed"
       collapsed: boolean
       /** Defaults to the MVP's left sidebar. */

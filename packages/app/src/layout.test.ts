@@ -602,4 +602,117 @@ describe("layout state", () => {
     const afterCloseAll = layout(afterClose, { type: "closeAllTabs" })
     expect(afterCloseAll.sidebars.left).toEqual(initial.sidebars.left)
   })
+
+  describe("edge sidebars", () => {
+    it.each(["left", "right", "top", "bottom"] as const)(
+      "dropping a note on the %s window edge creates an expanded sidebar there",
+      (edge) => {
+        let state = open(initialLayout(), note("Ideas.typ", "editable"))
+
+        state = layout(state, {
+          type: "moveTabToEdge",
+          tabId: "Ideas.typ",
+          edge,
+        })
+
+        expect(state.sidebars[edge]?.collapsed).toBe(false)
+        expect(state.sidebars[edge]?.panels).toHaveLength(1)
+        expect(
+          state.sidebars[edge]?.panels[0].tabs.map((tab) => tab.id),
+        ).toEqual(
+          edge === "left"
+            ? [
+                "tool:files",
+                "tool:search",
+                "tool:backlinks",
+                "tool:toc",
+                "Ideas.typ",
+              ]
+            : ["Ideas.typ"],
+        )
+        expect(state.sidebars[edge]?.panels[0].activeTabId).toBe("Ideas.typ")
+        expect(state.focusedPanelId).toBe(
+          state.sidebars[edge]?.panels[0].id,
+        )
+        expect(state.main.panels).toHaveLength(1)
+        expect(state.main.panels[0].tabs).toEqual([])
+      },
+    )
+
+    it("a sidebar disappears when its last tab leaves", () => {
+      let state = open(initialLayout(), note("Ideas.typ"))
+      state = layout(state, {
+        type: "moveTabToEdge",
+        tabId: "Ideas.typ",
+        edge: "right",
+      })
+
+      state = layout(state, {
+        type: "moveTab",
+        tabId: "Ideas.typ",
+        toPanelId: state.main.panels[0].id,
+      })
+
+      expect(state.sidebars.right).toBeUndefined()
+      expect(state.main.panels[0].tabs.map((tab) => tab.id)).toEqual([
+        "Ideas.typ",
+      ])
+    })
+
+    it("moves permanent tools between sidebars but refuses the main zone", () => {
+      let state = layout(initialLayout(), {
+        type: "moveTabToEdge",
+        tabId: "tool:search",
+        edge: "right",
+      })
+
+      expect(state.sidebars.right?.panels[0].tabs.map((tab) => tab.id)).toEqual([
+        "tool:search",
+      ])
+      expect(state.sidebars.left?.panels[0].tabs.map((tab) => tab.id)).toEqual([
+        "tool:files",
+        "tool:backlinks",
+        "tool:toc",
+      ])
+
+      const before = state
+      state = layout(state, {
+        type: "moveTab",
+        tabId: "tool:search",
+        toPanelId: state.main.panels[0].id,
+      })
+      expect(state).toBe(before)
+    })
+
+    it("tiles a sidebar with a fresh panel on a side drop", () => {
+      let state = open(initialLayout(), note("A.typ"))
+      state = open(state, note("B.typ"))
+      state = layout(state, {
+        type: "moveTabToEdge",
+        tabId: "A.typ",
+        edge: "right",
+      })
+      state = layout(state, {
+        type: "moveTabToEdge",
+        tabId: "B.typ",
+        edge: "right",
+      })
+      const target = state.sidebars.right!.panels[0]
+
+      state = layout(state, {
+        type: "moveTab",
+        tabId: "B.typ",
+        toPanelId: target.id,
+        beside: true,
+        side: "right",
+      })
+
+      expect(state.sidebars.right?.panels).toHaveLength(2)
+      expect(
+        state.sidebars.right?.panels.map((panel) =>
+          panel.tabs.map((tab) => tab.id),
+        ),
+      ).toEqual([["A.typ"], ["B.typ"]])
+    })
+  })
 })
