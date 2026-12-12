@@ -603,6 +603,42 @@ describe("layout state", () => {
     expect(afterCloseAll.sidebars.left).toEqual(initial.sidebars.left)
   })
 
+  it("opens uniquely identified extra tools in the focused panel and closes them normally", () => {
+    let state = open(initialLayout(), note("Ideas.typ"))
+    const focusedPanelId = state.focusedPanelId
+
+    state = layout(state, { type: "openExtraTool", toolId: "search" })
+    const search = state.main.panels[0].tabs.at(-1)
+    expect(search?.content).toEqual({
+      type: "tool",
+      toolId: "search",
+      permanent: false,
+    })
+    expect(search?.id).not.toBe("tool:search")
+    expect(state.main.panels[0].activeTabId).toBe(search?.id)
+    expect(state.focusedPanelId).toBe(focusedPanelId)
+
+    state = layout(state, { type: "openExtraTool", toolId: "files" })
+    const files = state.main.panels[0].tabs.at(-1)
+    expect(files?.id).not.toBe(search?.id)
+    expect(files?.content).toEqual({
+      type: "tool",
+      toolId: "files",
+      permanent: false,
+    })
+
+    state = layout(state, { type: "closeTab", tabId: search!.id })
+    expect(state.main.panels[0].tabs.map((tab) => tab.id)).toEqual([
+      "Ideas.typ",
+      files!.id,
+    ])
+    expect(
+      state.sidebars.left?.panels[0].tabs.some(
+        (tab) => tab.id === "tool:search",
+      ),
+    ).toBe(true)
+  })
+
   describe("edge sidebars", () => {
     it.each(["left", "right", "top", "bottom"] as const)(
       "dropping a note on the %s window edge creates an expanded sidebar there",

@@ -37,6 +37,9 @@ export const SIDEBAR_TOOLS = [
 /** The id of one of the built-in tools. */
 export type ToolId = (typeof SIDEBAR_TOOLS)[number]["id"]
 
+/** Tools that can have non-permanent extra instances (ADR-0028). */
+export type ExtraToolId = "files" | "search"
+
 /** @deprecated Use `ToolId`; tools are not inherently tied to the sidebar. */
 export type SidebarToolId = ToolId
 
@@ -166,6 +169,7 @@ export type LayoutAction =
       edge?: SidebarEdge
     }
   | { type: "activateSidebarTool"; toolId: ToolId }
+  | { type: "openExtraTool"; toolId: ExtraToolId }
 
 /** The stable tab id of a built-in tool instance. */
 export function toolTabId(toolId: ToolId): string {
@@ -191,9 +195,17 @@ export function tabTitle(tab: Tab): string {
 }
 
 let nextPanelId = 1
+let nextToolInstanceId = 1
 
 function newPanel(): Panel {
   return { id: `panel-${nextPanelId++}`, tabs: [] }
+}
+
+function newExtraToolTab(toolId: ExtraToolId): Tab {
+  return {
+    id: `tool:${toolId}:extra-${nextToolInstanceId++}`,
+    content: { type: "tool", toolId, permanent: false },
+  }
 }
 
 function focused(panels: Panel[], focusedPanelId: string): Panel {
@@ -397,6 +409,26 @@ function openMainTab(
       panel.id === target.id ? { ...panel, tabs, activeTabId: tab.id } : panel,
     ),
   )
+}
+
+/** Opens an extra tool in the focused panel, wherever that panel lives. */
+function openExtraTool(state: LayoutState, toolId: ExtraToolId): LayoutState {
+  const target = panelHolder(state, state.focusedPanelId)
+  if (!target) return state
+  const tab = newExtraToolTab(toolId)
+  const tabs =
+    target.panel.tabs.length === 1 &&
+    target.panel.tabs[0].id === SAMPLE_TAB_ID
+      ? [tab]
+      : [...target.panel.tabs, tab]
+  return {
+    ...replacePanel(state, {
+      ...target.panel,
+      tabs,
+      activeTabId: tab.id,
+    }),
+    focusedPanelId: target.panel.id,
+  }
 }
 
 /**
@@ -712,6 +744,8 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
       }
       return replacePanel(state, { ...holder.panel, activeTabId: tabId })
     }
+    case "openExtraTool":
+      return openExtraTool(state, action.toolId)
   }
 }
 
