@@ -159,6 +159,18 @@ function tabNames(container: HTMLElement): string[] {
     .map((tab) => tab.textContent)
 }
 
+/** A stand-in for the browser's drag data, carrying one dragged tab. */
+function tabDragData(tabId: string) {
+  const values = new Map<string, string>([["text/rocky-tab", tabId]])
+  return {
+    types: [...values.keys()],
+    getData: (type: string) => values.get(type) ?? "",
+    setData: (type: string, value: string) => void values.set(type, value),
+    effectAllowed: "move",
+    dropEffect: "move",
+  }
+}
+
 describe("the sidebar's tools", () => {
   it("holds its tools as a vertical tablist", async () => {
     const user = userEvent.setup()
@@ -191,14 +203,18 @@ describe("the sidebar's tools", () => {
     expect(within(rail).getAllByRole("tab")).toHaveLength(4)
   })
 
-  it("holds tools that can be neither moved nor closed", async () => {
+  it("holds permanent tools that can be dragged but not closed", async () => {
     const user = userEvent.setup()
     render(<App client={fakeClient()} pickVault={picks()} />)
     await openVault(user)
 
     const rail = screen.getByRole("tablist", { name: "Tools" })
-    expect(within(rail).queryByRole("button")).toBeNull()
-    expect(within(rail).queryByText(/close|move/i)).toBeNull()
+    expect(within(rail).getByRole("tab", { name: "Files" }).draggable).toBe(
+      true,
+    )
+    expect(
+      within(rail).queryByRole("button", { name: "Close Files" }),
+    ).toBeNull()
   })
 
   it("collapses and expands with the edge handle", async () => {
@@ -234,6 +250,43 @@ describe("the sidebar's tools", () => {
 })
 
 describe("the sidebar on a narrow screen", () => {
+  it.each(["left", "right", "top", "bottom"] as const)(
+    "opens the %s sidebar as a drawer from its edge",
+    async (edge) => {
+      mockNarrowViewport()
+      const user = userEvent.setup()
+      render(<App client={fakeClient()} pickVault={picks()} />)
+      await openVaultFromDrawer(user)
+      await user.click(screen.getByRole("button", { name: "Ideas" }))
+      const transfer = tabDragData("Ideas.typ")
+      fireEvent.dragStart(screen.getByRole("tab", { name: "Ideas" }), {
+        dataTransfer: transfer,
+      })
+      fireEvent.drop(document.querySelector(`[data-window-edge="${edge}"]`)!, {
+        dataTransfer: transfer,
+      })
+      const edgeName = `${edge[0].toUpperCase()}${edge.slice(1)}`
+      const openLabel =
+        edge === "left" ? "Open sidebar" : `Open ${edge} sidebar`
+      const closeLabel =
+        edge === "left" ? "Close sidebar" : `Close ${edge} sidebar`
+
+      await user.click(screen.getByRole("button", { name: openLabel }))
+      const drawer = screen.getByRole("region", {
+        name: `${edgeName} sidebar panel`,
+      })
+      expect(within(drawer).getByRole("tab", { name: "Ideas" })).toBeTruthy()
+
+      await user.click(screen.getByRole("button", { name: closeLabel }))
+      expect(screen.getByRole("button", { name: openLabel })).toBeTruthy()
+      expect(
+        screen.queryByRole("region", {
+          name: `${edgeName} sidebar panel`,
+        }),
+      ).toBeNull()
+    },
+  )
+
   it("is a drawer opened by a button and closed after picking a note", async () => {
     mockNarrowViewport()
     const user = userEvent.setup()

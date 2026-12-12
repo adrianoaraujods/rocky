@@ -154,6 +154,12 @@ export type LayoutAction =
       side?: "left" | "right"
     }
   | {
+      type: "moveTabToEdge"
+      tabId: string
+      /** The window edge whose sidebar receives the tab, creating it if needed. */
+      edge: SidebarEdge
+    }
+  | {
       type: "setSidebarCollapsed"
       collapsed: boolean
       /** Defaults to the MVP's left sidebar. */
@@ -198,27 +204,133 @@ function withMainPanels(state: LayoutState, panels: Panel[]): LayoutState {
   return { ...state, main: { ...state.main, panels } }
 }
 
+type ZoneKey = "main" | SidebarEdge
+
+function zoneEntries(state: LayoutState): [ZoneKey, Zone][] {
+  return [
+    ["main", state.main],
+    ...(["left", "right", "top", "bottom"] as const)
+      .filter((edge) => state.sidebars[edge] !== undefined)
+      .map((edge): [ZoneKey, Zone] => [edge, state.sidebars[edge]!]),
+  ]
+}
+
+function panelHolder(state: LayoutState, panelId: string) {
+  for (const [key, zone] of zoneEntries(state)) {
+    const panel = zone.panels.find((candidate) => candidate.id === panelId)
+    if (panel) return { key, zone, panel }
+  }
+  return undefined
+}
+
+function tabHolder(state: LayoutState, tabId: string) {
+  for (const [key, zone] of zoneEntries(state)) {
+    for (const panel of zone.panels) {
+      const tab = panel.tabs.find((candidate) => candidate.id === tabId)
+      if (tab) return { key, zone, panel, tab }
+    }
+  }
+  return undefined
+}
+
+/** Every panel in the window, main zone first and then edge order. */
+export function layoutPanels(state: LayoutState): Panel[] {
+  return zoneEntries(state).flatMap(([, zone]) => zone.panels)
+}
+
+/** The edge whose sidebar holds `tabId`, or undefined in the main zone. */
+export function tabSidebarEdge(
+  state: LayoutState,
+  tabId: string,
+): SidebarEdge | undefined {
+  const key = tabHolder(state, tabId)?.key
+  return key !== "main" ? key : undefined
+}
+
+function withZonePanels(
+  state: LayoutState,
+  key: ZoneKey,
+  panels: Panel[],
+): LayoutState {
+  if (key === "main") return withMainPanels(state, panels)
+  const sidebar = state.sidebars[key]
+  if (!sidebar) return state
+  return {
+    ...state,
+    sidebars: {
+      ...state.sidebars,
+      [key]: { ...sidebar, panels },
+    },
+  }
+}
+
+function replacePanel(state: LayoutState, replacement: Panel): LayoutState {
+  const holder = panelHolder(state, replacement.id)
+  if (!holder) return state
+  return withZonePanels(
+    state,
+    holder.key,
+    holder.zone.panels.map((panel) =>
+      panel.id === replacement.id ? replacement : panel,
+    ),
+  )
+}
+
+function mapPanels(
+  state: LayoutState,
+  change: (panel: Panel) => Panel,
+): LayoutState {
+  return {
+    ...state,
+    main: { ...state.main, panels: state.main.panels.map(change) },
+    sidebars: Object.fromEntries(
+      Object.entries(state.sidebars).map(([edge, sidebar]) => [
+        edge,
+        sidebar && { ...sidebar, panels: sidebar.panels.map(change) },
+      ]),
+    ),
+  }
+}
+
+/** Drops empty panels and sidebars, keeping one panel in the main zone. */
+function pruneEmpty(state: LayoutState): LayoutState {
+  const withTabs = state.main.panels.filter((panel) => panel.tabs.length > 0)
+  const mainPanels = withTabs.length
+    ? withTabs
+    : [state.main.panels[0] ?? newPanel()]
+  const sidebars = Object.fromEntries(
+    Object.entries(state.sidebars).flatMap(([edge, sidebar]) => {
+      if (!sidebar) return []
+      const panels = sidebar.panels.filter((panel) => panel.tabs.length > 0)
+      return panels.length ? [[edge, { ...sidebar, panels }]] : []
+    }),
+  ) as LayoutState["sidebars"]
+  let focusedPanelId = state.focusedPanelId
+  if (
+    !panelHolder(
+      { ...state, main: { panels: mainPanels }, sidebars },
+      focusedPanelId,
+    )
+  ) {
+    const oldIndex = state.main.panels.findIndex(
+      (panel) => panel.id === focusedPanelId,
+    )
+    focusedPanelId =
+      oldIndex >= 0
+        ? mainPanels[Math.min(oldIndex, mainPanels.length - 1)].id
+        : mainPanels[0].id
+  }
+  return {
+    ...state,
+    main: { ...state.main, panels: mainPanels },
+    sidebars,
+    focusedPanelId,
+  }
+}
+
 /** The tabs whose note is at `path` or inside the folder `path`. */
 function isAtOrUnder(file: { path: string }, path: string): boolean {
   return file.path === path || file.path.startsWith(`${path}/`)
-}
-
-/**
- * After tabs close, panels that lost their last tab go away — unless every
- * panel is now empty, in which case one stays as the empty panel the
- * shortcuts show in. Focus follows the removed panel's place when it is gone.
- */
-function afterClose(state: LayoutState, panels: Panel[]): LayoutState {
-  const withTabs = panels.filter((panel) => panel.tabs.length > 0)
-  const kept = withTabs.length > 0 ? withTabs : [panels[0] ?? newPanel()]
-  const focusedIndex = Math.min(
-    panels.findIndex((panel) => panel.id === state.focusedPanelId),
-    kept.length - 1,
-  )
-  return {
-    ...withMainPanels(state, kept),
-    focusedPanelId: kept[focusedIndex].id,
-  }
 }
 
 /** Whether a permanent tool tab with this id exists in any zone. */
@@ -247,26 +359,17 @@ function openMainTab(
   tab: Tab,
   beside = false,
 ): LayoutState {
-  const holder = state.main.panels.find((panel) =>
-    panel.tabs.some((open) => open.id === tab.id),
-  )
+  const holder = tabHolder(state, tab.id)
   if (holder) {
     return {
-      ...withMainPanels(
-        state,
-        state.main.panels.map((panel) =>
-          panel.id === holder.id
-            ? {
-                ...panel,
-                activeTabId: tab.id,
-                tabs: panel.tabs.map((open) =>
-                  open.id === tab.id ? tab : open,
-                ),
-              }
-            : panel,
+      ...replacePanel(state, {
+        ...holder.panel,
+        activeTabId: tab.id,
+        tabs: holder.panel.tabs.map((open) =>
+          open.id === tab.id ? tab : open,
         ),
-      ),
-      focusedPanelId: holder.id,
+      }),
+      focusedPanelId: holder.panel.id,
     }
   }
   // Beside: a fresh panel takes the tab, so the focused panel keeps its
@@ -330,139 +433,144 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
         action.beside,
       )
     case "activateTab": {
-      if (!state.main.panels.some((panel) => panel.id === action.panelId)) {
+      const holder = panelHolder(state, action.panelId)
+      if (!holder?.panel.tabs.some((tab) => tab.id === action.tabId)) {
         return state
       }
+      const activeTab = holder.panel.tabs.find(
+        (tab) => tab.id === action.tabId,
+      )!
       return {
-        ...withMainPanels(
-          state,
-          state.main.panels.map((panel) =>
-            panel.id === action.panelId
-              ? { ...panel, activeTabId: action.tabId }
-              : panel,
-          ),
-        ),
-        focusedPanelId: action.panelId,
+        ...replacePanel(state, {
+          ...holder.panel,
+          activeTabId: action.tabId,
+        }),
+        // Tool interactions must not steal the content panel's focus: opening
+        // a tree item or search result still targets the last content panel.
+        focusedPanelId:
+          activeTab.content.type === "tool"
+            ? state.focusedPanelId
+            : action.panelId,
       }
     }
     case "focusPanel": {
-      if (!state.main.panels.some((panel) => panel.id === action.panelId)) {
-        return state
-      }
+      const holder = panelHolder(state, action.panelId)
+      if (!holder) return state
+      const active = holder.panel.tabs.find(
+        (tab) => tab.id === holder.panel.activeTabId,
+      )
+      if (active?.content.type === "tool") return state
       return { ...state, focusedPanelId: action.panelId }
     }
     case "closeTab": {
       if (holdsPermanentTool(state, action.tabId)) return state
-      const panels = state.main.panels.map((panel) => {
-        const index = panel.tabs.findIndex((tab) => tab.id === action.tabId)
-        if (index === -1) return panel
-        const tabs = panel.tabs.filter((tab) => tab.id !== action.tabId)
-        const activeTabId =
-          panel.activeTabId === action.tabId
-            ? tabs[Math.min(index, tabs.length - 1)]?.id
-            : panel.activeTabId
-        return { ...panel, tabs, activeTabId }
-      })
-      return afterClose(state, panels)
+      return pruneEmpty(
+        mapPanels(state, (panel) => {
+          const index = panel.tabs.findIndex((tab) => tab.id === action.tabId)
+          if (index === -1) return panel
+          const tabs = panel.tabs.filter((tab) => tab.id !== action.tabId)
+          const activeTabId =
+            panel.activeTabId === action.tabId
+              ? tabs[Math.min(index, tabs.length - 1)]?.id
+              : panel.activeTabId
+          return { ...panel, tabs, activeTabId }
+        }),
+      )
     }
     case "closePath": {
-      const panels = state.main.panels.map((panel) => {
-        const tabs = panel.tabs.filter((tab) => {
-          if (tab.content.type === "note")
-            return !isAtOrUnder(tab.content.note, action.path)
-          if (tab.content.type === "plugin-file")
-            return !isAtOrUnder(tab.content.file, action.path)
-          return true
-        })
-        if (tabs.length === panel.tabs.length) return panel
-        const activeTabId = tabs.some((tab) => tab.id === panel.activeTabId)
-          ? panel.activeTabId
-          : tabs[0]?.id
-        return { ...panel, tabs, activeTabId }
-      })
-      return afterClose(state, panels)
+      return pruneEmpty(
+        mapPanels(state, (panel) => {
+          const tabs = panel.tabs.filter((tab) => {
+            if (tab.content.type === "note")
+              return !isAtOrUnder(tab.content.note, action.path)
+            if (tab.content.type === "plugin-file")
+              return !isAtOrUnder(tab.content.file, action.path)
+            return true
+          })
+          if (tabs.length === panel.tabs.length) return panel
+          const activeTabId = tabs.some((tab) => tab.id === panel.activeTabId)
+            ? panel.activeTabId
+            : tabs[0]?.id
+          return { ...panel, tabs, activeTabId }
+        }),
+      )
     }
     case "renamePath": {
       // A rename moves the tabs at and below the old path: the note's own
       // tab, tabs inside a renamed folder (keeping their names), and the
       // folder's own note tab. The active tab follows its rename.
-      return withMainPanels(
-        state,
-        state.main.panels.map((panel) => {
-          const tabs = panel.tabs.map((tab) => {
-            if (tab.content.type === "plugin-file") {
-              const renamed = mapRenamedPath(tab.id, action.from, action.to)
-              if (!renamed) return tab
-              return {
-                ...tab,
-                id: renamed.path,
-                content: {
-                  ...tab.content,
-                  file: { ...tab.content.file, path: renamed.path },
-                },
-              }
-            }
-            if (tab.content.type !== "note") return tab
+      return mapPanels(state, (panel) => {
+        const tabs = panel.tabs.map((tab) => {
+          if (tab.content.type === "plugin-file") {
             const renamed = mapRenamedPath(tab.id, action.from, action.to)
             if (!renamed) return tab
             return {
               ...tab,
               id: renamed.path,
               content: {
-                type: "note" as const,
-                note: renamed.descendant
-                  ? tab.content.note
-                  : {
-                      ...tab.content.note,
-                      path: renamed.path,
-                      name: noteNameOf(renamed.path),
-                    },
+                ...tab.content,
+                file: { ...tab.content.file, path: renamed.path },
               },
             }
-          })
-          const activeTabId = panel.activeTabId
-            ? (mapRenamedPath(panel.activeTabId, action.from, action.to)
-                ?.path ?? panel.activeTabId)
-            : panel.activeTabId
-          return { ...panel, tabs, activeTabId }
-        }),
-      )
+          }
+          if (tab.content.type !== "note") return tab
+          const renamed = mapRenamedPath(tab.id, action.from, action.to)
+          if (!renamed) return tab
+          return {
+            ...tab,
+            id: renamed.path,
+            content: {
+              type: "note" as const,
+              note: renamed.descendant
+                ? tab.content.note
+                : {
+                    ...tab.content.note,
+                    path: renamed.path,
+                    name: noteNameOf(renamed.path),
+                  },
+            },
+          }
+        })
+        const activeTabId = panel.activeTabId
+          ? (mapRenamedPath(panel.activeTabId, action.from, action.to)?.path ??
+            panel.activeTabId)
+          : panel.activeTabId
+        return { ...panel, tabs, activeTabId }
+      })
     }
     case "updateNoteText": {
       // The text of a note that changed outside Rocky (issue #60): every
       // tab showing it takes the new text in place, without moving focus.
-      return withMainPanels(
-        state,
-        state.main.panels.map((panel) => ({
-          ...panel,
-          tabs: panel.tabs.map((tab) =>
-            tab.id === action.path && tab.content.type === "note"
-              ? {
-                  ...tab,
-                  content: {
-                    type: "note",
-                    note: { ...tab.content.note, text: action.text },
-                  },
-                }
-              : tab,
-          ),
-        })),
-      )
+      return mapPanels(state, (panel) => ({
+        ...panel,
+        tabs: panel.tabs.map((tab) =>
+          tab.id === action.path && tab.content.type === "note"
+            ? {
+                ...tab,
+                content: {
+                  type: "note",
+                  note: { ...tab.content.note, text: action.text },
+                },
+              }
+            : tab,
+        ),
+      }))
     }
     case "closePluginTabs": {
-      const panels = state.main.panels.map((panel) => {
-        const tabs = panel.tabs.filter(
-          (tab) =>
-            tab.content.type !== "plugin-file" ||
-            tab.content.pluginId !== action.pluginId,
-        )
-        if (tabs.length === panel.tabs.length) return panel
-        const activeTabId = tabs.some((tab) => tab.id === panel.activeTabId)
-          ? panel.activeTabId
-          : tabs[0]?.id
-        return { ...panel, tabs, activeTabId }
-      })
-      return afterClose(state, panels)
+      return pruneEmpty(
+        mapPanels(state, (panel) => {
+          const tabs = panel.tabs.filter(
+            (tab) =>
+              tab.content.type !== "plugin-file" ||
+              tab.content.pluginId !== action.pluginId,
+          )
+          if (tabs.length === panel.tabs.length) return panel
+          const activeTabId = tabs.some((tab) => tab.id === panel.activeTabId)
+            ? panel.activeTabId
+            : tabs[0]?.id
+          return { ...panel, tabs, activeTabId }
+        }),
+      )
     }
     case "closeAllTabs": {
       const panel = newPanel()
@@ -482,86 +590,107 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
       return { ...withMainPanels(state, panels), focusedPanelId: panel.id }
     }
     case "reorderTab": {
-      return withMainPanels(
-        state,
-        state.main.panels.map((panel) => {
-          if (panel.id !== action.panelId) return panel
-          const from = panel.tabs.findIndex((tab) => tab.id === action.tabId)
-          if (from === -1) return panel
-          const tabs = [...panel.tabs]
-          const [tab] = tabs.splice(from, 1)
-          const to = Math.max(0, Math.min(action.toIndex, tabs.length))
-          tabs.splice(to, 0, tab)
-          return { ...panel, tabs }
-        }),
-      )
+      const holder = panelHolder(state, action.panelId)
+      if (!holder) return state
+      const from = holder.panel.tabs.findIndex((tab) => tab.id === action.tabId)
+      if (from === -1) return state
+      const tabs = [...holder.panel.tabs]
+      const [tab] = tabs.splice(from, 1)
+      const to = Math.max(0, Math.min(action.toIndex, tabs.length))
+      tabs.splice(to, 0, tab)
+      return replacePanel(state, { ...holder.panel, tabs })
     }
     case "moveTab": {
-      const from = state.main.panels.findIndex((panel) =>
-        panel.tabs.some((tab) => tab.id === action.tabId),
-      )
-      const to = state.main.panels.findIndex(
-        (panel) => panel.id === action.toPanelId,
-      )
-      if (from === -1 || to === -1) return state
-      const source = state.main.panels[from]
-      const target = state.main.panels[to]
-      const fromIndex = source.tabs.findIndex((tab) => tab.id === action.tabId)
-      const tab = source.tabs[fromIndex]
+      const from = tabHolder(state, action.tabId)
+      const to = panelHolder(state, action.toPanelId)
+      if (!from || !to) return state
+      if (
+        to.key === "main" &&
+        from.tab.content.type === "tool" &&
+        from.tab.content.permanent
+      ) {
+        return state
+      }
 
-      // The tab leaves its panel; when it was the one showing, the tab
-      // that took its place on the strip takes over showing.
-      const rest = source.tabs.filter((item) => item.id !== tab.id)
+      const fromIndex = from.panel.tabs.findIndex(
+        (tab) => tab.id === action.tabId,
+      )
+      const rest = from.panel.tabs.filter((tab) => tab.id !== action.tabId)
       const leaving: Panel = {
-        ...source,
+        ...from.panel,
         tabs: rest,
         activeTabId:
-          source.activeTabId === tab.id
+          from.panel.activeTabId === action.tabId
             ? rest[Math.min(fromIndex, rest.length - 1)]?.id
-            : source.activeTabId,
+            : from.panel.activeTabId,
       }
-      const sourceGone = rest.length === 0
+      let next = replacePanel(state, leaving)
+      const target = panelHolder(next, action.toPanelId)
+      if (!target) return state
 
-      // A side drop: a fresh panel takes the tab beside the target — unless
-      // the main zone is at the panel cap, and then the tab joins the
-      // target's strip, as an open beside at the cap does (#66).
-      if (action.beside && state.main.panels.length < MAX_PANELS) {
+      // A side drop tiles a fresh panel beside the target in any zone. At
+      // the panel cap it falls back to joining the target's tab strip.
+      if (action.beside && target.zone.panels.length < MAX_PANELS) {
         const fresh: Panel = {
-          id: `panel-${nextPanelId++}`,
-          tabs: [tab],
-          activeTabId: tab.id,
+          ...newPanel(),
+          tabs: [from.tab],
+          activeTabId: from.tab.id,
         }
-        let panels = state.main.panels.map((panel) =>
-          panel.id === source.id ? leaving : panel,
+        const panels = [...target.zone.panels]
+        const targetAt = panels.findIndex(
+          (panel) => panel.id === action.toPanelId,
         )
-        if (sourceGone)
-          panels = panels.filter((panel) => panel.id !== source.id)
-        // The target's place once an emptied source is gone; a drop on the
-        // panel's own side lands where that panel was.
-        const targetAt = sourceGone && from < to ? to - 1 : to
         const at = action.side === "left" ? targetAt : targetAt + 1
-        panels.splice(Math.max(0, Math.min(at, panels.length)), 0, fresh)
-        return { ...withMainPanels(state, panels), focusedPanelId: fresh.id }
+        panels.splice(at, 0, fresh)
+        return pruneEmpty({
+          ...withZonePanels(next, target.key, panels),
+          focusedPanelId: fresh.id,
+        })
       }
 
       // Into a strip: the target takes the tab at `toIndex`, its place in
-      // the strip before the move. Within the panel, removing the tab
+      // the strip before the move. Within one panel, removing the tab
       // shifts the tabs after it one place left.
-      const wanted = action.toIndex ?? target.tabs.length
+      const wanted = action.toIndex ?? target.panel.tabs.length
       const insertAt =
-        source.id === target.id && fromIndex < wanted ? wanted - 1 : wanted
-      const tabs = [...(source.id === target.id ? rest : target.tabs)]
-      tabs.splice(Math.max(0, Math.min(insertAt, tabs.length)), 0, tab)
-      let panels = state.main.panels.map((panel) => {
-        if (panel.id === target.id)
-          return { ...panel, tabs, activeTabId: tab.id }
-        if (panel.id === source.id) return leaving
-        return panel
+        from.panel.id === target.panel.id && fromIndex < wanted
+          ? wanted - 1
+          : wanted
+      const tabs = [
+        ...(from.panel.id === target.panel.id ? rest : target.panel.tabs),
+      ]
+      tabs.splice(Math.max(0, Math.min(insertAt, tabs.length)), 0, from.tab)
+      next = replacePanel(next, {
+        ...target.panel,
+        tabs,
+        activeTabId: from.tab.id,
       })
-      if (sourceGone && source.id !== target.id) {
-        panels = panels.filter((panel) => panel.id !== source.id)
+      return pruneEmpty({ ...next, focusedPanelId: target.panel.id })
+    }
+    case "moveTabToEdge": {
+      const holder = tabHolder(state, action.tabId)
+      if (!holder) return state
+      let sidebar = state.sidebars[action.edge]
+      let next = state
+      if (!sidebar || sidebar.panels.length === 0) {
+        const panel = newPanel()
+        sidebar = { panels: [panel], collapsed: false }
+        next = {
+          ...state,
+          sidebars: { ...state.sidebars, [action.edge]: sidebar },
+        }
+      } else if (sidebar.collapsed) {
+        sidebar = { ...sidebar, collapsed: false }
+        next = {
+          ...state,
+          sidebars: { ...state.sidebars, [action.edge]: sidebar },
+        }
       }
-      return { ...withMainPanels(state, panels), focusedPanelId: target.id }
+      return layout(next, {
+        type: "moveTab",
+        tabId: action.tabId,
+        toPanelId: sidebar.panels[0].id,
+      })
     }
     case "setSidebarCollapsed": {
       const edge = action.edge ?? "left"
@@ -576,28 +705,12 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
       }
     }
     case "activateSidebarTool": {
-      const sidebar = state.sidebars.left
       const tabId = toolTabId(action.toolId)
-      if (
-        !sidebar ||
-        !SIDEBAR_TOOLS.some((tool) => tool.id === action.toolId)
-      ) {
+      const holder = tabHolder(state, tabId)
+      if (!holder || !SIDEBAR_TOOLS.some((tool) => tool.id === action.toolId)) {
         return state
       }
-      return {
-        ...state,
-        sidebars: {
-          ...state.sidebars,
-          left: {
-            ...sidebar,
-            panels: sidebar.panels.map((panel) =>
-              panel.tabs.some((tab) => tab.id === tabId)
-                ? { ...panel, activeTabId: tabId }
-                : panel,
-            ),
-          },
-        },
-      }
+      return replacePanel(state, { ...holder.panel, activeTabId: tabId })
     }
   }
 }

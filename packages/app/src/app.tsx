@@ -42,13 +42,17 @@ import {
   type LayoutAction,
   type OpenedPluginFile,
   type Panel,
+  type SidebarEdge,
   type ToolId,
   initialLayout,
   layout,
+  layoutPanels,
   noteNameOf,
   noteOf,
   SAMPLE_TAB_ID,
+  tabSidebarEdge,
   tabTitle,
+  toolTabId,
 } from "./layout.ts"
 import {
   fallbackLinkText,
@@ -66,7 +70,7 @@ import {
   type QuickOpenNote,
 } from "./quick-open.tsx"
 import { systemTheme, type Theme, useTheme } from "./theme.ts"
-import { ToolSidebar } from "./tool-sidebar.tsx"
+import { SidebarView } from "./sidebar-view.tsx"
 import { type VaultFileReader } from "./vault-files.ts"
 import { useMediaQuery } from "./use-media-query.ts"
 import { type OpenedNote, VaultSidebar } from "./vault-sidebar.tsx"
@@ -163,7 +167,7 @@ export function App({
   const [settings, setSettings] = useState<WorkspaceSettings>()
   const [snippets, setSnippets] = useState<Snippet[]>([])
   const narrow = useMediaQuery("(max-width: 640px)")
-  const [drawerOpen, setDrawerOpen] = useState(false)
+  const [drawerEdge, setDrawerEdge] = useState<SidebarEdge>()
   // The tab a drag carries between panels (issue #83): while it is set,
   // every panel shows its side drop zones.
   const [draggingTabId, setDraggingTabId] = useState<string | null>(null)
@@ -197,7 +201,7 @@ export function App({
 
   // The focused note's path as it stands, for rendering: the sidebar's
   // backlinks tool reads it, so it follows the focused tab as it changes.
-  const focusedPanel = layoutState.main.panels.find(
+  const focusedPanel = layoutPanels(layoutState).find(
     (panel) => panel.id === layoutState.focusedPanelId,
   )
   const focusedTab = focusedPanel?.tabs.find(
@@ -205,15 +209,7 @@ export function App({
   )
   const focusedPath = (focusedTab ? noteOf(focusedTab)?.path : undefined) ?? ""
   const leftSidebar = layoutState.sidebars.left
-  const sidebarPanel = leftSidebar?.panels[0]
   const sidebarCollapsed = leftSidebar?.collapsed ?? true
-  const activeToolTab = sidebarPanel?.tabs.find(
-    (tab) => tab.id === sidebarPanel.activeTabId,
-  )
-  const activeToolId: ToolId =
-    activeToolTab?.content.type === "tool"
-      ? activeToolTab.content.toolId
-      : "files"
 
   // The link picker (issue #62): the request the editor opened it with, the
   // note it was opened from, and the vault's files as they are read. The
@@ -254,7 +250,7 @@ export function App({
    * Links are built as seen from that note (ADR-0021). */
   function focusedNotePath(): string {
     const currentLayout = layoutRef.current
-    const focused = currentLayout.main.panels.find(
+    const focused = layoutPanels(currentLayout).find(
       (candidate) => candidate.id === currentLayout.focusedPanelId,
     )
     const activeTab = focused?.tabs.find(
@@ -394,7 +390,7 @@ export function App({
         void refreshDependents(path)
       }
       for (const path of delta.changed) {
-        const isOpen = layoutRef.current.main.panels.some((panel) =>
+        const isOpen = layoutPanels(layoutRef.current).some((panel) =>
           panel.tabs.some(
             (tab) => tab.id === path && tab.content.type === "note",
           ),
@@ -457,7 +453,9 @@ export function App({
       event.preventDefault()
       if (!client) return
       if (narrow) {
-        setDrawerOpen((wasOpen) => !wasOpen)
+        setDrawerEdge((currentEdge) =>
+          currentEdge === "left" ? undefined : "left",
+        )
         return
       }
       dispatch({
@@ -492,7 +490,7 @@ export function App({
    * focused one (#66).
    */
   async function open(next: OpenedNote | undefined, beside = false) {
-    if (narrow && next) setDrawerOpen(false)
+    if (narrow && next) setDrawerEdge(undefined)
     setCandidates(undefined)
     setNotice(undefined)
     await flushSaves()
@@ -517,7 +515,7 @@ export function App({
     documentType: string,
     beside = false,
   ) {
-    if (narrow) setDrawerOpen(false)
+    if (narrow) setDrawerEdge(undefined)
     setCandidates(undefined)
     setNotice(undefined)
     await flushSaves()
@@ -537,10 +535,10 @@ export function App({
       return
     }
     if (!client) return
-    const tab = layoutRef.current.main.panels
+    const tab = layoutPanels(layoutRef.current)
       .find((panel) => panel.id === panelId)
       ?.tabs.find((candidate) => candidate.id === tabId)
-    if (tab?.content.type === "plugin-file") {
+    if (tab?.content.type === "plugin-file" || tab?.content.type === "tool") {
       dispatch({ type: "activateTab", panelId, tabId })
       return
     }
@@ -620,7 +618,7 @@ export function App({
     beside: boolean,
   ) {
     if (!client) return
-    const panel = layoutState.main.panels.find((p) => p.id === panelId)
+    const panel = layoutPanels(layoutState).find((p) => p.id === panelId)
     const activeTab = panel?.tabs.find((tab) => tab.id === panel.activeTabId)
     const from = activeTab ? noteOf(activeTab) : undefined
     if (!from) return
@@ -677,8 +675,9 @@ export function App({
   /** Shows a sidebar tool, expanding the sidebar or drawer when necessary. */
   function showTool(toolId: ToolId) {
     dispatch({ type: "activateSidebarTool", toolId })
-    if (narrow) setDrawerOpen(true)
-    else dispatch({ type: "setSidebarCollapsed", collapsed: false })
+    const edge = tabSidebarEdge(layoutRef.current, toolTabId(toolId)) ?? "left"
+    if (narrow) setDrawerEdge(edge)
+    else dispatch({ type: "setSidebarCollapsed", edge, collapsed: false })
   }
 
   // Every app-level action is also a palette command (issue #70). Commands
@@ -787,8 +786,11 @@ export function App({
         showTool(id)
         break
       case "toggle-sidebar":
-        if (narrow) setDrawerOpen((wasOpen) => !wasOpen)
-        else {
+        if (narrow) {
+          setDrawerEdge((currentEdge) =>
+            currentEdge === "left" ? undefined : "left",
+          )
+        } else {
           dispatch({
             type: "setSidebarCollapsed",
             collapsed: !sidebarCollapsed,
@@ -796,11 +798,11 @@ export function App({
         }
         break
       case "workspace-settings":
-        setDrawerOpen(false)
+        setDrawerEdge(undefined)
         sidebarActions.current?.showSettings()
         break
       case "trash":
-        setDrawerOpen(false)
+        setDrawerEdge(undefined)
         sidebarActions.current?.showTrash()
         break
       case "export-vault":
@@ -819,6 +821,122 @@ export function App({
     .filter((snippet) => settings?.snippets.includes(snippet.name))
     .map((snippet) => `${snippet.name}\0${snippet.css}`)
     .join("\0")
+
+  /** One tool's content. PanelView keeps inactive tools mounted and hidden. */
+  function renderTool(toolId: ToolId, active: boolean) {
+    if (!client) return null
+    switch (toolId) {
+      case "files":
+        return (
+          <VaultSidebar
+            client={client}
+            pickVault={pickVault}
+            pickVaultLabel={pickVaultLabel}
+            offerBrowserVault={offerBrowserVault}
+            onOpenNote={open}
+            onOpenPluginFile={(file, pluginId, documentType) =>
+              void openPluginFile(file, pluginId, documentType)
+            }
+            onBeforeRename={async () => flushSaves()}
+            onRenamed={(from, to) => followRename(from, to)}
+            onBeforeMove={async () => flushSaves()}
+            onMoved={(from, to) => followRename(from, to)}
+            onBeforeTrash={async () => flushSaves()}
+            onTrashed={(path) => {
+              setTrail((current) => withoutTrashed(current, path))
+              dispatch({ type: "closePath", path })
+            }}
+            actionsRef={sidebarActions}
+            onSettingsChanged={settingsChanged}
+          />
+        )
+      case "search":
+        return (
+          <SearchPanel client={client} onOpen={(path) => void openPath(path)} />
+        )
+      case "backlinks":
+        return (
+          <BacklinksPanel
+            client={client}
+            path={focusedPath}
+            active={active}
+            onOpen={(path) => void openPath(path)}
+          />
+        )
+      case "toc":
+        return (
+          <TocPanel
+            client={client}
+            path={focusedPath}
+            active={active}
+            onJump={(offset) => {
+              const view = focusedView.current
+              if (view) scrollToHeading(view, offset)
+              if (narrow) setDrawerEdge(undefined)
+            }}
+          />
+        )
+    }
+  }
+
+  /** Renders a main-zone or sidebar panel with the same editing and DnD wiring. */
+  function renderPanel(panel: Panel, index: number, edge?: SidebarEdge) {
+    return (
+      <PanelView
+        key={panel.id}
+        panel={panel}
+        index={index}
+        edge={edge}
+        renderTool={renderTool}
+        focused={panel.id === layoutState.focusedPanelId}
+        engine={engine}
+        client={client}
+        theme={theme}
+        saveSlot={saveSlot(panel.id)}
+        dispatch={dispatch}
+        dragging={draggingTabId !== null}
+        onDragTabStart={setDraggingTabId}
+        onDragTabEnd={() => setDraggingTabId(null)}
+        onActivate={activateTab}
+        onFollowLink={(target, chip, beside) =>
+          void followLink(panel.id, target, chip, beside)
+        }
+        onNewNote={() => sidebarActions.current?.newNote()}
+        onSwitchVault={() => sidebarActions.current?.switchVault()}
+        onQuickOpen={showQuickOpen}
+        linkPicker={linkPicker}
+        linkDropHost={linkDropHost}
+        doubleBracket={settings?.doubleBracket ?? false}
+        styleKey={snippetStyleKey}
+        onView={reportView}
+        onSaved={refreshDependents}
+      />
+    )
+  }
+
+  function renderSidebar(edge: SidebarEdge) {
+    const sidebar = layoutState.sidebars[edge]
+    if (!client || !sidebar) return null
+    return (
+      <SidebarView
+        edge={edge}
+        sidebar={sidebar}
+        narrow={narrow}
+        drawerOpen={drawerEdge === edge}
+        onToggleCollapsed={() =>
+          dispatch({
+            type: "setSidebarCollapsed",
+            edge,
+            collapsed: !sidebar.collapsed,
+          })
+        }
+        onOpenDrawer={() => setDrawerEdge(edge)}
+        onCloseDrawer={() => setDrawerEdge(undefined)}
+      >
+        {sidebar.panels.map((panel, index) => renderPanel(panel, index, edge))}
+      </SidebarView>
+    )
+  }
 
   return (
     <div className="flex min-h-svh flex-col">
@@ -876,149 +994,66 @@ export function App({
           </Button>
         </div>
       </header>
-      <div className="flex flex-1">
-        {client && leftSidebar && sidebarPanel && (
-          <ToolSidebar
-            collapsed={sidebarCollapsed}
-            panel={sidebarPanel}
-            onActivateTool={(toolId) =>
-              dispatch({ type: "activateSidebarTool", toolId })
-            }
-            onToggleCollapsed={() =>
-              dispatch({
-                type: "setSidebarCollapsed",
-                collapsed: !sidebarCollapsed,
-              })
-            }
-            narrow={narrow}
-            drawerOpen={drawerOpen}
-            onOpenDrawer={() => setDrawerOpen(true)}
-            onCloseDrawer={() => setDrawerOpen(false)}
-          >
-            {/* Each tool's content stays mounted while hidden, so its state
-                (the open vault's tree, the backlinks list) survives switching
-                tools; only the active one shows. */}
-            <div
-              hidden={activeToolId !== "files"}
-              className={cn(
-                "flex min-h-0",
-                activeToolId !== "files" && "hidden",
-              )}
-            >
-              <VaultSidebar
-                client={client}
-                pickVault={pickVault}
-                pickVaultLabel={pickVaultLabel}
-                offerBrowserVault={offerBrowserVault}
-                onOpenNote={open}
-                onOpenPluginFile={(file, pluginId, documentType) =>
-                  void openPluginFile(file, pluginId, documentType)
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        {renderSidebar("top")}
+        <div className="flex min-h-0 min-w-0 flex-1">
+          {renderSidebar("left")}
+          <main className="flex min-w-0 flex-1 flex-col">
+            {narrow && (
+              <TabSwitcher
+                panels={layoutState.main.panels}
+                focusedPanelId={layoutState.focusedPanelId}
+                onActivate={(panelId, tabId) =>
+                  void activateTab(panelId, tabId)
                 }
-                onBeforeRename={async () => flushSaves()}
-                onRenamed={(from, to) => followRename(from, to)}
-                onBeforeMove={async () => flushSaves()}
-                onMoved={(from, to) => followRename(from, to)}
-                onBeforeTrash={async () => flushSaves()}
-                onTrashed={(path) => {
-                  setTrail((current) => withoutTrashed(current, path))
-                  dispatch({ type: "closePath", path })
-                }}
-                actionsRef={sidebarActions}
-                onSettingsChanged={settingsChanged}
               />
-            </div>
-            <div
-              hidden={activeToolId !== "search"}
-              className={cn(
-                "flex min-h-0",
-                activeToolId !== "search" && "hidden",
-              )}
-            >
-              <SearchPanel
-                client={client}
-                onOpen={(path) => void openPath(path)}
-              />
-            </div>
-            <div
-              hidden={activeToolId !== "backlinks"}
-              className={cn(
-                "flex min-h-0",
-                activeToolId !== "backlinks" && "hidden",
-              )}
-            >
-              <BacklinksPanel
-                client={client}
-                path={focusedPath}
-                active={activeToolId === "backlinks"}
-                onOpen={(path) => void openPath(path)}
-              />
-            </div>
-            <div
-              hidden={activeToolId !== "toc"}
-              className={cn("flex min-h-0", activeToolId !== "toc" && "hidden")}
-            >
-              <TocPanel
-                client={client}
-                path={focusedPath}
-                active={activeToolId === "toc"}
-                onJump={(offset) => {
-                  const view = focusedView.current
-                  if (view) scrollToHeading(view, offset)
-                  if (narrow) setDrawerOpen(false)
-                }}
-              />
-            </div>
-          </ToolSidebar>
-        )}
-        <main className="flex min-w-0 flex-1 flex-col">
-          {narrow && (
-            <TabSwitcher
-              panels={layoutState.main.panels}
-              focusedPanelId={layoutState.focusedPanelId}
-              onActivate={(panelId, tabId) => void activateTab(panelId, tabId)}
-            />
-          )}
-          <div className="flex min-h-0 flex-1">
-            {layoutState.main.panels.map((panel, index) =>
-              // On narrow screens the main zone shows one panel at a time:
-              // the focused one.
-              !narrow || panel.id === layoutState.focusedPanelId ? (
-                <PanelView
-                  key={panel.id}
-                  panel={panel}
-                  index={index}
-                  focused={panel.id === layoutState.focusedPanelId}
-                  engine={engine}
-                  client={client}
-                  theme={theme}
-                  saveSlot={saveSlot(panel.id)}
-                  dispatch={dispatch}
-                  dragging={draggingTabId !== null}
-                  onDragTabStart={setDraggingTabId}
-                  onDragTabEnd={() => setDraggingTabId(null)}
-                  onActivate={activateTab}
-                  onFollowLink={(target, chip, beside) =>
-                    void followLink(panel.id, target, chip, beside)
-                  }
-                  onNewNote={() => sidebarActions.current?.newNote()}
-                  onSwitchVault={() => sidebarActions.current?.switchVault()}
-                  onQuickOpen={showQuickOpen}
-                  linkPicker={linkPicker}
-                  linkDropHost={linkDropHost}
-                  doubleBracket={settings?.doubleBracket ?? false}
-                  styleKey={snippetStyleKey}
-                  onView={reportView}
-                  onSaved={refreshDependents}
-                />
-              ) : null,
             )}
-          </div>
-          {notice && (
-            <output className="text-muted-foreground mx-auto max-w-3xl px-6 text-sm">
-              {notice}
-            </output>
-          )}
-        </main>
+            <div className="flex min-h-0 flex-1">
+              {layoutState.main.panels.map((panel, index) =>
+                // On narrow screens the main zone shows one panel at a time:
+                // the focused one.
+                !narrow || panel.id === layoutState.focusedPanelId
+                  ? renderPanel(panel, index)
+                  : null,
+              )}
+            </div>
+            {notice && (
+              <output className="text-muted-foreground mx-auto max-w-3xl px-6 text-sm">
+                {notice}
+              </output>
+            )}
+          </main>
+          {renderSidebar("right")}
+        </div>
+        {renderSidebar("bottom")}
+        {draggingTabId !== null &&
+          (["left", "right", "top", "bottom"] as const).map((edge) => (
+            <div
+              key={edge}
+              data-window-edge={edge}
+              aria-hidden
+              onDragOver={(event) => {
+                if (!event.dataTransfer.types.includes("text/rocky-tab")) return
+                event.preventDefault()
+                event.dataTransfer.dropEffect = "move"
+              }}
+              onDrop={(event) => {
+                if (!event.dataTransfer.types.includes("text/rocky-tab")) return
+                const tabId = event.dataTransfer.getData("text/rocky-tab")
+                if (!tabId) return
+                event.preventDefault()
+                dispatch({ type: "moveTabToEdge", tabId, edge })
+                setDraggingTabId(null)
+              }}
+              className={cn(
+                "bg-accent/30 absolute z-30",
+                edge === "left" && "inset-y-0 left-0 w-4",
+                edge === "right" && "inset-y-0 right-0 w-4",
+                edge === "top" && "inset-x-0 top-0 h-4",
+                edge === "bottom" && "inset-x-0 bottom-0 h-4",
+              )}
+            />
+          ))}
         {candidates && (
           <ul
             aria-label="Link candidates"
