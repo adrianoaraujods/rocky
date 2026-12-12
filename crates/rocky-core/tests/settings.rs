@@ -34,6 +34,16 @@ async_test! {
         assert_eq!(vault.settings(), &Settings::default());
         assert!(vault.settings().ignore.is_empty());
         assert_eq!(vault.settings().note_name_collisions, NameCollisions::Warn);
+        assert_eq!(vault.settings().enabled_plugins, ["image"]);
+    }
+
+    async fn enabled_plugins_are_read_per_vault() {
+        let settings = r#"{ "enabledPlugins": [] }"#;
+        let vault = Vault::open(storage(&[(".rocky/settings.json", settings)]))
+            .await
+            .unwrap();
+
+        assert!(vault.settings().enabled_plugins.is_empty());
     }
 
     async fn a_setting_with_an_invalid_value_keeps_its_default() {
@@ -78,6 +88,7 @@ async_test! {
                 "linkTarget": "shortest",
                 "doubleBracket": false,
                 "snippets": [],
+                "enabledPlugins": ["image"],
                 "futureSetting": { "on": true },
             })
         );

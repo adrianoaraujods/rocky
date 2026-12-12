@@ -7,6 +7,7 @@ import {
 } from "@rocky/client"
 import { useCallback, useEffect, useState } from "react"
 
+import { BUILT_IN_PLUGINS, documentTypeAt, pluginEnabled } from "./plugins.ts"
 import sampleNote from "./sample-note.typ?raw"
 import type { VaultSidebarProps } from "./vault-sidebar.tsx"
 
@@ -33,6 +34,7 @@ type PendingRewrite = {
 export function useVaultSidebar({
   client,
   onOpenNote,
+  onOpenPluginFile,
   onBeforeRename,
   onRenamed,
   onBeforeMove,
@@ -43,6 +45,7 @@ export function useVaultSidebar({
   onSettingsChanged,
 }: VaultSidebarProps) {
   const [vault, setVault] = useState<{ ref: VaultRef; tree: TreeNode }>()
+  const [vaultSettings, setVaultSettings] = useState<WorkspaceSettings>()
   const [error, setError] = useState<string>()
   const [draft, setDraft] = useState<Draft>()
   const [showTrash, setShowTrash] = useState(false)
@@ -59,6 +62,7 @@ export function useVaultSidebar({
     // one, and closes its tabs: they belong to the vault going away.
     onOpenNote(undefined)
     setVault(undefined)
+    setVaultSettings(undefined)
     setDraft(undefined)
     setShowTrash(false)
     setError(undefined)
@@ -208,14 +212,18 @@ export function useVaultSidebar({
         await client.writeNote("Welcome.typ", sampleNote)
         opened = await client.tree()
       }
+      // Settings decide which files have plugin views. Apply them before the
+      // tree becomes interactive so an Image-disabled vault never opens an
+      // image tab while its settings are still arriving. A settings read
+      // failure stays non-fatal, as it was when this read happened in the
+      // background.
+      const settings = await client.readSettings().catch(() => undefined)
+      if (settings) {
+        setVaultSettings(settings)
+        onSettingsChanged?.(settings)
+      }
       setVault({ ref, tree: opened })
       setError(undefined)
-      // The vault's settings decide how the editor behaves (the `[[` picker
-      // habit above all); hand them on so the editor follows this vault.
-      void client.readSettings().then(
-        (settings) => onSettingsChanged?.(settings),
-        () => {},
-      )
     } catch (cause) {
       setError(`The vault could not be opened: ${String(cause)}`)
     }
@@ -223,6 +231,7 @@ export function useVaultSidebar({
 
   /** Applies saved settings to the editor and refreshes name warnings. */
   async function settingsSaved(settings: WorkspaceSettings) {
+    setVaultSettings(settings)
     onSettingsChanged?.(settings)
     const tree = await client.tree()
     setVault((open) => open && { ...open, tree })
@@ -239,8 +248,22 @@ export function useVaultSidebar({
     }
   }
 
-  /** Opens a non-note file in its system application (issue #78). */
+  /** Opens a non-note file in its enabled plugin view or system application. */
   async function openFile(node: TreeNode) {
+    const documentType = documentTypeAt(BUILT_IN_PLUGINS, node.path)
+    if (
+      documentType &&
+      pluginEnabled(vaultSettings?.enabledPlugins, documentType.pluginId) &&
+      onOpenPluginFile
+    ) {
+      onOpenPluginFile(
+        { path: node.path, name: node.name },
+        documentType.pluginId,
+        documentType.id,
+      )
+      setError(undefined)
+      return
+    }
     try {
       await client.openFile?.(node.path)
       setError(undefined)
@@ -301,6 +324,7 @@ export function useVaultSidebar({
 
   return {
     vault,
+    settings: vaultSettings,
     error,
     setError,
     draft,

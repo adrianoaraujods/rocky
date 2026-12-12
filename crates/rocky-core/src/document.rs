@@ -33,21 +33,28 @@ impl fmt::Display for DocumentType {
     }
 }
 
-/// The document-type lookup used by a vault. Only note document types are
-/// represented in the MVP: a path that matches none of them is a file.
+/// The document-type lookup used by a vault. Note document types drive the
+/// vault's name and hierarchy rules; other types only classify indexed files.
 ///
-/// The default lookup contains Typst only. A custom lookup can register more
-/// note types, which keeps the vault rules independent of `.typ` without
-/// adding global registration or plugin loading (ADR-0027).
+/// The default lookup contains Typst and the built-in Image plugin's types.
+/// A custom lookup can register more note types, which keeps the vault rules
+/// independent of `.typ` without adding global registration (ADR-0027).
 #[derive(Debug, Clone)]
 pub struct DocumentTypes {
     notes: Vec<NoteDocumentType>,
+    files: Vec<FileDocumentType>,
 }
 
 #[derive(Debug, Clone)]
 struct NoteDocumentType {
     document_type: DocumentType,
     extension: String,
+}
+
+#[derive(Debug, Clone)]
+struct FileDocumentType {
+    document_type: DocumentType,
+    extensions: Vec<String>,
 }
 
 impl DocumentTypes {
@@ -59,6 +66,32 @@ impl DocumentTypes {
                 document_type,
                 extension: extension.into(),
             }],
+            files: Vec::new(),
+        }
+    }
+
+    /// Registers a non-note document type and the extensions it matches.
+    /// Extensions include their leading dot and match ignoring ASCII case.
+    pub fn register_file_type<I, S>(&mut self, document_type: DocumentType, extensions: I)
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        let extensions = extensions
+            .into_iter()
+            .map(|extension| extension.into().to_ascii_lowercase())
+            .collect();
+        if let Some(existing) = self
+            .files
+            .iter_mut()
+            .find(|file| file.document_type == document_type)
+        {
+            existing.extensions = extensions;
+        } else {
+            self.files.push(FileDocumentType {
+                document_type,
+                extensions,
+            });
         }
     }
 
@@ -98,9 +131,26 @@ impl DocumentTypes {
         true
     }
 
-    /// The document type a path matches, or `None` for a non-note file.
+    /// The document type a path matches, or `None` for an unregistered file.
     pub fn document_type(&self, path: &VaultPath) -> Option<&DocumentType> {
-        self.lookup(path).map(|note| &note.document_type)
+        self.lookup(path)
+            .map(|note| &note.document_type)
+            .or_else(|| {
+                let name = path.name().to_ascii_lowercase();
+                self.files
+                    .iter()
+                    .find(|file| {
+                        file.extensions.iter().any(|extension| {
+                            name.strip_suffix(extension)
+                                .is_some_and(|stem| !stem.is_empty())
+                        })
+                    })
+                    .map(|file| &file.document_type)
+            })
+    }
+
+    pub(crate) fn is_note(&self, path: &VaultPath) -> bool {
+        self.lookup(path).is_some()
     }
 
     /// The extension of the note document type a path matches.
@@ -148,6 +198,11 @@ impl DocumentTypes {
 
 impl Default for DocumentTypes {
     fn default() -> Self {
-        Self::new(DocumentType::typst(), ".typ")
+        let mut types = Self::new(DocumentType::typst(), ".typ");
+        types.register_file_type(
+            DocumentType::new("image"),
+            [".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"],
+        );
+        types
     }
 }

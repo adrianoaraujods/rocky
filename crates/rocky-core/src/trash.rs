@@ -100,9 +100,7 @@ pub(crate) async fn list<S: Storage + ?Sized>(
             };
             let kind = match item.kind {
                 EntryKind::Folder => NodeKind::Folder,
-                EntryKind::File if document_types.document_type(&original).is_some() => {
-                    NodeKind::Note
-                }
+                EntryKind::File if document_types.is_note(&original) => NodeKind::Note,
                 EntryKind::File => NodeKind::File,
             };
             entries.push(TrashEntry {

@@ -12,6 +12,7 @@ import {
 } from "lucide-react"
 import { type RefObject } from "react"
 
+import { ImageTab } from "./image-tab.tsx"
 import {
   type LayoutAction,
   type Panel,
@@ -278,6 +279,10 @@ export function PanelView({
               onView={onView}
               onSaved={onSaved}
             />
+          ) : null
+        ) : active?.content.type === "plugin-file" ? (
+          active.content.documentType === "image" && client ? (
+            <ImageTab file={active.content.file} readFile={client.readFile} />
           ) : null
         ) : active ? null : (
           <div className="flex flex-col items-start gap-2 p-4">

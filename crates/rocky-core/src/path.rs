@@ -91,7 +91,7 @@ impl VaultPath {
     /// Whether this path matches a built-in note document type. A vault with
     /// a custom [`DocumentTypes`] lookup uses that lookup instead.
     pub fn is_note(&self) -> bool {
-        DocumentTypes::default().document_type(self).is_some()
+        DocumentTypes::default().is_note(self)
     }
 }
 

@@ -84,6 +84,8 @@ export interface WorkspaceSettings {
   doubleBracket: boolean
   /** Names of the enabled CSS files in `.rocky/snippets/`. */
   snippets: string[]
+  /** Ids of the plugins enabled in this vault; Image is on by default. */
+  enabledPlugins: string[]
   /** Keys Rocky does not know are kept as they are. */
   [key: string]: unknown
 }
