@@ -116,6 +116,15 @@ async function openVault(user: ReturnType<typeof userEvent.setup>) {
   expect(await screen.findByRole("heading", { name: "Notes" })).toBeTruthy()
 }
 
+async function runCommand(
+  user: ReturnType<typeof userEvent.setup>,
+  name: string,
+) {
+  await user.keyboard("{Control>}p{/Control}")
+  const palette = await screen.findByRole("dialog", { name: "Command palette" })
+  await user.click(within(palette).getByRole("button", { name, exact: true }))
+}
+
 /** The tree row of the entry at `path`. */
 function row(path: string): HTMLElement {
   const found = document.querySelector(`[data-path="${path}"]`)
@@ -233,6 +242,51 @@ function moveFakeClient(
     dispose() {},
   }
 }
+
+describe("extra file-tree instances", () => {
+  it("joins the open vault and keeps an independent folder root per instance", async () => {
+    const user = userEvent.setup()
+    render(<App client={moveFakeClient([])} pickVault={picks()} />)
+    await openVault(user)
+
+    await runCommand(user, "New file tree")
+    await runCommand(user, "New file tree")
+    const panel = screen.getByRole("region", { name: "Panel 1" })
+    const tabs = within(panel).getAllByRole("tab", {
+      name: "Files",
+      exact: true,
+    })
+    expect(tabs).toHaveLength(2)
+
+    await user.click(tabs[0])
+    let tree = within(panel).getByRole("navigation", { name: "Vault" })
+    await user.click(
+      await within(tree).findByRole("button", {
+        name: "Root file tree at Work",
+        exact: true,
+      }),
+    )
+    expect(within(tree).getByRole("button", { name: "Ideas" })).toBeTruthy()
+    expect(within(tree).queryByRole("button", { name: "Rocky" })).toBeNull()
+
+    await user.click(tabs[1])
+    tree = within(panel).getByRole("navigation", { name: "Vault" })
+    await user.click(
+      within(tree).getByRole("button", {
+        name: "Root file tree at Projects",
+        exact: true,
+      }),
+    )
+    expect(within(tree).getByRole("button", { name: "Rocky" })).toBeTruthy()
+    expect(within(tree).queryByRole("button", { name: "Ideas" })).toBeNull()
+
+    await user.click(tabs[0])
+    tree = within(panel).getByRole("navigation", { name: "Vault" })
+    expect(within(tree).getByText("File tree root: Work")).toBeTruthy()
+    expect(within(tree).getByRole("button", { name: "Ideas" })).toBeTruthy()
+    expect(within(tree).queryByRole("button", { name: "Rocky" })).toBeNull()
+  })
+})
 
 /** The rewrites renaming `Ideas.typ` to `Thoughts` would make: the link in
  * `Home.typ` changes its target. */

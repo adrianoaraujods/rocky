@@ -59,6 +59,13 @@ export type SidebarActions = {
 
 export type VaultSidebarProps = {
   client: Client
+  /** The already-open vault an extra tree joins, rather than showing a picker. */
+  initialVault?: VaultRef
+  /** Reports a vault opened through this tree's picker. */
+  onVaultOpen?: (ref: VaultRef) => void
+  /** This instance's vault-relative root folder ("" is the whole vault). */
+  root?: string
+  onRootChange?: (root: string) => void
   /** Asks the user for a vault to open (see `VaultPicker`). */
   pickVault?: () => Promise<VaultRef | undefined>
   /** What the button that calls `pickVault` says. */
@@ -102,9 +109,26 @@ export type VaultSidebarProps = {
   onSettingsChanged?: (settings: WorkspaceSettings) => void
 }
 
+function folderAt(tree: TreeNode, path: string): TreeNode | undefined {
+  if (!path) return tree
+  if (tree.path === path && tree.kind === "folder") return tree
+  for (const child of tree.children) {
+    const found = folderAt(child, path)
+    if (found) return found
+  }
+  return undefined
+}
+
 /** The open vault's folder tree, or a way to open a vault. */
 export function VaultSidebar(props: VaultSidebarProps) {
-  const { client, pickVault, pickVaultLabel, offerBrowserVault } = props
+  const {
+    client,
+    pickVault,
+    pickVaultLabel,
+    offerBrowserVault,
+    root = "",
+    onRootChange,
+  } = props
   const {
     vault,
     settings,
