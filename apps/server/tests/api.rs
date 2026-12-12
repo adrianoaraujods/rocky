@@ -564,7 +564,7 @@ async fn unknown_api_paths_are_not_found() {
 #[tokio::test]
 async fn rename_plans_link_rewrites_and_applying_them_rewrites_the_links() {
     let mut server = Server::signed_in(&[
-        ("Home.typ", "#link(\"rocky:Ideas\")[link]\n"),
+        ("Home.typ", "#link(\"Ideas\")[link]\n"),
         ("Ideas.typ", "= Ideas\n"),
     ])
     .await;
@@ -580,8 +580,8 @@ async fn rename_plans_link_rewrites_and_applying_them_rewrites_the_links() {
         planned.json(),
         json!([{
             "note": "Home.typ",
-            "from": 13,
-            "to": 18,
+            "from": 7,
+            "to": 12,
             "oldTarget": "Ideas",
             "newTarget": "Thoughts"
         }])
@@ -593,14 +593,14 @@ async fn rename_plans_link_rewrites_and_applying_them_rewrites_the_links() {
 
     assert_eq!(applied.status, StatusCode::OK);
     let read = server.call("readNote", json!({ "path": "Home.typ" })).await;
-    assert_eq!(read.json(), "#link(\"rocky:Thoughts\")[link]\n");
+    assert_eq!(read.json(), "#link(\"Thoughts\")[link]\n");
 }
 
 #[tokio::test]
 async fn move_plans_link_rewrites_and_applying_them_rewrites_the_links() {
     let mut server = Server::signed_in(&[
         (".rocky/settings.json", "{ \"linkTarget\": \"vault-root\" }"),
-        ("Home.typ", "#link(\"rocky:/Work/Note.typ\")[link]\n"),
+        ("Home.typ", "#link(\"/Work/Note.typ\")[link]\n"),
         ("Work/Note.typ", "= Note\n"),
     ])
     .await;
@@ -619,8 +619,8 @@ async fn move_plans_link_rewrites_and_applying_them_rewrites_the_links() {
         planned.json(),
         json!([{
             "note": "Home.typ",
-            "from": 13,
-            "to": 27,
+            "from": 7,
+            "to": 21,
             "oldTarget": "/Work/Note.typ",
             "newTarget": "/B/Note.typ"
         }])
@@ -636,7 +636,7 @@ async fn move_plans_link_rewrites_and_applying_them_rewrites_the_links() {
         .await;
     assert_eq!(moved.json(), "B/Note.typ");
     let read = server.call("readNote", json!({ "path": "Home.typ" })).await;
-    assert_eq!(read.json(), "#link(\"rocky:/B/Note.typ\")[link]\n");
+    assert_eq!(read.json(), "#link(\"/B/Note.typ\")[link]\n");
 }
 
 #[tokio::test]

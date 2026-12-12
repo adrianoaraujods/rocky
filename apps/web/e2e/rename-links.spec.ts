@@ -18,7 +18,7 @@ test("renaming a linked note previews the link rewrites and updates them", async
 }) => {
   await page.goto("/")
   await seedBrowserVault(page, {
-    "Home.typ": '#link("rocky:Ideas")[to ideas]\n',
+    "Home.typ": '#link("Ideas")[to ideas]\n',
     "Ideas.typ": "= Ideas\n",
   })
   await openBrowserVault(page)
@@ -28,7 +28,7 @@ test("renaming a linked note previews the link rewrites and updates them", async
   await tree.getByRole("button", { name: "Rename Ideas" }).click()
   await enterName(page, "New name for Ideas", "Thoughts")
   const dialog = page.getByRole("dialog", { name: "Update links?" })
-  await expect(dialog).toContainText("rocky:Thoughts", { timeout: 60_000 })
+  await expect(dialog).toContainText("Ideas → Thoughts", { timeout: 60_000 })
 
   // Updating the links renames the note and rewrites the link to it.
   await dialog

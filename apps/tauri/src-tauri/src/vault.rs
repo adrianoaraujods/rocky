@@ -278,8 +278,8 @@ pub async fn restore(open: tauri::State<'_, OpenVault>, path: String) -> Result<
     Ok(restored.as_str().to_owned())
 }
 
-/// What the link `target` (the text after `rocky:`), written in the note at
-/// `from`, points at (ADR-0021).
+/// What the link `target`, written in the note at
+/// `from`, points at (ADR-0021, ADR-0030).
 #[tauri::command]
 pub async fn resolve_link(
     open: tauri::State<'_, OpenVault>,
@@ -322,7 +322,7 @@ pub async fn search(open: tauri::State<'_, OpenVault>, query: String) -> Result<
 }
 
 /// The notes that link to the note at `path`, sorted by path (issue #65):
-/// every note whose `rocky:` links resolve to it.
+/// every note whose links resolve to it.
 #[tauri::command]
 pub async fn backlinks(open: tauri::State<'_, OpenVault>, path: String) -> Result<Vec<VaultPath>> {
     let vault = open.0.lock().await;

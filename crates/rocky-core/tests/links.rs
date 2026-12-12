@@ -60,9 +60,11 @@ fn targets(text: &str) -> Vec<(String, String)> {
 }
 
 async_test! {
-    async fn rocky_links_are_extracted_with_where_their_target_is() {
-        let text = "= Ideas\n\nSee #link(\"rocky:Plans\")[the plans] and \
-            #link(\"rocky:Work/Ideas#intro\")[intro].\n";
+    // Issue #88 (ADR-0030): links are scheme-less — `#link("Ideas")` is a
+    // vault link, and a destination with a URL scheme is external.
+    async fn schemeless_links_are_extracted_with_where_their_target_is() {
+        let text = "= Ideas\n\nSee #link(\"Plans\")[the plans] and \
+            #link(\"Work/Ideas#intro\")[intro].\n";
 
         assert_eq!(
             targets(text),
@@ -73,20 +75,22 @@ async_test! {
         );
     }
 
-    async fn only_rocky_links_are_extracted() {
+    async fn only_links_without_a_url_scheme_are_vault_links() {
         let text = "#link(\"https://typst.app\")[Typst] \
+            #link(\"mailto:team@rocky.app\")[mail] \
+            #link(\"rocky:Ideas\")[the retired scheme] \
             #link(<intro>)[here] \
-            `#link(\"rocky:InRaw\")` \
-            // #link(\"rocky:InComment\")\n\
-            \"rocky:InText\"\n";
+            `#link(\"InRaw\")` \
+            // #link(\"InComment\")\n\
+            \"InText\"\n";
 
         assert_eq!(targets(text), Vec::<(String, String)>::new());
     }
 
     async fn links_are_found_inside_code_content_and_named_arguments() {
-        let text = "#let go = link(\"rocky:Code\")\n\
-            #emph[#link(\"rocky:Content\")[x]]\n\
-            #link(dest: \"rocky:Named\", [y])\n";
+        let text = "#let go = link(\"Code\")\n\
+            #emph[#link(\"Content\")[x]]\n\
+            #link(dest: \"Named\", [y])\n";
 
         assert_eq!(
             targets(text)
@@ -98,7 +102,7 @@ async_test! {
     }
 
     async fn an_escaped_target_is_unescaped_and_its_range_is_the_source() {
-        let text = "#link(\"rocky:Say \\\"hi\\\"\")[x]\n";
+        let text = "#link(\"Say \\\"hi\\\"\")[x]\n";
 
         assert_eq!(
             targets(text),
@@ -108,7 +112,7 @@ async_test! {
 
     async fn a_vault_lists_the_links_in_a_note() {
         let vault = vault(&[
-            ("Ideas.typ", "#link(\"rocky:Plans\")[plans]\n"),
+            ("Ideas.typ", "#link(\"Plans\")[plans]\n"),
             ("Plans.typ", "= Plans\n"),
         ])
         .await;
@@ -122,14 +126,22 @@ async_test! {
     }
 
     async fn a_bare_note_name_resolves_to_the_note_wherever_it_is() {
+        // Issue #88 (ADR-0030): a bare name reaches a note however deep it
+        // is nested, as in Obsidian.
         let vault = vault(&[
             ("Ideas.typ", ""),
             ("Work/Plans/Plans.typ", ""),
+            ("A/B/C/D/Deep/Deep.typ", ""),
         ])
         .await;
 
         assert_eq!(resolve(&vault, "Ideas.typ", "Plans"), resolved("Work/Plans/Plans.typ"));
         assert_eq!(resolve(&vault, "Work/Plans/Plans.typ", "Ideas"), resolved("Ideas.typ"));
+        assert_eq!(resolve(&vault, "Ideas.typ", "Deep"), resolved("A/B/C/D/Deep/Deep.typ"));
+        assert_eq!(
+            resolve(&vault, "A/B/C/D/Deep/Deep.typ", "Ideas"),
+            resolved("Ideas.typ")
+        );
     }
 
     async fn a_bare_name_also_matches_aliases() {
