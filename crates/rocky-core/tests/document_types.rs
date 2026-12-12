@@ -55,6 +55,28 @@ async_test! {
         assert_eq!(vault.document_type(&path("Missing.typ")), None);
     }
 
+    async fn image_document_types_never_turn_files_into_notes() {
+        let image_path = path("photo.png");
+        let mut vault = Vault::open(storage(&[("photo.png", "not really a png")]))
+            .await
+            .unwrap();
+
+        assert!(!image_path.is_note());
+        assert!(matches!(
+            vault.write_note(&image_path, "not an image edit").await,
+            Err(rocky_core::Error::NotANote(path)) if path == image_path
+        ));
+
+        vault.trash(&image_path).await.unwrap();
+        let trashed = vault.trashed().await.unwrap();
+        assert_eq!(trashed.len(), 1);
+        assert_eq!(trashed[0].kind, NodeKind::File);
+
+        vault.restore(&trashed[0].path).await.unwrap();
+        assert_eq!(vault.tree().children[0].kind, NodeKind::File);
+        assert_eq!(vault.document_type(&image_path), Some(&DocumentType::new("image")));
+    }
+
     async fn a_registered_note_type_drives_name_rules_creation_folder_notes_and_the_tree() {
         let fake = DocumentType::new("fake");
         let typst = DocumentType::typst();

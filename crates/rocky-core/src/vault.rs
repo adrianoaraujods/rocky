@@ -767,7 +767,7 @@ impl<S: Storage> Vault<S> {
                 }
                 Some(EntryKind::File) => {
                     let document_type = self.types.document_type(&original).cloned();
-                    let kind = if document_type.is_some() {
+                    let kind = if self.types.is_note(&original) {
                         NodeKind::Note
                     } else {
                         NodeKind::File
@@ -845,7 +845,7 @@ impl<S: Storage> Vault<S> {
     /// folders) when it does not exist yet.
     pub async fn write_note(&mut self, path: &VaultPath, text: &str) -> Result<()> {
         let document_type = self.types.document_type(path).cloned();
-        if document_type.is_none() || self.ignore.is_ignored(path) {
+        if !self.types.is_note(path) || self.ignore.is_ignored(path) {
             return Err(Error::NotANote(path.clone()));
         }
         if let Some(NodeKind::Folder) = self.entries.get(path) {
@@ -1204,7 +1204,7 @@ impl<S> Vault<S> {
             Some(NodeKind::Folder | NodeKind::Note) => vec![path.clone()],
             _ => Vec::new(),
         };
-        if self.types.document_type(path).is_none() {
+        if !self.types.is_note(path) {
             for extension in self.types.note_extensions() {
                 if let Ok(note) = VaultPath::new(&format!("{path}{extension}"))
                     && self.entries.get(&note) == Some(&NodeKind::Note)
