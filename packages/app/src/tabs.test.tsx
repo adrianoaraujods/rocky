@@ -20,6 +20,30 @@ import { App } from "./index.ts"
 
 afterEach(cleanup)
 
+// CodeMirror measures text through Range, whose geometry jsdom does not
+// implement. A single rectangle is enough for this editor interaction.
+const textRect = {
+  x: 0,
+  y: 0,
+  top: 0,
+  right: 10,
+  bottom: 20,
+  left: 0,
+  width: 10,
+  height: 20,
+  toJSON: () => ({}),
+} satisfies DOMRect
+Object.defineProperties(Range.prototype, {
+  getBoundingClientRect: {
+    configurable: true,
+    value: () => textRect,
+  },
+  getClientRects: {
+    configurable: true,
+    value: () => [textRect],
+  },
+})
+
 const settings: WorkspaceSettings = {
   ignore: [],
   noteNameCollisions: "warn",
@@ -519,6 +543,7 @@ describe("edge sidebars", () => {
       exact: true,
     })
 
+    await user.click(within(sidebar).getByRole("button", { name: "Source" }))
     await user.type(
       within(sidebar).getByRole("textbox", { name: "Ideas source" }),
       "!",
