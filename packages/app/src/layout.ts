@@ -133,6 +133,17 @@ export function noteOf(tab: Tab): OpenedNote | undefined {
   return tab.content.type === "note" ? tab.content.note : undefined
 }
 
+/** The title shown on a note or tool tab. */
+export function tabTitle(tab: Tab): string {
+  if (tab.content.type === "note") {
+    return tab.content.note.name || SAMPLE_TAB_TITLE
+  }
+  return (
+    SIDEBAR_TOOLS.find((tool) => tool.id === tab.content.toolId)?.label ??
+    tab.content.toolId
+  )
+}
+
 let nextPanelId = 1
 
 function newPanel(): Panel {

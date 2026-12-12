@@ -2,13 +2,13 @@ import { cn } from "@rocky/ui/lib/utils"
 import { ChevronsLeftIcon, ChevronsRightIcon } from "lucide-react"
 import { type ReactNode } from "react"
 
-import { SIDEBAR_TOOLS, type SidebarToolId } from "./layout.ts"
+import { SIDEBAR_TOOLS, type Panel, type ToolId } from "./layout.ts"
 
 export type ToolSidebarProps = {
   /** Desktop: whether the sidebar is collapsed to its edge handle. */
   collapsed: boolean
-  /** The tool showing in the sidebar. */
-  activeToolId: SidebarToolId
+  /** The sidebar's ordinary panel, holding the permanent tool tabs. */
+  panel: Panel
   /** Shows the tool `toolId` in the sidebar. */
   onActivateTool: (toolId: SidebarToolId) => void
   /** Toggles between the sidebar and its edge handle (desktop). */
