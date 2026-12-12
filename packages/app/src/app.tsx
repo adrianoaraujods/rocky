@@ -242,8 +242,10 @@ export function App({
     const focused = currentLayout.main.panels.find(
       (candidate) => candidate.id === currentLayout.focusedPanelId,
     )
-    const tab = focused?.tabs.find((tab) => tab.id === focused.activeTabId)
-    return (tab ? noteOf(tab)?.path : undefined) ?? ""
+    const activeTab = focused?.tabs.find(
+      (tab) => tab.id === focused.activeTabId,
+    )
+    return (activeTab ? noteOf(activeTab)?.path : undefined) ?? ""
   }
 
   /** The link text for `path` as seen from the note at `from`: the given
@@ -559,8 +561,8 @@ export function App({
   ) {
     if (!client) return
     const panel = layoutState.main.panels.find((p) => p.id === panelId)
-    const tab = panel?.tabs.find((tab) => tab.id === panel.activeTabId)
-    const from = tab ? noteOf(tab) : undefined
+    const activeTab = panel?.tabs.find((tab) => tab.id === panel.activeTabId)
+    const from = activeTab ? noteOf(activeTab) : undefined
     if (!from) return
     setNotice(undefined)
     const link = await client.resolveLink(from.path, target)

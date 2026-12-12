@@ -124,8 +124,7 @@ export function ToolSidebar({
             className="absolute inset-0 bg-black/30"
           />
         )}
-        <div
-          role="region"
+        <section
           aria-label="Left sidebar panel"
           className={cn(
             "flex",
@@ -134,7 +133,7 @@ export function ToolSidebar({
         >
           <ToolRail panel={panel} onActivateTool={onActivateTool} />
           {children}
-        </div>
+        </section>
         {!narrow && !collapsed && (
           <button
             type="button"
