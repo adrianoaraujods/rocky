@@ -22,22 +22,29 @@ function open(state: LayoutState, opened: OpenedNote): LayoutState {
 }
 
 function tabs(state: LayoutState): string[] {
-  return state.panels[0].tabs.map((tab) => tab.id)
+  return state.main.panels[0].tabs.map((tab) => tab.id)
 }
 
 function activeTab(state: LayoutState): string | undefined {
-  return state.panels[0].activeTabId
+  return state.main.panels[0].activeTabId
+}
+
+function noteAt(state: LayoutState, tabIndex: number): OpenedNote {
+  const content = state.main.panels[0].tabs[tabIndex].content
+  if (content.type !== "note") throw new Error("expected a note tab")
+  return content.note
 }
 
 describe("layout state", () => {
   it("starts with one panel showing the sample note and the sidebar open", () => {
     const state = initialLayout()
 
-    expect(state.panels).toHaveLength(1)
+    expect(state.main.panels).toHaveLength(1)
     expect(tabs(state)).toEqual([SAMPLE_TAB_ID])
     expect(activeTab(state)).toBe(SAMPLE_TAB_ID)
-    expect(state.sidebarCollapsed).toBe(false)
-    expect(state.focusedPanelId).toBe(state.panels[0].id)
+    expect(state.main.panels[0].tabs[0].content.type).toBe("note")
+    expect(state.sidebars.left?.collapsed).toBe(false)
+    expect(state.focusedPanelId).toBe(state.main.panels[0].id)
   })
 
   it("opening a note opens a tab in the focused panel, replacing the sample", () => {
@@ -54,7 +61,7 @@ describe("layout state", () => {
 
     expect(tabs(state)).toEqual(["Ideas.typ", "Plan.typ"])
     expect(activeTab(state)).toBe("Ideas.typ")
-    expect(state.panels[0].tabs[0].note.text).toBe("new")
+    expect(noteAt(state, 0).text).toBe("new")
   })
 
   it("opening a note that is open in another panel focuses it there", () => {
@@ -63,9 +70,9 @@ describe("layout state", () => {
     state = open(state, note("Plan.typ"))
     state = open(state, note("Ideas.typ"))
 
-    expect(state.focusedPanelId).toBe(state.panels[0].id)
+    expect(state.focusedPanelId).toBe(state.main.panels[0].id)
     expect(activeTab(state)).toBe("Ideas.typ")
-    expect(state.panels[1].tabs.map((tab) => tab.id)).toEqual(["Plan.typ"])
+    expect(state.main.panels[1].tabs.map((tab) => tab.id)).toEqual(["Plan.typ"])
   })
 
   it("opening a note beside opens it in a fresh panel next to the focused one", () => {
@@ -77,11 +84,11 @@ describe("layout state", () => {
       beside: true,
     })
 
-    expect(state.panels).toHaveLength(2)
-    expect(state.panels[0].tabs.map((tab) => tab.id)).toEqual(["Home.typ"])
-    expect(state.panels[1].tabs.map((tab) => tab.id)).toEqual(["Ideas.typ"])
-    expect(state.focusedPanelId).toBe(state.panels[1].id)
-    expect(state.panels[1].activeTabId).toBe("Ideas.typ")
+    expect(state.main.panels).toHaveLength(2)
+    expect(state.main.panels[0].tabs.map((tab) => tab.id)).toEqual(["Home.typ"])
+    expect(state.main.panels[1].tabs.map((tab) => tab.id)).toEqual(["Ideas.typ"])
+    expect(state.focusedPanelId).toBe(state.main.panels[1].id)
+    expect(state.main.panels[1].activeTabId).toBe("Ideas.typ")
   })
 
   it("opening beside keeps the focused panel's sample tab where it was", () => {
@@ -91,17 +98,17 @@ describe("layout state", () => {
       beside: true,
     })
 
-    expect(state.panels).toHaveLength(2)
-    expect(state.panels[0].tabs.map((tab) => tab.id)).toEqual([SAMPLE_TAB_ID])
-    expect(state.panels[1].tabs.map((tab) => tab.id)).toEqual(["Ideas.typ"])
-    expect(state.focusedPanelId).toBe(state.panels[1].id)
+    expect(state.main.panels).toHaveLength(2)
+    expect(state.main.panels[0].tabs.map((tab) => tab.id)).toEqual([SAMPLE_TAB_ID])
+    expect(state.main.panels[1].tabs.map((tab) => tab.id)).toEqual(["Ideas.typ"])
+    expect(state.focusedPanelId).toBe(state.main.panels[1].id)
   })
 
   it("opening beside a note that is already open focuses its panel instead", () => {
     let state = open(initialLayout(), note("Home.typ"))
     state = layout(state, { type: "splitPanel" })
     state = open(state, note("Ideas.typ"))
-    expect(state.focusedPanelId).toBe(state.panels[1].id)
+    expect(state.focusedPanelId).toBe(state.main.panels[1].id)
 
     state = layout(state, {
       type: "openNote",
@@ -109,9 +116,9 @@ describe("layout state", () => {
       beside: true,
     })
 
-    expect(state.panels).toHaveLength(2)
-    expect(state.focusedPanelId).toBe(state.panels[0].id)
-    expect(state.panels[0].activeTabId).toBe("Home.typ")
+    expect(state.main.panels).toHaveLength(2)
+    expect(state.focusedPanelId).toBe(state.main.panels[0].id)
+    expect(state.main.panels[0].activeTabId).toBe("Home.typ")
   })
 
   it("opening beside at the panel cap opens in the focused panel", () => {
@@ -122,7 +129,7 @@ describe("layout state", () => {
     state = open(state, note("C.typ"))
     state = layout(state, { type: "splitPanel" })
     state = open(state, note("D.typ"))
-    expect(state.panels).toHaveLength(4)
+    expect(state.main.panels).toHaveLength(4)
 
     state = layout(state, {
       type: "openNote",
@@ -130,12 +137,12 @@ describe("layout state", () => {
       beside: true,
     })
 
-    expect(state.panels).toHaveLength(4)
-    expect(state.panels[3].tabs.map((tab) => tab.id)).toEqual([
+    expect(state.main.panels).toHaveLength(4)
+    expect(state.main.panels[3].tabs.map((tab) => tab.id)).toEqual([
       "D.typ",
       "E.typ",
     ])
-    expect(state.focusedPanelId).toBe(state.panels[3].id)
+    expect(state.focusedPanelId).toBe(state.main.panels[3].id)
   })
 
   it("closing a tab activates a neighbouring one", () => {
@@ -144,7 +151,7 @@ describe("layout state", () => {
     state = open(state, note("Work.typ"))
     state = layout(state, {
       type: "activateTab",
-      panelId: state.panels[0].id,
+      panelId: state.main.panels[0].id,
       tabId: "Work.typ",
     })
 
@@ -157,15 +164,15 @@ describe("layout state", () => {
   it("closing the last tab of one of several panels removes that panel", () => {
     let state = open(initialLayout(), note("Ideas.typ"))
     state = layout(state, { type: "splitPanel" })
-    const secondPanelId = state.panels[1].id
+    const secondPanelId = state.main.panels[1].id
     state = open(state, note("Plan.typ"))
     expect(state.focusedPanelId).toBe(secondPanelId)
 
     state = layout(state, { type: "closeTab", tabId: "Plan.typ" })
 
-    expect(state.panels).toHaveLength(1)
+    expect(state.main.panels).toHaveLength(1)
     expect(tabs(state)).toEqual(["Ideas.typ"])
-    expect(state.focusedPanelId).toBe(state.panels[0].id)
+    expect(state.focusedPanelId).toBe(state.main.panels[0].id)
   })
 
   it("the main zone keeps one panel when its last tab closes, empty", () => {
@@ -174,17 +181,17 @@ describe("layout state", () => {
       tabId: SAMPLE_TAB_ID,
     })
 
-    expect(state.panels).toHaveLength(1)
-    expect(state.panels[0].tabs).toEqual([])
-    expect(state.panels[0].activeTabId).toBeUndefined()
+    expect(state.main.panels).toHaveLength(1)
+    expect(state.main.panels[0].tabs).toEqual([])
+    expect(state.main.panels[0].activeTabId).toBeUndefined()
   })
 
   it("splitting opens an empty panel beside the focused one and focuses it", () => {
     const state = layout(initialLayout(), { type: "splitPanel" })
 
-    expect(state.panels).toHaveLength(2)
-    expect(state.panels[1].tabs).toEqual([])
-    expect(state.focusedPanelId).toBe(state.panels[1].id)
+    expect(state.main.panels).toHaveLength(2)
+    expect(state.main.panels[1].tabs).toEqual([])
+    expect(state.focusedPanelId).toBe(state.main.panels[1].id)
   })
 
   it("tabs reorder within a panel, clamped to its bounds", () => {
@@ -194,7 +201,7 @@ describe("layout state", () => {
 
     state = layout(state, {
       type: "reorderTab",
-      panelId: state.panels[0].id,
+      panelId: state.main.panels[0].id,
       tabId: "A.typ",
       toIndex: 2,
     })
@@ -202,7 +209,7 @@ describe("layout state", () => {
 
     state = layout(state, {
       type: "reorderTab",
-      panelId: state.panels[0].id,
+      panelId: state.main.panels[0].id,
       tabId: "A.typ",
       toIndex: 99,
     })
@@ -215,7 +222,7 @@ describe("layout state", () => {
     state = open(state, note("B.typ"))
     state = layout(state, {
       type: "reorderTab",
-      panelId: state.panels[0].id,
+      panelId: state.main.panels[0].id,
       tabId: "A.typ",
       toIndex: 1,
     })
@@ -233,7 +240,7 @@ describe("layout state", () => {
       text: "changed outside",
     })
 
-    expect(state.panels[0].tabs[0].note.text).toBe("changed outside")
+    expect(noteAt(state, 0).text).toBe("changed outside")
     expect(activeTab(state)).toBe("Plan.typ")
   })
 
@@ -253,7 +260,7 @@ describe("layout state", () => {
     state = open(state, note("Ideas.typ"))
     state = layout(state, {
       type: "activateTab",
-      panelId: state.panels[0].id,
+      panelId: state.main.panels[0].id,
       tabId: "Work/Plan.typ",
     })
 
@@ -265,7 +272,7 @@ describe("layout state", () => {
       "Ideas.typ",
     ])
     expect(activeTab(state)).toBe("Jobs/Plan.typ")
-    expect(state.panels[0].tabs[1].note.name).toBe("Plan")
+    expect(noteAt(state, 1).name).toBe("Plan")
   })
 
   it("closeAllTabs empties the main zone to one panel", () => {
@@ -275,9 +282,9 @@ describe("layout state", () => {
 
     state = layout(state, { type: "closeAllTabs" })
 
-    expect(state.panels).toHaveLength(1)
-    expect(state.panels[0].tabs).toEqual([])
-    expect(state.focusedPanelId).toBe(state.panels[0].id)
+    expect(state.main.panels).toHaveLength(1)
+    expect(state.main.panels[0].tabs).toEqual([])
+    expect(state.focusedPanelId).toBe(state.main.panels[0].id)
   })
 
   it("the sidebar collapses and expands", () => {
@@ -285,23 +292,53 @@ describe("layout state", () => {
       type: "setSidebarCollapsed",
       collapsed: true,
     })
-    expect(state.sidebarCollapsed).toBe(true)
+    expect(state.sidebars.left?.collapsed).toBe(true)
 
     const expanded = layout(state, {
       type: "setSidebarCollapsed",
       collapsed: false,
     })
-    expect(expanded.sidebarCollapsed).toBe(false)
+    expect(expanded.sidebars.left?.collapsed).toBe(false)
   })
 
-  it("the left sidebar holds its tools as tabs that cannot be closed", () => {
+  it("the left sidebar is one panel of four permanent tool tabs", () => {
+    const state = initialLayout()
+    const panel = state.sidebars.left?.panels[0]
+
+    expect(state.sidebars.left?.panels).toHaveLength(1)
+    expect(panel?.tabs.map((tab) => tab.id)).toEqual([
+      "tool:files",
+      "tool:search",
+      "tool:backlinks",
+      "tool:toc",
+    ])
+    expect(panel?.activeTabId).toBe("tool:files")
+    expect(panel?.tabs.map((tab) => tab.content)).toEqual([
+      { type: "tool", toolId: "files", permanent: true },
+      { type: "tool", toolId: "search", permanent: true },
+      { type: "tool", toolId: "backlinks", permanent: true },
+      { type: "tool", toolId: "toc", permanent: true },
+    ])
+  })
+
+  it("activating a tool selects its tab in the left sidebar's panel", () => {
     const state = layout(initialLayout(), {
       type: "activateSidebarTool",
-      toolId: "files",
+      toolId: "search",
     })
 
-    expect(state.sidebarToolId).toBe("files")
-    // Tools are fixed: the state has no way to remove one.
-    expect("tools" in state).toBe(false)
+    expect(state.sidebars.left?.panels[0].activeTabId).toBe("tool:search")
+  })
+
+  it("permanent tool tabs cannot be closed, including by closing all tabs", () => {
+    const initial = initialLayout()
+    const afterClose = layout(initial, {
+      type: "closeTab",
+      tabId: "tool:files",
+    })
+    expect(afterClose.sidebars.left).toEqual(initial.sidebars.left)
+
+    const afterCloseAll = layout(afterClose, { type: "closeAllTabs" })
+    expect(afterCloseAll.sidebars.left).toEqual(initial.sidebars.left)
   })
 })
