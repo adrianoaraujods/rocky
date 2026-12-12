@@ -120,6 +120,7 @@ test("a tab dragged onto another panel's strip moves there, emptying its panel",
   // Beta, as the drop position says.
   const strip = panel(page, 2).getByRole("tablist")
   const box = await strip.boundingBox()
+  if (!box) throw new Error("The strip has no box")
   await tab(page, 1, "Alpha").dragTo(strip, {
     targetPosition: { x: box.width - 2, y: box.height / 2 },
   })
@@ -157,6 +158,7 @@ test("dropping a tab on a panel's side makes a fresh panel beside it", async ({
   const source = tab(page, 1, "Beta")
   const zone = panel(page, 2).locator('[data-drop-zone="right"]')
   const box = await source.boundingBox()
+  if (!box) throw new Error("The tab has no box")
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
   await page.mouse.down()
   await page.mouse.move(box.x + box.width / 2, box.y + 40, { steps: 3 })
@@ -164,6 +166,7 @@ test("dropping a tab on a panel's side makes a fresh panel beside it", async ({
 
   // Dropping on the split panel's right side makes a third panel with Beta.
   const zoneBox = await zone.boundingBox()
+  if (!zoneBox) throw new Error("The drop zone has no box")
   await page.mouse.move(
     zoneBox.x + zoneBox.width / 2,
     zoneBox.y + zoneBox.height / 2,
