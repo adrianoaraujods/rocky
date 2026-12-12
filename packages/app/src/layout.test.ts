@@ -62,6 +62,29 @@ describe("layout state", () => {
     expect(activeTab(state)).toBe("Ideas.typ")
   })
 
+  it("opens a plugin file and closes it when its plugin turns off", () => {
+    let state = layout(initialLayout(), {
+      type: "openPluginFile",
+      pluginId: "image",
+      documentType: "image",
+      file: { path: "Assets/photo.png", name: "photo.png" },
+    })
+
+    expect(tabs(state)).toEqual(["Assets/photo.png"])
+    expect(activeTab(state)).toBe("Assets/photo.png")
+    expect(state.main.panels[0].tabs[0].content).toEqual({
+      type: "plugin-file",
+      pluginId: "image",
+      documentType: "image",
+      file: { path: "Assets/photo.png", name: "photo.png" },
+    })
+
+    state = layout(state, { type: "closePluginTabs", pluginId: "image" })
+
+    expect(tabs(state)).toEqual([])
+    expect(activeTab(state)).toBeUndefined()
+  })
+
   it("opening a note already open focuses its tab and keeps its text current", () => {
     let state = open(initialLayout(), note("Ideas.typ", "old"))
     state = open(state, note("Plan.typ"))

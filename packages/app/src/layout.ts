@@ -46,6 +46,17 @@ export interface NoteContent {
   note: OpenedNote
 }
 
+/** A file opened through a plugin's document-type contribution. */
+export type OpenedPluginFile = { path: string; name: string }
+
+/** A plugin-contributed document open in a tab. */
+export interface PluginFileContent {
+  type: "plugin-file"
+  pluginId: string
+  documentType: string
+  file: OpenedPluginFile
+}
+
 /** A tool open in a tab. Permanent instances cannot be closed. */
 export interface ToolContent {
   type: "tool"
@@ -53,8 +64,8 @@ export interface ToolContent {
   permanent: boolean
 }
 
-/** What a tab shows. Other content types can join this union later. */
-export type TabContent = NoteContent | ToolContent
+/** What a tab shows. */
+export type TabContent = NoteContent | PluginFileContent | ToolContent
 
 /** One open item in a panel. */
 export interface Tab {
@@ -106,12 +117,20 @@ export type LayoutAction =
        */
       beside?: boolean
     }
+  | {
+      type: "openPluginFile"
+      pluginId: string
+      documentType: string
+      file: OpenedPluginFile
+      beside?: boolean
+    }
   | { type: "activateTab"; panelId: string; tabId: string }
   | { type: "focusPanel"; panelId: string }
   | { type: "closeTab"; tabId: string }
   | { type: "closePath"; path: string }
   | { type: "renamePath"; from: string; to: string }
   | { type: "updateNoteText"; path: string; text: string }
+  | { type: "closePluginTabs"; pluginId: string }
   | { type: "closeAllTabs" }
   | { type: "splitPanel" }
   | { type: "reorderTab"; panelId: string; tabId: string; toIndex: number }
@@ -158,6 +177,7 @@ export function tabTitle(tab: Tab): string {
   if (content.type === "note") {
     return content.note.name || SAMPLE_TAB_TITLE
   }
+  if (content.type === "plugin-file") return content.file.name
   return (
     SIDEBAR_TOOLS.find((tool) => tool.id === content.toolId)?.label ??
     content.toolId
@@ -221,81 +241,94 @@ function holdsPermanentTool(state: LayoutState, tabId: string): boolean {
   )
 }
 
+/** Opens a file tab, focusing an existing one or adding it to the main zone. */
+function openMainTab(
+  state: LayoutState,
+  tab: Tab,
+  beside = false,
+): LayoutState {
+  const holder = state.main.panels.find((panel) =>
+    panel.tabs.some((open) => open.id === tab.id),
+  )
+  if (holder) {
+    return {
+      ...withMainPanels(
+        state,
+        state.main.panels.map((panel) =>
+          panel.id === holder.id
+            ? {
+                ...panel,
+                activeTabId: tab.id,
+                tabs: panel.tabs.map((open) =>
+                  open.id === tab.id ? tab : open,
+                ),
+              }
+            : panel,
+        ),
+      ),
+      focusedPanelId: holder.id,
+    }
+  }
+  // Beside: a fresh panel takes the tab, so the focused panel keeps its
+  // tabs — the sample among them. At the cap the tab opens in the focused
+  // panel instead, as a plain open would.
+  if (beside && state.main.panels.length < MAX_PANELS) {
+    const index = state.main.panels.findIndex(
+      (panel) => panel.id === state.focusedPanelId,
+    )
+    const panel = newPanel()
+    panel.tabs = [tab]
+    panel.activeTabId = tab.id
+    const panels = [...state.main.panels]
+    panels.splice(index + 1, 0, panel)
+    return { ...withMainPanels(state, panels), focusedPanelId: panel.id }
+  }
+  const target = focused(state.main.panels, state.focusedPanelId)
+  const tabs =
+    target.tabs.length === 1 && target.tabs[0].id === SAMPLE_TAB_ID
+      ? [tab]
+      : [...target.tabs, tab]
+  return withMainPanels(
+    state,
+    state.main.panels.map((panel) =>
+      panel.id === target.id ? { ...panel, tabs, activeTabId: tab.id } : panel,
+    ),
+  )
+}
+
 /**
  * Applies one action to the layout state and returns the new state.
- * Opening a note that is already open focuses its tab wherever it is;
+ * Opening a file that is already open focuses its tab wherever it is;
  * otherwise the tab opens in the focused panel, replacing the sample tab
  * when that is all the panel holds. Opening beside (a Ctrl+click on a link
- * chip, #66) opens the note in a fresh panel next to the focused one,
- * unless the note is already open or the panel cap is reached.
+ * chip, #66) opens the file in a fresh panel next to the focused one,
+ * unless the file is already open or the panel cap is reached.
  */
 export function layout(state: LayoutState, action: LayoutAction): LayoutState {
   switch (action.type) {
-    case "openNote": {
-      const holder = state.main.panels.find((panel) =>
-        panel.tabs.some(
-          (tab) => tab.content.type === "note" && tab.id === action.note.path,
-        ),
-      )
-      if (holder) {
-        return {
-          ...withMainPanels(
-            state,
-            state.main.panels.map((panel) =>
-              panel.id === holder.id
-                ? {
-                    ...panel,
-                    activeTabId: action.note.path,
-                    tabs: panel.tabs.map((tab) =>
-                      tab.id === action.note.path
-                        ? {
-                            ...tab,
-                            content: { type: "note", note: action.note },
-                          }
-                        : tab,
-                    ),
-                  }
-                : panel,
-            ),
-          ),
-          focusedPanelId: holder.id,
-        }
-      }
-      const tab: Tab = {
-        id: action.note.path,
-        content: { type: "note", note: action.note },
-      }
-      // Beside: a fresh panel takes the tab, so the focused panel keeps its
-      // tabs — the sample among them. At the cap the note opens in the
-      // focused panel instead, as a plain open would.
-      if (action.beside && state.main.panels.length < MAX_PANELS) {
-        const index = state.main.panels.findIndex(
-          (panel) => panel.id === state.focusedPanelId,
-        )
-        const panel = newPanel()
-        panel.tabs = [tab]
-        panel.activeTabId = tab.id
-        const panels = [...state.main.panels]
-        panels.splice(index + 1, 0, panel)
-        return {
-          ...withMainPanels(state, panels),
-          focusedPanelId: panel.id,
-        }
-      }
-      const target = focused(state.main.panels, state.focusedPanelId)
-      const tabs =
-        target.tabs.length === 1 && target.tabs[0].id === SAMPLE_TAB_ID
-          ? [tab]
-          : [...target.tabs, tab]
-      return withMainPanels(
+    case "openNote":
+      return openMainTab(
         state,
-        state.main.panels.map((panel) =>
-          panel.id === target.id
-            ? { ...panel, tabs, activeTabId: tab.id }
-            : panel,
-        ),
+        {
+          id: action.note.path,
+          content: { type: "note", note: action.note },
+        },
+        action.beside,
       )
-    }
+    case "openPluginFile":
+      return openMainTab(
+        state,
+        {
+          id: action.file.path,
+          content: {
+            type: "plugin-file",
+            pluginId: action.pluginId,
+            documentType: action.documentType,
+            file: action.file,
+          },
+        },
+        action.beside,
+      )
     case "activateTab": {
       if (!state.main.panels.some((panel) => panel.id === action.panelId)) {
         return state
@@ -401,6 +434,21 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
           ),
         })),
       )
+    }
+    case "closePluginTabs": {
+      const panels = state.main.panels.map((panel) => {
+        const tabs = panel.tabs.filter(
+          (tab) =>
+            tab.content.type !== "plugin-file" ||
+            tab.content.pluginId !== action.pluginId,
+        )
+        if (tabs.length === panel.tabs.length) return panel
+        const activeTabId = tabs.some((tab) => tab.id === panel.activeTabId)
+          ? panel.activeTabId
+          : tabs[0]?.id
+        return { ...panel, tabs, activeTabId }
+      })
+      return afterClose(state, panels)
     }
     case "closeAllTabs": {
       const panel = newPanel()
