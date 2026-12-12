@@ -453,7 +453,9 @@ export function App({
       event.preventDefault()
       if (!client) return
       if (narrow) {
-        setDrawerEdge((open) => (open === "left" ? undefined : "left"))
+        setDrawerEdge((currentEdge) =>
+          currentEdge === "left" ? undefined : "left",
+        )
         return
       }
       dispatch({
@@ -785,7 +787,9 @@ export function App({
         break
       case "toggle-sidebar":
         if (narrow) {
-          setDrawerEdge((open) => (open === "left" ? undefined : "left"))
+          setDrawerEdge((currentEdge) =>
+            currentEdge === "left" ? undefined : "left",
+          )
         } else {
           dispatch({
             type: "setSidebarCollapsed",

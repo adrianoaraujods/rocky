@@ -437,7 +437,9 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
       if (!holder?.panel.tabs.some((tab) => tab.id === action.tabId)) {
         return state
       }
-      const tab = holder.panel.tabs.find((tab) => tab.id === action.tabId)!
+      const activeTab = holder.panel.tabs.find(
+        (tab) => tab.id === action.tabId,
+      )!
       return {
         ...replacePanel(state, {
           ...holder.panel,
@@ -446,7 +448,9 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
         // Tool interactions must not steal the content panel's focus: opening
         // a tree item or search result still targets the last content panel.
         focusedPanelId:
-          tab.content.type === "tool" ? state.focusedPanelId : action.panelId,
+          activeTab.content.type === "tool"
+            ? state.focusedPanelId
+            : action.panelId,
       }
     }
     case "focusPanel": {

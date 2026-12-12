@@ -5,7 +5,7 @@ import {
   ChevronsRightIcon,
   ChevronsUpIcon,
 } from "lucide-react"
-import { type ReactNode } from "react"
+import { type CSSProperties, type ReactNode } from "react"
 
 import type { Sidebar, SidebarEdge } from "./layout.ts"
 
@@ -45,7 +45,10 @@ export function SidebarView({
 }: SidebarViewProps) {
   const isVertical = vertical(edge)
   const visible = narrow ? drawerOpen : !sidebar.collapsed
-  const edgeName = edge[0].toUpperCase() + edge.slice(1)
+  const sizeStyle = {
+    "--sidebar-max-height": "50svh",
+    "--drawer-size": isVertical ? "min(90vw, 32rem)" : "min(70svh, 32rem)",
+  } as CSSProperties
   // Keep the original left-sidebar control names for its keybind and tests.
   const openLabel = edge === "left" ? "Open sidebar" : `Open ${edge} sidebar`
   const closeLabel = edge === "left" ? "Close sidebar" : `Close ${edge} sidebar`
@@ -110,10 +113,13 @@ export function SidebarView({
         hidden={!visible}
         className={cn(
           "bg-background flex min-h-0 min-w-0 shrink-0",
-          isVertical ? "max-w-full flex-row" : "h-64 max-h-[50svh] flex-col",
+          isVertical
+            ? "max-w-full flex-row"
+            : "h-64 max-h-(--sidebar-max-height) flex-col",
           narrow && drawerOpen && "fixed inset-0 z-40",
           !visible && "hidden",
         )}
+        style={sizeStyle}
       >
         {narrow && drawerOpen && (
           <button
@@ -127,11 +133,13 @@ export function SidebarView({
         <div
           className={cn(
             "bg-background relative flex min-h-0 min-w-0",
-            isVertical ? "max-w-full flex-row" : "h-64 max-h-[50svh] flex-col",
+            isVertical
+              ? "max-w-full flex-row"
+              : "h-64 max-h-(--sidebar-max-height) flex-col",
             narrow &&
               (isVertical
-                ? "h-full w-[min(90vw,32rem)]"
-                : "h-[min(70svh,32rem)] w-full"),
+                ? "h-full w-(--drawer-size)"
+                : "h-(--drawer-size) w-full"),
             narrow && "absolute shadow-xl",
             narrow && edge === "left" && "inset-y-0 left-0",
             narrow && edge === "right" && "inset-y-0 right-0",
@@ -142,6 +150,7 @@ export function SidebarView({
             edge === "top" && "border-b",
             edge === "bottom" && "order-2 border-t",
           )}
+          style={sizeStyle}
         >
           <div
             className={cn(
