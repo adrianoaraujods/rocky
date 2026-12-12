@@ -31,16 +31,26 @@ fn find<'a>(node: &'a TreeNode, path: &VaultPath) -> &'a TreeNode {
 async_test! {
     async fn every_indexed_file_records_its_document_type() {
         let typst = DocumentType::typst();
+        let image = DocumentType::new("image");
         let vault = Vault::open(storage(&[
             ("Ideas.typ", "= Ideas"),
             ("photo.png", "not really a png"),
+            ("scan.JPEG", "not really a jpeg"),
+            ("animation.gif", "not really a gif"),
+            ("photo.webp", "not really a webp image"),
+            ("icon.svg", "<svg />"),
+            ("unknown.xyz", "no registered document type"),
             (".typ", "a file named only by an extension"),
         ]))
         .await
         .unwrap();
 
         assert_eq!(vault.document_type(&path("Ideas.typ")), Some(&typst));
-        assert_eq!(vault.document_type(&path("photo.png")), None);
+        for image_path in ["photo.png", "scan.JPEG", "animation.gif", "photo.webp", "icon.svg"] {
+            assert_eq!(vault.document_type(&path(image_path)), Some(&image));
+            assert_eq!(vault.tree().children.iter().find(|node| node.path == path(image_path)).unwrap().kind, rocky_core::NodeKind::File);
+        }
+        assert_eq!(vault.document_type(&path("unknown.xyz")), None);
         assert_eq!(vault.document_type(&path(".typ")), None);
         assert_eq!(vault.document_type(&path("Missing.typ")), None);
     }

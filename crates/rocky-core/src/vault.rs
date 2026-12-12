@@ -206,7 +206,7 @@ impl<S: Storage> Vault<S> {
                         folders.push(path.clone());
                         NodeKind::Folder
                     }
-                    EntryKind::File if document_type.is_some() => NodeKind::Note,
+                    EntryKind::File if self.types.is_note(&path) => NodeKind::Note,
                     EntryKind::File => NodeKind::File,
                 };
                 if entry.kind == EntryKind::File
