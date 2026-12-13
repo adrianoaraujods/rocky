@@ -163,6 +163,8 @@ export function App({
     notes?: QuickOpenNote[]
   }>()
   const [commandsOpen, setCommandsOpen] = useState(false)
+  // Extra file trees join this already-open vault instead of opening another.
+  const [openVaultRef, setOpenVaultRef] = useState<VaultRef>()
   // The open vault's settings: the `[[` picker habit reaches the editor
   // through them (VaultSidebar reports them as they are read or changed).
   const [settings, setSettings] = useState<WorkspaceSettings>()
@@ -496,6 +498,7 @@ export function App({
     setNotice(undefined)
     await flushSaves()
     if (!next) {
+      setOpenVaultRef(undefined)
       setSettings(undefined)
       setSnippets([])
       setTrail({ notes: [], at: -1 })
@@ -850,6 +853,14 @@ export function App({
         return (
           <VaultSidebar
             client={client}
+            initialVault={
+              tab.content.permanent ? undefined : openVaultRef
+            }
+            onVaultOpen={setOpenVaultRef}
+            root={tab.content.root ?? ""}
+            onRootChange={(root) =>
+              dispatch({ type: "setToolRoot", tabId: tab.id, root })
+            }
             pickVault={pickVault}
             pickVaultLabel={pickVaultLabel}
             offerBrowserVault={offerBrowserVault}
@@ -866,8 +877,10 @@ export function App({
               setTrail((current) => withoutTrashed(current, path))
               dispatch({ type: "closePath", path })
             }}
-            actionsRef={sidebarActions}
-            onSettingsChanged={settingsChanged}
+            actionsRef={tab.content.permanent ? sidebarActions : undefined}
+            onSettingsChanged={
+              tab.content.permanent ? settingsChanged : undefined
+            }
           />
         )
       case "search":

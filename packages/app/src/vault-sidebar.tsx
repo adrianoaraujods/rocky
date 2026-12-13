@@ -184,6 +184,8 @@ export function VaultSidebar(props: VaultSidebarProps) {
   }
   const showFile = (node: TreeNode) =>
     client.openFile !== undefined || contributedType(node) !== undefined
+  const rootFolder = vault ? folderAt(vault.tree, root) : undefined
+  const treeNodes = root && !rootFolder ? [] : (rootFolder?.children ?? [])
 
   return (
     <nav
@@ -199,9 +201,11 @@ export function VaultSidebar(props: VaultSidebarProps) {
         <>
           <div className="flex items-center justify-between gap-2 px-2 pb-1">
             <h2 className="truncate font-medium">{vaultName(vault.ref)}</h2>
-            <Button variant="ghost" size="sm" onClick={closeVault}>
-              Switch vault
-            </Button>
+            {!props.initialVault && (
+              <Button variant="ghost" size="sm" onClick={closeVault}>
+                Switch vault
+              </Button>
+            )}
           </div>
           {vault.ref.kind === "browser" && (
             <div className="border-border bg-muted/50 mx-2 mb-1 flex flex-col gap-1.5 rounded-md border p-2 text-xs">
@@ -300,9 +304,26 @@ export function VaultSidebar(props: VaultSidebarProps) {
           </AppDialog>
           {(draft?.action === "note" || draft?.action === "folder") &&
             draft.folder === "" && <div className="pb-0.5">{field(draft)}</div>}
+          {root && (
+            <div className="flex items-center justify-between gap-1 px-2 pb-1 text-xs">
+              <span className="min-w-0 truncate" title={root}>
+                File tree root: {root}
+              </span>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() =>
+                  onRootChange?.(root.slice(0, root.lastIndexOf("/")))
+                }
+              >
+                Up one folder
+              </Button>
+            </div>
+          )}
           <TreeList
-            nodes={vault.tree.children}
+            nodes={treeNodes}
             draft={draft}
+            onRootChange={onRootChange}
             field={field}
             onDraft={setDraft}
             onOpenNote={openNote}

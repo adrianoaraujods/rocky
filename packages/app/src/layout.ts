@@ -175,6 +175,7 @@ export type LayoutAction =
   | { type: "activateSidebarTool"; toolId: ToolId }
   | { type: "openExtraTool"; toolId: ExtraToolId }
   | { type: "setToolQuery"; tabId: string; query: string }
+  | { type: "setToolRoot"; tabId: string; root: string }
 
 /** The stable tab id of a built-in tool instance. */
 export function toolTabId(toolId: ToolId): string {
@@ -793,6 +794,20 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
             ? {
                 ...tab,
                 content: { ...tab.content, query: action.query },
+              }
+            : tab,
+        ),
+      }))
+    case "setToolRoot":
+      return mapPanels(state, (panel) => ({
+        ...panel,
+        tabs: panel.tabs.map((tab) =>
+          tab.id === action.tabId &&
+          tab.content.type === "tool" &&
+          tab.content.toolId === "files"
+            ? {
+                ...tab,
+                content: { ...tab.content, root: action.root },
               }
             : tab,
         ),
