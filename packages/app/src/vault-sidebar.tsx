@@ -313,7 +313,11 @@ export function VaultSidebar(props: VaultSidebarProps) {
                 variant="ghost"
                 size="sm"
                 onClick={() =>
-                  onRootChange?.(root.slice(0, root.lastIndexOf("/")))
+                  onRootChange?.(
+                    root.includes("/")
+                      ? root.slice(0, root.lastIndexOf("/"))
+                      : "",
+                  )
                 }
               >
                 Up one folder
@@ -370,6 +374,8 @@ function fieldLabel(draft: Draft): string {
 type TreeListProps = {
   nodes: TreeNode[]
   draft: Draft | undefined
+  /** Roots this file-tree instance at a folder ("" is the vault root). */
+  onRootChange?: (root: string) => void
   field: (draft: Draft) => ReactNode
   onDraft: (draft: Draft) => void
   onOpenNote: (node: TreeNode) => void
@@ -395,6 +401,7 @@ type TreeListProps = {
 function TreeList({
   nodes,
   draft,
+  onRootChange,
   field,
   onDraft,
   onOpenNote,
@@ -539,6 +546,14 @@ function TreeList({
                 <div className="flex opacity-0 group-focus-within:opacity-100 group-hover:opacity-100">
                   {node.kind === "folder" && (
                     <>
+                      {onRootChange && (
+                        <ActionButton
+                          label={`Root file tree at ${name}`}
+                          onClick={() => onRootChange(node.path)}
+                        >
+                          <FolderIcon />
+                        </ActionButton>
+                      )}
                       <ActionButton
                         label={`New note in ${name}`}
                         onClick={() =>
@@ -593,6 +608,7 @@ function TreeList({
                   <TreeList
                     nodes={node.children}
                     draft={draft}
+                    onRootChange={onRootChange}
                     field={field}
                     onDraft={onDraft}
                     onOpenNote={onOpenNote}

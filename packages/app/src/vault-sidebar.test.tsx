@@ -285,6 +285,17 @@ describe("extra file-tree instances", () => {
     expect(within(tree).getByText("File tree root: Work")).toBeTruthy()
     expect(within(tree).getByRole("button", { name: "Ideas" })).toBeTruthy()
     expect(within(tree).queryByRole("button", { name: "Rocky" })).toBeNull()
+
+    await user.click(
+      within(tree).getByRole("button", { name: "Up one folder" }),
+    )
+    expect(within(tree).getByRole("button", { name: "Work" })).toBeTruthy()
+    expect(within(tree).getByRole("button", { name: "Projects" })).toBeTruthy()
+
+    await user.click(tabs[1])
+    tree = within(panel).getByRole("navigation", { name: "Vault" })
+    expect(within(tree).getByText("File tree root: Projects")).toBeTruthy()
+    expect(within(tree).getByRole("button", { name: "Rocky" })).toBeTruthy()
   })
 })
 
