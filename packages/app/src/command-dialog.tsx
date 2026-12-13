@@ -1,4 +1,4 @@
-import { AppDialog } from "@rocky/ui/components/dialog"
+import { AppDialog, type AppDialogProps } from "@rocky/ui/components/dialog"
 import { cn } from "@rocky/ui/lib/utils"
 import { useEffect, useRef, useState } from "react"
 
@@ -21,6 +21,8 @@ export type CommandDialogProps = {
   entries: CommandDialogEntry[] | undefined
   emptyMessage: string
   loadingMessage?: string
+  /** Overrides where focus goes after a command closes the dialog. */
+  finalFocus?: AppDialogProps["finalFocus"]
   onOpenChange: (open: boolean) => void
   onPick: (entry: CommandDialogEntry) => void
 }
@@ -37,6 +39,7 @@ export function CommandDialog({
   entries,
   emptyMessage,
   loadingMessage = "Loading…",
+  finalFocus,
   onOpenChange,
   onPick,
 }: CommandDialogProps) {
@@ -59,7 +62,12 @@ export function CommandDialog({
   const activeId = enabled[current]?.id
 
   return (
-    <AppDialog open={open} onOpenChange={onOpenChange} title={title}>
+    <AppDialog
+      open={open}
+      onOpenChange={onOpenChange}
+      title={title}
+      finalFocus={finalFocus}
+    >
       <input
         ref={input}
         type="text"

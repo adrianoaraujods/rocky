@@ -163,6 +163,9 @@ export function App({
     notes?: QuickOpenNote[]
   }>()
   const [commandsOpen, setCommandsOpen] = useState(false)
+  // Extra-tool commands return focus to their new tab, not the old panel's
+  // command trigger; restoring that trigger would move the layout focus back.
+  const extraToolCommand = useRef(false)
   // Extra file trees join this already-open vault instead of opening another.
   const [openVaultRef, setOpenVaultRef] = useState<VaultRef>()
   // The open vault's settings: the `[[` picker habit reaches the editor
@@ -201,6 +204,18 @@ export function App({
   useEffect(() => {
     layoutRef.current = layoutState
   }, [layoutState])
+
+  // Base UI closes the palette before React has rendered the new tool. Wait
+  // for that commit, then focus its tab without restoring the old trigger.
+  useEffect(() => {
+    if (commandsOpen || !extraToolCommand.current) return
+    extraToolCommand.current = false
+    document
+      .querySelector<HTMLElement>(
+        '[data-focused="true"] [role="tab"][aria-selected="true"]',
+      )
+      ?.focus()
+  }, [commandsOpen, layoutState])
 
   // The focused note's path as it stands, for rendering: the sidebar's
   // backlinks tool reads it, so it follows the focused tab as it changes.
@@ -429,6 +444,7 @@ export function App({
   }, [client])
 
   const showCommands = useCallback(() => {
+    extraToolCommand.current = false
     setQuickOpen(undefined)
     setPicker(undefined)
     setCandidates(undefined)
@@ -763,6 +779,7 @@ export function App({
 
   /** Runs a palette entry, closing the palette before opening its destination. */
   function runCommand(id: string) {
+    extraToolCommand.current = id === "new-file-tree" || id === "new-search"
     setCommandsOpen(false)
     switch (id) {
       case "quick-open":
@@ -853,9 +870,7 @@ export function App({
         return (
           <VaultSidebar
             client={client}
-            initialVault={
-              tab.content.permanent ? undefined : openVaultRef
-            }
+            initialVault={tab.content.permanent ? undefined : openVaultRef}
             onVaultOpen={setOpenVaultRef}
             root={tab.content.root ?? ""}
             onRootChange={(root) =>
@@ -1148,6 +1163,7 @@ export function App({
             inputLabel="Filter commands"
             entries={commandEntries}
             emptyMessage="No commands match"
+            finalFocus={() => (extraToolCommand.current ? false : true)}
             onOpenChange={setCommandsOpen}
             onPick={(entry) => runCommand(entry.id)}
           />

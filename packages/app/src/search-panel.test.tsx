@@ -194,10 +194,11 @@ describe("the full-text search tool", () => {
     const user = userEvent.setup()
     render(<App client={fakeClient()} pickVault={picks()} />)
     await openVault(user)
+    await user.click(screen.getByRole("button", { name: "Split panel" }))
 
     await runCommand(user, "New search")
     await runCommand(user, "New search")
-    const panel = screen.getByRole("region", { name: "Panel 1" })
+    const panel = screen.getByRole("region", { name: "Panel 2" })
     const tabs = within(panel).getAllByRole("tab", {
       name: "Search",
       exact: true,
