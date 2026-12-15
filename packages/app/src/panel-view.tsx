@@ -52,6 +52,17 @@ function stripDropIndex(
   return tabs.length
 }
 
+/** The view a file tab shows: its document type's, as its plugin declared. */
+function pluginFileView(
+  content: { pluginId: string; documentType: string },
+  documentView: PanelViewProps["documentView"],
+): string {
+  return (
+    documentView?.(content.pluginId, content.documentType) ??
+    content.documentType
+  )
+}
+
 export type PanelViewProps = {
   panel: Panel
   /** The panel's place among its zone's panels, from the left. */
@@ -60,6 +71,16 @@ export type PanelViewProps = {
   edge?: SidebarEdge
   /** Renders one tool tab's content, kept mounted while another tab shows. */
   renderTool?: (tab: Tab, active: boolean) => ReactNode
+  /**
+   * The built-in view a plugin's document type shows (ADR-0029), by plugin id
+   * and document type id. Without it the document type's id names the view.
+   */
+  documentView?: (pluginId: string, documentType: string) => string | undefined
+  /**
+   * Renders a file tab whose view PanelView does not draw itself, such as a
+   * `sandboxed-ui` plugin's frame.
+   */
+  renderPluginFile?: (tab: Tab) => ReactNode
   /** The registered tools: they name the tool tabs and say which can have extras. */
   tools?: readonly ToolDefault[]
   /** Whether new notes open in this panel and keyboard input targets it. */
@@ -121,6 +142,8 @@ export function PanelView({
   index,
   edge,
   renderTool,
+  documentView,
+  renderPluginFile,
   tools,
   focused,
   engine,
@@ -351,9 +374,10 @@ export function PanelView({
             />
           ) : null
         ) : active?.content.type === "plugin-file" ? (
-          active.content.documentType === "image" && client ? (
+          pluginFileView(active.content, documentView) === "image" && client ? (
             <ImageTab file={active.content.file} readFile={client.readFile} />
-          ) : active.content.documentType === "code" && client ? (
+          ) : pluginFileView(active.content, documentView) === "code" &&
+            client ? (
             <CodeTab
               key={active.id}
               file={active.content.file}
@@ -363,7 +387,9 @@ export function PanelView({
               saveRef={saveSlot}
               onSaved={(path, text) => onFileSaved?.(path, text, source)}
             />
-          ) : null
+          ) : (
+            renderPluginFile?.(active)
+          )
         ) : active ? null : (
           <div className="flex flex-col items-start gap-2 p-4">
             <p className="text-muted-foreground text-sm">No note is open.</p>

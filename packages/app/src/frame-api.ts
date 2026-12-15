@@ -147,7 +147,9 @@ async function readOrThrow(host: FrameHost, path: string): Promise<Uint8Array> {
 function isWebUrl(text: string): boolean {
   try {
     const { protocol } = new URL(text)
-    return protocol === "https:" || protocol === "http:" || protocol === "mailto:"
+    return (
+      protocol === "https:" || protocol === "http:" || protocol === "mailto:"
+    )
   } catch {
     return false
   }

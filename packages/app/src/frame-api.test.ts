@@ -36,7 +36,11 @@ describe("the frame's message API (ADR-0029)", () => {
   it("reads a vault file only when the manifest declares vault:read", async () => {
     const allowed = host(["vault:read"])
     expect(
-      await handleFrameCall("vault.read", { path: "Notes/Ideas.typ" }, allowed.host),
+      await handleFrameCall(
+        "vault.read",
+        { path: "Notes/Ideas.typ" },
+        allowed.host,
+      ),
     ).toBe("= Ideas")
 
     const denied = host(["vault:write", "clipboard"])
@@ -117,7 +121,11 @@ describe("the frame's message API (ADR-0029)", () => {
 
     const denied = host([])
     await expect(
-      handleFrameCall("shell.openExternal", { url: "https://a.com" }, denied.host),
+      handleFrameCall(
+        "shell.openExternal",
+        { url: "https://a.com" },
+        denied.host,
+      ),
     ).rejects.toMatchObject({ code: "permission-denied" })
     expect(denied.opened).toEqual([])
   })

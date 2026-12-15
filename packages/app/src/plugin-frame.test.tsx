@@ -110,7 +110,10 @@ function client(files: Record<string, string> = {}) {
   const written: [string, string][] = []
   return {
     client: {
-      readPluginFile,
+      readPluginFile: readPluginFile as (
+        id: string,
+        path: string,
+      ) => Promise<string | null>,
       readFile: async (path: string) =>
         path in files ? new TextEncoder().encode(files[path]) : null,
       writeFile: async (path: string, text: string) => {
@@ -174,7 +177,10 @@ describe("the frame (a plugin of the sandboxed-ui tier)", () => {
     })
 
     await waitFor(() =>
-      expect(post).toHaveBeenCalledWith({ rocky: 1, id: 7, result: "hello" }, "*"),
+      expect(post).toHaveBeenCalledWith(
+        { rocky: 1, id: 7, result: "hello" },
+        "*",
+      ),
     )
   })
 
@@ -275,7 +281,9 @@ describe("the frame (a plugin of the sandboxed-ui tier)", () => {
       />,
     )
 
-    expect((await screen.findByRole("alert")).textContent).toMatch(/index\.html/)
+    expect((await screen.findByRole("alert")).textContent).toMatch(
+      /index\.html/,
+    )
     expect(screen.queryByTitle("Board")).toBeNull()
   })
 })

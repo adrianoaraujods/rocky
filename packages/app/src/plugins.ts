@@ -249,7 +249,9 @@ export function validatePluginManifest(
     (item, path) => {
       const hosts = item.startsWith("network:") ? item.slice(8) : undefined
       if (hosts !== undefined) {
-        if (!hosts.split(",").every((host) => NETWORK_HOST_PATTERN.test(host))) {
+        if (
+          !hosts.split(",").every((host) => NETWORK_HOST_PATTERN.test(host))
+        ) {
           problem(
             source,
             path,

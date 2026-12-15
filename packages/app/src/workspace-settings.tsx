@@ -196,9 +196,9 @@ function PluginToggles({
           <span className="flex flex-col gap-1">
             <span className="font-medium">Allow third-party plugins</span>
             <span className="text-muted-foreground text-xs">
-              Plugins in this vault's .rocky/plugins/ can add tools and run
-              code in a frame. Turn this on only for a vault you trust; each
-              plugin then starts off.
+              Plugins in this vault's .rocky/plugins/ can add tools and run code
+              in a frame. Turn this on only for a vault you trust; each plugin
+              then starts off.
             </span>
           </span>
           <input

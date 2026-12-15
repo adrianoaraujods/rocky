@@ -29,8 +29,10 @@ import {
   BUILT_IN_PLUGINS,
   documentTypeAt,
   type PluginManifest,
+  type PluginPlatform,
   pluginEnabled,
 } from "./plugins.ts"
+import type { InstalledPlugin } from "./third-party-plugins.ts"
 import { TrashView } from "./trash-view.tsx"
 import {
   displayName,
@@ -117,8 +119,17 @@ export type VaultSidebarProps = {
   /** The open vault's settings were read or changed (the `[[` picker habit
    * and link targets reach the editor through them). */
   onSettingsChanged?: (settings: WorkspaceSettings) => void
-  /** The plugins the workspace settings list; the built-in ones by default. */
+  /** The plugins that can run here; the built-in ones by default. */
   plugins?: readonly PluginManifest[]
+  /**
+   * The plugins the workspace settings list, including those that cannot run
+   * here; `plugins` by default.
+   */
+  settingsPlugins?: readonly PluginManifest[]
+  /** The folders of the vault's `.rocky/plugins/`, for the plugins tab. */
+  installedPlugins?: readonly InstalledPlugin[]
+  /** Where Rocky runs, for the plugins tab. */
+  platform?: PluginPlatform
 }
 
 function folderAt(tree: TreeNode, path: string): TreeNode | undefined {
@@ -189,11 +200,9 @@ export function VaultSidebar(props: VaultSidebarProps) {
   )
 
   const contributedType = (node: TreeNode) => {
-    const documentType = documentTypeAt(plugins, node.path)
-    return documentType &&
-      pluginEnabled(settings?.enabledPlugins, documentType.pluginId)
-      ? documentType
-      : undefined
+    return documentTypeAt(plugins, node.path, (id) =>
+      pluginEnabled(settings?.enabledPlugins, id),
+    )
   }
   const showFile = (node: TreeNode) =>
     client.openFile !== undefined || contributedType(node) !== undefined
@@ -276,7 +285,9 @@ export function VaultSidebar(props: VaultSidebarProps) {
           >
             <WorkspaceSettingsPanel
               client={client}
-              plugins={plugins}
+              plugins={props.settingsPlugins ?? plugins}
+              installedPlugins={props.installedPlugins}
+              platform={props.platform}
               onSaved={settingsSaved}
             />
           </AppDialog>

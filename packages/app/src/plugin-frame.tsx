@@ -240,8 +240,7 @@ export function PluginFrame({
       const request = parseFrameRequest(data)
       if (!request) return
       handleFrameCall(request.method, request.params, host).then(
-        (result) =>
-          reply({ rocky: FRAME_PROTOCOL, id: request.id, result }),
+        (result) => reply({ rocky: FRAME_PROTOCOL, id: request.id, result }),
         (cause: unknown) =>
           reply({
             rocky: FRAME_PROTOCOL,

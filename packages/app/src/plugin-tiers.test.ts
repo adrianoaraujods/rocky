@@ -126,7 +126,12 @@ describe("what each tier may contribute", () => {
     expect(() =>
       validatePluginManifest(manifest({ entry: "index.html" })),
     ).toThrow(/entry.*sandboxed-ui/)
-    for (const entry of ["../x.html", "/etc/x.html", "a\\b.html", "a//b.html"]) {
+    for (const entry of [
+      "../x.html",
+      "/etc/x.html",
+      "a\\b.html",
+      "a//b.html",
+    ]) {
       expect(() =>
         validatePluginManifest(manifest({ tier: "sandboxed-ui", entry })),
       ).toThrow(/entry must be a path inside the plugin folder/)
