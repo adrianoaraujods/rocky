@@ -133,6 +133,7 @@ export type AppProps = {
    * Asks the user for a vault to open, such as the desktop's folder dialog;
    * undefined when they cancel. Without one, the browser vault is offered.
    */
+  pickFileInSystemApp?: () => Promise<void>
   pickVault?: () => Promise<VaultRef | undefined>
   /** What the button that calls `pickVault` says; "Open folder…" by default. */
   pickVaultLabel?: string
@@ -221,6 +222,7 @@ export function App({
   engine,
   client,
   pickVault,
+  pickFileInSystemApp,
   pickVaultLabel,
   offerBrowserVault,
   vaultFiles,
@@ -1333,6 +1335,8 @@ export function App({
       case "trash":
       case "switch-vault":
         return { disabled: !client }
+      case "open-file-in-system-app":
+        return pickFileInSystemApp ? {} : undefined
       case "open-web-page":
         return webPagesOn ? {} : undefined
       case "save-web-page-shortcut":
@@ -1412,6 +1416,11 @@ export function App({
       return
     }
     switch (runs) {
+      case "open-file-in-system-app":
+        void pickFileInSystemApp?.().catch((cause) =>
+          setNotice(`File could not be opened: ${String(cause)}`),
+        )
+        break
       case "quick-open":
         showQuickOpen()
         break

@@ -66,6 +66,11 @@ createRoot(root).render(
       engine={engine}
       client={client}
       pickVault={pickFolderVault}
+      pickFileInSystemApp={
+        platform === "desktop"
+          ? () => invoke("pick_file_in_system_app")
+          : undefined
+      }
       vaultFiles={vaultFiles}
       platform={platform}
       terminals={terminals}

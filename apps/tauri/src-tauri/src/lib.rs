@@ -85,6 +85,8 @@ pub fn run() {
             vault::dependents,
             vault::read_file,
             vault::open_file,
+            #[cfg(desktop)]
+            commands::pick_file_in_system_app,
             vault::rename_rewrites,
             vault::move_rewrites,
             vault::apply_link_rewrites,
