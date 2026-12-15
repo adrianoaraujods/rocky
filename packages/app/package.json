@@ -22,7 +22,8 @@
     "@rocky/editor": "workspace:*",
     "@rocky/engine": "workspace:*",
     "@rocky/ui": "workspace:*",
-    "lucide-react": "1.89.0"
+    "lucide-react": "1.89.0",
+    "remark-obsidian-md": "3.2.0"
   },
   "peerDependencies": {
     "react": "19.3.1",

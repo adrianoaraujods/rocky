@@ -34,6 +34,7 @@ mod headings;
 mod ignore;
 mod layout;
 mod links;
+mod markdown;
 mod memory;
 mod name;
 mod path;
@@ -53,16 +54,17 @@ pub use error::{Error, Result};
 #[cfg(not(target_arch = "wasm32"))]
 pub use folder::FolderStorage;
 pub use headings::{Heading, extract_headings, match_heading};
-pub use links::{Link, Resolution, ResolvedLink, extract_links};
+pub use links::{Link, LinkSyntax, Resolution, ResolvedLink, extract_links};
+pub use markdown::{extract_markdown_headings, extract_markdown_links, match_markdown_heading};
 pub use memory::MemoryStorage;
 pub use name::NameProblem;
 pub use path::VaultPath;
 pub use plugins::PluginFolder;
 pub use properties::{
-    NoteHeader, Properties, PropertiesError, RESERVED_PROPERTIES, Value, is_reserved,
+    HeaderFormat, NoteHeader, Properties, PropertiesError, RESERVED_PROPERTIES, Value, is_reserved,
 };
 pub use search::{SearchMatch, SearchResult};
-pub use settings::{LinkTargetStyle, NameCollisions, Settings};
+pub use settings::{LinkTargetStyle, MarkdownLinks, NameCollisions, Settings};
 pub use snippets::Snippet;
 pub use storage::{DirEntry, EntryKind, Stat, Storage, Watch};
 pub use trash::TrashEntry;

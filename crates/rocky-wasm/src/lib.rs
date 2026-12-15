@@ -15,7 +15,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use js_sys::Promise;
-use rocky_core::{NoteHeader, Properties, Value, VaultPath};
+use rocky_core::{HeaderFormat, NoteHeader, Properties, Value, VaultPath};
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::future_to_promise;
@@ -96,7 +96,9 @@ export interface WorkspaceSettings {
   /** Ids of the plugins enabled in this vault; Image is on by default. */
   enabledPlugins: string[]
   /** Whether the vault allows third-party plugins from `.rocky/plugins/`. */
-  allowThirdPartyPlugins: boolean
+  allowThirdPartyPlugins?: boolean
+  /** The syntax the link picker writes in a Markdown note (ADR-0031). */
+  "markdown.links"?: "wikilink" | "markdown"
   /** Keys Rocky does not know are kept as they are. */
   [key: string]: unknown
 }
@@ -292,8 +294,8 @@ impl LinkRewriteDto {
 
 /// The properties in a note's `text`.
 #[wasm_bindgen(js_name = readProperties, unchecked_return_type = "NoteProperties")]
-pub fn read_properties(text: &str) -> Result<JsValue, JsValue> {
-    let header = NoteHeader::parse(text);
+pub fn read_properties(text: &str, markdown: Option<bool>) -> Result<JsValue, JsValue> {
+    let header = NoteHeader::parse_as(text, header_format(markdown));
     let utf16 = |byte: usize| text[..byte].encode_utf16().count();
     let read = NoteProperties {
         title: header.properties().title().map(str::to_owned),
@@ -325,13 +327,24 @@ pub fn read_properties(text: &str) -> Result<JsValue, JsValue> {
 pub fn write_properties(
     text: &str,
     #[wasm_bindgen(unchecked_param_type = "Property[]")] properties: JsValue,
+    markdown: Option<bool>,
 ) -> Result<String, JsValue> {
     let entries: Vec<Entry> = serde_wasm_bindgen::from_value(properties).map_err(|error| {
         named_error("InvalidProperties", &format!("invalid properties: {error}"))
     })?;
     Properties::from_entries(entries.into_iter().map(|entry| (entry.key, entry.value)))
-        .write_to(text)
+        .write_as(text, header_format(markdown))
         .map_err(to_js)
+}
+
+/// Where a note keeps its properties: a Markdown note's frontmatter or a Typst
+/// note's comment header (ADR-0031).
+fn header_format(markdown: Option<bool>) -> HeaderFormat {
+    if markdown.unwrap_or(false) {
+        HeaderFormat::Markdown
+    } else {
+        HeaderFormat::Typst
+    }
 }
 
 /// An open vault. Calls must not overlap: await each one before the next

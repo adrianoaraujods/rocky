@@ -1,0 +1,484 @@
+//! Markdown notes (ADR-0031): the links and headings the vault index reads
+//! from a `.md` note, found by a small scanner over the text rather than by
+//! the editor's remark pipeline, so the index runs natively and on wasm32
+//! with exact byte ranges for rename rewriting.
+//!
+//! Links are Markdown links (`[text](Ideas.md)`, with `%20` or `<…>` for
+//! spaces; images count) and wikilinks (`[[Ideas#Heading|text]]`, embeds
+//! `![[…]]` included). Frontmatter, fenced code, inline code and Obsidian
+//! `%%comments%%` hold none. Headings are ATX and setext, with an optional
+//! Pandoc `{#id}` attribute.
+
+use std::ops::Range;
+
+use crate::headings::Heading;
+use crate::links::{Link, LinkSyntax, has_url_scheme};
+use crate::properties::{HeaderFormat, NoteHeader};
+
+/// Every vault link in a Markdown note's `text`, in source order. A link's
+/// `range` covers its target as written: a Markdown link's destination (inside
+/// `<…>` when it has them) or a wikilink's target, before any `|alias`. Its
+/// `target` is that text with `%XX` escapes decoded for Markdown links.
+pub fn extract_markdown_links(text: &str) -> Vec<Link> {
+    let bytes = text.as_bytes();
+    let mut links = Vec::new();
+    let mut dead: Vec<Range<usize>> = Vec::new();
+    let mut i = body_start(text);
+    while i < bytes.len() {
+        if let Some(range) = dead.iter().find(|range| range.contains(&i)) {
+            i = range.end;
+            continue;
+        }
+        if (i == 0 || bytes[i - 1] == b'\n')
+            && let Some(end) = fence_end(text, i)
+        {
+            i = end;
+            continue;
+        }
+        match bytes[i] {
+            b'\\' => i += 2,
+            b'`' => i = skip_code_span(bytes, i).unwrap_or_else(|| i + run(bytes, i, b'`')),
+            b'%' if bytes.get(i + 1) == Some(&b'%') => {
+                i = text[i + 2..]
+                    .find("%%")
+                    .map_or(bytes.len(), |at| i + 2 + at + 2);
+            }
+            b'$' if bytes.get(i + 1) == Some(&b'$') => {
+                i = text[i + 2..]
+                    .find("$$")
+                    .map_or(bytes.len(), |at| i + 2 + at + 2);
+            }
+            b'!' if bytes.get(i + 1) == Some(&b'[') => i += 1,
+            b'[' if bytes.get(i + 1) == Some(&b'[') => match wikilink(text, i) {
+                Some((link, end)) => {
+                    links.push(link);
+                    i = end;
+                }
+                None => i += 2,
+            },
+            b'[' => match markdown_link(text, i) {
+                Some((link, dest, end)) => {
+                    if let Some(link) = link {
+                        links.push(link);
+                    }
+                    dead.push(dest.start..end);
+                    i += 1;
+                }
+                None => i += 1,
+            },
+            _ => i += 1,
+        }
+    }
+    links
+}
+
+/// Where the note's body starts: after its frontmatter, when it has some.
+fn body_start(text: &str) -> usize {
+    match NoteHeader::parse_as(text, HeaderFormat::Markdown).range() {
+        Some(range) => text[range.end..]
+            .find('\n')
+            .map_or(text.len(), |at| range.end + at + 1),
+        None => 0,
+    }
+}
+
+/// The length of the run of `byte` starting at `at`.
+fn run(bytes: &[u8], at: usize, byte: u8) -> usize {
+    bytes[at..].iter().take_while(|b| **b == byte).count()
+}
+
+/// The index after the code span that opens at `at` (a run of backticks and
+/// the next run of the same length), when it closes.
+fn skip_code_span(bytes: &[u8], at: usize) -> Option<usize> {
+    let n = run(bytes, at, b'`');
+    let mut j = at + n;
+    while j < bytes.len() {
+        if bytes[j] == b'`' {
+            let m = run(bytes, j, b'`');
+            if m == n {
+                return Some(j + m);
+            }
+            j += m;
+        } else {
+            j += 1;
+        }
+    }
+    None
+}
+
+/// When the line starting at `start` opens a fenced code block, the index
+/// after its closing line (the end of the text when it never closes).
+fn fence_end(text: &str, start: usize) -> Option<usize> {
+    let line_end = text[start..].find('\n').map_or(text.len(), |at| start + at);
+    let line = &text[start..line_end];
+    let trimmed = line.trim_start_matches(' ');
+    if line.len() - trimmed.len() > 3 {
+        return None;
+    }
+    let fence = trimmed
+        .bytes()
+        .next()
+        .filter(|b| *b == b'`' || *b == b'~')?;
+    let open = run(trimmed.as_bytes(), 0, fence);
+    if open < 3 || (fence == b'`' && trimmed[open..].contains('`')) {
+        return None;
+    }
+    let mut next = line_end + 1;
+    while next < text.len() {
+        let end = text[next..].find('\n').map_or(text.len(), |at| next + at);
+        let candidate = text[next..end].trim_end();
+        let candidate = candidate.trim_start_matches(' ');
+        if text[next..end].len() - text[next..end].trim_start_matches(' ').len() <= 3
+            && run(candidate.as_bytes(), 0, fence) >= open
+            && candidate.bytes().all(|b| b == fence)
+        {
+            return Some((end + 1).min(text.len()));
+        }
+        next = end + 1;
+    }
+    Some(text.len())
+}
+
+/// The wikilink opening at `at` (`[[`), and the index after it.
+fn wikilink(text: &str, at: usize) -> Option<(Link, usize)> {
+    let inner_start = at + 2;
+    let rest = &text[inner_start..];
+    let close = rest.find("]]")?;
+    let inner = &rest[..close];
+    if inner.contains('\n') {
+        return None;
+    }
+    // The target ends at the first `|`; in a table cell the pipe is escaped.
+    let mut target = inner.split_once('|').map_or(inner, |(target, _)| target);
+    target = target.strip_suffix('\\').unwrap_or(target);
+    let lead = target.len() - target.trim_start().len();
+    let target = target.trim();
+    if target.is_empty() {
+        return None;
+    }
+    let start = inner_start + lead;
+    Some((
+        Link {
+            target: target.to_owned(),
+            range: start..start + target.len(),
+            syntax: LinkSyntax::Wikilink,
+        },
+        inner_start + close + 2,
+    ))
+}
+
+/// The Markdown link `[text](destination)` opening at `at`: its link when the
+/// destination is a vault link (`None` for an external one), the raw
+/// destination range, and the index after the closing parenthesis.
+fn markdown_link(text: &str, at: usize) -> Option<(Option<Link>, Range<usize>, usize)> {
+    let bytes = text.as_bytes();
+    // The closing bracket of the link text.
+    let mut depth = 0usize;
+    let mut j = at;
+    let close = loop {
+        match *bytes.get(j)? {
+            b'\\' => j += 1,
+            b'`' => {
+                if let Some(end) = skip_code_span(bytes, j) {
+                    j = end - 1;
+                }
+            }
+            b'\n' => {
+                let rest = &text[j + 1..];
+                let next = rest.find('\n').map_or(rest, |end| &rest[..end]);
+                if next.trim().is_empty() {
+                    return None;
+                }
+            }
+            b'[' => depth += 1,
+            b']' => {
+                depth -= 1;
+                if depth == 0 {
+                    break j;
+                }
+            }
+            _ => {}
+        }
+        j += 1;
+    };
+    if bytes.get(close + 1) != Some(&b'(') {
+        return None;
+    }
+    let mut k = close + 2;
+    while matches!(bytes.get(k), Some(b' ' | b'\t' | b'\n')) {
+        k += 1;
+    }
+    let dest = if bytes.get(k) == Some(&b'<') {
+        let end = k + 1 + text[k + 1..].find(['>', '\n'])?;
+        if bytes[end] != b'>' {
+            return None;
+        }
+        k + 1..end
+    } else {
+        let mut parens = 0usize;
+        let mut end = k;
+        while let Some(&b) = bytes.get(end) {
+            match b {
+                b'\\' => end += 1,
+                b'(' => parens += 1,
+                b')' if parens == 0 => break,
+                b')' => parens -= 1,
+                b' ' | b'\t' | b'\n' => break,
+                _ => {}
+            }
+            end += 1;
+        }
+        k..end.min(bytes.len())
+    };
+    // An optional title, then the closing parenthesis.
+    let mut m = if bytes.get(k) == Some(&b'<') {
+        dest.end + 1
+    } else {
+        dest.end
+    };
+    while matches!(bytes.get(m), Some(b' ' | b'\t' | b'\n')) {
+        m += 1;
+    }
+    if let Some(&quote @ (b'"' | b'\'' | b'(')) = bytes.get(m) {
+        let closer = if quote == b'(' { b')' } else { quote };
+        m += 1 + text[m + 1..].bytes().position(|b| b == closer)? + 1;
+        while matches!(bytes.get(m), Some(b' ' | b'\t' | b'\n')) {
+            m += 1;
+        }
+    }
+    if bytes.get(m) != Some(&b')') {
+        return None;
+    }
+    let raw = &text[dest.clone()];
+    let target = percent_decode(raw);
+    let link =
+        (!raw.is_empty() && !has_url_scheme(&target) && !target.starts_with("//")).then(|| Link {
+            target,
+            range: dest.clone(),
+            syntax: LinkSyntax::Markdown,
+        });
+    Some((link, dest, m + 1))
+}
+
+/// `raw` with its `%XX` escapes decoded, or as it is when they do not make
+/// UTF-8.
+pub(crate) fn percent_decode(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let escaped = (bytes[i] == b'%')
+            .then(|| bytes.get(i + 1..i + 3))
+            .flatten()
+            .and_then(|hex| std::str::from_utf8(hex).ok())
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+        match escaped {
+            Some(byte) => {
+                out.push(byte);
+                i += 3;
+            }
+            None => {
+                out.push(bytes[i]);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8(out).unwrap_or_else(|_| raw.to_owned())
+}
+
+/// A link destination written for a Markdown link: spaces and the characters
+/// that would end or confuse the destination are `%XX`-escaped, as Obsidian
+/// writes them (`My%20Note.md`).
+pub(crate) fn percent_encode(target: &str) -> String {
+    let mut out = String::with_capacity(target.len());
+    for ch in target.chars() {
+        match ch {
+            ' ' | '%' | '(' | ')' | '<' | '>' | '[' | ']' | '\\' => {
+                out.push_str(&format!("%{:02X}", ch as u32));
+            }
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+/// Every heading in a Markdown note's `text`, in source order: ATX
+/// (`## Title`) and setext (`Title` over `===` or `---`), outside frontmatter
+/// and fenced code. A trailing Pandoc attribute `{#id}` is the heading's
+/// `label` and is not part of its text.
+pub fn extract_markdown_headings(text: &str) -> Vec<Heading> {
+    let mut headings = Vec::new();
+    let mut offset = body_start(text);
+    let mut previous: Option<(usize, &str)> = None;
+    while offset < text.len() {
+        if let Some(end) = fence_end(text, offset) {
+            offset = end;
+            previous = None;
+            continue;
+        }
+        let end = text[offset..]
+            .find('\n')
+            .map_or(text.len(), |at| offset + at);
+        let line = text[offset..end].trim_end_matches('\r');
+        if let Some(title) = atx_title(line) {
+            headings.push(heading(text, offset, title));
+            previous = None;
+        } else if let Some((start, title)) = previous.filter(|_| is_setext_underline(line)) {
+            headings.push(heading(text, start, title));
+            previous = None;
+        } else if line.trim().is_empty() {
+            previous = None;
+        } else {
+            previous = Some((offset, line.trim()));
+        }
+        offset = end + 1;
+    }
+    headings
+}
+
+/// The title of an ATX heading line: up to three spaces of indent, one to six
+/// `#`, a space, the title, and optional closing `#`s.
+fn atx_title(line: &str) -> Option<&str> {
+    let trimmed = line.trim_start_matches(' ');
+    if line.len() - trimmed.len() > 3 {
+        return None;
+    }
+    let level = trimmed.bytes().take_while(|b| *b == b'#').count();
+    if !(1..=6).contains(&level) {
+        return None;
+    }
+    let rest = &trimmed[level..];
+    if !rest.is_empty() && !rest.starts_with([' ', '\t']) {
+        return None;
+    }
+    let rest = rest.trim();
+    let without_closing = rest.trim_end_matches('#');
+    Some(
+        if without_closing.len() == rest.len() || without_closing.ends_with([' ', '\t']) {
+            without_closing.trim_end()
+        } else {
+            rest
+        },
+    )
+}
+
+fn is_setext_underline(line: &str) -> bool {
+    let line = line.trim_end();
+    let line = line.trim_start_matches(' ');
+    !line.is_empty() && (line.bytes().all(|b| b == b'=') || line.bytes().all(|b| b == b'-'))
+}
+
+/// A heading starting at byte `start` with `title`, split into its text and
+/// optional `{#id}` label.
+fn heading(text: &str, start: usize, title: &str) -> Heading {
+    let (text_part, label) = split_attribute(title);
+    Heading {
+        text: plain_text(text_part),
+        offset: text[..start].encode_utf16().count(),
+        label,
+    }
+}
+
+/// `title` without a trailing Pandoc attribute block, and the id in it.
+fn split_attribute(title: &str) -> (&str, Option<String>) {
+    let Some(body) = title.strip_suffix('}') else {
+        return (title, None);
+    };
+    let Some(open) = body.rfind('{') else {
+        return (title, None);
+    };
+    let id = body[open + 1..]
+        .split_whitespace()
+        .find_map(|part| part.strip_prefix('#'))
+        .filter(|id| !id.is_empty());
+    match id {
+        Some(id) => (title[..open].trim_end(), Some(id.to_owned())),
+        None => (title, None),
+    }
+}
+
+/// A heading's text without its inline markup: link text instead of links,
+/// and no emphasis, code or highlight marks.
+fn plain_text(title: &str) -> String {
+    let mut out = String::new();
+    let mut chars = title.char_indices().peekable();
+    while let Some((at, ch)) = chars.next() {
+        match ch {
+            '[' => {
+                // `[text](dest)` and `[[Note|text]]` show their text.
+                if title[at..].starts_with("[[")
+                    && let Some(close) = title[at + 2..].find("]]")
+                {
+                    let inner = &title[at + 2..at + 2 + close];
+                    out.push_str(inner.rsplit_once('|').map_or(inner, |(_, alias)| alias));
+                    while chars.next_if(|(i, _)| *i < at + 2 + close + 2).is_some() {}
+                } else {
+                    continue;
+                }
+            }
+            ']' => {
+                if title[at..].starts_with("](")
+                    && let Some(close) = title[at..].find(')')
+                {
+                    while chars.next_if(|(i, _)| *i <= at + close).is_some() {}
+                }
+            }
+            '*' | '`' => {}
+            '~' | '=' if title[at..].starts_with(ch.to_string().repeat(2).as_str()) => {
+                chars.next();
+            }
+            _ => out.push(ch),
+        }
+    }
+    out.trim().to_owned()
+}
+
+/// GitHub's heading anchors for `headings`, in order: lower-case, spaces to
+/// hyphens, punctuation dropped, repeats suffixed `-1`, `-2`, ….
+pub(crate) fn github_slugs(headings: &[Heading]) -> Vec<String> {
+    let mut seen: Vec<(String, usize)> = Vec::new();
+    headings
+        .iter()
+        .map(|heading| {
+            let base: String = heading
+                .text
+                .to_lowercase()
+                .chars()
+                .filter_map(|ch| match ch {
+                    ' ' => Some('-'),
+                    '-' | '_' => Some(ch),
+                    ch if ch.is_alphanumeric() => Some(ch),
+                    _ => None,
+                })
+                .collect();
+            match seen.iter_mut().find(|(slug, _)| *slug == base) {
+                Some((_, count)) => {
+                    *count += 1;
+                    format!("{base}-{count}")
+                }
+                None => {
+                    seen.push((base.clone(), 0));
+                    base
+                }
+            }
+        })
+        .collect()
+}
+
+/// The heading `fragment` points at in a Markdown note (ADR-0031): a
+/// Pandoc `{#id}` first, then the heading's text, then its GitHub slug. A
+/// nested `H1#H2` fragment names its last heading.
+pub fn match_markdown_heading<'a>(headings: &'a [Heading], fragment: &str) -> Option<&'a Heading> {
+    let fragment = fragment.rsplit('#').next().unwrap_or(fragment);
+    headings
+        .iter()
+        .find(|heading| heading.label.as_deref() == Some(fragment))
+        .or_else(|| headings.iter().find(|heading| heading.text == fragment))
+        .or_else(|| {
+            let slugs = github_slugs(headings);
+            slugs
+                .iter()
+                .position(|slug| slug == fragment)
+                .map(|at| &headings[at])
+        })
+}

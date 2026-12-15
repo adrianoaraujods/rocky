@@ -94,8 +94,8 @@ const ARGS: { [M in Method]: string[] } = {
   readPluginFile: ["id", "path"],
   readLayout: [],
   writeLayout: ["layout"],
-  readProperties: ["text"],
-  writeProperties: ["text", "properties"],
+  readProperties: ["text", "markdown"],
+  writeProperties: ["text", "properties", "markdown"],
   resolveLink: ["from", "target"],
   linkTarget: ["from", "path"],
   noteHeadings: ["path"],
@@ -234,9 +234,9 @@ export function createHttpClient(options: HttpClientOptions = {}): Client {
     readPluginFile: (id, path) => call("readPluginFile", id, path),
     readLayout: () => call("readLayout"),
     writeLayout: (layout) => call("writeLayout", layout),
-    readProperties: (text) => call("readProperties", text),
-    writeProperties: (text, properties) =>
-      call("writeProperties", text, properties),
+    readProperties: (text, markdown) => call("readProperties", text, markdown),
+    writeProperties: (text, properties, markdown) =>
+      call("writeProperties", text, properties, markdown),
     resolveLink: (from, target) => call("resolveLink", from, target),
     linkTarget: (from, path) => call("linkTarget", from, path),
     noteHeadings: (path) => call("noteHeadings", path),

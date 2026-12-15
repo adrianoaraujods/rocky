@@ -90,6 +90,7 @@ async_test! {
                 "snippets": [],
                 "enabledPlugins": ["image", "code"],
                 "allowThirdPartyPlugins": false,
+                "markdown.links": "wikilink",
                 "futureSetting": { "on": true },
             })
         );

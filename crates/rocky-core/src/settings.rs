@@ -45,6 +45,9 @@ pub struct Settings {
     /// (ADR-0029, Obsidian's restricted mode). Off by default; each plugin is
     /// then still off until it is enabled.
     pub allow_third_party_plugins: bool,
+    /// The syntax the link picker writes in a Markdown note (ADR-0031).
+    #[serde(rename = "markdown.links")]
+    pub markdown_links: MarkdownLinks,
     /// Keys this version of Rocky does not know, kept as they were.
     #[serde(flatten)]
     pub other: Map<String, Value>,
@@ -62,6 +65,17 @@ pub enum LinkTargetStyle {
     VaultRoot,
     /// A path relative to the linking note (`../Work/Ideas.typ`).
     Relative,
+}
+
+/// The link syntax the picker writes in a Markdown note (ADR-0031).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MarkdownLinks {
+    /// `[[Ideas]]`, as Obsidian writes them by default.
+    #[default]
+    Wikilink,
+    /// `[text](Ideas.md)`, which every Markdown tool reads.
+    Markdown,
 }
 
 /// How strictly note names must be unique across the vault.
@@ -86,6 +100,7 @@ impl Default for Settings {
             snippets: Vec::new(),
             enabled_plugins: vec!["image".to_owned(), "code".to_owned()],
             allow_third_party_plugins: false,
+            markdown_links: MarkdownLinks::default(),
             other: Map::new(),
         }
     }
@@ -110,6 +125,7 @@ impl<'de> Deserialize<'de> for Settings {
             "allowThirdPartyPlugins",
             &mut settings.allow_third_party_plugins,
         );
+        take(&mut map, "markdown.links", &mut settings.markdown_links);
         settings.other = map;
         Ok(settings)
     }
