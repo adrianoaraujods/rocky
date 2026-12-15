@@ -1103,11 +1103,13 @@ export function App({
                 setDraggingTabId(null)
               }}
               className={cn(
+                // Thin enough to leave most of a panel's tab strip, which
+                // sits against the top edge, to drops on the strip.
                 "bg-accent/30 absolute z-30",
-                edge === "left" && "inset-y-0 left-0 w-4",
-                edge === "right" && "inset-y-0 right-0 w-4",
-                edge === "top" && "inset-x-0 top-0 h-4",
-                edge === "bottom" && "inset-x-0 bottom-0 h-4",
+                edge === "left" && "inset-y-0 left-0 w-2",
+                edge === "right" && "inset-y-0 right-0 w-2",
+                edge === "top" && "inset-x-0 top-0 h-2",
+                edge === "bottom" && "inset-x-0 bottom-0 h-2",
               )}
             />
           ))}
