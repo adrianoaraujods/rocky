@@ -9,6 +9,8 @@ mod launch_test;
 mod properties;
 mod recent;
 mod vault;
+#[cfg(desktop)]
+mod web_page;
 
 use tauri::Manager as _;
 use tauri::{WebviewUrl, WebviewWindowBuilder};
@@ -31,6 +33,12 @@ pub fn run() {
                 let _ = window.set_focus();
             }
         }));
+    }
+
+    // Web pages (issue #101) show in child webviews, on desktop only.
+    #[cfg(desktop)]
+    {
+        builder = builder.manage(web_page::WebPages::default());
     }
 
     builder
@@ -84,6 +92,22 @@ pub fn run() {
             vault::read_plugin_file,
             vault::read_layout,
             vault::write_layout,
+            #[cfg(desktop)]
+            web_page::web_page_open,
+            #[cfg(desktop)]
+            web_page::web_page_set_bounds,
+            #[cfg(desktop)]
+            web_page::web_page_set_visible,
+            #[cfg(desktop)]
+            web_page::web_page_navigate,
+            #[cfg(desktop)]
+            web_page::web_page_back,
+            #[cfg(desktop)]
+            web_page::web_page_forward,
+            #[cfg(desktop)]
+            web_page::web_page_reload,
+            #[cfg(desktop)]
+            web_page::web_page_close,
             properties::read_properties,
             properties::write_properties,
             vault::recent_vaults,

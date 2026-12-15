@@ -1,0 +1,356 @@
+//! Web pages (issue #101, desktop only): each web page tab shows its page in
+//! a child webview of the main window, laid over the main webview where the
+//! tab's content area is. The app's page moves and shows it through these
+//! commands as the panel moves, resizes and hides; `@rocky/client/web-pages`
+//! is the other side. Keep the two in step.
+//!
+//! What a page may do:
+//! - It runs in a webview of its own, never the main one. The capability
+//!   file names the `main` window only and no remote URL, so a page has no
+//!   Tauri IPC: it cannot call these commands, nor any plugin's.
+//! - Only `http:` and `https:` addresses load, from the app and from any
+//!   navigation inside a page; a page's popups are handed to the app as
+//!   events, never opened by the shell; downloads are refused.
+//! - Only the main webview may drive a page.
+
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use serde::Serialize;
+use tauri::ipc::Channel;
+use tauri::webview::{NewWindowResponse, PageLoadEvent, WebviewBuilder};
+use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager as _, Url, Webview, WebviewUrl};
+
+/// The label of the window that holds the app's page and every web page.
+const MAIN: &str = "main";
+
+/// The label prefix of a web page's webview; the page's id follows.
+const LABEL_PREFIX: &str = "web-page-";
+
+/// Counts the pages opened, for their ids.
+#[derive(Default)]
+pub struct WebPages(AtomicU32);
+
+/// What a page tells the app: `WebPageEvent` in `@rocky/client/web-pages`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(
+    tag = "type",
+    rename_all = "kebab-case",
+    rename_all_fields = "camelCase"
+)]
+pub enum PageEvent {
+    Navigated {
+        url: String,
+        can_go_back: bool,
+        can_go_forward: bool,
+    },
+    Title {
+        title: String,
+    },
+    Loading {
+        loading: bool,
+    },
+    /// The page asked for a new window; the app opens a tab for it.
+    NewWindow {
+        url: String,
+    },
+}
+
+/// The webview label of page `id`.
+fn label(id: u32) -> String {
+    format!("{LABEL_PREFIX}{id}")
+}
+
+/// An address a page may load: `http:` and `https:` only.
+fn web_url(text: &str) -> Result<Url, String> {
+    let url: Url = text
+        .parse()
+        .map_err(|_| format!("\"{text}\" is not an address"))?;
+    match url.scheme() {
+        "http" | "https" => Ok(url),
+        other => Err(format!("Only http and https addresses open, not {other}:")),
+    }
+}
+
+/// Whether a page may navigate to `url` by itself (a link, a redirect).
+fn navigation_allowed(url: &Url) -> bool {
+    matches!(url.scheme(), "http" | "https") || url.as_str() == "about:blank"
+}
+
+/// Where and how large a page is, in CSS pixels from the window's top left.
+/// Refuses what no layout produces, so a bad call cannot place a webview
+/// somewhere odd.
+fn bounds(
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+) -> Result<(LogicalPosition<f64>, LogicalSize<f64>), String> {
+    if ![x, y, width, height].iter().all(|n| n.is_finite()) {
+        return Err("The page's bounds must be finite numbers".to_owned());
+    }
+    // A hidden or collapsed panel measures zero; a webview needs some size.
+    Ok((
+        LogicalPosition::new(x, y),
+        LogicalSize::new(width.max(1.0), height.max(1.0)),
+    ))
+}
+
+/// Only the app's own page may drive web pages: not a page, not a frame.
+fn require_main(caller: &str) -> Result<(), String> {
+    if caller == MAIN {
+        Ok(())
+    } else {
+        Err("Only the app's main window opens web pages".to_owned())
+    }
+}
+
+fn page<R: tauri::Runtime>(app: &AppHandle<R>, id: u32) -> Result<Webview<R>, String> {
+    app.get_webview(&label(id))
+        .ok_or_else(|| format!("Web page {id} is not open"))
+}
+
+fn failed(error: impl std::fmt::Display) -> String {
+    error.to_string()
+}
+
+/// Opens a page at `url` in a child webview at the given place. `events`
+/// carries what the page reports as the user browses.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn web_page_open(
+    app: AppHandle,
+    caller: Webview,
+    pages: tauri::State<'_, WebPages>,
+    url: String,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    visible: bool,
+    events: Channel<PageEvent>,
+) -> Result<u32, String> {
+    require_main(caller.label())?;
+    let url = web_url(&url)?;
+    let (position, size) = bounds(x, y, width, height)?;
+    let window = app
+        .get_window(MAIN)
+        .ok_or_else(|| "The main window is gone".to_owned())?;
+    let id = pages.0.fetch_add(1, Ordering::SeqCst) + 1;
+
+    let on_load = events.clone();
+    let on_title = events.clone();
+    let on_window = events;
+    let builder = WebviewBuilder::new(label(id), WebviewUrl::External(url))
+        .position(position)
+        .size(size)
+        .on_navigation(navigation_allowed)
+        .on_page_load(move |webview, payload| {
+            let url = payload.url().to_string();
+            let _ = on_load.send(PageEvent::Navigated {
+                url,
+                can_go_back: webview.can_go_back().unwrap_or(false),
+                can_go_forward: webview.can_go_forward().unwrap_or(false),
+            });
+            let _ = on_load.send(PageEvent::Loading {
+                loading: matches!(payload.event(), PageLoadEvent::Started),
+            });
+        })
+        .on_document_title_changed(move |_, title| {
+            let _ = on_title.send(PageEvent::Title { title });
+        })
+        .on_new_window(move |url, _| {
+            if navigation_allowed(&url) {
+                let _ = on_window.send(PageEvent::NewWindow {
+                    url: url.to_string(),
+                });
+            }
+            NewWindowResponse::Deny
+        })
+        // A page cannot save files to disk without the user seeing it.
+        .on_download(|_, _| false);
+    let webview = window.add_child(builder).map_err(failed)?;
+    if !visible {
+        webview.hide().map_err(failed)?;
+    }
+    Ok(id)
+}
+
+/// Moves and resizes page `id`.
+#[tauri::command]
+pub fn web_page_set_bounds(
+    app: AppHandle,
+    caller: Webview,
+    id: u32,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+) -> Result<(), String> {
+    require_main(caller.label())?;
+    let (position, size) = bounds(x, y, width, height)?;
+    let webview = page(&app, id)?;
+    webview.set_position(position).map_err(failed)?;
+    webview.set_size(size).map_err(failed)
+}
+
+/// Shows or hides page `id`, as its tab comes in front or goes behind.
+#[tauri::command]
+pub fn web_page_set_visible(
+    app: AppHandle,
+    caller: Webview,
+    id: u32,
+    visible: bool,
+) -> Result<(), String> {
+    require_main(caller.label())?;
+    let webview = page(&app, id)?;
+    if visible {
+        webview.show().map_err(failed)
+    } else {
+        webview.hide().map_err(failed)
+    }
+}
+
+/// Loads `url` in page `id`.
+#[tauri::command]
+pub fn web_page_navigate(
+    app: AppHandle,
+    caller: Webview,
+    id: u32,
+    url: String,
+) -> Result<(), String> {
+    require_main(caller.label())?;
+    let url = web_url(&url)?;
+    page(&app, id)?.navigate(url).map_err(failed)
+}
+
+/// Goes back in page `id`'s history.
+#[tauri::command]
+pub fn web_page_back(app: AppHandle, caller: Webview, id: u32) -> Result<(), String> {
+    require_main(caller.label())?;
+    page(&app, id)?.go_back().map_err(failed)
+}
+
+/// Goes forward in page `id`'s history.
+#[tauri::command]
+pub fn web_page_forward(app: AppHandle, caller: Webview, id: u32) -> Result<(), String> {
+    require_main(caller.label())?;
+    page(&app, id)?.go_forward().map_err(failed)
+}
+
+/// Reloads page `id`.
+#[tauri::command]
+pub fn web_page_reload(app: AppHandle, caller: Webview, id: u32) -> Result<(), String> {
+    require_main(caller.label())?;
+    page(&app, id)?.reload().map_err(failed)
+}
+
+/// Destroys page `id`'s webview. A page already gone is not an error.
+#[tauri::command]
+pub fn web_page_close(app: AppHandle, caller: Webview, id: u32) -> Result<(), String> {
+    require_main(caller.label())?;
+    if let Some(webview) = app.get_webview(&label(id)) {
+        webview.close().map_err(failed)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_http_and_https_addresses_open() {
+        assert!(web_url("https://example.com/a?b=1#c").is_ok());
+        assert!(web_url("http://localhost:8080/").is_ok());
+        for refused in [
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "data:text/html,<p>x</p>",
+            "tauri://localhost/index.html",
+            "ipc://localhost/web_page_open",
+            "about:blank",
+            "example.com",
+            "",
+        ] {
+            assert!(web_url(refused).is_err(), "{refused} must not open");
+        }
+    }
+
+    #[test]
+    fn a_page_navigates_to_web_addresses_and_a_blank_page_only() {
+        let allowed = |text: &str| navigation_allowed(&text.parse().unwrap());
+        assert!(allowed("https://example.com/next"));
+        assert!(allowed("http://example.com/"));
+        assert!(allowed("about:blank"));
+        assert!(!allowed("file:///etc/passwd"));
+        assert!(!allowed("tauri://localhost/"));
+        assert!(!allowed("ipc://localhost/x"));
+        assert!(!allowed("javascript:alert(1)"));
+    }
+
+    #[test]
+    fn labels_never_collide_with_the_main_window() {
+        assert_eq!(label(3), "web-page-3");
+        assert_ne!(label(1), MAIN);
+    }
+
+    #[test]
+    fn bounds_must_be_finite_and_never_collapse_to_nothing() {
+        let (position, size) = bounds(10.0, 20.5, 300.0, 200.0).unwrap();
+        assert_eq!((position.x, position.y), (10.0, 20.5));
+        assert_eq!((size.width, size.height), (300.0, 200.0));
+
+        let (_, size) = bounds(0.0, 0.0, 0.0, -4.0).unwrap();
+        assert_eq!((size.width, size.height), (1.0, 1.0));
+
+        assert!(bounds(f64::NAN, 0.0, 1.0, 1.0).is_err());
+        assert!(bounds(0.0, f64::INFINITY, 1.0, 1.0).is_err());
+    }
+
+    #[test]
+    fn only_the_main_window_drives_pages() {
+        assert!(require_main("main").is_ok());
+        assert!(require_main("web-page-1").is_err());
+        assert!(require_main("").is_err());
+    }
+
+    #[test]
+    fn events_are_written_as_the_client_reads_them() {
+        let json = |event: PageEvent| serde_json::to_string(&event).unwrap();
+        assert_eq!(
+            json(PageEvent::Navigated {
+                url: "https://example.com/".to_owned(),
+                can_go_back: true,
+                can_go_forward: false,
+            }),
+            r#"{"type":"navigated","url":"https://example.com/","canGoBack":true,"canGoForward":false}"#
+        );
+        assert_eq!(
+            json(PageEvent::Title {
+                title: "Example".to_owned()
+            }),
+            r#"{"type":"title","title":"Example"}"#
+        );
+        assert_eq!(
+            json(PageEvent::Loading { loading: true }),
+            r#"{"type":"loading","loading":true}"#
+        );
+        assert_eq!(
+            json(PageEvent::NewWindow {
+                url: "https://example.com/".to_owned()
+            }),
+            r#"{"type":"new-window","url":"https://example.com/"}"#
+        );
+    }
+
+    /// A web page has no IPC: the capability names the main window only and
+    /// lists no remote URL, so no page's webview is granted anything.
+    #[test]
+    fn the_capability_reaches_the_main_window_alone() {
+        let text = include_str!("../capabilities/default.json");
+        let capability: serde_json::Value = serde_json::from_str(text).unwrap();
+        assert_eq!(capability["windows"], serde_json::json!(["main"]));
+        assert!(capability.get("webviews").is_none());
+        assert!(capability.get("remote").is_none());
+    }
+}
