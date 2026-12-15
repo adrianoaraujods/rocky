@@ -271,6 +271,40 @@ describe("the frame (a plugin of the sandboxed-ui tier)", () => {
     )
   })
 
+  it("shows a built-in plugin's page from its own files, not the vault's", async () => {
+    const fake = client()
+    const readPluginFile = vi.spyOn(fake.client, "readPluginFile")
+    const frame = await mounted(plugin(), fake, {
+      pageFiles: async () => ({
+        "index.html":
+          '<html><head><script src="app.js"></script></head></html>',
+        "app.js": "window.builtIn = 1",
+      }),
+    })
+
+    expect(frame.srcdoc).toContain("window.builtIn = 1")
+    expect(readPluginFile).not.toHaveBeenCalled()
+  })
+
+  it("says why a built-in plugin's page could not be loaded", async () => {
+    const fake = client()
+    render(
+      <PluginFrame
+        plugin={plugin()}
+        client={fake.client}
+        context={{ kind: "tool", toolId: "board" }}
+        theme="light"
+        pageFiles={async () => {
+          throw new Error("the chunk did not load")
+        }}
+      />,
+    )
+
+    expect((await screen.findByRole("alert")).textContent).toMatch(
+      /the chunk did not load/,
+    )
+  })
+
   it("says why a plugin's page could not be loaded", async () => {
     const fake = client()
     fake.client.readPluginFile = async () => null
