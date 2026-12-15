@@ -15,6 +15,9 @@ export const PLUGIN_API_VERSION = 1
  */
 export const CORE_PLUGIN_ID = "core"
 
+/** The built-in plugin whose commands open terminals (issue #99). */
+export const TERMINAL_PLUGIN_ID = "terminal"
+
 /** Plugins enabled when a vault has no `enabledPlugins` setting yet. */
 export const DEFAULT_ENABLED_PLUGINS = ["image", "code", "pdf"] as const
 

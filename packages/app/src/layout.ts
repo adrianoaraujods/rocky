@@ -152,6 +152,8 @@ export type LayoutAction =
   | { type: "reloadPluginFile"; path: string }
   | {
       type: "openTerminal"
+      /** The new tab's id, from `newTerminalTabId()`. */
+      tabId?: string
       /** The vault folder to start in; the vault root by default. */
       cwd?: string
       /** Open it in a fresh panel beside the focused one, as for a file. */
@@ -273,12 +275,18 @@ let nextPanelId = 1
 let nextToolInstanceId = 1
 let nextTerminalId = 1
 
+/**
+ * A fresh terminal tab id. A tab id names a shell, so it is made by whoever
+ * dispatches `openTerminal`, never inside the reducer, which React may run
+ * twice.
+ */
+export function newTerminalTabId(): string {
+  return `terminal:${nextTerminalId++}`
+}
+
 /** A new terminal tab starting in the vault folder `cwd` ("" is the root). */
-export function newTerminalTab(cwd = ""): Tab {
-  return {
-    id: `terminal:${nextTerminalId++}`,
-    content: { type: "terminal", cwd },
-  }
+export function newTerminalTab(cwd = "", id = newTerminalTabId()): Tab {
+  return { id, content: { type: "terminal", cwd } }
 }
 
 /** A fresh, empty panel. */
@@ -556,7 +564,11 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
         action.beside,
       )
     case "openTerminal":
-      return openMainTab(state, newTerminalTab(action.cwd), action.beside)
+      return openMainTab(
+        state,
+        newTerminalTab(action.cwd, action.tabId),
+        action.beside,
+      )
     case "closeTerminals":
       return pruneEmpty(
         mapPanels(state, (panel) => {
