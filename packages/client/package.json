@@ -9,6 +9,7 @@
     ".": "./src/index.ts",
     "./web": "./src/web.ts",
     "./tauri": "./src/tauri.ts",
+    "./web-pages": "./src/web-pages.ts",
     "./http": "./src/http.ts"
   },
   "scripts": {

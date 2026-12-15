@@ -10,6 +10,7 @@ import {
   markChips,
   previewExcerpt,
   rockyLinksFacet,
+  webLinkOf,
 } from "./links.ts"
 
 /** A frame whose SVG is known: the engine's, or the cached copy for its hash. */
@@ -255,7 +256,22 @@ export class TypstWidget extends WidgetType {
     // target beside the current panel (#66).
     container.addEventListener("click", (event) => {
       const chip = chipOf(event)
-      if (!chip) return
+      if (!chip) {
+        // Rocky: an `http(s)` link goes to the host first (a web page tab);
+        // Ctrl, Cmd or Shift asks for the system browser. A link the host
+        // leaves alone keeps the browser's default.
+        const address = webLinkOf(event)
+        const taken =
+          address !== null &&
+          view.state
+            .facet(rockyLinksFacet)
+            ?.openWeb?.(
+              address,
+              event.ctrlKey || event.metaKey || event.shiftKey,
+            )
+        if (taken) event.preventDefault()
+        return
+      }
       event.preventDefault()
       view.state
         .facet(rockyLinksFacet)

@@ -6,6 +6,7 @@ import {
   createTauriTerminals,
   pickFolderVault,
 } from "@rocky/client/tauri"
+import { createTauriWebPages } from "@rocky/client/web-pages"
 import { createPackageReader } from "@rocky/engine"
 import { browserPackageCache, createWebEngine } from "@rocky/engine/web"
 import { invoke } from "@tauri-apps/api/core"
@@ -57,6 +58,7 @@ const client = createTauriClient()
 // that the shell's Rust side runs. Android has none.
 const platform = /android/i.test(navigator.userAgent) ? "android" : "desktop"
 const terminals = platform === "desktop" ? createTauriTerminals() : undefined
+const webPages = platform === "desktop" ? createTauriWebPages() : undefined
 
 createRoot(root).render(
   <StrictMode>
@@ -67,6 +69,7 @@ createRoot(root).render(
       vaultFiles={vaultFiles}
       platform={platform}
       terminals={terminals}
+      webPages={webPages}
       // `open-external` plugins open links in the system browser through the
       // opener plugin, whose default permission allows web and mailto links.
       openExternal={(url) => invoke("plugin:opener|open_url", { url })}

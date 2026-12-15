@@ -1086,3 +1086,99 @@ describe("terminal tabs (issue #99)", () => {
     expect(state.main.panels.length).toBeGreaterThan(0)
   })
 })
+
+function webTabs(state: LayoutState) {
+  return layoutPanels(state).flatMap((panel) =>
+    panel.tabs.filter((tab) => tab.content.type === "web-page"),
+  )
+}
+
+describe("web page tabs (issue #101)", () => {
+  it("opens a web page in the focused panel, replacing the sample, as a tab of its own each time", () => {
+    let state = layout(initialLayout(), {
+      type: "openWebPage",
+      url: "https://example.com/docs",
+    })
+    state = layout(state, {
+      type: "openWebPage",
+      url: "https://example.com/docs",
+    })
+
+    const opened = webTabs(state)
+    expect(opened).toHaveLength(2)
+    expect(opened[0].id).not.toBe(opened[1].id)
+    expect(tabs(state)).toEqual(opened.map((tab) => tab.id))
+    expect(activeTab(state)).toBe(opened[1].id)
+    expect(opened[0].content).toMatchObject({
+      type: "web-page",
+      url: "https://example.com/docs",
+    })
+  })
+
+  it("opens a blank web page when no address is given", () => {
+    const state = layout(initialLayout(), { type: "openWebPage" })
+
+    expect(webTabs(state)[0].content).toMatchObject({
+      type: "web-page",
+      url: "",
+    })
+  })
+
+  it("opens beside the focused panel when asked", () => {
+    let state = open(initialLayout(), note("A.typ"))
+    state = layout(state, {
+      type: "openWebPage",
+      url: "https://example.com/",
+      beside: true,
+    })
+
+    expect(state.main.panels).toHaveLength(2)
+    expect(state.main.panels[0].tabs.map((tab) => tab.id)).toEqual(["A.typ"])
+    expect(state.main.panels[1].tabs[0].content.type).toBe("web-page")
+  })
+
+  it("follows the page's address and title as it navigates", () => {
+    let state = layout(initialLayout(), {
+      type: "openWebPage",
+      url: "https://example.com/",
+    })
+    const id = webTabs(state)[0].id
+
+    state = layout(state, {
+      type: "webPageChanged",
+      tabId: id,
+      url: "https://example.com/next",
+      title: "Next page",
+    })
+
+    expect(webTabs(state)[0].content).toMatchObject({
+      url: "https://example.com/next",
+      title: "Next page",
+    })
+    expect(tabTitle(webTabs(state)[0])).toBe("Next page")
+  })
+
+  it("titles a tab by the host while the page has no title, and a blank one 'New web page'", () => {
+    let state = layout(initialLayout(), {
+      type: "openWebPage",
+      url: "https://docs.example.com/guide?q=1",
+    })
+    state = layout(state, { type: "openWebPage" })
+
+    const [withUrl, blank] = webTabs(state)
+    expect(tabTitle(withUrl)).toBe("docs.example.com")
+    expect(tabTitle(blank)).toBe("New web page")
+  })
+
+  it("closes every web page tab when its plugin is off or unavailable", () => {
+    let state = open(initialLayout(), note("A.typ"))
+    state = layout(state, {
+      type: "openWebPage",
+      url: "https://example.com/",
+    })
+    state = layout(state, { type: "closeWebPages" })
+
+    expect(webTabs(state)).toHaveLength(0)
+    expect(tabs(state)).toEqual(["A.typ"])
+  })
+})

@@ -28,6 +28,12 @@ export type VaultNoteProps = {
    * one (#66).
    */
   onFollowLink?: (target: string, chip: Element, beside: boolean) => void
+  /**
+   * An `http(s)` link was clicked (issue #101). `system` is true for a click
+   * that held Ctrl, Cmd or Shift. True when handled; false leaves the link
+   * to the browser.
+   */
+  onOpenWebLink?: (url: string, system: boolean) => boolean
   /** Opens the link picker on Ctrl+K and `[[` (issue #62). */
   linkPicker?: LinkPickerController
   /** Builds the link a tree item dropped into the editor becomes (issue #64). */
@@ -53,6 +59,7 @@ export function VaultNote({
   theme,
   saveRef,
   onFollowLink,
+  onOpenWebLink,
   linkPicker,
   linkDropHost,
   doubleBracket,
@@ -64,6 +71,7 @@ export function VaultNote({
     resolve: async (target) =>
       (await client.resolveLink(note.path, target)).status,
     follow: (target, chip, beside) => onFollowLink?.(target, chip, beside),
+    openWeb: (url, system) => onOpenWebLink?.(url, system) ?? false,
     preview: async (target) => {
       const r = await client.resolveLink(note.path, target)
       return r.status === "resolved" ? client.readNote(r.path) : null

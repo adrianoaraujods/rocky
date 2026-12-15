@@ -6,6 +6,7 @@ import {
   type Snippet,
   type TerminalHost,
   type VaultRef,
+  type WebPageHost,
   type WorkspaceSettings,
 } from "@rocky/client"
 import {
@@ -83,6 +84,7 @@ import {
   pluginAvailability,
   pluginEnabled,
   TERMINAL_PLUGIN_ID,
+  WEB_PAGE_PLUGIN_ID,
 } from "./plugins.ts"
 import { loadWithPdfjs, type PdfLoader } from "./pdf-document.ts"
 import { indexPdfText, PDF_DOCUMENT_TYPE } from "./pdf-text-index.ts"
@@ -102,6 +104,7 @@ import {
 } from "./third-party-plugins.ts"
 import { SidebarView } from "./sidebar-view.tsx"
 import type { TerminalController } from "./terminal-controller.ts"
+import { WebPageTab } from "./web-page-tab.tsx"
 import { type VaultFileReader } from "./vault-files.ts"
 import { useMediaQuery } from "./use-media-query.ts"
 import { type OpenedNote, VaultSidebar } from "./vault-sidebar.tsx"
@@ -170,6 +173,12 @@ export type AppProps = {
    * a vault from a self-hosted server never offers one either.
    */
   terminals?: TerminalHost
+  /**
+   * Shows web pages in child webviews (issue #101); only the desktop shell
+   * has one. Without it, or off the desktop, the web page plugin offers
+   * nothing.
+   */
+  webPages?: WebPageHost
 }
 
 /** The history without the notes at or under the trashed `path`. */
@@ -215,6 +224,7 @@ export function App({
   pdfLoader,
   framePages = BUILT_IN_FRAME_PAGES,
   terminals,
+  webPages,
 }: AppProps) {
   const { theme, toggleTheme } = useTheme(initialTheme)
   // The open vault's settings: the `[[` picker habit reaches the editor
@@ -243,6 +253,12 @@ export function App({
     () => buildRegistry(plugins, settings?.enabledPlugins),
     [plugins, settings?.enabledPlugins],
   )
+  // Web pages (issue #101) need the plugin on here, and a shell that shows
+  // them: only the desktop one does.
+  const webPagesOn =
+    webPages !== undefined &&
+    pluginEnabled(settings?.enabledPlugins, WEB_PAGE_PLUGIN_ID) &&
+    plugins.some((plugin) => plugin.id === WEB_PAGE_PLUGIN_ID)
   const [layoutState, setLayoutState] = useState(() =>
     initialLayout(buildRegistry(plugins, undefined).tools),
   )
@@ -360,6 +376,8 @@ export function App({
         dispatch({ type: "closePluginTabs", pluginId: plugin.id })
         if (plugin.id === TERMINAL_PLUGIN_ID)
           dispatch({ type: "closeTerminals" })
+        if (plugin.id === WEB_PAGE_PLUGIN_ID)
+          dispatch({ type: "closeWebPages" })
       }
     }
   }
@@ -1203,6 +1221,8 @@ export function App({
       case "trash":
       case "switch-vault":
         return { disabled: !client }
+      case "open-web-page":
+        return webPagesOn ? {} : undefined
       case "command-palette":
         return { hidden: true }
       case "back":
@@ -1300,6 +1320,9 @@ export function App({
         break
       case "new-spreadsheet":
         void newSpreadsheet()
+        break
+      case "open-web-page":
+        dispatch({ type: "openWebPage" })
         break
       case "insert-link": {
         const view = focusedView.current
@@ -1521,6 +1544,40 @@ export function App({
     return <terminalKit.TerminalTab controller={controller} active={active} />
   }
 
+  /**
+   * An `http(s)` link was clicked in a note (issue #101). With the web page
+   * plugin on, it opens a Rocky tab, or the system browser when Ctrl, Cmd or
+   * Shift was held. Otherwise the link is left to the browser, as before.
+   */
+  function openWebLink(url: string, system: boolean): boolean {
+    if (!webPagesOn) return false
+    if (system) {
+      if (!openExternal) return false
+      void openExternal(url)
+      return true
+    }
+    dispatch({ type: "openWebPage", url })
+    return true
+  }
+
+  /** A web page tab; its webview is a native view over the tab's area. */
+  function renderWebPage(tab: Tab, active: boolean) {
+    if (!webPages || !webPagesOn || tab.content.type !== "web-page") return null
+    return (
+      <WebPageTab
+        key={tab.id}
+        tabId={tab.id}
+        url={tab.content.url}
+        host={webPages}
+        active={active}
+        suspended={draggingTabId !== null}
+        dispatch={dispatch}
+        onNewWindow={(url) => dispatch({ type: "openWebPage", url })}
+        openExternal={openExternal}
+      />
+    )
+  }
+
   function renderPanel(panel: Panel, index: number, edge?: SidebarEdge) {
     return (
       <PanelView
@@ -1531,6 +1588,7 @@ export function App({
         renderTool={renderTool}
         renderTerminal={renderTerminal}
         renderPluginFile={renderPluginFile}
+        renderWebPage={renderWebPage}
         pdfLoader={pdfLoader}
         documentView={(pluginId, documentType) =>
           plugins
@@ -1550,6 +1608,7 @@ export function App({
         onDragTabStart={setDraggingTabId}
         onDragTabEnd={() => setDraggingTabId(null)}
         onActivate={activateTab}
+        onOpenWebLink={openWebLink}
         onFollowLink={(target, chip, beside) =>
           void followLink(panel.id, target, chip, beside)
         }
@@ -1713,6 +1772,7 @@ export function App({
         {candidates && (
           <ul
             aria-label="Link candidates"
+            data-covers-web-pages
             className="bg-popover text-popover-foreground fixed top-(--y) left-(--x) z-50 min-w-48 rounded-md border p-1 shadow-md"
             style={
               {

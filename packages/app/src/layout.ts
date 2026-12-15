@@ -74,6 +74,19 @@ export interface ToolContent {
 }
 
 /**
+ * A web page open in a tab (issue #101, desktop only): the shell shows it in
+ * a child webview that follows the tab's panel. Not a document type: nothing
+ * in the vault backs it.
+ */
+export interface WebPageContent {
+  type: "web-page"
+  /** The address the page shows, kept as it navigates; "" for a blank tab. */
+  url: string
+  /** The page's own title, once it has one. */
+  title?: string
+}
+
+/**
  * A shell session in a tab (issue #99, desktop only). It is not a document
  * type: nothing in the vault backs it. The tab id names the session.
  */
@@ -89,6 +102,7 @@ export type TabContent =
   | PluginFileContent
   | ToolContent
   | TerminalContent
+  | WebPageContent
 
 /** One open item in a panel. */
 export interface Tab {
@@ -161,6 +175,17 @@ export type LayoutAction =
     }
   /** Closes every terminal tab, for a vault that offers none. */
   | { type: "closeTerminals" }
+  | {
+      type: "openWebPage"
+      /** The address to show; a blank tab with an empty address bar if absent. */
+      url?: string
+      /** Open it in a fresh panel beside the focused one, as for a file. */
+      beside?: boolean
+    }
+  /** A web page navigated: its tab keeps the new address and title. */
+  | { type: "webPageChanged"; tabId: string; url?: string; title?: string }
+  /** Closes every web page tab, for a plugin that is off or unavailable. */
+  | { type: "closeWebPages" }
   | { type: "activateTab"; panelId: string; tabId: string }
   | { type: "focusPanel"; panelId: string }
   | { type: "closeTab"; tabId: string }
@@ -266,9 +291,20 @@ export function tabTitle(
     const folder = content.cwd.slice(content.cwd.lastIndexOf("/") + 1)
     return folder ? `Terminal: ${folder}` : "Terminal"
   }
+  if (content.type === "web-page") return webPageTitle(content)
   return (
     tools.find((tool) => tool.id === content.toolId)?.name ?? content.toolId
   )
+}
+
+/** A web page tab's title: the page's own, else its host, else a blank tab's. */
+function webPageTitle(content: WebPageContent): string {
+  if (content.title) return content.title
+  try {
+    return new URL(content.url).host || content.url
+  } catch {
+    return content.url || "New web page"
+  }
 }
 
 let nextPanelId = 1
@@ -287,6 +323,16 @@ export function newTerminalTabId(): string {
 /** A new terminal tab starting in the vault folder `cwd` ("" is the root). */
 export function newTerminalTab(cwd = "", id = newTerminalTabId()): Tab {
   return { id, content: { type: "terminal", cwd } }
+}
+
+let nextWebPageId = 1
+
+/** A new web page tab showing `url` ("" for a blank one). */
+export function newWebPageTab(url = ""): Tab {
+  return {
+    id: `web:${nextWebPageId++}`,
+    content: { type: "web-page", url },
+  }
 }
 
 /** A fresh, empty panel. */
@@ -574,6 +620,42 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
         mapPanels(state, (panel) => {
           const tabs = panel.tabs.filter(
             (tab) => tab.content.type !== "terminal",
+          )
+          if (tabs.length === panel.tabs.length) return panel
+          const activeTabId = tabs.some((tab) => tab.id === panel.activeTabId)
+            ? panel.activeTabId
+            : tabs[0]?.id
+          return { ...panel, tabs, activeTabId }
+        }),
+      )
+    case "openWebPage":
+      return openMainTab(state, newWebPageTab(action.url), action.beside)
+    case "webPageChanged":
+      return mapPanels(state, (panel) => {
+        if (!panel.tabs.some((tab) => tab.id === action.tabId)) return panel
+        return {
+          ...panel,
+          tabs: panel.tabs.map((tab) =>
+            tab.id === action.tabId && tab.content.type === "web-page"
+              ? {
+                  ...tab,
+                  content: {
+                    ...tab.content,
+                    ...(action.url !== undefined ? { url: action.url } : {}),
+                    ...(action.title !== undefined
+                      ? { title: action.title }
+                      : {}),
+                  },
+                }
+              : tab,
+          ),
+        }
+      })
+    case "closeWebPages":
+      return pruneEmpty(
+        mapPanels(state, (panel) => {
+          const tabs = panel.tabs.filter(
+            (tab) => tab.content.type !== "web-page",
           )
           if (tabs.length === panel.tabs.length) return panel
           const activeTabId = tabs.some((tab) => tab.id === panel.activeTabId)

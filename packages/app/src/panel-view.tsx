@@ -89,6 +89,11 @@ export type PanelViewProps = {
    * `sandboxed-ui` plugin's frame.
    */
   renderPluginFile?: (tab: Tab) => ReactNode
+  /**
+   * Renders a web page tab (issue #101). Like a tool, a page stays mounted
+   * while another tab shows, so its page keeps its history and scroll.
+   */
+  renderWebPage?: (tab: Tab, active: boolean) => ReactNode
   /** How the PDF tab opens a document; pdf.js in a Worker when omitted. */
   pdfLoader?: PdfLoader
   /** The registered tools: they name the tool tabs and say which can have extras. */
@@ -118,6 +123,8 @@ export type PanelViewProps = {
    * one (#66).
    */
   onFollowLink: (target: string, chip: Element, beside: boolean) => void
+  /** Opens an `http(s)` link clicked in a note (issue #101); true when taken. */
+  onOpenWebLink?: (url: string, system: boolean) => boolean
   /** The empty panel's "New note" shortcut. */
   onNewNote: () => void
   /** The empty panel's "Switch vault" shortcut. */
@@ -155,6 +162,7 @@ export function PanelView({
   renderTerminal,
   documentView,
   renderPluginFile,
+  renderWebPage,
   pdfLoader,
   tools,
   focused,
@@ -168,6 +176,7 @@ export function PanelView({
   onDragTabEnd,
   onActivate,
   onFollowLink,
+  onOpenWebLink,
   onNewNote,
   onSwitchVault,
   onQuickOpen,
@@ -377,6 +386,7 @@ export function PanelView({
               theme={theme}
               saveRef={saveSlot}
               onFollowLink={onFollowLink}
+              onOpenWebLink={onOpenWebLink}
               linkPicker={linkPicker}
               linkDropHost={linkDropHost}
               doubleBracket={doubleBracket}
@@ -458,6 +468,19 @@ export function PanelView({
               {tab.content.type === "tool"
                 ? renderTool?.(tab, selected)
                 : renderTerminal?.(tab, selected)}
+            </div>
+          )
+        })}
+        {panel.tabs.map((tab) => {
+          if (tab.content.type !== "web-page") return null
+          const selected = tab.id === active?.id
+          return (
+            <div
+              key={tab.id}
+              hidden={!selected}
+              className={cn("h-full min-h-0", !selected && "hidden")}
+            >
+              {renderWebPage?.(tab, selected)}
             </div>
           )
         })}
