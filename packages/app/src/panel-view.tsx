@@ -141,6 +141,8 @@ export function PanelView({
   onFileSaved,
 }: PanelViewProps) {
   const active = panel.tabs.find((tab) => tab.id === panel.activeTabId)
+  const source =
+    active?.content.type === "plugin-file" && active.content.source === true
   const vertical = edge === "left" || edge === "right"
   const edgeName = edge ? `${edge[0].toUpperCase()}${edge.slice(1)}` : ""
   const label = edge
@@ -353,9 +355,7 @@ export function PanelView({
               read={(path) => readVaultText(client, path)}
               write={(path, text) => client.writeFile(path, text)}
               saveRef={saveSlot}
-              onSaved={(path, text) =>
-                onFileSaved?.(path, text, active.content.source === true)
-              }
+              onSaved={(path, text) => onFileSaved?.(path, text, source)}
             />
           ) : null
         ) : active ? null : (

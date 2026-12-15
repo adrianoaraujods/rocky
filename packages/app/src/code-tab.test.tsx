@@ -11,6 +11,10 @@ afterEach(() => {
 
 const file = { path: "src/main.rs", name: "main.rs" }
 
+type Read = (path: string) => Promise<string>
+type Write = (path: string, text: string) => Promise<void>
+type Saved = (path: string, text: string) => void
+
 function viewOf(container: HTMLElement): EditorView {
   const dom = container.querySelector<HTMLElement>(".cm-editor")
   const view = dom && EditorView.findFromDOM(dom)
@@ -24,9 +28,9 @@ function typeAtEnd(view: EditorView, text: string) {
 
 describe("CodeTab", () => {
   it("shows the file's text with syntax highlighting for its language", async () => {
-    const read = vi.fn().mockResolvedValue("fn main() {}\n")
+    const read = vi.fn<Read>().mockResolvedValue("fn main() {}\n")
     const { container } = render(
-      <CodeTab file={file} read={read} write={vi.fn()} />,
+      <CodeTab file={file} read={read} write={vi.fn<Write>()} />,
     )
 
     await waitFor(() =>
@@ -44,7 +48,7 @@ describe("CodeTab", () => {
       <CodeTab
         file={{ path: "todo.txt", name: "todo.txt" }}
         read={async () => "buy milk"}
-        write={vi.fn()}
+        write={vi.fn<Write>()}
       />,
     )
 
@@ -55,8 +59,8 @@ describe("CodeTab", () => {
   })
 
   it("saves the whole text once typing pauses and reports the save", async () => {
-    const write = vi.fn().mockResolvedValue(undefined)
-    const onSaved = vi.fn()
+    const write = vi.fn<Write>().mockResolvedValue(undefined)
+    const onSaved = vi.fn<Saved>()
     const { container } = render(
       <CodeTab
         file={file}
@@ -88,7 +92,7 @@ describe("CodeTab", () => {
   })
 
   it("saves pending edits when it closes", async () => {
-    const write = vi.fn().mockResolvedValue(undefined)
+    const write = vi.fn<Write>().mockResolvedValue(undefined)
     const view = render(
       <CodeTab file={file} read={async () => "a"} write={write} />,
     )
@@ -104,8 +108,8 @@ describe("CodeTab", () => {
 
   it("reloads the text when the file changed outside the tab, without saving it back", async () => {
     let disk = "one"
-    const write = vi.fn().mockResolvedValue(undefined)
-    const read = vi.fn(async () => disk)
+    const write = vi.fn<Write>().mockResolvedValue(undefined)
+    const read = vi.fn<Read>(async () => disk)
     const view = render(
       <CodeTab file={file} read={read} write={write} revision={0} />,
     )
@@ -135,7 +139,7 @@ describe("CodeTab", () => {
         read={async () => {
           throw new Error("main.rs is no longer in the vault.")
         }}
-        write={vi.fn()}
+        write={vi.fn<Write>()}
       />,
     )
 
