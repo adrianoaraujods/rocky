@@ -82,6 +82,7 @@ function fakeClient(initial: WorkspaceSettings = settings) {
     dependents: async () => [],
     writeNote: unused,
     writeFile: unused,
+    writeFileBytes: unused,
     readFile: unused,
     createNote: unused,
     createFile: unused,
