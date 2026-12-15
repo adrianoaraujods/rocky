@@ -34,7 +34,7 @@ async_test! {
         assert_eq!(vault.settings(), &Settings::default());
         assert!(vault.settings().ignore.is_empty());
         assert_eq!(vault.settings().note_name_collisions, NameCollisions::Warn);
-        assert_eq!(vault.settings().enabled_plugins, ["image"]);
+        assert_eq!(vault.settings().enabled_plugins, ["image", "code"]);
     }
 
     async fn enabled_plugins_are_read_per_vault() {
@@ -88,7 +88,7 @@ async_test! {
                 "linkTarget": "shortest",
                 "doubleBracket": false,
                 "snippets": [],
-                "enabledPlugins": ["image"],
+                "enabledPlugins": ["image", "code"],
                 "futureSetting": { "on": true },
             })
         );

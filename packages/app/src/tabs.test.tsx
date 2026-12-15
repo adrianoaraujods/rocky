@@ -128,6 +128,7 @@ function fakeClient(): Client {
     usedBy: unused,
     dependents: unused,
     readFile: unused,
+    writeFile: unused,
     renameRewrites: unused,
     moveRewrites: unused,
     applyLinkRewrites: unused,

@@ -117,6 +117,7 @@ function fakeClient(): Client {
     noteHeadings: unused,
     dependents: unused,
     readFile: unused,
+    writeFile: unused,
     dispose() {},
   }
 }

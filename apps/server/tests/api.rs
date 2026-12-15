@@ -370,6 +370,29 @@ async fn saved_notes_reach_the_vault_folder() {
 }
 
 #[tokio::test]
+async fn saved_files_reach_the_vault_folder_and_missing_ones_are_refused() {
+    let mut server = Server::signed_in(&[("main.rs", "fn main() {}\n")]).await;
+
+    let saved = server
+        .call(
+            "writeFile",
+            json!({ "path": "main.rs", "text": "fn main() { run() }\n" }),
+        )
+        .await;
+
+    assert_eq!(saved.status, StatusCode::OK);
+    assert_eq!(
+        std::fs::read_to_string(server.vault.path().join("main.rs")).unwrap(),
+        "fn main() { run() }\n"
+    );
+    let missing = server
+        .call("writeFile", json!({ "path": "gone.rs", "text": "x" }))
+        .await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+    assert!(!server.vault.path().join("gone.rs").exists());
+}
+
+#[tokio::test]
 async fn notes_and_folders_are_created_and_renamed() {
     let mut server = Server::signed_in(&[]).await;
 

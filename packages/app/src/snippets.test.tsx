@@ -106,6 +106,7 @@ function fakeClient(): { client: Client; saved: WorkspaceSettings[] } {
     usedBy: unused,
     dependents: unused,
     readFile: unused,
+    writeFile: unused,
     renameRewrites: unused,
     moveRewrites: unused,
     applyLinkRewrites: unused,

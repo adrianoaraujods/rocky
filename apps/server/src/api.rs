@@ -111,6 +111,7 @@ pub fn router(state: State) -> Router {
         .route("/vault/tree", post(tree))
         .route("/vault/readNote", post(read_note))
         .route("/vault/writeNote", post(write_note))
+        .route("/vault/writeFile", post(write_file))
         .route("/vault/createNote", post(create_note))
         .route("/vault/createFolder", post(create_folder))
         .route("/vault/resolveLink", post(resolve_link))
@@ -186,6 +187,16 @@ async fn write_note(Extract(state): Extract<State>, Json(args): Json<WriteNote>)
     let mut vault = state.vault.lock().await;
     vault
         .write_note(&VaultPath::new(&args.path)?, &args.text)
+        .await?;
+    Ok(Json(()))
+}
+
+/// Saves `text` as the existing file at `path` (issue #92): code and other
+/// text files, which `writeNote` refuses. Never creates the file.
+async fn write_file(Extract(state): Extract<State>, Json(args): Json<WriteNote>) -> Result<()> {
+    let mut vault = state.vault.lock().await;
+    vault
+        .write_file(&VaultPath::new(&args.path)?, args.text.as_bytes())
         .await?;
     Ok(Json(()))
 }

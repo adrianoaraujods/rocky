@@ -147,6 +147,7 @@ function fakeClient(): {
     backlinks: unused,
     usedBy: unused,
     readFile: unused,
+    writeFile: unused,
     renameRewrites: unused,
     moveRewrites: unused,
     applyLinkRewrites: unused,
