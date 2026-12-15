@@ -7,7 +7,7 @@ import {
   MinusIcon,
   PlusIcon,
 } from "lucide-react"
-import { useEffect, useRef, useState } from "react"
+import { type CSSProperties, useEffect, useRef, useState } from "react"
 
 import type { OpenedPluginFile } from "./layout.ts"
 import type { PdfDocument, PdfLoader } from "./pdf-document.ts"
@@ -23,9 +23,7 @@ function stepZoom(zoom: number, direction: 1 | -1): number {
   if (direction > 0) {
     return ZOOM_STEPS.find((step) => step > zoom + 0.001) ?? MAX_ZOOM
   }
-  return (
-    [...ZOOM_STEPS].reverse().find((step) => step < zoom - 0.001) ?? MIN_ZOOM
-  )
+  return ZOOM_STEPS.toReversed().find((step) => step < zoom - 0.001) ?? MIN_ZOOM
 }
 
 function clampPage(page: number, pageCount: number): number {
@@ -139,7 +137,13 @@ export function PdfTab({
     }
   }, [document, page, zoom])
 
-  // Ctrl + wheel (and a trackpad pinch) zooms; it needs a non-passive listener.
+  // Keys and Ctrl + wheel (a trackpad pinch too) work on the page area. They
+  // are native listeners: the wheel one must not be passive to stop the
+  // browser zooming the whole window.
+  const turn = useRef({ page, pageCount })
+  useEffect(() => {
+    turn.current = { page, pageCount }
+  }, [page, pageCount])
   useEffect(() => {
     const area = scroller.current
     if (!area || !document) return
@@ -148,8 +152,23 @@ export function PdfTab({
       event.preventDefault()
       setZoom((now) => stepZoom(now, event.deltaY < 0 ? 1 : -1))
     }
+    function onKey(event: KeyboardEvent) {
+      if (event.target !== area) return
+      const { page: now, pageCount: count } = turn.current
+      if (event.key === "PageDown" || event.key === "ArrowRight") {
+        event.preventDefault()
+        setPage(clampPage(now + 1, count))
+      } else if (event.key === "PageUp" || event.key === "ArrowLeft") {
+        event.preventDefault()
+        setPage(clampPage(now - 1, count))
+      }
+    }
     area.addEventListener("wheel", onWheel, { passive: false })
-    return () => area.removeEventListener("wheel", onWheel)
+    area.addEventListener("keydown", onKey)
+    return () => {
+      area.removeEventListener("wheel", onWheel)
+      area.removeEventListener("keydown", onKey)
+    }
   }, [document])
 
   function goTo(next: number) {
@@ -254,29 +273,22 @@ export function PdfTab({
         ref={scroller}
         role="document"
         aria-label={file.name}
+        // A scrolling area takes focus so the keyboard can turn its pages.
+        // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex
         tabIndex={0}
-        onKeyDown={(event) => {
-          if (event.target !== event.currentTarget) return
-          if (event.key === "PageDown" || event.key === "ArrowRight") {
-            event.preventDefault()
-            goTo(page + 1)
-          } else if (event.key === "PageUp" || event.key === "ArrowLeft") {
-            event.preventDefault()
-            goTo(page - 1)
-          }
-        }}
         className="bg-muted/40 min-h-0 flex-1 overflow-auto p-4 outline-none"
       >
         {document && (
           <div
             ref={pageHost}
-            className="pdf-page relative mx-auto bg-white shadow"
+            data-pdf-page
+            className="relative mx-auto h-(--pdf-page-height) w-(--pdf-page-width) bg-white shadow"
             style={
               pageSize
-                ? {
-                    width: pageSize.width * zoom,
-                    height: pageSize.height * zoom,
-                  }
+                ? ({
+                    "--pdf-page-width": `${pageSize.width * zoom}px`,
+                    "--pdf-page-height": `${pageSize.height * zoom}px`,
+                  } as CSSProperties)
                 : undefined
             }
           />
