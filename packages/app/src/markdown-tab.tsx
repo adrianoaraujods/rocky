@@ -1,10 +1,13 @@
 import { EditorView } from "@codemirror/view"
-import type {
-  Client,
-  NoteProperties,
-  Property,
-} from "@rocky/client"
-import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react"
+import type { Client, NoteProperties, Property } from "@rocky/client"
+import {
+  type RefObject,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react"
 
 import { CodeTab } from "./code-tab.tsx"
 import type { OpenedPluginFile } from "./layout.ts"
@@ -117,11 +120,11 @@ export function MarkdownTab({
       ...(linkPicker?.extensions ?? []),
       EditorView.domEventHandlers({
         focus: (_event, editor) => {
-          onViewRef.current?.(editor, file.path)
+          onView?.(editor, file.path)
         },
       }),
     ],
-    [linkPicker, file.path],
+    [linkPicker, file.path, onView],
   )
 
   const onText = useCallback(

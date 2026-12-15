@@ -226,8 +226,7 @@ export function createHttpClient(options: HttpClientOptions = {}): Client {
     readSettings: () => call("readSettings"),
     writeSettings: (settings) => call("writeSettings", settings),
     listSnippets: () => call("listSnippets"),
-    readProperties: (text, markdown) =>
-      call("readProperties", text, markdown),
+    readProperties: (text, markdown) => call("readProperties", text, markdown),
     writeProperties: (text, properties, markdown) =>
       call("writeProperties", text, properties, markdown),
     resolveLink: (from, target) => call("resolveLink", from, target),

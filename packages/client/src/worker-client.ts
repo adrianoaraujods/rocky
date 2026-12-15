@@ -63,8 +63,7 @@ export function createWorkerClient(port: Port): Client {
     readSettings: () => call("readSettings"),
     writeSettings: (settings) => call("writeSettings", settings),
     listSnippets: () => call("listSnippets"),
-    readProperties: (text, markdown) =>
-      call("readProperties", text, markdown),
+    readProperties: (text, markdown) => call("readProperties", text, markdown),
     writeProperties: (text, properties, markdown) =>
       call("writeProperties", text, properties, markdown),
     trash: (path) => call("trash", path),

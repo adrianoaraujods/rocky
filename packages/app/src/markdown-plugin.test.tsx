@@ -8,7 +8,14 @@ import type {
   VaultRef,
   WorkspaceSettings,
 } from "@rocky/client"
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react"
+import {
+  act,
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, describe, expect, it } from "vitest"
 
@@ -42,8 +49,11 @@ function fakeClient(current: WorkspaceSettings = settings) {
     "My Plan.md": "# My Plan\n",
   }
   const writes: { path: string; text: string }[] = []
-  const propertyWrites: { text: string; properties: Property[]; markdown?: boolean }[] =
-    []
+  const propertyWrites: {
+    text: string
+    properties: Property[]
+    markdown?: boolean
+  }[] = []
   const linkTargets: { from: string; path: string }[] = []
   const client: Client = {
     async openVault() {},
@@ -165,10 +175,13 @@ describe("Markdown notes in the app (ADR-0031)", () => {
     expect(screen.getByRole("tab", { name: "Ideas.md" })).toBeTruthy()
     await waitFor(async () => expect(await editorText()).toBe(NOTE))
     act(() => {
-      editorViews()[0].dispatch({ changes: { from: NOTE.length, insert: "more\n" } })
+      editorViews()[0].dispatch({
+        changes: { from: NOTE.length, insert: "more\n" },
+      })
     })
     await waitFor(
-      () => expect(writes).toEqual([{ path: "Ideas.md", text: `${NOTE}more\n` }]),
+      () =>
+        expect(writes).toEqual([{ path: "Ideas.md", text: `${NOTE}more\n` }]),
       { timeout: 2000 },
     )
   })
@@ -183,9 +196,9 @@ describe("Markdown notes in the app (ADR-0031)", () => {
 
     const panel = await screen.findByRole("region", { name: "Properties" })
     expect(panel.textContent).toContain("title")
-    expect((screen.getByDisplayValue("Big Ideas") as HTMLInputElement).value).toBe(
-      "Big Ideas",
-    )
+    expect(
+      (screen.getByDisplayValue("Big Ideas") as HTMLInputElement).value,
+    ).toBe("Big Ideas")
   })
 
   it("writes a property edit into the frontmatter, as Markdown", async () => {
@@ -224,13 +237,20 @@ describe("Markdown notes in the app (ADR-0031)", () => {
 
     await user.keyboard("{Control>}k{/Control}")
     const picker = await screen.findByRole("dialog", { name: "Link to a file" })
-    await user.click(await within(picker).findByRole("button", { name: /My Plan/ }))
+    await user.click(
+      await within(picker).findByRole("button", { name: /My Plan/ }),
+    )
 
-    await waitFor(() => expect(view.state.doc.toString()).toContain("[[My Plan|Ideas]]"))
+    await waitFor(() =>
+      expect(view.state.doc.toString()).toContain("[[My Plan|Ideas]]"),
+    )
     expect(linkTargets).toEqual([{ from: "Ideas.md", path: "My Plan.md" }])
-    await waitFor(() => expect(files["Ideas.md"]).toContain("[[My Plan|Ideas]]"), {
-      timeout: 2000,
-    })
+    await waitFor(
+      () => expect(files["Ideas.md"]).toContain("[[My Plan|Ideas]]"),
+      {
+        timeout: 2000,
+      },
+    )
   })
 
   it("Ctrl+K writes a Markdown link when the workspace setting asks for it", async () => {
@@ -246,7 +266,9 @@ describe("Markdown notes in the app (ADR-0031)", () => {
 
     await user.keyboard("{Control>}k{/Control}")
     const picker = await screen.findByRole("dialog", { name: "Link to a file" })
-    await user.click(await within(picker).findByRole("button", { name: /My Plan/ }))
+    await user.click(
+      await within(picker).findByRole("button", { name: /My Plan/ }),
+    )
 
     await waitFor(() =>
       expect(view.state.doc.toString()).toContain("[My Plan](My%20Plan)"),
@@ -254,7 +276,10 @@ describe("Markdown notes in the app (ADR-0031)", () => {
   })
 
   it("the Markdown plugin is a switch in the plugins tab and the link syntax a workspace setting", async () => {
-    const { client } = fakeClient({ ...settings, enabledPlugins: ["image", "code"] })
+    const { client } = fakeClient({
+      ...settings,
+      enabledPlugins: ["image", "code"],
+    })
     const saved: WorkspaceSettings[] = []
     const write = client.writeSettings
     client.writeSettings = async (next) => {
@@ -266,7 +291,9 @@ describe("Markdown notes in the app (ADR-0031)", () => {
     await openVault(user)
 
     await user.click(screen.getByRole("button", { name: "Workspace settings" }))
-    await user.click(await screen.findByLabelText("Markdown links, [text](Note.md)"))
+    await user.click(
+      await screen.findByLabelText("Markdown links, [text](Note.md)"),
+    )
     await user.click(await screen.findByRole("tab", { name: "Plugins" }))
     const toggle = screen.getByRole("switch", { name: "Markdown notes" })
     expect((toggle as HTMLInputElement).checked).toBe(false)

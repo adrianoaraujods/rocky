@@ -479,4 +479,3 @@ function useProperties(
 
   return { read, writeError, refresh, write }
 }
-

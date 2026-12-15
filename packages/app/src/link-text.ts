@@ -10,7 +10,8 @@ import { isMarkdownPath } from "./paths.ts"
 export function encodeMarkdownDestination(target: string): string {
   return target.replace(
     /[ %()<>[\]\\]/g,
-    (char) => `%${char.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")}`,
+    (char) =>
+      `%${char.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")}`,
   )
 }
 

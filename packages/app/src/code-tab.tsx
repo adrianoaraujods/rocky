@@ -180,11 +180,11 @@ export function CodeTab({
           ...(extraRef.current ?? []),
           EditorView.updateListener.of((update) => {
             if (!update.docChanged) return
-            const text = update.state.doc.toString()
+            const doc = update.state.doc.toString()
             if (!update.transactions.some((tr) => tr.annotation(external))) {
-              editRef.current(text)
+              editRef.current(doc)
             }
-            onTextRef.current?.(text)
+            onTextRef.current?.(doc)
           }),
         ]
         created = new EditorView({
