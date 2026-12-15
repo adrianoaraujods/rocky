@@ -3,9 +3,12 @@ import { createTauriSelectedFiles, type Invoke } from "./tauri.ts"
 
 describe("selected files", () => {
   it("passes only the selected handle and preserves binary bytes", async () => {
-    const invoke = vi.fn(async (command: string) => {
+    const invoke = vi.fn<
+      (command: string, args?: Record<string, unknown>) => Promise<unknown>
+    >(async (command: string) => {
       if (command === "pick_file") return { id: "7", name: "a.pdf" }
-      if (command === "read_selected_file") return new Uint8Array([0, 255]).buffer
+      if (command === "read_selected_file")
+        return new Uint8Array([0, 255]).buffer
     })
     const host = createTauriSelectedFiles(invoke as Invoke)
     expect(await host.pick()).toEqual({ id: "7", name: "a.pdf" })

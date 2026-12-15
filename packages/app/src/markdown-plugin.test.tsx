@@ -1,6 +1,7 @@
 import { EditorView } from "@codemirror/view"
 import type {
   Client,
+  SelectedFilesHost,
   NoteProperties,
   Property,
   Trash,
@@ -17,7 +18,7 @@ import {
   within,
 } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { App } from "./index.ts"
 
@@ -350,5 +351,131 @@ describe("Markdown notes in the app (ADR-0031)", () => {
 
     await waitFor(() => expect(calls.at(-1)).toBe("tree"))
     expect(calls.indexOf("write")).toBeLessThan(calls.lastIndexOf("tree"))
+  })
+})
+
+async function selectFile(user: ReturnType<typeof userEvent.setup>) {
+  await user.keyboard("{Control>}p{/Control}")
+  const palette = await screen.findByRole("dialog", {
+    name: "Command palette",
+  })
+  await user.click(within(palette).getByRole("button", { name: "Open file…" }))
+}
+
+describe("selected files", () => {
+  it("opens selected Markdown with live preview and saves to its handle", async () => {
+    const { client } = fakeClient()
+    const selected = {
+      pick: vi.fn<SelectedFilesHost["pick"]>(async () => ({
+        id: "handle",
+        name: "Outside.md",
+      })),
+      open: vi.fn<SelectedFilesHost["open"]>(async () => {}),
+      read: vi.fn<SelectedFilesHost["read"]>(async () =>
+        new TextEncoder().encode("# Outside heading\n"),
+      ),
+      write: vi.fn<SelectedFilesHost["write"]>(
+        async (_id: string, _bytes: Uint8Array) => {},
+      ),
+    }
+    const user = userEvent.setup()
+    render(<App client={client} pickVault={picks()} selectedFiles={selected} />)
+    await openVault(user)
+    await selectFile(user)
+    expect(
+      await screen.findByRole("tab", { name: "Outside.md (outside vault)" }),
+    ).toBeTruthy()
+    await waitFor(async () =>
+      expect(await editorText()).toBe("# Outside heading\n"),
+    )
+    await waitFor(() =>
+      expect(document.querySelector(".cm-editor")?.textContent).toContain(
+        "Outside heading",
+      ),
+    )
+    act(() =>
+      editorViews()[0].dispatch({ changes: { from: 18, insert: "more" } }),
+    )
+    await waitFor(
+      () =>
+        expect(selected.write).toHaveBeenCalledWith(
+          "handle",
+          new TextEncoder().encode("# Outside heading\nmore"),
+        ),
+      { timeout: 2000 },
+    )
+    expect(selected.open).not.toHaveBeenCalled()
+  })
+
+  it("opens unrecognized files in the system app", async () => {
+    const { client } = fakeClient()
+    const selected = {
+      pick: vi.fn<SelectedFilesHost["pick"]>(async () => ({
+        id: "unknown",
+        name: "file.xyzunknown",
+      })),
+      open: vi.fn<SelectedFilesHost["open"]>(async (_id: string) => {}),
+      read: vi.fn<SelectedFilesHost["read"]>(async () => new Uint8Array()),
+      write: vi.fn<SelectedFilesHost["write"]>(async () => {}),
+    }
+    const user = userEvent.setup()
+    render(<App client={client} pickVault={picks()} selectedFiles={selected} />)
+    await openVault(user)
+    await selectFile(user)
+    await waitFor(() => expect(selected.open).toHaveBeenCalledWith("unknown"))
+    expect(selected.read).not.toHaveBeenCalled()
+  })
+
+  it("opens selected code in an editor and saves through the selected host", async () => {
+    const { client } = fakeClient()
+    const selected = {
+      pick: vi.fn<SelectedFilesHost["pick"]>(async () => ({
+        id: "code-handle",
+        name: "script.js",
+      })),
+      open: vi.fn<SelectedFilesHost["open"]>(async () => {}),
+      read: vi.fn<SelectedFilesHost["read"]>(async () =>
+        new TextEncoder().encode("const x = 1"),
+      ),
+      write: vi.fn<SelectedFilesHost["write"]>(
+        async (_id: string, _bytes: Uint8Array) => {},
+      ),
+    }
+    const user = userEvent.setup()
+    render(<App client={client} pickVault={picks()} selectedFiles={selected} />)
+    await openVault(user)
+    await selectFile(user)
+    expect(
+      await screen.findByRole("tab", { name: "script.js (outside vault)" }),
+    ).toBeTruthy()
+    await waitFor(async () => expect(await editorText()).toBe("const x = 1"))
+    act(() => editorViews()[0].dispatch({ changes: { from: 11, insert: ";" } }))
+    await waitFor(
+      () =>
+        expect(selected.write).toHaveBeenCalledWith(
+          "code-handle",
+          new TextEncoder().encode("const x = 1;"),
+        ),
+      { timeout: 2000 },
+    )
+  })
+
+  it("does not offer the selected-file command without platform support", async () => {
+    const { client } = fakeClient()
+    const user = userEvent.setup()
+    render(<App client={client} pickVault={picks()} />)
+    await openVault(user)
+    await user.keyboard("{Control>}p{/Control}")
+    const palette = await screen.findByRole("dialog", {
+      name: "Command palette",
+    })
+    const command = within(palette).queryByRole("button", {
+      name: "Open file…",
+    })
+    expect(
+      command === null ||
+        command.hasAttribute("disabled") ||
+        command.getAttribute("aria-disabled") === "true",
+    ).toBe(true)
   })
 })
