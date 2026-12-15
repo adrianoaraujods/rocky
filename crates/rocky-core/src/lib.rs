@@ -38,6 +38,7 @@ mod markdown;
 mod memory;
 mod name;
 mod path;
+mod plugins;
 mod properties;
 mod search;
 mod settings;
@@ -58,6 +59,7 @@ pub use markdown::{extract_markdown_headings, extract_markdown_links, match_mark
 pub use memory::MemoryStorage;
 pub use name::NameProblem;
 pub use path::VaultPath;
+pub use plugins::PluginFolder;
 pub use properties::{
     HeaderFormat, NoteHeader, Properties, PropertiesError, RESERVED_PROPERTIES, Value, is_reserved,
 };

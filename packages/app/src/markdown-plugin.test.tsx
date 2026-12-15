@@ -76,6 +76,12 @@ function fakeClient(current: WorkspaceSettings = settings) {
       const text = files[path]
       return text === undefined ? null : new TextEncoder().encode(text)
     },
+    async listPlugins() {
+      return []
+    },
+    async readPluginFile() {
+      return null
+    },
     async writeFile(path, text) {
       files[path] = text
       writes.push({ path, text })

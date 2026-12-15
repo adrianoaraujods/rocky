@@ -148,6 +148,26 @@ impl<S: Storage> Vault<S> {
         crate::snippets::list(&self.storage).await
     }
 
+    /// The folders in `.rocky/plugins/`, sorted by name (issue #91): empty
+    /// until the vault allows third-party plugins.
+    pub async fn list_plugins(&self) -> Result<Vec<crate::PluginFolder>> {
+        if !self.settings.allow_third_party_plugins {
+            return Ok(Vec::new());
+        }
+        crate::plugins::list(&self.storage).await
+    }
+
+    /// The text of the file at `path` inside the folder of third-party plugin
+    /// `id` (issue #91); `None` when there is none, and always `None` until the
+    /// vault allows third-party plugins. Fails with `InvalidPath` when `id` or
+    /// `path` would leave the plugin's folder.
+    pub async fn read_plugin_file(&self, id: &str, path: &str) -> Result<Option<String>> {
+        if !self.settings.allow_third_party_plugins {
+            return Ok(None);
+        }
+        crate::plugins::read_file(&self.storage, id, path).await
+    }
+
     /// Saves `settings` as the workspace settings in `.rocky/settings.json`
     /// and applies them: changed ignore patterns rebuild the index.
     pub async fn write_settings(&mut self, settings: Settings) -> Result<()> {

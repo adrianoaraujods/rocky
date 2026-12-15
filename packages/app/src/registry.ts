@@ -51,7 +51,8 @@ export function shortcutLabel(key: string): string {
 /**
  * Registers the contributions of the plugins that are on in a vault whose
  * `enabledPlugins` setting is `enabledPlugins`. The core plugin is always on;
- * a plugin that targets another plugin API version contributes nothing. When
+ * a plugin that targets another plugin API version, or the unbuilt
+ * `trusted-worker` tier, contributes nothing. When
  * two contributions clash (same tool id, command id, setting key or key
  * combination) the first registered wins, so Rocky's own are never shadowed.
  */
@@ -62,6 +63,7 @@ export function buildRegistry(
   const active = plugins.filter(
     (plugin) =>
       plugin.apiVersion === PLUGIN_API_VERSION &&
+      plugin.tier !== "trusted-worker" &&
       (plugin.id === CORE_PLUGIN_ID ||
         pluginEnabled(enabledPlugins, plugin.id)),
   )

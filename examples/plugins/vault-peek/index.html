@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Vault peek</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <h1>Vault peek</h1>
+    <!-- Not a form: a frame may not submit forms. -->
+    <div>
+      <label>Vault file <input id="path" value="notes.txt" /></label>
+      <button id="read" type="button">Read</button>
+    </div>
+    <pre id="result" aria-live="polite"></pre>
+    <button id="probe" type="button">Probe isolation</button>
+    <pre id="probe-result" aria-live="polite"></pre>
+    <script src="app.js"></script>
+  </body>
+</html>

@@ -364,12 +364,10 @@ export function useVaultSidebar({
 
   /** Opens a non-note file in its enabled plugin view or system application. */
   async function openFile(node: TreeNode) {
-    const documentType = documentTypeAt(plugins, node.path)
-    if (
-      documentType &&
-      pluginEnabled(vaultSettings?.enabledPlugins, documentType.pluginId) &&
-      onOpenPluginFile
-    ) {
+    const documentType = documentTypeAt(plugins, node.path, (id) =>
+      pluginEnabled(vaultSettings?.enabledPlugins, id),
+    )
+    if (documentType && onOpenPluginFile) {
       onOpenPluginFile(
         { path: node.path, name: node.name },
         documentType.pluginId,

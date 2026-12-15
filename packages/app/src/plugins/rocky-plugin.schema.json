@@ -44,12 +44,17 @@
     "tier": {
       "enum": ["data", "declarative", "sandboxed-ui", "trusted-worker"]
     },
+    "entry": {
+      "description": "The page a sandboxed-ui plugin shows in its frame, relative to its folder (index.html when absent).",
+      "type": "string",
+      "pattern": "^(?!/)(?!.*\\\\)(?!.*(^|/)\\.{0,2}(/|$))[^/]+(/[^/]+)*$"
+    },
     "permissions": {
       "type": "array",
       "uniqueItems": true,
       "items": {
         "type": "string",
-        "pattern": "^(vault:(read|write)|network:.+|clipboard|open-external)$"
+        "pattern": "^(vault:(read|write)|network:(\\*\\.)?[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]{1,5})?(,(\\*\\.)?[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]{1,5})?)*|clipboard|open-external)$"
       }
     },
     "contributes": {

@@ -60,6 +60,12 @@ function fakeClient(initial: WorkspaceSettings) {
     async writeNote(path, text) {
       files[path] = text
     },
+    async listPlugins() {
+      return []
+    },
+    async readPluginFile() {
+      return null
+    },
     async writeFile(path, text) {
       files[path] = text
     },

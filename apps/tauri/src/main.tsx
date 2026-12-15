@@ -4,6 +4,7 @@ import { App, vaultFileReader } from "@rocky/app"
 import { createTauriClient, pickFolderVault } from "@rocky/client/tauri"
 import { createPackageReader } from "@rocky/engine"
 import { browserPackageCache, createWebEngine } from "@rocky/engine/web"
+import { invoke } from "@tauri-apps/api/core"
 import { StrictMode } from "react"
 import { createRoot } from "react-dom/client"
 
@@ -55,6 +56,10 @@ createRoot(root).render(
       client={client}
       pickVault={pickFolderVault}
       vaultFiles={vaultFiles}
+      platform={/android/i.test(navigator.userAgent) ? "android" : "desktop"}
+      // `open-external` plugins open links in the system browser through the
+      // opener plugin, whose default permission allows web and mailto links.
+      openExternal={(url) => invoke("plugin:opener|open_url", { url })}
     />
   </StrictMode>,
 )
