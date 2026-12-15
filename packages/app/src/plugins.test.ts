@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest"
 
 import {
   BUILT_IN_PLUGINS,
+  DEFAULT_ENABLED_PLUGINS,
   documentTypeAt,
   parsePluginManifest,
+  pluginAvailability,
   pluginEnabled,
   validatePluginManifest,
 } from "./plugins.ts"
@@ -19,6 +21,7 @@ describe("plugin manifests (ADR-0029)", () => {
       "markdown",
       "excalidraw",
       "spreadsheet",
+      "web-page",
     ])
     expect(imageManifest.id).toBe("image")
     expect(imageManifest.tier).toBe("declarative")
@@ -301,5 +304,26 @@ describe("the Markdown plugin (ADR-0031)", () => {
   it("matches the extension the vault core registers for the Markdown type", () => {
     const markdown = BUILT_IN_PLUGINS.find((plugin) => plugin.id === "markdown")
     expect(markdown?.contributes.documentTypes[0]?.extensions).toEqual([".md"])
+  })
+})
+
+describe("the web page plugin's manifest (issue #101)", () => {
+  const manifest = BUILT_IN_PLUGINS.find((plugin) => plugin.id === "web-page")
+
+  it("runs on the desktop only, and is off by default", () => {
+    expect(manifest?.platforms).toEqual(["desktop"])
+    expect(pluginAvailability(manifest!, "desktop")).toEqual({ ok: true })
+    expect(pluginAvailability(manifest!, "web").ok).toBe(false)
+    expect(pluginAvailability(manifest!, "android").ok).toBe(false)
+    expect(DEFAULT_ENABLED_PLUGINS).not.toContain("web-page")
+  })
+
+  it("asks only to open links in the system browser, and contributes a command", () => {
+    expect(manifest?.tier).toBe("declarative")
+    expect(manifest?.permissions).toEqual(["open-external"])
+    expect(manifest?.contributes.documentTypes).toEqual([])
+    expect(manifest?.contributes.commands?.map((c) => c.runs)).toEqual([
+      "open-web-page",
+    ])
   })
 })

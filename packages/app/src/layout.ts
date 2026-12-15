@@ -73,8 +73,25 @@ export interface ToolContent {
   root?: string
 }
 
+/**
+ * A web page open in a tab (issue #101, desktop only): the shell shows it in
+ * a child webview that follows the tab's panel. Not a document type: nothing
+ * in the vault backs it.
+ */
+export interface WebPageContent {
+  type: "web-page"
+  /** The address the page shows, kept as it navigates; "" for a blank tab. */
+  url: string
+  /** The page's own title, once it has one. */
+  title?: string
+}
+
 /** What a tab shows. */
-export type TabContent = NoteContent | PluginFileContent | ToolContent
+export type TabContent =
+  | NoteContent
+  | PluginFileContent
+  | ToolContent
+  | WebPageContent
 
 /** One open item in a panel. */
 export interface Tab {
@@ -136,6 +153,17 @@ export type LayoutAction =
       beside?: boolean
     }
   | { type: "reloadPluginFile"; path: string }
+  | {
+      type: "openWebPage"
+      /** The address to show; a blank tab with an empty address bar if absent. */
+      url?: string
+      /** Open it in a fresh panel beside the focused one, as for a file. */
+      beside?: boolean
+    }
+  /** A web page navigated: its tab keeps the new address and title. */
+  | { type: "webPageChanged"; tabId: string; url?: string; title?: string }
+  /** Closes every web page tab, for a plugin that is off or unavailable. */
+  | { type: "closeWebPages" }
   | { type: "activateTab"; panelId: string; tabId: string }
   | { type: "focusPanel"; panelId: string }
   | { type: "closeTab"; tabId: string }
@@ -237,13 +265,33 @@ export function tabTitle(
     return content.note.name || SAMPLE_TAB_TITLE
   }
   if (content.type === "plugin-file") return content.file.name
+  if (content.type === "web-page") return webPageTitle(content)
   return (
     tools.find((tool) => tool.id === content.toolId)?.name ?? content.toolId
   )
 }
 
+/** A web page tab's title: the page's own, else its host, else a blank tab's. */
+function webPageTitle(content: WebPageContent): string {
+  if (content.title) return content.title
+  try {
+    return new URL(content.url).host || content.url
+  } catch {
+    return content.url || "New web page"
+  }
+}
+
 let nextPanelId = 1
 let nextToolInstanceId = 1
+let nextWebPageId = 1
+
+/** A new web page tab showing `url` ("" for a blank one). */
+export function newWebPageTab(url = ""): Tab {
+  return {
+    id: `web:${nextWebPageId++}`,
+    content: { type: "web-page", url },
+  }
+}
 
 /** A fresh, empty panel. */
 export function newPanel(): Panel {
@@ -518,6 +566,42 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
           },
         },
         action.beside,
+      )
+    case "openWebPage":
+      return openMainTab(state, newWebPageTab(action.url), action.beside)
+    case "webPageChanged":
+      return mapPanels(state, (panel) => {
+        if (!panel.tabs.some((tab) => tab.id === action.tabId)) return panel
+        return {
+          ...panel,
+          tabs: panel.tabs.map((tab) =>
+            tab.id === action.tabId && tab.content.type === "web-page"
+              ? {
+                  ...tab,
+                  content: {
+                    ...tab.content,
+                    ...(action.url !== undefined ? { url: action.url } : {}),
+                    ...(action.title !== undefined
+                      ? { title: action.title }
+                      : {}),
+                  },
+                }
+              : tab,
+          ),
+        }
+      })
+    case "closeWebPages":
+      return pruneEmpty(
+        mapPanels(state, (panel) => {
+          const tabs = panel.tabs.filter(
+            (tab) => tab.content.type !== "web-page",
+          )
+          if (tabs.length === panel.tabs.length) return panel
+          const activeTabId = tabs.some((tab) => tab.id === panel.activeTabId)
+            ? panel.activeTabId
+            : tabs[0]?.id
+          return { ...panel, tabs, activeTabId }
+        }),
       )
     case "activateTab": {
       const holder = panelHolder(state, action.panelId)

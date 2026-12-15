@@ -58,6 +58,7 @@ function label(tab: Tab): string {
   if (content.type === "plugin-file") {
     return `file:${content.file.path}${content.source ? " (source)" : ""}`
   }
+  if (content.type === "web-page") return `web:${content.url}`
   const extra = content.permanent ? "" : "+"
   return `tool:${content.toolId}${extra}${content.query ?? ""}${content.root ? `@${content.root}` : ""}`
 }
@@ -497,5 +498,64 @@ describe("the paths of a vault's tree", () => {
       files: new Set(["Work/pic.png"]),
       folders: new Set(["Work"]),
     })
+  })
+})
+
+describe("web page tabs in the saved layout (issue #101)", () => {
+  function withPages(): LayoutState {
+    let state = open(initialLayout(), "A.typ")
+    state = layout(state, {
+      type: "openWebPage",
+      url: "https://example.com/docs",
+    })
+    return layout(state, { type: "openWebPage" })
+  }
+
+  it("keeps each page's address, and the tab showing", () => {
+    const restored = restoreLayout(
+      serializeLayout(withPages()),
+      context(["A.typ"], [], ["web-page"]),
+    )
+
+    expect(outline(restored).main).toEqual([
+      {
+        tabs: ["A.typ", "web:https://example.com/docs", "web:"],
+        active: "web:",
+      },
+    ])
+  })
+
+  it("drops them when the plugin is off", () => {
+    const restored = restoreLayout(
+      serializeLayout(withPages()),
+      context(["A.typ"], [], []),
+    )
+
+    expect(outline(restored).main).toEqual([
+      { tabs: ["A.typ"], active: "A.typ" },
+    ])
+  })
+
+  it("drops a saved address that is not an http(s) one", () => {
+    const text = JSON.stringify({
+      version: 1,
+      main: {
+        panels: [
+          {
+            tabs: [
+              { type: "web-page", url: "file:///etc/passwd" },
+              { type: "web-page", url: "javascript:alert(1)" },
+              { type: "web-page", url: 3 },
+              { type: "web-page", url: "https://ok.example/" },
+            ],
+          },
+        ],
+      },
+      sidebars: {},
+    })
+
+    const restored = restoreLayout(text, context([], [], ["web-page"]))
+
+    expect(outline(restored).main[0].tabs).toEqual(["web:https://ok.example/"])
   })
 })

@@ -5,6 +5,7 @@ import {
   layoutPanels,
   newExtraToolTab,
   newPanel,
+  newWebPageTab,
   permanentToolTab,
   pluginFileTabId,
   SIDEBAR_EDGES,
@@ -16,6 +17,8 @@ import {
   type ToolId,
 } from "./layout.ts"
 import { noteNameOf } from "./paths.ts"
+import { WEB_PAGE_PLUGIN_ID } from "./plugins.ts"
+import { isWebUrl } from "./web-address.ts"
 import type { OpenedNote } from "./vault-sidebar.tsx"
 
 /**
@@ -49,6 +52,7 @@ type SavedTab =
       query?: string
       root?: string
     }
+  | { type: "web-page"; url: string }
 
 type SavedPanel = {
   tabs: SavedTab[]
@@ -112,6 +116,8 @@ function savedTab(tab: Tab): SavedTab | undefined {
         ...(content.query ? { query: content.query } : {}),
         ...(content.root ? { root: content.root } : {}),
       }
+    case "web-page":
+      return { type: "web-page", url: content.url }
   }
 }
 
@@ -199,6 +205,13 @@ function readTab(value: unknown): SavedTab | undefined {
       ...(typeof value.query === "string" ? { query: value.query } : {}),
       ...(typeof value.root === "string" ? { root: value.root } : {}),
     }
+  }
+  // A page address is kept only when it is a web one: the file is the
+  // vault's, so it could name anything.
+  if (value.type === "web-page" && typeof value.url === "string") {
+    return isWebUrl(value.url) || value.url === ""
+      ? { type: "web-page", url: value.url }
+      : undefined
   }
   // A tab type this version does not know is dropped, not an error.
   return undefined
@@ -380,6 +393,10 @@ function restoreTab(
         },
       }
     }
+    case "web-page":
+      return context.pluginEnabled(WEB_PAGE_PLUGIN_ID)
+        ? newWebPageTab(tab.url)
+        : undefined
     case "tool": {
       // A tool whose plugin is off (or gone) loses its tabs.
       const tool = context.tools.find(

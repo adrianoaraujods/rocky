@@ -5,6 +5,7 @@ import imageManifest from "./plugins/image/rocky-plugin.json"
 import markdownManifest from "./plugins/markdown/rocky-plugin.json"
 import pdfManifest from "./plugins/pdf/rocky-plugin.json"
 import spreadsheetManifest from "./plugins/spreadsheet/rocky-plugin.json"
+import webPageManifest from "./plugins/web-page/rocky-plugin.json"
 
 /** The plugin API version this version of Rocky implements. */
 export const PLUGIN_API_VERSION = 1
@@ -14,6 +15,9 @@ export const PLUGIN_API_VERSION = 1
  * vault has. It is always on and is not listed among the switchable plugins.
  */
 export const CORE_PLUGIN_ID = "core"
+
+/** The built-in plugin whose tabs show web pages (issue #101, desktop only). */
+export const WEB_PAGE_PLUGIN_ID = "web-page"
 
 /** Plugins enabled when a vault has no `enabledPlugins` setting yet. */
 export const DEFAULT_ENABLED_PLUGINS = ["image", "code", "pdf"] as const
@@ -590,6 +594,7 @@ export const BUILT_IN_PLUGINS: readonly PluginManifest[] = [
   validatePluginManifest(markdownManifest),
   validatePluginManifest(excalidrawManifest),
   validatePluginManifest(spreadsheetManifest),
+  validatePluginManifest(webPageManifest),
 ]
 
 /** Whether a plugin is on in this vault, including the default for old settings. */
