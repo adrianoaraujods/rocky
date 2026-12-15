@@ -2,6 +2,7 @@ import { BookmarksPanel } from "./bookmarks-panel.tsx"
 import { EditorView } from "@codemirror/view"
 import {
   type Client,
+  type SelectedFilesHost,
   ClientError,
   type Heading,
   type Snippet,
@@ -41,6 +42,10 @@ import {
 } from "react"
 
 import { BacklinksPanel } from "./backlinks-panel.tsx"
+import { CodeTab } from "./code-tab.tsx"
+import { ImageTab } from "./image-tab.tsx"
+import { PdfTab } from "./pdf-tab.tsx"
+import { documentTypeAt } from "./plugins.ts"
 import { CommandDialog, type CommandDialogEntry } from "./command-dialog.tsx"
 import { openDependents } from "./dependents.ts"
 import { TocPanel } from "./toc-panel.tsx"
@@ -133,7 +138,7 @@ export type AppProps = {
    * Asks the user for a vault to open, such as the desktop's folder dialog;
    * undefined when they cancel. Without one, the browser vault is offered.
    */
-  pickFileInSystemApp?: () => Promise<void>
+  selectedFiles?: SelectedFilesHost
   pickVault?: () => Promise<VaultRef | undefined>
   /** What the button that calls `pickVault` says; "Open folder…" by default. */
   pickVaultLabel?: string
@@ -222,7 +227,7 @@ export function App({
   engine,
   client,
   pickVault,
-  pickFileInSystemApp,
+  selectedFiles,
   pickVaultLabel,
   offerBrowserVault,
   vaultFiles,
@@ -1019,7 +1024,7 @@ export function App({
     const focusedFile =
       focusedTab?.content.type === "note" && focusedTab.id !== SAMPLE_TAB_ID
         ? focusedTab.content.note.path
-        : focusedTab?.content.type === "plugin-file"
+        : focusedTab?.content.type === "plugin-file" && !focusedTab.content.file.outside
           ? focusedTab.content.file.path
           : undefined
     const folder = focusedFile?.includes("/")
@@ -1336,7 +1341,7 @@ export function App({
       case "switch-vault":
         return { disabled: !client }
       case "open-file-in-system-app":
-        return pickFileInSystemApp ? {} : undefined
+        return selectedFiles ? {} : undefined
       case "open-web-page":
         return webPagesOn ? {} : undefined
       case "save-web-page-shortcut":
@@ -1417,9 +1422,19 @@ export function App({
     }
     switch (runs) {
       case "open-file-in-system-app":
-        void pickFileInSystemApp?.().catch((cause) =>
-          setNotice(`File could not be opened: ${String(cause)}`),
-        )
+        void (async () => {
+          if (!selectedFiles) return
+          const file = await selectedFiles.pick()
+          if (!file) return
+          const type = documentTypeAt(plugins, file.name, (id) =>
+            pluginEnabled(settings?.enabledPlugins, id),
+          )
+          if (!type || !["code", "markdown", "image", "pdf"].includes(type.view)) {
+            await selectedFiles.open(file.id)
+            return
+          }
+          await openPluginFile({ path: file.id, name: file.name, outside: true }, type.pluginId, type.id)
+        })().catch((cause) => setNotice(`File could not be opened: ${String(cause)}`))
         break
       case "quick-open":
         showQuickOpen()
@@ -1633,9 +1648,29 @@ export function App({
 
   /** Renders a main-zone or sidebar panel with the same editing and DnD wiring. */
   /** A file tab whose document type shows a plugin's frame. */
-  function renderPluginFile(tab: Tab) {
-    if (!client || tab.content.type !== "plugin-file") return null
+  function renderPluginFile(tab: Tab, panelId: string) {
+    if (tab.content.type !== "plugin-file") return null
     const { pluginId, documentType, file } = tab.content
+    if (file.outside && selectedFiles) {
+      const view = plugins
+        .find((p) => p.id === pluginId)?.contributes.documentTypes.find(
+          (t) => t.id === documentType,
+        )?.view
+      if (view === "image")
+        return <ImageTab key={tab.id} file={file} readFile={selectedFiles.read} />
+      if (view === "pdf")
+        return <PdfTab key={tab.id} file={file} readFile={selectedFiles.read} load={pdfLoader} />
+      return (
+        <CodeTab
+          key={tab.id}
+          file={file}
+          saveRef={saveSlot(panelId)}
+          read={async (id) => new TextDecoder().decode(await selectedFiles.read(id))}
+          write={(id, text) => selectedFiles.write(id, new TextEncoder().encode(text))}
+        />
+      )
+    }
+    if (!client) return null
     const plugin = plugins.find((candidate) => candidate.id === pluginId)
     const view = plugin?.contributes.documentTypes.find(
       (candidate) => candidate.id === documentType,
@@ -1715,7 +1750,7 @@ export function App({
         edge={edge}
         renderTool={renderTool}
         renderTerminal={renderTerminal}
-        renderPluginFile={renderPluginFile}
+        renderPluginFile={(tab) => renderPluginFile(tab, panel.id)}
         renderWebPage={renderWebPage}
         pdfLoader={pdfLoader}
         documentView={(pluginId, documentType) =>

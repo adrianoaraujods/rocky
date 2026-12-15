@@ -45,7 +45,7 @@ export interface NoteContent {
 }
 
 /** A file opened through a plugin's document-type contribution. */
-export type OpenedPluginFile = { path: string; name: string }
+export type OpenedPluginFile = { path: string; name: string; outside?: boolean }
 
 /** A plugin-contributed document open in a tab. */
 export interface PluginFileContent {
@@ -269,6 +269,7 @@ export function notePathOf(tab: Tab): string | undefined {
   if (tab.content.type === "note") return tab.content.note.path
   if (
     tab.content.type === "plugin-file" &&
+    !tab.content.file.outside &&
     tab.content.documentType === "markdown" &&
     tab.content.source !== true
   ) {
@@ -286,7 +287,7 @@ export function tabTitle(
   if (content.type === "note") {
     return content.note.name || SAMPLE_TAB_TITLE
   }
-  if (content.type === "plugin-file") return content.file.name
+  if (content.type === "plugin-file") return content.file.outside ? `${content.file.name} (outside vault)` : content.file.name
   if (content.type === "terminal") {
     const folder = content.cwd.slice(content.cwd.lastIndexOf("/") + 1)
     return folder ? `Terminal: ${folder}` : "Terminal"
@@ -598,7 +599,7 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
       return openMainTab(
         state,
         {
-          id: pluginFileTabId(action.file.path, action.source),
+          id: action.file.outside ? `selected:${action.file.path}` : pluginFileTabId(action.file.path, action.source),
           content: {
             type: "plugin-file",
             pluginId: action.pluginId,
