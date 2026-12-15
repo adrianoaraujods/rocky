@@ -918,6 +918,8 @@ export function App({
     switch (runs) {
       case "quick-open":
       case "new-note":
+      case "new-typst-note":
+      case "new-markdown-note":
       case "new-folder":
       case "insert-link":
       case "workspace-settings":
@@ -997,6 +999,14 @@ export function App({
       case "new-note":
         showTool("files")
         sidebarActions.current?.newNote()
+        break
+      case "new-typst-note":
+        showTool("files")
+        sidebarActions.current?.newNote("typst")
+        break
+      case "new-markdown-note":
+        showTool("files")
+        sidebarActions.current?.newNote("markdown")
         break
       case "new-folder":
         showTool("files")

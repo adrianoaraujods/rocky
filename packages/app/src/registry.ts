@@ -106,6 +106,20 @@ export function buildRegistry(
     }
     for (const setting of contributes.settings ?? []) {
       if (settings.some((existing) => existing.key === setting.key)) continue
+      if (setting.type === "choice") {
+        // An option can need another plugin; a choice left with one option
+        // is no choice, and is not shown.
+        const options = setting.options.filter(
+          (option) =>
+            !option.requires ||
+            active.some((candidate) => candidate.id === option.requires),
+        )
+        if (options.length < 2 && options.length < setting.options.length) {
+          continue
+        }
+        settings.push({ ...setting, options, pluginId: plugin.id })
+        continue
+      }
       settings.push({ ...setting, pluginId: plugin.id })
     }
     for (const binding of contributes.keybindings ?? []) {
