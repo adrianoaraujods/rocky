@@ -563,7 +563,7 @@ mod link_targets {
     }
 
     const WIKI: &str = r#"{ "enabledPlugins": ["markdown"] }"#;
-    const MARKDOWN: &str = r#"{ "enabledPlugins": ["markdown"], "markdownLinks": "markdown" }"#;
+    const MARKDOWN: &str = r#"{ "enabledPlugins": ["markdown"], "markdown.links": "markdown" }"#;
     const FILES: &[(&str, &str)] = &[
         ("From.md", ""),
         ("Notes/Plan.md", ""),
@@ -607,7 +607,7 @@ mod link_targets {
 
         async fn the_vault_root_and_relative_styles_apply_to_both_syntaxes() {
             let root = r#"{ "enabledPlugins": ["markdown"], "linkTarget": "vault-root" }"#;
-            let relative = r#"{ "enabledPlugins": ["markdown"], "linkTarget": "relative", "markdownLinks": "markdown" }"#;
+            let relative = r#"{ "enabledPlugins": ["markdown"], "linkTarget": "relative", "markdown.links": "markdown" }"#;
             assert_eq!(targets(root, "From.md", &["Notes/Plan.md", "Paper.typ", "Ideas.md"]).await, ["/Notes/Plan", "/Paper.typ", "/Ideas.md"]);
             assert_eq!(targets(relative, "Notes/Plan.md", &["Work/Plan.md", "Notes/My Note.md"]).await, ["../Work/Plan.md", "./My Note.md"]);
         }

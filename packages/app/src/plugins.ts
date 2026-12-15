@@ -1,9 +1,16 @@
 import codeManifest from "./plugins/code/rocky-plugin.json"
+import coreManifest from "./plugins/core/rocky-plugin.json"
 import imageManifest from "./plugins/image/rocky-plugin.json"
 import markdownManifest from "./plugins/markdown/rocky-plugin.json"
 
 /** The plugin API version this version of Rocky implements. */
 export const PLUGIN_API_VERSION = 1
+
+/**
+ * Rocky's own plugin: the tools, commands, keybindings and settings every
+ * vault has. It is always on and is not listed among the switchable plugins.
+ */
+export const CORE_PLUGIN_ID = "core"
 
 /** Plugins enabled when a vault has no `enabledPlugins` setting yet. */
 export const DEFAULT_ENABLED_PLUGINS = ["image", "code"] as const
@@ -26,6 +33,57 @@ export type PluginDocumentType = {
   view: string
 }
 
+/** The window edges a tool's permanent instance can start on (ADR-0028). */
+export type PluginEdge = "left" | "right" | "top" | "bottom"
+
+/**
+ * A tool: a panel of content with a permanent instance on its default edge
+ * (ADR-0028). It reuses a built-in `view` (ADR-0029, declarative tier).
+ */
+export type PluginTool = {
+  id: string
+  name: string
+  /** The name of a built-in icon; unknown names fall back to a default. */
+  icon?: string
+  defaultEdge: PluginEdge
+  /** The built-in view the tool shows. */
+  view: string
+  /** Present when the tool can open extra instances; `title` names the command. */
+  extra?: { title: string }
+}
+
+/** A palette command. It runs the built-in command named by `runs`. */
+export type PluginCommand = {
+  id: string
+  title: string
+  description?: string
+  keywords?: string[]
+  /** The built-in command this one runs; defaults to the command's own id. */
+  runs?: string
+}
+
+/**
+ * A key combination for a command, written `Mod+Shift+Alt+key`, where `Mod`
+ * is Ctrl (Cmd on macOS). `editor` keys are handled by the note editor; they
+ * are listed in the palette but not by the app-wide listener.
+ */
+export type PluginKeybinding = {
+  command: string
+  key: string
+  scope?: "app" | "editor"
+}
+
+type SettingBase = { key: string; title: string }
+
+/** A setting kept in the vault's `settings.json` under `key`. */
+export type PluginSetting =
+  | (SettingBase & { type: "boolean"; default: boolean })
+  | (SettingBase & {
+      type: "choice"
+      default: string
+      options: { value: string; label: string }[]
+    })
+
 export type PluginManifest = {
   id: string
   name: string
@@ -36,10 +94,10 @@ export type PluginManifest = {
   permissions: string[]
   contributes: {
     documentTypes: PluginDocumentType[]
-    tools?: Record<string, unknown>[]
-    commands?: Record<string, unknown>[]
-    keybindings?: Record<string, unknown>[]
-    settings?: Record<string, unknown>[]
+    tools?: PluginTool[]
+    commands?: PluginCommand[]
+    keybindings?: PluginKeybinding[]
+    settings?: PluginSetting[]
   }
 }
 
@@ -73,6 +131,20 @@ const CONTRIBUTION_KEYS = new Set([
   "settings",
 ])
 const DOCUMENT_TYPE_KEYS = new Set(["id", "name", "extensions", "note", "view"])
+const EDGES: readonly PluginEdge[] = ["left", "right", "top", "bottom"]
+const TOOL_KEYS = new Set([
+  "id",
+  "name",
+  "icon",
+  "defaultEdge",
+  "view",
+  "extra",
+])
+const COMMAND_KEYS = new Set(["id", "title", "description", "keywords", "runs"])
+const KEYBINDING_KEYS = new Set(["command", "key", "scope"])
+const SETTING_KEYS = new Set(["key", "type", "title", "default", "options"])
+const KEY_PATTERN =
+  /^Mod\+(?:Shift\+)?(?:Alt\+)?(?:[A-Za-z0-9]|[,./;'[\]\\`=-])$/
 
 function problem(source: string, path: string, message: string): never {
   throw new Error(`${source}: ${path} ${message}`)
@@ -214,16 +286,145 @@ export function validatePluginManifest(
       view,
     }
   })
-  for (const key of ["tools", "commands", "keybindings", "settings"] as const) {
-    const contribution = contributes[key]
-    if (contribution === undefined) continue
-    if (!Array.isArray(contribution)) {
-      problem(source, `contributes.${key}`, "must be an array")
+  const tools = optionalArray(contributes.tools, source, "tools")?.map(
+    (item, index): PluginTool => {
+      const path = `contributes.tools[${index}]`
+      const tool = object(item, source, path, TOOL_KEYS)
+      const defaultEdge = string(
+        tool.defaultEdge,
+        source,
+        `${path}.defaultEdge`,
+      )
+      if (!EDGES.includes(defaultEdge as PluginEdge)) {
+        problem(
+          source,
+          `${path}.defaultEdge`,
+          `must be one of ${EDGES.join(", ")}`,
+        )
+      }
+      let extra: PluginTool["extra"]
+      if (tool.extra !== undefined) {
+        const extraObject = object(
+          tool.extra,
+          source,
+          `${path}.extra`,
+          new Set(["title"]),
+        )
+        extra = {
+          title: string(extraObject.title, source, `${path}.extra.title`),
+        }
+      }
+      return {
+        id: string(tool.id, source, `${path}.id`, true),
+        name: string(tool.name, source, `${path}.name`),
+        ...(tool.icon !== undefined
+          ? { icon: string(tool.icon, source, `${path}.icon`) }
+          : {}),
+        defaultEdge: defaultEdge as PluginEdge,
+        view: string(tool.view, source, `${path}.view`),
+        ...(extra ? { extra } : {}),
+      }
+    },
+  )
+  const commands = optionalArray(contributes.commands, source, "commands")?.map(
+    (item, index): PluginCommand => {
+      const path = `contributes.commands[${index}]`
+      const command = object(item, source, path, COMMAND_KEYS)
+      return {
+        id: string(command.id, source, `${path}.id`),
+        title: string(command.title, source, `${path}.title`),
+        ...(command.description !== undefined
+          ? {
+              description: string(
+                command.description,
+                source,
+                `${path}.description`,
+              ),
+            }
+          : {}),
+        ...(command.keywords !== undefined
+          ? {
+              keywords: strings(
+                command.keywords,
+                source,
+                `${path}.keywords`,
+                () => {},
+              ),
+            }
+          : {}),
+        ...(command.runs !== undefined
+          ? { runs: string(command.runs, source, `${path}.runs`) }
+          : {}),
+      }
+    },
+  )
+  const keybindings = optionalArray(
+    contributes.keybindings,
+    source,
+    "keybindings",
+  )?.map((item, index): PluginKeybinding => {
+    const path = `contributes.keybindings[${index}]`
+    const keybinding = object(item, source, path, KEYBINDING_KEYS)
+    const key = string(keybinding.key, source, `${path}.key`)
+    if (!KEY_PATTERN.test(key)) {
+      problem(
+        source,
+        `${path}.key`,
+        "must look like Mod+Shift+Alt+key, with Mod and one key",
+      )
     }
-    contribution.forEach((item, index) =>
-      object(item, source, `contributes.${key}[${index}]`),
-    )
-  }
+    const scope = keybinding.scope
+    if (scope !== undefined && scope !== "app" && scope !== "editor") {
+      problem(source, `${path}.scope`, "must be app or editor")
+    }
+    return {
+      command: string(keybinding.command, source, `${path}.command`),
+      key,
+      ...(scope !== undefined ? { scope } : {}),
+    }
+  })
+  const settings = optionalArray(contributes.settings, source, "settings")?.map(
+    (item, index): PluginSetting => {
+      const path = `contributes.settings[${index}]`
+      const setting = object(item, source, path, SETTING_KEYS)
+      const key = string(setting.key, source, `${path}.key`)
+      if (id !== CORE_PLUGIN_ID && !key.startsWith(`${id}.`)) {
+        problem(source, `${path}.key`, `must start with "${id}."`)
+      }
+      const title = string(setting.title, source, `${path}.title`)
+      const type = string(setting.type, source, `${path}.type`)
+      if (type === "boolean") {
+        if (typeof setting.default !== "boolean") {
+          problem(source, `${path}.default`, "must be a boolean")
+        }
+        return { key, title, type, default: setting.default }
+      }
+      if (type !== "choice") {
+        problem(source, `${path}.type`, "must be one of boolean, choice")
+      }
+      if (!Array.isArray(setting.options) || setting.options.length === 0) {
+        problem(source, `${path}.options`, "must be a non-empty array")
+      }
+      const options = setting.options.map((option, optionIndex) => {
+        const optionPath = `${path}.options[${optionIndex}]`
+        const record = object(
+          option,
+          source,
+          optionPath,
+          new Set(["value", "label"]),
+        )
+        return {
+          value: string(record.value, source, `${optionPath}.value`),
+          label: string(record.label, source, `${optionPath}.label`),
+        }
+      })
+      const fallback = string(setting.default, source, `${path}.default`)
+      if (!options.some((option) => option.value === fallback)) {
+        problem(source, `${path}.default`, "must be one of the options")
+      }
+      return { key, title, type, default: fallback, options }
+    },
+  )
   return {
     id,
     name,
@@ -234,20 +435,24 @@ export function validatePluginManifest(
     permissions,
     contributes: {
       documentTypes,
-      ...(contributes.tools !== undefined
-        ? { tools: contributes.tools as Record<string, unknown>[] }
-        : {}),
-      ...(contributes.commands !== undefined
-        ? { commands: contributes.commands as Record<string, unknown>[] }
-        : {}),
-      ...(contributes.keybindings !== undefined
-        ? { keybindings: contributes.keybindings as Record<string, unknown>[] }
-        : {}),
-      ...(contributes.settings !== undefined
-        ? { settings: contributes.settings as Record<string, unknown>[] }
-        : {}),
+      ...(tools ? { tools } : {}),
+      ...(commands ? { commands } : {}),
+      ...(keybindings ? { keybindings } : {}),
+      ...(settings ? { settings } : {}),
     },
   }
+}
+
+function optionalArray(
+  value: unknown,
+  source: string,
+  key: string,
+): unknown[] | undefined {
+  if (value === undefined) return undefined
+  if (!Array.isArray(value)) {
+    problem(source, `contributes.${key}`, "must be an array")
+  }
+  return value
 }
 
 /** Parses and validates manifest text, with errors suitable for the UI. */
@@ -267,6 +472,7 @@ export function parsePluginManifest(
 
 /** The built-ins, validated before their contributions can be registered. */
 export const BUILT_IN_PLUGINS: readonly PluginManifest[] = [
+  validatePluginManifest(coreManifest),
   validatePluginManifest(imageManifest),
   validatePluginManifest(codeManifest),
   validatePluginManifest(markdownManifest),
@@ -277,7 +483,10 @@ export function pluginEnabled(
   enabledPlugins: readonly string[] | undefined,
   pluginId: string,
 ): boolean {
-  return (enabledPlugins ?? DEFAULT_ENABLED_PLUGINS).includes(pluginId)
+  return (
+    pluginId === CORE_PLUGIN_ID ||
+    (enabledPlugins ?? DEFAULT_ENABLED_PLUGINS).includes(pluginId)
+  )
 }
 
 /** Finds the registered document type for a vault path, if there is one. */

@@ -30,7 +30,7 @@ const settings: WorkspaceSettings = {
   doubleBracket: false,
   snippets: [],
   enabledPlugins: ["image", "code", "markdown"],
-  markdownLinks: "wikilink",
+  "markdown.links": "wikilink",
 }
 
 const trashed: Trash = { system: false, entries: [] }
@@ -123,6 +123,8 @@ function fakeClient(current: WorkspaceSettings = settings) {
     async noteHeadings() {
       return []
     },
+    readLayout: async () => null,
+    writeLayout: unused,
     createNote: unused,
     createFolder: unused,
     rename: unused,
@@ -254,7 +256,7 @@ describe("Markdown notes in the app (ADR-0031)", () => {
   })
 
   it("Ctrl+K writes a Markdown link when the workspace setting asks for it", async () => {
-    const { client } = fakeClient({ ...settings, markdownLinks: "markdown" })
+    const { client } = fakeClient({ ...settings, "markdown.links": "markdown" })
     const user = userEvent.setup()
     render(<App client={client} pickVault={picks()} />)
     await openVault(user)
@@ -291,18 +293,19 @@ describe("Markdown notes in the app (ADR-0031)", () => {
     await openVault(user)
 
     await user.click(screen.getByRole("button", { name: "Workspace settings" }))
-    await user.click(
-      await screen.findByLabelText("Markdown links, [text](Note.md)"),
-    )
     await user.click(await screen.findByRole("tab", { name: "Plugins" }))
     const toggle = screen.getByRole("switch", { name: "Markdown notes" })
     expect((toggle as HTMLInputElement).checked).toBe(false)
     await user.click(toggle)
+    await user.click(await screen.findByRole("tab", { name: "General" }))
+    await user.click(
+      await screen.findByLabelText("Markdown links, [text](Note.md)"),
+    )
 
     await waitFor(() =>
       expect(saved.at(-1)).toMatchObject({
         enabledPlugins: ["image", "code", "markdown"],
-        markdownLinks: "markdown",
+        "markdown.links": "markdown",
       }),
     )
   })

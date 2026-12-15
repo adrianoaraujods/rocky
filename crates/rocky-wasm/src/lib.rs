@@ -87,7 +87,7 @@ export interface WorkspaceSettings {
   /** Ids of the plugins enabled in this vault; Image is on by default. */
   enabledPlugins: string[]
   /** The syntax the link picker writes in a Markdown note (ADR-0031). */
-  markdownLinks?: "wikilink" | "markdown"
+  "markdown.links"?: "wikilink" | "markdown"
   /** Keys Rocky does not know are kept as they are. */
   [key: string]: unknown
 }
@@ -402,6 +402,30 @@ impl Vault {
             let vault = inner.try_borrow().map_err(|_| busy())?;
             serde_wasm_bindgen::to_value(&vault.list_snippets().await.map_err(to_js)?)
                 .map_err(JsValue::from)
+        })
+    }
+
+    /// The window layout kept in `.rocky/layout.json` (issue #87), if any.
+    #[wasm_bindgen(js_name = readLayout, unchecked_return_type = "Promise<string | null>")]
+    pub fn read_layout(&self) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let vault = inner.try_borrow().map_err(|_| busy())?;
+            Ok(match vault.read_layout().await.map_err(to_js)? {
+                Some(text) => JsValue::from_str(&text),
+                None => JsValue::NULL,
+            })
+        })
+    }
+
+    /// Saves the window layout in `.rocky/layout.json`.
+    #[wasm_bindgen(js_name = writeLayout, unchecked_return_type = "Promise<void>")]
+    pub fn write_layout(&self, layout: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let vault = inner.try_borrow().map_err(|_| busy())?;
+            vault.write_layout(&layout).await.map_err(to_js)?;
+            Ok(JsValue::UNDEFINED)
         })
     }
 

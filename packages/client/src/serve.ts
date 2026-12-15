@@ -123,6 +123,10 @@ export function serveVault(port: Port, options: ServeOptions): void {
         return open().writeSettings(...request.args)
       case "listSnippets":
         return open().listSnippets()
+      case "readLayout":
+        return open().readLayout()
+      case "writeLayout":
+        return open().writeLayout(...request.args)
       case "readProperties":
         return (await loaded()).readProperties(...request.args)
       case "writeProperties":

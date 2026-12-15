@@ -77,6 +77,10 @@ function fakeClient(): Client {
     async listSnippets() {
       return []
     },
+    async readLayout() {
+      return null
+    },
+    async writeLayout() {},
     async trashed() {
       return trashed
     },
@@ -206,6 +210,10 @@ function moveFakeClient(
     async listSnippets() {
       return []
     },
+    async readLayout() {
+      return null
+    },
+    async writeLayout() {},
     async trashed() {
       return trashed
     },
@@ -345,6 +353,10 @@ function linkFakeClient(
     async listSnippets() {
       return []
     },
+    async readLayout() {
+      return null
+    },
+    async writeLayout() {},
     async trashed() {
       return trashed
     },

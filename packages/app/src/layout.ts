@@ -1,10 +1,3 @@
-import {
-  FolderTreeIcon,
-  HeadingIcon,
-  Link2Icon,
-  SearchIcon,
-} from "lucide-react"
-
 import { mapRenamedPath, noteNameOf } from "./paths.ts"
 import type { OpenedNote } from "./vault-sidebar.tsx"
 
@@ -26,22 +19,24 @@ export const SAMPLE_TAB_TITLE = "Welcome to Rocky"
 /** The most panels the main zone may show side by side. */
 const MAX_PANELS = 4
 
-/** The built-in tools' permanent instances, initially in the left sidebar. */
-export const SIDEBAR_TOOLS = [
-  { id: "files", label: "Files", icon: FolderTreeIcon },
-  { id: "search", label: "Search", icon: SearchIcon },
-  { id: "backlinks", label: "Backlinks", icon: Link2Icon },
-  { id: "toc", label: "Contents", icon: HeadingIcon },
-] as const
+/**
+ * What the layout needs to know of a tool the plugins register (ADR-0029):
+ * where its permanent instance starts, its title and whether it can have
+ * extra instances.
+ */
+export interface ToolDefault {
+  id: ToolId
+  defaultEdge: SidebarEdge
+  name?: string
+  /** Present when the tool can open extra, non-permanent instances. */
+  extra?: { title: string }
+}
 
-/** The id of one of the built-in tools. */
-export type ToolId = (typeof SIDEBAR_TOOLS)[number]["id"]
+/** The id of a tool a plugin contributes. */
+export type ToolId = string
 
 /** Tools that can have non-permanent extra instances (ADR-0028). */
-export type ExtraToolId = "files" | "search"
-
-/** @deprecated Use `ToolId`; tools are not inherently tied to the sidebar. */
-export type SidebarToolId = ToolId
+export type ExtraToolId = string
 
 /** A note open in a tab. */
 export interface NoteContent {
@@ -169,6 +164,12 @@ export type LayoutAction =
       beside?: boolean
       /** Which side of the target a `beside` drop named. */
       side?: "left" | "right"
+      /**
+       * The tools that can have extra instances (`ToolDefault.extra`). A
+       * permanent instance dropped into the main zone opens an extra one,
+       * for these tools only; for any other the drop is refused.
+       */
+      extraTools?: readonly ToolId[]
     }
   | {
       type: "moveTabToEdge"
@@ -183,6 +184,12 @@ export type LayoutAction =
       edge?: SidebarEdge
     }
   | { type: "activateSidebarTool"; toolId: ToolId }
+  /**
+   * Makes the layout hold exactly the given tools: a tool new to the layout
+   * gets its permanent instance on its default edge, and a tool that is gone
+   * (its plugin was turned off) loses every instance.
+   */
+  | { type: "syncTools"; tools: readonly ToolDefault[] }
   | { type: "openExtraTool"; toolId: ExtraToolId }
   | { type: "setToolQuery"; tabId: string; query: string }
   | { type: "setToolRoot"; tabId: string; root: string }
@@ -220,27 +227,34 @@ export function notePathOf(tab: Tab): string | undefined {
   return undefined
 }
 
-/** The title shown on a note or tool tab. */
-export function tabTitle(tab: Tab): string {
+/** The title shown on a note or tool tab; `tools` names the tool tabs. */
+export function tabTitle(
+  tab: Tab,
+  tools: readonly { id: string; name?: string }[] = [],
+): string {
   const { content } = tab
   if (content.type === "note") {
     return content.note.name || SAMPLE_TAB_TITLE
   }
   if (content.type === "plugin-file") return content.file.name
   return (
-    SIDEBAR_TOOLS.find((tool) => tool.id === content.toolId)?.label ??
-    content.toolId
+    tools.find((tool) => tool.id === content.toolId)?.name ?? content.toolId
   )
 }
 
 let nextPanelId = 1
 let nextToolInstanceId = 1
 
-function newPanel(): Panel {
+/** A fresh, empty panel. */
+export function newPanel(): Panel {
   return { id: `panel-${nextPanelId++}`, tabs: [] }
 }
 
-function newExtraToolTab(toolId: ExtraToolId, source?: ToolContent): Tab {
+/** A new non-permanent instance of a tool, copying `source`'s state. */
+export function newExtraToolTab(
+  toolId: ExtraToolId,
+  source?: ToolContent,
+): Tab {
   return {
     id: `tool:${toolId}:extra-${nextToolInstanceId++}`,
     content: source
@@ -717,7 +731,7 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
         from.tab.content.permanent
       ) {
         const toolId = from.tab.content.toolId
-        if (toolId !== "files" && toolId !== "search") return state
+        if (!action.extraTools?.includes(toolId)) return state
         const tab = newExtraToolTab(toolId, from.tab.content)
         if (action.beside && to.zone.panels.length < MAX_PANELS) {
           const fresh: Panel = {
@@ -844,20 +858,18 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
     case "activateSidebarTool": {
       const tabId = toolTabId(action.toolId)
       const holder = tabHolder(state, tabId)
-      if (!holder || !SIDEBAR_TOOLS.some((tool) => tool.id === action.toolId)) {
-        return state
-      }
+      if (!holder) return state
       return replacePanel(state, { ...holder.panel, activeTabId: tabId })
     }
+    case "syncTools":
+      return syncTools(state, action.tools)
     case "openExtraTool":
       return openExtraTool(state, action.toolId)
     case "setToolQuery":
       return mapPanels(state, (panel) => ({
         ...panel,
         tabs: panel.tabs.map((tab) =>
-          tab.id === action.tabId &&
-          tab.content.type === "tool" &&
-          tab.content.toolId === "search"
+          tab.id === action.tabId && tab.content.type === "tool"
             ? {
                 ...tab,
                 content: { ...tab.content, query: action.query },
@@ -869,9 +881,7 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
       return mapPanels(state, (panel) => ({
         ...panel,
         tabs: panel.tabs.map((tab) =>
-          tab.id === action.tabId &&
-          tab.content.type === "tool" &&
-          tab.content.toolId === "files"
+          tab.id === action.tabId && tab.content.type === "tool"
             ? {
                 ...tab,
                 content: { ...tab.content, root: action.root },
@@ -883,10 +893,92 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
 }
 
 /**
- * The layout the app starts with: one main panel on the sample note and one
- * expanded left sidebar panel holding every permanent tool instance.
+ * Gives every tool its permanent instance on its default edge (a tool that
+ * already has one keeps it where it is) and removes every instance of a tool
+ * not in `tools`, with the sidebars and panels that leaves empty.
  */
-export function initialLayout(): LayoutState {
+function syncTools(
+  state: LayoutState,
+  tools: readonly ToolDefault[],
+): LayoutState {
+  const known = new Set(tools.map((tool) => tool.id))
+  let next = state
+  const stale = layoutPanels(state).some((panel) =>
+    panel.tabs.some(
+      (tab) => tab.content.type === "tool" && !known.has(tab.content.toolId),
+    ),
+  )
+  if (stale) {
+    next = pruneEmpty(
+      mapPanels(state, (panel) => {
+        const tabs = panel.tabs.filter(
+          (tab) => tab.content.type !== "tool" || known.has(tab.content.toolId),
+        )
+        if (tabs.length === panel.tabs.length) return panel
+        const activeTabId = tabs.some((tab) => tab.id === panel.activeTabId)
+          ? panel.activeTabId
+          : tabs[0]?.id
+        return { ...panel, tabs, activeTabId }
+      }),
+    )
+  }
+  for (const tool of tools) {
+    const id = toolTabId(tool.id)
+    if (holdsPermanentTool(next, id)) continue
+    const sidebar = next.sidebars[tool.defaultEdge]
+    const tab = permanentToolTab(tool.id)
+    if (sidebar) {
+      const [first, ...rest] = sidebar.panels
+      next = {
+        ...next,
+        sidebars: {
+          ...next.sidebars,
+          [tool.defaultEdge]: {
+            ...sidebar,
+            panels: [
+              {
+                ...first,
+                tabs: [...first.tabs, tab],
+                activeTabId: first.activeTabId ?? tab.id,
+              },
+              ...rest,
+            ],
+          },
+        },
+      }
+    } else {
+      const panel = newPanel()
+      panel.tabs = [tab]
+      panel.activeTabId = tab.id
+      next = {
+        ...next,
+        sidebars: {
+          ...next.sidebars,
+          [tool.defaultEdge]: { panels: [panel], collapsed: false },
+        },
+      }
+    }
+  }
+  return next
+}
+
+/** The window edges in the order sidebars are laid out and restored. */
+export const SIDEBAR_EDGES = ["left", "right", "top", "bottom"] as const
+
+/** A tool's permanent instance, as a tab. */
+export function permanentToolTab(toolId: ToolId): Tab {
+  return {
+    id: toolTabId(toolId),
+    content: { type: "tool", toolId, permanent: true },
+  }
+}
+
+/**
+ * The layout the app starts with: one main panel on the sample note and, on
+ * each edge a tool declares as its default, one expanded sidebar panel
+ * holding those tools' permanent instances (ADR-0028).
+ */
+export function initialLayout(tools: readonly ToolDefault[]): LayoutState {
   const panel: Panel = {
     id: `panel-${nextPanelId++}`,
     tabs: [
@@ -897,15 +989,18 @@ export function initialLayout(): LayoutState {
     ],
     activeTabId: SAMPLE_TAB_ID,
   }
-  const tools = newPanel()
-  tools.tabs = SIDEBAR_TOOLS.map((tool) => ({
-    id: toolTabId(tool.id),
-    content: { type: "tool", toolId: tool.id, permanent: true },
-  }))
-  tools.activeTabId = toolTabId("files")
+  const sidebars: LayoutState["sidebars"] = {}
+  for (const edge of SIDEBAR_EDGES) {
+    const onEdge = tools.filter((tool) => tool.defaultEdge === edge)
+    if (onEdge.length === 0) continue
+    const tabs = newPanel()
+    tabs.tabs = onEdge.map((tool) => permanentToolTab(tool.id))
+    tabs.activeTabId = tabs.tabs[0].id
+    sidebars[edge] = { panels: [tabs], collapsed: false }
+  }
   return {
     main: { panels: [panel] },
-    sidebars: { left: { panels: [tools], collapsed: false } },
+    sidebars,
     focusedPanelId: panel.id,
   }
 }

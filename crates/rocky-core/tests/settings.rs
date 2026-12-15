@@ -89,7 +89,7 @@ async_test! {
                 "doubleBracket": false,
                 "snippets": [],
                 "enabledPlugins": ["image", "code"],
-                "markdownLinks": "wikilink",
+                "markdown.links": "wikilink",
                 "futureSetting": { "on": true },
             })
         );

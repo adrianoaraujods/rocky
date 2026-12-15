@@ -42,14 +42,14 @@ test("scheme-less links open their target, with back and forward, and flag ambig
   ).toBeVisible({ timeout: 60_000 })
 
   // Back to Home, then through a resolved chip, then back and forward.
-  await page.getByRole("button", { name: "Back" }).click()
+  await page.getByRole("button", { name: "Back", exact: true }).click()
   await expect(home).toBeVisible()
   await chip("Ideas").click()
   const ideas = page.getByRole("article", { name: "Ideas", exact: true })
   await expect(ideas).toBeVisible({ timeout: 60_000 })
-  await page.getByRole("button", { name: "Back" }).click()
+  await page.getByRole("button", { name: "Back", exact: true }).click()
   await expect(home).toBeVisible()
-  await page.getByRole("button", { name: "Forward" }).click()
+  await page.getByRole("button", { name: "Forward", exact: true }).click()
   await expect(ideas).toBeVisible()
 })
 

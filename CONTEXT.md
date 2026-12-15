@@ -43,7 +43,7 @@ What a piece of content is, such as a Typst note, an image, a PDF, code or a web
 _Avoid_: View type, file type, kind
 
 **Plugin**:
-A package that adds document types, tools, commands, keybindings or settings, described by a `rocky-plugin.json` manifest with a tier (`data`, `declarative`, `sandboxed-ui`, `trusted-worker`) and permissions (ADR-0029). Built-in plugins ship with Rocky; third-party plugins live in `.rocky/plugins/` and run only once the vault allows them. Which plugins are on is a workspace setting.
+A package that adds document types, tools, commands, keybindings or settings, described by a `rocky-plugin.json` manifest with a tier (`data`, `declarative`, `sandboxed-ui`, `trusted-worker`) and permissions (ADR-0029). Built-in plugins ship with Rocky; Rocky's own tools, commands, keybindings and settings come from one of them, `core`, which is always on. Third-party plugins live in `.rocky/plugins/` and run only once the vault allows them. Which plugins are on is a workspace setting.
 _Avoid_: Extension, add-on
 
 **Tab**:

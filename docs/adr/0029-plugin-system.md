@@ -44,6 +44,7 @@ A frame protects the app from what a plugin can **reach**, not from a plugin tha
 ## Consequences
 
 - Image, code, PDF and Markdown notes are built-in plugins in the app's page. Drawings and spreadsheets are `sandboxed-ui` plugins.
+- Rocky's own tools (file tree, search, backlinks, contents), commands, keybindings and workspace settings are contributions of a built-in `core` plugin that is always on and has no switch, so there is no hard-coded tool or command list. A tool in a manifest names a built-in `view` to show (declarative tier); a command names the built-in command it `runs`.
 - The plugins tab replaces any per-feature toggles. A profile (CONTEXT.md) writes the enabled list once.
 - A malicious synced vault can turn on its own third-party plugins. A frame limits what they can reach, but on WebKit it can still freeze the window.
 - A registry and per-device consent can come later without changing the manifest.

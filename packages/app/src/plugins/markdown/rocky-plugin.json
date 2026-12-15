@@ -20,6 +20,17 @@
     "tools": [],
     "commands": [],
     "keybindings": [],
-    "settings": []
+    "settings": [
+      {
+        "key": "markdown.links",
+        "type": "choice",
+        "title": "Links in Markdown notes",
+        "default": "wikilink",
+        "options": [
+          { "value": "wikilink", "label": "Wikilinks, [[Note]]" },
+          { "value": "markdown", "label": "Markdown links, [text](Note.md)" }
+        ]
+      }
+    ]
   }
 }

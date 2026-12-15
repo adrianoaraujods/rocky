@@ -135,6 +135,8 @@ pub fn router(state: State) -> Router {
         .route("/vault/readSettings", post(read_settings))
         .route("/vault/writeSettings", post(write_settings))
         .route("/vault/listSnippets", post(list_snippets))
+        .route("/vault/readLayout", post(read_layout))
+        .route("/vault/writeLayout", post(write_layout))
         .route("/vault/readProperties", post(read_properties))
         .route("/vault/writeProperties", post(write_properties))
         .route("/vault/recentVaults", post(recent_vaults))
@@ -564,6 +566,23 @@ async fn write_settings(
 async fn list_snippets(Extract(state): Extract<State>) -> Result<Vec<Snippet>> {
     let vault = state.vault.lock().await;
     Ok(Json(vault.list_snippets().await?))
+}
+
+/// The window layout kept in `.rocky/layout.json` (issue #87), or null.
+async fn read_layout(Extract(state): Extract<State>) -> Result<Option<String>> {
+    let vault = state.vault.lock().await;
+    Ok(Json(vault.read_layout().await?))
+}
+
+#[derive(Deserialize)]
+struct WriteLayout {
+    layout: String,
+}
+
+async fn write_layout(Extract(state): Extract<State>, Json(args): Json<WriteLayout>) -> Result<()> {
+    let vault = state.vault.lock().await;
+    vault.write_layout(&args.layout).await?;
+    Ok(Json(()))
 }
 
 #[derive(Deserialize)]

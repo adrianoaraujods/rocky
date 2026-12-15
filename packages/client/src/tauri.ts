@@ -67,6 +67,8 @@ export function createTauriClient(invoke: Invoke = tauriInvoke): Client {
     readSettings: () => call("read_settings"),
     writeSettings: (settings) => call("write_settings", { settings }),
     listSnippets: () => call("list_snippets"),
+    readLayout: () => call("read_layout"),
+    writeLayout: (layout) => call("write_layout", { layout }),
     readProperties: (text, markdown) =>
       call("read_properties", { text, markdown }),
     writeProperties: (text, properties, markdown) =>

@@ -73,6 +73,10 @@ function fakeClient(): { client: Client; saved: WorkspaceSettings[] } {
     async listSnippets() {
       return snippets
     },
+    async readLayout() {
+      return null
+    },
+    async writeLayout() {},
     async readProperties(): Promise<NoteProperties> {
       return {
         properties: [{ key: "cssclasses", value: ["research", "wide"] }],

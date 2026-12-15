@@ -42,6 +42,7 @@ pub struct Settings {
     /// by default; Typst is built in rather than a plugin (ADR-0029).
     pub enabled_plugins: Vec<String>,
     /// The syntax the link picker writes in a Markdown note (ADR-0031).
+    #[serde(rename = "markdown.links")]
     pub markdown_links: MarkdownLinks,
     /// Keys this version of Rocky does not know, kept as they were.
     #[serde(flatten)]
@@ -114,7 +115,7 @@ impl<'de> Deserialize<'de> for Settings {
         take(&mut map, "doubleBracket", &mut settings.double_bracket);
         take(&mut map, "snippets", &mut settings.snippets);
         take(&mut map, "enabledPlugins", &mut settings.enabled_plugins);
-        take(&mut map, "markdownLinks", &mut settings.markdown_links);
+        take(&mut map, "markdown.links", &mut settings.markdown_links);
         settings.other = map;
         Ok(settings)
     }
