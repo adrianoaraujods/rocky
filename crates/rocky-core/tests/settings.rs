@@ -18,6 +18,18 @@ fn storage(files: &[(&str, &str)]) -> MemoryStorage {
 }
 
 async_test! {
+    async fn a_vault_has_saved_settings_only_once_settings_json_exists() {
+        let storage = MemoryStorage::new();
+        let mut vault = Vault::open(storage.clone()).await.unwrap();
+        assert!(!vault.has_settings());
+
+        vault.write_settings(Settings::default()).await.unwrap();
+        assert!(vault.has_settings());
+
+        let reopened = Vault::open(storage).await.unwrap();
+        assert!(reopened.has_settings());
+    }
+
     async fn settings_are_read_from_the_vault() {
         let settings = r#"{ "ignore": ["build"], "noteNameCollisions": "block" }"#;
         let vault = Vault::open(storage(&[(".rocky/settings.json", settings)]))

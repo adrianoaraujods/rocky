@@ -38,6 +38,7 @@ export type Calls = {
     result: ChildNote
   }
   readSettings: { args: []; result: WorkspaceSettings }
+  hasSettings: { args: []; result: boolean }
   writeSettings: { args: [settings: WorkspaceSettings]; result: undefined }
   listSnippets: { args: []; result: Snippet[] }
   readLayout: { args: []; result: string | null }

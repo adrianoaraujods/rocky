@@ -538,6 +538,13 @@ pub async fn read_settings(open: tauri::State<'_, OpenVault>) -> Result<Settings
     Ok(opened(&*open.0.lock().await)?.settings().clone())
 }
 
+/// Whether the open vault has saved settings; a vault without them is being
+/// opened for the first time (issue #106).
+#[tauri::command]
+pub async fn has_settings(open: tauri::State<'_, OpenVault>) -> Result<bool> {
+    Ok(opened(&*open.0.lock().await)?.has_settings())
+}
+
 /// Saves and applies the open vault's workspace settings.
 #[tauri::command]
 pub async fn write_settings(open: tauri::State<'_, OpenVault>, settings: Settings) -> Result<()> {

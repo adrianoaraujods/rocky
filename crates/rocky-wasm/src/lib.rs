@@ -377,6 +377,14 @@ impl Vault {
             .map_err(JsValue::from)
     }
 
+    /// Whether the vault has saved settings (`.rocky/settings.json`); a vault
+    /// without them is being opened for the first time (issue #106).
+    #[wasm_bindgen(js_name = hasSettings)]
+    pub fn has_settings(&self) -> Result<bool, JsValue> {
+        let vault = self.inner.try_borrow().map_err(|_| busy())?;
+        Ok(vault.has_settings())
+    }
+
     /// Saves and applies the workspace settings.
     #[wasm_bindgen(js_name = writeSettings, unchecked_return_type = "Promise<void>")]
     pub fn write_settings(

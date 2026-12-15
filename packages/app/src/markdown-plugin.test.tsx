@@ -83,6 +83,9 @@ function fakeClient(current: WorkspaceSettings = settings) {
     async recentVaults() {
       return []
     },
+    async hasSettings() {
+      return true
+    },
     async readSettings() {
       return current
     },

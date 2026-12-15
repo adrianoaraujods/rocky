@@ -63,6 +63,9 @@ function fakeClient(): { client: Client; saved: WorkspaceSettings[] } {
       return "/*---\ncssclasses: [research, wide]\n---*/\n= Ideas\n"
     },
     async writeNote() {},
+    async hasSettings() {
+      return true
+    },
     async readSettings() {
       return settings
     },

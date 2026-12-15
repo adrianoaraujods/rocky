@@ -120,6 +120,8 @@ export function serveVault(port: Port, options: ServeOptions): void {
         return open().createChildNote(...request.args)
       case "readSettings":
         return open().settings() as WorkspaceSettings
+      case "hasSettings":
+        return open().hasSettings()
       case "writeSettings":
         return open().writeSettings(...request.args)
       case "listSnippets":

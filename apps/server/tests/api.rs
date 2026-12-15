@@ -772,3 +772,21 @@ async fn the_layout_is_saved_in_its_own_file_and_read_back() {
         settings
     );
 }
+
+#[tokio::test]
+async fn a_vault_has_settings_once_they_are_saved() {
+    let mut server = Server::signed_in(&[("Ideas.typ", "= Ideas\n")]).await;
+
+    let before = server.call("hasSettings", json!({})).await;
+    assert_eq!(before.status, StatusCode::OK);
+    assert_eq!(before.json(), json!(false));
+
+    let read = server.call("readSettings", json!({})).await;
+    let saved = server
+        .call("writeSettings", json!({ "settings": read.json() }))
+        .await;
+    assert_eq!(saved.status, StatusCode::OK);
+
+    let after = server.call("hasSettings", json!({})).await;
+    assert_eq!(after.json(), json!(true));
+}

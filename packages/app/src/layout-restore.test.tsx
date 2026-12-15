@@ -100,6 +100,9 @@ function fakeClient(saved: string | null = null): [Client, FakeVault] {
     async recentVaults() {
       return []
     },
+    async hasSettings() {
+      return true
+    },
     async readSettings() {
       return settings
     },
