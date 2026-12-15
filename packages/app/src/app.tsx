@@ -1,3 +1,4 @@
+import { isSelectedTypst, SelectedTypstTab } from "./selected-typst-tab.tsx"
 import { SelectedMarkdownTab } from "./selected-markdown-tab.tsx"
 import { selectedFrameClient } from "./selected-frame-client.ts"
 import { BookmarksPanel } from "./bookmarks-panel.tsx"
@@ -1428,6 +1429,14 @@ export function App({
           if (!selectedFiles) return
           const file = await selectedFiles.pick()
           if (!file) return
+          if (isSelectedTypst(file.name)) {
+            await openPluginFile(
+              { path: file.id, name: file.name, outside: true },
+              "core",
+              "typst",
+            )
+            return
+          }
           const type = documentTypeAt(plugins, file.name, (id) =>
             pluginEnabled(settings?.enabledPlugins, id),
           )
@@ -1665,6 +1674,18 @@ export function App({
     if (tab.content.type !== "plugin-file") return null
     const { pluginId, documentType, file } = tab.content
     if (file.outside && selectedFiles) {
+      if (pluginId === "core" && documentType === "typst" && engine)
+        return (
+          <SelectedTypstTab
+            key={tab.id}
+            selected={selectedFiles}
+            file={file}
+            engine={engine}
+            theme={theme}
+            saveRef={saveSlot(panelId)}
+            onOpenWebLink={openWebLink}
+          />
+        )
       const view = plugins
         .find((p) => p.id === pluginId)
         ?.contributes.documentTypes.find((t) => t.id === documentType)?.view

@@ -1,0 +1,61 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react"
+import type { Engine } from "@rocky/engine"
+import { expect, it, vi } from "vitest"
+import { isSelectedTypst, SelectedTypstTab } from "./selected-typst-tab.tsx"
+
+vi.mock("./note-editor.tsx", () => ({
+  NoteEditor: (props: {
+    text: string
+    onChange: (text: string) => void
+    links: { resolve: (target: string) => Promise<string> }
+  }) => (
+    <>
+      <textarea
+        aria-label="editor"
+        defaultValue={props.text}
+        onChange={(e) => props.onChange(e.target.value)}
+      />
+      <button onClick={() => void props.links.resolve("vault-note")}>
+        Resolve
+      </button>
+    </>
+  ),
+}))
+
+it("routes Typst names regardless of extension case", () => {
+  expect(isSelectedTypst("note.TYP")).toBe(true)
+  expect(isSelectedTypst("note.md")).toBe(false)
+  expect(isSelectedTypst(".typ")).toBe(false)
+})
+
+it("reads and saves the selected handle", async () => {
+  const selected = {
+    pick: vi.fn(),
+    open: vi.fn(),
+    read: vi.fn(async () => new TextEncoder().encode("before")),
+    write: vi.fn(async () => {}),
+  }
+  const saveRef: { current: (() => Promise<void>) | undefined } = {
+    current: undefined,
+  }
+  render(
+    <SelectedTypstTab
+      selected={selected}
+      file={{ path: "handle", name: "note.typ", outside: true }}
+      engine={{} as Engine}
+      theme="light"
+      saveRef={saveRef}
+    />,
+  )
+  const editor = await screen.findByLabelText("editor")
+  expect((editor as HTMLTextAreaElement).value).toBe("before")
+  fireEvent.change(editor, { target: { value: "after" } })
+  await saveRef.current?.()
+  await waitFor(() =>
+    expect(selected.write).toHaveBeenCalledWith(
+      "handle",
+      new TextEncoder().encode("after"),
+    ),
+  )
+  expect(selected.read).toHaveBeenCalledWith("handle")
+})
