@@ -513,16 +513,16 @@ describe("terminal tabs and the saved layout (issue #99)", () => {
   })
 })
 
-describe("web page tabs in the saved layout (issue #101)", () => {
-  function withPages(): LayoutState {
-    let state = open(initialLayout(), "A.typ")
-    state = layout(state, {
-      type: "openWebPage",
-      url: "https://example.com/docs",
-    })
-    return layout(state, { type: "openWebPage" })
-  }
+function withPages(): LayoutState {
+  let state = open(initialLayout(), "A.typ")
+  state = layout(state, {
+    type: "openWebPage",
+    url: "https://example.com/docs",
+  })
+  return layout(state, { type: "openWebPage" })
+}
 
+describe("web page tabs in the saved layout (issue #101)", () => {
   it("keeps each page's address, and the tab showing", () => {
     const restored = restoreLayout(
       serializeLayout(withPages()),

@@ -163,6 +163,17 @@ async function runCommand(
   await user.click(await screen.findByRole("button", { name }))
 }
 
+function saved(): string {
+  let state: LayoutState = initialLayout(
+    buildRegistry(BUILT_IN_PLUGINS, undefined).tools,
+  )
+  state = layout(state, {
+    type: "openWebPage",
+    url: "https://example.com/saved",
+  })
+  return serializeLayout(state)
+}
+
 describe("the web page plugin in the app (issue #101)", () => {
   it("opens a blank web page tab from the palette, and loads what is typed", async () => {
     const { host, opened } = fakeHost()
@@ -171,7 +182,9 @@ describe("the web page plugin in the app (issue #101)", () => {
 
     await runCommand(user, /Open web page/)
 
-    expect(await screen.findByRole("tab", { name: "New web page" })).toBeTruthy()
+    expect(
+      await screen.findByRole("tab", { name: "New web page" }),
+    ).toBeTruthy()
     expect(opened).toHaveLength(0)
     await user.type(
       screen.getByRole("textbox", { name: "Address" }),
@@ -297,23 +310,14 @@ describe("the web page plugin in the app (issue #101)", () => {
   })
 
   describe("restoring the layout", () => {
-    function saved(): string {
-      let state: LayoutState = initialLayout(
-        buildRegistry(BUILT_IN_PLUGINS, undefined).tools,
-      )
-      state = layout(state, {
-        type: "openWebPage",
-        url: "https://example.com/saved",
-      })
-      return serializeLayout(state)
-    }
-
     it("brings a web page tab back while the plugin is on", async () => {
       const { host, opened } = fakeHost()
       const user = renderApp(fakeClient({ layout: saved() }), { host })
       await openVault(user)
 
-      expect(await screen.findByRole("tab", { name: "example.com" })).toBeTruthy()
+      expect(
+        await screen.findByRole("tab", { name: "example.com" }),
+      ).toBeTruthy()
       await waitFor(() => expect(opened).toHaveLength(1))
       expect(opened[0].options.url).toBe("https://example.com/saved")
     })

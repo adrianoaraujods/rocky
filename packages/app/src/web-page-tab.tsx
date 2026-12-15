@@ -11,7 +11,7 @@ import {
   ExternalLinkIcon,
   RotateCwIcon,
 } from "lucide-react"
-import { useEffect, useRef, useState, type FormEvent } from "react"
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 
 import type { LayoutAction } from "./layout.ts"
 import { webAddress } from "./web-address.ts"
@@ -76,7 +76,7 @@ export function WebPageTab({
   onNewWindow,
   openExternal,
 }: WebPageTabProps) {
-  const area = useRef<HTMLDivElement>(null)
+  const area = useRef<HTMLElement>(null)
   const bar = useRef<HTMLInputElement>(null)
   const session = useRef<WebPageSession | undefined>(undefined)
   // Counts the tab's lives: a webview opened for an earlier one is closed.
@@ -120,6 +120,41 @@ export function WebPageTab({
     }
   }, [])
 
+  const handle = useCallback(
+    (event: WebPageEvent) => {
+      switch (event.type) {
+        case "navigated":
+          loaded.current = event.url
+          setNavigation((current) => ({
+            ...current,
+            canGoBack: event.canGoBack,
+            canGoForward: event.canGoForward,
+          }))
+          if (document.activeElement !== bar.current) setAddress(event.url)
+          callbacks.current.dispatch({
+            type: "webPageChanged",
+            tabId,
+            url: event.url,
+          })
+          break
+        case "title":
+          callbacks.current.dispatch({
+            type: "webPageChanged",
+            tabId,
+            title: event.title,
+          })
+          break
+        case "loading":
+          setNavigation((current) => ({ ...current, loading: event.loading }))
+          break
+        case "new-window":
+          callbacks.current.onNewWindow(event.url)
+          break
+      }
+    },
+    [tabId],
+  )
+
   // The page opens once there is an address, and navigates when it changes.
   useEffect(() => {
     if (!url) return
@@ -138,71 +173,32 @@ export function WebPageTab({
     const life = generation.current
     const bounds = measure(element)
     const visible =
-      wanted.current &&
-      bounds.width > 0 &&
-      bounds.height > 0 &&
-      !overlayOpen()
+      wanted.current && bounds.width > 0 && bounds.height > 0 && !overlayOpen()
     loaded.current = url
     setProblem(undefined)
-    host
-      .open({ url, bounds, visible, onEvent: (event) => handle(event) })
-      .then(
-        (opened) => {
-          if (generation.current !== life) {
-            void opened.close().catch(() => {})
-            return
-          }
-          opening.current = false
-          session.current = opened
-          sent.current = { bounds, visible }
-          // The address changed while the page was opening.
-          if (latest.current !== loaded.current) {
-            loaded.current = latest.current
-            opened.navigate(latest.current).catch((e) => setProblem(message(e)))
-          }
-        },
-        (error) => {
-          if (generation.current !== life) return
-          opening.current = false
-          loaded.current = ""
-          setProblem(message(error))
-        },
-      )
-    // `handle` reads refs and stable setters only.
-    // oxlint-disable-next-line react-hooks/exhaustive-deps
-  }, [url, host])
-
-  function handle(event: WebPageEvent) {
-    switch (event.type) {
-      case "navigated":
-        loaded.current = event.url
-        setNavigation((current) => ({
-          ...current,
-          canGoBack: event.canGoBack,
-          canGoForward: event.canGoForward,
-        }))
-        if (document.activeElement !== bar.current) setAddress(event.url)
-        callbacks.current.dispatch({
-          type: "webPageChanged",
-          tabId,
-          url: event.url,
-        })
-        break
-      case "title":
-        callbacks.current.dispatch({
-          type: "webPageChanged",
-          tabId,
-          title: event.title,
-        })
-        break
-      case "loading":
-        setNavigation((current) => ({ ...current, loading: event.loading }))
-        break
-      case "new-window":
-        callbacks.current.onNewWindow(event.url)
-        break
-    }
-  }
+    host.open({ url, bounds, visible, onEvent: (event) => handle(event) }).then(
+      (opened) => {
+        if (generation.current !== life) {
+          void opened.close().catch(() => {})
+          return
+        }
+        opening.current = false
+        session.current = opened
+        sent.current = { bounds, visible }
+        // The address changed while the page was opening.
+        if (latest.current !== loaded.current) {
+          loaded.current = latest.current
+          opened.navigate(latest.current).catch((e) => setProblem(message(e)))
+        }
+      },
+      (error) => {
+        if (generation.current !== life) return
+        opening.current = false
+        loaded.current = ""
+        setProblem(message(error))
+      },
+    )
+  }, [url, host, handle])
 
   // The tab's address moved on (a page navigated, or the layout set it).
   useEffect(() => {
@@ -324,9 +320,8 @@ export function WebPageTab({
           {problem}
         </p>
       )}
-      <div
+      <section
         ref={area}
-        role="region"
         aria-label="Web page"
         className="relative min-h-0 flex-1"
       >
@@ -335,7 +330,7 @@ export function WebPageTab({
             Type an address in the bar above.
           </p>
         )}
-      </div>
+      </section>
     </div>
   )
 }

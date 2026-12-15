@@ -83,6 +83,7 @@ export function createTauriWebPages(
     async open({ url, bounds, visible, onEvent }) {
       const events = createChannel()
       // Set before the call: the page's first events can beat its reply.
+      // oxlint-disable-next-line unicorn/prefer-add-event-listener
       events.onmessage = onEvent
       const id = await call<number>("web_page_open", {
         url,

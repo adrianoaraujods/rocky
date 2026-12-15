@@ -1087,13 +1087,13 @@ describe("terminal tabs (issue #99)", () => {
   })
 })
 
-describe("web page tabs (issue #101)", () => {
-  function webTabs(state: LayoutState) {
-    return layoutPanels(state).flatMap((panel) =>
-      panel.tabs.filter((tab) => tab.content.type === "web-page"),
-    )
-  }
+function webTabs(state: LayoutState) {
+  return layoutPanels(state).flatMap((panel) =>
+    panel.tabs.filter((tab) => tab.content.type === "web-page"),
+  )
+}
 
+describe("web page tabs (issue #101)", () => {
   it("opens a web page in the focused panel, replacing the sample, as a tab of its own each time", () => {
     let state = layout(initialLayout(), {
       type: "openWebPage",
