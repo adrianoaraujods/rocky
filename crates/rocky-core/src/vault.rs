@@ -485,11 +485,9 @@ impl<S: Storage> Vault<S> {
         Ok(path)
     }
 
-    /// Renames the note or folder at `path` to `name`, and returns its new
-    /// path. A note's name is its filename without `.typ`, so renaming a
-    /// note renames its file. A folder and its folder note (ADR-0022) are
-    /// renamed together, whichever of the two is renamed. Other files are
-    /// not renamed here.
+    /// Renames a note, folder, or Internet Shortcut, returning its new path.
+    /// Notes and shortcuts take a name without their extension. A folder and
+    /// its folder note (ADR-0022) are renamed together.
     pub async fn rename(&mut self, path: &VaultPath, name: &str) -> Result<VaultPath> {
         let moves = self.rename_moves(path, name).await?;
         let kind = self.entries.get(path).copied();
@@ -515,10 +513,26 @@ impl<S: Storage> Vault<S> {
         name: &str,
     ) -> Result<Vec<(VaultPath, VaultPath)>> {
         let kind = match self.entries.get(path) {
-            Some(NodeKind::File) => return Err(Error::NotANote(path.clone())),
             Some(kind) => *kind,
             None => return Err(Error::NotFound(path.clone())),
         };
+        if kind == NodeKind::File {
+            let Some((stem, extension)) = path.name().rsplit_once('.') else {
+                return Err(Error::NotANote(path.clone()));
+            };
+            if !extension.eq_ignore_ascii_case("url") {
+                return Err(Error::NotANote(path.clone()));
+            }
+            check_name(name)?;
+            if stem == name {
+                return Ok(Vec::new());
+            }
+            let parent = path.parent().unwrap_or(VaultPath::ROOT);
+            let target = self
+                .new_child(&parent, name, &format!(".{extension}"))
+                .await?;
+            return Ok(vec![(path.clone(), target)]);
+        }
         check_name(name)?;
         let folder = match kind {
             NodeKind::Folder => Some(path.clone()),

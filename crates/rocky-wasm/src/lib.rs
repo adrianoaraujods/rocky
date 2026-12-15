@@ -592,8 +592,8 @@ impl Vault {
         })
     }
 
-    /// Renames the note or folder at `path` to `name` (a note name, without
-    /// `.typ`, for a note); resolves to its new path.
+    /// Renames a note, folder or Internet Shortcut, returning its new path.
+    /// Notes and shortcuts take a name without their extension.
     #[wasm_bindgen(unchecked_return_type = "Promise<string>")]
     pub fn rename(&self, path: String, name: String) -> Promise {
         let inner = Rc::clone(&self.inner);
