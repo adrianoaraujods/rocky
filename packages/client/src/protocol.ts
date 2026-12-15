@@ -10,6 +10,7 @@ import type {
   LinkResolution,
   LinkRewrite,
   NoteProperties,
+  PluginFolder,
   Property,
   SearchResult,
   Snippet,
@@ -37,6 +38,11 @@ export type Calls = {
   readSettings: { args: []; result: WorkspaceSettings }
   writeSettings: { args: [settings: WorkspaceSettings]; result: undefined }
   listSnippets: { args: []; result: Snippet[] }
+  listPlugins: { args: []; result: PluginFolder[] }
+  readPluginFile: {
+    args: [id: string, path: string]
+    result: string | null
+  }
   readLayout: { args: []; result: string | null }
   writeLayout: { args: [layout: string]; result: undefined }
   readProperties: { args: [text: string]; result: NoteProperties }

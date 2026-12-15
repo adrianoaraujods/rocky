@@ -71,6 +71,15 @@ export interface Snippet {
 "#;
 
 #[wasm_bindgen(typescript_custom_section)]
+const PLUGIN_FOLDER: &str = r#"
+/** One folder of `.rocky/plugins/` (issue #91). */
+export interface PluginFolder {
+  id: string
+  manifest: string | null
+}
+"#;
+
+#[wasm_bindgen(typescript_custom_section)]
 const SETTINGS: &str = r#"
 /** The workspace settings, from `.rocky/settings.json`. */
 export interface WorkspaceSettings {
@@ -86,6 +95,8 @@ export interface WorkspaceSettings {
   snippets: string[]
   /** Ids of the plugins enabled in this vault; Image is on by default. */
   enabledPlugins: string[]
+  /** Whether the vault allows third-party plugins from `.rocky/plugins/`. */
+  allowThirdPartyPlugins: boolean
   /** Keys Rocky does not know are kept as they are. */
   [key: string]: unknown
 }
@@ -389,6 +400,34 @@ impl Vault {
             let vault = inner.try_borrow().map_err(|_| busy())?;
             serde_wasm_bindgen::to_value(&vault.list_snippets().await.map_err(to_js)?)
                 .map_err(JsValue::from)
+        })
+    }
+
+    /// The folders in `.rocky/plugins/` (issue #91); empty until the vault
+    /// allows third-party plugins.
+    #[wasm_bindgen(js_name = listPlugins, unchecked_return_type = "Promise<PluginFolder[]>")]
+    pub fn list_plugins(&self) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let vault = inner.try_borrow().map_err(|_| busy())?;
+            serde_wasm_bindgen::to_value(&vault.list_plugins().await.map_err(to_js)?)
+                .map_err(JsValue::from)
+        })
+    }
+
+    /// The text of a file in a third-party plugin's folder (issue #91), or
+    /// null.
+    #[wasm_bindgen(js_name = readPluginFile, unchecked_return_type = "Promise<string | null>")]
+    pub fn read_plugin_file(&self, id: String, path: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let vault = inner.try_borrow().map_err(|_| busy())?;
+            Ok(
+                match vault.read_plugin_file(&id, &path).await.map_err(to_js)? {
+                    Some(text) => JsValue::from_str(&text),
+                    None => JsValue::NULL,
+                },
+            )
         })
     }
 

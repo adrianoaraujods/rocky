@@ -75,6 +75,22 @@ export interface Client {
   listSnippets(): Promise<Snippet[]>
 
   /**
+   * The folders in the open vault's `.rocky/plugins/`, sorted by name
+   * (issue #91, ADR-0029): each third-party plugin's id and the text of its
+   * `rocky-plugin.json`. Empty until the vault allows third-party plugins
+   * (`allowThirdPartyPlugins` in the workspace settings).
+   */
+  listPlugins(): Promise<PluginFolder[]>
+
+  /**
+   * The text of the file at `path` inside the folder of third-party plugin
+   * `id` (issue #91), or null when there is none, and always null until the
+   * vault allows third-party plugins. Fails with `InvalidPath` for an `id` or
+   * `path` that leaves the plugin's folder.
+   */
+  readPluginFile(id: string, path: string): Promise<string | null>
+
+  /**
    * The open vault's saved window layout (issue #87, ADR-0028), as the text
    * of `.rocky/layout.json`, or null when the vault has none yet. The app
    * owns the text's shape; the vault only keeps it, apart from
@@ -381,6 +397,12 @@ export type WorkspaceSettings = {
   snippets: string[]
   /** Ids of the plugins enabled in this vault; Image is on by default. */
   enabledPlugins: string[]
+  /**
+   * Whether the vault allows third-party plugins from `.rocky/plugins/`
+   * (ADR-0029, issue #91). Off by default; each plugin is then still off
+   * until it is in `enabledPlugins`.
+   */
+  allowThirdPartyPlugins: boolean
   /** Keys this version of Rocky does not know, kept as they are. */
   [key: string]: unknown
 }
@@ -390,6 +412,14 @@ export type WorkspaceSettings = {
  * default, a vault-root path or a path relative to the linking note.
  */
 export type LinkTargetStyle = "shortest" | "vault-root" | "relative"
+
+/** One folder of `.rocky/plugins/` (issue #91). */
+export type PluginFolder = {
+  /** The folder's name, which is the plugin's id. */
+  id: string
+  /** The text of its `rocky-plugin.json`; null when the folder has none. */
+  manifest: string | null
+}
 
 /** One user-written CSS file from `.rocky/snippets/` (issue #72). */
 export type Snippet = {

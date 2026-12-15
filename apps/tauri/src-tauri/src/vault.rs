@@ -11,8 +11,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use rocky_core::{
-    ChildNote, FolderStorage, Heading, NodeKind, ResolvedLink, SearchResult, Settings, Snippet,
-    TrashEntry, TreeNode, Vault, VaultPath,
+    ChildNote, FolderStorage, Heading, NodeKind, PluginFolder, ResolvedLink, SearchResult,
+    Settings, Snippet, TrashEntry, TreeNode, Vault, VaultPath,
 };
 use serde::{Deserialize, Serialize};
 use tauri::Emitter as _;
@@ -540,6 +540,25 @@ pub async fn write_settings(open: tauri::State<'_, OpenVault>, settings: Setting
 pub async fn list_snippets(open: tauri::State<'_, OpenVault>) -> Result<Vec<Snippet>> {
     let vault = open.0.lock().await;
     Ok(opened(&vault)?.list_snippets().await?)
+}
+
+/// The folders in `.rocky/plugins/` (issue #91); empty until the vault allows
+/// third-party plugins.
+#[tauri::command]
+pub async fn list_plugins(open: tauri::State<'_, OpenVault>) -> Result<Vec<PluginFolder>> {
+    let vault = open.0.lock().await;
+    Ok(opened(&vault)?.list_plugins().await?)
+}
+
+/// The text of a file in a third-party plugin's folder (issue #91), if any.
+#[tauri::command]
+pub async fn read_plugin_file(
+    open: tauri::State<'_, OpenVault>,
+    id: String,
+    path: String,
+) -> Result<Option<String>> {
+    let vault = open.0.lock().await;
+    Ok(opened(&vault)?.read_plugin_file(&id, &path).await?)
 }
 
 /// The window layout kept in `.rocky/layout.json` (issue #87), if any.

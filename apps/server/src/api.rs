@@ -14,8 +14,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Router, middleware};
 use rocky_core::{
-    ChildNote, FolderStorage, Heading, ResolvedLink, SearchResult, Settings, Snippet, TrashEntry,
-    TreeNode, Vault, VaultPath,
+    ChildNote, FolderStorage, Heading, PluginFolder, ResolvedLink, SearchResult, Settings,
+    Snippet, TrashEntry, TreeNode, Vault, VaultPath,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -135,6 +135,8 @@ pub fn router(state: State) -> Router {
         .route("/vault/readSettings", post(read_settings))
         .route("/vault/writeSettings", post(write_settings))
         .route("/vault/listSnippets", post(list_snippets))
+        .route("/vault/listPlugins", post(list_plugins))
+        .route("/vault/readPluginFile", post(read_plugin_file))
         .route("/vault/readLayout", post(read_layout))
         .route("/vault/writeLayout", post(write_layout))
         .route("/vault/readProperties", post(read_properties))
@@ -566,6 +568,28 @@ async fn write_settings(
 async fn list_snippets(Extract(state): Extract<State>) -> Result<Vec<Snippet>> {
     let vault = state.vault.lock().await;
     Ok(Json(vault.list_snippets().await?))
+}
+
+/// The folders in `.rocky/plugins/` (issue #91); empty until the vault allows
+/// third-party plugins.
+async fn list_plugins(Extract(state): Extract<State>) -> Result<Vec<PluginFolder>> {
+    let vault = state.vault.lock().await;
+    Ok(Json(vault.list_plugins().await?))
+}
+
+#[derive(Deserialize)]
+struct ReadPluginFile {
+    id: String,
+    path: String,
+}
+
+/// The text of a file in a third-party plugin's folder (issue #91), or null.
+async fn read_plugin_file(
+    Extract(state): Extract<State>,
+    Json(args): Json<ReadPluginFile>,
+) -> Result<Option<String>> {
+    let vault = state.vault.lock().await;
+    Ok(Json(vault.read_plugin_file(&args.id, &args.path).await?))
 }
 
 /// The window layout kept in `.rocky/layout.json` (issue #87), or null.
