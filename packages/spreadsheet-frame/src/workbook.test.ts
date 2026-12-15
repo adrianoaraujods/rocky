@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest"
 
-import { rowsFromWorkbook, usedSize, workbookFromRows } from "./workbook.ts"
+import {
+  rowsFromWorkbook,
+  usedSize,
+  workbookFromRows,
+  workbookKey,
+} from "./workbook.ts"
 
 describe("a workbook from CSV rows", () => {
   it("keeps plain numbers as numbers and everything else as text", () => {
@@ -48,5 +53,23 @@ describe("CSV rows from a workbook", () => {
       ["", "", ""],
       ["", "6", ""],
     ])
+  })
+})
+
+describe("the key of a workbook", () => {
+  const sheet = (result: number, input: number) => ({
+    sheets: [
+      {
+        name: "A",
+        cells: { 0: { 0: { v: input }, 1: { v: result, f: "=A1*2" } } },
+        columnWidths: {},
+        merges: [],
+      },
+    ],
+  })
+
+  it("ignores a formula's result but not an edit", () => {
+    expect(workbookKey(sheet(2, 1))).toBe(workbookKey(sheet(99, 1)))
+    expect(workbookKey(sheet(2, 1))).not.toBe(workbookKey(sheet(4, 2)))
   })
 })

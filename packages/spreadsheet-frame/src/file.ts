@@ -1,0 +1,62 @@
+/**
+ * The files the plugin edits, read and written through `window.rocky`. Pure
+ * apart from the `vault` it is given, so it is tested with a fake one.
+ */
+import { parseCsv, serializeCsv } from "./csv.ts"
+import {
+  type Workbook,
+  emptyWorkbook,
+  rowsFromWorkbook,
+  workbookFromRows,
+} from "./workbook.ts"
+import { readXlsx, writeXlsx } from "./xlsx.ts"
+
+export type Vault = {
+  read(path: string): Promise<string>
+  readBytes(path: string): Promise<Uint8Array>
+  write(path: string, text: string): Promise<void>
+  writeBytes(path: string, bytes: Uint8Array): Promise<void>
+}
+
+export type FileKind = "xlsx" | "csv"
+
+/** What kind of spreadsheet `path` is, or nothing for any other file. */
+export function kindOf(path: string): FileKind | undefined {
+  const dot = path.lastIndexOf(".")
+  if (dot < 0) return undefined
+  const extension = path.slice(dot + 1).toLowerCase()
+  return extension === "xlsx" || extension === "csv" ? extension : undefined
+}
+
+/** What the user is told about the format they are editing. */
+export const WARNINGS: Record<FileKind, string> = {
+  xlsx: "Saving keeps values, formulas, basic formatting, column widths, merged cells and sheet names. Anything else in an .xlsx file (charts, pivot tables, conditional formatting, data validation, images, macros) is lost when it is saved here. Keep a copy of files that use those.",
+  csv: "A .csv file holds the values of one sheet. Only the first sheet is saved, formulas are saved as their results and formatting is lost.",
+}
+
+/** The workbook in the file at `path`; an empty file is a new workbook. */
+export async function openWorkbook(
+  vault: Vault,
+  path: string,
+  kind: FileKind,
+): Promise<Workbook> {
+  if (kind === "csv") {
+    const rows = parseCsv(await vault.read(path))
+    return rows.length > 0 ? workbookFromRows(rows) : emptyWorkbook()
+  }
+  return readXlsx(await vault.readBytes(path))
+}
+
+/** Saves `workbook` as the file at `path`. */
+export async function saveWorkbook(
+  vault: Vault,
+  path: string,
+  kind: FileKind,
+  workbook: Workbook,
+): Promise<void> {
+  if (kind === "csv") {
+    await vault.write(path, serializeCsv(rowsFromWorkbook(workbook)))
+    return
+  }
+  await vault.writeBytes(path, await writeXlsx(workbook))
+}

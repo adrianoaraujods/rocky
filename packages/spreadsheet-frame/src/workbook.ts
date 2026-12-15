@@ -113,3 +113,22 @@ export function rowsFromWorkbook(workbook: Workbook): string[][] {
   }
   return result
 }
+
+/**
+ * What makes two workbooks the same file: a formula's last result is left
+ * out, so a recalculation alone is no edit and never rewrites a file.
+ */
+export function workbookKey(workbook: Workbook): string {
+  return JSON.stringify(workbook, (key, value: unknown) => {
+    if (
+      key === "v" ||
+      typeof value !== "object" ||
+      value === null ||
+      !("f" in value)
+    ) {
+      return value
+    }
+    const { v: _result, ...rest } = value as Cell
+    return rest
+  })
+}
