@@ -346,6 +346,9 @@ importers:
       '@rocky/engine':
         specifier: workspace:*
         version: link:../engine
+      '@rocky/excalidraw-frame':
+        specifier: workspace:*
+        version: link:../excalidraw-frame
       '@rocky/ui':
         specifier: workspace:*
         version: link:../ui

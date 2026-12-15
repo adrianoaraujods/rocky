@@ -1,5 +1,6 @@
 import codeManifest from "./plugins/code/rocky-plugin.json"
 import coreManifest from "./plugins/core/rocky-plugin.json"
+import excalidrawManifest from "./plugins/excalidraw/rocky-plugin.json"
 import imageManifest from "./plugins/image/rocky-plugin.json"
 import markdownManifest from "./plugins/markdown/rocky-plugin.json"
 
@@ -584,6 +585,7 @@ export const BUILT_IN_PLUGINS: readonly PluginManifest[] = [
   validatePluginManifest(imageManifest),
   validatePluginManifest(codeManifest),
   validatePluginManifest(markdownManifest),
+  validatePluginManifest(excalidrawManifest),
 ]
 
 /** Whether a plugin is on in this vault, including the default for old settings. */

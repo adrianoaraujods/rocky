@@ -58,6 +58,8 @@ export type SidebarActions = {
   newNote: (documentType?: string) => void
   /** Opens the new folder's name field in the tree. */
   newFolder: () => void
+  /** Reads the tree again, after a file was made outside it. */
+  refreshTree: () => Promise<void>
   /** Opens the workspace settings dialog. */
   showSettings: () => void
   /** Opens the Trash dialog. */

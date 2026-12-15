@@ -214,7 +214,7 @@ describe("third-party plugins in the app (ADR-0029)", () => {
     const board = await screen.findByRole("switch", { name: "Board" })
     expect((board as HTMLInputElement).checked).toBe(false)
     // Its tier and permissions are on show before it is turned on.
-    expect(screen.getByText(/Tier: sandboxed-ui/)).toBeTruthy()
+    expect(screen.getByText(/Tier: sandboxed-ui.*vault:read$/)).toBeTruthy()
     await user.click(board)
     await user.keyboard("{Escape}")
 

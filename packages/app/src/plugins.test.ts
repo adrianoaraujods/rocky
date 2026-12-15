@@ -16,6 +16,7 @@ describe("plugin manifests (ADR-0029)", () => {
       "image",
       "code",
       "markdown",
+      "excalidraw",
     ])
     expect(imageManifest.id).toBe("image")
     expect(imageManifest.tier).toBe("declarative")

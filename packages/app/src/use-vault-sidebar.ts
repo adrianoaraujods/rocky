@@ -138,6 +138,11 @@ export function useVaultSidebar({
     [client],
   )
 
+  const refreshTree = useCallback(async () => {
+    const tree = await client.tree()
+    setVault((open) => open && { ...open, tree })
+  }, [client])
+
   // Hands the actions to whoever asked for them while a vault is open.
   useEffect(() => {
     if (!actionsRef) return
@@ -157,6 +162,7 @@ export function useVaultSidebar({
               setDraft({ action: "note", folder: "", documentType: type })
           },
           newFolder: () => setDraft({ action: "folder", folder: "" }),
+          refreshTree,
           showSettings: () => setShowSettings(true),
           showTrash: () => setShowTrash(true),
           ...(client.exportVault && vault.ref.kind === "browser"
@@ -174,14 +180,10 @@ export function useVaultSidebar({
     closeVault,
     client,
     exportVault,
+    refreshTree,
     plugins,
     vaultSettings?.enabledPlugins,
   ])
-
-  const refreshTree = useCallback(async () => {
-    const tree = await client.tree()
-    setVault((open) => open && { ...open, tree })
-  }, [client])
 
   // Extra instances join the vault the shared client already has open. The
   // permanent instance did the opening and settings propagation; this instance

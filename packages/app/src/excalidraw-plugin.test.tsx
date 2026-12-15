@@ -180,11 +180,11 @@ describe("drawings in the app", () => {
     const user = renderApp(client)
     await openVault(user)
 
-    await user.click(await screen.findByRole("button", { name: "Plan.excalidraw" }))
+    await user.click(
+      await screen.findByRole("button", { name: "Plan.excalidraw" }),
+    )
 
-    const frame = (await screen.findByTitle(
-      /Excalidraw/,
-    )) as HTMLIFrameElement
+    const frame = (await screen.findByTitle(/Excalidraw/)) as HTMLIFrameElement
     expect(frame.getAttribute("sandbox")).toBe("allow-scripts")
     await waitFor(() => expect(frame.srcdoc).toContain("the drawing page"))
   })
@@ -194,8 +194,9 @@ describe("drawings in the app", () => {
     const user = renderApp(client)
     await openVault(user)
 
-    await user.click(await screen.findByRole("button", { name: "Plan.excalidraw" }))
-
+    // The tree offers no way to open a file no plugin has a view for.
+    expect(await screen.findByRole("heading", { name: "Notes" })).toBeTruthy()
+    expect(screen.queryByRole("button", { name: "Plan.excalidraw" })).toBeNull()
     expect(screen.queryByTitle(/Excalidraw/)).toBeNull()
     await user.keyboard("{Control>}p{/Control}")
     await screen.findByRole("button", { name: /Quick open/ })
@@ -211,14 +212,19 @@ describe("drawings in the app", () => {
     await user.click(await screen.findByRole("button", { name: /New drawing/ }))
 
     await waitFor(() => expect(created).toHaveLength(1))
-    expect(created[0]).toMatchObject({ folder: "", name: "Untitled.excalidraw" })
+    expect(created[0]).toMatchObject({
+      folder: "",
+      name: "Untitled.excalidraw",
+    })
     // A file Excalidraw can open: its own JSON, with nothing drawn yet.
     expect(JSON.parse(created[0]?.text ?? "")).toMatchObject({
       type: "excalidraw",
       elements: [],
     })
     expect(await screen.findByTitle(/Excalidraw/)).toBeTruthy()
-    expect(await screen.findByRole("tab", { name: "Untitled.excalidraw" })).toBeTruthy()
+    expect(
+      await screen.findByRole("tab", { name: "Untitled.excalidraw" }),
+    ).toBeTruthy()
   })
 
   it("makes the drawing in the folder of the file in focus, under a free name", async () => {
@@ -227,7 +233,9 @@ describe("drawings in the app", () => {
     })
     const user = renderApp(client)
     await openVault(user)
-    await user.click(await screen.findByRole("button", { name: "Plan.excalidraw" }))
+    await user.click(
+      await screen.findByRole("button", { name: "Plan.excalidraw" }),
+    )
     await screen.findByTitle(/Excalidraw/)
 
     await user.keyboard("{Control>}p{/Control}")
