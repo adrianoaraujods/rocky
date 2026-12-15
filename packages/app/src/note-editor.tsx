@@ -31,6 +31,7 @@ import {
 
 import { frameTheme } from "./frame-theme.ts"
 import { PropertiesPanel } from "./properties-panel.tsx"
+import { smallestChange } from "./text-change.ts"
 import type { Theme } from "./theme.ts"
 import { ViewModeSwitch } from "./view-mode-switch.tsx"
 import type { ViewMode } from "./view-mode.ts"
@@ -479,23 +480,3 @@ function useProperties(
   return { read, writeError, refresh, write }
 }
 
-/** The one change that turns `before` into `after`. */
-function smallestChange(
-  before: string,
-  after: string,
-): { from: number; to: number; insert: string } {
-  let start = 0
-  const shorter = Math.min(before.length, after.length)
-  while (start < shorter && before[start] === after[start]) start++
-  let end = 0
-  while (
-    end < shorter - start &&
-    before[before.length - 1 - end] === after[after.length - 1 - end]
-  )
-    end++
-  return {
-    from: start,
-    to: before.length - end,
-    insert: after.slice(start, after.length - end),
-  }
-}

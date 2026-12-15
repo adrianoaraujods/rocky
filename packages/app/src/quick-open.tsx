@@ -2,6 +2,7 @@ import type { Client, TreeNode } from "@rocky/client"
 
 import { CommandDialog, type CommandDialogEntry } from "./command-dialog.tsx"
 import { noteNameOf } from "./layout.ts"
+import { isMarkdownPath } from "./paths.ts"
 
 /** A note offered by quick open, with every display name it can be found by. */
 export type QuickOpenNote = {
@@ -43,6 +44,7 @@ export async function loadQuickOpenNotes(
     paths.map(async (path) => {
       const properties = await client.readProperties(
         await client.readNote(path),
+        isMarkdownPath(path),
       )
       const aliases = properties.properties.find(
         (property) => property.key === "aliases",

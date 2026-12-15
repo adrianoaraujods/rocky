@@ -82,6 +82,15 @@ export type CodeTabProps = {
   saveRef?: RefObject<(() => Promise<void>) | undefined>
   /** Called with the path and text after a save landed. */
   onSaved?: (path: string, text: string) => void
+  /** Receives the editor's view while it exists (`null` otherwise). */
+  viewRef?: RefObject<EditorView | null>
+  /**
+   * Called with the whole text when the editor first shows it, after every
+   * edit, and when it is replaced from outside.
+   */
+  onText?: (text: string) => void
+  /** Extra extensions for the editor, such as the link picker's keys. */
+  extensions?: Extension[]
 }
 
 /**
@@ -96,6 +105,9 @@ export function CodeTab({
   revision = 0,
   saveRef,
   onSaved,
+  viewRef,
+  onText,
+  extensions: extra,
 }: CodeTabProps) {
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView | null>(null)
@@ -106,10 +118,14 @@ export function CodeTab({
   // Read at edit time, so the editor is never rebuilt for a new callback.
   const readRef = useRef(read)
   const writeRef = useRef(write)
+  const onTextRef = useRef(onText)
+  const extraRef = useRef(extra)
   useEffect(() => {
     readRef.current = read
     writeRef.current = write
-  }, [read, write])
+    onTextRef.current = onText
+    extraRef.current = extra
+  }, [read, write, onText, extra])
 
   const writeText = useCallback(
     (text: string) => {
@@ -161,13 +177,14 @@ export function CodeTab({
           keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
           language.current.of([]),
           editorTheme,
+          ...(extraRef.current ?? []),
           EditorView.updateListener.of((update) => {
-            if (
-              update.docChanged &&
-              !update.transactions.some((tr) => tr.annotation(external))
-            ) {
-              editRef.current(update.state.doc.toString())
+            if (!update.docChanged) return
+            const text = update.state.doc.toString()
+            if (!update.transactions.some((tr) => tr.annotation(external))) {
+              editRef.current(text)
             }
+            onTextRef.current?.(text)
           }),
         ]
         created = new EditorView({
@@ -175,6 +192,8 @@ export function CodeTab({
           state: EditorState.create({ doc: text, extensions }),
         })
         view.current = created
+        if (viewRef) viewRef.current = created
+        onTextRef.current?.(text)
         const description = LanguageDescription.matchFilename(
           languages,
           file.name,
@@ -202,8 +221,9 @@ export function CodeTab({
       current = false
       created?.destroy()
       view.current = null
+      if (viewRef) viewRef.current = null
     }
-  }, [file.path, file.name])
+  }, [file.path, file.name, viewRef])
 
   // A change from outside: take the new text in place, dropping edits made
   // on the old one.

@@ -48,6 +48,7 @@ import {
   initialLayout,
   layout,
   layoutPanels,
+  notePathOf,
   noteNameOf,
   noteOf,
   SAMPLE_TAB_ID,
@@ -55,8 +56,8 @@ import {
   tabTitle,
   toolTabId,
 } from "./layout.ts"
+import { noteLinkText } from "./link-text.ts"
 import {
-  fallbackLinkText,
   flattenFiles,
   type LinkFile,
   LinkPickerDialog,
@@ -227,7 +228,7 @@ export function App({
   const focusedTab = focusedPanel?.tabs.find(
     (tab) => tab.id === focusedPanel.activeTabId,
   )
-  const focusedPath = (focusedTab ? noteOf(focusedTab)?.path : undefined) ?? ""
+  const focusedPath = (focusedTab ? notePathOf(focusedTab) : undefined) ?? ""
   // The note "Open note as source" would show raw: the focused panel's note,
   // not the built-in sample, which is no file in the vault.
   const sourceTarget: OpenedPluginFile | undefined =
@@ -249,6 +250,11 @@ export function App({
   useEffect(() => {
     clientRef.current = client
   }, [client])
+  // The workspace settings as they are now, for the stable link hosts.
+  const settingsRef = useRef<WorkspaceSettings | undefined>(settings)
+  useEffect(() => {
+    settingsRef.current = settings
+  }, [settings])
 
   // The engine's file reader follows the open vault (issue #68): it is a
   // holder the shells created before the engine, so App only points it at
@@ -287,7 +293,7 @@ export function App({
     const activeTab = focused?.tabs.find(
       (tab) => tab.id === focused.activeTabId,
     )
-    return (activeTab ? noteOf(activeTab)?.path : undefined) ?? ""
+    return (activeTab ? notePathOf(activeTab) : undefined) ?? ""
   }
 
   /** The link text for `path` as seen from the note at `from`: the given
@@ -304,8 +310,14 @@ export function App({
     if (!current) throw new Error("no vault is open")
     const target = await current.linkTarget(from, path)
     const name = path.slice(path.lastIndexOf("/") + 1)
-    const text = selection || fallbackLinkText(name)
-    return `#link("${target}${fragment}")[${text}]`
+    return noteLinkText({
+      from,
+      syntax: settingsRef.current?.markdownLinks,
+      target,
+      fragment,
+      selection,
+      name,
+    })
   }
 
   const [picker, setPicker] = useState<{
