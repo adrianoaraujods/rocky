@@ -1,0 +1,277 @@
+import type {
+  Client,
+  Trash,
+  TreeNode,
+  VaultRef,
+  WorkspaceSettings,
+} from "@rocky/client"
+import type { Engine } from "@rocky/engine"
+import { cleanup, render, screen, within } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import { afterEach, describe, expect, it, vi } from "vitest"
+
+import { App } from "./index.ts"
+import { initialLayout, layout, type LayoutState } from "./layout.ts"
+import { serializeLayout } from "./layout-persist.ts"
+import type { OpenedNote } from "./vault-sidebar.tsx"
+
+afterEach(cleanup)
+
+// CodeMirror measures text through Range, whose geometry jsdom does not
+// implement. A single rectangle is enough for this editor interaction.
+const textRect = {
+  x: 0,
+  y: 0,
+  top: 0,
+  right: 10,
+  bottom: 20,
+  left: 0,
+  width: 10,
+  height: 20,
+  toJSON: () => ({}),
+} satisfies DOMRect
+Object.defineProperties(Range.prototype, {
+  getBoundingClientRect: {
+    configurable: true,
+    value: () => textRect,
+  },
+  getClientRects: {
+    configurable: true,
+    value: () => [textRect],
+  },
+})
+
+const settings: WorkspaceSettings = {
+  ignore: [],
+  noteNameCollisions: "warn",
+  linkTarget: "shortest",
+  doubleBracket: false,
+  snippets: [],
+  enabledPlugins: ["image"],
+}
+
+const trashed: Trash = { system: false, entries: [] }
+
+function picks(): () => Promise<VaultRef> {
+  return async () => ({ kind: "folder", path: "/home/me/Notes" })
+}
+
+async function unused(): Promise<never> {
+  throw new Error("not used by these tests")
+}
+
+/** What the fake vault kept and was asked to write. */
+type FakeVault = {
+  layout: string | null
+  layoutWrites: string[]
+  settingsWrites: number
+}
+
+/** A client over one in-memory vault with three notes, a saved layout and a log of writes. */
+function fakeClient(saved: string | null = null): [Client, FakeVault] {
+  const open: Record<string, string> = {
+    "Ideas.typ": "= Ideas\n",
+    "Plan.typ": "= Plan\n",
+    "Work.typ": "= Work\n",
+  }
+  const vault: FakeVault = {
+    layout: saved,
+    layoutWrites: [],
+    settingsWrites: 0,
+  }
+  const client: Client = {
+    async openVault() {},
+    async tree() {
+      const children: TreeNode[] = Object.keys(open).map((path) => ({
+        name: path,
+        path,
+        kind: "note",
+        children: [],
+      }))
+      return { name: "", path: "", kind: "folder", children }
+    },
+    async readNote(path) {
+      return open[path] ?? ""
+    },
+    async writeNote(path, text) {
+      open[path] = text
+    },
+    async recentVaults() {
+      return []
+    },
+    async readSettings() {
+      return settings
+    },
+    async writeSettings() {
+      vault.settingsWrites += 1
+    },
+    async listSnippets() {
+      return []
+    },
+    async readLayout() {
+      return vault.layout
+    },
+    async writeLayout(text) {
+      vault.layout = text
+      vault.layoutWrites.push(text)
+    },
+    async trashed() {
+      return trashed
+    },
+    async restore(path) {
+      return path
+    },
+    createNote: unused,
+    createFolder: unused,
+    rename: unused,
+    moveTo: unused,
+    createChildNote: unused,
+    readProperties: unused,
+    writeProperties: unused,
+    trash: unused,
+    removeClone: unused,
+    resolveLink: unused,
+    linkTarget: unused,
+    noteHeadings: unused,
+    search: unused,
+    backlinks: unused,
+    usedBy: unused,
+    dependents: unused,
+    readFile: unused,
+    renameRewrites: unused,
+    moveRewrites: unused,
+    applyLinkRewrites: unused,
+    dispose() {},
+  }
+  return [client, vault]
+}
+
+function fakeEngine(): Engine {
+  return {
+    compile: async () => ({ frames: [], defs: null, diagnostics: [] }),
+    highlight: async () => [],
+    complete: async () => null,
+    hover: async () => null,
+    configure: async () => {},
+    invalidate: async () => {},
+    dispose() {},
+  }
+}
+
+function note(path: string): OpenedNote {
+  return { path, name: path.replace(/\.typ$/, ""), text: "" }
+}
+
+/** The layout a user left Ideas and Plan in, with Work split off beside them. */
+function leftBehind(): LayoutState {
+  let state = initialLayout()
+  state = layout(state, { type: "openNote", note: note("Ideas.typ") })
+  state = layout(state, { type: "openNote", note: note("Plan.typ") })
+  state = layout(state, {
+    type: "activateTab",
+    panelId: state.main.panels[0].id,
+    tabId: "Ideas.typ",
+  })
+  state = layout(state, { type: "splitPanel" })
+  return layout(state, { type: "openNote", note: note("Work.typ") })
+}
+
+/** Opens the vault the picker offers, so the sidebar shows its tree. */
+async function openVault(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole("button", { name: "Open folder…" }))
+  expect(await screen.findByRole("heading", { name: "Notes" })).toBeTruthy()
+}
+
+/** The main zone's panels, each a labelled region. */
+function panels(): HTMLElement[] {
+  return screen
+    .getAllByRole("region", { name: /Panel \d+/ })
+    .filter((element) => element.tagName === "SECTION")
+}
+
+function tabNames(container: HTMLElement): string[] {
+  return within(container)
+    .getAllByRole("tab")
+    .map((tab) => tab.textContent)
+}
+
+describe("restoring the layout per vault", () => {
+  it("brings back the panels and tabs a vault was left with", async () => {
+    const user = userEvent.setup()
+    const [client] = fakeClient(serializeLayout(leftBehind()))
+    render(<App client={client} engine={fakeEngine()} pickVault={picks()} />)
+    await openVault(user)
+
+    await vi.waitFor(() => expect(panels()).toHaveLength(2))
+    expect(tabNames(panels()[0])).toEqual(["Ideas", "Plan"])
+    expect(tabNames(panels()[1])).toEqual(["Work"])
+    expect(
+      within(panels()[0])
+        .getByRole("tab", { name: "Ideas" })
+        .getAttribute("aria-selected"),
+    ).toBe("true")
+  })
+
+  it("drops tabs whose file no longer exists, without an error", async () => {
+    const user = userEvent.setup()
+    let state = leftBehind()
+    state = layout(state, { type: "openNote", note: note("Gone.typ") })
+    const [client] = fakeClient(serializeLayout(state))
+    render(<App client={client} engine={fakeEngine()} pickVault={picks()} />)
+    await openVault(user)
+
+    await vi.waitFor(() => expect(panels()).toHaveLength(2))
+    expect(tabNames(panels()[1])).toEqual(["Work"])
+    expect(screen.queryByRole("alert")).toBeNull()
+  })
+
+  it("starts a vault with no layout file on the default layout, and writes nothing until it changes", async () => {
+    const user = userEvent.setup()
+    const [client, vault] = fakeClient(null)
+    render(<App client={client} engine={fakeEngine()} pickVault={picks()} />)
+    await openVault(user)
+
+    expect(panels()).toHaveLength(1)
+    expect(tabNames(panels()[0])).toEqual(["Welcome to Rocky"])
+    expect(screen.getByRole("tab", { name: "Backlinks" })).toBeTruthy()
+    await new Promise((resolve) => setTimeout(resolve, 600))
+    expect(vault.layoutWrites).toEqual([])
+  })
+
+  it("saves layout changes to the layout file and never rewrites the settings", async () => {
+    const user = userEvent.setup()
+    const [client, vault] = fakeClient(null)
+    render(<App client={client} engine={fakeEngine()} pickVault={picks()} />)
+    await openVault(user)
+
+    await user.click(screen.getByRole("button", { name: "Ideas" }))
+    await user.click(screen.getByRole("button", { name: "Split panel" }))
+    await user.click(screen.getByRole("button", { name: "Plan" }))
+
+    await vi.waitFor(() => expect(vault.layoutWrites.length).toBeGreaterThan(0))
+    const saved = JSON.parse(vault.layout ?? "{}")
+    expect(
+      saved.main.panels.map((panel: { tabs: { path: string }[] }) =>
+        panel.tabs.map((tab) => tab.path),
+      ),
+    ).toEqual([["Ideas.typ"], ["Plan.typ"]])
+    expect(vault.settingsWrites).toBe(0)
+  })
+
+  it("saves a change made just before switching vault into the vault it was made in", async () => {
+    const user = userEvent.setup()
+    const [client, vault] = fakeClient(null)
+    render(<App client={client} engine={fakeEngine()} pickVault={picks()} />)
+    await openVault(user)
+
+    await user.click(screen.getByRole("button", { name: "Ideas" }))
+    await user.click(screen.getByRole("button", { name: "Switch vault" }))
+    await screen.findByRole("button", { name: "Open folder…" })
+
+    await vi.waitFor(() => expect(vault.layoutWrites).toHaveLength(1))
+    expect(vault.layout).toContain("Ideas.typ")
+    // The vault picker is back on the default layout.
+    await openVault(user)
+    await vi.waitFor(() => expect(tabNames(panels()[0])).toEqual(["Ideas"]))
+  })
+})

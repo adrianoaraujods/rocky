@@ -76,6 +76,10 @@ function fakeClient(): {
     async listSnippets() {
       return []
     },
+    async readLayout() {
+      return null
+    },
+    async writeLayout() {},
     async trashed() {
       return trashed
     },

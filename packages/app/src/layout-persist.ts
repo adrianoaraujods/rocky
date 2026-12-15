@@ -1,3 +1,5 @@
+import type { TreeNode } from "@rocky/client"
+
 import {
   initialLayout,
   layoutPanels,
@@ -55,12 +57,14 @@ type SavedPanel = {
 
 type SavedZone = { panels: SavedPanel[] }
 
+type FocusZone = "main" | SidebarEdge
+
 type SavedLayout = {
   version: typeof LAYOUT_VERSION
   main: SavedZone
   sidebars: Partial<Record<SidebarEdge, SavedZone & { collapsed: boolean }>>
   /** The focused panel: its zone and its index in that zone. */
-  focus?: { zone: "main" | SidebarEdge; panel: number }
+  focus?: { zone: FocusZone; panel: number }
 }
 
 /** What the vault has on restore, for tabs to be checked against. */
@@ -69,6 +73,8 @@ export type RestoreContext = {
   notes: ReadonlyMap<string, OpenedNote>
   /** The paths of the non-note files that still exist. */
   files: ReadonlySet<string>
+  /** The paths of the folders that still exist; an extra file tree's root must be one. */
+  folders: ReadonlySet<string>
   /** Whether a plugin is on in this vault. */
   pluginEnabled: (pluginId: string) => boolean
   /** The tools that must each have a permanent instance; the built-in ones by default. */
@@ -126,10 +132,7 @@ export function serializeLayout(state: LayoutState): string {
     }
   }
   let focus: SavedLayout["focus"]
-  const zones: [
-    SavedLayout["focus"] extends infer F ? NonNullable<F>["zone"] : never,
-    Panel[],
-  ][] = [
+  const zones: [FocusZone, Panel[]][] = [
     ["main", state.main.panels],
     ...SIDEBAR_EDGES.flatMap((edge): [SidebarEdge, Panel[]][] => {
       const sidebar = state.sidebars[edge]
@@ -241,12 +244,35 @@ function parse(text: string | null): SavedLayout | undefined {
     (focus.zone === "main" || SIDEBAR_EDGES.some((edge) => edge === focus.zone))
       ? {
           focus: {
-            zone: focus.zone as "main" | SidebarEdge,
+            zone: focus.zone as FocusZone,
             panel: focus.panel,
           },
         }
       : {}),
   }
+}
+
+/** The notes, other files and folders a vault's tree holds, by path. */
+export function vaultPaths(tree: TreeNode): {
+  notes: Set<string>
+  files: Set<string>
+  folders: Set<string>
+} {
+  const paths = {
+    notes: new Set<string>(),
+    files: new Set<string>(),
+    folders: new Set<string>(),
+  }
+  const visit = (node: TreeNode) => {
+    if (node.path) {
+      if (node.kind === "note") paths.notes.add(node.path)
+      else if (node.kind === "file") paths.files.add(node.path)
+      else paths.folders.add(node.path)
+    }
+    node.children.forEach(visit)
+  }
+  visit(tree)
+  return paths
 }
 
 /**
@@ -354,7 +380,9 @@ function restoreTab(
         toolId: tab.toolId,
         permanent: false,
         ...(tab.query ? { query: tab.query } : {}),
-        ...(tab.root ? { root: tab.root } : {}),
+        ...(tab.root && context.folders.has(tab.root)
+          ? { root: tab.root }
+          : {}),
       })
     }
   }

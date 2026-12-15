@@ -15,6 +15,7 @@ import {
   restoreLayout,
   savedPaths,
   serializeLayout,
+  vaultPaths,
   type RestoreContext,
 } from "./layout-persist.ts"
 import type { OpenedNote } from "./vault-sidebar.tsx"
@@ -36,8 +37,10 @@ function context(
   notes: string[],
   files: string[] = [],
   plugins: string[] = ["image"],
+  folders: string[] = ["Work"],
 ): RestoreContext {
   return {
+    folders: new Set(folders),
     notes: new Map(notes.map((path) => [path, note(path, `text of ${path}`)])),
     files: new Set(files),
     pluginEnabled: (id) => plugins.includes(id),
@@ -52,15 +55,19 @@ function label(tab: Tab): string {
   return `tool:${content.toolId}${extra}${content.query ?? ""}${content.root ? `@${content.root}` : ""}`
 }
 
+function outlinePanels(list: Panel[]) {
+  return list.map((panel) => {
+    const active = panel.tabs.find((tab) => tab.id === panel.activeTabId)
+    return {
+      tabs: panel.tabs.map(label),
+      active: active ? label(active) : undefined,
+    }
+  })
+}
+
 /** The layout without ids: zones, panels and their tabs as labels. */
 function outline(state: LayoutState) {
-  const panels = (list: Panel[]) =>
-    list.map((panel) => ({
-      tabs: panel.tabs.map(label),
-      active: panel.tabs.find((tab) => tab.id === panel.activeTabId)
-        ? label(panel.tabs.find((tab) => tab.id === panel.activeTabId)!)
-        : undefined,
-    }))
+  const panels = outlinePanels
   return {
     main: panels(state.main.panels),
     sidebars: Object.fromEntries(
@@ -123,6 +130,27 @@ describe("saving and restoring the layout", () => {
     expect(focusedTabLabel(restored)).toBe(focusedTabLabel(state))
     expect(restored.sidebars.left?.collapsed).toBe(true)
     expect(restored.sidebars.bottom?.collapsed).toBe(false)
+  })
+
+  it("resets an extra file tree's root to the vault when its folder is gone", () => {
+    let state = layout(initialLayout(), {
+      type: "openExtraTool",
+      toolId: "files",
+    })
+    const tree = layoutPanels(state)
+      .flatMap((panel) => panel.tabs)
+      .find((tab) => label(tab) === "tool:files+")!
+    state = layout(state, { type: "setToolRoot", tabId: tree.id, root: "Work" })
+
+    const saved = serializeLayout(state)
+
+    expect(outline(restoreLayout(saved, context([]))).main[0].tabs).toEqual([
+      "tool:files+@Work",
+    ])
+    expect(
+      outline(restoreLayout(saved, context([], [], ["image"], []))).main[0]
+        .tabs,
+    ).toEqual(["tool:files+"])
   })
 
   it("reads the notes' text from the vault, not from the saved layout", () => {
@@ -240,6 +268,14 @@ describe("saving and restoring the layout", () => {
   })
 })
 
+function edgeOf(state: LayoutState, tabId: string): string | undefined {
+  return SIDEBAR_EDGES.find((edge) =>
+    state.sidebars[edge]?.panels.some((panel) =>
+      panel.tabs.some((tab) => tab.id === tabId),
+    ),
+  )
+}
+
 describe("tools that declare other default edges", () => {
   const tools: ToolDefault[] = [
     { id: "files", defaultEdge: "left" },
@@ -247,14 +283,6 @@ describe("tools that declare other default edges", () => {
     { id: "backlinks", defaultEdge: "right" },
     { id: "toc", defaultEdge: "bottom" },
   ]
-
-  function edgeOf(state: LayoutState, tabId: string): string | undefined {
-    return SIDEBAR_EDGES.find((edge) =>
-      state.sidebars[edge]?.panels.some((panel) =>
-        panel.tabs.some((tab) => tab.id === tabId),
-      ),
-    )
-  }
 
   it("starts each tool on its own edge in a vault with no layout file", () => {
     const state = initialLayout(tools)
@@ -303,14 +331,12 @@ describe("a vault without a usable layout", () => {
   it("starts with every tool's permanent instance on its default edge", () => {
     const restored = restoreLayout(null, context([]))
 
-    for (const tool of SIDEBAR_TOOLS) {
-      const edge = (["left", "right", "top", "bottom"] as const).find((e) =>
-        restored.sidebars[e]?.panels.some((panel) =>
-          panel.tabs.some((tab) => tab.id === `tool:${tool.id}`),
-        ),
-      )
-      expect(edge, tool.id).toBe(tool.defaultEdge)
-    }
+    expect(
+      SIDEBAR_TOOLS.map((tool) => [
+        tool.id,
+        edgeOf(restored, `tool:${tool.id}`),
+      ]),
+    ).toEqual(SIDEBAR_TOOLS.map((tool) => [tool.id, tool.defaultEdge]))
     expect(outline(restored)).toEqual(defaults)
   })
 
@@ -361,5 +387,39 @@ describe("a vault without a usable layout", () => {
     expect(ids.toSorted()).toEqual(
       SIDEBAR_TOOLS.map((tool) => `tool:${tool.id}`).toSorted(),
     )
+  })
+})
+
+function leaf(path: string, kind: "note" | "file") {
+  return {
+    name: path.split("/").pop() ?? path,
+    path,
+    kind,
+    children: [],
+  }
+}
+
+describe("the paths of a vault's tree", () => {
+  it("lists notes, other files and folders by path", () => {
+    const tree = {
+      name: "",
+      path: "",
+      kind: "folder" as const,
+      children: [
+        leaf("A.typ", "note"),
+        {
+          name: "Work",
+          path: "Work",
+          kind: "folder" as const,
+          children: [leaf("Work/pic.png", "file"), leaf("Work/B.typ", "note")],
+        },
+      ],
+    }
+
+    expect(vaultPaths(tree)).toEqual({
+      notes: new Set(["A.typ", "Work/B.typ"]),
+      files: new Set(["Work/pic.png"]),
+      folders: new Set(["Work"]),
+    })
   })
 })

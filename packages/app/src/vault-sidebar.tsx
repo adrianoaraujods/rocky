@@ -59,8 +59,13 @@ export type SidebarActions = {
 
 export type VaultSidebarProps = {
   client: Client
-  /** The already-open vault an extra tree joins, rather than showing a picker. */
+  /** The already-open vault this tree joins, rather than showing a picker. */
   initialVault?: VaultRef
+  /**
+   * This is the tool's permanent instance, which can switch the vault even
+   * when it joined an open one (a restored layout mounts it anew).
+   */
+  permanent?: boolean
   /** Reports a vault opened through this tree's picker. */
   onVaultOpen?: (ref: VaultRef) => void
   /** This instance's vault-relative root folder ("" is the whole vault). */
@@ -201,7 +206,7 @@ export function VaultSidebar(props: VaultSidebarProps) {
         <>
           <div className="flex items-center justify-between gap-2 px-2 pb-1">
             <h2 className="truncate font-medium">{vaultName(vault.ref)}</h2>
-            {!props.initialVault && (
+            {(!props.initialVault || props.permanent) && (
               <Button variant="ghost" size="sm" onClick={closeVault}>
                 Switch vault
               </Button>

@@ -61,6 +61,12 @@ import {
   type LinkFile,
   LinkPickerDialog,
 } from "./link-picker-dialog.tsx"
+import {
+  restoreLayout,
+  savedPaths,
+  serializeLayout,
+  vaultPaths,
+} from "./layout-persist.ts"
 import { PanelView } from "./panel-view.tsx"
 import { mapRenamedPath } from "./paths.ts"
 import { BUILT_IN_PLUGINS, documentTypeAt, pluginEnabled } from "./plugins.ts"
@@ -135,6 +141,9 @@ function scrollToHeading(view: EditorView, offset: number) {
   view.focus()
 }
 
+/** How long a layout change waits for another before it is written. */
+const LAYOUT_SAVE_DELAY_MS = 300
+
 /** The Rocky app shell, shared by every entry point (web, Tauri). */
 export function App({
   initialTheme = systemTheme(),
@@ -195,6 +204,110 @@ export function App({
       if (!pluginEnabled(changed.enabledPlugins, plugin.id)) {
         dispatch({ type: "closePluginTabs", pluginId: plugin.id })
       }
+    }
+  }
+
+  // The layout is kept per vault in `.rocky/layout.json` (issue #87, ADR-0028).
+  // `layoutBaseline` is the text last read from or written to the open vault's
+  // layout file; it is undefined until that vault's layout has been restored,
+  // so nothing is saved before then, and nothing is written for a vault whose
+  // layout has not changed since it was opened. `layoutPending` is a change
+  // waiting for its debounce.
+  const layoutBaseline = useRef<string>(undefined)
+  const layoutPending = useRef<string>(undefined)
+  const restoreRun = useRef(0)
+
+  const flushLayout = useCallback(async () => {
+    const text = layoutPending.current
+    layoutPending.current = undefined
+    if (text === undefined || text === layoutBaseline.current || !client) {
+      return
+    }
+    layoutBaseline.current = text
+    try {
+      await client.writeLayout(text)
+    } catch (cause) {
+      setNotice(`The layout could not be saved: ${String(cause)}`)
+    }
+  }, [client])
+
+  useEffect(() => {
+    if (layoutBaseline.current === undefined) return
+    const text = serializeLayout(layoutState)
+    if (text === layoutBaseline.current) {
+      layoutPending.current = undefined
+      return
+    }
+    layoutPending.current = text
+    const timer = setTimeout(() => void flushLayout(), LAYOUT_SAVE_DELAY_MS)
+    return () => clearTimeout(timer)
+  }, [layoutState, flushLayout])
+
+  // A page about to go away saves what its debounce was still holding.
+  useEffect(() => {
+    const flush = () => void flushLayout()
+    window.addEventListener("pagehide", flush)
+    return () => window.removeEventListener("pagehide", flush)
+  }, [flushLayout])
+
+  /**
+   * Replaces the layout with the one the vault just opened was left with:
+   * its saved tabs whose files still exist, or the default layout for a
+   * vault with no layout file (or one that cannot be read).
+   */
+  async function restoreVaultLayout() {
+    if (!client) return
+    const run = ++restoreRun.current
+    layoutBaseline.current = undefined
+    layoutPending.current = undefined
+    let text: string | null = null
+    try {
+      text = await client.readLayout()
+    } catch {
+      // An unreadable layout file gives the default layout, as a missing one.
+    }
+    const wanted = savedPaths(text)
+    let existing = vaultPaths({
+      name: "",
+      path: "",
+      kind: "folder",
+      children: [],
+    })
+    const notes = new Map<string, OpenedNote>()
+    let enabledPlugins = settings?.enabledPlugins
+    if (text) {
+      try {
+        existing = vaultPaths(await client.tree())
+        enabledPlugins = (await client.readSettings()).enabledPlugins
+        for (const path of new Set(wanted.notes)) {
+          if (!existing.notes.has(path)) continue
+          try {
+            notes.set(path, {
+              path,
+              name: noteNameOf(path),
+              text: await client.readNote(path),
+            })
+          } catch {
+            // A note that cannot be read is dropped, as a missing one is.
+          }
+        }
+      } catch {
+        // Without the vault's contents no saved tab can be checked.
+      }
+    }
+    if (run !== restoreRun.current) return
+    const restored = restoreLayout(text, {
+      notes,
+      files: existing.files,
+      folders: existing.folders,
+      pluginEnabled: (id) => pluginEnabled(enabledPlugins, id),
+    })
+    const restoredText = serializeLayout(restored)
+    layoutBaseline.current = restoredText
+    // A layout equal to the one showing keeps it, so a vault without a layout
+    // file does not remount the tools (and the tree that opened the vault).
+    if (restoredText !== serializeLayout(layoutRef.current)) {
+      setLayoutState(restored)
     }
   }
 
@@ -516,11 +629,16 @@ export function App({
     setNotice(undefined)
     await flushSaves()
     if (!next) {
+      // The closing vault keeps the layout it was left with; the next one
+      // starts from the default until its own is restored.
+      await flushLayout()
+      restoreRun.current += 1
+      layoutBaseline.current = undefined
       setOpenVaultRef(undefined)
       setSettings(undefined)
       setSnippets([])
       setTrail({ notes: [], at: -1 })
-      dispatch({ type: "closeAllTabs" })
+      setLayoutState(initialLayout())
       return
     }
     setTrail((current) => {
@@ -872,8 +990,14 @@ export function App({
         return (
           <VaultSidebar
             client={client}
-            initialVault={tab.content.permanent ? undefined : openVaultRef}
-            onVaultOpen={setOpenVaultRef}
+            initialVault={openVaultRef}
+            permanent={tab.content.permanent}
+            onVaultOpen={(ref) => {
+              setOpenVaultRef(ref)
+              if (tab.content.type === "tool" && tab.content.permanent) {
+                void restoreVaultLayout()
+              }
+            }}
             root={tab.content.root ?? ""}
             onRootChange={(root) =>
               dispatch({ type: "setToolRoot", tabId: tab.id, root })
