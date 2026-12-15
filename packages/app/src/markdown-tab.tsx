@@ -1,5 +1,9 @@
+import { Compartment } from "@codemirror/state"
 import { EditorView } from "@codemirror/view"
 import type { Client, NoteProperties, Property } from "@rocky/client"
+import type { LinkPickerController } from "@rocky/editor"
+import { Button } from "@rocky/ui/components/button"
+import { obsidianMd, reparse } from "codemirror-obsidian-md/editor"
 import {
   type RefObject,
   useCallback,
@@ -11,7 +15,11 @@ import {
 
 import { CodeTab } from "./code-tab.tsx"
 import type { OpenedPluginFile } from "./layout.ts"
-import type { LinkPickerController } from "@rocky/editor"
+import {
+  type MarkdownPreviewHost,
+  markdownPreview,
+  parseMarkdownPreview,
+} from "./markdown-preview.ts"
 import { PropertiesPanel } from "./properties-panel.tsx"
 import { smallestChange } from "./text-change.ts"
 import { readVaultText } from "./vault-text.ts"
@@ -19,10 +27,17 @@ import { readVaultText } from "./vault-text.ts"
 export type MarkdownTabProps = {
   client: Pick<
     Client,
-    "readFile" | "writeFile" | "readProperties" | "writeProperties"
+    | "readFile"
+    | "writeFile"
+    | "readProperties"
+    | "writeProperties"
+    | "resolveLink"
+    | "watchVault"
   >
   file: OpenedPluginFile
   revision?: number
+  onFollowLink: MarkdownPreviewHost["follow"]
+  onOpenWebLink?: MarkdownPreviewHost["openWeb"]
   saveRef?: RefObject<(() => Promise<void>) | undefined>
   onSaved?: (path: string, text: string) => void
   /** The link picker's keys (Ctrl+K), when the app has a picker. */
@@ -32,20 +47,72 @@ export type MarkdownTabProps = {
 }
 
 /**
- * A Markdown note (ADR-0031): its text in the code editor, with its
- * frontmatter shown as the properties panel above it. The live preview comes
- * with a later ticket.
+ * A Markdown note (ADR-0031): source and live preview share the same editor
+ * document, with frontmatter also shown in the properties panel.
  */
 export function MarkdownTab({
   client,
   file,
   revision,
+  onFollowLink,
+  onOpenWebLink,
   saveRef,
   onSaved,
   linkPicker,
   onView,
 }: MarkdownTabProps) {
   const view = useRef<EditorView | null>(null)
+  const preview = useRef(new Compartment())
+  const [source, setSource] = useState(false)
+  const sourceRef = useRef(false)
+  const actions = useRef({ onFollowLink, onOpenWebLink })
+  useEffect(() => {
+    actions.current = { onFollowLink, onOpenWebLink }
+  }, [onFollowLink, onOpenWebLink])
+  const buildPreview = useCallback(
+    () =>
+      markdownPreview(
+        {
+          client,
+          follow: (...args) => actions.current.onFollowLink(...args),
+          openWeb: (...args) =>
+            actions.current.onOpenWebLink?.(...args) ?? false,
+        },
+        [file.path],
+      ),
+    [client, file.path],
+  )
+
+  function toggleSource() {
+    const next = !sourceRef.current
+    sourceRef.current = next
+    setSource(next)
+    const editor = view.current
+    if (!editor) return
+    editor.dispatch({
+      effects: preview.current.reconfigure(next ? [] : buildPreview()),
+    })
+    reparse(editor)
+  }
+
+  useEffect(
+    () =>
+      client.watchVault?.((delta) => {
+        const editor = view.current
+        if (!editor || sourceRef.current) return
+        const otherFileChanged = delta.changed.some(
+          (path) => path !== file.path,
+        )
+        if (otherFileChanged || delta.added.length || delta.removed.length) {
+          editor.dispatch({
+            effects: preview.current.reconfigure(buildPreview()),
+          })
+          reparse(editor)
+        }
+      }),
+    [client, file.path, buildPreview],
+  )
+
   const [read, setRead] = useState<NoteProperties>()
   const [writeError, setWriteError] = useState<string>()
   const latestRead = useRef(0)
@@ -147,17 +214,31 @@ export function MarkdownTab({
           />
         </div>
       )}
+      <div className="flex justify-end px-3 pt-1">
+        <Button
+          variant="outline"
+          size="sm"
+          aria-pressed={source}
+          onClick={toggleSource}
+        >
+          Source
+        </Button>
+      </div>
       <div className="min-h-0 flex-1">
         <CodeTab
           file={file}
           revision={revision}
-          read={(path) => readVaultText(client, path)}
+          read={(path) => readVaultText(client, path, { preserveBom: true })}
           write={(path, text) => client.writeFile(path, text)}
           saveRef={saveRef}
           onSaved={onSaved}
           viewRef={view}
           onText={onText}
           extensions={extensions}
+          documentExtensions={(text) => [
+            obsidianMd(text, { parser: parseMarkdownPreview }),
+            preview.current.of(sourceRef.current ? [] : buildPreview()),
+          ]}
         />
       </div>
     </div>

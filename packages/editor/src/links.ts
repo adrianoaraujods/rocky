@@ -108,7 +108,10 @@ export function chipTarget(chip: Element): string {
  * Names each vault-link chip in a frame's DOM after its target, and marks it
  * with its state once `links` resolves it (`data-link-state`).
  */
-export function markChips(container: Element, links: RockyLinks | null): void {
+export function markChips(
+  container: Element,
+  links: Pick<RockyLinks, "resolve"> | null,
+): void {
   for (const chip of container.querySelectorAll("a[href]")) {
     const target = chipTarget(chip)
     if (hasUrlScheme(target)) continue

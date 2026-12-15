@@ -28,7 +28,13 @@ export {
   linkPickerController,
   openLinkPicker,
 } from "./link-picker.ts"
-export { type LinkChipState, type RockyLinks, rockyLinks } from "./links.ts"
+export {
+  hasUrlScheme,
+  markChips,
+  type LinkChipState,
+  type RockyLinks,
+  rockyLinks,
+} from "./links.ts"
 export {
   type RockyCompletion,
   type RockyCompletionSource,

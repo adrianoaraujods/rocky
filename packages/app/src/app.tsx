@@ -55,7 +55,6 @@ import {
   newTerminalTabId,
   notePathOf,
   noteNameOf,
-  noteOf,
   SAMPLE_TAB_ID,
   tabSidebarEdge,
   tabTitle,
@@ -1124,14 +1123,16 @@ export function App({
     target: string,
     chip: Element,
     beside: boolean,
+    sourcePath?: string,
   ) {
     if (!client) return
     const panel = layoutPanels(layoutState).find((p) => p.id === panelId)
     const activeTab = panel?.tabs.find((tab) => tab.id === panel.activeTabId)
-    const from = activeTab ? noteOf(activeTab) : undefined
+    const from = sourcePath ?? (activeTab && notePathOf(activeTab))
     if (!from) return
     setNotice(undefined)
-    const link = await client.resolveLink(from.path, target)
+    setCandidates(undefined)
+    const link = await client.resolveLink(from, target)
     if (link.status === "resolved") {
       pendingHeading.current = link.heading
         ? { path: link.path, offset: link.heading.offset }
@@ -1614,8 +1615,10 @@ export function App({
         onDragTabEnd={() => setDraggingTabId(null)}
         onActivate={activateTab}
         onOpenWebLink={openWebLink}
-        onFollowLink={(target, chip, beside) =>
-          void followLink(panel.id, target, chip, beside)
+        onFollowLink={(target, chip, beside, sourcePath) =>
+          void followLink(panel.id, target, chip, beside, sourcePath).catch(
+            (cause: unknown) => setNotice(String(cause)),
+          )
         }
         onNewNote={() => sidebarActions.current?.newNote()}
         onSwitchVault={() => sidebarActions.current?.switchVault()}

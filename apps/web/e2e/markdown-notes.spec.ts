@@ -133,3 +133,128 @@ test("Ctrl+K in a Markdown note writes a wikilink, and renaming the note rewrite
     .poll(() => readBrowserVault(page, "Home.md"))
     .toBe("Go: [[My Thoughts]]")
 })
+
+test("Markdown opens in live preview, follows vault chips and embeds, and saves the original source", async ({
+  page,
+}) => {
+  const source = [
+    "# Home",
+    "",
+    "[Plan](My%20Plan.md) and [[My Plan|Wiki alias]]",
+    "",
+    "[Reference][plan]",
+    "",
+    "[plan]: My%20Plan.md",
+    "",
+    "[[Absent]] and [[Dup]]",
+    "",
+    "![[pixel.png]]",
+    "",
+    "![[My Plan]]",
+    "",
+    "![[details.txt]]",
+    "",
+    "> [!note] Remember",
+    "> ==highlighted== %%private%% and $x^2$",
+    "",
+    "$$",
+    "y = x^2",
+    "$$",
+    "",
+  ].join("\r\n")
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    ".rocky/settings.json": ON,
+    "Home.md": source,
+    "Plans/My Plan.md":
+      "# Plan heading\n\n**Embedded plan body**\n\n[Related file](./inside.txt)\n",
+    "Plans/inside.txt": "Relative to the embedded note",
+    "Dup.md": "# First\n",
+    "Dup.typ": "= Second\n",
+    "details.txt": "File contents",
+    "pixel.png": [
+      ...Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aV1sAAAAASUVORK5CYII=",
+        "base64",
+      ),
+    ],
+  })
+  await openBrowserVault(page)
+  await sidebar(page).getByRole("button", { name: "Home", exact: true }).click()
+
+  const editor = page.locator("[data-code-editor]")
+  const content = editor.locator(".cm-content").first()
+  const sourceToggle = page.getByRole("button", { name: "Source", exact: true })
+  await expect(sourceToggle).toHaveAttribute("aria-pressed", "false")
+  const markdownChip = editor
+    .getByRole("link", { name: "My Plan.md", exact: true })
+    .filter({ hasText: /^Plan$/ })
+  await expect(markdownChip).toHaveText("Plan")
+  await expect(editor.getByText("Reference", { exact: true })).toHaveAttribute(
+    "data-link-state",
+    "resolved",
+  )
+  await expect(editor.getByText("Wiki alias", { exact: true })).toHaveAttribute(
+    "data-link-state",
+    "resolved",
+  )
+  await expect(editor.getByRole("link", { name: "Absent" })).toHaveAttribute(
+    "data-link-state",
+    "missing",
+  )
+  const ambiguous = editor.getByRole("link", { name: "Dup", exact: true })
+  await expect(ambiguous).toHaveAttribute("data-link-state", "ambiguous")
+  await expect(editor.getByRole("link", { name: "details.txt" })).toBeVisible()
+  await expect(editor.locator(".rocky-embedded-text")).toHaveText(
+    "File contents",
+  )
+  await expect(editor.locator(".rocky-embedded-note")).toContainText(
+    "Embedded plan body",
+  )
+  const image = editor.getByRole("img", { name: "pixel.png" })
+  await expect(image).toBeVisible()
+  await expect
+    .poll(() => image.evaluate((img) => (img as HTMLImageElement).naturalWidth))
+    .toBe(1)
+  await expect(editor.locator(".callout-title")).toHaveText("Remember")
+  await expect(editor.locator("mark")).toHaveText("highlighted")
+  await expect(content).not.toContainText("private")
+  await expect(editor.locator(".katex")).toHaveCount(2)
+
+  await ambiguous.click()
+  await expect(page.getByLabel("Link candidates")).toContainText("Dup.md")
+  await page.getByRole("link", { name: "Absent" }).click()
+  await expect(
+    page.getByText('Nothing in the vault matches "Absent"'),
+  ).toBeVisible()
+
+  await sourceToggle.click()
+  await expect(content).toContainText("[Plan](My%20Plan.md)")
+  await expect(content).toContainText("%%private%%")
+  await content.press("Control+End")
+  await page.keyboard.insertText("One edit")
+  await expect
+    .poll(() => readBrowserVault(page, "Home.md"))
+    .toBe(`${source}One edit`)
+  await sourceToggle.click()
+  await expect(content).not.toContainText("%%private%%")
+
+  await editor.getByRole("link", { name: "./inside.txt" }).click()
+  await expect(page.getByRole("tab", { name: "inside.txt" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  )
+  await page.getByRole("tab", { name: "Home.md" }).click()
+
+  await markdownChip.click()
+  await expect(page.getByRole("tab", { name: "My Plan.md" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  )
+  await page.getByRole("tab", { name: "Home.md" }).click()
+  await editor.getByRole("link", { name: "details.txt" }).click()
+  await expect(page.getByRole("tab", { name: "details.txt" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  )
+})

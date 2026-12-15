@@ -91,6 +91,8 @@ export type CodeTabProps = {
   onText?: (text: string) => void
   /** Extra extensions for the editor, such as the link picker's keys. */
   extensions?: Extension[]
+  /** Configures extensions that need the file’s initial source. */
+  documentExtensions?: (text: string) => Extension
 }
 
 /**
@@ -108,6 +110,7 @@ export function CodeTab({
   viewRef,
   onText,
   extensions: extra,
+  documentExtensions,
 }: CodeTabProps) {
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView | null>(null)
@@ -120,12 +123,14 @@ export function CodeTab({
   const writeRef = useRef(write)
   const onTextRef = useRef(onText)
   const extraRef = useRef(extra)
+  const documentExtensionsRef = useRef(documentExtensions)
   useEffect(() => {
     readRef.current = read
     writeRef.current = write
     onTextRef.current = onText
     extraRef.current = extra
-  }, [read, write, onText, extra])
+    documentExtensionsRef.current = documentExtensions
+  }, [read, write, onText, extra, documentExtensions])
 
   const writeText = useCallback(
     (text: string) => {
@@ -178,6 +183,7 @@ export function CodeTab({
           language.current.of([]),
           editorTheme,
           ...(extraRef.current ?? []),
+          documentExtensionsRef.current?.(text) ?? [],
           EditorView.updateListener.of((update) => {
             if (!update.docChanged) return
             const doc = update.state.doc.toString()
