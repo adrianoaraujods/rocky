@@ -98,6 +98,9 @@ function fakeClient(): Client {
       return path
     },
     search: unused,
+    pendingText: async () => [],
+    setText: async () => undefined,
+    clearText: async () => undefined,
     async backlinks(path) {
       return backlinkIndex[path] ?? []
     },

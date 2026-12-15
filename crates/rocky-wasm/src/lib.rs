@@ -211,6 +211,8 @@ export interface SearchResult {
 
 /** One line of context for a full-text search match. */
 export interface SearchMatch {
+  /** The one-based page of a file whose text a plugin extracted (issue #94). */
+  page?: number
   /** The line's one-based number in the note. */
   line: number
   /** The complete matching line, with its original casing. */
@@ -747,6 +749,38 @@ impl Vault {
             let vault = inner.try_borrow().map_err(|_| busy())?;
             serde_wasm_bindgen::to_value(&vault.search(&query).await.map_err(to_js)?)
                 .map_err(JsValue::from)
+        })
+    }
+
+    /// The files of `documentType` whose text a plugin has yet to extract for
+    /// search, or whose file changed since (issue #94).
+    #[wasm_bindgen(js_name = pendingText, unchecked_return_type = "string[]")]
+    pub fn pending_text(&self, document_type: String) -> Result<JsValue, JsValue> {
+        let vault = self.inner.try_borrow().map_err(|_| busy())?;
+        serde_wasm_bindgen::to_value(&vault.pending_text(&document_type)).map_err(JsValue::from)
+    }
+
+    /// Keeps `pages` as the searchable text of the file at `path` (issue
+    /// #94), one entry per page.
+    #[wasm_bindgen(js_name = setText, unchecked_return_type = "Promise<void>")]
+    pub fn set_text(&self, path: String, pages: Vec<String>) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let path = VaultPath::new(&path).map_err(to_js)?;
+            let mut vault = inner.try_borrow_mut().map_err(|_| busy())?;
+            vault.set_text(&path, pages).await.map_err(to_js)?;
+            Ok(JsValue::UNDEFINED)
+        })
+    }
+
+    /// Drops everything extracted for `documentType` (issue #94).
+    #[wasm_bindgen(js_name = clearText, unchecked_return_type = "Promise<void>")]
+    pub fn clear_text(&self, document_type: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let mut vault = inner.try_borrow_mut().map_err(|_| busy())?;
+            vault.clear_text(&document_type).await.map_err(to_js)?;
+            Ok(JsValue::UNDEFINED)
         })
     }
 

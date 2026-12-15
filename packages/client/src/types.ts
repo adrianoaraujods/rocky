@@ -217,6 +217,29 @@ export interface Client {
   search(query: string): Promise<SearchResult[]>
 
   /**
+   * The indexed files of `documentType` (a document type id such as `pdf`)
+   * whose text a plugin has yet to extract for search, or whose file changed
+   * since (issue #94): what the plugin has to read next. Empty while the
+   * plugin never offers text.
+   */
+  pendingText(documentType: string): Promise<string[]>
+
+  /**
+   * Keeps `pages` (one entry per page, lines separated by `\n`) as the
+   * searchable text of the file at `path` (issue #94). Search then finds the
+   * file by it until the file changes. Fails with `NotFound` for a path that
+   * is not an indexed file of a plugin's document type: notes are searched as
+   * they are.
+   */
+  setText(path: string, pages: string[]): Promise<void>
+
+  /**
+   * Drops everything extracted for `documentType`, as its plugin turns the
+   * text off (issue #94): nothing of it stays in the index or on disk.
+   */
+  clearText(documentType: string): Promise<void>
+
+  /**
    * The notes that link to the note at `path`, sorted by path (issue #65):
    * every note whose text carries a link that resolves to it,
    * however the target is written. A link that resolves to several notes or
@@ -522,7 +545,12 @@ export type SearchResult = {
 
 /** One line of context for a full-text search match. */
 export type SearchMatch = {
-  /** The line's one-based number in the note. */
+  /**
+   * The one-based page, for a file whose text a plugin extracted (a PDF,
+   * issue #94); absent for a note.
+   */
+  page?: number
+  /** The line's one-based number in the note, or in its page. */
   line: number
   /** The complete matching line, with its original casing. */
   context: string
