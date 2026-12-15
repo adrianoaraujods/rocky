@@ -103,12 +103,20 @@ export function CodeTab({
   const [error, setError] = useState<string>()
   const lastWritten = useRef("")
 
+  // Read at edit time, so the editor is never rebuilt for a new callback.
+  const readRef = useRef(read)
+  const writeRef = useRef(write)
+  useEffect(() => {
+    readRef.current = read
+    writeRef.current = write
+  }, [read, write])
+
   const writeText = useCallback(
     (text: string) => {
       lastWritten.current = text
-      return write(file.path, text)
+      return writeRef.current(file.path, text)
     },
-    [write, file.path],
+    [file.path],
   )
   const save = useAutosave(
     writeText,
@@ -118,13 +126,10 @@ export function CodeTab({
     ),
   )
   const { edit, flush, discard } = save
-  // Read at edit time, so the editor is never rebuilt for a new callback.
   const editRef = useRef(edit)
-  const readRef = useRef(read)
   useEffect(() => {
     editRef.current = edit
-    readRef.current = read
-  }, [edit, read])
+  }, [edit])
 
   useEffect(() => {
     if (!saveRef) return

@@ -208,6 +208,17 @@ export function App({
     (tab) => tab.id === focusedPanel.activeTabId,
   )
   const focusedPath = (focusedTab ? noteOf(focusedTab)?.path : undefined) ?? ""
+  // The note "Open note as source" would show raw: the focused panel's note,
+  // not the built-in sample, which is no file in the vault.
+  const sourceTarget: OpenedPluginFile | undefined =
+    focusedTab?.content.type === "note" && focusedTab.id !== SAMPLE_TAB_ID
+      ? {
+          path: focusedTab.content.note.path,
+          name: focusedTab.content.note.path.slice(
+            focusedTab.content.note.path.lastIndexOf("/") + 1,
+          ),
+        }
+      : undefined
   const leftSidebar = layoutState.sidebars.left
   const sidebarCollapsed = leftSidebar?.collapsed ?? true
 
@@ -359,6 +370,26 @@ export function App({
     [engine],
   )
 
+  // A note saved from its tab: its raw-source tab shows the file, so it reads
+  // the new text; dependents re-render.
+  const noteSaved = useCallback(
+    (path: string) => {
+      dispatch({ type: "reloadPluginFile", path })
+      return refreshDependents(path)
+    },
+    [dispatch, refreshDependents],
+  )
+
+  // A code or text file saved from its tab. A Typst note saved from its raw
+  // source gives its other tabs the new text in place.
+  const fileSaved = useCallback(
+    (path: string, text: string, source: boolean) => {
+      if (source) dispatch({ type: "updateNoteText", path, text })
+      return refreshDependents(path)
+    },
+    [dispatch, refreshDependents],
+  )
+
   /** The user picked a file in the link picker: build the link and insert it.
    * When they picked a heading in it (issue #63), the target carries the
    * heading's link form — its label when it has one, else its text. */
@@ -390,6 +421,8 @@ export function App({
         void refreshDependents(path)
       }
       for (const path of delta.changed) {
+        // Code and text tabs (and a note's raw source) read the file again.
+        dispatch({ type: "reloadPluginFile", path })
         const isOpen = layoutPanels(layoutRef.current).some((panel) =>
           panel.tabs.some(
             (tab) => tab.id === path && tab.content.type === "note",
@@ -514,6 +547,7 @@ export function App({
     pluginId: string,
     documentType: string,
     beside = false,
+    source = false,
   ) {
     if (narrow) setDrawerEdge(undefined)
     setCandidates(undefined)
@@ -525,6 +559,7 @@ export function App({
       pluginId,
       documentType,
       beside,
+      source,
     })
   }
 
@@ -743,6 +778,16 @@ export function App({
     },
     { id: "switch-vault", label: "Switch vault", disabled: !client },
     { id: "toggle-theme", label: `Switch to ${nextTheme} theme` },
+    ...(pluginEnabled(settings?.enabledPlugins, "code")
+      ? [
+          {
+            id: "open-as-source",
+            label: "Open note as source",
+            keywords: ["raw", "code", "typst"],
+            disabled: !client || sourceTarget === undefined,
+          },
+        ]
+      : []),
   ]
 
   /** Runs a palette entry, closing the palette before opening its destination. */
@@ -777,6 +822,11 @@ export function App({
       case "close-tab":
         if (focusedPanel?.activeTabId) {
           dispatch({ type: "closeTab", tabId: focusedPanel.activeTabId })
+        }
+        break
+      case "open-as-source":
+        if (sourceTarget) {
+          void openPluginFile(sourceTarget, "code", "code", false, true)
         }
         break
       case "files":
@@ -909,7 +959,8 @@ export function App({
         doubleBracket={settings?.doubleBracket ?? false}
         styleKey={snippetStyleKey}
         onView={reportView}
-        onSaved={refreshDependents}
+        onSaved={noteSaved}
+        onFileSaved={fileSaved}
       />
     )
   }

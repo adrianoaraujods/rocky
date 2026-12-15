@@ -12,6 +12,7 @@ import {
 } from "lucide-react"
 import { type ReactNode, type RefObject } from "react"
 
+import { CodeTab } from "./code-tab.tsx"
 import { ImageTab } from "./image-tab.tsx"
 import {
   type LayoutAction,
@@ -27,6 +28,7 @@ import sampleNote from "./sample-note.typ?raw"
 import { isTabDrag, ROCKY_DRAG_TAB_TYPE } from "./tab-drag.ts"
 import type { Theme } from "./theme.ts"
 import { VaultNote } from "./vault-note.tsx"
+import { readVaultText } from "./vault-text.ts"
 
 /**
  * The place a dropped tab takes in a strip: before the first tab whose
@@ -100,6 +102,11 @@ export type PanelViewProps = {
   onView?: (view: EditorView | null, path: string) => void
   /** Called with the note's path after a save landed (issue #68). */
   onSaved?: (path: string) => void
+  /**
+   * Called after a code or text file's save landed. `source` is true for a
+   * Typst note's raw source, whose other tabs then take the new text.
+   */
+  onFileSaved?: (path: string, text: string, source: boolean) => void
 }
 
 /**
@@ -131,6 +138,7 @@ export function PanelView({
   styleKey,
   onView,
   onSaved,
+  onFileSaved,
 }: PanelViewProps) {
   const active = panel.tabs.find((tab) => tab.id === panel.activeTabId)
   const vertical = edge === "left" || edge === "right"
@@ -337,6 +345,18 @@ export function PanelView({
         ) : active?.content.type === "plugin-file" ? (
           active.content.documentType === "image" && client ? (
             <ImageTab file={active.content.file} readFile={client.readFile} />
+          ) : active.content.documentType === "code" && client ? (
+            <CodeTab
+              key={active.id}
+              file={active.content.file}
+              revision={active.content.revision}
+              read={(path) => readVaultText(client, path)}
+              write={(path, text) => client.writeFile(path, text)}
+              saveRef={saveSlot}
+              onSaved={(path, text) =>
+                onFileSaved?.(path, text, active.content.source === true)
+              }
+            />
           ) : null
         ) : active ? null : (
           <div className="flex flex-col items-start gap-2 p-4">
