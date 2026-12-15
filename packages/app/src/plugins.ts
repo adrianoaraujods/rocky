@@ -1,10 +1,11 @@
+import codeManifest from "./plugins/code/rocky-plugin.json"
 import imageManifest from "./plugins/image/rocky-plugin.json"
 
 /** The plugin API version this version of Rocky implements. */
 export const PLUGIN_API_VERSION = 1
 
 /** Plugins enabled when a vault has no `enabledPlugins` setting yet. */
-export const DEFAULT_ENABLED_PLUGINS = ["image"] as const
+export const DEFAULT_ENABLED_PLUGINS = ["image", "code"] as const
 
 export type PluginTier =
   | "data"
@@ -266,6 +267,7 @@ export function parsePluginManifest(
 /** The built-ins, validated before their contributions can be registered. */
 export const BUILT_IN_PLUGINS: readonly PluginManifest[] = [
   validatePluginManifest(imageManifest),
+  validatePluginManifest(codeManifest),
 ]
 
 /** Whether a plugin is on in this vault, including the default for old settings. */
