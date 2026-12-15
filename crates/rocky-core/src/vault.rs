@@ -123,6 +123,19 @@ impl<S: Storage> Vault<S> {
         &self.settings
     }
 
+    /// The window layout saved in `.rocky/layout.json` (issue #87), as the
+    /// text it was written with; `None` for a vault that has none yet. The
+    /// core never reads it: the app owns its shape.
+    pub async fn read_layout(&self) -> Result<Option<String>> {
+        crate::layout::read(&self.storage).await
+    }
+
+    /// Saves `text` as the window layout in `.rocky/layout.json`, leaving
+    /// the workspace settings alone.
+    pub async fn write_layout(&self, text: &str) -> Result<()> {
+        crate::layout::write(&self.storage, text).await
+    }
+
     /// The CSS files in `.rocky/snippets/`, sorted by name (issue #72).
     pub async fn list_snippets(&self) -> Result<Vec<crate::Snippet>> {
         crate::snippets::list(&self.storage).await

@@ -37,6 +37,8 @@ export type Calls = {
   readSettings: { args: []; result: WorkspaceSettings }
   writeSettings: { args: [settings: WorkspaceSettings]; result: undefined }
   listSnippets: { args: []; result: Snippet[] }
+  readLayout: { args: []; result: string | null }
+  writeLayout: { args: [layout: string]; result: undefined }
   readProperties: { args: [text: string]; result: NoteProperties }
   writeProperties: {
     args: [text: string, properties: Property[]]

@@ -717,3 +717,29 @@ async fn read_file_answers_raw_bytes_and_a_404_for_a_missing_path() {
     assert_eq!(missing.status, StatusCode::NOT_FOUND);
     assert_eq!(missing.json()["code"], json!("NotFound"));
 }
+
+#[tokio::test]
+async fn the_layout_is_saved_in_its_own_file_and_read_back() {
+    let settings = "{ \"snippets\": [\"wide.css\"] }";
+    let mut server = Server::signed_in(&[(".rocky/settings.json", settings)]).await;
+
+    let before = server.call("readLayout", json!({})).await;
+    assert_eq!(before.status, StatusCode::OK);
+    assert_eq!(before.json(), Value::Null);
+
+    let saved = server
+        .call("writeLayout", json!({ "layout": "{\"version\":1}" }))
+        .await;
+    assert_eq!(saved.status, StatusCode::OK);
+
+    let after = server.call("readLayout", json!({})).await;
+    assert_eq!(after.json(), json!("{\"version\":1}"));
+    assert_eq!(
+        std::fs::read_to_string(server.vault.path().join(".rocky/layout.json")).unwrap(),
+        "{\"version\":1}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(server.vault.path().join(".rocky/settings.json")).unwrap(),
+        settings
+    );
+}

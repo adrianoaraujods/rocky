@@ -75,6 +75,17 @@ export interface Client {
   listSnippets(): Promise<Snippet[]>
 
   /**
+   * The open vault's saved window layout (issue #87, ADR-0028), as the text
+   * of `.rocky/layout.json`, or null when the vault has none yet. The app
+   * owns the text's shape; the vault only keeps it, apart from
+   * `settings.json`.
+   */
+  readLayout(): Promise<string | null>
+
+  /** Saves `layout` as the open vault's window layout. */
+  writeLayout(layout: string): Promise<void>
+
+  /**
    * Creates an empty note named `name` as a child of `parent`: a folder or
    * any note (ADR-0025). A plain note `X.typ` first becomes the folder note
    * `X/X.typ` and the child goes in `X/`; a folder note's child goes in its

@@ -26,13 +26,33 @@ export const SAMPLE_TAB_TITLE = "Welcome to Rocky"
 /** The most panels the main zone may show side by side. */
 const MAX_PANELS = 4
 
-/** The built-in tools' permanent instances, initially in the left sidebar. */
+/**
+ * The built-in tools. Each declares the edge its permanent instance starts on
+ * in a vault with no saved layout, or when the tool is new to a saved one
+ * (ADR-0028).
+ */
 export const SIDEBAR_TOOLS = [
-  { id: "files", label: "Files", icon: FolderTreeIcon },
-  { id: "search", label: "Search", icon: SearchIcon },
-  { id: "backlinks", label: "Backlinks", icon: Link2Icon },
-  { id: "toc", label: "Contents", icon: HeadingIcon },
-] as const
+  { id: "files", label: "Files", icon: FolderTreeIcon, defaultEdge: "left" },
+  { id: "search", label: "Search", icon: SearchIcon, defaultEdge: "left" },
+  {
+    id: "backlinks",
+    label: "Backlinks",
+    icon: Link2Icon,
+    defaultEdge: "left",
+  },
+  { id: "toc", label: "Contents", icon: HeadingIcon, defaultEdge: "left" },
+] as const satisfies readonly {
+  id: string
+  label: string
+  icon: unknown
+  defaultEdge: SidebarEdge
+}[]
+
+/** What the layout needs to know of a tool: where its permanent instance starts. */
+export interface ToolDefault {
+  id: ToolId
+  defaultEdge: SidebarEdge
+}
 
 /** The id of one of the built-in tools. */
 export type ToolId = (typeof SIDEBAR_TOOLS)[number]["id"]
@@ -220,11 +240,16 @@ export function tabTitle(tab: Tab): string {
 let nextPanelId = 1
 let nextToolInstanceId = 1
 
-function newPanel(): Panel {
+/** A fresh, empty panel. */
+export function newPanel(): Panel {
   return { id: `panel-${nextPanelId++}`, tabs: [] }
 }
 
-function newExtraToolTab(toolId: ExtraToolId, source?: ToolContent): Tab {
+/** A new non-permanent instance of a tool, copying `source`'s state. */
+export function newExtraToolTab(
+  toolId: ExtraToolId,
+  source?: ToolContent,
+): Tab {
   return {
     id: `tool:${toolId}:extra-${nextToolInstanceId++}`,
     content: source
@@ -866,11 +891,25 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
   }
 }
 
+/** The window edges in the order sidebars are laid out and restored. */
+export const SIDEBAR_EDGES = ["left", "right", "top", "bottom"] as const
+
+/** A tool's permanent instance, as a tab. */
+export function permanentToolTab(toolId: ToolId): Tab {
+  return {
+    id: toolTabId(toolId),
+    content: { type: "tool", toolId, permanent: true },
+  }
+}
+
 /**
- * The layout the app starts with: one main panel on the sample note and one
- * expanded left sidebar panel holding every permanent tool instance.
+ * The layout the app starts with: one main panel on the sample note and, on
+ * each edge a tool declares as its default, one expanded sidebar panel
+ * holding those tools' permanent instances (ADR-0028).
  */
-export function initialLayout(): LayoutState {
+export function initialLayout(
+  tools: readonly ToolDefault[] = SIDEBAR_TOOLS,
+): LayoutState {
   const panel: Panel = {
     id: `panel-${nextPanelId++}`,
     tabs: [
@@ -881,15 +920,18 @@ export function initialLayout(): LayoutState {
     ],
     activeTabId: SAMPLE_TAB_ID,
   }
-  const tools = newPanel()
-  tools.tabs = SIDEBAR_TOOLS.map((tool) => ({
-    id: toolTabId(tool.id),
-    content: { type: "tool", toolId: tool.id, permanent: true },
-  }))
-  tools.activeTabId = toolTabId("files")
+  const sidebars: LayoutState["sidebars"] = {}
+  for (const edge of SIDEBAR_EDGES) {
+    const onEdge = tools.filter((tool) => tool.defaultEdge === edge)
+    if (onEdge.length === 0) continue
+    const tabs = newPanel()
+    tabs.tabs = onEdge.map((tool) => permanentToolTab(tool.id))
+    tabs.activeTabId = tabs.tabs[0].id
+    sidebars[edge] = { panels: [tabs], collapsed: false }
+  }
   return {
     main: { panels: [panel] },
-    sidebars: { left: { panels: [tools], collapsed: false } },
+    sidebars,
     focusedPanelId: panel.id,
   }
 }

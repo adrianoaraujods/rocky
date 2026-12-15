@@ -392,6 +392,30 @@ impl Vault {
         })
     }
 
+    /// The window layout kept in `.rocky/layout.json` (issue #87), if any.
+    #[wasm_bindgen(js_name = readLayout, unchecked_return_type = "Promise<string | null>")]
+    pub fn read_layout(&self) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let vault = inner.try_borrow().map_err(|_| busy())?;
+            Ok(match vault.read_layout().await.map_err(to_js)? {
+                Some(text) => JsValue::from_str(&text),
+                None => JsValue::NULL,
+            })
+        })
+    }
+
+    /// Saves the window layout in `.rocky/layout.json`.
+    #[wasm_bindgen(js_name = writeLayout, unchecked_return_type = "Promise<void>")]
+    pub fn write_layout(&self, layout: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let vault = inner.try_borrow().map_err(|_| busy())?;
+            vault.write_layout(&layout).await.map_err(to_js)?;
+            Ok(JsValue::UNDEFINED)
+        })
+    }
+
     /// The text of the note at `path`.
     #[wasm_bindgen(js_name = readNote, unchecked_return_type = "Promise<string>")]
     pub fn read_note(&self, path: String) -> Promise {

@@ -90,6 +90,8 @@ const ARGS: { [M in Method]: string[] } = {
   readSettings: [],
   writeSettings: ["settings"],
   listSnippets: [],
+  readLayout: [],
+  writeLayout: ["layout"],
   readProperties: ["text"],
   writeProperties: ["text", "properties"],
   resolveLink: ["from", "target"],
@@ -226,6 +228,8 @@ export function createHttpClient(options: HttpClientOptions = {}): Client {
     readSettings: () => call("readSettings"),
     writeSettings: (settings) => call("writeSettings", settings),
     listSnippets: () => call("listSnippets"),
+    readLayout: () => call("readLayout"),
+    writeLayout: (layout) => call("writeLayout", layout),
     readProperties: (text) => call("readProperties", text),
     writeProperties: (text, properties) =>
       call("writeProperties", text, properties),
