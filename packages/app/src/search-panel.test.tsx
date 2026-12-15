@@ -113,6 +113,7 @@ function fakeClient(): Client {
     usedBy: unused,
     dependents: unused,
     readFile: unused,
+    writeFile: unused,
     dispose() {},
   }
 }

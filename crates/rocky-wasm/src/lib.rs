@@ -419,6 +419,22 @@ impl Vault {
         })
     }
 
+    /// Saves `text` as the existing file at `path` (issue #92): code and other
+    /// text files. Never creates the file.
+    #[wasm_bindgen(js_name = writeFile, unchecked_return_type = "Promise<void>")]
+    pub fn write_file(&self, path: String, text: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let path = VaultPath::new(&path).map_err(to_js)?;
+            let mut vault = inner.try_borrow_mut().map_err(|_| busy())?;
+            vault
+                .write_file(&path, text.as_bytes())
+                .await
+                .map_err(to_js)?;
+            Ok(JsValue::UNDEFINED)
+        })
+    }
+
     /// Creates an empty note named `name` (without `.typ`) in `folder`;
     /// resolves to its path.
     #[wasm_bindgen(js_name = createNote, unchecked_return_type = "Promise<string>")]

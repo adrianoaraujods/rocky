@@ -159,6 +159,21 @@ pub async fn write_note(
     Ok(vault.write_note(&VaultPath::new(&path)?, &text).await?)
 }
 
+/// Saves `text` as the existing file at `path` (issue #92): code and other
+/// text files. Never creates the file.
+#[tauri::command]
+pub async fn write_file(
+    open: tauri::State<'_, OpenVault>,
+    path: String,
+    text: String,
+) -> Result<()> {
+    let mut vault = open.0.lock().await;
+    let vault = vault.as_mut().ok_or_else(no_vault)?;
+    Ok(vault
+        .write_file(&VaultPath::new(&path)?, text.as_bytes())
+        .await?)
+}
+
 /// Creates an empty note named `name` (without `.typ`) in `folder`;
 /// resolves to its path.
 #[tauri::command]

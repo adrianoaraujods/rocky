@@ -103,6 +103,7 @@ function fakeClient(): Client {
     usedBy: unused,
     dependents: unused,
     readFile: unused,
+    writeFile: unused,
     renameRewrites: unused,
     moveRewrites: unused,
     applyLinkRewrites: unused,
@@ -228,6 +229,7 @@ function moveFakeClient(
     usedBy: unused,
     dependents: unused,
     readFile: unused,
+    writeFile: unused,
     renameRewrites: unused,
     applyLinkRewrites: unused,
     dispose() {},
@@ -316,6 +318,7 @@ function linkFakeClient(
     usedBy: unused,
     dependents: unused,
     readFile: unused,
+    writeFile: unused,
     moveRewrites: unused,
     dispose() {},
   }
