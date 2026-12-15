@@ -30,6 +30,11 @@ export type PdfPage = {
     scale: number,
     pixelRatio: number,
   ): PdfPageRender
+  /**
+   * The page's text for search (issue #94): its lines in reading order,
+   * separated by `\n`. Empty for a page that is only an image.
+   */
+  getText(): Promise<string>
 }
 
 export type PdfDocument = {

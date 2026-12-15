@@ -26,6 +26,7 @@ function fakeDocument(pageCount: number) {
     async getPage(number): Promise<PdfPage> {
       return {
         size: { width: 600, height: 800 },
+        getText: async () => "",
         render(target: PdfPageTarget, scale, pixelRatio) {
           const entry = { page: number, scale, pixelRatio }
           drawn.push(entry)

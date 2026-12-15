@@ -179,6 +179,7 @@ function fakeLoader() {
       async getPage() {
         return {
           size: { width: 600, height: 800 },
+          getText: async () => "",
           render(target) {
             const span = target.textLayer.ownerDocument.createElement("span")
             span.textContent = `PDF of ${bytes.length} bytes`
