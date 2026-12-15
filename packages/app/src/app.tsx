@@ -1720,8 +1720,13 @@ export function App({
           <PluginFrame
             key={tab.id}
             plugin={plugin}
-            client={selectedFrameClient(client, selectedFiles, file.path)}
-            context={{ kind: "file", path: file.path }}
+            client={selectedFrameClient(
+              client,
+              selectedFiles,
+              file.path,
+              file.name,
+            )}
+            context={{ kind: "file", path: file.name }}
             theme={theme}
             pageFiles={framePages[plugin.id]}
             openExternal={openExternal}

@@ -5,26 +5,27 @@ export function selectedFrameClient(
   client: Pick<Client, "readPluginFile">,
   selected: SelectedFilesHost,
   handle: string,
+  name: string,
 ): Pick<
   Client,
   "readFile" | "writeFile" | "writeFileBytes" | "readPluginFile"
 > {
   const check = (path: string) => {
-    if (path !== handle) throw new Error("File is outside this document")
+    if (path !== name) throw new Error("File is outside this document")
   }
   return {
     readPluginFile: client.readPluginFile,
     readFile: async (path) => {
       check(path)
-      return selected.read(path)
+      return selected.read(handle)
     },
     writeFile: async (path, text) => {
       check(path)
-      await selected.write(path, new TextEncoder().encode(text))
+      await selected.write(handle, new TextEncoder().encode(text))
     },
     writeFileBytes: async (path, bytes) => {
       check(path)
-      await selected.write(path, bytes)
+      await selected.write(handle, bytes)
     },
   }
 }

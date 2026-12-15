@@ -14,14 +14,15 @@ it("limits a selected frame to its handle for reads and writes", async () => {
       open: vi.fn<SelectedFilesHost["open"]>(),
     },
     "handle",
+    "sheet.xlsx",
   )
-  expect(await client.readFile("handle")).toEqual(new Uint8Array([1]))
-  await client.writeFile("handle", "hello")
+  expect(await client.readFile("sheet.xlsx")).toEqual(new Uint8Array([1]))
+  await client.writeFile("sheet.xlsx", "hello")
   expect(write).toHaveBeenCalledWith(
     "handle",
     new TextEncoder().encode("hello"),
   )
-  await client.writeFileBytes("handle", new Uint8Array([2]))
+  await client.writeFileBytes("sheet.xlsx", new Uint8Array([2]))
   expect(write).toHaveBeenCalledWith("handle", new Uint8Array([2]))
   await expect(client.readFile("../other")).rejects.toThrow(
     "File is outside this document",
