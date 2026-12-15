@@ -24,7 +24,7 @@ export async function loadPdfjsDocument(
     import("pdfjs-dist"),
     import("pdfjs-dist/build/pdf.worker.min.mjs?worker"),
   ])
-  const worker = new pdfjs.PDFWorker({ port: new PdfWorker() })
+  const worker = pdfjs.PDFWorker.create({ port: new PdfWorker() })
   // pdf.js takes the buffer into the worker; the caller keeps its bytes.
   const task = pdfjs.getDocument({ data: bytes.slice(), worker })
   let proxy: Awaited<typeof task.promise>
