@@ -93,7 +93,11 @@ test("a sidebar on a phone opens as a drawer from its edge", async ({
   await page.setViewportSize({ width: 500, height: 800 })
   await page.goto("/")
   await seedBrowserVault(page, { "Alpha.typ": "= Alpha\n" })
-  await page.getByRole("button", { name: "Open sidebar", exact: true }).click()
+  if (!process.env.ROCKY_SERVER_E2E_VAULT) {
+    await page
+      .getByRole("button", { name: "Open sidebar", exact: true })
+      .click()
+  }
   await openBrowserVault(page)
   await sidebar(page)
     .getByRole("button", { name: "Alpha", exact: true })

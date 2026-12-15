@@ -118,6 +118,11 @@ export async function openBrowserVault(page: Page): Promise<void> {
       await password.fill(serverPassword)
       await page.getByRole("button", { name: "Sign in" }).click()
     }
+    if ((page.viewportSize()?.width ?? 0) < 768) {
+      await page
+        .getByRole("button", { name: "Open sidebar", exact: true })
+        .click()
+    }
     await page.getByRole("button", { name: "Open server vault" }).click()
     if (needsProfile) {
       await expect(
@@ -128,6 +133,13 @@ export async function openBrowserVault(page: Page): Promise<void> {
     await page.getByRole("button", { name: "Open browser vault" }).click()
   }
   await dismissProfileDialog(page)
+  if (serverVault && (page.viewportSize()?.width ?? 0) < 768) {
+    const openSidebar = page.getByRole("button", {
+      name: "Open sidebar",
+      exact: true,
+    })
+    if (await openSidebar.isVisible()) await openSidebar.click()
+  }
   await expect(sidebar(page).getByRole("list").first()).toBeVisible()
 }
 
