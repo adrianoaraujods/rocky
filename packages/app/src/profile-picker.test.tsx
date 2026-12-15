@@ -177,7 +177,7 @@ describe("choosing a profile when a vault is first opened", () => {
     await waitFor(() => expect(saved).toHaveLength(1))
     expect(saved[0]).toMatchObject({
       defaultNoteType: "markdown",
-      enabledPlugins: ["image", "code", "pdf", "markdown"],
+      enabledPlugins: ["image", "code", "pdf", "markdown", "terminal"],
     })
     expect(
       screen.queryByRole("dialog", { name: "Choose a profile" }),
