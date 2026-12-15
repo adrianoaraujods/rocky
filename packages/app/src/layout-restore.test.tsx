@@ -121,6 +121,7 @@ function fakeClient(saved: string | null = null): [Client, FakeVault] {
     async restore(path) {
       return path
     },
+    writeFile: unused,
     createNote: unused,
     createFolder: unused,
     rename: unused,
