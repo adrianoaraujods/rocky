@@ -31,6 +31,10 @@ export type Calls = {
     args: [folder: string, name: string, documentType?: string]
     result: string
   }
+  createFile: {
+    args: [folder: string, name: string, text: string]
+    result: string
+  }
   createFolder: { args: [folder: string, name: string]; result: string }
   rename: { args: [path: string, name: string]; result: string }
   moveTo: { args: [path: string, folder: string]; result: string }

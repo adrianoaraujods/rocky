@@ -135,6 +135,7 @@ function fakeClient(): {
         watchers.delete(onDelta)
       }
     },
+    createFile: unused,
     createFolder: unused,
     rename: unused,
     moveTo: unused,

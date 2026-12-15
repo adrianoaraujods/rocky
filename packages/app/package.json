@@ -21,6 +21,7 @@
     "@rocky/client": "workspace:*",
     "@rocky/editor": "workspace:*",
     "@rocky/engine": "workspace:*",
+    "@rocky/excalidraw-frame": "workspace:*",
     "@rocky/ui": "workspace:*",
     "lucide-react": "1.89.0",
     "pdfjs-dist": "6.5.438",

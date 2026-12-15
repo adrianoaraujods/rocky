@@ -98,6 +98,7 @@ function fakeClient(initial: WorkspaceSettings, hasSaved: boolean) {
     readPluginFile: unused,
     readLayout: async () => null,
     writeLayout: unused,
+    createFile: unused,
     createFolder: unused,
     rename: unused,
     moveTo: unused,

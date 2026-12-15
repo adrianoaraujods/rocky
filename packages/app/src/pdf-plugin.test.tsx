@@ -127,6 +127,7 @@ function fakeClient(
     async readFile(path) {
       return path === "report.pdf" ? new Uint8Array([37, 80, 68, 70]) : null
     },
+    createFile: unused,
     writeFile: unused,
     listPlugins: async () => [],
     readPluginFile: unused,
