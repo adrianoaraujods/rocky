@@ -59,6 +59,13 @@ export type SidebarActions = {
 
 export type VaultSidebarProps = {
   client: Client
+  /** The already-open vault an extra tree joins, rather than showing a picker. */
+  initialVault?: VaultRef
+  /** Reports a vault opened through this tree's picker. */
+  onVaultOpen?: (ref: VaultRef) => void
+  /** This instance's vault-relative root folder ("" is the whole vault). */
+  root?: string
+  onRootChange?: (root: string) => void
   /** Asks the user for a vault to open (see `VaultPicker`). */
   pickVault?: () => Promise<VaultRef | undefined>
   /** What the button that calls `pickVault` says. */
@@ -102,9 +109,26 @@ export type VaultSidebarProps = {
   onSettingsChanged?: (settings: WorkspaceSettings) => void
 }
 
+function folderAt(tree: TreeNode, path: string): TreeNode | undefined {
+  if (!path) return tree
+  if (tree.path === path && tree.kind === "folder") return tree
+  for (const child of tree.children) {
+    const found = folderAt(child, path)
+    if (found) return found
+  }
+  return undefined
+}
+
 /** The open vault's folder tree, or a way to open a vault. */
 export function VaultSidebar(props: VaultSidebarProps) {
-  const { client, pickVault, pickVaultLabel, offerBrowserVault } = props
+  const {
+    client,
+    pickVault,
+    pickVaultLabel,
+    offerBrowserVault,
+    root = "",
+    onRootChange,
+  } = props
   const {
     vault,
     settings,
@@ -160,6 +184,8 @@ export function VaultSidebar(props: VaultSidebarProps) {
   }
   const showFile = (node: TreeNode) =>
     client.openFile !== undefined || contributedType(node) !== undefined
+  const rootFolder = vault ? folderAt(vault.tree, root) : undefined
+  const treeNodes = root && !rootFolder ? [] : (rootFolder?.children ?? [])
 
   return (
     <nav
@@ -175,9 +201,11 @@ export function VaultSidebar(props: VaultSidebarProps) {
         <>
           <div className="flex items-center justify-between gap-2 px-2 pb-1">
             <h2 className="truncate font-medium">{vaultName(vault.ref)}</h2>
-            <Button variant="ghost" size="sm" onClick={closeVault}>
-              Switch vault
-            </Button>
+            {!props.initialVault && (
+              <Button variant="ghost" size="sm" onClick={closeVault}>
+                Switch vault
+              </Button>
+            )}
           </div>
           {vault.ref.kind === "browser" && (
             <div className="border-border bg-muted/50 mx-2 mb-1 flex flex-col gap-1.5 rounded-md border p-2 text-xs">
@@ -276,9 +304,30 @@ export function VaultSidebar(props: VaultSidebarProps) {
           </AppDialog>
           {(draft?.action === "note" || draft?.action === "folder") &&
             draft.folder === "" && <div className="pb-0.5">{field(draft)}</div>}
+          {root && (
+            <div className="flex items-center justify-between gap-1 px-2 pb-1 text-xs">
+              <span className="min-w-0 truncate" title={root}>
+                File tree root: {root}
+              </span>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() =>
+                  onRootChange?.(
+                    root.includes("/")
+                      ? root.slice(0, root.lastIndexOf("/"))
+                      : "",
+                  )
+                }
+              >
+                Up one folder
+              </Button>
+            </div>
+          )}
           <TreeList
-            nodes={vault.tree.children}
+            nodes={treeNodes}
             draft={draft}
+            onRootChange={onRootChange}
             field={field}
             onDraft={setDraft}
             onOpenNote={openNote}
@@ -325,6 +374,8 @@ function fieldLabel(draft: Draft): string {
 type TreeListProps = {
   nodes: TreeNode[]
   draft: Draft | undefined
+  /** Roots this file-tree instance at a folder ("" is the vault root). */
+  onRootChange?: (root: string) => void
   field: (draft: Draft) => ReactNode
   onDraft: (draft: Draft) => void
   onOpenNote: (node: TreeNode) => void
@@ -350,6 +401,7 @@ type TreeListProps = {
 function TreeList({
   nodes,
   draft,
+  onRootChange,
   field,
   onDraft,
   onOpenNote,
@@ -494,6 +546,14 @@ function TreeList({
                 <div className="flex opacity-0 group-focus-within:opacity-100 group-hover:opacity-100">
                   {node.kind === "folder" && (
                     <>
+                      {onRootChange && (
+                        <ActionButton
+                          label={`Root file tree at ${name}`}
+                          onClick={() => onRootChange(node.path)}
+                        >
+                          <FolderIcon />
+                        </ActionButton>
+                      )}
                       <ActionButton
                         label={`New note in ${name}`}
                         onClick={() =>
@@ -548,6 +608,7 @@ function TreeList({
                   <TreeList
                     nodes={node.children}
                     draft={draft}
+                    onRootChange={onRootChange}
                     field={field}
                     onDraft={onDraft}
                     onOpenNote={onOpenNote}

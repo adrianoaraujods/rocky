@@ -1,6 +1,6 @@
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog"
 import { XIcon } from "lucide-react"
-import type { ReactNode } from "react"
+import type { ComponentProps, ReactNode } from "react"
 
 import { cn } from "cn"
 
@@ -12,6 +12,8 @@ export type AppDialogProps = {
   /** The dialog's accessible name, shown as its heading. */
   title: string
   children: ReactNode
+  /** Where focus goes after the dialog closes; Base UI's default is the trigger. */
+  finalFocus?: ComponentProps<typeof DialogPrimitive.Popup>["finalFocus"]
   /** Extra classes for the popup panel. */
   className?: string
 }
@@ -25,6 +27,7 @@ export function AppDialog({
   onOpenChange,
   title,
   children,
+  finalFocus,
   className,
 }: AppDialogProps) {
   return (
@@ -37,6 +40,7 @@ export function AppDialog({
           )}
         />
         <DialogPrimitive.Popup
+          finalFocus={finalFocus}
           className={cn(
             "bg-background fixed top-1/2 left-1/2 z-50 flex max-h-[85svh] w-full max-w-md -translate-x-1/2 -translate-y-1/2 flex-col gap-2 overflow-y-auto rounded-lg border p-4 shadow-lg",
             "data-ending-style:opacity-0 data-starting-style:opacity-0",

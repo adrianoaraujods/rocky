@@ -37,6 +37,9 @@ export const SIDEBAR_TOOLS = [
 /** The id of one of the built-in tools. */
 export type ToolId = (typeof SIDEBAR_TOOLS)[number]["id"]
 
+/** Tools that can have non-permanent extra instances (ADR-0028). */
+export type ExtraToolId = "files" | "search"
+
 /** @deprecated Use `ToolId`; tools are not inherently tied to the sidebar. */
 export type SidebarToolId = ToolId
 
@@ -62,6 +65,10 @@ export interface ToolContent {
   type: "tool"
   toolId: ToolId
   permanent: boolean
+  /** This search instance's query; other tools leave it undefined. */
+  query?: string
+  /** This file-tree instance's vault-relative root folder ("" is the vault). */
+  root?: string
 }
 
 /** What a tab shows. */
@@ -166,6 +173,9 @@ export type LayoutAction =
       edge?: SidebarEdge
     }
   | { type: "activateSidebarTool"; toolId: ToolId }
+  | { type: "openExtraTool"; toolId: ExtraToolId }
+  | { type: "setToolQuery"; tabId: string; query: string }
+  | { type: "setToolRoot"; tabId: string; root: string }
 
 /** The stable tab id of a built-in tool instance. */
 export function toolTabId(toolId: ToolId): string {
@@ -191,9 +201,19 @@ export function tabTitle(tab: Tab): string {
 }
 
 let nextPanelId = 1
+let nextToolInstanceId = 1
 
 function newPanel(): Panel {
   return { id: `panel-${nextPanelId++}`, tabs: [] }
+}
+
+function newExtraToolTab(toolId: ExtraToolId, source?: ToolContent): Tab {
+  return {
+    id: `tool:${toolId}:extra-${nextToolInstanceId++}`,
+    content: source
+      ? { ...source, permanent: false }
+      : { type: "tool", toolId, permanent: false },
+  }
 }
 
 function focused(panels: Panel[], focusedPanelId: string): Panel {
@@ -397,6 +417,25 @@ function openMainTab(
       panel.id === target.id ? { ...panel, tabs, activeTabId: tab.id } : panel,
     ),
   )
+}
+
+/** Opens an extra tool in the focused panel, wherever that panel lives. */
+function openExtraTool(state: LayoutState, toolId: ExtraToolId): LayoutState {
+  const target = panelHolder(state, state.focusedPanelId)
+  if (!target) return state
+  const tab = newExtraToolTab(toolId)
+  const tabs =
+    target.panel.tabs.length === 1 && target.panel.tabs[0].id === SAMPLE_TAB_ID
+      ? [tab]
+      : [...target.panel.tabs, tab]
+  return {
+    ...replacePanel(state, {
+      ...target.panel,
+      tabs,
+      activeTabId: tab.id,
+    }),
+    focusedPanelId: target.panel.id,
+  }
 }
 
 /**
@@ -609,7 +648,37 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
         from.tab.content.type === "tool" &&
         from.tab.content.permanent
       ) {
-        return state
+        const toolId = from.tab.content.toolId
+        if (toolId !== "files" && toolId !== "search") return state
+        const tab = newExtraToolTab(toolId, from.tab.content)
+        if (action.beside && to.zone.panels.length < MAX_PANELS) {
+          const fresh: Panel = {
+            ...newPanel(),
+            tabs: [tab],
+            activeTabId: tab.id,
+          }
+          const panels = [...to.zone.panels]
+          const targetAt = panels.findIndex(
+            (panel) => panel.id === action.toPanelId,
+          )
+          const at = action.side === "left" ? targetAt : targetAt + 1
+          panels.splice(at, 0, fresh)
+          return {
+            ...withMainPanels(state, panels),
+            focusedPanelId: fresh.id,
+          }
+        }
+        const tabs = [...to.panel.tabs]
+        const wanted = action.toIndex ?? tabs.length
+        tabs.splice(Math.max(0, Math.min(wanted, tabs.length)), 0, tab)
+        return {
+          ...replacePanel(state, {
+            ...to.panel,
+            tabs,
+            activeTabId: tab.id,
+          }),
+          focusedPanelId: to.panel.id,
+        }
       }
 
       const fromIndex = from.panel.tabs.findIndex(
@@ -712,6 +781,36 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
       }
       return replacePanel(state, { ...holder.panel, activeTabId: tabId })
     }
+    case "openExtraTool":
+      return openExtraTool(state, action.toolId)
+    case "setToolQuery":
+      return mapPanels(state, (panel) => ({
+        ...panel,
+        tabs: panel.tabs.map((tab) =>
+          tab.id === action.tabId &&
+          tab.content.type === "tool" &&
+          tab.content.toolId === "search"
+            ? {
+                ...tab,
+                content: { ...tab.content, query: action.query },
+              }
+            : tab,
+        ),
+      }))
+    case "setToolRoot":
+      return mapPanels(state, (panel) => ({
+        ...panel,
+        tabs: panel.tabs.map((tab) =>
+          tab.id === action.tabId &&
+          tab.content.type === "tool" &&
+          tab.content.toolId === "files"
+            ? {
+                ...tab,
+                content: { ...tab.content, root: action.root },
+              }
+            : tab,
+        ),
+      }))
   }
 }
 

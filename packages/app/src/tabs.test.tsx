@@ -555,7 +555,7 @@ describe("edge sidebars", () => {
     expect(await within(sidebar).findByText("Saved")).toBeTruthy()
   })
 
-  it("moves a permanent tool between sidebars but refuses a main-zone drop", async () => {
+  it("moves a permanent tool between sidebars; a main-zone drop opens an extra instance of Search and Files only", async () => {
     const user = userEvent.setup()
     render(<App client={fakeClient()} pickVault={picks()} />)
     await openVault(user)
@@ -572,12 +572,20 @@ describe("edge sidebars", () => {
     })
     expect(tabNames(top)).toEqual(["Search"])
 
-    const refused = tabDragData("tool:search")
+    const cloned = tabDragData("tool:search")
     fireEvent.dragStart(within(top).getByRole("tab", { name: "Search" }), {
+      dataTransfer: cloned,
+    })
+    fireEvent.drop(strip(panels()[0]), { dataTransfer: cloned })
+    expect(tabNames(top)).toEqual(["Search"])
+    expect(tabNames(panels()[0])).toEqual(["Welcome to Rocky", "Search"])
+
+    const refused = tabDragData("tool:backlinks")
+    fireEvent.dragStart(screen.getByRole("tab", { name: "Backlinks" }), {
       dataTransfer: refused,
     })
     fireEvent.drop(strip(panels()[0]), { dataTransfer: refused })
-    expect(tabNames(top)).toEqual(["Search"])
-    expect(tabNames(panels()[0])).toEqual(["Welcome to Rocky"])
+    expect(tabNames(panels()[0])).toEqual(["Welcome to Rocky", "Search"])
+    expect(screen.getByRole("tab", { name: "Backlinks" })).toBeTruthy()
   })
 })

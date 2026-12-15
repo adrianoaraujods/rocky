@@ -33,6 +33,8 @@ type PendingRewrite = {
 /** Vault lifecycle and file-tree operations, separate from tree rendering. */
 export function useVaultSidebar({
   client,
+  initialVault,
+  onVaultOpen,
   onOpenNote,
   onOpenPluginFile,
   onBeforeRename,
@@ -44,7 +46,16 @@ export function useVaultSidebar({
   actionsRef,
   onSettingsChanged,
 }: VaultSidebarProps) {
-  const [vault, setVault] = useState<{ ref: VaultRef; tree: TreeNode }>()
+  const [vault, setVault] = useState<
+    { ref: VaultRef; tree: TreeNode } | undefined
+  >(() =>
+    initialVault
+      ? {
+          ref: initialVault,
+          tree: { name: "", path: "", kind: "folder", children: [] },
+        }
+      : undefined,
+  )
   const [vaultSettings, setVaultSettings] = useState<WorkspaceSettings>()
   const [error, setError] = useState<string>()
   const [draft, setDraft] = useState<Draft>()
@@ -119,6 +130,33 @@ export function useVaultSidebar({
     const tree = await client.tree()
     setVault((open) => open && { ...open, tree })
   }, [client])
+
+  // Extra instances join the vault the shared client already has open. The
+  // permanent instance did the opening and settings propagation; this instance
+  // only needs its own tree and document-type settings.
+  useEffect(() => {
+    if (!initialVault) return
+    let current = true
+    void client.tree().then(
+      (tree) => {
+        if (current) setVault((open) => open && { ...open, tree })
+      },
+      () => {
+        // The permanent instance reports tree errors; this one stays empty.
+      },
+    )
+    void client.readSettings().then(
+      (read) => {
+        if (current) setVaultSettings(read)
+      },
+      () => {
+        // As in the permanent tree, a settings read failure is non-fatal.
+      },
+    )
+    return () => {
+      current = false
+    }
+  }, [client, initialVault])
 
   // The watcher's sweep (issue #60): when the vault's storage changes
   // outside Rocky, re-read the tree so added, changed and deleted entries
@@ -223,6 +261,7 @@ export function useVaultSidebar({
         onSettingsChanged?.(settings)
       }
       setVault({ ref, tree: opened })
+      onVaultOpen?.(ref)
       setError(undefined)
     } catch (cause) {
       setError(`The vault could not be opened: ${String(cause)}`)

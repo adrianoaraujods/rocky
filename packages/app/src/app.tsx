@@ -43,6 +43,7 @@ import {
   type OpenedPluginFile,
   type Panel,
   type SidebarEdge,
+  type Tab,
   type ToolId,
   initialLayout,
   layout,
@@ -162,6 +163,11 @@ export function App({
     notes?: QuickOpenNote[]
   }>()
   const [commandsOpen, setCommandsOpen] = useState(false)
+  // Extra-tool commands return focus to their new tab, not the old panel's
+  // command trigger; restoring that trigger would move the layout focus back.
+  const extraToolCommand = useRef(false)
+  // Extra file trees join this already-open vault instead of opening another.
+  const [openVaultRef, setOpenVaultRef] = useState<VaultRef>()
   // The open vault's settings: the `[[` picker habit reaches the editor
   // through them (VaultSidebar reports them as they are read or changed).
   const [settings, setSettings] = useState<WorkspaceSettings>()
@@ -198,6 +204,20 @@ export function App({
   useEffect(() => {
     layoutRef.current = layoutState
   }, [layoutState])
+
+  // Base UI closes the palette before React has rendered the new tool. Wait
+  // for that commit, then focus its tab without restoring the old trigger.
+  // `layoutState` is a trigger, not read: the effect reruns on every commit.
+  useEffect(() => {
+    if (commandsOpen || !extraToolCommand.current) return
+    extraToolCommand.current = false
+    document
+      .querySelector<HTMLElement>(
+        '[data-focused="true"] [role="tab"][aria-selected="true"]',
+      )
+      ?.focus()
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies
+  }, [commandsOpen, layoutState])
 
   // The focused note's path as it stands, for rendering: the sidebar's
   // backlinks tool reads it, so it follows the focused tab as it changes.
@@ -426,6 +446,7 @@ export function App({
   }, [client])
 
   const showCommands = useCallback(() => {
+    extraToolCommand.current = false
     setQuickOpen(undefined)
     setPicker(undefined)
     setCandidates(undefined)
@@ -495,6 +516,7 @@ export function App({
     setNotice(undefined)
     await flushSaves()
     if (!next) {
+      setOpenVaultRef(undefined)
       setSettings(undefined)
       setSnippets([])
       setTrail({ notes: [], at: -1 })
@@ -722,6 +744,18 @@ export function App({
     },
     { id: "files", label: "Show Files", disabled: !client },
     { id: "search", label: "Show Search", disabled: !client },
+    {
+      id: "new-file-tree",
+      label: "New file tree",
+      keywords: ["extra", "instance"],
+      disabled: !client,
+    },
+    {
+      id: "new-search",
+      label: "New search",
+      keywords: ["extra", "instance"],
+      disabled: !client,
+    },
     { id: "backlinks", label: "Show Backlinks", disabled: !client },
     { id: "toc", label: "Show Contents", disabled: !client },
     {
@@ -747,6 +781,7 @@ export function App({
 
   /** Runs a palette entry, closing the palette before opening its destination. */
   function runCommand(id: string) {
+    extraToolCommand.current = id === "new-file-tree" || id === "new-search"
     setCommandsOpen(false)
     switch (id) {
       case "quick-open":
@@ -784,6 +819,12 @@ export function App({
       case "backlinks":
       case "toc":
         showTool(id)
+        break
+      case "new-file-tree":
+        dispatch({ type: "openExtraTool", toolId: "files" })
+        break
+      case "new-search":
+        dispatch({ type: "openExtraTool", toolId: "search" })
         break
       case "toggle-sidebar":
         if (narrow) {
@@ -823,13 +864,20 @@ export function App({
     .join("\0")
 
   /** One tool's content. PanelView keeps inactive tools mounted and hidden. */
-  function renderTool(toolId: ToolId, active: boolean) {
-    if (!client) return null
+  function renderTool(tab: Tab, active: boolean) {
+    if (!client || tab.content.type !== "tool") return null
+    const { toolId } = tab.content
     switch (toolId) {
       case "files":
         return (
           <VaultSidebar
             client={client}
+            initialVault={tab.content.permanent ? undefined : openVaultRef}
+            onVaultOpen={setOpenVaultRef}
+            root={tab.content.root ?? ""}
+            onRootChange={(root) =>
+              dispatch({ type: "setToolRoot", tabId: tab.id, root })
+            }
             pickVault={pickVault}
             pickVaultLabel={pickVaultLabel}
             offerBrowserVault={offerBrowserVault}
@@ -846,13 +894,22 @@ export function App({
               setTrail((current) => withoutTrashed(current, path))
               dispatch({ type: "closePath", path })
             }}
-            actionsRef={sidebarActions}
-            onSettingsChanged={settingsChanged}
+            actionsRef={tab.content.permanent ? sidebarActions : undefined}
+            onSettingsChanged={
+              tab.content.permanent ? settingsChanged : undefined
+            }
           />
         )
       case "search":
         return (
-          <SearchPanel client={client} onOpen={(path) => void openPath(path)} />
+          <SearchPanel
+            client={client}
+            query={tab.content.query ?? ""}
+            onQueryChange={(query) =>
+              dispatch({ type: "setToolQuery", tabId: tab.id, query })
+            }
+            onOpen={(path) => void openPath(path)}
+          />
         )
       case "backlinks":
         return (
@@ -1108,6 +1165,7 @@ export function App({
             inputLabel="Filter commands"
             entries={commandEntries}
             emptyMessage="No commands match"
+            finalFocus={() => !extraToolCommand.current}
             onOpenChange={setCommandsOpen}
             onPick={(entry) => runCommand(entry.id)}
           />

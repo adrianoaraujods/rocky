@@ -513,19 +513,6 @@ describe("layout state", () => {
       expect(state.focusedPanelId).toBe(target.id)
     })
 
-    it("moving a tab that is not in the main zone does nothing", () => {
-      const state = initialLayout()
-
-      const after = layout(state, {
-        type: "moveTab",
-        tabId: "tool:files",
-        toPanelId: state.main.panels[0].id,
-        toIndex: 0,
-      })
-
-      expect(after).toBe(state)
-    })
-
     it("moving an unknown tab or to an unknown panel does nothing", () => {
       const state = initialLayout()
 
@@ -603,6 +590,42 @@ describe("layout state", () => {
     expect(afterCloseAll.sidebars.left).toEqual(initial.sidebars.left)
   })
 
+  it("opens uniquely identified extra tools in the focused panel and closes them normally", () => {
+    let state = open(initialLayout(), note("Ideas.typ"))
+    const focusedPanelId = state.focusedPanelId
+
+    state = layout(state, { type: "openExtraTool", toolId: "search" })
+    const search = state.main.panels[0].tabs.at(-1)
+    expect(search?.content).toEqual({
+      type: "tool",
+      toolId: "search",
+      permanent: false,
+    })
+    expect(search?.id).not.toBe("tool:search")
+    expect(state.main.panels[0].activeTabId).toBe(search?.id)
+    expect(state.focusedPanelId).toBe(focusedPanelId)
+
+    state = layout(state, { type: "openExtraTool", toolId: "files" })
+    const files = state.main.panels[0].tabs.at(-1)
+    expect(files?.id).not.toBe(search?.id)
+    expect(files?.content).toEqual({
+      type: "tool",
+      toolId: "files",
+      permanent: false,
+    })
+
+    state = layout(state, { type: "closeTab", tabId: search!.id })
+    expect(state.main.panels[0].tabs.map((tab) => tab.id)).toEqual([
+      "Ideas.typ",
+      files!.id,
+    ])
+    expect(
+      state.sidebars.left?.panels[0].tabs.some(
+        (tab) => tab.id === "tool:search",
+      ),
+    ).toBe(true)
+  })
+
   describe("edge sidebars", () => {
     it.each(["left", "right", "top", "bottom"] as const)(
       "dropping a note on the %s window edge creates an expanded sidebar there",
@@ -657,8 +680,8 @@ describe("layout state", () => {
       ])
     })
 
-    it("moves permanent tools between sidebars but refuses the main zone", () => {
-      let state = layout(initialLayout(), {
+    it("moves permanent tools between sidebars", () => {
+      const state = layout(initialLayout(), {
         type: "moveTabToEdge",
         tabId: "tool:search",
         edge: "right",
@@ -672,14 +695,75 @@ describe("layout state", () => {
         "tool:backlinks",
         "tool:toc",
       ])
+    })
 
-      const before = state
-      state = layout(state, {
+    it.each(["files", "search"] as const)(
+      "dragging the permanent %s tool into the main zone opens an extra instance",
+      (toolId) => {
+        const initial = initialLayout()
+        const permanentTabs = initial.sidebars.left?.panels[0].tabs
+        const target = initial.main.panels[0]
+
+        const state = layout(initial, {
+          type: "moveTab",
+          tabId: `tool:${toolId}`,
+          toPanelId: target.id,
+          toIndex: 1,
+        })
+
+        const extra = state.main.panels[0].tabs.at(-1)
+        expect(extra?.id).not.toBe(`tool:${toolId}`)
+        expect(extra?.content).toEqual({
+          type: "tool",
+          toolId,
+          permanent: false,
+        })
+        expect(state.main.panels[0].activeTabId).toBe(extra?.id)
+        expect(state.focusedPanelId).toBe(target.id)
+        expect(state.sidebars.left?.panels[0].tabs).toEqual(permanentTabs)
+      },
+    )
+
+    it("a permanent tool dropped beside a main panel opens an extra in a fresh panel", () => {
+      const initial = initialLayout()
+      const target = initial.main.panels[0]
+
+      const state = layout(initial, {
         type: "moveTab",
         tabId: "tool:search",
-        toPanelId: state.main.panels[0].id,
+        toPanelId: target.id,
+        beside: true,
+        side: "right",
       })
-      expect(state).toBe(before)
+
+      expect(state.main.panels).toHaveLength(2)
+      expect(state.main.panels[0].tabs.map((tab) => tab.id)).toEqual([
+        SAMPLE_TAB_ID,
+      ])
+      const extra = state.main.panels[1].tabs[0]
+      expect(extra.content).toEqual({
+        type: "tool",
+        toolId: "search",
+        permanent: false,
+      })
+      expect(state.main.panels[1].activeTabId).toBe(extra.id)
+      expect(
+        state.sidebars.left?.panels[0].tabs.some(
+          (tab) => tab.id === "tool:search",
+        ),
+      ).toBe(true)
+    })
+
+    it("still refuses a main-zone drop of a permanent tool without extras", () => {
+      const state = initialLayout()
+
+      expect(
+        layout(state, {
+          type: "moveTab",
+          tabId: "tool:backlinks",
+          toPanelId: state.main.panels[0].id,
+        }),
+      ).toBe(state)
     })
 
     it("tiles a sidebar with a fresh panel on a side drop", () => {
