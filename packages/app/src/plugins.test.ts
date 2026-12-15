@@ -4,6 +4,7 @@ import {
   BUILT_IN_PLUGINS,
   documentTypeAt,
   parsePluginManifest,
+  pluginEnabled,
   validatePluginManifest,
 } from "./plugins.ts"
 import imageManifest from "./plugins/image/rocky-plugin.json"
@@ -13,6 +14,7 @@ describe("plugin manifests (ADR-0029)", () => {
     expect(BUILT_IN_PLUGINS.map((plugin) => plugin.id)).toEqual([
       "image",
       "code",
+      "markdown",
     ])
     expect(imageManifest.id).toBe("image")
     expect(imageManifest.tier).toBe("declarative")
@@ -60,7 +62,10 @@ describe("plugin manifests (ADR-0029)", () => {
     }
     // Typst notes keep their own editor; Markdown waits for its own plugin.
     expect(documentTypeAt(BUILT_IN_PLUGINS, "note.typ")).toBeUndefined()
-    expect(documentTypeAt(BUILT_IN_PLUGINS, "note.md")).toBeUndefined()
+    // Markdown belongs to its own plugin, not the code plugin.
+    expect(documentTypeAt(BUILT_IN_PLUGINS, "note.md")?.pluginId).toBe(
+      "markdown",
+    )
   })
 
   it("rejects malformed JSON with a readable manifest error", () => {
@@ -98,5 +103,26 @@ describe("plugin manifests (ADR-0029)", () => {
     expect(() =>
       validatePluginManifest({ ...imageManifest, permissions: ["vault:*"] }),
     ).toThrow(/permissions\[0\].*unsupported permission/)
+  })
+})
+
+describe("the Markdown plugin (ADR-0031)", () => {
+  it("registers .md as a note document type shown in the code editor, off by default", () => {
+    const markdown = BUILT_IN_PLUGINS.find((plugin) => plugin.id === "markdown")
+    expect(markdown?.permissions).toEqual(["vault:read", "vault:write"])
+    expect(documentTypeAt(BUILT_IN_PLUGINS, "Work/Ideas.MD")).toMatchObject({
+      id: "markdown",
+      pluginId: "markdown",
+      note: true,
+      view: "code",
+    })
+    expect(documentTypeAt(BUILT_IN_PLUGINS, ".md")).toBeUndefined()
+    expect(pluginEnabled(undefined, "markdown")).toBe(false)
+    expect(pluginEnabled(["markdown"], "markdown")).toBe(true)
+  })
+
+  it("matches the extension the vault core registers for the Markdown type", () => {
+    const markdown = BUILT_IN_PLUGINS.find((plugin) => plugin.id === "markdown")
+    expect(markdown?.contributes.documentTypes[0]?.extensions).toEqual([".md"])
   })
 })

@@ -1,5 +1,6 @@
 import codeManifest from "./plugins/code/rocky-plugin.json"
 import imageManifest from "./plugins/image/rocky-plugin.json"
+import markdownManifest from "./plugins/markdown/rocky-plugin.json"
 
 /** The plugin API version this version of Rocky implements. */
 export const PLUGIN_API_VERSION = 1
@@ -268,6 +269,7 @@ export function parsePluginManifest(
 export const BUILT_IN_PLUGINS: readonly PluginManifest[] = [
   validatePluginManifest(imageManifest),
   validatePluginManifest(codeManifest),
+  validatePluginManifest(markdownManifest),
 ]
 
 /** Whether a plugin is on in this vault, including the default for old settings. */
