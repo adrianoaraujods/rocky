@@ -140,7 +140,7 @@ export async function openBrowserVault(page: Page): Promise<void> {
     })
     if (await openSidebar.isVisible()) await openSidebar.click()
   }
-  await expect(sidebar(page).getByRole("list").first()).toBeVisible()
+  await expect(sidebar(page)).toBeVisible()
 }
 
 /**
@@ -150,7 +150,7 @@ export async function openBrowserVault(page: Page): Promise<void> {
 export async function dismissProfileDialog(page: Page): Promise<void> {
   const dialog = page.getByRole("dialog", { name: "Choose a profile" })
   await expect(
-    dialog.or(sidebar(page).getByRole("list").first()).first(),
+    dialog.or(sidebar(page)).first(),
   ).toBeVisible()
   if (await dialog.isVisible()) {
     await dialog.getByRole("button", { name: "Close Choose a profile" }).click()

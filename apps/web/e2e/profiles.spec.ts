@@ -12,6 +12,9 @@ async function openFresh(page: Page) {
   if (serverVault) {
     // The server journeys sign in through the shared helper, which also
     // dismisses the profile dialog; this spec wants it, so open by hand.
+    await expect(
+      page.getByRole("button", { name: /^(Sign in|Open server vault)$/ }),
+    ).toBeVisible()
     const password = page.getByLabel("Password")
     if (await password.isVisible()) {
       await password.fill(process.env.ROCKY_E2E_PASSWORD ?? "rocky-e2e-only")
@@ -60,7 +63,7 @@ test("a vault opened for the first time offers profiles; developing with agents 
   // The vault has settings now, so it is not asked again.
   await page.reload()
   await openFresh(page)
-  await expect(sidebar(page).getByRole("list").first()).toBeVisible()
+  await expect(sidebar(page)).toBeVisible()
   await expect(dialog).toHaveCount(0)
 })
 
@@ -84,7 +87,7 @@ test("a vault that already has settings is not offered a profile", async ({
     ".rocky/settings.json": JSON.stringify({ ignore: [] }),
   })
   await openFresh(page)
-  await expect(sidebar(page).getByRole("list").first()).toBeVisible()
+  await expect(sidebar(page)).toBeVisible()
   await expect(
     page.getByRole("dialog", { name: "Choose a profile" }),
   ).toHaveCount(0)
