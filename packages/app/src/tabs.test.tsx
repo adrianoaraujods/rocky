@@ -116,6 +116,7 @@ function fakeClient(): Client {
       return path
     },
     createFile: unused,
+    writeFileBytes: unused,
     createFolder: unused,
     rename: unused,
     moveTo: unused,

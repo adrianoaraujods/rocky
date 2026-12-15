@@ -10,6 +10,7 @@ import {
 function host(permissions: string[], overrides: Partial<FrameHost> = {}) {
   const files = new Map([["Notes/Ideas.typ", "= Ideas"]])
   const written: [string, string][] = []
+  const writtenBytes: [string, number[]][] = []
   const copied: string[] = []
   const opened: string[] = []
   const value: FrameHost = {
@@ -21,6 +22,9 @@ function host(permissions: string[], overrides: Partial<FrameHost> = {}) {
     writeFile: async (path, text) => {
       written.push([path, text])
     },
+    writeFileBytes: async (path, bytes) => {
+      writtenBytes.push([path, [...bytes]])
+    },
     writeClipboard: async (text) => {
       copied.push(text)
     },
@@ -29,7 +33,7 @@ function host(permissions: string[], overrides: Partial<FrameHost> = {}) {
     },
     ...overrides,
   }
-  return { host: value, written, copied, opened }
+  return { host: value, written, writtenBytes, copied, opened }
 }
 
 describe("the frame's message API (ADR-0029)", () => {
@@ -83,6 +87,34 @@ describe("the frame's message API (ADR-0029)", () => {
       ),
     ).rejects.toMatchObject({ code: "permission-denied" })
     expect(denied.written).toEqual([])
+  })
+
+  it("writes a vault file's bytes only with vault:write, and only bytes", async () => {
+    const allowed = host(["vault:write"])
+    await handleFrameCall(
+      "vault.writeBytes",
+      { path: "Budget.xlsx", bytes: new Uint8Array([0x50, 0x4b, 0xff]) },
+      allowed.host,
+    )
+    expect(allowed.writtenBytes).toEqual([["Budget.xlsx", [0x50, 0x4b, 0xff]]])
+
+    await expect(
+      handleFrameCall(
+        "vault.writeBytes",
+        { path: "Budget.xlsx", bytes: "PK" },
+        allowed.host,
+      ),
+    ).rejects.toMatchObject({ code: "invalid-params" })
+
+    const denied = host(["vault:read"])
+    await expect(
+      handleFrameCall(
+        "vault.writeBytes",
+        { path: "Budget.xlsx", bytes: new Uint8Array([1]) },
+        denied.host,
+      ),
+    ).rejects.toMatchObject({ code: "permission-denied" })
+    expect(denied.writtenBytes).toEqual([])
   })
 
   it("copies to the clipboard only with the clipboard permission", async () => {

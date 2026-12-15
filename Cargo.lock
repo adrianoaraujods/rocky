@@ -4786,6 +4786,7 @@ dependencies = [
 name = "rocky"
 version = "0.0.0"
 dependencies = [
+ "base64 0.22.1",
  "fontdb 0.24.0",
  "portable-pty",
  "rocky-core",
@@ -4870,6 +4871,7 @@ dependencies = [
  "argon2",
  "axum",
  "axum-login",
+ "base64 0.22.1",
  "http-body-util",
  "rocky-core",
  "serde",

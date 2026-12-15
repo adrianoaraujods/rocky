@@ -111,6 +111,7 @@ function fakeClient(): Client {
     moveRewrites: unused,
     applyLinkRewrites: unused,
     createFile: unused,
+    writeFileBytes: unused,
     createFolder: unused,
     rename: unused,
     moveTo: unused,

@@ -61,6 +61,7 @@ pub fn run() {
             vault::read_note,
             vault::write_note,
             vault::write_file,
+            vault::write_file_bytes,
             vault::create_note,
             vault::create_file,
             vault::create_folder,

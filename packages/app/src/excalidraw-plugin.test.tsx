@@ -110,6 +110,7 @@ function fakeClient(
     readNote: unused,
     writeNote: unused,
     writeFile: unused,
+    writeFileBytes: unused,
     createNote: unused,
     createFolder: unused,
     rename: unused,
