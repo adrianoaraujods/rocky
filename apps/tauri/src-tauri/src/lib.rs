@@ -72,6 +72,7 @@ pub fn run() {
             vault::restore,
             vault::create_child_note,
             vault::read_settings,
+            vault::has_settings,
             vault::write_settings,
             vault::list_snippets,
             vault::list_plugins,

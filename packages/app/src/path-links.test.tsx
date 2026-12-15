@@ -75,6 +75,9 @@ function fakeClient(opened: string[]): Client {
     async recentVaults() {
       return []
     },
+    async hasSettings() {
+      return true
+    },
     async readSettings() {
       return settings
     },

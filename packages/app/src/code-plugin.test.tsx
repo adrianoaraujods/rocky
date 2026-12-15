@@ -76,6 +76,9 @@ function fakeClient() {
     async recentVaults() {
       return []
     },
+    async hasSettings() {
+      return true
+    },
     async readSettings() {
       return current
     },

@@ -30,6 +30,8 @@ test("a reopened vault gets its panels and tabs back; a deleted note's tab is dr
     "Gamma.typ": "= Gamma\n",
   })
   await openBrowserVault(page)
+  // Closing the profile dialog saved the default settings.
+  const settings = await readBrowserVault(page, ".rocky/settings.json")
 
   // Alpha and Beta share the first panel; Gamma sits in a split panel.
   await openNote(page, "Alpha")
@@ -42,7 +44,7 @@ test("a reopened vault gets its panels and tabs back; a deleted note's tab is dr
   await expect
     .poll(() => readBrowserVault(page, ".rocky/layout.json"))
     .toContain("Gamma.typ")
-  expect(await readBrowserVault(page, ".rocky/settings.json")).toBeNull()
+  expect(await readBrowserVault(page, ".rocky/settings.json")).toBe(settings)
 
   // Beta is deleted from outside while the app is closed.
   await removeBrowserVault(page, "Beta.typ")
@@ -54,5 +56,5 @@ test("a reopened vault gets its panels and tabs back; a deleted note's tab is dr
   await expect(
     panel(page, 2).getByRole("tab", { name: "Gamma" }),
   ).toHaveAttribute("aria-selected", "true")
-  expect(await readBrowserVault(page, ".rocky/settings.json")).toBeNull()
+  expect(await readBrowserVault(page, ".rocky/settings.json")).toBe(settings)
 })

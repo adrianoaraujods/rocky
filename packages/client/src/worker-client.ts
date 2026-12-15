@@ -62,6 +62,7 @@ export function createWorkerClient(port: Port): Client {
     moveTo: (path, folder) => call("moveTo", path, folder),
     createChildNote: (parent, name) => call("createChildNote", parent, name),
     readSettings: () => call("readSettings"),
+    hasSettings: () => call("hasSettings"),
     writeSettings: (settings) => call("writeSettings", settings),
     listSnippets: () => call("listSnippets"),
     listPlugins: () => call("listPlugins"),

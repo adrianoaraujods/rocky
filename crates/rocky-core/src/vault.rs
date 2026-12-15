@@ -56,6 +56,9 @@ pub struct LinkRewrite {
 pub struct Vault<S> {
     storage: S,
     settings: Settings,
+    /// Whether `.rocky/settings.json` exists: false until a vault's settings
+    /// are first written (a profile is offered then, issue #106).
+    has_settings: bool,
     ignore: IgnoreRules,
     /// How paths map to document types and new notes get their extension.
     types: DocumentTypes,
@@ -98,15 +101,16 @@ impl<S: Storage> Vault<S> {
     /// [`Vault::open`], whose lookup contains Typst only; custom lookups let
     /// tests and future document types exercise the same vault rules.
     pub async fn open_with_document_types(storage: S, mut types: DocumentTypes) -> Result<Self> {
-        let settings = match storage.read(&settings_path()?).await? {
-            Some(bytes) => Settings::from_json(&bytes),
-            None => Settings::default(),
+        let (settings, has_settings) = match storage.read(&settings_path()?).await? {
+            Some(bytes) => (Settings::from_json(&bytes), true),
+            None => (Settings::default(), false),
         };
         apply_plugin_types(&mut types, &settings);
         let mut vault = Self {
             storage,
             ignore: IgnoreRules::new(&settings.ignore),
             settings,
+            has_settings,
             types,
             entries: BTreeMap::new(),
             file_types: BTreeMap::new(),
@@ -128,6 +132,13 @@ impl<S: Storage> Vault<S> {
     /// The workspace settings, as read from `.rocky/settings.json`.
     pub fn settings(&self) -> &Settings {
         &self.settings
+    }
+
+    /// Whether the vault has saved settings (`.rocky/settings.json`). A vault
+    /// without them is being opened for the first time, so the app offers a
+    /// profile (issue #106); the defaults apply meanwhile.
+    pub fn has_settings(&self) -> bool {
+        self.has_settings
     }
 
     /// The window layout saved in `.rocky/layout.json` (issue #87), as the
@@ -177,6 +188,7 @@ impl<S: Storage> Vault<S> {
         let rescan = settings.ignore != self.settings.ignore
             || markdown_enabled(&settings) != markdown_enabled(&self.settings);
         self.settings = settings;
+        self.has_settings = true;
         apply_plugin_types(&mut self.types, &self.settings);
         if rescan {
             self.ignore = IgnoreRules::new(&self.settings.ignore);
@@ -667,6 +679,7 @@ impl<S: Storage> Vault<S> {
         Vault {
             storage: (),
             settings: self.settings.clone(),
+            has_settings: self.has_settings,
             ignore: IgnoreRules::new(&self.settings.ignore),
             types: self.types.clone(),
             entries: self

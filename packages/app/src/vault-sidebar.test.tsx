@@ -70,6 +70,9 @@ function fakeClient(): Client {
     async recentVaults() {
       return []
     },
+    async hasSettings() {
+      return true
+    },
     async readSettings() {
       return settings
     },
@@ -204,6 +207,9 @@ function moveFakeClient(
     async writeNote() {},
     async recentVaults() {
       return []
+    },
+    async hasSettings() {
+      return true
     },
     async readSettings() {
       return settings
@@ -349,6 +355,9 @@ function linkFakeClient(
     async writeNote() {},
     async recentVaults() {
       return []
+    },
+    async hasSettings() {
+      return true
     },
     async readSettings() {
       return settings
@@ -602,6 +611,7 @@ describe("Non-note files in the tree (issue #78)", () => {
     })
     const client: Client = {
       ...base,
+      hasSettings: async () => true,
       readSettings: async () => ({ ...settings, enabledPlugins: [] }),
     }
     const user = userEvent.setup()
@@ -622,6 +632,7 @@ describe("Non-note files in the tree (issue #78)", () => {
     })
     const client: Client = {
       ...base,
+      hasSettings: async () => true,
       readSettings: () =>
         new Promise((resolve) => {
           settingsReady = resolve

@@ -69,6 +69,13 @@ export interface Client {
   readSettings(): Promise<WorkspaceSettings>
 
   /**
+   * Whether the open vault has saved settings (`.rocky/settings.json`). A
+   * vault without them is being opened for the first time, so the app offers
+   * a profile (issue #106); the default settings apply until one is picked.
+   */
+  hasSettings(): Promise<boolean>
+
+  /**
    * Saves `settings` as the open vault's workspace settings and applies
    * them at once (changed ignore patterns change the tree). Keys Rocky does
    * not know are kept, so pass back what `readSettings` gave, changed.
