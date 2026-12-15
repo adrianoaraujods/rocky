@@ -5,6 +5,7 @@ use crate::dependencies::{extract_dependencies, resolve_dependency};
 use crate::headings::{Heading, extract_headings, match_heading};
 use crate::ignore::IgnoreRules;
 use crate::links::{Link, Resolution, ResolvedLink, Target, extract_links, join_relative};
+use crate::markdown::{extract_markdown_headings, extract_markdown_links, match_markdown_heading};
 use crate::search::{SearchResult, search_note};
 use crate::settings::{LinkTargetStyle, settings_path};
 use crate::trash::{self, TrashEntry};
@@ -574,7 +575,7 @@ impl<S: Storage> Vault<S> {
         let mut rewrites = Vec::new();
         for source in sources {
             let text = self.read_note(&source).await?;
-            for link in extract_links(&text) {
+            for link in self.links_in(&source, &text) {
                 let Resolution::Resolved(old) = self.resolve_link(&source, &link.target).resolution
                 else {
                     continue;
@@ -931,7 +932,11 @@ impl<S: Storage> Vault<S> {
     /// Records the headings in `text`, the note at `path`, so a link's
     /// `#heading` fragment can be matched against them (issue #63).
     fn index_headings(&mut self, path: &VaultPath, text: &str) {
-        let headings = extract_headings(text);
+        let headings = if self.is_markdown(path) {
+            extract_markdown_headings(text)
+        } else {
+            extract_headings(text)
+        };
         if headings.is_empty() {
             self.headings.remove(path);
         } else {
@@ -943,6 +948,12 @@ impl<S: Storage> Vault<S> {
     /// `#import`, `#include` and `image()` calls point at, resolved against
     /// the vault (ADR-0024, issue #68). Notes without any are left out.
     fn index_dependencies(&mut self, path: &VaultPath, text: &str) {
+        // Markdown has no imports: its notes never have dependencies
+        // (ADR-0031).
+        if self.is_markdown(path) {
+            self.dependencies.remove(path);
+            return;
+        }
         let mut deps: Vec<VaultPath> = extract_dependencies(text)
             .iter()
             .filter_map(|dep| resolve_dependency(path, dep))
@@ -1076,7 +1087,7 @@ impl<S: Storage> Vault<S> {
 
     /// The vault links in the note at `path`, in source order.
     pub async fn links(&self, path: &VaultPath) -> Result<Vec<Link>> {
-        Ok(extract_links(&self.read_note(path).await?))
+        Ok(self.links_in(path, &self.read_note(path).await?))
     }
 
     /// Searches every indexed note's content for `query`, case-insensitively
@@ -1126,7 +1137,7 @@ impl<S: Storage> Vault<S> {
         sources.sort();
         let mut backlinks = Vec::new();
         for source in sources {
-            let links = extract_links(&self.read_note(&source).await?);
+            let links = self.links_in(&source, &self.read_note(&source).await?);
             if links.iter().any(|link| {
                 matches!(
                     self.resolve_link(&source, &link.target).resolution,
@@ -1153,6 +1164,21 @@ impl<S: Storage> Vault<S> {
 /// "after" index [`Vault::rewrites_for`] builds to preview a rename's or
 /// move's effect on links (issue #67).
 impl<S> Vault<S> {
+    /// Whether the note at `path` is a Markdown note (ADR-0031).
+    fn is_markdown(&self, path: &VaultPath) -> bool {
+        self.types.document_type(path) == Some(&DocumentType::markdown())
+    }
+
+    /// The vault links in `text`, the note at `path`: Typst `#link` calls in a
+    /// Typst note, Markdown links and wikilinks in a Markdown note.
+    fn links_in(&self, path: &VaultPath, text: &str) -> Vec<Link> {
+        if self.is_markdown(path) {
+            extract_markdown_links(text)
+        } else {
+            extract_links(text)
+        }
+    }
+
     /// Where the note at `path` keeps its properties: Markdown notes in
     /// frontmatter, every other note in a Typst comment header.
     fn header_format(&self, path: &VaultPath) -> HeaderFormat {
@@ -1296,7 +1322,11 @@ impl<S> Vault<S> {
         let heading = heading.and_then(|fragment| match &resolution {
             Resolution::Resolved(note) => {
                 let headings: &[Heading] = self.headings.get(note).map_or(&[], Vec::as_slice);
-                match_heading(headings, fragment).cloned()
+                if self.is_markdown(note) {
+                    match_markdown_heading(headings, fragment).cloned()
+                } else {
+                    match_heading(headings, fragment).cloned()
+                }
             }
             _ => None,
         });

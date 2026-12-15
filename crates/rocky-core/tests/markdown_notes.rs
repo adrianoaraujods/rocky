@@ -380,3 +380,98 @@ mod headings {
         }
     }
 }
+
+mod vault_links {
+    use super::*;
+    use rocky_core::{Resolution, ResolvedLink};
+
+    fn resolved(link: &ResolvedLink) -> Option<String> {
+        match &link.resolution {
+            Resolution::Resolved(found) => Some(found.to_string()),
+            _ => None,
+        }
+    }
+
+    async fn vault(files: &[(&str, &str)]) -> Vault<MemoryStorage> {
+        Vault::open(with_plugin(files)).await.unwrap()
+    }
+
+    async_test! {
+        async fn markdown_links_and_wikilinks_resolve_with_the_scheme_less_grammar() {
+            let vault = vault(&[
+                ("Notes/Plan.md", ""),
+                ("Notes/My Note.md", ""),
+                ("Work/Ideas.md", ""),
+                ("Paper.typ", ""),
+                ("From.md", ""),
+            ])
+            .await;
+            let from = path("From.md");
+            let at = |target: &str| resolved(&vault.resolve_link(&from, target));
+
+            assert_eq!(at("Plan.md").as_deref(), Some("Notes/Plan.md"));
+            assert_eq!(at("Plan").as_deref(), Some("Notes/Plan.md"));
+            assert_eq!(at("My Note.md").as_deref(), Some("Notes/My Note.md"));
+            assert_eq!(at("/Work/Ideas.md").as_deref(), Some("Work/Ideas.md"));
+            assert_eq!(at("./Paper.typ").as_deref(), Some("Paper.typ"));
+            assert_eq!(at("Paper.typ").as_deref(), Some("Paper.typ"));
+            assert_eq!(at("Missing"), None);
+        }
+
+        async fn a_name_shared_by_a_typ_and_a_md_note_is_ambiguous_never_nearest_the_root() {
+            let vault = vault(&[("Ideas.md", ""), ("Ideas.typ", ""), ("Work/Plan.md", ""), ("Plan.md", ""), ("From.md", "")]).await;
+            let from = path("From.md");
+
+            assert_eq!(
+                vault.resolve_link(&from, "Ideas").resolution,
+                Resolution::Ambiguous(vec![path("Ideas.md"), path("Ideas.typ")])
+            );
+            // With the extension it is one note.
+            assert_eq!(resolved(&vault.resolve_link(&from, "Ideas.md")).as_deref(), Some("Ideas.md"));
+            // The shallower Plan.md does not win over Work/Plan.md for the bare name.
+            assert!(matches!(vault.resolve_link(&from, "Plan").resolution, Resolution::Ambiguous(_)));
+        }
+
+        async fn a_fragment_matches_a_markdown_note_by_id_then_text_then_slug() {
+            let vault = vault(&[("Ideas.md", "# Big Plan {#plan}\n\n## Other Topic\n"), ("From.md", "")]).await;
+            let from = path("From.md");
+
+            for fragment in ["plan", "Big Plan", "other-topic", "Other Topic"] {
+                let link = vault.resolve_link(&from, &format!("Ideas#{fragment}"));
+                assert!(link.heading.is_some(), "{fragment} should match a heading");
+            }
+            // A block id points at the note itself: no heading.
+            let block = vault.resolve_link(&from, "Ideas#^abc");
+            assert_eq!(resolved(&block).as_deref(), Some("Ideas.md"));
+            assert!(block.heading.is_none());
+            assert_eq!(vault.note_headings(&path("Ideas.md")).len(), 2);
+        }
+
+        async fn typst_and_markdown_notes_link_to_each_other_and_show_in_each_others_backlinks() {
+            let vault = vault(&[
+                ("Typst.typ", "#link(\"Mark.md\")[to md]"),
+                ("Mark.md", "A [link](Typst.typ) and a wikilink [[Typst.typ]]"),
+                ("Wiki.md", "[[Mark]] and [[Typst.typ#Intro]]"),
+                ("Unlinked.md", "[[Nothing]] `[[Mark]]`"),
+            ])
+            .await;
+
+            assert_eq!(vault.backlinks(&path("Mark.md")).await.unwrap(), [path("Typst.typ"), path("Wiki.md")]);
+            assert_eq!(vault.backlinks(&path("Typst.typ")).await.unwrap(), [path("Mark.md"), path("Wiki.md")]);
+            let links = vault.links(&path("Mark.md")).await.unwrap();
+            assert_eq!(links.len(), 2);
+        }
+
+        async fn markdown_notes_have_no_dependencies() {
+            let vault = vault(&[("A.md", "![[pic.png]] ![x](pic.png)"), ("pic.png", "x")]).await;
+            assert!(vault.used_by(&path("pic.png")).is_empty());
+        }
+
+        async fn linking_to_a_md_note_while_the_plugin_is_off_finds_a_file_not_a_note() {
+            let vault = Vault::open(storage(&[("Ideas.md", ""), ("From.typ", "")])).await.unwrap();
+            // The file is still reachable by its full name, as any file is.
+            assert_eq!(resolved(&vault.resolve_link(&path("From.typ"), "Ideas.md")).as_deref(), Some("Ideas.md"));
+            assert!(vault.backlinks(&path("Ideas.md")).await.is_err() || vault.backlinks(&path("Ideas.md")).await.unwrap().is_empty());
+        }
+    }
+}
