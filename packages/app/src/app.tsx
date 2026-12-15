@@ -292,10 +292,7 @@ export function App({
   })
   const allowThirdParty = settings?.allowThirdPartyPlugins === true
   useEffect(() => {
-    if (!client || !allowThirdParty) {
-      setInstalled([])
-      return
-    }
+    if (!client || !allowThirdParty) return
     let current = true
     void loadInstalledPlugins(client, builtInPlugins).then(
       (read) => {
@@ -313,21 +310,15 @@ export function App({
       },
       (cause: unknown) => {
         if (!current) return
-        setInstalled([])
         setNotice(`The vault's plugins could not be read: ${String(cause)}`)
       },
     )
     return () => {
       current = false
+      // What was read belongs to this vault and this leave only.
+      setInstalled([])
     }
-  }, [
-    client,
-    allowThirdParty,
-    openVaultRef,
-    builtInPlugins,
-    platform,
-    dispatch,
-  ])
+  }, [client, allowThirdParty, builtInPlugins, platform, dispatch])
 
   // The layout is kept per vault in `.rocky/layout.json` (issue #87, ADR-0028).
   // `layoutBaseline` is the text last read from or written to the open vault's

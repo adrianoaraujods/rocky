@@ -27,24 +27,28 @@ document.getElementById("path").addEventListener("keydown", (event) => {
   if (event.key === "Enter") read()
 })
 
+const attempt = async (work) => {
+  try {
+    return (await work()) ?? "reached"
+  } catch (error) {
+    return `blocked (${error.name})`
+  }
+}
+
+// Tauri puts its IPC bridge on the page under this name.
+const TAURI_IPC = "__TAURI_INTERNALS__"
+
 // What a plugin can reach from inside its frame: nothing of Rocky's page.
 document.getElementById("probe").addEventListener("click", async () => {
-  const attempt = async (work) => {
-    try {
-      return (await work()) ?? "reached"
-    } catch (error) {
-      return `blocked (${error.name})`
-    }
-  }
   const outcome = {
     "parent document": await attempt(() => parent.document.title),
     "write to the parent page": await attempt(() => {
       parent.document.body.setAttribute("data-pwned", "yes")
     }),
     "Tauri IPC of the top window": await attempt(
-      () => top.__TAURI_INTERNALS__ && "reached",
+      () => top[TAURI_IPC] && "reached",
     ),
-    "Tauri IPC of this frame": typeof window.__TAURI_INTERNALS__,
+    "Tauri IPC of this frame": typeof window[TAURI_IPC],
     "local storage": await attempt(() => localStorage.getItem("rocky")),
     cookies: await attempt(() => document.cookie),
     "fetch another site": await attempt(() =>

@@ -114,7 +114,6 @@ describe("the frame's message API (ADR-0029)", () => {
     ]) {
       await expect(
         handleFrameCall("shell.openExternal", { url }, allowed.host),
-        url,
       ).rejects.toMatchObject({ code: "invalid-params" })
     }
     expect(allowed.opened).toHaveLength(1)
@@ -131,7 +130,7 @@ describe("the frame's message API (ADR-0029)", () => {
   })
 
   it("does not touch the vault for a call it refuses", async () => {
-    const readFile = vi.fn(async () => null)
+    const readFile = vi.fn<FrameHost["readFile"]>(async () => null)
     const { host: value } = host([], { readFile })
     await expect(
       handleFrameCall("vault.read", { path: "Notes/Ideas.typ" }, value),
@@ -181,7 +180,7 @@ describe("the frame's message API (ADR-0029)", () => {
       { rocky: 1, id: 1, method: 5 },
       { rocky: 2, id: 1, method: "vault.read" },
     ]) {
-      expect(parseFrameRequest(data), JSON.stringify(data)).toBeUndefined()
+      expect(parseFrameRequest(data)).toBeUndefined()
     }
   })
 })

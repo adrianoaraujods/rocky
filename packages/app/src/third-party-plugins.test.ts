@@ -62,7 +62,7 @@ describe("third-party plugins in the vault (ADR-0029)", () => {
     for (const id of ["core", "image", "code"]) {
       const [plugin] = await load([{ id, manifest: manifest({ id }) }])
 
-      expect(plugin?.manifest, id).toBeUndefined()
+      expect(plugin?.manifest).toBeUndefined()
       expect(plugin?.error).toMatch(/built-in plugin/)
     }
   })

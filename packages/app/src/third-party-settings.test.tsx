@@ -150,7 +150,6 @@ describe("the plugins tab and third-party plugins (ADR-0029)", () => {
       expect(
         (within(row).getByRole("switch", { name }) as HTMLInputElement)
           .disabled,
-        name,
       ).toBe(true)
       expect(row.textContent).toMatch(reason)
     }

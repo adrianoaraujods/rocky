@@ -60,12 +60,13 @@ describe("the frame's page", () => {
   })
 
   it("resolves a script against the entry page's folder", async () => {
-    const read = vi.fn(async (path: string) =>
-      path === "ui/index.html"
-        ? '<html><head><script src="app.js"></script></head></html>'
-        : path === "ui/app.js"
-          ? "window.ok = 1"
-          : null,
+    const read = vi.fn<(path: string) => Promise<string | null>>(
+      async (path) =>
+        path === "ui/index.html"
+          ? '<html><head><script src="app.js"></script></head></html>'
+          : path === "ui/app.js"
+            ? "window.ok = 1"
+            : null,
     )
     const html = await buildFrameDocument({
       entry: "ui/index.html",
@@ -77,10 +78,11 @@ describe("the frame's page", () => {
   })
 
   it("never reads outside the plugin's folder", async () => {
-    const read = vi.fn(async (path: string) =>
-      path === "index.html"
-        ? '<html><head><script src="../../note.typ"></script></head></html>'
-        : "stolen",
+    const read = vi.fn<(path: string) => Promise<string | null>>(
+      async (path) =>
+        path === "index.html"
+          ? '<html><head><script src="../../note.typ"></script></head></html>'
+          : "stolen",
     )
     await expect(
       buildFrameDocument({ entry: "index.html", permissions: [], read }),
@@ -213,7 +215,7 @@ describe("the frame (a plugin of the sandboxed-ui tier)", () => {
 
   it("writes through the vault and tells the app", async () => {
     const fake = client()
-    const onVaultWrite = vi.fn()
+    const onVaultWrite = vi.fn<(path: string) => void>()
     const frame = await mounted(plugin(["vault:write"]), fake, { onVaultWrite })
 
     send(frame, {

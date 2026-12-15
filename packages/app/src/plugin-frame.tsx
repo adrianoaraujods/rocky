@@ -119,15 +119,13 @@ export async function buildFrameDocument(options: {
     if (text === null) throw new Error(`The plugin has no ${path}.`)
     return text
   }
-  for (const script of [...doc.querySelectorAll("script[src]")]) {
+  for (const script of doc.querySelectorAll("script[src]")) {
     const text = await readLocal(script.getAttribute("src") ?? "")
     if (text === undefined) continue
     script.removeAttribute("src")
     script.textContent = text.replaceAll("</script", "<\\/script")
   }
-  for (const link of [
-    ...doc.querySelectorAll('link[rel~="stylesheet"][href]'),
-  ]) {
+  for (const link of doc.querySelectorAll('link[rel~="stylesheet"][href]')) {
     const text = await readLocal(link.getAttribute("href") ?? "")
     if (text === undefined) continue
     const style = doc.createElement("style")
@@ -169,7 +167,13 @@ export function PluginFrame({
   onVaultWrite,
 }: PluginFrameProps) {
   const frame = useRef<HTMLIFrameElement>(null)
-  const [page, setPage] = useState<{ html: string } | { error: string }>()
+  // The page built for one plugin entry and permission set (`pageKey`); a
+  // result for another key is stale and is not shown.
+  const [built, setBuilt] = useState<{
+    key: string
+    html?: string
+    error?: string
+  }>()
   // What a message handler reads without being re-created on every render.
   const live = useRef({ client, context, theme, openExternal, onVaultWrite })
   useEffect(() => {
@@ -178,25 +182,26 @@ export function PluginFrame({
 
   const { id, entry = "index.html", permissions } = plugin
   const permissionsKey = permissions.join("\0")
+  const pageKey = `${id}\0${entry}\0${permissionsKey}`
   useEffect(() => {
     let current = true
-    setPage(undefined)
     buildFrameDocument({
       entry,
       permissions: permissionsKey ? permissionsKey.split("\0") : [],
       read: (path) => live.current.client.readPluginFile(id, path),
     }).then(
-      (html) => current && setPage({ html }),
+      (html) => current && setBuilt({ key: pageKey, html }),
       (cause: unknown) =>
         current &&
-        setPage({
+        setBuilt({
+          key: pageKey,
           error: cause instanceof Error ? cause.message : String(cause),
         }),
     )
     return () => {
       current = false
     }
-  }, [id, entry, permissionsKey])
+  }, [id, entry, permissionsKey, pageKey])
 
   useEffect(() => {
     const host: FrameHost = {
@@ -264,10 +269,11 @@ export function PluginFrame({
     )
   }, [theme])
 
+  const page = built?.key === pageKey ? built : undefined
   if (!page) {
     return <p className="text-muted-foreground p-4 text-sm">Loading…</p>
   }
-  if ("error" in page) {
+  if (page.html === undefined) {
     return (
       <p role="alert" className="text-destructive p-4 text-sm">
         {plugin.name} could not be shown: {page.error}
