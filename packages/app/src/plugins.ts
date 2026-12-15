@@ -81,7 +81,12 @@ export type PluginSetting =
   | (SettingBase & {
       type: "choice"
       default: string
-      options: { value: string; label: string }[]
+      options: {
+        value: string
+        label: string
+        /** The id of a plugin that must be on for this option to be offered. */
+        requires?: string
+      }[]
     })
 
 export type PluginManifest = {
@@ -411,11 +416,20 @@ export function validatePluginManifest(
           option,
           source,
           optionPath,
-          new Set(["value", "label"]),
+          new Set(["value", "label", "requires"]),
         )
         return {
           value: string(record.value, source, `${optionPath}.value`),
           label: string(record.label, source, `${optionPath}.label`),
+          ...(record.requires !== undefined
+            ? {
+                requires: string(
+                  record.requires,
+                  source,
+                  `${optionPath}.requires`,
+                ),
+              }
+            : {}),
         }
       })
       const fallback = string(setting.default, source, `${path}.default`)

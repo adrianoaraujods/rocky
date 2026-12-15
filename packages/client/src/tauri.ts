@@ -31,6 +31,7 @@ const CODES: ReadonlySet<string> = new Set<ClientErrorCode>([
   "InvalidName",
   "AlreadyExists",
   "DuplicateName",
+  "UnknownNoteType",
   // The shell's folder picker refuses when the user did not grant all-files
   // access (Android 11+); the code exists on every client (web.ts throws it).
   "PermissionDenied",
@@ -58,7 +59,8 @@ export function createTauriClient(invoke: Invoke = tauriInvoke): Client {
     readNote: (path) => call("read_note", { path }),
     writeNote: (path, text) => call("write_note", { path, text }),
     writeFile: (path, text) => call("write_file", { path, text }),
-    createNote: (folder, name) => call("create_note", { folder, name }),
+    createNote: (folder, name, documentType) =>
+      call("create_note", { folder, name, documentType }),
     createFolder: (folder, name) => call("create_folder", { folder, name }),
     rename: (path, name) => call("rename", { path, name }),
     moveTo: (path, folder) => call("move_to", { path, folder }),

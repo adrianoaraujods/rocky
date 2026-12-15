@@ -7,13 +7,44 @@ import {
 } from "@rocky/client"
 import { useCallback, useEffect, useState } from "react"
 
-import { BUILT_IN_PLUGINS, documentTypeAt, pluginEnabled } from "./plugins.ts"
+import {
+  BUILT_IN_PLUGINS,
+  documentTypeAt,
+  type PluginManifest,
+  pluginEnabled,
+} from "./plugins.ts"
 import sampleNote from "./sample-note.typ?raw"
 import type { VaultSidebarProps } from "./vault-sidebar.tsx"
 
+/** A note type "New note" can create: its id and its name ("Typst note"). */
+export type NoteType = { id: string; name: string }
+
+/**
+ * The note types a vault can create besides the default: only listed once a
+ * plugin besides Typst contributes one (issue #98), so with the Markdown
+ * plugin off Typst is the only type and there is nothing to pick.
+ */
+export function creatableNoteTypes(
+  plugins: readonly PluginManifest[],
+  enabledPlugins: readonly string[] | undefined,
+): NoteType[] {
+  const contributed = plugins.flatMap((plugin) =>
+    pluginEnabled(enabledPlugins, plugin.id)
+      ? plugin.contributes.documentTypes
+          .filter((type) => type.note)
+          .map((type) => ({ id: type.id, name: type.name }))
+      : [],
+  )
+  return contributed.length === 0
+    ? []
+    : [{ id: "typst", name: "Typst note" }, ...contributed]
+}
+
 /** What the name field is open for. */
 export type Draft =
-  | { action: "note" | "folder"; folder: string }
+  | { action: "folder"; folder: string }
+  /** A note in `folder`; of `documentType`, or the vault's default (issue #98). */
+  | { action: "note"; folder: string; documentType?: NoteType }
   /** A child note under a note (ADR-0025). */
   | { action: "child"; parent: string }
   | { action: "rename"; node: TreeNode }
@@ -112,7 +143,19 @@ export function useVaultSidebar({
     if (!actionsRef) return
     actionsRef.current = vault
       ? {
-          newNote: () => setDraft({ action: "note", folder: "" }),
+          newNote: (documentType) => {
+            if (!documentType) {
+              setDraft({ action: "note", folder: "" })
+              return
+            }
+            // A type whose plugin is off cannot be created.
+            const type = creatableNoteTypes(
+              plugins,
+              vaultSettings?.enabledPlugins,
+            ).find((candidate) => candidate.id === documentType)
+            if (type)
+              setDraft({ action: "note", folder: "", documentType: type })
+          },
           newFolder: () => setDraft({ action: "folder", folder: "" }),
           showSettings: () => setShowSettings(true),
           showTrash: () => setShowTrash(true),
@@ -125,7 +168,15 @@ export function useVaultSidebar({
     return () => {
       actionsRef.current = undefined
     }
-  }, [actionsRef, vault, closeVault, client, exportVault])
+  }, [
+    actionsRef,
+    vault,
+    closeVault,
+    client,
+    exportVault,
+    plugins,
+    vaultSettings?.enabledPlugins,
+  ])
 
   const refreshTree = useCallback(async () => {
     const tree = await client.tree()
@@ -277,10 +328,9 @@ export function useVaultSidebar({
     setVault((open) => open && { ...open, tree })
   }
 
-  /** Opens a note, or a folder's folder note (ADR-0022). */
-  async function openNote(node: TreeNode) {
-    const path = node.folderNote ?? node.path
-    // A Markdown note opens in its plugin's editor, not the Typst one.
+  /** Opens the note at `path` in its plugin's editor when it is not a Typst
+   * note (a Markdown note, say); false when it is one. */
+  function openInPlugin(path: string): boolean {
     const documentType = documentTypeAt(BUILT_IN_PLUGINS, path)
     if (
       documentType?.note &&
@@ -292,6 +342,15 @@ export function useVaultSidebar({
         documentType.pluginId,
         documentType.id,
       )
+      return true
+    }
+    return false
+  }
+
+  /** Opens a note, or a folder's folder note (ADR-0022). */
+  async function openNote(node: TreeNode) {
+    const path = node.folderNote ?? node.path
+    if (openInPlugin(path)) {
       setError(undefined)
       return
     }
@@ -331,8 +390,12 @@ export function useVaultSidebar({
   async function submit(target: Draft, name: string) {
     switch (target.action) {
       case "note": {
-        const path = await client.createNote(target.folder, name)
-        onOpenNote({ path, name, text: "" })
+        const path = await client.createNote(
+          target.folder,
+          name,
+          target.documentType?.id,
+        )
+        if (!openInPlugin(path)) onOpenNote({ path, name, text: "" })
         break
       }
       case "folder":
@@ -346,7 +409,7 @@ export function useVaultSidebar({
           name,
         )
         if (parent !== target.parent) onRenamed?.(target.parent, parent)
-        onOpenNote({ path, name, text: "" })
+        if (!openInPlugin(path)) onOpenNote({ path, name, text: "" })
         break
       }
       case "rename": {

@@ -13,7 +13,7 @@
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 
-use crate::{Result, VaultPath};
+use crate::{DocumentType, Result, VaultPath};
 
 /// Where the workspace settings live in a vault.
 pub(crate) const SETTINGS_PATH: &str = ".rocky/settings.json";
@@ -41,6 +41,10 @@ pub struct Settings {
     /// Ids of the plugins enabled in this vault. Built-in Image and Code are on
     /// by default; Typst is built in rather than a plugin (ADR-0029).
     pub enabled_plugins: Vec<String>,
+    /// The document type "New note" creates (issue #98). Typst unless the
+    /// vault picks another note type; a type whose plugin is off is not
+    /// available, and Typst is the default while it is (ADR-0031).
+    pub default_note_type: DocumentType,
     /// The syntax the link picker writes in a Markdown note (ADR-0031).
     #[serde(rename = "markdown.links")]
     pub markdown_links: MarkdownLinks,
@@ -95,6 +99,7 @@ impl Default for Settings {
             double_bracket: false,
             snippets: Vec::new(),
             enabled_plugins: vec!["image".to_owned(), "code".to_owned()],
+            default_note_type: DocumentType::typst(),
             markdown_links: MarkdownLinks::default(),
             other: Map::new(),
         }
@@ -115,6 +120,7 @@ impl<'de> Deserialize<'de> for Settings {
         take(&mut map, "doubleBracket", &mut settings.double_bracket);
         take(&mut map, "snippets", &mut settings.snippets);
         take(&mut map, "enabledPlugins", &mut settings.enabled_plugins);
+        take(&mut map, "defaultNoteType", &mut settings.default_note_type);
         take(&mut map, "markdown.links", &mut settings.markdown_links);
         settings.other = map;
         Ok(settings)

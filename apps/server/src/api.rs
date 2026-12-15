@@ -70,6 +70,7 @@ impl From<rocky_core::Error> for ApiError {
             Error::InvalidName { .. } => (StatusCode::BAD_REQUEST, "InvalidName"),
             Error::AlreadyExists(_) => (StatusCode::CONFLICT, "AlreadyExists"),
             Error::DuplicateName { .. } => (StatusCode::CONFLICT, "DuplicateName"),
+            Error::UnknownNoteType(_) => (StatusCode::BAD_REQUEST, "UnknownNoteType"),
         };
         Self::new(status, code, error.to_string())
     }
@@ -207,11 +208,29 @@ struct Create {
     name: String,
 }
 
-async fn create_note(Extract(state): Extract<State>, Json(args): Json<Create>) -> Result<String> {
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CreateNote {
+    folder: String,
+    name: String,
+    /// The id of the note type to create; the vault's default when absent.
+    document_type: Option<String>,
+}
+
+async fn create_note(
+    Extract(state): Extract<State>,
+    Json(args): Json<CreateNote>,
+) -> Result<String> {
     let mut vault = state.vault.lock().await;
-    let path = vault
-        .create_note(&VaultPath::new(&args.folder)?, &args.name)
-        .await?;
+    let folder = VaultPath::new(&args.folder)?;
+    let path = match args.document_type {
+        Some(id) => {
+            vault
+                .create_note_of(&folder, &args.name, &rocky_core::DocumentType::new(id))
+                .await?
+        }
+        None => vault.create_note(&folder, &args.name).await?,
+    };
     Ok(Json(path.as_str().to_owned()))
 }
 

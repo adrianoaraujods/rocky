@@ -32,6 +32,7 @@ const CODES: ReadonlySet<string> = new Set<ClientErrorCode>([
   "InvalidName",
   "AlreadyExists",
   "DuplicateName",
+  "UnknownNoteType",
 ])
 
 /** Whether a Rocky server served this page (it marks its `index.html`). */
@@ -78,7 +79,7 @@ const ARGS: { [M in Method]: string[] } = {
   readNote: ["path"],
   writeNote: ["path", "text"],
   writeFile: ["path", "text"],
-  createNote: ["folder", "name"],
+  createNote: ["folder", "name", "documentType"],
   createFolder: ["folder", "name"],
   rename: ["path", "name"],
   moveTo: ["path", "folder"],
@@ -216,7 +217,8 @@ export function createHttpClient(options: HttpClientOptions = {}): Client {
     readNote: (path) => call("readNote", path),
     writeNote: (path, text) => call("writeNote", path, text),
     writeFile: (path, text) => call("writeFile", path, text),
-    createNote: (folder, name) => call("createNote", folder, name),
+    createNote: (folder, name, documentType) =>
+      call("createNote", folder, name, documentType),
     createFolder: (folder, name) => call("createFolder", folder, name),
     rename: (path, name) => call("rename", path, name),
     moveTo: (path, folder) => call("moveTo", path, folder),

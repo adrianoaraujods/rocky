@@ -200,6 +200,9 @@ export function App({
   // Extra-tool commands return focus to their new tab, not the old panel's
   // command trigger; restoring that trigger would move the layout focus back.
   const extraToolCommand = useRef(false)
+  // A command that opens a name field in the tree must leave focus there:
+  // restoring the palette's trigger would blur the field, which cancels it.
+  const nameFieldCommand = useRef(false)
   // Extra file trees join this already-open vault instead of opening another.
   const [openVaultRef, setOpenVaultRef] = useState<VaultRef>()
   const [snippets, setSnippets] = useState<Snippet[]>([])
@@ -641,6 +644,7 @@ export function App({
     setQuickOpen(undefined)
     setPicker(undefined)
     setCandidates(undefined)
+    nameFieldCommand.current = false
     setCommandsOpen(true)
   }, [])
 
@@ -918,6 +922,8 @@ export function App({
     switch (runs) {
       case "quick-open":
       case "new-note":
+      case "new-typst-note":
+      case "new-markdown-note":
       case "new-folder":
       case "insert-link":
       case "workspace-settings":
@@ -973,6 +979,7 @@ export function App({
   /** Runs a built-in command, closing the palette before opening its destination. */
   function runCommand(runs: string) {
     extraToolCommand.current = runs.startsWith(newToolPrefix)
+    nameFieldCommand.current = NAME_FIELD_COMMANDS.has(runs)
     setCommandsOpen(false)
     const state = commandState(runs)
     if (!state || state.disabled) return
@@ -997,6 +1004,14 @@ export function App({
       case "new-note":
         showTool("files")
         sidebarActions.current?.newNote()
+        break
+      case "new-typst-note":
+        showTool("files")
+        sidebarActions.current?.newNote("typst")
+        break
+      case "new-markdown-note":
+        showTool("files")
+        sidebarActions.current?.newNote("markdown")
         break
       case "new-folder":
         showTool("files")
@@ -1381,7 +1396,9 @@ export function App({
             inputLabel="Filter commands"
             entries={commandEntries}
             emptyMessage="No commands match"
-            finalFocus={() => !extraToolCommand.current}
+            finalFocus={() =>
+              !extraToolCommand.current && !nameFieldCommand.current
+            }
             onOpenChange={setCommandsOpen}
             onPick={(entry) =>
               runCommand(
@@ -1395,6 +1412,14 @@ export function App({
     </div>
   )
 }
+
+/** Commands that open a name field in the file tree. */
+const NAME_FIELD_COMMANDS = new Set([
+  "new-note",
+  "new-typst-note",
+  "new-markdown-note",
+  "new-folder",
+])
 
 /**
  * On narrow screens the main zone shows one panel at a time, so a select
