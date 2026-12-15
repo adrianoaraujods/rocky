@@ -393,6 +393,39 @@ async fn saved_files_reach_the_vault_folder_and_missing_ones_are_refused() {
 }
 
 #[tokio::test]
+async fn a_files_bytes_are_saved_from_base64_and_missing_files_are_refused() {
+    let mut server = Server::signed_in(&[("Budget.xlsx", "")]).await;
+
+    // "PK", then bytes that are not UTF-8.
+    let saved = server
+        .call(
+            "writeFileBytes",
+            json!({ "path": "Budget.xlsx", "bytes": "UEv/AA==" }),
+        )
+        .await;
+    let missing = server
+        .call(
+            "writeFileBytes",
+            json!({ "path": "Gone.xlsx", "bytes": "UEv/AA==" }),
+        )
+        .await;
+    let garbled = server
+        .call(
+            "writeFileBytes",
+            json!({ "path": "Budget.xlsx", "bytes": "not base64!" }),
+        )
+        .await;
+
+    assert_eq!(saved.status, StatusCode::OK);
+    assert_eq!(
+        std::fs::read(server.vault.path().join("Budget.xlsx")).unwrap(),
+        [0x50, 0x4b, 0xff, 0x00]
+    );
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+    assert_eq!(garbled.status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
 async fn a_plugin_file_is_created_in_the_vault_folder_and_never_over_another() {
     let mut server = Server::signed_in(&[("Work/Plan.typ", "= Plan\n")]).await;
 

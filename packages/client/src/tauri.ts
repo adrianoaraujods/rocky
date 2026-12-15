@@ -7,6 +7,7 @@
 import { invoke as tauriInvoke } from "@tauri-apps/api/core"
 import { listen } from "@tauri-apps/api/event"
 
+import { toBase64 } from "./base64.ts"
 import {
   type Client,
   ClientError,
@@ -61,6 +62,8 @@ export function createTauriClient(invoke: Invoke = tauriInvoke): Client {
     writeFile: (path, text) => call("write_file", { path, text }),
     createNote: (folder, name, documentType) =>
       call("create_note", { folder, name, documentType }),
+    writeFileBytes: (path, bytes) =>
+      call("write_file_bytes", { path, bytes: toBase64(bytes) }),
     createFile: (folder, name, text) =>
       call("create_file", { folder, name, text }),
     createFolder: (folder, name) => call("create_folder", { folder, name }),

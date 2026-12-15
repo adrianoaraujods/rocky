@@ -59,3 +59,22 @@ it("makes a plugin's file through the native create_file command", async () => {
     },
   ])
 })
+
+it("saves a file's bytes through the native write_file_bytes command, as base64", async () => {
+  const calls: { command: string; args?: Record<string, unknown> }[] = []
+  const invoke = (async (command: string, args?: Record<string, unknown>) => {
+    calls.push({ command, args })
+    return undefined
+  }) as Invoke
+  const client = createTauriClient(invoke)
+
+  // "PK" then bytes that are not UTF-8 text.
+  await client.writeFileBytes("Budget.xlsx", new Uint8Array([0x50, 0x4b, 0xff, 0x00]))
+
+  expect(calls).toEqual([
+    {
+      command: "write_file_bytes",
+      args: { path: "Budget.xlsx", bytes: "UEv/AA==" },
+    },
+  ])
+})

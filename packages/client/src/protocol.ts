@@ -27,6 +27,10 @@ export type Calls = {
   readNote: { args: [path: string]; result: string }
   writeNote: { args: [path: string, text: string]; result: undefined }
   writeFile: { args: [path: string, text: string]; result: undefined }
+  writeFileBytes: {
+    args: [path: string, bytes: Uint8Array]
+    result: undefined
+  }
   createNote: {
     args: [folder: string, name: string, documentType?: string]
     result: string

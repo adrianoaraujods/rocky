@@ -6,6 +6,7 @@
  * call. The server has one vault, which `recentVaults` lists. Its watcher
  * streams index deltas to `watchVault` over `GET /api/vault/events`.
  */
+import { toBase64 } from "./base64.ts"
 import type { Calls, Method } from "./protocol.ts"
 import {
   type Client,
@@ -79,6 +80,7 @@ const ARGS: { [M in Method]: string[] } = {
   readNote: ["path"],
   writeNote: ["path", "text"],
   writeFile: ["path", "text"],
+  writeFileBytes: ["path", "bytes"],
   createNote: ["folder", "name", "documentType"],
   createFile: ["folder", "name", "text"],
   createFolder: ["folder", "name"],
@@ -160,7 +162,11 @@ export function createHttpClient(options: HttpClientOptions = {}): Client {
   ): Promise<Calls[M]["result"]> {
     if (disposed) throw new ClientError("Unknown", "The client was disposed")
     const body = Object.fromEntries(
-      ARGS[method].map((name, index) => [name, args[index]]),
+      ARGS[method].map((name, index) => {
+        const value = args[index]
+        // A file's bytes travel as base64 text in the JSON body.
+        return [name, value instanceof Uint8Array ? toBase64(value) : value]
+      }),
     )
     let response: Response
     try {
@@ -223,6 +229,7 @@ export function createHttpClient(options: HttpClientOptions = {}): Client {
     writeFile: (path, text) => call("writeFile", path, text),
     createNote: (folder, name, documentType) =>
       call("createNote", folder, name, documentType),
+    writeFileBytes: (path, bytes) => call("writeFileBytes", path, bytes),
     createFile: (folder, name, text) => call("createFile", folder, name, text),
     createFolder: (folder, name) => call("createFolder", folder, name),
     rename: (path, name) => call("rename", path, name),

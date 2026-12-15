@@ -8,11 +8,12 @@
 
 use std::path::PathBuf;
 
-use axum::extract::{Json, State as Extract};
+use axum::extract::{DefaultBodyLimit, Json, State as Extract};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Router, middleware};
+use base64::Engine as _;
 use rocky_core::{
     ChildNote, FolderStorage, Heading, PluginFolder, ResolvedLink, SearchResult, Settings, Snippet,
     TrashEntry, TreeNode, Vault, VaultPath,
@@ -113,6 +114,11 @@ pub fn router(state: State) -> Router {
         .route("/vault/readNote", post(read_note))
         .route("/vault/writeNote", post(write_note))
         .route("/vault/writeFile", post(write_file))
+        .route(
+            "/vault/writeFileBytes",
+            // A spreadsheet can outgrow the default 2 MB body (base64 adds a third).
+            post(write_file_bytes).layer(DefaultBodyLimit::max(64 * 1024 * 1024)),
+        )
         .route("/vault/createFile", post(create_file))
         .route("/vault/createNote", post(create_note))
         .route("/vault/createFolder", post(create_folder))
@@ -202,6 +208,35 @@ async fn write_file(Extract(state): Extract<State>, Json(args): Json<WriteNote>)
     let mut vault = state.vault.lock().await;
     vault
         .write_file(&VaultPath::new(&args.path)?, args.text.as_bytes())
+        .await?;
+    Ok(Json(()))
+}
+
+#[derive(Deserialize)]
+struct WriteBytes {
+    path: String,
+    /// The file's bytes, base64 (standard alphabet) in the JSON body.
+    bytes: String,
+}
+
+/// Saves the bytes as the existing file at `path`: a plugin's binary file,
+/// such as a spreadsheet's `.xlsx`. Never creates the file.
+async fn write_file_bytes(
+    Extract(state): Extract<State>,
+    Json(args): Json<WriteBytes>,
+) -> Result<()> {
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(&args.bytes)
+        .map_err(|error| {
+            ApiError::new(
+                StatusCode::BAD_REQUEST,
+                "Unknown",
+                format!("The bytes are not base64: {error}"),
+            )
+        })?;
+    let mut vault = state.vault.lock().await;
+    vault
+        .write_file(&VaultPath::new(&args.path)?, &bytes)
         .await?;
     Ok(Json(()))
 }

@@ -520,6 +520,19 @@ impl Vault {
         })
     }
 
+    /// Saves `bytes` as the existing file at `path`: a plugin's binary file,
+    /// such as a spreadsheet's `.xlsx`. Never creates the file.
+    #[wasm_bindgen(js_name = writeFileBytes, unchecked_return_type = "Promise<void>")]
+    pub fn write_file_bytes(&self, path: String, bytes: Vec<u8>) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let path = VaultPath::new(&path).map_err(to_js)?;
+            let mut vault = inner.try_borrow_mut().map_err(|_| busy())?;
+            vault.write_file(&path, &bytes).await.map_err(to_js)?;
+            Ok(JsValue::UNDEFINED)
+        })
+    }
+
     /// Creates the file `name` (with its extension) in `folder` holding
     /// `text`, for a plugin's own kind of file; resolves to its path. Notes are
     /// created with `createNote`.
