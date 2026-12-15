@@ -12,6 +12,7 @@ import {
   DownloadIcon,
   FileIcon,
   FilePlusIcon,
+  FileTypeIcon,
   FileTextIcon,
   FolderIcon,
   FolderPlusIcon,
@@ -35,9 +36,11 @@ import {
 import type { InstalledPlugin } from "./third-party-plugins.ts"
 import { TrashView } from "./trash-view.tsx"
 import {
+  creatableNoteTypes,
   displayName,
   displayNameOf,
   type Draft,
+  type NoteType,
   noteName,
   useVaultSidebar,
 } from "./use-vault-sidebar.ts"
@@ -50,8 +53,9 @@ export type OpenedNote = { path: string; name: string; text: string }
 /** What the sidebar can be asked to do from outside, such as by the
  * empty main zone's shortcuts. */
 export type SidebarActions = {
-  /** Opens the new note's name field in the tree. */
-  newNote: () => void
+  /** Opens the new note's name field in the tree: for the note type with id
+   * `documentType`, or the vault's default (issue #98). */
+  newNote: (documentType?: string) => void
   /** Opens the new folder's name field in the tree. */
   newFolder: () => void
   /** Opens the workspace settings dialog. */
@@ -190,7 +194,9 @@ export function VaultSidebar(props: VaultSidebarProps) {
           ? target.node.path
           : target.action === "child"
             ? `child:${target.parent}`
-            : target.action
+            : target.action === "note"
+              ? `note:${target.documentType?.id ?? ""}`
+              : target.action
       }
       label={fieldLabel(target)}
       initial={target.action === "rename" ? displayName(target.node) : ""}
@@ -199,6 +205,7 @@ export function VaultSidebar(props: VaultSidebarProps) {
     />
   )
 
+  const noteTypes = creatableNoteTypes(plugins, settings?.enabledPlugins)
   const contributedType = (node: TreeNode) => {
     return documentTypeAt(plugins, node.path, (id) =>
       pluginEnabled(settings?.enabledPlugins, id),
@@ -268,6 +275,17 @@ export function VaultSidebar(props: VaultSidebarProps) {
             >
               <FilePlusIcon />
             </ActionButton>
+            {noteTypes.map((type) => (
+              <ActionButton
+                key={type.id}
+                label={`New ${type.name}`}
+                onClick={() =>
+                  setDraft({ action: "note", folder: "", documentType: type })
+                }
+              >
+                <FileTypeIcon />
+              </ActionButton>
+            ))}
             <ActionButton
               label="New folder"
               onClick={() => setDraft({ action: "folder", folder: "" })}
@@ -354,6 +372,7 @@ export function VaultSidebar(props: VaultSidebarProps) {
           )}
           <TreeList
             nodes={treeNodes}
+            noteTypes={noteTypes}
             draft={draft}
             onRootChange={onRootChange}
             field={field}
@@ -390,6 +409,9 @@ export function VaultSidebar(props: VaultSidebarProps) {
 function fieldLabel(draft: Draft): string {
   switch (draft.action) {
     case "note":
+      return draft.documentType
+        ? `${draft.documentType.name} name`
+        : "Note name"
     case "child":
       return "Note name"
     case "folder":
@@ -401,6 +423,8 @@ function fieldLabel(draft: Draft): string {
 
 type TreeListProps = {
   nodes: TreeNode[]
+  /** The note types to create besides the default; none with Typst alone. */
+  noteTypes: NoteType[]
   draft: Draft | undefined
   /** Roots this file-tree instance at a folder ("" is the vault root). */
   onRootChange?: (root: string) => void
@@ -428,6 +452,7 @@ type TreeListProps = {
 
 function TreeList({
   nodes,
+  noteTypes,
   draft,
   onRootChange,
   field,
@@ -590,6 +615,21 @@ function TreeList({
                       >
                         <FilePlusIcon />
                       </ActionButton>
+                      {noteTypes.map((type) => (
+                        <ActionButton
+                          key={type.id}
+                          label={`New ${type.name} in ${name}`}
+                          onClick={() =>
+                            onDraft({
+                              action: "note",
+                              folder: node.path,
+                              documentType: type,
+                            })
+                          }
+                        >
+                          <FileTypeIcon />
+                        </ActionButton>
+                      ))}
                       <ActionButton
                         label={`New folder in ${name}`}
                         onClick={() =>
@@ -635,6 +675,7 @@ function TreeList({
                 {node.children.length > 0 && (
                   <TreeList
                     nodes={node.children}
+                    noteTypes={noteTypes}
                     draft={draft}
                     onRootChange={onRootChange}
                     field={field}

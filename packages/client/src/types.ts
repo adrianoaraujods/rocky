@@ -29,13 +29,20 @@ export interface Client {
   writeFile(path: string, text: string): Promise<void>
 
   /**
-   * Creates an empty note named `name` (a note name, without `.typ`) in
-   * `folder` ("" for the vault root) and resolves to its path. Fails with
-   * `InvalidName` when the name breaks the note-name rules, `AlreadyExists`
-   * when something has that name, and `NotFound` when the folder is not in
-   * the tree.
+   * Creates an empty note named `name` (a note name, without its extension)
+   * in `folder` ("" for the vault root) and resolves to its path. The note is
+   * of the note type with id `documentType` (`typst`, `markdown`), or of the
+   * vault's default note type (`defaultNoteType` setting) when it is left
+   * out. Fails with `InvalidName` when the name breaks the note-name rules,
+   * `AlreadyExists` when something has that name, `NotFound` when the folder
+   * is not in the tree, and `UnknownNoteType` when the vault has no such
+   * note type on (the Markdown plugin is off, say).
    */
-  createNote(folder: string, name: string): Promise<string>
+  createNote(
+    folder: string,
+    name: string,
+    documentType?: string,
+  ): Promise<string>
 
   /** Creates an empty folder in `folder`, like `createNote`. */
   createFolder(folder: string, name: string): Promise<string>
@@ -410,6 +417,11 @@ export type WorkspaceSettings = {
    * means off.
    */
   allowThirdPartyPlugins?: boolean
+  /**
+   * The id of the note type "New note" creates (issue #98): `typst` by
+   * default, or `markdown` while the Markdown plugin is on.
+   */
+  defaultNoteType?: string
   /** The syntax the link picker writes in a Markdown note (ADR-0031). */
   "markdown.links"?: MarkdownLinks
   /** Keys this version of Rocky does not know, kept as they are. */
@@ -547,6 +559,7 @@ export type ClientErrorCode =
    * note names to be unique.
    */
   | "DuplicateName"
+  | "UnknownNoteType"
   /** The properties cannot be written into the note. */
   | "InvalidProperties"
   /** The user did not let Rocky reach the vault's folder. */

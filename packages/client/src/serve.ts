@@ -41,6 +41,7 @@ const CODES: ReadonlySet<string> = new Set<ClientErrorCode>([
   "InvalidName",
   "AlreadyExists",
   "DuplicateName",
+  "UnknownNoteType",
   "PermissionDenied",
 ])
 

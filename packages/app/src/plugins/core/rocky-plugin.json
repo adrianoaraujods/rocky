@@ -66,6 +66,16 @@
     ],
     "settings": [
       {
+        "key": "defaultNoteType",
+        "type": "choice",
+        "title": "Default note type",
+        "default": "typst",
+        "options": [
+          { "value": "typst", "label": "Typst" },
+          { "value": "markdown", "label": "Markdown", "requires": "markdown" }
+        ]
+      },
+      {
         "key": "noteNameCollisions",
         "type": "choice",
         "title": "Notes with the same name",

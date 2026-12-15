@@ -192,6 +192,14 @@ impl DocumentTypes {
         Some(&path[..path.len() - note.extension.len()])
     }
 
+    /// The extension of the registered note type `document_type`, if any.
+    pub(crate) fn extension_of(&self, document_type: &DocumentType) -> Option<&str> {
+        self.notes
+            .iter()
+            .find(|note| note.document_type == *document_type)
+            .map(|note| note.extension.as_str())
+    }
+
     pub(crate) fn default_extension(&self) -> &str {
         &self.notes[0].extension
     }

@@ -246,6 +246,11 @@
               "label": {
                 "type": "string",
                 "minLength": 1
+              },
+              "requires": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The id of a plugin that must be on for this option to be offered."
               }
             },
             "additionalProperties": false

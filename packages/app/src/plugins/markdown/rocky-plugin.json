@@ -18,7 +18,18 @@
       }
     ],
     "tools": [],
-    "commands": [],
+    "commands": [
+      {
+        "id": "new-typst-note",
+        "title": "New Typst note",
+        "keywords": ["create"]
+      },
+      {
+        "id": "new-markdown-note",
+        "title": "New Markdown note",
+        "keywords": ["create"]
+      }
+    ],
     "keybindings": [],
     "settings": [
       {

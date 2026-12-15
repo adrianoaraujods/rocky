@@ -393,6 +393,35 @@ async fn saved_files_reach_the_vault_folder_and_missing_ones_are_refused() {
 }
 
 #[tokio::test]
+async fn a_note_is_created_in_the_default_or_the_named_note_type() {
+    let mut server = Server::signed_in(&[(
+        ".rocky/settings.json",
+        r#"{ "enabledPlugins": ["markdown"], "defaultNoteType": "markdown" }"#,
+    )])
+    .await;
+
+    let default = server
+        .call("createNote", json!({ "folder": "", "name": "A" }))
+        .await;
+    let typst = server
+        .call(
+            "createNote",
+            json!({ "folder": "", "name": "B", "documentType": "typst" }),
+        )
+        .await;
+    let unknown = server
+        .call(
+            "createNote",
+            json!({ "folder": "", "name": "C", "documentType": "nope" }),
+        )
+        .await;
+
+    assert_eq!(default.json(), "A.md");
+    assert_eq!(typst.json(), "B.typ");
+    assert_eq!(unknown.json()["code"], "UnknownNoteType");
+}
+
+#[tokio::test]
 async fn notes_and_folders_are_created_and_renamed() {
     let mut server = Server::signed_in(&[]).await;
 

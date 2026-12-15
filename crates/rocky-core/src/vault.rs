@@ -177,8 +177,8 @@ impl<S: Storage> Vault<S> {
         let rescan = settings.ignore != self.settings.ignore
             || markdown_enabled(&settings) != markdown_enabled(&self.settings);
         self.settings = settings;
+        apply_plugin_types(&mut self.types, &self.settings);
         if rescan {
-            apply_plugin_types(&mut self.types, &self.settings);
             self.ignore = IgnoreRules::new(&self.settings.ignore);
             self.entries.clear();
             self.file_types.clear();
@@ -340,10 +340,28 @@ impl<S: Storage> Vault<S> {
     }
 
     /// Creates an empty note named `name` (a note name, without its document
-    /// type's extension) in `folder`, and returns its path.
+    /// type's extension) in `folder`, of the vault's default note type
+    /// (`defaultNoteType`, Typst while that type's plugin is off), and
+    /// returns its path.
     pub async fn create_note(&mut self, folder: &VaultPath, name: &str) -> Result<VaultPath> {
-        let extension = self.types.default_extension().to_owned();
         let document_type = self.types.default_note_type().clone();
+        self.create_note_of(folder, name, &document_type).await
+    }
+
+    /// Like [`Vault::create_note`], but of `document_type`, whatever the
+    /// default is. `UnknownNoteType` when the vault has no such note type on.
+    pub async fn create_note_of(
+        &mut self,
+        folder: &VaultPath,
+        name: &str,
+        document_type: &DocumentType,
+    ) -> Result<VaultPath> {
+        let extension = self
+            .types
+            .extension_of(document_type)
+            .ok_or_else(|| Error::UnknownNoteType(document_type.to_string()))?
+            .to_owned();
+        let document_type = document_type.clone();
         let path = self.new_child(folder, name, &extension).await?;
         self.check_unique(name, None)?;
         self.storage.write(&path, b"").await?;
@@ -1578,10 +1596,19 @@ fn markdown_enabled(settings: &Settings) -> bool {
 /// Registers the note types of the plugins the settings turn on: Markdown
 /// notes are notes only while their plugin is on (ADR-0029, ADR-0031).
 fn apply_plugin_types(types: &mut DocumentTypes, settings: &Settings) {
+    // The default note type is the first one and is never unregistered:
+    // Markdown gives the place back to Typst before it can leave, and the
+    // vault's own choice is applied last.
+    if *types.default_note_type() == DocumentType::markdown() {
+        types.set_default_note_type(&DocumentType::typst());
+    }
     if markdown_enabled(settings) {
         types.register_note_type(DocumentType::markdown(), ".md");
     } else {
         types.unregister_note_type(&DocumentType::markdown());
+    }
+    if settings.default_note_type != DocumentType::typst() {
+        types.set_default_note_type(&settings.default_note_type);
     }
 }
 

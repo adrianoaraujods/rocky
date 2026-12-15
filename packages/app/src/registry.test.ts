@@ -170,4 +170,46 @@ describe("plugin registry (ADR-0029)", () => {
     const registry = buildRegistry([core], [])
     expect(registry.commands[0].shortcut).toBe("Ctrl+O")
   })
+
+  it("offers a choice's options only while the plugin they require is on", () => {
+    const withChoice = plugin(CORE_PLUGIN_ID, {
+      settings: [
+        {
+          key: "defaultNoteType",
+          type: "choice",
+          title: "Default note type",
+          default: "typst",
+          options: [
+            { value: "typst", label: "Typst" },
+            { value: "markdown", label: "Markdown", requires: "markdown" },
+          ],
+        },
+      ],
+    })
+    const markdown = plugin("markdown")
+
+    const on = buildRegistry([withChoice, markdown], ["markdown"])
+    expect(on.settings).toHaveLength(1)
+    expect(on.settings[0]).toMatchObject({
+      options: [{ value: "typst" }, { value: "markdown" }],
+    })
+    // Typst alone is no choice: the setting is not shown.
+    expect(buildRegistry([withChoice, markdown], []).settings).toEqual([])
+  })
+
+  it("refuses an option that requires something that is not a plugin id", () => {
+    expect(() =>
+      plugin("p", {
+        settings: [
+          {
+            key: "p.x",
+            type: "choice",
+            title: "X",
+            default: "a",
+            options: [{ value: "a", label: "A", requires: 3 }],
+          },
+        ],
+      }),
+    ).toThrow(/requires/)
+  })
 })

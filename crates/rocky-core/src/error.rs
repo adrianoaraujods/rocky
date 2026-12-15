@@ -22,6 +22,9 @@ pub enum Error {
     /// Another note already has the note name `name`, and the workspace
     /// settings block duplicate note names.
     DuplicateName { name: String, existing: VaultPath },
+    /// The document type is not a note type this vault has on (a plugin that
+    /// is off, or a type that is no note type); the message is its id.
+    UnknownNoteType(String),
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
@@ -42,6 +45,7 @@ impl fmt::Display for Error {
                 f,
                 "\"{name}\" is already the name of \"{existing}\"; this vault's settings require note names to be unique"
             ),
+            Self::UnknownNoteType(id) => write!(f, "\"{id}\" is not a note type this vault has on"),
         }
     }
 }
