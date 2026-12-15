@@ -110,6 +110,8 @@ export function serveVault(port: Port, options: ServeOptions): void {
         return open().writeFile(...request.args)
       case "createNote":
         return open().createNote(...request.args)
+      case "createFile":
+        return open().createFile(...request.args)
       case "createFolder":
         return open().createFolder(...request.args)
       case "rename":

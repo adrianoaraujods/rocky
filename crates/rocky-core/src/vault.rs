@@ -351,6 +351,32 @@ impl<S: Storage> Vault<S> {
         }
     }
 
+    /// Creates the file `name` (with its extension) in `folder`, holding
+    /// `bytes`, and returns its path: how a plugin makes a file of its own
+    /// kind, such as a drawing. Checks like [`Vault::create_note`] (`NotFound`
+    /// for a folder the tree lacks, `InvalidName`, `AlreadyExists`), but a name
+    /// whose document type is a note type is refused: notes go through
+    /// [`Vault::create_note`], which keeps the note index.
+    pub async fn create_file(
+        &mut self,
+        folder: &VaultPath,
+        name: &str,
+        bytes: &[u8],
+    ) -> Result<VaultPath> {
+        let path = self.new_child(folder, name, "").await?;
+        if self.types.is_note(&path) {
+            return Err(Error::Storage(format!(
+                "\"{path}\" is a note: create it with create_note"
+            )));
+        }
+        self.storage.write(&path, bytes).await?;
+        self.entries.insert(path.clone(), NodeKind::File);
+        self.file_types
+            .insert(path.clone(), self.types.document_type(&path).cloned());
+        self.fingerprints.insert(path.clone(), content_hash(bytes));
+        Ok(path)
+    }
+
     /// Creates an empty note named `name` (a note name, without its document
     /// type's extension) in `folder`, of the vault's default note type
     /// (`defaultNoteType`, Typst while that type's plugin is off), and

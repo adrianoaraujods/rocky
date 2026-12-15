@@ -141,11 +141,20 @@ export async function buildFrameDocument(options: {
   return `<!doctype html>${doc.documentElement.outerHTML}`
 }
 
+/** The files of a built-in plugin's page, by path inside its folder. */
+export type FramePageFiles = Readonly<Record<string, string>>
+
 export type PluginFrameProps = {
   plugin: PluginManifest
   client: Pick<Client, "readFile" | "writeFile" | "readPluginFile">
   context: FrameContext
   theme: Theme
+  /**
+   * Where the page comes from when the plugin ships inside Rocky and so has
+   * no folder in the vault; without it the page is read from the plugin's
+   * folder in the vault (`readPluginFile`).
+   */
+  pageFiles?: () => Promise<FramePageFiles>
   /** Opens a link outside Rocky; a new browser tab by default. */
   openExternal?: (url: string) => Promise<void> | void
   /** The frame wrote the vault file at `path`. */
@@ -163,6 +172,7 @@ export function PluginFrame({
   client,
   context,
   theme,
+  pageFiles,
   openExternal,
   onVaultWrite,
 }: PluginFrameProps) {
@@ -175,9 +185,23 @@ export function PluginFrame({
     error?: string
   }>()
   // What a message handler reads without being re-created on every render.
-  const live = useRef({ client, context, theme, openExternal, onVaultWrite })
+  const live = useRef({
+    client,
+    context,
+    theme,
+    pageFiles,
+    openExternal,
+    onVaultWrite,
+  })
   useEffect(() => {
-    live.current = { client, context, theme, openExternal, onVaultWrite }
+    live.current = {
+      client,
+      context,
+      theme,
+      pageFiles,
+      openExternal,
+      onVaultWrite,
+    }
   })
 
   const { id, entry = "index.html", permissions } = plugin
@@ -185,19 +209,29 @@ export function PluginFrame({
   const pageKey = `${id}\0${entry}\0${permissionsKey}`
   useEffect(() => {
     let current = true
-    buildFrameDocument({
-      entry,
-      permissions: permissionsKey ? permissionsKey.split("\0") : [],
-      read: (path) => live.current.client.readPluginFile(id, path),
-    }).then(
-      (html) => current && setBuilt({ key: pageKey, html }),
-      (cause: unknown) =>
-        current &&
-        setBuilt({
-          key: pageKey,
-          error: cause instanceof Error ? cause.message : String(cause),
+    const source = live.current.pageFiles
+    const reader = source
+      ? source().then((files) => async (path: string) => files[path] ?? null)
+      : Promise.resolve((path: string) =>
+          live.current.client.readPluginFile(id, path),
+        )
+    reader
+      .then((read) =>
+        buildFrameDocument({
+          entry,
+          permissions: permissionsKey ? permissionsKey.split("\0") : [],
+          read,
         }),
-    )
+      )
+      .then(
+        (html) => current && setBuilt({ key: pageKey, html }),
+        (cause: unknown) =>
+          current &&
+          setBuilt({
+            key: pageKey,
+            error: cause instanceof Error ? cause.message : String(cause),
+          }),
+      )
     return () => {
       current = false
     }

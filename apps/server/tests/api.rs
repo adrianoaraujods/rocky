@@ -393,6 +393,31 @@ async fn saved_files_reach_the_vault_folder_and_missing_ones_are_refused() {
 }
 
 #[tokio::test]
+async fn a_plugin_file_is_created_in_the_vault_folder_and_never_over_another() {
+    let mut server = Server::signed_in(&[("Work/Plan.typ", "= Plan\n")]).await;
+
+    let created = server
+        .call(
+            "createFile",
+            json!({ "folder": "Work", "name": "Sketch.excalidraw", "text": "{}" }),
+        )
+        .await;
+    let taken = server
+        .call(
+            "createFile",
+            json!({ "folder": "Work", "name": "Sketch.excalidraw", "text": "{\"a\":1}" }),
+        )
+        .await;
+
+    assert_eq!(created.json(), "Work/Sketch.excalidraw");
+    assert_eq!(
+        std::fs::read_to_string(server.vault.path().join("Work/Sketch.excalidraw")).unwrap(),
+        "{}"
+    );
+    assert_eq!(taken.json()["code"], "AlreadyExists");
+}
+
+#[tokio::test]
 async fn a_note_is_created_in_the_default_or_the_named_note_type() {
     let mut server = Server::signed_in(&[(
         ".rocky/settings.json",

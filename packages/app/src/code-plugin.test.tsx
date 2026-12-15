@@ -99,6 +99,7 @@ function fakeClient() {
       return path
     },
     createNote: unused,
+    createFile: unused,
     createFolder: unused,
     rename: unused,
     moveTo: unused,

@@ -1,6 +1,7 @@
 import { EditorView } from "@codemirror/view"
 import {
   type Client,
+  ClientError,
   type Heading,
   type Snippet,
   type VaultRef,
@@ -80,6 +81,7 @@ import {
   pluginAvailability,
   pluginEnabled,
 } from "./plugins.ts"
+import { BUILT_IN_FRAME_PAGES, type FramePages } from "./built-in-frames.ts"
 import { PluginFrame } from "./plugin-frame.tsx"
 import { buildRegistry } from "./registry.ts"
 import { SearchPanel } from "./search-panel.tsx"
@@ -146,6 +148,11 @@ export type AppProps = {
    * permission: the system browser. A new browser tab by default.
    */
   openExternal?: (url: string) => Promise<void> | void
+  /**
+   * The pages of the built-in `sandboxed-ui` plugins, which ship inside the
+   * app and have no folder in the vault. The built-in ones by default.
+   */
+  framePages?: FramePages
 }
 
 /** The history without the notes at or under the trashed `path`. */
@@ -188,6 +195,7 @@ export function App({
   plugins: builtInPlugins = BUILT_IN_PLUGINS,
   platform = "web",
   openExternal,
+  framePages = BUILT_IN_FRAME_PAGES,
 }: AppProps) {
   const { theme, toggleTheme } = useTheme(initialTheme)
   // The open vault's settings: the `[[` picker habit reaches the editor
@@ -847,6 +855,42 @@ export function App({
     })
   }
 
+  /**
+   * Makes an empty drawing next to the file in focus (the vault's root when
+   * none is), under the first free name, and opens it in its plugin.
+   */
+  async function newDrawing() {
+    if (!client) return
+    const focusedFile =
+      focusedTab?.content.type === "note" && focusedTab.id !== SAMPLE_TAB_ID
+        ? focusedTab.content.note.path
+        : focusedTab?.content.type === "plugin-file"
+          ? focusedTab.content.file.path
+          : undefined
+    const folder = focusedFile?.includes("/")
+      ? focusedFile.slice(0, focusedFile.lastIndexOf("/"))
+      : ""
+    const plugin = plugins.find((candidate) => candidate.id === "excalidraw")
+    const documentType = plugin?.contributes.documentTypes[0]
+    if (!plugin || !documentType) return
+    const extension = documentType.extensions[0] ?? ""
+    for (let attempt = 1; attempt <= 100; attempt++) {
+      const name = `Untitled${attempt > 1 ? ` ${attempt}` : ""}${extension}`
+      try {
+        const path = await client.createFile(folder, name, EMPTY_DRAWING)
+        await sidebarActions.current?.refreshTree()
+        await openPluginFile({ path, name }, plugin.id, documentType.id)
+        return
+      } catch (cause) {
+        if (cause instanceof ClientError && cause.code === "AlreadyExists") {
+          continue
+        }
+        setNotice(`The drawing could not be made: ${String(cause)}`)
+        return
+      }
+    }
+  }
+
   /** Shows `tabId` in the panel, re-reading its note so its text is current. */
   async function activateTab(panelId: string, tabId: string) {
     if (tabId === SAMPLE_TAB_ID) {
@@ -1022,6 +1066,7 @@ export function App({
       case "new-typst-note":
       case "new-markdown-note":
       case "new-folder":
+      case "new-drawing":
       case "insert-link":
       case "workspace-settings":
       case "trash":
@@ -1113,6 +1158,9 @@ export function App({
       case "new-folder":
         showTool("files")
         sidebarActions.current?.newFolder()
+        break
+      case "new-drawing":
+        void newDrawing()
         break
       case "insert-link": {
         const view = focusedView.current
@@ -1238,6 +1286,7 @@ export function App({
             client={client}
             context={{ kind: "tool", toolId: tool.id }}
             theme={theme}
+            pageFiles={framePages[plugin.id]}
             openExternal={openExternal}
             onVaultWrite={(path) =>
               dispatch({ type: "reloadPluginFile", path })
@@ -1298,6 +1347,7 @@ export function App({
         client={client}
         context={{ kind: "file", path: file.path }}
         theme={theme}
+        pageFiles={framePages[plugin.id]}
         openExternal={openExternal}
         onVaultWrite={(path) => dispatch({ type: "reloadPluginFile", path })}
       />
@@ -1561,6 +1611,20 @@ export function App({
     </div>
   )
 }
+
+/** A drawing with nothing drawn yet, as Excalidraw writes one. */
+const EMPTY_DRAWING = `${JSON.stringify(
+  {
+    type: "excalidraw",
+    version: 2,
+    source: "rocky",
+    elements: [],
+    appState: {},
+    files: {},
+  },
+  null,
+  2,
+)}\n`
 
 /** Commands that open a name field in the file tree. */
 const NAME_FIELD_COMMANDS = new Set([

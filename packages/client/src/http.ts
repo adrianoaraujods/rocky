@@ -80,6 +80,7 @@ const ARGS: { [M in Method]: string[] } = {
   writeNote: ["path", "text"],
   writeFile: ["path", "text"],
   createNote: ["folder", "name", "documentType"],
+  createFile: ["folder", "name", "text"],
   createFolder: ["folder", "name"],
   rename: ["path", "name"],
   moveTo: ["path", "folder"],
@@ -222,6 +223,7 @@ export function createHttpClient(options: HttpClientOptions = {}): Client {
     writeFile: (path, text) => call("writeFile", path, text),
     createNote: (folder, name, documentType) =>
       call("createNote", folder, name, documentType),
+    createFile: (folder, name, text) => call("createFile", folder, name, text),
     createFolder: (folder, name) => call("createFolder", folder, name),
     rename: (path, name) => call("rename", path, name),
     moveTo: (path, folder) => call("moveTo", path, folder),

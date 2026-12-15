@@ -135,6 +135,7 @@ function fakeClient(current: WorkspaceSettings = settings) {
     readLayout: async () => null,
     writeLayout: unused,
     createNote: unused,
+    createFile: unused,
     createFolder: unused,
     rename: unused,
     moveTo: unused,

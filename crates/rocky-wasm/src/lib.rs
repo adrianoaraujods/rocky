@@ -520,6 +520,23 @@ impl Vault {
         })
     }
 
+    /// Creates the file `name` (with its extension) in `folder` holding
+    /// `text`, for a plugin's own kind of file; resolves to its path. Notes are
+    /// created with `createNote`.
+    #[wasm_bindgen(js_name = createFile, unchecked_return_type = "Promise<string>")]
+    pub fn create_file(&self, folder: String, name: String, text: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let folder = VaultPath::new(&folder).map_err(to_js)?;
+            let mut vault = inner.try_borrow_mut().map_err(|_| busy())?;
+            let path = vault
+                .create_file(&folder, &name, text.as_bytes())
+                .await
+                .map_err(to_js)?;
+            Ok(JsValue::from_str(path.as_str()))
+        })
+    }
+
     /// Creates an empty note named `name` (without its extension) in
     /// `folder`, of the note type with id `document_type` or the vault's
     /// default; resolves to its path.

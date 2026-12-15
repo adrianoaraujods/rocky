@@ -1,0 +1,25 @@
+html,
+body,
+#root,
+[data-drawing] {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  font-family: sans-serif;
+}
+
+[data-notice] {
+  margin: 0;
+  padding: 1rem;
+  font-size: 0.875rem;
+}
+
+.drawing > [data-notice] {
+  position: absolute;
+  z-index: 10;
+  inset-inline: 0;
+  background: #fde8e8;
+  color: #7a1c1c;
+}
