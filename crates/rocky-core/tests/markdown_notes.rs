@@ -539,3 +539,105 @@ mod link_targets {
         }
     }
 }
+
+mod rewrites {
+    use super::*;
+
+    /// Renames `from` to `name` the way the app does: plan, rename, apply.
+    async fn rename(vault: &mut Vault<MemoryStorage>, from: &str, name: &str) {
+        let rewrites = vault.rename_rewrites(&path(from), name).await.unwrap();
+        vault.rename(&path(from), name).await.unwrap();
+        vault.apply_link_rewrites(&rewrites).await.unwrap();
+    }
+
+    async fn text(vault: &Vault<MemoryStorage>, at: &str) -> String {
+        vault.read_note(&path(at)).await.unwrap()
+    }
+
+    async_test! {
+        async fn renaming_a_md_note_rewrites_typst_links_markdown_links_and_wikilinks() {
+            let mut vault = Vault::open(with_plugin(&[
+                ("Ideas.md", "# Big Plan\n"),
+                ("Typst.typ", "#link(\"Ideas.md#Big Plan\")[t]"),
+                (
+                    "Mark.md",
+                    "[a](Ideas.md) [b](Ideas.md#Big%20Plan) [c](<Ideas.md>) [[Ideas]] [[Ideas#Big Plan|text]] ![[Ideas]] `[[Ideas]]`",
+                ),
+            ]))
+            .await
+            .unwrap();
+
+            rename(&mut vault, "Ideas.md", "Plans").await;
+
+            assert_eq!(
+                text(&vault, "Mark.md").await,
+                "[a](Plans.md) [b](Plans.md#Big%20Plan) [c](<Plans.md>) [[Plans]] [[Plans#Big Plan|text]] ![[Plans]] `[[Ideas]]`"
+            );
+            assert_eq!(text(&vault, "Typst.typ").await, "#link(\"Plans#Big Plan\")[t]");
+        }
+
+        async fn spaces_in_the_new_name_are_escaped_per_syntax() {
+            let mut vault = Vault::open(with_plugin(&[
+                ("Ideas.md", ""),
+                ("Mark.md", "[a](Ideas.md) [[Ideas]]"),
+                ("Typst.typ", "#link(\"Ideas\")[t]"),
+            ]))
+            .await
+            .unwrap();
+
+            rename(&mut vault, "Ideas.md", "My Plans").await;
+
+            assert_eq!(text(&vault, "Mark.md").await, "[a](My%20Plans.md) [[My Plans]]");
+            assert_eq!(text(&vault, "Typst.typ").await, "#link(\"My Plans\")[t]");
+        }
+
+        async fn renaming_a_typst_note_rewrites_the_links_in_markdown_notes_and_keeps_its_extension() {
+            let mut vault = Vault::open(with_plugin(&[
+                ("Paper.typ", "= Intro\n"),
+                ("Mark.md", "[a](Paper.typ) [[Paper.typ#Intro]] [[Paper.typ|the paper]]"),
+            ]))
+            .await
+            .unwrap();
+
+            rename(&mut vault, "Paper.typ", "Thesis").await;
+
+            assert_eq!(
+                text(&vault, "Mark.md").await,
+                "[a](Thesis.typ) [[Thesis.typ#Intro]] [[Thesis.typ|the paper]]"
+            );
+        }
+
+        async fn moving_a_note_only_rewrites_links_that_stop_resolving() {
+            let mut vault = Vault::open(with_plugin(&[
+                ("Ideas.md", ""),
+                ("Mark.md", "[[Ideas]] [a](./Ideas.md)"),
+                ("Dest/placeholder.md", ""),
+            ]))
+            .await
+            .unwrap();
+
+            let rewrites = vault.move_rewrites(&path("Ideas.md"), &path("Dest")).await.unwrap();
+            vault.move_to(&path("Ideas.md"), &path("Dest")).await.unwrap();
+            vault.apply_link_rewrites(&rewrites).await.unwrap();
+
+            // The bare wikilink keeps resolving; the relative path is repaired
+            // in the workspace's link style.
+            assert_eq!(rewrites.len(), 1);
+            assert!(text(&vault, "Mark.md").await.starts_with("[[Ideas]] [a]("));
+            assert!(text(&vault, "Mark.md").await.contains("Dest/Ideas.md"));
+        }
+
+        async fn a_stale_markdown_rewrite_is_skipped() {
+            let mut vault = Vault::open(with_plugin(&[("Ideas.md", ""), ("Mark.md", "[a](Ideas.md)")]))
+                .await
+                .unwrap();
+            let rewrites = vault.rename_rewrites(&path("Ideas.md"), "Plans").await.unwrap();
+            vault.rename(&path("Ideas.md"), "Plans").await.unwrap();
+            vault.write_note(&path("Mark.md"), "edited: [a](Other.md)").await.unwrap();
+
+            vault.apply_link_rewrites(&rewrites).await.unwrap();
+
+            assert_eq!(text(&vault, "Mark.md").await, "edited: [a](Other.md)");
+        }
+    }
+}

@@ -5,7 +5,10 @@ use crate::dependencies::{extract_dependencies, resolve_dependency};
 use crate::headings::{Heading, extract_headings, match_heading};
 use crate::ignore::IgnoreRules;
 use crate::links::{Link, LinkSyntax, Resolution, ResolvedLink, Target, extract_links, join_relative};
-use crate::markdown::{extract_markdown_headings, extract_markdown_links, match_markdown_heading};
+use crate::markdown::{
+    extract_markdown_headings, extract_markdown_links, match_markdown_heading, percent_decode,
+    percent_encode,
+};
 use crate::search::{SearchResult, search_note};
 use crate::settings::{LinkTargetStyle, MarkdownLinks, settings_path};
 use crate::trash::{self, TrashEntry};
@@ -588,7 +591,7 @@ impl<S: Storage> Vault<S> {
                 ) {
                     continue;
                 }
-                let mut new_target = after.link_target(&source_after, &old_after);
+                let mut new_target = after.link_target_as(&source_after, &old_after, link.syntax);
                 if let Some(fragment) = link.target.split_once('#').map(|(_, f)| f) {
                     new_target.push('#');
                     new_target.push_str(fragment);
@@ -674,12 +677,32 @@ impl<S: Storage> Vault<S> {
             let mut sorted: Vec<&LinkRewrite> = rewrites;
             sorted.sort_by_key(|rewrite| rewrite.range.start);
             for rewrite in sorted.into_iter().rev() {
-                let old = escape_target(&rewrite.old_target);
-                if text
-                    .get(rewrite.range.clone())
-                    .is_some_and(|found| found == old.as_str())
-                {
-                    text.replace_range(rewrite.range.clone(), &escape_target(&rewrite.new_target));
+                let Some(found) = text.get(rewrite.range.clone()) else {
+                    continue;
+                };
+                // How the target is written depends on the link: a Typst
+                // string, a Markdown destination or a wikilink (ADR-0031).
+                let syntax = self.written_syntax(&note, &text, rewrite.range.start);
+                let (old, new) = match syntax {
+                    LinkSyntax::Typst => (
+                        escape_target(&rewrite.old_target),
+                        escape_target(&rewrite.new_target),
+                    ),
+                    LinkSyntax::Markdown => (
+                        rewrite.old_target.clone(),
+                        percent_encode(&rewrite.new_target),
+                    ),
+                    LinkSyntax::Wikilink => (
+                        rewrite.old_target.clone(),
+                        rewrite.new_target.clone(),
+                    ),
+                };
+                let current = match syntax {
+                    LinkSyntax::Markdown => percent_decode(found),
+                    _ => found.to_owned(),
+                };
+                if current == old {
+                    text.replace_range(rewrite.range.clone(), &new);
                 }
             }
             self.write_note(&note, &text).await?;
@@ -1164,6 +1187,18 @@ impl<S: Storage> Vault<S> {
 /// "after" index [`Vault::rewrites_for`] builds to preview a rename's or
 /// move's effect on links (issue #67).
 impl<S> Vault<S> {
+    /// How the link whose target starts at byte `at` of `text`, in the note at
+    /// `path`, is written.
+    fn written_syntax(&self, path: &VaultPath, text: &str, at: usize) -> LinkSyntax {
+        if !self.is_markdown(path) {
+            LinkSyntax::Typst
+        } else if text[..at].ends_with("[[") {
+            LinkSyntax::Wikilink
+        } else {
+            LinkSyntax::Markdown
+        }
+    }
+
     /// Whether the note at `path` is a Markdown note (ADR-0031).
     fn is_markdown(&self, path: &VaultPath) -> bool {
         self.types.document_type(path) == Some(&DocumentType::markdown())
