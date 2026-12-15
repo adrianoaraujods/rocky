@@ -42,7 +42,8 @@ impl fmt::Display for DocumentType {
 /// The document-type lookup used by a vault. Note document types drive the
 /// vault's name and hierarchy rules; other types only classify indexed files.
 ///
-/// The default lookup contains Typst and the built-in Image plugin's types.
+/// The default lookup contains Typst and the built-in Image, Code and PDF
+/// plugins' types.
 /// A custom lookup can register more note types, which keeps the vault rules
 /// independent of `.typ` without adding global registration (ADR-0027).
 #[derive(Debug, Clone)]
@@ -239,6 +240,7 @@ impl Default for DocumentTypes {
             [".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"],
         );
         types.register_file_type(DocumentType::new("code"), CODE_EXTENSIONS.iter().copied());
+        types.register_file_type(DocumentType::new("pdf"), [".pdf"]);
         types
     }
 }

@@ -102,7 +102,7 @@ impl Default for Settings {
             link_target: LinkTargetStyle::default(),
             double_bracket: false,
             snippets: Vec::new(),
-            enabled_plugins: vec!["image".to_owned(), "code".to_owned()],
+            enabled_plugins: vec!["image".to_owned(), "code".to_owned(), "pdf".to_owned()],
             allow_third_party_plugins: false,
             default_note_type: DocumentType::typst(),
             markdown_links: MarkdownLinks::default(),
