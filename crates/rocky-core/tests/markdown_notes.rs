@@ -196,3 +196,187 @@ async_test! {
         assert_eq!(read.properties().title(), Some("Big"));
     }
 }
+
+mod links {
+    use rocky_core::{LinkSyntax, extract_markdown_links};
+
+    /// `(target, source text at the range, syntax)` of every link in `text`.
+    fn read(text: &str) -> Vec<(String, String, LinkSyntax)> {
+        extract_markdown_links(text)
+            .into_iter()
+            .map(|link| (link.target, text[link.range].to_owned(), link.syntax))
+            .collect()
+    }
+
+    fn targets(text: &str) -> Vec<String> {
+        read(text).into_iter().map(|(target, _, _)| target).collect()
+    }
+
+    #[test]
+    fn a_markdown_link_is_a_note_link_and_its_range_is_the_destination() {
+        assert_eq!(
+            read("See [the ideas](Ideas.md) now."),
+            [("Ideas.md".into(), "Ideas.md".into(), LinkSyntax::Markdown)]
+        );
+    }
+
+    #[test]
+    fn percent_escapes_and_angle_brackets_name_spaces() {
+        assert_eq!(
+            read("[a](My%20Note.md) [b](<My Note.md>)"),
+            [
+                ("My Note.md".into(), "My%20Note.md".into(), LinkSyntax::Markdown),
+                ("My Note.md".into(), "My Note.md".into(), LinkSyntax::Markdown),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_heading_fragment_stays_in_the_target() {
+        assert_eq!(targets("[a](Ideas.md#Big%20Plan) [b](#Here)"), ["Ideas.md#Big Plan", "#Here"]);
+    }
+
+    #[test]
+    fn titles_and_nested_parentheses_do_not_end_the_destination_early() {
+        assert_eq!(
+            targets("[a](Ideas.md \"The title\") [b](Odd(1).md)"),
+            ["Ideas.md", "Odd(1).md"]
+        );
+    }
+
+    #[test]
+    fn links_with_a_scheme_are_external() {
+        assert_eq!(
+            targets("[a](https://example.com) [b](mailto:a@b.c) [c](rocky:Ideas) [d](Ideas.md)"),
+            ["Ideas.md"]
+        );
+    }
+
+    #[test]
+    fn images_are_links_to_files() {
+        assert_eq!(targets("![diagram](img/d.png)"), ["img/d.png"]);
+    }
+
+    #[test]
+    fn wikilinks_are_note_links_with_the_target_before_the_alias() {
+        assert_eq!(
+            read("[[Ideas]] [[Ideas#Big Plan]] [[Ideas|the ideas]] [[Ideas#^abc123]] [[Paper.typ]]"),
+            [
+                ("Ideas".into(), "Ideas".into(), LinkSyntax::Wikilink),
+                ("Ideas#Big Plan".into(), "Ideas#Big Plan".into(), LinkSyntax::Wikilink),
+                ("Ideas".into(), "Ideas".into(), LinkSyntax::Wikilink),
+                ("Ideas#^abc123".into(), "Ideas#^abc123".into(), LinkSyntax::Wikilink),
+                ("Paper.typ".into(), "Paper.typ".into(), LinkSyntax::Wikilink),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_wikilink_in_a_table_cell_ends_at_the_escaped_pipe() {
+        assert_eq!(read("| [[Ideas\\|the ideas]] |")[0].1, "Ideas");
+    }
+
+    #[test]
+    fn embeds_link_to_their_target_too() {
+        assert_eq!(targets("![[Ideas]] ![[pic.png|300]]"), ["Ideas", "pic.png"]);
+    }
+
+    #[test]
+    fn code_comments_and_frontmatter_hold_no_links() {
+        let text = "---\nsource: [[Front]]\n---\n`[[Inline]]` and ``[x](A.md)``\n\n```md\n[[Fenced]]\n```\n\n~~~\n[b](B.md)\n~~~\n%% [[Comment]] %%\n[[Real]] \\[[Escaped]]\n";
+        assert_eq!(targets(text), ["Real"]);
+    }
+
+    #[test]
+    fn a_fence_stays_open_to_its_matching_close_only() {
+        let text = "````\n```\n[[Inside]]\n```\n````\n[[Outside]]\n";
+        assert_eq!(targets(text), ["Outside"]);
+    }
+
+    #[test]
+    fn an_unclosed_bracket_or_wikilink_is_text() {
+        assert_eq!(targets("[[Open\nnext line]] [a](b.md"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn empty_targets_are_not_links() {
+        assert_eq!(targets("[[]] [a]() [[|alias]]"), Vec::<String>::new());
+    }
+}
+
+mod headings {
+    use rocky_core::{extract_markdown_headings, extract_markdown_links, match_markdown_heading};
+
+    fn texts(text: &str) -> Vec<(String, Option<String>)> {
+        extract_markdown_headings(text)
+            .into_iter()
+            .map(|heading| (heading.text, heading.label))
+            .collect()
+    }
+
+    #[test]
+    fn atx_and_setext_headings_are_read_with_their_pandoc_ids() {
+        let text = "# Title\n\n## Big Plan {#plan}\n\n### Closed ###\n\nSetext one\n==========\n\nSetext two\n---\n";
+        assert_eq!(
+            texts(text),
+            [
+                ("Title".into(), None),
+                ("Big Plan".into(), Some("plan".into())),
+                ("Closed".into(), None),
+                ("Setext one".into(), None),
+                ("Setext two".into(), None),
+            ]
+        );
+    }
+
+    #[test]
+    fn code_frontmatter_and_non_headings_are_skipped() {
+        let text = "---\n# not a heading\n---\n```\n# nor this\n```\n#hashtag\n    # indented code\n# Real\n";
+        assert_eq!(texts(text), [("Real".into(), None)]);
+    }
+
+    #[test]
+    fn inline_markup_is_dropped_from_the_text() {
+        assert_eq!(
+            texts("# A **bold** [link](x.md) and `code`\n"),
+            [("A bold link and code".into(), None)]
+        );
+    }
+
+    #[test]
+    fn the_offset_counts_utf16_units_to_the_start_of_the_heading() {
+        let headings = extract_markdown_headings("日本 😀\n\n## Here\n");
+        // "日本 😀" is 2 + 1 + 2 UTF-16 units, plus two newlines.
+        assert_eq!(headings[0].offset, 7);
+    }
+
+    #[test]
+    fn a_fragment_matches_the_id_then_the_text_then_the_github_slug() {
+        let headings = extract_markdown_headings(
+            "# Big Plan\n\n# Other {#big-plan}\n\n# Ünï Cödé: a test!\n\n# Same\n\n# Same\n",
+        );
+        let found = |fragment: &str| match_markdown_heading(&headings, fragment).map(|h| h.offset);
+
+        // The id wins over the slug of another heading.
+        assert_eq!(found("big-plan"), Some(headings[1].offset));
+        assert_eq!(found("Big Plan"), Some(headings[0].offset));
+        assert_eq!(found("ünï-cödé-a-test"), Some(headings[2].offset));
+        assert_eq!(found("same-1"), Some(headings[4].offset));
+        assert_eq!(found("Missing"), None);
+        // A nested heading fragment names the last one.
+        assert_eq!(found("Big Plan#Other"), Some(headings[1].offset));
+        assert_eq!(found("Big Plan#Big Plan"), Some(headings[0].offset));
+    }
+
+    #[test]
+    fn hostile_text_never_panics() {
+        for text in [
+            "", "[", "[[", "[[]", "![", "](", "[a](", "[a](<", "[a](<b", "[a](b \"c", "`", "``` ", "%%", "$$",
+            "---\n", "---", "\\", "[a](b)(c)", "[[a|b|c]]", "日本[[日本]]😀[日本](日本.md)", "# ", "#", "{#x}", "# {#x}",
+            "Title\n===\n===\n", "[a]\n\n(b)", "[a](\n\nb)", "![[", "[[a\\", "%", "%2", "[a](%E6%97)",
+        ] {
+            let _ = extract_markdown_links(text);
+            let _ = extract_markdown_headings(text);
+        }
+    }
+}

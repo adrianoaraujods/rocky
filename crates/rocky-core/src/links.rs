@@ -13,6 +13,15 @@ use typst_syntax::{LinkedNode, Source, SyntaxKind};
 use crate::VaultPath;
 use crate::headings::Heading;
 
+/// How a link is written in a note: a Typst `#link("…")` string, a Markdown
+/// link `[text](…)` or a wikilink `[[…]]` (ADR-0031).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkSyntax {
+    Typst,
+    Markdown,
+    Wikilink,
+}
+
 /// A link into the vault in a note's source.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Link {
@@ -21,6 +30,8 @@ pub struct Link {
     /// Byte range of the target in the note's text: the whole string
     /// literal inside the quotes.
     pub range: Range<usize>,
+    /// How the link is written.
+    pub syntax: LinkSyntax,
 }
 
 /// Every vault link in a note's `text`, in source order: each call to
@@ -72,6 +83,7 @@ fn link_call(node: &LinkedNode) -> Option<Link> {
     Some(Link {
         target: target.to_string(),
         range,
+        syntax: LinkSyntax::Typst,
     })
 }
 
@@ -79,7 +91,7 @@ fn link_call(node: &LinkedNode) -> Option<Link> {
 /// `+`, `-` or `.`, then `:` (the grammar of RFC 3986) — making it a link
 /// outside the vault (`https://…`, `mailto:…`, and the retired `rocky:`
 /// scheme, ADR-0030) rather than a link into it.
-fn has_url_scheme(dest: &str) -> bool {
+pub(crate) fn has_url_scheme(dest: &str) -> bool {
     let mut chars = dest.chars();
     let Some(first) = chars.next() else {
         return false;

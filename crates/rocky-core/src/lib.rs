@@ -31,6 +31,7 @@ mod folder;
 mod headings;
 mod ignore;
 mod links;
+mod markdown;
 mod memory;
 mod name;
 mod path;
@@ -49,7 +50,8 @@ pub use error::{Error, Result};
 #[cfg(not(target_arch = "wasm32"))]
 pub use folder::FolderStorage;
 pub use headings::{Heading, extract_headings, match_heading};
-pub use links::{Link, Resolution, ResolvedLink, extract_links};
+pub use links::{Link, LinkSyntax, Resolution, ResolvedLink, extract_links};
+pub use markdown::{extract_markdown_headings, extract_markdown_links, match_markdown_heading};
 pub use memory::MemoryStorage;
 pub use name::NameProblem;
 pub use path::VaultPath;
