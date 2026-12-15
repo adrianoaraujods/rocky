@@ -3,7 +3,13 @@
  * browser vault (OPFS); the server Playwright config points the same journeys
  * at its vault folder, so every M1/M2 journey exercises both transports.
  */
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
 import { dirname, join } from "node:path"
 import type { Locator, Page } from "@playwright/test"
 
@@ -102,6 +108,7 @@ export function sidebar(page: Page): Locator {
 
 export async function openBrowserVault(page: Page): Promise<void> {
   if (serverVault) {
+    const needsProfile = !existsSync(join(serverVault, ".rocky/settings.json"))
     // A reload keeps the session; a new context starts at the sign-in screen.
     await expect(
       page.getByRole("button", { name: /^(Sign in|Open server vault)$/ }),
@@ -112,6 +119,11 @@ export async function openBrowserVault(page: Page): Promise<void> {
       await page.getByRole("button", { name: "Sign in" }).click()
     }
     await page.getByRole("button", { name: "Open server vault" }).click()
+    if (needsProfile) {
+      await expect(
+        page.getByRole("dialog", { name: "Choose a profile" }),
+      ).toBeVisible()
+    }
   } else {
     await page.getByRole("button", { name: "Open browser vault" }).click()
   }
