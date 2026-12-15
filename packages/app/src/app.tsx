@@ -287,6 +287,11 @@ export function App({
   // The vault's third-party plugins are read when it allows them, and again
   // when it is opened (a switch toggled or a vault switched changes
   // `settings`). A plugin turned on already (a synced vault) gets its tools.
+  // The workspace settings as they are now, for the stable link hosts.
+  const settingsRef = useRef<WorkspaceSettings | undefined>(settings)
+  useEffect(() => {
+    settingsRef.current = settings
+  }, [settings])
   const allowThirdParty = settings?.allowThirdPartyPlugins === true
   useEffect(() => {
     if (!client || !allowThirdParty) return
@@ -494,11 +499,6 @@ export function App({
   useEffect(() => {
     clientRef.current = client
   }, [client])
-  // The workspace settings as they are now, for the stable link hosts.
-  const settingsRef = useRef<WorkspaceSettings | undefined>(settings)
-  useEffect(() => {
-    settingsRef.current = settings
-  }, [settings])
 
   // The engine's file reader follows the open vault (issue #68): it is a
   // holder the shells created before the engine, so App only points it at
