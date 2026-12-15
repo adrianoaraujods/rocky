@@ -1,3 +1,4 @@
+import { SelectedMarkdownTab } from "./selected-markdown-tab.tsx"
 import { selectedFrameClient } from "./selected-frame-client.ts"
 import { BookmarksPanel } from "./bookmarks-panel.tsx"
 import { EditorView } from "@codemirror/view"
@@ -1667,6 +1668,17 @@ export function App({
       const view = plugins
         .find((p) => p.id === pluginId)
         ?.contributes.documentTypes.find((t) => t.id === documentType)?.view
+      if (pluginId === "markdown" && documentType === "markdown" && client)
+        return (
+          <SelectedMarkdownTab
+            key={tab.id}
+            client={client}
+            selected={selectedFiles}
+            file={file}
+            saveRef={saveSlot(panelId)}
+            onOpenWebLink={openWebLink}
+          />
+        )
       if (view === "image")
         return (
           <ImageTab key={tab.id} file={file} readFile={selectedFiles.read} />
