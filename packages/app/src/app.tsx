@@ -1,3 +1,4 @@
+import { BookmarksPanel } from "./bookmarks-panel.tsx"
 import { EditorView } from "@codemirror/view"
 import {
   type Client,
@@ -1576,6 +1577,14 @@ export function App({
           />
         )
       }
+      case "bookmarks":
+        return (
+          <BookmarksPanel
+            client={client}
+            vault={openVaultRef}
+            onOpen={openShortcut}
+          />
+        )
       case "search":
         return (
           <SearchPanel
