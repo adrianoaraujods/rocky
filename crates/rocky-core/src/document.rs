@@ -196,6 +196,17 @@ impl DocumentTypes {
     }
 }
 
+/// The extensions of the built-in Code plugin's document type. The plugin's
+/// `rocky-plugin.json` lists the same ones. Markdown and Typst are not here:
+/// both are note types.
+const CODE_EXTENSIONS: &[&str] = &[
+    ".txt", ".log", ".ini", ".cfg", ".conf", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts",
+    ".tsx", ".json", ".jsonc", ".json5", ".rs", ".py", ".go", ".java", ".kt", ".kts", ".c", ".h",
+    ".cpp", ".cc", ".hpp", ".cs", ".swift", ".rb", ".php", ".lua", ".sh", ".bash", ".zsh", ".fish",
+    ".ps1", ".sql", ".html", ".htm", ".css", ".scss", ".less", ".xml", ".yaml", ".yml", ".toml",
+    ".vue", ".tex", ".diff", ".patch", ".dart", ".scala", ".r", ".pl",
+];
+
 impl Default for DocumentTypes {
     fn default() -> Self {
         let mut types = Self::new(DocumentType::typst(), ".typ");
@@ -203,6 +214,7 @@ impl Default for DocumentTypes {
             DocumentType::new("image"),
             [".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"],
         );
+        types.register_file_type(DocumentType::new("code"), CODE_EXTENSIONS.iter().copied());
         types
     }
 }

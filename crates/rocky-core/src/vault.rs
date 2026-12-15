@@ -271,6 +271,28 @@ impl<S: Storage> Vault<S> {
         self.storage.read(path).await
     }
 
+    /// Saves `bytes` as the file at `path` (issue #92): any indexed file, such
+    /// as the code and text files the Code plugin edits. A note goes through
+    /// [`Vault::write_note`] so the index follows its text, and so must be
+    /// UTF-8. `NotFound` for a path that is not an indexed file: a folder, a
+    /// missing path, or one the vault ignores (`.rocky/` included). It never
+    /// creates files.
+    pub async fn write_file(&mut self, path: &VaultPath, bytes: &[u8]) -> Result<()> {
+        match self.entries.get(path) {
+            Some(NodeKind::Note) => {
+                let text = std::str::from_utf8(bytes)
+                    .map_err(|_| Error::Storage(format!("\"{path}\" is not UTF-8 text")))?;
+                self.write_note(path, text).await
+            }
+            Some(NodeKind::File) => {
+                self.storage.write(path, bytes).await?;
+                self.fingerprints.insert(path.clone(), content_hash(bytes));
+                Ok(())
+            }
+            _ => Err(Error::NotFound(path.clone())),
+        }
+    }
+
     /// Creates an empty note named `name` (a note name, without its document
     /// type's extension) in `folder`, and returns its path.
     pub async fn create_note(&mut self, folder: &VaultPath, name: &str) -> Result<VaultPath> {
