@@ -41,6 +41,7 @@ mod path;
 mod plugins;
 mod properties;
 mod search;
+mod search_text;
 mod settings;
 mod snippets;
 mod storage;
