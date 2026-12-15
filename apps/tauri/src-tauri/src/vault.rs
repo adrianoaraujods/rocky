@@ -99,6 +99,7 @@ impl From<rocky_core::Error> for CommandError {
             Error::InvalidName { .. } => "InvalidName",
             Error::AlreadyExists(_) => "AlreadyExists",
             Error::DuplicateName { .. } => "DuplicateName",
+            Error::UnknownNoteType(_) => "UnknownNoteType",
         };
         Self::new(code, error.to_string())
     }
@@ -174,17 +175,27 @@ pub async fn write_file(
         .await?)
 }
 
-/// Creates an empty note named `name` (without `.typ`) in `folder`;
-/// resolves to its path.
+/// Creates an empty note named `name` (without its extension) in `folder`,
+/// of the note type `document_type` or the vault's default; resolves to its
+/// path.
 #[tauri::command]
 pub async fn create_note(
     open: tauri::State<'_, OpenVault>,
     folder: String,
     name: String,
+    document_type: Option<String>,
 ) -> Result<String> {
     let mut vault = open.0.lock().await;
     let vault = vault.as_mut().ok_or_else(no_vault)?;
-    let path = vault.create_note(&VaultPath::new(&folder)?, &name).await?;
+    let folder = VaultPath::new(&folder)?;
+    let path = match document_type {
+        Some(id) => {
+            vault
+                .create_note_of(&folder, &name, &rocky_core::DocumentType::new(id))
+                .await?
+        }
+        None => vault.create_note(&folder, &name).await?,
+    };
     Ok(path.as_str().to_owned())
 }
 

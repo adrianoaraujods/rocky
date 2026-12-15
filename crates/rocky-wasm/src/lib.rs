@@ -4,7 +4,8 @@
 //!
 //! Errors reach JS as `Error`s whose `name` is the `rocky_core::Error`
 //! variant (`NotFound`, `NotANote`, `InvalidPath`, `InvalidProperties`,
-//! `Storage`, `InvalidName`, `AlreadyExists`, `DuplicateName`).
+//! `Storage`, `InvalidName`, `AlreadyExists`, `DuplicateName`,
+//! `UnknownNoteType`).
 //!
 //! [`read_properties`] and [`write_properties`] read and write a note's
 //! properties (ADR-0020) in text the editor holds, without a vault.
@@ -472,15 +473,29 @@ impl Vault {
         })
     }
 
-    /// Creates an empty note named `name` (without `.typ`) in `folder`;
-    /// resolves to its path.
+    /// Creates an empty note named `name` (without its extension) in
+    /// `folder`, of the note type with id `document_type` or the vault's
+    /// default; resolves to its path.
     #[wasm_bindgen(js_name = createNote, unchecked_return_type = "Promise<string>")]
-    pub fn create_note(&self, folder: String, name: String) -> Promise {
+    pub fn create_note(
+        &self,
+        folder: String,
+        name: String,
+        document_type: Option<String>,
+    ) -> Promise {
         let inner = Rc::clone(&self.inner);
         future_to_promise(async move {
             let folder = VaultPath::new(&folder).map_err(to_js)?;
             let mut vault = inner.try_borrow_mut().map_err(|_| busy())?;
-            let path = vault.create_note(&folder, &name).await.map_err(to_js)?;
+            let path = match document_type {
+                Some(id) => {
+                    vault
+                        .create_note_of(&folder, &name, &rocky_core::DocumentType::new(id))
+                        .await
+                }
+                None => vault.create_note(&folder, &name).await,
+            }
+            .map_err(to_js)?;
             Ok(JsValue::from(path.as_str()))
         })
     }
@@ -812,6 +827,7 @@ fn to_js(error: rocky_core::Error) -> JsValue {
         rocky_core::Error::InvalidName { .. } => "InvalidName",
         rocky_core::Error::AlreadyExists(_) => "AlreadyExists",
         rocky_core::Error::DuplicateName { .. } => "DuplicateName",
+        rocky_core::Error::UnknownNoteType(_) => "UnknownNoteType",
     };
     named_error(name, &error.to_string())
 }

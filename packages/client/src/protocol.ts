@@ -26,7 +26,10 @@ export type Calls = {
   readNote: { args: [path: string]; result: string }
   writeNote: { args: [path: string, text: string]; result: undefined }
   writeFile: { args: [path: string, text: string]; result: undefined }
-  createNote: { args: [folder: string, name: string]; result: string }
+  createNote: {
+    args: [folder: string, name: string, documentType?: string]
+    result: string
+  }
   createFolder: { args: [folder: string, name: string]; result: string }
   rename: { args: [path: string, name: string]; result: string }
   moveTo: { args: [path: string, folder: string]; result: string }
