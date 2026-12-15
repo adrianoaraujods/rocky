@@ -15,7 +15,7 @@ test("the web tree shows enabled images and keeps every file indexed", async ({
   await page.goto("/")
   await seedBrowserVault(page, {
     "Ideas.typ": "Link from here",
-    "report.pdf": "not a note",
+    "report.docx": "not a note",
     "Assets/photo.png": "not really a png",
   })
   await openBrowserVault(page)
@@ -26,7 +26,7 @@ test("the web tree shows enabled images and keeps every file indexed", async ({
   ).toBeVisible()
   // The folder holds only a non-note file, but the disk hierarchy stays visible.
   await expect(tree.getByText("Assets", { exact: true })).toBeVisible()
-  await expect(tree.getByText("report.pdf", { exact: true })).toHaveCount(0)
+  await expect(tree.getByText("report.docx", { exact: true })).toHaveCount(0)
   await tree.getByRole("button", { name: "photo.png", exact: true }).click()
   await expect(page.getByRole("tab", { name: "photo.png" })).toBeVisible()
   await expect(page.getByRole("img", { name: "photo.png" })).toBeVisible()
@@ -44,7 +44,7 @@ test("the web tree shows enabled images and keeps every file indexed", async ({
         (await readBrowserVault(page, ".rocky/settings.json")) ?? "{}",
       ),
     )
-    .toMatchObject({ enabledPlugins: ["code"] })
+    .toMatchObject({ enabledPlugins: ["code", "pdf"] })
   await page.keyboard.press("Escape")
   await expect(page.getByRole("tab", { name: "photo.png" })).toHaveCount(0)
   await expect(tree.getByText("photo.png", { exact: true })).toHaveCount(0)

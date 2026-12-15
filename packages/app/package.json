@@ -25,6 +25,7 @@
     "@rocky/spreadsheet-frame": "workspace:*",
     "@rocky/ui": "workspace:*",
     "lucide-react": "1.89.0",
+    "pdfjs-dist": "6.5.438",
     "remark-obsidian-md": "3.2.0"
   },
   "peerDependencies": {

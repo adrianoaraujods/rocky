@@ -77,6 +77,24 @@ async_test! {
         assert_eq!(vault.document_type(&path("Ideas.md")), None);
     }
 
+    async fn pdf_files_have_the_pdf_document_type_but_are_not_notes() {
+        let pdf = DocumentType::new("pdf");
+        let vault = Vault::open(storage(&[
+            ("report.pdf", "not really a pdf"),
+            ("Papers/Attention.PDF", "not really a pdf"),
+            (".pdf", "a file named only by an extension"),
+            ("Ideas.typ", "= Ideas"),
+        ]))
+        .await
+        .unwrap();
+
+        for pdf_path in ["report.pdf", "Papers/Attention.PDF"] {
+            assert_eq!(vault.document_type(&path(pdf_path)), Some(&pdf));
+            assert!(!path(pdf_path).is_note());
+        }
+        assert_eq!(vault.document_type(&path(".pdf")), None);
+    }
+
     async fn image_document_types_never_turn_files_into_notes() {
         let image_path = path("photo.png");
         let mut vault = Vault::open(storage(&[("photo.png", "not really a png")]))

@@ -15,6 +15,7 @@ describe("plugin manifests (ADR-0029)", () => {
       "core",
       "image",
       "code",
+      "pdf",
       "markdown",
       "excalidraw",
       "spreadsheet",
@@ -38,6 +39,24 @@ describe("plugin manifests (ADR-0029)", () => {
     }
     expect(documentTypeAt(BUILT_IN_PLUGINS, "note.typ")).toBeUndefined()
     expect(documentTypeAt(BUILT_IN_PLUGINS, ".png")).toBeUndefined()
+  })
+
+  it("loads the built-in PDF manifest: PDF files, never notes, read-only", () => {
+    const pdf = BUILT_IN_PLUGINS.find((plugin) => plugin.id === "pdf")
+    expect(pdf?.tier).toBe("declarative")
+    expect(pdf?.permissions).toEqual(["vault:read"])
+    expect(pdf?.platforms).toEqual(["desktop", "web", "android"])
+    for (const path of ["report.pdf", "Papers/Attention.PDF"]) {
+      expect(documentTypeAt(BUILT_IN_PLUGINS, path)).toMatchObject({
+        id: "pdf",
+        pluginId: "pdf",
+        note: false,
+        view: "pdf",
+      })
+    }
+    expect(documentTypeAt(BUILT_IN_PLUGINS, ".pdf")).toBeUndefined()
+    expect(pluginEnabled(undefined, "pdf")).toBe(true)
+    expect(pluginEnabled(["image", "code"], "pdf")).toBe(false)
   })
 
   it("loads the built-in Code manifest: code and text files, never notes", () => {

@@ -1,0 +1,84 @@
+/*
+ * The text layer sits exactly over the page canvas. Its spans are transparent,
+ * so the canvas shows through, but they take the pointer, so the text can be
+ * selected and copied. pdf.js sizes and positions each span itself, through
+ * the custom properties below. These rules are the text layer's part of
+ * pdf.js's web/pdf_viewer.css (Apache-2.0, Mozilla Foundation); importing the
+ * whole file would also bring its global `.page` and `.hidden` rules.
+ */
+[data-pdf-page] canvas {
+  display: block;
+}
+
+[data-pdf-page] .textLayer {
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  opacity: 1;
+  line-height: 1;
+  letter-spacing: normal;
+  word-spacing: normal;
+  text-align: initial;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+  caret-color: CanvasText;
+  color-scheme: only light;
+  z-index: 0;
+}
+
+[data-pdf-page] .textLayer :is(span, br) {
+  position: absolute;
+  color: transparent;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0 0;
+  user-select: text;
+}
+
+[data-pdf-page] .textLayer > :not(.markedContent),
+[data-pdf-page] .textLayer .markedContent span:not(.markedContent) {
+  --font-height: 0;
+  --scale-x: 1;
+  --rotate: 0deg;
+
+  z-index: 1;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x))
+    scale(var(--min-font-size-inv));
+}
+
+[data-pdf-page] .textLayer .markedContent {
+  display: contents;
+}
+
+[data-pdf-page] .textLayer span[role="img"] {
+  cursor: default;
+  user-select: none;
+}
+
+[data-pdf-page] .textLayer ::selection {
+  background: color-mix(in srgb, AccentColor, transparent 50%);
+  color: transparent;
+}
+
+[data-pdf-page] .textLayer br::selection {
+  background: transparent;
+}
+
+[data-pdf-page] .textLayer .endOfContent {
+  position: absolute;
+  inset: 100% 0 0;
+  z-index: 0;
+  display: block;
+  cursor: default;
+  user-select: none;
+}
+
+[data-pdf-page] .textLayer.selecting .endOfContent {
+  top: 0;
+}
