@@ -156,6 +156,12 @@ export function serveVault(port: Port, options: ServeOptions): void {
         return open().noteHeadings(...request.args)
       case "search":
         return open().search(...request.args)
+      case "pendingText":
+        return open().pendingText(...request.args)
+      case "setText":
+        return open().setText(...request.args)
+      case "clearText":
+        return open().clearText(...request.args)
       case "backlinks":
         return open().backlinks(...request.args)
       case "usedBy":

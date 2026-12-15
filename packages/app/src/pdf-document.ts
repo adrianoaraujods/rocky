@@ -30,6 +30,11 @@ export type PdfPage = {
     scale: number,
     pixelRatio: number,
   ): PdfPageRender
+  /**
+   * The page's text for search (issue #94): its lines in reading order,
+   * separated by `\n`. Empty for a page that is only an image.
+   */
+  getText(): Promise<string>
 }
 
 export type PdfDocument = {
@@ -42,3 +47,12 @@ export type PdfDocument = {
 
 /** Opens a PDF from its bytes. Rejects with a readable message when it can't. */
 export type PdfLoader = (bytes: Uint8Array) => Promise<PdfDocument>
+
+/**
+ * pdf.js, loaded on first use: its parsing runs in a Web Worker the loader
+ * starts, and the library stays out of the main bundle.
+ */
+export const loadWithPdfjs: PdfLoader = async (bytes) => {
+  const { loadPdfjsDocument } = await import("./pdfjs-loader.ts")
+  return loadPdfjsDocument(bytes)
+}

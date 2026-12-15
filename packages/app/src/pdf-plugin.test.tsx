@@ -121,6 +121,9 @@ function fakeClient(
     linkTarget: unused,
     noteHeadings: unused,
     search: unused,
+    pendingText: async () => [],
+    setText: async () => undefined,
+    clearText: async () => undefined,
     backlinks: unused,
     usedBy: unused,
     dependents: unused,
@@ -176,6 +179,7 @@ function fakeLoader() {
       async getPage() {
         return {
           size: { width: 600, height: 800 },
+          getText: async () => "",
           render(target) {
             const span = target.textLayer.ownerDocument.createElement("span")
             span.textContent = `PDF of ${bytes.length} bytes`

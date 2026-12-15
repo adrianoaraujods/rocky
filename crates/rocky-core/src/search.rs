@@ -18,8 +18,12 @@ pub struct SearchResult {
 /// One line of context for a full-text search match.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SearchMatch {
-    /// The line's one-based number in the note.
+    /// The line's one-based number in the note, or in its page.
     pub line: usize,
+    /// The one-based page, for a file whose text a plugin extracted (a PDF);
+    /// absent for a note.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page: Option<usize>,
     /// The complete matching line, with its original casing.
     pub context: String,
 }
@@ -31,7 +35,25 @@ pub(crate) fn search_note(text: &str, query: &str) -> Vec<SearchMatch> {
         .filter(|(_, line)| line.to_lowercase().contains(query))
         .map(|(index, line)| SearchMatch {
             line: index + 1,
+            page: None,
             context: line.to_owned(),
+        })
+        .collect()
+}
+
+/// The lines of a file's extracted `pages` containing `query`, each with its
+/// page (one-based) and its line within the page.
+pub(crate) fn search_pages(pages: &[String], query: &str) -> Vec<SearchMatch> {
+    pages
+        .iter()
+        .enumerate()
+        .flat_map(|(index, page)| {
+            search_note(page, query)
+                .into_iter()
+                .map(move |found| SearchMatch {
+                    page: Some(index + 1),
+                    ..found
+                })
         })
         .collect()
 }
