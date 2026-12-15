@@ -12,7 +12,9 @@ export type Profile = {
   name: string
   description: string
   /** The settings the profile writes. */
-  settings: Required<Pick<WorkspaceSettings, "defaultNoteType" | "enabledPlugins">>
+  settings: Required<
+    Pick<WorkspaceSettings, "defaultNoteType" | "enabledPlugins">
+  >
 }
 
 export const PROFILES: readonly Profile[] = [

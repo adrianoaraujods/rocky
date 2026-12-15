@@ -32,6 +32,7 @@ import {
   type PluginManifest,
   pluginEnabled,
 } from "./plugins.ts"
+import { ProfilePicker } from "./profile-picker.tsx"
 import { TrashView } from "./trash-view.tsx"
 import {
   creatableNoteTypes,
@@ -157,6 +158,8 @@ export function VaultSidebar(props: VaultSidebarProps) {
     setShowTrash,
     showSettings,
     setShowSettings,
+    offerProfile,
+    chooseProfile,
     dragging,
     setDragging,
     dropTarget,
@@ -298,6 +301,7 @@ export function VaultSidebar(props: VaultSidebarProps) {
               onSaved={settingsSaved}
             />
           </AppDialog>
+          <ProfilePicker open={offerProfile} onChoose={chooseProfile} />
           <AppDialog open={showTrash} onOpenChange={setShowTrash} title="Trash">
             <TrashView client={client} onRestored={() => void refreshTree()} />
           </AppDialog>

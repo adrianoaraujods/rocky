@@ -13,6 +13,7 @@ import {
   type PluginManifest,
   pluginEnabled,
 } from "./plugins.ts"
+import { applyProfile, type Profile } from "./profiles.ts"
 import sampleNote from "./sample-note.typ?raw"
 import type { VaultSidebarProps } from "./vault-sidebar.tsx"
 
@@ -93,6 +94,8 @@ export function useVaultSidebar({
   const [draft, setDraft] = useState<Draft>()
   const [showTrash, setShowTrash] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
+  // A vault opened without saved settings offers a profile (issue #106).
+  const [offerProfile, setOfferProfile] = useState(false)
   // Drag-and-drop in the tree: the path picked up and the folder it hovers.
   const [dragging, setDragging] = useState<string>()
   const [dropTarget, setDropTarget] = useState<string>()
@@ -110,6 +113,7 @@ export function useVaultSidebar({
     setShowTrash(false)
     setError(undefined)
     setShowSettings(false)
+    setOfferProfile(false)
   }, [onOpenNote])
 
   /** Saves the browser vault as a zip, downloaded like any browser download. */
@@ -313,6 +317,8 @@ export function useVaultSidebar({
         onSettingsChanged?.(settings)
       }
       setVault({ ref, tree: opened })
+      // A vault without saved settings is being opened for the first time.
+      setOfferProfile(!(await client.hasSettings().catch(() => true)))
       onVaultOpen?.(ref)
       setError(undefined)
     } catch (cause) {
@@ -326,6 +332,23 @@ export function useVaultSidebar({
     onSettingsChanged?.(settings)
     const tree = await client.tree()
     setVault((open) => open && { ...open, tree })
+  }
+
+  /**
+   * Writes the picked profile's settings once; closing the dialog instead
+   * saves the settings as they are. Either way the vault has settings from
+   * now on, and nothing records which profile it was (issue #106).
+   */
+  async function chooseProfile(profile: Profile | undefined) {
+    setOfferProfile(false)
+    try {
+      const current = vaultSettings ?? (await client.readSettings())
+      const next = profile ? applyProfile(current, profile) : current
+      await client.writeSettings(next)
+      await settingsSaved(next)
+    } catch (cause) {
+      setError(`The profile could not be applied: ${String(cause)}`)
+    }
   }
 
   /** Opens the note at `path` in its plugin's editor when it is not a Typst
@@ -451,6 +474,8 @@ export function useVaultSidebar({
     setShowTrash,
     showSettings,
     setShowSettings,
+    offerProfile,
+    chooseProfile,
     dragging,
     setDragging,
     dropTarget,
