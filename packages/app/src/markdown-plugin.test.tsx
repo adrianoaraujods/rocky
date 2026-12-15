@@ -306,4 +306,32 @@ describe("Markdown notes in the app (ADR-0031)", () => {
       }),
     )
   })
+
+  it("reads the tree again once the plugin switch has been written, so .md files turn into notes", async () => {
+    const { client } = fakeClient({
+      ...settings,
+      enabledPlugins: ["image", "code"],
+    })
+    const calls: string[] = []
+    const { tree, writeSettings } = client
+    client.tree = async () => {
+      calls.push("tree")
+      return tree()
+    }
+    client.writeSettings = async (next) => {
+      calls.push("write")
+      await writeSettings(next)
+    }
+    const user = userEvent.setup()
+    render(<App client={client} pickVault={picks()} />)
+    await openVault(user)
+    await user.click(screen.getByRole("button", { name: "Workspace settings" }))
+    await user.click(await screen.findByRole("tab", { name: "Plugins" }))
+    calls.length = 0
+
+    await user.click(screen.getByRole("switch", { name: "Markdown notes" }))
+
+    await waitFor(() => expect(calls.at(-1)).toBe("tree"))
+    expect(calls.indexOf("write")).toBeLessThan(calls.lastIndexOf("tree"))
+  })
 })
