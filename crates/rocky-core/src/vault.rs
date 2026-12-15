@@ -10,8 +10,8 @@ use crate::settings::{LinkTargetStyle, settings_path};
 use crate::trash::{self, TrashEntry};
 use crate::tree::{self, NodeKind, TreeNode, name_key, note_name_key};
 use crate::{
-    DocumentType, DocumentTypes, EntryKind, Error, NameCollisions, NameProblem, NoteHeader,
-    Properties, Result, Settings, Storage, Value, VaultPath,
+    DocumentType, DocumentTypes, EntryKind, Error, HeaderFormat, NameCollisions, NameProblem,
+    NoteHeader, Properties, Result, Settings, Storage, Value, VaultPath,
 };
 
 /// A note created under a parent by [`Vault::create_child_note`].
@@ -899,7 +899,7 @@ impl<S: Storage> Vault<S> {
 
     /// Records the aliases in `text`, the note at `path`.
     fn index_aliases(&mut self, path: &VaultPath, text: &str) {
-        let header = NoteHeader::parse(text);
+        let header = NoteHeader::parse_as(text, self.header_format(path));
         let aliases: Vec<String> = header
             .properties()
             .aliases()
@@ -915,7 +915,7 @@ impl<S: Storage> Vault<S> {
 
     /// Records the raw clone parents in `text`, the note at `path`.
     fn index_parents(&mut self, path: &VaultPath, text: &str) {
-        let parents: Vec<String> = NoteHeader::parse(text)
+        let parents: Vec<String> = NoteHeader::parse_as(text, self.header_format(path))
             .properties()
             .parents()
             .into_iter()
@@ -1006,7 +1006,10 @@ impl<S: Storage> Vault<S> {
     /// The header of the note at `path`: its properties, and why they could
     /// not be read in full when they could not (the note still renders).
     pub async fn read_properties(&self, path: &VaultPath) -> Result<NoteHeader> {
-        Ok(NoteHeader::parse(&self.read_note(path).await?))
+        Ok(NoteHeader::parse_as(
+            &self.read_note(path).await?,
+            self.header_format(path),
+        ))
     }
 
     /// Replaces the properties of the note at `path`, keeping the rest of
@@ -1017,7 +1020,7 @@ impl<S: Storage> Vault<S> {
         properties: &Properties,
     ) -> Result<()> {
         let text = self.read_note(path).await?;
-        let text = properties.write_to(&text)?;
+        let text = properties.write_as(&text, self.header_format(path))?;
         self.write_note(path, &text).await
     }
 
@@ -1031,7 +1034,8 @@ impl<S: Storage> Vault<S> {
             return Err(Error::NotFound(path.clone()));
         }
         let text = self.read_note(path).await?;
-        let mut properties = NoteHeader::parse(&text).into_properties();
+        let mut properties =
+            NoteHeader::parse_as(&text, self.header_format(path)).into_properties();
         let is_position = |target: &str| {
             self.resolve_parent(path, target).as_ref() == Some(parent)
                 && parent != path
@@ -1149,6 +1153,17 @@ impl<S: Storage> Vault<S> {
 /// "after" index [`Vault::rewrites_for`] builds to preview a rename's or
 /// move's effect on links (issue #67).
 impl<S> Vault<S> {
+    /// Where the note at `path` keeps its properties: Markdown notes in
+    /// frontmatter, every other note in a Typst comment header.
+    fn header_format(&self, path: &VaultPath) -> HeaderFormat {
+        match self.types.document_type(path) {
+            Some(document_type) if *document_type == DocumentType::markdown() => {
+                HeaderFormat::Markdown
+            }
+            _ => HeaderFormat::Typst,
+        }
+    }
+
     /// The resolved clone edges in the current index: each extra parent to
     /// the notes that declared it. A note's physical parent is not an extra
     /// position, nor is the note itself. Missing and ambiguous targets add

@@ -54,7 +54,7 @@ pub use memory::MemoryStorage;
 pub use name::NameProblem;
 pub use path::VaultPath;
 pub use properties::{
-    NoteHeader, Properties, PropertiesError, RESERVED_PROPERTIES, Value, is_reserved,
+    HeaderFormat, NoteHeader, Properties, PropertiesError, RESERVED_PROPERTIES, Value, is_reserved,
 };
 pub use search::{SearchMatch, SearchResult};
 pub use settings::{LinkTargetStyle, NameCollisions, Settings};
