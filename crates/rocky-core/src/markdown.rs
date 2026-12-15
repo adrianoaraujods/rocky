@@ -39,10 +39,14 @@ pub fn extract_markdown_links(text: &str) -> Vec<Link> {
             b'\\' => i += 2,
             b'`' => i = skip_code_span(bytes, i).unwrap_or_else(|| i + run(bytes, i, b'`')),
             b'%' if bytes.get(i + 1) == Some(&b'%') => {
-                i = text[i + 2..].find("%%").map_or(bytes.len(), |at| i + 2 + at + 2);
+                i = text[i + 2..]
+                    .find("%%")
+                    .map_or(bytes.len(), |at| i + 2 + at + 2);
             }
             b'$' if bytes.get(i + 1) == Some(&b'$') => {
-                i = text[i + 2..].find("$$").map_or(bytes.len(), |at| i + 2 + at + 2);
+                i = text[i + 2..]
+                    .find("$$")
+                    .map_or(bytes.len(), |at| i + 2 + at + 2);
             }
             b'!' if bytes.get(i + 1) == Some(&b'[') => i += 1,
             b'[' if bytes.get(i + 1) == Some(&b'[') => match wikilink(text, i) {
@@ -111,7 +115,10 @@ fn fence_end(text: &str, start: usize) -> Option<usize> {
     if line.len() - trimmed.len() > 3 {
         return None;
     }
-    let fence = trimmed.bytes().next().filter(|b| *b == b'`' || *b == b'~')?;
+    let fence = trimmed
+        .bytes()
+        .next()
+        .filter(|b| *b == b'`' || *b == b'~')?;
     let open = run(trimmed.as_bytes(), 0, fence);
     if open < 3 || (fence == b'`' && trimmed[open..].contains('`')) {
         return None;
@@ -224,7 +231,11 @@ fn markdown_link(text: &str, at: usize) -> Option<(Option<Link>, Range<usize>, u
         k..end.min(bytes.len())
     };
     // An optional title, then the closing parenthesis.
-    let mut m = if bytes.get(k) == Some(&b'<') { dest.end + 1 } else { dest.end };
+    let mut m = if bytes.get(k) == Some(&b'<') {
+        dest.end + 1
+    } else {
+        dest.end
+    };
     while matches!(bytes.get(m), Some(b' ' | b'\t' | b'\n')) {
         m += 1;
     }
@@ -240,13 +251,12 @@ fn markdown_link(text: &str, at: usize) -> Option<(Option<Link>, Range<usize>, u
     }
     let raw = &text[dest.clone()];
     let target = percent_decode(raw);
-    let link = (!raw.is_empty() && !has_url_scheme(&target) && !target.starts_with("//")).then(|| {
-        Link {
+    let link =
+        (!raw.is_empty() && !has_url_scheme(&target) && !target.starts_with("//")).then(|| Link {
             target,
             range: dest.clone(),
             syntax: LinkSyntax::Markdown,
-        }
-    });
+        });
     Some((link, dest, m + 1))
 }
 
@@ -306,7 +316,9 @@ pub fn extract_markdown_headings(text: &str) -> Vec<Heading> {
             previous = None;
             continue;
         }
-        let end = text[offset..].find('\n').map_or(text.len(), |at| offset + at);
+        let end = text[offset..]
+            .find('\n')
+            .map_or(text.len(), |at| offset + at);
         let line = text[offset..end].trim_end_matches('\r');
         if let Some(title) = atx_title(line) {
             headings.push(heading(text, offset, title));
@@ -341,11 +353,13 @@ fn atx_title(line: &str) -> Option<&str> {
     }
     let rest = rest.trim();
     let without_closing = rest.trim_end_matches('#');
-    Some(if without_closing.len() == rest.len() || without_closing.ends_with([' ', '\t']) {
-        without_closing.trim_end()
-    } else {
-        rest
-    })
+    Some(
+        if without_closing.len() == rest.len() || without_closing.ends_with([' ', '\t']) {
+            without_closing.trim_end()
+        } else {
+            rest
+        },
+    )
 }
 
 fn is_setext_underline(line: &str) -> bool {

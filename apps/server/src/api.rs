@@ -587,7 +587,11 @@ struct WriteProperties {
 }
 
 async fn write_properties(Json(args): Json<WriteProperties>) -> Result<String> {
-    Ok(Json(properties::write(&args.text, args.properties, args.markdown)?))
+    Ok(Json(properties::write(
+        &args.text,
+        args.properties,
+        args.markdown,
+    )?))
 }
 
 /// The server's one vault.

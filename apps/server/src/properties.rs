@@ -64,11 +64,7 @@ pub fn read(text: &str, markdown: bool) -> NoteProperties {
 
 /// `text` with its properties replaced by `properties` (see
 /// `rocky_core::Properties::write_to`).
-pub fn write(
-    text: &str,
-    properties: Vec<Entry>,
-    markdown: bool,
-) -> rocky_core::Result<String> {
+pub fn write(text: &str, properties: Vec<Entry>, markdown: bool) -> rocky_core::Result<String> {
     Properties::from_entries(properties.into_iter().map(|entry| (entry.key, entry.value)))
         .write_as(text, format(markdown))
 }

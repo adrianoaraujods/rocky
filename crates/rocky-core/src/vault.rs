@@ -4,7 +4,9 @@ use std::ops::Range;
 use crate::dependencies::{extract_dependencies, resolve_dependency};
 use crate::headings::{Heading, extract_headings, match_heading};
 use crate::ignore::IgnoreRules;
-use crate::links::{Link, LinkSyntax, Resolution, ResolvedLink, Target, extract_links, join_relative};
+use crate::links::{
+    Link, LinkSyntax, Resolution, ResolvedLink, Target, extract_links, join_relative,
+};
 use crate::markdown::{
     extract_markdown_headings, extract_markdown_links, match_markdown_heading, percent_decode,
     percent_encode,
@@ -692,10 +694,9 @@ impl<S: Storage> Vault<S> {
                         rewrite.old_target.clone(),
                         percent_encode(&rewrite.new_target),
                     ),
-                    LinkSyntax::Wikilink => (
-                        rewrite.old_target.clone(),
-                        rewrite.new_target.clone(),
-                    ),
+                    LinkSyntax::Wikilink => {
+                        (rewrite.old_target.clone(), rewrite.new_target.clone())
+                    }
                 };
                 let current = match syntax {
                     LinkSyntax::Markdown => percent_decode(found),

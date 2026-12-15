@@ -80,7 +80,8 @@ async_test! {
 mod properties {
     use rocky_core::{HeaderFormat, NoteHeader, Properties, Value};
 
-    const NOTE: &str = "---\ntitle: Big Ideas\naliases:\n  - Thoughts\ntags: [a, b]\nowner: Ana\n---\n# Body\n";
+    const NOTE: &str =
+        "---\ntitle: Big Ideas\naliases:\n  - Thoughts\ntags: [a, b]\nowner: Ana\n---\n# Body\n";
 
     #[test]
     fn frontmatter_between_dashes_is_the_markdown_header() {
@@ -93,7 +94,10 @@ mod properties {
         assert_eq!(properties.tags(), ["a", "b"]);
         assert_eq!(properties.attributes().count(), 1);
         // The header covers both `---` lines and nothing after them.
-        assert_eq!(&NOTE[header.range().unwrap()], "---\ntitle: Big Ideas\naliases:\n  - Thoughts\ntags: [a, b]\nowner: Ana\n---");
+        assert_eq!(
+            &NOTE[header.range().unwrap()],
+            "---\ntitle: Big Ideas\naliases:\n  - Thoughts\ntags: [a, b]\nowner: Ana\n---"
+        );
     }
 
     #[test]
@@ -114,8 +118,16 @@ mod properties {
     #[test]
     fn a_typst_header_is_not_markdown_frontmatter_and_the_reverse() {
         let typst = "/*---\ntitle: A\n---*/\nbody";
-        assert!(NoteHeader::parse_as(typst, HeaderFormat::Markdown).properties().is_empty());
-        assert!(NoteHeader::parse_as(NOTE, HeaderFormat::Typst).properties().is_empty());
+        assert!(
+            NoteHeader::parse_as(typst, HeaderFormat::Markdown)
+                .properties()
+                .is_empty()
+        );
+        assert!(
+            NoteHeader::parse_as(NOTE, HeaderFormat::Typst)
+                .properties()
+                .is_empty()
+        );
         assert_eq!(NoteHeader::parse(typst).properties().title(), Some("A"));
     }
 
@@ -142,7 +154,9 @@ mod properties {
         let mut properties = Properties::default();
         properties.set("title", Value::String("Hi".into()));
 
-        let added = properties.write_as("# Body\n", HeaderFormat::Markdown).unwrap();
+        let added = properties
+            .write_as("# Body\n", HeaderFormat::Markdown)
+            .unwrap();
         assert_eq!(added, "---\ntitle: Hi\n---\n# Body\n");
 
         properties.set("tags", Value::List(vec![Value::String("x".into())]));
@@ -150,7 +164,9 @@ mod properties {
         assert!(replaced.starts_with("---\ntitle: Hi\ntags:\n- x\n---\n# Body"));
         assert!(replaced.ends_with("# Body\n"));
 
-        let removed = Properties::default().write_as(&added, HeaderFormat::Markdown).unwrap();
+        let removed = Properties::default()
+            .write_as(&added, HeaderFormat::Markdown)
+            .unwrap();
         assert_eq!(removed, "# Body\n");
     }
 
@@ -158,7 +174,11 @@ mod properties {
     fn writing_into_never_closed_frontmatter_is_refused() {
         let mut properties = Properties::default();
         properties.set("title", Value::String("Hi".into()));
-        assert!(properties.write_as("---\ntitle: A\nbody", HeaderFormat::Markdown).is_err());
+        assert!(
+            properties
+                .write_as("---\ntitle: A\nbody", HeaderFormat::Markdown)
+                .is_err()
+        );
     }
 }
 
@@ -209,7 +229,10 @@ mod links {
     }
 
     fn targets(text: &str) -> Vec<String> {
-        read(text).into_iter().map(|(target, _, _)| target).collect()
+        read(text)
+            .into_iter()
+            .map(|(target, _, _)| target)
+            .collect()
     }
 
     #[test]
@@ -225,15 +248,26 @@ mod links {
         assert_eq!(
             read("[a](My%20Note.md) [b](<My Note.md>)"),
             [
-                ("My Note.md".into(), "My%20Note.md".into(), LinkSyntax::Markdown),
-                ("My Note.md".into(), "My Note.md".into(), LinkSyntax::Markdown),
+                (
+                    "My Note.md".into(),
+                    "My%20Note.md".into(),
+                    LinkSyntax::Markdown
+                ),
+                (
+                    "My Note.md".into(),
+                    "My Note.md".into(),
+                    LinkSyntax::Markdown
+                ),
             ]
         );
     }
 
     #[test]
     fn a_heading_fragment_stays_in_the_target() {
-        assert_eq!(targets("[a](Ideas.md#Big%20Plan) [b](#Here)"), ["Ideas.md#Big Plan", "#Here"]);
+        assert_eq!(
+            targets("[a](Ideas.md#Big%20Plan) [b](#Here)"),
+            ["Ideas.md#Big Plan", "#Here"]
+        );
     }
 
     #[test]
@@ -260,12 +294,22 @@ mod links {
     #[test]
     fn wikilinks_are_note_links_with_the_target_before_the_alias() {
         assert_eq!(
-            read("[[Ideas]] [[Ideas#Big Plan]] [[Ideas|the ideas]] [[Ideas#^abc123]] [[Paper.typ]]"),
+            read(
+                "[[Ideas]] [[Ideas#Big Plan]] [[Ideas|the ideas]] [[Ideas#^abc123]] [[Paper.typ]]"
+            ),
             [
                 ("Ideas".into(), "Ideas".into(), LinkSyntax::Wikilink),
-                ("Ideas#Big Plan".into(), "Ideas#Big Plan".into(), LinkSyntax::Wikilink),
+                (
+                    "Ideas#Big Plan".into(),
+                    "Ideas#Big Plan".into(),
+                    LinkSyntax::Wikilink
+                ),
                 ("Ideas".into(), "Ideas".into(), LinkSyntax::Wikilink),
-                ("Ideas#^abc123".into(), "Ideas#^abc123".into(), LinkSyntax::Wikilink),
+                (
+                    "Ideas#^abc123".into(),
+                    "Ideas#^abc123".into(),
+                    LinkSyntax::Wikilink
+                ),
                 ("Paper.typ".into(), "Paper.typ".into(), LinkSyntax::Wikilink),
             ]
         );
@@ -295,7 +339,10 @@ mod links {
 
     #[test]
     fn an_unclosed_bracket_or_wikilink_is_text() {
-        assert_eq!(targets("[[Open\nnext line]] [a](b.md"), Vec::<String>::new());
+        assert_eq!(
+            targets("[[Open\nnext line]] [a](b.md"),
+            Vec::<String>::new()
+        );
     }
 
     #[test]
@@ -371,9 +418,38 @@ mod headings {
     #[test]
     fn hostile_text_never_panics() {
         for text in [
-            "", "[", "[[", "[[]", "![", "](", "[a](", "[a](<", "[a](<b", "[a](b \"c", "`", "``` ", "%%", "$$",
-            "---\n", "---", "\\", "[a](b)(c)", "[[a|b|c]]", "日本[[日本]]😀[日本](日本.md)", "# ", "#", "{#x}", "# {#x}",
-            "Title\n===\n===\n", "[a]\n\n(b)", "[a](\n\nb)", "![[", "[[a\\", "%", "%2", "[a](%E6%97)",
+            "",
+            "[",
+            "[[",
+            "[[]",
+            "![",
+            "](",
+            "[a](",
+            "[a](<",
+            "[a](<b",
+            "[a](b \"c",
+            "`",
+            "``` ",
+            "%%",
+            "$$",
+            "---\n",
+            "---",
+            "\\",
+            "[a](b)(c)",
+            "[[a|b|c]]",
+            "日本[[日本]]😀[日本](日本.md)",
+            "# ",
+            "#",
+            "{#x}",
+            "# {#x}",
+            "Title\n===\n===\n",
+            "[a]\n\n(b)",
+            "[a](\n\nb)",
+            "![[",
+            "[[a\\",
+            "%",
+            "%2",
+            "[a](%E6%97)",
         ] {
             let _ = extract_markdown_links(text);
             let _ = extract_markdown_headings(text);
@@ -501,12 +577,17 @@ mod link_targets {
 
     async fn targets(settings: &str, from: &str, to: &[&str]) -> Vec<String> {
         let vault = vault(settings, FILES).await;
-        to.iter().map(|to| vault.link_target(&path(from), &path(to))).collect()
+        to.iter()
+            .map(|to| vault.link_target(&path(from), &path(to)))
+            .collect()
     }
 
     #[test]
     fn the_syntax_setting_defaults_to_wikilinks() {
-        assert_eq!(rocky_core::Settings::default().markdown_links, MarkdownLinks::Wikilink);
+        assert_eq!(
+            rocky_core::Settings::default().markdown_links,
+            MarkdownLinks::Wikilink
+        );
     }
 
     async_test! {
