@@ -252,4 +252,31 @@ describe("Markdown notes in the app (ADR-0031)", () => {
       expect(view.state.doc.toString()).toContain("[My Plan](My%20Plan)"),
     )
   })
+
+  it("the Markdown plugin is a switch in the plugins tab and the link syntax a workspace setting", async () => {
+    const { client } = fakeClient({ ...settings, enabledPlugins: ["image", "code"] })
+    const saved: WorkspaceSettings[] = []
+    const write = client.writeSettings
+    client.writeSettings = async (next) => {
+      saved.push(next)
+      await write(next)
+    }
+    const user = userEvent.setup()
+    render(<App client={client} pickVault={picks()} />)
+    await openVault(user)
+
+    await user.click(screen.getByRole("button", { name: "Workspace settings" }))
+    await user.click(await screen.findByLabelText("Markdown links, [text](Note.md)"))
+    await user.click(await screen.findByRole("tab", { name: "Plugins" }))
+    const toggle = screen.getByRole("switch", { name: "Markdown notes" })
+    expect((toggle as HTMLInputElement).checked).toBe(false)
+    await user.click(toggle)
+
+    await waitFor(() =>
+      expect(saved.at(-1)).toMatchObject({
+        enabledPlugins: ["image", "code", "markdown"],
+        markdownLinks: "markdown",
+      }),
+    )
+  })
 })

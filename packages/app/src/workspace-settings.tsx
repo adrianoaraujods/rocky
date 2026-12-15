@@ -1,6 +1,7 @@
 import type {
   Client,
   LinkTargetStyle,
+  MarkdownLinks,
   NameCollisions,
   Snippet,
   WorkspaceSettings,
@@ -208,6 +209,20 @@ const SETTINGS: Setting[] = [
           { value: "relative", label: "Relative to the note" },
         ]}
         onChange={(linkTarget) => change({ ...settings, linkTarget })}
+      />
+    ),
+  },
+  {
+    key: "markdownLinks",
+    render: (settings, change) => (
+      <Choice<MarkdownLinks>
+        legend="Links in Markdown notes"
+        value={settings.markdownLinks ?? "wikilink"}
+        options={[
+          { value: "wikilink", label: "Wikilinks, [[Note]]" },
+          { value: "markdown", label: "Markdown links, [text](Note.md)" },
+        ]}
+        onChange={(markdownLinks) => change({ ...settings, markdownLinks })}
       />
     ),
   },
