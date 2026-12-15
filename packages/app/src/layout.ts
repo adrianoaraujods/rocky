@@ -86,11 +86,22 @@ export interface WebPageContent {
   title?: string
 }
 
+/**
+ * A shell session in a tab (issue #99, desktop only). It is not a document
+ * type: nothing in the vault backs it. The tab id names the session.
+ */
+export interface TerminalContent {
+  type: "terminal"
+  /** The vault folder the shell started in; "" is the vault root. */
+  cwd: string
+}
+
 /** What a tab shows. */
 export type TabContent =
   | NoteContent
   | PluginFileContent
   | ToolContent
+  | TerminalContent
   | WebPageContent
 
 /** One open item in a panel. */
@@ -153,6 +164,17 @@ export type LayoutAction =
       beside?: boolean
     }
   | { type: "reloadPluginFile"; path: string }
+  | {
+      type: "openTerminal"
+      /** The new tab's id, from `newTerminalTabId()`. */
+      tabId?: string
+      /** The vault folder to start in; the vault root by default. */
+      cwd?: string
+      /** Open it in a fresh panel beside the focused one, as for a file. */
+      beside?: boolean
+    }
+  /** Closes every terminal tab, for a vault that offers none. */
+  | { type: "closeTerminals" }
   | {
       type: "openWebPage"
       /** The address to show; a blank tab with an empty address bar if absent. */
@@ -265,6 +287,10 @@ export function tabTitle(
     return content.note.name || SAMPLE_TAB_TITLE
   }
   if (content.type === "plugin-file") return content.file.name
+  if (content.type === "terminal") {
+    const folder = content.cwd.slice(content.cwd.lastIndexOf("/") + 1)
+    return folder ? `Terminal: ${folder}` : "Terminal"
+  }
   if (content.type === "web-page") return webPageTitle(content)
   return (
     tools.find((tool) => tool.id === content.toolId)?.name ?? content.toolId
@@ -283,6 +309,22 @@ function webPageTitle(content: WebPageContent): string {
 
 let nextPanelId = 1
 let nextToolInstanceId = 1
+let nextTerminalId = 1
+
+/**
+ * A fresh terminal tab id. A tab id names a shell, so it is made by whoever
+ * dispatches `openTerminal`, never inside the reducer, which React may run
+ * twice.
+ */
+export function newTerminalTabId(): string {
+  return `terminal:${nextTerminalId++}`
+}
+
+/** A new terminal tab starting in the vault folder `cwd` ("" is the root). */
+export function newTerminalTab(cwd = "", id = newTerminalTabId()): Tab {
+  return { id, content: { type: "terminal", cwd } }
+}
+
 let nextWebPageId = 1
 
 /** A new web page tab showing `url` ("" for a blank one). */
@@ -566,6 +608,25 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
           },
         },
         action.beside,
+      )
+    case "openTerminal":
+      return openMainTab(
+        state,
+        newTerminalTab(action.cwd, action.tabId),
+        action.beside,
+      )
+    case "closeTerminals":
+      return pruneEmpty(
+        mapPanels(state, (panel) => {
+          const tabs = panel.tabs.filter(
+            (tab) => tab.content.type !== "terminal",
+          )
+          if (tabs.length === panel.tabs.length) return panel
+          const activeTabId = tabs.some((tab) => tab.id === panel.activeTabId)
+            ? panel.activeTabId
+            : tabs[0]?.id
+          return { ...panel, tabs, activeTabId }
+        }),
       )
     case "openWebPage":
       return openMainTab(state, newWebPageTab(action.url), action.beside)

@@ -999,6 +999,94 @@ describe("layout state", () => {
   })
 })
 
+const terminalTabs = (state: LayoutState) =>
+  layoutPanels(state).flatMap((panel) =>
+    panel.tabs.filter((tab) => tab.content.type === "terminal"),
+  )
+
+describe("terminal tabs (issue #99)", () => {
+  it("opens a terminal tab in the focused panel, replacing the sample", () => {
+    const state = layout(initialLayout(), { type: "openTerminal" })
+    const [tab] = terminalTabs(state)
+    expect(tab.content).toEqual({ type: "terminal", cwd: "" })
+    expect(tabs(state)).toEqual([tab.id])
+    expect(activeTab(state)).toBe(tab.id)
+  })
+
+  it("opens every terminal as a new tab, never focusing an earlier one", () => {
+    let state = open(initialLayout(), note("A.typ"))
+    state = layout(state, { type: "openTerminal" })
+    state = layout(state, { type: "openTerminal" })
+    const found = terminalTabs(state)
+    expect(found).toHaveLength(2)
+    expect(found[0].id).not.toBe(found[1].id)
+    expect(activeTab(state)).toBe(found[1].id)
+  })
+
+  it("opens a terminal beside, as a second panel, for two side by side", () => {
+    let state = layout(initialLayout(), { type: "openTerminal" })
+    state = layout(state, { type: "openTerminal", beside: true })
+    expect(state.main.panels).toHaveLength(2)
+    expect(state.main.panels.map((panel) => panel.tabs.length)).toEqual([1, 1])
+    expect(state.focusedPanelId).toBe(state.main.panels[1].id)
+  })
+
+  it("starts in the folder it is given", () => {
+    const state = layout(initialLayout(), {
+      type: "openTerminal",
+      cwd: "Projects/Rocky",
+    })
+    expect(terminalTabs(state)[0].content).toEqual({
+      type: "terminal",
+      cwd: "Projects/Rocky",
+    })
+  })
+
+  it("titles a terminal by its folder", () => {
+    const root = layout(initialLayout(), { type: "openTerminal" })
+    const inFolder = layout(initialLayout(), {
+      type: "openTerminal",
+      cwd: "Projects/Rocky",
+    })
+    expect(tabTitle(terminalTabs(root)[0])).toBe("Terminal")
+    expect(tabTitle(terminalTabs(inFolder)[0])).toBe("Terminal: Rocky")
+  })
+
+  it("closes with closeTab and moves between panels like any tab", () => {
+    let state = layout(initialLayout(), { type: "openTerminal" })
+    state = layout(state, { type: "splitPanel" })
+    const [tab] = terminalTabs(state)
+    state = layout(state, {
+      type: "moveTab",
+      tabId: tab.id,
+      toPanelId: state.main.panels[1].id,
+    })
+    expect(terminalTabs(state)).toHaveLength(1)
+    state = layout(state, { type: "closeTab", tabId: tab.id })
+    expect(terminalTabs(state)).toHaveLength(0)
+  })
+
+  it("focuses the panel of a terminal that is activated", () => {
+    let state = layout(initialLayout(), { type: "openTerminal" })
+    state = layout(state, { type: "openTerminal", beside: true })
+    const first = state.main.panels[0]
+    state = layout(state, {
+      type: "activateTab",
+      panelId: first.id,
+      tabId: first.tabs[0].id,
+    })
+    expect(state.focusedPanelId).toBe(first.id)
+  })
+
+  it("closes every terminal tab when asked (a vault that offers none)", () => {
+    let state = layout(initialLayout(), { type: "openTerminal" })
+    state = layout(state, { type: "openTerminal", beside: true })
+    state = layout(state, { type: "closeTerminals" })
+    expect(terminalTabs(state)).toHaveLength(0)
+    expect(state.main.panels.length).toBeGreaterThan(0)
+  })
+})
+
 describe("web page tabs (issue #101)", () => {
   function webTabs(state: LayoutState) {
     return layoutPanels(state).flatMap((panel) =>

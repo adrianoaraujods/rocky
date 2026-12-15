@@ -75,6 +75,11 @@ export type PanelViewProps = {
   /** Renders one tool tab's content, kept mounted while another tab shows. */
   renderTool?: (tab: Tab, active: boolean) => ReactNode
   /**
+   * Renders one terminal tab's content (issue #99). Like a tool, it stays
+   * mounted while another tab shows: its shell keeps running.
+   */
+  renderTerminal?: (tab: Tab, active: boolean) => ReactNode
+  /**
    * The built-in view a plugin's document type shows (ADR-0029), by plugin id
    * and document type id. Without it the document type's id names the view.
    */
@@ -154,6 +159,7 @@ export function PanelView({
   index,
   edge,
   renderTool,
+  renderTerminal,
   documentView,
   renderPluginFile,
   renderWebPage,
@@ -449,7 +455,9 @@ export function PanelView({
           </div>
         )}
         {panel.tabs.map((tab) => {
-          if (tab.content.type !== "tool") return null
+          if (tab.content.type !== "tool" && tab.content.type !== "terminal") {
+            return null
+          }
           const selected = tab.id === active?.id
           return (
             <div
@@ -457,7 +465,9 @@ export function PanelView({
               hidden={!selected}
               className={cn("h-full min-h-0", !selected && "hidden")}
             >
-              {renderTool?.(tab, selected)}
+              {tab.content.type === "tool"
+                ? renderTool?.(tab, selected)
+                : renderTerminal?.(tab, selected)}
             </div>
           )
         })}

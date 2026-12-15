@@ -58,6 +58,7 @@ function label(tab: Tab): string {
   if (content.type === "plugin-file") {
     return `file:${content.file.path}${content.source ? " (source)" : ""}`
   }
+  if (content.type === "terminal") return `terminal:${content.cwd}`
   if (content.type === "web-page") return `web:${content.url}`
   const extra = content.permanent ? "" : "+"
   return `tool:${content.toolId}${extra}${content.query ?? ""}${content.root ? `@${content.root}` : ""}`
@@ -498,6 +499,17 @@ describe("the paths of a vault's tree", () => {
       files: new Set(["Work/pic.png"]),
       folders: new Set(["Work"]),
     })
+  })
+})
+
+describe("terminal tabs and the saved layout (issue #99)", () => {
+  it("does not save a terminal tab (issue #100 brings them back as fresh shells)", () => {
+    const state = layout(initialLayoutFor(TOOLS), {
+      type: "openTerminal",
+      cwd: "Projects",
+    })
+    expect(serializeLayout(state)).not.toContain("terminal")
+    expect(serializeLayout(state)).not.toContain("Projects")
   })
 })
 
