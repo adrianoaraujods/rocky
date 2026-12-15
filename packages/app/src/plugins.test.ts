@@ -11,6 +11,7 @@ import imageManifest from "./plugins/image/rocky-plugin.json"
 describe("plugin manifests (ADR-0029)", () => {
   it("loads the built-in Image manifest through the shared contract", () => {
     expect(BUILT_IN_PLUGINS.map((plugin) => plugin.id)).toEqual([
+      "core",
       "image",
       "code",
     ])

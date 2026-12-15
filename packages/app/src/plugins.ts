@@ -1,4 +1,5 @@
 import codeManifest from "./plugins/code/rocky-plugin.json"
+import coreManifest from "./plugins/core/rocky-plugin.json"
 import imageManifest from "./plugins/image/rocky-plugin.json"
 
 /** The plugin API version this version of Rocky implements. */
@@ -466,6 +467,7 @@ export function parsePluginManifest(
 
 /** The built-ins, validated before their contributions can be registered. */
 export const BUILT_IN_PLUGINS: readonly PluginManifest[] = [
+  validatePluginManifest(coreManifest),
   validatePluginManifest(imageManifest),
   validatePluginManifest(codeManifest),
 ]
@@ -475,7 +477,10 @@ export function pluginEnabled(
   enabledPlugins: readonly string[] | undefined,
   pluginId: string,
 ): boolean {
-  return (enabledPlugins ?? DEFAULT_ENABLED_PLUGINS).includes(pluginId)
+  return (
+    pluginId === CORE_PLUGIN_ID ||
+    (enabledPlugins ?? DEFAULT_ENABLED_PLUGINS).includes(pluginId)
+  )
 }
 
 /** Finds the registered document type for a vault path, if there is one. */

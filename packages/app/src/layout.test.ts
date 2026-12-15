@@ -2,12 +2,19 @@ import type { OpenedNote } from "./vault-sidebar.tsx"
 import { describe, expect, it } from "vitest"
 
 import {
-  initialLayout,
+  initialLayout as initialLayoutFor,
   layout,
+  layoutPanels,
   SAMPLE_TAB_ID,
   tabTitle,
   type LayoutState,
+  type ToolDefault,
 } from "./layout.ts"
+import { TOOLS } from "./test-tools.ts"
+
+function initialLayout(tools: readonly ToolDefault[] = TOOLS): LayoutState {
+  return initialLayoutFor(tools)
+}
 
 function note(path: string, text = ""): OpenedNote {
   return {
@@ -712,6 +719,100 @@ describe("layout state", () => {
         (tab) => tab.id === "tool:search",
       ),
     ).toBe(true)
+  })
+
+  describe("syncing tools with the registry", () => {
+    const outline: ToolDefault = {
+      id: "outline",
+      name: "Outline",
+      defaultEdge: "right",
+    }
+
+    it("places a tool new to the layout on its default edge", () => {
+      const state = layout(initialLayout(), {
+        type: "syncTools",
+        tools: [...TOOLS, outline],
+      })
+
+      expect(state.sidebars.right?.collapsed).toBe(false)
+      expect(state.sidebars.right?.panels[0].tabs.map((tab) => tab.id)).toEqual([
+        "tool:outline",
+      ])
+      expect(state.sidebars.right?.panels[0].activeTabId).toBe("tool:outline")
+    })
+
+    it("adds a tool to an existing sidebar on its edge without activating it", () => {
+      const state = layout(initialLayout(), {
+        type: "syncTools",
+        tools: [...TOOLS, { ...outline, defaultEdge: "left" }],
+      })
+
+      expect(state.sidebars.left?.panels[0].tabs.map((tab) => tab.id)).toEqual([
+        "tool:files",
+        "tool:search",
+        "tool:backlinks",
+        "tool:toc",
+        "tool:outline",
+      ])
+      expect(state.sidebars.left?.panels[0].activeTabId).toBe("tool:files")
+    })
+
+    it("leaves a tool where the user moved it", () => {
+      let state = layout(initialLayout([...TOOLS, outline]), {
+        type: "moveTabToEdge",
+        tabId: "tool:outline",
+        edge: "bottom",
+      })
+      state = layout(state, { type: "syncTools", tools: [...TOOLS, outline] })
+
+      expect(state.sidebars.bottom?.panels[0].tabs[0].id).toBe("tool:outline")
+      expect(state.sidebars.right).toBeUndefined()
+    })
+
+    it("changes nothing when the layout already has exactly the tools", () => {
+      const state = initialLayout()
+      expect(layout(state, { type: "syncTools", tools: TOOLS })).toBe(state)
+    })
+
+    it("removes a gone tool's permanent and extra tabs and the sidebar it empties", () => {
+      let state = initialLayout([...TOOLS, outline])
+      state = layout(state, { type: "openExtraTool", toolId: "outline" })
+      expect(state.main.panels[0].tabs.map((tab) => tab.content)).toContainEqual(
+        expect.objectContaining({ toolId: "outline" }),
+      )
+
+      state = layout(state, { type: "syncTools", tools: TOOLS })
+
+      expect(state.sidebars.right).toBeUndefined()
+      expect(
+        layoutPanels(state)
+          .flatMap((panel) => panel.tabs)
+          .some((tab) => tab.id.startsWith("tool:outline")),
+      ).toBe(false)
+      expect(state.sidebars.left?.panels[0].tabs).toHaveLength(4)
+      // The focus never points at a removed panel.
+      expect(layoutPanels(state).map((panel) => panel.id)).toContain(
+        state.focusedPanelId,
+      )
+    })
+
+    it("hands a sidebar panel's active tab to a neighbour when its tool goes", () => {
+      let state = initialLayout()
+      state = layout(state, { type: "activateSidebarTool", toolId: "toc" })
+      state = layout(state, {
+        type: "syncTools",
+        tools: TOOLS.filter((tool) => tool.id !== "toc"),
+      })
+
+      expect(state.sidebars.left?.panels[0].activeTabId).toBe("tool:files")
+    })
+
+    it("names a tool's tab from the registered tools", () => {
+      const tab = initialLayout([...TOOLS, outline]).sidebars.right!.panels[0]
+        .tabs[0]
+      expect(tabTitle(tab, [outline])).toBe("Outline")
+      expect(tabTitle(tab)).toBe("outline")
+    })
   })
 
   describe("edge sidebars", () => {

@@ -8,8 +8,6 @@ import {
   permanentToolTab,
   pluginFileTabId,
   SIDEBAR_EDGES,
-  SIDEBAR_TOOLS,
-  type ExtraToolId,
   type LayoutState,
   type Panel,
   type SidebarEdge,
@@ -83,8 +81,11 @@ export type RestoreContext = {
   folders: ReadonlySet<string>
   /** Whether a plugin is on in this vault. */
   pluginEnabled: (pluginId: string) => boolean
-  /** The tools that must each have a permanent instance; the built-in ones by default. */
-  tools?: readonly ToolDefault[]
+  /**
+   * The tools the enabled plugins register (ADR-0029): each must have a
+   * permanent instance, and a saved tool tab of any other tool is dropped.
+   */
+  tools: readonly ToolDefault[]
 }
 
 function savedTab(tab: Tab): SavedTab | undefined {
@@ -164,7 +165,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function isTool(value: unknown): value is ToolId {
-  return SIDEBAR_TOOLS.some((tool) => tool.id === value)
+  return typeof value === "string" && value.length > 0
 }
 
 function readTab(value: unknown): SavedTab | undefined {
@@ -380,13 +381,16 @@ function restoreTab(
       }
     }
     case "tool": {
+      // A tool whose plugin is off (or gone) loses its tabs.
+      const tool = context.tools.find((candidate) => candidate.id === tab.toolId)
+      if (!tool) return undefined
       if (tab.permanent) {
         const permanent = permanentToolTab(tab.toolId)
         return placed.has(permanent.id) ? undefined : permanent
       }
-      // Only these tools have extra instances (ADR-0028).
-      if (tab.toolId !== "files" && tab.toolId !== "search") return undefined
-      return newExtraToolTab(tab.toolId as ExtraToolId, {
+      // Only tools that declare it have extra instances (ADR-0028).
+      if (!tool.extra) return undefined
+      return newExtraToolTab(tab.toolId, {
         type: "tool",
         toolId: tab.toolId,
         permanent: false,
@@ -410,7 +414,7 @@ export function restoreLayout(
   text: string | null,
   context: RestoreContext,
 ): LayoutState {
-  const tools = context.tools ?? SIDEBAR_TOOLS
+  const { tools } = context
   const saved = parse(text)
   if (!saved) return initialLayout(tools)
 
