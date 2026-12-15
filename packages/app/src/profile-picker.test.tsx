@@ -28,7 +28,7 @@ async function unused(): Promise<never> {
 /** A vault with one folder; `createNote` records its arguments. */
 function fakeClient(initial: WorkspaceSettings, hasSaved: boolean) {
   let current = initial
-  let saved_ = hasSaved
+  let stored = hasSaved
   const files: Record<string, string> = {}
   const created: { folder: string; name: string; documentType?: string }[] = []
   const saved: WorkspaceSettings[] = []
@@ -78,14 +78,14 @@ function fakeClient(initial: WorkspaceSettings, hasSaved: boolean) {
       return []
     },
     async hasSettings() {
-      return saved_
+      return stored
     },
     async readSettings() {
       return current
     },
     async writeSettings(next) {
       current = next
-      saved_ = true
+      stored = true
       saved.push(next)
     },
     async listSnippets() {
@@ -217,8 +217,8 @@ describe("choosing a profile when a vault is first opened", () => {
     )
 
     await waitFor(() => expect(saved).toHaveLength(1))
-    expect(Object.keys(saved[0] ?? {}).sort()).toEqual(
-      [...Object.keys(defaults), "defaultNoteType"].sort(),
+    expect(Object.keys(saved[0] ?? {}).toSorted()).toEqual(
+      [...Object.keys(defaults), "defaultNoteType"].toSorted(),
     )
   })
 })
