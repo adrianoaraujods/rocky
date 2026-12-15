@@ -1,11 +1,10 @@
 import { describe, expect, it } from "vitest"
 
 import {
-  initialLayout,
+  initialLayout as initialLayoutFor,
   layout,
   layoutPanels,
   SIDEBAR_EDGES,
-  SIDEBAR_TOOLS,
   type LayoutState,
   type Panel,
   type Tab,
@@ -18,7 +17,12 @@ import {
   vaultPaths,
   type RestoreContext,
 } from "./layout-persist.ts"
+import { TOOLS } from "./test-tools.ts"
 import type { OpenedNote } from "./vault-sidebar.tsx"
+
+function initialLayout(tools: readonly ToolDefault[] = TOOLS): LayoutState {
+  return initialLayoutFor(tools)
+}
 
 function note(path: string, text = ""): OpenedNote {
   return {
@@ -44,6 +48,7 @@ function context(
     notes: new Map(notes.map((path) => [path, note(path, `text of ${path}`)])),
     files: new Set(files),
     pluginEnabled: (id) => plugins.includes(id),
+    tools: TOOLS,
   }
 }
 
@@ -355,6 +360,50 @@ describe("tools that declare other default edges", () => {
   })
 })
 
+describe("tools whose plugin is off", () => {
+  const outlineTool: ToolDefault = { id: "outline", defaultEdge: "right" }
+
+  it("drops a saved tool tab the registry no longer has, with its sidebar", () => {
+    const withOutline = [...TOOLS, outlineTool]
+    let state = initialLayout(withOutline)
+    state = layout(state, { type: "openExtraTool", toolId: "search" })
+    expect(edgeOf(state, "tool:outline")).toBe("right")
+
+    const restored = restoreLayout(serializeLayout(state), context([]))
+
+    expect(edgeOf(restored, "tool:outline")).toBeUndefined()
+    expect(restored.sidebars.right).toBeUndefined()
+    expect(restored.sidebars.left?.panels[0].tabs.map((tab) => tab.id)).toEqual(
+      ["tool:files", "tool:search", "tool:backlinks", "tool:toc"],
+    )
+  })
+
+  it("drops saved extra instances of a tool that cannot have them", () => {
+    const state = layout(initialLayout(), {
+      type: "openExtraTool",
+      toolId: "backlinks",
+    })
+
+    const restored = restoreLayout(serializeLayout(state), context([]))
+
+    expect(
+      restored.main.panels.flatMap((panel) => panel.tabs).map(label),
+    ).toEqual([])
+  })
+
+  it("restores a tool from another plugin when the registry has it", () => {
+    const withOutline = [...TOOLS, outlineTool]
+    const state = initialLayout(withOutline)
+
+    const restored = restoreLayout(serializeLayout(state), {
+      ...context([]),
+      tools: withOutline,
+    })
+
+    expect(edgeOf(restored, "tool:outline")).toBe("right")
+  })
+})
+
 describe("a vault without a usable layout", () => {
   const defaults = outline(initialLayout())
 
@@ -362,11 +411,8 @@ describe("a vault without a usable layout", () => {
     const restored = restoreLayout(null, context([]))
 
     expect(
-      SIDEBAR_TOOLS.map((tool) => [
-        tool.id,
-        edgeOf(restored, `tool:${tool.id}`),
-      ]),
-    ).toEqual(SIDEBAR_TOOLS.map((tool) => [tool.id, tool.defaultEdge]))
+      TOOLS.map((tool) => [tool.id, edgeOf(restored, `tool:${tool.id}`)]),
+    ).toEqual(TOOLS.map((tool) => [tool.id, tool.defaultEdge]))
     expect(outline(restored)).toEqual(defaults)
   })
 
@@ -393,7 +439,7 @@ describe("a vault without a usable layout", () => {
 
     const restored = restoreLayout(JSON.stringify(saved), context(["A.typ"]))
 
-    const toc = SIDEBAR_TOOLS.find((tool) => tool.id === "toc")!
+    const toc = TOOLS.find((tool) => tool.id === "toc")!
     expect(
       restored.sidebars[toc.defaultEdge]?.panels.some((panel) =>
         panel.tabs.some((tab) => tab.id === "tool:toc"),
@@ -415,7 +461,7 @@ describe("a vault without a usable layout", () => {
       .filter((tab) => tab.content.type === "tool" && tab.content.permanent)
       .map((tab) => tab.id)
     expect(ids.toSorted()).toEqual(
-      SIDEBAR_TOOLS.map((tool) => `tool:${tool.id}`).toSorted(),
+      TOOLS.map((tool) => `tool:${tool.id}`).toSorted(),
     )
   })
 })

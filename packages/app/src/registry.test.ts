@@ -1,0 +1,154 @@
+import { describe, expect, it } from "vitest"
+
+import {
+  CORE_PLUGIN_ID,
+  type PluginManifest,
+  validatePluginManifest,
+} from "./plugins.ts"
+import { buildRegistry, shortcutLabel } from "./registry.ts"
+
+function plugin(
+  id: string,
+  contributes: Record<string, unknown> = {},
+  apiVersion = 1,
+): PluginManifest {
+  return validatePluginManifest({
+    id,
+    name: id,
+    version: "1.0.0",
+    apiVersion,
+    platforms: ["desktop", "web", "android"],
+    tier: "declarative",
+    permissions: [],
+    contributes: { documentTypes: [], ...contributes },
+  })
+}
+
+const core = plugin(CORE_PLUGIN_ID, {
+  tools: [
+    {
+      id: "files",
+      name: "Files",
+      defaultEdge: "left",
+      view: "files",
+      extra: { title: "New file tree" },
+    },
+  ],
+  commands: [{ id: "quick-open", title: "Quick open" }],
+  keybindings: [{ command: "quick-open", key: "Mod+O" }],
+})
+
+const outline = plugin("outline", {
+  tools: [
+    { id: "outline", name: "Outline", defaultEdge: "right", view: "toc" },
+  ],
+  commands: [
+    { id: "outline.focus", title: "Focus outline", runs: "show-tool" },
+  ],
+  keybindings: [{ command: "outline.focus", key: "Mod+Shift+O" }],
+  settings: [
+    { key: "outline.deep", type: "boolean", title: "Deep", default: false },
+  ],
+})
+
+describe("plugin registry (ADR-0029)", () => {
+  it("always registers the core plugin's contributions", () => {
+    const registry = buildRegistry([core, outline], [])
+    expect(registry.tools.map((tool) => tool.id)).toEqual(["files"])
+    expect(registry.tools[0]).toMatchObject({
+      pluginId: "core",
+      defaultEdge: "left",
+      view: "files",
+    })
+  })
+
+  it("registers an enabled plugin's tools, commands, keybindings and settings", () => {
+    const registry = buildRegistry([core, outline], ["outline"])
+    expect(registry.tools.map((tool) => [tool.id, tool.defaultEdge])).toEqual([
+      ["files", "left"],
+      ["outline", "right"],
+    ])
+    expect(registry.commands.map((command) => command.id)).toContain(
+      "outline.focus",
+    )
+    expect(
+      registry.keybindings.find(
+        (binding) => binding.command === "outline.focus",
+      ),
+    ).toMatchObject({ key: "Mod+Shift+O", runs: "show-tool", scope: "app" })
+    expect(registry.settings.map((setting) => setting.key)).toEqual([
+      "outline.deep",
+    ])
+  })
+
+  it("drops a plugin's contributions when it is off or needs another API", () => {
+    expect(
+      buildRegistry([core, outline], ["code"]).tools.map((tool) => tool.id),
+    ).toEqual(["files"])
+    const future = plugin(
+      "future",
+      { tools: [{ id: "x", name: "X", defaultEdge: "top", view: "toc" }] },
+      2,
+    )
+    expect(
+      buildRegistry([core, future], ["future"]).tools.map((tool) => tool.id),
+    ).toEqual(["files"])
+  })
+
+  it("uses the default plugins when the vault has no list yet", () => {
+    const image = plugin("image", {
+      tools: [
+        { id: "gallery", name: "Gallery", defaultEdge: "top", view: "toc" },
+      ],
+    })
+    expect(
+      buildRegistry([core, image], undefined).tools.map((tool) => tool.id),
+    ).toEqual(["files", "gallery"])
+  })
+
+  it("gives every tool a show command and, when it has one, a new-instance command", () => {
+    const registry = buildRegistry([core], [])
+    expect(registry.commands.map((command) => command.title)).toEqual([
+      "Quick open",
+      "Show Files",
+      "New file tree",
+    ])
+    expect(
+      registry.commands.find((c) => c.title === "Show Files"),
+    ).toMatchObject({ runs: "show-tool:files" })
+    expect(
+      registry.commands.find((c) => c.title === "New file tree"),
+    ).toMatchObject({ runs: "new-tool-instance:files" })
+  })
+
+  it("keeps the first of two contributions with the same id, key or shortcut", () => {
+    const clash = plugin("clash", {
+      tools: [{ id: "files", name: "Other", defaultEdge: "top", view: "toc" }],
+      commands: [{ id: "quick-open", title: "Another" }],
+      keybindings: [{ command: "quick-open", key: "Mod+O" }],
+    })
+    const registry = buildRegistry([core, clash], ["clash"])
+    expect(registry.tools).toHaveLength(1)
+    expect(registry.tools[0].name).toBe("Files")
+    expect(
+      registry.commands.filter((command) => command.id === "quick-open"),
+    ).toHaveLength(1)
+    expect(registry.keybindings).toHaveLength(1)
+  })
+
+  it("ignores a keybinding whose command is not registered", () => {
+    const stray = plugin("stray", {
+      keybindings: [{ command: "nowhere", key: "Mod+Y" }],
+    })
+    expect(buildRegistry([core, stray], ["stray"]).keybindings).toEqual([
+      expect.objectContaining({ command: "quick-open" }),
+    ])
+  })
+
+  it("names a command's shortcut for display", () => {
+    expect(shortcutLabel("Mod+O")).toBe("Ctrl+O")
+    expect(shortcutLabel("Mod+Shift+Alt+g")).toBe("Ctrl+Shift+Alt+G")
+    const registry = buildRegistry([core], [])
+    expect(registry.commands[0].shortcut).toBe("Ctrl+O")
+  })
+})

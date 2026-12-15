@@ -30,6 +30,7 @@ import {
   type CSSProperties,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react"
@@ -69,7 +70,13 @@ import {
 } from "./layout-persist.ts"
 import { PanelView } from "./panel-view.tsx"
 import { mapRenamedPath } from "./paths.ts"
-import { BUILT_IN_PLUGINS, documentTypeAt, pluginEnabled } from "./plugins.ts"
+import {
+  BUILT_IN_PLUGINS,
+  documentTypeAt,
+  type PluginManifest,
+  pluginEnabled,
+} from "./plugins.ts"
+import { buildRegistry } from "./registry.ts"
 import { SearchPanel } from "./search-panel.tsx"
 import {
   loadQuickOpenNotes,
@@ -114,6 +121,11 @@ export type AppProps = {
    * changes, so engine source and file requests read the vault's files.
    */
   vaultFiles?: VaultFileReader
+  /**
+   * The plugins Rocky knows (ADR-0029). The built-in ones by default; a vault
+   * turns them on and off in its workspace settings.
+   */
+  plugins?: readonly PluginManifest[]
 }
 
 /** The history without the notes at or under the trashed `path`. */
@@ -153,9 +165,21 @@ export function App({
   pickVaultLabel,
   offerBrowserVault,
   vaultFiles,
+  plugins = BUILT_IN_PLUGINS,
 }: AppProps) {
   const { theme, toggleTheme } = useTheme(initialTheme)
-  const [layoutState, setLayoutState] = useState(initialLayout)
+  // The open vault's settings: the `[[` picker habit reaches the editor
+  // through them (VaultSidebar reports them as they are read or changed).
+  const [settings, setSettings] = useState<WorkspaceSettings>()
+  // What the plugins that are on in this vault contribute: its tools,
+  // commands, keybindings and settings (ADR-0029).
+  const registry = useMemo(
+    () => buildRegistry(plugins, settings?.enabledPlugins),
+    [plugins, settings?.enabledPlugins],
+  )
+  const [layoutState, setLayoutState] = useState(() =>
+    initialLayout(buildRegistry(plugins, undefined).tools),
+  )
   const [trail, setTrail] = useState<{ notes: OpenedNote[]; at: number }>({
     notes: [],
     at: -1,
@@ -177,9 +201,6 @@ export function App({
   const extraToolCommand = useRef(false)
   // Extra file trees join this already-open vault instead of opening another.
   const [openVaultRef, setOpenVaultRef] = useState<VaultRef>()
-  // The open vault's settings: the `[[` picker habit reaches the editor
-  // through them (VaultSidebar reports them as they are read or changed).
-  const [settings, setSettings] = useState<WorkspaceSettings>()
   const [snippets, setSnippets] = useState<Snippet[]>([])
   const narrow = useMediaQuery("(max-width: 640px)")
   const [drawerEdge, setDrawerEdge] = useState<SidebarEdge>()
@@ -197,10 +218,17 @@ export function App({
     setLayoutState((current) => layout(current, action))
   }, [])
 
-  /** Applies vault settings, closing views whose plugin was just turned off. */
+  /**
+   * Applies vault settings: a plugin just turned on gets its tools on their
+   * default edges, one just turned off loses its tools and views (ADR-0029).
+   */
   function settingsChanged(changed: WorkspaceSettings) {
     setSettings(changed)
-    for (const plugin of BUILT_IN_PLUGINS) {
+    dispatch({
+      type: "syncTools",
+      tools: buildRegistry(plugins, changed.enabledPlugins).tools,
+    })
+    for (const plugin of plugins) {
       if (!pluginEnabled(changed.enabledPlugins, plugin.id)) {
         dispatch({ type: "closePluginTabs", pluginId: plugin.id })
       }
@@ -275,10 +303,14 @@ export function App({
     })
     const notes = new Map<string, OpenedNote>()
     let enabledPlugins = settings?.enabledPlugins
+    try {
+      enabledPlugins = (await client.readSettings()).enabledPlugins
+    } catch {
+      // Without the settings, the plugins as last known stay in force.
+    }
     if (text) {
       try {
         existing = vaultPaths(await client.tree())
-        enabledPlugins = (await client.readSettings()).enabledPlugins
         for (const path of new Set(wanted.notes)) {
           if (!existing.notes.has(path)) continue
           try {
@@ -301,6 +333,7 @@ export function App({
       files: new Set([...existing.files, ...existing.notes]),
       folders: existing.folders,
       pluginEnabled: (id) => pluginEnabled(enabledPlugins, id),
+      tools: buildRegistry(plugins, enabledPlugins).tools,
     })
     const restoredText = serializeLayout(restored)
     layoutBaseline.current = restoredText
@@ -599,40 +632,37 @@ export function App({
     setCommandsOpen(true)
   }, [])
 
-  // Ctrl+O quick open, Ctrl+P commands, and Ctrl+B sidebar (Cmd on macOS).
-  // Listening at the window means they also work while CodeMirror has focus;
-  // preventing Ctrl+P's default keeps the browser's Print dialog closed.
+  // Keybindings the plugins contribute (ADR-0029; Rocky's own are the core
+  // plugin's: Ctrl+O quick open, Ctrl+P commands, Ctrl+B sidebar, with Cmd on
+  // macOS). Listening at the window means they also work while CodeMirror has
+  // focus; preventing a match's default keeps, for instance, the browser's
+  // Print dialog closed for Ctrl+P. Editor-scoped keys are the editor's own.
+  const runCommandRef = useRef<(runs: string) => void>(() => {})
   useEffect(() => {
+    runCommandRef.current = runCommand
+  })
+  useEffect(() => {
+    const bindings = registry.keybindings.filter(
+      (binding) => binding.scope === "app",
+    )
     function onKeyDown(event: KeyboardEvent) {
       if (!(event.ctrlKey || event.metaKey)) return
       const key = event.key.toLowerCase()
-      if (key === "o") {
-        event.preventDefault()
-        showQuickOpen()
-        return
-      }
-      if (key === "p") {
-        event.preventDefault()
-        showCommands()
-        return
-      }
-      if (key !== "b") return
-      event.preventDefault()
-      if (!client) return
-      if (narrow) {
-        setDrawerEdge((currentEdge) =>
-          currentEdge === "left" ? undefined : "left",
+      const binding = bindings.find((candidate) => {
+        const parts = candidate.key.toLowerCase().split("+")
+        return (
+          parts.at(-1) === key &&
+          parts.includes("shift") === event.shiftKey &&
+          parts.includes("alt") === event.altKey
         )
-        return
-      }
-      dispatch({
-        type: "setSidebarCollapsed",
-        collapsed: !sidebarCollapsed,
       })
+      if (!binding) return
+      event.preventDefault()
+      runCommandRef.current(binding.runs)
     }
     window.addEventListener("keydown", onKeyDown)
     return () => window.removeEventListener("keydown", onKeyDown)
-  }, [client, narrow, sidebarCollapsed, dispatch, showQuickOpen, showCommands])
+  }, [registry.keybindings])
 
   /** The save slot of `panelId`, made on first use. */
   function saveSlot(panelId: string): {
@@ -671,7 +701,7 @@ export function App({
       setSettings(undefined)
       setSnippets([])
       setTrail({ notes: [], at: -1 })
-      setLayoutState(initialLayout())
+      setLayoutState(initialLayout(buildRegistry(plugins, undefined).tools))
       return
     }
     setTrail((current) => {
@@ -751,7 +781,7 @@ export function App({
    */
   async function openPath(path: string, beside = false) {
     if (!client) return
-    const documentType = documentTypeAt(BUILT_IN_PLUGINS, path)
+    const documentType = documentTypeAt(plugins, path)
     if (
       documentType &&
       pluginEnabled(settings?.enabledPlugins, documentType.pluginId)
@@ -855,100 +885,102 @@ export function App({
     else dispatch({ type: "setSidebarCollapsed", edge, collapsed: false })
   }
 
-  // Every app-level action is also a palette command (issue #70). Commands
-  // that need an open vault or a navigation destination stay visible but
-  // disabled, so the palette is a stable inventory of what Rocky can do.
-  const commandEntries: CommandDialogEntry[] = [
-    {
-      id: "quick-open",
-      label: "Quick open",
-      shortcut: "Ctrl+O",
-      disabled: !client,
-    },
-    {
-      id: "new-note",
-      label: "New note",
-      keywords: ["create"],
-      disabled: !client,
-    },
-    {
-      id: "new-folder",
-      label: "New folder",
-      keywords: ["create"],
-      disabled: !client,
-    },
-    {
-      id: "insert-link",
-      label: "Insert link",
-      shortcut: "Ctrl+K",
-      disabled: !client,
-    },
-    { id: "back", label: "Back", disabled: trail.at < 1 },
-    {
-      id: "forward",
-      label: "Forward",
-      disabled: trail.at >= trail.notes.length - 1,
-    },
-    { id: "split-panel", label: "Split panel" },
-    {
-      id: "close-tab",
-      label: "Close current tab",
-      disabled: !focusedPanel?.activeTabId,
-    },
-    { id: "files", label: "Show Files", disabled: !client },
-    { id: "search", label: "Show Search", disabled: !client },
-    {
-      id: "new-file-tree",
-      label: "New file tree",
-      keywords: ["extra", "instance"],
-      disabled: !client,
-    },
-    {
-      id: "new-search",
-      label: "New search",
-      keywords: ["extra", "instance"],
-      disabled: !client,
-    },
-    { id: "backlinks", label: "Show Backlinks", disabled: !client },
-    { id: "toc", label: "Show Contents", disabled: !client },
-    {
-      id: "toggle-sidebar",
-      label: sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar",
-      shortcut: "Ctrl+B",
-      disabled: !client,
-    },
-    {
-      id: "workspace-settings",
-      label: "Workspace settings",
-      disabled: !client,
-    },
-    { id: "trash", label: "Open Trash", disabled: !client },
-    {
-      id: "export-vault",
-      label: "Export vault",
-      disabled: !client?.exportVault,
-    },
-    { id: "switch-vault", label: "Switch vault", disabled: !client },
-    { id: "toggle-theme", label: `Switch to ${nextTheme} theme` },
-    ...(pluginEnabled(settings?.enabledPlugins, "code")
-      ? [
-          {
-            id: "open-as-source",
-            label: "Open note as source",
-            keywords: ["raw", "code", "typst"],
-            disabled: !client || sourceTarget === undefined,
-          },
-        ]
-      : []),
-  ]
+  // The commands the plugins contribute (ADR-0029) name what each one runs;
+  // this is where Rocky's built-in actions are, by the name a manifest uses.
+  // Commands that need an open vault or a navigation destination stay visible
+  // but disabled, so the palette is a stable inventory of what Rocky can do.
+  const showToolPrefix = "show-tool:"
+  const newToolPrefix = "new-tool-instance:"
 
-  /** Runs a palette entry, closing the palette before opening its destination. */
-  function runCommand(id: string) {
-    extraToolCommand.current = id === "new-file-tree" || id === "new-search"
+  /**
+   * How the built-in command `runs` shows in the palette: whether it is
+   * disabled, a title that follows state, or hidden (the palette itself).
+   * Undefined for a command this version of Rocky cannot run.
+   */
+  function commandState(
+    runs: string,
+  ): { disabled?: boolean; title?: string; hidden?: boolean } | undefined {
+    if (runs.startsWith(showToolPrefix) || runs.startsWith(newToolPrefix)) {
+      return { disabled: !client }
+    }
+    switch (runs) {
+      case "quick-open":
+      case "new-note":
+      case "new-folder":
+      case "insert-link":
+      case "workspace-settings":
+      case "trash":
+      case "switch-vault":
+        return { disabled: !client }
+      case "command-palette":
+        return { hidden: true }
+      case "back":
+        return { disabled: trail.at < 1 }
+      case "forward":
+        return { disabled: trail.at >= trail.notes.length - 1 }
+      case "split-panel":
+        return {}
+      case "close-tab":
+        return { disabled: !focusedPanel?.activeTabId }
+      case "open-as-source":
+        return { disabled: !client || sourceTarget === undefined }
+      case "toggle-sidebar":
+        return {
+          title: sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar",
+          disabled: !client,
+        }
+      case "export-vault":
+        return { disabled: !client?.exportVault }
+      case "toggle-theme":
+        return { title: `Switch to ${nextTheme} theme` }
+      default:
+        return undefined
+    }
+  }
+
+  const commandEntries: CommandDialogEntry[] = registry.commands.flatMap(
+    (command) => {
+      const state = commandState(command.runs)
+      if (!state || state.hidden) return []
+      return [
+        {
+          id: command.id,
+          // A command that aliases a built-in one keeps its own title.
+          label:
+            command.runs === command.id
+              ? (state.title ?? command.title)
+              : command.title,
+          keywords: command.keywords,
+          shortcut: command.shortcut,
+          disabled: state.disabled,
+        },
+      ]
+    },
+  )
+
+  /** Runs a built-in command, closing the palette before opening its destination. */
+  function runCommand(runs: string) {
+    extraToolCommand.current = runs.startsWith(newToolPrefix)
     setCommandsOpen(false)
-    switch (id) {
+    const state = commandState(runs)
+    if (!state || state.disabled) return
+    if (runs.startsWith(showToolPrefix)) {
+      showTool(runs.slice(showToolPrefix.length))
+      return
+    }
+    if (runs.startsWith(newToolPrefix)) {
+      dispatch({
+        type: "openExtraTool",
+        toolId: runs.slice(newToolPrefix.length),
+      })
+      return
+    }
+    switch (runs) {
       case "quick-open":
         showQuickOpen()
+        break
+      case "command-palette":
+        showCommands()
         break
       case "new-note":
         showTool("files")
@@ -981,18 +1013,6 @@ export function App({
         if (sourceTarget) {
           void openPluginFile(sourceTarget, "code", "code", false, true)
         }
-        break
-      case "files":
-      case "search":
-      case "backlinks":
-      case "toc":
-        showTool(id)
-        break
-      case "new-file-tree":
-        dispatch({ type: "openExtraTool", toolId: "files" })
-        break
-      case "new-search":
-        dispatch({ type: "openExtraTool", toolId: "search" })
         break
       case "toggle-sidebar":
         if (narrow) {
@@ -1034,13 +1054,18 @@ export function App({
   /** One tool's content. PanelView keeps inactive tools mounted and hidden. */
   function renderTool(tab: Tab, active: boolean) {
     if (!client || tab.content.type !== "tool") return null
+    // The tool's plugin picked the built-in view that shows it; a tool whose
+    // plugin is off has no instance to render (ADR-0029).
     const { toolId } = tab.content
-    switch (toolId) {
+    const tool = registry.tools.find((candidate) => candidate.id === toolId)
+    if (!tool) return null
+    switch (tool.view) {
       case "files":
         return (
           <VaultSidebar
             client={client}
             initialVault={openVaultRef}
+            plugins={plugins}
             permanent={tab.content.permanent}
             onVaultOpen={(ref) => {
               setOpenVaultRef(ref)
@@ -1119,6 +1144,7 @@ export function App({
         index={index}
         edge={edge}
         renderTool={renderTool}
+        tools={registry.tools}
         focused={panel.id === layoutState.focusedPanelId}
         engine={engine}
         client={client}
@@ -1234,6 +1260,7 @@ export function App({
             {narrow && (
               <TabSwitcher
                 panels={layoutState.main.panels}
+                tools={registry.tools}
                 focusedPanelId={layoutState.focusedPanelId}
                 onActivate={(panelId, tabId) =>
                   void activateTab(panelId, tabId)
@@ -1344,7 +1371,12 @@ export function App({
             emptyMessage="No commands match"
             finalFocus={() => !extraToolCommand.current}
             onOpenChange={setCommandsOpen}
-            onPick={(entry) => runCommand(entry.id)}
+            onPick={(entry) =>
+              runCommand(
+                registry.commands.find((command) => command.id === entry.id)
+                  ?.runs ?? entry.id,
+              )
+            }
           />
         )}
       </div>
@@ -1359,10 +1391,12 @@ export function App({
  */
 function TabSwitcher({
   panels,
+  tools,
   focusedPanelId,
   onActivate,
 }: {
   panels: Panel[]
+  tools: readonly { id: string; name?: string }[]
   focusedPanelId: string
   onActivate: (panelId: string, tabId: string) => void
 }) {
@@ -1392,7 +1426,7 @@ function TabSwitcher({
         {value === "" && <option value="">No note open</option>}
         {entries.map(({ tab, panelId, panelNumber }) => (
           <option key={`${panelId}:${tab.id}`} value={tab.id}>
-            {tabTitle(tab)}
+            {tabTitle(tab, tools)}
             {many ? ` (Panel ${panelNumber})` : ""}
           </option>
         ))}
