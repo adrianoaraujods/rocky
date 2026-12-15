@@ -316,9 +316,10 @@ export function useVaultSidebar({
         setVaultSettings(settings)
         onSettingsChanged?.(settings)
       }
-      setVault({ ref, tree: opened })
       // A vault without saved settings is being opened for the first time.
-      setOfferProfile(!(await client.hasSettings().catch(() => true)))
+      const fresh = !(await client.hasSettings().catch(() => true))
+      setVault({ ref, tree: opened })
+      setOfferProfile(fresh)
       onVaultOpen?.(ref)
       setError(undefined)
     } catch (cause) {

@@ -110,5 +110,21 @@ export async function openBrowserVault(page: Page): Promise<void> {
   } else {
     await page.getByRole("button", { name: "Open browser vault" }).click()
   }
+  await dismissProfileDialog(page)
   await expect(sidebar(page).getByRole("list").first()).toBeVisible()
+}
+
+/**
+ * Closes the profile dialog a vault without saved settings opens with (issue
+ * #106); the vault then has its default settings, as before profiles.
+ */
+export async function dismissProfileDialog(page: Page): Promise<void> {
+  const dialog = page.getByRole("dialog", { name: "Choose a profile" })
+  await expect(
+    dialog.or(sidebar(page).getByRole("list").first()).first(),
+  ).toBeVisible()
+  if (await dialog.isVisible()) {
+    await dialog.getByRole("button", { name: "Close Choose a profile" }).click()
+    await expect(dialog).toHaveCount(0)
+  }
 }

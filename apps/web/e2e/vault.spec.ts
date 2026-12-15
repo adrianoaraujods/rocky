@@ -1,5 +1,6 @@
 import type { Locator, Page } from "@playwright/test"
 
+import { dismissProfileDialog } from "./browser-vault.ts"
 import { expect, test } from "./fixtures.ts"
 
 // The first compile loads the engine's WASM and fonts in a worker.
@@ -34,6 +35,7 @@ function sidebar(page: Page): Locator {
 
 async function openBrowserVault(page: Page): Promise<void> {
   await page.getByRole("button", { name: "Open browser vault" }).click()
+  await dismissProfileDialog(page)
   await expect(sidebar(page).getByRole("list").first()).toBeVisible()
 }
 
