@@ -8,7 +8,7 @@ import type {
   VaultRef,
   WorkspaceSettings,
 } from "@rocky/client"
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react"
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, describe, expect, it } from "vitest"
 
@@ -205,5 +205,51 @@ describe("Markdown notes in the app (ADR-0031)", () => {
     await waitFor(() => expect(files["Ideas.md"]).toContain("title: X"), {
       timeout: 2000,
     })
+  })
+
+  it("Ctrl+K writes a wikilink by default, with the selection as its text", async () => {
+    const { client, files, linkTargets } = fakeClient()
+    const user = userEvent.setup()
+    render(<App client={client} pickVault={picks()} />)
+    await openVault(user)
+    await user.click(screen.getByRole("button", { name: "Ideas" }))
+    await editorText()
+    const view = editorViews()[0]
+    view.focus()
+    act(() => {
+      view.dispatch({
+        selection: { anchor: NOTE.lastIndexOf("Ideas"), head: NOTE.length - 1 },
+      })
+    })
+
+    await user.keyboard("{Control>}k{/Control}")
+    const picker = await screen.findByRole("dialog", { name: "Link to a file" })
+    await user.click(await within(picker).findByRole("button", { name: /My Plan/ }))
+
+    await waitFor(() => expect(view.state.doc.toString()).toContain("[[My Plan|Ideas]]"))
+    expect(linkTargets).toEqual([{ from: "Ideas.md", path: "My Plan.md" }])
+    await waitFor(() => expect(files["Ideas.md"]).toContain("[[My Plan|Ideas]]"), {
+      timeout: 2000,
+    })
+  })
+
+  it("Ctrl+K writes a Markdown link when the workspace setting asks for it", async () => {
+    const { client } = fakeClient({ ...settings, markdownLinks: "markdown" })
+    const user = userEvent.setup()
+    render(<App client={client} pickVault={picks()} />)
+    await openVault(user)
+    await user.click(screen.getByRole("button", { name: "Ideas" }))
+    await editorText()
+    const view = editorViews()[0]
+    view.focus()
+    act(() => view.dispatch({ selection: { anchor: NOTE.length } }))
+
+    await user.keyboard("{Control>}k{/Control}")
+    const picker = await screen.findByRole("dialog", { name: "Link to a file" })
+    await user.click(await within(picker).findByRole("button", { name: /My Plan/ }))
+
+    await waitFor(() =>
+      expect(view.state.doc.toString()).toContain("[My Plan](My%20Plan)"),
+    )
   })
 })
