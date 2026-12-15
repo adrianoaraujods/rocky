@@ -37,30 +37,3 @@ fn pack(files: &[Vec<u8>]) -> Result<Vec<u8>, String> {
     }
     Ok(packed)
 }
-
-/// Pick a local file and hand it to the operating system. The path never
-/// enters the vault API. Cancellation is a successful no-op.
-#[cfg(desktop)]
-#[tauri::command]
-pub async fn pick_file_in_system_app(app: tauri::AppHandle) -> Result<(), String> {
-    use tauri_plugin_dialog::DialogExt;
-    use tauri_plugin_opener::OpenerExt;
-
-    let dialog_app = app.clone();
-    let picked = tauri::async_runtime::spawn_blocking(move || {
-        dialog_app
-            .dialog()
-            .file()
-            .set_title("Open file")
-            .blocking_pick_file()
-    })
-    .await
-    .map_err(|error| error.to_string())?;
-    if let Some(file) = picked {
-        let path = file.into_path().map_err(|error| error.to_string())?;
-        app.opener()
-            .open_path(path.to_string_lossy().into_owned(), None::<&str>)
-            .map_err(|error| error.to_string())?;
-    }
-    Ok(())
-}

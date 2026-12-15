@@ -68,7 +68,9 @@ createRoot(root).render(
       pickVault={pickFolderVault}
       pickFileInSystemApp={
         platform === "desktop"
-          ? () => invoke("pick_file_in_system_app")
+          ? async () => {
+              await invoke("pick_file")
+            }
           : undefined
       }
       vaultFiles={vaultFiles}
