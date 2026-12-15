@@ -32,6 +32,13 @@ export type RockyLinks = {
    */
   follow(target: string, chip: Element, beside: boolean): void
   /**
+   * The user clicked a link to an `http(s)` address. Returns true when the
+   * host took it (opened a web page tab, or the system browser when
+   * `system` is true, for a click that also held Ctrl, Cmd or Shift); false
+   * leaves the link to the browser's default, as before (issue #101).
+   */
+  openWeb?(url: string, system: boolean): boolean
+  /**
    * The source text of the note `target` points to, or null when nothing
    * matches. When present, hovering a chip previews its target (#66).
    */
@@ -71,6 +78,25 @@ export function chipOf(event: Event): Element | null {
   const chip = (event.target as Element | null)?.closest?.("a[href]")
   const href = chip?.getAttribute("href")
   return chip != null && href != null && !hasUrlScheme(href) ? chip : null
+}
+
+/**
+ * The address of the `http:` or `https:` link `event` happened on, as the URL
+ * parser writes it; null for any other link, a vault chip included.
+ */
+export function webLinkOf(event: Event): string | null {
+  const href = (event.target as Element | null)
+    ?.closest?.("a[href]")
+    ?.getAttribute("href")
+  if (!href) return null
+  try {
+    const url = new URL(href)
+    return url.protocol === "https:" || url.protocol === "http:"
+      ? url.href
+      : null
+  } catch {
+    return null
+  }
 }
 
 /** The target of a chip found by `chipOf`: its whole href. */
