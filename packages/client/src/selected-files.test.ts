@@ -22,4 +22,29 @@ describe("selected files", () => {
       ["open_selected_file", { id: "7" }],
     ])
   })
+
+  it("serializes writes to a handle even after a failed write", async () => {
+    let rejectFirst!: (reason: Error) => void
+    const first = new Promise<void>((_, reject) => {
+      rejectFirst = reject
+    })
+    const invoke = vi
+      .fn<
+        (command: string, args?: Record<string, unknown>) => Promise<unknown>
+      >()
+      .mockReturnValueOnce(first)
+      .mockResolvedValue(undefined)
+    const host = createTauriSelectedFiles(invoke as Invoke)
+    const older = host.write("7", new Uint8Array([1]))
+    const newer = host.write("7", new Uint8Array([2]))
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledTimes(1))
+    const failure = older.catch((error: Error) => error.message)
+    rejectFirst(new Error("failed"))
+    expect(await failure).toBe("failed")
+    await newer
+    expect(invoke.mock.calls[1]).toEqual([
+      "write_selected_file",
+      { id: "7", bytes: [2] },
+    ])
+  })
 })

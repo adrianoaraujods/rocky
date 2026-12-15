@@ -72,13 +72,20 @@ describe("layout state", () => {
 
   it("keeps selected files distinct from vault files and labels them", () => {
     let state = layout(initialLayout(), {
-      type: "openPluginFile", pluginId: "code", documentType: "code",
+      type: "openPluginFile",
+      pluginId: "code",
+      documentType: "code",
       file: { path: "handle", name: "notes.txt", outside: true },
     })
     const selected = state.main.panels[0].tabs[0]
     expect(selected.id).toBe("selected:handle")
     expect(tabTitle(selected)).toBe("notes.txt (outside vault)")
-    state = layout(state, { type: "openPluginFile", pluginId: "code", documentType: "code", file: { path: "handle", name: "notes.txt" } })
+    state = layout(state, {
+      type: "openPluginFile",
+      pluginId: "code",
+      documentType: "code",
+      file: { path: "handle", name: "notes.txt" },
+    })
     expect(tabs(state)).toEqual(["selected:handle", "handle"])
   })
 

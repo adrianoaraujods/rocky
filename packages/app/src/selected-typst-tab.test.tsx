@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import type { Engine } from "@rocky/engine"
+import type { SelectedFilesHost } from "@rocky/client"
 import { expect, it, vi } from "vitest"
 import { isSelectedTypst, SelectedTypstTab } from "./selected-typst-tab.tsx"
 
@@ -30,10 +31,12 @@ it("routes Typst names regardless of extension case", () => {
 
 it("reads and saves the selected handle", async () => {
   const selected = {
-    pick: vi.fn(),
-    open: vi.fn(),
-    read: vi.fn(async () => new TextEncoder().encode("before")),
-    write: vi.fn(async () => {}),
+    pick: vi.fn<SelectedFilesHost["pick"]>(),
+    open: vi.fn<SelectedFilesHost["open"]>(),
+    read: vi.fn<SelectedFilesHost["read"]>(async () =>
+      new TextEncoder().encode("before"),
+    ),
+    write: vi.fn<SelectedFilesHost["write"]>(async () => {}),
   }
   const saveRef: { current: (() => Promise<void>) | undefined } = {
     current: undefined,

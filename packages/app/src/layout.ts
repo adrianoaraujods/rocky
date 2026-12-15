@@ -287,7 +287,10 @@ export function tabTitle(
   if (content.type === "note") {
     return content.note.name || SAMPLE_TAB_TITLE
   }
-  if (content.type === "plugin-file") return content.file.outside ? `${content.file.name} (outside vault)` : content.file.name
+  if (content.type === "plugin-file")
+    return content.file.outside
+      ? `${content.file.name} (outside vault)`
+      : content.file.name
   if (content.type === "terminal") {
     const folder = content.cwd.slice(content.cwd.lastIndexOf("/") + 1)
     return folder ? `Terminal: ${folder}` : "Terminal"
@@ -599,7 +602,9 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
       return openMainTab(
         state,
         {
-          id: action.file.outside ? `selected:${action.file.path}` : pluginFileTabId(action.file.path, action.source),
+          id: action.file.outside
+            ? `selected:${action.file.path}`
+            : pluginFileTabId(action.file.path, action.source),
           content: {
             type: "plugin-file",
             pluginId: action.pluginId,

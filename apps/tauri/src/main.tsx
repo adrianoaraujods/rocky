@@ -67,7 +67,9 @@ createRoot(root).render(
       engine={engine}
       client={client}
       pickVault={pickFolderVault}
-      selectedFiles={platform === "desktop" ? createTauriSelectedFiles() : undefined}
+      selectedFiles={
+        platform === "desktop" ? createTauriSelectedFiles() : undefined
+      }
       vaultFiles={vaultFiles}
       platform={platform}
       terminals={terminals}

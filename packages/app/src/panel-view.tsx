@@ -401,7 +401,10 @@ export function PanelView({
             />
           ) : null
         ) : active?.content.type === "plugin-file" ? (
-          active.content.file.outside ? renderPluginFile?.(active) : pluginFileView(active.content, documentView) === "image" && client ? (
+          active.content.file.outside ? (
+            renderPluginFile?.(active)
+          ) : pluginFileView(active.content, documentView) === "image" &&
+            client ? (
             <ImageTab file={active.content.file} readFile={client.readFile} />
           ) : pluginFileView(active.content, documentView) === "pdf" &&
             client ? (

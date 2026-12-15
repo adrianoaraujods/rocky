@@ -321,7 +321,18 @@ describe("the web page plugin's manifest (issue #101)", () => {
 
   it("declares the permissions and commands for opening and saving pages", () => {
     expect(manifest?.tier).toBe("declarative")
-    expect(manifest?.permissions).toEqual(["open-external", "vault:write"])
+    expect(manifest?.permissions).toEqual([
+      "vault:read",
+      "open-external",
+      "vault:write",
+    ])
+    expect(manifest?.contributes.tools).toContainEqual({
+      id: "bookmarks",
+      name: "Bookmarks",
+      icon: "bookmark",
+      defaultEdge: "left",
+      view: "bookmarks",
+    })
     expect(manifest?.contributes.documentTypes).toEqual([])
     expect(manifest?.contributes.commands?.map((c) => c.runs)).toEqual([
       "open-web-page",
