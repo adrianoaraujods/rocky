@@ -13,17 +13,22 @@ function document(pages: string[]): PdfDocument {
         getText: async () => pages[number - 1] ?? "",
       }
     },
-    destroy: vi.fn(async () => {}),
+    destroy: vi.fn<() => Promise<void>>(async () => {}),
   }
 }
 
 function setup(files: Record<string, string[] | Error | null>) {
   const documents: PdfDocument[] = []
   const client = {
-    pendingText: vi.fn(async () => Object.keys(files)),
-    setText: vi.fn(async (_path: string, _pages: string[]) => {}),
-    readFile: vi.fn(async (path: string) =>
-      files[path] === null ? null : new TextEncoder().encode(path),
+    pendingText: vi.fn<(documentType: string) => Promise<string[]>>(async () =>
+      Object.keys(files),
+    ),
+    setText: vi.fn<(path: string, pages: string[]) => Promise<void>>(
+      async () => {},
+    ),
+    readFile: vi.fn<(path: string) => Promise<Uint8Array | null>>(
+      async (path) =>
+        files[path] === null ? null : new TextEncoder().encode(path),
     ),
   }
   const load = vi.fn<PdfLoader>(async (bytes) => {

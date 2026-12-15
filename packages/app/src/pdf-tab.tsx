@@ -10,7 +10,11 @@ import {
 import { type CSSProperties, useEffect, useRef, useState } from "react"
 
 import type { OpenedPluginFile } from "./layout.ts"
-import type { PdfDocument, PdfLoader } from "./pdf-document.ts"
+import {
+  loadWithPdfjs,
+  type PdfDocument,
+  type PdfLoader,
+} from "./pdf-document.ts"
 
 const ZOOM_STEPS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4] as const
 const MIN_ZOOM = ZOOM_STEPS[0]
@@ -28,15 +32,6 @@ function stepZoom(zoom: number, direction: 1 | -1): number {
 
 function clampPage(page: number, pageCount: number): number {
   return Math.min(Math.max(Math.round(page), 1), pageCount)
-}
-
-/**
- * pdf.js, loaded on first use: its parsing runs in a Web Worker the loader
- * starts, and the library stays out of the main bundle.
- */
-const loadWithPdfjs: PdfLoader = async (bytes) => {
-  const { loadPdfjsDocument } = await import("./pdfjs-loader.ts")
-  return loadPdfjsDocument(bytes)
 }
 
 type Loaded = { path: string; document?: PdfDocument; error?: string }
