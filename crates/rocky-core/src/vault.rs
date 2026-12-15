@@ -91,11 +91,12 @@ impl<S: Storage> Vault<S> {
     /// Opens a vault with a custom document-type lookup. Production uses
     /// [`Vault::open`], whose lookup contains Typst only; custom lookups let
     /// tests and future document types exercise the same vault rules.
-    pub async fn open_with_document_types(storage: S, types: DocumentTypes) -> Result<Self> {
+    pub async fn open_with_document_types(storage: S, mut types: DocumentTypes) -> Result<Self> {
         let settings = match storage.read(&settings_path()?).await? {
             Some(bytes) => Settings::from_json(&bytes),
             None => Settings::default(),
         };
+        apply_plugin_types(&mut types, &settings);
         let mut vault = Self {
             storage,
             ignore: IgnoreRules::new(&settings.ignore),
@@ -134,12 +135,18 @@ impl<S: Storage> Vault<S> {
         self.storage
             .write(&settings_path()?, &settings.to_json())
             .await?;
-        let rescan = settings.ignore != self.settings.ignore;
+        let rescan = settings.ignore != self.settings.ignore
+            || markdown_enabled(&settings) != markdown_enabled(&self.settings);
         self.settings = settings;
         if rescan {
+            apply_plugin_types(&mut self.types, &self.settings);
             self.ignore = IgnoreRules::new(&self.settings.ignore);
             self.entries.clear();
             self.file_types.clear();
+            self.aliases.clear();
+            self.parents.clear();
+            self.headings.clear();
+            self.dependencies.clear();
             self.fingerprints.clear();
             self.scan(VaultPath::ROOT).await?;
         }
@@ -1393,6 +1400,21 @@ impl<S> Vault<S> {
         // The file's own name always resolves to itself; this is never
         // reached, but a target is better than a panic.
         path.as_str().to_owned()
+    }
+}
+
+/// Whether the vault's settings turn the Markdown plugin on (ADR-0031).
+fn markdown_enabled(settings: &Settings) -> bool {
+    settings.enabled_plugins.iter().any(|id| id == "markdown")
+}
+
+/// Registers the note types of the plugins the settings turn on: Markdown
+/// notes are notes only while their plugin is on (ADR-0029, ADR-0031).
+fn apply_plugin_types(types: &mut DocumentTypes, settings: &Settings) {
+    if markdown_enabled(settings) {
+        types.register_note_type(DocumentType::markdown(), ".md");
+    } else {
+        types.unregister_note_type(&DocumentType::markdown());
     }
 }
 
