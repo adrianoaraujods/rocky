@@ -97,9 +97,12 @@ describe("the saved layout across transports", () => {
   it("uses the HTTP methods, with the layout as text", async () => {
     const fetchMock = vi.fn<(url: string) => Promise<Response>>(
       async (url) =>
-        new Response(url.endsWith("readLayout") ? JSON.stringify(saved) : "null", {
-          status: 200,
-        }),
+        new Response(
+          url.endsWith("readLayout") ? JSON.stringify(saved) : "null",
+          {
+            status: 200,
+          },
+        ),
     )
     vi.stubGlobal("fetch", fetchMock)
     const client = createHttpClient({ api: "/api" })
