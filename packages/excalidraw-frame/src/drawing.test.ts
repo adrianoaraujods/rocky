@@ -103,9 +103,12 @@ describe("createSaver", () => {
 
   it("never lets an older save land after a newer one", async () => {
     const order: string[] = []
-    const slow = Promise.withResolvers<void>()
+    let finish: (() => void) | undefined
+    const slow = new Promise<void>((resolve) => {
+      finish = resolve
+    })
     const write = vi.fn<(text: string) => Promise<void>>(async (text) => {
-      if (text === "one") await slow.promise
+      if (text === "one") await slow
       order.push(text)
     })
     const saver = createSaver({ write, delayMs: 100 })
@@ -115,7 +118,7 @@ describe("createSaver", () => {
     saver.change("two")
     await vi.advanceTimersByTimeAsync(100)
     expect(order).toEqual([])
-    slow.resolve()
+    finish?.()
     await vi.advanceTimersByTimeAsync(0)
     expect(order).toEqual(["one", "two"])
   })
