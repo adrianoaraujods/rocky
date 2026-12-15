@@ -248,6 +248,22 @@ describe("the web page plugin in the app (issue #101)", () => {
     }
   })
 
+  it("lists the plugin on the web as one that cannot be turned on", async () => {
+    const user = renderApp(fakeClient({ enabled: ["image", "code"] }), {
+      platform: "web",
+    })
+    await openVault(user)
+
+    await user.click(screen.getByRole("button", { name: "Workspace settings" }))
+    await user.click(await screen.findByRole("tab", { name: "Plugins" }))
+
+    expect(screen.getByRole("switch", { name: "Web pages" })).toHaveProperty(
+      "disabled",
+      true,
+    )
+    expect(screen.getByText(/runs on desktop, not on web/)).toBeTruthy()
+  })
+
   it("is not offered when the shell has no web page host", async () => {
     const user = renderApp(fakeClient())
     await openVault(user)

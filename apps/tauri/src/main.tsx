@@ -2,6 +2,7 @@ import "@rocky/ui/globals.css"
 
 import { App, vaultFileReader } from "@rocky/app"
 import { createTauriClient, pickFolderVault } from "@rocky/client/tauri"
+import { createTauriWebPages } from "@rocky/client/web-pages"
 import { createPackageReader } from "@rocky/engine"
 import { browserPackageCache, createWebEngine } from "@rocky/engine/web"
 import { invoke } from "@tauri-apps/api/core"
@@ -49,6 +50,11 @@ const engine = timed ?? webEngine
 // dialog.
 const client = createTauriClient()
 
+// Web pages (issue #101) show in child webviews of the desktop window; the
+// shell has no such commands on Android.
+const platform = /android/i.test(navigator.userAgent) ? "android" : "desktop"
+const webPages = platform === "desktop" ? createTauriWebPages() : undefined
+
 createRoot(root).render(
   <StrictMode>
     <App
@@ -56,7 +62,8 @@ createRoot(root).render(
       client={client}
       pickVault={pickFolderVault}
       vaultFiles={vaultFiles}
-      platform={/android/i.test(navigator.userAgent) ? "android" : "desktop"}
+      platform={platform}
+      webPages={webPages}
       // `open-external` plugins open links in the system browser through the
       // opener plugin, whose default permission allows web and mailto links.
       openExternal={(url) => invoke("plugin:opener|open_url", { url })}
