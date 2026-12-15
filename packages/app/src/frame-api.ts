@@ -13,6 +13,7 @@ export type FrameHost = {
   permissions: readonly string[]
   readFile(path: string): Promise<Uint8Array | null>
   writeFile(path: string, text: string): Promise<void>
+  writeFileBytes(path: string, bytes: Uint8Array): Promise<void>
   writeClipboard(text: string): Promise<void>
   openExternal(url: string): Promise<void>
 }
@@ -61,6 +62,7 @@ const METHOD_PERMISSIONS = {
   "vault.read": "vault:read",
   "vault.readBytes": "vault:read",
   "vault.write": "vault:write",
+  "vault.writeBytes": "vault:write",
   "clipboard.writeText": "clipboard",
   "shell.openExternal": "open-external",
 } as const
@@ -119,6 +121,18 @@ export async function handleFrameCall(
         field(params, "text", method),
       )
       return undefined
+    case "vault.writeBytes": {
+      const path = field(params, "path", method)
+      const bytes = (params as { bytes?: unknown }).bytes
+      if (!(bytes instanceof Uint8Array)) {
+        throw new FrameCallError(
+          "invalid-params",
+          `${method} needs "bytes" as a Uint8Array`,
+        )
+      }
+      await host.writeFileBytes(path, bytes)
+      return undefined
+    }
     case "clipboard.writeText":
       await host.writeClipboard(field(params, "text", method))
       return undefined

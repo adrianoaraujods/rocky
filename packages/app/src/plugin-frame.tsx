@@ -57,6 +57,7 @@ const BRIDGE = `(() => {
       read: (path) => call("vault.read", { path }),
       readBytes: (path) => call("vault.readBytes", { path }),
       write: (path, text) => call("vault.write", { path, text }),
+      writeBytes: (path, bytes) => call("vault.writeBytes", { path, bytes }),
     },
     clipboard: { writeText: (text) => call("clipboard.writeText", { text }) },
     shell: { openExternal: (url) => call("shell.openExternal", { url }) },
@@ -146,7 +147,7 @@ export type FramePageFiles = Readonly<Record<string, string>>
 
 export type PluginFrameProps = {
   plugin: PluginManifest
-  client: Pick<Client, "readFile" | "writeFile" | "readPluginFile">
+  client: Pick<Client, "readFile" | "writeFile" | "writeFileBytes" | "readPluginFile">
   context: FrameContext
   theme: Theme
   /**
@@ -243,6 +244,10 @@ export function PluginFrame({
       readFile: (path) => live.current.client.readFile(path),
       async writeFile(path, text) {
         await live.current.client.writeFile(path, text)
+        live.current.onVaultWrite?.(path)
+      },
+      async writeFileBytes(path, bytes) {
+        await live.current.client.writeFileBytes(path, bytes)
         live.current.onVaultWrite?.(path)
       },
       writeClipboard: (text) => navigator.clipboard.writeText(text),
