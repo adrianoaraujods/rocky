@@ -7,19 +7,13 @@ import type {
   RockyLinks,
 } from "@rocky/editor"
 import type { Engine } from "@rocky/engine"
-import { type RefObject, useCallback, useEffect, useRef, useState } from "react"
+import { type RefObject, useCallback, useEffect } from "react"
 
 import { noteNameOf } from "./layout.ts"
 import { NoteEditor } from "./note-editor.tsx"
 import type { Theme } from "./theme.ts"
+import { describeSave, useAutosave } from "./use-autosave.ts"
 import type { OpenedNote } from "./vault-sidebar.tsx"
-
-/** How long typing pauses before an edit is saved. */
-const SAVE_DELAY_MS = 400
-
-type SaveState =
-  | { status: "idle" | "unsaved" | "saving" | "saved" }
-  | { status: "failed"; error: string }
 
 export type VaultNoteProps = {
   client: Client
@@ -104,7 +98,11 @@ export function VaultNote({
     },
     [client, note.path],
   )
-  const save = useAutosave(client, note.path, onSaved)
+  const writeNote = useCallback(
+    (text: string) => client.writeNote(note.path, text),
+    [client, note.path],
+  )
+  const save = useAutosave(writeNote, () => onSaved?.(note.path))
   const { flush } = save
   useEffect(() => {
     if (!saveRef) return
@@ -117,7 +115,7 @@ export function VaultNote({
   return (
     <>
       <output className="text-muted-foreground mx-auto block w-full max-w-3xl px-6 pt-4 text-xs">
-        {describe(save)}
+        {describeSave(save)}
       </output>
       <NoteEditor
         engine={engine}
@@ -147,74 +145,3 @@ function collectNoteNames(node: TreeNode, names: Set<string>): void {
   for (const child of node.children) collectNoteNames(child, names)
 }
 
-function describe(state: SaveState): string {
-  switch (state.status) {
-    case "idle":
-      return ""
-    case "unsaved":
-      return "Unsaved changes"
-    case "saving":
-      return "Saving…"
-    case "saved":
-      return "Saved"
-    case "failed":
-      return `Could not save: ${state.error}`
-  }
-}
-
-/** Saves the latest text of the note at `path` once edits pause. */
-function useAutosave(
-  client: Client,
-  path: string,
-  onSaved?: (path: string) => void,
-): SaveState & {
-  edit: (text: string) => void
-  flush: () => Promise<void>
-} {
-  const [state, setState] = useState<SaveState>({ status: "idle" })
-  const pending = useRef<string | undefined>(undefined)
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
-  // Read at save time, so a new callback never restarts the autosave.
-  const saved = useRef(onSaved)
-  useEffect(() => {
-    saved.current = onSaved
-  }, [onSaved])
-
-  const flush = useCallback(async () => {
-    clearTimeout(timer.current)
-    const text = pending.current
-    if (text === undefined) return
-    pending.current = undefined
-    setState({ status: "saving" })
-    try {
-      // The client runs calls in order, so saves land in the order made.
-      await client.writeNote(path, text)
-      setState({
-        status: pending.current === undefined ? "saved" : "unsaved",
-      })
-      saved.current?.(path)
-    } catch (cause) {
-      setState({ status: "failed", error: String(cause) })
-    }
-  }, [client, path])
-
-  const edit = useCallback(
-    (text: string) => {
-      pending.current = text
-      setState({ status: "unsaved" })
-      clearTimeout(timer.current)
-      timer.current = setTimeout(() => void flush(), SAVE_DELAY_MS)
-    },
-    [flush],
-  )
-
-  // Closing the note saves what is left.
-  useEffect(
-    () => () => {
-      void flush()
-    },
-    [flush],
-  )
-
-  return { ...state, edit, flush }
-}
