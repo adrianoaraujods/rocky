@@ -139,6 +139,7 @@ export function NoteEditor({
       linksRef.current?.resolve(target) ?? Promise.resolve("resolved"),
     follow: (target, chip, beside) =>
       linksRef.current?.follow(target, chip, beside),
+    openWeb: (url, system) => linksRef.current?.openWeb?.(url, system) ?? false,
     preview: (target) =>
       linksRef.current?.preview?.(target) ?? Promise.resolve(null),
   }))

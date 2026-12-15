@@ -118,6 +118,8 @@ export type PanelViewProps = {
    * one (#66).
    */
   onFollowLink: (target: string, chip: Element, beside: boolean) => void
+  /** Opens an `http(s)` link clicked in a note (issue #101); true when taken. */
+  onOpenWebLink?: (url: string, system: boolean) => boolean
   /** The empty panel's "New note" shortcut. */
   onNewNote: () => void
   /** The empty panel's "Switch vault" shortcut. */
@@ -168,6 +170,7 @@ export function PanelView({
   onDragTabEnd,
   onActivate,
   onFollowLink,
+  onOpenWebLink,
   onNewNote,
   onSwitchVault,
   onQuickOpen,
@@ -377,6 +380,7 @@ export function PanelView({
               theme={theme}
               saveRef={saveSlot}
               onFollowLink={onFollowLink}
+              onOpenWebLink={onOpenWebLink}
               linkPicker={linkPicker}
               linkDropHost={linkDropHost}
               doubleBracket={doubleBracket}

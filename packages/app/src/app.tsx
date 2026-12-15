@@ -1434,6 +1434,22 @@ export function App({
     )
   }
 
+  /**
+   * An `http(s)` link was clicked in a note (issue #101). With the web page
+   * plugin on, it opens a Rocky tab, or the system browser when Ctrl, Cmd or
+   * Shift was held. Otherwise the link is left to the browser, as before.
+   */
+  function openWebLink(url: string, system: boolean): boolean {
+    if (!webPagesOn) return false
+    if (system) {
+      if (!openExternal) return false
+      void openExternal(url)
+      return true
+    }
+    dispatch({ type: "openWebPage", url })
+    return true
+  }
+
   /** A web page tab; its webview is a native view over the tab's area. */
   function renderWebPage(tab: Tab, active: boolean) {
     if (!webPages || !webPagesOn || tab.content.type !== "web-page") return null
@@ -1481,6 +1497,7 @@ export function App({
         onDragTabStart={setDraggingTabId}
         onDragTabEnd={() => setDraggingTabId(null)}
         onActivate={activateTab}
+        onOpenWebLink={openWebLink}
         onFollowLink={(target, chip, beside) =>
           void followLink(panel.id, target, chip, beside)
         }
