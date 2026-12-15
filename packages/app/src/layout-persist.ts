@@ -6,6 +6,7 @@ import {
   newExtraToolTab,
   newPanel,
   permanentToolTab,
+  pluginFileTabId,
   SIDEBAR_EDGES,
   SIDEBAR_TOOLS,
   type ExtraToolId,
@@ -40,6 +41,8 @@ type SavedTab =
       pluginId: string
       documentType: string
       path: string
+      /** A Typst note shown as its raw source (issue #92). */
+      source?: boolean
     }
   | {
       type: "tool"
@@ -71,7 +74,10 @@ type SavedLayout = {
 export type RestoreContext = {
   /** The notes that still exist, as `openedNote`s with their current text. */
   notes: ReadonlyMap<string, OpenedNote>
-  /** The paths of the non-note files that still exist. */
+  /**
+   * The paths of the files that still exist, notes included: a plugin may
+   * show a note (its source), and not only other files.
+   */
   files: ReadonlySet<string>
   /** The paths of the folders that still exist; an extra file tree's root must be one. */
   folders: ReadonlySet<string>
@@ -95,6 +101,7 @@ function savedTab(tab: Tab): SavedTab | undefined {
         pluginId: content.pluginId,
         documentType: content.documentType,
         path: content.file.path,
+        ...(content.source ? { source: true } : {}),
       }
     case "tool":
       return {
@@ -176,6 +183,7 @@ function readTab(value: unknown): SavedTab | undefined {
       pluginId: value.pluginId,
       documentType: value.documentType,
       path: value.path,
+      ...(value.source === true ? { source: true } : {}),
     }
   }
   if (
@@ -348,26 +356,29 @@ function restoreTab(
         },
       }
     }
-    case "plugin-file":
+    case "plugin-file": {
+      const id = pluginFileTabId(tab.path, tab.source)
       if (
         !context.files.has(tab.path) ||
         !context.pluginEnabled(tab.pluginId) ||
-        placed.has(tab.path)
+        placed.has(id)
       ) {
         return undefined
       }
       return {
-        id: tab.path,
+        id,
         content: {
           type: "plugin-file",
           pluginId: tab.pluginId,
           documentType: tab.documentType,
+          ...(tab.source ? { source: true } : {}),
           file: {
             path: tab.path,
             name: tab.path.slice(tab.path.lastIndexOf("/") + 1),
           },
         },
       }
+    }
     case "tool": {
       if (tab.permanent) {
         const permanent = permanentToolTab(tab.toolId)

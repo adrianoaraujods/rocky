@@ -50,7 +50,9 @@ function context(
 function label(tab: Tab): string {
   const { content } = tab
   if (content.type === "note") return content.note.path || "(sample)"
-  if (content.type === "plugin-file") return `file:${content.file.path}`
+  if (content.type === "plugin-file") {
+    return `file:${content.file.path}${content.source ? " (source)" : ""}`
+  }
   const extra = content.permanent ? "" : "+"
   return `tool:${content.toolId}${extra}${content.query ?? ""}${content.root ? `@${content.root}` : ""}`
 }
@@ -189,6 +191,34 @@ describe("saving and restoring the layout", () => {
     expect(
       outline(restoreLayout(saved, context([], ["pic.png"], []))).main[0].tabs,
     ).toEqual([])
+  })
+
+  it("restores a note shown as source beside the note's own tab", () => {
+    let state = open(initialLayout(), "A.typ")
+    state = layout(state, {
+      type: "openPluginFile",
+      pluginId: "code",
+      documentType: "code",
+      file: { path: "A.typ", name: "A.typ" },
+      source: true,
+    })
+
+    const restored = restoreLayout(
+      serializeLayout(state),
+      // A note is a vault file too, and the code plugin is on.
+      context(["A.typ"], ["A.typ"], ["image", "code"]),
+    )
+
+    expect(restored.main.panels[0].tabs.map((tab) => tab.id)).toEqual([
+      "A.typ",
+      "source:A.typ",
+    ])
+    expect(restored.main.panels[0].activeTabId).toBe("source:A.typ")
+    expect(restored.main.panels[0].tabs[1].content).toMatchObject({
+      type: "plugin-file",
+      source: true,
+      file: { path: "A.typ", name: "A.typ" },
+    })
   })
 
   it("drops tabs whose file no longer exists without an error", () => {

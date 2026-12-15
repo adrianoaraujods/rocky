@@ -298,7 +298,7 @@ export function App({
     if (run !== restoreRun.current) return
     const restored = restoreLayout(text, {
       notes,
-      files: existing.files,
+      files: new Set([...existing.files, ...existing.notes]),
       folders: existing.folders,
       pluginEnabled: (id) => pluginEnabled(enabledPlugins, id),
     })
