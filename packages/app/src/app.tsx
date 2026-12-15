@@ -5,6 +5,7 @@ import {
   type Heading,
   type Snippet,
   type VaultRef,
+  type WebPageHost,
   type WorkspaceSettings,
 } from "@rocky/client"
 import {
@@ -80,6 +81,7 @@ import {
   type PluginPlatform,
   pluginAvailability,
   pluginEnabled,
+  WEB_PAGE_PLUGIN_ID,
 } from "./plugins.ts"
 import { loadWithPdfjs, type PdfLoader } from "./pdf-document.ts"
 import { indexPdfText, PDF_DOCUMENT_TYPE } from "./pdf-text-index.ts"
@@ -98,6 +100,7 @@ import {
   loadInstalledPlugins,
 } from "./third-party-plugins.ts"
 import { SidebarView } from "./sidebar-view.tsx"
+import { WebPageTab } from "./web-page-tab.tsx"
 import { type VaultFileReader } from "./vault-files.ts"
 import { useMediaQuery } from "./use-media-query.ts"
 import { type OpenedNote, VaultSidebar } from "./vault-sidebar.tsx"
@@ -160,6 +163,12 @@ export type AppProps = {
    * app and have no folder in the vault. The built-in ones by default.
    */
   framePages?: FramePages
+  /**
+   * Shows web pages in child webviews (issue #101); only the desktop shell
+   * has one. Without it, or off the desktop, the web page plugin offers
+   * nothing.
+   */
+  webPages?: WebPageHost
 }
 
 /** The history without the notes at or under the trashed `path`. */
@@ -204,6 +213,7 @@ export function App({
   openExternal,
   pdfLoader,
   framePages = BUILT_IN_FRAME_PAGES,
+  webPages,
 }: AppProps) {
   const { theme, toggleTheme } = useTheme(initialTheme)
   // The open vault's settings: the `[[` picker habit reaches the editor
@@ -232,6 +242,12 @@ export function App({
     () => buildRegistry(plugins, settings?.enabledPlugins),
     [plugins, settings?.enabledPlugins],
   )
+  // Web pages (issue #101) need the plugin on here, and a shell that shows
+  // them: only the desktop one does.
+  const webPagesOn =
+    webPages !== undefined &&
+    pluginEnabled(settings?.enabledPlugins, WEB_PAGE_PLUGIN_ID) &&
+    plugins.some((plugin) => plugin.id === WEB_PAGE_PLUGIN_ID)
   const [layoutState, setLayoutState] = useState(() =>
     initialLayout(buildRegistry(plugins, undefined).tools),
   )
@@ -299,6 +315,7 @@ export function App({
         !current.includes(plugin)
       ) {
         dispatch({ type: "closePluginTabs", pluginId: plugin.id })
+        if (plugin.id === WEB_PAGE_PLUGIN_ID) dispatch({ type: "closeWebPages" })
       }
     }
   }
@@ -1127,6 +1144,8 @@ export function App({
       case "trash":
       case "switch-vault":
         return { disabled: !client }
+      case "open-web-page":
+        return webPagesOn ? {} : undefined
       case "command-palette":
         return { hidden: true }
       case "back":
@@ -1219,6 +1238,9 @@ export function App({
         break
       case "new-spreadsheet":
         void newSpreadsheet()
+        break
+      case "open-web-page":
+        dispatch({ type: "openWebPage" })
         break
       case "insert-link": {
         const view = focusedView.current
@@ -1412,6 +1434,24 @@ export function App({
     )
   }
 
+  /** A web page tab; its webview is a native view over the tab's area. */
+  function renderWebPage(tab: Tab, active: boolean) {
+    if (!webPages || !webPagesOn || tab.content.type !== "web-page") return null
+    return (
+      <WebPageTab
+        key={tab.id}
+        tabId={tab.id}
+        url={tab.content.url}
+        host={webPages}
+        active={active}
+        suspended={draggingTabId !== null}
+        dispatch={dispatch}
+        onNewWindow={(url) => dispatch({ type: "openWebPage", url })}
+        openExternal={openExternal}
+      />
+    )
+  }
+
   function renderPanel(panel: Panel, index: number, edge?: SidebarEdge) {
     return (
       <PanelView
@@ -1421,6 +1461,7 @@ export function App({
         edge={edge}
         renderTool={renderTool}
         renderPluginFile={renderPluginFile}
+        renderWebPage={renderWebPage}
         pdfLoader={pdfLoader}
         documentView={(pluginId, documentType) =>
           plugins
@@ -1603,6 +1644,7 @@ export function App({
         {candidates && (
           <ul
             aria-label="Link candidates"
+            data-covers-web-pages
             className="bg-popover text-popover-foreground fixed top-(--y) left-(--x) z-50 min-w-48 rounded-md border p-1 shadow-md"
             style={
               {

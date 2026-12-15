@@ -1,0 +1,317 @@
+import type {
+  Client,
+  Trash,
+  VaultRef,
+  WebPageHost,
+  WebPageOptions,
+  WorkspaceSettings,
+} from "@rocky/client"
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import { afterEach, describe, expect, it } from "vitest"
+
+import { App } from "./index.ts"
+import { initialLayout, layout, type LayoutState } from "./layout.ts"
+import { serializeLayout } from "./layout-persist.ts"
+import type { PluginPlatform } from "./plugins.ts"
+import { buildRegistry } from "./registry.ts"
+import { BUILT_IN_PLUGINS } from "./plugins.ts"
+
+afterEach(cleanup)
+
+const trashed: Trash = { system: false, entries: [] }
+
+async function unused(): Promise<never> {
+  throw new Error("not used by these tests")
+}
+
+function fakeClient(options: { enabled?: string[]; layout?: string } = {}) {
+  let current: WorkspaceSettings = {
+    ignore: [],
+    noteNameCollisions: "warn",
+    linkTarget: "shortest",
+    doubleBracket: false,
+    snippets: [],
+    enabledPlugins: options.enabled ?? ["image", "code", "web-page"],
+  }
+  const client: Client = {
+    async openVault() {},
+    async tree() {
+      return { name: "", path: "", kind: "folder", children: [] }
+    },
+    async recentVaults() {
+      return []
+    },
+    async hasSettings() {
+      return true
+    },
+    async readSettings() {
+      return current
+    },
+    async writeSettings(next) {
+      current = next
+    },
+    async listSnippets() {
+      return []
+    },
+    async readLayout() {
+      return options.layout ?? null
+    },
+    async writeLayout() {},
+    async trashed() {
+      return trashed
+    },
+    async restore(path) {
+      return path
+    },
+    readNote: unused,
+    writeNote: unused,
+    readFile: unused,
+    writeFile: unused,
+    listPlugins: async () => [],
+    readPluginFile: unused,
+    createNote: unused,
+    createFile: unused,
+    writeFileBytes: unused,
+    createFolder: unused,
+    rename: unused,
+    moveTo: unused,
+    createChildNote: unused,
+    readProperties: unused,
+    writeProperties: unused,
+    trash: unused,
+    removeClone: unused,
+    resolveLink: unused,
+    linkTarget: unused,
+    noteHeadings: unused,
+    search: unused,
+    pendingText: async () => [],
+    setText: async () => undefined,
+    clearText: async () => undefined,
+    backlinks: unused,
+    usedBy: unused,
+    dependents: async () => [],
+    renameRewrites: unused,
+    moveRewrites: unused,
+    applyLinkRewrites: unused,
+    watchVault: () => () => {},
+    dispose() {},
+  }
+  return client
+}
+
+function fakeHost() {
+  const opened: { options: WebPageOptions; closed: boolean }[] = []
+  const host: WebPageHost = {
+    async open(options) {
+      const record = { options, closed: false }
+      opened.push(record)
+      return {
+        setBounds: async () => {},
+        setVisible: async () => {},
+        navigate: async () => {},
+        back: async () => {},
+        forward: async () => {},
+        reload: async () => {},
+        close: async () => {
+          record.closed = true
+        },
+      }
+    },
+  }
+  return { host, opened }
+}
+
+const picks = (): (() => Promise<VaultRef>) => async () => ({
+  kind: "folder",
+  path: "/home/me/Notes",
+})
+
+async function openVault(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole("button", { name: "Open folder…" }))
+  expect(await screen.findByRole("heading", { name: "Notes" })).toBeTruthy()
+}
+
+function renderApp(
+  client: Client,
+  options: {
+    platform?: PluginPlatform
+    host?: WebPageHost
+    external?: string[]
+  } = {},
+) {
+  const user = userEvent.setup()
+  render(
+    <App
+      client={client}
+      pickVault={picks()}
+      platform={options.platform ?? "desktop"}
+      webPages={options.host}
+      openExternal={(url) => {
+        options.external?.push(url)
+      }}
+    />,
+  )
+  return user
+}
+
+async function runCommand(
+  user: ReturnType<typeof userEvent.setup>,
+  name: RegExp,
+) {
+  await user.keyboard("{Control>}p{/Control}")
+  await user.click(await screen.findByRole("button", { name }))
+}
+
+describe("the web page plugin in the app (issue #101)", () => {
+  it("opens a blank web page tab from the palette, and loads what is typed", async () => {
+    const { host, opened } = fakeHost()
+    const user = renderApp(fakeClient(), { host })
+    await openVault(user)
+
+    await runCommand(user, /Open web page/)
+
+    expect(await screen.findByRole("tab", { name: "New web page" })).toBeTruthy()
+    expect(opened).toHaveLength(0)
+    await user.type(
+      screen.getByRole("textbox", { name: "Address" }),
+      "example.com/docs{Enter}",
+    )
+
+    await waitFor(() => expect(opened).toHaveLength(1))
+    expect(opened[0].options.url).toBe("https://example.com/docs")
+    expect(await screen.findByRole("tab", { name: "example.com" })).toBeTruthy()
+
+    // The page's title names the tab.
+    act(() => opened[0].options.onEvent({ type: "title", title: "Docs" }))
+    expect(await screen.findByRole("tab", { name: "Docs" })).toBeTruthy()
+  })
+
+  it("closes the page's webview with its tab", async () => {
+    const { host, opened } = fakeHost()
+    const user = renderApp(fakeClient(), { host })
+    await openVault(user)
+    await runCommand(user, /Open web page/)
+    await user.type(
+      screen.getByRole("textbox", { name: "Address" }),
+      "example.com{Enter}",
+    )
+    await waitFor(() => expect(opened).toHaveLength(1))
+
+    await user.click(screen.getByRole("button", { name: "Close example.com" }))
+
+    await waitFor(() => expect(opened[0].closed).toBe(true))
+  })
+
+  it("opens a page's new-window request as a tab of its own", async () => {
+    const { host, opened } = fakeHost()
+    const user = renderApp(fakeClient(), { host })
+    await openVault(user)
+    await runCommand(user, /Open web page/)
+    await user.type(
+      screen.getByRole("textbox", { name: "Address" }),
+      "example.com{Enter}",
+    )
+    await waitFor(() => expect(opened).toHaveLength(1))
+
+    act(() =>
+      opened[0].options.onEvent({
+        type: "new-window",
+        url: "https://example.org/popup",
+      }),
+    )
+
+    await waitFor(() => expect(opened).toHaveLength(2))
+    expect(opened[1].options.url).toBe("https://example.org/popup")
+  })
+
+  it("offers nothing while the plugin is off", async () => {
+    const { host } = fakeHost()
+    const user = renderApp(fakeClient({ enabled: ["image", "code"] }), { host })
+    await openVault(user)
+
+    await user.keyboard("{Control>}p{/Control}")
+    await screen.findByRole("button", { name: /Quick open/ })
+    expect(screen.queryByRole("button", { name: /Open web page/ })).toBeNull()
+  })
+
+  it("is not offered on the web or on Android, though a vault lists it as on", async () => {
+    for (const platform of ["web", "android"] as const) {
+      const { host } = fakeHost()
+      const user = renderApp(fakeClient(), { host, platform })
+      await openVault(user)
+
+      await user.keyboard("{Control>}p{/Control}")
+      await screen.findByRole("button", { name: /Quick open/ })
+      expect(screen.queryByRole("button", { name: /Open web page/ })).toBeNull()
+      cleanup()
+    }
+  })
+
+  it("is not offered when the shell has no web page host", async () => {
+    const user = renderApp(fakeClient())
+    await openVault(user)
+
+    await user.keyboard("{Control>}p{/Control}")
+    await screen.findByRole("button", { name: /Quick open/ })
+    expect(screen.queryByRole("button", { name: /Open web page/ })).toBeNull()
+  })
+
+  it("closes web page tabs when the plugin is turned off", async () => {
+    const { host, opened } = fakeHost()
+    const user = renderApp(fakeClient(), { host })
+    await openVault(user)
+    await runCommand(user, /Open web page/)
+    await user.type(
+      screen.getByRole("textbox", { name: "Address" }),
+      "example.com{Enter}",
+    )
+    await waitFor(() => expect(opened).toHaveLength(1))
+
+    await user.click(screen.getByRole("button", { name: "Workspace settings" }))
+    await user.click(await screen.findByRole("tab", { name: "Plugins" }))
+    await user.click(screen.getByRole("switch", { name: "Web pages" }))
+    await user.keyboard("{Escape}")
+
+    await waitFor(() =>
+      expect(screen.queryByRole("tab", { name: "example.com" })).toBeNull(),
+    )
+    expect(opened[0].closed).toBe(true)
+  })
+
+  describe("restoring the layout", () => {
+    function saved(): string {
+      let state: LayoutState = initialLayout(
+        buildRegistry(BUILT_IN_PLUGINS, undefined).tools,
+      )
+      state = layout(state, {
+        type: "openWebPage",
+        url: "https://example.com/saved",
+      })
+      return serializeLayout(state)
+    }
+
+    it("brings a web page tab back while the plugin is on", async () => {
+      const { host, opened } = fakeHost()
+      const user = renderApp(fakeClient({ layout: saved() }), { host })
+      await openVault(user)
+
+      expect(await screen.findByRole("tab", { name: "example.com" })).toBeTruthy()
+      await waitFor(() => expect(opened).toHaveLength(1))
+      expect(opened[0].options.url).toBe("https://example.com/saved")
+    })
+
+    it("drops it while the plugin is off", async () => {
+      const { host, opened } = fakeHost()
+      const user = renderApp(
+        fakeClient({ layout: saved(), enabled: ["image", "code"] }),
+        { host },
+      )
+      await openVault(user)
+
+      await screen.findByRole("tab", { name: "Files" })
+      expect(screen.queryByRole("tab", { name: "example.com" })).toBeNull()
+      expect(opened).toHaveLength(0)
+    })
+  })
+})
