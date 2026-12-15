@@ -527,6 +527,20 @@ pub async fn list_snippets(open: tauri::State<'_, OpenVault>) -> Result<Vec<Snip
     Ok(opened(&vault)?.list_snippets().await?)
 }
 
+/// The window layout kept in `.rocky/layout.json` (issue #87), if any.
+#[tauri::command]
+pub async fn read_layout(open: tauri::State<'_, OpenVault>) -> Result<Option<String>> {
+    let vault = open.0.lock().await;
+    Ok(opened(&vault)?.read_layout().await?)
+}
+
+/// Saves the window layout in `.rocky/layout.json`.
+#[tauri::command]
+pub async fn write_layout(open: tauri::State<'_, OpenVault>, layout: String) -> Result<()> {
+    let vault = open.0.lock().await;
+    Ok(opened(&vault)?.write_layout(&layout).await?)
+}
+
 /// The recently opened vaults, most recent first.
 #[tauri::command]
 pub fn recent_vaults(recent: tauri::State<'_, RecentVaults>) -> Vec<VaultRef> {
