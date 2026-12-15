@@ -113,6 +113,7 @@ pub fn router(state: State) -> Router {
         .route("/vault/readNote", post(read_note))
         .route("/vault/writeNote", post(write_note))
         .route("/vault/writeFile", post(write_file))
+        .route("/vault/createFile", post(create_file))
         .route("/vault/createNote", post(create_note))
         .route("/vault/createFolder", post(create_folder))
         .route("/vault/resolveLink", post(resolve_link))
@@ -208,6 +209,30 @@ async fn write_file(Extract(state): Extract<State>, Json(args): Json<WriteNote>)
 struct Create {
     folder: String,
     name: String,
+}
+
+#[derive(Deserialize)]
+struct CreateFile {
+    folder: String,
+    name: String,
+    text: String,
+}
+
+/// Creates the file `name` (with its extension) in `folder` holding `text`,
+/// for a plugin's own kind of file; resolves to its path.
+async fn create_file(
+    Extract(state): Extract<State>,
+    Json(args): Json<CreateFile>,
+) -> Result<String> {
+    let mut vault = state.vault.lock().await;
+    let path = vault
+        .create_file(
+            &VaultPath::new(&args.folder)?,
+            &args.name,
+            args.text.as_bytes(),
+        )
+        .await?;
+    Ok(Json(path.as_str().to_owned()))
 }
 
 #[derive(Deserialize)]

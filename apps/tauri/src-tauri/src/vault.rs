@@ -175,6 +175,23 @@ pub async fn write_file(
         .await?)
 }
 
+/// Creates the file `name` (with its extension) in `folder` holding `text`,
+/// for a plugin's own kind of file; resolves to its path.
+#[tauri::command]
+pub async fn create_file(
+    open: tauri::State<'_, OpenVault>,
+    folder: String,
+    name: String,
+    text: String,
+) -> Result<String> {
+    let mut vault = open.0.lock().await;
+    let vault = vault.as_mut().ok_or_else(no_vault)?;
+    let path = vault
+        .create_file(&VaultPath::new(&folder)?, &name, text.as_bytes())
+        .await?;
+    Ok(path.as_str().to_owned())
+}
+
 /// Creates an empty note named `name` (without its extension) in `folder`,
 /// of the note type `document_type` or the vault's default; resolves to its
 /// path.

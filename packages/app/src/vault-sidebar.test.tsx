@@ -91,6 +91,7 @@ function fakeClient(): Client {
     },
     // This test never creates, renames, or reads properties or links.
     createNote: unused,
+    createFile: unused,
     createFolder: unused,
     rename: unused,
     moveTo: unused,
@@ -233,6 +234,7 @@ function moveFakeClient(
       return []
     },
     createNote: unused,
+    createFile: unused,
     createFolder: unused,
     rename: unused,
     createChildNote: unused,
@@ -381,6 +383,7 @@ function linkFakeClient(
       calls.applied.push(list)
     },
     createNote: unused,
+    createFile: unused,
     createFolder: unused,
     moveTo: unused,
     createChildNote: unused,

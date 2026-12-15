@@ -97,6 +97,7 @@ function fakeClient(): Client {
     async noteHeadings(path) {
       return headingIndex[path] ?? []
     },
+    createFile: unused,
     createFolder: unused,
     rename: unused,
     moveTo: unused,

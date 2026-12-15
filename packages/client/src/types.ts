@@ -29,6 +29,15 @@ export interface Client {
   writeFile(path: string, text: string): Promise<void>
 
   /**
+   * Creates the file `name` (with its extension) in `folder` ("" for the
+   * vault root) holding `text`, and resolves to its path: a plugin's own kind
+   * of file, such as a drawing. Fails like `createNote` (`InvalidName`,
+   * `AlreadyExists`, `NotFound`), and also for a name whose type is a note
+   * type: notes go through `createNote`.
+   */
+  createFile(folder: string, name: string, text: string): Promise<string>
+
+  /**
    * Creates an empty note named `name` (a note name, without its extension)
    * in `folder` ("" for the vault root) and resolves to its path. The note is
    * of the note type with id `documentType` (`typst`, `markdown`), or of the

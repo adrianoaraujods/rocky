@@ -112,6 +112,7 @@ function fakeClient(): Client {
       open[path] = ""
       return path
     },
+    createFile: unused,
     createFolder: unused,
     rename: unused,
     moveTo: unused,
