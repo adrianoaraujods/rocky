@@ -145,6 +145,25 @@ describe("plugin registry (ADR-0029)", () => {
     ])
   })
 
+  it("registers nothing from a trusted-worker plugin, even one listed as on", () => {
+    const worker = validatePluginManifest({
+      id: "worker",
+      name: "Worker",
+      version: "1.0.0",
+      apiVersion: 1,
+      platforms: ["desktop"],
+      tier: "trusted-worker",
+      permissions: [],
+      contributes: {
+        documentTypes: [],
+        commands: [{ id: "worker.go", title: "Go" }],
+      },
+    })
+    expect(
+      buildRegistry([core, worker], ["worker"]).commands.map((c) => c.id),
+    ).not.toContain("worker.go")
+  })
+
   it("names a command's shortcut for display", () => {
     expect(shortcutLabel("Mod+O")).toBe("Ctrl+O")
     expect(shortcutLabel("Mod+Shift+Alt+g")).toBe("Ctrl+Shift+Alt+G")
