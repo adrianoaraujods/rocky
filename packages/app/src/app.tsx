@@ -1017,7 +1017,11 @@ export function App({
       return [
         {
           id: command.id,
-          label: handler.title ?? command.title,
+          // A command that aliases a built-in one keeps its own title.
+          label:
+            command.runs === command.id
+              ? (handler.title ?? command.title)
+              : command.title,
           keywords: command.keywords,
           shortcut: command.shortcut,
           disabled: handler.disabled,
