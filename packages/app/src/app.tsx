@@ -5,6 +5,7 @@ import {
   type Heading,
   type Snippet,
   type TerminalHost,
+  type TreeNode,
   type VaultRef,
   type WebPageHost,
   type WorkspaceSettings,
@@ -61,6 +62,11 @@ import {
   tabTitle,
   toolTabId,
 } from "./layout.ts"
+import {
+  isInternetShortcut,
+  parseInternetShortcut,
+  serializeInternetShortcut,
+} from "./internet-shortcut.ts"
 import { noteLinkText } from "./link-text.ts"
 import {
   flattenFiles,
@@ -281,6 +287,10 @@ export function App({
   // their shortcuts work from the editor as well as from the app chrome.
   const [quickOpen, setQuickOpen] = useState<{
     notes?: QuickOpenNote[]
+  }>()
+  const [shortcut, setShortcut] = useState<{
+    url: string
+    folders?: CommandDialogEntry[]
   }>()
   const [commandsOpen, setCommandsOpen] = useState(false)
   // Extra-tool commands return focus to their new tab, not the old panel's
@@ -959,6 +969,7 @@ export function App({
       await flushLayout()
       restoreRun.current += 1
       layoutBaseline.current = undefined
+      setShortcut(undefined)
       setOpenVaultRef(undefined)
       setSettings(undefined)
       setSnippets([])
@@ -1079,12 +1090,93 @@ export function App({
     })
   }
 
+  function chooseShortcutFolder(url: string) {
+    if (!client) return
+    const request = { url }
+    setShortcut(request)
+    setNotice(undefined)
+    void client.tree().then(
+      (tree) => {
+        const folders: CommandDialogEntry[] = []
+        function addFolder(node: TreeNode) {
+          if (node.kind !== "folder") return
+          folders.push({ id: node.path, label: node.path || "Vault root" })
+          node.children.forEach(addFolder)
+        }
+        addFolder(tree)
+        setShortcut((current) =>
+          current === request ? { url, folders } : current,
+        )
+      },
+      (cause: unknown) => {
+        setShortcut((current) => (current === request ? undefined : current))
+        setNotice(`The vault folders could not be read: ${String(cause)}`)
+      },
+    )
+  }
+
+  async function saveShortcut(folder: string, url: string) {
+    setShortcut(undefined)
+    if (!client) return
+    const contents = serializeInternetShortcut(url)
+    if (!contents) return
+    const host = new URL(url).hostname
+      .replace(/[^a-z0-9.-]/gi, "_")
+      .slice(0, 120)
+    const stem = `Web page - ${host}`
+    try {
+      for (let attempt = 1; attempt <= 100; attempt++) {
+        const suffix = attempt === 1 ? "" : ` ${attempt}`
+        try {
+          await client.createFile(folder, `${stem}${suffix}.url`, contents)
+        } catch (cause) {
+          if (cause instanceof ClientError && cause.code === "AlreadyExists") {
+            continue
+          }
+          throw cause
+        }
+        await sidebarActions.current?.refreshTree()
+        return
+      }
+      setNotice("No available filename for the web shortcut")
+    } catch (cause) {
+      setNotice(`The web shortcut could not be saved: ${String(cause)}`)
+    }
+  }
+
+  /** Opens a vault shortcut from the tree, a path link or another tool. */
+  async function openShortcut(path: string, beside = false) {
+    if (!client) return
+    setCandidates(undefined)
+    setNotice(undefined)
+    try {
+      const bytes = await client.readFile(path)
+      const url = bytes && parseInternetShortcut(bytes)
+      if (!url) {
+        setNotice(`${path} does not contain a valid HTTP or HTTPS shortcut`)
+        return
+      }
+      if (webPagesOn) {
+        await flushSaves()
+        if (narrow) setDrawerEdge(undefined)
+        dispatch({ type: "openWebPage", url, beside })
+      } else if (openExternal) {
+        await openExternal(url)
+      } else {
+        window.open(url, "_blank", "noopener,noreferrer")
+      }
+    } catch (cause) {
+      setNotice(`${path} could not be opened: ${String(cause)}`)
+    }
+  }
+
   /**
    * Opens the note at vault path `path`, as a link to it was followed.
    * `beside` opens it in a panel beside the focused one (#66).
    */
   async function openPath(path: string, beside = false) {
     if (!client) return
+    if (isInternetShortcut(path)) return openShortcut(path, beside)
     const documentType = documentTypeAt(plugins, path, (id) =>
       pluginEnabled(settings?.enabledPlugins, id),
     )
@@ -1200,6 +1292,9 @@ export function App({
   const showToolPrefix = "show-tool:"
   const newToolPrefix = "new-tool-instance:"
 
+  const currentWebUrl =
+    focusedTab?.content.type === "web-page" ? focusedTab.content.url : undefined
+
   /**
    * How the built-in command `runs` shows in the palette: whether it is
    * disabled, a title that follows state, or hidden (the palette itself).
@@ -1237,6 +1332,10 @@ export function App({
         return { disabled: !client }
       case "open-web-page":
         return webPagesOn ? {} : undefined
+      case "save-web-page-shortcut":
+        return webPagesOn
+          ? { disabled: !openVaultRef || !currentWebUrl }
+          : undefined
       case "command-palette":
         return { hidden: true }
       case "back":
@@ -1341,6 +1440,9 @@ export function App({
       case "open-web-page":
         dispatch({ type: "openWebPage" })
         break
+      case "save-web-page-shortcut":
+        if (currentWebUrl) chooseShortcutFolder(currentWebUrl)
+        break
       case "insert-link": {
         const view = focusedView.current
         if (view) openLinkPicker(view, linkPickerHost)
@@ -1434,6 +1536,7 @@ export function App({
             pickVaultLabel={pickVaultLabel}
             offerBrowserVault={offerBrowserVault}
             onOpenNote={open}
+            onOpenInternetShortcut={openShortcut}
             onOpenPluginFile={(file, pluginId, documentType) =>
               void openPluginFile(file, pluginId, documentType)
             }
@@ -1828,6 +1931,17 @@ export function App({
                 setNotice(`The note could not be opened: ${String(cause)}`)
               })
             }}
+          />
+        )}
+        {shortcut && (
+          <CommandDialog
+            open
+            title="Save web page as shortcut"
+            inputLabel="Filter folders"
+            entries={shortcut.folders}
+            emptyMessage="No folders match"
+            onOpenChange={(next) => !next && setShortcut(undefined)}
+            onPick={(entry) => void saveShortcut(entry.id, shortcut.url)}
           />
         )}
         {commandsOpen && (

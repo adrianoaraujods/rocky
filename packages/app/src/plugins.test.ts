@@ -319,12 +319,13 @@ describe("the web page plugin's manifest (issue #101)", () => {
     expect(DEFAULT_ENABLED_PLUGINS).not.toContain("web-page")
   })
 
-  it("asks only to open links in the system browser, and contributes a command", () => {
+  it("declares the permissions and commands for opening and saving pages", () => {
     expect(manifest?.tier).toBe("declarative")
-    expect(manifest?.permissions).toEqual(["open-external"])
+    expect(manifest?.permissions).toEqual(["open-external", "vault:write"])
     expect(manifest?.contributes.documentTypes).toEqual([])
     expect(manifest?.contributes.commands?.map((c) => c.runs)).toEqual([
       "open-web-page",
+      "save-web-page-shortcut",
     ])
   })
 })

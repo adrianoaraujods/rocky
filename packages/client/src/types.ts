@@ -65,9 +65,9 @@ export interface Client {
   createFolder(folder: string, name: string): Promise<string>
 
   /**
-   * Renames the note or folder at `path` to `name` and resolves to its new
-   * path. A note's name is its filename without `.typ`, so its file is
-   * renamed. Fails like `createNote`, keeping the old name.
+   * Renames the note, folder or Internet Shortcut at `path` and resolves to
+   * its new path. Notes and shortcuts take a name without their extension.
+   * Fails like `createNote`, keeping the old name.
    */
   rename(path: string, name: string): Promise<string>
 

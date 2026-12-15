@@ -7,6 +7,7 @@ import {
 } from "@rocky/client"
 import { useCallback, useEffect, useState } from "react"
 
+import { isInternetShortcut } from "./internet-shortcut.ts"
 import {
   BUILT_IN_PLUGINS,
   documentTypeAt,
@@ -68,6 +69,7 @@ export function useVaultSidebar({
   initialVault,
   onVaultOpen,
   onOpenNote,
+  onOpenInternetShortcut,
   onOpenPluginFile,
   onBeforeRename,
   onRenamed,
@@ -390,6 +392,11 @@ export function useVaultSidebar({
 
   /** Opens a non-note file in its enabled plugin view or system application. */
   async function openFile(node: TreeNode) {
+    if (onOpenInternetShortcut && isInternetShortcut(node.path)) {
+      setError(undefined)
+      await onOpenInternetShortcut(node.path)
+      return
+    }
     const documentType = documentTypeAt(plugins, node.path, (id) =>
       pluginEnabled(vaultSettings?.enabledPlugins, id),
     )

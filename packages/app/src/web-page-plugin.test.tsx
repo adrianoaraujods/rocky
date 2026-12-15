@@ -336,3 +336,94 @@ describe("the web page plugin in the app (issue #101)", () => {
     })
   })
 })
+
+describe("saving and opening Internet Shortcuts (issue #102)", () => {
+  it("saves the current navigated address in the chosen folder and opens the new tree entry", async () => {
+    const client = fakeClient()
+    const files = new Map<string, string>()
+    client.tree = async () => ({
+      name: "",
+      path: "",
+      kind: "folder",
+      children: [
+        {
+          name: "Sites",
+          path: "Sites",
+          kind: "folder",
+          children: Array.from(files.keys(), (path) => ({
+            name: path.slice("Sites/".length),
+            path,
+            kind: "file",
+            children: [],
+          })),
+        },
+      ],
+    })
+    client.createFile = async (folder, name, text) => {
+      const path = `${folder}/${name}`
+      files.set(path, text)
+      return path
+    }
+    client.readFile = async (path) => new TextEncoder().encode(files.get(path))
+    const { host, opened } = fakeHost()
+    const user = renderApp(client, { host })
+    await openVault(user)
+
+    await runCommand(user, /Open web page/)
+    await user.type(
+      screen.getByRole("textbox", { name: "Address" }),
+      "example.com/start{Enter}",
+    )
+    await waitFor(() => expect(opened).toHaveLength(1))
+    const url = "https://example.com/docs?tab=api#start"
+    act(() =>
+      opened[0].options.onEvent({
+        type: "navigated",
+        url,
+        canGoBack: true,
+        canGoForward: false,
+      }),
+    )
+
+    await runCommand(user, /Save web page as shortcut/)
+    await user.click(await screen.findByRole("button", { name: "Sites" }))
+    const filename = "Web page - example.com.url"
+    await user.click(await screen.findByRole("button", { name: filename }))
+    expect(files.get(`Sites/${filename}`)).toBe(
+      `[InternetShortcut]\r\nURL=${url}\r\n`,
+    )
+    await waitFor(() => expect(opened).toHaveLength(2))
+    expect(opened[1].options.url).toBe(url)
+  })
+
+  it("opens an Android shortcut externally and rejects an unsafe URL", async () => {
+    const client = fakeClient()
+    client.tree = async () => ({
+      name: "",
+      path: "",
+      kind: "folder",
+      children: ["Valid.url", "Unsafe.URL"].map((path) => ({
+        name: path,
+        path,
+        kind: "file",
+        children: [],
+      })),
+    })
+    client.readFile = async (path) =>
+      new TextEncoder().encode(
+        `[InternetShortcut]\nURL=${path === "Valid.url" ? "https://example.com/" : "file:///local"}\n`,
+      )
+    const external: string[] = []
+    const user = renderApp(client, { platform: "android", external })
+    await openVault(user)
+    await user.click(screen.getByRole("button", { name: "Valid.url" }))
+    await waitFor(() => expect(external).toEqual(["https://example.com/"]))
+    await user.click(screen.getByRole("button", { name: "Unsafe.URL" }))
+    expect(
+      await screen.findByText(
+        /does not contain a valid HTTP or HTTPS shortcut/,
+      ),
+    ).toBeTruthy()
+    expect(external).toEqual(["https://example.com/"])
+  })
+})

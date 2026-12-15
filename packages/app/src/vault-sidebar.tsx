@@ -25,6 +25,7 @@ import {
 } from "lucide-react"
 import { type ReactNode, useState, type RefObject } from "react"
 
+import { isInternetShortcut } from "./internet-shortcut.ts"
 import type { OpenedPluginFile } from "./layout.ts"
 import {
   BUILT_IN_PLUGINS,
@@ -93,6 +94,7 @@ export type VaultSidebarProps = {
   offerBrowserVault?: boolean
   /** Opens a note, or closes the open one (undefined). */
   onOpenNote: (note: OpenedNote | undefined) => void
+  onOpenInternetShortcut?: (path: string) => Promise<void>
   /** Opens a file through its enabled plugin's document-type contribution. */
   onOpenPluginFile?: (
     file: OpenedPluginFile,
@@ -204,7 +206,13 @@ export function VaultSidebar(props: VaultSidebarProps) {
               : target.action
       }
       label={fieldLabel(target)}
-      initial={target.action === "rename" ? displayName(target.node) : ""}
+      initial={
+        target.action === "rename"
+          ? target.node.kind === "file"
+            ? target.node.name.slice(0, -4)
+            : displayName(target.node)
+          : ""
+      }
       onSubmit={(name) => submit(target, name)}
       onCancel={() => setDraft(undefined)}
     />
@@ -217,7 +225,9 @@ export function VaultSidebar(props: VaultSidebarProps) {
     )
   }
   const showFile = (node: TreeNode) =>
-    client.openFile !== undefined || contributedType(node) !== undefined
+    client.openFile !== undefined ||
+    contributedType(node) !== undefined ||
+    (!!props.onOpenInternetShortcut && isInternetShortcut(node.path))
   const rootFolder = vault ? folderAt(vault.tree, root) : undefined
   const treeNodes = root && !rootFolder ? [] : (rootFolder?.children ?? [])
 
@@ -492,7 +502,7 @@ function TreeList({
             draft.folder === node.path) ||
           (draft?.action === "child" && draft.parent === node.path)
         const rename =
-          node.kind === "file" ? null : (
+          node.kind === "file" && !isInternetShortcut(node.path) ? null : (
             <ActionButton
               label={`Rename ${name}`}
               onClick={() => onDraft({ action: "rename", node })}

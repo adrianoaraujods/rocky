@@ -264,8 +264,8 @@ pub async fn create_folder(
     Ok(path.as_str().to_owned())
 }
 
-/// Renames the note or folder at `path` to `name` (a note name, without
-/// `.typ`, for a note); resolves to its new path.
+/// Renames a note, folder or Internet Shortcut, returning its new path.
+/// Notes and shortcuts take a name without their extension.
 #[tauri::command]
 pub async fn rename(
     open: tauri::State<'_, OpenVault>,
