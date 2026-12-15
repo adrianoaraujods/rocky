@@ -765,7 +765,10 @@ async fn third_party_plugin_files_are_served_only_once_the_vault_allows_them() {
     let listed = server.call("listPlugins", json!({})).await;
     assert_eq!(listed.json(), json!([{ "id": "hello", "manifest": "{}" }]));
     let read = server
-        .call("readPluginFile", json!({ "id": "hello", "path": "index.html" }))
+        .call(
+            "readPluginFile",
+            json!({ "id": "hello", "path": "index.html" }),
+        )
         .await;
     assert_eq!(read.json(), json!("<p>hi</p>"));
     let escaped = server

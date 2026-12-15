@@ -14,8 +14,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Router, middleware};
 use rocky_core::{
-    ChildNote, FolderStorage, Heading, PluginFolder, ResolvedLink, SearchResult, Settings,
-    Snippet, TrashEntry, TreeNode, Vault, VaultPath,
+    ChildNote, FolderStorage, Heading, PluginFolder, ResolvedLink, SearchResult, Settings, Snippet,
+    TrashEntry, TreeNode, Vault, VaultPath,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;

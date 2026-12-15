@@ -11,7 +11,10 @@ fn storage(files: &[(&str, &str)]) -> MemoryStorage {
     MemoryStorage::with_files(files.iter().map(|(path, text)| (*path, text.as_bytes())))
 }
 
-const ALLOWED: (&str, &str) = (".rocky/settings.json", r#"{ "allowThirdPartyPlugins": true }"#);
+const ALLOWED: (&str, &str) = (
+    ".rocky/settings.json",
+    r#"{ "allowThirdPartyPlugins": true }"#,
+);
 
 async_test! {
     async fn a_vault_does_not_allow_third_party_plugins_by_default() {
