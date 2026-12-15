@@ -5,17 +5,29 @@ import {
   BUILT_IN_PLUGINS,
   CORE_PLUGIN_ID,
   DEFAULT_ENABLED_PLUGINS,
-  PLUGIN_API_VERSION,
   type PluginManifest,
+  type PluginPlatform,
+  pluginAvailability,
 } from "./plugins.ts"
 import { buildRegistry, type RegisteredSetting } from "./registry.ts"
+import type { InstalledPlugin } from "./third-party-plugins.ts"
 
 export type WorkspaceSettingsPanelProps = {
   client: Client
   /** The settings were saved; the tree may have changed with them. */
   onSaved?: (settings: WorkspaceSettings) => void
-  /** The plugins to list and whose settings to show; the built-in ones by default. */
+  /**
+   * The plugins to list and whose settings to show: the built-in ones by
+   * default, then the valid ones of the vault's `installedPlugins`.
+   */
   plugins?: readonly PluginManifest[]
+  /**
+   * The folders of the vault's `.rocky/plugins/` (ADR-0029), with the problem
+   * of each whose manifest is invalid. Empty until the vault allows them.
+   */
+  installedPlugins?: readonly InstalledPlugin[]
+  /** Where Rocky runs, which decides what a plugin can be turned on for. */
+  platform?: PluginPlatform
 }
 
 /**
@@ -28,6 +40,8 @@ export function WorkspaceSettingsPanel({
   client,
   onSaved,
   plugins = BUILT_IN_PLUGINS,
+  installedPlugins = [],
+  platform = "web",
 }: WorkspaceSettingsPanelProps) {
   const [settings, setSettings] = useState<WorkspaceSettings>()
   const [snippets, setSnippets] = useState<Snippet[]>([])
@@ -116,6 +130,8 @@ export function WorkspaceSettingsPanel({
       {settings && tab === "plugins" && (
         <PluginToggles
           plugins={plugins}
+          installed={installedPlugins}
+          platform={platform}
           settings={settings}
           onChange={(changed) => void save(changed)}
         />
@@ -124,61 +140,145 @@ export function WorkspaceSettingsPanel({
   )
 }
 
-/** Built-in plugins and the access each asks for, switched per vault. */
+/**
+ * The plugins of the vault, switched per vault, each with its tier and the
+ * access it asks for shown before it is turned on (ADR-0029). Rocky's own
+ * come first; the vault's third-party plugins follow once the vault allows
+ * them, as Obsidian's restricted mode does, and each starts off.
+ */
 function PluginToggles({
   plugins,
+  installed,
+  platform,
   settings,
   onChange,
 }: {
   plugins: readonly PluginManifest[]
+  installed: readonly InstalledPlugin[]
+  platform: PluginPlatform
   settings: WorkspaceSettings
   onChange: (settings: WorkspaceSettings) => void
 }) {
   const enabled = settings.enabledPlugins ?? [...DEFAULT_ENABLED_PLUGINS]
+  const allowed = settings.allowThirdPartyPlugins === true
+  const thirdParty = new Set(installed.map((plugin) => plugin.folder))
+  const row = (plugin: PluginManifest) => (
+    <PluginRow
+      key={plugin.id}
+      plugin={plugin}
+      platform={platform}
+      on={enabled.includes(plugin.id)}
+      onToggle={(on) =>
+        onChange({
+          ...settings,
+          enabledPlugins: on
+            ? [...enabled, plugin.id]
+            : enabled.filter((id) => id !== plugin.id),
+        })
+      }
+    />
+  )
   return (
-    <ul className="flex flex-col gap-3">
-      {plugins
-        .filter((plugin) => plugin.id !== CORE_PLUGIN_ID)
-        .map((plugin) => {
-          const on = enabled.includes(plugin.id)
-          const compatible = plugin.apiVersion === PLUGIN_API_VERSION
-          return (
-            <li
-              key={plugin.id}
-              className="flex items-start justify-between gap-4"
-            >
-              <div className="flex flex-col gap-1">
-                <span className="font-medium">{plugin.name}</span>
-                <span className="text-muted-foreground text-xs">
-                  Tier: {plugin.tier} · Permissions:{" "}
-                  {plugin.permissions.join(", ") || "none"}
-                </span>
-                {!compatible && (
-                  <span className="text-destructive text-xs">
-                    This plugin needs a different Rocky plugin API version.
-                  </span>
-                )}
-              </div>
-              <input
-                type="checkbox"
-                role="switch"
-                aria-label={plugin.name}
-                aria-checked={on}
-                checked={on}
-                disabled={!compatible}
-                onChange={(event) =>
-                  onChange({
-                    ...settings,
-                    enabledPlugins: event.target.checked
-                      ? [...enabled, plugin.id]
-                      : enabled.filter((id) => id !== plugin.id),
-                  })
-                }
-              />
-            </li>
+    <div className="flex flex-col gap-4">
+      <ul className="flex flex-col gap-3">
+        {plugins
+          .filter(
+            (plugin) =>
+              plugin.id !== CORE_PLUGIN_ID && !thirdParty.has(plugin.id),
           )
-        })}
-    </ul>
+          .map(row)}
+      </ul>
+      <fieldset className="flex flex-col gap-3 border-t pt-3">
+        <legend className="text-muted-foreground pb-1 text-xs">
+          Third-party plugins
+        </legend>
+        <label className="flex items-start justify-between gap-4">
+          <span className="flex flex-col gap-1">
+            <span className="font-medium">Allow third-party plugins</span>
+            <span className="text-muted-foreground text-xs">
+              Plugins in this vault's .rocky/plugins/ can add tools and run
+              code in a frame. Turn this on only for a vault you trust; each
+              plugin then starts off.
+            </span>
+          </span>
+          <input
+            type="checkbox"
+            role="switch"
+            aria-label="Allow third-party plugins"
+            checked={allowed}
+            aria-checked={allowed}
+            onChange={(event) =>
+              onChange({
+                ...settings,
+                allowThirdPartyPlugins: event.target.checked,
+              })
+            }
+          />
+        </label>
+        {allowed &&
+          (installed.length === 0 ? (
+            <p className="text-muted-foreground text-xs">
+              No plugins found. Copy a plugin's folder into .rocky/plugins/ in
+              this vault.
+            </p>
+          ) : (
+            <ul className="flex flex-col gap-3">
+              {installed.map((plugin) =>
+                plugin.manifest ? (
+                  row(plugin.manifest)
+                ) : (
+                  <li key={plugin.folder} className="flex flex-col gap-1">
+                    <span className="font-medium">{plugin.folder}</span>
+                    <span className="text-destructive text-xs">
+                      {plugin.error}
+                    </span>
+                  </li>
+                ),
+              )}
+            </ul>
+          ))}
+      </fieldset>
+    </div>
+  )
+}
+
+/** One plugin: what it is, what it may do, and a switch unless it can't run. */
+function PluginRow({
+  plugin,
+  platform,
+  on,
+  onToggle,
+}: {
+  plugin: PluginManifest
+  platform: PluginPlatform
+  on: boolean
+  onToggle: (on: boolean) => void
+}) {
+  const availability = pluginAvailability(plugin, platform)
+  return (
+    <li className="flex items-start justify-between gap-4">
+      <div className="flex flex-col gap-1">
+        <span className="font-medium">{plugin.name}</span>
+        <span className="text-muted-foreground text-xs">
+          Tier: {plugin.tier} · Permissions:{" "}
+          {plugin.permissions.join(", ") || "none"}
+        </span>
+        {!availability.ok && (
+          <span className="text-destructive text-xs">
+            {availability.reason}
+          </span>
+        )}
+      </div>
+      <input
+        type="checkbox"
+        role="switch"
+        aria-label={plugin.name}
+        aria-checked={on}
+        checked={on}
+        disabled={!availability.ok}
+        onChange={(event) => onToggle(event.target.checked)}
+      />
+    </li>
   )
 }
 
