@@ -46,7 +46,9 @@ export function useVaultSidebar({
   actionsRef,
   onSettingsChanged,
 }: VaultSidebarProps) {
-  const [vault, setVault] = useState<{ ref: VaultRef; tree: TreeNode }>(() =>
+  const [vault, setVault] = useState<
+    { ref: VaultRef; tree: TreeNode } | undefined
+  >(() =>
     initialVault
       ? {
           ref: initialVault,
@@ -135,7 +137,14 @@ export function useVaultSidebar({
   useEffect(() => {
     if (!initialVault) return
     let current = true
-    void refreshTree()
+    void client.tree().then(
+      (tree) => {
+        if (current) setVault((open) => open && { ...open, tree })
+      },
+      () => {
+        // The permanent instance reports tree errors; this one stays empty.
+      },
+    )
     void client.readSettings().then(
       (read) => {
         if (current) setVaultSettings(read)
@@ -147,7 +156,7 @@ export function useVaultSidebar({
     return () => {
       current = false
     }
-  }, [client, initialVault, refreshTree])
+  }, [client, initialVault])
 
   // The watcher's sweep (issue #60): when the vault's storage changes
   // outside Rocky, re-read the tree so added, changed and deleted entries

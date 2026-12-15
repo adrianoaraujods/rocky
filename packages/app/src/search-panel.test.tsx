@@ -136,7 +136,7 @@ async function runCommand(
 ) {
   await user.keyboard("{Control>}p{/Control}")
   const palette = await screen.findByRole("dialog", { name: "Command palette" })
-  await user.click(within(palette).getByRole("button", { name, exact: true }))
+  await user.click(within(palette).getByRole("button", { name }))
 }
 
 describe("the full-text search tool", () => {
@@ -201,7 +201,6 @@ describe("the full-text search tool", () => {
     const panel = screen.getByRole("region", { name: "Panel 2" })
     const tabs = within(panel).getAllByRole("tab", {
       name: "Search",
-      exact: true,
     })
     expect(tabs).toHaveLength(2)
 
@@ -230,12 +229,11 @@ describe("the full-text search tool", () => {
     await user.click(
       within(tabs[1].parentElement!).getByRole("button", {
         name: "Close Search",
-        exact: true,
       }),
     )
-    expect(
-      within(panel).getAllByRole("tab", { name: "Search", exact: true }),
-    ).toHaveLength(1)
+    expect(within(panel).getAllByRole("tab", { name: "Search" })).toHaveLength(
+      1,
+    )
     expect(within(rail()).getByRole("tab", { name: "Search" })).toBeTruthy()
   })
 })

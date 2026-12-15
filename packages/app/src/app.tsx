@@ -207,6 +207,7 @@ export function App({
 
   // Base UI closes the palette before React has rendered the new tool. Wait
   // for that commit, then focus its tab without restoring the old trigger.
+  // `layoutState` is a trigger, not read: the effect reruns on every commit.
   useEffect(() => {
     if (commandsOpen || !extraToolCommand.current) return
     extraToolCommand.current = false
@@ -215,6 +216,7 @@ export function App({
         '[data-focused="true"] [role="tab"][aria-selected="true"]',
       )
       ?.focus()
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies
   }, [commandsOpen, layoutState])
 
   // The focused note's path as it stands, for rendering: the sidebar's
@@ -1163,7 +1165,7 @@ export function App({
             inputLabel="Filter commands"
             entries={commandEntries}
             emptyMessage="No commands match"
-            finalFocus={() => (extraToolCommand.current ? false : true)}
+            finalFocus={() => !extraToolCommand.current}
             onOpenChange={setCommandsOpen}
             onPick={(entry) => runCommand(entry.id)}
           />

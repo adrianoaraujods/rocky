@@ -122,7 +122,7 @@ async function runCommand(
 ) {
   await user.keyboard("{Control>}p{/Control}")
   const palette = await screen.findByRole("dialog", { name: "Command palette" })
-  await user.click(within(palette).getByRole("button", { name, exact: true }))
+  await user.click(within(palette).getByRole("button", { name }))
 }
 
 /** The tree row of the entry at `path`. */
@@ -254,7 +254,6 @@ describe("extra file-tree instances", () => {
     const panel = screen.getByRole("region", { name: "Panel 1" })
     const tabs = within(panel).getAllByRole("tab", {
       name: "Files",
-      exact: true,
     })
     expect(tabs).toHaveLength(2)
 
@@ -263,7 +262,6 @@ describe("extra file-tree instances", () => {
     await user.click(
       await within(tree).findByRole("button", {
         name: "Root file tree at Work",
-        exact: true,
       }),
     )
     expect(within(tree).getByRole("button", { name: "Ideas" })).toBeTruthy()
@@ -274,7 +272,6 @@ describe("extra file-tree instances", () => {
     await user.click(
       within(tree).getByRole("button", {
         name: "Root file tree at Projects",
-        exact: true,
       }),
     )
     expect(within(tree).getByRole("button", { name: "Rocky" })).toBeTruthy()
