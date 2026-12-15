@@ -14,6 +14,8 @@ import { type ReactNode, type RefObject } from "react"
 
 import { CodeTab } from "./code-tab.tsx"
 import { ImageTab } from "./image-tab.tsx"
+import type { PdfLoader } from "./pdf-document.ts"
+import { PdfTab } from "./pdf-tab.tsx"
 import { MarkdownTab } from "./markdown-tab.tsx"
 import {
   type LayoutAction,
@@ -82,6 +84,8 @@ export type PanelViewProps = {
    * `sandboxed-ui` plugin's frame.
    */
   renderPluginFile?: (tab: Tab) => ReactNode
+  /** How the PDF tab opens a document; pdf.js in a Worker when omitted. */
+  pdfLoader?: PdfLoader
   /** The registered tools: they name the tool tabs and say which can have extras. */
   tools?: readonly ToolDefault[]
   /** Whether new notes open in this panel and keyboard input targets it. */
@@ -145,6 +149,7 @@ export function PanelView({
   renderTool,
   documentView,
   renderPluginFile,
+  pdfLoader,
   tools,
   focused,
   engine,
@@ -377,6 +382,14 @@ export function PanelView({
         ) : active?.content.type === "plugin-file" ? (
           pluginFileView(active.content, documentView) === "image" && client ? (
             <ImageTab file={active.content.file} readFile={client.readFile} />
+          ) : pluginFileView(active.content, documentView) === "pdf" &&
+            client ? (
+            <PdfTab
+              key={active.id}
+              file={active.content.file}
+              readFile={client.readFile}
+              load={pdfLoader}
+            />
           ) : active.content.pluginId === "markdown" &&
             active.content.documentType === "markdown" &&
             client ? (

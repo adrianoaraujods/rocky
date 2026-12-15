@@ -22,7 +22,7 @@ export const PROFILES: readonly Profile[] = [
     id: "writing",
     name: "Writing",
     description:
-      "Typst notes, with images and code files. Turn on more in the workspace settings.",
+      "Typst notes, with images, code files and PDFs. Turn on more in the workspace settings.",
     settings: {
       defaultNoteType: "typst",
       enabledPlugins: [...DEFAULT_ENABLED_PLUGINS],

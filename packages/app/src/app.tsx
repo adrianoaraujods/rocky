@@ -81,6 +81,7 @@ import {
   pluginAvailability,
   pluginEnabled,
 } from "./plugins.ts"
+import type { PdfLoader } from "./pdf-document.ts"
 import { BUILT_IN_FRAME_PAGES, type FramePages } from "./built-in-frames.ts"
 import { PluginFrame } from "./plugin-frame.tsx"
 import { buildRegistry } from "./registry.ts"
@@ -149,6 +150,11 @@ export type AppProps = {
    */
   openExternal?: (url: string) => Promise<void> | void
   /**
+   * Opens a PDF for the PDF plugin's tab. pdf.js in a Web Worker by default;
+   * tests give a fake, as jsdom has neither a canvas nor a Worker.
+   */
+  pdfLoader?: PdfLoader
+  /**
    * The pages of the built-in `sandboxed-ui` plugins, which ship inside the
    * app and have no folder in the vault. The built-in ones by default.
    */
@@ -195,6 +201,7 @@ export function App({
   plugins: builtInPlugins = BUILT_IN_PLUGINS,
   platform = "web",
   openExternal,
+  pdfLoader,
   framePages = BUILT_IN_FRAME_PAGES,
 }: AppProps) {
   const { theme, toggleTheme } = useTheme(initialTheme)
@@ -1363,6 +1370,7 @@ export function App({
         edge={edge}
         renderTool={renderTool}
         renderPluginFile={renderPluginFile}
+        pdfLoader={pdfLoader}
         documentView={(pluginId, documentType) =>
           plugins
             .find((plugin) => plugin.id === pluginId)
