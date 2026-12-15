@@ -696,5 +696,9 @@ mod tests {
             }),
             "DuplicateName"
         );
+        assert_eq!(
+            code(Error::UnknownNoteType("markdown".into())),
+            "UnknownNoteType"
+        );
     }
 }
