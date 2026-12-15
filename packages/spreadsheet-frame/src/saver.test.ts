@@ -1,0 +1,106 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+
+import { createSaver } from "./saver.ts"
+
+beforeEach(() => {
+  vi.useFakeTimers()
+})
+afterEach(() => {
+  vi.useRealTimers()
+})
+
+type Doc = { text: string }
+const key = (doc: Doc) => doc.text
+
+describe("the saver", () => {
+  it("takes the first document as the file as loaded and never writes it", async () => {
+    const write = vi.fn<(doc: Doc) => Promise<void>>(async () => {})
+    const saver = createSaver({ key, write, delayMs: 300 })
+    saver.change({ text: "loaded" })
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(write).not.toHaveBeenCalled()
+  })
+
+  it("saves the last document once changes stop for the delay", async () => {
+    const write = vi.fn<(doc: Doc) => Promise<void>>(async () => {})
+    const saver = createSaver({ key, write, delayMs: 300 })
+    saver.change({ text: "loaded" })
+    saver.change({ text: "one" })
+    await vi.advanceTimersByTimeAsync(200)
+    saver.change({ text: "two" })
+    await vi.advanceTimersByTimeAsync(200)
+    expect(write).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(write).toHaveBeenCalledTimes(1)
+    expect(write).toHaveBeenCalledWith({ text: "two" })
+  })
+
+  it("skips a change that leaves the document as it was saved", async () => {
+    const write = vi.fn<(doc: Doc) => Promise<void>>(async () => {})
+    const saver = createSaver({ key, write, delayMs: 300 })
+    saver.change({ text: "loaded" })
+    saver.change({ text: "loaded" })
+    await vi.advanceTimersByTimeAsync(300)
+    expect(write).not.toHaveBeenCalled()
+    saver.change({ text: "one" })
+    await vi.advanceTimersByTimeAsync(300)
+    saver.change({ text: "one" })
+    await vi.advanceTimersByTimeAsync(300)
+    expect(write).toHaveBeenCalledTimes(1)
+  })
+
+  it("flush saves what is waiting without the delay", async () => {
+    const write = vi.fn<(doc: Doc) => Promise<void>>(async () => {})
+    const saver = createSaver({ key, write, delayMs: 300 })
+    saver.change({ text: "loaded" })
+    saver.change({ text: "one" })
+    await saver.flush()
+    expect(write).toHaveBeenCalledWith({ text: "one" })
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(write).toHaveBeenCalledTimes(1)
+  })
+
+  it("reports a failed save and tries the same document with the next change", async () => {
+    const write = vi
+      .fn<(doc: Doc) => Promise<void>>()
+      .mockRejectedValueOnce(new Error("disk full"))
+      .mockResolvedValue(undefined)
+    const errors: (Error | undefined)[] = []
+    const saver = createSaver({
+      key,
+      write,
+      delayMs: 100,
+      onError: (error) => errors.push(error),
+    })
+    saver.change({ text: "loaded" })
+    saver.change({ text: "one" })
+    await vi.advanceTimersByTimeAsync(100)
+    expect(errors.map((error) => error?.message)).toEqual(["disk full"])
+    saver.change({ text: "one" })
+    await vi.advanceTimersByTimeAsync(100)
+    expect(write).toHaveBeenCalledTimes(2)
+    expect(errors.at(-1)).toBeUndefined()
+  })
+
+  it("never lets an older save land after a newer one", async () => {
+    const order: string[] = []
+    let finish: (() => void) | undefined
+    const slow = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    const write = vi.fn<(doc: Doc) => Promise<void>>(async (doc) => {
+      if (doc.text === "one") await slow
+      order.push(doc.text)
+    })
+    const saver = createSaver({ key, write, delayMs: 100 })
+    saver.change({ text: "loaded" })
+    saver.change({ text: "one" })
+    await vi.advanceTimersByTimeAsync(100)
+    saver.change({ text: "two" })
+    await vi.advanceTimersByTimeAsync(100)
+    expect(order).toEqual([])
+    finish?.()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(order).toEqual(["one", "two"])
+  })
+})
