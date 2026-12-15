@@ -15,13 +15,16 @@ const serverPassword = process.env.ROCKY_E2E_PASSWORD ?? "rocky-e2e-only"
 /** Puts files into the vault the app opens, as another tool would. */
 export async function seedBrowserVault(
   page: Page,
-  files: Record<string, string>,
+  files: Record<string, string | number[]>,
 ): Promise<void> {
   if (serverVault) {
     for (const [path, text] of Object.entries(files)) {
       const file = join(serverVault, path)
       mkdirSync(dirname(file), { recursive: true })
-      writeFileSync(file, text)
+      writeFileSync(
+        file,
+        typeof text === "string" ? text : Uint8Array.from(text),
+      )
     }
     return
   }
@@ -37,7 +40,9 @@ export async function seedBrowserVault(
         folder = await folder.getDirectoryHandle(part, { create: true })
       const file = await folder.getFileHandle(name, { create: true })
       const writable = await file.createWritable()
-      await writable.write(text)
+      await writable.write(
+        typeof text === "string" ? text : Uint8Array.from(text),
+      )
       await writable.close()
     }
   }, files)

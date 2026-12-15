@@ -122,7 +122,12 @@ export type PanelViewProps = {
    * when the click held Ctrl (Cmd on macOS), asking for a panel beside this
    * one (#66).
    */
-  onFollowLink: (target: string, chip: Element, beside: boolean) => void
+  onFollowLink: (
+    target: string,
+    chip: Element,
+    beside: boolean,
+    sourcePath?: string,
+  ) => void
   /** Opens an `http(s)` link clicked in a note (issue #101); true when taken. */
   onOpenWebLink?: (url: string, system: boolean) => boolean
   /** The empty panel's "New note" shortcut. */
@@ -415,6 +420,8 @@ export function PanelView({
               file={active.content.file}
               revision={active.content.revision}
               saveRef={saveSlot}
+              onFollowLink={onFollowLink}
+              onOpenWebLink={onOpenWebLink}
               linkPicker={linkPicker}
               onView={onView}
               onSaved={(path, text) => onFileSaved?.(path, text, false)}

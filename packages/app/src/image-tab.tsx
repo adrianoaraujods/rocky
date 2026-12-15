@@ -9,6 +9,13 @@ const MIME_TYPES: Record<string, string> = {
   ".gif": "image/gif",
   ".webp": "image/webp",
   ".svg": "image/svg+xml",
+  ".avif": "image/avif",
+  ".bmp": "image/bmp",
+  ".ico": "image/x-icon",
+}
+
+export function imageMimeType(path: string): string | undefined {
+  return MIME_TYPES[path.slice(path.lastIndexOf(".")).toLowerCase()]
 }
 
 /** An image from the vault, read through the same client on every platform. */
@@ -38,11 +45,8 @@ export function ImageTab({
           })
           return
         }
-        const extension = file.path
-          .slice(file.path.lastIndexOf("."))
-          .toLowerCase()
         const blob = new Blob([new Uint8Array(bytes)], {
-          type: MIME_TYPES[extension] ?? "application/octet-stream",
+          type: imageMimeType(file.path) ?? "application/octet-stream",
         })
         objectUrl = URL.createObjectURL(blob)
         setResult({ path: file.path, url: objectUrl })
