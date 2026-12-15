@@ -889,63 +889,132 @@ export function App({
   // this is where Rocky's built-in actions are, by the name a manifest uses.
   // Commands that need an open vault or a navigation destination stay visible
   // but disabled, so the palette is a stable inventory of what Rocky can do.
-  type CommandHandler = {
-    run: () => void
-    disabled?: boolean
-    /** Replaces the manifest's title, for commands whose name follows state. */
-    title?: string
-    /** Not listed in the palette (it is how the palette itself opens). */
-    hidden?: boolean
+  const showToolPrefix = "show-tool:"
+  const newToolPrefix = "new-tool-instance:"
+
+  /**
+   * How the built-in command `runs` shows in the palette: whether it is
+   * disabled, a title that follows state, or hidden (the palette itself).
+   * Undefined for a command this version of Rocky cannot run.
+   */
+  function commandState(
+    runs: string,
+  ): { disabled?: boolean; title?: string; hidden?: boolean } | undefined {
+    if (runs.startsWith(showToolPrefix) || runs.startsWith(newToolPrefix)) {
+      return { disabled: !client }
+    }
+    switch (runs) {
+      case "quick-open":
+      case "new-note":
+      case "new-folder":
+      case "insert-link":
+      case "workspace-settings":
+      case "trash":
+      case "switch-vault":
+        return { disabled: !client }
+      case "command-palette":
+        return { hidden: true }
+      case "back":
+        return { disabled: trail.at < 1 }
+      case "forward":
+        return { disabled: trail.at >= trail.notes.length - 1 }
+      case "split-panel":
+        return {}
+      case "close-tab":
+        return { disabled: !focusedPanel?.activeTabId }
+      case "open-as-source":
+        return { disabled: !client || sourceTarget === undefined }
+      case "toggle-sidebar":
+        return {
+          title: sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar",
+          disabled: !client,
+        }
+      case "export-vault":
+        return { disabled: !client?.exportVault }
+      case "toggle-theme":
+        return { title: `Switch to ${nextTheme} theme` }
+      default:
+        return undefined
+    }
   }
-  const handlers: Record<string, CommandHandler> = {
-    "quick-open": { run: showQuickOpen, disabled: !client },
-    "command-palette": { run: showCommands, hidden: true },
-    "new-note": {
-      run: () => {
+
+  const commandEntries: CommandDialogEntry[] = registry.commands.flatMap(
+    (command) => {
+      const state = commandState(command.runs)
+      if (!state || state.hidden) return []
+      return [
+        {
+          id: command.id,
+          // A command that aliases a built-in one keeps its own title.
+          label:
+            command.runs === command.id
+              ? (state.title ?? command.title)
+              : command.title,
+          keywords: command.keywords,
+          shortcut: command.shortcut,
+          disabled: state.disabled,
+        },
+      ]
+    },
+  )
+
+  /** Runs a built-in command, closing the palette before opening its destination. */
+  function runCommand(runs: string) {
+    extraToolCommand.current = runs.startsWith(newToolPrefix)
+    setCommandsOpen(false)
+    const state = commandState(runs)
+    if (!state || state.disabled) return
+    if (runs.startsWith(showToolPrefix)) {
+      showTool(runs.slice(showToolPrefix.length))
+      return
+    }
+    if (runs.startsWith(newToolPrefix)) {
+      dispatch({
+        type: "openExtraTool",
+        toolId: runs.slice(newToolPrefix.length),
+      })
+      return
+    }
+    switch (runs) {
+      case "quick-open":
+        showQuickOpen()
+        break
+      case "command-palette":
+        showCommands()
+        break
+      case "new-note":
         showTool("files")
         sidebarActions.current?.newNote()
-      },
-      disabled: !client,
-    },
-    "new-folder": {
-      run: () => {
+        break
+      case "new-folder":
         showTool("files")
         sidebarActions.current?.newFolder()
-      },
-      disabled: !client,
-    },
-    "insert-link": {
-      run: () => {
+        break
+      case "insert-link": {
         const view = focusedView.current
         if (view) openLinkPicker(view, linkPickerHost)
-      },
-      disabled: !client,
-    },
-    back: { run: () => void go(-1), disabled: trail.at < 1 },
-    forward: {
-      run: () => void go(1),
-      disabled: trail.at >= trail.notes.length - 1,
-    },
-    "split-panel": { run: () => dispatch({ type: "splitPanel" }) },
-    "close-tab": {
-      run: () => {
+        break
+      }
+      case "back":
+        void go(-1)
+        break
+      case "forward":
+        void go(1)
+        break
+      case "split-panel":
+        dispatch({ type: "splitPanel" })
+        break
+      case "close-tab":
         if (focusedPanel?.activeTabId) {
           dispatch({ type: "closeTab", tabId: focusedPanel.activeTabId })
         }
-      },
-      disabled: !focusedPanel?.activeTabId,
-    },
-    "open-as-source": {
-      run: () => {
+        break
+      case "open-as-source":
         if (sourceTarget) {
           void openPluginFile(sourceTarget, "code", "code", false, true)
         }
-      },
-      disabled: !client || sourceTarget === undefined,
-    },
-    "toggle-sidebar": {
-      title: sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar",
-      run: () => {
+        break
+      case "toggle-sidebar":
         if (narrow) {
           setDrawerEdge((currentEdge) =>
             currentEdge === "left" ? undefined : "left",
@@ -956,86 +1025,25 @@ export function App({
             collapsed: !sidebarCollapsed,
           })
         }
-      },
-      disabled: !client,
-    },
-    "workspace-settings": {
-      run: () => {
+        break
+      case "workspace-settings":
         setDrawerEdge(undefined)
         sidebarActions.current?.showSettings()
-      },
-      disabled: !client,
-    },
-    trash: {
-      run: () => {
+        break
+      case "trash":
         setDrawerEdge(undefined)
         sidebarActions.current?.showTrash()
-      },
-      disabled: !client,
-    },
-    "export-vault": {
-      run: () => sidebarActions.current?.exportVault?.(),
-      disabled: !client?.exportVault,
-    },
-    "switch-vault": {
-      run: () => sidebarActions.current?.switchVault(),
-      disabled: !client,
-    },
-    "toggle-theme": {
-      title: `Switch to ${nextTheme} theme`,
-      run: toggleTheme,
-    },
-  }
-
-  /** The handler of the built-in command `runs`; tools get theirs from the registry. */
-  function handlerFor(runs: string): CommandHandler | undefined {
-    const showPrefix = "show-tool:"
-    const newPrefix = "new-tool-instance:"
-    if (runs.startsWith(showPrefix)) {
-      return {
-        run: () => showTool(runs.slice(showPrefix.length)),
-        disabled: !client,
-      }
+        break
+      case "export-vault":
+        sidebarActions.current?.exportVault?.()
+        break
+      case "switch-vault":
+        sidebarActions.current?.switchVault()
+        break
+      case "toggle-theme":
+        toggleTheme()
+        break
     }
-    if (runs.startsWith(newPrefix)) {
-      return {
-        run: () =>
-          dispatch({
-            type: "openExtraTool",
-            toolId: runs.slice(newPrefix.length),
-          }),
-        disabled: !client,
-      }
-    }
-    return Object.hasOwn(handlers, runs) ? handlers[runs] : undefined
-  }
-
-  const commandEntries: CommandDialogEntry[] = registry.commands.flatMap(
-    (command) => {
-      const handler = handlerFor(command.runs)
-      if (!handler || handler.hidden) return []
-      return [
-        {
-          id: command.id,
-          // A command that aliases a built-in one keeps its own title.
-          label:
-            command.runs === command.id
-              ? (handler.title ?? command.title)
-              : command.title,
-          keywords: command.keywords,
-          shortcut: command.shortcut,
-          disabled: handler.disabled,
-        },
-      ]
-    },
-  )
-
-  /** Runs a built-in command, closing the palette before opening its destination. */
-  function runCommand(runs: string) {
-    extraToolCommand.current = runs.startsWith("new-tool-instance:")
-    setCommandsOpen(false)
-    const handler = handlerFor(runs)
-    if (handler && !handler.disabled) handler.run()
   }
 
   const snippetStyleKey = snippets
