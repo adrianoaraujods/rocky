@@ -12,14 +12,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { PluginPlatform } from "./plugins.ts"
 import { FakeFitAddon, FakeTerminal } from "./test-xterm.ts"
 
-vi.mock("@xterm/xterm", async () => {
-  const { FakeTerminal } = await import("./test-xterm.ts")
-  return { Terminal: FakeTerminal }
-})
-vi.mock("@xterm/addon-fit", async () => {
-  const { FakeFitAddon } = await import("./test-xterm.ts")
-  return { FitAddon: FakeFitAddon }
-})
+vi.mock("@xterm/xterm", async () => ({
+  Terminal: (await import("./test-xterm.ts")).FakeTerminal,
+}))
+vi.mock("@xterm/addon-fit", async () => ({
+  FitAddon: (await import("./test-xterm.ts")).FakeFitAddon,
+}))
 
 const { App } = await import("./index.ts")
 
@@ -284,45 +282,39 @@ describe("terminal tabs in the app (issue #99)", () => {
   })
 
   describe("where terminals are not offered", () => {
-    async function paletteHasNoTerminal(options: Options) {
+    const cases: [string, () => Options][] = [
+      ["on the web", () => ({ platform: "web", host: fakeHost().host })],
+      ["on Android", () => ({ platform: "android", host: fakeHost().host })],
+      ["without a shell behind the app", () => ({ platform: "desktop" })],
+      [
+        "in a vault from a self-hosted server",
+        () => ({
+          host: fakeHost().host,
+          vault: { kind: "server", name: "Notes" },
+        }),
+      ],
+      [
+        "while the Terminal plugin is off",
+        () => ({
+          host: fakeHost().host,
+          client: fakeClient({
+            ...settings,
+            enabledPlugins: ["image", "code"],
+          }),
+        }),
+      ],
+    ]
+
+    it.each(cases)("no command %s", async (_name, options) => {
       const user = userEvent.setup()
-      renderApp(options)
+      renderApp(options())
       await openVault(user)
       await user.keyboard("{Control>}p{/Control}")
       await screen.findByRole("button", { name: /Quick open/ })
       expect(screen.queryByRole("button", { name: /New terminal/ })).toBeNull()
-    }
-
-    it("not on the web", async () => {
-      await paletteHasNoTerminal({ platform: "web", host: fakeHost().host })
     })
 
-    it("not on Android", async () => {
-      await paletteHasNoTerminal({
-        platform: "android",
-        host: fakeHost().host,
-      })
-    })
-
-    it("not without a shell behind the app", async () => {
-      await paletteHasNoTerminal({ platform: "desktop" })
-    })
-
-    it("not in a vault from a self-hosted server", async () => {
-      await paletteHasNoTerminal({
-        host: fakeHost().host,
-        vault: { kind: "server", name: "Notes" },
-      })
-    })
-
-    it("not while the Terminal plugin is off", async () => {
-      await paletteHasNoTerminal({
-        host: fakeHost().host,
-        client: fakeClient({ ...settings, enabledPlugins: ["image", "code"] }),
-      })
-    })
-
-    it("and its shortcut does nothing there", async () => {
+    it("and its shortcut does nothing on a server's vault", async () => {
       const { host, shells } = fakeHost()
       const user = userEvent.setup()
       renderApp({ host, vault: { kind: "server", name: "Notes" } })

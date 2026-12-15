@@ -35,7 +35,13 @@ describe("profiles", () => {
   it("developing with agents turns Markdown notes and terminals on and makes them the default", () => {
     const applied = applyProfile(settings, profile("agents"))
     expect(applied.defaultNoteType).toBe("markdown")
-    expect(applied.enabledPlugins).toEqual(["image", "code", "pdf", "markdown", "terminal"])
+    expect(applied.enabledPlugins).toEqual([
+      "image",
+      "code",
+      "pdf",
+      "markdown",
+      "terminal",
+    ])
   })
 
   it("only writes the default note type and the enabled plugins", () => {

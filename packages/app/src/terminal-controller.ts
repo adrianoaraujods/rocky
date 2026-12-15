@@ -145,7 +145,9 @@ export function createTerminalController({
       ended = true
       const message = error instanceof Error ? error.message : String(error)
       if (!disposed) {
-        terminal.write(`\r\n\x1b[31mCould not start a shell: ${message}\x1b[0m\r\n`)
+        terminal.write(
+          `\r\n\x1b[31mCould not start a shell: ${message}\x1b[0m\r\n`,
+        )
       }
     }
   }

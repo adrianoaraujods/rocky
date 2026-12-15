@@ -9,8 +9,8 @@ import { createTauriTerminals, type TerminalEventChannel } from "./tauri.ts"
 
 function setup(openResult: unknown = 7) {
   const channel: TerminalEventChannel = { onmessage: () => {} }
-  const invoke = vi.fn(async (command: string) =>
-    command === "terminal_open" ? openResult : undefined,
+  const invoke = vi.fn<(command: string) => Promise<unknown>>(
+    async (command) => (command === "terminal_open" ? openResult : undefined),
   )
   const terminals = createTauriTerminals(invoke as never, () => channel)
   return { channel, invoke, terminals }
@@ -50,8 +50,8 @@ describe("createTauriTerminals", () => {
 
   it("passes output bytes and the exit code on", async () => {
     const { channel, terminals } = setup()
-    const onData = vi.fn()
-    const onExit = vi.fn()
+    const onData = vi.fn<(bytes: Uint8Array) => void>()
+    const onExit = vi.fn<(code: number | null) => void>()
     await terminals.open({ cols: 80, rows: 24, onData, onExit })
     channel.onmessage(new Uint8Array([104, 105]).buffer)
     expect(onData).toHaveBeenCalledWith(new Uint8Array([104, 105]))
@@ -63,8 +63,8 @@ describe("createTauriTerminals", () => {
 
   it("hears output that arrives before the open call resolves", async () => {
     const channel: TerminalEventChannel = { onmessage: () => {} }
-    const onData = vi.fn()
-    const invoke = vi.fn(async () => {
+    const onData = vi.fn<(bytes: Uint8Array) => void>()
+    const invoke = vi.fn<() => Promise<unknown>>(async () => {
       channel.onmessage(new Uint8Array([36, 32]).buffer)
       return 1
     })
@@ -98,7 +98,7 @@ describe("createTauriTerminals", () => {
 
   it("reports a shell that would not start as a client error", async () => {
     const channel: TerminalEventChannel = { onmessage: () => {} }
-    const invoke = vi.fn(async () => {
+    const invoke = vi.fn<() => Promise<unknown>>(async () => {
       throw "could not start /bin/zsh"
     })
     const terminals = createTauriTerminals(invoke as never, () => channel)

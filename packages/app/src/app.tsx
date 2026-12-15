@@ -358,7 +358,8 @@ export function App({
         !current.includes(plugin)
       ) {
         dispatch({ type: "closePluginTabs", pluginId: plugin.id })
-        if (plugin.id === TERMINAL_PLUGIN_ID) dispatch({ type: "closeTerminals" })
+        if (plugin.id === TERMINAL_PLUGIN_ID)
+          dispatch({ type: "closeTerminals" })
       }
     }
   }

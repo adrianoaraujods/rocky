@@ -171,6 +171,7 @@ export function createTauriTerminals(
     async open({ cwd = "", cols, rows, onData, onExit }) {
       const events = createChannel()
       // Set before the call: the shell's first output can beat its reply.
+      // oxlint-disable-next-line unicorn/prefer-add-event-listener
       events.onmessage = (message) => {
         if (message instanceof ArrayBuffer) onData(new Uint8Array(message))
         else onExit(message.exit)
@@ -183,7 +184,8 @@ export function createTauriTerminals(
       })
       return {
         write: (data) => call("terminal_write", { id, data }),
-        resize: (cols, rows) => call("terminal_resize", { id, cols, rows }),
+        resize: (width, height) =>
+          call("terminal_resize", { id, cols: width, rows: height }),
         close: () => call("terminal_close", { id }),
       }
     },

@@ -7,14 +7,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { FakeFitAddon, FakeTerminal } from "./test-xterm.ts"
 
-vi.mock("@xterm/xterm", async () => {
-  const { FakeTerminal } = await import("./test-xterm.ts")
-  return { Terminal: FakeTerminal }
-})
-vi.mock("@xterm/addon-fit", async () => {
-  const { FakeFitAddon } = await import("./test-xterm.ts")
-  return { FitAddon: FakeFitAddon }
-})
+vi.mock("@xterm/xterm", async () => ({
+  Terminal: (await import("./test-xterm.ts")).FakeTerminal,
+}))
+vi.mock("@xterm/addon-fit", async () => ({
+  FitAddon: (await import("./test-xterm.ts")).FakeFitAddon,
+}))
 
 const { createTerminalController } = await import("./terminal-controller.ts")
 
@@ -66,6 +64,10 @@ function fakeHost() {
       release?.()
     },
   }
+}
+
+function key(init: KeyboardEventInit): KeyboardEvent {
+  return new KeyboardEvent("keydown", { cancelable: true, ...init })
 }
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
@@ -225,12 +227,8 @@ describe("a terminal controller (issue #99)", () => {
   })
 
   describe("copy and paste", () => {
-    function key(init: KeyboardEventInit): KeyboardEvent {
-      return new KeyboardEvent("keydown", { cancelable: true, ...init })
-    }
-
     it("copies the selection with Ctrl+Shift+C and keeps the key from the shell", async () => {
-      const writeText = vi.fn(async () => {})
+      const writeText = vi.fn<(text: string) => Promise<void>>(async () => {})
       vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } })
       const { host } = fakeHost()
       createTerminalController({ host, cwd: "", theme: "dark" })

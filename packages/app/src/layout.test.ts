@@ -999,12 +999,12 @@ describe("layout state", () => {
   })
 })
 
-describe("terminal tabs (issue #99)", () => {
-  const terminalTabs = (state: LayoutState) =>
-    layoutPanels(state).flatMap((panel) =>
-      panel.tabs.filter((tab) => tab.content.type === "terminal"),
-    )
+const terminalTabs = (state: LayoutState) =>
+  layoutPanels(state).flatMap((panel) =>
+    panel.tabs.filter((tab) => tab.content.type === "terminal"),
+  )
 
+describe("terminal tabs (issue #99)", () => {
   it("opens a terminal tab in the focused panel, replacing the sample", () => {
     const state = layout(initialLayout(), { type: "openTerminal" })
     const [tab] = terminalTabs(state)
