@@ -1,3 +1,4 @@
+import { selectedFrameClient } from "./selected-frame-client.ts"
 import { BookmarksPanel } from "./bookmarks-panel.tsx"
 import { EditorView } from "@codemirror/view"
 import {
@@ -45,7 +46,6 @@ import { BacklinksPanel } from "./backlinks-panel.tsx"
 import { CodeTab } from "./code-tab.tsx"
 import { ImageTab } from "./image-tab.tsx"
 import { PdfTab } from "./pdf-tab.tsx"
-import { documentTypeAt } from "./plugins.ts"
 import { CommandDialog, type CommandDialogEntry } from "./command-dialog.tsx"
 import { openDependents } from "./dependents.ts"
 import { TocPanel } from "./toc-panel.tsx"
@@ -1024,7 +1024,8 @@ export function App({
     const focusedFile =
       focusedTab?.content.type === "note" && focusedTab.id !== SAMPLE_TAB_ID
         ? focusedTab.content.note.path
-        : focusedTab?.content.type === "plugin-file" && !focusedTab.content.file.outside
+        : focusedTab?.content.type === "plugin-file" &&
+            !focusedTab.content.file.outside
           ? focusedTab.content.file.path
           : undefined
     const folder = focusedFile?.includes("/")
@@ -1429,12 +1430,23 @@ export function App({
           const type = documentTypeAt(plugins, file.name, (id) =>
             pluginEnabled(settings?.enabledPlugins, id),
           )
-          if (!type || !["code", "markdown", "image", "pdf"].includes(type.view)) {
+          if (
+            !type ||
+            !["code", "markdown", "image", "pdf", FRAME_VIEW].includes(
+              type.view,
+            )
+          ) {
             await selectedFiles.open(file.id)
             return
           }
-          await openPluginFile({ path: file.id, name: file.name, outside: true }, type.pluginId, type.id)
-        })().catch((cause) => setNotice(`File could not be opened: ${String(cause)}`))
+          await openPluginFile(
+            { path: file.id, name: file.name, outside: true },
+            type.pluginId,
+            type.id,
+          )
+        })().catch((cause) =>
+          setNotice(`File could not be opened: ${String(cause)}`),
+        )
         break
       case "quick-open":
         showQuickOpen()
@@ -1653,20 +1665,47 @@ export function App({
     const { pluginId, documentType, file } = tab.content
     if (file.outside && selectedFiles) {
       const view = plugins
-        .find((p) => p.id === pluginId)?.contributes.documentTypes.find(
-          (t) => t.id === documentType,
-        )?.view
+        .find((p) => p.id === pluginId)
+        ?.contributes.documentTypes.find((t) => t.id === documentType)?.view
       if (view === "image")
-        return <ImageTab key={tab.id} file={file} readFile={selectedFiles.read} />
+        return (
+          <ImageTab key={tab.id} file={file} readFile={selectedFiles.read} />
+        )
       if (view === "pdf")
-        return <PdfTab key={tab.id} file={file} readFile={selectedFiles.read} load={pdfLoader} />
+        return (
+          <PdfTab
+            key={tab.id}
+            file={file}
+            readFile={selectedFiles.read}
+            load={pdfLoader}
+          />
+        )
+      if (view === FRAME_VIEW && client) {
+        const plugin = plugins.find((p) => p.id === pluginId)
+        if (!plugin) return null
+        return (
+          <PluginFrame
+            key={tab.id}
+            plugin={plugin}
+            client={selectedFrameClient(client, selectedFiles, file.path)}
+            context={{ kind: "file", path: file.path }}
+            theme={theme}
+            pageFiles={framePages[plugin.id]}
+            openExternal={openExternal}
+          />
+        )
+      }
       return (
         <CodeTab
           key={tab.id}
           file={file}
           saveRef={saveSlot(panelId)}
-          read={async (id) => new TextDecoder().decode(await selectedFiles.read(id))}
-          write={(id, text) => selectedFiles.write(id, new TextEncoder().encode(text))}
+          read={async (id) =>
+            new TextDecoder().decode(await selectedFiles.read(id))
+          }
+          write={(id, text) =>
+            selectedFiles.write(id, new TextEncoder().encode(text))
+          }
         />
       )
     }
