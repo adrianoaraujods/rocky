@@ -50,7 +50,9 @@ test("a .csv file opens in the spreadsheet frame, warns about its limits, and ed
   })
   await openBrowserVault(page)
 
-  await sidebar(page).getByRole("button", { name: "Data.csv", exact: true }).click()
+  await sidebar(page)
+    .getByRole("button", { name: "Data.csv", exact: true })
+    .click()
   const iframe = page.locator('iframe[title="Spreadsheet (Univer)"]')
   await expect(iframe).toBeVisible()
   await expect(iframe).toHaveAttribute("sandbox", "allow-scripts")
@@ -80,7 +82,9 @@ test("an .xlsx file opens with a warning that features may be lost and is saved 
   })
   await openBrowserVault(page)
 
-  await sidebar(page).getByRole("button", { name: "Budget.xlsx", exact: true }).click()
+  await sidebar(page)
+    .getByRole("button", { name: "Budget.xlsx", exact: true })
+    .click()
   const status = frame(page).getByRole("status")
   await expect(status).toBeVisible()
   await expect(status).toContainText(/lost/)
@@ -111,7 +115,9 @@ test("the New spreadsheet command makes a workbook in the folder of the open fil
     "Work/Data.csv": "a,b\n1,2\n",
   })
   await openBrowserVault(page)
-  await sidebar(page).getByRole("button", { name: "Data.csv", exact: true }).click()
+  await sidebar(page)
+    .getByRole("button", { name: "Data.csv", exact: true })
+    .click()
   await expect(frame(page).locator("canvas").first()).toBeVisible()
 
   await page.keyboard.press("Control+p")
@@ -119,7 +125,9 @@ test("the New spreadsheet command makes a workbook in the folder of the open fil
 
   await expect(page.getByRole("tab", { name: "Untitled.xlsx" })).toBeVisible()
   await expect
-    .poll(async () => (await readBrowserVault(page, "Work/Untitled.xlsx")) ?? "")
+    .poll(
+      async () => (await readBrowserVault(page, "Work/Untitled.xlsx")) ?? "",
+    )
     .toMatch(/^PK/)
 })
 
@@ -133,5 +141,7 @@ test("the plugin is off until the vault turns it on", async ({ page }) => {
   ).toHaveCount(0)
   await page.keyboard.press("Control+p")
   await expect(page.getByRole("button", { name: /Quick open/ })).toBeVisible()
-  await expect(page.getByRole("button", { name: /New spreadsheet/ })).toHaveCount(0)
+  await expect(
+    page.getByRole("button", { name: /New spreadsheet/ }),
+  ).toHaveCount(0)
 })

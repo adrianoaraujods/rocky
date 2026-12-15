@@ -56,20 +56,20 @@ describe("CSV rows from a workbook", () => {
   })
 })
 
-describe("the key of a workbook", () => {
-  const sheet = (result: number, input: number) => ({
-    sheets: [
-      {
-        name: "A",
-        cells: { 0: { 0: { v: input }, 1: { v: result, f: "=A1*2" } } },
-        columnWidths: {},
-        merges: [],
-      },
-    ],
-  })
+const sheetWith = (result: number, input: number) => ({
+  sheets: [
+    {
+      name: "A",
+      cells: { 0: { 0: { v: input }, 1: { v: result, f: "=A1*2" } } },
+      columnWidths: {},
+      merges: [],
+    },
+  ],
+})
 
+describe("the key of a workbook", () => {
   it("ignores a formula's result but not an edit", () => {
-    expect(workbookKey(sheet(2, 1))).toBe(workbookKey(sheet(99, 1)))
-    expect(workbookKey(sheet(2, 1))).not.toBe(workbookKey(sheet(4, 2)))
+    expect(workbookKey(sheetWith(2, 1))).toBe(workbookKey(sheetWith(99, 1)))
+    expect(workbookKey(sheetWith(2, 1))).not.toBe(workbookKey(sheetWith(4, 2)))
   })
 })

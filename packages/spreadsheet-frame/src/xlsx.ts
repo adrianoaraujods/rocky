@@ -22,15 +22,15 @@ const DAY_MS = 86_400_000
 
 const PIXELS_PER_CHARACTER = 7
 
-function color(argb: string | undefined): string | undefined {
+function fromArgb(value: string | undefined): string | undefined {
   // ExcelJS gives `AARRGGBB`; theme and indexed colours have none.
-  return argb && /^[0-9a-f]{8}$/i.test(argb)
-    ? `#${argb.slice(2).toLowerCase()}`
+  return value && /^[0-9a-f]{8}$/i.test(value)
+    ? `#${value.slice(2).toLowerCase()}`
     : undefined
 }
 
-function argb(color: string): string {
-  return `FF${color.slice(1).toUpperCase()}`
+function toArgb(hex: string): string {
+  return `FF${hex.slice(1).toUpperCase()}`
 }
 
 /** A cell's value as a plain value (and a formula), or nothing. */
@@ -65,11 +65,11 @@ function styleOf(cell: ExcelJS.Cell): CellStyle | undefined {
   const style: CellStyle = {}
   if (cell.font?.bold) style.bold = true
   if (cell.font?.italic) style.italic = true
-  const text = color(cell.font?.color?.argb)
+  const text = fromArgb(cell.font?.color?.argb)
   if (text && text !== "#000000") style.color = text
   const fill = cell.fill
   if (fill?.type === "pattern" && fill.pattern === "solid") {
-    const background = color(fill.fgColor?.argb)
+    const background = fromArgb(fill.fgColor?.argb)
     if (background) style.fill = background
   }
   const align = cell.alignment?.horizontal
@@ -149,27 +149,30 @@ function formulaValue(cell: Cell): ExcelJS.CellValue {
 function writeSheet(target: ExcelJS.Worksheet, sheet: Sheet): void {
   for (const [rowKey, row] of Object.entries(sheet.cells)) {
     for (const [columnKey, cell] of Object.entries(row)) {
-      const target_ = target.getCell(Number(rowKey) + 1, Number(columnKey) + 1)
-      if (cell.f) target_.value = formulaValue(cell)
-      else if (cell.v !== undefined) target_.value = cell.v
+      const excelCell = target.getCell(
+        Number(rowKey) + 1,
+        Number(columnKey) + 1,
+      )
+      if (cell.f) excelCell.value = formulaValue(cell)
+      else if (cell.v !== undefined) excelCell.value = cell.v
       const style = cell.s
       if (!style) continue
       if (style.bold || style.italic || style.color) {
-        target_.font = {
+        excelCell.font = {
           ...(style.bold ? { bold: true } : {}),
           ...(style.italic ? { italic: true } : {}),
-          ...(style.color ? { color: { argb: argb(style.color) } } : {}),
+          ...(style.color ? { color: { argb: toArgb(style.color) } } : {}),
         }
       }
       if (style.fill) {
-        target_.fill = {
+        excelCell.fill = {
           type: "pattern",
           pattern: "solid",
-          fgColor: { argb: argb(style.fill) },
+          fgColor: { argb: toArgb(style.fill) },
         }
       }
-      if (style.align) target_.alignment = { horizontal: style.align }
-      if (style.numberFormat) target_.numFmt = style.numberFormat
+      if (style.align) excelCell.alignment = { horizontal: style.align }
+      if (style.numberFormat) excelCell.numFmt = style.numberFormat
     }
   }
   for (const [column, width] of Object.entries(sheet.columnWidths)) {
