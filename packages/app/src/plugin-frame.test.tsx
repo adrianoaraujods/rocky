@@ -110,6 +110,7 @@ describe("the frame's page", () => {
 
 function client(files: Record<string, string> = {}) {
   const written: [string, string][] = []
+  const writtenBytes: [string, number[]][] = []
   return {
     client: {
       readPluginFile: readPluginFile as (
@@ -121,8 +122,12 @@ function client(files: Record<string, string> = {}) {
       writeFile: async (path: string, text: string) => {
         written.push([path, text])
       },
+      writeFileBytes: async (path: string, bytes: Uint8Array) => {
+        writtenBytes.push([path, [...bytes]])
+      },
     },
     written,
+    writtenBytes,
   }
 }
 
@@ -227,6 +232,29 @@ describe("the frame (a plugin of the sandboxed-ui tier)", () => {
 
     await waitFor(() => expect(fake.written).toEqual([["a.txt", "x"]]))
     await waitFor(() => expect(onVaultWrite).toHaveBeenCalledWith("a.txt"))
+  })
+
+  it("writes a file's bytes through the vault and tells the app", async () => {
+    const fake = client()
+    const onVaultWrite = vi.fn<(path: string) => void>()
+    const frame = await mounted(plugin(["vault:write"]), fake, { onVaultWrite })
+
+    send(frame, {
+      rocky: 1,
+      id: 1,
+      method: "vault.writeBytes",
+      params: {
+        path: "Budget.xlsx",
+        bytes: new Uint8Array([0x50, 0x4b, 0xff]),
+      },
+    })
+
+    await waitFor(() =>
+      expect(fake.writtenBytes).toEqual([["Budget.xlsx", [0x50, 0x4b, 0xff]]]),
+    )
+    await waitFor(() =>
+      expect(onVaultWrite).toHaveBeenCalledWith("Budget.xlsx"),
+    )
   })
 
   it("ignores messages from anything but its own frame", async () => {

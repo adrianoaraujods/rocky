@@ -905,10 +905,11 @@ export function App({
   }
 
   /**
-   * Makes an empty drawing next to the file in focus (the vault's root when
-   * none is), under the first free name, and opens it in its plugin.
+   * Makes an empty file of `pluginId`'s first document type, holding `text`,
+   * next to the file in focus (the vault's root when none is), under the first
+   * free name, and opens it in that plugin.
    */
-  async function newDrawing() {
+  async function newPluginFile(pluginId: string, text: string, what: string) {
     if (!client) return
     const focusedFile =
       focusedTab?.content.type === "note" && focusedTab.id !== SAMPLE_TAB_ID
@@ -919,14 +920,14 @@ export function App({
     const folder = focusedFile?.includes("/")
       ? focusedFile.slice(0, focusedFile.lastIndexOf("/"))
       : ""
-    const plugin = plugins.find((candidate) => candidate.id === "excalidraw")
+    const plugin = plugins.find((candidate) => candidate.id === pluginId)
     const documentType = plugin?.contributes.documentTypes[0]
     if (!plugin || !documentType) return
     const extension = documentType.extensions[0] ?? ""
     for (let attempt = 1; attempt <= 100; attempt++) {
       const name = `Untitled${attempt > 1 ? ` ${attempt}` : ""}${extension}`
       try {
-        const path = await client.createFile(folder, name, EMPTY_DRAWING)
+        const path = await client.createFile(folder, name, text)
         await sidebarActions.current?.refreshTree()
         await openPluginFile({ path, name }, plugin.id, documentType.id)
         return
@@ -934,11 +935,15 @@ export function App({
         if (cause instanceof ClientError && cause.code === "AlreadyExists") {
           continue
         }
-        setNotice(`The drawing could not be made: ${String(cause)}`)
+        setNotice(`The ${what} could not be made: ${String(cause)}`)
         return
       }
     }
   }
+
+  const newDrawing = () => newPluginFile("excalidraw", EMPTY_DRAWING, "drawing")
+  // An empty file: the spreadsheet page writes a valid workbook into it.
+  const newSpreadsheet = () => newPluginFile("spreadsheet", "", "spreadsheet")
 
   /** Shows `tabId` in the panel, re-reading its note so its text is current. */
   async function activateTab(panelId: string, tabId: string) {
@@ -1116,6 +1121,7 @@ export function App({
       case "new-markdown-note":
       case "new-folder":
       case "new-drawing":
+      case "new-spreadsheet":
       case "insert-link":
       case "workspace-settings":
       case "trash":
@@ -1210,6 +1216,9 @@ export function App({
         break
       case "new-drawing":
         void newDrawing()
+        break
+      case "new-spreadsheet":
+        void newSpreadsheet()
         break
       case "insert-link": {
         const view = focusedView.current

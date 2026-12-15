@@ -10,4 +10,6 @@ export type FramePages = Readonly<Record<string, () => Promise<FramePageFiles>>>
 export const BUILT_IN_FRAME_PAGES: FramePages = {
   excalidraw: async () =>
     (await import("@rocky/excalidraw-frame")).excalidrawPageFiles(),
+  spreadsheet: async () =>
+    (await import("@rocky/spreadsheet-frame")).spreadsheetPageFiles(),
 }

@@ -38,6 +38,14 @@ export interface Client {
   createFile(folder: string, name: string, text: string): Promise<string>
 
   /**
+   * Saves `bytes` as the existing file at `path`, as `writeFile` does text:
+   * for a plugin's binary files, such as a spreadsheet's `.xlsx`. Fails with
+   * `NotFound` for a path that is not an indexed file, and for a note whose
+   * bytes are not UTF-8; it never creates files.
+   */
+  writeFileBytes(path: string, bytes: Uint8Array): Promise<void>
+
+  /**
    * Creates an empty note named `name` (a note name, without its extension)
    * in `folder` ("" for the vault root) and resolves to its path. The note is
    * of the note type with id `documentType` (`typst`, `markdown`), or of the

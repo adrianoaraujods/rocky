@@ -175,6 +175,26 @@ pub async fn write_file(
         .await?)
 }
 
+/// Saves `bytes` (base64: Tauri's raw request bodies do not reach Android) as
+/// the existing file at `path`: a plugin's binary file, such as a
+/// spreadsheet's `.xlsx`. Never creates the file.
+#[tauri::command]
+pub async fn write_file_bytes(
+    open: tauri::State<'_, OpenVault>,
+    path: String,
+    bytes: String,
+) -> Result<()> {
+    use base64::Engine as _;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(bytes)
+        .map_err(|error| {
+            CommandError::new("Unknown", format!("The bytes are not base64: {error}"))
+        })?;
+    let mut vault = open.0.lock().await;
+    let vault = vault.as_mut().ok_or_else(no_vault)?;
+    Ok(vault.write_file(&VaultPath::new(&path)?, &bytes).await?)
+}
+
 /// Creates the file `name` (with its extension) in `folder` holding `text`,
 /// for a plugin's own kind of file; resolves to its path.
 #[tauri::command]
