@@ -425,8 +425,7 @@ function openExtraTool(state: LayoutState, toolId: ExtraToolId): LayoutState {
   if (!target) return state
   const tab = newExtraToolTab(toolId)
   const tabs =
-    target.panel.tabs.length === 1 &&
-    target.panel.tabs[0].id === SAMPLE_TAB_ID
+    target.panel.tabs.length === 1 && target.panel.tabs[0].id === SAMPLE_TAB_ID
       ? [tab]
       : [...target.panel.tabs, tab]
   return {
