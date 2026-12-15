@@ -80,6 +80,7 @@ import {
   pluginAvailability,
   pluginEnabled,
 } from "./plugins.ts"
+import type { PdfLoader } from "./pdf-document.ts"
 import { PluginFrame } from "./plugin-frame.tsx"
 import { buildRegistry } from "./registry.ts"
 import { SearchPanel } from "./search-panel.tsx"
@@ -146,6 +147,11 @@ export type AppProps = {
    * permission: the system browser. A new browser tab by default.
    */
   openExternal?: (url: string) => Promise<void> | void
+  /**
+   * Opens a PDF for the PDF plugin's tab. pdf.js in a Web Worker by default;
+   * tests give a fake, as jsdom has neither a canvas nor a Worker.
+   */
+  pdfLoader?: PdfLoader
 }
 
 /** The history without the notes at or under the trashed `path`. */
@@ -188,6 +194,7 @@ export function App({
   plugins: builtInPlugins = BUILT_IN_PLUGINS,
   platform = "web",
   openExternal,
+  pdfLoader,
 }: AppProps) {
   const { theme, toggleTheme } = useTheme(initialTheme)
   // The open vault's settings: the `[[` picker habit reaches the editor
@@ -1313,6 +1320,7 @@ export function App({
         edge={edge}
         renderTool={renderTool}
         renderPluginFile={renderPluginFile}
+        pdfLoader={pdfLoader}
         documentView={(pluginId, documentType) =>
           plugins
             .find((plugin) => plugin.id === pluginId)
