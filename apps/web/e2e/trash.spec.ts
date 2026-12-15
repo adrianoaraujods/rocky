@@ -22,7 +22,7 @@ test("deleted notes, files and folders go to the vault's trash and are restored 
   await seedBrowserVault(page, {
     "Ideas.typ": "= Ideas\n",
     "Projects/Rocky.typ": "= Rocky\n",
-    "Projects/plan.pdf": "%PDF",
+    "Projects/plan.docx": "%PDF",
   })
   await openBrowserVault(page)
   const tree = sidebar(page)
@@ -47,7 +47,7 @@ test("deleted notes, files and folders go to the vault's trash and are restored 
   await tree.getByRole("button", { name: "Delete Projects" }).click()
   await expect(tree.getByText("Projects", { exact: true })).toHaveCount(0)
   expect(
-    await readBrowserVault(page, ".rocky/trash/Projects (2)/plan.pdf"),
+    await readBrowserVault(page, ".rocky/trash/Projects (2)/plan.docx"),
   ).toBe("%PDF")
 
   // The Trash view lists both, by the path each was deleted from.
@@ -69,11 +69,11 @@ test("deleted notes, files and folders go to the vault's trash and are restored 
     tree.getByRole("button", { name: "Rocky", exact: true }),
   ).toBeVisible()
   // The restored non-note file is still hidden from the web tree (issue #78).
-  await expect(tree.getByText("plan.pdf", { exact: true })).toHaveCount(0)
+  await expect(tree.getByText("plan.docx", { exact: true })).toHaveCount(0)
   expect(await readBrowserVault(page, "Projects/Rocky.typ")).toContain(
     "Typed before the delete.",
   )
-  expect(await readBrowserVault(page, "Projects/plan.pdf")).toBe("%PDF")
+  expect(await readBrowserVault(page, "Projects/plan.docx")).toBe("%PDF")
 
   // Restoring never overwrites a note made since at the same path.
   await tree.getByRole("button", { name: "Delete Ideas" }).click()
