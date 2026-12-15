@@ -4,7 +4,7 @@
  * (`apps/tauri/src-tauri/src/vault.rs`; keep the two in step). Vaults are
  * folders on the device.
  */
-import { invoke as tauriInvoke } from "@tauri-apps/api/core"
+import { Channel, invoke as tauriInvoke } from "@tauri-apps/api/core"
 import { listen } from "@tauri-apps/api/event"
 
 import { toBase64 } from "./base64.ts"
@@ -12,6 +12,7 @@ import {
   type Client,
   ClientError,
   type ClientErrorCode,
+  type TerminalHost,
   type VaultDelta,
   type VaultRef,
 } from "./types.ts"
@@ -138,6 +139,58 @@ export function createTauriClient(invoke: Invoke = tauriInvoke): Client {
       disposed = true
       for (const unsubscribe of unsubscribes) unsubscribe()
       unsubscribes.clear()
+    },
+  }
+}
+
+/**
+ * What a terminal's events arrive on: Tauri's `Channel`. Output comes as an
+ * `ArrayBuffer`, the end of the shell as `{ exit: code | null }`.
+ */
+export type TerminalEventChannel = {
+  onmessage: (message: ArrayBuffer | { exit: number | null }) => void
+}
+
+/**
+ * Terminals (issue #99): the desktop shell runs a shell in a pseudo-terminal
+ * (`apps/tauri/src-tauri/src/terminal.rs`; keep the two in step).
+ */
+export function createTauriTerminals(
+  invoke: Invoke = tauriInvoke,
+  createChannel: () => TerminalEventChannel = () =>
+    new Channel<ArrayBuffer | { exit: number | null }>(),
+): TerminalHost {
+  const call = async <T>(
+    command: string,
+    args: Record<string, unknown>,
+  ): Promise<T> => {
+    try {
+      return await invoke<T>(command, args)
+    } catch (error) {
+      throw toClientError(error)
+    }
+  }
+  return {
+    async open({ cwd = "", cols, rows, onData, onExit }) {
+      const events = createChannel()
+      // Set before the call: the shell's first output can beat its reply.
+      // oxlint-disable-next-line unicorn/prefer-add-event-listener
+      events.onmessage = (message) => {
+        if (message instanceof ArrayBuffer) onData(new Uint8Array(message))
+        else onExit(message.exit)
+      }
+      const id = await call<number>("terminal_open", {
+        cwd,
+        cols,
+        rows,
+        events,
+      })
+      return {
+        write: (data) => call("terminal_write", { id, data }),
+        resize: (width, height) =>
+          call("terminal_resize", { id, cols: width, rows: height }),
+        close: () => call("terminal_close", { id }),
+      }
     },
   }
 }

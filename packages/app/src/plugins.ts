@@ -5,6 +5,7 @@ import imageManifest from "./plugins/image/rocky-plugin.json"
 import markdownManifest from "./plugins/markdown/rocky-plugin.json"
 import pdfManifest from "./plugins/pdf/rocky-plugin.json"
 import spreadsheetManifest from "./plugins/spreadsheet/rocky-plugin.json"
+import terminalManifest from "./plugins/terminal/rocky-plugin.json"
 
 /** The plugin API version this version of Rocky implements. */
 export const PLUGIN_API_VERSION = 1
@@ -14,6 +15,9 @@ export const PLUGIN_API_VERSION = 1
  * vault has. It is always on and is not listed among the switchable plugins.
  */
 export const CORE_PLUGIN_ID = "core"
+
+/** The built-in plugin whose commands open terminals (issue #99). */
+export const TERMINAL_PLUGIN_ID = "terminal"
 
 /** Plugins enabled when a vault has no `enabledPlugins` setting yet. */
 export const DEFAULT_ENABLED_PLUGINS = ["image", "code", "pdf"] as const
@@ -590,6 +594,7 @@ export const BUILT_IN_PLUGINS: readonly PluginManifest[] = [
   validatePluginManifest(markdownManifest),
   validatePluginManifest(excalidrawManifest),
   validatePluginManifest(spreadsheetManifest),
+  validatePluginManifest(terminalManifest),
 ]
 
 /** Whether a plugin is on in this vault, including the default for old settings. */

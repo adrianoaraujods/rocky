@@ -1,7 +1,11 @@
 import "@rocky/ui/globals.css"
 
 import { App, vaultFileReader } from "@rocky/app"
-import { createTauriClient, pickFolderVault } from "@rocky/client/tauri"
+import {
+  createTauriClient,
+  createTauriTerminals,
+  pickFolderVault,
+} from "@rocky/client/tauri"
 import { createPackageReader } from "@rocky/engine"
 import { browserPackageCache, createWebEngine } from "@rocky/engine/web"
 import { invoke } from "@tauri-apps/api/core"
@@ -49,6 +53,11 @@ const engine = timed ?? webEngine
 // dialog.
 const client = createTauriClient()
 
+// Terminals (issue #99) are a desktop feature: a shell in a pseudo-terminal
+// that the shell's Rust side runs. Android has none.
+const platform = /android/i.test(navigator.userAgent) ? "android" : "desktop"
+const terminals = platform === "desktop" ? createTauriTerminals() : undefined
+
 createRoot(root).render(
   <StrictMode>
     <App
@@ -56,7 +65,8 @@ createRoot(root).render(
       client={client}
       pickVault={pickFolderVault}
       vaultFiles={vaultFiles}
-      platform={/android/i.test(navigator.userAgent) ? "android" : "desktop"}
+      platform={platform}
+      terminals={terminals}
       // `open-external` plugins open links in the system browser through the
       // opener plugin, whose default permission allows web and mailto links.
       openExternal={(url) => invoke("plugin:opener|open_url", { url })}

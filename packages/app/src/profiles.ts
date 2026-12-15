@@ -32,10 +32,10 @@ export const PROFILES: readonly Profile[] = [
     id: "agents",
     name: "Developing with agents",
     description:
-      "Markdown notes by default, which is what agents write, next to Typst notes.",
+      "Markdown notes by default, which is what agents write, next to Typst notes. On desktop, terminals to run their CLIs.",
     settings: {
       defaultNoteType: "markdown",
-      enabledPlugins: [...DEFAULT_ENABLED_PLUGINS, "markdown"],
+      enabledPlugins: [...DEFAULT_ENABLED_PLUGINS, "markdown", "terminal"],
     },
   },
 ]
