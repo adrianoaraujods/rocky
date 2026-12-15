@@ -44,7 +44,7 @@ test("the web tree shows enabled images and keeps every file indexed", async ({
         (await readBrowserVault(page, ".rocky/settings.json")) ?? "{}",
       ),
     )
-    .toMatchObject({ enabledPlugins: [] })
+    .toMatchObject({ enabledPlugins: ["code"] })
   await page.keyboard.press("Escape")
   await expect(page.getByRole("tab", { name: "photo.png" })).toHaveCount(0)
   await expect(tree.getByText("photo.png", { exact: true })).toHaveCount(0)
