@@ -2,6 +2,7 @@ import codeManifest from "./plugins/code/rocky-plugin.json"
 import coreManifest from "./plugins/core/rocky-plugin.json"
 import imageManifest from "./plugins/image/rocky-plugin.json"
 import markdownManifest from "./plugins/markdown/rocky-plugin.json"
+import pdfManifest from "./plugins/pdf/rocky-plugin.json"
 
 /** The plugin API version this version of Rocky implements. */
 export const PLUGIN_API_VERSION = 1
@@ -13,7 +14,7 @@ export const PLUGIN_API_VERSION = 1
 export const CORE_PLUGIN_ID = "core"
 
 /** Plugins enabled when a vault has no `enabledPlugins` setting yet. */
-export const DEFAULT_ENABLED_PLUGINS = ["image", "code"] as const
+export const DEFAULT_ENABLED_PLUGINS = ["image", "code", "pdf"] as const
 
 export type PluginTier =
   | "data"
@@ -583,6 +584,7 @@ export const BUILT_IN_PLUGINS: readonly PluginManifest[] = [
   validatePluginManifest(coreManifest),
   validatePluginManifest(imageManifest),
   validatePluginManifest(codeManifest),
+  validatePluginManifest(pdfManifest),
   validatePluginManifest(markdownManifest),
 ]
 

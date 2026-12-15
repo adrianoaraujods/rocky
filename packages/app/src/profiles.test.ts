@@ -29,13 +29,13 @@ describe("profiles", () => {
   it("writing keeps Typst as the default note type and Markdown off", () => {
     const applied = applyProfile(settings, profile("writing"))
     expect(applied.defaultNoteType).toBe("typst")
-    expect(applied.enabledPlugins).toEqual(["image", "code"])
+    expect(applied.enabledPlugins).toEqual(["image", "code", "pdf"])
   })
 
   it("developing with agents turns Markdown notes on and makes them the default", () => {
     const applied = applyProfile(settings, profile("agents"))
     expect(applied.defaultNoteType).toBe("markdown")
-    expect(applied.enabledPlugins).toEqual(["image", "code", "markdown"])
+    expect(applied.enabledPlugins).toEqual(["image", "code", "pdf", "markdown"])
   })
 
   it("only writes the default note type and the enabled plugins", () => {
@@ -43,7 +43,7 @@ describe("profiles", () => {
     expect(applied).toEqual({
       ...settings,
       defaultNoteType: "markdown",
-      enabledPlugins: ["image", "code", "markdown"],
+      enabledPlugins: ["image", "code", "pdf", "markdown"],
     })
   })
 
