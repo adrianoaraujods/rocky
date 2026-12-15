@@ -4,10 +4,10 @@ use std::ops::Range;
 use crate::dependencies::{extract_dependencies, resolve_dependency};
 use crate::headings::{Heading, extract_headings, match_heading};
 use crate::ignore::IgnoreRules;
-use crate::links::{Link, Resolution, ResolvedLink, Target, extract_links, join_relative};
+use crate::links::{Link, LinkSyntax, Resolution, ResolvedLink, Target, extract_links, join_relative};
 use crate::markdown::{extract_markdown_headings, extract_markdown_links, match_markdown_heading};
 use crate::search::{SearchResult, search_note};
-use crate::settings::{LinkTargetStyle, settings_path};
+use crate::settings::{LinkTargetStyle, MarkdownLinks, settings_path};
 use crate::trash::{self, TrashEntry};
 use crate::tree::{self, NodeKind, TreeNode, name_key, note_name_key};
 use crate::{
@@ -1416,29 +1416,82 @@ impl<S> Vault<S> {
     /// relative to `from` (`../Work/Ideas.typ`). An optional `#heading`
     /// follows the target; this is the target without one.
     pub fn link_target(&self, from: &VaultPath, path: &VaultPath) -> String {
-        match self.settings.link_target {
-            LinkTargetStyle::Shortest => self.shortest_target(path),
+        self.link_target_as(from, path, self.link_syntax(from))
+    }
+
+    /// The syntax a new link written in the note at `from` takes: Typst's
+    /// `#link` in a Typst note, and in a Markdown note the workspace's choice
+    /// of wikilink or Markdown link (ADR-0031).
+    pub fn link_syntax(&self, from: &VaultPath) -> LinkSyntax {
+        if !self.is_markdown(from) {
+            return LinkSyntax::Typst;
+        }
+        match self.settings.markdown_links {
+            MarkdownLinks::Wikilink => LinkSyntax::Wikilink,
+            MarkdownLinks::Markdown => LinkSyntax::Markdown,
+        }
+    }
+
+    /// [`link_target`](Self::link_target) for a link written in `syntax`.
+    /// A Markdown link names the target's own extension (`Ideas.md`,
+    /// `Paper.typ`); a wikilink leaves out `.md` and keeps any other.
+    fn link_target_as(&self, from: &VaultPath, path: &VaultPath, syntax: LinkSyntax) -> String {
+        let target = match self.settings.link_target {
+            LinkTargetStyle::Shortest => self.shortest_target(path, syntax),
             LinkTargetStyle::VaultRoot => format!("/{}", path),
             LinkTargetStyle::Relative => relative_target(from, path),
+        };
+        match syntax {
+            LinkSyntax::Wikilink => self.without_md(from, path, target),
+            _ => target,
+        }
+    }
+
+    /// `target` without a trailing `.md`, when what is left still resolves
+    /// to `path` from `from`: a wikilink leaves the extension out (ADR-0031).
+    fn without_md(&self, from: &VaultPath, path: &VaultPath, target: String) -> String {
+        match target.strip_suffix(".md") {
+            Some(bare)
+                if self.is_markdown(path)
+                    && matches!(
+                        self.resolve_link(from, bare).resolution,
+                        Resolution::Resolved(found) if found == *path
+                    ) =>
+            {
+                bare.to_owned()
+            }
+            _ => target,
         }
     }
 
     /// The shortest target for `path`: the first suffix of its path that
     /// resolves to exactly this file. A note's suffix drops its document
-    /// type's extension (`Work/Ideas`, not `Work/Ideas.typ`).
-    fn shortest_target(&self, path: &VaultPath) -> String {
+    /// type's extension (`Work/Ideas`, not `Work/Ideas.typ`), except in a
+    /// Markdown link or a wikilink to a note that is not Markdown, which keep
+    /// it (ADR-0031).
+    fn shortest_target(&self, path: &VaultPath, syntax: LinkSyntax) -> String {
+        let keeps_extension = match syntax {
+            LinkSyntax::Typst => false,
+            LinkSyntax::Markdown => true,
+            LinkSyntax::Wikilink => !self.is_markdown(path),
+        };
         let segments: Vec<&str> = path.segments().collect();
         for start in 0..segments.len() {
             let suffix = segments[start..].join("/");
             let bare = self.types.note_stem(&suffix).unwrap_or(suffix.as_str());
             // The bare name first (a note's shortest form), then the suffix
             // as it is on disk (a file's name).
-            for candidate in [bare, suffix.as_str()] {
+            let candidates: &[&str] = if keeps_extension {
+                &[suffix.as_str()]
+            } else {
+                &[bare, suffix.as_str()]
+            };
+            for candidate in candidates {
                 if matches!(
                     self.by_name_or_path(candidate),
                     Resolution::Resolved(found) if found == *path
                 ) {
-                    return candidate.to_owned();
+                    return (*candidate).to_owned();
                 }
             }
         }

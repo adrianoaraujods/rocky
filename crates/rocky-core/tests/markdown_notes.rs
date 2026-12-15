@@ -475,3 +475,67 @@ mod vault_links {
         }
     }
 }
+
+mod link_targets {
+    use super::*;
+    use rocky_core::MarkdownLinks;
+
+    async fn vault(settings: &str, files: &[(&str, &str)]) -> Vault<MemoryStorage> {
+        let mut all = vec![(".rocky/settings.json", settings)];
+        all.extend_from_slice(files);
+        Vault::open(storage(&all)).await.unwrap()
+    }
+
+    const WIKI: &str = r#"{ "enabledPlugins": ["markdown"] }"#;
+    const MARKDOWN: &str = r#"{ "enabledPlugins": ["markdown"], "markdownLinks": "markdown" }"#;
+    const FILES: &[(&str, &str)] = &[
+        ("From.md", ""),
+        ("Notes/Plan.md", ""),
+        ("Work/Plan.md", ""),
+        ("Paper.typ", ""),
+        ("Ideas.md", ""),
+        ("Ideas.typ", ""),
+        ("Notes/My Note.md", ""),
+        ("report.pdf", ""),
+    ];
+
+    async fn targets(settings: &str, from: &str, to: &[&str]) -> Vec<String> {
+        let vault = vault(settings, FILES).await;
+        to.iter().map(|to| vault.link_target(&path(from), &path(to))).collect()
+    }
+
+    #[test]
+    fn the_syntax_setting_defaults_to_wikilinks() {
+        assert_eq!(rocky_core::Settings::default().markdown_links, MarkdownLinks::Wikilink);
+    }
+
+    async_test! {
+        async fn wikilinks_leave_out_md_and_keep_other_extensions() {
+            assert_eq!(
+                targets(WIKI, "From.md", &["Notes/My Note.md", "Paper.typ", "Ideas.md", "Work/Plan.md", "report.pdf"]).await,
+                ["Notes/My Note", "Paper.typ", "Ideas.md", "Work/Plan", "report.pdf"]
+            );
+        }
+
+        async fn markdown_links_write_the_targets_own_extension() {
+            assert_eq!(
+                targets(MARKDOWN, "From.md", &["Notes/My Note.md", "Paper.typ", "Ideas.md", "Ideas.typ", "Work/Plan.md", "report.pdf"]).await,
+                ["Notes/My Note.md", "Paper.typ", "Ideas.md", "Ideas.typ", "Work/Plan.md", "report.pdf"]
+            );
+        }
+
+        async fn the_vault_root_and_relative_styles_apply_to_both_syntaxes() {
+            let root = r#"{ "enabledPlugins": ["markdown"], "linkTarget": "vault-root" }"#;
+            let relative = r#"{ "enabledPlugins": ["markdown"], "linkTarget": "relative", "markdownLinks": "markdown" }"#;
+            assert_eq!(targets(root, "From.md", &["Notes/Plan.md", "Paper.typ", "Ideas.md"]).await, ["/Notes/Plan", "/Paper.typ", "/Ideas.md"]);
+            assert_eq!(targets(relative, "Notes/Plan.md", &["Work/Plan.md", "Notes/My Note.md"]).await, ["../Work/Plan.md", "./My Note.md"]);
+        }
+
+        async fn typst_notes_keep_their_own_link_style_toward_md_notes() {
+            assert_eq!(
+                targets(WIKI, "Paper.typ", &["Notes/My Note.md", "Ideas.md", "Ideas.typ"]).await,
+                ["Notes/My Note", "Ideas.md", "Ideas.typ"]
+            );
+        }
+    }
+}

@@ -59,7 +59,7 @@ pub use properties::{
     HeaderFormat, NoteHeader, Properties, PropertiesError, RESERVED_PROPERTIES, Value, is_reserved,
 };
 pub use search::{SearchMatch, SearchResult};
-pub use settings::{LinkTargetStyle, NameCollisions, Settings};
+pub use settings::{LinkTargetStyle, MarkdownLinks, NameCollisions, Settings};
 pub use snippets::Snippet;
 pub use storage::{DirEntry, EntryKind, Stat, Storage, Watch};
 pub use trash::TrashEntry;
