@@ -9,9 +9,10 @@ import type {
 } from "@rocky/client"
 import { cleanup, render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { App } from "./index.ts"
+import type { PdfDocument, PdfLoader } from "./pdf-document.ts"
 
 const originalMatchMedia = window.matchMedia
 
@@ -30,7 +31,7 @@ const settings: WorkspaceSettings = {
   linkTarget: "shortest",
   doubleBracket: false,
   snippets: [],
-  enabledPlugins: ["image"],
+  enabledPlugins: ["image", "pdf"],
 }
 
 function picks(): () => Promise<{ kind: "folder"; path: string }> {
@@ -52,6 +53,12 @@ function fakeClient(): Client {
         kind: "note",
         children: [],
       }))
+      children.push({
+        name: "Paper.pdf",
+        path: "Papers/Paper.pdf",
+        kind: "file",
+        children: [],
+      })
       return { name: "", path: "", kind: "folder", children }
     },
     async readNote(path) {
@@ -63,6 +70,15 @@ function fakeClient(): Client {
     async search(query): Promise<SearchResult[]> {
       const needle = query.trim().toLowerCase()
       if (!needle) return []
+      // A PDF whose text the vault index holds (issue #94).
+      if (needle === "quantum") {
+        return [
+          {
+            path: "Papers/Paper.pdf",
+            matches: [{ page: 3, line: 2, context: "a quantum leap" }],
+          },
+        ]
+      }
       return Object.entries(open).flatMap(([path, text]) => {
         const matches = text
           .split("\n")
@@ -107,6 +123,9 @@ function fakeClient(): Client {
     applyLinkRewrites: unused,
     createFile: unused,
     writeFileBytes: unused,
+    pendingText: async () => [],
+    setText: async () => undefined,
+    clearText: async () => undefined,
     createFolder: unused,
     rename: unused,
     moveTo: unused,
@@ -121,7 +140,9 @@ function fakeClient(): Client {
     backlinks: unused,
     usedBy: unused,
     dependents: unused,
-    readFile: unused,
+    async readFile() {
+      return new Uint8Array([37, 80, 68, 70])
+    },
     writeFile: unused,
     listPlugins: async () => [],
     readPluginFile: unused,
@@ -189,6 +210,42 @@ describe("the full-text search tool", () => {
         "aria-selected",
       ),
     ).toBe("true")
+  })
+
+  it("finds the text of a PDF by page and opens the PDF", async () => {
+    const load = vi.fn<PdfLoader>(async () => {
+      const document: PdfDocument = {
+        pageCount: 1,
+        async getPage() {
+          return {
+            size: { width: 600, height: 800 },
+            getText: async () => "",
+            render: () => ({ done: Promise.resolve(), cancel() {} }),
+          }
+        },
+        destroy: async () => {},
+      }
+      return document
+    })
+    const user = userEvent.setup()
+    render(<App client={fakeClient()} pickVault={picks()} pdfLoader={load} />)
+    await openVault(user)
+    await user.click(within(rail()).getByRole("tab", { name: "Search" }))
+
+    const tool = screen.getByRole("region", { name: "Search" })
+    await user.type(within(tool).getByLabelText("Search notes"), "quantum")
+
+    const result = await within(tool).findByRole("button", {
+      name: /Paper\.pdf.*Page 3.*a quantum leap/,
+    })
+    await user.click(result)
+
+    expect(
+      (await screen.findByRole("tab", { name: "Paper.pdf" })).getAttribute(
+        "aria-selected",
+      ),
+    ).toBe("true")
+    expect(load).toHaveBeenCalled()
   })
 
   it("reports when no note content matches", async () => {

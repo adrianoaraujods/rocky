@@ -126,6 +126,9 @@ pub fn router(state: State) -> Router {
         .route("/vault/linkTarget", post(link_target))
         .route("/vault/noteHeadings", post(note_headings))
         .route("/vault/search", post(search))
+        .route("/vault/pendingText", post(pending_text))
+        .route("/vault/setText", post(set_text))
+        .route("/vault/clearText", post(clear_text))
         .route("/vault/backlinks", post(backlinks))
         .route("/vault/usedBy", post(used_by))
         .route("/vault/dependents", post(dependents))
@@ -370,6 +373,47 @@ async fn search(
 ) -> Result<Vec<SearchResult>> {
     let vault = state.vault.lock().await;
     Ok(Json(vault.search(&args.query).await?))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DocumentTypeArgs {
+    document_type: String,
+}
+
+/// The files of `documentType` whose text a plugin has yet to extract for
+/// search, or whose file changed since (issue #94).
+async fn pending_text(
+    Extract(state): Extract<State>,
+    Json(args): Json<DocumentTypeArgs>,
+) -> Result<Vec<VaultPath>> {
+    let vault = state.vault.lock().await;
+    Ok(Json(vault.pending_text(&args.document_type)))
+}
+
+#[derive(Deserialize)]
+struct SetText {
+    path: String,
+    pages: Vec<String>,
+}
+
+/// Keeps `pages` as the searchable text of the file at `path` (issue #94).
+async fn set_text(Extract(state): Extract<State>, Json(args): Json<SetText>) -> Result<()> {
+    let mut vault = state.vault.lock().await;
+    vault
+        .set_text(&VaultPath::new(&args.path)?, args.pages)
+        .await?;
+    Ok(Json(()))
+}
+
+/// Drops everything extracted for `documentType` (issue #94).
+async fn clear_text(
+    Extract(state): Extract<State>,
+    Json(args): Json<DocumentTypeArgs>,
+) -> Result<()> {
+    let mut vault = state.vault.lock().await;
+    vault.clear_text(&args.document_type).await?;
+    Ok(Json(()))
 }
 
 /// The notes that link to the note at `path`, sorted by path (issue #65).

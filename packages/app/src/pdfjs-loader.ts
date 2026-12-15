@@ -43,6 +43,16 @@ export async function loadPdfjsDocument(
       const base = page.getViewport({ scale: 1 })
       return {
         size: { width: base.width, height: base.height },
+        async getText() {
+          const content = await page.getTextContent()
+          let text = ""
+          for (const item of content.items) {
+            if (!("str" in item)) continue
+            text += item.str
+            if (item.hasEOL) text += "\n"
+          }
+          return text
+        },
         render({ canvas, textLayer }, scale, pixelRatio) {
           const viewport = page.getViewport({ scale })
           canvas.width = Math.floor(viewport.width * pixelRatio)

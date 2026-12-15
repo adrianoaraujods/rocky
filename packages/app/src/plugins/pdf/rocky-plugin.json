@@ -20,6 +20,13 @@
     "tools": [],
     "commands": [],
     "keybindings": [],
-    "settings": []
+    "settings": [
+      {
+        "key": "pdf.indexText",
+        "type": "boolean",
+        "title": "Include PDF text in search",
+        "default": false
+      }
+    ]
   }
 }

@@ -81,7 +81,8 @@ import {
   pluginAvailability,
   pluginEnabled,
 } from "./plugins.ts"
-import type { PdfLoader } from "./pdf-document.ts"
+import { loadWithPdfjs, type PdfLoader } from "./pdf-document.ts"
+import { indexPdfText, PDF_DOCUMENT_TYPE } from "./pdf-text-index.ts"
 import { BUILT_IN_FRAME_PAGES, type FramePages } from "./built-in-frames.ts"
 import { PluginFrame } from "./plugin-frame.tsx"
 import { buildRegistry } from "./registry.ts"
@@ -311,6 +312,40 @@ export function App({
     settingsRef.current = settings
   }, [settings])
   const allowThirdParty = settings?.allowThirdPartyPlugins === true
+  // PDF text for search (issue #94): extracted while the PDF plugin's
+  // setting is on, dropped from the index otherwise. A new run replaces the
+  // one before it; a PDF added or changed outside Rocky starts one too.
+  const pdfRun = useRef({ cancelled: false })
+  const syncPdfText = useCallback(
+    (current: WorkspaceSettings | undefined) => {
+      pdfRun.current.cancelled = true
+      const run = { cancelled: false }
+      pdfRun.current = run
+      if (!client || !current) return
+      const wanted =
+        current["pdf.indexText"] === true &&
+        pluginEnabled(current.enabledPlugins, "pdf") &&
+        plugins.some((plugin) => plugin.id === "pdf")
+      if (!wanted) {
+        client.clearText(PDF_DOCUMENT_TYPE).catch(() => {})
+        return
+      }
+      void indexPdfText({
+        client,
+        load: pdfLoader ?? loadWithPdfjs,
+        cancelled: () => run.cancelled,
+      }).catch((cause: unknown) => {
+        console.warn(`PDF text could not be indexed: ${String(cause)}`)
+      })
+    },
+    [client, plugins, pdfLoader],
+  )
+  useEffect(() => {
+    syncPdfText(settings)
+    return () => {
+      pdfRun.current.cancelled = true
+    }
+  }, [settings, syncPdfText])
   useEffect(() => {
     if (!client || !allowThirdParty) return
     let current = true
@@ -714,6 +749,13 @@ export function App({
       for (const path of [...delta.added, ...delta.changed, ...delta.removed]) {
         void refreshDependents(path)
       }
+      if (
+        [...delta.added, ...delta.changed].some((path) =>
+          path.toLowerCase().endsWith(".pdf"),
+        )
+      ) {
+        syncPdfText(settingsRef.current)
+      }
       for (const path of delta.changed) {
         // Code and text tabs (and a note's raw source) read the file again.
         dispatch({ type: "reloadPluginFile", path })
@@ -734,7 +776,7 @@ export function App({
         setTrail((current) => withoutTrashed(current, path))
       }
     })
-  }, [client, dispatch, refreshDependents])
+  }, [client, dispatch, refreshDependents, syncPdfText])
 
   const showQuickOpen = useCallback(() => {
     if (!client) return

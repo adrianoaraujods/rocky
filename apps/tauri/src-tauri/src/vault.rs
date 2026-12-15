@@ -384,6 +384,37 @@ pub async fn search(open: tauri::State<'_, OpenVault>, query: String) -> Result<
     Ok(opened(&vault)?.search(&query).await?)
 }
 
+/// The files of `document_type` whose text a plugin has yet to extract for
+/// search, or whose file changed since (issue #94).
+#[tauri::command]
+pub async fn pending_text(
+    open: tauri::State<'_, OpenVault>,
+    document_type: String,
+) -> Result<Vec<VaultPath>> {
+    let vault = open.0.lock().await;
+    Ok(opened(&vault)?.pending_text(&document_type))
+}
+
+/// Keeps `pages` as the searchable text of the file at `path` (issue #94).
+#[tauri::command]
+pub async fn set_text(
+    open: tauri::State<'_, OpenVault>,
+    path: String,
+    pages: Vec<String>,
+) -> Result<()> {
+    let mut vault = open.0.lock().await;
+    let vault = vault.as_mut().ok_or_else(no_vault)?;
+    Ok(vault.set_text(&VaultPath::new(&path)?, pages).await?)
+}
+
+/// Drops everything extracted for `document_type` (issue #94).
+#[tauri::command]
+pub async fn clear_text(open: tauri::State<'_, OpenVault>, document_type: String) -> Result<()> {
+    let mut vault = open.0.lock().await;
+    let vault = vault.as_mut().ok_or_else(no_vault)?;
+    Ok(vault.clear_text(&document_type).await?)
+}
+
 /// The notes that link to the note at `path`, sorted by path (issue #65):
 /// every note whose links resolve to it.
 #[tauri::command]

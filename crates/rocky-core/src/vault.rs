@@ -11,7 +11,8 @@ use crate::markdown::{
     extract_markdown_headings, extract_markdown_links, match_markdown_heading, percent_decode,
     percent_encode,
 };
-use crate::search::{SearchResult, search_note};
+use crate::search::{SearchResult, search_note, search_pages};
+use crate::search_text::{SearchText, hash_key};
 use crate::settings::{LinkTargetStyle, MarkdownLinks, settings_path};
 use crate::trash::{self, TrashEntry};
 use crate::tree::{self, NodeKind, TreeNode, name_key, note_name_key};
@@ -87,6 +88,10 @@ pub struct Vault<S> {
     /// edit from no change even when the file's size does not change. Images
     /// and other non-note files are dependencies too (issue #68).
     fingerprints: BTreeMap<VaultPath, u64>,
+    /// The text plugins extracted from their files for search, by content
+    /// (issue #94). Kept in `.rocky/search-text.json`; empty unless a plugin
+    /// opted in.
+    search_text: SearchText,
 }
 
 impl<S: Storage> Vault<S> {
@@ -106,6 +111,7 @@ impl<S: Storage> Vault<S> {
             None => (Settings::default(), false),
         };
         apply_plugin_types(&mut types, &settings);
+        let search_text = SearchText::load(&storage).await?;
         let mut vault = Self {
             storage,
             ignore: IgnoreRules::new(&settings.ignore),
@@ -119,6 +125,7 @@ impl<S: Storage> Vault<S> {
             headings: BTreeMap::new(),
             dependencies: BTreeMap::new(),
             fingerprints: BTreeMap::new(),
+            search_text,
         };
         vault.scan(VaultPath::ROOT).await?;
         Ok(vault)
@@ -748,6 +755,7 @@ impl<S: Storage> Vault<S> {
                 })
                 .collect(),
             fingerprints: BTreeMap::new(),
+            search_text: SearchText::default(),
         }
     }
 
@@ -1230,7 +1238,88 @@ impl<S: Storage> Vault<S> {
                 });
             }
         }
+        // Files whose plugin offered their text (issue #94), among the notes.
+        for (path, document_type) in &self.file_types {
+            let Some(document_type) = document_type else {
+                continue;
+            };
+            let Some(pages) = self
+                .fingerprints
+                .get(path)
+                .and_then(|hash| self.search_text.pages(document_type.as_str(), *hash))
+            else {
+                continue;
+            };
+            let matches = search_pages(pages, &query);
+            if !matches.is_empty() {
+                results.push(SearchResult {
+                    path: path.clone(),
+                    matches,
+                });
+            }
+        }
+        results.sort_by(|a, b| a.path.cmp(&b.path));
         Ok(results)
+    }
+
+    /// The indexed files of `document_type` whose text a plugin has yet to
+    /// extract for search, or whose file changed since (issue #94): what the
+    /// plugin has to read next. Empty while the plugin never offers text.
+    pub fn pending_text(&self, document_type: &str) -> Vec<VaultPath> {
+        self.file_types
+            .iter()
+            .filter(|(_, found)| found.as_ref().is_some_and(|t| t.as_str() == document_type))
+            .filter(|(path, _)| {
+                self.fingerprints
+                    .get(*path)
+                    .is_some_and(|hash| self.search_text.pages(document_type, *hash).is_none())
+            })
+            .map(|(path, _)| path.clone())
+            .collect()
+    }
+
+    /// Keeps `pages` — the text of the file at `path`, one entry per page — in
+    /// the index, so search finds the file by it (issue #94). The text stays
+    /// valid while the file's content does. `NotFound` for a path that is not
+    /// an indexed non-note file: notes are searched as they are, and a file
+    /// without a document type has no plugin to extract from it.
+    pub async fn set_text(&mut self, path: &VaultPath, pages: Vec<String>) -> Result<()> {
+        let document_type = match (self.entries.get(path), self.file_types.get(path)) {
+            (Some(NodeKind::File), Some(Some(document_type))) => document_type.clone(),
+            _ => return Err(Error::NotFound(path.clone())),
+        };
+        let hash = *self
+            .fingerprints
+            .get(path)
+            .ok_or_else(|| Error::NotFound(path.clone()))?;
+        self.search_text.set(document_type.as_str(), hash, pages);
+        self.save_search_text().await
+    }
+
+    /// Drops everything extracted for `document_type`, as its plugin turns
+    /// the text off (issue #94): nothing of it stays in the index or on disk.
+    pub async fn clear_text(&mut self, document_type: &str) -> Result<()> {
+        if self.search_text.clear(document_type) {
+            self.save_search_text().await?;
+        }
+        Ok(())
+    }
+
+    /// Writes the extracted text, without the text of files that changed or
+    /// are gone since.
+    async fn save_search_text(&mut self) -> Result<()> {
+        let live: BTreeSet<(String, String)> = self
+            .file_types
+            .iter()
+            .filter_map(|(path, document_type)| {
+                let hash = self.fingerprints.get(path)?;
+                Some((document_type.as_ref()?.to_string(), hash_key(*hash)))
+            })
+            .collect();
+        self.search_text.retain(|document_type, hash| {
+            live.contains(&(document_type.to_owned(), hash.to_owned()))
+        });
+        self.search_text.save(&self.storage).await
     }
 
     /// The notes that link to the note at `path`, each by its path and sorted

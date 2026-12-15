@@ -306,6 +306,46 @@ async fn search_returns_matching_notes_with_context() {
 }
 
 #[tokio::test]
+async fn file_text_a_plugin_extracts_is_kept_and_found_by_search() {
+    let mut server = Server::signed_in(&[("Papers/One.pdf", "%PDF one")]).await;
+
+    let pending = server
+        .call("pendingText", json!({ "documentType": "pdf" }))
+        .await;
+    let set = server
+        .call(
+            "setText",
+            json!({ "path": "Papers/One.pdf", "pages": ["intro", "a quantum leap"] }),
+        )
+        .await;
+    let found = server.call("search", json!({ "query": "quantum" })).await;
+    let after = server
+        .call("pendingText", json!({ "documentType": "pdf" }))
+        .await;
+    let missing = server
+        .call("setText", json!({ "path": "Nope.pdf", "pages": [] }))
+        .await;
+    let cleared = server
+        .call("clearText", json!({ "documentType": "pdf" }))
+        .await;
+    let gone = server.call("search", json!({ "query": "quantum" })).await;
+
+    assert_eq!(pending.json(), json!(["Papers/One.pdf"]));
+    assert_eq!(set.status, StatusCode::OK);
+    assert_eq!(
+        found.json(),
+        json!([{
+            "path": "Papers/One.pdf",
+            "matches": [{ "line": 1, "page": 2, "context": "a quantum leap" }]
+        }])
+    );
+    assert_eq!(after.json(), json!([]));
+    assert_eq!(missing.json()["code"], "NotFound");
+    assert_eq!(cleared.status, StatusCode::OK);
+    assert_eq!(gone.json(), json!([]));
+}
+
+#[tokio::test]
 async fn deletes_use_the_fallback_trash_and_restore_to_their_original_path() {
     let mut server = Server::signed_in(&[("Projects/Ideas.typ", "= Ideas\n")]).await;
 

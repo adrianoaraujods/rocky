@@ -79,6 +79,9 @@ export type Calls = {
   linkTarget: { args: [from: string, path: string]; result: string }
   noteHeadings: { args: [path: string]; result: Heading[] }
   search: { args: [query: string]; result: SearchResult[] }
+  pendingText: { args: [documentType: string]; result: string[] }
+  setText: { args: [path: string, pages: string[]]; result: undefined }
+  clearText: { args: [documentType: string]; result: undefined }
   backlinks: { args: [path: string]; result: string[] }
   usedBy: { args: [path: string]; result: string[] }
   dependents: { args: [path: string]; result: string[] }

@@ -73,7 +73,7 @@ export function SearchPanel({
       <div className="min-h-0 flex-1 overflow-y-auto p-2">
         {!trimmed && (
           <p className="text-muted-foreground px-2 py-1">
-            Search the content of every note.
+            Search the content of every note, and of PDFs when their text is on.
           </p>
         )}
         {loading && (
@@ -100,15 +100,22 @@ export function SearchPanel({
                   className="hover:bg-muted/50 block w-full rounded-md px-2 py-1 text-left"
                 >
                   <span className="block font-medium">
-                    {noteNameOf(result.path)}
+                    {result.matches.some((match) => match.page !== undefined)
+                      ? result.path.slice(result.path.lastIndexOf("/") + 1)
+                      : noteNameOf(result.path)}
                   </span>
                   <span className="text-muted-foreground block truncate text-xs">
                     {result.path}
                   </span>
                   {result.matches.map((match) => (
-                    <span key={match.line} className="mt-1 block">
+                    <span
+                      key={`${match.page ?? 0}:${match.line}`}
+                      className="mt-1 block"
+                    >
                       <span className="text-muted-foreground mr-1 text-xs">
-                        Line {match.line}
+                        {match.page === undefined
+                          ? `Line ${match.line}`
+                          : `Page ${match.page}`}
                       </span>
                       <span className="block break-words text-xs">
                         {match.context}
