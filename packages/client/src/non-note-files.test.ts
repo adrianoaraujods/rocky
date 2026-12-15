@@ -40,3 +40,22 @@ it("saves a non-note file's text through the native write_file command", async (
     },
   ])
 })
+
+it("makes a plugin's file through the native create_file command", async () => {
+  const calls: { command: string; args?: Record<string, unknown> }[] = []
+  const invoke = (async (command: string, args?: Record<string, unknown>) => {
+    calls.push({ command, args })
+    return "Sketches/Plan.excalidraw"
+  }) as Invoke
+  const client = createTauriClient(invoke)
+
+  const path = await client.createFile("Sketches", "Plan.excalidraw", "{}")
+
+  expect(path).toBe("Sketches/Plan.excalidraw")
+  expect(calls).toEqual([
+    {
+      command: "create_file",
+      args: { folder: "Sketches", name: "Plan.excalidraw", text: "{}" },
+    },
+  ])
+})
