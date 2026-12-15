@@ -1,0 +1,242 @@
+import {
+  type Client,
+  ClientError,
+  type TreeNode,
+  type VaultRef,
+  type WorkspaceSettings,
+} from "@rocky/client"
+import { cleanup, render, screen, waitFor } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import { afterEach, describe, expect, it } from "vitest"
+
+import { App } from "./index.ts"
+import { BUILT_IN_PLUGINS, DEFAULT_ENABLED_PLUGINS } from "./plugins.ts"
+
+afterEach(cleanup)
+
+async function unused(): Promise<never> {
+  throw new Error("not used by these tests")
+}
+
+const file = (path: string): TreeNode => ({
+  name: path.slice(path.lastIndexOf("/") + 1),
+  path,
+  kind: "file",
+  children: [],
+})
+
+const folder = (path: string, children: TreeNode[]): TreeNode => ({
+  name: path.slice(path.lastIndexOf("/") + 1),
+  path,
+  kind: "folder",
+  children,
+})
+
+const DRAWING = JSON.stringify({
+  type: "excalidraw",
+  version: 2,
+  elements: [],
+  appState: {},
+  files: {},
+})
+
+function fakeClient(
+  options: {
+    enabledPlugins?: string[]
+    files?: string[]
+    taken?: string[]
+  } = {},
+) {
+  const settings: WorkspaceSettings = {
+    ignore: [],
+    noteNameCollisions: "warn",
+    linkTarget: "shortest",
+    doubleBracket: false,
+    snippets: [],
+    enabledPlugins: options.enabledPlugins ?? ["image", "code", "excalidraw"],
+    allowThirdPartyPlugins: false,
+  }
+  const paths = new Set(options.files ?? ["Sketches/Plan.excalidraw"])
+  const created: { folder: string; name: string; text: string }[] = []
+  const tree = (): TreeNode =>
+    folder("", [
+      folder("Sketches", [...paths].map(file)),
+      ...(options.taken ?? []).map(file),
+    ])
+  const client: Client = {
+    async openVault() {},
+    async tree() {
+      return tree()
+    },
+    async readFile(path) {
+      return paths.has(path) ? new TextEncoder().encode(DRAWING) : null
+    },
+    async createFile(folderPath, name, text) {
+      const path = folderPath ? `${folderPath}/${name}` : name
+      if (paths.has(path) || options.taken?.includes(path)) {
+        throw new ClientError("AlreadyExists", `${path} already exists`)
+      }
+      created.push({ folder: folderPath, name, text })
+      paths.add(path)
+      return path
+    },
+    async listPlugins() {
+      return []
+    },
+    async readPluginFile() {
+      return null
+    },
+    async recentVaults() {
+      return []
+    },
+    async readSettings() {
+      return settings
+    },
+    async writeSettings() {},
+    async listSnippets() {
+      return []
+    },
+    async readLayout() {
+      return null
+    },
+    async writeLayout() {},
+    async trashed() {
+      return { system: false, entries: [] }
+    },
+    restore: unused,
+    readNote: unused,
+    writeNote: unused,
+    writeFile: unused,
+    createNote: unused,
+    createFolder: unused,
+    rename: unused,
+    moveTo: unused,
+    createChildNote: unused,
+    readProperties: unused,
+    writeProperties: unused,
+    trash: unused,
+    removeClone: unused,
+    resolveLink: unused,
+    linkTarget: unused,
+    noteHeadings: unused,
+    search: unused,
+    backlinks: unused,
+    usedBy: unused,
+    dependents: async () => [],
+    renameRewrites: unused,
+    moveRewrites: unused,
+    applyLinkRewrites: unused,
+    watchVault: () => () => {},
+    dispose() {},
+  }
+  return { client, created }
+}
+
+const picks = (): (() => Promise<VaultRef>) => async () => ({
+  kind: "folder",
+  path: "/home/me/Notes",
+})
+
+const framePages = {
+  excalidraw: async () => ({
+    "index.html": "<html><body><p>the drawing page</p></body></html>",
+  }),
+}
+
+async function openVault(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole("button", { name: "Open folder…" }))
+  expect(await screen.findByRole("heading", { name: "Notes" })).toBeTruthy()
+}
+
+function renderApp(client: Client) {
+  const user = userEvent.setup()
+  render(<App client={client} pickVault={picks()} framePages={framePages} />)
+  return user
+}
+
+describe("the Excalidraw plugin's manifest", () => {
+  const manifest = BUILT_IN_PLUGINS.find((plugin) => plugin.id === "excalidraw")
+
+  it("is a sandboxed-ui plugin that asks only to read and write the vault", () => {
+    expect(manifest?.tier).toBe("sandboxed-ui")
+    expect(manifest?.permissions).toEqual(["vault:read", "vault:write"])
+    expect(manifest?.contributes.documentTypes).toEqual([
+      expect.objectContaining({
+        extensions: [".excalidraw"],
+        note: false,
+        view: "frame",
+      }),
+    ])
+  })
+
+  it("is off until a vault turns it on", () => {
+    expect(DEFAULT_ENABLED_PLUGINS).not.toContain("excalidraw")
+  })
+})
+
+describe("drawings in the app", () => {
+  it("opens a .excalidraw file in the plugin's frame when the plugin is on", async () => {
+    const { client } = fakeClient()
+    const user = renderApp(client)
+    await openVault(user)
+
+    await user.click(await screen.findByRole("button", { name: "Plan.excalidraw" }))
+
+    const frame = (await screen.findByTitle(
+      /Excalidraw/,
+    )) as HTMLIFrameElement
+    expect(frame.getAttribute("sandbox")).toBe("allow-scripts")
+    await waitFor(() => expect(frame.srcdoc).toContain("the drawing page"))
+  })
+
+  it("does not claim .excalidraw files while the plugin is off", async () => {
+    const { client } = fakeClient({ enabledPlugins: ["image", "code"] })
+    const user = renderApp(client)
+    await openVault(user)
+
+    await user.click(await screen.findByRole("button", { name: "Plan.excalidraw" }))
+
+    expect(screen.queryByTitle(/Excalidraw/)).toBeNull()
+    await user.keyboard("{Control>}p{/Control}")
+    await screen.findByRole("button", { name: /Quick open/ })
+    expect(screen.queryByRole("button", { name: /New drawing/ })).toBeNull()
+  })
+
+  it("makes a new drawing at the vault root and opens it", async () => {
+    const { client, created } = fakeClient({ files: [] })
+    const user = renderApp(client)
+    await openVault(user)
+
+    await user.keyboard("{Control>}p{/Control}")
+    await user.click(await screen.findByRole("button", { name: /New drawing/ }))
+
+    await waitFor(() => expect(created).toHaveLength(1))
+    expect(created[0]).toMatchObject({ folder: "", name: "Untitled.excalidraw" })
+    // A file Excalidraw can open: its own JSON, with nothing drawn yet.
+    expect(JSON.parse(created[0]?.text ?? "")).toMatchObject({
+      type: "excalidraw",
+      elements: [],
+    })
+    expect(await screen.findByTitle(/Excalidraw/)).toBeTruthy()
+    expect(await screen.findByRole("tab", { name: "Untitled.excalidraw" })).toBeTruthy()
+  })
+
+  it("makes the drawing in the folder of the file in focus, under a free name", async () => {
+    const { client, created } = fakeClient({
+      files: ["Sketches/Untitled.excalidraw", "Sketches/Plan.excalidraw"],
+    })
+    const user = renderApp(client)
+    await openVault(user)
+    await user.click(await screen.findByRole("button", { name: "Plan.excalidraw" }))
+    await screen.findByTitle(/Excalidraw/)
+
+    await user.keyboard("{Control>}p{/Control}")
+    await user.click(await screen.findByRole("button", { name: /New drawing/ }))
+
+    await waitFor(() => expect(created).toHaveLength(1))
+    expect(created[0]).toMatchObject({
+      folder: "Sketches",
+      name: "Untitled 2.excalidraw",
+    })
+  })
+})
