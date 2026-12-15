@@ -400,9 +400,10 @@ export type WorkspaceSettings = {
   /**
    * Whether the vault allows third-party plugins from `.rocky/plugins/`
    * (ADR-0029, issue #91). Off by default; each plugin is then still off
-   * until it is in `enabledPlugins`.
+   * until it is in `enabledPlugins`. The core always sends it; an absent key
+   * means off.
    */
-  allowThirdPartyPlugins: boolean
+  allowThirdPartyPlugins?: boolean
   /** Keys this version of Rocky does not know, kept as they are. */
   [key: string]: unknown
 }

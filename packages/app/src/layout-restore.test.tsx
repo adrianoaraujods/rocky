@@ -123,6 +123,8 @@ function fakeClient(saved: string | null = null): [Client, FakeVault] {
       return path
     },
     writeFile: unused,
+    listPlugins: async () => [],
+    readPluginFile: unused,
     createNote: unused,
     createFolder: unused,
     rename: unused,

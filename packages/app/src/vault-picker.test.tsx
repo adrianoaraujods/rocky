@@ -80,6 +80,8 @@ function fakeClient(
     dependents: unused,
     readFile: unused,
     writeFile: unused,
+    listPlugins: async () => [],
+    readPluginFile: unused,
     renameRewrites: unused,
     moveRewrites: unused,
     applyLinkRewrites: unused,
