@@ -22,6 +22,8 @@
 //! - [`extract_headings`] reads a note's headings, and [`match_heading`]
 //!   finds the heading a `#fragment` points at: label first, then text.
 //! - [`Settings`] are the workspace settings, in `.rocky/settings.json`.
+//! - The window layout is kept as text in `.rocky/layout.json`
+//!   ([`Vault::read_layout`], [`Vault::write_layout`]).
 
 mod dependencies;
 mod document;
@@ -36,6 +38,7 @@ mod name;
 mod path;
 mod properties;
 mod search;
+mod layout;
 mod settings;
 mod snippets;
 mod storage;
