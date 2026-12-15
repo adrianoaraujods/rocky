@@ -112,6 +112,9 @@ function savedTab(tab: Tab): SavedTab | undefined {
         ...(content.query ? { query: content.query } : {}),
         ...(content.root ? { root: content.root } : {}),
       }
+    case "terminal":
+      // Not saved yet: terminals come back as fresh shells in issue #100.
+      return undefined
   }
 }
 
