@@ -14,6 +14,7 @@ export {
   type LinkResolution,
   type LinkRewrite,
   type LinkTargetStyle,
+  type MarkdownLinks,
   type ClientErrorCode,
   type NameCollisions,
   type NoteProperties,

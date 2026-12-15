@@ -37,9 +37,12 @@ export type Calls = {
   readSettings: { args: []; result: WorkspaceSettings }
   writeSettings: { args: [settings: WorkspaceSettings]; result: undefined }
   listSnippets: { args: []; result: Snippet[] }
-  readProperties: { args: [text: string]; result: NoteProperties }
+  readProperties: {
+    args: [text: string, markdown?: boolean]
+    result: NoteProperties
+  }
   writeProperties: {
-    args: [text: string, properties: Property[]]
+    args: [text: string, properties: Property[], markdown?: boolean]
     result: string
   }
   trash: { args: [path: string]; result: undefined }
