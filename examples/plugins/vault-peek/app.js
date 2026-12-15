@@ -11,8 +11,7 @@ rocky.on("theme", ({ theme }) => {
   document.documentElement.dataset.theme = theme
 })
 
-document.getElementById("peek").addEventListener("submit", (event) => {
-  event.preventDefault()
+const read = () => {
   const path = document.getElementById("path").value
   rocky.vault.read(path).then(
     (text) => {
@@ -22,6 +21,10 @@ document.getElementById("peek").addEventListener("submit", (event) => {
       result.textContent = `${error.code}: ${error.message}`
     },
   )
+}
+document.getElementById("read").addEventListener("click", read)
+document.getElementById("path").addEventListener("keydown", (event) => {
+  if (event.key === "Enter") read()
 })
 
 // What a plugin can reach from inside its frame: nothing of Rocky's page.

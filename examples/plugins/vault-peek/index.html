@@ -7,10 +7,11 @@
   </head>
   <body>
     <h1>Vault peek</h1>
-    <form id="peek">
+    <!-- Not a form: a frame may not submit forms. -->
+    <div>
       <label>Vault file <input id="path" value="notes.txt" /></label>
-      <button type="submit">Read</button>
-    </form>
+      <button id="read" type="button">Read</button>
+    </div>
     <pre id="result" aria-live="polite"></pre>
     <button id="probe" type="button">Probe isolation</button>
     <pre id="probe-result" aria-live="polite"></pre>
