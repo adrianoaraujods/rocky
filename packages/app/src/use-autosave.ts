@@ -33,6 +33,8 @@ export function useAutosave(
 ): SaveState & {
   edit: (text: string) => void
   flush: () => Promise<void>
+  /** Drops pending edits: the text they were made on was replaced. */
+  discard: () => void
 } {
   const [state, setState] = useState<SaveState>({ status: "idle" })
   const pending = useRef<string | undefined>(undefined)
@@ -70,6 +72,12 @@ export function useAutosave(
     [flush],
   )
 
+  const discard = useCallback(() => {
+    clearTimeout(timer.current)
+    pending.current = undefined
+    setState({ status: "idle" })
+  }, [])
+
   // Closing the owner saves what is left.
   useEffect(
     () => () => {
@@ -78,5 +86,5 @@ export function useAutosave(
     [flush],
   )
 
-  return { ...state, edit, flush }
+  return { ...state, edit, flush, discard }
 }

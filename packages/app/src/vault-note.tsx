@@ -144,4 +144,3 @@ function collectNoteNames(node: TreeNode, names: Set<string>): void {
   if (node.folderNote) names.add(noteNameOf(node.folderNote))
   for (const child of node.children) collectNoteNames(child, names)
 }
-
