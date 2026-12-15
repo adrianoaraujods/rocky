@@ -38,8 +38,8 @@ pub struct Settings {
     pub double_bracket: bool,
     /// Names of the enabled CSS files in `.rocky/snippets/` (issue #72).
     pub snippets: Vec<String>,
-    /// Ids of the plugins enabled in this vault. Built-in Image is on by
-    /// default; Typst is built in rather than a plugin (ADR-0029).
+    /// Ids of the plugins enabled in this vault. Built-in Image and Code are on
+    /// by default; Typst is built in rather than a plugin (ADR-0029).
     pub enabled_plugins: Vec<String>,
     /// Keys this version of Rocky does not know, kept as they were.
     #[serde(flatten)]
@@ -80,7 +80,7 @@ impl Default for Settings {
             link_target: LinkTargetStyle::default(),
             double_bracket: false,
             snippets: Vec::new(),
-            enabled_plugins: vec!["image".to_owned()],
+            enabled_plugins: vec!["image".to_owned(), "code".to_owned()],
             other: Map::new(),
         }
     }

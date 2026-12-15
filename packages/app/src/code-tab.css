@@ -1,0 +1,79 @@
+/* Highlight colours for the code editor, from the app's own tokens so they
+   follow light and dark mode. The classes come from @lezer/highlight's
+   classHighlighter. */
+[data-code-editor] {
+  --code-keyword: oklch(0.5 0.2 300);
+  --code-name: var(--foreground);
+  --code-function: oklch(0.5 0.15 250);
+  --code-type: oklch(0.5 0.13 190);
+  --code-string: oklch(0.5 0.15 150);
+  --code-number: oklch(0.55 0.17 50);
+  --code-comment: var(--muted-foreground);
+  --code-invalid: var(--destructive);
+}
+.dark [data-code-editor] {
+  --code-keyword: oklch(0.75 0.15 300);
+  --code-function: oklch(0.78 0.12 250);
+  --code-type: oklch(0.78 0.1 190);
+  --code-string: oklch(0.78 0.13 150);
+  --code-number: oklch(0.8 0.13 60);
+}
+[data-code-editor] .tok-keyword,
+[data-code-editor] .tok-operatorKeyword,
+[data-code-editor] .tok-modifier,
+[data-code-editor] .tok-controlKeyword,
+[data-code-editor] .tok-definitionKeyword {
+  color: var(--code-keyword);
+}
+[data-code-editor] .tok-variableName,
+[data-code-editor] .tok-propertyName {
+  color: var(--code-name);
+}
+[data-code-editor] .tok-function,
+[data-code-editor] .tok-variableName.tok-definition,
+[data-code-editor] .tok-labelName,
+[data-code-editor] .tok-tagName {
+  color: var(--code-function);
+}
+[data-code-editor] .tok-typeName,
+[data-code-editor] .tok-className,
+[data-code-editor] .tok-namespace,
+[data-code-editor] .tok-attributeName {
+  color: var(--code-type);
+}
+[data-code-editor] .tok-string,
+[data-code-editor] .tok-string2,
+[data-code-editor] .tok-regexp,
+[data-code-editor] .tok-escape {
+  color: var(--code-string);
+}
+[data-code-editor] .tok-number,
+[data-code-editor] .tok-bool,
+[data-code-editor] .tok-atom,
+[data-code-editor] .tok-null,
+[data-code-editor] .tok-literal {
+  color: var(--code-number);
+}
+[data-code-editor] .tok-comment,
+[data-code-editor] .tok-meta,
+[data-code-editor] .tok-punctuation {
+  color: var(--code-comment);
+}
+[data-code-editor] .tok-comment {
+  font-style: italic;
+}
+[data-code-editor] .tok-invalid {
+  color: var(--code-invalid);
+}
+[data-code-editor] .tok-heading {
+  font-weight: 600;
+}
+[data-code-editor] .tok-emphasis {
+  font-style: italic;
+}
+[data-code-editor] .tok-strong {
+  font-weight: 600;
+}
+[data-code-editor] .tok-link {
+  text-decoration: underline;
+}

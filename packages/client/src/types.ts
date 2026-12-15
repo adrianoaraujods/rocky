@@ -21,6 +21,14 @@ export interface Client {
   writeNote(path: string, text: string): Promise<void>
 
   /**
+   * Saves `text` as the existing file at `path` (issue #92): code and other
+   * text files, which `writeNote` refuses. A note goes through the same
+   * path as `writeNote`. Fails with `NotFound` for a folder, an ignored
+   * path or a path the vault does not hold; it never creates files.
+   */
+  writeFile(path: string, text: string): Promise<void>
+
+  /**
    * Creates an empty note named `name` (a note name, without `.typ`) in
    * `folder` ("" for the vault root) and resolves to its path. Fails with
    * `InvalidName` when the name breaks the note-name rules, `AlreadyExists`

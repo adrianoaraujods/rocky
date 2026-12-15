@@ -55,6 +55,28 @@ async_test! {
         assert_eq!(vault.document_type(&path("Missing.typ")), None);
     }
 
+    async fn code_and_plain_text_files_have_the_code_document_type_but_are_not_notes() {
+        let code = DocumentType::new("code");
+        let vault = Vault::open(storage(&[
+            ("main.rs", "fn main() {}"),
+            ("script.PY", "print(1)"),
+            ("Notes/todo.txt", "buy milk"),
+            ("config.yaml", "a: 1"),
+            ("Ideas.typ", "= Ideas"),
+            ("Ideas.md", "# not code yet"),
+        ]))
+        .await
+        .unwrap();
+
+        for code_path in ["main.rs", "script.PY", "Notes/todo.txt", "config.yaml"] {
+            assert_eq!(vault.document_type(&path(code_path)), Some(&code));
+            assert!(!path(code_path).is_note());
+        }
+        assert_eq!(vault.document_type(&path("Ideas.typ")), Some(&DocumentType::typst()));
+        // Markdown is a note type of its own plugin later (#96).
+        assert_eq!(vault.document_type(&path("Ideas.md")), None);
+    }
+
     async fn image_document_types_never_turn_files_into_notes() {
         let image_path = path("photo.png");
         let mut vault = Vault::open(storage(&[("photo.png", "not really a png")]))

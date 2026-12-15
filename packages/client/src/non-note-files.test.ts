@@ -22,3 +22,21 @@ it("opens a non-note file through the native command and named path argument", a
     },
   ])
 })
+
+it("saves a non-note file's text through the native write_file command", async () => {
+  const calls: { command: string; args?: Record<string, unknown> }[] = []
+  const invoke = (async (command: string, args?: Record<string, unknown>) => {
+    calls.push({ command, args })
+    return undefined
+  }) as Invoke
+  const client = createTauriClient(invoke)
+
+  await client.writeFile("src/main.rs", "fn main() {}\n")
+
+  expect(calls).toEqual([
+    {
+      command: "write_file",
+      args: { path: "src/main.rs", text: "fn main() {}\n" },
+    },
+  ])
+})

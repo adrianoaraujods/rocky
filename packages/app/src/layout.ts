@@ -58,6 +58,13 @@ export interface PluginFileContent {
   pluginId: string
   documentType: string
   file: OpenedPluginFile
+  /**
+   * True for a Typst note shown as the raw file on disk in the code editor
+   * (issue #92). Its tab has its own id, so it lives beside the note's tab.
+   */
+  source?: boolean
+  /** Bumped when the file changed outside the tab, so the view reads it again. */
+  revision?: number
 }
 
 /** A tool open in a tab. Permanent instances cannot be closed. */
@@ -129,8 +136,11 @@ export type LayoutAction =
       pluginId: string
       documentType: string
       file: OpenedPluginFile
+      /** Open a Typst note as raw source (see `PluginFileContent.source`). */
+      source?: boolean
       beside?: boolean
     }
+  | { type: "reloadPluginFile"; path: string }
   | { type: "activateTab"; panelId: string; tabId: string }
   | { type: "focusPanel"; panelId: string }
   | { type: "closeTab"; tabId: string }
@@ -176,6 +186,13 @@ export type LayoutAction =
   | { type: "openExtraTool"; toolId: ExtraToolId }
   | { type: "setToolQuery"; tabId: string; query: string }
   | { type: "setToolRoot"; tabId: string; root: string }
+
+/** The tab id of a plugin file: its path, or `source:` + path for a note's source. */
+export function pluginFileTabId(path: string, source = false): string {
+  return source ? `${SOURCE_TAB_PREFIX}${path}` : path
+}
+
+const SOURCE_TAB_PREFIX = "source:"
 
 /** The stable tab id of a built-in tool instance. */
 export function toolTabId(toolId: ToolId): string {
@@ -461,12 +478,13 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
       return openMainTab(
         state,
         {
-          id: action.file.path,
+          id: pluginFileTabId(action.file.path, action.source),
           content: {
             type: "plugin-file",
             pluginId: action.pluginId,
             documentType: action.documentType,
             file: action.file,
+            ...(action.source ? { source: true } : {}),
           },
         },
         action.beside,
@@ -541,14 +559,21 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
       return mapPanels(state, (panel) => {
         const tabs = panel.tabs.map((tab) => {
           if (tab.content.type === "plugin-file") {
-            const renamed = mapRenamedPath(tab.id, action.from, action.to)
+            const renamed = mapRenamedPath(
+              tab.content.file.path,
+              action.from,
+              action.to,
+            )
             if (!renamed) return tab
             return {
               ...tab,
-              id: renamed.path,
+              id: pluginFileTabId(renamed.path, tab.content.source),
               content: {
                 ...tab.content,
-                file: { ...tab.content.file, path: renamed.path },
+                file: {
+                  path: renamed.path,
+                  name: renamed.path.slice(renamed.path.lastIndexOf("/") + 1),
+                },
               },
             }
           }
@@ -570,10 +595,12 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
             },
           }
         })
-        const activeTabId = panel.activeTabId
-          ? (mapRenamedPath(panel.activeTabId, action.from, action.to)?.path ??
-            panel.activeTabId)
-          : panel.activeTabId
+        // The active tab follows its rename, through its tab's new id.
+        const activeIndex = panel.tabs.findIndex(
+          (tab) => tab.id === panel.activeTabId,
+        )
+        const activeTabId =
+          activeIndex === -1 ? panel.activeTabId : tabs[activeIndex].id
         return { ...panel, tabs, activeTabId }
       })
     }
@@ -594,6 +621,31 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
             : tab,
         ),
       }))
+    }
+    case "reloadPluginFile": {
+      // A file that changed outside its tab (the watcher's sweep, or another
+      // tab's save): every plugin view of it reads it again, focus unmoved.
+      let reloaded = false
+      const next = mapPanels(state, (panel) => ({
+        ...panel,
+        tabs: panel.tabs.map((tab) => {
+          if (
+            tab.content.type !== "plugin-file" ||
+            tab.content.file.path !== action.path
+          ) {
+            return tab
+          }
+          reloaded = true
+          return {
+            ...tab,
+            content: {
+              ...tab.content,
+              revision: (tab.content.revision ?? 0) + 1,
+            },
+          }
+        }),
+      }))
+      return reloaded ? next : state
     }
     case "closePluginTabs": {
       return pruneEmpty(

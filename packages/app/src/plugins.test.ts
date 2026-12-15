@@ -10,7 +10,10 @@ import imageManifest from "./plugins/image/rocky-plugin.json"
 
 describe("plugin manifests (ADR-0029)", () => {
   it("loads the built-in Image manifest through the shared contract", () => {
-    expect(BUILT_IN_PLUGINS).toHaveLength(1)
+    expect(BUILT_IN_PLUGINS.map((plugin) => plugin.id)).toEqual([
+      "image",
+      "code",
+    ])
     expect(imageManifest.id).toBe("image")
     expect(imageManifest.tier).toBe("declarative")
     expect(imageManifest.permissions).toEqual(["vault:read"])
@@ -30,6 +33,34 @@ describe("plugin manifests (ADR-0029)", () => {
     }
     expect(documentTypeAt(BUILT_IN_PLUGINS, "note.typ")).toBeUndefined()
     expect(documentTypeAt(BUILT_IN_PLUGINS, ".png")).toBeUndefined()
+  })
+
+  it("loads the built-in Code manifest: code and text files, never notes", () => {
+    const code = BUILT_IN_PLUGINS.find((plugin) => plugin.id === "code")
+    expect(code?.tier).toBe("declarative")
+    expect(code?.permissions).toEqual(["vault:read", "vault:write"])
+    expect(code?.contributes.commands?.[0]).toMatchObject({
+      id: "code.open-as-source",
+    })
+    for (const path of [
+      "main.rs",
+      "src/app.TSX",
+      "notes.txt",
+      "config.yaml",
+      "deploy.sh",
+      "index.html",
+      "data.json",
+    ]) {
+      expect(documentTypeAt(BUILT_IN_PLUGINS, path)).toMatchObject({
+        id: "code",
+        pluginId: "code",
+        note: false,
+        view: "code",
+      })
+    }
+    // Typst notes keep their own editor; Markdown waits for its own plugin.
+    expect(documentTypeAt(BUILT_IN_PLUGINS, "note.typ")).toBeUndefined()
+    expect(documentTypeAt(BUILT_IN_PLUGINS, "note.md")).toBeUndefined()
   })
 
   it("rejects malformed JSON with a readable manifest error", () => {

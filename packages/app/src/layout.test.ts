@@ -5,6 +5,7 @@ import {
   initialLayout,
   layout,
   SAMPLE_TAB_ID,
+  tabTitle,
   type LayoutState,
 } from "./layout.ts"
 
@@ -83,6 +84,93 @@ describe("layout state", () => {
 
     expect(tabs(state)).toEqual([])
     expect(activeTab(state)).toBeUndefined()
+  })
+
+  it("opens a note's raw source beside its note tab, as its own tab", () => {
+    let state = open(initialLayout(), note("Ideas.typ", "= Ideas"))
+    state = layout(state, {
+      type: "openPluginFile",
+      pluginId: "code",
+      documentType: "code",
+      file: { path: "Ideas.typ", name: "Ideas.typ" },
+      source: true,
+    })
+
+    expect(tabs(state)).toEqual(["Ideas.typ", "source:Ideas.typ"])
+    expect(activeTab(state)).toBe("source:Ideas.typ")
+    expect(tabTitle(state.main.panels[0].tabs[1])).toBe("Ideas.typ")
+
+    // Opening the source again focuses it instead of adding a third tab.
+    state = open(state, note("Ideas.typ", "= Ideas"))
+    state = layout(state, {
+      type: "openPluginFile",
+      pluginId: "code",
+      documentType: "code",
+      file: { path: "Ideas.typ", name: "Ideas.typ" },
+      source: true,
+    })
+    expect(tabs(state)).toEqual(["Ideas.typ", "source:Ideas.typ"])
+    expect(activeTab(state)).toBe("source:Ideas.typ")
+  })
+
+  it("renames, closes and turns off source tabs with their file", () => {
+    const source = {
+      type: "openPluginFile" as const,
+      pluginId: "code",
+      documentType: "code",
+      file: { path: "Notes/Ideas.typ", name: "Ideas.typ" },
+      source: true,
+    }
+    let state = layout(initialLayout(), source)
+
+    state = layout(state, {
+      type: "renamePath",
+      from: "Notes",
+      to: "Archive",
+    })
+    expect(tabs(state)).toEqual(["source:Archive/Ideas.typ"])
+    expect(state.main.panels[0].activeTabId).toBe("source:Archive/Ideas.typ")
+    const renamed = state.main.panels[0].tabs[0].content
+    expect(renamed.type === "plugin-file" && renamed.file.path).toBe(
+      "Archive/Ideas.typ",
+    )
+
+    expect(
+      tabs(layout(state, { type: "closePath", path: "Archive/Ideas.typ" })),
+    ).toEqual([])
+    expect(
+      tabs(layout(state, { type: "closePluginTabs", pluginId: "code" })),
+    ).toEqual([])
+  })
+
+  it("reloads the plugin files at a path without moving focus", () => {
+    let state = layout(initialLayout(), {
+      type: "openPluginFile",
+      pluginId: "code",
+      documentType: "code",
+      file: { path: "main.rs", name: "main.rs" },
+    })
+    state = layout(state, {
+      type: "openPluginFile",
+      pluginId: "code",
+      documentType: "code",
+      file: { path: "Ideas.typ", name: "Ideas.typ" },
+      source: true,
+    })
+    const revisions = () =>
+      state.main.panels[0].tabs.map((tab) =>
+        tab.content.type === "plugin-file" ? (tab.content.revision ?? 0) : -1,
+      )
+
+    state = layout(state, { type: "reloadPluginFile", path: "main.rs" })
+    expect(revisions()).toEqual([1, 0])
+    state = layout(state, { type: "reloadPluginFile", path: "Ideas.typ" })
+    expect(revisions()).toEqual([1, 1])
+    expect(activeTab(state)).toBe("source:Ideas.typ")
+    // A path nothing shows changes nothing.
+    expect(layout(state, { type: "reloadPluginFile", path: "x.rs" })).toBe(
+      state,
+    )
   })
 
   it("opening a note already open focuses its tab and keeps its text current", () => {

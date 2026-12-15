@@ -25,6 +25,7 @@ export type Calls = {
   tree: { args: []; result: TreeNode }
   readNote: { args: [path: string]; result: string }
   writeNote: { args: [path: string, text: string]; result: undefined }
+  writeFile: { args: [path: string, text: string]; result: undefined }
   createNote: { args: [folder: string, name: string]; result: string }
   createFolder: { args: [folder: string, name: string]; result: string }
   rename: { args: [path: string, name: string]; result: string }
