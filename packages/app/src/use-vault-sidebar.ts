@@ -45,6 +45,7 @@ export function useVaultSidebar({
   onTrashed,
   actionsRef,
   onSettingsChanged,
+  plugins = BUILT_IN_PLUGINS,
 }: VaultSidebarProps) {
   const [vault, setVault] = useState<
     { ref: VaultRef; tree: TreeNode } | undefined
@@ -289,7 +290,7 @@ export function useVaultSidebar({
 
   /** Opens a non-note file in its enabled plugin view or system application. */
   async function openFile(node: TreeNode) {
-    const documentType = documentTypeAt(BUILT_IN_PLUGINS, node.path)
+    const documentType = documentTypeAt(plugins, node.path)
     if (
       documentType &&
       pluginEnabled(vaultSettings?.enabledPlugins, documentType.pluginId) &&

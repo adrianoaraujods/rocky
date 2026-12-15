@@ -289,7 +289,11 @@ export function validatePluginManifest(
     (item, index): PluginTool => {
       const path = `contributes.tools[${index}]`
       const tool = object(item, source, path, TOOL_KEYS)
-      const defaultEdge = string(tool.defaultEdge, source, `${path}.defaultEdge`)
+      const defaultEdge = string(
+        tool.defaultEdge,
+        source,
+        `${path}.defaultEdge`,
+      )
       if (!EDGES.includes(defaultEdge as PluginEdge)) {
         problem(
           source,

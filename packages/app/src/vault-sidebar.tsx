@@ -25,7 +25,12 @@ import {
 import { type ReactNode, useState, type RefObject } from "react"
 
 import type { OpenedPluginFile } from "./layout.ts"
-import { documentTypeAt, pluginEnabled, BUILT_IN_PLUGINS } from "./plugins.ts"
+import {
+  BUILT_IN_PLUGINS,
+  documentTypeAt,
+  type PluginManifest,
+  pluginEnabled,
+} from "./plugins.ts"
 import { TrashView } from "./trash-view.tsx"
 import {
   displayName,
@@ -112,6 +117,8 @@ export type VaultSidebarProps = {
   /** The open vault's settings were read or changed (the `[[` picker habit
    * and link targets reach the editor through them). */
   onSettingsChanged?: (settings: WorkspaceSettings) => void
+  /** The plugins the workspace settings list; the built-in ones by default. */
+  plugins?: readonly PluginManifest[]
 }
 
 function folderAt(tree: TreeNode, path: string): TreeNode | undefined {
@@ -133,6 +140,7 @@ export function VaultSidebar(props: VaultSidebarProps) {
     offerBrowserVault,
     root = "",
     onRootChange,
+    plugins = BUILT_IN_PLUGINS,
   } = props
   const {
     vault,
@@ -181,7 +189,7 @@ export function VaultSidebar(props: VaultSidebarProps) {
   )
 
   const contributedType = (node: TreeNode) => {
-    const documentType = documentTypeAt(BUILT_IN_PLUGINS, node.path)
+    const documentType = documentTypeAt(plugins, node.path)
     return documentType &&
       pluginEnabled(settings?.enabledPlugins, documentType.pluginId)
       ? documentType
@@ -266,7 +274,11 @@ export function VaultSidebar(props: VaultSidebarProps) {
             onOpenChange={setShowSettings}
             title="Workspace settings"
           >
-            <WorkspaceSettingsPanel client={client} onSaved={settingsSaved} />
+            <WorkspaceSettingsPanel
+              client={client}
+              plugins={plugins}
+              onSaved={settingsSaved}
+            />
           </AppDialog>
           <AppDialog open={showTrash} onOpenChange={setShowTrash} title="Trash">
             <TrashView client={client} onRestored={() => void refreshTree()} />

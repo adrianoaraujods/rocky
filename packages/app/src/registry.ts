@@ -44,9 +44,7 @@ export function shortcutLabel(key: string): string {
   return key
     .split("+")
     .map((part) => (part === "Mod" ? "Ctrl" : part.toUpperCase()))
-    .map((part) =>
-      part === "SHIFT" ? "Shift" : part === "ALT" ? "Alt" : part,
-    )
+    .map((part) => (part === "SHIFT" ? "Shift" : part === "ALT" ? "Alt" : part))
     .join("+")
 }
 
@@ -64,7 +62,8 @@ export function buildRegistry(
   const active = plugins.filter(
     (plugin) =>
       plugin.apiVersion === PLUGIN_API_VERSION &&
-      (plugin.id === CORE_PLUGIN_ID || pluginEnabled(enabledPlugins, plugin.id)),
+      (plugin.id === CORE_PLUGIN_ID ||
+        pluginEnabled(enabledPlugins, plugin.id)),
   )
   const tools: RegisteredTool[] = []
   const commands: RegisteredCommand[] = []
@@ -116,7 +115,9 @@ export function buildRegistry(
 
   const keybindings: RegisteredKeybinding[] = []
   for (const { pluginId, binding } of rawKeybindings) {
-    const command = commands.find((candidate) => candidate.id === binding.command)
+    const command = commands.find(
+      (candidate) => candidate.id === binding.command,
+    )
     if (!command) continue
     const key = binding.key.toLowerCase()
     if (keybindings.some((existing) => existing.key.toLowerCase() === key)) {

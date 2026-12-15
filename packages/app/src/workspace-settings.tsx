@@ -1,32 +1,33 @@
-import type {
-  Client,
-  LinkTargetStyle,
-  NameCollisions,
-  Snippet,
-  WorkspaceSettings,
-} from "@rocky/client"
-import { type ReactNode, useEffect, useState } from "react"
+import type { Client, Snippet, WorkspaceSettings } from "@rocky/client"
+import { useEffect, useState } from "react"
 
 import {
   BUILT_IN_PLUGINS,
+  CORE_PLUGIN_ID,
   DEFAULT_ENABLED_PLUGINS,
   PLUGIN_API_VERSION,
+  type PluginManifest,
 } from "./plugins.ts"
+import { buildRegistry, type RegisteredSetting } from "./registry.ts"
 
 export type WorkspaceSettingsPanelProps = {
   client: Client
   /** The settings were saved; the tree may have changed with them. */
   onSaved?: (settings: WorkspaceSettings) => void
+  /** The plugins to list and whose settings to show; the built-in ones by default. */
+  plugins?: readonly PluginManifest[]
 }
 
 /**
  * The open vault's workspace settings (`.rocky/settings.json`). A change is
- * saved as soon as it is made. Each setting is one entry of `SETTINGS`.
- * Shown in a dialog, which provides its heading and close button.
+ * saved as soon as it is made. Each setting is one a plugin contributes
+ * (ADR-0029), Rocky's own included. Shown in a dialog, which provides its
+ * heading and close button.
  */
 export function WorkspaceSettingsPanel({
   client,
   onSaved,
+  plugins = BUILT_IN_PLUGINS,
 }: WorkspaceSettingsPanelProps) {
   const [settings, setSettings] = useState<WorkspaceSettings>()
   const [snippets, setSnippets] = useState<Snippet[]>([])
@@ -94,11 +95,17 @@ export function WorkspaceSettingsPanel({
       )}
       {settings && tab === "general" && (
         <>
-          {SETTINGS.map((setting) => (
-            <div key={setting.key}>
-              {setting.render(settings, (changed) => void save(changed))}
-            </div>
-          ))}
+          {buildRegistry(plugins, settings.enabledPlugins).settings.map(
+            (setting) => (
+              <div key={setting.key}>
+                <SettingField
+                  setting={setting}
+                  settings={settings}
+                  onChange={(changed) => void save(changed)}
+                />
+              </div>
+            ),
+          )}
           <SnippetToggles
             settings={settings}
             snippets={snippets}
@@ -108,6 +115,7 @@ export function WorkspaceSettingsPanel({
       )}
       {settings && tab === "plugins" && (
         <PluginToggles
+          plugins={plugins}
           settings={settings}
           onChange={(changed) => void save(changed)}
         />
@@ -118,115 +126,96 @@ export function WorkspaceSettingsPanel({
 
 /** Built-in plugins and the access each asks for, switched per vault. */
 function PluginToggles({
+  plugins,
   settings,
   onChange,
 }: {
+  plugins: readonly PluginManifest[]
   settings: WorkspaceSettings
   onChange: (settings: WorkspaceSettings) => void
 }) {
   const enabled = settings.enabledPlugins ?? [...DEFAULT_ENABLED_PLUGINS]
   return (
     <ul className="flex flex-col gap-3">
-      {BUILT_IN_PLUGINS.map((plugin) => {
-        const on = enabled.includes(plugin.id)
-        const compatible = plugin.apiVersion === PLUGIN_API_VERSION
-        return (
-          <li
-            key={plugin.id}
-            className="flex items-start justify-between gap-4"
-          >
-            <div className="flex flex-col gap-1">
-              <span className="font-medium">{plugin.name}</span>
-              <span className="text-muted-foreground text-xs">
-                Tier: {plugin.tier} · Permissions:{" "}
-                {plugin.permissions.join(", ") || "none"}
-              </span>
-              {!compatible && (
-                <span className="text-destructive text-xs">
-                  This plugin needs a different Rocky plugin API version.
+      {plugins
+        .filter((plugin) => plugin.id !== CORE_PLUGIN_ID)
+        .map((plugin) => {
+          const on = enabled.includes(plugin.id)
+          const compatible = plugin.apiVersion === PLUGIN_API_VERSION
+          return (
+            <li
+              key={plugin.id}
+              className="flex items-start justify-between gap-4"
+            >
+              <div className="flex flex-col gap-1">
+                <span className="font-medium">{plugin.name}</span>
+                <span className="text-muted-foreground text-xs">
+                  Tier: {plugin.tier} · Permissions:{" "}
+                  {plugin.permissions.join(", ") || "none"}
                 </span>
-              )}
-            </div>
-            <input
-              type="checkbox"
-              role="switch"
-              aria-label={plugin.name}
-              aria-checked={on}
-              checked={on}
-              disabled={!compatible}
-              onChange={(event) =>
-                onChange({
-                  ...settings,
-                  enabledPlugins: event.target.checked
-                    ? [...enabled, plugin.id]
-                    : enabled.filter((id) => id !== plugin.id),
-                })
-              }
-            />
-          </li>
-        )
-      })}
+                {!compatible && (
+                  <span className="text-destructive text-xs">
+                    This plugin needs a different Rocky plugin API version.
+                  </span>
+                )}
+              </div>
+              <input
+                type="checkbox"
+                role="switch"
+                aria-label={plugin.name}
+                aria-checked={on}
+                checked={on}
+                disabled={!compatible}
+                onChange={(event) =>
+                  onChange({
+                    ...settings,
+                    enabledPlugins: event.target.checked
+                      ? [...enabled, plugin.id]
+                      : enabled.filter((id) => id !== plugin.id),
+                  })
+                }
+              />
+            </li>
+          )
+        })}
     </ul>
   )
 }
 
-type Setting = {
-  key: keyof WorkspaceSettings & string
-  render: (
-    settings: WorkspaceSettings,
-    change: (settings: WorkspaceSettings) => void,
-  ) => ReactNode
-}
-
-/** Every workspace setting the panel shows, in order. */
-const SETTINGS: Setting[] = [
-  {
-    key: "noteNameCollisions",
-    render: (settings, change) => (
-      <Choice<NameCollisions>
-        legend="Notes with the same name"
-        value={settings.noteNameCollisions}
-        options={[
-          { value: "warn", label: "Allow, with a warning" },
-          { value: "block", label: "Don't allow" },
-        ]}
-        onChange={(noteNameCollisions) =>
-          change({ ...settings, noteNameCollisions })
-        }
-      />
-    ),
-  },
-  {
-    key: "linkTarget",
-    render: (settings, change) => (
-      <Choice<LinkTargetStyle>
-        legend="New link targets"
-        value={settings.linkTarget}
-        options={[
-          { value: "shortest", label: "Shortest" },
-          { value: "vault-root", label: "Vault-root path" },
-          { value: "relative", label: "Relative to the note" },
-        ]}
-        onChange={(linkTarget) => change({ ...settings, linkTarget })}
-      />
-    ),
-  },
-  {
-    key: "doubleBracket",
-    render: (settings, change) => (
+/** One setting a plugin contributes, read from and written to `settings.json`. */
+function SettingField({
+  setting,
+  settings,
+  onChange,
+}: {
+  setting: RegisteredSetting
+  settings: WorkspaceSettings
+  onChange: (settings: WorkspaceSettings) => void
+}) {
+  const stored = settings[setting.key]
+  if (setting.type === "boolean") {
+    return (
       <label className="flex items-center gap-2">
         <input
           type="checkbox"
-          checked={settings.doubleBracket}
+          checked={typeof stored === "boolean" ? stored : setting.default}
           onChange={(event) =>
-            change({ ...settings, doubleBracket: event.target.checked })
+            onChange({ ...settings, [setting.key]: event.target.checked })
           }
         />
-        Typing [[ opens the link picker
+        {setting.title}
       </label>
-    ),
-  },
-]
+    )
+  }
+  return (
+    <Choice
+      legend={setting.title}
+      value={typeof stored === "string" ? stored : setting.default}
+      options={setting.options}
+      onChange={(value) => onChange({ ...settings, [setting.key]: value })}
+    />
+  )
+}
 
 /** The vault's CSS files, each switched on or off in workspace settings. */
 function SnippetToggles({

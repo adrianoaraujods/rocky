@@ -215,7 +215,9 @@ export function tabTitle(
     return content.note.name || SAMPLE_TAB_TITLE
   }
   if (content.type === "plugin-file") return content.file.name
-  return tools.find((tool) => tool.id === content.toolId)?.name ?? content.toolId
+  return (
+    tools.find((tool) => tool.id === content.toolId)?.name ?? content.toolId
+  )
 }
 
 let nextPanelId = 1
@@ -873,7 +875,10 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
  * already has one keeps it where it is) and removes every instance of a tool
  * not in `tools`, with the sidebars and panels that leaves empty.
  */
-function syncTools(state: LayoutState, tools: readonly ToolDefault[]): LayoutState {
+function syncTools(
+  state: LayoutState,
+  tools: readonly ToolDefault[],
+): LayoutState {
   const known = new Set(tools.map((tool) => tool.id))
   let next = state
   const stale = layoutPanels(state).some((panel) =>

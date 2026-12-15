@@ -42,7 +42,9 @@ const outline = plugin("outline", {
   tools: [
     { id: "outline", name: "Outline", defaultEdge: "right", view: "toc" },
   ],
-  commands: [{ id: "outline.focus", title: "Focus outline", runs: "show-tool" }],
+  commands: [
+    { id: "outline.focus", title: "Focus outline", runs: "show-tool" },
+  ],
   keybindings: [{ command: "outline.focus", key: "Mod+Shift+O" }],
   settings: [
     { key: "outline.deep", type: "boolean", title: "Deep", default: false },
@@ -70,7 +72,9 @@ describe("plugin registry (ADR-0029)", () => {
       "outline.focus",
     )
     expect(
-      registry.keybindings.find((binding) => binding.command === "outline.focus"),
+      registry.keybindings.find(
+        (binding) => binding.command === "outline.focus",
+      ),
     ).toMatchObject({ key: "Mod+Shift+O", runs: "show-tool", scope: "app" })
     expect(registry.settings.map((setting) => setting.key)).toEqual([
       "outline.deep",
@@ -93,12 +97,12 @@ describe("plugin registry (ADR-0029)", () => {
 
   it("uses the default plugins when the vault has no list yet", () => {
     const image = plugin("image", {
-      tools: [{ id: "gallery", name: "Gallery", defaultEdge: "top", view: "toc" }],
+      tools: [
+        { id: "gallery", name: "Gallery", defaultEdge: "top", view: "toc" },
+      ],
     })
     expect(
-      buildRegistry([core, image], undefined).tools.map(
-        (tool) => tool.id,
-      ),
+      buildRegistry([core, image], undefined).tools.map((tool) => tool.id),
     ).toEqual(["files", "gallery"])
   })
 
@@ -109,9 +113,9 @@ describe("plugin registry (ADR-0029)", () => {
       "Show Files",
       "New file tree",
     ])
-    expect(registry.commands.find((c) => c.title === "Show Files")).toMatchObject(
-      { runs: "show-tool:files" },
-    )
+    expect(
+      registry.commands.find((c) => c.title === "Show Files"),
+    ).toMatchObject({ runs: "show-tool:files" })
     expect(
       registry.commands.find((c) => c.title === "New file tree"),
     ).toMatchObject({ runs: "new-tool-instance:files" })

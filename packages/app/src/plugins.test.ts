@@ -150,7 +150,9 @@ describe("plugin manifests (ADR-0029)", () => {
       ).not.toThrow()
       expect(() =>
         validatePluginManifest(
-          manifest({ tools: [{ ...tool, defaultEdge: "middle", view: "toc" }] }),
+          manifest({
+            tools: [{ ...tool, defaultEdge: "middle", view: "toc" }],
+          }),
         ),
       ).toThrow(/contributes\.tools\[0\]\.defaultEdge must be one of/)
       expect(() =>
@@ -222,7 +224,9 @@ describe("plugin manifests (ADR-0029)", () => {
       expect(() =>
         validatePluginManifest(
           manifest({
-            settings: [{ key: "demo.x", type: "number", title: "X", default: 1 }],
+            settings: [
+              { key: "demo.x", type: "number", title: "X", default: 1 },
+            ],
           }),
         ),
       ).toThrow(/contributes\.settings\[0\]\.type must be one of/)

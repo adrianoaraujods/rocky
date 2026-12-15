@@ -735,9 +735,9 @@ describe("layout state", () => {
       })
 
       expect(state.sidebars.right?.collapsed).toBe(false)
-      expect(state.sidebars.right?.panels[0].tabs.map((tab) => tab.id)).toEqual([
-        "tool:outline",
-      ])
+      expect(state.sidebars.right?.panels[0].tabs.map((tab) => tab.id)).toEqual(
+        ["tool:outline"],
+      )
       expect(state.sidebars.right?.panels[0].activeTabId).toBe("tool:outline")
     })
 
@@ -777,9 +777,9 @@ describe("layout state", () => {
     it("removes a gone tool's permanent and extra tabs and the sidebar it empties", () => {
       let state = initialLayout([...TOOLS, outline])
       state = layout(state, { type: "openExtraTool", toolId: "outline" })
-      expect(state.main.panels[0].tabs.map((tab) => tab.content)).toContainEqual(
-        expect.objectContaining({ toolId: "outline" }),
-      )
+      expect(
+        state.main.panels[0].tabs.map((tab) => tab.content),
+      ).toContainEqual(expect.objectContaining({ toolId: "outline" }))
 
       state = layout(state, { type: "syncTools", tools: TOOLS })
 

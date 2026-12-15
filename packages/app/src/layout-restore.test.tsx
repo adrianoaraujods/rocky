@@ -12,6 +12,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { App } from "./index.ts"
 import { initialLayout, layout, type LayoutState } from "./layout.ts"
+import { TOOLS } from "./test-tools.ts"
 import { serializeLayout } from "./layout-persist.ts"
 import type { OpenedNote } from "./vault-sidebar.tsx"
 
@@ -165,7 +166,7 @@ function note(path: string): OpenedNote {
 
 /** The layout a user left Ideas and Plan in, with Work split off beside them. */
 function leftBehind(): LayoutState {
-  let state = initialLayout()
+  let state = initialLayout(TOOLS)
   state = layout(state, { type: "openNote", note: note("Ideas.typ") })
   state = layout(state, { type: "openNote", note: note("Plan.typ") })
   state = layout(state, {

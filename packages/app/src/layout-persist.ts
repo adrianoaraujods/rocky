@@ -382,7 +382,9 @@ function restoreTab(
     }
     case "tool": {
       // A tool whose plugin is off (or gone) loses its tabs.
-      const tool = context.tools.find((candidate) => candidate.id === tab.toolId)
+      const tool = context.tools.find(
+        (candidate) => candidate.id === tab.toolId,
+      )
       if (!tool) return undefined
       if (tab.permanent) {
         const permanent = permanentToolTab(tab.toolId)

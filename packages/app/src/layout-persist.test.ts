@@ -373,9 +373,9 @@ describe("tools whose plugin is off", () => {
 
     expect(edgeOf(restored, "tool:outline")).toBeUndefined()
     expect(restored.sidebars.right).toBeUndefined()
-    expect(
-      restored.sidebars.left?.panels[0].tabs.map((tab) => tab.id),
-    ).toEqual(["tool:files", "tool:search", "tool:backlinks", "tool:toc"])
+    expect(restored.sidebars.left?.panels[0].tabs.map((tab) => tab.id)).toEqual(
+      ["tool:files", "tool:search", "tool:backlinks", "tool:toc"],
+    )
   })
 
   it("drops saved extra instances of a tool that cannot have them", () => {
@@ -411,10 +411,7 @@ describe("a vault without a usable layout", () => {
     const restored = restoreLayout(null, context([]))
 
     expect(
-      TOOLS.map((tool) => [
-        tool.id,
-        edgeOf(restored, `tool:${tool.id}`),
-      ]),
+      TOOLS.map((tool) => [tool.id, edgeOf(restored, `tool:${tool.id}`)]),
     ).toEqual(TOOLS.map((tool) => [tool.id, tool.defaultEdge]))
     expect(outline(restored)).toEqual(defaults)
   })

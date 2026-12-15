@@ -59,6 +59,8 @@ export type PanelViewProps = {
   edge?: SidebarEdge
   /** Renders one tool tab's content, kept mounted while another tab shows. */
   renderTool?: (tab: Tab, active: boolean) => ReactNode
+  /** The registered tools, which name the tool tabs. */
+  tools?: readonly { id: string; name?: string }[]
   /** Whether new notes open in this panel and keyboard input targets it. */
   focused: boolean
   engine?: Engine
@@ -118,6 +120,7 @@ export function PanelView({
   index,
   edge,
   renderTool,
+  tools,
   focused,
   engine,
   client,
@@ -218,7 +221,7 @@ export function PanelView({
           }}
         >
           {panel.tabs.map((tab, tabIndex) => {
-            const title = tabTitle(tab)
+            const title = tabTitle(tab, tools)
             const selected = tab.id === panel.activeTabId
             return (
               <div

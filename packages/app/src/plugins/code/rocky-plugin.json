@@ -78,6 +78,8 @@
       {
         "id": "code.open-as-source",
         "title": "Open note as source",
+        "runs": "open-as-source",
+        "keywords": ["raw", "code", "typst"],
         "description": "Opens the active Typst note as the raw file on disk, properties header included, in the code editor."
       }
     ],
