@@ -96,6 +96,11 @@ export type PluginManifest = {
   apiVersion: number
   platforms: PluginPlatform[]
   tier: PluginTier
+  /**
+   * The page a `sandboxed-ui` plugin shows in its frame, relative to the
+   * plugin's folder; `index.html` when absent (ADR-0029).
+   */
+  entry?: string
   permissions: string[]
   contributes: {
     documentTypes: PluginDocumentType[]
@@ -125,6 +130,7 @@ const MANIFEST_KEYS = new Set([
   "apiVersion",
   "platforms",
   "tier",
+  "entry",
   "permissions",
   "contributes",
 ])
@@ -148,6 +154,11 @@ const TOOL_KEYS = new Set([
 const COMMAND_KEYS = new Set(["id", "title", "description", "keywords", "runs"])
 const KEYBINDING_KEYS = new Set(["command", "key", "scope"])
 const SETTING_KEYS = new Set(["key", "type", "title", "default", "options"])
+/** The one view a `sandboxed-ui` plugin's tools and document types show. */
+export const FRAME_VIEW = "frame"
+/** A `network:` permission's hosts: comma-separated, `*.` wildcards, ports. */
+const NETWORK_HOST_PATTERN =
+  /^(?:\*\.)?[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::\d{1,5})?$/
 const KEY_PATTERN =
   /^Mod\+(?:Shift\+)?(?:Alt\+)?(?:[A-Za-z0-9]|[,./;'[\]\\`=-])$/
 
@@ -242,16 +253,40 @@ export function validatePluginManifest(
     source,
     "permissions",
     (item, path) => {
-      if (
+      const hosts = item.startsWith("network:") ? item.slice(8) : undefined
+      if (hosts !== undefined) {
+        if (
+          !hosts.split(",").every((host) => NETWORK_HOST_PATTERN.test(host))
+        ) {
+          problem(
+            source,
+            path,
+            `must list hosts such as "network:api.example.com,*.cdn.example.com"`,
+          )
+        }
+      } else if (
         !["vault:read", "vault:write", "clipboard", "open-external"].includes(
           item,
-        ) &&
-        !/^network:.+/.test(item)
+        )
       ) {
         problem(source, path, `has unsupported permission "${item}"`)
       }
     },
   )
+  let entry: string | undefined
+  if (manifest.entry !== undefined) {
+    if (tier !== "sandboxed-ui") {
+      problem(source, "entry", "is only for the sandboxed-ui tier")
+    }
+    entry = string(manifest.entry, source, "entry")
+    if (
+      entry.startsWith("/") ||
+      entry.includes("\\") ||
+      entry.split("/").some((part) => ["", ".", ".."].includes(part))
+    ) {
+      problem(source, "entry", "must be a path inside the plugin folder")
+    }
+  }
   const contributes = object(
     manifest.contributes,
     source,
@@ -439,6 +474,13 @@ export function validatePluginManifest(
       return { key, title, type, default: fallback, options }
     },
   )
+  checkTier(source, tier as PluginTier, {
+    documentTypes,
+    tools,
+    commands,
+    keybindings,
+    settings,
+  })
   return {
     id,
     name,
@@ -446,6 +488,7 @@ export function validatePluginManifest(
     apiVersion: manifest.apiVersion as number,
     platforms,
     tier: tier as PluginTier,
+    ...(entry !== undefined ? { entry } : {}),
     permissions,
     contributes: {
       documentTypes,
@@ -454,6 +497,57 @@ export function validatePluginManifest(
       ...(keybindings ? { keybindings } : {}),
       ...(settings ? { settings } : {}),
     },
+  }
+}
+
+/**
+ * What each tier may contribute (ADR-0029): `data` plugins carry files only,
+ * `frame` is the view of a `sandboxed-ui` plugin and of no other tier, and a
+ * `sandboxed-ui` plugin shows nothing but its frame.
+ */
+function checkTier(
+  source: string,
+  tier: PluginTier,
+  contributions: {
+    documentTypes: PluginDocumentType[]
+    tools?: PluginTool[]
+    commands?: PluginCommand[]
+    keybindings?: PluginKeybinding[]
+    settings?: PluginSetting[]
+  },
+) {
+  if (tier === "data") {
+    for (const [key, items] of Object.entries(contributions)) {
+      if (items && items.length > 0) {
+        problem(
+          source,
+          `contributes.${key}`,
+          `a data plugin cannot contribute ${key.replace(/([A-Z])/g, " $1").toLowerCase()}`,
+        )
+      }
+    }
+  }
+  const views: { path: string; view: string }[] = [
+    ...contributions.documentTypes.map((item, index) => ({
+      path: `contributes.documentTypes[${index}].view`,
+      view: item.view,
+    })),
+    ...(contributions.tools ?? []).map((item, index) => ({
+      path: `contributes.tools[${index}].view`,
+      view: item.view,
+    })),
+  ]
+  for (const { path, view } of views) {
+    if (tier === "sandboxed-ui" && view !== FRAME_VIEW) {
+      problem(
+        source,
+        path,
+        `a sandboxed-ui plugin shows its own view "${FRAME_VIEW}", not "${view}"`,
+      )
+    }
+    if (tier !== "sandboxed-ui" && view === FRAME_VIEW) {
+      problem(source, path, `view "${FRAME_VIEW}" needs the sandboxed-ui tier`)
+    }
   }
 }
 
@@ -503,13 +597,52 @@ export function pluginEnabled(
   )
 }
 
-/** Finds the registered document type for a vault path, if there is one. */
+/** Whether a plugin can be turned on, or why it cannot. */
+export type PluginAvailability = { ok: true } | { ok: false; reason: string }
+
+/**
+ * Whether Rocky can turn `plugin` on here: its plugin API version and its
+ * platforms must match, and the `trusted-worker` tier is named but not built
+ * (ADR-0029). A plugin that fails is still listed, with the reason.
+ */
+export function pluginAvailability(
+  plugin: PluginManifest,
+  platform: PluginPlatform,
+): PluginAvailability {
+  if (plugin.apiVersion !== PLUGIN_API_VERSION) {
+    return {
+      ok: false,
+      reason: `It needs Rocky plugin API version ${plugin.apiVersion}; this Rocky has version ${PLUGIN_API_VERSION}.`,
+    }
+  }
+  if (!plugin.platforms.includes(platform)) {
+    return {
+      ok: false,
+      reason: `It runs on ${plugin.platforms.join(", ")}, not on ${platform}.`,
+    }
+  }
+  if (plugin.tier === "trusted-worker") {
+    return {
+      ok: false,
+      reason: "The trusted-worker tier is not supported yet.",
+    }
+  }
+  return { ok: true }
+}
+
+/**
+ * Finds the registered document type for a vault path, if there is one. With
+ * `isEnabled`, a plugin that is off does not claim its extensions, so the next
+ * plugin that handles one does.
+ */
 export function documentTypeAt(
   plugins: readonly PluginManifest[],
   path: string,
+  isEnabled?: (pluginId: string) => boolean,
 ): RegisteredDocumentType | undefined {
   const name = path.slice(path.lastIndexOf("/") + 1).toLowerCase()
   for (const plugin of plugins) {
+    if (isEnabled && !isEnabled(plugin.id)) continue
     for (const documentType of plugin.contributes.documentTypes) {
       if (
         documentType.extensions.some((extension) => {

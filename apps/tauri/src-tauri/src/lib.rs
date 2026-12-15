@@ -75,6 +75,8 @@ pub fn run() {
             vault::has_settings,
             vault::write_settings,
             vault::list_snippets,
+            vault::list_plugins,
+            vault::read_plugin_file,
             vault::read_layout,
             vault::write_layout,
             properties::read_properties,

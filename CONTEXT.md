@@ -43,8 +43,12 @@ What a piece of content is, such as a Typst note, an image, a PDF, code or a web
 _Avoid_: View type, file type, kind
 
 **Plugin**:
-A package that adds document types, tools, commands, keybindings or settings, described by a `rocky-plugin.json` manifest with a tier (`data`, `declarative`, `sandboxed-ui`, `trusted-worker`) and permissions (ADR-0029). Built-in plugins ship with Rocky; Rocky's own tools, commands, keybindings and settings come from one of them, `core`, which is always on. Third-party plugins live in `.rocky/plugins/` and run only once the vault allows them. Which plugins are on is a workspace setting.
+A package that adds document types, tools, commands, keybindings or settings, described by a `rocky-plugin.json` manifest with a tier (`data`, `declarative`, `sandboxed-ui`, `trusted-worker`) and permissions (ADR-0029). Built-in plugins ship with Rocky; Rocky's own tools, commands, keybindings and settings come from one of them, `core`, which is always on. Third-party plugins live in `.rocky/plugins/` and run only once the vault allows them (the `allowThirdPartyPlugins` workspace setting, off by default); each is then off until it is turned on. Which plugins are on is a workspace setting.
 _Avoid_: Extension, add-on
+
+**Plugin frame**:
+The page of a `sandboxed-ui` plugin, shown in an iframe on its own origin (`sandbox="allow-scripts"`, no access to the app's page or to Tauri). It talks to Rocky only through a message API (`window.rocky` inside the frame) that checks every call against the plugin's manifest permissions, and its Content-Security-Policy allows network access only to the `network:` hosts it declares (ADR-0029).
+_Avoid_: Frame on its own (a frame is the rendered output of a note block), widget, webview
 
 **Tab**:
 One open item in a panel: a file (in the vault), a web page, a terminal or a tool. A tab never holds an app screen; settings and the Trash are dialogs.

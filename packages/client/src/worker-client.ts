@@ -65,6 +65,8 @@ export function createWorkerClient(port: Port): Client {
     hasSettings: () => call("hasSettings"),
     writeSettings: (settings) => call("writeSettings", settings),
     listSnippets: () => call("listSnippets"),
+    listPlugins: () => call("listPlugins"),
+    readPluginFile: (id, path) => call("readPluginFile", id, path),
     readLayout: () => call("readLayout"),
     writeLayout: (layout) => call("writeLayout", layout),
     readProperties: (text, markdown) => call("readProperties", text, markdown),

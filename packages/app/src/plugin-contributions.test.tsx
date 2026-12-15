@@ -111,6 +111,8 @@ function fakeClient(options: { enabled?: string[]; layout?: string } = {}) {
     writeNote: unused,
     readFile: unused,
     writeFile: unused,
+    listPlugins: async () => [],
+    readPluginFile: unused,
     createNote: unused,
     createFolder: unused,
     rename: unused,

@@ -41,6 +41,10 @@ pub struct Settings {
     /// Ids of the plugins enabled in this vault. Built-in Image and Code are on
     /// by default; Typst is built in rather than a plugin (ADR-0029).
     pub enabled_plugins: Vec<String>,
+    /// Whether the vault allows third-party plugins from `.rocky/plugins/`
+    /// (ADR-0029, Obsidian's restricted mode). Off by default; each plugin is
+    /// then still off until it is enabled.
+    pub allow_third_party_plugins: bool,
     /// The document type "New note" creates (issue #98). Typst unless the
     /// vault picks another note type; a type whose plugin is off is not
     /// available, and Typst is the default while it is (ADR-0031).
@@ -99,6 +103,7 @@ impl Default for Settings {
             double_bracket: false,
             snippets: Vec::new(),
             enabled_plugins: vec!["image".to_owned(), "code".to_owned()],
+            allow_third_party_plugins: false,
             default_note_type: DocumentType::typst(),
             markdown_links: MarkdownLinks::default(),
             other: Map::new(),
@@ -120,6 +125,11 @@ impl<'de> Deserialize<'de> for Settings {
         take(&mut map, "doubleBracket", &mut settings.double_bracket);
         take(&mut map, "snippets", &mut settings.snippets);
         take(&mut map, "enabledPlugins", &mut settings.enabled_plugins);
+        take(
+            &mut map,
+            "allowThirdPartyPlugins",
+            &mut settings.allow_third_party_plugins,
+        );
         take(&mut map, "defaultNoteType", &mut settings.default_note_type);
         take(&mut map, "markdown.links", &mut settings.markdown_links);
         settings.other = map;

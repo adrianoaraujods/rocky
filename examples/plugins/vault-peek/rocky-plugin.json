@@ -1,0 +1,22 @@
+{
+  "$schema": "../../../packages/app/src/plugins/rocky-plugin.schema.json",
+  "id": "vault-peek",
+  "name": "Vault peek",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "platforms": ["desktop", "web", "android"],
+  "tier": "sandboxed-ui",
+  "entry": "index.html",
+  "permissions": ["vault:read"],
+  "contributes": {
+    "documentTypes": [],
+    "tools": [
+      {
+        "id": "vault-peek",
+        "name": "Vault peek",
+        "defaultEdge": "right",
+        "view": "frame"
+      }
+    ]
+  }
+}

@@ -94,6 +94,8 @@ function fakeClient(initial: WorkspaceSettings, hasSaved: boolean) {
     async readProperties() {
       return { properties: [], title: null, header: null, error: null }
     },
+    listPlugins: async () => [],
+    readPluginFile: unused,
     readLayout: async () => null,
     writeLayout: unused,
     createFolder: unused,

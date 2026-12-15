@@ -74,9 +74,13 @@ import { mapRenamedPath } from "./paths.ts"
 import {
   BUILT_IN_PLUGINS,
   documentTypeAt,
+  FRAME_VIEW,
   type PluginManifest,
+  type PluginPlatform,
+  pluginAvailability,
   pluginEnabled,
 } from "./plugins.ts"
+import { PluginFrame } from "./plugin-frame.tsx"
 import { buildRegistry } from "./registry.ts"
 import { SearchPanel } from "./search-panel.tsx"
 import {
@@ -85,6 +89,10 @@ import {
   type QuickOpenNote,
 } from "./quick-open.tsx"
 import { systemTheme, type Theme, useTheme } from "./theme.ts"
+import {
+  type InstalledPlugin,
+  loadInstalledPlugins,
+} from "./third-party-plugins.ts"
 import { SidebarView } from "./sidebar-view.tsx"
 import { type VaultFileReader } from "./vault-files.ts"
 import { useMediaQuery } from "./use-media-query.ts"
@@ -123,10 +131,21 @@ export type AppProps = {
    */
   vaultFiles?: VaultFileReader
   /**
-   * The plugins Rocky knows (ADR-0029). The built-in ones by default; a vault
-   * turns them on and off in its workspace settings.
+   * The plugins that ship with Rocky (ADR-0029). The built-in ones by default;
+   * a vault turns them on and off in its workspace settings. A vault that
+   * allows third-party plugins adds the ones in its `.rocky/plugins/`.
    */
   plugins?: readonly PluginManifest[]
+  /**
+   * Where this shell runs. A plugin that does not list it is shown but cannot
+   * be turned on. The web app by default.
+   */
+  platform?: PluginPlatform
+  /**
+   * Opens a link outside Rocky for a plugin with the `open-external`
+   * permission: the system browser. A new browser tab by default.
+   */
+  openExternal?: (url: string) => Promise<void> | void
 }
 
 /** The history without the notes at or under the trashed `path`. */
@@ -166,12 +185,31 @@ export function App({
   pickVaultLabel,
   offerBrowserVault,
   vaultFiles,
-  plugins = BUILT_IN_PLUGINS,
+  plugins: builtInPlugins = BUILT_IN_PLUGINS,
+  platform = "web",
+  openExternal,
 }: AppProps) {
   const { theme, toggleTheme } = useTheme(initialTheme)
   // The open vault's settings: the `[[` picker habit reaches the editor
   // through them (VaultSidebar reports them as they are read or changed).
   const [settings, setSettings] = useState<WorkspaceSettings>()
+  // The folders of the vault's `.rocky/plugins/`, read once the vault allows
+  // third-party plugins (ADR-0029); none before that.
+  const [installed, setInstalled] = useState<InstalledPlugin[]>([])
+  // Every plugin Rocky knows in this vault, listed in the plugins tab; those
+  // that can run on this platform are the ones whose contributions count.
+  const knownPlugins = useMemo(
+    () => [
+      ...builtInPlugins,
+      ...installed.flatMap((plugin) => plugin.manifest ?? []),
+    ],
+    [builtInPlugins, installed],
+  )
+  const plugins = useMemo(
+    () =>
+      knownPlugins.filter((plugin) => pluginAvailability(plugin, platform).ok),
+    [knownPlugins, platform],
+  )
   // What the plugins that are on in this vault contribute: its tools,
   // commands, keybindings and settings (ADR-0029).
   const registry = useMemo(
@@ -228,16 +266,64 @@ export function App({
    */
   function settingsChanged(changed: WorkspaceSettings) {
     setSettings(changed)
+    // Without the vault's leave, its plugins contribute nothing and lose
+    // their tabs, whichever of them were on.
+    const allowed = changed.allowThirdPartyPlugins === true
+    const thirdParty = new Set(installed.map((plugin) => plugin.folder))
+    const current = allowed
+      ? plugins
+      : plugins.filter((plugin) => !thirdParty.has(plugin.id))
     dispatch({
       type: "syncTools",
-      tools: buildRegistry(plugins, changed.enabledPlugins).tools,
+      tools: buildRegistry(current, changed.enabledPlugins).tools,
     })
     for (const plugin of plugins) {
-      if (!pluginEnabled(changed.enabledPlugins, plugin.id)) {
+      if (
+        !pluginEnabled(changed.enabledPlugins, plugin.id) ||
+        !current.includes(plugin)
+      ) {
         dispatch({ type: "closePluginTabs", pluginId: plugin.id })
       }
     }
   }
+
+  // The vault's third-party plugins are read when it allows them, and again
+  // when it is opened (a switch toggled or a vault switched changes
+  // `settings`). A plugin turned on already (a synced vault) gets its tools.
+  // The workspace settings as they are now, for the stable link hosts.
+  const settingsRef = useRef<WorkspaceSettings | undefined>(settings)
+  useEffect(() => {
+    settingsRef.current = settings
+  }, [settings])
+  const allowThirdParty = settings?.allowThirdPartyPlugins === true
+  useEffect(() => {
+    if (!client || !allowThirdParty) return
+    let current = true
+    void loadInstalledPlugins(client, builtInPlugins).then(
+      (read) => {
+        if (!current) return
+        setInstalled(read)
+        const known = [
+          ...builtInPlugins,
+          ...read.flatMap((plugin) => plugin.manifest ?? []),
+        ].filter((plugin) => pluginAvailability(plugin, platform).ok)
+        dispatch({
+          type: "syncTools",
+          tools: buildRegistry(known, settingsRef.current?.enabledPlugins)
+            .tools,
+        })
+      },
+      (cause: unknown) => {
+        if (!current) return
+        setNotice(`The vault's plugins could not be read: ${String(cause)}`)
+      },
+    )
+    return () => {
+      current = false
+      // What was read belongs to this vault and this leave only.
+      setInstalled([])
+    }
+  }, [client, allowThirdParty, builtInPlugins, platform, dispatch])
 
   // The layout is kept per vault in `.rocky/layout.json` (issue #87, ADR-0028).
   // `layoutBaseline` is the text last read from or written to the open vault's
@@ -307,8 +393,23 @@ export function App({
     })
     const notes = new Map<string, OpenedNote>()
     let enabledPlugins = settings?.enabledPlugins
+    let restorePlugins: readonly PluginManifest[] = plugins
     try {
-      enabledPlugins = (await client.readSettings()).enabledPlugins
+      const read = await client.readSettings()
+      enabledPlugins = read.enabledPlugins
+      // The vault's own plugins are as known as the built-in ones when it
+      // allows them, so their tabs and tools come back too.
+      restorePlugins = builtInPlugins
+      if (read.allowThirdPartyPlugins === true) {
+        const known = await loadInstalledPlugins(client, builtInPlugins)
+        restorePlugins = [
+          ...builtInPlugins,
+          ...known.flatMap((plugin) => plugin.manifest ?? []),
+        ]
+      }
+      restorePlugins = restorePlugins.filter(
+        (plugin) => pluginAvailability(plugin, platform).ok,
+      )
     } catch {
       // Without the settings, the plugins as last known stay in force.
     }
@@ -336,8 +437,10 @@ export function App({
       notes,
       files: new Set([...existing.files, ...existing.notes]),
       folders: existing.folders,
-      pluginEnabled: (id) => pluginEnabled(enabledPlugins, id),
-      tools: buildRegistry(plugins, enabledPlugins).tools,
+      pluginEnabled: (id) =>
+        pluginEnabled(enabledPlugins, id) &&
+        restorePlugins.some((plugin) => plugin.id === id),
+      tools: buildRegistry(restorePlugins, enabledPlugins).tools,
     })
     const restoredText = serializeLayout(restored)
     layoutBaseline.current = restoredText
@@ -399,11 +502,6 @@ export function App({
   useEffect(() => {
     clientRef.current = client
   }, [client])
-  // The workspace settings as they are now, for the stable link hosts.
-  const settingsRef = useRef<WorkspaceSettings | undefined>(settings)
-  useEffect(() => {
-    settingsRef.current = settings
-  }, [settings])
 
   // The engine's file reader follows the open vault (issue #68): it is a
   // holder the shells created before the engine, so App only points it at
@@ -797,11 +895,10 @@ export function App({
    */
   async function openPath(path: string, beside = false) {
     if (!client) return
-    const documentType = documentTypeAt(plugins, path)
-    if (
-      documentType &&
-      pluginEnabled(settings?.enabledPlugins, documentType.pluginId)
-    ) {
+    const documentType = documentTypeAt(plugins, path, (id) =>
+      pluginEnabled(settings?.enabledPlugins, id),
+    )
+    if (documentType) {
       await openPluginFile(
         {
           path,
@@ -1093,6 +1190,9 @@ export function App({
             client={client}
             initialVault={openVaultRef}
             plugins={plugins}
+            settingsPlugins={knownPlugins}
+            installedPlugins={installed}
+            platform={platform}
             permanent={tab.content.permanent}
             onVaultOpen={(ref) => {
               setOpenVaultRef(ref)
@@ -1126,6 +1226,25 @@ export function App({
             }
           />
         )
+      case FRAME_VIEW: {
+        const plugin = plugins.find(
+          (candidate) => candidate.id === tool.pluginId,
+        )
+        if (!plugin) return null
+        return (
+          <PluginFrame
+            key={tab.id}
+            plugin={plugin}
+            client={client}
+            context={{ kind: "tool", toolId: tool.id }}
+            theme={theme}
+            openExternal={openExternal}
+            onVaultWrite={(path) =>
+              dispatch({ type: "reloadPluginFile", path })
+            }
+          />
+        )
+      }
       case "search":
         return (
           <SearchPanel
@@ -1163,6 +1282,28 @@ export function App({
   }
 
   /** Renders a main-zone or sidebar panel with the same editing and DnD wiring. */
+  /** A file tab whose document type shows a plugin's frame. */
+  function renderPluginFile(tab: Tab) {
+    if (!client || tab.content.type !== "plugin-file") return null
+    const { pluginId, documentType, file } = tab.content
+    const plugin = plugins.find((candidate) => candidate.id === pluginId)
+    const view = plugin?.contributes.documentTypes.find(
+      (candidate) => candidate.id === documentType,
+    )?.view
+    if (!plugin || view !== FRAME_VIEW) return null
+    return (
+      <PluginFrame
+        key={tab.id}
+        plugin={plugin}
+        client={client}
+        context={{ kind: "file", path: file.path }}
+        theme={theme}
+        openExternal={openExternal}
+        onVaultWrite={(path) => dispatch({ type: "reloadPluginFile", path })}
+      />
+    )
+  }
+
   function renderPanel(panel: Panel, index: number, edge?: SidebarEdge) {
     return (
       <PanelView
@@ -1171,6 +1312,14 @@ export function App({
         index={index}
         edge={edge}
         renderTool={renderTool}
+        renderPluginFile={renderPluginFile}
+        documentView={(pluginId, documentType) =>
+          plugins
+            .find((plugin) => plugin.id === pluginId)
+            ?.contributes.documentTypes.find(
+              (candidate) => candidate.id === documentType,
+            )?.view
+        }
         tools={registry.tools}
         focused={panel.id === layoutState.focusedPanelId}
         engine={engine}

@@ -790,3 +790,39 @@ async fn a_vault_has_settings_once_they_are_saved() {
     let after = server.call("hasSettings", json!({})).await;
     assert_eq!(after.json(), json!(true));
 }
+
+#[tokio::test]
+async fn third_party_plugin_files_are_served_only_once_the_vault_allows_them() {
+    let mut server = Server::signed_in(&[
+        (".rocky/plugins/hello/rocky-plugin.json", "{}"),
+        (".rocky/plugins/hello/index.html", "<p>hi</p>"),
+    ])
+    .await;
+
+    let before = server.call("listPlugins", json!({})).await;
+    assert_eq!(before.json(), json!([]));
+
+    let mut settings = server.call("readSettings", json!({})).await.json();
+    settings["allowThirdPartyPlugins"] = json!(true);
+    let saved = server
+        .call("writeSettings", json!({ "settings": settings }))
+        .await;
+    assert_eq!(saved.status, StatusCode::OK);
+
+    let listed = server.call("listPlugins", json!({})).await;
+    assert_eq!(listed.json(), json!([{ "id": "hello", "manifest": "{}" }]));
+    let read = server
+        .call(
+            "readPluginFile",
+            json!({ "id": "hello", "path": "index.html" }),
+        )
+        .await;
+    assert_eq!(read.json(), json!("<p>hi</p>"));
+    let escaped = server
+        .call(
+            "readPluginFile",
+            json!({ "id": "hello", "path": "../../settings.json" }),
+        )
+        .await;
+    assert_eq!(escaped.status, StatusCode::BAD_REQUEST);
+}

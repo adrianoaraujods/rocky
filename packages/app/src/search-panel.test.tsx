@@ -121,6 +121,8 @@ function fakeClient(): Client {
     dependents: unused,
     readFile: unused,
     writeFile: unused,
+    listPlugins: async () => [],
+    readPluginFile: unused,
     dispose() {},
   }
 }
