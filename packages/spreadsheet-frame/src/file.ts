@@ -34,17 +34,23 @@ export const WARNINGS: Record<FileKind, string> = {
   csv: "A .csv file holds the values of one sheet. Only the first sheet is saved, formulas are saved as their results and formatting is lost.",
 }
 
-/** The workbook in the file at `path`; an empty file is a new workbook. */
+/**
+ * The workbook in the file at `path`. An empty file is a new workbook
+ * (`isNew`): a valid `.xlsx` is never empty, so the page writes one into it.
+ */
 export async function openWorkbook(
   vault: Vault,
   path: string,
   kind: FileKind,
-): Promise<Workbook> {
+): Promise<{ workbook: Workbook; isNew: boolean }> {
   if (kind === "csv") {
     const rows = parseCsv(await vault.read(path))
-    return rows.length > 0 ? workbookFromRows(rows) : emptyWorkbook()
+    return rows.length > 0
+      ? { workbook: workbookFromRows(rows), isNew: false }
+      : { workbook: emptyWorkbook(), isNew: false }
   }
-  return readXlsx(await vault.readBytes(path))
+  const bytes = await vault.readBytes(path)
+  return { workbook: await readXlsx(bytes), isNew: bytes.length === 0 }
 }
 
 /** Saves `workbook` as the file at `path`. */

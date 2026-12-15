@@ -101,7 +101,7 @@ export function toUniver(workbook: Workbook, name: string): IWorkbookData {
 }
 
 /** A colour as `#rrggbb`, or nothing for one that cannot be written as such. */
-function colorOf(rgb: string | null | undefined): string | undefined {
+function colorOf(rgb: string | null | undefined | void): string | undefined {
   if (!rgb) return undefined
   const text = rgb.trim().toLowerCase()
   if (/^#[0-9a-f]{6}$/.test(text)) return text
@@ -118,7 +118,7 @@ function colorOf(rgb: string | null | undefined): string | undefined {
 }
 
 function styleFromUniver(
-  style: IStyleData | string | null | undefined,
+  style: IStyleData | string | null | undefined | void,
   styles: IWorkbookData["styles"],
 ): CellStyle | undefined {
   const data = typeof style === "string" ? styles[style] : style
@@ -185,7 +185,9 @@ function sheetFromUniver(
 ): Sheet {
   const cells: Sheet["cells"] = {}
   for (const [row, columns] of Object.entries(sheet.cellData ?? {})) {
-    for (const [column, data] of Object.entries(columns ?? {})) {
+    for (const [column, data] of Object.entries(
+      (columns ?? {}) as Record<string, ICellData>,
+    )) {
       const cell = cellFromUniver(data, styles)
       if (cell) (cells[Number(row)] ??= {})[Number(column)] = cell
     }

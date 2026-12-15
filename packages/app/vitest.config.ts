@@ -11,6 +11,9 @@ export default defineConfig({
       "@rocky/excalidraw-frame": fileURLToPath(
         new URL("./src/test-excalidraw-frame.ts", import.meta.url),
       ),
+      "@rocky/spreadsheet-frame": fileURLToPath(
+        new URL("./src/test-spreadsheet-frame.ts", import.meta.url),
+      ),
     },
   },
   test: {

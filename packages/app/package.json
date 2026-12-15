@@ -22,6 +22,7 @@
     "@rocky/editor": "workspace:*",
     "@rocky/engine": "workspace:*",
     "@rocky/excalidraw-frame": "workspace:*",
+    "@rocky/spreadsheet-frame": "workspace:*",
     "@rocky/ui": "workspace:*",
     "lucide-react": "1.89.0",
     "remark-obsidian-md": "3.2.0"

@@ -3,6 +3,7 @@ import coreManifest from "./plugins/core/rocky-plugin.json"
 import excalidrawManifest from "./plugins/excalidraw/rocky-plugin.json"
 import imageManifest from "./plugins/image/rocky-plugin.json"
 import markdownManifest from "./plugins/markdown/rocky-plugin.json"
+import spreadsheetManifest from "./plugins/spreadsheet/rocky-plugin.json"
 
 /** The plugin API version this version of Rocky implements. */
 export const PLUGIN_API_VERSION = 1
@@ -586,6 +587,7 @@ export const BUILT_IN_PLUGINS: readonly PluginManifest[] = [
   validatePluginManifest(codeManifest),
   validatePluginManifest(markdownManifest),
   validatePluginManifest(excalidrawManifest),
+  validatePluginManifest(spreadsheetManifest),
 ]
 
 /** Whether a plugin is on in this vault, including the default for old settings. */

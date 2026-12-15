@@ -69,7 +69,10 @@ it("saves a file's bytes through the native write_file_bytes command, as base64"
   const client = createTauriClient(invoke)
 
   // "PK" then bytes that are not UTF-8 text.
-  await client.writeFileBytes("Budget.xlsx", new Uint8Array([0x50, 0x4b, 0xff, 0x00]))
+  await client.writeFileBytes(
+    "Budget.xlsx",
+    new Uint8Array([0x50, 0x4b, 0xff, 0x00]),
+  )
 
   expect(calls).toEqual([
     {

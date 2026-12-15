@@ -36,9 +36,9 @@ describe("spreadsheet files", () => {
 
   it("opens a .csv as one sheet, and an empty file as a new workbook", async () => {
     const { vault } = fakeVault({ "a.csv": "x,y\n1,2\n", "empty.csv": "" })
-    const [sheet] = (await openWorkbook(vault, "a.csv", "csv")).sheets
+    const [sheet] = (await openWorkbook(vault, "a.csv", "csv")).workbook.sheets
     expect(sheet?.cells[1]?.[1]).toEqual({ v: 2 })
-    const empty = await openWorkbook(vault, "empty.csv", "csv")
+    const empty = (await openWorkbook(vault, "empty.csv", "csv")).workbook
     expect(empty.sheets).toHaveLength(1)
     expect(empty.sheets[0]?.cells).toEqual({})
   })
@@ -62,7 +62,14 @@ describe("spreadsheet files", () => {
     expect(bytes).toBeInstanceOf(Uint8Array)
 
     const { vault: again } = fakeVault({ "a.xlsx": bytes as Uint8Array })
-    const read = await openWorkbook(again, "a.xlsx", "xlsx")
+    const read = (await openWorkbook(again, "a.xlsx", "xlsx")).workbook
     expect(read.sheets[0]?.cells[0]).toEqual({ 0: { v: "a,b" }, 1: { v: 2 } })
+  })
+
+  it("takes an empty .xlsx as new, because Excel cannot open a file with no bytes", async () => {
+    const { vault } = fakeVault({ "new.xlsx": new Uint8Array() })
+    const opened = await openWorkbook(vault, "new.xlsx", "xlsx")
+    expect(opened.isNew).toBe(true)
+    expect(opened.workbook.sheets).toHaveLength(1)
   })
 })

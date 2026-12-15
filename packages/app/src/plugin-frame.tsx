@@ -147,7 +147,10 @@ export type FramePageFiles = Readonly<Record<string, string>>
 
 export type PluginFrameProps = {
   plugin: PluginManifest
-  client: Pick<Client, "readFile" | "writeFile" | "writeFileBytes" | "readPluginFile">
+  client: Pick<
+    Client,
+    "readFile" | "writeFile" | "writeFileBytes" | "readPluginFile"
+  >
   context: FrameContext
   theme: Theme
   /**
