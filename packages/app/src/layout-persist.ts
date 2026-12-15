@@ -105,6 +105,7 @@ function savedTab(tab: Tab): SavedTab | undefined {
         ? { type: "note", path: content.note.path }
         : undefined
     case "plugin-file":
+      if (content.file.outside) return undefined
       return {
         type: "plugin-file",
         pluginId: content.pluginId,

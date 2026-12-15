@@ -222,3 +222,30 @@ function toClientError(error: unknown): ClientError {
   }
   return new ClientError("Unknown", String(error))
 }
+
+/** Desktop-only access to files selected through the native dialog. */
+export function createTauriSelectedFiles(
+  invoke: Invoke = tauriInvoke,
+): import("./selected-files.ts").SelectedFilesHost {
+  const writes = new Map<string, Promise<void>>()
+  return {
+    pick: () => invoke("pick_file"),
+    read: async (id) =>
+      new Uint8Array(await invoke<ArrayBuffer>("read_selected_file", { id })),
+    write: (id, bytes) => {
+      const data = Array.from(bytes)
+      const previous = writes.get(id) ?? Promise.resolve()
+      const next = previous
+        .catch(() => {})
+        .then(() => invoke<void>("write_selected_file", { id, bytes: data }))
+      writes.set(id, next)
+      void next
+        .finally(() => {
+          if (writes.get(id) === next) writes.delete(id)
+        })
+        .catch(() => {})
+      return next
+    },
+    open: (id) => invoke("open_selected_file", { id }),
+  }
+}

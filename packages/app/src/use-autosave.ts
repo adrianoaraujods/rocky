@@ -38,6 +38,7 @@ export function useAutosave(
 } {
   const [state, setState] = useState<SaveState>({ status: "idle" })
   const pending = useRef<string | undefined>(undefined)
+  const revision = useRef(0)
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
   const saved = useRef(onSaved)
   useEffect(() => {
@@ -48,6 +49,7 @@ export function useAutosave(
     clearTimeout(timer.current)
     const text = pending.current
     if (text === undefined) return
+    const savingRevision = revision.current
     pending.current = undefined
     setState({ status: "saving" })
     try {
@@ -58,12 +60,14 @@ export function useAutosave(
       })
       saved.current?.()
     } catch (cause) {
+      if (revision.current === savingRevision) pending.current = text
       setState({ status: "failed", error: String(cause) })
     }
   }, [write])
 
   const edit = useCallback(
     (text: string) => {
+      revision.current += 1
       pending.current = text
       setState({ status: "unsaved" })
       clearTimeout(timer.current)
@@ -73,6 +77,7 @@ export function useAutosave(
   )
 
   const discard = useCallback(() => {
+    revision.current += 1
     clearTimeout(timer.current)
     pending.current = undefined
     setState({ status: "idle" })

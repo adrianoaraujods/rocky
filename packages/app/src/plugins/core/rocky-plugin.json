@@ -42,6 +42,7 @@
       }
     ],
     "commands": [
+      { "id": "open-file-in-system-app", "title": "Open file…" },
       { "id": "quick-open", "title": "Quick open" },
       { "id": "command-palette", "title": "Command palette" },
       { "id": "new-note", "title": "New note", "keywords": ["create"] },

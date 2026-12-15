@@ -43,3 +43,4 @@ export {
   vaultName,
   type WorkspaceSettings,
 } from "./types.ts"
+export type { SelectedFile, SelectedFilesHost } from "./selected-files.ts"

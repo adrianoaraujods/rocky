@@ -3,6 +3,7 @@ import "@rocky/ui/globals.css"
 import { App, vaultFileReader } from "@rocky/app"
 import {
   createTauriClient,
+  createTauriSelectedFiles,
   createTauriTerminals,
   pickFolderVault,
 } from "@rocky/client/tauri"
@@ -66,6 +67,9 @@ createRoot(root).render(
       engine={engine}
       client={client}
       pickVault={pickFolderVault}
+      selectedFiles={
+        platform === "desktop" ? createTauriSelectedFiles() : undefined
+      }
       vaultFiles={vaultFiles}
       platform={platform}
       terminals={terminals}

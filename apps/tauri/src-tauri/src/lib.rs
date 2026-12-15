@@ -9,6 +9,8 @@ mod launch_test;
 mod properties;
 mod recent;
 #[cfg(desktop)]
+mod selected_file;
+#[cfg(desktop)]
 mod terminal;
 mod vault;
 #[cfg(desktop)]
@@ -49,6 +51,7 @@ pub fn run() {
     #[cfg(desktop)]
     {
         builder = builder.manage(web_page::WebPages::default());
+        builder = builder.manage(selected_file::SelectedFiles::default());
     }
 
     #[allow(unused_mut)]
@@ -85,6 +88,14 @@ pub fn run() {
             vault::dependents,
             vault::read_file,
             vault::open_file,
+            #[cfg(desktop)]
+            selected_file::pick_file,
+            #[cfg(desktop)]
+            selected_file::read_selected_file,
+            #[cfg(desktop)]
+            selected_file::write_selected_file,
+            #[cfg(desktop)]
+            selected_file::open_selected_file,
             vault::rename_rewrites,
             vault::move_rewrites,
             vault::apply_link_rewrites,
