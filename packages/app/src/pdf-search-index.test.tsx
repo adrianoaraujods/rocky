@@ -149,6 +149,7 @@ function fakeClient(
     },
     createFile: unused,
     writeFile: unused,
+    writeFileBytes: unused,
     listPlugins: async () => [],
     readPluginFile: unused,
     renameRewrites: unused,
