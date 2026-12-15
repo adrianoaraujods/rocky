@@ -99,4 +99,155 @@ describe("plugin manifests (ADR-0029)", () => {
       validatePluginManifest({ ...imageManifest, permissions: ["vault:*"] }),
     ).toThrow(/permissions\[0\].*unsupported permission/)
   })
+
+  describe("contributions", () => {
+    const base = {
+      id: "demo",
+      name: "Demo",
+      version: "1.0.0",
+      apiVersion: 1,
+      platforms: ["desktop", "web", "android"],
+      tier: "declarative",
+      permissions: [],
+    }
+    const manifest = (contributes: Record<string, unknown>) => ({
+      ...base,
+      contributes: { documentTypes: [], ...contributes },
+    })
+
+    it("reads tools with a default edge and the built-in view they reuse", () => {
+      const parsed = validatePluginManifest(
+        manifest({
+          tools: [
+            {
+              id: "outline",
+              name: "Outline",
+              icon: "heading",
+              defaultEdge: "right",
+              view: "toc",
+              extra: { title: "New outline" },
+            },
+          ],
+        }),
+      )
+      expect(parsed.contributes.tools).toEqual([
+        {
+          id: "outline",
+          name: "Outline",
+          icon: "heading",
+          defaultEdge: "right",
+          view: "toc",
+          extra: { title: "New outline" },
+        },
+      ])
+    })
+
+    it("rejects a tool without a valid default edge, id or view", () => {
+      const tool = { id: "outline", name: "Outline", defaultEdge: "left" }
+      expect(() =>
+        validatePluginManifest(manifest({ tools: [{ ...tool, view: "toc" }] })),
+      ).not.toThrow()
+      expect(() =>
+        validatePluginManifest(
+          manifest({ tools: [{ ...tool, defaultEdge: "middle", view: "toc" }] }),
+        ),
+      ).toThrow(/contributes\.tools\[0\]\.defaultEdge must be one of/)
+      expect(() =>
+        validatePluginManifest(manifest({ tools: [{ ...tool }] })),
+      ).toThrow(/contributes\.tools\[0\]\.view must be a non-empty string/)
+      expect(() =>
+        validatePluginManifest(
+          manifest({ tools: [{ ...tool, id: "Outline", view: "toc" }] }),
+        ),
+      ).toThrow(/contributes\.tools\[0\]\.id must be a lower-case/)
+      expect(() =>
+        validatePluginManifest(
+          manifest({ tools: [{ ...tool, view: "toc", color: "red" }] }),
+        ),
+      ).toThrow(/color is not a known field/)
+    })
+
+    it("reads commands, keybindings and settings", () => {
+      const parsed = validatePluginManifest(
+        manifest({
+          commands: [
+            {
+              id: "demo.go",
+              title: "Go",
+              keywords: ["jump"],
+              runs: "quick-open",
+            },
+          ],
+          keybindings: [
+            { command: "demo.go", key: "Mod+Shift+G" },
+            { command: "demo.go", key: "Mod+J", scope: "editor" },
+          ],
+          settings: [
+            {
+              key: "demo.flag",
+              type: "boolean",
+              title: "Flag",
+              default: true,
+            },
+            {
+              key: "demo.mode",
+              type: "choice",
+              title: "Mode",
+              default: "a",
+              options: [
+                { value: "a", label: "A" },
+                { value: "b", label: "B" },
+              ],
+            },
+          ],
+        }),
+      )
+      expect(parsed.contributes.commands).toEqual([
+        { id: "demo.go", title: "Go", keywords: ["jump"], runs: "quick-open" },
+      ])
+      expect(parsed.contributes.keybindings).toHaveLength(2)
+      expect(parsed.contributes.settings).toHaveLength(2)
+    })
+
+    it("rejects malformed commands, keybindings and settings", () => {
+      expect(() =>
+        validatePluginManifest(manifest({ commands: [{ id: "demo.go" }] })),
+      ).toThrow(/contributes\.commands\[0\]\.title must be a non-empty/)
+      expect(() =>
+        validatePluginManifest(
+          manifest({ keybindings: [{ command: "demo.go", key: "Ctrl+" }] }),
+        ),
+      ).toThrow(/contributes\.keybindings\[0\]\.key must look like/)
+      expect(() =>
+        validatePluginManifest(
+          manifest({
+            settings: [{ key: "demo.x", type: "number", title: "X", default: 1 }],
+          }),
+        ),
+      ).toThrow(/contributes\.settings\[0\]\.type must be one of/)
+      expect(() =>
+        validatePluginManifest(
+          manifest({
+            settings: [
+              { key: "demo.x", type: "boolean", title: "X", default: "yes" },
+            ],
+          }),
+        ),
+      ).toThrow(/contributes\.settings\[0\]\.default must be a boolean/)
+      expect(() =>
+        validatePluginManifest(
+          manifest({
+            settings: [
+              {
+                key: "other.x",
+                type: "boolean",
+                title: "X",
+                default: true,
+              },
+            ],
+          }),
+        ),
+      ).toThrow(/contributes\.settings\[0\]\.key must start with "demo\."/)
+    })
+  })
 })
