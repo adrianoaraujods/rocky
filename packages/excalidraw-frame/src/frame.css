@@ -1,7 +1,7 @@
 html,
 body,
 #root,
-.drawing {
+[data-drawing] {
   height: 100%;
   margin: 0;
 }
@@ -10,13 +10,13 @@ body {
   font-family: sans-serif;
 }
 
-.notice {
+[data-notice] {
   margin: 0;
   padding: 1rem;
   font-size: 0.875rem;
 }
 
-.drawing > .notice {
+.drawing > [data-notice] {
   position: absolute;
   z-index: 10;
   inset-inline: 0;

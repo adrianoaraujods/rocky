@@ -273,7 +273,7 @@ describe("the frame (a plugin of the sandboxed-ui tier)", () => {
 
   it("shows a built-in plugin's page from its own files, not the vault's", async () => {
     const fake = client()
-    const readPluginFile = vi.spyOn(fake.client, "readPluginFile")
+    const readFromVault = vi.spyOn(fake.client, "readPluginFile")
     const frame = await mounted(plugin(), fake, {
       pageFiles: async () => ({
         "index.html":
@@ -283,7 +283,7 @@ describe("the frame (a plugin of the sandboxed-ui tier)", () => {
     })
 
     expect(frame.srcdoc).toContain("window.builtIn = 1")
-    expect(readPluginFile).not.toHaveBeenCalled()
+    expect(readFromVault).not.toHaveBeenCalled()
   })
 
   it("says why a built-in plugin's page could not be loaded", async () => {

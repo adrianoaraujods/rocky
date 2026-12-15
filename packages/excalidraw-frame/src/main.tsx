@@ -58,9 +58,9 @@ function Drawing({
     [scene],
   )
   return (
-    <div className="drawing">
+    <div data-drawing="">
       {saveError && (
-        <p role="alert" className="notice">
+        <p role="alert" data-notice="">
           The drawing could not be saved: {saveError}
         </p>
       )}
@@ -89,8 +89,8 @@ function App() {
   const [opened, setOpened] = useState<Opened>({ status: "loading" })
   const [theme, setTheme] = useState<RockyTheme>("light")
   useEffect(() => {
-    window.rocky.on("init", ({ context, theme }) => {
-      setTheme(theme)
+    window.rocky.on("init", ({ context, theme: initial }) => {
+      setTheme(initial)
       if (context.kind !== "file") {
         setOpened({
           status: "error",
@@ -114,12 +114,12 @@ function App() {
           setOpened({ status: "error", message: describe(cause) }),
       )
     })
-    window.rocky.on("theme", ({ theme }) => setTheme(theme))
+    window.rocky.on("theme", (message) => setTheme(message.theme))
   }, [])
-  if (opened.status === "loading") return <p className="notice">Loading…</p>
+  if (opened.status === "loading") return <p data-notice="">Loading…</p>
   if (opened.status === "error") {
     return (
-      <p role="alert" className="notice">
+      <p role="alert" data-notice="">
         {opened.message}
       </p>
     )

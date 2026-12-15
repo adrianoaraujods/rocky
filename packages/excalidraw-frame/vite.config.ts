@@ -32,13 +32,18 @@ function inlineExcalidrawFonts(): Plugin {
 // stylesheet, both self-contained. The page runs in a frame whose CSP allows
 // no other file to load, so every font and image is inlined and the dynamic
 // imports Excalidraw makes are folded into the script.
-export default defineConfig({
+export default defineConfig(({ command }) => ({
   plugins: [react(), inlineExcalidrawFonts()],
-  define: {
-    "process.env.NODE_ENV": JSON.stringify("production"),
-    // A bundled script has no URL of its own (Excalidraw's export workers use it).
-    "import.meta.url": "undefined",
-  },
+  // Only the build bundles Excalidraw; the tests run the plain modules.
+  define:
+    command === "build"
+      ? {
+          "process.env.NODE_ENV": JSON.stringify("production"),
+          // A bundled script has no URL of its own (Excalidraw's export
+          // workers use it).
+          "import.meta.url": "undefined",
+        }
+      : {},
   resolve: {
     alias: {
       "@excalidraw/mermaid-to-excalidraw": fileURLToPath(
@@ -60,4 +65,4 @@ export default defineConfig({
     rolldownOptions: { output: { codeSplitting: false } },
   },
   test: { environment: "node" },
-})
+}))

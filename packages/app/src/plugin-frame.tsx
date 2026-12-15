@@ -210,12 +210,12 @@ export function PluginFrame({
   useEffect(() => {
     let current = true
     const source = live.current.pageFiles
-    const read = source
+    const reader = source
       ? source().then((files) => async (path: string) => files[path] ?? null)
       : Promise.resolve((path: string) =>
           live.current.client.readPluginFile(id, path),
         )
-    read
+    reader
       .then((read) =>
         buildFrameDocument({
           entry,

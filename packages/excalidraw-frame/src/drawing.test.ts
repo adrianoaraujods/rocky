@@ -37,7 +37,7 @@ describe("createSaver", () => {
   afterEach(() => vi.useRealTimers())
 
   it("does not save the drawing as loaded", async () => {
-    const write = vi.fn(async () => {})
+    const write = vi.fn<(text: string) => Promise<void>>(async () => {})
     const saver = createSaver({ write, delayMs: 300 })
     saver.change("loaded")
     await vi.advanceTimersByTimeAsync(1000)
@@ -45,7 +45,7 @@ describe("createSaver", () => {
   })
 
   it("saves the last text once changes stop for the delay", async () => {
-    const write = vi.fn(async () => {})
+    const write = vi.fn<(text: string) => Promise<void>>(async () => {})
     const saver = createSaver({ write, delayMs: 300 })
     saver.change("loaded")
     saver.change("one")
@@ -59,7 +59,7 @@ describe("createSaver", () => {
   })
 
   it("skips a change that returns to what was saved", async () => {
-    const write = vi.fn(async () => {})
+    const write = vi.fn<(text: string) => Promise<void>>(async () => {})
     const saver = createSaver({ write, delayMs: 300 })
     saver.change("loaded")
     saver.change("one")
@@ -70,7 +70,7 @@ describe("createSaver", () => {
   })
 
   it("flush saves what is waiting without the delay", async () => {
-    const write = vi.fn(async () => {})
+    const write = vi.fn<(text: string) => Promise<void>>(async () => {})
     const saver = createSaver({ write, delayMs: 300 })
     saver.change("loaded")
     saver.change("one")
@@ -103,9 +103,9 @@ describe("createSaver", () => {
 
   it("never lets an older save land after a newer one", async () => {
     const order: string[] = []
-    let release: () => void = () => {}
-    const write = vi.fn(async (text: string) => {
-      if (text === "one") await new Promise<void>((r) => (release = r))
+    const slow = Promise.withResolvers<void>()
+    const write = vi.fn<(text: string) => Promise<void>>(async (text) => {
+      if (text === "one") await slow.promise
       order.push(text)
     })
     const saver = createSaver({ write, delayMs: 100 })
@@ -115,7 +115,7 @@ describe("createSaver", () => {
     saver.change("two")
     await vi.advanceTimersByTimeAsync(100)
     expect(order).toEqual([])
-    release()
+    slow.resolve()
     await vi.advanceTimersByTimeAsync(0)
     expect(order).toEqual(["one", "two"])
   })
