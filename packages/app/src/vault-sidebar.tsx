@@ -33,6 +33,7 @@ import {
   type PluginPlatform,
   pluginEnabled,
 } from "./plugins.ts"
+import { ProfilePicker } from "./profile-picker.tsx"
 import type { InstalledPlugin } from "./third-party-plugins.ts"
 import { TrashView } from "./trash-view.tsx"
 import {
@@ -170,6 +171,8 @@ export function VaultSidebar(props: VaultSidebarProps) {
     setShowTrash,
     showSettings,
     setShowSettings,
+    offerProfile,
+    chooseProfile,
     dragging,
     setDragging,
     dropTarget,
@@ -311,6 +314,7 @@ export function VaultSidebar(props: VaultSidebarProps) {
               onSaved={settingsSaved}
             />
           </AppDialog>
+          <ProfilePicker open={offerProfile} onChoose={chooseProfile} />
           <AppDialog open={showTrash} onOpenChange={setShowTrash} title="Trash">
             <TrashView client={client} onRestored={() => void refreshTree()} />
           </AppDialog>

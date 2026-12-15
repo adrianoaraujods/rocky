@@ -61,6 +61,7 @@ function fakeClient(
     rename: unused,
     moveTo: unused,
     createChildNote: unused,
+    hasSettings: unused,
     readSettings: unused,
     writeSettings: unused,
     listSnippets: unused,

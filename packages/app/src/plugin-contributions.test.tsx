@@ -84,6 +84,9 @@ function fakeClient(options: { enabled?: string[]; layout?: string } = {}) {
     async recentVaults() {
       return []
     },
+    async hasSettings() {
+      return true
+    },
     async readSettings() {
       return current
     },

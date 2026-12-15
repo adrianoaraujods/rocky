@@ -135,6 +135,7 @@ pub fn router(state: State) -> Router {
         .route("/vault/restore", post(restore))
         .route("/vault/createChildNote", post(create_child_note))
         .route("/vault/readSettings", post(read_settings))
+        .route("/vault/hasSettings", post(has_settings))
         .route("/vault/writeSettings", post(write_settings))
         .route("/vault/listSnippets", post(list_snippets))
         .route("/vault/listPlugins", post(list_plugins))
@@ -588,6 +589,12 @@ async fn create_child_note(
 
 async fn read_settings(Extract(state): Extract<State>) -> Result<Settings> {
     Ok(Json(state.vault.lock().await.settings().clone()))
+}
+
+/// Whether the vault has saved settings; without them it is being opened for
+/// the first time (issue #106).
+async fn has_settings(Extract(state): Extract<State>) -> Result<bool> {
+    Ok(Json(state.vault.lock().await.has_settings()))
 }
 
 #[derive(Deserialize)]

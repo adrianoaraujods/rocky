@@ -43,6 +43,7 @@ export type Calls = {
     result: ChildNote
   }
   readSettings: { args: []; result: WorkspaceSettings }
+  hasSettings: { args: []; result: boolean }
   writeSettings: { args: [settings: WorkspaceSettings]; result: undefined }
   listSnippets: { args: []; result: Snippet[] }
   listPlugins: { args: []; result: PluginFolder[] }
