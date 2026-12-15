@@ -211,6 +211,22 @@ export function noteOf(tab: Tab): OpenedNote | undefined {
   return tab.content.type === "note" ? tab.content.note : undefined
 }
 
+/**
+ * The vault path of the note a tab shows: a Typst note's tab, or a Markdown
+ * note's editor tab (ADR-0031); undefined for tools and other files.
+ */
+export function notePathOf(tab: Tab): string | undefined {
+  if (tab.content.type === "note") return tab.content.note.path
+  if (
+    tab.content.type === "plugin-file" &&
+    tab.content.documentType === "markdown" &&
+    tab.content.source !== true
+  ) {
+    return tab.content.file.path
+  }
+  return undefined
+}
+
 /** The title shown on a note or tool tab; `tools` names the tool tabs. */
 export function tabTitle(
   tab: Tab,

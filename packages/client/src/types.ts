@@ -96,9 +96,11 @@ export interface Client {
 
   /**
    * The properties in a note's `text` (ADR-0020): the YAML header at the top
-   * of the note, inside a Typst block comment. Needs no open vault.
+   * of the note, inside a Typst block comment. With `markdown`, the header is
+   * a Markdown note's frontmatter between `---` lines instead (ADR-0031).
+   * Needs no open vault.
    */
-  readProperties(text: string): Promise<NoteProperties>
+  readProperties(text: string, markdown?: boolean): Promise<NoteProperties>
 
   /**
    * `text` with its properties replaced by `properties`, in that order: the
@@ -107,7 +109,11 @@ export interface Client {
    * `InvalidProperties` when the header is never closed, or a value would
    * break the Typst comment around the header. Needs no open vault.
    */
-  writeProperties(text: string, properties: Property[]): Promise<string>
+  writeProperties(
+    text: string,
+    properties: Property[],
+    markdown?: boolean,
+  ): Promise<string>
 
   /**
    * Moves the note, file or folder at `path` (with its contents) to the
@@ -381,6 +387,8 @@ export type WorkspaceSettings = {
   snippets: string[]
   /** Ids of the plugins enabled in this vault; Image is on by default. */
   enabledPlugins: string[]
+  /** The syntax the link picker writes in a Markdown note (ADR-0031). */
+  "markdown.links"?: MarkdownLinks
   /** Keys this version of Rocky does not know, kept as they are. */
   [key: string]: unknown
 }
@@ -389,6 +397,8 @@ export type WorkspaceSettings = {
  * The form a new link's target takes (ADR-0021): the shortest target by
  * default, a vault-root path or a path relative to the linking note.
  */
+export type MarkdownLinks = "wikilink" | "markdown"
+
 export type LinkTargetStyle = "shortest" | "vault-root" | "relative"
 
 /** One user-written CSS file from `.rocky/snippets/` (issue #72). */

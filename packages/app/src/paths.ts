@@ -34,3 +34,8 @@ export function mapRenamedPath(
   }
   return null
 }
+
+/** Whether `path` is a Markdown note's file (ADR-0031). */
+export function isMarkdownPath(path: string): boolean {
+  return path.endsWith(".md")
+}

@@ -61,6 +61,17 @@ export function WorkspaceSettingsPanel({
     try {
       await client.writeSettings(changed)
       setError(undefined)
+      // Which files are notes follows the enabled plugins and the ignore
+      // patterns, so the vault reindexes on the write: the app reads its tree
+      // again now that it has.
+      if (
+        previous &&
+        (JSON.stringify(previous.enabledPlugins) !==
+          JSON.stringify(changed.enabledPlugins) ||
+          JSON.stringify(previous.ignore) !== JSON.stringify(changed.ignore))
+      ) {
+        onSaved?.(changed)
+      }
     } catch (cause) {
       setSettings(previous)
       if (previous) onSaved?.(previous)

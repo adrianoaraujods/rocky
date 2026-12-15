@@ -280,6 +280,21 @@ export function useVaultSidebar({
   /** Opens a note, or a folder's folder note (ADR-0022). */
   async function openNote(node: TreeNode) {
     const path = node.folderNote ?? node.path
+    // A Markdown note opens in its plugin's editor, not the Typst one.
+    const documentType = documentTypeAt(BUILT_IN_PLUGINS, path)
+    if (
+      documentType?.note &&
+      pluginEnabled(vaultSettings?.enabledPlugins, documentType.pluginId) &&
+      onOpenPluginFile
+    ) {
+      onOpenPluginFile(
+        { path, name: path.slice(path.lastIndexOf("/") + 1) },
+        documentType.pluginId,
+        documentType.id,
+      )
+      setError(undefined)
+      return
+    }
     try {
       const text = await client.readNote(path)
       onOpenNote({ path, name: noteName(node.name), text })
@@ -394,7 +409,7 @@ export function useVaultSidebar({
 }
 
 export function noteName(fileName: string): string {
-  return fileName.replace(/\.typ$/, "")
+  return fileName.replace(/\.(typ|md)$/, "")
 }
 
 /** An entry by its path: a note by its note name, anything else by its

@@ -39,9 +39,12 @@ export type Calls = {
   listSnippets: { args: []; result: Snippet[] }
   readLayout: { args: []; result: string | null }
   writeLayout: { args: [layout: string]; result: undefined }
-  readProperties: { args: [text: string]; result: NoteProperties }
+  readProperties: {
+    args: [text: string, markdown?: boolean]
+    result: NoteProperties
+  }
   writeProperties: {
-    args: [text: string, properties: Property[]]
+    args: [text: string, properties: Property[], markdown?: boolean]
     result: string
   }
   trash: { args: [path: string]; result: undefined }

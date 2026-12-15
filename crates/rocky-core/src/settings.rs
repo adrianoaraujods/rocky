@@ -41,6 +41,9 @@ pub struct Settings {
     /// Ids of the plugins enabled in this vault. Built-in Image and Code are on
     /// by default; Typst is built in rather than a plugin (ADR-0029).
     pub enabled_plugins: Vec<String>,
+    /// The syntax the link picker writes in a Markdown note (ADR-0031).
+    #[serde(rename = "markdown.links")]
+    pub markdown_links: MarkdownLinks,
     /// Keys this version of Rocky does not know, kept as they were.
     #[serde(flatten)]
     pub other: Map<String, Value>,
@@ -58,6 +61,17 @@ pub enum LinkTargetStyle {
     VaultRoot,
     /// A path relative to the linking note (`../Work/Ideas.typ`).
     Relative,
+}
+
+/// The link syntax the picker writes in a Markdown note (ADR-0031).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MarkdownLinks {
+    /// `[[Ideas]]`, as Obsidian writes them by default.
+    #[default]
+    Wikilink,
+    /// `[text](Ideas.md)`, which every Markdown tool reads.
+    Markdown,
 }
 
 /// How strictly note names must be unique across the vault.
@@ -81,6 +95,7 @@ impl Default for Settings {
             double_bracket: false,
             snippets: Vec::new(),
             enabled_plugins: vec!["image".to_owned(), "code".to_owned()],
+            markdown_links: MarkdownLinks::default(),
             other: Map::new(),
         }
     }
@@ -100,6 +115,7 @@ impl<'de> Deserialize<'de> for Settings {
         take(&mut map, "doubleBracket", &mut settings.double_bracket);
         take(&mut map, "snippets", &mut settings.snippets);
         take(&mut map, "enabledPlugins", &mut settings.enabled_plugins);
+        take(&mut map, "markdown.links", &mut settings.markdown_links);
         settings.other = map;
         Ok(settings)
     }

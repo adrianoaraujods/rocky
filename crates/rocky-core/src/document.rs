@@ -17,6 +17,12 @@ impl DocumentType {
         Self("typst".to_owned())
     }
 
+    /// The Markdown note document type, from the built-in Markdown plugin
+    /// (ADR-0031): `.md` files, when the plugin is on.
+    pub fn markdown() -> Self {
+        Self("markdown".to_owned())
+    }
+
     /// A document type with `id`, for a custom lookup.
     pub fn new(id: impl Into<String>) -> Self {
         Self(id.into())
@@ -115,6 +121,16 @@ impl DocumentTypes {
                 extension,
             });
         }
+    }
+
+    /// Forgets a registered note type, so its files are plain files again.
+    /// The default note type stays: a vault always has one.
+    pub fn unregister_note_type(&mut self, document_type: &DocumentType) {
+        let mut index = 0;
+        self.notes.retain(|note| {
+            index += 1;
+            index == 1 || note.document_type != *document_type
+        });
     }
 
     /// Makes a registered note type the default for newly-created notes.

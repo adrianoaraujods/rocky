@@ -14,6 +14,7 @@ import { type ReactNode, type RefObject } from "react"
 
 import { CodeTab } from "./code-tab.tsx"
 import { ImageTab } from "./image-tab.tsx"
+import { MarkdownTab } from "./markdown-tab.tsx"
 import {
   type LayoutAction,
   type Panel,
@@ -362,6 +363,17 @@ export function PanelView({
               write={(path, text) => client.writeFile(path, text)}
               saveRef={saveSlot}
               onSaved={(path, text) => onFileSaved?.(path, text, source)}
+            />
+          ) : active.content.documentType === "markdown" && client ? (
+            <MarkdownTab
+              key={active.id}
+              client={client}
+              file={active.content.file}
+              revision={active.content.revision}
+              saveRef={saveSlot}
+              linkPicker={linkPicker}
+              onView={onView}
+              onSaved={(path, text) => onFileSaved?.(path, text, false)}
             />
           ) : null
         ) : active ? null : (

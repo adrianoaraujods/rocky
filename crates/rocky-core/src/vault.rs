@@ -4,14 +4,20 @@ use std::ops::Range;
 use crate::dependencies::{extract_dependencies, resolve_dependency};
 use crate::headings::{Heading, extract_headings, match_heading};
 use crate::ignore::IgnoreRules;
-use crate::links::{Link, Resolution, ResolvedLink, Target, extract_links, join_relative};
+use crate::links::{
+    Link, LinkSyntax, Resolution, ResolvedLink, Target, extract_links, join_relative,
+};
+use crate::markdown::{
+    extract_markdown_headings, extract_markdown_links, match_markdown_heading, percent_decode,
+    percent_encode,
+};
 use crate::search::{SearchResult, search_note};
-use crate::settings::{LinkTargetStyle, settings_path};
+use crate::settings::{LinkTargetStyle, MarkdownLinks, settings_path};
 use crate::trash::{self, TrashEntry};
 use crate::tree::{self, NodeKind, TreeNode, name_key, note_name_key};
 use crate::{
-    DocumentType, DocumentTypes, EntryKind, Error, NameCollisions, NameProblem, NoteHeader,
-    Properties, Result, Settings, Storage, Value, VaultPath,
+    DocumentType, DocumentTypes, EntryKind, Error, HeaderFormat, NameCollisions, NameProblem,
+    NoteHeader, Properties, Result, Settings, Storage, Value, VaultPath,
 };
 
 /// A note created under a parent by [`Vault::create_child_note`].
@@ -91,11 +97,12 @@ impl<S: Storage> Vault<S> {
     /// Opens a vault with a custom document-type lookup. Production uses
     /// [`Vault::open`], whose lookup contains Typst only; custom lookups let
     /// tests and future document types exercise the same vault rules.
-    pub async fn open_with_document_types(storage: S, types: DocumentTypes) -> Result<Self> {
+    pub async fn open_with_document_types(storage: S, mut types: DocumentTypes) -> Result<Self> {
         let settings = match storage.read(&settings_path()?).await? {
             Some(bytes) => Settings::from_json(&bytes),
             None => Settings::default(),
         };
+        apply_plugin_types(&mut types, &settings);
         let mut vault = Self {
             storage,
             ignore: IgnoreRules::new(&settings.ignore),
@@ -147,12 +154,18 @@ impl<S: Storage> Vault<S> {
         self.storage
             .write(&settings_path()?, &settings.to_json())
             .await?;
-        let rescan = settings.ignore != self.settings.ignore;
+        let rescan = settings.ignore != self.settings.ignore
+            || markdown_enabled(&settings) != markdown_enabled(&self.settings);
         self.settings = settings;
         if rescan {
+            apply_plugin_types(&mut self.types, &self.settings);
             self.ignore = IgnoreRules::new(&self.settings.ignore);
             self.entries.clear();
             self.file_types.clear();
+            self.aliases.clear();
+            self.parents.clear();
+            self.headings.clear();
+            self.dependencies.clear();
             self.fingerprints.clear();
             self.scan(VaultPath::ROOT).await?;
         }
@@ -580,7 +593,7 @@ impl<S: Storage> Vault<S> {
         let mut rewrites = Vec::new();
         for source in sources {
             let text = self.read_note(&source).await?;
-            for link in extract_links(&text) {
+            for link in self.links_in(&source, &text) {
                 let Resolution::Resolved(old) = self.resolve_link(&source, &link.target).resolution
                 else {
                     continue;
@@ -593,7 +606,7 @@ impl<S: Storage> Vault<S> {
                 ) {
                     continue;
                 }
-                let mut new_target = after.link_target(&source_after, &old_after);
+                let mut new_target = after.link_target_as(&source_after, &old_after, link.syntax);
                 if let Some(fragment) = link.target.split_once('#').map(|(_, f)| f) {
                     new_target.push('#');
                     new_target.push_str(fragment);
@@ -679,12 +692,31 @@ impl<S: Storage> Vault<S> {
             let mut sorted: Vec<&LinkRewrite> = rewrites;
             sorted.sort_by_key(|rewrite| rewrite.range.start);
             for rewrite in sorted.into_iter().rev() {
-                let old = escape_target(&rewrite.old_target);
-                if text
-                    .get(rewrite.range.clone())
-                    .is_some_and(|found| found == old.as_str())
-                {
-                    text.replace_range(rewrite.range.clone(), &escape_target(&rewrite.new_target));
+                let Some(found) = text.get(rewrite.range.clone()) else {
+                    continue;
+                };
+                // How the target is written depends on the link: a Typst
+                // string, a Markdown destination or a wikilink (ADR-0031).
+                let syntax = self.written_syntax(&note, &text, rewrite.range.start);
+                let (old, new) = match syntax {
+                    LinkSyntax::Typst => (
+                        escape_target(&rewrite.old_target),
+                        escape_target(&rewrite.new_target),
+                    ),
+                    LinkSyntax::Markdown => (
+                        rewrite.old_target.clone(),
+                        percent_encode(&rewrite.new_target),
+                    ),
+                    LinkSyntax::Wikilink => {
+                        (rewrite.old_target.clone(), rewrite.new_target.clone())
+                    }
+                };
+                let current = match syntax {
+                    LinkSyntax::Markdown => percent_decode(found),
+                    _ => found.to_owned(),
+                };
+                if current == old {
+                    text.replace_range(rewrite.range.clone(), &new);
                 }
             }
             self.write_note(&note, &text).await?;
@@ -905,7 +937,7 @@ impl<S: Storage> Vault<S> {
 
     /// Records the aliases in `text`, the note at `path`.
     fn index_aliases(&mut self, path: &VaultPath, text: &str) {
-        let header = NoteHeader::parse(text);
+        let header = NoteHeader::parse_as(text, self.header_format(path));
         let aliases: Vec<String> = header
             .properties()
             .aliases()
@@ -921,7 +953,7 @@ impl<S: Storage> Vault<S> {
 
     /// Records the raw clone parents in `text`, the note at `path`.
     fn index_parents(&mut self, path: &VaultPath, text: &str) {
-        let parents: Vec<String> = NoteHeader::parse(text)
+        let parents: Vec<String> = NoteHeader::parse_as(text, self.header_format(path))
             .properties()
             .parents()
             .into_iter()
@@ -937,7 +969,11 @@ impl<S: Storage> Vault<S> {
     /// Records the headings in `text`, the note at `path`, so a link's
     /// `#heading` fragment can be matched against them (issue #63).
     fn index_headings(&mut self, path: &VaultPath, text: &str) {
-        let headings = extract_headings(text);
+        let headings = if self.is_markdown(path) {
+            extract_markdown_headings(text)
+        } else {
+            extract_headings(text)
+        };
         if headings.is_empty() {
             self.headings.remove(path);
         } else {
@@ -949,6 +985,12 @@ impl<S: Storage> Vault<S> {
     /// `#import`, `#include` and `image()` calls point at, resolved against
     /// the vault (ADR-0024, issue #68). Notes without any are left out.
     fn index_dependencies(&mut self, path: &VaultPath, text: &str) {
+        // Markdown has no imports: its notes never have dependencies
+        // (ADR-0031).
+        if self.is_markdown(path) {
+            self.dependencies.remove(path);
+            return;
+        }
         let mut deps: Vec<VaultPath> = extract_dependencies(text)
             .iter()
             .filter_map(|dep| resolve_dependency(path, dep))
@@ -1012,7 +1054,10 @@ impl<S: Storage> Vault<S> {
     /// The header of the note at `path`: its properties, and why they could
     /// not be read in full when they could not (the note still renders).
     pub async fn read_properties(&self, path: &VaultPath) -> Result<NoteHeader> {
-        Ok(NoteHeader::parse(&self.read_note(path).await?))
+        Ok(NoteHeader::parse_as(
+            &self.read_note(path).await?,
+            self.header_format(path),
+        ))
     }
 
     /// Replaces the properties of the note at `path`, keeping the rest of
@@ -1023,7 +1068,7 @@ impl<S: Storage> Vault<S> {
         properties: &Properties,
     ) -> Result<()> {
         let text = self.read_note(path).await?;
-        let text = properties.write_to(&text)?;
+        let text = properties.write_as(&text, self.header_format(path))?;
         self.write_note(path, &text).await
     }
 
@@ -1037,7 +1082,8 @@ impl<S: Storage> Vault<S> {
             return Err(Error::NotFound(path.clone()));
         }
         let text = self.read_note(path).await?;
-        let mut properties = NoteHeader::parse(&text).into_properties();
+        let mut properties =
+            NoteHeader::parse_as(&text, self.header_format(path)).into_properties();
         let is_position = |target: &str| {
             self.resolve_parent(path, target).as_ref() == Some(parent)
                 && parent != path
@@ -1078,7 +1124,7 @@ impl<S: Storage> Vault<S> {
 
     /// The vault links in the note at `path`, in source order.
     pub async fn links(&self, path: &VaultPath) -> Result<Vec<Link>> {
-        Ok(extract_links(&self.read_note(path).await?))
+        Ok(self.links_in(path, &self.read_note(path).await?))
     }
 
     /// Searches every indexed note's content for `query`, case-insensitively
@@ -1128,7 +1174,7 @@ impl<S: Storage> Vault<S> {
         sources.sort();
         let mut backlinks = Vec::new();
         for source in sources {
-            let links = extract_links(&self.read_note(&source).await?);
+            let links = self.links_in(&source, &self.read_note(&source).await?);
             if links.iter().any(|link| {
                 matches!(
                     self.resolve_link(&source, &link.target).resolution,
@@ -1155,6 +1201,44 @@ impl<S: Storage> Vault<S> {
 /// "after" index [`Vault::rewrites_for`] builds to preview a rename's or
 /// move's effect on links (issue #67).
 impl<S> Vault<S> {
+    /// How the link whose target starts at byte `at` of `text`, in the note at
+    /// `path`, is written.
+    fn written_syntax(&self, path: &VaultPath, text: &str, at: usize) -> LinkSyntax {
+        if !self.is_markdown(path) {
+            LinkSyntax::Typst
+        } else if text[..at].ends_with("[[") {
+            LinkSyntax::Wikilink
+        } else {
+            LinkSyntax::Markdown
+        }
+    }
+
+    /// Whether the note at `path` is a Markdown note (ADR-0031).
+    fn is_markdown(&self, path: &VaultPath) -> bool {
+        self.types.document_type(path) == Some(&DocumentType::markdown())
+    }
+
+    /// The vault links in `text`, the note at `path`: Typst `#link` calls in a
+    /// Typst note, Markdown links and wikilinks in a Markdown note.
+    fn links_in(&self, path: &VaultPath, text: &str) -> Vec<Link> {
+        if self.is_markdown(path) {
+            extract_markdown_links(text)
+        } else {
+            extract_links(text)
+        }
+    }
+
+    /// Where the note at `path` keeps its properties: Markdown notes in
+    /// frontmatter, every other note in a Typst comment header.
+    fn header_format(&self, path: &VaultPath) -> HeaderFormat {
+        match self.types.document_type(path) {
+            Some(document_type) if *document_type == DocumentType::markdown() => {
+                HeaderFormat::Markdown
+            }
+            _ => HeaderFormat::Typst,
+        }
+    }
+
     /// The resolved clone edges in the current index: each extra parent to
     /// the notes that declared it. A note's physical parent is not an extra
     /// position, nor is the note itself. Missing and ambiguous targets add
@@ -1287,7 +1371,11 @@ impl<S> Vault<S> {
         let heading = heading.and_then(|fragment| match &resolution {
             Resolution::Resolved(note) => {
                 let headings: &[Heading] = self.headings.get(note).map_or(&[], Vec::as_slice);
-                match_heading(headings, fragment).cloned()
+                if self.is_markdown(note) {
+                    match_markdown_heading(headings, fragment).cloned()
+                } else {
+                    match_heading(headings, fragment).cloned()
+                }
             }
             _ => None,
         });
@@ -1377,35 +1465,103 @@ impl<S> Vault<S> {
     /// relative to `from` (`../Work/Ideas.typ`). An optional `#heading`
     /// follows the target; this is the target without one.
     pub fn link_target(&self, from: &VaultPath, path: &VaultPath) -> String {
-        match self.settings.link_target {
-            LinkTargetStyle::Shortest => self.shortest_target(path),
+        self.link_target_as(from, path, self.link_syntax(from))
+    }
+
+    /// The syntax a new link written in the note at `from` takes: Typst's
+    /// `#link` in a Typst note, and in a Markdown note the workspace's choice
+    /// of wikilink or Markdown link (ADR-0031).
+    pub fn link_syntax(&self, from: &VaultPath) -> LinkSyntax {
+        if !self.is_markdown(from) {
+            return LinkSyntax::Typst;
+        }
+        match self.settings.markdown_links {
+            MarkdownLinks::Wikilink => LinkSyntax::Wikilink,
+            MarkdownLinks::Markdown => LinkSyntax::Markdown,
+        }
+    }
+
+    /// [`link_target`](Self::link_target) for a link written in `syntax`.
+    /// A Markdown link names the target's own extension (`Ideas.md`,
+    /// `Paper.typ`); a wikilink leaves out `.md` and keeps any other.
+    fn link_target_as(&self, from: &VaultPath, path: &VaultPath, syntax: LinkSyntax) -> String {
+        let target = match self.settings.link_target {
+            LinkTargetStyle::Shortest => self.shortest_target(path, syntax),
             LinkTargetStyle::VaultRoot => format!("/{}", path),
             LinkTargetStyle::Relative => relative_target(from, path),
+        };
+        match syntax {
+            LinkSyntax::Wikilink => self.without_md(from, path, target),
+            _ => target,
+        }
+    }
+
+    /// `target` without a trailing `.md`, when what is left still resolves
+    /// to `path` from `from`: a wikilink leaves the extension out (ADR-0031).
+    fn without_md(&self, from: &VaultPath, path: &VaultPath, target: String) -> String {
+        match target.strip_suffix(".md") {
+            Some(bare)
+                if self.is_markdown(path)
+                    && matches!(
+                        self.resolve_link(from, bare).resolution,
+                        Resolution::Resolved(found) if found == *path
+                    ) =>
+            {
+                bare.to_owned()
+            }
+            _ => target,
         }
     }
 
     /// The shortest target for `path`: the first suffix of its path that
     /// resolves to exactly this file. A note's suffix drops its document
-    /// type's extension (`Work/Ideas`, not `Work/Ideas.typ`).
-    fn shortest_target(&self, path: &VaultPath) -> String {
+    /// type's extension (`Work/Ideas`, not `Work/Ideas.typ`), except in a
+    /// Markdown link or a wikilink to a note that is not Markdown, which keep
+    /// it (ADR-0031).
+    fn shortest_target(&self, path: &VaultPath, syntax: LinkSyntax) -> String {
+        let keeps_extension = match syntax {
+            LinkSyntax::Typst => false,
+            LinkSyntax::Markdown => true,
+            LinkSyntax::Wikilink => !self.is_markdown(path),
+        };
         let segments: Vec<&str> = path.segments().collect();
         for start in 0..segments.len() {
             let suffix = segments[start..].join("/");
             let bare = self.types.note_stem(&suffix).unwrap_or(suffix.as_str());
             // The bare name first (a note's shortest form), then the suffix
             // as it is on disk (a file's name).
-            for candidate in [bare, suffix.as_str()] {
+            let candidates: &[&str] = if keeps_extension {
+                &[suffix.as_str()]
+            } else {
+                &[bare, suffix.as_str()]
+            };
+            for candidate in candidates {
                 if matches!(
                     self.by_name_or_path(candidate),
                     Resolution::Resolved(found) if found == *path
                 ) {
-                    return candidate.to_owned();
+                    return (*candidate).to_owned();
                 }
             }
         }
         // The file's own name always resolves to itself; this is never
         // reached, but a target is better than a panic.
         path.as_str().to_owned()
+    }
+}
+
+/// Whether the vault's settings turn the Markdown plugin on (ADR-0031).
+fn markdown_enabled(settings: &Settings) -> bool {
+    settings.enabled_plugins.iter().any(|id| id == "markdown")
+}
+
+/// Registers the note types of the plugins the settings turn on: Markdown
+/// notes are notes only while their plugin is on (ADR-0029, ADR-0031).
+fn apply_plugin_types(types: &mut DocumentTypes, settings: &Settings) {
+    if markdown_enabled(settings) {
+        types.register_note_type(DocumentType::markdown(), ".md");
+    } else {
+        types.unregister_note_type(&DocumentType::markdown());
     }
 }
 

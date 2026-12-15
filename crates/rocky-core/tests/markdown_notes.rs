@@ -1,0 +1,724 @@
+//! Seam 1 (spec #76, issue #96): Markdown notes in the vault, through the
+//! `rocky-core` public API against the in-memory storage backend. Every test
+//! runs natively and on wasm32. The Markdown plugin is off by default; a
+//! vault turns it on with `enabledPlugins` (ADR-0029, ADR-0031).
+
+mod support;
+
+use rocky_core::{DocumentType, MemoryStorage, NodeKind, TreeNode, Vault, VaultPath};
+use support::async_test;
+
+fn path(path: &str) -> VaultPath {
+    VaultPath::new(path).unwrap()
+}
+
+const ON: &str = r#"{ "enabledPlugins": ["image", "code", "markdown"] }"#;
+
+fn storage(files: &[(&str, &str)]) -> MemoryStorage {
+    MemoryStorage::with_files(files.iter().map(|(path, text)| (*path, text.as_bytes())))
+}
+
+/// A vault whose Markdown plugin is on, holding `files`.
+fn with_plugin(files: &[(&str, &str)]) -> MemoryStorage {
+    let mut all = vec![(".rocky/settings.json", ON)];
+    all.extend_from_slice(files);
+    storage(&all)
+}
+
+fn find<'a>(node: &'a TreeNode, path: &VaultPath) -> &'a TreeNode {
+    fn maybe<'a>(node: &'a TreeNode, path: &VaultPath) -> Option<&'a TreeNode> {
+        if node.path == *path {
+            return Some(node);
+        }
+        node.children.iter().find_map(|child| maybe(child, path))
+    }
+    maybe(node, path).unwrap_or_else(|| panic!("missing tree node {path}"))
+}
+
+async_test! {
+    async fn with_the_plugin_on_md_files_are_notes() {
+        let vault = Vault::open(with_plugin(&[("Ideas.md", "# Ideas"), ("Plan.typ", "= Plan")]))
+            .await
+            .unwrap();
+
+        assert_eq!(vault.document_type(&path("Ideas.md")), Some(&DocumentType::new("markdown")));
+        assert_eq!(find(&vault.tree(), &path("Ideas.md")).kind, NodeKind::Note);
+        assert_eq!(vault.read_note(&path("Ideas.md")).await.unwrap(), "# Ideas");
+    }
+
+    async fn with_the_plugin_off_md_files_are_unregistered_files() {
+        let vault = Vault::open(storage(&[("Ideas.md", "# Ideas")])).await.unwrap();
+
+        assert_eq!(vault.document_type(&path("Ideas.md")), None);
+        assert_eq!(find(&vault.tree(), &path("Ideas.md")).kind, NodeKind::File);
+    }
+
+    async fn turning_the_plugin_on_or_off_reindexes_md_files() {
+        let mut vault = Vault::open(storage(&[("Ideas.md", "# Ideas")])).await.unwrap();
+        let mut settings = vault.settings().clone();
+
+        settings.enabled_plugins.push("markdown".to_owned());
+        vault.write_settings(settings.clone()).await.unwrap();
+        assert_eq!(find(&vault.tree(), &path("Ideas.md")).kind, NodeKind::Note);
+
+        settings.enabled_plugins.retain(|id| id != "markdown");
+        vault.write_settings(settings).await.unwrap();
+        assert_eq!(find(&vault.tree(), &path("Ideas.md")).kind, NodeKind::File);
+    }
+
+    async fn a_md_note_beside_a_typ_note_with_the_same_name_is_a_collision() {
+        let vault = Vault::open(with_plugin(&[("Ideas.md", ""), ("Ideas.typ", "")]))
+            .await
+            .unwrap();
+        let tree = vault.tree();
+
+        assert_eq!(find(&tree, &path("Ideas.md")).same_name, [path("Ideas.typ")]);
+        assert_eq!(find(&tree, &path("Ideas.typ")).same_name, [path("Ideas.md")]);
+    }
+}
+
+mod properties {
+    use rocky_core::{HeaderFormat, NoteHeader, Properties, Value};
+
+    const NOTE: &str =
+        "---\ntitle: Big Ideas\naliases:\n  - Thoughts\ntags: [a, b]\nowner: Ana\n---\n# Body\n";
+
+    #[test]
+    fn frontmatter_between_dashes_is_the_markdown_header() {
+        let header = NoteHeader::parse_as(NOTE, HeaderFormat::Markdown);
+        let properties = header.properties();
+
+        assert!(header.error().is_none());
+        assert_eq!(properties.title(), Some("Big Ideas"));
+        assert_eq!(properties.aliases(), ["Thoughts"]);
+        assert_eq!(properties.tags(), ["a", "b"]);
+        assert_eq!(properties.attributes().count(), 1);
+        // The header covers both `---` lines and nothing after them.
+        assert_eq!(
+            &NOTE[header.range().unwrap()],
+            "---\ntitle: Big Ideas\naliases:\n  - Thoughts\ntags: [a, b]\nowner: Ana\n---"
+        );
+    }
+
+    #[test]
+    fn a_closing_line_of_three_dots_closes_it_too() {
+        let header = NoteHeader::parse_as("---\ntitle: A\n...\nbody", HeaderFormat::Markdown);
+        assert_eq!(header.properties().title(), Some("A"));
+        assert!(header.error().is_none());
+    }
+
+    #[test]
+    fn dashes_that_do_not_start_the_first_line_are_not_a_header() {
+        let header = NoteHeader::parse_as("\n---\ntitle: A\n---\n", HeaderFormat::Markdown);
+        assert!(header.properties().is_empty());
+        assert!(header.range().is_none());
+        assert!(header.error().is_none());
+    }
+
+    #[test]
+    fn a_typst_header_is_not_markdown_frontmatter_and_the_reverse() {
+        let typst = "/*---\ntitle: A\n---*/\nbody";
+        assert!(
+            NoteHeader::parse_as(typst, HeaderFormat::Markdown)
+                .properties()
+                .is_empty()
+        );
+        assert!(
+            NoteHeader::parse_as(NOTE, HeaderFormat::Typst)
+                .properties()
+                .is_empty()
+        );
+        assert_eq!(NoteHeader::parse(typst).properties().title(), Some("A"));
+    }
+
+    #[test]
+    fn frontmatter_never_closed_is_an_error_but_the_note_still_reads() {
+        let header = NoteHeader::parse_as("---\ntitle: A\nbody", HeaderFormat::Markdown);
+        assert!(header.error().unwrap().message.contains("never closed"));
+    }
+
+    #[test]
+    fn a_reserved_property_of_the_wrong_type_is_an_error() {
+        let header = NoteHeader::parse_as("---\ntags: 4\n---\n", HeaderFormat::Markdown);
+        assert!(header.error().unwrap().message.contains("tags"));
+    }
+
+    #[test]
+    fn comment_delimiters_are_fine_in_markdown_frontmatter() {
+        let header = NoteHeader::parse_as("---\nnote: a /* b */ c\n---\n", HeaderFormat::Markdown);
+        assert!(header.error().is_none());
+    }
+
+    #[test]
+    fn writing_properties_adds_replaces_and_removes_the_frontmatter() {
+        let mut properties = Properties::default();
+        properties.set("title", Value::String("Hi".into()));
+
+        let added = properties
+            .write_as("# Body\n", HeaderFormat::Markdown)
+            .unwrap();
+        assert_eq!(added, "---\ntitle: Hi\n---\n# Body\n");
+
+        properties.set("tags", Value::List(vec![Value::String("x".into())]));
+        let replaced = properties.write_as(NOTE, HeaderFormat::Markdown).unwrap();
+        assert!(replaced.starts_with("---\ntitle: Hi\ntags:\n- x\n---\n# Body"));
+        assert!(replaced.ends_with("# Body\n"));
+
+        let removed = Properties::default()
+            .write_as(&added, HeaderFormat::Markdown)
+            .unwrap();
+        assert_eq!(removed, "# Body\n");
+    }
+
+    #[test]
+    fn writing_into_never_closed_frontmatter_is_refused() {
+        let mut properties = Properties::default();
+        properties.set("title", Value::String("Hi".into()));
+        assert!(
+            properties
+                .write_as("---\ntitle: A\nbody", HeaderFormat::Markdown)
+                .is_err()
+        );
+    }
+}
+
+async_test! {
+    async fn frontmatter_drives_the_title_aliases_and_parents_of_a_md_note() {
+        let vault = Vault::open(with_plugin(&[
+            ("Projects/Plan.md", "---\ntitle: The Plan\naliases: [Roadmap]\nparents: [Hub]\n---\n# Plan\n"),
+            ("Hub.typ", ""),
+            ("Index.typ", "#link(\"Roadmap\")[go]"),
+        ]))
+        .await
+        .unwrap();
+
+        assert_eq!(vault.title(&path("Projects/Plan.md")).await.unwrap(), "The Plan");
+        // The alias resolves, and the clone parent shows the note under it.
+        assert!(matches!(
+            vault.resolve_link(&path("Index.typ"), "Roadmap").resolution,
+            rocky_core::Resolution::Resolved(found) if found == path("Projects/Plan.md")
+        ));
+        let tree = vault.tree();
+        let hub = find(&tree, &path("Hub.typ"));
+        assert!(hub.children.iter().any(|node| node.path == path("Projects/Plan.md") && node.clone));
+    }
+
+    async fn properties_of_a_md_note_are_read_and_written_as_frontmatter() {
+        let mut vault = Vault::open(with_plugin(&[("Ideas.md", "# Ideas\n")])).await.unwrap();
+
+        let mut properties = rocky_core::Properties::default();
+        properties.set("title", rocky_core::Value::String("Big".into()));
+        vault.write_properties(&path("Ideas.md"), &properties).await.unwrap();
+
+        assert_eq!(vault.read_note(&path("Ideas.md")).await.unwrap(), "---\ntitle: Big\n---\n# Ideas\n");
+        assert_eq!(vault.title(&path("Ideas.md")).await.unwrap(), "Big");
+        let read = vault.read_properties(&path("Ideas.md")).await.unwrap();
+        assert_eq!(read.properties().title(), Some("Big"));
+    }
+}
+
+mod links {
+    use rocky_core::{LinkSyntax, extract_markdown_links};
+
+    /// `(target, source text at the range, syntax)` of every link in `text`.
+    fn read(text: &str) -> Vec<(String, String, LinkSyntax)> {
+        extract_markdown_links(text)
+            .into_iter()
+            .map(|link| (link.target, text[link.range].to_owned(), link.syntax))
+            .collect()
+    }
+
+    fn targets(text: &str) -> Vec<String> {
+        read(text)
+            .into_iter()
+            .map(|(target, _, _)| target)
+            .collect()
+    }
+
+    #[test]
+    fn a_markdown_link_is_a_note_link_and_its_range_is_the_destination() {
+        assert_eq!(
+            read("See [the ideas](Ideas.md) now."),
+            [("Ideas.md".into(), "Ideas.md".into(), LinkSyntax::Markdown)]
+        );
+    }
+
+    #[test]
+    fn percent_escapes_and_angle_brackets_name_spaces() {
+        assert_eq!(
+            read("[a](My%20Note.md) [b](<My Note.md>)"),
+            [
+                (
+                    "My Note.md".into(),
+                    "My%20Note.md".into(),
+                    LinkSyntax::Markdown
+                ),
+                (
+                    "My Note.md".into(),
+                    "My Note.md".into(),
+                    LinkSyntax::Markdown
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_heading_fragment_stays_in_the_target() {
+        assert_eq!(
+            targets("[a](Ideas.md#Big%20Plan) [b](#Here)"),
+            ["Ideas.md#Big Plan", "#Here"]
+        );
+    }
+
+    #[test]
+    fn titles_and_nested_parentheses_do_not_end_the_destination_early() {
+        assert_eq!(
+            targets("[a](Ideas.md \"The title\") [b](Odd(1).md)"),
+            ["Ideas.md", "Odd(1).md"]
+        );
+    }
+
+    #[test]
+    fn links_with_a_scheme_are_external() {
+        assert_eq!(
+            targets("[a](https://example.com) [b](mailto:a@b.c) [c](rocky:Ideas) [d](Ideas.md)"),
+            ["Ideas.md"]
+        );
+    }
+
+    #[test]
+    fn images_are_links_to_files() {
+        assert_eq!(targets("![diagram](img/d.png)"), ["img/d.png"]);
+    }
+
+    #[test]
+    fn wikilinks_are_note_links_with_the_target_before_the_alias() {
+        assert_eq!(
+            read(
+                "[[Ideas]] [[Ideas#Big Plan]] [[Ideas|the ideas]] [[Ideas#^abc123]] [[Paper.typ]]"
+            ),
+            [
+                ("Ideas".into(), "Ideas".into(), LinkSyntax::Wikilink),
+                (
+                    "Ideas#Big Plan".into(),
+                    "Ideas#Big Plan".into(),
+                    LinkSyntax::Wikilink
+                ),
+                ("Ideas".into(), "Ideas".into(), LinkSyntax::Wikilink),
+                (
+                    "Ideas#^abc123".into(),
+                    "Ideas#^abc123".into(),
+                    LinkSyntax::Wikilink
+                ),
+                ("Paper.typ".into(), "Paper.typ".into(), LinkSyntax::Wikilink),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_wikilink_in_a_table_cell_ends_at_the_escaped_pipe() {
+        assert_eq!(read("| [[Ideas\\|the ideas]] |")[0].1, "Ideas");
+    }
+
+    #[test]
+    fn embeds_link_to_their_target_too() {
+        assert_eq!(targets("![[Ideas]] ![[pic.png|300]]"), ["Ideas", "pic.png"]);
+    }
+
+    #[test]
+    fn code_comments_and_frontmatter_hold_no_links() {
+        let text = "---\nsource: [[Front]]\n---\n`[[Inline]]` and ``[x](A.md)``\n\n```md\n[[Fenced]]\n```\n\n~~~\n[b](B.md)\n~~~\n%% [[Comment]] %%\n[[Real]] \\[[Escaped]]\n";
+        assert_eq!(targets(text), ["Real"]);
+    }
+
+    #[test]
+    fn a_fence_stays_open_to_its_matching_close_only() {
+        let text = "````\n```\n[[Inside]]\n```\n````\n[[Outside]]\n";
+        assert_eq!(targets(text), ["Outside"]);
+    }
+
+    #[test]
+    fn an_unclosed_bracket_or_wikilink_is_text() {
+        assert_eq!(
+            targets("[[Open\nnext line]] [a](b.md"),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn empty_targets_are_not_links() {
+        assert_eq!(targets("[[]] [a]() [[|alias]]"), Vec::<String>::new());
+    }
+}
+
+mod headings {
+    use rocky_core::{extract_markdown_headings, extract_markdown_links, match_markdown_heading};
+
+    fn texts(text: &str) -> Vec<(String, Option<String>)> {
+        extract_markdown_headings(text)
+            .into_iter()
+            .map(|heading| (heading.text, heading.label))
+            .collect()
+    }
+
+    #[test]
+    fn atx_and_setext_headings_are_read_with_their_pandoc_ids() {
+        let text = "# Title\n\n## Big Plan {#plan}\n\n### Closed ###\n\nSetext one\n==========\n\nSetext two\n---\n";
+        assert_eq!(
+            texts(text),
+            [
+                ("Title".into(), None),
+                ("Big Plan".into(), Some("plan".into())),
+                ("Closed".into(), None),
+                ("Setext one".into(), None),
+                ("Setext two".into(), None),
+            ]
+        );
+    }
+
+    #[test]
+    fn code_frontmatter_and_non_headings_are_skipped() {
+        let text = "---\n# not a heading\n---\n```\n# nor this\n```\n#hashtag\n    # indented code\n# Real\n";
+        assert_eq!(texts(text), [("Real".into(), None)]);
+    }
+
+    #[test]
+    fn inline_markup_is_dropped_from_the_text() {
+        assert_eq!(
+            texts("# A **bold** [link](x.md) and `code`\n"),
+            [("A bold link and code".into(), None)]
+        );
+    }
+
+    #[test]
+    fn the_offset_counts_utf16_units_to_the_start_of_the_heading() {
+        let headings = extract_markdown_headings("日本 😀\n\n## Here\n");
+        // "日本 😀" is 2 + 1 + 2 UTF-16 units, plus two newlines.
+        assert_eq!(headings[0].offset, 7);
+    }
+
+    #[test]
+    fn a_fragment_matches_the_id_then_the_text_then_the_github_slug() {
+        let headings = extract_markdown_headings(
+            "# Big Plan\n\n# Other {#big-plan}\n\n# Ünï Cödé: a test!\n\n# Same\n\n# Same\n",
+        );
+        let found = |fragment: &str| match_markdown_heading(&headings, fragment).map(|h| h.offset);
+
+        // The id wins over the slug of another heading.
+        assert_eq!(found("big-plan"), Some(headings[1].offset));
+        assert_eq!(found("Big Plan"), Some(headings[0].offset));
+        assert_eq!(found("ünï-cödé-a-test"), Some(headings[2].offset));
+        assert_eq!(found("same-1"), Some(headings[4].offset));
+        assert_eq!(found("Missing"), None);
+        // A nested heading fragment names the last one.
+        assert_eq!(found("Big Plan#Other"), Some(headings[1].offset));
+        assert_eq!(found("Big Plan#Big Plan"), Some(headings[0].offset));
+    }
+
+    #[test]
+    fn hostile_text_never_panics() {
+        for text in [
+            "",
+            "[",
+            "[[",
+            "[[]",
+            "![",
+            "](",
+            "[a](",
+            "[a](<",
+            "[a](<b",
+            "[a](b \"c",
+            "`",
+            "``` ",
+            "%%",
+            "$$",
+            "---\n",
+            "---",
+            "\\",
+            "[a](b)(c)",
+            "[[a|b|c]]",
+            "日本[[日本]]😀[日本](日本.md)",
+            "# ",
+            "#",
+            "{#x}",
+            "# {#x}",
+            "Title\n===\n===\n",
+            "[a]\n\n(b)",
+            "[a](\n\nb)",
+            "![[",
+            "[[a\\",
+            "%",
+            "%2",
+            "[a](%E6%97)",
+        ] {
+            let _ = extract_markdown_links(text);
+            let _ = extract_markdown_headings(text);
+        }
+    }
+}
+
+mod vault_links {
+    use super::*;
+    use rocky_core::{Resolution, ResolvedLink};
+
+    fn resolved(link: &ResolvedLink) -> Option<String> {
+        match &link.resolution {
+            Resolution::Resolved(found) => Some(found.to_string()),
+            _ => None,
+        }
+    }
+
+    async fn vault(files: &[(&str, &str)]) -> Vault<MemoryStorage> {
+        Vault::open(with_plugin(files)).await.unwrap()
+    }
+
+    async_test! {
+        async fn markdown_links_and_wikilinks_resolve_with_the_scheme_less_grammar() {
+            let vault = vault(&[
+                ("Notes/Plan.md", ""),
+                ("Notes/My Note.md", ""),
+                ("Work/Ideas.md", ""),
+                ("Paper.typ", ""),
+                ("From.md", ""),
+            ])
+            .await;
+            let from = path("From.md");
+            let at = |target: &str| resolved(&vault.resolve_link(&from, target));
+
+            assert_eq!(at("Plan.md").as_deref(), Some("Notes/Plan.md"));
+            assert_eq!(at("Plan").as_deref(), Some("Notes/Plan.md"));
+            assert_eq!(at("My Note.md").as_deref(), Some("Notes/My Note.md"));
+            assert_eq!(at("/Work/Ideas.md").as_deref(), Some("Work/Ideas.md"));
+            assert_eq!(at("./Paper.typ").as_deref(), Some("Paper.typ"));
+            assert_eq!(at("Paper.typ").as_deref(), Some("Paper.typ"));
+            assert_eq!(at("Missing"), None);
+        }
+
+        async fn a_name_shared_by_a_typ_and_a_md_note_is_ambiguous_never_nearest_the_root() {
+            let vault = vault(&[("Ideas.md", ""), ("Ideas.typ", ""), ("Work/Plan.md", ""), ("Plan.md", ""), ("From.md", "")]).await;
+            let from = path("From.md");
+
+            assert_eq!(
+                vault.resolve_link(&from, "Ideas").resolution,
+                Resolution::Ambiguous(vec![path("Ideas.md"), path("Ideas.typ")])
+            );
+            // With the extension it is one note.
+            assert_eq!(resolved(&vault.resolve_link(&from, "Ideas.md")).as_deref(), Some("Ideas.md"));
+            // The shallower Plan.md does not win over Work/Plan.md for the bare name.
+            assert!(matches!(vault.resolve_link(&from, "Plan").resolution, Resolution::Ambiguous(_)));
+        }
+
+        async fn a_fragment_matches_a_markdown_note_by_id_then_text_then_slug() {
+            let vault = vault(&[("Ideas.md", "# Big Plan {#plan}\n\n## Other Topic\n"), ("From.md", "")]).await;
+            let from = path("From.md");
+
+            for fragment in ["plan", "Big Plan", "other-topic", "Other Topic"] {
+                let link = vault.resolve_link(&from, &format!("Ideas#{fragment}"));
+                assert!(link.heading.is_some(), "{fragment} should match a heading");
+            }
+            // A block id points at the note itself: no heading.
+            let block = vault.resolve_link(&from, "Ideas#^abc");
+            assert_eq!(resolved(&block).as_deref(), Some("Ideas.md"));
+            assert!(block.heading.is_none());
+            assert_eq!(vault.note_headings(&path("Ideas.md")).len(), 2);
+        }
+
+        async fn typst_and_markdown_notes_link_to_each_other_and_show_in_each_others_backlinks() {
+            let vault = vault(&[
+                ("Typst.typ", "#link(\"Mark.md\")[to md]"),
+                ("Mark.md", "A [link](Typst.typ) and a wikilink [[Typst.typ]]"),
+                ("Wiki.md", "[[Mark]] and [[Typst.typ#Intro]]"),
+                ("Unlinked.md", "[[Nothing]] `[[Mark]]`"),
+            ])
+            .await;
+
+            assert_eq!(vault.backlinks(&path("Mark.md")).await.unwrap(), [path("Typst.typ"), path("Wiki.md")]);
+            assert_eq!(vault.backlinks(&path("Typst.typ")).await.unwrap(), [path("Mark.md"), path("Wiki.md")]);
+            let links = vault.links(&path("Mark.md")).await.unwrap();
+            assert_eq!(links.len(), 2);
+        }
+
+        async fn markdown_notes_have_no_dependencies() {
+            let vault = vault(&[("A.md", "![[pic.png]] ![x](pic.png)"), ("pic.png", "x")]).await;
+            assert!(vault.used_by(&path("pic.png")).is_empty());
+        }
+
+        async fn linking_to_a_md_note_while_the_plugin_is_off_finds_a_file_not_a_note() {
+            let vault = Vault::open(storage(&[("Ideas.md", ""), ("From.typ", "")])).await.unwrap();
+            // The file is still reachable by its full name, as any file is.
+            assert_eq!(resolved(&vault.resolve_link(&path("From.typ"), "Ideas.md")).as_deref(), Some("Ideas.md"));
+            assert!(vault.backlinks(&path("Ideas.md")).await.is_err() || vault.backlinks(&path("Ideas.md")).await.unwrap().is_empty());
+        }
+    }
+}
+
+mod link_targets {
+    use super::*;
+    use rocky_core::MarkdownLinks;
+
+    async fn vault(settings: &str, files: &[(&str, &str)]) -> Vault<MemoryStorage> {
+        let mut all = vec![(".rocky/settings.json", settings)];
+        all.extend_from_slice(files);
+        Vault::open(storage(&all)).await.unwrap()
+    }
+
+    const WIKI: &str = r#"{ "enabledPlugins": ["markdown"] }"#;
+    const MARKDOWN: &str = r#"{ "enabledPlugins": ["markdown"], "markdown.links": "markdown" }"#;
+    const FILES: &[(&str, &str)] = &[
+        ("From.md", ""),
+        ("Notes/Plan.md", ""),
+        ("Work/Plan.md", ""),
+        ("Paper.typ", ""),
+        ("Ideas.md", ""),
+        ("Ideas.typ", ""),
+        ("Notes/My Note.md", ""),
+        ("report.pdf", ""),
+    ];
+
+    async fn targets(settings: &str, from: &str, to: &[&str]) -> Vec<String> {
+        let vault = vault(settings, FILES).await;
+        to.iter()
+            .map(|to| vault.link_target(&path(from), &path(to)))
+            .collect()
+    }
+
+    #[test]
+    fn the_syntax_setting_defaults_to_wikilinks() {
+        assert_eq!(
+            rocky_core::Settings::default().markdown_links,
+            MarkdownLinks::Wikilink
+        );
+    }
+
+    async_test! {
+        async fn wikilinks_leave_out_md_and_keep_other_extensions() {
+            assert_eq!(
+                targets(WIKI, "From.md", &["Notes/My Note.md", "Paper.typ", "Ideas.md", "Work/Plan.md", "report.pdf"]).await,
+                ["Notes/My Note", "Paper.typ", "Ideas.md", "Work/Plan", "report.pdf"]
+            );
+        }
+
+        async fn markdown_links_write_the_targets_own_extension() {
+            assert_eq!(
+                targets(MARKDOWN, "From.md", &["Notes/My Note.md", "Paper.typ", "Ideas.md", "Ideas.typ", "Work/Plan.md", "report.pdf"]).await,
+                ["Notes/My Note.md", "Paper.typ", "Ideas.md", "Ideas.typ", "Work/Plan.md", "report.pdf"]
+            );
+        }
+
+        async fn the_vault_root_and_relative_styles_apply_to_both_syntaxes() {
+            let root = r#"{ "enabledPlugins": ["markdown"], "linkTarget": "vault-root" }"#;
+            let relative = r#"{ "enabledPlugins": ["markdown"], "linkTarget": "relative", "markdown.links": "markdown" }"#;
+            assert_eq!(targets(root, "From.md", &["Notes/Plan.md", "Paper.typ", "Ideas.md"]).await, ["/Notes/Plan", "/Paper.typ", "/Ideas.md"]);
+            assert_eq!(targets(relative, "Notes/Plan.md", &["Work/Plan.md", "Notes/My Note.md"]).await, ["../Work/Plan.md", "./My Note.md"]);
+        }
+
+        async fn typst_notes_keep_their_own_link_style_toward_md_notes() {
+            assert_eq!(
+                targets(WIKI, "Paper.typ", &["Notes/My Note.md", "Ideas.md", "Ideas.typ"]).await,
+                ["Notes/My Note", "Ideas.md", "Ideas.typ"]
+            );
+        }
+    }
+}
+
+mod rewrites {
+    use super::*;
+
+    /// Renames `from` to `name` the way the app does: plan, rename, apply.
+    async fn rename(vault: &mut Vault<MemoryStorage>, from: &str, name: &str) {
+        let rewrites = vault.rename_rewrites(&path(from), name).await.unwrap();
+        vault.rename(&path(from), name).await.unwrap();
+        vault.apply_link_rewrites(&rewrites).await.unwrap();
+    }
+
+    async fn text(vault: &Vault<MemoryStorage>, at: &str) -> String {
+        vault.read_note(&path(at)).await.unwrap()
+    }
+
+    async_test! {
+        async fn renaming_a_md_note_rewrites_typst_links_markdown_links_and_wikilinks() {
+            let mut vault = Vault::open(with_plugin(&[
+                ("Ideas.md", "# Big Plan\n"),
+                ("Typst.typ", "#link(\"Ideas.md#Big Plan\")[t]"),
+                (
+                    "Mark.md",
+                    "[a](Ideas.md) [b](Ideas.md#Big%20Plan) [c](<Ideas.md>) [[Ideas]] [[Ideas#Big Plan|text]] ![[Ideas]] `[[Ideas]]`",
+                ),
+            ]))
+            .await
+            .unwrap();
+
+            rename(&mut vault, "Ideas.md", "Plans").await;
+
+            assert_eq!(
+                text(&vault, "Mark.md").await,
+                "[a](Plans.md) [b](Plans.md#Big%20Plan) [c](<Plans.md>) [[Plans]] [[Plans#Big Plan|text]] ![[Plans]] `[[Ideas]]`"
+            );
+            assert_eq!(text(&vault, "Typst.typ").await, "#link(\"Plans#Big Plan\")[t]");
+        }
+
+        async fn spaces_in_the_new_name_are_escaped_per_syntax() {
+            let mut vault = Vault::open(with_plugin(&[
+                ("Ideas.md", ""),
+                ("Mark.md", "[a](Ideas.md) [[Ideas]]"),
+                ("Typst.typ", "#link(\"Ideas\")[t]"),
+            ]))
+            .await
+            .unwrap();
+
+            rename(&mut vault, "Ideas.md", "My Plans").await;
+
+            assert_eq!(text(&vault, "Mark.md").await, "[a](My%20Plans.md) [[My Plans]]");
+            assert_eq!(text(&vault, "Typst.typ").await, "#link(\"My Plans\")[t]");
+        }
+
+        async fn renaming_a_typst_note_rewrites_the_links_in_markdown_notes_and_keeps_its_extension() {
+            let mut vault = Vault::open(with_plugin(&[
+                ("Paper.typ", "= Intro\n"),
+                ("Mark.md", "[a](Paper.typ) [[Paper.typ#Intro]] [[Paper.typ|the paper]]"),
+            ]))
+            .await
+            .unwrap();
+
+            rename(&mut vault, "Paper.typ", "Thesis").await;
+
+            assert_eq!(
+                text(&vault, "Mark.md").await,
+                "[a](Thesis.typ) [[Thesis.typ#Intro]] [[Thesis.typ|the paper]]"
+            );
+        }
+
+        async fn moving_a_note_only_rewrites_links_that_stop_resolving() {
+            let mut vault = Vault::open(with_plugin(&[
+                ("Ideas.md", ""),
+                ("Mark.md", "[[Ideas]] [a](./Ideas.md)"),
+                ("Dest/placeholder.md", ""),
+            ]))
+            .await
+            .unwrap();
+
+            let rewrites = vault.move_rewrites(&path("Ideas.md"), &path("Dest")).await.unwrap();
+            vault.move_to(&path("Ideas.md"), &path("Dest")).await.unwrap();
+            vault.apply_link_rewrites(&rewrites).await.unwrap();
+
+            // The bare wikilink keeps resolving; the relative path is repaired
+            // in the workspace's link style.
+            assert_eq!(rewrites.len(), 1);
+            assert!(text(&vault, "Mark.md").await.starts_with("[[Ideas]] [a]("));
+            assert!(text(&vault, "Mark.md").await.contains("Dest/Ideas.md"));
+        }
+
+        async fn a_stale_markdown_rewrite_is_skipped() {
+            let mut vault = Vault::open(with_plugin(&[("Ideas.md", ""), ("Mark.md", "[a](Ideas.md)")]))
+                .await
+                .unwrap();
+            let rewrites = vault.rename_rewrites(&path("Ideas.md"), "Plans").await.unwrap();
+            vault.rename(&path("Ideas.md"), "Plans").await.unwrap();
+            vault.write_note(&path("Mark.md"), "edited: [a](Other.md)").await.unwrap();
+
+            vault.apply_link_rewrites(&rewrites).await.unwrap();
+
+            assert_eq!(text(&vault, "Mark.md").await, "edited: [a](Other.md)");
+        }
+    }
+}

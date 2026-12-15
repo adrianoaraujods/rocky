@@ -588,20 +588,29 @@ async fn write_layout(Extract(state): Extract<State>, Json(args): Json<WriteLayo
 #[derive(Deserialize)]
 struct ReadProperties {
     text: String,
+    /// A Markdown note's frontmatter instead of a Typst header (ADR-0031).
+    #[serde(default)]
+    markdown: bool,
 }
 
 async fn read_properties(Json(args): Json<ReadProperties>) -> Json<NoteProperties> {
-    Json(properties::read(&args.text))
+    Json(properties::read(&args.text, args.markdown))
 }
 
 #[derive(Deserialize)]
 struct WriteProperties {
     text: String,
     properties: Vec<Entry>,
+    #[serde(default)]
+    markdown: bool,
 }
 
 async fn write_properties(Json(args): Json<WriteProperties>) -> Result<String> {
-    Ok(Json(properties::write(&args.text, args.properties)?))
+    Ok(Json(properties::write(
+        &args.text,
+        args.properties,
+        args.markdown,
+    )?))
 }
 
 /// The server's one vault.
