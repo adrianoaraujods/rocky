@@ -164,6 +164,12 @@ export type LayoutAction =
       beside?: boolean
       /** Which side of the target a `beside` drop named. */
       side?: "left" | "right"
+      /**
+       * The tools that can have extra instances (`ToolDefault.extra`). A
+       * permanent instance dropped into the main zone opens an extra one,
+       * for these tools only; for any other the drop is refused.
+       */
+      extraTools?: readonly ToolId[]
     }
   | {
       type: "moveTabToEdge"
@@ -709,7 +715,7 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
         from.tab.content.permanent
       ) {
         const toolId = from.tab.content.toolId
-        if (toolId !== "files" && toolId !== "search") return state
+        if (!action.extraTools?.includes(toolId)) return state
         const tab = newExtraToolTab(toolId, from.tab.content)
         if (action.beside && to.zone.panels.length < MAX_PANELS) {
           const fresh: Panel = {

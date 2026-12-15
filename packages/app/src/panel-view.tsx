@@ -19,6 +19,7 @@ import {
   type Panel,
   type SidebarEdge,
   type Tab,
+  type ToolDefault,
   SAMPLE_TAB_ID,
   SAMPLE_TAB_TITLE,
   tabTitle,
@@ -59,8 +60,8 @@ export type PanelViewProps = {
   edge?: SidebarEdge
   /** Renders one tool tab's content, kept mounted while another tab shows. */
   renderTool?: (tab: Tab, active: boolean) => ReactNode
-  /** The registered tools, which name the tool tabs. */
-  tools?: readonly { id: string; name?: string }[]
+  /** The registered tools: they name the tool tabs and say which can have extras. */
+  tools?: readonly ToolDefault[]
   /** Whether new notes open in this panel and keyboard input targets it. */
   focused: boolean
   engine?: Engine
@@ -143,6 +144,7 @@ export function PanelView({
   onSaved,
   onFileSaved,
 }: PanelViewProps) {
+  const extraTools = tools?.filter((tool) => tool.extra).map((tool) => tool.id)
   const active = panel.tabs.find((tab) => tab.id === panel.activeTabId)
   const source =
     active?.content.type === "plugin-file" && active.content.source === true
@@ -208,6 +210,7 @@ export function PanelView({
               type: "moveTab",
               tabId,
               toPanelId: panel.id,
+              extraTools,
               toIndex: stripDropIndex(
                 event.currentTarget,
                 event.clientX,
@@ -419,6 +422,7 @@ export function PanelView({
                   toPanelId: panel.id,
                   beside: true,
                   side,
+                  extraTools,
                 })
                 onDragTabEnd()
               }}

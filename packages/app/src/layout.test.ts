@@ -898,6 +898,7 @@ describe("layout state", () => {
           tabId: `tool:${toolId}`,
           toPanelId: target.id,
           toIndex: 1,
+          extraTools: ["files", "search"],
         })
 
         const extra = state.main.panels[0].tabs.at(-1)
@@ -923,6 +924,7 @@ describe("layout state", () => {
         toPanelId: target.id,
         beside: true,
         side: "right",
+        extraTools: ["files", "search"],
       })
 
       expect(state.main.panels).toHaveLength(2)
@@ -950,6 +952,15 @@ describe("layout state", () => {
         layout(state, {
           type: "moveTab",
           tabId: "tool:backlinks",
+          toPanelId: state.main.panels[0].id,
+          extraTools: ["files", "search"],
+        }),
+      ).toBe(state)
+      // Without a tool list, no tool has extras.
+      expect(
+        layout(state, {
+          type: "moveTab",
+          tabId: "tool:search",
           toPanelId: state.main.panels[0].id,
         }),
       ).toBe(state)
