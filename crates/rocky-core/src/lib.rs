@@ -37,6 +37,7 @@ mod links;
 mod memory;
 mod name;
 mod path;
+mod plugins;
 mod properties;
 mod search;
 mod settings;
@@ -56,6 +57,7 @@ pub use links::{Link, Resolution, ResolvedLink, extract_links};
 pub use memory::MemoryStorage;
 pub use name::NameProblem;
 pub use path::VaultPath;
+pub use plugins::PluginFolder;
 pub use properties::{
     NoteHeader, Properties, PropertiesError, RESERVED_PROPERTIES, Value, is_reserved,
 };
