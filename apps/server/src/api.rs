@@ -568,10 +568,7 @@ struct WriteLayout {
     layout: String,
 }
 
-async fn write_layout(
-    Extract(state): Extract<State>,
-    Json(args): Json<WriteLayout>,
-) -> Result<()> {
+async fn write_layout(Extract(state): Extract<State>, Json(args): Json<WriteLayout>) -> Result<()> {
     let vault = state.vault.lock().await;
     vault.write_layout(&args.layout).await?;
     Ok(Json(()))
