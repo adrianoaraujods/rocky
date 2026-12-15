@@ -516,7 +516,7 @@ export function App({
    * its saved tabs whose files still exist, or the default layout for a
    * vault with no layout file (or one that cannot be read).
    */
-  async function restoreVaultLayout() {
+  async function restoreVaultLayout(vaultRef: VaultRef) {
     if (!client) return
     const run = ++restoreRun.current
     layoutBaseline.current = undefined
@@ -580,6 +580,7 @@ export function App({
       notes,
       files: new Set([...existing.files, ...existing.notes]),
       folders: existing.folders,
+      terminalsAvailable: terminals !== undefined && vaultRef.kind !== "server",
       pluginEnabled: (id) =>
         pluginEnabled(enabledPlugins, id) &&
         restorePlugins.some((plugin) => plugin.id === id),
@@ -1526,7 +1527,7 @@ export function App({
             onVaultOpen={(ref) => {
               setOpenVaultRef(ref)
               if (tab.content.type === "tool" && tab.content.permanent) {
-                void restoreVaultLayout()
+                void restoreVaultLayout(ref)
               }
             }}
             root={tab.content.root ?? ""}

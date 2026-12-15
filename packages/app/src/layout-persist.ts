@@ -5,6 +5,7 @@ import {
   layoutPanels,
   newExtraToolTab,
   newPanel,
+  newTerminalTab,
   newWebPageTab,
   permanentToolTab,
   pluginFileTabId,
@@ -17,7 +18,7 @@ import {
   type ToolId,
 } from "./layout.ts"
 import { noteNameOf } from "./paths.ts"
-import { WEB_PAGE_PLUGIN_ID } from "./plugins.ts"
+import { TERMINAL_PLUGIN_ID, WEB_PAGE_PLUGIN_ID } from "./plugins.ts"
 import { isWebUrl } from "./web-address.ts"
 import type { OpenedNote } from "./vault-sidebar.tsx"
 
@@ -53,6 +54,7 @@ type SavedTab =
       root?: string
     }
   | { type: "web-page"; url: string }
+  | { type: "terminal"; cwd: string }
 
 type SavedPanel = {
   tabs: SavedTab[]
@@ -83,6 +85,8 @@ export type RestoreContext = {
   files: ReadonlySet<string>
   /** The paths of the folders that still exist; an extra file tree's root must be one. */
   folders: ReadonlySet<string>
+  /** Whether this vault and host support terminals. */
+  terminalsAvailable?: boolean
   /** Whether a plugin is on in this vault. */
   pluginEnabled: (pluginId: string) => boolean
   /**
@@ -117,8 +121,7 @@ function savedTab(tab: Tab): SavedTab | undefined {
         ...(content.root ? { root: content.root } : {}),
       }
     case "terminal":
-      // Not saved yet: terminals come back as fresh shells in issue #100.
-      return undefined
+      return { type: "terminal", cwd: content.cwd }
     case "web-page":
       return { type: "web-page", url: content.url }
   }
@@ -208,6 +211,9 @@ function readTab(value: unknown): SavedTab | undefined {
       ...(typeof value.query === "string" ? { query: value.query } : {}),
       ...(typeof value.root === "string" ? { root: value.root } : {}),
     }
+  }
+  if (value.type === "terminal" && typeof value.cwd === "string") {
+    return { type: "terminal", cwd: value.cwd }
   }
   // A page address is kept only when it is a web one: the file is the
   // vault's, so it could name anything.
@@ -396,6 +402,11 @@ function restoreTab(
         },
       }
     }
+    case "terminal":
+      return context.terminalsAvailable &&
+        context.pluginEnabled(TERMINAL_PLUGIN_ID)
+        ? newTerminalTab(context.folders.has(tab.cwd) ? tab.cwd : "")
+        : undefined
     case "web-page":
       return context.pluginEnabled(WEB_PAGE_PLUGIN_ID)
         ? newWebPageTab(tab.url)

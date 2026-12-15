@@ -502,14 +502,31 @@ describe("the paths of a vault's tree", () => {
   })
 })
 
-describe("terminal tabs and the saved layout (issue #99)", () => {
-  it("does not save a terminal tab (issue #100 brings them back as fresh shells)", () => {
-    const state = layout(initialLayoutFor(TOOLS), {
-      type: "openTerminal",
-      cwd: "Projects",
-    })
-    expect(serializeLayout(state)).not.toContain("terminal")
-    expect(serializeLayout(state)).not.toContain("Projects")
+describe("terminal tabs in the saved layout (issue #100)", () => {
+  it("restores fresh shells in existing folders and falls back for missing folders", () => {
+    let state = layout(initialLayout(), { type: "openTerminal", cwd: "Work" })
+    state = layout(state, { type: "openTerminal", cwd: "Gone" })
+    const text = serializeLayout(state)
+    const ctx = { ...context([], [], ["terminal"]), terminalsAvailable: true }
+    const restored = restoreLayout(text, ctx)
+    const tabs = layoutPanels(restored)
+      .flatMap((panel) => panel.tabs)
+      .filter((tab) => tab.content.type === "terminal")
+    expect(tabs.map(label)).toEqual(["terminal:Work", "terminal:"])
+    const oldIds = layoutPanels(state)
+      .flatMap((panel) => panel.tabs)
+      .map((tab) => tab.id)
+    expect(tabs.every((tab) => !oldIds.includes(tab.id))).toBe(true)
+    expect(
+      layoutPanels(restoreLayout(text, { ...ctx, terminalsAvailable: false }))
+        .flatMap((panel) => panel.tabs)
+        .some((tab) => tab.content.type === "terminal"),
+    ).toBe(false)
+    expect(
+      layoutPanels(restoreLayout(text, { ...ctx, pluginEnabled: () => false }))
+        .flatMap((panel) => panel.tabs)
+        .some((tab) => tab.content.type === "terminal"),
+    ).toBe(false)
   })
 })
 
