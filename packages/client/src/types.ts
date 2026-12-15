@@ -622,3 +622,38 @@ export class ClientError extends Error {
     this.code = code
   }
 }
+
+/**
+ * What a terminal tab needs from a shell (issue #99): a shell in a
+ * pseudo-terminal, started in a folder of the open vault. Only the desktop
+ * shell provides it (`@rocky/client/tauri`); no transport for the web, a
+ * server vault or Android does.
+ */
+export interface TerminalHost {
+  /**
+   * Starts the user's shell in `cwd` (vault-relative; the vault root when
+   * empty, outside the vault or missing) at the given size in characters.
+   * `onData` receives everything the shell prints, as raw bytes in order
+   * (a character can be split between two calls); `onExit` its exit code
+   * once, when the shell ended (null when a signal ended it).
+   */
+  open(options: TerminalOptions): Promise<TerminalSession>
+}
+
+export type TerminalOptions = {
+  cwd?: string
+  cols: number
+  rows: number
+  onData(bytes: Uint8Array): void
+  onExit(code: number | null): void
+}
+
+/** One running shell. */
+export interface TerminalSession {
+  /** Sends keystrokes or pasted text to the shell. */
+  write(data: string): Promise<void>
+  /** Tells the shell the terminal is now `cols` by `rows` characters. */
+  resize(cols: number, rows: number): Promise<void>
+  /** Ends the shell. Safe to call after it exited. */
+  close(): Promise<void>
+}
