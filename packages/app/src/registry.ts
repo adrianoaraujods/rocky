@@ -1,3 +1,5 @@
+import type { SidebarEdge } from "./layout.ts"
+
 import {
   CORE_PLUGIN_ID,
   PLUGIN_API_VERSION,
@@ -6,6 +8,7 @@ import {
   type PluginManifest,
   type PluginSetting,
   type PluginTool,
+  isPluginShortcut,
   pluginEnabled,
 } from "./plugins.ts"
 
@@ -39,6 +42,13 @@ export interface PluginRegistry {
   settings: RegisteredSetting[]
 }
 
+export const sidebarCommandEdges: ReadonlyMap<string, SidebarEdge> = new Map([
+  ["toggle-sidebar", "left"],
+  ["toggle-right-sidebar", "right"],
+  ["toggle-top-sidebar", "top"],
+  ["toggle-bottom-sidebar", "bottom"],
+])
+
 /** `Mod+Shift+g` as shown to the user: `Ctrl+Shift+G`. */
 export function shortcutLabel(key: string): string {
   return key
@@ -59,6 +69,7 @@ export function shortcutLabel(key: string): string {
 export function buildRegistry(
   plugins: readonly PluginManifest[],
   enabledPlugins: readonly string[] | undefined,
+  sidebarShortcuts?: Record<string, string>,
 ): PluginRegistry {
   const active = plugins.filter(
     (plugin) =>
@@ -135,18 +146,37 @@ export function buildRegistry(
       (candidate) => candidate.id === binding.command,
     )
     if (!command) continue
-    const key = binding.key.toLowerCase()
-    if (keybindings.some((existing) => existing.key.toLowerCase() === key)) {
+    const override = sidebarShortcuts?.[command.id]
+    const key =
+      pluginId === CORE_PLUGIN_ID &&
+      sidebarCommandEdges.has(command.id) &&
+      isPluginShortcut(override) &&
+      !rawKeybindings.some(
+        ({ binding: other }) =>
+          other.command !== command.id &&
+          other.key.toLowerCase() === override.toLowerCase(),
+      ) &&
+      !keybindings.some(
+        (other) => other.key.toLowerCase() === override.toLowerCase(),
+      )
+        ? override
+        : binding.key
+    if (
+      keybindings.some(
+        (existing) => existing.key.toLowerCase() === key.toLowerCase(),
+      )
+    ) {
       continue
     }
     keybindings.push({
       ...binding,
+      key,
       pluginId,
       runs: command.runs,
       scope: binding.scope ?? "app",
     })
     // A command shows its first key combination.
-    command.shortcut ??= shortcutLabel(binding.key)
+    command.shortcut ??= shortcutLabel(key)
   }
   return { tools, commands, keybindings, settings }
 }

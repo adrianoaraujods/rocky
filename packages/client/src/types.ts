@@ -471,6 +471,8 @@ export type WorkspaceSettings = {
   defaultNoteType?: string
   /** The syntax the link picker writes in a Markdown note (ADR-0031). */
   "markdown.links"?: MarkdownLinks
+  /** Sidebar shortcut overrides by command id, using plugin key syntax. */
+  sidebarShortcuts?: Record<string, string>
   /** Keys this version of Rocky does not know, kept as they are. */
   [key: string]: unknown
 }

@@ -7,9 +7,15 @@ import {
   DEFAULT_ENABLED_PLUGINS,
   type PluginManifest,
   type PluginPlatform,
+  isPluginShortcut,
   pluginAvailability,
 } from "./plugins.ts"
-import { buildRegistry, type RegisteredSetting } from "./registry.ts"
+import {
+  buildRegistry,
+  type RegisteredSetting,
+  shortcutLabel,
+  sidebarCommandEdges,
+} from "./registry.ts"
 import type { InstalledPlugin } from "./third-party-plugins.ts"
 
 export type WorkspaceSettingsPanelProps = {
@@ -46,7 +52,7 @@ export function WorkspaceSettingsPanel({
   const [settings, setSettings] = useState<WorkspaceSettings>()
   const [snippets, setSnippets] = useState<Snippet[]>([])
   const [error, setError] = useState<string>()
-  const [tab, setTab] = useState<"general" | "plugins">("general")
+  const [tab, setTab] = useState<"General" | "Shortcuts" | "Plugins">("General")
 
   useEffect(() => {
     let current = true
@@ -100,7 +106,7 @@ export function WorkspaceSettingsPanel({
         aria-label="Workspace settings"
         className="flex gap-1 border-b"
       >
-        {(["general", "plugins"] as const).map((id) => (
+        {(["General", "Shortcuts", "Plugins"] as const).map((id) => (
           <button
             key={id}
             type="button"
@@ -109,7 +115,7 @@ export function WorkspaceSettingsPanel({
             onClick={() => setTab(id)}
             className={`px-3 py-1.5 text-sm ${tab === id ? "border-b-2 border-primary font-medium" : "text-muted-foreground"}`}
           >
-            {id === "general" ? "General" : "Plugins"}
+            {id}
           </button>
         ))}
       </div>
@@ -118,7 +124,7 @@ export function WorkspaceSettingsPanel({
           {error}
         </p>
       )}
-      {settings && tab === "general" && (
+      {settings && tab === "General" && (
         <>
           {buildRegistry(plugins, settings.enabledPlugins).settings.map(
             (setting) => (
@@ -138,7 +144,14 @@ export function WorkspaceSettingsPanel({
           />
         </>
       )}
-      {settings && tab === "plugins" && (
+      {settings && tab === "Shortcuts" && (
+        <SidebarShortcuts
+          plugins={plugins}
+          settings={settings}
+          onChange={(changed) => void save(changed)}
+        />
+      )}
+      {settings && tab === "Plugins" && (
         <PluginToggles
           plugins={plugins}
           installed={installedPlugins}
@@ -148,6 +161,96 @@ export function WorkspaceSettingsPanel({
         />
       )}
     </div>
+  )
+}
+
+function SidebarShortcuts({
+  plugins,
+  settings,
+  onChange,
+}: {
+  plugins: readonly PluginManifest[]
+  settings: WorkspaceSettings
+  onChange: (settings: WorkspaceSettings) => void
+}) {
+  const [error, setError] = useState<string>()
+  const defaults = buildRegistry(plugins, settings.enabledPlugins).keybindings
+  const active = buildRegistry(
+    plugins,
+    settings.enabledPlugins,
+    settings.sidebarShortcuts,
+  ).keybindings
+
+  function changeShortcut(command: string, key?: string) {
+    if (
+      key &&
+      [...defaults, ...active].some(
+        (binding) =>
+          binding.command !== command &&
+          binding.key.toLowerCase() === key.toLowerCase(),
+      )
+    ) {
+      setError(`${shortcutLabel(key)} is already assigned.`)
+      return
+    }
+    setError(undefined)
+    const sidebarShortcuts = { ...settings.sidebarShortcuts }
+    if (key) sidebarShortcuts[command] = key
+    else delete sidebarShortcuts[command]
+    onChange({ ...settings, sidebarShortcuts })
+  }
+
+  return (
+    <fieldset className="flex flex-col gap-2">
+      <legend className="text-sm font-medium">Sidebar shortcuts</legend>
+      <p className="text-muted-foreground text-xs" id="sidebar-shortcut-help">
+        Focus a shortcut and press Ctrl or Command plus a key. You can also hold
+        Shift or Alt.
+      </p>
+      {defaults
+        .filter((binding) => sidebarCommandEdges.has(binding.command))
+        .map((binding) => {
+          const edge = sidebarCommandEdges.get(binding.command)
+          const current = active.find(
+            (candidate) => candidate.command === binding.command,
+          )
+          return (
+            <div key={binding.command} className="flex items-center gap-2">
+              <label className="flex flex-1 items-center justify-between gap-2 capitalize">
+                {`${edge} sidebar`}
+                <input
+                  readOnly
+                  value={shortcutLabel(current?.key ?? binding.key)}
+                  aria-describedby="sidebar-shortcut-help"
+                  className="border-input w-40 rounded border px-2 py-1 text-sm"
+                  onKeyDown={(event) => {
+                    if (!(event.ctrlKey || event.metaKey)) return
+                    const key = `Mod+${event.shiftKey ? "Shift+" : ""}${event.altKey ? "Alt+" : ""}${event.key.toUpperCase()}`
+                    if (!isPluginShortcut(key)) return
+                    event.stopPropagation()
+                    event.preventDefault()
+                    if (!event.repeat) changeShortcut(binding.command, key)
+                  }}
+                />
+              </label>
+              <button
+                type="button"
+                className="text-sm underline disabled:opacity-50"
+                aria-label={`Reset ${edge} sidebar shortcut`}
+                disabled={!settings.sidebarShortcuts?.[binding.command]}
+                onClick={() => changeShortcut(binding.command)}
+              >
+                Reset
+              </button>
+            </div>
+          )
+        })}
+      {error && (
+        <p role="alert" className="text-destructive text-xs">
+          {error}
+        </p>
+      )}
+    </fieldset>
   )
 }
 

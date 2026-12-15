@@ -90,7 +90,7 @@ import { loadWithPdfjs, type PdfLoader } from "./pdf-document.ts"
 import { indexPdfText, PDF_DOCUMENT_TYPE } from "./pdf-text-index.ts"
 import { BUILT_IN_FRAME_PAGES, type FramePages } from "./built-in-frames.ts"
 import { PluginFrame } from "./plugin-frame.tsx"
-import { buildRegistry } from "./registry.ts"
+import { buildRegistry, sidebarCommandEdges } from "./registry.ts"
 import { SearchPanel } from "./search-panel.tsx"
 import {
   loadQuickOpenNotes,
@@ -250,8 +250,13 @@ export function App({
   // What the plugins that are on in this vault contribute: its tools,
   // commands, keybindings and settings (ADR-0029).
   const registry = useMemo(
-    () => buildRegistry(plugins, settings?.enabledPlugins),
-    [plugins, settings?.enabledPlugins],
+    () =>
+      buildRegistry(
+        plugins,
+        settings?.enabledPlugins,
+        settings?.sidebarShortcuts,
+      ),
+    [plugins, settings?.enabledPlugins, settings?.sidebarShortcuts],
   )
   // Web pages (issue #101) need the plugin on here, and a shell that shows
   // them: only the desktop one does.
@@ -621,8 +626,6 @@ export function App({
           ),
         }
       : undefined
-  const leftSidebar = layoutState.sidebars.left
-  const sidebarCollapsed = leftSidebar?.collapsed ?? true
 
   // The link picker (issue #62): the request the editor opened it with, the
   // note it was opened from, and the vault's files as they are read. The
@@ -871,7 +874,7 @@ export function App({
         setNotice(`The vault's notes could not be read: ${String(cause)}`)
       },
     )
-  }, [client])
+  }, [client, setPicker])
 
   const showCommands = useCallback(() => {
     extraToolCommand.current = false
@@ -880,14 +883,16 @@ export function App({
     setCandidates(undefined)
     nameFieldCommand.current = false
     setCommandsOpen(true)
-  }, [])
+  }, [setPicker])
 
   // Keybindings the plugins contribute (ADR-0029; Rocky's own are the core
   // plugin's: Ctrl+O quick open, Ctrl+P commands, Ctrl+B sidebar, with Cmd on
   // macOS). Listening at the window means they also work while CodeMirror has
   // focus; preventing a match's default keeps, for instance, the browser's
   // Print dialog closed for Ctrl+P. Editor-scoped keys are the editor's own.
-  const runCommandRef = useRef<(runs: string) => void>(() => {})
+  const runCommandRef = useRef<(runs: string, event?: KeyboardEvent) => void>(
+    () => {},
+  )
   useEffect(() => {
     runCommandRef.current = runCommand
   })
@@ -915,9 +920,7 @@ export function App({
           parts.includes("alt") === event.altKey
         )
       })
-      if (!binding) return
-      event.preventDefault()
-      runCommandRef.current(binding.runs)
+      if (binding) runCommandRef.current(binding.runs, event)
     }
     window.addEventListener("keydown", onKeyDown)
     return () => window.removeEventListener("keydown", onKeyDown)
@@ -1208,6 +1211,17 @@ export function App({
     if (runs.startsWith(showToolPrefix) || runs.startsWith(newToolPrefix)) {
       return { disabled: !client }
     }
+    const edge = sidebarCommandEdges.get(runs)
+    if (edge) {
+      const sidebar = layoutState.sidebars[edge]
+      const expanded = narrow
+        ? drawerEdge === edge
+        : sidebar && !sidebar.collapsed
+      return {
+        title: `${expanded ? "Collapse" : "Expand"} ${edge} sidebar`,
+        disabled: !client || !sidebar,
+      }
+    }
     switch (runs) {
       case "quick-open":
       case "new-note":
@@ -1240,11 +1254,6 @@ export function App({
         // Never offered where there is no shell to run, nor on a server's
         // vault (user story 37).
         return terminalsOffered ? {} : undefined
-      case "toggle-sidebar":
-        return {
-          title: sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar",
-          disabled: !client,
-        }
       case "export-vault":
         return { disabled: !client?.exportVault }
       case "toggle-theme":
@@ -1275,11 +1284,15 @@ export function App({
   )
 
   /** Runs a built-in command, closing the palette before opening its destination. */
-  function runCommand(runs: string) {
+  function runCommand(runs: string, event?: KeyboardEvent) {
+    const state = commandState(runs)
+    const edge = sidebarCommandEdges.get(runs)
+    if (event && edge && state?.disabled) return
+    event?.preventDefault()
+    if (edge && event?.repeat) return
     extraToolCommand.current = runs.startsWith(newToolPrefix)
     nameFieldCommand.current = NAME_FIELD_COMMANDS.has(runs)
     setCommandsOpen(false)
-    const state = commandState(runs)
     if (!state || state.disabled) return
     if (runs.startsWith(showToolPrefix)) {
       showTool(runs.slice(showToolPrefix.length))
@@ -1290,6 +1303,10 @@ export function App({
         type: "openExtraTool",
         toolId: runs.slice(newToolPrefix.length),
       })
+      return
+    }
+    if (edge) {
+      toggleSidebar(edge)
       return
     }
     switch (runs) {
@@ -1357,18 +1374,6 @@ export function App({
       case "open-as-source":
         if (sourceTarget) {
           void openPluginFile(sourceTarget, "code", "code", false, true)
-        }
-        break
-      case "toggle-sidebar":
-        if (narrow) {
-          setDrawerEdge((currentEdge) =>
-            currentEdge === "left" ? undefined : "left",
-          )
-        } else {
-          dispatch({
-            type: "setSidebarCollapsed",
-            collapsed: !sidebarCollapsed,
-          })
         }
         break
       case "workspace-settings":
@@ -1626,6 +1631,20 @@ export function App({
     )
   }
 
+  function toggleSidebar(edge: SidebarEdge) {
+    const sidebar = layoutState.sidebars[edge]
+    if (!sidebar) return
+    if (narrow) {
+      setDrawerEdge((currentEdge) => (currentEdge === edge ? undefined : edge))
+    } else {
+      dispatch({
+        type: "setSidebarCollapsed",
+        edge,
+        collapsed: !sidebar.collapsed,
+      })
+    }
+  }
+
   function renderSidebar(edge: SidebarEdge) {
     const sidebar = layoutState.sidebars[edge]
     if (!client || !sidebar) return null
@@ -1635,13 +1654,7 @@ export function App({
         sidebar={sidebar}
         narrow={narrow}
         drawerOpen={drawerEdge === edge}
-        onToggleCollapsed={() =>
-          dispatch({
-            type: "setSidebarCollapsed",
-            edge,
-            collapsed: !sidebar.collapsed,
-          })
-        }
+        onToggleCollapsed={() => toggleSidebar(edge)}
         onOpenDrawer={() => setDrawerEdge(edge)}
         onCloseDrawer={() => setDrawerEdge(undefined)}
       >

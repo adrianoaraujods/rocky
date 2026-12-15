@@ -172,6 +172,10 @@ const NETWORK_HOST_PATTERN =
 const KEY_PATTERN =
   /^Mod\+(?:Shift\+)?(?:Alt\+)?(?:[A-Za-z0-9]|[,./;'[\]\\`=-])$/
 
+export function isPluginShortcut(key: unknown): key is string {
+  return typeof key === "string" && KEY_PATTERN.test(key)
+}
+
 function problem(source: string, path: string, message: string): never {
   throw new Error(`${source}: ${path} ${message}`)
 }
@@ -416,7 +420,7 @@ export function validatePluginManifest(
     const path = `contributes.keybindings[${index}]`
     const keybinding = object(item, source, path, KEYBINDING_KEYS)
     const key = string(keybinding.key, source, `${path}.key`)
-    if (!KEY_PATTERN.test(key)) {
+    if (!isPluginShortcut(key)) {
       problem(
         source,
         `${path}.key`,
