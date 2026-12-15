@@ -25,6 +25,12 @@ impl SelectedFiles {
             .to_string_lossy()
             .into_owned();
         let mut files = self.0.lock().map_err(|e| e.to_string())?;
+        if let Some((id, _)) = files.iter().find(|(_, existing)| **existing == path) {
+            return Ok(SelectedFile {
+                id: id.clone(),
+                name,
+            });
+        }
         // IDs are session-local handles, not paths supplied by the webview.
         let id = files.len().to_string();
         files.insert(id.clone(), path);
@@ -108,6 +114,7 @@ mod tests {
         let files = SelectedFiles::default();
         assert!(files.path(path.to_str().unwrap()).is_err());
         let selected = files.insert(path.clone()).unwrap();
+        assert_eq!(files.insert(path.clone()).unwrap().id, selected.id);
         assert_eq!(selected.name, "note.txt");
         assert_eq!(
             std::fs::read(files.path(&selected.id).unwrap()).unwrap(),

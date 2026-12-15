@@ -62,3 +62,22 @@ it("reads and saves the selected handle", async () => {
   )
   expect(selected.read).toHaveBeenCalledWith("handle")
 })
+
+it("rejects invalid UTF-8 instead of opening an editable document", async () => {
+  const selected: SelectedFilesHost = {
+    pick: vi.fn<SelectedFilesHost["pick"]>(),
+    open: vi.fn<SelectedFilesHost["open"]>(),
+    read: vi.fn<SelectedFilesHost["read"]>(async () => new Uint8Array([255])),
+    write: vi.fn<SelectedFilesHost["write"]>(),
+  }
+  const { container } = render(
+    <SelectedTypstTab
+      selected={selected}
+      file={{ path: "handle", name: "note.typ", outside: true }}
+      engine={{} as Engine}
+      theme="light"
+    />,
+  )
+  expect(await screen.findByText(/File could not be opened/)).toBeTruthy()
+  expect(container.querySelector("textarea")).toBeNull()
+})

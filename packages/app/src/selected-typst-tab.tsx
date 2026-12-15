@@ -32,7 +32,14 @@ export function SelectedTypstTab({
     let current = true
     selected.read(file.path).then(
       (bytes) => {
-        if (current) setText(new TextDecoder().decode(bytes))
+        try {
+          const decoded = new TextDecoder("utf-8", { fatal: true }).decode(
+            bytes,
+          )
+          if (current) setText(decoded)
+        } catch (cause) {
+          if (current) setError(String(cause))
+        }
       },
       (cause) => {
         if (current) setError(String(cause))
