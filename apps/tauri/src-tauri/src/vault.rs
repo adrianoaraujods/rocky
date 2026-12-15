@@ -23,9 +23,21 @@ use crate::recent::RecentVaults;
 
 /// The vault the webview has open, if any. Cloneable, so the watcher's
 /// sweep task (issue #60) can hold the same state; the second field counts
-/// opens, and a sweep for an earlier generation stops itself.
+/// opens, and a sweep for an earlier generation stops itself. The third
+/// field is the vault's folder, which a terminal starts in (issue #99).
 #[derive(Clone, Default)]
-pub struct OpenVault(Arc<Mutex<Option<Vault<FolderStorage>>>>, Arc<AtomicU64>);
+pub struct OpenVault(
+    Arc<Mutex<Option<Vault<FolderStorage>>>>,
+    Arc<AtomicU64>,
+    Arc<std::sync::Mutex<Option<PathBuf>>>,
+);
+
+impl OpenVault {
+    /// The open vault's folder on the device, if a vault is open.
+    pub fn root(&self) -> Option<PathBuf> {
+        self.2.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+}
 
 /// How often the watcher sweeps the vault's folder for external changes
 /// (issue #60).
@@ -127,6 +139,7 @@ pub async fn open_vault(
         CommandError::new("Storage", format!("\"{}\": {error}", path.display()))
     })?;
     let opened = Vault::open(storage(&path)?).await?;
+    *open.2.lock().unwrap_or_else(|e| e.into_inner()) = Some(path.clone());
     *open.0.lock().await = Some(opened);
     spawn_watcher(app, open.inner().clone());
     if let Err(error) = recent.record(path) {

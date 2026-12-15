@@ -8,6 +8,8 @@ pub mod fonts;
 mod launch_test;
 mod properties;
 mod recent;
+#[cfg(desktop)]
+mod terminal;
 mod vault;
 
 use tauri::Manager as _;
@@ -33,7 +35,16 @@ pub fn run() {
         }));
     }
 
-    builder
+    // Terminals (issue #99) run on desktop only.
+    #[cfg(desktop)]
+    let terminals = terminal::Terminals::default();
+    #[cfg(desktop)]
+    {
+        builder = builder.manage(terminals.clone());
+    }
+
+    #[allow(unused_mut)]
+    let mut app = builder
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_opener::init())
@@ -83,6 +94,14 @@ pub fn run() {
             vault::read_plugin_file,
             vault::read_layout,
             vault::write_layout,
+            #[cfg(desktop)]
+            terminal::terminal_open,
+            #[cfg(desktop)]
+            terminal::terminal_write,
+            #[cfg(desktop)]
+            terminal::terminal_resize,
+            #[cfg(desktop)]
+            terminal::terminal_close,
             properties::read_properties,
             properties::write_properties,
             vault::recent_vaults,
@@ -126,6 +145,16 @@ pub fn run() {
             Ok(())
         })
         .runtime(tauri_runtime_wry::Wry::default())
-        .run(tauri::generate_context!())
-        .expect("error while running the Rocky shell");
+        .build(tauri::generate_context!())
+        .expect("error while building the Rocky shell");
+    app.run(move |_app, event| {
+        // Quitting ends every shell, rather than leaving them to notice
+        // their terminal went away.
+        #[cfg(desktop)]
+        if matches!(event, tauri::RunEvent::Exit) {
+            terminals.close_all();
+        }
+        #[cfg(not(desktop))]
+        let _ = event;
+    });
 }
