@@ -18,7 +18,7 @@ import {
   type LayoutAction,
   type Panel,
   type SidebarEdge,
-  type ToolId,
+  type Tab,
   SAMPLE_TAB_ID,
   SAMPLE_TAB_TITLE,
   tabTitle,
@@ -58,7 +58,7 @@ export type PanelViewProps = {
   /** The sidebar edge this panel belongs to; omitted for the main zone. */
   edge?: SidebarEdge
   /** Renders one tool tab's content, kept mounted while another tab shows. */
-  renderTool?: (toolId: ToolId, active: boolean) => ReactNode
+  renderTool?: (tab: Tab, active: boolean) => ReactNode
   /** Whether new notes open in this panel and keyboard input targets it. */
   focused: boolean
   engine?: Engine
@@ -388,7 +388,7 @@ export function PanelView({
               hidden={!selected}
               className={cn("h-full min-h-0", !selected && "hidden")}
             >
-              {renderTool?.(tab.content.toolId, selected)}
+              {renderTool?.(tab, selected)}
             </div>
           )
         })}

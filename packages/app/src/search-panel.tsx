@@ -8,13 +8,20 @@ import { noteNameOf } from "./layout.ts"
 
 export type SearchPanelProps = {
   client: Client
+  /** This instance's query, owned by its layout tab. */
+  query: string
+  onQueryChange: (query: string) => void
   /** Opens the note at `path` in a main-zone tab. */
   onOpen: (path: string) => void
 }
 
-/** The full-text search tool in the left sidebar. */
-export function SearchPanel({ client, onOpen }: SearchPanelProps) {
-  const [query, setQuery] = useState("")
+/** One full-text search tool instance. */
+export function SearchPanel({
+  client,
+  query,
+  onQueryChange,
+  onOpen,
+}: SearchPanelProps) {
   const [results, setResults] = useState<SearchResult[]>()
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string>()
@@ -42,7 +49,7 @@ export function SearchPanel({ client, onOpen }: SearchPanelProps) {
   }, [client, trimmed])
 
   function changeQuery(next: string) {
-    setQuery(next)
+    onQueryChange(next)
     setResults(undefined)
     setError(undefined)
     setLoading(Boolean(next.trim()))
