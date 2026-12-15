@@ -51,7 +51,10 @@
       { "id": "forward", "title": "Forward" },
       { "id": "split-panel", "title": "Split panel" },
       { "id": "close-tab", "title": "Close current tab" },
-      { "id": "toggle-sidebar", "title": "Collapse sidebar" },
+      { "id": "toggle-sidebar", "title": "Toggle left sidebar" },
+      { "id": "toggle-right-sidebar", "title": "Toggle right sidebar" },
+      { "id": "toggle-top-sidebar", "title": "Toggle top sidebar" },
+      { "id": "toggle-bottom-sidebar", "title": "Toggle bottom sidebar" },
       { "id": "workspace-settings", "title": "Workspace settings" },
       { "id": "trash", "title": "Open Trash" },
       { "id": "export-vault", "title": "Export vault" },
@@ -62,7 +65,10 @@
       { "command": "quick-open", "key": "Mod+O" },
       { "command": "command-palette", "key": "Mod+P" },
       { "command": "insert-link", "key": "Mod+K", "scope": "editor" },
-      { "command": "toggle-sidebar", "key": "Mod+B" }
+      { "command": "toggle-sidebar", "key": "Mod+B" },
+      { "command": "toggle-right-sidebar", "key": "Mod+Shift+Alt+R" },
+      { "command": "toggle-top-sidebar", "key": "Mod+Shift+Alt+T" },
+      { "command": "toggle-bottom-sidebar", "key": "Mod+Shift+Alt+B" }
     ],
     "settings": [
       {

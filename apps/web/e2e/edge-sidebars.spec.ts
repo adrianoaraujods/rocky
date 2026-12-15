@@ -104,9 +104,7 @@ test("a sidebar on a phone opens as a drawer from its edge", async ({
   })
 
   await dragToWindowEdge(page, sourceTab, "right")
-  await page
-    .getByRole("button", { name: "Open right sidebar", exact: true })
-    .click()
+  await page.keyboard.press("Control+Shift+Alt+r")
 
   const edge = page.getByRole("region", {
     name: "Right sidebar panel",
@@ -119,11 +117,133 @@ test("a sidebar on a phone opens as a drawer from its edge", async ({
   if (!box) throw new Error("The drawer panel has no box")
   expect(box.x + box.width).toBe(500)
 
+  await page.keyboard.press("Control+Shift+Alt+r")
+  await expect(edge).toBeHidden()
+  await page.getByRole("button", { name: "Open right sidebar" }).click()
+  await expect(edge).toBeVisible()
+
   await page
     .getByRole("button", { name: "Close right sidebar", exact: true })
     .click({ position: { x: 25, y: 400 } })
   await expect(edge).toBeHidden()
+})
+
+function sidebarWith(toolId: string) {
+  return {
+    collapsed: false,
+    panels: [{ tabs: [{ type: "tool", toolId, permanent: true }] }],
+  }
+}
+
+test("each edge shortcut toggles its sidebar and leaves an expand handle", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    ".rocky/settings.json": "{}",
+    ".rocky/layout.json": JSON.stringify({
+      version: 1,
+      main: { panels: [] },
+      sidebars: {
+        left: sidebarWith("files"),
+        right: sidebarWith("search"),
+        top: sidebarWith("backlinks"),
+        bottom: sidebarWith("toc"),
+      },
+    }),
+  })
+  await openBrowserVault(page)
+
+  for (const [suffix, shortcut] of [
+    ["", "Control+b"],
+    [" right", "Control+Shift+Alt+r"],
+    [" top", "Control+Shift+Alt+t"],
+    [" bottom", "Control+Shift+Alt+b"],
+  ]) {
+    const collapse = page.getByRole("button", {
+      name: `Collapse${suffix} sidebar`,
+      exact: true,
+    })
+    const expand = page.getByRole("button", {
+      name: `Expand${suffix} sidebar`,
+      exact: true,
+    })
+    await expect(collapse).toBeVisible()
+    await page.keyboard.press(shortcut)
+    await expect(collapse).toBeHidden()
+    await expand.click()
+    await expect(collapse).toBeVisible()
+    await page.keyboard.press(shortcut)
+    await expect(expand).toBeVisible()
+    await page.keyboard.press(shortcut)
+    await expect(collapse).toBeVisible()
+  }
+
+  await page.keyboard.press("Control+Shift+Alt+b")
+  await expect
+    .poll(async () => {
+      const saved = await readBrowserVault(page, ".rocky/layout.json")
+      return JSON.parse(saved ?? "{}").sidebars?.bottom?.collapsed
+    })
+    .toBe(true)
+  await page.reload()
+  await openBrowserVault(page)
   await expect(
-    page.getByRole("button", { name: "Open right sidebar", exact: true }),
+    page.getByRole("button", { name: "Expand bottom sidebar" }),
   ).toBeVisible()
+})
+
+test("a sidebar shortcut can be reassigned and an absent edge does nothing", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await seedBrowserVault(page, { ".rocky/settings.json": "{}" })
+  await openBrowserVault(page)
+
+  await page.keyboard.press("Control+p")
+  const filter = page.getByRole("textbox", { name: "Filter commands" })
+  await filter.fill("right sidebar")
+  const absent = page.getByRole("button", { name: /Expand right sidebar/ })
+  await expect(absent).toBeDisabled()
+  await page.keyboard.press("Control+Shift+Alt+r")
+  await expect(absent).toBeVisible()
+  await page.keyboard.press("Escape")
+
+  await sidebar(page)
+    .getByRole("button", { name: "Workspace settings" })
+    .click()
+  await page.getByRole("tab", { name: "Shortcuts" }).click()
+  const shortcut = page.getByRole("textbox", { name: "Left sidebar" })
+  await expect(shortcut).toHaveValue("Ctrl+B")
+  await shortcut.press("Control+p")
+  await expect(page.getByRole("alert")).toContainText("already assigned")
+  await shortcut.press("Control+Shift+g")
+  await expect(shortcut).toHaveValue("Ctrl+Shift+G")
+  await expect
+    .poll(() => readBrowserVault(page, ".rocky/settings.json"))
+    .toContain("Mod+Shift+G")
+
+  await page.reload()
+  await openBrowserVault(page)
+  await page.keyboard.press("Control+b")
+  await expect(sidebar(page)).toBeVisible()
+  await page.keyboard.press("Control+Shift+g")
+  await expect(sidebar(page)).toBeHidden()
+  await page.keyboard.press("Control+p")
+  const expand = page.getByRole("button", { name: /Expand left sidebar/ })
+  await expect(expand).toContainText("Ctrl+Shift+G")
+  await expand.click()
+  await expect(sidebar(page)).toBeVisible()
+
+  await sidebar(page)
+    .getByRole("button", { name: "Workspace settings" })
+    .click()
+  await page.getByRole("tab", { name: "Shortcuts" }).click()
+  await page
+    .getByRole("button", { name: "Reset left sidebar shortcut" })
+    .click()
+  await expect(shortcut).toHaveValue("Ctrl+B")
+  await page.keyboard.press("Escape")
+  await page.keyboard.press("Control+b")
+  await expect(sidebar(page)).toBeHidden()
 })
