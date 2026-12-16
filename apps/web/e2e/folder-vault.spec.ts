@@ -120,6 +120,9 @@ test.describe("in Chromium", () => {
       page.getByRole("button", { name: "Open browser vault" }),
     ).toBeVisible()
     await page.getByRole("button", { name: "Open folder…" }).click()
+    await expect(
+      page.getByRole("dialog", { name: "Choose a profile" }),
+    ).toBeVisible()
     await dismissProfileDialog(page)
 
     await expect(page.getByRole("heading", { name: "Notes" })).toBeVisible()
@@ -142,6 +145,9 @@ test.describe("in Chromium", () => {
     await pickFolderWithoutDialog(page, "Notes")
     await page.goto("/")
     await page.getByRole("button", { name: "Open folder…" }).click()
+    await expect(
+      page.getByRole("dialog", { name: "Choose a profile" }),
+    ).toBeVisible()
     await dismissProfileDialog(page)
     await expect(page.getByRole("heading", { name: "Notes" })).toBeVisible()
 
@@ -161,6 +167,9 @@ test.describe("in Chromium", () => {
     await page.goto("/")
     await seedFolder(page, "Notes", { "Ideas.typ": "= Ideas\n" })
     await page.getByRole("button", { name: "Open folder…" }).click()
+    await expect(
+      page.getByRole("dialog", { name: "Choose a profile" }),
+    ).toBeVisible()
     await dismissProfileDialog(page)
     await expect(page.getByRole("heading", { name: "Notes" })).toBeVisible()
 
