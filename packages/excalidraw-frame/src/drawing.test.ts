@@ -122,4 +122,23 @@ describe("createSaver", () => {
     await vi.advanceTimersByTimeAsync(0)
     expect(order).toEqual(["one", "two"])
   })
+
+  it("persists a revert while an earlier save is in flight", async () => {
+    let finish!: () => void
+    const slow = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    const write = vi.fn(async (text: string) => {
+      if (text === "one") await slow
+    })
+    const saver = createSaver({ write, delayMs: 100 })
+    saver.change("loaded")
+    saver.change("one")
+    await vi.advanceTimersByTimeAsync(100)
+    saver.change("loaded")
+    const flushed = saver.flush()
+    finish()
+    await flushed
+    expect(write.mock.calls.map(([text]) => text)).toEqual(["one", "loaded"])
+  })
 })

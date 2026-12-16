@@ -68,8 +68,9 @@ export function createSaver(options: {
     timer = undefined
     const text = waiting
     waiting = undefined
-    if (text === undefined || text === saved) return chain
+    if (text === undefined) return chain
     chain = chain.then(async () => {
+      if (text === saved) return
       try {
         await write(text)
         saved = text
