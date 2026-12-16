@@ -121,11 +121,11 @@ pub fn extract_markdown_links(text: &str) -> Vec<Link> {
                     .map_or(bytes.len(), |at| i + 2 + at + 2);
             }
             b'$' => {
-                if let Some(end) = text[i + 1..].find('$') {
-                    if !text[i + 1..i + 1 + end].contains('\n') {
-                        i += end + 2;
-                        continue;
-                    }
+                if let Some(end) = text[i + 1..].find('$')
+                    && !text[i + 1..i + 1 + end].contains('\n')
+                {
+                    i += end + 2;
+                    continue;
                 }
                 i += 1;
             }
