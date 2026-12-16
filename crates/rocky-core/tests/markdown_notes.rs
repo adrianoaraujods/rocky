@@ -244,6 +244,80 @@ mod links {
         }
     }
 
+    /// The sorted `(target, source text at the range)` pairs, for assertions
+    /// that do not depend on the order links were found in.
+    fn found(text: &str) -> Vec<(String, String)> {
+        let mut found: Vec<_> = extract_markdown_links(text)
+            .into_iter()
+            .map(|link| (link.target, text[link.range].to_owned()))
+            .collect();
+        found.sort();
+        found
+    }
+
+    #[test]
+    fn escaped_brackets_in_labels_match_by_their_unescaped_text_in_every_reference_form() {
+        let text = "[a\\]b]: Right.md\n[c\\[d]: Other.md\n[Foo   Bar]: Third.md\n\n[x][a\\]b] [a\\]b][] [c\\[d] [A\\]B] [foo bar] [a]b] [a\\]";
+        assert_eq!(
+            targets(text),
+            ["Right.md", "Right.md", "Other.md", "Right.md", "Third.md"]
+        );
+        for link in extract_markdown_links(text) {
+            assert!(matches!(
+                &text[link.range],
+                "Right.md" | "Other.md" | "Third.md"
+            ));
+        }
+    }
+
+    #[test]
+    fn nested_brackets_in_link_text_do_not_hide_or_invent_links() {
+        // Balanced brackets inside inline link text, an image inside a link, and a
+        // wikilink inside link text all keep every destination.
+        assert_eq!(
+            found("[a [b] c](Ideas.md)"),
+            [("Ideas.md".to_owned(), "Ideas.md".to_owned())]
+        );
+        assert_eq!(
+            found("[![pic](Pic.png)](Ideas.md)"),
+            [
+                ("Ideas.md".to_owned(), "Ideas.md".to_owned()),
+                ("Pic.png".to_owned(), "Pic.png".to_owned()),
+            ]
+        );
+        assert_eq!(
+            found("[see [[Ideas#Top|x]]](Other.md)"),
+            [
+                ("Ideas#Top".to_owned(), "Ideas#Top".to_owned()),
+                ("Other.md".to_owned(), "Other.md".to_owned()),
+            ]
+        );
+        // An unclosed outer bracket leaves the inner link alone.
+        assert_eq!(targets("[a [b](Ideas.md)"), ["Ideas.md"]);
+        // Nested brackets are text when nothing follows them.
+        assert!(targets("[a [b] c] [d]").is_empty());
+    }
+
+    #[test]
+    fn nested_brackets_in_reference_text_resolve_through_the_outer_label() {
+        let text = "[outer [inner] text][ref] [x [y]][]\n\n[ref]: Right.md\n[x [y]]: Wrong.md\n[inner]: Wrong2.md\n";
+        // `[inner]` is itself a shortcut reference, so Wrong2.md is a link too; the
+        // outer `[x [y]][]` has no valid label and `[x [y]]: …` defines nothing.
+        assert_eq!(
+            found(text),
+            [
+                ("Right.md".to_owned(), "Right.md".to_owned()),
+                ("Wrong2.md".to_owned(), "Wrong2.md".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_label_with_an_unescaped_bracket_defines_nothing() {
+        let text = "[a [b]: Wrong.md\n[c]d]: Wrong.md\n\n[b] [a [b] [c]d] [c]";
+        assert!(targets(text).is_empty());
+    }
+
     #[test]
     fn a_markdown_link_is_a_note_link_and_its_range_is_the_destination() {
         assert_eq!(
@@ -542,6 +616,32 @@ mod vault_links {
             assert!(vault.backlinks(&path("Wrong.md")).await.unwrap().is_empty());
         }
 
+        async fn escaped_labels_and_nested_brackets_feed_backlinks_without_false_positives() {
+            let vault = vault(&[
+                ("Ideas.md", ""),
+                ("Other.md", ""),
+                ("Wrong.md", ""),
+                ("Quiet.md", ""),
+                (
+                    "From.md",
+                    "[x][a\\]b] [outer [inner] text][n] [a [b] [b]\n\n[a\\]b]: Ideas.md\n[n]: Other.md\n[a [b]: Wrong.md\n",
+                ),
+                ("Nested.md", "[a [b] c](Quiet.md) [see [[Ideas]]](Other.md)"),
+            ])
+            .await;
+
+            assert_eq!(
+                vault.backlinks(&path("Ideas.md")).await.unwrap(),
+                [path("From.md"), path("Nested.md")]
+            );
+            assert_eq!(
+                vault.backlinks(&path("Other.md")).await.unwrap(),
+                [path("From.md"), path("Nested.md")]
+            );
+            assert_eq!(vault.backlinks(&path("Quiet.md")).await.unwrap(), [path("Nested.md")]);
+            assert!(vault.backlinks(&path("Wrong.md")).await.unwrap().is_empty());
+        }
+
         async fn typst_and_markdown_notes_link_to_each_other_and_show_in_each_others_backlinks() {
             let vault = vault(&[
                 ("Typst.typ", "#link(\"Mark.md\")[to md]"),
@@ -683,6 +783,26 @@ mod rewrites {
             rename(&mut vault, "Ideas.md", "Plans").await;
             assert_eq!(text(&vault, "Mark.md").await,
                 "[one][ref] [ref]\n\n[ref]: <Plans.md> \"title\"\n%%\n[hidden]: Ideas.md\n%%\n");
+        }
+
+        async fn escaped_labels_and_nested_brackets_rewrite_only_the_destinations() {
+            let original = "[a [b] c](Ideas.md) [see [[Ideas]]](Other.md) [![pic](Ideas.md)](Ideas.md)\n\n[x][a\\]b] [A\\]B][] [outer [inner] text][a\\]b]\n\n[a\\]b]: <Ideas.md> \"t\"\n[a [b]: Ideas.md\n";
+            let mut vault = Vault::open(with_plugin(&[
+                ("Ideas.md", ""),
+                ("Other.md", ""),
+                ("Mark.md", original),
+            ]))
+            .await
+            .unwrap();
+
+            rename(&mut vault, "Ideas.md", "Plans").await;
+
+            // Every real destination changes once; the labels, the invalid
+            // `[a [b]: …` line and all other text stay byte for byte.
+            assert_eq!(
+                text(&vault, "Mark.md").await,
+                "[a [b] c](Plans.md) [see [[Plans]]](Other.md) [![pic](Plans.md)](Plans.md)\n\n[x][a\\]b] [A\\]B][] [outer [inner] text][a\\]b]\n\n[a\\]b]: <Plans.md> \"t\"\n[a [b]: Ideas.md\n"
+            );
         }
 
         async fn spaces_in_the_new_name_are_escaped_per_syntax() {
