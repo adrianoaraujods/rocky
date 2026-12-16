@@ -380,6 +380,68 @@ mod links {
     }
 
     #[test]
+    fn indented_lines_in_lists_and_paragraphs_are_not_code_but_indented_code_is() {
+        // Obsidian nests list items with a tab; four spaces work as well.
+        assert_eq!(
+            targets("- a\n\t- [[Tab]]\n\t\t- [[Deeper]]"),
+            ["Tab", "Deeper"]
+        );
+        assert_eq!(targets("- a\n    - [[Spaces]]"), ["Spaces"]);
+        assert_eq!(
+            targets("1. a\n\n    [[Para]]\n\n    - [[Nested]]"),
+            ["Para", "Nested"]
+        );
+        // An indented line continues the paragraph above it.
+        assert_eq!(targets("text\n    [[Continued]]"), ["Continued"]);
+        // After a blank line (and no list) it is code, blank lines inside included.
+        assert!(targets("para\n\n    [[Code]]\n\n    [[More]]").is_empty());
+        assert!(targets("    [[Code]]").is_empty());
+        assert!(targets("\t[[Code]]\n").is_empty());
+        // The list ended with the paragraph after it, so the next one is code.
+        assert_eq!(
+            targets("- a\n\nplain\n\n    [[Code]]\n\n[[Shown]]"),
+            ["Shown"]
+        );
+        // Windows line endings do not make blank lines non-blank.
+        assert!(targets("para\r\n\r\n    [[Code]]\r\n").is_empty());
+        assert_eq!(targets("- a\r\n\t- [[Tab]]\r\n"), ["Tab"]);
+    }
+
+    #[test]
+    fn definitions_in_blockquotes_and_lists_are_read() {
+        let text = "> [q]: Quote.md\n- [l]: List.md\n  > [n]: Nested.md\n\n[q] [l] [n]";
+        assert_eq!(targets(text), ["Quote.md", "List.md", "Nested.md"]);
+        for link in extract_markdown_links(text) {
+            assert!(text[link.range].ends_with(".md"));
+        }
+        // A task list item is not a definition.
+        assert_eq!(targets("- [x] done [[Real]]"), ["Real"]);
+    }
+
+    #[test]
+    fn non_ascii_text_and_crlf_keep_ranges_on_the_destination_bytes() {
+        let text = "café $5 [[Idées]] 日本 $10\r\n[é🎉][ref] \\é [a](Ünï.md)\r\n\r\n[ref]: <Ünï%20x.md> \"t\"\r\n";
+        assert_eq!(
+            read(text),
+            [
+                ("Idées".to_owned(), "Idées".to_owned(), LinkSyntax::Wikilink),
+                (
+                    "Ünï x.md".to_owned(),
+                    "Ünï%20x.md".to_owned(),
+                    LinkSyntax::Markdown
+                ),
+                (
+                    "Ünï.md".to_owned(),
+                    "Ünï.md".to_owned(),
+                    LinkSyntax::Markdown
+                ),
+            ]
+        );
+        // Labels match across case in non-ASCII text.
+        assert_eq!(targets("[CAFÉ]\n\n[café]: C.md"), ["C.md"]);
+    }
+
+    #[test]
     fn a_markdown_link_is_a_note_link_and_its_range_is_the_destination() {
         assert_eq!(
             read("See [the ideas](Ideas.md) now."),
@@ -722,6 +784,23 @@ mod vault_links {
             assert!(vault.backlinks(&path("Math.md")).await.unwrap().is_empty());
         }
 
+        async fn nested_list_items_and_block_definitions_feed_backlinks_but_indented_code_does_not() {
+            let vault = vault(&[
+                ("Ideas.md", ""),
+                ("Other.md", ""),
+                ("Code.md", ""),
+                ("Quote.md", ""),
+                ("Nested.md", "- a\n\t- [[Ideas]]\n    - [b](Other.md)\n"),
+                ("CodeNote.md", "para\n\n    [[Code]]\n"),
+                ("Block.md", "[q]\n\n> [q]: Quote.md\n"),
+            ])
+            .await;
+            assert_eq!(vault.backlinks(&path("Ideas.md")).await.unwrap(), [path("Nested.md")]);
+            assert_eq!(vault.backlinks(&path("Other.md")).await.unwrap(), [path("Nested.md")]);
+            assert_eq!(vault.backlinks(&path("Quote.md")).await.unwrap(), [path("Block.md")]);
+            assert!(vault.backlinks(&path("Code.md")).await.unwrap().is_empty());
+        }
+
         async fn typst_and_markdown_notes_link_to_each_other_and_show_in_each_others_backlinks() {
             let vault = vault(&[
                 ("Typst.typ", "#link(\"Mark.md\")[to md]"),
@@ -913,6 +992,29 @@ mod rewrites {
             assert_eq!(
                 text(&vault, "Windows.md").await,
                 "[ref] [[Plans]]\r\n\r\n[ref]: Plans.md \"t\"\r\n"
+            );
+        }
+
+        async fn nested_lists_non_ascii_and_crlf_rewrite_only_the_real_destinations() {
+            let nested = "- a\n\t- [[Ideas]]\n    - [b](Ideas.md)\n\npara\n\n    [[Ideas]]\n";
+            let unicode = "café $5 [[Ideas]] 日本 $10 é🎉 [t](Ideas.md)\r\n\r\n> [é]: <Ideas.md>\r\n\r\n[É] [é]\r\n";
+            let mut vault = Vault::open(with_plugin(&[
+                ("Ideas.md", ""),
+                ("Nested.md", nested),
+                ("Unicode.md", unicode),
+            ]))
+            .await
+            .unwrap();
+
+            rename(&mut vault, "Ideas.md", "Plans").await;
+
+            assert_eq!(
+                text(&vault, "Nested.md").await,
+                "- a\n\t- [[Plans]]\n    - [b](Plans.md)\n\npara\n\n    [[Ideas]]\n"
+            );
+            assert_eq!(
+                text(&vault, "Unicode.md").await,
+                "café $5 [[Plans]] 日本 $10 é🎉 [t](Plans.md)\r\n\r\n> [é]: <Plans.md>\r\n\r\n[É] [é]\r\n"
             );
         }
 

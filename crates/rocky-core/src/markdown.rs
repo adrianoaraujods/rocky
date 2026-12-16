@@ -26,6 +26,7 @@ pub fn extract_markdown_links(text: &str) -> Vec<Link> {
     let mut i = body_start(text);
     let mut definitions = std::collections::HashMap::new();
     let mut definition_lines = Vec::new();
+    let code_lines = indented_code_lines(text, i);
     // Scan source in order so definitions inside excluded regions cannot shadow
     // real definitions. Keep external definitions too: the first definition wins.
     let mut pos = i;
@@ -40,13 +41,12 @@ pub fn extract_markdown_links(text: &str) -> Vec<Link> {
             let end = text[pos..].find('\n').map_or(text.len(), |n| pos + n);
             // A CRLF line ends before its `\r`, which is not part of a destination.
             let line = text[pos..end].strip_suffix('\r').unwrap_or(&text[pos..end]);
-            if line.starts_with("    ") || line.starts_with('\t') {
+            if code_lines.contains(&pos) {
                 pos = (end + 1).min(text.len());
                 continue;
             }
-            let trimmed = line.trim_start_matches(' ');
-            if line.len() - trimmed.len() <= 3
-                && trimmed.starts_with('[')
+            let trimmed = strip_block_prefixes(line);
+            if trimmed.starts_with('[')
                 && let Some(close) = closing_bracket(trimmed, 0)
                 && let Some(destination) = trimmed[close + 1..].strip_prefix(':')
                 && close > 1
@@ -100,9 +100,9 @@ pub fn extract_markdown_links(text: &str) -> Vec<Link> {
                 i = end;
                 continue;
             }
-            let line = &text[i..text[i..].find('\n').map_or(text.len(), |n| i + n)];
-            if line.starts_with("    ") || line.starts_with('\t') {
-                i += line.len() + usize::from(i + line.len() < text.len());
+            if code_lines.contains(&i) {
+                let end = text[i..].find('\n').map_or(text.len(), |n| i + n);
+                i = (end + 1).min(text.len());
                 continue;
             }
         }
@@ -167,6 +167,77 @@ pub fn extract_markdown_links(text: &str) -> Vec<Link> {
         }
     }
     links
+}
+
+/// The start offsets of the lines of indented code blocks at or after `start`.
+/// Four spaces or a tab only open code after a blank line (or the top of the
+/// note) outside a list: elsewhere they continue a paragraph or a list item,
+/// as in the tab-nested lists Obsidian writes, and hold real links.
+fn indented_code_lines(text: &str, start: usize) -> std::collections::HashSet<usize> {
+    let mut lines = std::collections::HashSet::new();
+    let (mut after_blank, mut in_list, mut in_code) = (true, false, false);
+    let mut pos = start;
+    while pos < text.len() {
+        if let Some(end) = fence_end(text, pos) {
+            (pos, after_blank, in_code) = (end, true, false);
+            continue;
+        }
+        let end = text[pos..].find('\n').map_or(text.len(), |n| pos + n);
+        let line = &text[pos..end];
+        if line.trim().is_empty() {
+            after_blank = true;
+        } else {
+            if line.starts_with("    ") || line.starts_with('\t') {
+                if in_code || (after_blank && !in_list) {
+                    lines.insert(pos);
+                    in_code = true;
+                }
+            } else {
+                in_code = false;
+                if is_list_item(line) {
+                    in_list = true;
+                } else if after_blank {
+                    in_list = false;
+                }
+            }
+            after_blank = false;
+        }
+        pos = end + 1;
+    }
+    lines
+}
+
+/// Whether `line`, not indented as code, starts a list item.
+fn is_list_item(line: &str) -> bool {
+    let rest = line.trim_start_matches(' ');
+    let rest = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+    let digits = line.trim_start_matches(' ').len() - rest.len();
+    let marker = if digits == 0 {
+        rest.strip_prefix(['-', '*', '+'])
+    } else if digits <= 9 {
+        rest.strip_prefix(['.', ')'])
+    } else {
+        None
+    };
+    marker.is_some_and(|after| {
+        after.trim_end_matches('\r').is_empty() || after.starts_with([' ', '\t'])
+    })
+}
+
+/// `line` without the blockquote markers and list item markers that open it,
+/// so that a reference definition inside them is found at its start.
+fn strip_block_prefixes(mut line: &str) -> &str {
+    loop {
+        line = line.trim_start_matches([' ', '\t']);
+        if let Some(rest) = line.strip_prefix('>') {
+            line = rest;
+        } else if is_list_item(line) && !line.trim_end_matches('\r').is_empty() {
+            let marker = line.find([' ', '\t']).unwrap_or(line.len());
+            line = &line[marker..];
+        } else {
+            return line;
+        }
+    }
 }
 
 /// The index after the inline math `$…$` opening at `at`, when it is math. As
