@@ -790,6 +790,9 @@ impl<S: Storage> Vault<S> {
             let mut text = self.read_note(&note).await?;
             let mut sorted: Vec<&LinkRewrite> = rewrites;
             sorted.sort_by_key(|rewrite| rewrite.range.start);
+            sorted.dedup_by(|a, b| {
+                a.range == b.range && a.old_target == b.old_target && a.new_target == b.new_target
+            });
             for rewrite in sorted.into_iter().rev() {
                 let Some(found) = text.get(rewrite.range.clone()) else {
                     continue;

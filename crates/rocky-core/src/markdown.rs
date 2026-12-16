@@ -24,16 +24,50 @@ pub fn extract_markdown_links(text: &str) -> Vec<Link> {
     let mut links = Vec::new();
     let mut dead: Vec<Range<usize>> = Vec::new();
     let mut i = body_start(text);
+    let mut definitions = std::collections::HashMap::new();
+    let mut definition_lines = Vec::new();
+    let mut pos = i;
+    while pos < bytes.len() {
+        if let Some(end) = fence_end(text, pos) {
+            pos = end;
+            continue;
+        }
+        let end = text[pos..].find('\n').map_or(text.len(), |n| pos + n);
+        let line = &text[pos..end];
+        let trimmed = line.trim_start_matches(' ');
+        if line.len() - trimmed.len() <= 3
+            && let Some(rest) = trimmed.strip_prefix('[')
+            && let Some((label, destination)) = rest.split_once(']')
+            && let Some(destination) = destination.strip_prefix(':')
+            && !label.is_empty()
+        {
+            let dest = destination.trim_start();
+            let synthetic = format!("[x]({dest})");
+            if let Some((Some(mut link), range, _)) = markdown_link(&synthetic, 0) {
+                let start = pos + line.len() - dest.len() + range.start - 4;
+                link.range = start..start + range.len();
+                definitions.entry(normalize_label(label)).or_insert(link);
+                definition_lines.push(pos..(end + 1).min(text.len()));
+            }
+        }
+        pos = end + 1;
+    }
+    dead.extend(definition_lines);
     while i < bytes.len() {
         if let Some(range) = dead.iter().find(|range| range.contains(&i)) {
             i = range.end;
             continue;
         }
-        if (i == 0 || bytes[i - 1] == b'\n')
-            && let Some(end) = fence_end(text, i)
-        {
-            i = end;
-            continue;
+        if i == 0 || bytes[i - 1] == b'\n' {
+            if let Some(end) = fence_end(text, i) {
+                i = end;
+                continue;
+            }
+            let line = &text[i..text[i..].find('\n').map_or(text.len(), |n| i + n)];
+            if line.starts_with("    ") || line.starts_with('\t') {
+                i += line.len() + usize::from(i + line.len() < text.len());
+                continue;
+            }
         }
         match bytes[i] {
             b'\\' => i += 2,
@@ -47,6 +81,15 @@ pub fn extract_markdown_links(text: &str) -> Vec<Link> {
                 i = text[i + 2..]
                     .find("$$")
                     .map_or(bytes.len(), |at| i + 2 + at + 2);
+            }
+            b'$' => {
+                if let Some(end) = text[i + 1..].find('$') {
+                    if !text[i + 1..i + 1 + end].contains('\n') {
+                        i += end + 2;
+                        continue;
+                    }
+                }
+                i += 1;
             }
             b'!' if bytes.get(i + 1) == Some(&b'[') => i += 1,
             b'[' if bytes.get(i + 1) == Some(&b'[') => match wikilink(text, i) {
@@ -64,12 +107,44 @@ pub fn extract_markdown_links(text: &str) -> Vec<Link> {
                     dead.push(dest.start..end);
                     i += 1;
                 }
-                None => i += 1,
+                None => {
+                    if let Some(close) = text[i + 1..].find(']') {
+                        let end = i + 1 + close;
+                        let label = &text[i + 1..end];
+                        let (key, after) = if bytes.get(end + 1) == Some(&b'[') {
+                            if let Some(n) = text[end + 2..].find(']') {
+                                let explicit = &text[end + 2..end + 2 + n];
+                                (
+                                    if explicit.is_empty() { label } else { explicit },
+                                    end + 3 + n,
+                                )
+                            } else {
+                                (label, end + 1)
+                            }
+                        } else {
+                            (label, end + 1)
+                        };
+                        if let Some(link) = definitions.get(&normalize_label(key)) {
+                            links.push(link.clone());
+                            i = after;
+                            continue;
+                        }
+                    }
+                    i += 1;
+                }
             },
             _ => i += 1,
         }
     }
     links
+}
+
+fn normalize_label(label: &str) -> String {
+    label
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
 }
 
 /// Where the note's body starts: after its frontmatter, when it has some.
@@ -481,4 +556,20 @@ pub fn match_markdown_heading<'a>(headings: &'a [Heading], fragment: &str) -> Op
                 .position(|slug| slug == fragment)
                 .map(|at| &headings[at])
         })
+}
+
+#[cfg(test)]
+mod scanner_regressions {
+    use super::*;
+
+    #[test]
+    fn references_and_non_links() {
+        let text = "    [[Hidden]]\n$[[Math]]$\n[one][ref] [ref][] [ref]\n\n[ref]: <My%20Note.md> \"title\"\n";
+        let links = extract_markdown_links(text);
+        assert_eq!(links.len(), 3);
+        for link in links {
+            assert_eq!(link.target, "My Note.md");
+            assert_eq!(&text[link.range], "My%20Note.md");
+        }
+    }
 }
