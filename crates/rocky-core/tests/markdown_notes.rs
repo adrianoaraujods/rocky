@@ -319,6 +319,67 @@ mod links {
     }
 
     #[test]
+    fn ordinary_dollars_do_not_suppress_links_but_real_math_still_does() {
+        assert_eq!(targets("Price $5; see [[Ideas]]; budget $10"), ["Ideas"]);
+        assert_eq!(
+            targets("$5 and $10 and [a](Ideas.md) and $ 20 $"),
+            ["Ideas.md"]
+        );
+        assert_eq!(targets("Cost \\$5 [[Ideas]] \\$6"), ["Ideas"]);
+        // Inline math holds none, a space after the opener or a digit after the
+        // closer makes it prices, and display math holds none across lines.
+        assert!(targets("$x [[Hidden]] y$").is_empty());
+        assert_eq!(targets("$x [[Hidden]] y$ [[Shown]]"), ["Shown"]);
+        assert_eq!(
+            targets("$ x $ [[Shown]] $y$5 [[Shown2]]"),
+            ["Shown", "Shown2"]
+        );
+        assert!(targets("$$\n[[Hidden]]\n$$").is_empty());
+        assert_eq!(targets("$$\n[[Hidden]]\n$$\n[[Shown]]"), ["Shown"]);
+        // A dollar never opens math across a line.
+        assert_eq!(targets("$5\n[[Shown]]\n5$"), ["Shown"]);
+        // Definitions between prices are still definitions.
+        assert_eq!(targets("$5 [x] $10\n\n[x]: Ideas.md\n"), ["Ideas.md"]);
+    }
+
+    #[test]
+    fn a_line_inside_multiline_link_text_is_not_a_definition() {
+        let text = "[outer\n[ref]: Ideas.md\n](Other.md)\n\n[ref]";
+        assert_eq!(
+            found(text),
+            [("Other.md".to_owned(), "Other.md".to_owned())]
+        );
+        // The same line after a blank line is a real definition.
+        let text = "[outer\n\n[ref]: Ideas.md\n\n[ref]";
+        assert_eq!(
+            found(text),
+            [("Ideas.md".to_owned(), "Ideas.md".to_owned())]
+        );
+        // A wikilink or image text spanning lines is no different.
+        let text = "![alt\n[ref]: Ideas.md\n](Pic.png)\n\n[ref]";
+        assert_eq!(found(text), [("Pic.png".to_owned(), "Pic.png".to_owned())]);
+    }
+
+    #[test]
+    fn crlf_definitions_resolve_with_ranges_that_exclude_the_line_ending() {
+        let text = "[ref]\r\n\r\n[ref]: Ideas.md\r\n";
+        assert_eq!(
+            read(text),
+            [(
+                "Ideas.md".to_owned(),
+                "Ideas.md".to_owned(),
+                LinkSyntax::Markdown
+            )]
+        );
+        let text =
+            "[a][ref] [ref][]\r\n\r\n[ref]: <Ideas.md> \"t\"\r\n[b]: Other.md \r\n\r\n[b]\r\n";
+        assert_eq!(targets(text), ["Ideas.md", "Ideas.md", "Other.md"]);
+        for link in extract_markdown_links(text) {
+            assert!(matches!(&text[link.range], "Ideas.md" | "Other.md"));
+        }
+    }
+
+    #[test]
     fn a_markdown_link_is_a_note_link_and_its_range_is_the_destination() {
         assert_eq!(
             read("See [the ideas](Ideas.md) now."),
@@ -642,6 +703,25 @@ mod vault_links {
             assert!(vault.backlinks(&path("Wrong.md")).await.unwrap().is_empty());
         }
 
+        async fn prices_multiline_link_text_and_crlf_definitions_feed_backlinks() {
+            let vault = vault(&[
+                ("Ideas.md", ""),
+                ("Other.md", ""),
+                ("Crlf.md", ""),
+                ("Math.md", ""),
+                ("Price.md", "Price $5; see [[Ideas]]; budget $10"),
+                ("Multi.md", "[outer\n[ref]: Ideas.md\n](Other.md)\n\n[ref]"),
+                ("Windows.md", "[ref]\r\n\r\n[ref]: Crlf.md\r\n"),
+                ("Hidden.md", "$x [[Math]] y$ and $$\n[[Math]]\n$$"),
+            ])
+            .await;
+
+            assert_eq!(vault.backlinks(&path("Ideas.md")).await.unwrap(), [path("Price.md")]);
+            assert_eq!(vault.backlinks(&path("Other.md")).await.unwrap(), [path("Multi.md")]);
+            assert_eq!(vault.backlinks(&path("Crlf.md")).await.unwrap(), [path("Windows.md")]);
+            assert!(vault.backlinks(&path("Math.md")).await.unwrap().is_empty());
+        }
+
         async fn typst_and_markdown_notes_link_to_each_other_and_show_in_each_others_backlinks() {
             let vault = vault(&[
                 ("Typst.typ", "#link(\"Mark.md\")[to md]"),
@@ -802,6 +882,37 @@ mod rewrites {
             assert_eq!(
                 text(&vault, "Mark.md").await,
                 "[a [b] c](Plans.md) [see [[Plans]]](Other.md) [![pic](Plans.md)](Plans.md)\n\n[x][a\\]b] [A\\]B][] [outer [inner] text][a\\]b]\n\n[a\\]b]: <Plans.md> \"t\"\n[a [b]: Ideas.md\n"
+            );
+        }
+
+        async fn prices_multiline_link_text_and_crlf_definitions_rewrite_exactly() {
+            let price = "Price $5; see [[Ideas]]; budget $10\n$x [[Ideas]] y$";
+            let multi = "[outer\n[ref]: Ideas.md\n](Other.md) [[Ideas]]\n\n[ref]";
+            let crlf = "[ref] [[Ideas]]\r\n\r\n[ref]: Ideas.md \"t\"\r\n";
+            let mut vault = Vault::open(with_plugin(&[
+                ("Ideas.md", ""),
+                ("Other.md", ""),
+                ("Price.md", price),
+                ("Multi.md", multi),
+                ("Windows.md", crlf),
+            ]))
+            .await
+            .unwrap();
+
+            rename(&mut vault, "Ideas.md", "Plans").await;
+
+            // Only real links change: not the math, nor the line inside link text.
+            assert_eq!(
+                text(&vault, "Price.md").await,
+                "Price $5; see [[Plans]]; budget $10\n$x [[Ideas]] y$"
+            );
+            assert_eq!(
+                text(&vault, "Multi.md").await,
+                "[outer\n[ref]: Ideas.md\n](Other.md) [[Plans]]\n\n[ref]"
+            );
+            assert_eq!(
+                text(&vault, "Windows.md").await,
+                "[ref] [[Plans]]\r\n\r\n[ref]: Plans.md \"t\"\r\n"
             );
         }
 

@@ -38,7 +38,8 @@ pub fn extract_markdown_links(text: &str) -> Vec<Link> {
         }
         if pos == 0 || bytes[pos - 1] == b'\n' {
             let end = text[pos..].find('\n').map_or(text.len(), |n| pos + n);
-            let line = &text[pos..end];
+            // A CRLF line ends before its `\r`, which is not part of a destination.
+            let line = text[pos..end].strip_suffix('\r').unwrap_or(&text[pos..end]);
             if line.starts_with("    ") || line.starts_with('\t') {
                 pos = (end + 1).min(text.len());
                 continue;
@@ -77,15 +78,13 @@ pub fn extract_markdown_links(text: &str) -> Vec<Link> {
                     .find(delimiter)
                     .map_or(bytes.len(), |n| pos + n + 4);
             }
-            b'$' => {
-                let end = text[pos + 1..].find('$');
-                if let Some(n) = end
-                    && !text[pos + 1..pos + 1 + n].contains('\n')
-                {
-                    pos += n + 2;
-                } else {
-                    pos += 1;
-                }
+            b'$' => pos = inline_math_end(text, pos).unwrap_or(pos + 1),
+            // Lines inside a link's text are paragraph text, never definitions.
+            b'[' if bytes.get(pos + 1) == Some(&b'[') => {
+                pos = wikilink(text, pos).map_or(pos + 2, |(_, end)| end);
+            }
+            b'[' => {
+                pos = markdown_link(text, pos).map_or(pos + 1, |(_, dest, _)| dest.start);
             }
             _ => pos += 1,
         }
@@ -120,15 +119,7 @@ pub fn extract_markdown_links(text: &str) -> Vec<Link> {
                     .find("$$")
                     .map_or(bytes.len(), |at| i + 2 + at + 2);
             }
-            b'$' => {
-                if let Some(end) = text[i + 1..].find('$')
-                    && !text[i + 1..i + 1 + end].contains('\n')
-                {
-                    i += end + 2;
-                    continue;
-                }
-                i += 1;
-            }
+            b'$' => i = inline_math_end(text, i).unwrap_or(i + 1),
             b'!' if bytes.get(i + 1) == Some(&b'[') => i += 1,
             b'[' if bytes.get(i + 1) == Some(&b'[') => match wikilink(text, i) {
                 Some((link, end)) => {
@@ -176,6 +167,39 @@ pub fn extract_markdown_links(text: &str) -> Vec<Link> {
         }
     }
     links
+}
+
+/// The index after the inline math `$…$` opening at `at`, when it is math. As
+/// in Pandoc, the opening `$` is followed by a non-space, and the closing one
+/// is preceded by a non-space and not followed by a digit, on the same line, so
+/// prices such as `$5 and $10` are text.
+fn inline_math_end(text: &str, at: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
+    if text[at + 1..]
+        .chars()
+        .next()
+        .is_none_or(char::is_whitespace)
+    {
+        return None;
+    }
+    let mut j = at + 1;
+    while j < bytes.len() {
+        match bytes[j] {
+            b'\n' => return None,
+            b'\\' => j += 1,
+            b'$' if text[..j]
+                .chars()
+                .next_back()
+                .is_some_and(|c| !c.is_whitespace())
+                && !bytes.get(j + 1).is_some_and(u8::is_ascii_digit) =>
+            {
+                return Some(j + 1);
+            }
+            _ => {}
+        }
+        j += 1;
+    }
+    None
 }
 
 fn closing_bracket(text: &str, open: usize) -> Option<usize> {
