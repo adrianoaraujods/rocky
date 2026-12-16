@@ -26,31 +26,69 @@ pub fn extract_markdown_links(text: &str) -> Vec<Link> {
     let mut i = body_start(text);
     let mut definitions = std::collections::HashMap::new();
     let mut definition_lines = Vec::new();
+    // Scan source in order so definitions inside excluded regions cannot shadow
+    // real definitions. Keep external definitions too: the first definition wins.
     let mut pos = i;
     while pos < bytes.len() {
-        if let Some(end) = fence_end(text, pos) {
+        if (pos == 0 || bytes[pos - 1] == b'\n')
+            && let Some(end) = fence_end(text, pos)
+        {
             pos = end;
             continue;
         }
-        let end = text[pos..].find('\n').map_or(text.len(), |n| pos + n);
-        let line = &text[pos..end];
-        let trimmed = line.trim_start_matches(' ');
-        if line.len() - trimmed.len() <= 3
-            && let Some(rest) = trimmed.strip_prefix('[')
-            && let Some((label, destination)) = rest.split_once(']')
-            && let Some(destination) = destination.strip_prefix(':')
-            && !label.is_empty()
-        {
-            let dest = destination.trim_start();
-            let synthetic = format!("[x]({dest})");
-            if let Some((Some(mut link), range, _)) = markdown_link(&synthetic, 0) {
-                let start = pos + line.len() - dest.len() + range.start - 4;
-                link.range = start..start + range.len();
-                definitions.entry(normalize_label(label)).or_insert(link);
-                definition_lines.push(pos..(end + 1).min(text.len()));
+        if pos == 0 || bytes[pos - 1] == b'\n' {
+            let end = text[pos..].find('\n').map_or(text.len(), |n| pos + n);
+            let line = &text[pos..end];
+            if line.starts_with("    ") || line.starts_with('\t') {
+                pos = (end + 1).min(text.len());
+                continue;
+            }
+            let trimmed = line.trim_start_matches(' ');
+            if line.len() - trimmed.len() <= 3
+                && trimmed.starts_with('[')
+                && let Some(close) = closing_bracket(trimmed, 0)
+                && let Some(destination) = trimmed[close + 1..].strip_prefix(':')
+                && close > 1
+            {
+                let label = &trimmed[1..close];
+                let dest = destination.trim_start();
+                let synthetic = format!("[x]({dest})");
+                if let Some((link, range, end_link)) = markdown_link(&synthetic, 0)
+                    && end_link == synthetic.len()
+                {
+                    let start = pos + line.len() - dest.len() + range.start - 4;
+                    let link = link.map(|mut link| {
+                        link.range = start..start + range.len();
+                        link
+                    });
+                    definitions.entry(normalize_label(label)).or_insert(link);
+                    definition_lines.push(pos..(end + 1).min(text.len()));
+                    pos = (end + 1).min(text.len());
+                    continue;
+                }
             }
         }
-        pos = end + 1;
+        match bytes[pos] {
+            b'\\' => pos = (pos + 2).min(bytes.len()),
+            b'`' => pos = skip_code_span(bytes, pos).unwrap_or_else(|| pos + run(bytes, pos, b'`')),
+            b'%' | b'$' if bytes.get(pos + 1) == Some(&bytes[pos]) => {
+                let delimiter = &text[pos..pos + 2];
+                pos = text[pos + 2..]
+                    .find(delimiter)
+                    .map_or(bytes.len(), |n| pos + n + 4);
+            }
+            b'$' => {
+                let end = text[pos + 1..].find('$');
+                if let Some(n) = end
+                    && !text[pos + 1..pos + 1 + n].contains('\n')
+                {
+                    pos += n + 2;
+                } else {
+                    pos += 1;
+                }
+            }
+            _ => pos += 1,
+        }
     }
     dead.extend(definition_lines);
     while i < bytes.len() {
@@ -108,15 +146,14 @@ pub fn extract_markdown_links(text: &str) -> Vec<Link> {
                     i += 1;
                 }
                 None => {
-                    if let Some(close) = text[i + 1..].find(']') {
-                        let end = i + 1 + close;
+                    if let Some(end) = closing_bracket(text, i) {
                         let label = &text[i + 1..end];
                         let (key, after) = if bytes.get(end + 1) == Some(&b'[') {
-                            if let Some(n) = text[end + 2..].find(']') {
-                                let explicit = &text[end + 2..end + 2 + n];
+                            if let Some(explicit_end) = closing_bracket(text, end + 1) {
+                                let explicit = &text[end + 2..explicit_end];
                                 (
                                     if explicit.is_empty() { label } else { explicit },
-                                    end + 3 + n,
+                                    explicit_end + 1,
                                 )
                             } else {
                                 (label, end + 1)
@@ -125,7 +162,9 @@ pub fn extract_markdown_links(text: &str) -> Vec<Link> {
                             (label, end + 1)
                         };
                         if let Some(link) = definitions.get(&normalize_label(key)) {
-                            links.push(link.clone());
+                            if let Some(link) = link {
+                                links.push(link.clone());
+                            }
                             i = after;
                             continue;
                         }
@@ -139,8 +178,31 @@ pub fn extract_markdown_links(text: &str) -> Vec<Link> {
     links
 }
 
+fn closing_bracket(text: &str, open: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let mut i = open + 1;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => i += 2,
+            b']' => return Some(i),
+            b'[' | b'\n' => return None,
+            _ => i += 1,
+        }
+    }
+    None
+}
+
 fn normalize_label(label: &str) -> String {
-    label
+    let mut unescaped = String::new();
+    let mut chars = label.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\\' && chars.peek().is_some_and(|c| c.is_ascii_punctuation()) {
+            unescaped.push(chars.next().unwrap());
+        } else {
+            unescaped.push(ch);
+        }
+    }
+    unescaped
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")

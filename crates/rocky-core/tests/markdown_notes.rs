@@ -236,6 +236,15 @@ mod links {
     }
 
     #[test]
+    fn references_respect_exclusions_external_definitions_and_escaped_labels() {
+        let text = "%%\n[hidden]: Wrong.md\n%%\n$$\n[math]: Wrong.md\n$$\n[ext]: https://example.com\n[ext]: Wrong.md\n[a\\]b]: <Right.md> \"title\"\n\n[hidden] [math] [ext] [label][a\\]b] [a\\]b]";
+        assert_eq!(targets(text), ["Right.md", "Right.md"]);
+        for link in extract_markdown_links(text) {
+            assert_eq!(&text[link.range], "Right.md");
+        }
+    }
+
+    #[test]
     fn a_markdown_link_is_a_note_link_and_its_range_is_the_destination() {
         assert_eq!(
             read("See [the ideas](Ideas.md) now."),
@@ -523,6 +532,16 @@ mod vault_links {
             assert_eq!(vault.note_headings(&path("Ideas.md")).len(), 2);
         }
 
+        async fn reference_links_update_backlinks_without_comment_or_external_false_positives() {
+            let vault = vault(&[
+                ("Ideas.md", ""),
+                ("Wrong.md", ""),
+                ("From.md", "[label][ref] [outside] [hidden]\n\n[ref]: Ideas.md\n[outside]: https://example.com\n[outside]: Wrong.md\n%%\n[hidden]: Wrong.md\n%%\n"),
+            ]).await;
+            assert_eq!(vault.backlinks(&path("Ideas.md")).await.unwrap(), [path("From.md")]);
+            assert!(vault.backlinks(&path("Wrong.md")).await.unwrap().is_empty());
+        }
+
         async fn typst_and_markdown_notes_link_to_each_other_and_show_in_each_others_backlinks() {
             let vault = vault(&[
                 ("Typst.typ", "#link(\"Mark.md\")[to md]"),
@@ -655,6 +674,15 @@ mod rewrites {
                 "[a](Plans.md) [b](Plans.md#Big%20Plan) [c](<Plans.md>) [[Plans]] [[Plans#Big Plan|text]] ![[Plans]] `[[Ideas]]`"
             );
             assert_eq!(text(&vault, "Typst.typ").await, "#link(\"Plans#Big Plan\")[t]");
+        }
+
+        async fn reference_definitions_rewrite_once_and_preserve_surrounding_text() {
+            let original = "[one][ref] [ref]\n\n[ref]: <Ideas.md> \"title\"\n%%\n[hidden]: Ideas.md\n%%\n";
+            let mut vault = Vault::open(with_plugin(&[("Ideas.md", ""), ("Mark.md", original)]))
+                .await.unwrap();
+            rename(&mut vault, "Ideas.md", "Plans").await;
+            assert_eq!(text(&vault, "Mark.md").await,
+                "[one][ref] [ref]\n\n[ref]: <Plans.md> \"title\"\n%%\n[hidden]: Ideas.md\n%%\n");
         }
 
         async fn spaces_in_the_new_name_are_escaped_per_syntax() {
