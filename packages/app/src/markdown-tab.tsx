@@ -42,6 +42,7 @@ export type MarkdownTabProps = {
   onSaved?: (path: string, text: string) => void
   /** The link picker's keys (Ctrl+K), when the app has a picker. */
   linkPicker?: LinkPickerController
+  doubleBracket?: boolean
   /** Reports the editor's view as it takes focus, and `null` as it goes. */
   onView?: (view: EditorView | null, path: string) => void
 }
@@ -59,9 +60,13 @@ export function MarkdownTab({
   saveRef,
   onSaved,
   linkPicker,
+  doubleBracket,
   onView,
 }: MarkdownTabProps) {
   const view = useRef<EditorView | null>(null)
+  useEffect(() => {
+    linkPicker?.setDoubleBracket(view.current, doubleBracket ?? false)
+  }, [linkPicker, doubleBracket])
   const preview = useRef(new Compartment())
   const [source, setSource] = useState(false)
   const sourceRef = useRef(false)
@@ -187,11 +192,12 @@ export function MarkdownTab({
       ...(linkPicker?.extensions ?? []),
       EditorView.domEventHandlers({
         focus: (_event, editor) => {
+          linkPicker?.setDoubleBracket(editor, doubleBracket ?? false)
           onView?.(editor, file.path)
         },
       }),
     ],
-    [linkPicker, file.path, onView],
+    [linkPicker, doubleBracket, file.path, onView],
   )
 
   const onText = useCallback(

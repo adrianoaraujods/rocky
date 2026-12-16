@@ -426,6 +426,7 @@ export function PanelView({
               onFollowLink={onFollowLink}
               onOpenWebLink={onOpenWebLink}
               linkPicker={linkPicker}
+              doubleBracket={doubleBracket}
               onView={onView}
               onSaved={(path, text) => onFileSaved?.(path, text, false)}
             />

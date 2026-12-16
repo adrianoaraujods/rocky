@@ -292,6 +292,32 @@ describe("Markdown notes in the app (ADR-0031)", () => {
     )
   })
 
+  it("opens the picker on double brackets in a Markdown note when enabled", async () => {
+    const { client } = fakeClient({ ...settings, doubleBracket: true })
+    const user = userEvent.setup()
+    render(<App client={client} pickVault={picks()} />)
+    await openVault(user)
+    await user.click(screen.getByRole("button", { name: "Ideas" }))
+    await editorText()
+    const view = editorViews()[0]
+    view.focus()
+    act(() => view.dispatch({ selection: { anchor: NOTE.length } }))
+    act(() => {
+      const at = view.state.selection.main.from
+      for (const handler of view.state.facet(EditorView.inputHandler)) {
+        if (
+          handler(view, at, at, "[[", () => {
+            throw new Error("unexpected insert")
+          })
+        )
+          break
+      }
+    })
+    expect(
+      await screen.findByRole("dialog", { name: "Link to a file" }),
+    ).toBeTruthy()
+  })
+
   it("the Markdown plugin is a switch in the plugins tab and the link syntax a workspace setting", async () => {
     const { client } = fakeClient({
       ...settings,
