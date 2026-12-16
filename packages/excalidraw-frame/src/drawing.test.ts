@@ -128,7 +128,7 @@ describe("createSaver", () => {
     const slow = new Promise<void>((resolve) => {
       finish = resolve
     })
-    const write = vi.fn(async (text: string) => {
+    const write = vi.fn<(text: string) => Promise<void>>(async (text) => {
       if (text === "one") await slow
     })
     const saver = createSaver({ write, delayMs: 100 })
@@ -149,7 +149,7 @@ describe("flush coordination", () => {
     const pending = new Promise<void>((resolve) => {
       finish = resolve
     })
-    const write = vi.fn(async (text: string) => {
+    const write = vi.fn<(text: string) => Promise<void>>(async (text) => {
       if (text === "one") await pending
     })
     const saver = createSaver({ write, delayMs: 10000 })

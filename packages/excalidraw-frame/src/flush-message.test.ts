@@ -1,11 +1,13 @@
 import { describe, expect, it, vi } from "vitest"
-import { handleFlushMessage } from "./flush-message.ts"
+import { announceFlushable, handleFlushMessage } from "./flush-message.ts"
 
 describe("host flush requests", () => {
   it("validates the sender and correlates acknowledgments after completion", async () => {
-    const parent = { postMessage: vi.fn() } as unknown as Window
+    const parent = {
+      postMessage: vi.fn<Window["postMessage"]>(),
+    } as unknown as Window
     let finish!: () => void
-    const flush = vi.fn(
+    const flush = vi.fn<() => Promise<void>>(
       () =>
         new Promise<void>((resolve) => {
           finish = resolve
@@ -30,7 +32,9 @@ describe("host flush requests", () => {
   })
 
   it("acknowledges failures", async () => {
-    const parent = { postMessage: vi.fn() } as unknown as Window
+    const parent = {
+      postMessage: vi.fn<Window["postMessage"]>(),
+    } as unknown as Window
     handleFlushMessage(
       {
         source: parent,
@@ -47,6 +51,19 @@ describe("host flush requests", () => {
         requestId: "x",
         error: "disk full",
       },
+      "*",
+    )
+  })
+})
+
+describe("announcing flush support", () => {
+  it("tells the host the page saves on request", () => {
+    const parent = {
+      postMessage: vi.fn<Window["postMessage"]>(),
+    } as unknown as Window
+    announceFlushable(parent)
+    expect(parent.postMessage).toHaveBeenCalledWith(
+      { rocky: 1, event: "drawing.flushable" },
       "*",
     )
   })

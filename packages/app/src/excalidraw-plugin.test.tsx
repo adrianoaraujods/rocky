@@ -7,9 +7,10 @@ import {
 } from "@rocky/client"
 import { cleanup, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { App } from "./index.ts"
+import { FRAME_FLUSH_TIMEOUT_MS } from "./plugin-frame.tsx"
 import { BUILT_IN_PLUGINS, DEFAULT_ENABLED_PLUGINS } from "./plugins.ts"
 
 afterEach(cleanup)
@@ -253,5 +254,116 @@ describe("drawings in the app", () => {
       folder: "Sketches",
       name: "Untitled 2.excalidraw",
     })
+  })
+})
+
+async function openDrawing() {
+  const { client } = fakeClient()
+  const user = renderApp(client)
+  await openVault(user)
+  await user.click(
+    await screen.findByRole("button", { name: "Plan.excalidraw" }),
+  )
+  const frame = (await screen.findByTitle(/Excalidraw/)) as HTMLIFrameElement
+  await waitFor(() => expect(frame.srcdoc).toContain("the drawing page"))
+  const win = frame.contentWindow as Window
+  const post = vi.spyOn(win, "postMessage")
+  const say = (data: unknown) =>
+    window.dispatchEvent(new MessageEvent("message", { data, source: win }))
+  say({ rocky: 1, event: "ready" })
+  say({ rocky: 1, event: "drawing.flushable" })
+  const requestId = async () => {
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith(
+        expect.objectContaining({ event: "drawing.flush" }),
+        "*",
+      ),
+    )
+    const request = post.mock.calls.find(
+      ([message]) => (message as { event?: string }).event === "drawing.flush",
+    )?.[0] as { requestId: string }
+    return request.requestId
+  }
+  return { user, frame, say, requestId }
+}
+
+describe("closing a drawing", () => {
+  it("keeps the frame and its tab until the page has saved", async () => {
+    const { user, frame, say, requestId } = await openDrawing()
+
+    await user.click(
+      screen.getByRole("button", { name: "Close Plan.excalidraw" }),
+    )
+    const id = await requestId()
+
+    // Nothing is removed while the page's save is on its way.
+    expect(screen.getByRole("tab", { name: "Plan.excalidraw" })).toBeTruthy()
+    expect(frame.isConnected).toBe(true)
+
+    say({ rocky: 1, event: "drawing.flushed", requestId: id })
+    await waitFor(() =>
+      expect(screen.queryByRole("tab", { name: "Plan.excalidraw" })).toBeNull(),
+    )
+    expect(frame.isConnected).toBe(false)
+  })
+
+  it("closes anyway when the page never answers", async () => {
+    const { user } = await openDrawing()
+
+    await user.click(
+      screen.getByRole("button", { name: "Close Plan.excalidraw" }),
+    )
+    expect(screen.getByRole("tab", { name: "Plan.excalidraw" })).toBeTruthy()
+
+    await waitFor(
+      () =>
+        expect(
+          screen.queryByRole("tab", { name: "Plan.excalidraw" }),
+        ).toBeNull(),
+      { timeout: FRAME_FLUSH_TIMEOUT_MS + 1500 },
+    )
+  })
+
+  it("keeps the tab open and says why when the page could not save", async () => {
+    const { user, frame, say, requestId } = await openDrawing()
+
+    await user.click(
+      screen.getByRole("button", { name: "Close Plan.excalidraw" }),
+    )
+    say({
+      rocky: 1,
+      event: "drawing.flushed",
+      requestId: await requestId(),
+      error: "disk full",
+    })
+
+    expect(
+      await screen.findByText(/Plan\.excalidraw could not be saved: disk full/),
+    ).toBeTruthy()
+    expect(screen.getByRole("tab", { name: "Plan.excalidraw" })).toBeTruthy()
+    expect(frame.isConnected).toBe(true)
+  })
+
+  it("flushes before the close-tab command too", async () => {
+    const { user, frame, say, requestId } = await openDrawing()
+
+    await user.keyboard("{Control>}p{/Control}")
+    await user.click(
+      await screen.findByRole("button", { name: /Close current tab/ }),
+    )
+    const id = await requestId()
+    expect(frame.isConnected).toBe(true)
+    say({ rocky: 1, event: "drawing.flushed", requestId: id })
+    await waitFor(() => expect(frame.isConnected).toBe(false))
+  })
+
+  it("flushes before another tab replaces the drawing on screen", async () => {
+    const { user, frame, say, requestId } = await openDrawing()
+
+    await user.keyboard("{Control>}p{/Control}")
+    await user.click(await screen.findByRole("button", { name: /New drawing/ }))
+    expect(frame.isConnected).toBe(true)
+    say({ rocky: 1, event: "drawing.flushed", requestId: await requestId() })
+    await waitFor(() => expect(frame.isConnected).toBe(false))
   })
 })

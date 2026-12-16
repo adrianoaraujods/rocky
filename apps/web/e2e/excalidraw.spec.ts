@@ -86,6 +86,41 @@ test("a drawing file opens in Excalidraw in a frame and the drawing is saved to 
   expect(violations).toEqual([])
 })
 
+test("a drawing closed right after an edit keeps the edit", async ({
+  page,
+}) => {
+  const violations = policyViolations(page)
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    ".rocky/settings.json": ON,
+    "Plan.excalidraw": EMPTY,
+  })
+  await openBrowserVault(page)
+  await sidebar(page)
+    .getByRole("button", { name: "Plan.excalidraw", exact: true })
+    .click()
+
+  await drawRectangle(page)
+  // Well inside the frame's save delay: the host has the frame save first.
+  await page.getByRole("button", { name: "Close Plan.excalidraw" }).click()
+  await expect(page.getByRole("tab", { name: "Plan.excalidraw" })).toHaveCount(
+    0,
+  )
+
+  const elements = async () =>
+    JSON.parse(
+      (await readBrowserVault(page, "Plan.excalidraw")) ?? "{}",
+    ).elements?.map((element: { type: string }) => element.type)
+  expect(await elements()).toEqual(["rectangle"])
+
+  await sidebar(page)
+    .getByRole("button", { name: "Plan.excalidraw", exact: true })
+    .click()
+  await expect(frameOf(page).locator("canvas.interactive")).toBeVisible()
+  expect(await elements()).toEqual(["rectangle"])
+  expect(violations).toEqual([])
+})
+
 test("an existing drawing is shown, and the New drawing command makes another in its folder", async ({
   page,
 }) => {

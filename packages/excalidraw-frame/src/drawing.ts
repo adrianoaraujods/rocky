@@ -62,30 +62,30 @@ export function createSaver(options: {
   let timer: ReturnType<typeof setTimeout> | undefined
   let inFlight: Promise<void> | undefined
 
+  const run = async () => {
+    while (waiting !== undefined) {
+      const text = waiting
+      waiting = undefined
+      if (text === saved) continue
+      try {
+        await write(text)
+        saved = text
+        onError?.(undefined)
+      } catch (cause) {
+        // A newer edit supersedes the failed snapshot; otherwise retain it.
+        waiting ??= text
+        const error = cause instanceof Error ? cause : new Error(String(cause))
+        onError?.(error)
+        throw error
+      }
+    }
+  }
+
   const save = (): Promise<void> => {
     if (timer !== undefined) clearTimeout(timer)
     timer = undefined
     if (inFlight)
       return inFlight.then(() => (waiting === undefined ? undefined : save()))
-    const run = async () => {
-      while (waiting !== undefined) {
-        const text = waiting
-        waiting = undefined
-        if (text === saved) continue
-        try {
-          await write(text)
-          saved = text
-          onError?.(undefined)
-        } catch (cause) {
-          // A newer edit supersedes the failed snapshot; otherwise retain it.
-          waiting ??= text
-          const error =
-            cause instanceof Error ? cause : new Error(String(cause))
-          onError?.(error)
-          throw error
-        }
-      }
-    }
     inFlight = run().finally(() => {
       inFlight = undefined
     })

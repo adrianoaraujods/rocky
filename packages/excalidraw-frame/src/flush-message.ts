@@ -33,3 +33,11 @@ export function handleFlushMessage(
       ),
   )
 }
+
+/**
+ * Tells the host that this page saves on request, so it asks before it removes
+ * the frame. Sent once the page listens for `drawing.flush`.
+ */
+export function announceFlushable(parent: Window): void {
+  parent.postMessage({ rocky: 1, event: "drawing.flushable" }, "*")
+}

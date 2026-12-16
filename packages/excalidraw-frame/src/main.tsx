@@ -4,7 +4,7 @@ import { StrictMode, useEffect, useMemo, useState } from "react"
 import { createRoot } from "react-dom/client"
 
 import { createSaver, parseDrawing, type SceneData } from "./drawing.ts"
-import { handleFlushMessage } from "./flush-message.ts"
+import { announceFlushable, handleFlushMessage } from "./flush-message.ts"
 import "./frame.css"
 
 /** How long after the last change a drawing is saved. */
@@ -45,6 +45,7 @@ function Drawing({
       handleFlushMessage(event, window.parent, saver.flush)
     }
     window.addEventListener("message", message)
+    announceFlushable(window.parent)
     const hidden = () => {
       if (document.visibilityState === "hidden") flush()
     }
