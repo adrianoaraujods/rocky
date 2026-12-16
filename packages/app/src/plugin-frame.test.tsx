@@ -1,10 +1,17 @@
 import { cleanup, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { buildFrameDocument, PluginFrame } from "./plugin-frame.tsx"
+import {
+  buildFrameDocument,
+  FRAME_FLUSH_TIMEOUT_MS,
+  PluginFrame,
+} from "./plugin-frame.tsx"
 import { type PluginManifest, validatePluginManifest } from "./plugins.ts"
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.useRealTimers()
+})
 
 const plugin = (permissions: string[] = []): PluginManifest =>
   validatePluginManifest({
@@ -349,5 +356,170 @@ describe("the frame (a plugin of the sandboxed-ui tier)", () => {
       /index\.html/,
     )
     expect(screen.queryByTitle("Board")).toBeNull()
+  })
+})
+
+describe("flushing the frame before it goes away", () => {
+  type Flush = () => Promise<void>
+
+  async function flushable(announce = true) {
+    let flush: Flush | undefined
+    const frame = await mounted(plugin(["vault:write"]), client(), {
+      registerFlush: (registered) => {
+        flush = registered
+      },
+    })
+    const post = vi.spyOn(frame.contentWindow as Window, "postMessage")
+    send(frame, { rocky: 1, event: "ready" })
+    if (announce) send(frame, { rocky: 1, event: "drawing.flushable" })
+    return {
+      frame,
+      post,
+      flush: () => (flush as Flush)(),
+      has: () => flush !== undefined,
+      requestId: () => {
+        const request = post.mock.calls
+          .map(([message]) => message as { event?: string; requestId?: string })
+          .find((message) => message.event === "drawing.flush")
+        return request?.requestId as string
+      },
+    }
+  }
+
+  it("asks the page to flush and waits for its acknowledgment", async () => {
+    const page = await flushable()
+    let done = false
+    const flushing = page.flush().then(() => {
+      done = true
+    })
+
+    expect(page.post).toHaveBeenCalledWith(
+      {
+        rocky: 1,
+        event: "drawing.flush",
+        requestId: expect.any(String),
+      },
+      "*",
+    )
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(done).toBe(false)
+
+    send(page.frame, {
+      rocky: 1,
+      event: "drawing.flushed",
+      requestId: page.requestId(),
+    })
+    await flushing
+    expect(done).toBe(true)
+  })
+
+  it("keeps serving the page's writes while it waits, and ignores another request's ack", async () => {
+    const fake = client()
+    let flush: Flush | undefined
+    const frame = await mounted(plugin(["vault:write"]), fake, {
+      registerFlush: (registered) => {
+        flush = registered
+      },
+    })
+    const post = vi.spyOn(frame.contentWindow as Window, "postMessage")
+    send(frame, { rocky: 1, event: "drawing.flushable" })
+    let done = false
+    const flushing = (flush as Flush)().then(() => {
+      done = true
+    })
+
+    // The page's final save arrives after the request.
+    send(frame, {
+      rocky: 1,
+      id: 3,
+      method: "vault.write",
+      params: { path: "a.board", text: "last" },
+    })
+    await waitFor(() => expect(fake.written).toEqual([["a.board", "last"]]))
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith(
+        expect.objectContaining({ rocky: 1, id: 3 }),
+        "*",
+      ),
+    )
+    send(frame, { rocky: 1, event: "drawing.flushed", requestId: "other" })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(done).toBe(false)
+
+    const request = post.mock.calls
+      .map(([message]) => message as { event?: string; requestId: string })
+      .find((message) => message.event === "drawing.flush")
+    const requestId = request?.requestId as string
+    send(frame, { rocky: 1, event: "drawing.flushed", requestId })
+    await flushing
+  })
+
+  it("ignores an acknowledgment that does not come from its own frame", async () => {
+    const page = await flushable()
+    let done = false
+    const flushing = page.flush().then(() => {
+      done = true
+    })
+    send(
+      page.frame,
+      {
+        rocky: 1,
+        event: "drawing.flushed",
+        requestId: page.requestId(),
+      },
+      window,
+    )
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(done).toBe(false)
+    send(page.frame, {
+      rocky: 1,
+      event: "drawing.flushed",
+      requestId: page.requestId(),
+    })
+    await flushing
+  })
+
+  it("rejects with the page's reason when it could not save", async () => {
+    const page = await flushable()
+    const flushing = page.flush()
+    send(page.frame, {
+      rocky: 1,
+      event: "drawing.flushed",
+      requestId: page.requestId(),
+      error: "disk full",
+    })
+    await expect(flushing).rejects.toThrow("disk full")
+  })
+
+  it("goes on after a timeout when the page never answers", async () => {
+    const page = await flushable()
+    vi.useFakeTimers()
+    const flushing = page.flush()
+    let done = false
+    void flushing.then(() => {
+      done = true
+    })
+    await vi.advanceTimersByTimeAsync(FRAME_FLUSH_TIMEOUT_MS - 1)
+    expect(done).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+    await flushing
+    expect(done).toBe(true)
+  })
+
+  it("does not ask or wait for a page that never said it saves on request", async () => {
+    const page = await flushable(false)
+    await page.flush()
+    expect(page.post).not.toHaveBeenCalledWith(
+      expect.objectContaining({ event: "drawing.flush" }),
+      "*",
+    )
+  })
+
+  it("stops waiting when the frame is removed, and withdraws its flush", async () => {
+    const page = await flushable()
+    const flushing = page.flush()
+    cleanup()
+    await flushing
+    expect(page.has()).toBe(false)
   })
 })

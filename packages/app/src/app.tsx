@@ -322,6 +322,9 @@ export function App({
   const [saveSlots] = useState(
     () => new Map<string, { current: (() => Promise<void>) | undefined }>(),
   )
+  // Each mounted sandboxed frame that saves on request hands its flush here,
+  // by tab id (see `PluginFrameProps.registerFlush`).
+  const frameFlushers = useRef(new Map<string, () => Promise<void>>())
   const sidebarActions = useRef<SidebarActions | undefined>(undefined)
   const nextTheme = theme === "dark" ? "light" : "dark"
 
@@ -399,7 +402,7 @@ export function App({
         !pluginEnabled(changed.enabledPlugins, plugin.id) ||
         !current.includes(plugin)
       ) {
-        dispatch({ type: "closePluginTabs", pluginId: plugin.id })
+        layoutDispatch({ type: "closePluginTabs", pluginId: plugin.id })
         if (plugin.id === TERMINAL_PLUGIN_ID)
           dispatch({ type: "closeTerminals" })
         if (plugin.id === WEB_PAGE_PLUGIN_ID)
@@ -965,9 +968,130 @@ export function App({
     return slot
   }
 
-  /** Saves every panel's pending edits now, in panel order. */
-  async function flushSaves() {
+  /**
+   * Saves every panel's pending edits now, in panel order, and has the frames
+   * that save on request do the same: all of them, or only the one the focused
+   * panel shows (the one a new tab replaces on screen).
+   */
+  async function flushSaves(frames: "all" | "focused" = "all") {
     for (const slot of saveSlots.values()) await slot.current?.()
+    if (frames === "all") {
+      await flushFrames()
+      return
+    }
+    const layoutNow = layoutRef.current
+    const shown = layoutPanels(layoutNow).find(
+      (panel) => panel.id === layoutNow.focusedPanelId,
+    )?.activeTabId
+    if (shown !== undefined) await flushFrames([shown])
+  }
+
+  /**
+   * `flushSaves`, for what moves on to something else once it is done: false,
+   * with the reason shown, when a frame could not save and must stay put.
+   */
+  async function settleSaves(
+    frames: "all" | "focused" = "focused",
+  ): Promise<boolean> {
+    try {
+      await flushSaves(frames)
+      return true
+    } catch (cause) {
+      setNotice(cause instanceof Error ? cause.message : String(cause))
+      return false
+    }
+  }
+
+  /** The `registerFlush` of the frame in tab `tabId`. */
+  function registerFrameFlush(tabId: string) {
+    return (flush: (() => Promise<void>) | undefined) => {
+      if (flush) frameFlushers.current.set(tabId, flush)
+      else frameFlushers.current.delete(tabId)
+    }
+  }
+
+  /**
+   * Has the frames of `tabIds` (every mounted one by default) save what they
+   * hold, and waits for them. A frame that cannot save fails the lot, naming
+   * its tab; its frame stays mounted so that its page still holds the edit.
+   */
+  async function flushFrames(tabIds?: readonly string[]) {
+    const ids = tabIds ?? [...frameFlushers.current.keys()]
+    const failures: string[] = []
+    await Promise.all(
+      ids.map(async (tabId) => {
+        try {
+          await frameFlushers.current.get(tabId)?.()
+        } catch (cause) {
+          const tab = layoutPanels(layoutRef.current)
+            .flatMap((panel) => panel.tabs)
+            .find((candidate) => candidate.id === tabId)
+          const title = tab ? tabTitle(tab, registry.tools) : tabId
+          failures.push(
+            `${title} could not be saved: ${cause instanceof Error ? cause.message : String(cause)}`,
+          )
+        }
+      }),
+    )
+    if (failures.length > 0) throw new Error(failures.join("\n"))
+  }
+
+  /** The tabs whose frames are about to go away or move under `action`. */
+  function framesLeavingFor(action: LayoutAction): string[] {
+    const flushers = frameFlushers.current
+    if (flushers.size === 0) return []
+    const panels = layoutPanels(layoutRef.current)
+    switch (action.type) {
+      case "closeTab":
+      case "moveTab":
+      case "moveTabToEdge":
+        return flushers.has(action.tabId) ? [action.tabId] : []
+      case "activateTab": {
+        // Another tab takes the panel's place, and a frame is only mounted
+        // while its tab shows.
+        const shown = panels.find(
+          (panel) => panel.id === action.panelId,
+        )?.activeTabId
+        return shown !== undefined &&
+          shown !== action.tabId &&
+          flushers.has(shown)
+          ? [shown]
+          : []
+      }
+      case "closePluginTabs":
+        return panels
+          .flatMap((panel) => panel.tabs)
+          .filter(
+            (tab) =>
+              tab.content.type === "plugin-file" &&
+              tab.content.pluginId === action.pluginId &&
+              flushers.has(tab.id),
+          )
+          .map((tab) => tab.id)
+      case "closeAllTabs":
+        return [...flushers.keys()]
+      default:
+        return []
+    }
+  }
+
+  /**
+   * `dispatch` for an action that removes or moves a tab: a frame that saves
+   * on request is asked to save first, and kept (frame, tab and vault bridge)
+   * until it has, so that closing a drawing within its save delay loses
+   * nothing. A frame that cannot save keeps its tab, and the reason is shown.
+   */
+  function layoutDispatch(action: LayoutAction) {
+    const leaving = framesLeavingFor(action)
+    if (leaving.length === 0) {
+      dispatch(action)
+      return
+    }
+    flushFrames(leaving).then(
+      () => dispatch(action),
+      (cause: unknown) =>
+        setNotice(cause instanceof Error ? cause.message : String(cause)),
+    )
   }
 
   /**
@@ -979,7 +1103,7 @@ export function App({
     if (narrow && next) setDrawerEdge(undefined)
     setCandidates(undefined)
     setNotice(undefined)
-    await flushSaves()
+    if (!(await settleSaves(next ? "focused" : "all"))) return
     if (!next) {
       // The closing vault keeps the layout it was left with; the next one
       // starts from the default until its own is restored.
@@ -1012,7 +1136,7 @@ export function App({
     if (narrow) setDrawerEdge(undefined)
     setCandidates(undefined)
     setNotice(undefined)
-    await flushSaves()
+    if (!(await settleSaves())) return
     dispatch({
       type: "openPluginFile",
       file,
@@ -1077,10 +1201,10 @@ export function App({
       ?.tabs.find((candidate) => candidate.id === tabId)
     // Only a note tab is read again; the rest hold no vault text.
     if (tab && tab.content.type !== "note") {
-      dispatch({ type: "activateTab", panelId, tabId })
+      layoutDispatch({ type: "activateTab", panelId, tabId })
       return
     }
-    await flushSaves()
+    if (!(await settleSaves())) return
     const text = await client.readNote(tabId)
     dispatch({
       type: "openNote",
@@ -1093,7 +1217,7 @@ export function App({
     if (!client) return
     const target = trail.notes[trail.at + step]
     if (!target) return
-    await flushSaves()
+    if (!(await settleSaves())) return
     setCandidates(undefined)
     setNotice(undefined)
     const text = await client.readNote(target.path)
@@ -1175,7 +1299,7 @@ export function App({
         return
       }
       if (webPagesOn) {
-        await flushSaves()
+        if (!(await settleSaves())) return
         if (narrow) setDrawerEdge(undefined)
         dispatch({ type: "openWebPage", url, beside })
       } else if (openExternal) {
@@ -1212,14 +1336,14 @@ export function App({
     }
     if (!path.endsWith(".typ")) {
       if (client.openFile) {
-        await flushSaves()
+        if (!(await settleSaves())) return
         await client.openFile(path)
       } else {
         setNotice(`${path} is not a note; it cannot be opened here`)
       }
       return
     }
-    await flushSaves()
+    if (!(await settleSaves())) return
     const name = noteNameOf(path)
     await open({ path, name, text: await client.readNote(path) }, beside)
   }
@@ -1526,7 +1650,7 @@ export function App({
         break
       case "close-tab":
         if (focusedPanel?.activeTabId) {
-          dispatch({ type: "closeTab", tabId: focusedPanel.activeTabId })
+          layoutDispatch({ type: "closeTab", tabId: focusedPanel.activeTabId })
         }
         break
       case "open-as-source":
@@ -1636,6 +1760,7 @@ export function App({
             onVaultWrite={(path) =>
               dispatch({ type: "reloadPluginFile", path })
             }
+            registerFlush={registerFrameFlush(tab.id)}
           />
         )
       }
@@ -1745,6 +1870,7 @@ export function App({
             theme={theme}
             pageFiles={framePages[plugin.id]}
             openExternal={openExternal}
+            registerFlush={registerFrameFlush(tab.id)}
           />
         )
       }
@@ -1778,6 +1904,7 @@ export function App({
         pageFiles={framePages[plugin.id]}
         openExternal={openExternal}
         onVaultWrite={(path) => dispatch({ type: "reloadPluginFile", path })}
+        registerFlush={registerFrameFlush(tab.id)}
       />
     )
   }
@@ -1858,7 +1985,7 @@ export function App({
         client={client}
         theme={theme}
         saveSlot={saveSlot(panel.id)}
-        dispatch={dispatch}
+        dispatch={layoutDispatch}
         dragging={draggingTabId !== null}
         onDragTabStart={setDraggingTabId}
         onDragTabEnd={() => setDraggingTabId(null)}
@@ -2028,7 +2155,7 @@ export function App({
                   const tabId = event.dataTransfer.getData("text/rocky-tab")
                   if (!tabId) return
                   event.preventDefault()
-                  dispatch({ type: "moveTabToEdge", tabId, edge })
+                  layoutDispatch({ type: "moveTabToEdge", tabId, edge })
                   setDraggingTabId(null)
                 }}
                 className={cn(

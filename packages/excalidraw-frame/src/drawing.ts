@@ -60,26 +60,36 @@ export function createSaver(options: {
   let saved: string | undefined
   let waiting: string | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
-  // Saves run one after another, so an older text never lands on a newer one.
-  let chain: Promise<void> = Promise.resolve()
+  let inFlight: Promise<void> | undefined
 
-  const save = (): Promise<void> => {
-    if (timer !== undefined) clearTimeout(timer)
-    timer = undefined
-    const text = waiting
-    waiting = undefined
-    if (text === undefined || text === saved) return chain
-    chain = chain.then(async () => {
+  const run = async () => {
+    while (waiting !== undefined) {
+      const text = waiting
+      waiting = undefined
+      if (text === saved) continue
       try {
         await write(text)
         saved = text
         onError?.(undefined)
       } catch (cause) {
-        // The same text is tried again with the next change.
-        onError?.(cause instanceof Error ? cause : new Error(String(cause)))
+        // A newer edit supersedes the failed snapshot; otherwise retain it.
+        waiting ??= text
+        const error = cause instanceof Error ? cause : new Error(String(cause))
+        onError?.(error)
+        throw error
       }
+    }
+  }
+
+  const save = (): Promise<void> => {
+    if (timer !== undefined) clearTimeout(timer)
+    timer = undefined
+    if (inFlight)
+      return inFlight.then(() => (waiting === undefined ? undefined : save()))
+    inFlight = run().finally(() => {
+      inFlight = undefined
     })
-    return chain
+    return inFlight
   }
 
   return {
@@ -90,7 +100,7 @@ export function createSaver(options: {
       }
       waiting = text
       if (timer !== undefined) clearTimeout(timer)
-      timer = setTimeout(() => void save(), delayMs)
+      timer = setTimeout(() => void save().catch(() => {}), delayMs)
     },
     flush: save,
   }

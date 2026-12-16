@@ -4,6 +4,7 @@ import { StrictMode, useEffect, useMemo, useState } from "react"
 import { createRoot } from "react-dom/client"
 
 import { createSaver, parseDrawing, type SceneData } from "./drawing.ts"
+import { announceFlushable, handleFlushMessage } from "./flush-message.ts"
 import "./frame.css"
 
 /** How long after the last change a drawing is saved. */
@@ -39,7 +40,12 @@ function Drawing({
   )
   // A drawing waiting for its delay is saved when the frame is hidden or left.
   useEffect(() => {
-    const flush = () => void saver.flush()
+    const flush = () => void saver.flush().catch(() => {})
+    const message = (event: MessageEvent) => {
+      handleFlushMessage(event, window.parent, saver.flush)
+    }
+    window.addEventListener("message", message)
+    announceFlushable(window.parent)
     const hidden = () => {
       if (document.visibilityState === "hidden") flush()
     }
@@ -47,6 +53,7 @@ function Drawing({
     window.addEventListener("blur", flush)
     document.addEventListener("visibilitychange", hidden)
     return () => {
+      window.removeEventListener("message", message)
       window.removeEventListener("pagehide", flush)
       window.removeEventListener("blur", flush)
       document.removeEventListener("visibilitychange", hidden)

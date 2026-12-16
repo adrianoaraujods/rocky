@@ -142,6 +142,24 @@ export async function buildFrameDocument(options: {
   return `<!doctype html>${doc.documentElement.outerHTML}`
 }
 
+/**
+ * How long the host waits for a frame to acknowledge a flush request before
+ * going on without it. A frame that hangs, or that has stopped listening, must
+ * never keep its tab open for good.
+ */
+export const FRAME_FLUSH_TIMEOUT_MS = 2000
+
+/**
+ * What a frame can promise about the work it still holds. A page that keeps
+ * edits behind a debounce announces `drawing.flushable` once it listens for
+ * `drawing.flush` requests; the host then asks it to save before the frame is
+ * removed and waits for `drawing.flushed` (with `error` when saving failed).
+ * A page that never announces is never asked or waited for.
+ */
+const FLUSHABLE_EVENT = "drawing.flushable"
+const FLUSH_EVENT = "drawing.flush"
+const FLUSHED_EVENT = "drawing.flushed"
+
 /** The files of a built-in plugin's page, by path inside its folder. */
 export type FramePageFiles = Readonly<Record<string, string>>
 
@@ -163,6 +181,15 @@ export type PluginFrameProps = {
   openExternal?: (url: string) => Promise<void> | void
   /** The frame wrote the vault file at `path`. */
   onVaultWrite?: (path: string) => void
+  /**
+   * Hands over the frame's flush: it asks the page to save what it still
+   * holds and resolves once the page says it has, or after
+   * `FRAME_FLUSH_TIMEOUT_MS`; it rejects when the page reports a failure. A
+   * frame that does not take part resolves at once. Called with `undefined`
+   * when the frame goes away. The frame, and the vault bridge its save goes
+   * through, stay in place until the caller removes this component.
+   */
+  registerFlush?: (flush: (() => Promise<void>) | undefined) => void
 }
 
 /**
@@ -179,8 +206,16 @@ export function PluginFrame({
   pageFiles,
   openExternal,
   onVaultWrite,
+  registerFlush,
 }: PluginFrameProps) {
   const frame = useRef<HTMLIFrameElement>(null)
+  // Whether the page announced that it saves on request, and the requests
+  // it has not answered yet.
+  const flushable = useRef(false)
+  const nextFlush = useRef(0)
+  const flushing = useRef(
+    new Map<string, { settle: (error?: string) => void }>(),
+  )
   // The page built for one plugin entry and permission set (`pageKey`); a
   // result for another key is stale and is not shown.
   const [built, setBuilt] = useState<{
@@ -196,6 +231,7 @@ export function PluginFrame({
     pageFiles,
     openExternal,
     onVaultWrite,
+    registerFlush,
   })
   useEffect(() => {
     live.current = {
@@ -205,8 +241,40 @@ export function PluginFrame({
       pageFiles,
       openExternal,
       onVaultWrite,
+      registerFlush,
     }
   })
+
+  useEffect(() => {
+    const requests = flushing.current
+    const flush = () =>
+      new Promise<void>((resolve, reject) => {
+        const target = frame.current?.contentWindow
+        if (!flushable.current || !target) {
+          resolve()
+          return
+        }
+        const requestId = `flush-${++nextFlush.current}`
+        const timer = setTimeout(() => settle(), FRAME_FLUSH_TIMEOUT_MS)
+        function settle(error?: string) {
+          clearTimeout(timer)
+          requests.delete(requestId)
+          if (error === undefined) resolve()
+          else reject(new Error(error))
+        }
+        requests.set(requestId, { settle })
+        target.postMessage(
+          { rocky: FRAME_PROTOCOL, event: FLUSH_EVENT, requestId },
+          "*",
+        )
+      })
+    live.current.registerFlush?.(flush)
+    return () => {
+      live.current.registerFlush?.(undefined)
+      // Nothing is left to answer: whoever waits goes on.
+      for (const request of requests.values()) request.settle()
+    }
+  }, [])
 
   const { id, entry = "index.html", permissions } = plugin
   const permissionsKey = permissions.join("\0")
@@ -269,13 +337,32 @@ export function PluginFrame({
         return
       }
       const data: unknown = event.data
-      if (
+      const announced =
         typeof data === "object" &&
         data !== null &&
-        (data as { rocky?: unknown; event?: unknown }).rocky ===
-          FRAME_PROTOCOL &&
-        (data as { event?: unknown }).event === "ready"
-      ) {
+        (data as { rocky?: unknown }).rocky === FRAME_PROTOCOL
+          ? (data as { event?: unknown; requestId?: unknown; error?: unknown })
+          : undefined
+      if (announced?.event === FLUSHABLE_EVENT) {
+        flushable.current = true
+        return
+      }
+      if (announced?.event === FLUSHED_EVENT) {
+        if (typeof announced.requestId !== "string") return
+        flushing.current
+          .get(announced.requestId)
+          ?.settle(
+            announced.error === undefined
+              ? undefined
+              : typeof announced.error === "string"
+                ? announced.error
+                : "The page did not say why.",
+          )
+        return
+      }
+      if (announced?.event === "ready") {
+        // A new page announces itself again, if it saves on request.
+        flushable.current = false
         reply({
           rocky: FRAME_PROTOCOL,
           event: "init",
