@@ -82,7 +82,11 @@ export type VaultSidebarProps = {
    */
   permanent?: boolean
   /** Reports a vault opened through this tree's picker. */
-  onVaultOpen?: (ref: VaultRef) => void
+  onVaultOpen?: (
+    ref: VaultRef,
+    settings: WorkspaceSettings | undefined,
+  ) => Promise<void> | void
+  onVaultOpening?: (opening: boolean) => void
   /** This instance's vault-relative root folder ("" is the whole vault). */
   root?: string
   onRootChange?: (root: string) => void
@@ -93,7 +97,7 @@ export type VaultSidebarProps = {
   /** Offers the browser vault next to `pickVault` (see `VaultPicker`). */
   offerBrowserVault?: boolean
   /** Opens a note, or closes the open one (undefined). */
-  onOpenNote: (note: OpenedNote | undefined) => void
+  onOpenNote: (note: OpenedNote | undefined) => void | Promise<void>
   onOpenInternetShortcut?: (path: string) => Promise<void>
   /** Opens a file through its enabled plugin's document-type contribution. */
   onOpenPluginFile?: (

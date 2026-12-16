@@ -6,7 +6,7 @@ import type {
   WorkspaceSettings,
 } from "@rocky/client"
 import type { Engine } from "@rocky/engine"
-import { cleanup, render, screen, within } from "@testing-library/react"
+import { act, cleanup, render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
@@ -208,6 +208,69 @@ function tabNames(container: HTMLElement): string[] {
 }
 
 describe("restoring the layout per vault", () => {
+  it("keeps the workspace unavailable until a delayed layout is restored", async () => {
+    const user = userEvent.setup()
+    const [client, vault] = fakeClient(serializeLayout(leftBehind()))
+    let finish!: (text: string | null) => void
+    client.readLayout = () =>
+      new Promise((resolve) => {
+        finish = resolve
+      })
+    render(<App client={client} engine={fakeEngine()} pickVault={picks()} />)
+
+    await user.click(screen.getByRole("button", { name: "Open folder…" }))
+    await vi.waitFor(() => expect(finish).toBeDefined())
+    expect(screen.queryByRole("heading", { name: "Notes" })).toBeNull()
+    expect(document.querySelector("[inert]")).not.toBeNull()
+    await user.keyboard("{Control>}p{/Control}")
+    expect(screen.queryByRole("dialog")).toBeNull()
+    expect(vault.layoutWrites).toEqual([])
+
+    await act(async () => finish(vault.layout))
+    expect(await screen.findByRole("heading", { name: "Notes" })).toBeTruthy()
+    expect(document.querySelector("[inert]")).toBeNull()
+    expect(tabNames(panels()[0])).toEqual(["Ideas", "Plan"])
+    await user.click(screen.getByRole("tab", { name: "Plan" }))
+    await vi.waitFor(() => expect(vault.layoutWrites.length).toBeGreaterThan(0))
+  })
+
+  it("waits for the next vault's layout after saving the previous vault", async () => {
+    const user = userEvent.setup()
+    const [client, vault] = fakeClient(null)
+    let finish!: (text: string | null) => void
+    let finishWrite!: () => void
+    const write = client.writeLayout
+    client.writeLayout = async (text) => {
+      await new Promise<void>((resolve) => {
+        finishWrite = resolve
+      })
+      await write(text)
+    }
+    let reads = 0
+    client.readLayout = () =>
+      ++reads === 1
+        ? Promise.resolve(null)
+        : new Promise((resolve) => {
+            finish = resolve
+          })
+    render(<App client={client} engine={fakeEngine()} pickVault={picks()} />)
+    await openVault(user)
+    await user.click(screen.getByRole("button", { name: "Ideas" }))
+    await user.click(screen.getByRole("button", { name: "Switch vault" }))
+    await vi.waitFor(() => expect(finishWrite).toBeDefined())
+    expect(screen.queryByRole("button", { name: "Open folder…" })).toBeNull()
+    await act(async () => finishWrite())
+    await screen.findByRole("button", { name: "Open folder…" })
+    await user.click(screen.getByRole("button", { name: "Open folder…" }))
+    await vi.waitFor(() => expect(finish).toBeDefined())
+    expect(vault.layoutWrites).toHaveLength(1)
+    expect(vault.layout).toContain("Ideas.typ")
+    expect(screen.queryByRole("heading", { name: "Notes" })).toBeNull()
+    await act(async () => finish(serializeLayout(leftBehind())))
+    expect(await screen.findByRole("heading", { name: "Notes" })).toBeTruthy()
+    expect(tabNames(panels()[0])).toEqual(["Ideas", "Plan"])
+  })
+
   it("brings back the panels and tabs a vault was left with", async () => {
     const user = userEvent.setup()
     const [client] = fakeClient(serializeLayout(leftBehind()))

@@ -68,6 +68,7 @@ export function useVaultSidebar({
   client,
   initialVault,
   onVaultOpen,
+  onVaultOpening,
   onOpenNote,
   onOpenInternetShortcut,
   onOpenPluginFile,
@@ -105,18 +106,23 @@ export function useVaultSidebar({
   const [pending, setPending] = useState<PendingRewrite>()
 
   /** Closes the open vault, back to the vault picker. */
-  const closeVault = useCallback(() => {
+  const closeVault = useCallback(async () => {
     // Closing the note saves it into this vault while it is still the open
     // one, and closes its tabs: they belong to the vault going away.
-    onOpenNote(undefined)
-    setVault(undefined)
-    setVaultSettings(undefined)
-    setDraft(undefined)
-    setShowTrash(false)
-    setError(undefined)
-    setShowSettings(false)
-    setOfferProfile(false)
-  }, [onOpenNote])
+    onVaultOpening?.(true)
+    try {
+      await onOpenNote(undefined)
+      setVault(undefined)
+      setVaultSettings(undefined)
+      setDraft(undefined)
+      setShowTrash(false)
+      setError(undefined)
+      setShowSettings(false)
+      setOfferProfile(false)
+    } finally {
+      onVaultOpening?.(false)
+    }
+  }, [onOpenNote, onVaultOpening])
 
   /** Saves the browser vault as a zip, downloaded like any browser download. */
   const exportVault = useCallback(
@@ -301,6 +307,7 @@ export function useVaultSidebar({
   }
 
   async function openVault(ref: VaultRef) {
+    onVaultOpening?.(true)
     try {
       await client.openVault(ref)
       let opened = await client.tree()
@@ -322,12 +329,14 @@ export function useVaultSidebar({
       }
       // A vault without saved settings is being opened for the first time.
       const fresh = !(await client.hasSettings().catch(() => true))
+      await onVaultOpen?.(ref, settings)
       setVault({ ref, tree: opened })
       setOfferProfile(fresh)
-      onVaultOpen?.(ref)
       setError(undefined)
     } catch (cause) {
       setError(`The vault could not be opened: ${String(cause)}`)
+    } finally {
+      onVaultOpening?.(false)
     }
   }
 

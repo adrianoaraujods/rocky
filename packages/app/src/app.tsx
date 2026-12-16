@@ -310,6 +310,8 @@ export function App({
   const nameFieldCommand = useRef(false)
   // Extra file trees join this already-open vault instead of opening another.
   const [openVaultRef, setOpenVaultRef] = useState<VaultRef>()
+  const [vaultOpening, setVaultOpening] = useState(false)
+  const vaultOpeningRef = useRef(false)
   const [snippets, setSnippets] = useState<Snippet[]>([])
   const narrow = useMediaQuery("(max-width: 640px)")
   const [drawerEdge, setDrawerEdge] = useState<SidebarEdge>()
@@ -526,7 +528,10 @@ export function App({
    * its saved tabs whose files still exist, or the default layout for a
    * vault with no layout file (or one that cannot be read).
    */
-  async function restoreVaultLayout(vaultRef: VaultRef) {
+  async function restoreVaultLayout(
+    vaultRef: VaultRef,
+    vaultSettings: WorkspaceSettings | undefined,
+  ) {
     if (!client) return
     const run = ++restoreRun.current
     layoutBaseline.current = undefined
@@ -548,7 +553,8 @@ export function App({
     let enabledPlugins = settings?.enabledPlugins
     let restorePlugins: readonly PluginManifest[] = plugins
     try {
-      const read = await client.readSettings()
+      const read = vaultSettings
+      if (!read) throw new Error("Settings unavailable")
       enabledPlugins = read.enabledPlugins
       // The vault's own plugins are as known as the built-in ones when it
       // allows them, so their tabs and tools come back too.
@@ -921,6 +927,7 @@ export function App({
       (binding) => binding.scope === "app",
     )
     function onKeyDown(event: KeyboardEvent) {
+      if (vaultOpeningRef.current) return
       if (!(event.ctrlKey || event.metaKey)) return
       // A shell in a terminal owns Ctrl+P, Ctrl+B and the rest; only the
       // Shift combinations (which shells don't use) reach the app.
@@ -1571,11 +1578,19 @@ export function App({
             installedPlugins={installed}
             platform={platform}
             permanent={tab.content.permanent}
-            onVaultOpen={(ref) => {
-              setOpenVaultRef(ref)
+            onVaultOpening={
+              tab.content.permanent
+                ? (opening) => {
+                    vaultOpeningRef.current = opening
+                    setVaultOpening(opening)
+                  }
+                : undefined
+            }
+            onVaultOpen={async (ref, vaultSettings) => {
               if (tab.content.type === "tool" && tab.content.permanent) {
-                void restoreVaultLayout(ref)
+                await restoreVaultLayout(ref, vaultSettings)
               }
+              setOpenVaultRef(ref)
             }}
             root={tab.content.root ?? ""}
             onRootChange={(root) =>
@@ -1901,204 +1916,213 @@ export function App({
   }
 
   return (
-    <div className="flex min-h-svh flex-col">
-      <SnippetStyles snippets={snippets} enabled={settings?.snippets ?? []} />
-      <header className="flex items-center justify-between border-b px-4 py-2">
-        <div className="flex items-center gap-2">
-          <span className="font-heading text-sm font-medium">Rocky</span>
-          {client && (
-            <>
+    <>
+      {vaultOpening && <output>Opening vault…</output>}
+      <div
+        className={`flex min-h-svh flex-col ${vaultOpening ? "invisible" : ""}`}
+        inert={vaultOpening}
+        aria-busy={vaultOpening}
+      >
+        <SnippetStyles snippets={snippets} enabled={settings?.snippets ?? []} />
+        <header className="flex items-center justify-between border-b px-4 py-2">
+          <div className="flex items-center gap-2">
+            <span className="font-heading text-sm font-medium">Rocky</span>
+            {client && (
+              <>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label="Back"
+                  disabled={trail.at < 1}
+                  onClick={() => void go(-1)}
+                >
+                  <ArrowLeftIcon />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label="Forward"
+                  disabled={trail.at >= trail.notes.length - 1}
+                  onClick={() => void go(1)}
+                >
+                  <ArrowRightIcon />
+                </Button>
+              </>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            {narrow && client && (
               <Button
                 variant="ghost"
                 size="icon"
-                aria-label="Back"
-                disabled={trail.at < 1}
-                onClick={() => void go(-1)}
+                aria-label="Insert link"
+                title="Insert link"
+                onClick={() => {
+                  // The toolbar's button opens the picker at the focused
+                  // note's cursor, as Ctrl+K does.
+                  const view = focusedView.current
+                  if (view) openLinkPicker(view, linkPickerHost)
+                }}
               >
-                <ArrowLeftIcon />
+                <LinkIcon />
               </Button>
-              <Button
-                variant="ghost"
-                size="icon"
-                aria-label="Forward"
-                disabled={trail.at >= trail.notes.length - 1}
-                onClick={() => void go(1)}
-              >
-                <ArrowRightIcon />
-              </Button>
-            </>
-          )}
-        </div>
-        <div className="flex items-center gap-2">
-          {narrow && client && (
+            )}
             <Button
               variant="ghost"
               size="icon"
-              aria-label="Insert link"
-              title="Insert link"
-              onClick={() => {
-                // The toolbar's button opens the picker at the focused
-                // note's cursor, as Ctrl+K does.
-                const view = focusedView.current
-                if (view) openLinkPicker(view, linkPickerHost)
-              }}
+              aria-label={`Switch to ${nextTheme} theme`}
+              onClick={toggleTheme}
             >
-              <LinkIcon />
+              {theme === "dark" ? <SunIcon /> : <MoonIcon />}
             </Button>
-          )}
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label={`Switch to ${nextTheme} theme`}
-            onClick={toggleTheme}
-          >
-            {theme === "dark" ? <SunIcon /> : <MoonIcon />}
-          </Button>
-        </div>
-      </header>
-      <div className="relative flex min-h-0 flex-1 flex-col">
-        {renderSidebar("top")}
-        <div className="flex min-h-0 min-w-0 flex-1">
-          {renderSidebar("left")}
-          <main className="flex min-w-0 flex-1 flex-col">
-            {narrow && (
-              <TabSwitcher
-                panels={layoutState.main.panels}
-                tools={registry.tools}
-                focusedPanelId={layoutState.focusedPanelId}
-                onActivate={(panelId, tabId) =>
-                  void activateTab(panelId, tabId)
-                }
+          </div>
+        </header>
+        <div className="relative flex min-h-0 flex-1 flex-col">
+          {renderSidebar("top")}
+          <div className="flex min-h-0 min-w-0 flex-1">
+            {renderSidebar("left")}
+            <main className="flex min-w-0 flex-1 flex-col">
+              {narrow && (
+                <TabSwitcher
+                  panels={layoutState.main.panels}
+                  tools={registry.tools}
+                  focusedPanelId={layoutState.focusedPanelId}
+                  onActivate={(panelId, tabId) =>
+                    void activateTab(panelId, tabId)
+                  }
+                />
+              )}
+              <div className="flex min-h-0 flex-1">
+                {layoutState.main.panels.map((panel, index) =>
+                  // On narrow screens the main zone shows one panel at a time:
+                  // the focused one.
+                  !narrow || panel.id === layoutState.focusedPanelId
+                    ? renderPanel(panel, index)
+                    : null,
+                )}
+              </div>
+              {notice && (
+                <output className="text-muted-foreground mx-auto max-w-3xl px-6 text-sm">
+                  {notice}
+                </output>
+              )}
+            </main>
+            {renderSidebar("right")}
+          </div>
+          {renderSidebar("bottom")}
+          {draggingTabId !== null &&
+            (["left", "right", "top", "bottom"] as const).map((edge) => (
+              <div
+                key={edge}
+                data-window-edge={edge}
+                aria-hidden
+                onDragOver={(event) => {
+                  if (!event.dataTransfer.types.includes("text/rocky-tab"))
+                    return
+                  event.preventDefault()
+                  event.dataTransfer.dropEffect = "move"
+                }}
+                onDrop={(event) => {
+                  if (!event.dataTransfer.types.includes("text/rocky-tab"))
+                    return
+                  const tabId = event.dataTransfer.getData("text/rocky-tab")
+                  if (!tabId) return
+                  event.preventDefault()
+                  dispatch({ type: "moveTabToEdge", tabId, edge })
+                  setDraggingTabId(null)
+                }}
+                className={cn(
+                  // Thin enough to leave most of a panel's tab strip, which
+                  // sits against the top edge, to drops on the strip.
+                  "bg-accent/30 absolute z-30",
+                  edge === "left" && "inset-y-0 left-0 w-2",
+                  edge === "right" && "inset-y-0 right-0 w-2",
+                  edge === "top" && "inset-x-0 top-0 h-2",
+                  edge === "bottom" && "inset-x-0 bottom-0 h-2",
+                )}
               />
-            )}
-            <div className="flex min-h-0 flex-1">
-              {layoutState.main.panels.map((panel, index) =>
-                // On narrow screens the main zone shows one panel at a time:
-                // the focused one.
-                !narrow || panel.id === layoutState.focusedPanelId
-                  ? renderPanel(panel, index)
-                  : null,
-              )}
-            </div>
-            {notice && (
-              <output className="text-muted-foreground mx-auto max-w-3xl px-6 text-sm">
-                {notice}
-              </output>
-            )}
-          </main>
-          {renderSidebar("right")}
-        </div>
-        {renderSidebar("bottom")}
-        {draggingTabId !== null &&
-          (["left", "right", "top", "bottom"] as const).map((edge) => (
-            <div
-              key={edge}
-              data-window-edge={edge}
-              aria-hidden
-              onDragOver={(event) => {
-                if (!event.dataTransfer.types.includes("text/rocky-tab")) return
-                event.preventDefault()
-                event.dataTransfer.dropEffect = "move"
-              }}
-              onDrop={(event) => {
-                if (!event.dataTransfer.types.includes("text/rocky-tab")) return
-                const tabId = event.dataTransfer.getData("text/rocky-tab")
-                if (!tabId) return
-                event.preventDefault()
-                dispatch({ type: "moveTabToEdge", tabId, edge })
-                setDraggingTabId(null)
-              }}
-              className={cn(
-                // Thin enough to leave most of a panel's tab strip, which
-                // sits against the top edge, to drops on the strip.
-                "bg-accent/30 absolute z-30",
-                edge === "left" && "inset-y-0 left-0 w-2",
-                edge === "right" && "inset-y-0 right-0 w-2",
-                edge === "top" && "inset-x-0 top-0 h-2",
-                edge === "bottom" && "inset-x-0 bottom-0 h-2",
-              )}
-            />
-          ))}
-        {candidates && (
-          <ul
-            aria-label="Link candidates"
-            data-covers-web-pages
-            className="bg-popover text-popover-foreground fixed top-(--y) left-(--x) z-50 min-w-48 rounded-md border p-1 shadow-md"
-            style={
-              {
-                "--x": `${candidates.x}px`,
-                "--y": `${candidates.y}px`,
-              } as CSSProperties
-            }
-          >
-            {candidates.paths.map((path) => (
-              <li key={path}>
-                <button
-                  type="button"
-                  className="hover:bg-accent w-full rounded px-2 py-1 text-left text-sm"
-                  onClick={() => void openPath(path)}
-                >
-                  {path}
-                </button>
-              </li>
             ))}
-          </ul>
-        )}
-        {picker && (
-          <LinkPickerDialog
-            open
-            onOpenChange={(next) => !next && setPicker(undefined)}
-            files={picker.files}
-            loadHeadings={(path) =>
-              clientRef.current?.noteHeadings(path) ?? Promise.resolve([])
-            }
-            onPick={(path, heading) => void pickLink(path, heading)}
-          />
-        )}
-        {quickOpen && (
-          <QuickOpenDialog
-            notes={quickOpen.notes}
-            onOpenChange={(next) => !next && setQuickOpen(undefined)}
-            onPick={(path) => {
-              setQuickOpen(undefined)
-              void openPath(path).catch((cause: unknown) => {
-                setNotice(`The note could not be opened: ${String(cause)}`)
-              })
-            }}
-          />
-        )}
-        {shortcut && (
-          <CommandDialog
-            open
-            title="Save web page as shortcut"
-            inputLabel="Filter folders"
-            entries={shortcut.folders}
-            emptyMessage="No folders match"
-            onOpenChange={(next) => !next && setShortcut(undefined)}
-            onPick={(entry) => void saveShortcut(entry.id, shortcut.url)}
-          />
-        )}
-        {commandsOpen && (
-          <CommandDialog
-            open
-            title="Command palette"
-            inputLabel="Filter commands"
-            entries={commandEntries}
-            emptyMessage="No commands match"
-            finalFocus={() =>
-              !extraToolCommand.current && !nameFieldCommand.current
-            }
-            onOpenChange={setCommandsOpen}
-            onPick={(entry) =>
-              runCommand(
-                registry.commands.find((command) => command.id === entry.id)
-                  ?.runs ?? entry.id,
-              )
-            }
-          />
-        )}
+          {candidates && (
+            <ul
+              aria-label="Link candidates"
+              data-covers-web-pages
+              className="bg-popover text-popover-foreground fixed top-(--y) left-(--x) z-50 min-w-48 rounded-md border p-1 shadow-md"
+              style={
+                {
+                  "--x": `${candidates.x}px`,
+                  "--y": `${candidates.y}px`,
+                } as CSSProperties
+              }
+            >
+              {candidates.paths.map((path) => (
+                <li key={path}>
+                  <button
+                    type="button"
+                    className="hover:bg-accent w-full rounded px-2 py-1 text-left text-sm"
+                    onClick={() => void openPath(path)}
+                  >
+                    {path}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {picker && (
+            <LinkPickerDialog
+              open
+              onOpenChange={(next) => !next && setPicker(undefined)}
+              files={picker.files}
+              loadHeadings={(path) =>
+                clientRef.current?.noteHeadings(path) ?? Promise.resolve([])
+              }
+              onPick={(path, heading) => void pickLink(path, heading)}
+            />
+          )}
+          {quickOpen && (
+            <QuickOpenDialog
+              notes={quickOpen.notes}
+              onOpenChange={(next) => !next && setQuickOpen(undefined)}
+              onPick={(path) => {
+                setQuickOpen(undefined)
+                void openPath(path).catch((cause: unknown) => {
+                  setNotice(`The note could not be opened: ${String(cause)}`)
+                })
+              }}
+            />
+          )}
+          {shortcut && (
+            <CommandDialog
+              open
+              title="Save web page as shortcut"
+              inputLabel="Filter folders"
+              entries={shortcut.folders}
+              emptyMessage="No folders match"
+              onOpenChange={(next) => !next && setShortcut(undefined)}
+              onPick={(entry) => void saveShortcut(entry.id, shortcut.url)}
+            />
+          )}
+          {commandsOpen && (
+            <CommandDialog
+              open
+              title="Command palette"
+              inputLabel="Filter commands"
+              entries={commandEntries}
+              emptyMessage="No commands match"
+              finalFocus={() =>
+                !extraToolCommand.current && !nameFieldCommand.current
+              }
+              onOpenChange={setCommandsOpen}
+              onPick={(entry) =>
+                runCommand(
+                  registry.commands.find((command) => command.id === entry.id)
+                    ?.runs ?? entry.id,
+                )
+              }
+            />
+          )}
+        </div>
       </div>
-    </div>
+    </>
   )
 }
 
