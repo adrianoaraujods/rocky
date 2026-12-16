@@ -123,7 +123,14 @@ export async function openBrowserVault(page: Page): Promise<void> {
         .getByRole("button", { name: "Open sidebar", exact: true })
         .click()
     }
+    const opened = page.waitForResponse(
+      (response) => new URL(response.url()).pathname === "/api/vault/openVault",
+    )
     await page.getByRole("button", { name: "Open server vault" }).click()
+    await opened
+    await expect(page.getByText("Opening vault…", { exact: true })).toHaveCount(
+      0,
+    )
     if (needsProfile) {
       await expect(
         page.getByRole("dialog", { name: "Choose a profile" }),
@@ -149,9 +156,7 @@ export async function openBrowserVault(page: Page): Promise<void> {
  */
 export async function dismissProfileDialog(page: Page): Promise<void> {
   const dialog = page.getByRole("dialog", { name: "Choose a profile" })
-  await expect(
-    dialog.or(sidebar(page)).first(),
-  ).toBeVisible()
+  await expect(dialog.or(sidebar(page)).first()).toBeVisible()
   if (await dialog.isVisible()) {
     await dialog.getByRole("button", { name: "Close Choose a profile" }).click()
     await expect(dialog).toHaveCount(0)
