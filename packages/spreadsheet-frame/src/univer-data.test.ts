@@ -1,0 +1,95 @@
+import { describe, expect, it } from "vitest"
+
+import { fromUniver, toUniver } from "./univer-data.ts"
+import type { Workbook } from "./workbook.ts"
+
+const workbook: Workbook = {
+  sheets: [
+    {
+      name: "Budget",
+      cells: {
+        0: {
+          0: { v: "Item", s: { bold: true, fill: "#ffee00" } },
+          1: {
+            v: 3.5,
+            s: {
+              italic: true,
+              color: "#cc0000",
+              align: "right",
+              numberFormat: "0.00",
+            },
+          },
+        },
+        1: {
+          0: { v: true },
+          1: { v: 7, f: "=B1*2" },
+        },
+      },
+      columnWidths: { 0: 140 },
+      merges: [{ startRow: 3, endRow: 3, startColumn: 0, endColumn: 2 }],
+    },
+    { name: "Empty", cells: {}, columnWidths: {}, merges: [] },
+  ],
+}
+
+describe("Univer snapshots", () => {
+  it("gives Univer cells with typed values, formulas and styles, and room to type", () => {
+    const data = toUniver(workbook, "Budget.xlsx")
+    expect(data.name).toBe("Budget.xlsx")
+    expect(data.sheetOrder).toEqual(["sheet-1", "sheet-2"])
+    const sheet = data.sheets["sheet-1"]
+    expect(sheet?.name).toBe("Budget")
+    expect(sheet?.cellData?.[0]?.[0]).toEqual({
+      v: "Item",
+      t: 1,
+      s: { bl: 1, bg: { rgb: "#ffee00" } },
+    })
+    expect(sheet?.cellData?.[1]?.[0]).toEqual({ v: true, t: 3 })
+    expect(sheet?.cellData?.[1]?.[1]).toEqual({ v: 7, t: 2, f: "=B1*2" })
+    expect(sheet?.columnData?.[0]).toEqual({ w: 140 })
+    expect(sheet?.mergeData).toEqual([
+      { startRow: 3, endRow: 3, startColumn: 0, endColumn: 2 },
+    ])
+    expect(sheet?.rowCount).toBeGreaterThanOrEqual(100)
+    expect(sheet?.columnCount).toBeGreaterThanOrEqual(26)
+  })
+
+  it("round-trips a workbook", () => {
+    expect(fromUniver(toUniver(workbook, "Budget.xlsx"))).toEqual(workbook)
+  })
+
+  it("reads styles by id, colours in other notations and rich text", () => {
+    const data = toUniver(
+      { sheets: [{ name: "S", cells: {}, columnWidths: {}, merges: [] }] },
+      "S",
+    )
+    data.styles = {
+      st1: { bl: 1, cl: { rgb: "rgb(255, 0, 0)" }, bg: { rgb: "#fc0" } },
+    }
+    const sheet = data.sheets["sheet-1"]
+    if (!sheet) throw new Error("no sheet")
+    sheet.cellData = {
+      0: {
+        0: { v: "bold", s: "st1" },
+        1: {
+          p: {
+            id: "d",
+            documentStyle: {},
+            body: { dataStream: "line one\rline two\r\n" },
+          },
+        },
+        2: { v: "42", t: 2 },
+        3: { s: { cl: { rgb: "#000000" } } },
+      },
+    }
+    const [read] = fromUniver(data).sheets
+    expect(read?.cells[0]?.[0]).toEqual({
+      v: "bold",
+      s: { bold: true, color: "#ff0000", fill: "#ffcc00" },
+    })
+    expect(read?.cells[0]?.[1]).toEqual({ v: "line one\nline two" })
+    expect(read?.cells[0]?.[2]).toEqual({ v: 42 })
+    // Black text is the default: not a style worth keeping.
+    expect(read?.cells[0]?.[3]).toBeUndefined()
+  })
+})

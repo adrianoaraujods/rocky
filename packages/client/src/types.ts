@@ -21,21 +21,53 @@ export interface Client {
   writeNote(path: string, text: string): Promise<void>
 
   /**
-   * Creates an empty note named `name` (a note name, without `.typ`) in
-   * `folder` ("" for the vault root) and resolves to its path. Fails with
-   * `InvalidName` when the name breaks the note-name rules, `AlreadyExists`
-   * when something has that name, and `NotFound` when the folder is not in
-   * the tree.
+   * Saves `text` as the existing file at `path` (issue #92): code and other
+   * text files, which `writeNote` refuses. A note goes through the same
+   * path as `writeNote`. Fails with `NotFound` for a folder, an ignored
+   * path or a path the vault does not hold; it never creates files.
    */
-  createNote(folder: string, name: string): Promise<string>
+  writeFile(path: string, text: string): Promise<void>
+
+  /**
+   * Creates the file `name` (with its extension) in `folder` ("" for the
+   * vault root) holding `text`, and resolves to its path: a plugin's own kind
+   * of file, such as a drawing. Fails like `createNote` (`InvalidName`,
+   * `AlreadyExists`, `NotFound`), and also for a name whose type is a note
+   * type: notes go through `createNote`.
+   */
+  createFile(folder: string, name: string, text: string): Promise<string>
+
+  /**
+   * Saves `bytes` as the existing file at `path`, as `writeFile` does text:
+   * for a plugin's binary files, such as a spreadsheet's `.xlsx`. Fails with
+   * `NotFound` for a path that is not an indexed file, and for a note whose
+   * bytes are not UTF-8; it never creates files.
+   */
+  writeFileBytes(path: string, bytes: Uint8Array): Promise<void>
+
+  /**
+   * Creates an empty note named `name` (a note name, without its extension)
+   * in `folder` ("" for the vault root) and resolves to its path. The note is
+   * of the note type with id `documentType` (`typst`, `markdown`), or of the
+   * vault's default note type (`defaultNoteType` setting) when it is left
+   * out. Fails with `InvalidName` when the name breaks the note-name rules,
+   * `AlreadyExists` when something has that name, `NotFound` when the folder
+   * is not in the tree, and `UnknownNoteType` when the vault has no such
+   * note type on (the Markdown plugin is off, say).
+   */
+  createNote(
+    folder: string,
+    name: string,
+    documentType?: string,
+  ): Promise<string>
 
   /** Creates an empty folder in `folder`, like `createNote`. */
   createFolder(folder: string, name: string): Promise<string>
 
   /**
-   * Renames the note or folder at `path` to `name` and resolves to its new
-   * path. A note's name is its filename without `.typ`, so its file is
-   * renamed. Fails like `createNote`, keeping the old name.
+   * Renames the note, folder or Internet Shortcut at `path` and resolves to
+   * its new path. Notes and shortcuts take a name without their extension.
+   * Fails like `createNote`, keeping the old name.
    */
   rename(path: string, name: string): Promise<string>
 
@@ -54,6 +86,13 @@ export interface Client {
   readSettings(): Promise<WorkspaceSettings>
 
   /**
+   * Whether the open vault has saved settings (`.rocky/settings.json`). A
+   * vault without them is being opened for the first time, so the app offers
+   * a profile (issue #106); the default settings apply until one is picked.
+   */
+  hasSettings(): Promise<boolean>
+
+  /**
    * Saves `settings` as the open vault's workspace settings and applies
    * them at once (changed ignore patterns change the tree). Keys Rocky does
    * not know are kept, so pass back what `readSettings` gave, changed.
@@ -67,6 +106,33 @@ export interface Client {
   listSnippets(): Promise<Snippet[]>
 
   /**
+   * The folders in the open vault's `.rocky/plugins/`, sorted by name
+   * (issue #91, ADR-0029): each third-party plugin's id and the text of its
+   * `rocky-plugin.json`. Empty until the vault allows third-party plugins
+   * (`allowThirdPartyPlugins` in the workspace settings).
+   */
+  listPlugins(): Promise<PluginFolder[]>
+
+  /**
+   * The text of the file at `path` inside the folder of third-party plugin
+   * `id` (issue #91), or null when there is none, and always null until the
+   * vault allows third-party plugins. Fails with `InvalidPath` for an `id` or
+   * `path` that leaves the plugin's folder.
+   */
+  readPluginFile(id: string, path: string): Promise<string | null>
+
+  /**
+   * The open vault's saved window layout (issue #87, ADR-0028), as the text
+   * of `.rocky/layout.json`, or null when the vault has none yet. The app
+   * owns the text's shape; the vault only keeps it, apart from
+   * `settings.json`.
+   */
+  readLayout(): Promise<string | null>
+
+  /** Saves `layout` as the open vault's window layout. */
+  writeLayout(layout: string): Promise<void>
+
+  /**
    * Creates an empty note named `name` as a child of `parent`: a folder or
    * any note (ADR-0025). A plain note `X.typ` first becomes the folder note
    * `X/X.typ` and the child goes in `X/`; a folder note's child goes in its
@@ -77,9 +143,11 @@ export interface Client {
 
   /**
    * The properties in a note's `text` (ADR-0020): the YAML header at the top
-   * of the note, inside a Typst block comment. Needs no open vault.
+   * of the note, inside a Typst block comment. With `markdown`, the header is
+   * a Markdown note's frontmatter between `---` lines instead (ADR-0031).
+   * Needs no open vault.
    */
-  readProperties(text: string): Promise<NoteProperties>
+  readProperties(text: string, markdown?: boolean): Promise<NoteProperties>
 
   /**
    * `text` with its properties replaced by `properties`, in that order: the
@@ -88,7 +156,11 @@ export interface Client {
    * `InvalidProperties` when the header is never closed, or a value would
    * break the Typst comment around the header. Needs no open vault.
    */
-  writeProperties(text: string, properties: Property[]): Promise<string>
+  writeProperties(
+    text: string,
+    properties: Property[],
+    markdown?: boolean,
+  ): Promise<string>
 
   /**
    * Moves the note, file or folder at `path` (with its contents) to the
@@ -119,9 +191,9 @@ export interface Client {
   restore(path: string): Promise<string>
 
   /**
-   * What the link `target` (the text after `rocky:`), written in the note
-   * at `from`, points at (ADR-0021): a bare note name (matching note names
-   * and aliases), the shortest unique path, a vault-root path
+   * What the link `target`, written in the note at `from`, points at
+   * (ADR-0021, scheme-less per ADR-0030): a bare note name (matching note
+   * names and aliases), the shortest unique path, a vault-root path
    * (`/Work/Ideas.typ`) or a path relative to `from` (`../Ideas.typ`), with
    * an optional `#heading`. A target matching several notes or files is
    * ambiguous, never resolved silently.
@@ -153,8 +225,31 @@ export interface Client {
   search(query: string): Promise<SearchResult[]>
 
   /**
+   * The indexed files of `documentType` (a document type id such as `pdf`)
+   * whose text a plugin has yet to extract for search, or whose file changed
+   * since (issue #94): what the plugin has to read next. Empty while the
+   * plugin never offers text.
+   */
+  pendingText(documentType: string): Promise<string[]>
+
+  /**
+   * Keeps `pages` (one entry per page, lines separated by `\n`) as the
+   * searchable text of the file at `path` (issue #94). Search then finds the
+   * file by it until the file changes. Fails with `NotFound` for a path that
+   * is not an indexed file of a plugin's document type: notes are searched as
+   * they are.
+   */
+  setText(path: string, pages: string[]): Promise<void>
+
+  /**
+   * Drops everything extracted for `documentType`, as its plugin turns the
+   * text off (issue #94): nothing of it stays in the index or on disk.
+   */
+  clearText(documentType: string): Promise<void>
+
+  /**
    * The notes that link to the note at `path`, sorted by path (issue #65):
-   * every note whose text carries a `rocky:` link that resolves to it,
+   * every note whose text carries a link that resolves to it,
    * however the target is written. A link that resolves to several notes or
    * to nothing is no note's backlink, a note is not its own backlink, and
    * files never appear as backlinks.
@@ -360,6 +455,24 @@ export type WorkspaceSettings = {
   doubleBracket: boolean
   /** Names of the enabled CSS files in `.rocky/snippets/` (issue #72). */
   snippets: string[]
+  /** Ids of the plugins enabled in this vault; Image is on by default. */
+  enabledPlugins: string[]
+  /**
+   * Whether the vault allows third-party plugins from `.rocky/plugins/`
+   * (ADR-0029, issue #91). Off by default; each plugin is then still off
+   * until it is in `enabledPlugins`. The core always sends it; an absent key
+   * means off.
+   */
+  allowThirdPartyPlugins?: boolean
+  /**
+   * The id of the note type "New note" creates (issue #98): `typst` by
+   * default, or `markdown` while the Markdown plugin is on.
+   */
+  defaultNoteType?: string
+  /** The syntax the link picker writes in a Markdown note (ADR-0031). */
+  "markdown.links"?: MarkdownLinks
+  /** Sidebar shortcut overrides by command id, using plugin key syntax. */
+  sidebarShortcuts?: Record<string, string>
   /** Keys this version of Rocky does not know, kept as they are. */
   [key: string]: unknown
 }
@@ -368,7 +481,17 @@ export type WorkspaceSettings = {
  * The form a new link's target takes (ADR-0021): the shortest target by
  * default, a vault-root path or a path relative to the linking note.
  */
+export type MarkdownLinks = "wikilink" | "markdown"
+
 export type LinkTargetStyle = "shortest" | "vault-root" | "relative"
+
+/** One folder of `.rocky/plugins/` (issue #91). */
+export type PluginFolder = {
+  /** The folder's name, which is the plugin's id. */
+  id: string
+  /** The text of its `rocky-plugin.json`; null when the folder has none. */
+  manifest: string | null
+}
 
 /** One user-written CSS file from `.rocky/snippets/` (issue #72). */
 export type Snippet = {
@@ -412,7 +535,7 @@ export type NoteProperties = {
 }
 
 /**
- * What a `rocky:` link target points at. `path` and `candidates` are
+ * What a link target points at. `path` and `candidates` are
  * vault-relative; `heading` is the heading the `#fragment` matched — its
  * label first, then its text — or null when the fragment matches none
  * (issue #63).
@@ -432,7 +555,12 @@ export type SearchResult = {
 
 /** One line of context for a full-text search match. */
 export type SearchMatch = {
-  /** The line's one-based number in the note. */
+  /**
+   * The one-based page, for a file whose text a plugin extracted (a PDF,
+   * issue #94); absent for a note.
+   */
+  page?: number
+  /** The line's one-based number in the note, or in its page. */
   line: number
   /** The complete matching line, with its original casing. */
   context: string
@@ -451,8 +579,8 @@ export type Heading = { text: string; offset: number; label: string | null }
  * A link rewrite a rename or move would make (issue #67): the link in the
  * note at `note` — at its path after the operation — whose target text at
  * `from..to` changes from `oldTarget` to `newTarget`. The range is bytes,
- * as the link extractor reports it: inside the string literal, after
- * `rocky:`.
+ * as the link extractor reports it: the whole string literal inside the
+ * quotes.
  */
 export type LinkRewrite = {
   /** The note holding the link, at its path after the operation. */
@@ -465,9 +593,6 @@ export type LinkRewrite = {
   /** The target that still points at the same note after the operation. */
   newTarget: string
 }
-
-/** The scheme of a link to something in the vault (ADR-0021). */
-export const ROCKY_SCHEME = "rocky:"
 
 /** Why a client call failed. */
 export type ClientErrorCode =
@@ -488,6 +613,7 @@ export type ClientErrorCode =
    * note names to be unique.
    */
   | "DuplicateName"
+  | "UnknownNoteType"
   /** The properties cannot be written into the note. */
   | "InvalidProperties"
   /** The user did not let Rocky reach the vault's folder. */
@@ -505,4 +631,39 @@ export class ClientError extends Error {
     this.name = "ClientError"
     this.code = code
   }
+}
+
+/**
+ * What a terminal tab needs from a shell (issue #99): a shell in a
+ * pseudo-terminal, started in a folder of the open vault. Only the desktop
+ * shell provides it (`@rocky/client/tauri`); no transport for the web, a
+ * server vault or Android does.
+ */
+export interface TerminalHost {
+  /**
+   * Starts the user's shell in `cwd` (vault-relative; the vault root when
+   * empty, outside the vault or missing) at the given size in characters.
+   * `onData` receives everything the shell prints, as raw bytes in order
+   * (a character can be split between two calls); `onExit` its exit code
+   * once, when the shell ended (null when a signal ended it).
+   */
+  open(options: TerminalOptions): Promise<TerminalSession>
+}
+
+export type TerminalOptions = {
+  cwd?: string
+  cols: number
+  rows: number
+  onData(bytes: Uint8Array): void
+  onExit(code: number | null): void
+}
+
+/** One running shell. */
+export interface TerminalSession {
+  /** Sends keystrokes or pasted text to the shell. */
+  write(data: string): Promise<void>
+  /** Tells the shell the terminal is now `cols` by `rows` characters. */
+  resize(cols: number, rows: number): Promise<void>
+  /** Ends the shell. Safe to call after it exited. */
+  close(): Promise<void>
 }

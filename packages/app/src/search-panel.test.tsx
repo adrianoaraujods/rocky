@@ -9,9 +9,10 @@ import type {
 } from "@rocky/client"
 import { cleanup, render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { App } from "./index.ts"
+import type { PdfDocument, PdfLoader } from "./pdf-document.ts"
 
 const originalMatchMedia = window.matchMedia
 
@@ -30,6 +31,7 @@ const settings: WorkspaceSettings = {
   linkTarget: "shortest",
   doubleBracket: false,
   snippets: [],
+  enabledPlugins: ["image", "pdf"],
 }
 
 function picks(): () => Promise<{ kind: "folder"; path: string }> {
@@ -51,6 +53,12 @@ function fakeClient(): Client {
         kind: "note",
         children: [],
       }))
+      children.push({
+        name: "Paper.pdf",
+        path: "Papers/Paper.pdf",
+        kind: "file",
+        children: [],
+      })
       return { name: "", path: "", kind: "folder", children }
     },
     async readNote(path) {
@@ -62,6 +70,15 @@ function fakeClient(): Client {
     async search(query): Promise<SearchResult[]> {
       const needle = query.trim().toLowerCase()
       if (!needle) return []
+      // A PDF whose text the vault index holds (issue #94).
+      if (needle === "quantum") {
+        return [
+          {
+            path: "Papers/Paper.pdf",
+            matches: [{ page: 3, line: 2, context: "a quantum leap" }],
+          },
+        ]
+      }
       return Object.entries(open).flatMap(([path, text]) => {
         const matches = text
           .split("\n")
@@ -76,6 +93,9 @@ function fakeClient(): Client {
     async recentVaults() {
       return []
     },
+    async hasSettings() {
+      return true
+    },
     async readSettings() {
       return settings
     },
@@ -83,6 +103,10 @@ function fakeClient(): Client {
     async listSnippets() {
       return []
     },
+    async readLayout() {
+      return null
+    },
+    async writeLayout() {},
     async trashed() {
       return { system: false, entries: [] }
     },
@@ -97,6 +121,11 @@ function fakeClient(): Client {
     renameRewrites: unused,
     moveRewrites: unused,
     applyLinkRewrites: unused,
+    createFile: unused,
+    writeFileBytes: unused,
+    pendingText: async () => [],
+    setText: async () => undefined,
+    clearText: async () => undefined,
     createFolder: unused,
     rename: unused,
     moveTo: unused,
@@ -111,7 +140,12 @@ function fakeClient(): Client {
     backlinks: unused,
     usedBy: unused,
     dependents: unused,
-    readFile: unused,
+    async readFile() {
+      return new Uint8Array([37, 80, 68, 70])
+    },
+    writeFile: unused,
+    listPlugins: async () => [],
+    readPluginFile: unused,
     dispose() {},
   }
 }
@@ -127,6 +161,15 @@ async function openVault(user: ReturnType<typeof userEvent.setup>) {
 
 function rail(): HTMLElement {
   return screen.getByRole("tablist", { name: "Tools" })
+}
+
+async function runCommand(
+  user: ReturnType<typeof userEvent.setup>,
+  name: string,
+) {
+  await user.keyboard("{Control>}p{/Control}")
+  const palette = await screen.findByRole("dialog", { name: "Command palette" })
+  await user.click(within(palette).getByRole("button", { name }))
 }
 
 describe("the full-text search tool", () => {
@@ -169,6 +212,42 @@ describe("the full-text search tool", () => {
     ).toBe("true")
   })
 
+  it("finds the text of a PDF by page and opens the PDF", async () => {
+    const load = vi.fn<PdfLoader>(async () => {
+      const document: PdfDocument = {
+        pageCount: 1,
+        async getPage() {
+          return {
+            size: { width: 600, height: 800 },
+            getText: async () => "",
+            render: () => ({ done: Promise.resolve(), cancel() {} }),
+          }
+        },
+        destroy: async () => {},
+      }
+      return document
+    })
+    const user = userEvent.setup()
+    render(<App client={fakeClient()} pickVault={picks()} pdfLoader={load} />)
+    await openVault(user)
+    await user.click(within(rail()).getByRole("tab", { name: "Search" }))
+
+    const tool = screen.getByRole("region", { name: "Search" })
+    await user.type(within(tool).getByLabelText("Search notes"), "quantum")
+
+    const result = await within(tool).findByRole("button", {
+      name: /Paper\.pdf.*Page 3.*a quantum leap/,
+    })
+    await user.click(result)
+
+    expect(
+      (await screen.findByRole("tab", { name: "Paper.pdf" })).getAttribute(
+        "aria-selected",
+      ),
+    ).toBe("true")
+    expect(load).toHaveBeenCalled()
+  })
+
   it("reports when no note content matches", async () => {
     const user = userEvent.setup()
     render(<App client={fakeClient()} pickVault={picks()} />)
@@ -178,5 +257,52 @@ describe("the full-text search tool", () => {
     await user.type(screen.getByLabelText("Search notes"), "absent")
 
     expect(await screen.findByText("No notes match “absent”.")).toBeTruthy()
+  })
+
+  it("opens extra instances whose queries and close buttons are independent", async () => {
+    const user = userEvent.setup()
+    render(<App client={fakeClient()} pickVault={picks()} />)
+    await openVault(user)
+    await user.click(screen.getByRole("button", { name: "Split panel" }))
+
+    await runCommand(user, "New search")
+    await runCommand(user, "New search")
+    const panel = screen.getByRole("region", { name: "Panel 2" })
+    const tabs = within(panel).getAllByRole("tab", {
+      name: "Search",
+    })
+    expect(tabs).toHaveLength(2)
+
+    await user.click(tabs[0])
+    let search = within(panel).getByRole("region", { name: "Search" })
+    await user.type(within(search).getByLabelText("Search notes"), "milestone")
+    expect(
+      await within(search).findByRole("button", {
+        name: /A milestone reached/,
+      }),
+    ).toBeTruthy()
+
+    await user.click(tabs[1])
+    search = within(panel).getByRole("region", { name: "Search" })
+    await user.type(within(search).getByLabelText("Search notes"), "absent")
+    expect(
+      await within(search).findByText("No notes match “absent”."),
+    ).toBeTruthy()
+
+    await user.click(tabs[0])
+    search = within(panel).getByRole("region", { name: "Search" })
+    expect(
+      (within(search).getByLabelText("Search notes") as HTMLInputElement).value,
+    ).toBe("milestone")
+    await user.click(tabs[1])
+    await user.click(
+      within(tabs[1].parentElement!).getByRole("button", {
+        name: "Close Search",
+      }),
+    )
+    expect(within(panel).getAllByRole("tab", { name: "Search" })).toHaveLength(
+      1,
+    )
+    expect(within(rail()).getByRole("tab", { name: "Search" })).toBeTruthy()
   })
 })

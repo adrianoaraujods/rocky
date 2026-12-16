@@ -1,0 +1,33 @@
+{
+  "$schema": "../rocky-plugin.schema.json",
+  "id": "spreadsheet",
+  "name": "Spreadsheet (Univer)",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "platforms": ["desktop", "web", "android"],
+  "tier": "sandboxed-ui",
+  "permissions": ["vault:read", "vault:write"],
+  "contributes": {
+    "documentTypes": [
+      {
+        "id": "spreadsheet",
+        "name": "Spreadsheet",
+        "extensions": [".xlsx", ".csv"],
+        "note": false,
+        "view": "frame"
+      }
+    ],
+    "tools": [],
+    "commands": [
+      {
+        "id": "spreadsheet.new-spreadsheet",
+        "title": "New spreadsheet",
+        "runs": "new-spreadsheet",
+        "keywords": ["xlsx", "csv", "excel", "table", "sheet"],
+        "description": "Creates an .xlsx spreadsheet in the folder of the open file, or the vault's root, and opens it."
+      }
+    ],
+    "keybindings": [],
+    "settings": []
+  }
+}

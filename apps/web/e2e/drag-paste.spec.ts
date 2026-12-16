@@ -36,7 +36,7 @@ test("dragging a tree item into the editor inserts a link to it", async ({
   // note's name. The drop is asynchronous, so the vault is polled.
   await expect
     .poll(() => readBrowserVault(page, "Home.typ"))
-    .toContain('#link("rocky:Work/Ideas")[Ideas]')
+    .toContain('#link("Work/Ideas")[Ideas]')
 })
 
 test("pasting a URL over a selection wraps it in a link", async ({ page }) => {

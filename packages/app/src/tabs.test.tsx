@@ -5,7 +5,14 @@ import type {
   VaultRef,
   WorkspaceSettings,
 } from "@rocky/client"
-import { cleanup, render, screen, within } from "@testing-library/react"
+import type { Engine } from "@rocky/engine"
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, describe, expect, it } from "vitest"
 
@@ -13,12 +20,37 @@ import { App } from "./index.ts"
 
 afterEach(cleanup)
 
+// CodeMirror measures text through Range, whose geometry jsdom does not
+// implement. A single rectangle is enough for this editor interaction.
+const textRect = {
+  x: 0,
+  y: 0,
+  top: 0,
+  right: 10,
+  bottom: 20,
+  left: 0,
+  width: 10,
+  height: 20,
+  toJSON: () => ({}),
+} satisfies DOMRect
+Object.defineProperties(Range.prototype, {
+  getBoundingClientRect: {
+    configurable: true,
+    value: () => textRect,
+  },
+  getClientRects: {
+    configurable: true,
+    value: () => [textRect],
+  },
+})
+
 const settings: WorkspaceSettings = {
   ignore: [],
   noteNameCollisions: "warn",
   linkTarget: "shortest",
   doubleBracket: false,
   snippets: [],
+  enabledPlugins: ["image"],
 }
 
 const trashed: Trash = { system: false, entries: [] }
@@ -58,6 +90,9 @@ function fakeClient(): Client {
     async recentVaults() {
       return []
     },
+    async hasSettings() {
+      return true
+    },
     async readSettings() {
       return settings
     },
@@ -65,6 +100,10 @@ function fakeClient(): Client {
     async listSnippets() {
       return []
     },
+    async readLayout() {
+      return null
+    },
+    async writeLayout() {},
     async trashed() {
       return trashed
     },
@@ -76,6 +115,8 @@ function fakeClient(): Client {
       open[path] = ""
       return path
     },
+    createFile: unused,
+    writeFileBytes: unused,
     createFolder: unused,
     rename: unused,
     moveTo: unused,
@@ -88,13 +129,31 @@ function fakeClient(): Client {
     linkTarget: unused,
     noteHeadings: unused,
     search: unused,
+    pendingText: async () => [],
+    setText: async () => undefined,
+    clearText: async () => undefined,
     backlinks: unused,
     usedBy: unused,
     dependents: unused,
     readFile: unused,
+    writeFile: unused,
+    listPlugins: async () => [],
+    readPluginFile: unused,
     renameRewrites: unused,
     moveRewrites: unused,
     applyLinkRewrites: unused,
+    dispose() {},
+  }
+}
+
+function fakeEngine(): Engine {
+  return {
+    compile: async () => ({ frames: [], defs: null, diagnostics: [] }),
+    highlight: async () => [],
+    complete: async () => null,
+    hover: async () => null,
+    configure: async () => {},
+    invalidate: async () => {},
     dispose() {},
   }
 }
@@ -285,5 +344,263 @@ describe("tabs in the main zone", () => {
 
     expect(screen.getByRole("button", { name: "Open folder…" })).toBeTruthy()
     expect(screen.queryByRole("button", { name: "Ideas" })).toBeNull()
+  })
+})
+
+/** A stand-in for the browser's drag data, carrying one dragged tab. */
+function tabDragData(tabId: string) {
+  const values = new Map<string, string>([["text/rocky-tab", tabId]])
+  return {
+    types: [...values.keys()],
+    getData: (type: string) => values.get(type) ?? "",
+    setData: (type: string, value: string) => void values.set(type, value),
+    effectAllowed: "move",
+    dropEffect: "move",
+  }
+}
+
+/** The strip of one of the main zone's panels. */
+function strip(panel: HTMLElement): HTMLElement {
+  return within(panel).getByRole("tablist") as unknown as HTMLElement
+}
+
+/** The element matching `selector` inside `container`, or an error. */
+function found(container: HTMLElement, selector: string): HTMLElement {
+  const element = container.querySelector<HTMLElement>(selector)
+  if (!element) throw new Error(`no ${selector} here`)
+  return element
+}
+
+/** Opens Ideas and Plan in the first panel, splits, and opens Work there. */
+async function twoPanels(user: ReturnType<typeof userEvent.setup>) {
+  render(<App client={fakeClient()} pickVault={picks()} />)
+  await openVault(user)
+  await user.click(screen.getByRole("button", { name: "Ideas" }))
+  await user.click(screen.getByRole("button", { name: "Plan" }))
+  await user.click(screen.getByRole("button", { name: "Split panel" }))
+  await user.click(screen.getByRole("button", { name: "Work" }))
+}
+
+describe("dragging tabs between panels", () => {
+  it("dragging a tab onto another panel's strip moves it there at the drop position", async () => {
+    const user = userEvent.setup()
+    await twoPanels(user)
+
+    const transfer = tabDragData("Ideas.typ")
+    fireEvent.dragStart(
+      within(panels()[0]).getByRole("tab", { name: "Ideas" }),
+      { dataTransfer: transfer },
+    )
+    // The split panel's strip holds Work; dropping before it lands Ideas
+    // there, ahead of Work.
+    const work = found(panels()[1], '[data-tab-id="Work.typ"]')
+    work.getBoundingClientRect = () => ({ left: 100, width: 50 }) as DOMRect
+    fireEvent.dragOver(strip(panels()[1]), {
+      dataTransfer: transfer,
+      clientX: 50,
+    })
+    fireEvent.drop(strip(panels()[1]), {
+      dataTransfer: transfer,
+      clientX: 50,
+    })
+
+    expect(tabNames(panels()[0])).toEqual(["Plan"])
+    expect(tabNames(panels()[1])).toEqual(["Ideas", "Work"])
+  })
+
+  it("dropping a tab on a panel's side makes a fresh panel beside it", async () => {
+    const user = userEvent.setup()
+    await twoPanels(user)
+
+    const transfer = tabDragData("Plan.typ")
+    fireEvent.dragStart(
+      within(panels()[0]).getByRole("tab", { name: "Plan" }),
+      { dataTransfer: transfer },
+    )
+    // The drag shows the side drop zones; Plan lands in a fresh panel right
+    // of the split one.
+    const zone = found(panels()[1], '[data-drop-zone="right"]')
+    fireEvent.dragOver(zone, { dataTransfer: transfer })
+    fireEvent.drop(zone, { dataTransfer: transfer })
+
+    expect(panels()).toHaveLength(3)
+    expect(tabNames(panels()[0])).toEqual(["Ideas"])
+    expect(tabNames(panels()[1])).toEqual(["Work"])
+    expect(tabNames(panels()[2])).toEqual(["Plan"])
+  })
+
+  it("a panel emptied by a drag disappears", async () => {
+    const user = userEvent.setup()
+    render(<App client={fakeClient()} pickVault={picks()} />)
+    await openVault(user)
+    await user.click(screen.getByRole("button", { name: "Ideas" }))
+    await user.click(screen.getByRole("button", { name: "Split panel" }))
+    await user.click(screen.getByRole("button", { name: "Work" }))
+
+    const transfer = tabDragData("Ideas.typ")
+    fireEvent.dragStart(
+      within(panels()[0]).getByRole("tab", { name: "Ideas" }),
+      { dataTransfer: transfer },
+    )
+    fireEvent.drop(strip(panels()[1]), { dataTransfer: transfer })
+
+    expect(panels()).toHaveLength(1)
+    expect(tabNames(panels()[0])).toEqual(["Work", "Ideas"])
+  })
+
+  it("the side drop zones show only while a tab is dragged", async () => {
+    const user = userEvent.setup()
+    await twoPanels(user)
+
+    const transfer = tabDragData("Ideas.typ")
+    const ideas = within(panels()[0]).getByRole("tab", { name: "Ideas" })
+    fireEvent.dragStart(ideas, { dataTransfer: transfer })
+    expect(panels()[0].querySelector('[data-drop-zone="left"]')).toBeTruthy()
+    expect(panels()[1].querySelector('[data-drop-zone="right"]')).toBeTruthy()
+
+    fireEvent.dragEnd(ideas)
+    expect(panels()[0].querySelector('[data-drop-zone="left"]')).toBeNull()
+    expect(panels()[1].querySelector('[data-drop-zone="right"]')).toBeNull()
+  })
+})
+
+describe("edge sidebars", () => {
+  it.each(["left", "right", "top", "bottom"] as const)(
+    "a note dropped on the %s window edge gets the edge's tab orientation",
+    async (edge) => {
+      const user = userEvent.setup()
+      render(<App client={fakeClient()} pickVault={picks()} />)
+      await openVault(user)
+      await user.click(screen.getByRole("button", { name: "Ideas" }))
+
+      const transfer = tabDragData("Ideas.typ")
+      fireEvent.dragStart(
+        within(panels()[0]).getByRole("tab", { name: "Ideas" }),
+        { dataTransfer: transfer },
+      )
+      const zone = document.querySelector(`[data-window-edge="${edge}"]`)
+      expect(zone).not.toBeNull()
+      fireEvent.drop(zone as HTMLElement, { dataTransfer: transfer })
+
+      const name = `${edge[0].toUpperCase()}${edge.slice(1)} sidebar panel`
+      const sidebar = screen.getByRole("region", { name })
+      expect(tabNames(sidebar)).toContain("Ideas")
+      expect(
+        within(sidebar).getByRole("tablist").getAttribute("aria-orientation"),
+      ).toBe(edge === "left" || edge === "right" ? "vertical" : "horizontal")
+    },
+  )
+
+  it("tiles sidebar panels and removes the sidebar when its last tab leaves", async () => {
+    const user = userEvent.setup()
+    render(<App client={fakeClient()} pickVault={picks()} />)
+    await openVault(user)
+    await user.click(screen.getByRole("button", { name: "Ideas" }))
+    await user.click(screen.getByRole("button", { name: "Plan" }))
+
+    for (const tabId of ["Ideas.typ", "Plan.typ"]) {
+      const title = tabId === "Ideas.typ" ? "Ideas" : "Plan"
+      const transfer = tabDragData(tabId)
+      fireEvent.dragStart(
+        within(panels()[0]).getByRole("tab", { name: title }),
+        { dataTransfer: transfer },
+      )
+      fireEvent.drop(document.querySelector('[data-window-edge="right"]')!, {
+        dataTransfer: transfer,
+      })
+    }
+    const first = screen.getByRole("region", {
+      name: "Right sidebar panel",
+    })
+    const transfer = tabDragData("Plan.typ")
+    fireEvent.dragStart(within(first).getByRole("tab", { name: "Plan" }), {
+      dataTransfer: transfer,
+    })
+    fireEvent.drop(found(first, '[data-drop-zone="right"]'), {
+      dataTransfer: transfer,
+    })
+
+    expect(
+      screen.getAllByRole("region", { name: /Right sidebar panel/ }),
+    ).toHaveLength(2)
+
+    for (const title of ["Ideas", "Plan"]) {
+      const sidebar = screen
+        .getAllByRole("region", { name: /Right sidebar panel/ })
+        .find((panel) => within(panel).queryByRole("tab", { name: title }))!
+      const moved = tabDragData(`${title}.typ`)
+      fireEvent.dragStart(within(sidebar).getByRole("tab", { name: title }), {
+        dataTransfer: moved,
+      })
+      fireEvent.drop(strip(panels()[0]), { dataTransfer: moved })
+    }
+    expect(
+      screen.queryByRole("region", { name: /Right sidebar panel/ }),
+    ).toBeNull()
+    expect(tabNames(panels()[0])).toEqual(["Ideas", "Plan"])
+  })
+
+  it("keeps a note editable after moving it into a sidebar", async () => {
+    const user = userEvent.setup()
+    render(
+      <App client={fakeClient()} engine={fakeEngine()} pickVault={picks()} />,
+    )
+    await openVault(user)
+    await user.click(screen.getByRole("button", { name: "Ideas" }))
+    const transfer = tabDragData("Ideas.typ")
+    fireEvent.dragStart(
+      within(panels()[0]).getByRole("tab", { name: "Ideas" }),
+      {
+        dataTransfer: transfer,
+      },
+    )
+    fireEvent.drop(document.querySelector('[data-window-edge="right"]')!, {
+      dataTransfer: transfer,
+    })
+    const sidebar = screen.getByRole("region", {
+      name: "Right sidebar panel",
+    })
+
+    await user.click(within(sidebar).getByRole("button", { name: "Source" }))
+    await user.type(
+      within(sidebar).getByRole("textbox", { name: "Ideas source" }),
+      "!",
+    )
+
+    expect(await within(sidebar).findByText("Saved")).toBeTruthy()
+  })
+
+  it("moves a permanent tool between sidebars; a main-zone drop opens an extra instance of Search and Files only", async () => {
+    const user = userEvent.setup()
+    render(<App client={fakeClient()} pickVault={picks()} />)
+    await openVault(user)
+
+    const transfer = tabDragData("tool:search")
+    fireEvent.dragStart(screen.getByRole("tab", { name: "Search" }), {
+      dataTransfer: transfer,
+    })
+    fireEvent.drop(document.querySelector('[data-window-edge="top"]')!, {
+      dataTransfer: transfer,
+    })
+    const top = screen.getByRole("region", {
+      name: "Top sidebar panel",
+    })
+    expect(tabNames(top)).toEqual(["Search"])
+
+    const cloned = tabDragData("tool:search")
+    fireEvent.dragStart(within(top).getByRole("tab", { name: "Search" }), {
+      dataTransfer: cloned,
+    })
+    fireEvent.drop(strip(panels()[0]), { dataTransfer: cloned })
+    expect(tabNames(top)).toEqual(["Search"])
+    expect(tabNames(panels()[0])).toEqual(["Welcome to Rocky", "Search"])
+
+    const refused = tabDragData("tool:backlinks")
+    fireEvent.dragStart(screen.getByRole("tab", { name: "Backlinks" }), {
+      dataTransfer: refused,
+    })
+    fireEvent.drop(strip(panels()[0]), { dataTransfer: refused })
+    expect(tabNames(panels()[0])).toEqual(["Welcome to Rocky", "Search"])
+    expect(screen.getByRole("tab", { name: "Backlinks" })).toBeTruthy()
   })
 })

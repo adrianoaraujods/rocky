@@ -22,7 +22,7 @@ async fn vault(files: &[(&str, &str)]) -> Vault<MemoryStorage> {
 }
 
 fn home_link(target: &str) -> String {
-    format!("#link(\"rocky:{target}\")[link]")
+    format!("#link(\"{target}\")[link]")
 }
 
 fn rewrite(note: &str, range: std::ops::Range<usize>, old: &str, new: &str) -> LinkRewrite {
@@ -45,7 +45,7 @@ async_test! {
             .unwrap();
         assert_eq!(
             rewrites,
-            vec![rewrite("Home.typ", 13..18, "Ideas", "Thoughts")]
+            vec![rewrite("Home.typ", 7..12, "Ideas", "Thoughts")]
         );
     }
 

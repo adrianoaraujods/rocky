@@ -41,6 +41,7 @@ const CODES: ReadonlySet<string> = new Set<ClientErrorCode>([
   "InvalidName",
   "AlreadyExists",
   "DuplicateName",
+  "UnknownNoteType",
   "PermissionDenied",
 ])
 
@@ -105,8 +106,14 @@ export function serveVault(port: Port, options: ServeOptions): void {
         return open().readNote(...request.args)
       case "writeNote":
         return open().writeNote(...request.args)
+      case "writeFile":
+        return open().writeFile(...request.args)
+      case "writeFileBytes":
+        return open().writeFileBytes(...request.args)
       case "createNote":
         return open().createNote(...request.args)
+      case "createFile":
+        return open().createFile(...request.args)
       case "createFolder":
         return open().createFolder(...request.args)
       case "rename":
@@ -117,10 +124,20 @@ export function serveVault(port: Port, options: ServeOptions): void {
         return open().createChildNote(...request.args)
       case "readSettings":
         return open().settings() as WorkspaceSettings
+      case "hasSettings":
+        return open().hasSettings()
       case "writeSettings":
         return open().writeSettings(...request.args)
       case "listSnippets":
         return open().listSnippets()
+      case "listPlugins":
+        return open().listPlugins()
+      case "readPluginFile":
+        return open().readPluginFile(...request.args)
+      case "readLayout":
+        return open().readLayout()
+      case "writeLayout":
+        return open().writeLayout(...request.args)
       case "readProperties":
         return (await loaded()).readProperties(...request.args)
       case "writeProperties":
@@ -141,6 +158,12 @@ export function serveVault(port: Port, options: ServeOptions): void {
         return open().noteHeadings(...request.args)
       case "search":
         return open().search(...request.args)
+      case "pendingText":
+        return open().pendingText(...request.args)
+      case "setText":
+        return open().setText(...request.args)
+      case "clearText":
+        return open().clearText(...request.args)
       case "backlinks":
         return open().backlinks(...request.args)
       case "usedBy":

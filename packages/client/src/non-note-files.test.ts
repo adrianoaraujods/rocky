@@ -22,3 +22,62 @@ it("opens a non-note file through the native command and named path argument", a
     },
   ])
 })
+
+it("saves a non-note file's text through the native write_file command", async () => {
+  const calls: { command: string; args?: Record<string, unknown> }[] = []
+  const invoke = (async (command: string, args?: Record<string, unknown>) => {
+    calls.push({ command, args })
+    return undefined
+  }) as Invoke
+  const client = createTauriClient(invoke)
+
+  await client.writeFile("src/main.rs", "fn main() {}\n")
+
+  expect(calls).toEqual([
+    {
+      command: "write_file",
+      args: { path: "src/main.rs", text: "fn main() {}\n" },
+    },
+  ])
+})
+
+it("makes a plugin's file through the native create_file command", async () => {
+  const calls: { command: string; args?: Record<string, unknown> }[] = []
+  const invoke = (async (command: string, args?: Record<string, unknown>) => {
+    calls.push({ command, args })
+    return "Sketches/Plan.excalidraw"
+  }) as Invoke
+  const client = createTauriClient(invoke)
+
+  const path = await client.createFile("Sketches", "Plan.excalidraw", "{}")
+
+  expect(path).toBe("Sketches/Plan.excalidraw")
+  expect(calls).toEqual([
+    {
+      command: "create_file",
+      args: { folder: "Sketches", name: "Plan.excalidraw", text: "{}" },
+    },
+  ])
+})
+
+it("saves a file's bytes through the native write_file_bytes command, as base64", async () => {
+  const calls: { command: string; args?: Record<string, unknown> }[] = []
+  const invoke = (async (command: string, args?: Record<string, unknown>) => {
+    calls.push({ command, args })
+    return undefined
+  }) as Invoke
+  const client = createTauriClient(invoke)
+
+  // "PK" then bytes that are not UTF-8 text.
+  await client.writeFileBytes(
+    "Budget.xlsx",
+    new Uint8Array([0x50, 0x4b, 0xff, 0x00]),
+  )
+
+  expect(calls).toEqual([
+    {
+      command: "write_file_bytes",
+      args: { path: "Budget.xlsx", bytes: "UEv/AA==" },
+    },
+  ])
+})

@@ -1,5 +1,6 @@
-// Rocky: completions inside `rocky:` strings (issue #63). While a note name is
-// typed, the host offers note names; once the target carries a `#`, the offer
+// Rocky: completions inside link destinations (issue #63, scheme-less per
+// ADR-0030). While a note name is typed inside a `link("…")` destination,
+// the host offers note names; once the target carries a `#`, the offer
 // switches to that note's headings, typed after the `#`.
 
 import {
@@ -9,27 +10,28 @@ import {
 } from "@codemirror/autocomplete"
 import { EditorState, type Extension } from "@codemirror/state"
 
-const SCHEME = "rocky:"
+import { hasUrlScheme } from "./links.ts"
 
-/** One completion offered inside a `rocky:` string. */
+/** One completion offered inside a link destination. */
 export type RockyCompletion = {
   /** The text inserted into the string when this is chosen. */
   label: string
 }
 
 /**
- * The host's suggestions for the text typed inside a `rocky:` string: note
- * names while a name is typed, the note's headings once the target carries a
- * `#` (issue #63).
+ * The host's suggestions for the text typed inside a `link("…")`
+ * destination: note names while a name is typed, the note's headings once
+ * the target carries a `#` (issue #63).
  */
 export type RockyCompletionSource = (
   target: string,
 ) => RockyCompletion[] | Promise<RockyCompletion[]>
 
 /**
- * Completes inside `rocky:` strings from the host's `source`. It joins the
- * engine's Typst completions as language data — CodeMirror's `override` would
- * replace, or clash with, the sources other extensions add this way.
+ * Completes inside `link("…")` destinations from the host's `source`. It
+ * joins the engine's Typst completions as language data — CodeMirror's
+ * `override` would replace, or clash with, the sources other extensions add
+ * this way.
  */
 export function rockyCompletions(source: RockyCompletionSource): Extension {
   const completions = rockyCompletionSource(source)
@@ -40,7 +42,7 @@ function rockyCompletionSource(host: RockyCompletionSource) {
   return async (
     context: CompletionContext,
   ): Promise<CompletionResult | null> => {
-    const found = rockyTarget(context.state, context.pos)
+    const found = linkTarget(context.state, context.pos)
     if (!found) return null
     const completions = await host(found.target)
     if (context.aborted) return null
@@ -55,22 +57,24 @@ function rockyCompletionSource(host: RockyCompletionSource) {
 }
 
 /**
- * The `rocky:` target the caret at `pos` is typing, and where inserted text
- * replaces what is typed: after `rocky:` for a note name, after the `#` for a
- * heading. Null when the caret is not inside a `rocky:` string.
+ * The vault-link target the caret at `pos` is typing inside a `link("…")`
+ * destination, and where inserted text replaces what is typed: from the
+ * start of the target for a note name, after the `#` for a heading. Null
+ * when the caret is not inside a destination, or is typing a URL scheme —
+ * those links leave the vault (ADR-0030).
  */
-function rockyTarget(
+function linkTarget(
   state: EditorState,
   pos: number,
 ): { from: number; target: string } | null {
   const line = state.doc.lineAt(pos)
   const before = state.sliceDoc(line.from, pos)
-  const quote = before.lastIndexOf('"')
-  if (quote === -1) return null
-  const rest = before.slice(quote + 1)
-  if (!rest.startsWith(SCHEME)) return null
-  const targetStart = pos - (rest.length - SCHEME.length)
-  const target = rest.slice(SCHEME.length)
+  // The destination being typed: after `link("` or `dest: "`, unclosed.
+  const open = /(?:link\(\s*|dest:\s*)"([^"]*)$/.exec(before)
+  if (!open) return null
+  const target = open[1]
+  if (hasUrlScheme(target)) return null
+  const targetStart = pos - target.length
   const hash = target.indexOf("#")
   return {
     from: hash === -1 ? targetStart : targetStart + hash + 1,

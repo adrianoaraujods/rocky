@@ -5,14 +5,48 @@ import {
   type WorkspaceSettings,
   vaultName,
 } from "@rocky/client"
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 
+import { isInternetShortcut } from "./internet-shortcut.ts"
+import {
+  BUILT_IN_PLUGINS,
+  documentTypeAt,
+  type PluginManifest,
+  pluginEnabled,
+} from "./plugins.ts"
+import { applyProfile, type Profile } from "./profiles.ts"
 import sampleNote from "./sample-note.typ?raw"
 import type { VaultSidebarProps } from "./vault-sidebar.tsx"
 
+/** A note type "New note" can create: its id and its name ("Typst note"). */
+export type NoteType = { id: string; name: string }
+
+/**
+ * The note types a vault can create besides the default: only listed once a
+ * plugin besides Typst contributes one (issue #98), so with the Markdown
+ * plugin off Typst is the only type and there is nothing to pick.
+ */
+export function creatableNoteTypes(
+  plugins: readonly PluginManifest[],
+  enabledPlugins: readonly string[] | undefined,
+): NoteType[] {
+  const contributed = plugins.flatMap((plugin) =>
+    pluginEnabled(enabledPlugins, plugin.id)
+      ? plugin.contributes.documentTypes
+          .filter((type) => type.note)
+          .map((type) => ({ id: type.id, name: type.name }))
+      : [],
+  )
+  return contributed.length === 0
+    ? []
+    : [{ id: "typst", name: "Typst note" }, ...contributed]
+}
+
 /** What the name field is open for. */
 export type Draft =
-  | { action: "note" | "folder"; folder: string }
+  | { action: "folder"; folder: string }
+  /** A note in `folder`; of `documentType`, or the vault's default (issue #98). */
+  | { action: "note"; folder: string; documentType?: NoteType }
   /** A child note under a note (ADR-0025). */
   | { action: "child"; parent: string }
   | { action: "rename"; node: TreeNode }
@@ -32,7 +66,13 @@ type PendingRewrite = {
 /** Vault lifecycle and file-tree operations, separate from tree rendering. */
 export function useVaultSidebar({
   client,
+  initialVault,
+  permanent,
+  onVaultOpen,
+  onVaultOpening,
   onOpenNote,
+  onOpenInternetShortcut,
+  onOpenPluginFile,
   onBeforeRename,
   onRenamed,
   onBeforeMove,
@@ -41,12 +81,26 @@ export function useVaultSidebar({
   onTrashed,
   actionsRef,
   onSettingsChanged,
+  plugins = BUILT_IN_PLUGINS,
 }: VaultSidebarProps) {
-  const [vault, setVault] = useState<{ ref: VaultRef; tree: TreeNode }>()
+  const openedHere = useRef(false)
+  const [vault, setVault] = useState<
+    { ref: VaultRef; tree: TreeNode } | undefined
+  >(() =>
+    initialVault
+      ? {
+          ref: initialVault,
+          tree: { name: "", path: "", kind: "folder", children: [] },
+        }
+      : undefined,
+  )
+  const [vaultSettings, setVaultSettings] = useState<WorkspaceSettings>()
   const [error, setError] = useState<string>()
   const [draft, setDraft] = useState<Draft>()
   const [showTrash, setShowTrash] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
+  // A vault opened without saved settings offers a profile (issue #106).
+  const [offerProfile, setOfferProfile] = useState(false)
   // Drag-and-drop in the tree: the path picked up and the folder it hovers.
   const [dragging, setDragging] = useState<string>()
   const [dropTarget, setDropTarget] = useState<string>()
@@ -54,16 +108,23 @@ export function useVaultSidebar({
   const [pending, setPending] = useState<PendingRewrite>()
 
   /** Closes the open vault, back to the vault picker. */
-  const closeVault = useCallback(() => {
+  const closeVault = useCallback(async () => {
     // Closing the note saves it into this vault while it is still the open
     // one, and closes its tabs: they belong to the vault going away.
-    onOpenNote(undefined)
-    setVault(undefined)
-    setDraft(undefined)
-    setShowTrash(false)
-    setError(undefined)
-    setShowSettings(false)
-  }, [onOpenNote])
+    onVaultOpening?.(true)
+    try {
+      await onOpenNote(undefined)
+      setVault(undefined)
+      setVaultSettings(undefined)
+      setDraft(undefined)
+      setShowTrash(false)
+      setError(undefined)
+      setShowSettings(false)
+      setOfferProfile(false)
+    } finally {
+      onVaultOpening?.(false)
+    }
+  }, [onOpenNote, onVaultOpening])
 
   /** Saves the browser vault as a zip, downloaded like any browser download. */
   const exportVault = useCallback(
@@ -91,13 +152,31 @@ export function useVaultSidebar({
     [client],
   )
 
+  const refreshTree = useCallback(async () => {
+    const tree = await client.tree()
+    setVault((open) => open && { ...open, tree })
+  }, [client])
+
   // Hands the actions to whoever asked for them while a vault is open.
   useEffect(() => {
     if (!actionsRef) return
     actionsRef.current = vault
       ? {
-          newNote: () => setDraft({ action: "note", folder: "" }),
+          newNote: (documentType) => {
+            if (!documentType) {
+              setDraft({ action: "note", folder: "" })
+              return
+            }
+            // A type whose plugin is off cannot be created.
+            const type = creatableNoteTypes(
+              plugins,
+              vaultSettings?.enabledPlugins,
+            ).find((candidate) => candidate.id === documentType)
+            if (type)
+              setDraft({ action: "note", folder: "", documentType: type })
+          },
           newFolder: () => setDraft({ action: "folder", folder: "" }),
+          refreshTree,
           showSettings: () => setShowSettings(true),
           showTrash: () => setShowTrash(true),
           ...(client.exportVault && vault.ref.kind === "browser"
@@ -109,12 +188,51 @@ export function useVaultSidebar({
     return () => {
       actionsRef.current = undefined
     }
-  }, [actionsRef, vault, closeVault, client, exportVault])
+  }, [
+    actionsRef,
+    vault,
+    closeVault,
+    client,
+    exportVault,
+    refreshTree,
+    plugins,
+    vaultSettings?.enabledPlugins,
+  ])
 
-  const refreshTree = useCallback(async () => {
-    const tree = await client.tree()
-    setVault((open) => open && { ...open, tree })
-  }, [client])
+  // Extra instances join the vault the shared client already has open. The
+  // permanent instance did the opening and settings propagation; this instance
+  // only needs its own tree and document-type settings.
+  useEffect(() => {
+    if (!initialVault) return
+    let current = true
+    void client.tree().then(
+      (tree) => {
+        if (current) setVault((open) => open && { ...open, tree })
+      },
+      () => {
+        // The permanent instance reports tree errors; this one stays empty.
+      },
+    )
+    void client.readSettings().then(
+      (read) => {
+        if (current) setVaultSettings(read)
+      },
+      () => {
+        // As in the permanent tree, a settings read failure is non-fatal.
+      },
+    )
+    if (permanent && !openedHere.current) {
+      void client.hasSettings().then(
+        (hasSettings) => {
+          if (current && !hasSettings) setOfferProfile(true)
+        },
+        () => {},
+      )
+    }
+    return () => {
+      current = false
+    }
+  }, [client, initialVault, permanent])
 
   // The watcher's sweep (issue #60): when the vault's storage changes
   // outside Rocky, re-read the tree so added, changed and deleted entries
@@ -199,6 +317,8 @@ export function useVaultSidebar({
   }
 
   async function openVault(ref: VaultRef) {
+    openedHere.current = true
+    onVaultOpening?.(true)
     try {
       await client.openVault(ref)
       let opened = await client.tree()
@@ -208,29 +328,80 @@ export function useVaultSidebar({
         await client.writeNote("Welcome.typ", sampleNote)
         opened = await client.tree()
       }
+      // Settings decide which files have plugin views. Apply them before the
+      // tree becomes interactive so an Image-disabled vault never opens an
+      // image tab while its settings are still arriving. A settings read
+      // failure stays non-fatal, as it was when this read happened in the
+      // background.
+      const settings = await client.readSettings().catch(() => undefined)
+      if (settings) {
+        setVaultSettings(settings)
+        onSettingsChanged?.(settings)
+      }
+      // A vault without saved settings is being opened for the first time.
+      const fresh = !(await client.hasSettings().catch(() => true))
+      await onVaultOpen?.(ref, settings)
       setVault({ ref, tree: opened })
+      setOfferProfile(fresh)
       setError(undefined)
-      // The vault's settings decide how the editor behaves (the `[[` picker
-      // habit above all); hand them on so the editor follows this vault.
-      void client.readSettings().then(
-        (settings) => onSettingsChanged?.(settings),
-        () => {},
-      )
     } catch (cause) {
       setError(`The vault could not be opened: ${String(cause)}`)
+    } finally {
+      onVaultOpening?.(false)
     }
   }
 
   /** Applies saved settings to the editor and refreshes name warnings. */
   async function settingsSaved(settings: WorkspaceSettings) {
+    setVaultSettings(settings)
     onSettingsChanged?.(settings)
     const tree = await client.tree()
     setVault((open) => open && { ...open, tree })
   }
 
+  /**
+   * Writes the picked profile's settings once; closing the dialog instead
+   * saves the settings as they are. Either way the vault has settings from
+   * now on, and nothing records which profile it was (issue #106).
+   */
+  async function chooseProfile(profile: Profile | undefined) {
+    setOfferProfile(false)
+    try {
+      const current = vaultSettings ?? (await client.readSettings())
+      const next = profile ? applyProfile(current, profile) : current
+      await client.writeSettings(next)
+      await settingsSaved(next)
+    } catch (cause) {
+      setError(`The profile could not be applied: ${String(cause)}`)
+    }
+  }
+
+  /** Opens the note at `path` in its plugin's editor when it is not a Typst
+   * note (a Markdown note, say); false when it is one. */
+  function openInPlugin(path: string): boolean {
+    const documentType = documentTypeAt(BUILT_IN_PLUGINS, path)
+    if (
+      documentType?.note &&
+      pluginEnabled(vaultSettings?.enabledPlugins, documentType.pluginId) &&
+      onOpenPluginFile
+    ) {
+      onOpenPluginFile(
+        { path, name: path.slice(path.lastIndexOf("/") + 1) },
+        documentType.pluginId,
+        documentType.id,
+      )
+      return true
+    }
+    return false
+  }
+
   /** Opens a note, or a folder's folder note (ADR-0022). */
   async function openNote(node: TreeNode) {
     const path = node.folderNote ?? node.path
+    if (openInPlugin(path)) {
+      setError(undefined)
+      return
+    }
     try {
       const text = await client.readNote(path)
       onOpenNote({ path, name: noteName(node.name), text })
@@ -239,8 +410,25 @@ export function useVaultSidebar({
     }
   }
 
-  /** Opens a non-note file in its system application (issue #78). */
+  /** Opens a non-note file in its enabled plugin view or system application. */
   async function openFile(node: TreeNode) {
+    if (onOpenInternetShortcut && isInternetShortcut(node.path)) {
+      setError(undefined)
+      await onOpenInternetShortcut(node.path)
+      return
+    }
+    const documentType = documentTypeAt(plugins, node.path, (id) =>
+      pluginEnabled(vaultSettings?.enabledPlugins, id),
+    )
+    if (documentType && onOpenPluginFile) {
+      onOpenPluginFile(
+        { path: node.path, name: node.name },
+        documentType.pluginId,
+        documentType.id,
+      )
+      setError(undefined)
+      return
+    }
     try {
       await client.openFile?.(node.path)
       setError(undefined)
@@ -253,8 +441,12 @@ export function useVaultSidebar({
   async function submit(target: Draft, name: string) {
     switch (target.action) {
       case "note": {
-        const path = await client.createNote(target.folder, name)
-        onOpenNote({ path, name, text: "" })
+        const path = await client.createNote(
+          target.folder,
+          name,
+          target.documentType?.id,
+        )
+        if (!openInPlugin(path)) onOpenNote({ path, name, text: "" })
         break
       }
       case "folder":
@@ -268,7 +460,7 @@ export function useVaultSidebar({
           name,
         )
         if (parent !== target.parent) onRenamed?.(target.parent, parent)
-        onOpenNote({ path, name, text: "" })
+        if (!openInPlugin(path)) onOpenNote({ path, name, text: "" })
         break
       }
       case "rename": {
@@ -301,6 +493,7 @@ export function useVaultSidebar({
 
   return {
     vault,
+    settings: vaultSettings,
     error,
     setError,
     draft,
@@ -309,6 +502,8 @@ export function useVaultSidebar({
     setShowTrash,
     showSettings,
     setShowSettings,
+    offerProfile,
+    chooseProfile,
     dragging,
     setDragging,
     dropTarget,
@@ -330,7 +525,7 @@ export function useVaultSidebar({
 }
 
 export function noteName(fileName: string): string {
-  return fileName.replace(/\.typ$/, "")
+  return fileName.replace(/\.(typ|md)$/, "")
 }
 
 /** An entry by its path: a note by its note name, anything else by its

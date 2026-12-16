@@ -29,6 +29,7 @@ const initialSettings: WorkspaceSettings = {
   linkTarget: "shortest",
   doubleBracket: false,
   snippets: ["accent.css"],
+  enabledPlugins: ["image"],
 }
 
 const snippets = [
@@ -62,6 +63,9 @@ function fakeClient(): { client: Client; saved: WorkspaceSettings[] } {
       return "/*---\ncssclasses: [research, wide]\n---*/\n= Ideas\n"
     },
     async writeNote() {},
+    async hasSettings() {
+      return true
+    },
     async readSettings() {
       return settings
     },
@@ -72,6 +76,10 @@ function fakeClient(): { client: Client; saved: WorkspaceSettings[] } {
     async listSnippets() {
       return snippets
     },
+    async readLayout() {
+      return null
+    },
+    async writeLayout() {},
     async readProperties(): Promise<NoteProperties> {
       return {
         properties: [{ key: "cssclasses", value: ["research", "wide"] }],
@@ -85,6 +93,8 @@ function fakeClient(): { client: Client; saved: WorkspaceSettings[] } {
     },
     writeProperties: unused,
     createNote: unused,
+    createFile: unused,
+    writeFileBytes: unused,
     createFolder: unused,
     rename: unused,
     moveTo: unused,
@@ -97,10 +107,16 @@ function fakeClient(): { client: Client; saved: WorkspaceSettings[] } {
     linkTarget: unused,
     noteHeadings: unused,
     search: unused,
+    pendingText: async () => [],
+    setText: async () => undefined,
+    clearText: async () => undefined,
     backlinks: unused,
     usedBy: unused,
     dependents: unused,
     readFile: unused,
+    writeFile: unused,
+    listPlugins: async () => [],
+    readPluginFile: unused,
     renameRewrites: unused,
     moveRewrites: unused,
     applyLinkRewrites: unused,

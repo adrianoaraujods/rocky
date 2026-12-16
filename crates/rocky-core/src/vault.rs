@@ -4,14 +4,21 @@ use std::ops::Range;
 use crate::dependencies::{extract_dependencies, resolve_dependency};
 use crate::headings::{Heading, extract_headings, match_heading};
 use crate::ignore::IgnoreRules;
-use crate::links::{Link, Resolution, ResolvedLink, Target, extract_links, join_relative};
-use crate::search::{SearchResult, search_note};
-use crate::settings::{LinkTargetStyle, settings_path};
+use crate::links::{
+    Link, LinkSyntax, Resolution, ResolvedLink, Target, extract_links, join_relative,
+};
+use crate::markdown::{
+    extract_markdown_headings, extract_markdown_links, match_markdown_heading, percent_decode,
+    percent_encode,
+};
+use crate::search::{SearchResult, search_note, search_pages};
+use crate::search_text::{SearchText, hash_key};
+use crate::settings::{LinkTargetStyle, MarkdownLinks, settings_path};
 use crate::trash::{self, TrashEntry};
 use crate::tree::{self, NodeKind, TreeNode, name_key, note_name_key};
 use crate::{
-    DocumentType, DocumentTypes, EntryKind, Error, NameCollisions, NameProblem, NoteHeader,
-    Properties, Result, Settings, Storage, Value, VaultPath,
+    DocumentType, DocumentTypes, EntryKind, Error, HeaderFormat, NameCollisions, NameProblem,
+    NoteHeader, Properties, Result, Settings, Storage, Value, VaultPath,
 };
 
 /// A note created under a parent by [`Vault::create_child_note`].
@@ -32,8 +39,8 @@ pub struct LinkRewrite {
     /// The note holding the link, at its path after the operation.
     pub note: VaultPath,
     /// The byte range of the target inside the note's text, as
-    /// `extract_links` reports it: inside the string literal, after
-    /// `rocky:`.
+    /// `extract_links` reports it: the whole string literal inside the
+    /// quotes.
     pub range: Range<usize>,
     /// The link's target as written now, unescaped.
     pub old_target: String,
@@ -50,6 +57,9 @@ pub struct LinkRewrite {
 pub struct Vault<S> {
     storage: S,
     settings: Settings,
+    /// Whether `.rocky/settings.json` exists: false until a vault's settings
+    /// are first written (a profile is offered then, issue #106).
+    has_settings: bool,
     ignore: IgnoreRules,
     /// How paths map to document types and new notes get their extension.
     types: DocumentTypes,
@@ -78,6 +88,10 @@ pub struct Vault<S> {
     /// edit from no change even when the file's size does not change. Images
     /// and other non-note files are dependencies too (issue #68).
     fingerprints: BTreeMap<VaultPath, u64>,
+    /// The text plugins extracted from their files for search, by content
+    /// (issue #94). Kept in `.rocky/search-text.json`; empty unless a plugin
+    /// opted in.
+    search_text: SearchText,
 }
 
 impl<S: Storage> Vault<S> {
@@ -91,15 +105,18 @@ impl<S: Storage> Vault<S> {
     /// Opens a vault with a custom document-type lookup. Production uses
     /// [`Vault::open`], whose lookup contains Typst only; custom lookups let
     /// tests and future document types exercise the same vault rules.
-    pub async fn open_with_document_types(storage: S, types: DocumentTypes) -> Result<Self> {
-        let settings = match storage.read(&settings_path()?).await? {
-            Some(bytes) => Settings::from_json(&bytes),
-            None => Settings::default(),
+    pub async fn open_with_document_types(storage: S, mut types: DocumentTypes) -> Result<Self> {
+        let (settings, has_settings) = match storage.read(&settings_path()?).await? {
+            Some(bytes) => (Settings::from_json(&bytes), true),
+            None => (Settings::default(), false),
         };
+        apply_plugin_types(&mut types, &settings);
+        let search_text = SearchText::load(&storage).await?;
         let mut vault = Self {
             storage,
             ignore: IgnoreRules::new(&settings.ignore),
             settings,
+            has_settings,
             types,
             entries: BTreeMap::new(),
             file_types: BTreeMap::new(),
@@ -108,6 +125,7 @@ impl<S: Storage> Vault<S> {
             headings: BTreeMap::new(),
             dependencies: BTreeMap::new(),
             fingerprints: BTreeMap::new(),
+            search_text,
         };
         vault.scan(VaultPath::ROOT).await?;
         Ok(vault)
@@ -123,9 +141,49 @@ impl<S: Storage> Vault<S> {
         &self.settings
     }
 
+    /// Whether the vault has saved settings (`.rocky/settings.json`). A vault
+    /// without them is being opened for the first time, so the app offers a
+    /// profile (issue #106); the defaults apply meanwhile.
+    pub fn has_settings(&self) -> bool {
+        self.has_settings
+    }
+
+    /// The window layout saved in `.rocky/layout.json` (issue #87), as the
+    /// text it was written with; `None` for a vault that has none yet. The
+    /// core never reads it: the app owns its shape.
+    pub async fn read_layout(&self) -> Result<Option<String>> {
+        crate::layout::read(&self.storage).await
+    }
+
+    /// Saves `text` as the window layout in `.rocky/layout.json`, leaving
+    /// the workspace settings alone.
+    pub async fn write_layout(&self, text: &str) -> Result<()> {
+        crate::layout::write(&self.storage, text).await
+    }
+
     /// The CSS files in `.rocky/snippets/`, sorted by name (issue #72).
     pub async fn list_snippets(&self) -> Result<Vec<crate::Snippet>> {
         crate::snippets::list(&self.storage).await
+    }
+
+    /// The folders in `.rocky/plugins/`, sorted by name (issue #91): empty
+    /// until the vault allows third-party plugins.
+    pub async fn list_plugins(&self) -> Result<Vec<crate::PluginFolder>> {
+        if !self.settings.allow_third_party_plugins {
+            return Ok(Vec::new());
+        }
+        crate::plugins::list(&self.storage).await
+    }
+
+    /// The text of the file at `path` inside the folder of third-party plugin
+    /// `id` (issue #91); `None` when there is none, and always `None` until the
+    /// vault allows third-party plugins. Fails with `InvalidPath` when `id` or
+    /// `path` would leave the plugin's folder.
+    pub async fn read_plugin_file(&self, id: &str, path: &str) -> Result<Option<String>> {
+        if !self.settings.allow_third_party_plugins {
+            return Ok(None);
+        }
+        crate::plugins::read_file(&self.storage, id, path).await
     }
 
     /// Saves `settings` as the workspace settings in `.rocky/settings.json`
@@ -134,12 +192,19 @@ impl<S: Storage> Vault<S> {
         self.storage
             .write(&settings_path()?, &settings.to_json())
             .await?;
-        let rescan = settings.ignore != self.settings.ignore;
+        let rescan = settings.ignore != self.settings.ignore
+            || markdown_enabled(&settings) != markdown_enabled(&self.settings);
         self.settings = settings;
+        self.has_settings = true;
+        apply_plugin_types(&mut self.types, &self.settings);
         if rescan {
             self.ignore = IgnoreRules::new(&self.settings.ignore);
             self.entries.clear();
             self.file_types.clear();
+            self.aliases.clear();
+            self.parents.clear();
+            self.headings.clear();
+            self.dependencies.clear();
             self.fingerprints.clear();
             self.scan(VaultPath::ROOT).await?;
         }
@@ -206,7 +271,7 @@ impl<S: Storage> Vault<S> {
                         folders.push(path.clone());
                         NodeKind::Folder
                     }
-                    EntryKind::File if document_type.is_some() => NodeKind::Note,
+                    EntryKind::File if self.types.is_note(&path) => NodeKind::Note,
                     EntryKind::File => NodeKind::File,
                 };
                 if entry.kind == EntryKind::File
@@ -271,11 +336,77 @@ impl<S: Storage> Vault<S> {
         self.storage.read(path).await
     }
 
+    /// Saves `bytes` as the file at `path` (issue #92): any indexed file, such
+    /// as the code and text files the Code plugin edits. A note goes through
+    /// [`Vault::write_note`] so the index follows its text, and so must be
+    /// UTF-8. `NotFound` for a path that is not an indexed file: a folder, a
+    /// missing path, or one the vault ignores (`.rocky/` included). It never
+    /// creates files.
+    pub async fn write_file(&mut self, path: &VaultPath, bytes: &[u8]) -> Result<()> {
+        match self.entries.get(path) {
+            Some(NodeKind::Note) => {
+                let text = std::str::from_utf8(bytes)
+                    .map_err(|_| Error::Storage(format!("\"{path}\" is not UTF-8 text")))?;
+                self.write_note(path, text).await
+            }
+            Some(NodeKind::File) => {
+                self.storage.write(path, bytes).await?;
+                self.fingerprints.insert(path.clone(), content_hash(bytes));
+                Ok(())
+            }
+            _ => Err(Error::NotFound(path.clone())),
+        }
+    }
+
+    /// Creates the file `name` (with its extension) in `folder`, holding
+    /// `bytes`, and returns its path: how a plugin makes a file of its own
+    /// kind, such as a drawing. Checks like [`Vault::create_note`] (`NotFound`
+    /// for a folder the tree lacks, `InvalidName`, `AlreadyExists`), but a name
+    /// whose document type is a note type is refused: notes go through
+    /// [`Vault::create_note`], which keeps the note index.
+    pub async fn create_file(
+        &mut self,
+        folder: &VaultPath,
+        name: &str,
+        bytes: &[u8],
+    ) -> Result<VaultPath> {
+        let path = self.new_child(folder, name, "").await?;
+        if self.types.is_note(&path) {
+            return Err(Error::Storage(format!(
+                "\"{path}\" is a note: create it with create_note"
+            )));
+        }
+        self.storage.write(&path, bytes).await?;
+        self.entries.insert(path.clone(), NodeKind::File);
+        self.file_types
+            .insert(path.clone(), self.types.document_type(&path).cloned());
+        self.fingerprints.insert(path.clone(), content_hash(bytes));
+        Ok(path)
+    }
+
     /// Creates an empty note named `name` (a note name, without its document
-    /// type's extension) in `folder`, and returns its path.
+    /// type's extension) in `folder`, of the vault's default note type
+    /// (`defaultNoteType`, Typst while that type's plugin is off), and
+    /// returns its path.
     pub async fn create_note(&mut self, folder: &VaultPath, name: &str) -> Result<VaultPath> {
-        let extension = self.types.default_extension().to_owned();
         let document_type = self.types.default_note_type().clone();
+        self.create_note_of(folder, name, &document_type).await
+    }
+
+    /// Like [`Vault::create_note`], but of `document_type`, whatever the
+    /// default is. `UnknownNoteType` when the vault has no such note type on.
+    pub async fn create_note_of(
+        &mut self,
+        folder: &VaultPath,
+        name: &str,
+        document_type: &DocumentType,
+    ) -> Result<VaultPath> {
+        let extension = self
+            .types
+            .extension_of(document_type)
+            .ok_or_else(|| Error::UnknownNoteType(document_type.to_string()))?
+            .to_owned();
+        let document_type = document_type.clone();
         let path = self.new_child(folder, name, &extension).await?;
         self.check_unique(name, None)?;
         self.storage.write(&path, b"").await?;
@@ -354,11 +485,9 @@ impl<S: Storage> Vault<S> {
         Ok(path)
     }
 
-    /// Renames the note or folder at `path` to `name`, and returns its new
-    /// path. A note's name is its filename without `.typ`, so renaming a
-    /// note renames its file. A folder and its folder note (ADR-0022) are
-    /// renamed together, whichever of the two is renamed. Other files are
-    /// not renamed here.
+    /// Renames a note, folder, or Internet Shortcut, returning its new path.
+    /// Notes and shortcuts take a name without their extension. A folder and
+    /// its folder note (ADR-0022) are renamed together.
     pub async fn rename(&mut self, path: &VaultPath, name: &str) -> Result<VaultPath> {
         let moves = self.rename_moves(path, name).await?;
         let kind = self.entries.get(path).copied();
@@ -384,10 +513,26 @@ impl<S: Storage> Vault<S> {
         name: &str,
     ) -> Result<Vec<(VaultPath, VaultPath)>> {
         let kind = match self.entries.get(path) {
-            Some(NodeKind::File) => return Err(Error::NotANote(path.clone())),
             Some(kind) => *kind,
             None => return Err(Error::NotFound(path.clone())),
         };
+        if kind == NodeKind::File {
+            let Some((stem, extension)) = path.name().rsplit_once('.') else {
+                return Err(Error::NotANote(path.clone()));
+            };
+            if !extension.eq_ignore_ascii_case("url") {
+                return Err(Error::NotANote(path.clone()));
+            }
+            check_name(name)?;
+            if stem == name {
+                return Ok(Vec::new());
+            }
+            let parent = path.parent().unwrap_or(VaultPath::ROOT);
+            let target = self
+                .new_child(&parent, name, &format!(".{extension}"))
+                .await?;
+            return Ok(vec![(path.clone(), target)]);
+        }
         check_name(name)?;
         let folder = match kind {
             NodeKind::Folder => Some(path.clone()),
@@ -545,7 +690,7 @@ impl<S: Storage> Vault<S> {
         let mut rewrites = Vec::new();
         for source in sources {
             let text = self.read_note(&source).await?;
-            for link in extract_links(&text) {
+            for link in self.links_in(&source, &text) {
                 let Resolution::Resolved(old) = self.resolve_link(&source, &link.target).resolution
                 else {
                     continue;
@@ -558,7 +703,7 @@ impl<S: Storage> Vault<S> {
                 ) {
                     continue;
                 }
-                let mut new_target = after.link_target(&source_after, &old_after);
+                let mut new_target = after.link_target_as(&source_after, &old_after, link.syntax);
                 if let Some(fragment) = link.target.split_once('#').map(|(_, f)| f) {
                     new_target.push('#');
                     new_target.push_str(fragment);
@@ -581,6 +726,7 @@ impl<S: Storage> Vault<S> {
         Vault {
             storage: (),
             settings: self.settings.clone(),
+            has_settings: self.has_settings,
             ignore: IgnoreRules::new(&self.settings.ignore),
             types: self.types.clone(),
             entries: self
@@ -623,6 +769,7 @@ impl<S: Storage> Vault<S> {
                 })
                 .collect(),
             fingerprints: BTreeMap::new(),
+            search_text: SearchText::default(),
         }
     }
 
@@ -643,13 +790,35 @@ impl<S: Storage> Vault<S> {
             let mut text = self.read_note(&note).await?;
             let mut sorted: Vec<&LinkRewrite> = rewrites;
             sorted.sort_by_key(|rewrite| rewrite.range.start);
+            sorted.dedup_by(|a, b| {
+                a.range == b.range && a.old_target == b.old_target && a.new_target == b.new_target
+            });
             for rewrite in sorted.into_iter().rev() {
-                let old = escape_target(&rewrite.old_target);
-                if text
-                    .get(rewrite.range.clone())
-                    .is_some_and(|found| found == old.as_str())
-                {
-                    text.replace_range(rewrite.range.clone(), &escape_target(&rewrite.new_target));
+                let Some(found) = text.get(rewrite.range.clone()) else {
+                    continue;
+                };
+                // How the target is written depends on the link: a Typst
+                // string, a Markdown destination or a wikilink (ADR-0031).
+                let syntax = self.written_syntax(&note, &text, rewrite.range.start);
+                let (old, new) = match syntax {
+                    LinkSyntax::Typst => (
+                        escape_target(&rewrite.old_target),
+                        escape_target(&rewrite.new_target),
+                    ),
+                    LinkSyntax::Markdown => (
+                        rewrite.old_target.clone(),
+                        percent_encode(&rewrite.new_target),
+                    ),
+                    LinkSyntax::Wikilink => {
+                        (rewrite.old_target.clone(), rewrite.new_target.clone())
+                    }
+                };
+                let current = match syntax {
+                    LinkSyntax::Markdown => percent_decode(found),
+                    _ => found.to_owned(),
+                };
+                if current == old {
+                    text.replace_range(rewrite.range.clone(), &new);
                 }
             }
             self.write_note(&note, &text).await?;
@@ -767,7 +936,7 @@ impl<S: Storage> Vault<S> {
                 }
                 Some(EntryKind::File) => {
                     let document_type = self.types.document_type(&original).cloned();
-                    let kind = if document_type.is_some() {
+                    let kind = if self.types.is_note(&original) {
                         NodeKind::Note
                     } else {
                         NodeKind::File
@@ -845,7 +1014,7 @@ impl<S: Storage> Vault<S> {
     /// folders) when it does not exist yet.
     pub async fn write_note(&mut self, path: &VaultPath, text: &str) -> Result<()> {
         let document_type = self.types.document_type(path).cloned();
-        if document_type.is_none() || self.ignore.is_ignored(path) {
+        if !self.types.is_note(path) || self.ignore.is_ignored(path) {
             return Err(Error::NotANote(path.clone()));
         }
         if let Some(NodeKind::Folder) = self.entries.get(path) {
@@ -870,7 +1039,7 @@ impl<S: Storage> Vault<S> {
 
     /// Records the aliases in `text`, the note at `path`.
     fn index_aliases(&mut self, path: &VaultPath, text: &str) {
-        let header = NoteHeader::parse(text);
+        let header = NoteHeader::parse_as(text, self.header_format(path));
         let aliases: Vec<String> = header
             .properties()
             .aliases()
@@ -886,7 +1055,7 @@ impl<S: Storage> Vault<S> {
 
     /// Records the raw clone parents in `text`, the note at `path`.
     fn index_parents(&mut self, path: &VaultPath, text: &str) {
-        let parents: Vec<String> = NoteHeader::parse(text)
+        let parents: Vec<String> = NoteHeader::parse_as(text, self.header_format(path))
             .properties()
             .parents()
             .into_iter()
@@ -902,7 +1071,11 @@ impl<S: Storage> Vault<S> {
     /// Records the headings in `text`, the note at `path`, so a link's
     /// `#heading` fragment can be matched against them (issue #63).
     fn index_headings(&mut self, path: &VaultPath, text: &str) {
-        let headings = extract_headings(text);
+        let headings = if self.is_markdown(path) {
+            extract_markdown_headings(text)
+        } else {
+            extract_headings(text)
+        };
         if headings.is_empty() {
             self.headings.remove(path);
         } else {
@@ -914,6 +1087,12 @@ impl<S: Storage> Vault<S> {
     /// `#import`, `#include` and `image()` calls point at, resolved against
     /// the vault (ADR-0024, issue #68). Notes without any are left out.
     fn index_dependencies(&mut self, path: &VaultPath, text: &str) {
+        // Markdown has no imports: its notes never have dependencies
+        // (ADR-0031).
+        if self.is_markdown(path) {
+            self.dependencies.remove(path);
+            return;
+        }
         let mut deps: Vec<VaultPath> = extract_dependencies(text)
             .iter()
             .filter_map(|dep| resolve_dependency(path, dep))
@@ -977,7 +1156,10 @@ impl<S: Storage> Vault<S> {
     /// The header of the note at `path`: its properties, and why they could
     /// not be read in full when they could not (the note still renders).
     pub async fn read_properties(&self, path: &VaultPath) -> Result<NoteHeader> {
-        Ok(NoteHeader::parse(&self.read_note(path).await?))
+        Ok(NoteHeader::parse_as(
+            &self.read_note(path).await?,
+            self.header_format(path),
+        ))
     }
 
     /// Replaces the properties of the note at `path`, keeping the rest of
@@ -988,7 +1170,7 @@ impl<S: Storage> Vault<S> {
         properties: &Properties,
     ) -> Result<()> {
         let text = self.read_note(path).await?;
-        let text = properties.write_to(&text)?;
+        let text = properties.write_as(&text, self.header_format(path))?;
         self.write_note(path, &text).await
     }
 
@@ -1002,7 +1184,8 @@ impl<S: Storage> Vault<S> {
             return Err(Error::NotFound(path.clone()));
         }
         let text = self.read_note(path).await?;
-        let mut properties = NoteHeader::parse(&text).into_properties();
+        let mut properties =
+            NoteHeader::parse_as(&text, self.header_format(path)).into_properties();
         let is_position = |target: &str| {
             self.resolve_parent(path, target).as_ref() == Some(parent)
                 && parent != path
@@ -1041,9 +1224,9 @@ impl<S: Storage> Vault<S> {
         self.write_properties(path, &properties).await
     }
 
-    /// The `rocky:` links in the note at `path`, in source order.
+    /// The vault links in the note at `path`, in source order.
     pub async fn links(&self, path: &VaultPath) -> Result<Vec<Link>> {
-        Ok(extract_links(&self.read_note(path).await?))
+        Ok(self.links_in(path, &self.read_note(path).await?))
     }
 
     /// Searches every indexed note's content for `query`, case-insensitively
@@ -1072,11 +1255,92 @@ impl<S: Storage> Vault<S> {
                 });
             }
         }
+        // Files whose plugin offered their text (issue #94), among the notes.
+        for (path, document_type) in &self.file_types {
+            let Some(document_type) = document_type else {
+                continue;
+            };
+            let Some(pages) = self
+                .fingerprints
+                .get(path)
+                .and_then(|hash| self.search_text.pages(document_type.as_str(), *hash))
+            else {
+                continue;
+            };
+            let matches = search_pages(pages, &query);
+            if !matches.is_empty() {
+                results.push(SearchResult {
+                    path: path.clone(),
+                    matches,
+                });
+            }
+        }
+        results.sort_by(|a, b| a.path.cmp(&b.path));
         Ok(results)
     }
 
+    /// The indexed files of `document_type` whose text a plugin has yet to
+    /// extract for search, or whose file changed since (issue #94): what the
+    /// plugin has to read next. Empty while the plugin never offers text.
+    pub fn pending_text(&self, document_type: &str) -> Vec<VaultPath> {
+        self.file_types
+            .iter()
+            .filter(|(_, found)| found.as_ref().is_some_and(|t| t.as_str() == document_type))
+            .filter(|(path, _)| {
+                self.fingerprints
+                    .get(*path)
+                    .is_some_and(|hash| self.search_text.pages(document_type, *hash).is_none())
+            })
+            .map(|(path, _)| path.clone())
+            .collect()
+    }
+
+    /// Keeps `pages` — the text of the file at `path`, one entry per page — in
+    /// the index, so search finds the file by it (issue #94). The text stays
+    /// valid while the file's content does. `NotFound` for a path that is not
+    /// an indexed non-note file: notes are searched as they are, and a file
+    /// without a document type has no plugin to extract from it.
+    pub async fn set_text(&mut self, path: &VaultPath, pages: Vec<String>) -> Result<()> {
+        let document_type = match (self.entries.get(path), self.file_types.get(path)) {
+            (Some(NodeKind::File), Some(Some(document_type))) => document_type.clone(),
+            _ => return Err(Error::NotFound(path.clone())),
+        };
+        let hash = *self
+            .fingerprints
+            .get(path)
+            .ok_or_else(|| Error::NotFound(path.clone()))?;
+        self.search_text.set(document_type.as_str(), hash, pages);
+        self.save_search_text().await
+    }
+
+    /// Drops everything extracted for `document_type`, as its plugin turns
+    /// the text off (issue #94): nothing of it stays in the index or on disk.
+    pub async fn clear_text(&mut self, document_type: &str) -> Result<()> {
+        if self.search_text.clear(document_type) {
+            self.save_search_text().await?;
+        }
+        Ok(())
+    }
+
+    /// Writes the extracted text, without the text of files that changed or
+    /// are gone since.
+    async fn save_search_text(&mut self) -> Result<()> {
+        let live: BTreeSet<(String, String)> = self
+            .file_types
+            .iter()
+            .filter_map(|(path, document_type)| {
+                let hash = self.fingerprints.get(path)?;
+                Some((document_type.as_ref()?.to_string(), hash_key(*hash)))
+            })
+            .collect();
+        self.search_text.retain(|document_type, hash| {
+            live.contains(&(document_type.to_owned(), hash.to_owned()))
+        });
+        self.search_text.save(&self.storage).await
+    }
+
     /// The notes that link to the note at `path`, each by its path and sorted
-    /// (issue #65): every note whose text carries a `rocky:` link that
+    /// (issue #65): every note whose text carries a link that
     /// resolves to `path` (ADR-0021), however the target is written — a name,
     /// a path, or one with a `#heading` fragment. A link that resolves to
     /// several notes or to nothing points at none of them, a note that links
@@ -1093,7 +1357,7 @@ impl<S: Storage> Vault<S> {
         sources.sort();
         let mut backlinks = Vec::new();
         for source in sources {
-            let links = extract_links(&self.read_note(&source).await?);
+            let links = self.links_in(&source, &self.read_note(&source).await?);
             if links.iter().any(|link| {
                 matches!(
                     self.resolve_link(&source, &link.target).resolution,
@@ -1120,6 +1384,44 @@ impl<S: Storage> Vault<S> {
 /// "after" index [`Vault::rewrites_for`] builds to preview a rename's or
 /// move's effect on links (issue #67).
 impl<S> Vault<S> {
+    /// How the link whose target starts at byte `at` of `text`, in the note at
+    /// `path`, is written.
+    fn written_syntax(&self, path: &VaultPath, text: &str, at: usize) -> LinkSyntax {
+        if !self.is_markdown(path) {
+            LinkSyntax::Typst
+        } else if text[..at].ends_with("[[") {
+            LinkSyntax::Wikilink
+        } else {
+            LinkSyntax::Markdown
+        }
+    }
+
+    /// Whether the note at `path` is a Markdown note (ADR-0031).
+    fn is_markdown(&self, path: &VaultPath) -> bool {
+        self.types.document_type(path) == Some(&DocumentType::markdown())
+    }
+
+    /// The vault links in `text`, the note at `path`: Typst `#link` calls in a
+    /// Typst note, Markdown links and wikilinks in a Markdown note.
+    fn links_in(&self, path: &VaultPath, text: &str) -> Vec<Link> {
+        if self.is_markdown(path) {
+            extract_markdown_links(text)
+        } else {
+            extract_links(text)
+        }
+    }
+
+    /// Where the note at `path` keeps its properties: Markdown notes in
+    /// frontmatter, every other note in a Typst comment header.
+    fn header_format(&self, path: &VaultPath) -> HeaderFormat {
+        match self.types.document_type(path) {
+            Some(document_type) if *document_type == DocumentType::markdown() => {
+                HeaderFormat::Markdown
+            }
+            _ => HeaderFormat::Typst,
+        }
+    }
+
     /// The resolved clone edges in the current index: each extra parent to
     /// the notes that declared it. A note's physical parent is not an extra
     /// position, nor is the note itself. Missing and ambiguous targets add
@@ -1204,7 +1506,7 @@ impl<S> Vault<S> {
             Some(NodeKind::Folder | NodeKind::Note) => vec![path.clone()],
             _ => Vec::new(),
         };
-        if self.types.document_type(path).is_none() {
+        if !self.types.is_note(path) {
             for extension in self.types.note_extensions() {
                 if let Ok(note) = VaultPath::new(&format!("{path}{extension}"))
                     && self.entries.get(&note) == Some(&NodeKind::Note)
@@ -1218,8 +1520,8 @@ impl<S> Vault<S> {
     }
 
     /// What the link `target`, written in the note at `from`, points at
-    /// (ADR-0021). The target is the text after `rocky:`, in one of four
-    /// forms:
+    /// (ADR-0021, ADR-0030). The target is the destination string, in one of
+    /// four forms:
     ///
     /// - a bare note name (`Ideas`), matching note names and aliases, and
     ///   the names of other files (`report.pdf`);
@@ -1252,7 +1554,11 @@ impl<S> Vault<S> {
         let heading = heading.and_then(|fragment| match &resolution {
             Resolution::Resolved(note) => {
                 let headings: &[Heading] = self.headings.get(note).map_or(&[], Vec::as_slice);
-                match_heading(headings, fragment).cloned()
+                if self.is_markdown(note) {
+                    match_markdown_heading(headings, fragment).cloned()
+                } else {
+                    match_heading(headings, fragment).cloned()
+                }
             }
             _ => None,
         });
@@ -1342,35 +1648,112 @@ impl<S> Vault<S> {
     /// relative to `from` (`../Work/Ideas.typ`). An optional `#heading`
     /// follows the target; this is the target without one.
     pub fn link_target(&self, from: &VaultPath, path: &VaultPath) -> String {
-        match self.settings.link_target {
-            LinkTargetStyle::Shortest => self.shortest_target(path),
+        self.link_target_as(from, path, self.link_syntax(from))
+    }
+
+    /// The syntax a new link written in the note at `from` takes: Typst's
+    /// `#link` in a Typst note, and in a Markdown note the workspace's choice
+    /// of wikilink or Markdown link (ADR-0031).
+    pub fn link_syntax(&self, from: &VaultPath) -> LinkSyntax {
+        if !self.is_markdown(from) {
+            return LinkSyntax::Typst;
+        }
+        match self.settings.markdown_links {
+            MarkdownLinks::Wikilink => LinkSyntax::Wikilink,
+            MarkdownLinks::Markdown => LinkSyntax::Markdown,
+        }
+    }
+
+    /// [`link_target`](Self::link_target) for a link written in `syntax`.
+    /// A Markdown link names the target's own extension (`Ideas.md`,
+    /// `Paper.typ`); a wikilink leaves out `.md` and keeps any other.
+    fn link_target_as(&self, from: &VaultPath, path: &VaultPath, syntax: LinkSyntax) -> String {
+        let target = match self.settings.link_target {
+            LinkTargetStyle::Shortest => self.shortest_target(path, syntax),
             LinkTargetStyle::VaultRoot => format!("/{}", path),
             LinkTargetStyle::Relative => relative_target(from, path),
+        };
+        match syntax {
+            LinkSyntax::Wikilink => self.without_md(from, path, target),
+            _ => target,
+        }
+    }
+
+    /// `target` without a trailing `.md`, when what is left still resolves
+    /// to `path` from `from`: a wikilink leaves the extension out (ADR-0031).
+    fn without_md(&self, from: &VaultPath, path: &VaultPath, target: String) -> String {
+        match target.strip_suffix(".md") {
+            Some(bare)
+                if self.is_markdown(path)
+                    && matches!(
+                        self.resolve_link(from, bare).resolution,
+                        Resolution::Resolved(found) if found == *path
+                    ) =>
+            {
+                bare.to_owned()
+            }
+            _ => target,
         }
     }
 
     /// The shortest target for `path`: the first suffix of its path that
     /// resolves to exactly this file. A note's suffix drops its document
-    /// type's extension (`Work/Ideas`, not `Work/Ideas.typ`).
-    fn shortest_target(&self, path: &VaultPath) -> String {
+    /// type's extension (`Work/Ideas`, not `Work/Ideas.typ`), except in a
+    /// Markdown link or a wikilink to a note that is not Markdown, which keep
+    /// it (ADR-0031).
+    fn shortest_target(&self, path: &VaultPath, syntax: LinkSyntax) -> String {
+        let keeps_extension = match syntax {
+            LinkSyntax::Typst => false,
+            LinkSyntax::Markdown => true,
+            LinkSyntax::Wikilink => !self.is_markdown(path),
+        };
         let segments: Vec<&str> = path.segments().collect();
         for start in 0..segments.len() {
             let suffix = segments[start..].join("/");
             let bare = self.types.note_stem(&suffix).unwrap_or(suffix.as_str());
             // The bare name first (a note's shortest form), then the suffix
             // as it is on disk (a file's name).
-            for candidate in [bare, suffix.as_str()] {
+            let candidates: &[&str] = if keeps_extension {
+                &[suffix.as_str()]
+            } else {
+                &[bare, suffix.as_str()]
+            };
+            for candidate in candidates {
                 if matches!(
                     self.by_name_or_path(candidate),
                     Resolution::Resolved(found) if found == *path
                 ) {
-                    return candidate.to_owned();
+                    return (*candidate).to_owned();
                 }
             }
         }
         // The file's own name always resolves to itself; this is never
         // reached, but a target is better than a panic.
         path.as_str().to_owned()
+    }
+}
+
+/// Whether the vault's settings turn the Markdown plugin on (ADR-0031).
+fn markdown_enabled(settings: &Settings) -> bool {
+    settings.enabled_plugins.iter().any(|id| id == "markdown")
+}
+
+/// Registers the note types of the plugins the settings turn on: Markdown
+/// notes are notes only while their plugin is on (ADR-0029, ADR-0031).
+fn apply_plugin_types(types: &mut DocumentTypes, settings: &Settings) {
+    // The default note type is the first one and is never unregistered:
+    // Markdown gives the place back to Typst before it can leave, and the
+    // vault's own choice is applied last.
+    if *types.default_note_type() == DocumentType::markdown() {
+        types.set_default_note_type(&DocumentType::typst());
+    }
+    if markdown_enabled(settings) {
+        types.register_note_type(DocumentType::markdown(), ".md");
+    } else {
+        types.unregister_note_type(&DocumentType::markdown());
+    }
+    if settings.default_note_type != DocumentType::typst() {
+        types.set_default_note_type(&settings.default_note_type);
     }
 }
 

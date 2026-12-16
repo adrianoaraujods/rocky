@@ -1,0 +1,72 @@
+@import "codemirror-obsidian-md/styles.css" layer(rocky-markdown);
+
+.rocky-markdown-preview.cm-editor > .cm-scroller {
+  font-family: var(--font-sans, sans-serif);
+  font-size: 1rem;
+}
+
+.rocky-markdown-preview .rocky-link {
+  border: 1px solid var(--border);
+  border-radius: 0.35em;
+  background: var(--muted);
+  color: var(--foreground);
+  padding-inline: 0.3em;
+  cursor: pointer;
+  text-decoration: none;
+}
+
+.rocky-markdown-preview .rocky-link:hover {
+  background: var(--accent);
+  text-decoration: underline;
+}
+
+.rocky-markdown-preview .rocky-link[data-link-state="missing"] {
+  color: var(--destructive);
+  border-style: dashed;
+}
+
+.rocky-markdown-preview .rocky-link[data-link-state="ambiguous"] {
+  color: var(--muted-foreground);
+  text-decoration: underline dotted;
+}
+
+.rocky-markdown-preview .rocky-markdown-embed {
+  display: inline-block;
+  max-width: 100%;
+}
+
+.rocky-markdown-preview
+  .rocky-markdown-embed:has(img, .rocky-embedded-note, .rocky-embedded-text) {
+  display: block;
+}
+
+.rocky-markdown-preview .rocky-link:has(img) {
+  display: inline-block;
+  max-width: 100%;
+  padding: 0;
+}
+
+.rocky-markdown-preview .rocky-markdown-embed img {
+  max-width: 100%;
+  object-fit: contain;
+}
+
+.rocky-embedded-note {
+  display: block;
+  border-inline-start: 2px solid var(--border);
+  margin: 0.35em 0;
+  padding-inline-start: 0.5em;
+}
+
+.rocky-display-math {
+  display: block;
+  overflow-x: auto;
+}
+
+.rocky-embedded-text {
+  display: block;
+  padding: 0.35em 0.5em;
+  white-space: pre-wrap;
+  font-family: var(--font-mono, monospace);
+  background: var(--muted);
+}

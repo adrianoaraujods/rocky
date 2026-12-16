@@ -1,6 +1,10 @@
 import type { Page } from "@playwright/test"
 
-import { openBrowserVault, sidebar } from "./browser-vault.ts"
+import {
+  dismissProfileDialog,
+  openBrowserVault,
+  sidebar,
+} from "./browser-vault.ts"
 import { expect, test } from "./fixtures.ts"
 
 // The first compile loads the engine's WASM and fonts in a worker.
@@ -116,6 +120,10 @@ test.describe("in Chromium", () => {
       page.getByRole("button", { name: "Open browser vault" }),
     ).toBeVisible()
     await page.getByRole("button", { name: "Open folder…" }).click()
+    await expect(
+      page.getByRole("dialog", { name: "Choose a profile" }),
+    ).toBeVisible()
+    await dismissProfileDialog(page)
 
     await expect(page.getByRole("heading", { name: "Notes" })).toBeVisible()
     await editNote(page, "Ideas", "Edited on disk.")
@@ -137,10 +145,15 @@ test.describe("in Chromium", () => {
     await pickFolderWithoutDialog(page, "Notes")
     await page.goto("/")
     await page.getByRole("button", { name: "Open folder…" }).click()
+    await expect(
+      page.getByRole("dialog", { name: "Choose a profile" }),
+    ).toBeVisible()
+    await dismissProfileDialog(page)
     await expect(page.getByRole("heading", { name: "Notes" })).toBeVisible()
 
     await page.reload()
     await page.getByRole("button", { name: "Open folder…" }).click()
+    await dismissProfileDialog(page)
     await expect(page.getByRole("heading", { name: "Notes" })).toBeVisible()
     await page.reload()
 
@@ -154,6 +167,10 @@ test.describe("in Chromium", () => {
     await page.goto("/")
     await seedFolder(page, "Notes", { "Ideas.typ": "= Ideas\n" })
     await page.getByRole("button", { name: "Open folder…" }).click()
+    await expect(
+      page.getByRole("dialog", { name: "Choose a profile" }),
+    ).toBeVisible()
+    await dismissProfileDialog(page)
     await expect(page.getByRole("heading", { name: "Notes" })).toBeVisible()
 
     // Access refused: the vault stays closed and the user is told why.

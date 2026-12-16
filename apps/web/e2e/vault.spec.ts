@@ -1,5 +1,6 @@
 import type { Locator, Page } from "@playwright/test"
 
+import { dismissProfileDialog } from "./browser-vault.ts"
 import { expect, test } from "./fixtures.ts"
 
 // The first compile loads the engine's WASM and fonts in a worker.
@@ -34,6 +35,7 @@ function sidebar(page: Page): Locator {
 
 async function openBrowserVault(page: Page): Promise<void> {
   await page.getByRole("button", { name: "Open browser vault" }).click()
+  await dismissProfileDialog(page)
   await expect(sidebar(page).getByRole("list").first()).toBeVisible()
 }
 
@@ -53,7 +55,7 @@ test("open a browser vault, edit a note, and find the edit after a reload", asyn
   await seedBrowserVault(page, {
     "Ideas.typ": "= Ideas\n",
     "Projects/Rocky.typ": "= Rocky\n\nNotes about Rocky.\n",
-    "Projects/plan.pdf": "%PDF-1.7",
+    "Projects/plan.docx": "%PDF-1.7",
     "drafts/Secret.typ": "= Secret\n",
     ".rocky/settings.json": '{ "ignore": ["drafts"] }',
   })
@@ -70,7 +72,7 @@ test("open a browser vault, edit a note, and find the edit after a reload", asyn
   await expect(
     tree.getByRole("button", { name: "Rocky", exact: true }),
   ).toBeVisible()
-  await expect(tree.getByText("plan.pdf")).toHaveCount(0)
+  await expect(tree.getByText("plan.docx")).toHaveCount(0)
   await expect(tree.getByText("drafts")).toHaveCount(0)
   await expect(tree.getByText(".rocky")).toHaveCount(0)
 

@@ -128,12 +128,13 @@ fn style_prelude(
     )
 }
 
-/// Rocky: whether the `link` element `it` is a `rocky:` link (ADR-0021).
-/// The prelude's `show link` rule draws these as link chips, which the
-/// editor finds by their `rocky:` href and marks resolved, missing or
-/// ambiguous. Outside the app (plain Typst, no prelude) they stay ordinary
-/// links.
-const ROCKY_LINK: &str = r#"(type(it.dest)==str and it.dest.starts-with("rocky:"))"#;
+/// Rocky: whether the `link` element `it` is a link into the vault
+/// (ADR-0021, scheme-less per ADR-0030): a string destination without a URL
+/// scheme. The prelude's `show link` rule draws these as link chips, which
+/// the editor finds by their href and marks resolved, missing or ambiguous.
+/// Outside the app (plain Typst, no prelude) they stay ordinary links.
+const ROCKY_LINK: &str =
+    r#"(type(it.dest)==str and it.dest.find(regex("^[a-zA-Z][a-zA-Z0-9+.-]*:"))==none)"#;
 
 /// Text metrics the paged renderer uses.
 const PAGED_TEXT_RULES: &str = r#"#set text(top-edge:"ascender",bottom-edge:"descender")

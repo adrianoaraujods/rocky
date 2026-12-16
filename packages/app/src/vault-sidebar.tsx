@@ -12,6 +12,7 @@ import {
   DownloadIcon,
   FileIcon,
   FilePlusIcon,
+  FileTypeIcon,
   FileTextIcon,
   FolderIcon,
   FolderPlusIcon,
@@ -24,11 +25,24 @@ import {
 } from "lucide-react"
 import { type ReactNode, useState, type RefObject } from "react"
 
+import { isInternetShortcut } from "./internet-shortcut.ts"
+import type { OpenedPluginFile } from "./layout.ts"
+import {
+  BUILT_IN_PLUGINS,
+  documentTypeAt,
+  type PluginManifest,
+  type PluginPlatform,
+  pluginEnabled,
+} from "./plugins.ts"
+import { ProfilePicker } from "./profile-picker.tsx"
+import type { InstalledPlugin } from "./third-party-plugins.ts"
 import { TrashView } from "./trash-view.tsx"
 import {
+  creatableNoteTypes,
   displayName,
   displayNameOf,
   type Draft,
+  type NoteType,
   noteName,
   useVaultSidebar,
 } from "./use-vault-sidebar.ts"
@@ -41,10 +55,13 @@ export type OpenedNote = { path: string; name: string; text: string }
 /** What the sidebar can be asked to do from outside, such as by the
  * empty main zone's shortcuts. */
 export type SidebarActions = {
-  /** Opens the new note's name field in the tree. */
-  newNote: () => void
+  /** Opens the new note's name field in the tree: for the note type with id
+   * `documentType`, or the vault's default (issue #98). */
+  newNote: (documentType?: string) => void
   /** Opens the new folder's name field in the tree. */
   newFolder: () => void
+  /** Reads the tree again, after a file was made outside it. */
+  refreshTree: () => Promise<void>
   /** Opens the workspace settings dialog. */
   showSettings: () => void
   /** Opens the Trash dialog. */
@@ -57,6 +74,22 @@ export type SidebarActions = {
 
 export type VaultSidebarProps = {
   client: Client
+  /** The already-open vault this tree joins, rather than showing a picker. */
+  initialVault?: VaultRef
+  /**
+   * This is the tool's permanent instance, which can switch the vault even
+   * when it joined an open one (a restored layout mounts it anew).
+   */
+  permanent?: boolean
+  /** Reports a vault opened through this tree's picker. */
+  onVaultOpen?: (
+    ref: VaultRef,
+    settings: WorkspaceSettings | undefined,
+  ) => Promise<void> | void
+  onVaultOpening?: (opening: boolean) => void
+  /** This instance's vault-relative root folder ("" is the whole vault). */
+  root?: string
+  onRootChange?: (root: string) => void
   /** Asks the user for a vault to open (see `VaultPicker`). */
   pickVault?: () => Promise<VaultRef | undefined>
   /** What the button that calls `pickVault` says. */
@@ -64,7 +97,14 @@ export type VaultSidebarProps = {
   /** Offers the browser vault next to `pickVault` (see `VaultPicker`). */
   offerBrowserVault?: boolean
   /** Opens a note, or closes the open one (undefined). */
-  onOpenNote: (note: OpenedNote | undefined) => void
+  onOpenNote: (note: OpenedNote | undefined) => void | Promise<void>
+  onOpenInternetShortcut?: (path: string) => Promise<void>
+  /** Opens a file through its enabled plugin's document-type contribution. */
+  onOpenPluginFile?: (
+    file: OpenedPluginFile,
+    pluginId: string,
+    documentType: string,
+  ) => void
   /**
    * Runs before a note or folder is renamed, so the open note's unsaved
    * edits reach its old path first.
@@ -92,13 +132,43 @@ export type VaultSidebarProps = {
   /** The open vault's settings were read or changed (the `[[` picker habit
    * and link targets reach the editor through them). */
   onSettingsChanged?: (settings: WorkspaceSettings) => void
+  /** The plugins that can run here; the built-in ones by default. */
+  plugins?: readonly PluginManifest[]
+  /**
+   * The plugins the workspace settings list, including those that cannot run
+   * here; `plugins` by default.
+   */
+  settingsPlugins?: readonly PluginManifest[]
+  /** The folders of the vault's `.rocky/plugins/`, for the plugins tab. */
+  installedPlugins?: readonly InstalledPlugin[]
+  /** Where Rocky runs, for the plugins tab. */
+  platform?: PluginPlatform
+}
+
+function folderAt(tree: TreeNode, path: string): TreeNode | undefined {
+  if (!path) return tree
+  if (tree.path === path && tree.kind === "folder") return tree
+  for (const child of tree.children) {
+    const found = folderAt(child, path)
+    if (found) return found
+  }
+  return undefined
 }
 
 /** The open vault's folder tree, or a way to open a vault. */
 export function VaultSidebar(props: VaultSidebarProps) {
-  const { client, pickVault, pickVaultLabel, offerBrowserVault } = props
+  const {
+    client,
+    pickVault,
+    pickVaultLabel,
+    offerBrowserVault,
+    root = "",
+    onRootChange,
+    plugins = BUILT_IN_PLUGINS,
+  } = props
   const {
     vault,
+    settings,
     error,
     setError,
     draft,
@@ -107,6 +177,8 @@ export function VaultSidebar(props: VaultSidebarProps) {
     setShowTrash,
     showSettings,
     setShowSettings,
+    offerProfile,
+    chooseProfile,
     dragging,
     setDragging,
     dropTarget,
@@ -133,14 +205,35 @@ export function VaultSidebar(props: VaultSidebarProps) {
           ? target.node.path
           : target.action === "child"
             ? `child:${target.parent}`
-            : target.action
+            : target.action === "note"
+              ? `note:${target.documentType?.id ?? ""}`
+              : target.action
       }
       label={fieldLabel(target)}
-      initial={target.action === "rename" ? displayName(target.node) : ""}
+      initial={
+        target.action === "rename"
+          ? target.node.kind === "file"
+            ? target.node.name.slice(0, -4)
+            : displayName(target.node)
+          : ""
+      }
       onSubmit={(name) => submit(target, name)}
       onCancel={() => setDraft(undefined)}
     />
   )
+
+  const noteTypes = creatableNoteTypes(plugins, settings?.enabledPlugins)
+  const contributedType = (node: TreeNode) => {
+    return documentTypeAt(plugins, node.path, (id) =>
+      pluginEnabled(settings?.enabledPlugins, id),
+    )
+  }
+  const showFile = (node: TreeNode) =>
+    client.openFile !== undefined ||
+    contributedType(node) !== undefined ||
+    (!!props.onOpenInternetShortcut && isInternetShortcut(node.path))
+  const rootFolder = vault ? folderAt(vault.tree, root) : undefined
+  const treeNodes = root && !rootFolder ? [] : (rootFolder?.children ?? [])
 
   return (
     <nav
@@ -156,9 +249,11 @@ export function VaultSidebar(props: VaultSidebarProps) {
         <>
           <div className="flex items-center justify-between gap-2 px-2 pb-1">
             <h2 className="truncate font-medium">{vaultName(vault.ref)}</h2>
-            <Button variant="ghost" size="sm" onClick={closeVault}>
-              Switch vault
-            </Button>
+            {(!props.initialVault || props.permanent) && (
+              <Button variant="ghost" size="sm" onClick={closeVault}>
+                Switch vault
+              </Button>
+            )}
           </div>
           {vault.ref.kind === "browser" && (
             <div className="border-border bg-muted/50 mx-2 mb-1 flex flex-col gap-1.5 rounded-md border p-2 text-xs">
@@ -199,6 +294,17 @@ export function VaultSidebar(props: VaultSidebarProps) {
             >
               <FilePlusIcon />
             </ActionButton>
+            {noteTypes.map((type) => (
+              <ActionButton
+                key={type.id}
+                label={`New ${type.name}`}
+                onClick={() =>
+                  setDraft({ action: "note", folder: "", documentType: type })
+                }
+              >
+                <FileTypeIcon />
+              </ActionButton>
+            ))}
             <ActionButton
               label="New folder"
               onClick={() => setDraft({ action: "folder", folder: "" })}
@@ -214,8 +320,15 @@ export function VaultSidebar(props: VaultSidebarProps) {
             onOpenChange={setShowSettings}
             title="Workspace settings"
           >
-            <WorkspaceSettingsPanel client={client} onSaved={settingsSaved} />
+            <WorkspaceSettingsPanel
+              client={client}
+              plugins={props.settingsPlugins ?? plugins}
+              installedPlugins={props.installedPlugins}
+              platform={props.platform}
+              onSaved={settingsSaved}
+            />
           </AppDialog>
+          <ProfilePicker open={offerProfile} onChoose={chooseProfile} />
           <AppDialog open={showTrash} onOpenChange={setShowTrash} title="Trash">
             <TrashView client={client} onRestored={() => void refreshTree()} />
           </AppDialog>
@@ -237,7 +350,7 @@ export function VaultSidebar(props: VaultSidebarProps) {
                 <ul className="max-h-40 list-disc overflow-y-auto pl-5">
                   {pending.rewrites.map((rewrite, index) => (
                     <li key={index}>
-                      {`${noteName(rewrite.note)}: rocky:${rewrite.oldTarget} → rocky:${rewrite.newTarget}`}
+                      {`${noteName(rewrite.note)}: ${rewrite.oldTarget} → ${rewrite.newTarget}`}
                     </li>
                   ))}
                 </ul>
@@ -257,15 +370,36 @@ export function VaultSidebar(props: VaultSidebarProps) {
           </AppDialog>
           {(draft?.action === "note" || draft?.action === "folder") &&
             draft.folder === "" && <div className="pb-0.5">{field(draft)}</div>}
+          {root && (
+            <div className="flex items-center justify-between gap-1 px-2 pb-1 text-xs">
+              <span className="min-w-0 truncate" title={root}>
+                File tree root: {root}
+              </span>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() =>
+                  onRootChange?.(
+                    root.includes("/")
+                      ? root.slice(0, root.lastIndexOf("/"))
+                      : "",
+                  )
+                }
+              >
+                Up one folder
+              </Button>
+            </div>
+          )}
           <TreeList
-            nodes={vault.tree.children}
+            nodes={treeNodes}
+            noteTypes={noteTypes}
             draft={draft}
+            onRootChange={onRootChange}
             field={field}
             onDraft={setDraft}
             onOpenNote={openNote}
-            onOpenFile={
-              client.openFile ? (node) => void openFile(node) : undefined
-            }
+            onOpenFile={(node) => void openFile(node)}
+            showFile={showFile}
             onTrash={(node) => void trash(node)}
             onMove={(path, folder) => void moveNode(path, folder)}
             dragging={dragging}
@@ -295,6 +429,9 @@ export function VaultSidebar(props: VaultSidebarProps) {
 function fieldLabel(draft: Draft): string {
   switch (draft.action) {
     case "note":
+      return draft.documentType
+        ? `${draft.documentType.name} name`
+        : "Note name"
     case "child":
       return "Note name"
     case "folder":
@@ -306,12 +443,18 @@ function fieldLabel(draft: Draft): string {
 
 type TreeListProps = {
   nodes: TreeNode[]
+  /** The note types to create besides the default; none with Typst alone. */
+  noteTypes: NoteType[]
   draft: Draft | undefined
+  /** Roots this file-tree instance at a folder ("" is the vault root). */
+  onRootChange?: (root: string) => void
   field: (draft: Draft) => ReactNode
   onDraft: (draft: Draft) => void
   onOpenNote: (node: TreeNode) => void
-  /** Opens a non-note file where the transport has a system application. */
-  onOpenFile: ((node: TreeNode) => void) | undefined
+  /** Opens a non-note file in its plugin view or system application. */
+  onOpenFile: (node: TreeNode) => void
+  /** Whether this file belongs in the tree on this transport and settings. */
+  showFile: (node: TreeNode) => boolean
   onTrash: (node: TreeNode) => void
   /** Moves the entry at `path` into the folder `folder`. */
   onMove: (path: string, folder: string) => void
@@ -329,11 +472,14 @@ type TreeListProps = {
 
 function TreeList({
   nodes,
+  noteTypes,
   draft,
+  onRootChange,
   field,
   onDraft,
   onOpenNote,
   onOpenFile,
+  showFile,
   onTrash,
   onMove,
   dragging,
@@ -342,12 +488,12 @@ function TreeList({
   onDragEndNode,
   onDragOverFolder,
 }: TreeListProps) {
-  // A transport that can open files (desktop) shows them; the web keeps them
-  // in the core tree for links and embeds but hides them here (issue #78).
-  // Folders are never filtered, including those containing only files.
-  const visibleNodes = onOpenFile
-    ? nodes
-    : nodes.filter((node) => node.kind !== "file")
+  // Desktop shows every file for its system app. Elsewhere, enabled plugins
+  // make the types they can show visible; other files stay indexed for links.
+  // Folders are never filtered, including those containing only hidden files.
+  const visibleNodes = nodes.filter(
+    (node) => node.kind !== "file" || showFile(node),
+  )
   return (
     <ul className="flex flex-col gap-0.5">
       {visibleNodes.map((node) => {
@@ -360,7 +506,7 @@ function TreeList({
             draft.folder === node.path) ||
           (draft?.action === "child" && draft.parent === node.path)
         const rename =
-          node.kind === "file" ? null : (
+          node.kind === "file" && !isInternetShortcut(node.path) ? null : (
             <ActionButton
               label={`Rename ${name}`}
               onClick={() => onDraft({ action: "rename", node })}
@@ -420,14 +566,12 @@ function TreeList({
               >
                 {node.kind === "note" ||
                 node.folderNote ||
-                (node.kind === "file" && onOpenFile) ? (
+                (node.kind === "file" && showFile(node)) ? (
                   <button
                     type="button"
                     className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1 text-left"
                     onClick={() =>
-                      node.kind === "file"
-                        ? onOpenFile?.(node)
-                        : onOpenNote(node)
+                      node.kind === "file" ? onOpenFile(node) : onOpenNote(node)
                     }
                   >
                     {node.kind === "folder" ? (
@@ -475,6 +619,14 @@ function TreeList({
                 <div className="flex opacity-0 group-focus-within:opacity-100 group-hover:opacity-100">
                   {node.kind === "folder" && (
                     <>
+                      {onRootChange && (
+                        <ActionButton
+                          label={`Root file tree at ${name}`}
+                          onClick={() => onRootChange(node.path)}
+                        >
+                          <FolderIcon />
+                        </ActionButton>
+                      )}
                       <ActionButton
                         label={`New note in ${name}`}
                         onClick={() =>
@@ -483,6 +635,21 @@ function TreeList({
                       >
                         <FilePlusIcon />
                       </ActionButton>
+                      {noteTypes.map((type) => (
+                        <ActionButton
+                          key={type.id}
+                          label={`New ${type.name} in ${name}`}
+                          onClick={() =>
+                            onDraft({
+                              action: "note",
+                              folder: node.path,
+                              documentType: type,
+                            })
+                          }
+                        >
+                          <FileTypeIcon />
+                        </ActionButton>
+                      ))}
                       <ActionButton
                         label={`New folder in ${name}`}
                         onClick={() =>
@@ -528,11 +695,14 @@ function TreeList({
                 {node.children.length > 0 && (
                   <TreeList
                     nodes={node.children}
+                    noteTypes={noteTypes}
                     draft={draft}
+                    onRootChange={onRootChange}
                     field={field}
                     onDraft={onDraft}
                     onOpenNote={onOpenNote}
                     onOpenFile={onOpenFile}
+                    showFile={showFile}
                     onTrash={onTrash}
                     onMove={onMove}
                     dragging={dragging}

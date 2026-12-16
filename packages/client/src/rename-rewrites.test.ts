@@ -41,8 +41,8 @@ function portPair(): [Port, Port] {
   ]
 }
 
-const HOME = '#link("rocky:Ideas")[link]\n'
-const PLAN = '#link("rocky:/Work/Note.typ")[link]\n'
+const HOME = '#link("Ideas")[link]\n'
+const PLAN = '#link("/Work/Note.typ")[link]\n'
 
 /** A vault over an in-memory map, answering the calls this test makes. */
 class FakeVault {
@@ -68,10 +68,10 @@ class FakeVault {
 
   async renameRewrites(path: string, name: string): Promise<LinkRewrite[]> {
     if (path !== "Ideas.typ" || name !== "Thoughts") return []
-    // Home.typ's bare link `rocky:Ideas` no longer resolves after the
-    // rename; its target text is what changes.
+    // Home.typ's bare link `Ideas` no longer resolves after the rename;
+    // its target text is what changes.
     const text = this.#notes.get("Home.typ") ?? ""
-    const at = text.indexOf("rocky:Ideas") + "rocky:".length
+    const at = text.indexOf("Ideas")
     return [
       {
         note: "Home.typ",
@@ -145,8 +145,8 @@ describe("the link-rewrite API over the Worker transport", () => {
     expect(rewrites).toEqual([
       {
         note: "Home.typ",
-        from: 13,
-        to: 18,
+        from: 7,
+        to: 12,
         oldTarget: "Ideas",
         newTarget: "Thoughts",
       },
@@ -154,9 +154,7 @@ describe("the link-rewrite API over the Worker transport", () => {
 
     await client.applyLinkRewrites(rewrites)
 
-    expect(await client.readNote("Home.typ")).toBe(
-      '#link("rocky:Thoughts")[link]\n',
-    )
+    expect(await client.readNote("Home.typ")).toBe('#link("Thoughts")[link]\n')
     client.dispose()
     vi.useRealTimers()
   })
@@ -173,8 +171,8 @@ describe("the link-rewrite API over the Worker transport", () => {
     expect(rewrites).toEqual([
       {
         note: "Plan.typ",
-        from: 13,
-        to: 27,
+        from: 7,
+        to: 21,
         oldTarget: "/Work/Note.typ",
         newTarget: "/B/Note.typ",
       },
@@ -183,7 +181,7 @@ describe("the link-rewrite API over the Worker transport", () => {
     await client.applyLinkRewrites(rewrites)
 
     expect(await client.readNote("Plan.typ")).toBe(
-      '#link("rocky:/B/Note.typ")[link]\n',
+      '#link("/B/Note.typ")[link]\n',
     )
     client.dispose()
     vi.useRealTimers()

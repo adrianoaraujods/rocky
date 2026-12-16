@@ -1,16 +1,21 @@
-import { openBrowserVault, seedBrowserVault, sidebar } from "./browser-vault.ts"
+import {
+  openBrowserVault,
+  readBrowserVault,
+  seedBrowserVault,
+  sidebar,
+} from "./browser-vault.ts"
 import { expect, test } from "./fixtures.ts"
 
 // Opening a note to reach the link picker loads the editor and its workers.
 test.setTimeout(120_000)
 
-test("the web tree hides non-note files but keeps their folders and index entries", async ({
+test("the web tree shows enabled images and keeps every file indexed", async ({
   page,
 }) => {
   await page.goto("/")
   await seedBrowserVault(page, {
     "Ideas.typ": "Link from here",
-    "report.pdf": "not a note",
+    "report.docx": "not a note",
     "Assets/photo.png": "not really a png",
   })
   await openBrowserVault(page)
@@ -21,7 +26,27 @@ test("the web tree hides non-note files but keeps their folders and index entrie
   ).toBeVisible()
   // The folder holds only a non-note file, but the disk hierarchy stays visible.
   await expect(tree.getByText("Assets", { exact: true })).toBeVisible()
-  await expect(tree.getByText("report.pdf", { exact: true })).toHaveCount(0)
+  await expect(tree.getByText("report.docx", { exact: true })).toHaveCount(0)
+  await tree.getByRole("button", { name: "photo.png", exact: true }).click()
+  await expect(page.getByRole("tab", { name: "photo.png" })).toBeVisible()
+  await expect(page.getByRole("img", { name: "photo.png" })).toBeVisible()
+
+  // Disabling Image closes its tab and hides images in the web tree again.
+  await tree.getByRole("button", { name: "Workspace settings" }).click()
+  const settings = page.getByRole("dialog", { name: "Workspace settings" })
+  await settings.getByRole("tab", { name: "Plugins" }).click()
+  await expect(settings).toContainText("declarative")
+  await expect(settings).toContainText("vault:read")
+  await settings.getByRole("switch", { name: "Image" }).uncheck()
+  await expect
+    .poll(async () =>
+      JSON.parse(
+        (await readBrowserVault(page, ".rocky/settings.json")) ?? "{}",
+      ),
+    )
+    .toMatchObject({ enabledPlugins: ["code", "pdf"] })
+  await page.keyboard.press("Escape")
+  await expect(page.getByRole("tab", { name: "photo.png" })).toHaveCount(0)
   await expect(tree.getByText("photo.png", { exact: true })).toHaveCount(0)
 
   // Hiding a file from the tree does not remove it from the vault index: the

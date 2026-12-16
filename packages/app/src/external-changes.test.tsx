@@ -20,6 +20,7 @@ const settings: WorkspaceSettings = {
   linkTarget: "shortest",
   doubleBracket: false,
   snippets: [],
+  enabledPlugins: ["image"],
 }
 
 const trashed: Trash = { system: false, entries: [] }
@@ -68,6 +69,9 @@ function fakeClient(): {
     async recentVaults() {
       return []
     },
+    async hasSettings() {
+      return true
+    },
     async readSettings() {
       return settings
     },
@@ -75,6 +79,10 @@ function fakeClient(): {
     async listSnippets() {
       return []
     },
+    async readLayout() {
+      return null
+    },
+    async writeLayout() {},
     async trashed() {
       return trashed
     },
@@ -86,6 +94,8 @@ function fakeClient(): {
       open[path] = ""
       return path
     },
+    createFile: unused,
+    writeFileBytes: unused,
     createFolder: unused,
     rename: unused,
     moveTo: unused,
@@ -98,10 +108,16 @@ function fakeClient(): {
     linkTarget: unused,
     noteHeadings: unused,
     search: unused,
+    pendingText: async () => [],
+    setText: async () => undefined,
+    clearText: async () => undefined,
     backlinks: unused,
     usedBy: unused,
     dependents: unused,
     readFile: unused,
+    writeFile: unused,
+    listPlugins: async () => [],
+    readPluginFile: unused,
     renameRewrites: unused,
     moveRewrites: unused,
     applyLinkRewrites: unused,

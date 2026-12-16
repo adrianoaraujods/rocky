@@ -1,0 +1,45 @@
+---
+status: accepted
+---
+
+# Markdown notes are Obsidian-compatible, through remark-obsidian-md
+
+Markdown notes (`.md`) are the second note document type (ADR-0027), shipped as a built-in plugin (ADR-0029). They are written so an Obsidian vault opens in Rocky, and a Rocky vault opens in Obsidian, with links working both ways.
+
+## Syntax
+
+CommonMark plus GitHub's additions (tables, task lists, strikethrough, autolinks), `$…$` maths, and the Obsidian syntax that `remark-obsidian-md` parses: wikilinks, `![[…]]` embeds, callouts, highlights, `%%comments%%` and `^block` ids.
+
+## Properties
+
+YAML frontmatter between `---` lines, starting on the very first line, with ADR-0020's schema and reserved keys (`title`, `aliases`, `parents`, `cssclasses`, `tags`). Tags come only from `tags:`. Inline `#tags` in the body are text.
+
+## Links
+
+- **Markdown links** use ADR-0030's grammar: `[text](Ideas.md)`. A name with spaces is written with `%20`, as Obsidian does (`[text](My%20Note.md)`), and `<My Note.md>` is read too. Rocky writes the linked note's own extension (`.md` or `.typ`) and reads links without one.
+- **Wikilinks** `[[Ideas]]`, `[[Ideas#Heading]]`, `[[Ideas|text]]` and `[[Ideas#^block]]` are stored links in Markdown notes. As in Obsidian, they leave out `.md` and keep any other extension (`[[Paper.typ]]`). Typst notes still can't store them (ADR-0021's findings), so there they stay a typing shortcut.
+- Which syntax the link picker writes in a Markdown note is a workspace setting, defaulting to wikilinks, as in Obsidian.
+- Both syntaxes resolve through Rocky's resolver, plugged into `remark-obsidian-md`'s pluggable resolver. A name that matches several notes is ambiguous, not Obsidian's nearest-the-root pick.
+- `#heading` matches a Pandoc-style `{#id}` first, then the heading's text, then its GitHub slug.
+- `![[…]]` embeds images, other files and other Markdown notes. Embedding a Typst note in a Markdown note, or the reverse, is later work.
+
+## Editing and preview
+
+The editor is `codemirror-obsidian-md`, parsing with remark (`remark-parse`, `remark-gfm`, `remark-math`, `remark-obsidian-md`). Its live preview is Obsidian's inline style, built from CodeMirror decorations; it doesn't use the frame model of Typst notes. Rocky depends on the published npm packages, pinned exactly. When Rocky needs something they lack, an issue is opened in the obsidian-md repository and the change lands there first.
+
+## Defaults
+
+The Markdown note plugin is off by default, and the "developing with agents" profile turns it on. Markdown has no imports, so Markdown notes never have dependencies and are never one.
+
+## Considered Options
+
+- **`[text](rocky:Ideas)`:** what spec #76 first proposed. No other Markdown tool understands it (ADR-0030).
+- **Wikilinks only as a typing shortcut, as in Typst notes:** consistent with Typst notes, but an Obsidian vault's links would not resolve.
+- **Render Markdown through Typst (`cmarker`):** one rendering engine, but slower, and GitHub's additions and Obsidian's syntax would have to be ported. Kept for cross-format embeds.
+- **A new Markdown editor:** `codemirror-obsidian-md` already exists, uses the same CodeMirror 6 stack and is maintained by the same author.
+
+## Consequences
+
+- Rocky's link extraction and rename rewriting handle three syntaxes: Typst `#link`, Markdown links and wikilinks.
+- A change to Markdown syntax is first a release of `remark-obsidian-md`.
+- Obsidian syntax that `remark-obsidian-md` excludes (inline tags, Dataview, canvas) stays text.

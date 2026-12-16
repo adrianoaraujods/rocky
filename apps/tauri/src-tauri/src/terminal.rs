@@ -1,0 +1,528 @@
+//! Terminals (issue #99, ADR-0028): a shell in a pseudo-terminal, one per
+//! terminal tab. The webview draws it with xterm.js and talks to it through
+//! the commands at the bottom; `@rocky/client/tauri` is the other side, so
+//! keep the two in step.
+//!
+//! Desktop only. Rocky's own native features are compiled into the app
+//! (ADR-0029), so no plugin code runs outside the webview for this.
+
+use std::collections::HashMap;
+use std::io::{Read as _, Write as _};
+use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
+use serde::Serialize;
+use tauri::ipc::{Channel, InvokeResponseBody};
+
+use crate::vault::OpenVault;
+
+/// What to start in a pseudo-terminal.
+#[derive(Debug, Clone)]
+pub struct Spawn {
+    pub program: String,
+    pub args: Vec<String>,
+    pub cwd: PathBuf,
+    pub cols: u16,
+    pub rows: u16,
+}
+
+/// A running pseudo-terminal. Dropping it ends the program.
+pub struct Pty {
+    master: Box<dyn MasterPty + Send>,
+    writer: Box<dyn std::io::Write + Send>,
+    killer: Box<dyn ChildKiller + Send + Sync>,
+}
+
+impl Pty {
+    /// Starts `spawn` in a new pseudo-terminal. `on_data` gets what the
+    /// program prints, as it arrives (any bytes: a character can be split
+    /// between two calls); `on_exit` gets the exit code, once, after the
+    /// program ended and all its output was handed over. Both run on a
+    /// thread of their own.
+    pub fn spawn(
+        spawn: &Spawn,
+        mut on_data: impl FnMut(&[u8]) + Send + 'static,
+        on_exit: impl FnOnce(Option<u32>) + Send + 'static,
+    ) -> Result<Self, String> {
+        let pair = native_pty_system()
+            .openpty(size(spawn.cols, spawn.rows))
+            .map_err(|error| error.to_string())?;
+        let mut command = CommandBuilder::new(&spawn.program);
+        command.args(&spawn.args);
+        command.cwd(&spawn.cwd);
+        command.env("TERM", "xterm-256color");
+        command.env("COLORTERM", "truecolor");
+        let mut child = pair
+            .slave
+            .spawn_command(command)
+            .map_err(|error| format!("could not start {}: {error}", spawn.program))?;
+        // The program holds the slave side; ours must close so the reader
+        // sees the end when it exits.
+        drop(pair.slave);
+        let mut reader = pair
+            .master
+            .try_clone_reader()
+            .map_err(|error| error.to_string())?;
+        let writer = pair
+            .master
+            .take_writer()
+            .map_err(|error| error.to_string())?;
+        let killer = child.clone_killer();
+        std::thread::spawn(move || {
+            let mut buffer = [0_u8; 8192];
+            // A read error is how the end of a pseudo-terminal shows on
+            // Linux (EIO), so both end the loop.
+            while let Ok(read) = reader.read(&mut buffer) {
+                if read == 0 {
+                    break;
+                }
+                on_data(&buffer[..read]);
+            }
+            on_exit(child.wait().ok().map(|status| status.exit_code()));
+        });
+        Ok(Self {
+            master: pair.master,
+            writer,
+            killer,
+        })
+    }
+
+    /// Sends keystrokes (or pasted text) to the program.
+    pub fn write(&mut self, data: &[u8]) -> Result<(), String> {
+        self.writer
+            .write_all(data)
+            .and_then(|()| self.writer.flush())
+            .map_err(|error| error.to_string())
+    }
+
+    /// Tells the program the terminal is now `cols` by `rows` characters.
+    pub fn resize(&self, cols: u16, rows: u16) -> Result<(), String> {
+        self.master
+            .resize(size(cols, rows))
+            .map_err(|error| error.to_string())
+    }
+
+    /// Ends the program, if it still runs.
+    pub fn kill(&mut self) {
+        // Already gone is fine.
+        let _ = self.killer.kill();
+    }
+}
+
+impl Drop for Pty {
+    fn drop(&mut self) {
+        self.kill();
+    }
+}
+
+fn size(cols: u16, rows: u16) -> PtySize {
+    PtySize {
+        rows: rows.max(1),
+        cols: cols.max(1),
+        pixel_width: 0,
+        pixel_height: 0,
+    }
+}
+
+/// The folder a terminal starts in: `relative` (vault-relative, `/`
+/// separated) inside the vault at `root`, or `root` itself when `relative`
+/// is empty, leaves the vault, or is not a folder that exists.
+pub fn start_folder(root: &Path, relative: &str) -> PathBuf {
+    let path = Path::new(relative);
+    let inside = path
+        .components()
+        .all(|component| matches!(component, Component::Normal(_)));
+    if relative.is_empty() || !inside {
+        return root.to_path_buf();
+    }
+    let folder = root.join(path);
+    if folder.is_dir() {
+        folder
+    } else {
+        root.to_path_buf()
+    }
+}
+
+/// The user's shell, from the environment (`SHELL`, or `COMSPEC` on Windows),
+/// with a plain shell as the fallback.
+pub fn shell_program(env: impl Fn(&str) -> Option<String>) -> (String, Vec<String>) {
+    let var = if cfg!(windows) { "COMSPEC" } else { "SHELL" };
+    let program = env(var)
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| (if cfg!(windows) { "cmd.exe" } else { "/bin/sh" }).to_owned());
+    // A desktop launcher gives a macOS app almost no environment; a login
+    // shell reads the user's profile (their PATH, for one).
+    let args = if cfg!(target_os = "macos") {
+        vec!["-l".to_owned()]
+    } else {
+        Vec::new()
+    };
+    (program, args)
+}
+
+/// The open terminals, by id. Shared with the threads that report a
+/// program's end.
+#[derive(Clone, Default)]
+pub struct Terminals(Arc<Inner>);
+
+#[derive(Default)]
+struct Inner {
+    next: AtomicU64,
+    open: Mutex<HashMap<u64, Pty>>,
+}
+
+impl Terminals {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<u64, Pty>> {
+        // A panic while holding the lock leaves a usable map.
+        self.0.open.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Starts a terminal and registers it; resolves to its id.
+    pub fn open(
+        &self,
+        spawn: &Spawn,
+        on_data: impl FnMut(&[u8]) + Send + 'static,
+        on_exit: impl FnOnce(Option<u32>) + Send + 'static,
+    ) -> Result<u64, String> {
+        let id = self.0.next.fetch_add(1, Ordering::SeqCst) + 1;
+        let terminals = self.clone();
+        let pty = Pty::spawn(spawn, on_data, move |code| {
+            // The program ended by itself or was closed: either way the
+            // terminal is gone from the list.
+            let ended = terminals.lock().remove(&id);
+            drop(ended);
+            on_exit(code);
+        })?;
+        self.lock().insert(id, pty);
+        Ok(id)
+    }
+
+    /// Sends text to terminal `id`.
+    pub fn write(&self, id: u64, data: &str) -> Result<(), String> {
+        match self.lock().get_mut(&id) {
+            Some(pty) => pty.write(data.as_bytes()),
+            None => Err(format!("terminal {id} is closed")),
+        }
+    }
+
+    /// Resizes terminal `id`.
+    pub fn resize(&self, id: u64, cols: u16, rows: u16) -> Result<(), String> {
+        match self.lock().get(&id) {
+            Some(pty) => pty.resize(cols, rows),
+            None => Err(format!("terminal {id} is closed")),
+        }
+    }
+
+    /// Ends terminal `id` (nothing happens when it is already gone).
+    pub fn close(&self, id: u64) {
+        let ended = self.lock().remove(&id);
+        drop(ended);
+    }
+
+    /// Ends every terminal (the app is quitting).
+    pub fn close_all(&self) {
+        let ended: Vec<Pty> = self.lock().drain().map(|(_, pty)| pty).collect();
+        drop(ended);
+    }
+
+    /// How many terminals run.
+    #[cfg(test)]
+    pub fn count(&self) -> usize {
+        self.lock().len()
+    }
+}
+
+/// What a terminal's channel carries besides raw output bytes: the end of
+/// the program, as JSON `{"exit": <code or null>}`.
+#[derive(Serialize)]
+struct Exit {
+    exit: Option<u32>,
+}
+
+/// Opens a terminal in the vault folder `cwd` (vault-relative; the vault
+/// root when empty, outside the vault or missing). `events` carries the
+/// program's output as raw bytes and, last, one JSON message for its end.
+#[tauri::command]
+pub async fn terminal_open(
+    open: tauri::State<'_, OpenVault>,
+    terminals: tauri::State<'_, Terminals>,
+    cwd: String,
+    cols: u16,
+    rows: u16,
+    events: Channel<InvokeResponseBody>,
+) -> Result<u64, String> {
+    let root = open.root().ok_or_else(|| "No vault is open".to_owned())?;
+    let (program, args) = shell_program(|name| std::env::var(name).ok());
+    let spawn = Spawn {
+        program,
+        args,
+        cwd: start_folder(&root, &cwd),
+        cols,
+        rows,
+    };
+    let data = events.clone();
+    terminals.open(
+        &spawn,
+        move |bytes| {
+            // A window that is gone ends the program on its own.
+            let _ = data.send(InvokeResponseBody::Raw(bytes.to_vec()));
+        },
+        move |exit| {
+            if let Ok(json) = serde_json::to_string(&Exit { exit }) {
+                let _ = events.send(InvokeResponseBody::Json(json));
+            }
+        },
+    )
+}
+
+/// Sends keystrokes or pasted text to terminal `id`.
+#[tauri::command]
+pub fn terminal_write(
+    terminals: tauri::State<'_, Terminals>,
+    id: u64,
+    data: String,
+) -> Result<(), String> {
+    terminals.write(id, &data)
+}
+
+/// Tells terminal `id` its new size in characters.
+#[tauri::command]
+pub fn terminal_resize(
+    terminals: tauri::State<'_, Terminals>,
+    id: u64,
+    cols: u16,
+    rows: u16,
+) -> Result<(), String> {
+    terminals.resize(id, cols, rows)
+}
+
+/// Ends terminal `id`'s shell.
+#[tauri::command]
+pub fn terminal_close(terminals: tauri::State<'_, Terminals>, id: u64) {
+    terminals.close(id);
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc::{Receiver, channel};
+    use std::time::{Duration, Instant};
+
+    use super::*;
+
+    enum Event {
+        Data(Vec<u8>),
+        Exit(Option<u32>),
+    }
+
+    fn sh(script: &str, cwd: &Path) -> Spawn {
+        Spawn {
+            program: "/bin/sh".to_owned(),
+            args: vec!["-c".to_owned(), script.to_owned()],
+            cwd: cwd.to_path_buf(),
+            cols: 80,
+            rows: 24,
+        }
+    }
+
+    fn start(spawn: &Spawn) -> (Pty, Receiver<Event>) {
+        let (tx, rx) = channel();
+        let data = tx.clone();
+        let pty = Pty::spawn(
+            spawn,
+            move |bytes| {
+                let _ = data.send(Event::Data(bytes.to_vec()));
+            },
+            move |code| {
+                let _ = tx.send(Event::Exit(code));
+            },
+        )
+        .expect("spawns");
+        (pty, rx)
+    }
+
+    /// Reads events until the output holds `needle`; returns all output.
+    fn output_until(rx: &Receiver<Event>, needle: &str) -> String {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let mut output = String::new();
+        while !output.contains(needle) {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match rx.recv_timeout(left) {
+                Ok(Event::Data(bytes)) => output.push_str(&String::from_utf8_lossy(&bytes)),
+                Ok(Event::Exit(_)) => break,
+                Err(_) => break,
+            }
+        }
+        assert!(output.contains(needle), "{needle:?} not in {output:?}");
+        output
+    }
+
+    fn exit_of(rx: &Receiver<Event>) -> Option<u32> {
+        loop {
+            match rx.recv_timeout(Duration::from_secs(20)).expect("an exit") {
+                Event::Exit(code) => return code,
+                Event::Data(_) => {}
+            }
+        }
+    }
+
+    #[test]
+    fn runs_in_the_folder_it_is_given() {
+        let folder = tempfile::tempdir().expect("temp dir");
+        let canonical = folder.path().canonicalize().expect("canonical");
+        let (_pty, rx) = start(&sh("pwd", &canonical));
+        output_until(&rx, canonical.to_str().expect("utf-8"));
+        assert_eq!(exit_of(&rx), Some(0));
+    }
+
+    #[test]
+    fn reports_the_exit_code_after_the_output() {
+        let folder = tempfile::tempdir().expect("temp dir");
+        let (_pty, rx) = start(&sh("echo bye; exit 3", folder.path()));
+        output_until(&rx, "bye");
+        assert_eq!(exit_of(&rx), Some(3));
+    }
+
+    #[test]
+    fn typed_text_reaches_the_program() {
+        let folder = tempfile::tempdir().expect("temp dir");
+        let (mut pty, rx) = start(&sh(r#"read line; echo "got:$line""#, folder.path()));
+        pty.write(b"hello\n").expect("writes");
+        output_until(&rx, "got:hello");
+    }
+
+    #[test]
+    fn resizing_tells_the_program_the_new_size() {
+        let folder = tempfile::tempdir().expect("temp dir");
+        let (pty, rx) = start(&sh("read x; stty size", folder.path()));
+        pty.resize(100, 30).expect("resizes");
+        let mut pty = pty;
+        pty.write(b"\n").expect("writes");
+        output_until(&rx, "30 100");
+    }
+
+    #[test]
+    fn killing_ends_a_program_that_would_not_stop() {
+        let folder = tempfile::tempdir().expect("temp dir");
+        let (mut pty, rx) = start(&sh("sleep 60", folder.path()));
+        pty.kill();
+        // Ended by a signal: no exit code of 0.
+        assert_ne!(exit_of(&rx), Some(0));
+    }
+
+    #[test]
+    fn a_program_that_does_not_exist_is_an_error() {
+        let folder = tempfile::tempdir().expect("temp dir");
+        let spawn = Spawn {
+            program: "/no/such/shell".to_owned(),
+            ..sh("", folder.path())
+        };
+        assert!(Pty::spawn(&spawn, |_| {}, |_| {}).is_err());
+    }
+
+    #[test]
+    fn closing_a_terminal_ends_its_shell_and_forgets_it() {
+        let folder = tempfile::tempdir().expect("temp dir");
+        let terminals = Terminals::default();
+        let (tx, rx) = channel();
+        let id = terminals
+            .open(
+                &sh("sleep 60", folder.path()),
+                |_| {},
+                move |code| {
+                    let _ = tx.send(code);
+                },
+            )
+            .expect("opens");
+        assert_eq!(terminals.count(), 1);
+        terminals.close(id);
+        assert_eq!(terminals.count(), 0);
+        let code = rx.recv_timeout(Duration::from_secs(20)).expect("the end");
+        assert_ne!(code, Some(0));
+        assert!(terminals.write(id, "x").is_err());
+    }
+
+    #[test]
+    fn a_shell_that_exits_by_itself_leaves_the_list() {
+        let folder = tempfile::tempdir().expect("temp dir");
+        let terminals = Terminals::default();
+        let (tx, rx) = channel();
+        terminals
+            .open(
+                &sh("exit 0", folder.path()),
+                |_| {},
+                move |code| {
+                    let _ = tx.send(code);
+                },
+            )
+            .expect("opens");
+        assert_eq!(rx.recv_timeout(Duration::from_secs(20)), Ok(Some(0)));
+        assert_eq!(terminals.count(), 0);
+    }
+
+    #[test]
+    fn two_terminals_run_independently() {
+        let folder = tempfile::tempdir().expect("temp dir");
+        let terminals = Terminals::default();
+        let (a_tx, a_rx) = channel();
+        let (b_tx, b_rx) = channel();
+        let script = r#"read line; echo "echo:$line""#;
+        let a = terminals
+            .open(
+                &sh(script, folder.path()),
+                move |bytes| {
+                    let _ = a_tx.send(Event::Data(bytes.to_vec()));
+                },
+                |_| {},
+            )
+            .expect("opens");
+        let b = terminals
+            .open(
+                &sh(script, folder.path()),
+                move |bytes| {
+                    let _ = b_tx.send(Event::Data(bytes.to_vec()));
+                },
+                |_| {},
+            )
+            .expect("opens");
+        assert_ne!(a, b);
+        terminals.write(a, "one\n").expect("writes");
+        terminals.write(b, "two\n").expect("writes");
+        let a_out = output_until(&a_rx, "echo:one");
+        let b_out = output_until(&b_rx, "echo:two");
+        assert!(!a_out.contains("two") || a_out.contains("echo:one"));
+        assert!(!b_out.contains("echo:one"));
+        terminals.close_all();
+        assert_eq!(terminals.count(), 0);
+    }
+
+    #[test]
+    fn a_start_folder_stays_inside_the_vault() {
+        let root = tempfile::tempdir().expect("temp dir");
+        std::fs::create_dir_all(root.path().join("Projects/Rocky")).expect("folders");
+        std::fs::write(root.path().join("note.typ"), "").expect("file");
+        let inside = root.path().join("Projects/Rocky");
+        assert_eq!(start_folder(root.path(), "Projects/Rocky"), inside);
+        assert_eq!(start_folder(root.path(), ""), root.path());
+        assert_eq!(start_folder(root.path(), "../outside"), root.path());
+        assert_eq!(start_folder(root.path(), "/etc"), root.path());
+        assert_eq!(start_folder(root.path(), "Projects/../.."), root.path());
+        assert_eq!(start_folder(root.path(), "Missing"), root.path());
+        assert_eq!(start_folder(root.path(), "note.typ"), root.path());
+    }
+
+    #[test]
+    fn the_shell_comes_from_the_environment_with_a_fallback() {
+        let (zsh, _) = shell_program(|_| Some("/usr/bin/zsh".to_owned()));
+        let (fallback, _) = shell_program(|_| None);
+        let (blank, _) = shell_program(|_| Some("  ".to_owned()));
+        if cfg!(windows) {
+            assert_eq!(fallback, "cmd.exe");
+        } else {
+            assert_eq!(zsh, "/usr/bin/zsh");
+            assert_eq!(fallback, "/bin/sh");
+            assert_eq!(blank, "/bin/sh");
+        }
+    }
+}

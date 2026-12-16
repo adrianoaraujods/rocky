@@ -3,7 +3,13 @@
  * browser vault (OPFS); the server Playwright config points the same journeys
  * at its vault folder, so every M1/M2 journey exercises both transports.
  */
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
 import { dirname, join } from "node:path"
 import type { Locator, Page } from "@playwright/test"
 
@@ -15,13 +21,16 @@ const serverPassword = process.env.ROCKY_E2E_PASSWORD ?? "rocky-e2e-only"
 /** Puts files into the vault the app opens, as another tool would. */
 export async function seedBrowserVault(
   page: Page,
-  files: Record<string, string>,
+  files: Record<string, string | number[]>,
 ): Promise<void> {
   if (serverVault) {
     for (const [path, text] of Object.entries(files)) {
       const file = join(serverVault, path)
       mkdirSync(dirname(file), { recursive: true })
-      writeFileSync(file, text)
+      writeFileSync(
+        file,
+        typeof text === "string" ? text : Uint8Array.from(text),
+      )
     }
     return
   }
@@ -37,7 +46,9 @@ export async function seedBrowserVault(
         folder = await folder.getDirectoryHandle(part, { create: true })
       const file = await folder.getFileHandle(name, { create: true })
       const writable = await file.createWritable()
-      await writable.write(text)
+      await writable.write(
+        typeof text === "string" ? text : Uint8Array.from(text),
+      )
       await writable.close()
     }
   }, files)
@@ -97,6 +108,7 @@ export function sidebar(page: Page): Locator {
 
 export async function openBrowserVault(page: Page): Promise<void> {
   if (serverVault) {
+    const needsProfile = !existsSync(join(serverVault, ".rocky/settings.json"))
     // A reload keeps the session; a new context starts at the sign-in screen.
     await expect(
       page.getByRole("button", { name: /^(Sign in|Open server vault)$/ }),
@@ -106,9 +118,47 @@ export async function openBrowserVault(page: Page): Promise<void> {
       await password.fill(serverPassword)
       await page.getByRole("button", { name: "Sign in" }).click()
     }
+    if ((page.viewportSize()?.width ?? 0) < 768) {
+      await page
+        .getByRole("button", { name: "Open sidebar", exact: true })
+        .click()
+    }
+    const opened = page.waitForResponse(
+      (response) => new URL(response.url()).pathname === "/api/vault/openVault",
+    )
     await page.getByRole("button", { name: "Open server vault" }).click()
+    await opened
+    await expect(page.getByText("Opening vault…", { exact: true })).toHaveCount(
+      0,
+    )
+    if (needsProfile) {
+      await expect(
+        page.getByRole("dialog", { name: "Choose a profile" }),
+      ).toBeVisible()
+    }
   } else {
     await page.getByRole("button", { name: "Open browser vault" }).click()
   }
-  await expect(sidebar(page).getByRole("list").first()).toBeVisible()
+  await dismissProfileDialog(page)
+  if (serverVault && (page.viewportSize()?.width ?? 0) < 768) {
+    const openSidebar = page.getByRole("button", {
+      name: "Open sidebar",
+      exact: true,
+    })
+    if (await openSidebar.isVisible()) await openSidebar.click()
+  }
+  await expect(sidebar(page)).toBeVisible()
+}
+
+/**
+ * Closes the profile dialog a vault without saved settings opens with (issue
+ * #106); the vault then has its default settings, as before profiles.
+ */
+export async function dismissProfileDialog(page: Page): Promise<void> {
+  const dialog = page.getByRole("dialog", { name: "Choose a profile" })
+  await expect(dialog.or(sidebar(page)).first()).toBeVisible()
+  if (await dialog.isVisible()) {
+    await dialog.getByRole("button", { name: "Close Choose a profile" }).click()
+    await expect(dialog).toHaveCount(0)
+  }
 }

@@ -8,13 +8,20 @@ import { noteNameOf } from "./layout.ts"
 
 export type SearchPanelProps = {
   client: Client
+  /** This instance's query, owned by its layout tab. */
+  query: string
+  onQueryChange: (query: string) => void
   /** Opens the note at `path` in a main-zone tab. */
   onOpen: (path: string) => void
 }
 
-/** The full-text search tool in the left sidebar. */
-export function SearchPanel({ client, onOpen }: SearchPanelProps) {
-  const [query, setQuery] = useState("")
+/** One full-text search tool instance. */
+export function SearchPanel({
+  client,
+  query,
+  onQueryChange,
+  onOpen,
+}: SearchPanelProps) {
   const [results, setResults] = useState<SearchResult[]>()
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string>()
@@ -42,7 +49,7 @@ export function SearchPanel({ client, onOpen }: SearchPanelProps) {
   }, [client, trimmed])
 
   function changeQuery(next: string) {
-    setQuery(next)
+    onQueryChange(next)
     setResults(undefined)
     setError(undefined)
     setLoading(Boolean(next.trim()))
@@ -66,7 +73,7 @@ export function SearchPanel({ client, onOpen }: SearchPanelProps) {
       <div className="min-h-0 flex-1 overflow-y-auto p-2">
         {!trimmed && (
           <p className="text-muted-foreground px-2 py-1">
-            Search the content of every note.
+            Search the content of every note, and of PDFs when their text is on.
           </p>
         )}
         {loading && (
@@ -93,15 +100,22 @@ export function SearchPanel({ client, onOpen }: SearchPanelProps) {
                   className="hover:bg-muted/50 block w-full rounded-md px-2 py-1 text-left"
                 >
                   <span className="block font-medium">
-                    {noteNameOf(result.path)}
+                    {result.matches.some((match) => match.page !== undefined)
+                      ? result.path.slice(result.path.lastIndexOf("/") + 1)
+                      : noteNameOf(result.path)}
                   </span>
                   <span className="text-muted-foreground block truncate text-xs">
                     {result.path}
                   </span>
                   {result.matches.map((match) => (
-                    <span key={match.line} className="mt-1 block">
+                    <span
+                      key={`${match.page ?? 0}:${match.line}`}
+                      className="mt-1 block"
+                    >
                       <span className="text-muted-foreground mr-1 text-xs">
-                        Line {match.line}
+                        {match.page === undefined
+                          ? `Line ${match.line}`
+                          : `Page ${match.page}`}
                       </span>
                       <span className="block break-words text-xs">
                         {match.context}

@@ -306,6 +306,46 @@ async fn search_returns_matching_notes_with_context() {
 }
 
 #[tokio::test]
+async fn file_text_a_plugin_extracts_is_kept_and_found_by_search() {
+    let mut server = Server::signed_in(&[("Papers/One.pdf", "%PDF one")]).await;
+
+    let pending = server
+        .call("pendingText", json!({ "documentType": "pdf" }))
+        .await;
+    let set = server
+        .call(
+            "setText",
+            json!({ "path": "Papers/One.pdf", "pages": ["intro", "a quantum leap"] }),
+        )
+        .await;
+    let found = server.call("search", json!({ "query": "quantum" })).await;
+    let after = server
+        .call("pendingText", json!({ "documentType": "pdf" }))
+        .await;
+    let missing = server
+        .call("setText", json!({ "path": "Nope.pdf", "pages": [] }))
+        .await;
+    let cleared = server
+        .call("clearText", json!({ "documentType": "pdf" }))
+        .await;
+    let gone = server.call("search", json!({ "query": "quantum" })).await;
+
+    assert_eq!(pending.json(), json!(["Papers/One.pdf"]));
+    assert_eq!(set.status, StatusCode::OK);
+    assert_eq!(
+        found.json(),
+        json!([{
+            "path": "Papers/One.pdf",
+            "matches": [{ "line": 1, "page": 2, "context": "a quantum leap" }]
+        }])
+    );
+    assert_eq!(after.json(), json!([]));
+    assert_eq!(missing.json()["code"], "NotFound");
+    assert_eq!(cleared.status, StatusCode::OK);
+    assert_eq!(gone.json(), json!([]));
+}
+
+#[tokio::test]
 async fn deletes_use_the_fallback_trash_and_restore_to_their_original_path() {
     let mut server = Server::signed_in(&[("Projects/Ideas.typ", "= Ideas\n")]).await;
 
@@ -367,6 +407,116 @@ async fn saved_notes_reach_the_vault_folder() {
         std::fs::read_to_string(server.vault.path().join("Ideas.typ")).unwrap(),
         "= Ideas\n\nEdited.\n"
     );
+}
+
+#[tokio::test]
+async fn saved_files_reach_the_vault_folder_and_missing_ones_are_refused() {
+    let mut server = Server::signed_in(&[("main.rs", "fn main() {}\n")]).await;
+
+    let saved = server
+        .call(
+            "writeFile",
+            json!({ "path": "main.rs", "text": "fn main() { run() }\n" }),
+        )
+        .await;
+
+    assert_eq!(saved.status, StatusCode::OK);
+    assert_eq!(
+        std::fs::read_to_string(server.vault.path().join("main.rs")).unwrap(),
+        "fn main() { run() }\n"
+    );
+    let missing = server
+        .call("writeFile", json!({ "path": "gone.rs", "text": "x" }))
+        .await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+    assert!(!server.vault.path().join("gone.rs").exists());
+}
+
+#[tokio::test]
+async fn a_files_bytes_are_saved_from_base64_and_missing_files_are_refused() {
+    let mut server = Server::signed_in(&[("Budget.xlsx", "")]).await;
+
+    // "PK", then bytes that are not UTF-8.
+    let saved = server
+        .call(
+            "writeFileBytes",
+            json!({ "path": "Budget.xlsx", "bytes": "UEv/AA==" }),
+        )
+        .await;
+    let missing = server
+        .call(
+            "writeFileBytes",
+            json!({ "path": "Gone.xlsx", "bytes": "UEv/AA==" }),
+        )
+        .await;
+    let garbled = server
+        .call(
+            "writeFileBytes",
+            json!({ "path": "Budget.xlsx", "bytes": "not base64!" }),
+        )
+        .await;
+
+    assert_eq!(saved.status, StatusCode::OK);
+    assert_eq!(
+        std::fs::read(server.vault.path().join("Budget.xlsx")).unwrap(),
+        [0x50, 0x4b, 0xff, 0x00]
+    );
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+    assert_eq!(garbled.status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn a_plugin_file_is_created_in_the_vault_folder_and_never_over_another() {
+    let mut server = Server::signed_in(&[("Work/Plan.typ", "= Plan\n")]).await;
+
+    let created = server
+        .call(
+            "createFile",
+            json!({ "folder": "Work", "name": "Sketch.excalidraw", "text": "{}" }),
+        )
+        .await;
+    let taken = server
+        .call(
+            "createFile",
+            json!({ "folder": "Work", "name": "Sketch.excalidraw", "text": "{\"a\":1}" }),
+        )
+        .await;
+
+    assert_eq!(created.json(), "Work/Sketch.excalidraw");
+    assert_eq!(
+        std::fs::read_to_string(server.vault.path().join("Work/Sketch.excalidraw")).unwrap(),
+        "{}"
+    );
+    assert_eq!(taken.json()["code"], "AlreadyExists");
+}
+
+#[tokio::test]
+async fn a_note_is_created_in_the_default_or_the_named_note_type() {
+    let mut server = Server::signed_in(&[(
+        ".rocky/settings.json",
+        r#"{ "enabledPlugins": ["markdown"], "defaultNoteType": "markdown" }"#,
+    )])
+    .await;
+
+    let default = server
+        .call("createNote", json!({ "folder": "", "name": "A" }))
+        .await;
+    let typst = server
+        .call(
+            "createNote",
+            json!({ "folder": "", "name": "B", "documentType": "typst" }),
+        )
+        .await;
+    let unknown = server
+        .call(
+            "createNote",
+            json!({ "folder": "", "name": "C", "documentType": "nope" }),
+        )
+        .await;
+
+    assert_eq!(default.json(), "A.md");
+    assert_eq!(typst.json(), "B.typ");
+    assert_eq!(unknown.json()["code"], "UnknownNoteType");
 }
 
 #[tokio::test]
@@ -564,7 +714,7 @@ async fn unknown_api_paths_are_not_found() {
 #[tokio::test]
 async fn rename_plans_link_rewrites_and_applying_them_rewrites_the_links() {
     let mut server = Server::signed_in(&[
-        ("Home.typ", "#link(\"rocky:Ideas\")[link]\n"),
+        ("Home.typ", "#link(\"Ideas\")[link]\n"),
         ("Ideas.typ", "= Ideas\n"),
     ])
     .await;
@@ -580,8 +730,8 @@ async fn rename_plans_link_rewrites_and_applying_them_rewrites_the_links() {
         planned.json(),
         json!([{
             "note": "Home.typ",
-            "from": 13,
-            "to": 18,
+            "from": 7,
+            "to": 12,
             "oldTarget": "Ideas",
             "newTarget": "Thoughts"
         }])
@@ -593,14 +743,14 @@ async fn rename_plans_link_rewrites_and_applying_them_rewrites_the_links() {
 
     assert_eq!(applied.status, StatusCode::OK);
     let read = server.call("readNote", json!({ "path": "Home.typ" })).await;
-    assert_eq!(read.json(), "#link(\"rocky:Thoughts\")[link]\n");
+    assert_eq!(read.json(), "#link(\"Thoughts\")[link]\n");
 }
 
 #[tokio::test]
 async fn move_plans_link_rewrites_and_applying_them_rewrites_the_links() {
     let mut server = Server::signed_in(&[
         (".rocky/settings.json", "{ \"linkTarget\": \"vault-root\" }"),
-        ("Home.typ", "#link(\"rocky:/Work/Note.typ\")[link]\n"),
+        ("Home.typ", "#link(\"/Work/Note.typ\")[link]\n"),
         ("Work/Note.typ", "= Note\n"),
     ])
     .await;
@@ -619,8 +769,8 @@ async fn move_plans_link_rewrites_and_applying_them_rewrites_the_links() {
         planned.json(),
         json!([{
             "note": "Home.typ",
-            "from": 13,
-            "to": 27,
+            "from": 7,
+            "to": 21,
             "oldTarget": "/Work/Note.typ",
             "newTarget": "/B/Note.typ"
         }])
@@ -636,7 +786,7 @@ async fn move_plans_link_rewrites_and_applying_them_rewrites_the_links() {
         .await;
     assert_eq!(moved.json(), "B/Note.typ");
     let read = server.call("readNote", json!({ "path": "Home.typ" })).await;
-    assert_eq!(read.json(), "#link(\"rocky:/B/Note.typ\")[link]\n");
+    assert_eq!(read.json(), "#link(\"/B/Note.typ\")[link]\n");
 }
 
 #[tokio::test]
@@ -693,4 +843,84 @@ async fn read_file_answers_raw_bytes_and_a_404_for_a_missing_path() {
         .await;
     assert_eq!(missing.status, StatusCode::NOT_FOUND);
     assert_eq!(missing.json()["code"], json!("NotFound"));
+}
+
+#[tokio::test]
+async fn the_layout_is_saved_in_its_own_file_and_read_back() {
+    let settings = "{ \"snippets\": [\"wide.css\"] }";
+    let mut server = Server::signed_in(&[(".rocky/settings.json", settings)]).await;
+
+    let before = server.call("readLayout", json!({})).await;
+    assert_eq!(before.status, StatusCode::OK);
+    assert_eq!(before.json(), Value::Null);
+
+    let saved = server
+        .call("writeLayout", json!({ "layout": "{\"version\":1}" }))
+        .await;
+    assert_eq!(saved.status, StatusCode::OK);
+
+    let after = server.call("readLayout", json!({})).await;
+    assert_eq!(after.json(), json!("{\"version\":1}"));
+    assert_eq!(
+        std::fs::read_to_string(server.vault.path().join(".rocky/layout.json")).unwrap(),
+        "{\"version\":1}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(server.vault.path().join(".rocky/settings.json")).unwrap(),
+        settings
+    );
+}
+
+#[tokio::test]
+async fn a_vault_has_settings_once_they_are_saved() {
+    let mut server = Server::signed_in(&[("Ideas.typ", "= Ideas\n")]).await;
+
+    let before = server.call("hasSettings", json!({})).await;
+    assert_eq!(before.status, StatusCode::OK);
+    assert_eq!(before.json(), json!(false));
+
+    let read = server.call("readSettings", json!({})).await;
+    let saved = server
+        .call("writeSettings", json!({ "settings": read.json() }))
+        .await;
+    assert_eq!(saved.status, StatusCode::OK);
+
+    let after = server.call("hasSettings", json!({})).await;
+    assert_eq!(after.json(), json!(true));
+}
+
+#[tokio::test]
+async fn third_party_plugin_files_are_served_only_once_the_vault_allows_them() {
+    let mut server = Server::signed_in(&[
+        (".rocky/plugins/hello/rocky-plugin.json", "{}"),
+        (".rocky/plugins/hello/index.html", "<p>hi</p>"),
+    ])
+    .await;
+
+    let before = server.call("listPlugins", json!({})).await;
+    assert_eq!(before.json(), json!([]));
+
+    let mut settings = server.call("readSettings", json!({})).await.json();
+    settings["allowThirdPartyPlugins"] = json!(true);
+    let saved = server
+        .call("writeSettings", json!({ "settings": settings }))
+        .await;
+    assert_eq!(saved.status, StatusCode::OK);
+
+    let listed = server.call("listPlugins", json!({})).await;
+    assert_eq!(listed.json(), json!([{ "id": "hello", "manifest": "{}" }]));
+    let read = server
+        .call(
+            "readPluginFile",
+            json!({ "id": "hello", "path": "index.html" }),
+        )
+        .await;
+    assert_eq!(read.json(), json!("<p>hi</p>"));
+    let escaped = server
+        .call(
+            "readPluginFile",
+            json!({ "id": "hello", "path": "../../settings.json" }),
+        )
+        .await;
+    assert_eq!(escaped.status, StatusCode::BAD_REQUEST);
 }

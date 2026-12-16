@@ -38,6 +38,7 @@ const settings: WorkspaceSettings = {
   linkTarget: "shortest",
   doubleBracket: false,
   snippets: [],
+  enabledPlugins: ["image"],
 }
 
 function picks(): () => Promise<VaultRef> {
@@ -69,6 +70,9 @@ function fakeClient(): Client {
     async recentVaults() {
       return []
     },
+    async hasSettings() {
+      return true
+    },
     async readSettings() {
       return settings
     },
@@ -76,6 +80,10 @@ function fakeClient(): Client {
     async listSnippets() {
       return []
     },
+    async readLayout() {
+      return null
+    },
+    async writeLayout() {},
     async trashed() {
       return trashed
     },
@@ -86,6 +94,8 @@ function fakeClient(): Client {
     },
     // This test never creates, renames, or reads properties or links.
     createNote: unused,
+    createFile: unused,
+    writeFileBytes: unused,
     createFolder: unused,
     rename: unused,
     moveTo: unused,
@@ -98,10 +108,16 @@ function fakeClient(): Client {
     linkTarget: unused,
     noteHeadings: unused,
     search: unused,
+    pendingText: async () => [],
+    setText: async () => undefined,
+    clearText: async () => undefined,
     backlinks: unused,
     usedBy: unused,
     dependents: unused,
     readFile: unused,
+    writeFile: unused,
+    listPlugins: async () => [],
+    readPluginFile: unused,
     renameRewrites: unused,
     moveRewrites: unused,
     applyLinkRewrites: unused,
@@ -113,6 +129,15 @@ function fakeClient(): Client {
 async function openVault(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole("button", { name: "Open folder…" }))
   expect(await screen.findByRole("heading", { name: "Notes" })).toBeTruthy()
+}
+
+async function runCommand(
+  user: ReturnType<typeof userEvent.setup>,
+  name: string,
+) {
+  await user.keyboard("{Control>}p{/Control}")
+  const palette = await screen.findByRole("dialog", { name: "Command palette" })
+  await user.click(within(palette).getByRole("button", { name }))
 }
 
 /** The tree row of the entry at `path`. */
@@ -188,6 +213,9 @@ function moveFakeClient(
     async recentVaults() {
       return []
     },
+    async hasSettings() {
+      return true
+    },
     async readSettings() {
       return settings
     },
@@ -195,6 +223,10 @@ function moveFakeClient(
     async listSnippets() {
       return []
     },
+    async readLayout() {
+      return null
+    },
+    async writeLayout() {},
     async trashed() {
       return trashed
     },
@@ -212,6 +244,8 @@ function moveFakeClient(
       return []
     },
     createNote: unused,
+    createFile: unused,
+    writeFileBytes: unused,
     createFolder: unused,
     rename: unused,
     createChildNote: unused,
@@ -223,15 +257,74 @@ function moveFakeClient(
     linkTarget: unused,
     noteHeadings: unused,
     search: unused,
+    pendingText: async () => [],
+    setText: async () => undefined,
+    clearText: async () => undefined,
     backlinks: unused,
     usedBy: unused,
     dependents: unused,
     readFile: unused,
+    writeFile: unused,
+    listPlugins: async () => [],
+    readPluginFile: unused,
     renameRewrites: unused,
     applyLinkRewrites: unused,
     dispose() {},
   }
 }
+
+describe("extra file-tree instances", () => {
+  it("joins the open vault and keeps an independent folder root per instance", async () => {
+    const user = userEvent.setup()
+    render(<App client={moveFakeClient([])} pickVault={picks()} />)
+    await openVault(user)
+
+    await runCommand(user, "New file tree")
+    await runCommand(user, "New file tree")
+    const panel = screen.getByRole("region", { name: "Panel 1" })
+    const tabs = within(panel).getAllByRole("tab", {
+      name: "Files",
+    })
+    expect(tabs).toHaveLength(2)
+
+    await user.click(tabs[0])
+    let tree = within(panel).getByRole("navigation", { name: "Vault" })
+    await user.click(
+      await within(tree).findByRole("button", {
+        name: "Root file tree at Work",
+      }),
+    )
+    expect(within(tree).getByRole("button", { name: "Ideas" })).toBeTruthy()
+    expect(within(tree).queryByRole("button", { name: "Rocky" })).toBeNull()
+
+    await user.click(tabs[1])
+    tree = within(panel).getByRole("navigation", { name: "Vault" })
+    await user.click(
+      within(tree).getByRole("button", {
+        name: "Root file tree at Projects",
+      }),
+    )
+    expect(within(tree).getByRole("button", { name: "Rocky" })).toBeTruthy()
+    expect(within(tree).queryByRole("button", { name: "Ideas" })).toBeNull()
+
+    await user.click(tabs[0])
+    tree = within(panel).getByRole("navigation", { name: "Vault" })
+    expect(within(tree).getByText("File tree root: Work")).toBeTruthy()
+    expect(within(tree).getByRole("button", { name: "Ideas" })).toBeTruthy()
+    expect(within(tree).queryByRole("button", { name: "Rocky" })).toBeNull()
+
+    await user.click(
+      within(tree).getByRole("button", { name: "Up one folder" }),
+    )
+    expect(within(tree).getByRole("button", { name: "Work" })).toBeTruthy()
+    expect(within(tree).getByRole("button", { name: "Projects" })).toBeTruthy()
+
+    await user.click(tabs[1])
+    tree = within(panel).getByRole("navigation", { name: "Vault" })
+    expect(within(tree).getByText("File tree root: Projects")).toBeTruthy()
+    expect(within(tree).getByRole("button", { name: "Rocky" })).toBeTruthy()
+  })
+})
 
 /** The rewrites renaming `Ideas.typ` to `Thoughts` would make: the link in
  * `Home.typ` changes its target. */
@@ -252,7 +345,7 @@ function linkFakeClient(
   planned: LinkRewrite[],
 ): Client {
   const open: Record<string, string> = {
-    "Home.typ": '#link("rocky:Ideas")[to ideas]\n',
+    "Home.typ": '#link("Ideas")[to ideas]\n',
     "Ideas.typ": "= Ideas\n",
   }
   return {
@@ -273,6 +366,9 @@ function linkFakeClient(
     async recentVaults() {
       return []
     },
+    async hasSettings() {
+      return true
+    },
     async readSettings() {
       return settings
     },
@@ -280,6 +376,10 @@ function linkFakeClient(
     async listSnippets() {
       return []
     },
+    async readLayout() {
+      return null
+    },
+    async writeLayout() {},
     async trashed() {
       return trashed
     },
@@ -300,6 +400,8 @@ function linkFakeClient(
       calls.applied.push(list)
     },
     createNote: unused,
+    createFile: unused,
+    writeFileBytes: unused,
     createFolder: unused,
     moveTo: unused,
     createChildNote: unused,
@@ -311,10 +413,16 @@ function linkFakeClient(
     linkTarget: unused,
     noteHeadings: unused,
     search: unused,
+    pendingText: async () => [],
+    setText: async () => undefined,
+    clearText: async () => undefined,
     backlinks: unused,
     usedBy: unused,
     dependents: unused,
     readFile: unused,
+    writeFile: unused,
+    listPlugins: async () => [],
+    readPluginFile: unused,
     moveRewrites: unused,
     dispose() {},
   }
@@ -483,6 +591,82 @@ function nonNoteFileFakeClient(openFile?: Client["openFile"]): Client {
 }
 
 describe("Non-note files in the tree (issue #78)", () => {
+  it("shows web images and opens them in a tab while Image is on, then closes the tab when it turns off", async () => {
+    URL.createObjectURL = () => "blob:rocky-image"
+    URL.revokeObjectURL = () => {}
+    const base = nonNoteFileFakeClient()
+    const client: Client = {
+      ...base,
+      readFile: async () => new Uint8Array([1, 2, 3]),
+    }
+    const user = userEvent.setup()
+    render(<App client={client} pickVault={picks()} />)
+    await openVault(user)
+
+    expect(screen.queryByRole("button", { name: "report.pdf" })).toBeNull()
+    await user.click(screen.getByRole("button", { name: "photo.png" }))
+    expect(await screen.findByRole("img", { name: "photo.png" })).toBeTruthy()
+    expect(screen.getByRole("tab", { name: "photo.png" })).toBeTruthy()
+
+    await user.click(screen.getByRole("button", { name: "Workspace settings" }))
+    await user.click(await screen.findByRole("tab", { name: "Plugins" }))
+    await user.click(screen.getByRole("switch", { name: "Image" }))
+    await user.keyboard("{Escape}")
+
+    await waitFor(() =>
+      expect(screen.queryByRole("tab", { name: "photo.png" })).toBeNull(),
+    )
+    expect(screen.queryByRole("img", { name: "photo.png" })).toBeNull()
+  })
+
+  it("opens desktop images in the system app while Image is off", async () => {
+    const opened: string[] = []
+    const base = nonNoteFileFakeClient(async (path) => {
+      opened.push(path)
+    })
+    const client: Client = {
+      ...base,
+      hasSettings: async () => true,
+      readSettings: async () => ({ ...settings, enabledPlugins: [] }),
+    }
+    const user = userEvent.setup()
+    render(<App client={client} pickVault={picks()} />)
+    await openVault(user)
+
+    await user.click(screen.getByRole("button", { name: "photo.png" }))
+
+    expect(opened).toEqual(["Assets/photo.png"])
+    expect(screen.queryByRole("tab", { name: "photo.png" })).toBeNull()
+  })
+
+  it("waits for vault settings before allowing an image to open", async () => {
+    const opened: string[] = []
+    let settingsReady!: (settings: WorkspaceSettings) => void
+    const base = nonNoteFileFakeClient(async (path) => {
+      opened.push(path)
+    })
+    const client: Client = {
+      ...base,
+      hasSettings: async () => true,
+      readSettings: () =>
+        new Promise((resolve) => {
+          settingsReady = resolve
+        }),
+    }
+    const user = userEvent.setup()
+    render(<App client={client} pickVault={picks()} />)
+
+    await user.click(screen.getByRole("button", { name: "Open folder…" }))
+    expect(screen.queryByRole("heading", { name: "Notes" })).toBeNull()
+
+    settingsReady({ ...settings, enabledPlugins: [] })
+    expect(await screen.findByRole("heading", { name: "Notes" })).toBeTruthy()
+    await user.click(screen.getByRole("button", { name: "photo.png" }))
+
+    expect(opened).toEqual(["Assets/photo.png"])
+    expect(screen.queryByRole("tab", { name: "photo.png" })).toBeNull()
+  })
+
   it("opens a desktop file in its system app through the client", async () => {
     const opened: string[] = []
     const user = userEvent.setup()
@@ -517,6 +701,25 @@ describe("Trash and settings open as dialogs", () => {
     expect(screen.getByRole("heading", { name: "Notes" })).toBeTruthy()
     expect(screen.getByRole("button", { name: "Ideas" })).toBeTruthy()
     expect(screen.getByRole("button", { name: "Trash" })).toBeTruthy()
+  })
+
+  it("lists built-in plugins with their trust and per-vault switch", async () => {
+    const user = userEvent.setup()
+    render(<App client={fakeClient()} pickVault={picks()} />)
+    await openVault(user)
+
+    await user.click(screen.getByRole("button", { name: "Workspace settings" }))
+    await user.click(await screen.findByRole("tab", { name: "Plugins" }))
+    const dialog = screen.getByRole("dialog", { name: "Workspace settings" })
+    expect(dialog.textContent).toContain("Image")
+    expect(dialog.textContent).toContain("declarative")
+    expect(dialog.textContent).toContain("vault:read")
+    const toggle = within(dialog).getByRole("switch", { name: "Image" })
+    expect((toggle as HTMLInputElement).checked).toBe(true)
+
+    await user.click(toggle)
+
+    expect((toggle as HTMLInputElement).checked).toBe(false)
   })
 
   it("opens the workspace settings as a dialog, and closing it returns to the vault", async () => {
@@ -613,7 +816,7 @@ describe("Renaming previews the link rewrites (issue #67)", () => {
     await renameIdeas(user)
 
     const dialog = await screen.findByRole("dialog", { name: "Update links?" })
-    expect(dialog.textContent).toContain("Home: rocky:Ideas → rocky:Thoughts")
+    expect(dialog.textContent).toContain("Home: Ideas → Thoughts")
     // The rename waits for the choice: nothing has happened yet.
     expect(calls.renamed).toEqual([])
     expect(calls.applied).toEqual([])

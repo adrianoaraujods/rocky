@@ -1,0 +1,107 @@
+/**
+ * The drawing file the plugin edits: Excalidraw's own `.excalidraw` JSON, so a
+ * file made here opens in Excalidraw anywhere and one made there opens here.
+ * This module is the pure part (no Excalidraw, no frame), tested on its own.
+ */
+
+/** What Excalidraw is given to start from. */
+export type SceneData = {
+  elements?: readonly unknown[]
+  appState?: Record<string, unknown>
+  files?: Record<string, unknown>
+}
+
+/**
+ * The scene in `text`: nothing for an empty file (a new drawing), the scene
+ * for Excalidraw's JSON. Anything else throws, so the plugin never opens a
+ * file it would overwrite with an empty drawing.
+ */
+export function parseDrawing(text: string): SceneData | undefined {
+  if (text.trim() === "") return undefined
+  let data: unknown
+  try {
+    data = JSON.parse(text)
+  } catch {
+    throw new Error("The file is not an Excalidraw drawing (it is not JSON).")
+  }
+  if (
+    typeof data !== "object" ||
+    data === null ||
+    (data as { type?: unknown }).type !== "excalidraw" ||
+    !Array.isArray((data as { elements?: unknown }).elements)
+  ) {
+    throw new Error("The file is not an Excalidraw drawing.")
+  }
+  const { elements, appState, files } = data as SceneData
+  return { elements, appState, files }
+}
+
+/** Saves a drawing a little after the last change, never the same text twice. */
+export type Saver = {
+  /** The drawing as Excalidraw reports it; saved once the changes stop. */
+  change(text: string): void
+  /** Saves now what is waiting, if anything. */
+  flush(): Promise<void>
+}
+
+/**
+ * Excalidraw reports a change when it mounts and for things that are not
+ * edits (a selection, a scroll). The first text seen is the file as loaded,
+ * and only text that differs from the last one saved is written, after
+ * `delayMs` without another change.
+ */
+export function createSaver(options: {
+  write: (text: string) => Promise<void>
+  /** Told when a save fails, or succeeds again. */
+  onError?: (error: Error | undefined) => void
+  delayMs: number
+}): Saver {
+  const { write, onError, delayMs } = options
+  let saved: string | undefined
+  let waiting: string | undefined
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let inFlight: Promise<void> | undefined
+
+  const run = async () => {
+    while (waiting !== undefined) {
+      const text = waiting
+      waiting = undefined
+      if (text === saved) continue
+      try {
+        await write(text)
+        saved = text
+        onError?.(undefined)
+      } catch (cause) {
+        // A newer edit supersedes the failed snapshot; otherwise retain it.
+        waiting ??= text
+        const error = cause instanceof Error ? cause : new Error(String(cause))
+        onError?.(error)
+        throw error
+      }
+    }
+  }
+
+  const save = (): Promise<void> => {
+    if (timer !== undefined) clearTimeout(timer)
+    timer = undefined
+    if (inFlight)
+      return inFlight.then(() => (waiting === undefined ? undefined : save()))
+    inFlight = run().finally(() => {
+      inFlight = undefined
+    })
+    return inFlight
+  }
+
+  return {
+    change(text) {
+      if (saved === undefined) {
+        saved = text
+        return
+      }
+      waiting = text
+      if (timer !== undefined) clearTimeout(timer)
+      timer = setTimeout(() => void save().catch(() => {}), delayMs)
+    },
+    flush: save,
+  }
+}

@@ -31,6 +31,7 @@ import {
 
 import { frameTheme } from "./frame-theme.ts"
 import { PropertiesPanel } from "./properties-panel.tsx"
+import { smallestChange } from "./text-change.ts"
 import type { Theme } from "./theme.ts"
 import { ViewModeSwitch } from "./view-mode-switch.tsx"
 import type { ViewMode } from "./view-mode.ts"
@@ -61,14 +62,14 @@ export type NoteEditorProps = {
    */
   properties?: PropertiesClient
   /**
-   * Resolves and follows the `rocky:` links in the note's frames (ADR-0021).
+   * Resolves and follows the vault links in the note's frames (ADR-0021).
    * `from` is the note's own path.
    */
   links?: RockyLinks
   /**
-   * The host's suggestions for text typed inside a `rocky:` string: note
-   * names while a name is typed, the note's headings once the target carries
-   * a `#` (issue #63).
+   * The host's suggestions for text typed inside a `link("…")` destination:
+   * note names while a name is typed, the note's headings once the target
+   * carries a `#` (issue #63).
    */
   completions?: RockyCompletionSource
   /**
@@ -138,6 +139,7 @@ export function NoteEditor({
       linksRef.current?.resolve(target) ?? Promise.resolve("resolved"),
     follow: (target, chip, beside) =>
       linksRef.current?.follow(target, chip, beside),
+    openWeb: (url, system) => linksRef.current?.openWeb?.(url, system) ?? false,
     preview: (target) =>
       linksRef.current?.preview?.(target) ?? Promise.resolve(null),
   }))
@@ -477,25 +479,4 @@ function useProperties(
   )
 
   return { read, writeError, refresh, write }
-}
-
-/** The one change that turns `before` into `after`. */
-function smallestChange(
-  before: string,
-  after: string,
-): { from: number; to: number; insert: string } {
-  let start = 0
-  const shorter = Math.min(before.length, after.length)
-  while (start < shorter && before[start] === after[start]) start++
-  let end = 0
-  while (
-    end < shorter - start &&
-    before[before.length - 1 - end] === after[after.length - 1 - end]
-  )
-    end++
-  return {
-    from: start,
-    to: before.length - end,
-    insert: after.slice(start, after.length - end),
-  }
 }

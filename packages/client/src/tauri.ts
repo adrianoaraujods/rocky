@@ -4,13 +4,15 @@
  * (`apps/tauri/src-tauri/src/vault.rs`; keep the two in step). Vaults are
  * folders on the device.
  */
-import { invoke as tauriInvoke } from "@tauri-apps/api/core"
+import { Channel, invoke as tauriInvoke } from "@tauri-apps/api/core"
 import { listen } from "@tauri-apps/api/event"
 
+import { toBase64 } from "./base64.ts"
 import {
   type Client,
   ClientError,
   type ClientErrorCode,
+  type TerminalHost,
   type VaultDelta,
   type VaultRef,
 } from "./types.ts"
@@ -31,6 +33,7 @@ const CODES: ReadonlySet<string> = new Set<ClientErrorCode>([
   "InvalidName",
   "AlreadyExists",
   "DuplicateName",
+  "UnknownNoteType",
   // The shell's folder picker refuses when the user did not grant all-files
   // access (Android 11+); the code exists on every client (web.ts throws it).
   "PermissionDenied",
@@ -57,18 +60,30 @@ export function createTauriClient(invoke: Invoke = tauriInvoke): Client {
     tree: () => call("vault_tree"),
     readNote: (path) => call("read_note", { path }),
     writeNote: (path, text) => call("write_note", { path, text }),
-    createNote: (folder, name) => call("create_note", { folder, name }),
+    writeFile: (path, text) => call("write_file", { path, text }),
+    createNote: (folder, name, documentType) =>
+      call("create_note", { folder, name, documentType }),
+    writeFileBytes: (path, bytes) =>
+      call("write_file_bytes", { path, bytes: toBase64(bytes) }),
+    createFile: (folder, name, text) =>
+      call("create_file", { folder, name, text }),
     createFolder: (folder, name) => call("create_folder", { folder, name }),
     rename: (path, name) => call("rename", { path, name }),
     moveTo: (path, folder) => call("move_to", { path, folder }),
     createChildNote: (parent, name) =>
       call("create_child_note", { parent, name }),
     readSettings: () => call("read_settings"),
+    hasSettings: () => call("has_settings"),
     writeSettings: (settings) => call("write_settings", { settings }),
     listSnippets: () => call("list_snippets"),
-    readProperties: (text) => call("read_properties", { text }),
-    writeProperties: (text, properties) =>
-      call("write_properties", { text, properties }),
+    listPlugins: () => call("list_plugins"),
+    readPluginFile: (id, path) => call("read_plugin_file", { id, path }),
+    readLayout: () => call("read_layout"),
+    writeLayout: (layout) => call("write_layout", { layout }),
+    readProperties: (text, markdown) =>
+      call("read_properties", { text, markdown }),
+    writeProperties: (text, properties, markdown) =>
+      call("write_properties", { text, properties, markdown }),
     trash: (path) => call("trash", { path }),
     removeClone: (path, parent) => call("remove_clone", { path, parent }),
     trashed: () => call("trashed"),
@@ -77,6 +92,9 @@ export function createTauriClient(invoke: Invoke = tauriInvoke): Client {
     linkTarget: (from, path) => call("link_target", { from, path }),
     noteHeadings: (path) => call("note_headings", { path }),
     search: (query) => call("search", { query }),
+    pendingText: (documentType) => call("pending_text", { documentType }),
+    setText: (path, pages) => call("set_text", { path, pages }),
+    clearText: (documentType) => call("clear_text", { documentType }),
     backlinks: (path) => call("backlinks", { path }),
     usedBy: (path) => call("used_by", { path }),
     dependents: (path) => call("dependents", { path }),
@@ -126,6 +144,58 @@ export function createTauriClient(invoke: Invoke = tauriInvoke): Client {
 }
 
 /**
+ * What a terminal's events arrive on: Tauri's `Channel`. Output comes as an
+ * `ArrayBuffer`, the end of the shell as `{ exit: code | null }`.
+ */
+export type TerminalEventChannel = {
+  onmessage: (message: ArrayBuffer | { exit: number | null }) => void
+}
+
+/**
+ * Terminals (issue #99): the desktop shell runs a shell in a pseudo-terminal
+ * (`apps/tauri/src-tauri/src/terminal.rs`; keep the two in step).
+ */
+export function createTauriTerminals(
+  invoke: Invoke = tauriInvoke,
+  createChannel: () => TerminalEventChannel = () =>
+    new Channel<ArrayBuffer | { exit: number | null }>(),
+): TerminalHost {
+  const call = async <T>(
+    command: string,
+    args: Record<string, unknown>,
+  ): Promise<T> => {
+    try {
+      return await invoke<T>(command, args)
+    } catch (error) {
+      throw toClientError(error)
+    }
+  }
+  return {
+    async open({ cwd = "", cols, rows, onData, onExit }) {
+      const events = createChannel()
+      // Set before the call: the shell's first output can beat its reply.
+      // oxlint-disable-next-line unicorn/prefer-add-event-listener
+      events.onmessage = (message) => {
+        if (message instanceof ArrayBuffer) onData(new Uint8Array(message))
+        else onExit(message.exit)
+      }
+      const id = await call<number>("terminal_open", {
+        cwd,
+        cols,
+        rows,
+        events,
+      })
+      return {
+        write: (data) => call("terminal_write", { id, data }),
+        resize: (width, height) =>
+          call("terminal_resize", { id, cols: width, rows: height }),
+        close: () => call("terminal_close", { id }),
+      }
+    },
+  }
+}
+
+/**
  * Asks the user for a folder to open as a vault, with the system dialog;
  * undefined when they cancel.
  */
@@ -151,4 +221,31 @@ function toClientError(error: unknown): ClientError {
     )
   }
   return new ClientError("Unknown", String(error))
+}
+
+/** Desktop-only access to files selected through the native dialog. */
+export function createTauriSelectedFiles(
+  invoke: Invoke = tauriInvoke,
+): import("./selected-files.ts").SelectedFilesHost {
+  const writes = new Map<string, Promise<void>>()
+  return {
+    pick: () => invoke("pick_file"),
+    read: async (id) =>
+      new Uint8Array(await invoke<ArrayBuffer>("read_selected_file", { id })),
+    write: (id, bytes) => {
+      const data = Array.from(bytes)
+      const previous = writes.get(id) ?? Promise.resolve()
+      const next = previous
+        .catch(() => {})
+        .then(() => invoke<void>("write_selected_file", { id, bytes: data }))
+      writes.set(id, next)
+      void next
+        .finally(() => {
+          if (writes.get(id) === next) writes.delete(id)
+        })
+        .catch(() => {})
+      return next
+    },
+    open: (id) => invoke("open_selected_file", { id }),
+  }
 }

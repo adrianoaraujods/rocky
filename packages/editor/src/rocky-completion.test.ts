@@ -1,6 +1,7 @@
 /**
- * Completions inside `rocky:` strings (issue #63): note names while a name is
- * typed, and the note's headings once the target carries a `#`. The host is a
+ * Completions inside `link("…")` destinations (issue #63, scheme-less per
+ * ADR-0030): note names while a name is typed, and the note's headings once
+ * the target carries a `#`. The host is a
  * stand-in that records what it was asked for and answers from fixed data.
  */
 import {
@@ -67,9 +68,9 @@ function fakeEngine(): Engine {
   }
 }
 
-describe("rocky: completions", () => {
-  it("suggests note names inside a rocky: string", async () => {
-    const doc = '#link("rocky:Ide")[x]'
+describe("link destination completions", () => {
+  it("suggests note names inside a link destination", async () => {
+    const doc = '#link("Ide")[x]'
     const { asked, source } = host({
       Ide: [{ label: "Ideas" }, { label: "Projects" }],
     })
@@ -90,11 +91,11 @@ describe("rocky: completions", () => {
     // CodeMirror ignores an accept within 75ms of the list opening.
     await settle()
     acceptCompletion(view)
-    expect(view.state.doc.toString()).toBe('#link("rocky:Ideas")[x]')
+    expect(view.state.doc.toString()).toBe('#link("Ideas")[x]')
   })
 
   it("switches to the note's headings once the target carries a #", async () => {
-    const doc = '#link("rocky:Ideas")[x]'
+    const doc = '#link("Ideas")[x]'
     const { asked, source } = host({
       Ideas: [{ label: "Ideas" }],
       "Ideas#": [{ label: "intro" }],
@@ -127,10 +128,10 @@ describe("rocky: completions", () => {
 
     await settle()
     acceptCompletion(view)
-    expect(view.state.doc.toString()).toBe('#link("rocky:Ideas#intro")[x]')
+    expect(view.state.doc.toString()).toBe('#link("Ideas#intro")[x]')
   })
 
-  it("stays out of strings that are not rocky: links", async () => {
+  it("stays out of destinations that are not vault links", async () => {
     const doc = '#link("other:Ide")[x]'
     const { asked, source } = host({})
     const view = editor(doc, [autocompletion(), rockyCompletions(source)])
@@ -156,7 +157,7 @@ describe("rocky: completions", () => {
   })
 
   it("coexists with the engine's Typst completions", async () => {
-    const doc = '#link("rocky:Ide")[x]'
+    const doc = '#link("Ide")[x]'
     const { asked, source } = host({ Ide: [{ label: "Ideas" }] })
     const view = editor(doc, [
       livePreview({ engine: fakeEngine(), path: "Note.typ" }),

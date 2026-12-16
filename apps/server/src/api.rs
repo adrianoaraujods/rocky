@@ -8,14 +8,15 @@
 
 use std::path::PathBuf;
 
-use axum::extract::{Json, State as Extract};
+use axum::extract::{DefaultBodyLimit, Json, State as Extract};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Router, middleware};
+use base64::Engine as _;
 use rocky_core::{
-    ChildNote, FolderStorage, Heading, ResolvedLink, SearchResult, Settings, Snippet, TrashEntry,
-    TreeNode, Vault, VaultPath,
+    ChildNote, FolderStorage, Heading, PluginFolder, ResolvedLink, SearchResult, Settings, Snippet,
+    TrashEntry, TreeNode, Vault, VaultPath,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -70,6 +71,7 @@ impl From<rocky_core::Error> for ApiError {
             Error::InvalidName { .. } => (StatusCode::BAD_REQUEST, "InvalidName"),
             Error::AlreadyExists(_) => (StatusCode::CONFLICT, "AlreadyExists"),
             Error::DuplicateName { .. } => (StatusCode::CONFLICT, "DuplicateName"),
+            Error::UnknownNoteType(_) => (StatusCode::BAD_REQUEST, "UnknownNoteType"),
         };
         Self::new(status, code, error.to_string())
     }
@@ -111,12 +113,22 @@ pub fn router(state: State) -> Router {
         .route("/vault/tree", post(tree))
         .route("/vault/readNote", post(read_note))
         .route("/vault/writeNote", post(write_note))
+        .route("/vault/writeFile", post(write_file))
+        .route(
+            "/vault/writeFileBytes",
+            // A spreadsheet can outgrow the default 2 MB body (base64 adds a third).
+            post(write_file_bytes).layer(DefaultBodyLimit::max(64 * 1024 * 1024)),
+        )
+        .route("/vault/createFile", post(create_file))
         .route("/vault/createNote", post(create_note))
         .route("/vault/createFolder", post(create_folder))
         .route("/vault/resolveLink", post(resolve_link))
         .route("/vault/linkTarget", post(link_target))
         .route("/vault/noteHeadings", post(note_headings))
         .route("/vault/search", post(search))
+        .route("/vault/pendingText", post(pending_text))
+        .route("/vault/setText", post(set_text))
+        .route("/vault/clearText", post(clear_text))
         .route("/vault/backlinks", post(backlinks))
         .route("/vault/usedBy", post(used_by))
         .route("/vault/dependents", post(dependents))
@@ -132,8 +144,13 @@ pub fn router(state: State) -> Router {
         .route("/vault/restore", post(restore))
         .route("/vault/createChildNote", post(create_child_note))
         .route("/vault/readSettings", post(read_settings))
+        .route("/vault/hasSettings", post(has_settings))
         .route("/vault/writeSettings", post(write_settings))
         .route("/vault/listSnippets", post(list_snippets))
+        .route("/vault/listPlugins", post(list_plugins))
+        .route("/vault/readPluginFile", post(read_plugin_file))
+        .route("/vault/readLayout", post(read_layout))
+        .route("/vault/writeLayout", post(write_layout))
         .route("/vault/readProperties", post(read_properties))
         .route("/vault/writeProperties", post(write_properties))
         .route("/vault/recentVaults", post(recent_vaults))
@@ -188,17 +205,98 @@ async fn write_note(Extract(state): Extract<State>, Json(args): Json<WriteNote>)
     Ok(Json(()))
 }
 
+/// Saves `text` as the existing file at `path` (issue #92): code and other
+/// text files, which `writeNote` refuses. Never creates the file.
+async fn write_file(Extract(state): Extract<State>, Json(args): Json<WriteNote>) -> Result<()> {
+    let mut vault = state.vault.lock().await;
+    vault
+        .write_file(&VaultPath::new(&args.path)?, args.text.as_bytes())
+        .await?;
+    Ok(Json(()))
+}
+
+#[derive(Deserialize)]
+struct WriteBytes {
+    path: String,
+    /// The file's bytes, base64 (standard alphabet) in the JSON body.
+    bytes: String,
+}
+
+/// Saves the bytes as the existing file at `path`: a plugin's binary file,
+/// such as a spreadsheet's `.xlsx`. Never creates the file.
+async fn write_file_bytes(
+    Extract(state): Extract<State>,
+    Json(args): Json<WriteBytes>,
+) -> Result<()> {
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(&args.bytes)
+        .map_err(|error| {
+            ApiError::new(
+                StatusCode::BAD_REQUEST,
+                "Unknown",
+                format!("The bytes are not base64: {error}"),
+            )
+        })?;
+    let mut vault = state.vault.lock().await;
+    vault
+        .write_file(&VaultPath::new(&args.path)?, &bytes)
+        .await?;
+    Ok(Json(()))
+}
+
 #[derive(Deserialize)]
 struct Create {
     folder: String,
     name: String,
 }
 
-async fn create_note(Extract(state): Extract<State>, Json(args): Json<Create>) -> Result<String> {
+#[derive(Deserialize)]
+struct CreateFile {
+    folder: String,
+    name: String,
+    text: String,
+}
+
+/// Creates the file `name` (with its extension) in `folder` holding `text`,
+/// for a plugin's own kind of file; resolves to its path.
+async fn create_file(
+    Extract(state): Extract<State>,
+    Json(args): Json<CreateFile>,
+) -> Result<String> {
     let mut vault = state.vault.lock().await;
     let path = vault
-        .create_note(&VaultPath::new(&args.folder)?, &args.name)
+        .create_file(
+            &VaultPath::new(&args.folder)?,
+            &args.name,
+            args.text.as_bytes(),
+        )
         .await?;
+    Ok(Json(path.as_str().to_owned()))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CreateNote {
+    folder: String,
+    name: String,
+    /// The id of the note type to create; the vault's default when absent.
+    document_type: Option<String>,
+}
+
+async fn create_note(
+    Extract(state): Extract<State>,
+    Json(args): Json<CreateNote>,
+) -> Result<String> {
+    let mut vault = state.vault.lock().await;
+    let folder = VaultPath::new(&args.folder)?;
+    let path = match args.document_type {
+        Some(id) => {
+            vault
+                .create_note_of(&folder, &args.name, &rocky_core::DocumentType::new(id))
+                .await?
+        }
+        None => vault.create_note(&folder, &args.name).await?,
+    };
     Ok(Json(path.as_str().to_owned()))
 }
 
@@ -216,7 +314,8 @@ struct ResolveLink {
     target: String,
 }
 
-/// What a `rocky:` link written in the note `from` points at (ADR-0021).
+/// What a link written in the note `from` with destination `target` points
+/// at (ADR-0021, ADR-0030).
 async fn resolve_link(
     Extract(state): Extract<State>,
     Json(args): Json<ResolveLink>,
@@ -274,6 +373,47 @@ async fn search(
 ) -> Result<Vec<SearchResult>> {
     let vault = state.vault.lock().await;
     Ok(Json(vault.search(&args.query).await?))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DocumentTypeArgs {
+    document_type: String,
+}
+
+/// The files of `documentType` whose text a plugin has yet to extract for
+/// search, or whose file changed since (issue #94).
+async fn pending_text(
+    Extract(state): Extract<State>,
+    Json(args): Json<DocumentTypeArgs>,
+) -> Result<Vec<VaultPath>> {
+    let vault = state.vault.lock().await;
+    Ok(Json(vault.pending_text(&args.document_type)))
+}
+
+#[derive(Deserialize)]
+struct SetText {
+    path: String,
+    pages: Vec<String>,
+}
+
+/// Keeps `pages` as the searchable text of the file at `path` (issue #94).
+async fn set_text(Extract(state): Extract<State>, Json(args): Json<SetText>) -> Result<()> {
+    let mut vault = state.vault.lock().await;
+    vault
+        .set_text(&VaultPath::new(&args.path)?, args.pages)
+        .await?;
+    Ok(Json(()))
+}
+
+/// Drops everything extracted for `documentType` (issue #94).
+async fn clear_text(
+    Extract(state): Extract<State>,
+    Json(args): Json<DocumentTypeArgs>,
+) -> Result<()> {
+    let mut vault = state.vault.lock().await;
+    vault.clear_text(&args.document_type).await?;
+    Ok(Json(()))
 }
 
 /// The notes that link to the note at `path`, sorted by path (issue #65).
@@ -530,6 +670,12 @@ async fn read_settings(Extract(state): Extract<State>) -> Result<Settings> {
     Ok(Json(state.vault.lock().await.settings().clone()))
 }
 
+/// Whether the vault has saved settings; without them it is being opened for
+/// the first time (issue #106).
+async fn has_settings(Extract(state): Extract<State>) -> Result<bool> {
+    Ok(Json(state.vault.lock().await.has_settings()))
+}
+
 #[derive(Deserialize)]
 struct WriteSettings {
     settings: Settings,
@@ -554,23 +700,71 @@ async fn list_snippets(Extract(state): Extract<State>) -> Result<Vec<Snippet>> {
     Ok(Json(vault.list_snippets().await?))
 }
 
+/// The folders in `.rocky/plugins/` (issue #91); empty until the vault allows
+/// third-party plugins.
+async fn list_plugins(Extract(state): Extract<State>) -> Result<Vec<PluginFolder>> {
+    let vault = state.vault.lock().await;
+    Ok(Json(vault.list_plugins().await?))
+}
+
+#[derive(Deserialize)]
+struct ReadPluginFile {
+    id: String,
+    path: String,
+}
+
+/// The text of a file in a third-party plugin's folder (issue #91), or null.
+async fn read_plugin_file(
+    Extract(state): Extract<State>,
+    Json(args): Json<ReadPluginFile>,
+) -> Result<Option<String>> {
+    let vault = state.vault.lock().await;
+    Ok(Json(vault.read_plugin_file(&args.id, &args.path).await?))
+}
+
+/// The window layout kept in `.rocky/layout.json` (issue #87), or null.
+async fn read_layout(Extract(state): Extract<State>) -> Result<Option<String>> {
+    let vault = state.vault.lock().await;
+    Ok(Json(vault.read_layout().await?))
+}
+
+#[derive(Deserialize)]
+struct WriteLayout {
+    layout: String,
+}
+
+async fn write_layout(Extract(state): Extract<State>, Json(args): Json<WriteLayout>) -> Result<()> {
+    let vault = state.vault.lock().await;
+    vault.write_layout(&args.layout).await?;
+    Ok(Json(()))
+}
+
 #[derive(Deserialize)]
 struct ReadProperties {
     text: String,
+    /// A Markdown note's frontmatter instead of a Typst header (ADR-0031).
+    #[serde(default)]
+    markdown: bool,
 }
 
 async fn read_properties(Json(args): Json<ReadProperties>) -> Json<NoteProperties> {
-    Json(properties::read(&args.text))
+    Json(properties::read(&args.text, args.markdown))
 }
 
 #[derive(Deserialize)]
 struct WriteProperties {
     text: String,
     properties: Vec<Entry>,
+    #[serde(default)]
+    markdown: bool,
 }
 
 async fn write_properties(Json(args): Json<WriteProperties>) -> Result<String> {
-    Ok(Json(properties::write(&args.text, args.properties)?))
+    Ok(Json(properties::write(
+        &args.text,
+        args.properties,
+        args.markdown,
+    )?))
 }
 
 /// The server's one vault.

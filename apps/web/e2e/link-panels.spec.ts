@@ -9,7 +9,7 @@ test("Ctrl+click on a link chip opens its target in a panel beside the current o
 }) => {
   await page.goto("/")
   await seedBrowserVault(page, {
-    "Home.typ": ['#link("rocky:Ideas")[to ideas]', ""].join("\n"),
+    "Home.typ": ['#link("Ideas")[to ideas]', ""].join("\n"),
     "Ideas.typ": "= Ideas\n\nSome ideas.\n",
   })
   await openBrowserVault(page)
@@ -46,7 +46,7 @@ test("hovering a link chip previews its target note in a tooltip", async ({
 }) => {
   await page.goto("/")
   await seedBrowserVault(page, {
-    "Home.typ": ['#link("rocky:Ideas")[to ideas]', ""].join("\n"),
+    "Home.typ": ['#link("Ideas")[to ideas]', ""].join("\n"),
     "Ideas.typ": "= Ideas\n\nSome ideas.\n",
   })
   await openBrowserVault(page)
