@@ -208,6 +208,30 @@ function tabNames(container: HTMLElement): string[] {
 }
 
 describe("restoring the layout per vault", () => {
+  it("offers a profile when restoring moves the permanent file tree", async () => {
+    const user = userEvent.setup()
+    const saved = JSON.stringify({
+      version: 1,
+      main: { panels: [] },
+      sidebars: {
+        right: {
+          collapsed: false,
+          panels: [
+            { tabs: [{ type: "tool", toolId: "files", permanent: true }] },
+          ],
+        },
+      },
+    })
+    const [client] = fakeClient(saved)
+    client.hasSettings = async () => false
+    render(<App client={client} engine={fakeEngine()} pickVault={picks()} />)
+
+    await user.click(screen.getByRole("button", { name: "Open folder…" }))
+    expect(
+      await screen.findByRole("dialog", { name: "Choose a profile" }),
+    ).toBeTruthy()
+  })
+
   it("keeps the workspace unavailable until a delayed layout is restored", async () => {
     const user = userEvent.setup()
     const [client, vault] = fakeClient(serializeLayout(leftBehind()))

@@ -5,7 +5,7 @@ import {
   type WorkspaceSettings,
   vaultName,
 } from "@rocky/client"
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 
 import { isInternetShortcut } from "./internet-shortcut.ts"
 import {
@@ -67,6 +67,7 @@ type PendingRewrite = {
 export function useVaultSidebar({
   client,
   initialVault,
+  permanent,
   onVaultOpen,
   onVaultOpening,
   onOpenNote,
@@ -82,6 +83,7 @@ export function useVaultSidebar({
   onSettingsChanged,
   plugins = BUILT_IN_PLUGINS,
 }: VaultSidebarProps) {
+  const openedHere = useRef(false)
   const [vault, setVault] = useState<
     { ref: VaultRef; tree: TreeNode } | undefined
   >(() =>
@@ -219,10 +221,18 @@ export function useVaultSidebar({
         // As in the permanent tree, a settings read failure is non-fatal.
       },
     )
+    if (permanent && !openedHere.current) {
+      void client.hasSettings().then(
+        (hasSettings) => {
+          if (current && !hasSettings) setOfferProfile(true)
+        },
+        () => {},
+      )
+    }
     return () => {
       current = false
     }
-  }, [client, initialVault])
+  }, [client, initialVault, permanent])
 
   // The watcher's sweep (issue #60): when the vault's storage changes
   // outside Rocky, re-read the tree so added, changed and deleted entries
@@ -307,6 +317,7 @@ export function useVaultSidebar({
   }
 
   async function openVault(ref: VaultRef) {
+    openedHere.current = true
     onVaultOpening?.(true)
     try {
       await client.openVault(ref)
