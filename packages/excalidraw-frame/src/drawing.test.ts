@@ -142,3 +142,43 @@ describe("createSaver", () => {
     expect(write.mock.calls.map(([text]) => text)).toEqual(["one", "loaded"])
   })
 })
+
+describe("flush coordination", () => {
+  it("waits for an in-flight write and a newer pending edit", async () => {
+    let finish!: () => void
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    const write = vi.fn(async (text: string) => {
+      if (text === "one") await pending
+    })
+    const saver = createSaver({ write, delayMs: 10000 })
+    saver.change("loaded")
+    saver.change("one")
+    const first = saver.flush()
+    saver.change("two")
+    let done = false
+    const second = saver.flush().then(() => {
+      done = true
+    })
+    await Promise.resolve()
+    expect(done).toBe(false)
+    finish()
+    await Promise.all([first, second])
+    expect(write.mock.calls.map(([text]) => text)).toEqual(["one", "two"])
+  })
+
+  it("rejects on failure and retries retained edits on the next flush", async () => {
+    const write = vi
+      .fn<(text: string) => Promise<void>>()
+      .mockRejectedValueOnce(new Error("disk full"))
+      .mockResolvedValue(undefined)
+    const saver = createSaver({ write, delayMs: 10000 })
+    saver.change("loaded")
+    saver.change("edit")
+    await expect(saver.flush()).rejects.toThrow("disk full")
+    await saver.flush()
+    expect(write).toHaveBeenCalledTimes(2)
+    expect(write).toHaveBeenLastCalledWith("edit")
+  })
+})
