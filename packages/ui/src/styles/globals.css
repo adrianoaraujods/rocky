@@ -163,7 +163,7 @@
   }
   /* A scrollbar would cover the tabs; the strip keeps the active one in view,
      and the wheel, the arrow keys and a drag scroll it. */
-  [data-strip] > [role="tablist"] {
+  [data-strip] [role="tablist"] {
     scrollbar-width: none;
     &::-webkit-scrollbar {
       display: none;

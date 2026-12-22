@@ -103,6 +103,8 @@ export function TabStrip({
   const [menu, setMenu] = useState<TabMenu>()
   // The menu's last tab, for the focus to go back to once it has closed.
   const menuFor = useRef<string>(undefined)
+  // Whether tabs are scrolled past each end; nothing else says so.
+  const [more, setMore] = useState({ before: false, after: false })
   const tabStop =
     [reached, activeTabId].find(
       (id) => id !== undefined && tabs.some((tab) => tab.id === id),
@@ -137,18 +139,34 @@ export function TabStrip({
     [itemOf],
   )
 
-  const order = tabs.map((tab) => tab.id).join("\n")
+  const lookPastEnds = useCallback(() => {
+    const view = list.current
+    if (!view) return
+    const [at, room] = vertical
+      ? [view.scrollTop, view.scrollHeight - view.clientHeight]
+      : [view.scrollLeft, view.scrollWidth - view.clientWidth]
+    const [before, after] = [at > 1, at < room - 1]
+    setMore((was) =>
+      was.before === before && was.after === after ? was : { before, after },
+    )
+  }, [vertical])
+
   useLayoutEffect(() => {
     reveal(activeTabId)
-    // `order` is a trigger: tabs opening or moving can push it out of sight.
+    lookPastEnds()
+    // `tabs` is a trigger: tabs opening or moving can push it out of sight,
+    // and opening the note that already shows asks for its tab again.
     // oxlint-disable-next-line react/exhaustive-effect-dependencies
-  }, [reveal, activeTabId, order])
+  }, [reveal, lookPastEnds, activeTabId, tabs])
   useEffect(() => {
     if (!list.current || typeof ResizeObserver === "undefined") return
-    const observer = new ResizeObserver(() => reveal(activeTabId))
+    const observer = new ResizeObserver(() => {
+      reveal(activeTabId)
+      lookPastEnds()
+    })
     observer.observe(list.current)
     return () => observer.disconnect()
-  }, [reveal, activeTabId])
+  }, [reveal, lookPastEnds, activeTabId])
 
   // Closing the tab that holds the keyboard focus would drop the focus on the
   // page. It goes to the tab that shows instead, here or, when the panel went
@@ -257,186 +275,211 @@ export function TabStrip({
         )}
       />
       <TooltipProvider>
-        <div
-          ref={list}
-          role="tablist"
-          aria-label={label}
-          aria-orientation={vertical ? "vertical" : "horizontal"}
-          className={cn(
-            "flex min-h-0 min-w-0 flex-1",
-            vertical
-              ? "flex-col overflow-x-hidden overflow-y-auto"
-              : "overflow-x-auto overflow-y-hidden",
-          )}
-          onBlur={(event) => {
-            if (!event.currentTarget.contains(event.relatedTarget)) {
-              setReached(undefined)
-            }
-          }}
-          onWheel={(event) => {
-            // A mouse wheel turns one way; the row scrolls the other.
-            if (!vertical && event.deltaX === 0) {
-              event.currentTarget.scrollLeft += event.deltaY
-            }
-          }}
-        >
-          {tabs.map((tab, index) => {
-            const title = tabTitle(tab, tools)
-            const detail = details?.get(tab.id)
-            const hint = tabHint(tab)
-            const selected = tab.id === activeTabId
-            const closable = isClosable(tab)
-            // In a rail, a tool's icon is enough; what the user opened needs
-            // its name, as every note has the same icon.
-            const iconOnly = vertical && !closable
-            const extraDetail = tab.content.type === "tool" ? hint : undefined
-            return (
-              <div
-                key={tab.id}
-                data-tab-id={tab.id}
-                role="presentation"
-                className={cn(
-                  "group/tab relative flex",
-                  vertical ? "border-b" : "max-w-60 min-w-28 border-r",
-                  iconOnly && "h-9 shrink-0",
-                  vertical && !iconOnly && "max-h-52 min-h-24",
-                  tab.id === draggedTabId && "opacity-40",
-                )}
-                onAuxClick={(event) => {
-                  if (event.button !== 1) return
-                  event.preventDefault()
-                  close(tab)
-                }}
-                onContextMenu={(event) => onContextMenu(event, tab.id)}
-              >
-                <Tooltip
-                  side={
-                    edge === "left"
-                      ? "right"
-                      : edge === "right"
-                        ? "left"
-                        : "bottom"
-                  }
-                  disabled={
-                    nativeTooltips ||
-                    menu !== undefined ||
-                    draggedTabId !== undefined
-                  }
-                  content={
-                    <>
-                      <span className="block font-medium">{title}</span>
-                      {hint && (
-                        <span className="text-muted-foreground block">
-                          {hint}
-                        </span>
-                      )}
-                    </>
-                  }
+        <div className="relative flex min-h-0 min-w-0 flex-1">
+          <div
+            ref={list}
+            role="tablist"
+            aria-label={label}
+            aria-orientation={vertical ? "vertical" : "horizontal"}
+            className={cn(
+              "flex min-h-0 min-w-0 flex-1",
+              vertical
+                ? "flex-col overflow-x-hidden overflow-y-auto"
+                : "overflow-x-auto overflow-y-hidden",
+            )}
+            onBlur={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget)) {
+                setReached(undefined)
+              }
+            }}
+            onScroll={lookPastEnds}
+            onWheel={(event) => {
+              // A mouse wheel turns one way; the row scrolls the other.
+              if (!vertical && event.deltaX === 0) {
+                event.currentTarget.scrollLeft += event.deltaY
+              }
+            }}
+          >
+            {tabs.map((tab, index) => {
+              const title = tabTitle(tab, tools)
+              const detail = details?.get(tab.id)
+              const hint = tabHint(tab)
+              const selected = tab.id === activeTabId
+              const closable = isClosable(tab)
+              // In a rail, a tool's icon is enough; what the user opened needs
+              // its name, as every note has the same icon.
+              const iconOnly = vertical && !closable
+              const extraDetail = tab.content.type === "tool" ? hint : undefined
+              const secondary = detail ?? extraDetail
+              return (
+                <div
+                  key={tab.id}
+                  data-tab-id={tab.id}
+                  role="presentation"
+                  className={cn(
+                    "group/tab relative flex",
+                    vertical ? "border-b" : "max-w-60 border-r",
+                    iconOnly && "h-9 shrink-0",
+                    // What tells two tabs apart keeps room beside the title.
+                    vertical &&
+                      !iconOnly &&
+                      (secondary ? "max-h-64 min-h-44" : "max-h-52 min-h-36"),
+                    !vertical && (secondary ? "min-w-44" : "min-w-32"),
+                    tab.id === draggedTabId && "opacity-40",
+                  )}
+                  onAuxClick={(event) => {
+                    if (event.button !== 1) return
+                    event.preventDefault()
+                    close(tab)
+                  }}
+                  onContextMenu={(event) => onContextMenu(event, tab.id)}
                 >
-                  <button
-                    type="button"
-                    role="tab"
-                    id={selected ? activeTabElementId : undefined}
-                    aria-selected={selected}
-                    aria-controls={selected ? contentId : undefined}
-                    aria-haspopup="menu"
-                    aria-describedby={
-                      extraDetail && `${stripId}-detail-${index}`
+                  <Tooltip
+                    side={
+                      edge === "left"
+                        ? "right"
+                        : edge === "right"
+                          ? "left"
+                          : "bottom"
                     }
-                    aria-keyshortcuts={
-                      closable ? `${moveKeys} Delete` : moveKeys
+                    disabled={
+                      nativeTooltips ||
+                      menu !== undefined ||
+                      draggedTabId !== undefined
                     }
-                    tabIndex={tab.id === tabStop ? 0 : -1}
-                    title={
-                      nativeTooltips
-                        ? [title, hint].filter(Boolean).join("\n")
-                        : undefined
+                    content={
+                      <>
+                        <span className="block font-medium">{title}</span>
+                        {hint && (
+                          <span className="text-muted-foreground block">
+                            {hint}
+                          </span>
+                        )}
+                      </>
                     }
-                    onFocus={() => setReached(tab.id)}
-                    onKeyDown={(event) => onKeyDown(event, tab)}
-                    onPointerDown={(event) => onPressTab(event, tab.id)}
-                    onClick={() => onActivate(panel.id, tab.id)}
-                    className={cn(
-                      "focus-visible:ring-ring flex min-h-0 min-w-0 flex-1 items-center gap-1.5 text-sm outline-none select-none focus-visible:ring-2 focus-visible:ring-inset",
-                      vertical ? "flex-col" : "px-2",
-                      iconOnly && "justify-center",
-                      vertical && !iconOnly && "pt-2.5 pb-8",
-                      !vertical && closable && "pr-8",
-                      selected
-                        ? "bg-background text-foreground"
-                        : "text-muted-foreground hover:bg-foreground/5 hover:text-foreground",
-                    )}
                   >
-                    <TabIcon tab={tab} className="size-4 shrink-0" />
-                    <span
+                    <button
+                      type="button"
+                      role="tab"
+                      id={selected ? activeTabElementId : undefined}
+                      aria-selected={selected}
+                      aria-controls={selected ? contentId : undefined}
+                      aria-haspopup="menu"
+                      aria-describedby={
+                        extraDetail && `${stripId}-detail-${index}`
+                      }
+                      aria-keyshortcuts={
+                        closable ? `${moveKeys} Delete` : moveKeys
+                      }
+                      tabIndex={tab.id === tabStop ? 0 : -1}
+                      title={
+                        nativeTooltips
+                          ? [title, hint].filter(Boolean).join("\n")
+                          : undefined
+                      }
+                      onFocus={() => setReached(tab.id)}
+                      onKeyDown={(event) => onKeyDown(event, tab)}
+                      onPointerDown={(event) => onPressTab(event, tab.id)}
+                      onClick={() => onActivate(panel.id, tab.id)}
                       className={cn(
-                        iconOnly
-                          ? "sr-only"
-                          : "min-h-0 min-w-0 truncate text-left",
-                        vertical && !iconOnly && "text-downwards",
+                        "focus-visible:ring-ring flex min-h-0 min-w-0 flex-1 items-center gap-1.5 text-sm outline-none select-none focus-visible:ring-2 focus-visible:ring-inset",
+                        vertical ? "flex-col" : "px-2",
+                        iconOnly && "justify-center",
+                        vertical && !iconOnly && "pt-2.5 pb-8",
+                        !vertical && closable && "pr-8",
+                        selected
+                          ? "bg-background text-foreground"
+                          : "text-muted-foreground hover:bg-foreground/5 hover:text-foreground",
                       )}
                     >
-                      {title}
-                      {detail && (
-                        <>
-                          {" "}
-                          <span className="text-muted-foreground">
-                            {detail}
-                          </span>
-                        </>
-                      )}
-                      {!detail && extraDetail && (
-                        // Announced as the description, not as the name.
-                        <span
-                          id={`${stripId}-detail-${index}`}
-                          aria-hidden
-                          className="text-muted-foreground"
-                        >
-                          {" "}
-                          {extraDetail}
+                      <TabIcon tab={tab} className="size-4 shrink-0" />
+                      <span
+                        className={cn(
+                          iconOnly
+                            ? "sr-only"
+                            : "flex min-h-0 min-w-0 gap-1 text-left",
+                          vertical && !iconOnly && "text-downwards",
+                        )}
+                      >
+                        <span className="min-h-0 min-w-0 truncate">
+                          {title}
                         </span>
+                        {secondary && (
+                          <>
+                            {" "}
+                            <span
+                              // A tool's is its description, not its name.
+                              id={extraDetail && `${stripId}-detail-${index}`}
+                              aria-hidden={extraDetail ? true : undefined}
+                              className="text-muted-foreground min-h-0 min-w-0 truncate"
+                            >
+                              {secondary}
+                            </span>
+                          </>
+                        )}
+                      </span>
+                    </button>
+                  </Tooltip>
+                  {selected && (
+                    <span
+                      aria-hidden
+                      data-tab-marker={focused ? "focused" : "resting"}
+                      className={cn(
+                        "pointer-events-none absolute",
+                        vertical ? "inset-y-0 w-0.5" : "inset-x-0 top-0 h-0.5",
+                        edge === "right" ? "right-0" : "left-0",
+                        focused ? "bg-primary" : "bg-foreground/20",
                       )}
-                    </span>
-                  </button>
-                </Tooltip>
-                {selected && (
-                  <span
-                    aria-hidden
-                    data-tab-marker={focused ? "focused" : "resting"}
-                    className={cn(
-                      "pointer-events-none absolute",
-                      vertical ? "inset-y-0 w-0.5" : "inset-x-0 top-0 h-0.5",
-                      edge === "right" ? "right-0" : "left-0",
-                      focused ? "bg-primary" : "bg-foreground/20",
-                    )}
-                  />
-                )}
-                {closable && (
-                  <Button
-                    variant="ghost"
-                    size="icon-xs"
-                    // Out of the tab order: Delete closes the focused tab.
-                    tabIndex={-1}
-                    aria-label={`Close ${title}`}
-                    title={`Close ${title}`}
-                    onClick={() => close(tab)}
-                    className={cn(
-                      "absolute",
-                      vertical
-                        ? "inset-x-0 bottom-1 mx-auto"
-                        : "inset-y-0 right-1 my-auto",
-                      // Its place is kept, so showing it moves nothing. While
-                      // hidden it lets taps through to its tab.
-                      !selected &&
-                        "pointer-events-none opacity-0 group-focus-within/tab:pointer-events-auto group-focus-within/tab:opacity-100 group-hover/tab:pointer-events-auto group-hover/tab:opacity-100",
-                    )}
-                  >
-                    <XIcon aria-hidden />
-                  </Button>
-                )}
-              </div>
-            )
-          })}
+                    />
+                  )}
+                  {closable && (
+                    <Button
+                      variant="ghost"
+                      size="icon-xs"
+                      // Out of the tab order: Delete closes the focused tab.
+                      tabIndex={-1}
+                      aria-label={`Close ${title}`}
+                      title={`Close ${title}`}
+                      onClick={() => close(tab)}
+                      className={cn(
+                        "absolute",
+                        vertical
+                          ? "inset-x-0 bottom-1 mx-auto"
+                          : "inset-y-0 right-1 my-auto",
+                        // Its place is kept, so showing it moves nothing. While
+                        // hidden it lets taps through to its tab.
+                        !selected &&
+                          "pointer-events-none opacity-0 group-focus-within/tab:pointer-events-auto group-focus-within/tab:opacity-100 group-hover/tab:pointer-events-auto group-hover/tab:opacity-100",
+                      )}
+                    >
+                      <XIcon aria-hidden />
+                    </Button>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+          {(["before", "after"] as const).map(
+            (end) =>
+              more[end] && (
+                <span
+                  key={end}
+                  aria-hidden
+                  data-more-tabs={end}
+                  className={cn(
+                    "to-foreground/15 pointer-events-none absolute from-transparent",
+                    vertical ? "inset-x-0 h-4" : "inset-y-0 w-4",
+                    end === "before"
+                      ? vertical
+                        ? "top-0 bg-linear-to-t"
+                        : "left-0 bg-linear-to-l"
+                      : vertical
+                        ? "bottom-0 bg-linear-to-b"
+                        : "right-0 bg-linear-to-r",
+                  )}
+                />
+              ),
+          )}
         </div>
       </TooltipProvider>
       {!edge && (

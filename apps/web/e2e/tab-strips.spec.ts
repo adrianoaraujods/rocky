@@ -127,6 +127,9 @@ test("a tab's menu opens from the pointer and from the keyboard", async ({
   await expect(tab(strip, "Alpha")).toBeFocused()
 
   await page.keyboard.press("Shift+F10")
+  await expect(
+    page.locator('[role="menu"]:focus, [role="menu"] :focus'),
+  ).toHaveCount(1)
   await page.keyboard.press("End")
   await page.keyboard.press("Enter")
   await expect(strip.getByRole("tab")).toHaveText(["Beta"])
@@ -177,15 +180,23 @@ test("many tabs shrink, then scroll, with the active one in view", async ({
     const box = await boxOf(tab(strip, name))
     return box.x >= view.x - 1 && box.x + box.width <= view.x + view.width + 1
   }
-  expect((await boxOf(tab(strip, names[11]))).width).toBeLessThan(120)
+  expect((await boxOf(tab(strip, names[11]))).width).toBeLessThan(140)
   expect((await boxOf(tab(strip, names[11]))).width).toBeGreaterThan(100)
   expect(await inView(names[11])).toBe(true)
   expect(await inView(names[0])).toBe(false)
+  await expect(strip.locator("[data-more-tabs]")).toHaveAttribute(
+    "data-more-tabs",
+    "before",
+  )
 
   // The wheel scrolls the row; the keyboard brings its tab into view.
   await list.hover()
   await page.mouse.wheel(0, -4000)
   await expect.poll(() => inView(names[0])).toBe(true)
+  await expect(strip.locator("[data-more-tabs]")).toHaveAttribute(
+    "data-more-tabs",
+    "after",
+  )
   await openNote(page, names[11])
   await expect.poll(() => inView(names[11])).toBe(true)
   await tab(strip, names[11]).focus()
@@ -240,6 +251,15 @@ test("files with one name show their folder", async ({ page }) => {
     "Ideas Work",
     "Ideas Home",
   ])
+  // Also when the panel is narrow: what differs is never cut off.
+  await page.getByRole("button", { name: "Split panel" }).click()
+  await page.getByRole("button", { name: "Split panel" }).first().click()
+  const folder = panel(page, 1).getByRole("tab").first().getByText("Work")
+  expect(
+    await folder.evaluate(
+      (element) => element.scrollWidth <= element.clientWidth,
+    ),
+  ).toBe(true)
 })
 
 test("the empty main zone's shortcuts show the keybinds as they are set", async ({
