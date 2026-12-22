@@ -60,8 +60,8 @@ export function VaultPicker({
         <div className="flex flex-col gap-1 px-2 pt-1">
           <h2 className="font-medium">Open a vault to start</h2>
           <p className="text-muted-foreground text-xs">
-            A vault is a folder that holds your notes as plain files. Any folder
-            works, even an empty one.
+            A vault holds your notes as plain files in folders. Open one you
+            have, or an empty one to begin.
           </p>
         </div>
       )}

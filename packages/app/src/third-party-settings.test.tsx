@@ -220,7 +220,7 @@ describe("the plugins tab and third-party plugins (ADR-0029)", () => {
     const row = screen.getByText("Board").closest("li") as HTMLElement
     expect(row.textContent).toContain("Opens .board files.")
     expect(row.textContent).toContain(
-      "Can read this vault's files, create and change this vault's files and connect to a.com and b.com.",
+      "Can read, create and change files in this vault and connect to a.com and b.com.",
     )
     expect(row.textContent).toContain("Its code runs in an isolated frame.")
   })

@@ -242,7 +242,8 @@ export function CommandList({
                   onClick={() => onPick(entry)}
                   className={cn(
                     "flex w-full cursor-pointer items-center justify-between gap-3 rounded-sm px-2 py-1 text-left text-sm disabled:cursor-default disabled:opacity-50",
-                    highlighted && "bg-accent text-accent-foreground",
+                    highlighted &&
+                      "bg-accent text-accent-foreground ring-border ring-1 ring-inset",
                   )}
                 >
                   <span className="min-w-0">

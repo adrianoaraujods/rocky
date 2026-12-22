@@ -419,9 +419,7 @@ function PluginRow({
         {!availability.ok && <span>{availability.reason}</span>}
         {adds && <span className="text-muted-foreground">{adds}</span>}
         <span>
-          {plugin.permissions.length === 0
-            ? "Asks for no permissions."
-            : `Can ${listOf(plugin.permissions.map(permissionText))}.`}
+          {accessOf(plugin.permissions)}
           {!builtIn && ` ${TIER_TEXT[plugin.tier]}`}
         </span>
         <span className="text-muted-foreground break-words">
@@ -450,23 +448,26 @@ const TIER_TEXT: Record<PluginTier, string> = {
   "trusted-worker": "Its code runs outside the isolated frame.",
 }
 
-/** What a manifest permission lets a plugin do, after "Can …". */
-function permissionText(permission: string): string {
-  if (permission.startsWith("network:")) {
-    return `connect to ${listOf(permission.slice("network:".length).split(","))}`
-  }
-  switch (permission) {
-    case "vault:read":
-      return "read this vault's files"
-    case "vault:write":
-      return "create and change this vault's files"
-    case "clipboard":
-      return "copy to the clipboard"
-    case "open-external":
-      return "open links outside Rocky"
-    default:
-      return permission
-  }
+/** What a manifest's permissions let a plugin do, in plain words. */
+function accessOf(permissions: readonly string[]): string {
+  if (permissions.length === 0) return "Asks for no permissions."
+  const vault = [
+    ...(permissions.includes("vault:read") ? ["read"] : []),
+    ...(permissions.includes("vault:write") ? ["create", "change"] : []),
+  ]
+  const hosts = permissions.flatMap((permission) =>
+    permission.startsWith("network:")
+      ? permission.slice("network:".length).split(",")
+      : [],
+  )
+  return `Can ${listOf([
+    ...(vault.length > 0 ? [`${listOf(vault)} files in this vault`] : []),
+    ...(hosts.length > 0 ? [`connect to ${listOf(hosts)}`] : []),
+    ...(permissions.includes("clipboard") ? ["copy to the clipboard"] : []),
+    ...(permissions.includes("open-external")
+      ? ["open links outside Rocky"]
+      : []),
+  ])}.`
 }
 
 /** What turning a plugin on adds, or "" when its manifest lists nothing. */

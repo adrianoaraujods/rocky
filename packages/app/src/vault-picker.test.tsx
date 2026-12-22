@@ -127,7 +127,9 @@ describe("Opening a vault", () => {
   })
 
   it("says what a vault is only to someone with no recent vaults", async () => {
-    const first = render(<App client={fakeClient({})} pickVault={picks("/x")} />)
+    const first = render(
+      <App client={fakeClient({})} pickVault={picks("/x")} />,
+    )
     expect(
       await screen.findByRole("heading", { name: "Open a vault to start" }),
     ).toBeTruthy()

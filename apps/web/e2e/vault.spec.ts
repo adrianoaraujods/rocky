@@ -94,8 +94,11 @@ test("open a browser vault, edit a note, and find the edit after a reload", asyn
 
 test("a new browser vault starts with a welcome note", async ({ page }) => {
   await page.goto("/")
+  const intro = page.getByRole("heading", { name: "Open a vault to start" })
+  await expect(intro).toBeVisible()
 
   await openBrowserVault(page)
+  await expect(intro).toHaveCount(0)
 
   await openNote(page, "Welcome")
 })
