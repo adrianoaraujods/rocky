@@ -12,6 +12,7 @@ import {
 import type { ReactNode } from "react"
 
 import type { Theme } from "./theme.ts"
+import { windowDrag } from "./window-frame.tsx"
 
 /** What the ribbon's lower end offers; without a vault, only the theme. */
 export type RibbonActions = {
@@ -31,11 +32,14 @@ export type RibbonActions = {
  */
 export function Ribbon({
   toggle,
+  movesWindow = false,
   children,
   ...actions
 }: RibbonActions & {
   /** The left sidebar's toggle; a drawer has none. */
   toggle?: ReactNode
+  /** Whether dragging the ribbon, between its buttons, moves the window. */
+  movesWindow?: boolean
   /** The tab strips of the left sidebar's panels. */
   children?: ReactNode
 }) {
@@ -43,6 +47,7 @@ export function Ribbon({
     <section
       aria-label="Ribbon"
       data-ribbon=""
+      {...windowDrag(movesWindow)}
       className="bg-chrome relative flex w-11 shrink-0 flex-col"
     >
       <span

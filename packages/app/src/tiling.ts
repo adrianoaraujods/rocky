@@ -236,6 +236,14 @@ export function cornerPanel(tile: Tile): string {
   return cornerPanel(tile.tiles.at(tile.axis === "row" ? -1 : 0)!)
 }
 
+/** The panels along a tiling's top, whose tab strips are its top row. */
+export function topPanels(tile: Tile): string[] {
+  if ("panelId" in tile) return [tile.panelId]
+  return tile.axis === "row"
+    ? tile.tiles.flatMap(topPanels)
+    : topPanels(tile.tiles[0]!)
+}
+
 /** The width of the ribbon on the window's left side, in pixels. */
 export const RIBBON = 44
 

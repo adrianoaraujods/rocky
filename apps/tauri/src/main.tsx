@@ -8,6 +8,7 @@ import {
   pickFolderVault,
 } from "@rocky/client/tauri"
 import { createTauriWebPages } from "@rocky/client/web-pages"
+import { createTauriWindow } from "@rocky/client/window"
 import { createPackageReader } from "@rocky/engine"
 import { browserPackageCache, createWebEngine } from "@rocky/engine/web"
 import { invoke } from "@tauri-apps/api/core"
@@ -60,6 +61,9 @@ const client = createTauriClient()
 const platform = /android/i.test(navigator.userAgent) ? "android" : "desktop"
 const terminals = platform === "desktop" ? createTauriTerminals() : undefined
 const webPages = platform === "desktop" ? createTauriWebPages() : undefined
+// The app draws its window's frame, unless the user chose the desktop's
+// (ADR-0033).
+const appWindow = platform === "desktop" ? await createTauriWindow() : undefined
 
 createRoot(root).render(
   <StrictMode>
@@ -74,6 +78,7 @@ createRoot(root).render(
       platform={platform}
       terminals={terminals}
       webPages={webPages}
+      appWindow={appWindow}
       // `open-external` plugins open links in the system browser through the
       // opener plugin, whose default permission allows web and mailto links.
       openExternal={(url) => invoke("plugin:opener|open_url", { url })}

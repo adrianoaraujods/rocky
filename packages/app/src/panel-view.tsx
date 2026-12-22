@@ -29,6 +29,7 @@ import { TabToolbar } from "./tab-toolbar.tsx"
 import type { Theme } from "./theme.ts"
 import { VaultNote } from "./vault-note.tsx"
 import { readVaultText } from "./vault-text.ts"
+import { windowDrag } from "./window-frame.tsx"
 
 /** The view a file tab shows: its document type's, as its plugin declared. */
 function pluginFileView(
@@ -84,6 +85,8 @@ export type PanelViewProps = {
   saveSlot: RefObject<(() => Promise<void>) | undefined>
   /** Room kept free in the tab strip, for the window's controls. */
   endInset?: number
+  /** Whether the panel's top row, past its tabs, moves the window. */
+  movesWindow?: boolean
   /** Sends an action to the layout state. */
   dispatch: (action: LayoutAction) => void
   /** The tab being dragged, wherever it is; its tab here is dimmed. */
@@ -164,6 +167,7 @@ export function PanelView({
   theme,
   saveSlot,
   endInset,
+  movesWindow = false,
   dispatch,
   draggedTabId,
   onPressTab,
@@ -216,6 +220,7 @@ export function PanelView({
           details={tabDetails}
           focused={focused}
           endInset={endInset}
+          movesWindow={movesWindow}
           draggedTabId={draggedTabId}
           dispatch={dispatch}
           onPressTab={onPressTab}
@@ -229,6 +234,7 @@ export function PanelView({
           <p
             aria-hidden
             data-panel-title
+            {...windowDrag(movesWindow)}
             title={tabHint(active)}
             className="bg-chrome flex h-10 shrink-0 items-center border-b px-3 text-sm font-medium"
           >

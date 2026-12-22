@@ -26,6 +26,7 @@ import {
 } from "./layout.ts"
 import { TabIcon } from "./tab-icon.tsx"
 import { tabHint } from "./tab-label.ts"
+import { windowDrag } from "./window-frame.tsx"
 
 export type TabStripProps = {
   panel: Panel
@@ -42,6 +43,8 @@ export type TabStripProps = {
   collapsed?: boolean
   /** Room kept free at the row's end, for the window's controls. */
   endInset?: number
+  /** Whether dragging the row, past its tabs, moves the window. */
+  movesWindow?: boolean
   /** The tab being dragged, wherever it is; its tab here is dimmed. */
   draggedTabId?: string
   dispatch: (action: LayoutAction) => void
@@ -98,6 +101,7 @@ export function TabStrip({
   focused,
   collapsed = false,
   endInset = 0,
+  movesWindow = false,
   draggedTabId,
   dispatch,
   onPressTab,
@@ -271,6 +275,7 @@ export function TabStrip({
   return (
     <header
       data-strip={panel.id}
+      {...windowDrag(movesWindow)}
       data-edge={edge}
       data-focused={focused || undefined}
       style={{ "--end-inset": `${endInset}px` } as CSSProperties}

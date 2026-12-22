@@ -13,6 +13,7 @@ export type {
   WebPageOptions,
   WebPageSession,
 } from "./web-pages.ts"
+export type { WindowFrame, WindowHost } from "./window.ts"
 export {
   type ChildNote,
   type Client,

@@ -1,4 +1,9 @@
-import type { Client, Snippet, WorkspaceSettings } from "@rocky/client"
+import type {
+  Client,
+  Snippet,
+  WindowFrame,
+  WorkspaceSettings,
+} from "@rocky/client"
 import { Button } from "@rocky/ui/components/button"
 import { Input } from "@rocky/ui/components/input"
 import { Switch } from "@rocky/ui/components/switch"
@@ -22,6 +27,7 @@ import {
   sidebarCommandEdges,
 } from "./registry.ts"
 import type { InstalledPlugin } from "./third-party-plugins.ts"
+import type { AppWindow } from "./window-frame.tsx"
 
 export type WorkspaceSettingsPanelProps = {
   client: Client
@@ -39,6 +45,8 @@ export type WorkspaceSettingsPanelProps = {
   installedPlugins?: readonly InstalledPlugin[]
   /** Where Rocky runs, which decides what a plugin can be turned on for. */
   platform?: PluginPlatform
+  /** The app's window, where the user can choose its frame (ADR-0033). */
+  appWindow?: AppWindow
 }
 
 /**
@@ -53,6 +61,7 @@ export function WorkspaceSettingsPanel({
   plugins = BUILT_IN_PLUGINS,
   installedPlugins = [],
   platform = "web",
+  appWindow,
 }: WorkspaceSettingsPanelProps) {
   const [settings, setSettings] = useState<WorkspaceSettings>()
   const [snippets, setSnippets] = useState<Snippet[]>([])
@@ -110,6 +119,7 @@ export function WorkspaceSettingsPanel({
       <div className="bg-popover sticky -top-1 z-10 flex flex-col gap-2">
         <TabsList aria-label="Workspace settings">
           <TabsTab value="General">General</TabsTab>
+          {appWindow && <TabsTab value="Appearance">Appearance</TabsTab>}
           <TabsTab value="Shortcuts">Shortcuts</TabsTab>
           <TabsTab value="Plugins">Plugins</TabsTab>
         </TabsList>
@@ -138,6 +148,11 @@ export function WorkspaceSettingsPanel({
               onChange={change}
             />
           </TabsPanel>
+          {appWindow && (
+            <TabsPanel value="Appearance">
+              <WindowFrameSetting {...appWindow} />
+            </TabsPanel>
+          )}
           <TabsPanel value="Shortcuts">
             <SidebarShortcuts
               plugins={plugins}
@@ -501,6 +516,51 @@ function listOf(items: readonly string[]): string {
   return items.length < 2
     ? items.join("")
     : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`
+}
+
+const WINDOW_FRAMES: { value: WindowFrame; label: string }[] = [
+  { value: "hidden", label: "Hidden: the tabs are the top of the window" },
+  { value: "rocky", label: "Rocky frame: a title bar in Rocky's colors" },
+  { value: "native", label: "Native frame: your desktop's title bar" },
+]
+
+/** This device's window frame (ADR-0033), which every vault shares. */
+function WindowFrameSetting({ host, restart }: AppWindow) {
+  const [frame, setFrame] = useState(host.nextFrame)
+  const [error, setError] = useState<string>()
+
+  async function choose(chosen: WindowFrame) {
+    setFrame(chosen)
+    try {
+      await host.chooseFrame(chosen)
+      setError(undefined)
+    } catch (cause) {
+      setFrame(host.nextFrame)
+      setError(`The window frame could not be saved: ${String(cause)}`)
+    }
+  }
+
+  return (
+    <div className="flex flex-col items-start gap-3">
+      <Choice
+        legend="Window frame"
+        help="Applies to every vault on this device, after Rocky restarts."
+        value={frame}
+        options={WINDOW_FRAMES}
+        onChange={(chosen) => void choose(chosen)}
+      />
+      {frame !== host.frame && (
+        <Button variant="outline" size="sm" onClick={() => void restart()}>
+          Restart now
+        </Button>
+      )}
+      {error && (
+        <p role="alert" className="text-destructive text-xs">
+          {error}
+        </p>
+      )}
+    </div>
+  )
 }
 
 /** A checkbox or radio button with its label, easy to hit. */

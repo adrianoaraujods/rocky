@@ -82,6 +82,10 @@ _Avoid_: Sidebar panel, pinned panel, dock, drawer (a drawer is how a sidebar sh
 The strip of icons down the window's left side: the left sidebar's toggle, the tabs of its panels, and the actions on the whole app (command palette, Trash, theme, workspace settings). It stays when the sidebar collapses; on a phone it is in the left sidebar's drawer (ADR-0032).
 _Avoid_: Activity bar, toolbar, rail
 
+**Window frame**:
+Who draws the desktop window's title bar and its minimise, maximise and close buttons: hidden (the buttons are at the end of the row of tabs), Rocky's own title bar, or the desktop's. Each device has its own choice, which takes effect when Rocky restarts (ADR-0033).
+_Avoid_: Frame on its own (a frame is the rendered output of a note block), chrome, decorations
+
 **Tool**:
 An app feature that works on the vault or on the open content, such as the file tree, backlinks, the table of contents or search. A tool opens in a tab like content does.
 _Avoid_: Widget, view

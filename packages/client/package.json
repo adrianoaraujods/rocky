@@ -10,6 +10,7 @@
     "./web": "./src/web.ts",
     "./tauri": "./src/tauri.ts",
     "./web-pages": "./src/web-pages.ts",
+    "./window": "./src/window.ts",
     "./http": "./src/http.ts"
   },
   "scripts": {

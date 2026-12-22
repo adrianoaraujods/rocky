@@ -37,6 +37,7 @@ import {
   useVaultSidebar,
 } from "./use-vault-sidebar.ts"
 import { VaultPicker } from "./vault-picker.tsx"
+import type { AppWindow } from "./window-frame.tsx"
 import { WorkspaceSettingsPanel } from "./workspace-settings.tsx"
 
 /** A note opened from the vault, with its text as it was read. */
@@ -143,6 +144,8 @@ export type VaultSidebarProps = {
   installedPlugins?: readonly InstalledPlugin[]
   /** Where Rocky runs, for the plugins tab. */
   platform?: PluginPlatform
+  /** The app's window, for its settings; only on the desktop. */
+  appWindow?: AppWindow
 }
 
 function folderAt(tree: TreeNode, path: string): TreeNode | undefined {
@@ -282,6 +285,7 @@ export function VaultSidebar(props: VaultSidebarProps) {
               plugins={props.settingsPlugins ?? plugins}
               installedPlugins={props.installedPlugins}
               platform={props.platform}
+              appWindow={props.appWindow}
               onSaved={settingsSaved}
             />
           </AppDialog>

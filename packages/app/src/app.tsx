@@ -13,6 +13,7 @@ import {
   type TreeNode,
   type VaultRef,
   type WebPageHost,
+  type WindowHost,
   type WorkspaceSettings,
 } from "@rocky/client"
 import {
@@ -123,7 +124,7 @@ import { TabStrip } from "./tab-strip.tsx"
 import { NoteHistoryContext } from "./tab-toolbar.tsx"
 import { TabDragOverlay } from "./tab-drag-overlay.tsx"
 import { droppedTab } from "./tab-drop.ts"
-import { cornerPanel, tilesAcross, zoneTiling } from "./tiling.ts"
+import { cornerPanel, tilesAcross, topPanels, zoneTiling } from "./tiling.ts"
 import type { TerminalController } from "./terminal-controller.ts"
 import { WebPageTab } from "./web-page-tab.tsx"
 import { type VaultFileReader } from "./vault-files.ts"
@@ -133,6 +134,13 @@ import { useMediaQuery } from "./use-media-query.ts"
 import { useOpenPath } from "./use-open-path.ts"
 import { usePhoneLayout } from "./use-phone-layout.ts"
 import { useTabDrag } from "./use-tab-drag.ts"
+import {
+  TITLE_BAR_HEIGHT,
+  TitleBar,
+  WINDOW_CONTROLS_WIDTH,
+  WINDOW_GRIP,
+  WindowControls,
+} from "./window-frame.tsx"
 import { ZoneView } from "./zone-view.tsx"
 import { type OpenedNote, VaultSidebar } from "./vault-sidebar.tsx"
 import type { SidebarActions } from "./vault-sidebar.tsx"
@@ -207,6 +215,11 @@ export type AppProps = {
    * nothing.
    */
   webPages?: WebPageHost
+  /**
+   * The app's own window, whose frame the app may draw (ADR-0033); only the
+   * desktop shell has one.
+   */
+  appWindow?: WindowHost
 }
 
 /** The history without the notes at or under the trashed `path`. */
@@ -248,6 +261,8 @@ function typingElsewhere(): boolean {
 
 /** How long a layout change waits for another before it is written. */
 const LAYOUT_SAVE_DELAY_MS = 300
+/** How long closing the window waits for pending edits to be written. */
+const LEAVE_TIMEOUT_MS = 3000
 
 /** The Rocky app shell, shared by every entry point (web, Tauri). */
 export function App({
@@ -266,6 +281,7 @@ export function App({
   framePages = BUILT_IN_FRAME_PAGES,
   terminals,
   webPages,
+  appWindow,
 }: AppProps) {
   const { theme, toggleTheme } = useTheme(initialTheme)
   // The open vault's settings: the `[[` picker habit reaches the editor
@@ -1799,6 +1815,16 @@ export function App({
     .map((snippet) => `${snippet.name}\0${snippet.css}`)
     .join("\0")
 
+  // Closing by the app's own buttons writes what autosave still holds. A save
+  // that fails, or hangs, does not keep the window open.
+  const leave = async (how: () => Promise<void>) => {
+    await Promise.race([
+      Promise.allSettled([flushSaves(), flushLayout()]),
+      new Promise((resolve) => setTimeout(resolve, LEAVE_TIMEOUT_MS)),
+    ])
+    await how()
+  }
+
   /** One tool's content. PanelView keeps inactive tools mounted and hidden. */
   function renderTool(tab: Tab, active: boolean) {
     if (!client || tab.content.type !== "tool") return null
@@ -1817,6 +1843,12 @@ export function App({
             settingsPlugins={knownPlugins}
             installedPlugins={installed}
             platform={platform}
+            appWindow={
+              appWindow && {
+                host: appWindow,
+                restart: () => leave(() => appWindow.restart()),
+              }
+            }
             permanent={tab.content.permanent}
             onVaultOpening={
               tab.content.permanent
@@ -2104,6 +2136,13 @@ export function App({
       (command) => sidebarCommandEdges.get(command.id) === edge,
     )?.shortcut
 
+  const ownFrame = appWindow && appWindow.frame !== "native"
+  const closeWindow = () => void leave(async () => appWindow?.close())
+  // A window as narrow as a phone has no row of tabs to hold the controls.
+  const titleBar = ownFrame && (appWindow.frame === "rocky" || narrow)
+  const controlsInRow = ownFrame && !titleBar
+  const controlsInset = controlsInRow ? WINDOW_CONTROLS_WIDTH : 0
+
   // The other sidebars' toggles stand in the window's top right corner, over
   // the tab strip that reaches it.
   const toggles = narrow
@@ -2122,6 +2161,21 @@ export function App({
     ),
   )
 
+  // The panels whose tab strips are the window's top row.
+  const topZones = (
+    layoutState.sidebars.top?.collapsed === false
+      ? (["top"] as const)
+      : (["left", "main", "right"] as const)
+  ).filter(
+    (key) => key === "main" || layoutState.sidebars[key]?.collapsed === false,
+  )
+  const topPanelIds = new Set(
+    topZones.flatMap((key) => {
+      const zone = key === "main" ? layoutState.main : layoutState.sidebars[key]
+      return zone ? topPanels(zoneTiling(zone, key)) : []
+    }),
+  )
+
   const leftSidebar = client ? layoutState.sidebars.left : undefined
   const ribbon = (
     <Ribbon
@@ -2137,6 +2191,7 @@ export function App({
               />
             )
       }
+      movesWindow={controlsInRow}
       theme={theme}
       onToggleTheme={toggleTheme}
       {...(openVaultRef && {
@@ -2201,7 +2256,13 @@ export function App({
         client={client}
         theme={theme}
         saveSlot={saveSlot(panel.id)}
-        endInset={panel.id === cornerPanelId ? togglesWidth(toggles.length) : 0}
+        endInset={
+          panel.id === cornerPanelId
+            ? togglesWidth(toggles.length) +
+              (controlsInRow ? controlsInset + WINDOW_GRIP : 0)
+            : 0
+        }
+        movesWindow={controlsInRow && topPanelIds.has(panel.id)}
         dispatch={layoutDispatch}
         draggedTabId={draggedTabId}
         onPressTab={tabDrag.press}
@@ -2232,6 +2293,13 @@ export function App({
       />
     )
   }
+
+  const windowTab = focusedPanel?.tabs.find(
+    (tab) => tab.id === focusedPanel.activeTabId,
+  )
+  const windowTitle = windowTab
+    ? `${tabTitle(windowTab, registry.tools)} - Rocky`
+    : "Rocky"
 
   const mainColumns = narrow
     ? 1
@@ -2283,11 +2351,34 @@ export function App({
 
   return (
     <NoteHistoryContext value={history}>
-      {vaultOpening && <output>Opening vault…</output>}
+      {/* Outside the shell, which hides while a vault opens. */}
+      {titleBar && (
+        <TitleBar host={appWindow} title={windowTitle} onClose={closeWindow} />
+      )}
+      {controlsInRow && (
+        <WindowControls
+          host={appWindow}
+          onClose={closeWindow}
+          className="fixed top-0 right-0 z-30"
+        />
+      )}
+      {vaultOpening && (
+        <output className={titleBar ? "block pt-9" : undefined}>
+          Opening vault…
+        </output>
+      )}
       <div
         data-shell
         data-phone={narrow || undefined}
         className={`bg-chrome flex h-(--app-height) overflow-hidden pt-(--safe-top) pr-(--safe-right) pb-(--safe-bottom) pl-(--safe-left) ${vaultOpening ? "invisible" : ""}`}
+        // What keeps clear of a phone's notch keeps clear of the title bar too.
+        style={
+          (titleBar
+            ? {
+                "--safe-top": `${TITLE_BAR_HEIGHT}px`,
+              }
+            : {}) as CSSProperties
+        }
         inert={vaultOpening}
         aria-busy={vaultOpening}
       >
@@ -2300,6 +2391,7 @@ export function App({
         >
           <SidebarToggles
             sidebars={toggles}
+            endInset={controlsInset}
             shortcutOf={toggleKeybindOf}
             onToggle={toggleSidebar}
           />

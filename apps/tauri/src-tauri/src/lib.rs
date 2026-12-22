@@ -15,6 +15,8 @@ mod terminal;
 mod vault;
 #[cfg(desktop)]
 mod web_page;
+#[cfg(desktop)]
+mod window_frame;
 
 use tauri::Manager as _;
 use tauri::{WebviewUrl, WebviewWindowBuilder};
@@ -142,26 +144,34 @@ pub fn run() {
             properties::write_properties,
             vault::recent_vaults,
             vault::pick_vault_folder,
+            #[cfg(desktop)]
+            window_frame::window_frame,
+            #[cfg(desktop)]
+            window_frame::choose_window_frame,
         ])
         .setup(move |app| {
-            // A launch test leaves the user's recent vaults alone.
-            let recent_file = if launch_test.enabled() {
+            // A launch test leaves the user's recent vaults and window alone.
+            let data_dir = if launch_test.enabled() {
                 None
             } else {
-                app.path()
-                    .app_data_dir()
-                    .ok()
-                    .map(|dir| dir.join("recent-vaults.json"))
+                app.path().app_data_dir().ok()
             };
-            app.manage(recent::RecentVaults::new(recent_file));
+            app.manage(recent::RecentVaults::new(
+                data_dir.as_ref().map(|dir| dir.join("recent-vaults.json")),
+            ));
 
             let mut window = WebviewWindowBuilder::new(app, "main", WebviewUrl::default());
             #[cfg(desktop)]
             {
+                let frame = window_frame::WindowFrameSetting::new(
+                    data_dir.map(|dir| dir.join("window.json")),
+                );
                 window = window
                     .title("Rocky")
+                    .decorations(frame.decorated())
                     .inner_size(1000.0, 760.0)
                     .min_inner_size(360.0, 480.0);
+                app.manage(frame);
             }
             if launch_test.enabled() {
                 window = window.initialization_script(launch_test.init_script());

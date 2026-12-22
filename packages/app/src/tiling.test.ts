@@ -10,6 +10,7 @@ import {
 import { TOOLS } from "./test-tools.ts"
 import {
   cornerPanel,
+  topPanels,
   resizeZone,
   splitZone,
   tilesAcross,
@@ -186,6 +187,23 @@ describe("the panel in the top right corner", () => {
     expect(cornerOf(splitZone(beside, "main", "b", panel("c"), "top"))).toBe(
       "c",
     )
+  })
+})
+
+const topOf = (area: Zone) => topPanels(zoneTiling(area, "main"))
+
+describe("the panels along the top", () => {
+  it("are those with nothing above them", () => {
+    const one: Zone = { panels: [panel("a")] }
+    const beside = splitZone(one, "main", "a", panel("b"), "right")
+    expect(topOf(beside)).toEqual(["a", "b"])
+    expect(topOf(splitZone(beside, "main", "b", panel("c"), "bottom"))).toEqual(
+      ["a", "b"],
+    )
+    expect(topOf(splitZone(beside, "main", "a", panel("c"), "top"))).toEqual([
+      "c",
+      "b",
+    ])
   })
 })
 

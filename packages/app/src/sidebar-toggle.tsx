@@ -1,5 +1,6 @@
 import { Button } from "@rocky/ui/components/button"
 import { cn } from "@rocky/ui/lib/utils"
+import type { CSSProperties } from "react"
 import {
   PanelBottomIcon,
   PanelLeftIcon,
@@ -64,16 +65,22 @@ export function SidebarToggle({
 /** The toggles of every sidebar but the left one, whose is in the ribbon. */
 export function SidebarToggles({
   sidebars,
+  endInset = 0,
   shortcutOf,
   onToggle,
 }: {
   sidebars: readonly { edge: SidebarEdge; collapsed: boolean }[]
+  /** Room kept free after them, for the window's own controls. */
+  endInset?: number
   shortcutOf: (edge: SidebarEdge) => string | undefined
   onToggle: (edge: SidebarEdge) => void
 }) {
   if (sidebars.length === 0) return null
   return (
-    <div className="absolute top-0 right-0 z-10 flex h-10 items-center pr-2">
+    <div
+      className="absolute top-0 right-(--end-inset) z-10 flex h-10 items-center pr-2"
+      style={{ "--end-inset": `${endInset}px` } as CSSProperties}
+    >
       {sidebars.map(({ edge, collapsed }) => (
         <SidebarToggle
           key={edge}
