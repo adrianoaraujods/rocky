@@ -1,5 +1,5 @@
 import { Tooltip as TooltipPrimitive } from "@base-ui/react/tooltip"
-import type { ReactElement, ReactNode } from "react"
+import { type ReactElement, type ReactNode, useState } from "react"
 
 import { cn } from "cn"
 
@@ -16,10 +16,23 @@ export type TooltipProps = {
 /**
  * Text beside an element that is hovered or has the keyboard focus. Moving
  * on to a neighbour within a `TooltipProvider` shows the next one at once.
+ * Escape hides it and still does what it does without it, such as closing the
+ * drawer the element is in.
  */
 export function Tooltip({ content, side, disabled, children }: TooltipProps) {
+  const [open, setOpen] = useState(false)
   return (
-    <TooltipPrimitive.Root disabled={disabled}>
+    <TooltipPrimitive.Root
+      disabled={disabled}
+      open={open}
+      onOpenChange={(next, details) => {
+        setOpen(next)
+        if (details.reason !== "escape-key") return
+        // Uncancelled, the primitive would keep the key for itself.
+        details.cancel()
+        details.allowPropagation()
+      }}
+    >
       <TooltipPrimitive.Trigger render={children} />
       <TooltipPrimitive.Portal>
         <TooltipPrimitive.Positioner

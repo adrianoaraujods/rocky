@@ -1,10 +1,11 @@
 /** The shared components of `@rocky/ui`, which has no test runner of its own. */
 import { AppDialog } from "@rocky/ui/components/dialog"
 import { Switch } from "@rocky/ui/components/switch"
+import { Tooltip } from "@rocky/ui/components/tooltip"
 import { cleanup, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { useRef, useState } from "react"
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
 afterEach(cleanup)
 
@@ -75,5 +76,26 @@ describe("Switch", () => {
     expect(screen.getByRole("switch").getAttribute("aria-checked")).toBe(
       "false",
     )
+  })
+})
+
+describe("Tooltip", () => {
+  it("goes away on Escape, which still reaches what is around it", async () => {
+    const user = userEvent.setup()
+    const heard = vi.fn<(prevented: boolean) => void>()
+    const listen = (event: KeyboardEvent) => heard(event.defaultPrevented)
+    window.addEventListener("keydown", listen)
+    render(
+      <Tooltip content="More about it">
+        <button type="button">Tab</button>
+      </Tooltip>,
+    )
+    await user.hover(screen.getByRole("button"))
+    await screen.findByRole("tooltip", undefined, { timeout: 2000 })
+    await user.keyboard("{Escape}")
+    window.removeEventListener("keydown", listen)
+
+    expect(heard).toHaveBeenCalledExactlyOnceWith(false)
+    await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull())
   })
 })
