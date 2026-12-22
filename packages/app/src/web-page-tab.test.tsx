@@ -77,12 +77,7 @@ function place(rect: Partial<WebPageBounds>) {
 }
 
 function setup(
-  props: {
-    url?: string
-    active?: boolean
-    suspended?: boolean
-    delay?: boolean
-  } = {},
+  props: { url?: string; active?: boolean; delay?: boolean } = {},
 ) {
   const { host, opened } = fakeHost(props.delay)
   const dispatched: LayoutAction[] = []
@@ -94,7 +89,6 @@ function setup(
       url={next.url ?? "https://example.com/"}
       host={host}
       active={next.active ?? true}
-      suspended={next.suspended ?? false}
       dispatch={(action) => dispatched.push(action)}
       onNewWindow={(url) => newWindows.push(url)}
       openExternal={(url) => {
@@ -185,9 +179,12 @@ describe("a web page tab (issue #101)", () => {
     const page = await opening(t)
     await waitFor(() => expect(page.calls).toContain("bounds 100,40 600x400"))
 
-    t.rerender({ suspended: true })
+    // What a dragged tab and a dragged divider both draw over the window.
+    const shield = document.createElement("div")
+    shield.setAttribute("data-covers-web-pages", "")
+    document.body.append(shield)
     await waitFor(() => expect(page.calls).toContain("visible false"))
-    t.rerender({ suspended: false })
+    shield.remove()
     await waitFor(() => expect(page.calls.at(-1)).toBe("visible true"))
 
     const dialog = document.createElement("div")
@@ -369,7 +366,6 @@ describe("a web page tab (issue #101)", () => {
         url="https://example.com/"
         host={host}
         active
-        suspended={false}
         dispatch={() => {}}
         onNewWindow={() => {}}
       />,

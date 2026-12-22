@@ -126,6 +126,27 @@ describe("Opening a vault", () => {
     expect(client.opened).toEqual([{ kind: "browser", name: "My vault" }])
   })
 
+  it("says what a vault is only to someone with no recent vaults", async () => {
+    const first = render(
+      <App client={fakeClient({})} pickVault={picks("/x")} />,
+    )
+    expect(
+      await screen.findByRole("heading", { name: "Open a vault to start" }),
+    ).toBeTruthy()
+    first.unmount()
+
+    render(
+      <App
+        client={fakeClient({}, [{ kind: "folder", path: "/home/me/Notes" }])}
+        pickVault={picks("/x")}
+      />,
+    )
+    expect(await screen.findByText("Recent vaults")).toBeTruthy()
+    expect(
+      screen.queryByRole("heading", { name: "Open a vault to start" }),
+    ).toBeNull()
+  })
+
   it("does nothing when the user cancels the picker", async () => {
     const user = userEvent.setup()
     const client = fakeClient({})

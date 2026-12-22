@@ -86,6 +86,9 @@ test("a vault's plugins stay off until it allows them, then each is turned on on
   await expect(peek).not.toBeChecked()
   await expect(settings).toContainText("Tier: sandboxed-ui")
   await expect(settings).toContainText("Tier: declarative")
+  await expect(
+    settings.getByRole("listitem").filter({ hasText: "Vault peek" }),
+  ).toContainText("files in this vault")
   await expect(page.locator('iframe[title="Vault peek"]')).toHaveCount(0)
   await expect
     .poll(async () =>

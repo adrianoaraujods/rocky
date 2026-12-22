@@ -1,5 +1,12 @@
 import { mapRenamedPath, noteNameOf } from "./paths.ts"
-import { type Side, splitZone, type Tile, type ZoneKey } from "./tiling.ts"
+import {
+  resizeZone,
+  type Side,
+  splitZone,
+  type Tile,
+  type TileSizes,
+  type ZoneKey,
+} from "./tiling.ts"
 import type { OpenedNote } from "./vault-sidebar.tsx"
 
 export { folderNote, noteNameOf } from "./paths.ts"
@@ -125,7 +132,7 @@ export interface Zone {
   /** The zone's panels, in reading order. */
   panels: Panel[]
   /**
-   * How the panels tile the zone, once a split has shaped it. Read it with
+   * How the panels tile the zone, once a split or a resize has shaped it. Read it with
    * `zoneTiling`, which follows the panels that have come and gone since.
    */
   tiling?: Tile
@@ -137,6 +144,8 @@ export type SidebarEdge = "left" | "right" | "top" | "bottom"
 /** A sidebar zone, collapsible to a thin edge handle. */
 export interface Sidebar extends Zone {
   collapsed: boolean
+  /** Pixels across its edge once resized; the default size when absent. */
+  size?: number
 }
 
 /** The whole window's layout state. */
@@ -240,6 +249,13 @@ export type LayoutAction =
       /** Defaults to the MVP's left sidebar. */
       edge?: SidebarEdge
     }
+  /** Sets sidebars' sizes in pixels; undefined gives back the default. */
+  | {
+      type: "resizeSidebars"
+      sizes: Partial<Record<SidebarEdge, number | undefined>>
+    }
+  /** Sets the weights of the tiles a divider lies between. */
+  | ({ type: "resizeTiles" } & TileSizes)
   | { type: "activateSidebarTool"; toolId: ToolId }
   /**
    * Makes the layout hold exactly the given tools: a tool new to the layout
@@ -1024,6 +1040,28 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
           ...state.sidebars,
           [edge]: { ...sidebar, collapsed: action.collapsed },
         },
+      }
+    }
+    case "resizeSidebars": {
+      const sidebars = { ...state.sidebars }
+      for (const edge of SIDEBAR_EDGES) {
+        const sidebar = sidebars[edge]
+        if (sidebar && edge in action.sizes) {
+          sidebars[edge] = { ...sidebar, size: action.sizes[edge] }
+        }
+      }
+      return { ...state, sidebars }
+    }
+    case "resizeTiles": {
+      const { zone: key } = action
+      if (key === "main") {
+        return { ...state, main: resizeZone(state.main, action) }
+      }
+      const sidebar = state.sidebars[key]
+      if (!sidebar) return state
+      return {
+        ...state,
+        sidebars: { ...state.sidebars, [key]: resizeZone(sidebar, action) },
       }
     }
     case "activateSidebarTool": {

@@ -603,9 +603,9 @@ describe("edge sidebars", () => {
       const { x, y } = pointOf({ edge })
       held.move(x, y)
       const shown = preview()
-      // The left sidebar is there already: the tab joins its strip of tools.
+      // The left sidebar is there already, with its handle on the edge.
       expect(dropLabel()).toBe(
-        edge === "left" ? "Move here" : `New ${edge} sidebar`,
+        edge === "left" ? "Move to left sidebar" : `New ${edge} sidebar`,
       )
       held.drop()
 
@@ -615,11 +615,7 @@ describe("edge sidebars", () => {
       expect(
         within(sidebar).getByRole("tablist").getAttribute("aria-orientation"),
       ).toBe(edge === "left" || edge === "right" ? "vertical" : "horizontal")
-      expect(shown).toEqual(
-        edge === "left"
-          ? { ...panelRect(sidebar), width: 128 }
-          : panelRect(sidebar),
-      )
+      expect(shown).toEqual(panelRect(sidebar))
     },
   )
 

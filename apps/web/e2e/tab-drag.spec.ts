@@ -127,6 +127,102 @@ for (const edge of ["right", "top", "bottom"] as const) {
   })
 }
 
+/** `twoPanels` beside two sidebars, with every size set by hand. */
+async function resizedPanels(page: Page): Promise<void> {
+  const notes = (...names: string[]) => ({
+    tabs: names.map((name) => ({ type: "note", path: `${name}.typ` })),
+    active: 0,
+  })
+  const tool = (toolId: string, size: number) => ({
+    collapsed: false,
+    size,
+    panels: [{ tabs: [{ type: "tool", toolId, permanent: true }] }],
+  })
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    ".rocky/settings.json": "{}",
+    "Alpha.typ": "= Alpha\n",
+    "Beta.typ": "= Beta\n",
+    "Gamma.typ": "= Gamma\n",
+    ".rocky/layout.json": JSON.stringify({
+      version: 1,
+      main: {
+        panels: [notes("Alpha", "Beta"), notes("Gamma")],
+        tiling: {
+          axis: "row",
+          tiles: [
+            { panel: 0, size: 0.8 },
+            { panel: 1, size: 1.2 },
+          ],
+        },
+      },
+      sidebars: { left: tool("files", 260), right: tool("backlinks", 300) },
+    }),
+  })
+  await openBrowserVault(page)
+  await expect(tab(panel(page, 2), "Gamma")).toBeVisible()
+}
+
+for (const [size, width, height] of [
+  ["a roomy", 1280, 720],
+  ["a tight", 860, 560],
+] as const) {
+  test(`resized panels and sidebars get what the preview showed in ${size} window`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height })
+    await resizedPanels(page)
+    // Dividers count too, not only the sizes a file brings.
+    const line = await boxOf(
+      page.getByRole("separator", { name: "Resize left sidebar" }),
+    )
+    await page.mouse.move(line.x + line.width / 2, height / 2)
+    await page.mouse.down()
+    await page.mouse.move(line.x + line.width / 2 - 30, height / 2, {
+      steps: 4,
+    })
+    await page.mouse.up()
+
+    // The narrow panel's strip may have scrolled the tab out of view.
+    await tab(panel(page, 1), "Beta").click()
+    const gamma = await boxOf(panel(page, 2))
+    const down = {
+      x: gamma.x + gamma.width / 2,
+      y: gamma.y + gamma.height * 0.9,
+    }
+    await holdTab(page, tab(panel(page, 1), "Beta"), down)
+    await expect(dropLabel(page)).toHaveText("Split down")
+    const half = await settledPreview(page)
+    expect(half.width).toBeCloseTo(gamma.width, 0)
+    expect(Math.abs(half.height - gamma.height / 2)).toBeLessThanOrEqual(1)
+    await page.mouse.up()
+    await expect(tab(panel(page, 3), "Beta")).toBeFocused()
+    expectSameBox(half, await boxOf(panel(page, 3)))
+
+    // A third sidebar takes its height from the resized middle.
+    await holdTab(page, tab(panel(page, 3), "Beta"), {
+      x: width / 2,
+      y: height - 5,
+    })
+    await expect(dropLabel(page)).toHaveText("New bottom sidebar")
+    const bottom = await settledPreview(page)
+    await page.mouse.up()
+    await expect(tab(edgePanel(page, "bottom"), "Beta")).toBeFocused()
+    expectSameBox(bottom, await boxOf(edgePanel(page, "bottom")))
+
+    // Gamma's own panel goes, and the sidebar keeps the size it was given.
+    await holdTab(page, tab(panel(page, 2), "Gamma"), {
+      x: width - 5,
+      y: height / 3,
+    })
+    await expect(dropLabel(page)).toHaveText("Move to right sidebar")
+    const right = await settledPreview(page)
+    await page.mouse.up()
+    await expect(tab(edgePanel(page, "right"), "Gamma")).toBeFocused()
+    expectSameBox(right, await boxOf(edgePanel(page, "right")))
+  })
+}
+
 test("the line in a strip marks the place the tab takes", async ({ page }) => {
   await twoPanels(page)
   const beta = await boxOf(panel(page, 1).locator('[data-tab-id="Beta.typ"]'))

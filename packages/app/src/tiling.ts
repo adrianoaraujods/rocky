@@ -4,6 +4,17 @@
 // place a tab really takes.
 
 import type { LayoutState, Panel, SidebarEdge, Zone } from "./layout.ts"
+import {
+  type Axis,
+  defaultSidebarSize,
+  fitted,
+  middleComfort,
+  middleMinimum,
+  minimumPx,
+  panelMinimum,
+  SIDEBAR_SHRINK,
+  sidebarMinimum,
+} from "./layout-size.ts"
 
 /** The edges in the order their sidebars are laid out. */
 const EDGES = ["left", "right", "top", "bottom"] as const
@@ -14,14 +25,27 @@ export type ZoneKey = "main" | SidebarEdge
 /** A side of a panel, where a split puts a new one. */
 export type Side = "left" | "right" | "top" | "bottom"
 
-/** A part of a zone's area: one panel, or parts of equal size side by side. */
-export type Tile =
+/** A part of a zone's area: one panel, or parts side by side. */
+export type Tile = {
+  /** Its weight among its siblings once resized; 1 when absent. */
+  size?: number
+} & (
   | { panelId: string }
   | {
       /** `row` puts the parts left to right, `column` top to bottom. */
       axis: "row" | "column"
       tiles: Tile[]
     }
+)
+
+/** The weights of the tiles in the group at `path` of a zone's tiling. */
+export interface TileSizes {
+  zone: ZoneKey
+  /** The index of the child to take at each level, from the zone's root. */
+  path: readonly number[]
+  /** One weight for each tile; undefined gives back the even share. */
+  sizes: readonly (number | undefined)[]
+}
 
 export interface Rect {
   x: number
@@ -35,11 +59,19 @@ function defaultAxis(key: ZoneKey): "row" | "column" {
   return key === "left" || key === "right" ? "column" : "row"
 }
 
+/** `tile` taking `size` as its weight, or none. */
+function weighing(tile: Tile, size: number | undefined): Tile {
+  const { size: _, ...rest } = tile
+  return size === undefined ? rest : { ...rest, size }
+}
+
 /** `tile` with only the panels in `ids`, and no level holding a single part. */
 function pruned(tile: Tile, ids: ReadonlySet<string>): Tile | undefined {
   if ("panelId" in tile) return ids.has(tile.panelId) ? tile : undefined
   const tiles = tile.tiles.flatMap((part) => pruned(part, ids) ?? [])
-  return tiles.length > 1 ? { axis: tile.axis, tiles } : tiles[0]
+  if (tiles.length > 1) return { ...tile, tiles }
+  // The part left alone takes the place of the whole.
+  return tiles[0] && weighing(tiles[0], tile.size)
 }
 
 /** The ids of the panels in `tile`, in reading order. */
@@ -59,17 +91,21 @@ export function zoneTiling(zone: Zone, key: ZoneKey): Tile {
   const rest = zone.panels
     .filter((panel) => !placed.has(panel.id))
     .map((panel): Tile => ({ panelId: panel.id }))
-  const tiles = own ? [own, ...rest] : rest
+  const tiles = own ? [weighing(own, undefined), ...rest] : rest
   return tiles.length === 1 ? tiles[0] : { axis: defaultAxis(key), tiles }
 }
 
 function split(tile: Tile, targetId: string, id: string, side: Side): Tile {
   if ("panelId" in tile) {
     if (tile.panelId !== targetId) return tile
+    // The two take the target's place, half of it each.
     const fresh = { panelId: id }
+    const target = { panelId: targetId }
     return {
+      ...(tile.size === undefined ? {} : { size: tile.size }),
       axis: side === "left" || side === "right" ? "row" : "column",
-      tiles: side === "left" || side === "top" ? [fresh, tile] : [tile, fresh],
+      tiles:
+        side === "left" || side === "top" ? [fresh, target] : [target, fresh],
     }
   }
   return {
@@ -97,46 +133,105 @@ export function splitZone<Z extends Zone>(
   }
 }
 
-/** Where each panel of `tile` is when the whole of it fills `area`. */
-export function tileRects(tile: Tile, area: Rect): Map<string, Rect> {
-  const rects = new Map<string, Rect>()
-  const place = (part: Tile, rect: Rect) => {
+/** The zone with the tiles of one group resized. */
+export function resizeZone<Z extends Zone>(
+  zone: Z,
+  { zone: key, path, sizes }: TileSizes,
+): Z {
+  const resize = (tile: Tile, [at, ...deeper]: readonly number[]): Tile => {
+    if ("panelId" in tile) return tile
+    return {
+      ...tile,
+      tiles: tile.tiles.map((part, index) => {
+        if (at === undefined) return weighing(part, sizes[index])
+        return index === at ? resize(part, deeper) : part
+      }),
+    }
+  }
+  return { ...zone, tiling: resize(zoneTiling(zone, key), path) }
+}
+
+/** The most panels that lie along `axis` anywhere in `tile`. */
+export function tilesAcross(tile: Tile, axis: "row" | "column"): number {
+  if ("panelId" in tile) return 1
+  const counts = tile.tiles.map((part) => tilesAcross(part, axis))
+  return tile.axis === axis
+    ? counts.reduce((sum, count) => sum + count, 0)
+    : Math.max(...counts)
+}
+
+/** The thickness of the line between two zones or tiles, in pixels. */
+export const DIVIDER = 1
+
+/** The line between two tiles of a group. */
+export interface DividerPlace {
+  axis: Axis
+  rect: Rect
+  /** The group its tiles are in (see `TileSizes.path`). */
+  path: readonly number[]
+  /** The index in the group of the tile before it. */
+  before: number
+  /** The sizes of the group's tiles along `axis`, in pixels. */
+  sizes: readonly number[]
+  /** The group's weights. */
+  weights: readonly number[]
+  /** The panels on both sides of it, the last before and the first after. */
+  between: readonly [string, string]
+}
+
+/** Where the panels of `tile`, and the lines between them, are in `area`. */
+export function tileRects(
+  tile: Tile,
+  area: Rect,
+): { panels: Map<string, Rect>; dividers: DividerPlace[] } {
+  const panels = new Map<string, Rect>()
+  const dividers: DividerPlace[] = []
+  const place = (part: Tile, rect: Rect, path: readonly number[]) => {
     if ("panelId" in part) {
-      rects.set(part.panelId, rect)
+      panels.set(part.panelId, rect)
       return
     }
-    const count = part.tiles.length
-    part.tiles.forEach((child, index) =>
-      place(
-        child,
-        part.axis === "row"
-          ? {
-              ...rect,
-              x: rect.x + (rect.width * index) / count,
-              width: rect.width / count,
-            }
-          : {
-              ...rect,
-              y: rect.y + (rect.height * index) / count,
-              height: rect.height / count,
-            },
-      ),
+    const { tiles } = part
+    const axis = part.axis === "row" ? "x" : "y"
+    const total =
+      (axis === "x" ? rect.width : rect.height) - DIVIDER * (tiles.length - 1)
+    const min = minimumPx(panelMinimum(axis, tiles.length), Math.max(0, total))
+    const weights = tiles.map(({ size }) => size ?? 1)
+    const sizes = fitted(
+      weights.map((grow) => ({ basis: 0, grow, shrink: 1, min })),
+      Math.max(0, total),
     )
+    let start = axis === "x" ? rect.x : rect.y
+    const strip = (size: number): Rect =>
+      axis === "x"
+        ? { ...rect, x: start, width: size }
+        : { ...rect, y: start, height: size }
+    tiles.forEach((child, index) => {
+      if (index > 0) {
+        dividers.push({
+          axis,
+          rect: strip(DIVIDER),
+          path,
+          before: index - 1,
+          sizes,
+          weights,
+          between: [
+            tilePanelIds(tiles[index - 1]).at(-1) ?? "",
+            tilePanelIds(child)[0],
+          ],
+        })
+        start += DIVIDER
+      }
+      place(child, strip(sizes[index]), [...path, index])
+      start += sizes[index]
+    })
   }
-  place(tile, area)
-  return rects
+  place(tile, area, [])
+  return { panels, dividers }
 }
 
 /** The thickness of a sidebar's collapse handle, in pixels. */
 export const SIDEBAR_HANDLE = 24
-/** The line between a sidebar and what is next to it. */
-export const SIDEBAR_BORDER = 1
-/** A left or right sidebar's width, handle and border included. */
-export const SIDEBAR_WIDTH = 409
-/** A top or bottom sidebar's height, handle and border included. */
-export const SIDEBAR_HEIGHT = 256
-/** The most of the window one sidebar takes. */
-export const SIDEBAR_MAX_SHARE = 0.4
 
 /** What a layout is measured in. */
 export interface WindowFrame {
@@ -162,7 +257,7 @@ export interface WindowRects {
 function drawerRect(edge: SidebarEdge, window: Rect): Rect {
   const width = Math.min(window.width * 0.9, 512)
   const height = Math.min(window.height * 0.7, 512)
-  const line = SIDEBAR_BORDER
+  const line = 1
   switch (edge) {
     case "left":
       return { ...window, width: width - line }
@@ -189,55 +284,82 @@ export function windowRects(
   frame: WindowFrame,
 ): WindowRects {
   const { body, narrow, drawer } = frame
-  const zones: WindowRects["zones"] = {}
-  const size = (edge: SidebarEdge): number => {
-    const sidebar = state.sidebars[edge]
-    if (!sidebar) return 0
-    if (narrow && drawer === edge) return 0
-    if (narrow || sidebar.collapsed) return SIDEBAR_HANDLE + SIDEBAR_BORDER
-    return edge === "left" || edge === "right"
-      ? Math.min(SIDEBAR_WIDTH, body.width * SIDEBAR_MAX_SHARE)
-      : Math.min(SIDEBAR_HEIGHT, body.height * SIDEBAR_MAX_SHARE)
-  }
-  const [left, right, top, bottom] = EDGES.map(size)
-  const middle: Rect = {
-    x: body.x + left,
-    y: body.y + top,
-    width: body.width - left - right,
-    height: body.height - top - bottom,
-  }
-  zones.main = {
-    ...middle,
-    y: middle.y + frame.mainInsets.top,
-    height: middle.height - frame.mainInsets.top - frame.mainInsets.bottom,
-  }
-  const chrome = SIDEBAR_HANDLE + SIDEBAR_BORDER
-  for (const edge of EDGES) {
-    const sidebar = state.sidebars[edge]
-    if (!sidebar) continue
-    if (narrow) {
-      if (drawer === edge) zones[edge] = drawerRect(edge, frame.window)
-      continue
-    }
-    if (sidebar.collapsed) continue
-    // The border faces the main zone; the handle follows the panels.
-    if (edge === "left") {
-      zones.left = { ...middle, x: body.x, width: left - chrome }
-    } else if (edge === "right") {
-      zones.right = {
-        ...middle,
-        x: body.x + body.width - right + SIDEBAR_BORDER,
-        width: right - chrome,
-      }
-    } else if (edge === "top") {
-      zones.top = { ...body, height: top - chrome }
-    } else {
-      zones.bottom = {
-        ...body,
-        y: body.y + body.height - bottom + SIDEBAR_BORDER,
-        height: bottom - chrome,
+  const open = (edge: SidebarEdge) =>
+    !narrow && state.sidebars[edge]?.collapsed === false
+  /** What a sidebar takes besides its panels: its handle, and the line. */
+  const chrome = (edge: SidebarEdge) =>
+    !state.sidebars[edge] || (narrow && drawer === edge)
+      ? 0
+      : SIDEBAR_HANDLE + (open(edge) ? DIVIDER : 0)
+
+  /** The areas two opposite sidebars and the middle get along one axis. */
+  const along = (
+    axis: Axis,
+    [first, second]: readonly [SidebarEdge, SidebarEdge],
+    start: number,
+    total: number,
+    middleColumns: number,
+  ) => {
+    const sidebar = (edge: SidebarEdge) => {
+      const zone = state.sidebars[edge]
+      if (!zone || !open(edge)) return { basis: 0, grow: 0, shrink: 0, min: 0 }
+      const columns = tilesAcross(zoneTiling(zone, edge), "row")
+      return {
+        basis: zone.size ?? defaultSidebarSize(edge),
+        grow: 0,
+        shrink: SIDEBAR_SHRINK,
+        min: minimumPx(sidebarMinimum(edge, columns), total),
       }
     }
+    const [before, middle, after] = fitted(
+      [
+        sidebar(first),
+        {
+          basis: middleComfort(axis, middleColumns),
+          grow: 1,
+          shrink: 1,
+          min: minimumPx(middleMinimum(axis), total),
+        },
+        sidebar(second),
+      ],
+      total - chrome(first) - chrome(second),
+    )
+    const from = start + chrome(first) + before
+    return {
+      before: { from: start + SIDEBAR_HANDLE, size: before },
+      middle: { from, size: middle },
+      after: { from: from + middle + DIVIDER, size: after },
+    }
+  }
+
+  const columns = narrow
+    ? 1
+    : tilesAcross(zoneTiling(state.main, "main"), "row")
+  const down = along("y", ["top", "bottom"], body.y, body.height, 1)
+  const across = along("x", ["left", "right"], body.x, body.width, columns)
+  const row = { y: down.middle.from, height: down.middle.size }
+  const zones: WindowRects["zones"] = {
+    main: {
+      x: across.middle.from,
+      width: across.middle.size,
+      y: row.y + frame.mainInsets.top,
+      height: row.height - frame.mainInsets.top - frame.mainInsets.bottom,
+    },
+  }
+  if (open("left")) {
+    zones.left = { ...row, x: across.before.from, width: across.before.size }
+  }
+  if (open("right")) {
+    zones.right = { ...row, x: across.after.from, width: across.after.size }
+  }
+  if (open("top")) {
+    zones.top = { ...body, y: down.before.from, height: down.before.size }
+  }
+  if (open("bottom")) {
+    zones.bottom = { ...body, y: down.after.from, height: down.after.size }
+  }
+  if (narrow && drawer && state.sidebars[drawer]) {
+    zones[drawer] = drawerRect(drawer, frame.window)
   }
 
   const panels = new Map<string, Rect>()
@@ -252,7 +374,7 @@ export function windowRects(
       panels.set(shown.id, area)
       continue
     }
-    for (const [id, rect] of tileRects(zoneTiling(zone, key), area)) {
+    for (const [id, rect] of tileRects(zoneTiling(zone, key), area).panels) {
       panels.set(id, rect)
     }
   }

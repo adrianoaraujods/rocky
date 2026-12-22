@@ -17,7 +17,6 @@ import {
 } from "./layout.ts"
 import {
   type Rect,
-  SIDEBAR_BORDER,
   SIDEBAR_HANDLE,
   type Side,
   type Tile,
@@ -83,6 +82,7 @@ export interface DropResult {
 
 /** How deep the window-edge band is, in pixels. */
 export const EDGE_BAND = 20
+const TOP_BAND = 4
 /** How far past a boundary the pointer goes before the target changes. */
 export const HYSTERESIS = 8
 /** The part of a panel each side takes for a split, and its limits. */
@@ -325,22 +325,29 @@ export function resolveDrop({
     const depths: Record<SidebarEdge, number> = {
       left: point.x - body.x,
       right: body.x + body.width - point.x,
-      // The app's header is above the panels, so all of it is the top edge.
-      top: point.y - body.y + EDGE_BAND - 4,
+      top: point.y - body.y,
       bottom: body.y + body.height - point.y,
     }
     return among
       .filter((edge) => {
-        const collapsed = geometry.narrow || state.sidebars[edge]?.collapsed
-        const band =
-          state.sidebars[edge] && collapsed && edge !== "top"
-            ? SIDEBAR_HANDLE + SIDEBAR_BORDER
-            : EDGE_BAND
         const held = previous?.kind === "edge" && previous.edge === edge
+        // A sidebar's handle stands on its edge; so does the band, then. The
+        // app's header is above the panels, so all of it is the top edge and
+        // the band need not cover the tab strips below it.
+        const band = state.sidebars[edge]
+          ? SIDEBAR_HANDLE
+          : edge === "top"
+            ? TOP_BAND
+            : EDGE_BAND
         return depths[edge] < band + (held ? HYSTERESIS : 0)
       })
       .toSorted((a, b) => depths[a] - depths[b])
   }
+
+  const sideEdge = (): DropResult | undefined =>
+    edges(["left", "right", "bottom"])
+      .map(onEdge)
+      .find((result) => result?.target)
 
   // An open drawer covers the window: only its own panels are under the
   // pointer, or, beside it, the main zone.
@@ -374,7 +381,7 @@ export function resolveDrop({
     .toSorted((a, b) => distance(a.rect, point) - distance(b.rect, point))[0]
   if (strip) {
     const index = stripIndex(strip, point, previous)
-    return at(
+    const result = at(
       { kind: "strip", panelId: strip.panelId, index },
       {
         type: "moveTab",
@@ -384,13 +391,16 @@ export function resolveDrop({
         extraTools,
       },
     )
+    // The empty end of a strip that has no place for the tab leaves the
+    // window's edge to its band; over a tab, a slip must not make a sidebar.
+    const overTab = strip.tabs.some(({ rect }) => contains(rect, point))
+    if (result.target || overTab) return result
+    return (inDrawer ? undefined : sideEdge()) ?? result
   }
 
   if (!inDrawer) {
-    for (const edge of edges(["left", "right", "bottom"])) {
-      const result = onEdge(edge)
-      if (result?.target) return result
-    }
+    const result = sideEdge()
+    if (result) return result
   }
 
   const previousPanel =
