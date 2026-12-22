@@ -152,10 +152,17 @@ class EngineHost {
    * compile asks the host for it again. `provide` inserted both kinds with
    * `createFileId`, so removal keys on the same id; `removeFile` drops
    * sources and binary files alike and bumps the source revisions.
+   *
+   * A note has the same id as its file, so this drops the engine's state for
+   * it too. Its entry goes with it, and the note's next call starts afresh.
    */
   invalidate(paths: string[]): void {
-    for (const path of paths)
+    for (const path of paths) {
       this.state.removeFile(this.state.createFileId(path))
+      const removed = path.replace(/^\//, "")
+      for (const note of this.notes.keys())
+        if (noteFile(note) === removed) this.notes.delete(note)
+    }
   }
 
   /**
@@ -236,6 +243,11 @@ class EngineHost {
       ...(colors as ConstructorParameters<typeof Wasm.ThemeColors>),
     )
   }
+}
+
+/** The vault path `createSourceId` gives a note: always a `.typ` file. */
+function noteFile(path: string): string {
+  return path.replace(/^\//, "").replace(/(?<=[^/])\.[^./]*$/, "") + ".typ"
 }
 
 const UNKNOWN_FONT = /^unknown font family: (.+)$/

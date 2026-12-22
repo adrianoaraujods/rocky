@@ -344,6 +344,44 @@ describe("invalidate", () => {
     // fails on the missing import rather than rendering stale content.
     expect(result.diagnostics.map((d) => d.severity)).toContain("error")
   })
+
+  // Every save invalidates the saved note, which is usually still open.
+  it.each(["Folder/Open.typ", "/Folder/Open.typ", "Folder/Open.md"])(
+    "keeps answering for the open note %s",
+    async (path) => {
+      const rocky = engine()
+      const input = { path, text: "== asd\nasd\n\n\n", width: 600 }
+      const at = { path, text: "#tex", pos: 4 }
+      const before = await rocky.compile(input)
+      const tokens = await rocky.highlight(input)
+      expect(tokens).not.toEqual([])
+
+      await rocky.invalidate(["/Folder/Open.typ"])
+      expect(await rocky.highlight(input)).toEqual(tokens)
+      expect(await rocky.compile(input)).toEqual(before)
+
+      await rocky.invalidate(["/Folder/Open.typ"])
+      expect(await rocky.complete({ ...at, explicit: true })).not.toBeNull()
+      await rocky.invalidate(["/Folder/Open.typ"])
+      expect(await rocky.hover({ ...at, pos: 2, side: 1 })).toBeNull()
+    },
+  )
+
+  it("reads a note that was open from the host again", async () => {
+    let saved = "First"
+    const rocky = engine({
+      readFile: async () => new TextEncoder().encode(saved),
+    })
+    const embeds = { path: "b.typ", text: '#include "a.typ"\n', width: 600 }
+    await rocky.compile({ path: "a.typ", text: saved, width: 600 })
+    const first = await rocky.compile(embeds)
+
+    saved = "Second, longer"
+    await rocky.invalidate(["/a.typ"])
+    const second = await rocky.compile(embeds)
+    expect(second.diagnostics).toEqual([])
+    expect(second.frames).not.toEqual(first.frames)
+  })
 })
 
 describe("font requests", () => {
