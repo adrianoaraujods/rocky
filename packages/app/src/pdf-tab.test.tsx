@@ -208,7 +208,7 @@ describe("PdfTab", () => {
 
   describe("in a panel with a width", () => {
     let width = 0
-    let resized: () => void = vi.fn()
+    let resized: () => void = vi.fn<() => void>()
 
     /** Lays the page area out `next` pixels wide, as its panel would. */
     function resizeTo(next: number) {

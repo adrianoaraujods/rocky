@@ -12,7 +12,7 @@ afterEach(() => {
 
 it("fits the terminal once per frame while its panel is resized, and not to a panel squeezed to nothing", () => {
   vi.useFakeTimers()
-  let resize: (width: number, height: number) => void = vi.fn()
+  let resize: (width: number, height: number) => void = vi.fn<() => void>()
   vi.stubGlobal(
     "ResizeObserver",
     class {
