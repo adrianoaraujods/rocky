@@ -242,7 +242,8 @@ export function TreeView(props: TreeViewProps) {
       data-drop={
         drop?.folder === root && drop.verdict === "move" ? "" : undefined
       }
-      className="data-drop:bg-primary/5 data-drop:ring-primary/60 relative flex grow flex-col rounded-md pb-10 data-drop:ring-2 data-drop:ring-inset"
+      data-dragging={dragging !== undefined || undefined}
+      className="group/tree data-drop:bg-primary/5 data-drop:ring-primary/60 relative flex grow flex-col rounded-md pb-10 data-drop:ring-2 data-drop:ring-inset"
     >
       <ul
         role="tree"
@@ -520,10 +521,10 @@ const Row = memo(
             : "hover:bg-muted/60",
           dragged && "opacity-50",
           drop === "into" &&
-            "bg-primary/15 ring-primary hover:bg-primary/15 font-medium ring-2 ring-inset",
+            "bg-primary/15 outline-primary hover:bg-primary/15 font-medium outline-2 -outline-offset-2 outline-solid",
           drop === "inside" && "bg-primary/5 hover:bg-primary/5 rounded-none",
           drop === "refused" &&
-            "bg-destructive/10 ring-destructive/60 hover:bg-destructive/10 ring-1 ring-inset",
+            "bg-destructive/10 outline-destructive/60 hover:bg-destructive/10 outline-1 -outline-offset-1 outline-solid",
         )}
       >
         <Indent level={row.level} />
@@ -551,6 +552,7 @@ const Row = memo(
         <button
           type="button"
           tabIndex={-1}
+          data-drag-image
           title={node.path}
           className="flex h-7 min-w-0 cursor-default items-center gap-1.5 text-left"
         >
@@ -584,7 +586,7 @@ const Row = memo(
             they are invisible. */}
         <div
           data-row-control
-          className="group-hover/row:opacity-100 group-focus-visible/row:opacity-100 group-has-focus-visible/row:opacity-100 pointer-coarse:pointer-events-none pointer-coarse:group-data-current/row:pointer-events-auto pointer-coarse:group-data-current/row:opacity-100 absolute inset-y-0 right-0.5 flex items-center opacity-0"
+          className="group-hover/row:opacity-100 group-focus-visible/row:opacity-100 group-has-focus-visible/row:opacity-100 pointer-coarse:pointer-events-none pointer-coarse:group-data-current/row:pointer-events-auto pointer-coarse:group-data-current/row:opacity-100 absolute inset-y-0 right-0.5 flex items-center opacity-0 group-data-dragging/tree:invisible"
         >
           {buttons.map((button) => (
             <Button

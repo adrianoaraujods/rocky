@@ -112,6 +112,11 @@ export function useTreeDrag({
         // The browser only honours effects the source allows: a move here, a
         // link in the editor.
         event.dataTransfer.effectAllowed = "linkMove"
+        // The icon and the name follow the pointer, not the row's buttons.
+        const image = (event.target as Element).querySelector(
+          "[data-drag-image]",
+        )
+        if (image) event.dataTransfer.setDragImage?.(image, -12, 12)
         draggedPath = path
         setDragging(path)
         // On the row itself: its `dragend` no longer reaches React when the
