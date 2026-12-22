@@ -299,7 +299,7 @@ export function TreeView(props: TreeViewProps) {
         ))}
       </ul>
       {rows.length === 0 && !draft && props.empty}
-      <DropHint drop={drop} />
+      {drop && <DropHint drop={drop} />}
     </div>
   )
 }
@@ -337,38 +337,24 @@ function dropStateOf(
 }
 
 /** Says in words what letting go would do, over the bottom of the tree. */
-function DropHint({ drop }: { drop: TreeDrop | undefined }) {
-  const name = drop ? displayNameOf(drop.path) : ""
-  const folder = drop?.folder
-    ? drop.folder.slice(drop.folder.lastIndexOf("/") + 1)
-    : ""
-  const text = !drop
-    ? ""
-    : drop.verdict === "itself"
-      ? `${name} can't go inside itself`
-      : drop.verdict === "current"
-        ? folder
-          ? `${name} is already in ${folder}`
-          : `${name} is already at the top level`
-        : folder
-          ? `Move ${name} to ${folder}`
-          : `Move ${name} to the top level`
+function DropHint({ drop }: { drop: TreeDrop }) {
+  const name = displayNameOf(drop.path)
+  const folder = drop.folder.slice(drop.folder.lastIndexOf("/") + 1)
+  const text = {
+    itself: `${name} can't go inside itself`,
+    current: folder
+      ? `${name} is already in ${folder}`
+      : `${name} is already at the top level`,
+    move: `Move ${name} to ${folder || "the top level"}`,
+  }[drop.verdict]
   return (
     <div className="pointer-events-none sticky bottom-9 mt-auto h-0">
-      <output
-        className={cn(
-          "absolute inset-x-1 -bottom-8 flex items-start gap-1.5 rounded-md border px-2 py-1.5 text-xs shadow-md",
-          drop
-            ? "bg-popover text-popover-foreground"
-            : "border-transparent opacity-0 shadow-none",
+      <output className="bg-popover text-popover-foreground absolute inset-x-1 -bottom-8 flex items-start gap-1.5 rounded-md border px-2 py-1.5 text-xs shadow-md">
+        {drop.verdict === "move" ? (
+          <FolderInputIcon className="size-4 shrink-0" aria-hidden />
+        ) : (
+          <BanIcon className="text-destructive size-4 shrink-0" aria-hidden />
         )}
-      >
-        {drop &&
-          (drop.verdict === "move" ? (
-            <FolderInputIcon className="size-4 shrink-0" aria-hidden />
-          ) : (
-            <BanIcon className="text-destructive size-4 shrink-0" aria-hidden />
-          ))}
         <span className="min-w-0 wrap-anywhere">{text}</span>
       </output>
     </div>

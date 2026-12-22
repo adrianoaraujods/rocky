@@ -136,7 +136,7 @@ test("a drag names its destination, refuses what moves nothing, and Escape cance
   await dragOver(page, "Work/Clients")
   await expect(hint).toHaveText("Work can't go inside itself")
   await page.mouse.up()
-  await expect(hint).toHaveText("")
+  await expect(hint).toHaveCount(0)
 
   // A file stands for the folder it is in.
   await pickUp(page, "Work/Ideas.typ")
@@ -147,7 +147,7 @@ test("a drag names its destination, refuses what moves nothing, and Escape cance
   // Playwright passes Escape on to a drag only in Chromium.
   if (browserName === "chromium") {
     await page.keyboard.press("Escape")
-    await expect(hint).toHaveText("")
+    await expect(hint).toHaveCount(0)
     await page.mouse.up()
     await expect(row(page, "Work/Ideas.typ")).toBeVisible()
     await pickUp(page, "Work/Ideas.typ")

@@ -170,6 +170,8 @@ const selected = () =>
     .map((element) => element.getAttribute("aria-label"))
 const focused = () => document.activeElement?.getAttribute("aria-label")
 
+const hint = () => screen.queryByRole("status")?.textContent ?? ""
+
 function dataTransfer() {
   const values = new Map<string, string>()
   return {
@@ -192,7 +194,7 @@ function drag(name: string) {
     over(target: Element) {
       fireEvent.dragOver(target, { dataTransfer: data })
       return {
-        hint: screen.getByRole("status").textContent,
+        hint: hint(),
         effect: data.dropEffect,
       }
     },
@@ -461,7 +463,7 @@ describe("Dragging in the tree", () => {
     await waitFor(() =>
       expect(setup.calls).toEqual(["move Plain.typ to Work/Clients"]),
     )
-    expect(screen.getByRole("status").textContent).toBe("")
+    expect(hint()).toBe("")
   })
 
   it("moves to the top level from the space below the rows", async () => {
@@ -525,11 +527,11 @@ describe("Dragging in the tree", () => {
     const { over, end } = drag("Ideas")
     over(item("Archive"))
     fireEvent.dragLeave(item("Archive"), { relatedTarget: document.body })
-    expect(screen.getByRole("status").textContent).toBe("")
+    expect(hint()).toBe("")
 
     over(item("Archive"))
     end()
-    expect(screen.getByRole("status").textContent).toBe("")
+    expect(hint()).toBe("")
     expect(setup.calls).toEqual([])
   })
 
