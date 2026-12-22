@@ -127,7 +127,6 @@ for (const edge of ["right", "top", "bottom"] as const) {
   })
 }
 
-/** A saved panel of notes, and a saved sidebar with one tool. */
 const notes = (...names: string[]) => ({
   tabs: names.map((name) => ({ type: "note", path: `${name}.typ` })),
   active: 0,
