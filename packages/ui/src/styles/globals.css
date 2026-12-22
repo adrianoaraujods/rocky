@@ -243,11 +243,15 @@ html {
   [data-phone] [data-strip] button:has(> svg:only-child) {
     min-width: 2.75rem;
   }
-  /* The strip and its icon tabs grow with their buttons, and a close button
-     that size keeps its icon off the tab's name. */
-  [data-phone] [data-strip],
-  [data-phone] [data-strip] [data-tab-id] {
+  /* The strip, its icon tabs and the title beside them grow with their
+     buttons, and a close button that size keeps its icon off the tab's name.
+     Tabs that close have a least size of their own. */
+  [data-phone] [data-strip] {
     min-width: 2.75rem;
+  }
+  [data-phone] [data-strip],
+  [data-phone] [data-panel-title],
+  [data-phone] [data-tab-id]:not(:has(> button > svg:only-child)) {
     min-height: 2.75rem;
   }
   [data-phone] [data-tab-id] button:has(> svg:only-child) {
