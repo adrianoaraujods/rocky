@@ -15,9 +15,12 @@
   text-decoration: none;
 }
 
-.rocky-markdown-preview .rocky-link:hover {
-  background: var(--accent);
-  text-decoration: underline;
+/* A touch screen keeps :hover on the last thing tapped. */
+@media (hover: hover) and (pointer: fine) {
+  .rocky-markdown-preview .rocky-link:hover {
+    background: var(--accent);
+    text-decoration: underline;
+  }
 }
 
 .rocky-markdown-preview .rocky-link[data-link-state="missing"] {

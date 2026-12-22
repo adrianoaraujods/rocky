@@ -597,8 +597,9 @@ function openMainTab(
     target.tabs.length === 1 && target.tabs[0].id === SAMPLE_TAB_ID
       ? [tab]
       : [...target.tabs, tab]
+  // The focus may be in a sidebar: what was opened is what comes next.
   return withMainPanels(
-    state,
+    { ...state, focusedPanelId: target.id },
     state.main.panels.map((panel) =>
       panel.id === target.id ? { ...panel, tabs, activeTabId: tab.id } : panel,
     ),

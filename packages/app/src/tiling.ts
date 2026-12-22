@@ -245,6 +245,8 @@ export interface WindowFrame {
   narrow: boolean
   /** Phones: the edge whose drawer is open, over everything else. */
   drawer?: SidebarEdge
+  /** Phones: the main panel on screen while a drawer's panel has the focus. */
+  shown?: string
 }
 
 export interface WindowRects {
@@ -288,7 +290,7 @@ export function windowRects(
     !narrow && state.sidebars[edge]?.collapsed === false
   /** What a sidebar takes besides its panels: its handle, and the line. */
   const chrome = (edge: SidebarEdge) =>
-    !state.sidebars[edge] || (narrow && drawer === edge)
+    !state.sidebars[edge] || narrow
       ? 0
       : SIDEBAR_HANDLE + (open(edge) ? DIVIDER : 0)
 
@@ -370,6 +372,7 @@ export function windowRects(
     if (key === "main" && narrow) {
       const shown =
         zone.panels.find((panel) => panel.id === state.focusedPanelId) ??
+        zone.panels.find((panel) => panel.id === frame.shown) ??
         zone.panels[0]
       panels.set(shown.id, area)
       continue

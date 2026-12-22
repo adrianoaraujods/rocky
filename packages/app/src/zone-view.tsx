@@ -56,7 +56,10 @@ export function ZoneView({
   zoneKey: ZoneKey
   /** The zone's name in its dividers' labels, such as "main zone". */
   name: string
-  /** Phones: the one panel to show, over the whole zone. */
+  /**
+   * Phones: the one panel to show, over the whole zone. The others stay
+   * mounted, so switching panels, or widening the window, loses nothing.
+   */
   only?: string
   /** Keeps new weights for the tiles beside a divider. */
   onResize: (sizes: TileSizes) => void
@@ -129,7 +132,6 @@ export function ZoneView({
       className="relative min-h-0 min-w-0 flex-1 overflow-hidden"
     >
       {zone.panels.map((panel, index) => {
-        if (!panels.has(panel.id)) return null
         const line = dividers.find(({ between }) => between[1] === panel.id)
         const resized = (tile: Tile, size: number): TileSizes | undefined => {
           const now = measured(tile).dividers.find(
@@ -197,7 +199,10 @@ export function ZoneView({
             )}
             <div
               data-panel-tile={panel.id}
-              className={`${PLACED} overflow-hidden`}
+              hidden={!panels.has(panel.id)}
+              className={
+                panels.has(panel.id) ? `${PLACED} overflow-hidden` : "hidden"
+              }
               style={NOWHERE}
             >
               {children(panel, index)}

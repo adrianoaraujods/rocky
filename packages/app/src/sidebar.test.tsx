@@ -10,6 +10,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
@@ -350,15 +351,78 @@ describe("the sidebar on a narrow screen", () => {
     await user.click(screen.getByRole("button", { name: "Plan" }))
     expect(tabNames(panels()[0])).toEqual(["Plan"])
 
-    const switcher = screen.getByRole("combobox", { name: "Switch tab" })
+    // Two taps: the switcher, then the tab. Plan's panel is the one shown.
+    const switchTo = async (name: string) => {
+      await user.click(screen.getByRole("button", { name: /^Switch tab/ }))
+      const sheet = screen.getByRole("dialog", { name: "Open tabs" })
+      await user.click(within(sheet).getByRole("button", { name }))
+      expect(screen.queryByRole("dialog", { name: "Open tabs" })).toBeNull()
+    }
+    await user.click(
+      screen.getByRole("button", { name: "Switch tab: Plan, 2 open" }),
+    )
+    const sheet = screen.getByRole("dialog", { name: "Open tabs" })
     expect(
-      screen.getAllByRole("option").map((option) => option.textContent),
-    ).toEqual(["Ideas (Panel 1)", "Plan (Panel 2)"])
+      within(within(sheet).getByRole("region", { name: "Tabs in Panel 1" }))
+        .getAllByRole("listitem")
+        .map((item) => item.textContent),
+    ).toEqual(["Ideas"])
+    expect(
+      within(within(sheet).getByRole("region", { name: "Tabs in Panel 2" }))
+        .getByRole("button", { name: "Plan" })
+        .getAttribute("aria-current"),
+    ).toBe("true")
+    await user.keyboard("{Escape}")
 
-    await user.selectOptions(switcher, "Ideas.typ")
-    expect(tabNames(panels()[0])).toEqual(["Ideas"])
+    await switchTo("Ideas")
+    await waitFor(() => expect(tabNames(panels()[0])).toEqual(["Ideas"]))
 
-    await user.selectOptions(switcher, "Plan.typ")
+    await switchTo("Plan")
+    await waitFor(() => expect(tabNames(panels()[0])).toEqual(["Plan"]))
+  })
+
+  it("closes tabs from the switcher, and the switcher with the last one", async () => {
+    mockNarrowViewport()
+    const user = userEvent.setup()
+    render(<App client={fakeClient()} pickVault={picks()} />)
+    await openVaultFromDrawer(user)
+    await user.click(screen.getByRole("button", { name: "Ideas" }))
+    await user.click(screen.getByRole("button", { name: "Open sidebar" }))
+    await user.click(screen.getByRole("button", { name: "Plan" }))
+
+    await user.click(
+      screen.getByRole("button", { name: "Switch tab: Plan, 2 open" }),
+    )
+    const sheet = screen.getByRole("dialog", { name: "Open tabs" })
+    await user.click(within(sheet).getByRole("button", { name: "Close Plan" }))
+    expect(within(sheet).getAllByRole("listitem")).toHaveLength(1)
+    await user.click(within(sheet).getByRole("button", { name: "Close Ideas" }))
+    expect(screen.queryByRole("dialog", { name: "Open tabs" })).toBeNull()
+    expect(screen.getByText("No note is open.")).toBeTruthy()
+  })
+
+  it("keeps the main panel shown while a note in a drawer has the focus", async () => {
+    mockNarrowViewport()
+    const user = userEvent.setup()
+    render(<App client={fakeClient()} pickVault={picks()} />)
+    await openVaultFromDrawer(user)
+    await user.click(screen.getByRole("button", { name: "Ideas" }))
+    await user.click(screen.getByRole("button", { name: "Split panel" }))
+    for (const name of ["Work", "Plan"]) {
+      await user.click(screen.getByRole("button", { name: "Open sidebar" }))
+      await user.click(screen.getByRole("button", { name }))
+    }
+    // Work goes to a drawer and takes the focus with it.
+    dragTab(screen.getByRole("tab", { name: "Work" }), { edge: "right" })
     expect(tabNames(panels()[0])).toEqual(["Plan"])
+    await user.keyboard("{Escape}")
+    expect(tabNames(panels()[0])).toEqual(["Plan"])
+    // And what is opened next joins the panel on screen.
+    await user.click(screen.getByRole("button", { name: "Open sidebar" }))
+    await user.click(screen.getByRole("button", { name: "New note" }))
+    await user.keyboard("Fresh{Enter}")
+    await waitFor(() =>
+      expect(tabNames(panels()[0])).toEqual(["Plan", "Fresh"]),
+    )
   })
 })

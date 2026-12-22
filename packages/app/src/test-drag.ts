@@ -28,7 +28,7 @@ function zoneRect(key: string): Rect {
     const zone = document.querySelector<HTMLElement>(`[data-zone="${edge}"]`)
     if (!zone) return { chrome: 0, size: 0 }
     const showing = zone.closest("[hidden]") === null
-    if (narrow) return { chrome: showing ? 0 : SIDEBAR_HANDLE, size: 0 }
+    if (narrow) return { chrome: 0, size: 0 }
     return showing
       ? {
           chrome: SIDEBAR_HANDLE + DIVIDER,

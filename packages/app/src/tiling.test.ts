@@ -224,6 +224,8 @@ describe("the window's zones", () => {
     expect([...windowRects(state, phone).panels.keys()]).toEqual([
       state.focusedPanelId,
     ])
+    // A phone has buttons for its drawers, not handles beside the panel.
+    expect(windowRects(state, phone).zones.main).toEqual(phone.body)
     const open = windowRects(state, { ...phone, drawer: "left" })
     expect(open.zones.left).toEqual({ x: 0, y: 0, width: 449, height: 800 })
   })
