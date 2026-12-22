@@ -23,6 +23,8 @@ import type { SidebarEdge } from "./layout.ts"
 const CURVE = "cubic-bezier(0.32, 0.72, 0, 1)"
 /** Without movement a drawer fades instead, this fast. */
 const FADE = 120
+/** Not "": that is `all 0s`, under which a transition under way goes on. */
+const IDLE = "none"
 
 export type DrawerOptions = {
   /** The edge of the window it slides out of. */
@@ -156,7 +158,7 @@ function createMotion(initial: DrawerOptions) {
       const away = Math.abs(horizontal(edge) ? m41 : m42)
       shown = 1 - Math.min(1, away / length)
     }
-    style("")
+    style(IDLE)
     place(shown)
   }
   const settle = (target: 0 | 1, speed: number, animated: boolean) => {
@@ -164,7 +166,7 @@ function createMotion(initial: DrawerOptions) {
     const distance = Math.abs(target - shown) * size()
     const finish = () => {
       timer = undefined
-      style("")
+      style(IDLE)
       place(target)
       if (target === 0) onHidden?.()
     }
@@ -227,7 +229,7 @@ function createMotion(initial: DrawerOptions) {
       clearTimeout(timer)
       timer = undefined
       shown = 0
-      style("")
+      style(IDLE)
       const { panel, scrim } = read()
       if (panel.current) panel.current.style.transform = ""
       if (scrim.current) scrim.current.style.opacity = ""
@@ -236,12 +238,17 @@ function createMotion(initial: DrawerOptions) {
 }
 
 const FOCUSABLE =
-  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [contenteditable="true"], iframe, [tabindex]:not([tabindex="-1"])'
+  'a[href], button, input, select, textarea, [contenteditable="true"], iframe, [tabindex]'
 
 /** Keeps Tab inside `root`. */
 function trapTab(root: HTMLElement, event: KeyboardEvent) {
   const stops = [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
-    (element) => element.closest("[hidden], [inert]") === null,
+    (element) =>
+      element.tabIndex >= 0 &&
+      !element.matches(":disabled") &&
+      element.closest("[hidden], [inert]") === null &&
+      // jsdom has neither layout nor this.
+      (element.checkVisibility?.() ?? true),
   )
   const first = stops[0]
   const last = stops.at(-1)

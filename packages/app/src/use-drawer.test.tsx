@@ -57,6 +57,9 @@ function Harness({ initial = false }: { initial?: boolean }) {
         <div ref={panel} tabIndex={-1} data-testid="panel">
           <button type="button">First</button>
           <button type="button">Last</button>
+          <button type="button" disabled tabIndex={0}>
+            Disabled
+          </button>
         </div>
       </div>
     </div>
@@ -207,14 +210,14 @@ describe("motion", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open" }))
     expect(panel().style.transition).toContain("transform 250ms")
     settled()
-    expect(panel().style.transition).toBe("")
+    expect(panel().style.transition).toBe("none")
   })
 
   it("does not happen for the keyboard", () => {
     render(<Harness />)
     fireEvent.keyDown(document.body, { key: "Enter" })
     fireEvent.click(screen.getByRole("button", { name: "Open" }))
-    expect(panel().style.transition).toBe("")
+    expect(panel().style.transition).toBe("none")
     expect(panel().style.transform).toBe("none")
   })
 

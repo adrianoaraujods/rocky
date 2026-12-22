@@ -61,6 +61,14 @@ const openTabs = (page: Page) => page.getByRole("dialog", { name: "Open tabs" })
 const article = (page: Page, name: string) =>
   page.getByRole("article", { name, exact: true })
 
+/** Waits until the note is typeset, so its lines stay where they are. */
+const rendered = (page: Page) =>
+  expect(
+    article(page, "Alpha")
+      .getByRole("figure", { name: "Rendered Typst" })
+      .nth(5),
+  ).toBeVisible({ timeout: 60_000 })
+
 test.describe("in a narrow window", () => {
   test.use({ viewport: PHONE })
 
@@ -209,6 +217,12 @@ test("narrowing the window and widening it again keeps the layout and the work",
     .toEqual([1, 2, false])
 })
 
+/** The left drawer's right side, wherever the drawer is. */
+const leftDrawerEnd = (page: Page) =>
+  page
+    .locator('[data-drawer="left"]')
+    .evaluate((panel) => panel.getBoundingClientRect().right)
+
 test.describe("with a finger", () => {
   const { deviceScaleFactor, isMobile, hasTouch, userAgent } =
     devices["Pixel 7"]
@@ -253,12 +267,6 @@ test.describe("with a finger", () => {
       up: () => send("touchEnd"),
     }
   }
-
-  /** The left drawer's right side, wherever the drawer is. */
-  const leftDrawerEnd = (page: Page) =>
-    page
-      .locator('[data-drawer="left"]')
-      .evaluate((panel) => panel.getBoundingClientRect().right)
 
   test("a swipe from the edge pulls a drawer that follows it", async ({
     page,
@@ -309,7 +317,7 @@ test.describe("with a finger", () => {
     await openVault(page)
     await page.keyboard.press("Escape")
     const alpha = article(page, "Alpha")
-    await expect(alpha).toBeVisible()
+    await rendered(page)
     const top = async () => (await alpha.boundingBox())!.y
     const before = await top()
     const touch = await finger(page)
@@ -381,7 +389,11 @@ test.describe("with a finger", () => {
     await openVault(page)
     await page.keyboard.press("Escape")
     const alpha = article(page, "Alpha")
+    await rendered(page)
     await alpha.getByRole("button", { name: "Source", exact: true }).tap()
+    await expect(
+      alpha.getByRole("figure", { name: "Rendered Typst" }),
+    ).toHaveCount(0)
     await page.touchscreen.tap(200, 760)
     await page.keyboard.type("typed")
     const line = alpha.locator(".cm-line", { hasText: "typed" })
