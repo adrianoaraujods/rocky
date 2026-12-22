@@ -330,7 +330,10 @@ export type LivePreviewOptions = {
   engine: Engine
   /** Vault-relative path of the note, such as `Projects/Ideas.typ`. */
   path: string
-  /** Called when a compile fails. Defaults to `console.error`. */
+  /**
+   * Called when a compile or highlighting fails, and with `undefined` once a
+   * compile succeeds. Without it, errors go to `console.error`.
+   */
   onError?: (error: unknown) => void
   /** The mode the editor opens in. Defaults to `live`. */
   mode?: PreviewMode
@@ -437,6 +440,7 @@ function compiler({ engine, path, onError }: LivePreviewOptions) {
             width: this.width,
             knownFrames: this.svgs.keys(),
           })
+          if (!this.destroyed) onError?.(undefined)
           // A result for an older document would put frames at stale
           // positions. The queued compile covers the newer text.
           if (this.destroyed || this.view.state.doc !== doc) return

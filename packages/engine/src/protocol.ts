@@ -50,7 +50,11 @@ export type Request = {
 
 export type Response =
   | { id: number; ok: true; value: unknown }
-  | { id: number; ok: false; error: string }
+  /**
+   * `crashed`: the engine trapped, and its worker cannot answer any more
+   * calls. The client replaces it.
+   */
+  | { id: number; ok: false; error: string; crashed: boolean }
 
 /** The part of `MessagePort` and `Worker` both sides use. */
 export type Port = {

@@ -1,7 +1,15 @@
-import type { Calls, Method, Port, ProvidedFile, Response } from "./protocol.ts"
+import type {
+  Calls,
+  Method,
+  Port,
+  ProvidedFile,
+  Request,
+  Response,
+} from "./protocol.ts"
 import type {
   CompileResult,
   Engine,
+  EngineConfig,
   EngineOptions,
   FileRequest,
 } from "./types.ts"
@@ -14,26 +22,62 @@ import type {
 const MAX_REQUEST_ROUNDS = 16
 
 /**
- * Connects to an engine served on the other end of `port` (a Web Worker
- * running this package's worker, or a `MessagePort` in tests).
+ * Connects to an engine served on the other end of the port `connect` opens
+ * (a Web Worker running this package's worker, or a `MessagePort` in tests).
+ *
+ * When the engine crashes, the call that crashed it rejects, and `connect`
+ * opens a new one that gets the configuration and the other pending calls.
+ * Files are not sent again: the new engine asks for the ones it needs.
  */
-export function createEngine(port: Port, options: EngineOptions = {}): Engine {
+export function createEngine(
+  connect: () => Port,
+  options: EngineOptions = {},
+): Engine {
   let nextId = 0
   let disposed = false
   const pending = new Map<
     number,
-    { resolve: (value: unknown) => void; reject: (error: Error) => void }
+    {
+      request: Request
+      resolve: (value: unknown) => void
+      reject: (error: Error) => void
+    }
   >()
+  /** Everything configured so far, for an engine that replaces a crashed one. */
+  let config: Partial<EngineConfig> = {}
+  /** How many engines crashed. */
+  let crashes = 0
+  let port = open()
 
-  port.addEventListener("message", (event: MessageEvent<Response>) => {
-    const response = event.data
-    const waiting = pending.get(response.id)
-    if (!waiting) return
-    pending.delete(response.id)
-    if (response.ok) waiting.resolve(response.value)
-    else waiting.reject(new Error(response.error))
-  })
-  port.start?.()
+  function open(): Port {
+    const opened = connect()
+    opened.addEventListener("message", (event: MessageEvent<Response>) => {
+      // A crashed engine still answers the calls it had queued.
+      if (opened !== port) return
+      const response = event.data
+      const waiting = pending.get(response.id)
+      if (!waiting) return
+      pending.delete(response.id)
+      if (response.ok) return waiting.resolve(response.value)
+      if (response.crashed) restart()
+      waiting.reject(new Error(response.error))
+    })
+    opened.start?.()
+    return opened
+  }
+
+  function close(): void {
+    port.terminate?.()
+    port.close?.()
+  }
+
+  function restart(): void {
+    crashes++
+    close()
+    port = open()
+    port.postMessage({ id: nextId++, method: "configure", args: config })
+    for (const { request } of pending.values()) port.postMessage(request)
+  }
 
   function call<M extends Method>(
     method: M,
@@ -42,11 +86,13 @@ export function createEngine(port: Port, options: EngineOptions = {}): Engine {
     if (disposed) return Promise.reject(new Error("The engine was disposed"))
     const id = nextId++
     return new Promise((resolve, reject) => {
+      const request = { id, method, args } as Request
       pending.set(id, {
+        request,
         resolve: resolve as (value: unknown) => void,
         reject,
       })
-      port.postMessage({ id, method, args })
+      port.postMessage(request)
     })
   }
 
@@ -71,7 +117,8 @@ export function createEngine(port: Port, options: EngineOptions = {}): Engine {
       }
       let result = await call("compile", args)
       // A file the host could not provide is asked for again by the next
-      // compile. Ask the host once per compile call, then give up on it.
+      // compile. Ask the host once per compile call, then give up on it. An
+      // engine that replaced a crashed one has no files, so it may ask again.
       const asked = new Set<string>()
       for (
         let round = 0;
@@ -79,7 +126,7 @@ export function createEngine(port: Port, options: EngineOptions = {}): Engine {
         round++
       ) {
         const fresh = result.requests.filter((request) => {
-          const key = requestKey(request)
+          const key = `${crashes}:${requestKey(request)}`
           if (asked.has(key)) return false
           asked.add(key)
           return true
@@ -96,8 +143,9 @@ export function createEngine(port: Port, options: EngineOptions = {}): Engine {
     complete: (at) => call("complete", at),
     hover: (at) => call("hover", at),
 
-    async configure(config) {
-      await call("configure", config)
+    async configure(changes) {
+      config = { ...config, ...changes }
+      await call("configure", changes)
     },
 
     invalidate: (paths) => call("invalidate", paths),
@@ -108,8 +156,7 @@ export function createEngine(port: Port, options: EngineOptions = {}): Engine {
       for (const { reject } of pending.values())
         reject(new Error("The engine was disposed"))
       pending.clear()
-      port.terminate?.()
-      port.close?.()
+      close()
     },
   }
 }

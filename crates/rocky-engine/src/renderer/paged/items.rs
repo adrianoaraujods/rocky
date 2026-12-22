@@ -5,6 +5,7 @@ use std::{collections::VecDeque, ops::Range};
 use typst::{
     WorldExt, compile,
     layout::{Abs, FrameItem},
+    syntax::Source,
 };
 use typst_layout::PagedDocument;
 
@@ -458,6 +459,19 @@ pub fn chunk_by_items_with_blocks(
                         None,
                     ));
 
+                    // The marked compile can fail again, and its recovery then
+                    // edits the render source, which moves the marks. Anchor
+                    // them to the repaired text, which no recovery changes.
+                    let marked_source = context.render_source(world).cloned();
+                    let anchors = marked_errors
+                        .marks
+                        .iter()
+                        .map(|mark| {
+                            context.map_render_to_repaired(mark.synth_range.start)
+                                ..context.map_render_to_repaired(mark.synth_range.end)
+                        })
+                        .collect::<Vec<_>>();
+
                     let marked_render = chunk_by_items_with_blocks(
                         blocks,
                         eq_ranges,
@@ -469,20 +483,32 @@ pub fn chunk_by_items_with_blocks(
                         world,
                     );
 
-                    for mark in &marked_errors.marks {
+                    let marks_moved = marked_source.as_ref().map(Source::text)
+                        != context.render_source(world).map(Source::text);
+
+                    for (mark, anchor) in marked_errors.marks.iter().zip(anchors) {
+                        let range = if marks_moved {
+                            context.map_repaired_to_render(anchor.start, Side::Before)
+                                ..context.map_repaired_to_render(anchor.end, Side::After)
+                        } else {
+                            mark.synth_range.clone()
+                        };
+                        // Recovery blanked the mark's whole block.
+                        if range.is_empty() {
+                            continue;
+                        }
+
                         // Replace the marked span with an equal-length
                         // placeholder. Positions stay put, so the document
                         // this produces can back hover/jump while the marked
                         // chunks above keep the red markers.
-                        let byte_length = mark.synth_range.len();
+                        let byte_length = range.len();
                         let placeholder = format!("{:>byte_length$}", "\"\"");
                         let source = context.render_source_mut(world).unwrap();
-                        source.edit(mark.synth_range.clone(), &placeholder);
-                        context.render_map.replace(
-                            mark.synth_range.clone(),
-                            &placeholder,
-                            SegmentKind::ErrorMark,
-                        );
+                        source.edit(range.clone(), &placeholder);
+                        context
+                            .render_map
+                            .replace(range, &placeholder, SegmentKind::ErrorMark);
                     }
 
                     let stable_render = chunk_by_items_with_blocks(

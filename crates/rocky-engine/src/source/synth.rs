@@ -397,7 +397,7 @@ fn build_synth_in(
 
         let leaf = node.get().leaf_text();
 
-        if let Some(until_newline) = leaf.chars().position(|ch| ch == '\n') {
+        if let Some(until_newline) = leaf.find('\n') {
             if in_block {
                 // This leaf ends the open block at its first newline.
                 in_block = false;

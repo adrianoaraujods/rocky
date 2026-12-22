@@ -193,7 +193,14 @@ export function NoteEditor({
   const [mode, setMode] = useState<ViewMode>("live")
   // The mode a newly opened editor starts in.
   const modeRef = useRef(mode)
-  const [error, setError] = useState<string>()
+  // Why the engine could not be configured, and why the last compile failed.
+  const [configError, setConfigError] = useState<string>()
+  const [renderError, setRenderError] = useState<string>()
+  const error = configError ?? renderError
+  const [showRenderError] = useState(
+    () => (cause: unknown) =>
+      setRenderError(cause === undefined ? undefined : messageOf(cause)),
+  )
   // The editor opens once the engine is configured, so its first compile is
   // already in the right theme and is the only one.
   const [configured, setConfigured] = useState(false)
@@ -224,13 +231,14 @@ export function NoteEditor({
       })
       .then(() => {
         if (!current) return
+        setConfigError(undefined)
         if (!view.current || !recompile) return setConfigured(true)
         for (const editor of [view.current, preview.current])
           editor?.dispatch({ effects: recompileEffect.of(null) })
       })
       .catch((cause: unknown) => {
         if (!current) return
-        setError(messageOf(cause))
+        setConfigError(messageOf(cause))
         // The source still opens, so the text can be read and edited.
         setConfigured(true)
       })
@@ -253,7 +261,7 @@ export function NoteEditor({
           engine,
           path,
           mode: editorMode[modeRef.current],
-          onError: (cause) => setError(messageOf(cause)),
+          onError: showRenderError,
         }),
         rockyLinks(linkHost),
         rockyCompletions(rockySource),
@@ -294,6 +302,7 @@ export function NoteEditor({
     rockySource,
     linkPicker,
     linkDropHost,
+    showRenderError,
   ])
 
   // The text at the top of the tab, read before the mode changes how the
@@ -331,7 +340,7 @@ export function NoteEditor({
           engine,
           path,
           mode: "read",
-          onError: (cause) => setError(messageOf(cause)),
+          onError: showRenderError,
         }),
         rockyLinks(linkHost),
         EditorView.contentAttributes.of({ "aria-label": `${title} preview` }),
@@ -342,7 +351,7 @@ export function NoteEditor({
       preview.current = null
       mirror.destroy()
     }
-  }, [mode, configured, engine, path, title, linkHost])
+  }, [mode, configured, engine, path, title, linkHost, showRenderError])
 
   const sideBySide = mode === "side-by-side"
 

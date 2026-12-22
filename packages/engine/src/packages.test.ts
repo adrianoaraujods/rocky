@@ -134,7 +134,7 @@ describe("a note importing a package", () => {
   function engineWith(read: (spec: string) => Promise<Uint8Array | null>) {
     const { port1, port2 } = new MessageChannel()
     serveEngine(port2, async () => ({ module: wasm, fonts }))
-    const created = createEngine(port1, {
+    const created = createEngine(() => port1, {
       readFile: async (request) =>
         request.kind === "package" ? read(request.spec) : null,
     })

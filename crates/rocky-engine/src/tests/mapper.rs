@@ -251,3 +251,87 @@ fn two_errors_in_one_equation_keep_their_raw_ranges() {
     assert_eq!(&fixture.source[ranges[0].clone()], "notdefined");
     assert_eq!(&fixture.source[ranges[1].clone()], "alsoundefined");
 }
+
+/// Closing an unfinished construct shifts everything after it, so a mark has to
+/// go back through the repair to reach raw offsets. Left in repaired offsets it
+/// covers the wrong text, and next to a multi-byte character it splits one,
+/// which panicked while patching the IDE source.
+#[test]
+fn marks_after_a_repair_are_in_raw_offsets() {
+    if !harness::fonts_available() {
+        eprintln!("skipping: bundled fonts missing");
+        return;
+    }
+
+    for (name, opening) in [
+        ("content", "#text(red)[olá\n\n"),
+        ("string", "#text(\"olá\n\n"),
+        ("fence", "```typ\nolá\n\n"),
+        ("nested", "#text([olá\n\n"),
+    ] {
+        let text = format!("{opening}Equação: $notdefined$é ã 😀\n");
+
+        let mut state = harness::state();
+        let id = harness::page(&mut state, name);
+        let render = harness::compile(&mut state, &id, &text);
+
+        assert!(render.document.is_some(), "{name}");
+        let context = state.source_context_map.get(&id).unwrap();
+        assert!(
+            !context.render_fixups.is_empty(),
+            "{name}: nothing repaired"
+        );
+        let marked = context
+            .marked_raw_ranges
+            .iter()
+            .map(|range| text.get(range.clone()))
+            .collect::<Vec<_>>();
+        assert_eq!(marked, [Some("notdefined")], "{name}");
+    }
+}
+
+/// A leaf's first newline ends the open block. Its offset is in bytes: counted
+/// in characters, it split the `é` of an unclosed raw text or comment.
+#[test]
+fn a_block_ends_at_a_newline_after_multi_byte_text() {
+    if !harness::fonts_available() {
+        eprintln!("skipping: bundled fonts missing");
+        return;
+    }
+
+    for text in ["texto `é\n", "texto `código é ação\nmais\n", "a /*😀\n"] {
+        let mut state = harness::state();
+        let id = harness::page(&mut state, "multi_byte_leaf");
+        let render = harness::compile(&mut state, &id, text);
+
+        assert!(render.document.is_some(), "{text:?}");
+    }
+}
+
+/// Recovery of the marked source can edit it again, so the marks' placeholders
+/// must follow. At their old offsets they split characters or fell outside the
+/// source.
+#[test]
+fn placeholders_follow_marks_moved_by_nested_recovery() {
+    if !harness::fonts_available() {
+        eprintln!("skipping: bundled fonts missing");
+        return;
+    }
+
+    for text in [
+        "$# *#/*😀a(240))[a\n\n#b]\n#grid(col*umns: (1f",
+        "$#t$$ha$ção 😀\" v#block[ec(1,@a2)$\n#ali,gn(",
+        "$m_^\"\n\n😀$vec(*1,2) $\n#import \"@preview#text(/",
+    ] {
+        let mut state = harness::state();
+        let id = harness::page(&mut state, "nested_marks");
+        let _ = harness::compile(&mut state, &id, text);
+
+        let context = state.source_context_map.get(&id).unwrap();
+        assert_eq!(context.render_map.validate(), Vec::<String>::new());
+        assert_eq!(
+            context.render_map.to_len(),
+            harness::render_text(&state, &id).len(),
+        );
+    }
+}

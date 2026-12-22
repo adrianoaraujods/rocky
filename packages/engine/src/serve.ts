@@ -16,7 +16,7 @@ import type {
 /** The parts of the generated WASM bindings the engine uses. */
 export type EngineModule = Pick<
   typeof Wasm,
-  "TypstState" | "ThemeColors" | "Rgb"
+  "TypstState" | "ThemeColors" | "Rgb" | "takePanicGlobal"
 >
 
 /** What the worker loads before it can answer: the WASM module and fonts. */
@@ -254,6 +254,19 @@ function toFileRequest(request: Wasm.TypstRequest): FileRequest {
 }
 
 /**
+ * Whether an error is a WASM trap (a Rust panic, or a stack overflow, which
+ * is a `RangeError` or Firefox's `InternalError`) rather than an error the
+ * engine returned. A trap does not unwind: `TypstState` stays borrowed, and
+ * every later call fails with "recursive use of an object".
+ */
+function isTrap(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    ["RuntimeError", "RangeError", "InternalError"].includes(error.name)
+  )
+}
+
+/**
  * Answers engine calls arriving on `port`. `load` runs once, on the first
  * call; calls are handled one at a time, in order.
  */
@@ -262,10 +275,14 @@ export function serveEngine(
   load: () => Promise<EngineAssets>,
 ): void {
   let host: Promise<EngineHost> | undefined
+  let takePanic: EngineModule["takePanicGlobal"] | undefined
   let queue: Promise<unknown> = Promise.resolve()
 
   const handle = async (request: Request): Promise<unknown> => {
-    host ??= load().then(({ module, fonts }) => new EngineHost(module, fonts))
+    host ??= load().then(({ module, fonts }) => {
+      takePanic = module.takePanicGlobal
+      return new EngineHost(module, fonts)
+    })
     const engine = await host
     switch (request.method) {
       case "compile":
@@ -295,10 +312,15 @@ export function serveEngine(
           value: await handle(request),
         })
       } catch (error) {
+        const crashed = isTrap(error)
+        const message = error instanceof Error ? error.message : String(error)
         port.postMessage({
           id: request.id,
           ok: false,
-          error: error instanceof Error ? error.message : String(error),
+          error: crashed
+            ? `the engine crashed (${takePanic?.() ?? message})`
+            : message,
+          crashed,
         })
       }
     })

@@ -572,6 +572,12 @@ impl SourceMap {
 
         let shift_from = if let Some(merge_index) = merge_index {
             if let Some(Segment::Generated { to, .. }) = rebuilt.get_mut(merge_index) {
+                // Merging into the segment after the range: it moves back over
+                // the bytes the replacement removes.
+                if to.start >= end {
+                    to.end -= end - start;
+                    to.start = start;
+                }
                 to.end += text.len();
             }
             merge_index + 1

@@ -42,7 +42,7 @@ const engines: Engine[] = []
 function engine(options?: EngineOptions, installed = fonts): Engine {
   const { port1, port2 } = new MessageChannel()
   serveEngine(port2, async () => ({ module: wasm, fonts: installed }))
-  const created = createEngine(port1, options)
+  const created = createEngine(() => port1, options)
   engines.push(created)
   return created
 }
@@ -482,6 +482,94 @@ describe("a note compiles as one document", () => {
       expect(frameOf(broken, result, "Last paragraph.").svg).toBe(
         frameOf(clean, before, "Last paragraph.").svg,
       )
+    }
+  })
+})
+
+/**
+ * An engine whose first instance traps on hover and, like a real one after
+ * a panic, fails every call that follows.
+ */
+function crashingEngine(options?: EngineOptions) {
+  let started = 0
+  let crashed = false
+  const guard = () => {
+    if (crashed) throw new Error("recursive use of an object detected")
+  }
+  class CrashingState extends wasm.TypstState {
+    override hover(): string | undefined {
+      crashed = true
+      throw new WebAssembly.RuntimeError("unreachable")
+    }
+    override compilePaged(
+      ...args: Parameters<wasm.TypstState["compilePaged"]>
+    ) {
+      guard()
+      return super.compilePaged(...args)
+    }
+  }
+  const created = createEngine(() => {
+    const { port1, port2 } = new MessageChannel()
+    const module =
+      started++ === 0 ? { ...wasm, TypstState: CrashingState } : wasm
+    serveEngine(port2, async () => ({ module, fonts }))
+    return port1
+  }, options)
+  engines.push(created)
+  return { engine: created, started: () => started }
+}
+
+describe("crash recovery", () => {
+  const crash = { path: "crash.typ", text: "Words.", pos: 1, side: 1 } as const
+
+  it("replaces a crashed engine and answers the calls behind the crash", async () => {
+    const { engine: rocky, started } = crashingEngine()
+    const input = { path: "crash.typ", text: note, width: 600 }
+    await rocky.configure({ theme: darkTheme })
+    const before = await rocky.compile(input)
+
+    const hover = rocky.hover(crash)
+    const queued = rocky.compile(input)
+    await expect(hover).rejects.toThrow("the engine crashed (unreachable)")
+
+    // The replacement renders the same, so it has the theme as well.
+    expect(await queued).toEqual(before)
+    expect(await rocky.compile(input)).toEqual(before)
+    expect(started()).toBe(2)
+  })
+
+  it("gives the new engine the files a note uses", async () => {
+    const { engine: rocky } = crashingEngine({
+      readFile: async () => new TextEncoder().encode("#let word = [Hello]"),
+    })
+    const input = {
+      path: "crash.typ",
+      text: '#import "lib.typ": word\n\n#word\n',
+      width: 600,
+    }
+    const before = await rocky.compile(input)
+    expect(before.diagnostics).toEqual([])
+
+    await expect(rocky.hover(crash)).rejects.toThrow("crashed")
+    expect(await rocky.compile(input)).toEqual(before)
+  })
+
+  it("keeps the engine when a call fails without crashing it", async () => {
+    const { engine: rocky, started } = crashingEngine()
+    await expect(
+      rocky.configure({ theme: { ...darkTheme, text: "red" } }),
+    ).rejects.toThrow("must be #rrggbb")
+    expect(started()).toBe(1)
+  })
+
+  it("renders unfinished syntax in accented text without crashing", async () => {
+    const rocky = engine()
+    for (const text of [
+      "#text([olá\n\nEquação: $notdefined$é ã\n",
+      "Um texto `é\n\nMais texto.\n",
+    ]) {
+      const result = await rocky.compile({ path: "a.typ", text, width: 600 })
+      expect(result.frames.length).toBeGreaterThan(0)
     }
   })
 })
