@@ -153,6 +153,7 @@ function dataTransferWith(path: string) {
   return {
     getData: (type: string) => values.get(type) ?? "",
     setData: (type: string, value: string) => void values.set(type, value),
+    types: ["text/rocky-path"],
     effectAllowed: "move",
     dropEffect: "move",
   }

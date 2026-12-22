@@ -120,6 +120,7 @@ import type { TerminalController } from "./terminal-controller.ts"
 import { WebPageTab } from "./web-page-tab.tsx"
 import { type VaultFileReader } from "./vault-files.ts"
 import { useMediaQuery } from "./use-media-query.ts"
+import { useOpenPath } from "./use-open-path.ts"
 import { type OpenedNote, VaultSidebar } from "./vault-sidebar.tsx"
 import type { SidebarActions } from "./vault-sidebar.tsx"
 
@@ -644,6 +645,7 @@ export function App({
     (tab) => tab.id === focusedPanel.activeTabId,
   )
   const focusedPath = (focusedTab ? notePathOf(focusedTab) : undefined) ?? ""
+  const openFilePath = useOpenPath(layoutState)
   // The note "Open note as source" would show raw: the focused panel's note,
   // not the built-in sample, which is no file in the vault.
   const sourceTarget: OpenedPluginFile | undefined =
@@ -1716,6 +1718,7 @@ export function App({
               }
               setOpenVaultRef(ref)
             }}
+            activePath={openFilePath}
             root={tab.content.root ?? ""}
             onRootChange={(root) =>
               dispatch({ type: "setToolRoot", tabId: tab.id, root })

@@ -83,10 +83,10 @@ describe("rowShowing", () => {
   })
 })
 
-describe("treeMove", () => {
-  const move = (id: string, key: string, closed?: string[]) =>
-    treeMove(rows(closed), id, key)
+const move = (id: string, key: string, closed?: string[]) =>
+  treeMove(rows(closed), id, key)
 
+describe("treeMove", () => {
   it("moves up, down and to the ends, stopping there", () => {
     expect(move("Work", "ArrowDown")).toEqual({
       type: "focus",

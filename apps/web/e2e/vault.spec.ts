@@ -36,7 +36,7 @@ function sidebar(page: Page): Locator {
 async function openBrowserVault(page: Page): Promise<void> {
   await page.getByRole("button", { name: "Open browser vault" }).click()
   await dismissProfileDialog(page)
-  await expect(sidebar(page).getByRole("list").first()).toBeVisible()
+  await expect(sidebar(page).getByRole("tree")).toBeVisible()
 }
 
 async function openNote(page: Page, name: string): Promise<Locator> {
