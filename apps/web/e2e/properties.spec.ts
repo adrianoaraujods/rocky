@@ -57,6 +57,7 @@ test("a note's properties show in a panel and edits are written back as YAML", a
   const title = panel.getByRole("textbox", { name: "title" })
   await title.fill("C# tips & tricks")
   await title.press("Enter")
+  await expect(title).toBeFocused()
   const tags = panel.getByRole("textbox", { name: "tags" })
   await tags.fill("work, dotnet")
   await tags.press("Enter")
@@ -105,4 +106,36 @@ test("invalid properties are reported and the note still renders", async ({
   await note.getByRole("button", { name: "Source", exact: true }).click()
   await expect(note.locator(".cm-content")).toContainText("tags: [work")
   await expect(note.locator(".cm-lint-marker-error")).toBeVisible()
+})
+
+test("editing a property moves nothing, and a name already used is refused beside it", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    "Tips.typ": "/*---\nstatus: draft\nrating: 5\n---*/\n= Tips\n",
+  })
+  const note = await openNote(page, "Tips")
+  const panel = note.getByRole("region", { name: "Properties" })
+  const status = panel.getByRole("textbox", { name: "status" })
+  const rating = panel.getByRole("textbox", { name: "rating" })
+  // Measured within the panel: the note's save status above it is not its own.
+  const place = async () => {
+    const outer = await panel.boundingBox()
+    const inner = await rating.boundingBox()
+    if (!outer || !inner) throw new Error("The properties have no box")
+    return { height: outer.height, rating: inner.y - outer.y }
+  }
+  const before = await place()
+  await status.click()
+  await status.fill("published")
+  await status.press("Enter")
+  await expect(status).toBeFocused()
+  expect(await place()).toEqual(before)
+
+  const name = panel.getByRole("textbox", { name: "New property name" })
+  await name.fill("rating")
+  await name.press("Enter")
+  await expect(name).toHaveAccessibleDescription(/already has “rating”/)
+  await expect(rating).toHaveValue("5")
 })

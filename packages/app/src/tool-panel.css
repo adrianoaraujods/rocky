@@ -6,3 +6,9 @@
   container-type: size;
   contain-intrinsic-size: 16rem 6rem;
 }
+
+/* The text searched for, marked in the theme's own colours. */
+[data-tool-panel] mark {
+  background-color: color-mix(in oklab, var(--warning) 30%, transparent);
+  color: inherit;
+}

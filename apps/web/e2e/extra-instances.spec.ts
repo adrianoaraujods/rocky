@@ -11,6 +11,19 @@ function panel(page: Page, number: number): Locator {
   return page.getByRole("region", { name: `Panel ${number}`, exact: true })
 }
 
+/** A saved panel holding one search: an extra one when it has a query. */
+const searchPanel = (query?: string) => ({
+  tabs: [
+    {
+      type: "tool",
+      toolId: "search",
+      permanent: !query,
+      ...(query ? { query } : {}),
+    },
+  ],
+  active: 0,
+})
+
 /** Runs one app command through the command palette. */
 async function runCommand(page: Page, name: string): Promise<void> {
   await page.keyboard.press("Control+p")
@@ -155,4 +168,48 @@ test("dragging a permanent file tree into the main zone clones it without moving
     .click()
   await expect(extra).toHaveCount(0)
   await expect(permanent).toBeVisible()
+})
+
+test("a search fills the panel it is in: a sidebar, the main zone or a short bottom sidebar", async ({
+  page,
+}) => {
+  const notes = Object.fromEntries(
+    Array.from({ length: 30 }, (_, index) => [
+      `Note ${index + 1}.typ`,
+      "A milestone\n",
+    ]),
+  )
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    ...notes,
+    ".rocky/layout.json": JSON.stringify({
+      version: 1,
+      main: { panels: [searchPanel("milestone"), searchPanel("absent")] },
+      sidebars: { bottom: { collapsed: false, panels: [searchPanel()] } },
+    }),
+  })
+  await openBrowserVault(page)
+
+  // Each restored instance answers its own query.
+  const first = panel(page, 1).getByRole("region", { name: "Search" })
+  const second = panel(page, 2).getByRole("region", { name: "Search" })
+  await expect(first.getByText("30 lines in 30 files")).toBeVisible()
+  await expect(second.getByText("No notes match “absent”.")).toBeVisible()
+  const outer = await panel(page, 1).boundingBox()
+  const inner = await first.boundingBox()
+  expect(inner?.width).toBeCloseTo(outer?.width ?? 0, 0)
+
+  // The bottom sidebar keeps its height; its list scrolls under the query.
+  const edge = page.getByRole("region", { name: "Bottom sidebar panel" })
+  const bottom = edge.getByRole("region", { name: "Search" })
+  const before = await edge.boundingBox()
+  await bottom.getByLabel("Search notes").fill("milestone")
+  await expect(bottom.getByText("30 lines in 30 files")).toBeVisible()
+  expect((await edge.boundingBox())?.height).toBe(before?.height)
+  await bottom.getByLabel("Search notes").press("ArrowDown")
+  await page.keyboard.press("End")
+  const last = bottom.getByRole("button").last()
+  await expect(last).toBeFocused()
+  await expect(last).toBeInViewport()
+  await expect(bottom.getByLabel("Search notes")).toBeInViewport()
 })

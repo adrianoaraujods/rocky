@@ -235,9 +235,7 @@ function Result({
               {excerpt(match.context, query).map((part) => (
                 <Fragment key={part.at}>
                   {part.match ? (
-                    <mark className="bg-warning/25 text-foreground rounded-xs">
-                      {part.text}
-                    </mark>
+                    <mark className="rounded-xs">{part.text}</mark>
                   ) : (
                     part.text
                   )}
