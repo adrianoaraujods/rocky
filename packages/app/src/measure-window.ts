@@ -26,8 +26,10 @@ export function measureWindow(
     mainInsets.top = inner.y - outer.y
     mainInsets.bottom = outer.y + outer.height - inner.y - inner.height
   }
+  // The left sidebar's strips are in the ribbon, beside the body.
+  const shell = body.closest("[data-shell]") ?? body
   const strips = [
-    ...body.querySelectorAll<HTMLElement>("[data-strip]"),
+    ...shell.querySelectorAll<HTMLElement>("[data-strip]"),
   ].flatMap((strip) => {
     const rect = rectOf(strip)
     const list = strip.querySelector('[role="tablist"]')

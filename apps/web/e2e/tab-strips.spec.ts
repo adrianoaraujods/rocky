@@ -38,7 +38,7 @@ async function openNotes(page: Page, names: string[]): Promise<void> {
   for (const name of names) await openNote(page, name)
 }
 
-test("a side sidebar's tabs are a narrow rail, and the panel names the active one", async ({
+test("the left sidebar's tabs are in the ribbon, and the panel names the active one", async ({
   page,
 }) => {
   await openNotes(page, ["Alpha", "Beta"])
@@ -46,8 +46,10 @@ test("a side sidebar's tabs are a narrow rail, and the panel names the active on
     name: "Left sidebar panel",
     exact: true,
   })
-  const tools = left.getByRole("tablist", { name: "Tools", exact: true })
-  expect((await boxOf(tools)).width).toBeLessThanOrEqual(40)
+  const tools = page
+    .getByRole("region", { name: "Ribbon" })
+    .getByRole("tablist", { name: "Tools", exact: true })
+  expect((await boxOf(tools)).width).toBeLessThanOrEqual(44)
   await expect(left.locator("[data-panel-title]")).toHaveText("Files")
 
   // An icon says its name to the pointer and to the keyboard.
@@ -72,7 +74,7 @@ test("a side sidebar's tabs are a narrow rail, and the panel names the active on
     const text = await boxOf(tab(tools, name).getByText(name))
     expect(text.height).toBeGreaterThan(text.width)
   }
-  expect((await boxOf(tools)).width).toBeLessThanOrEqual(40)
+  expect((await boxOf(tools)).width).toBeLessThanOrEqual(44)
   await expect(left.locator("[data-panel-title]")).toHaveText("Beta")
 })
 

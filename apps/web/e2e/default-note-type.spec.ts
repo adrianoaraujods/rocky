@@ -26,7 +26,7 @@ test("the workspace setting decides what New note creates, and New Typst/Markdow
   await expect.poll(() => readBrowserVault(page, "First.typ")).toBe("")
 
   // Pick Markdown in the workspace settings.
-  await tree.getByRole("button", { name: "Workspace settings" }).click()
+  await page.getByRole("button", { name: "Workspace settings" }).click()
   const settings = page.getByRole("dialog", { name: "Workspace settings" })
   await settings.getByLabel("Markdown", { exact: true }).check()
   await expect
@@ -83,7 +83,7 @@ test("with the Markdown plugin off, Typst is the default and only type", async (
   await page.keyboard.press("Enter")
   await expect.poll(() => readBrowserVault(page, "Only.typ")).toBe("")
 
-  await tree.getByRole("button", { name: "Workspace settings" }).click()
+  await page.getByRole("button", { name: "Workspace settings" }).click()
   const settings = page.getByRole("dialog", { name: "Workspace settings" })
   await expect(settings.getByText("Default note type")).toHaveCount(0)
 })

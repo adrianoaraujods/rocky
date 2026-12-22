@@ -15,7 +15,7 @@ export interface Sample extends Point {
 
 /**
  * How far from each edge a swipe that opens its drawer may start. The bottom
- * one is thin because notes scroll there; the top one is the app's header.
+ * one is thin because notes scroll there; the top one is the phone's bar.
  */
 const EDGE_ZONE: Record<SidebarEdge, number> = {
   left: 32,

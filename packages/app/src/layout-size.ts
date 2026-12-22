@@ -31,7 +31,7 @@ export function edgeAxis(edge: SidebarEdge): Axis {
 
 /** The size a sidebar has until it is resized, and after a reset. */
 export function defaultSidebarSize(edge: SidebarEdge): number {
-  return edgeAxis(edge) === "x" ? 352 : 256
+  return edgeAxis(edge) === "x" ? 300 : 256
 }
 
 /** The least a sidebar may be. The shares keep room for all three zones. */

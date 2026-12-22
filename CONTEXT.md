@@ -75,8 +75,12 @@ The zone in the middle of the window, between the sidebars.
 _Avoid_: Editor area, centre
 
 **Sidebar**:
-A zone on one edge of the window: left, right, top or bottom. Dragging a tab to the edge of the window creates the sidebar there; a sidebar with no tabs left disappears. Each edge has one keybind that collapses and expands its sidebar, and a collapsed sidebar leaves a thin handle on its edge.
+A zone on one edge of the window: left, right, top or bottom. Dragging a tab to the edge of the window creates the sidebar there; a sidebar with no tabs left disappears. Each edge has one keybind that collapses and expands its sidebar, and a toggle: the left one's in the ribbon, the others' in the window's top right corner.
 _Avoid_: Sidebar panel, pinned panel, dock, drawer (a drawer is how a sidebar shows on a phone)
+
+**Ribbon**:
+The strip of icons down the window's left side: the left sidebar's toggle, the tabs of its panels, and the actions on the whole app (command palette, Trash, theme, workspace settings). It stays when the sidebar collapses; on a phone it is in the left sidebar's drawer (ADR-0032).
+_Avoid_: Activity bar, toolbar, rail
 
 **Tool**:
 An app feature that works on the vault or on the open content, such as the file tree, backlinks, the table of contents or search. A tool opens in a tab like content does.

@@ -60,7 +60,7 @@ export function EmptyPanel({
     },
   ]
   return (
-    <div className="flex h-full flex-col overflow-auto p-4">
+    <div className="flex min-h-0 flex-1 flex-col overflow-auto p-4">
       <div className="m-auto flex w-full max-w-72 flex-col gap-1">
         <p className="text-muted-foreground px-2.5 pb-2 text-sm">
           No note is open.

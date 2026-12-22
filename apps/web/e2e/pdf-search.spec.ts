@@ -2,7 +2,6 @@ import {
   openBrowserVault,
   readBrowserVault,
   seedBrowserVault,
-  sidebar,
 } from "./browser-vault.ts"
 import { expect, test } from "./fixtures.ts"
 
@@ -65,9 +64,7 @@ test("PDF text is searchable once the PDF plugin's setting is on, and leaves the
   expect(await readBrowserVault(page, ".rocky/search-text.json")).toBeNull()
 
   await page.getByRole("tab", { name: "Files", exact: true }).click()
-  await sidebar(page)
-    .getByRole("button", { name: "Workspace settings" })
-    .click()
+  await page.getByRole("button", { name: "Workspace settings" }).click()
   const settings = page.getByRole("dialog", { name: "Workspace settings" })
   await settings.getByLabel("Include PDF text in search").check()
   await page.keyboard.press("Escape")
@@ -98,9 +95,7 @@ test("PDF text is searchable once the PDF plugin's setting is on, and leaves the
 
   // Turning it off removes the text from the index and from disk.
   await page.getByRole("tab", { name: "Files", exact: true }).click()
-  await sidebar(page)
-    .getByRole("button", { name: "Workspace settings" })
-    .click()
+  await page.getByRole("button", { name: "Workspace settings" }).click()
   await settings.getByLabel("Include PDF text in search").uncheck()
   await page.keyboard.press("Escape")
   await expect

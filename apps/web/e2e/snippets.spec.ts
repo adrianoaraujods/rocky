@@ -37,9 +37,7 @@ test("CSS snippets toggle live and cssclasses follow the visible note", async ({
   await expect(plain).not.toHaveClass(/research/)
   await expect(plain).not.toHaveClass(/wide/)
 
-  await sidebar(page)
-    .getByRole("button", { name: "Workspace settings" })
-    .click()
+  await page.getByRole("button", { name: "Workspace settings" }).click()
   const settings = page.getByRole("dialog", { name: "Workspace settings" })
   const toggle = settings.getByLabel("accent.css")
   const originalBackground = await page
@@ -82,9 +80,7 @@ test("CSS snippets toggle live and cssclasses follow the visible note", async ({
     .click()
   await expect(ideas).toHaveCSS("outline-width", "5px")
 
-  await sidebar(page)
-    .getByRole("button", { name: "Workspace settings" })
-    .click()
+  await page.getByRole("button", { name: "Workspace settings" }).click()
   await toggle.uncheck()
   await expect(injected).toHaveCount(0)
   await expect(page.locator("body")).toHaveCSS(

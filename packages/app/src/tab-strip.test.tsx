@@ -44,15 +44,12 @@ function Harness({ tabs, edge }: { tabs: Tab[]; edge?: SidebarEdge }) {
         tools={tools}
         details={tabDetails(shown.tabs)}
         focused
-        activeTabElementId="active-tab"
-        contentId="content"
         dispatch={dispatch}
         onPressTab={() => {}}
         onActivate={(panelId, tabId) =>
           dispatch({ type: "activateTab", panelId, tabId })
         }
       />
-      <div id="content" />
     </section>
   )
 }
@@ -198,11 +195,11 @@ describe("a tab's menu", () => {
       .toBe(selected())
   })
 
-  it("moves up and down in a rail, and never closes a permanent tool", async () => {
+  it("moves up and down in the ribbon, and never closes a permanent tool", async () => {
     render(
       <Harness
         tabs={[permanentToolTab("files"), permanentToolTab("search")]}
-        edge="right"
+        edge="left"
       />,
     )
     await openMenu("Files")
@@ -280,8 +277,10 @@ describe("telling tabs apart", () => {
 describe("what a tab says of the content", () => {
   it("the active tab controls it, and the marker says whether it has the app's focus", () => {
     render(<Harness tabs={three} />)
-    expect(tab("Ideas").id).toBe("active-tab")
-    expect(tab("Ideas").getAttribute("aria-controls")).toBe("content")
+    expect(tab("Ideas").id).toBe("panel-tab-strip")
+    expect(tab("Ideas").getAttribute("aria-controls")).toBe(
+      "panel-content-strip",
+    )
     expect(tab("Plan").hasAttribute("aria-controls")).toBe(false)
     expect(document.querySelector('[data-tab-marker="focused"]')).toBeTruthy()
   })

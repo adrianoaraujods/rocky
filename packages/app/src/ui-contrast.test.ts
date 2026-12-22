@@ -56,6 +56,8 @@ describe.each([
     ["muted-foreground", "popover"],
     ["muted-foreground", "muted"],
     ["muted-foreground", "accent"],
+    ["muted-foreground", "chrome"],
+    ["muted-foreground", "sidebar"],
     ["destructive", "background"],
     ["destructive", "popover"],
   ])("has readable %s on %s", (text, surface) => {

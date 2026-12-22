@@ -68,7 +68,7 @@ test("a .md file is a plain file while the plugin is off, and a note once it is 
     tree.getByRole("button", { name: "Ideas", exact: true }),
   ).toHaveCount(0)
 
-  await tree.getByRole("button", { name: "Workspace settings" }).click()
+  await page.getByRole("button", { name: "Workspace settings" }).click()
   const settings = page.getByRole("dialog", { name: "Workspace settings" })
   await settings.getByRole("tab", { name: "Plugins" }).click()
   await settings.getByRole("switch", { name: "Markdown notes" }).check()

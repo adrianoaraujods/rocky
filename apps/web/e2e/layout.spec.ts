@@ -179,7 +179,7 @@ test("the sidebar collapses and expands with its button and Ctrl+B", async ({
   await openBrowserVault(page)
   await expect(sidebar(page)).toBeVisible()
 
-  // The edge handle collapses the sidebar to its handle...
+  // The toggle collapses the sidebar...
   await page.getByRole("button", { name: "Collapse sidebar" }).click()
   await expect(sidebar(page)).toBeHidden()
   await expect(

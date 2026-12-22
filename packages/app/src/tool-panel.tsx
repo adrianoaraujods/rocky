@@ -117,7 +117,7 @@ export function ToolRow({
       type="button"
       data-tool-row=""
       className={cn(
-        "hover:bg-muted active:bg-muted aria-current:bg-muted focus-visible:ring-ring relative block min-h-7 w-full rounded-md px-2 py-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset",
+        "hover:bg-foreground/5 active:bg-foreground/8 aria-current:bg-foreground/8 focus-visible:ring-ring relative block min-h-7 w-full rounded-md px-2 py-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset",
         "aria-current:before:bg-primary before:absolute before:inset-y-1.5 before:left-0 before:w-0.5 before:rounded-full",
         className,
       )}

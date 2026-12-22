@@ -51,7 +51,7 @@ test("deleted notes, files and folders go to the vault's trash and are restored 
   ).toBe("%PDF")
 
   // The Trash view lists both, by the path each was deleted from.
-  await tree.getByRole("button", { name: "Trash", exact: true }).click()
+  await page.getByRole("button", { name: "Trash", exact: true }).click()
   const trash = trashView(page)
   await expect(trash.getByRole("listitem")).toHaveCount(2)
   await expect(trash).toContainText("Projects/Rocky.typ")
@@ -82,7 +82,7 @@ test("deleted notes, files and folders go to the vault's trash and are restored 
   const name = tree.getByRole("textbox", { name: "Note name" })
   await name.fill("Ideas")
   await name.press("Enter")
-  await tree.getByRole("button", { name: "Trash", exact: true }).click()
+  await page.getByRole("button", { name: "Trash", exact: true }).click()
   await trash.getByRole("button", { name: "Restore Ideas.typ" }).click()
   await expect(trash.getByRole("alert")).toContainText("already exists")
   expect(await readBrowserVault(page, "Ideas.typ")).toBe("")
@@ -90,7 +90,7 @@ test("deleted notes, files and folders go to the vault's trash and are restored 
   // The trash is kept with the vault.
   await page.reload()
   await openBrowserVault(page)
-  await tree.getByRole("button", { name: "Trash", exact: true }).click()
+  await page.getByRole("button", { name: "Trash", exact: true }).click()
   await expect(trash.getByRole("listitem")).toHaveCount(1)
   await expect(trash).toContainText("Ideas.typ")
 })

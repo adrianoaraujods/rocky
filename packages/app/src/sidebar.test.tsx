@@ -179,13 +179,13 @@ function tabNames(container: HTMLElement): string[] {
 }
 
 describe("the sidebar's tools", () => {
-  it("holds its tools as a vertical tablist", async () => {
+  it("are a vertical tablist in the ribbon", async () => {
     const user = userEvent.setup()
     render(<App client={fakeClient()} pickVault={picks()} />)
     await openVault(user)
 
-    const panel = screen.getByRole("region", { name: "Left sidebar panel" })
-    const rail = within(panel).getByRole("tablist", { name: "Tools" })
+    const ribbon = screen.getByRole("region", { name: "Ribbon" })
+    const rail = within(ribbon).getByRole("tablist", { name: "Tools" })
     expect(rail.getAttribute("aria-orientation")).toBe("vertical")
     expect(
       within(rail)
@@ -226,21 +226,45 @@ describe("the sidebar's tools", () => {
     ).toBeNull()
   })
 
-  it("collapses and expands with the edge handle", async () => {
+  it("collapses and expands with its toggle, and the ribbon stays", async () => {
     const user = userEvent.setup()
     render(<App client={fakeClient()} pickVault={picks()} />)
     await openVault(user)
 
     await user.click(screen.getByRole("button", { name: "Collapse sidebar" }))
 
-    expect(screen.queryByRole("tab", { name: "Files" })).toBeNull()
     expect(screen.queryByRole("heading", { name: "Notes" })).toBeNull()
-    expect(screen.getByRole("button", { name: "Expand sidebar" })).toBeTruthy()
 
     await user.click(screen.getByRole("button", { name: "Expand sidebar" }))
-
-    expect(screen.getByRole("tab", { name: "Files" })).toBeTruthy()
     expect(screen.getByRole("heading", { name: "Notes" })).toBeTruthy()
+
+    // A tool in the ribbon brings the sidebar back, showing that tool.
+    await user.click(screen.getByRole("button", { name: "Collapse sidebar" }))
+    await user.click(screen.getByRole("tab", { name: "Search" }))
+    expect(
+      screen.getByRole("button", { name: "Collapse sidebar" }),
+    ).toBeTruthy()
+    expect(screen.getByRole("region", { name: "Search" })).toBeTruthy()
+  })
+
+  it("offers the actions on a vault in the ribbon only while one is open", async () => {
+    const user = userEvent.setup()
+    render(<App client={fakeClient()} pickVault={picks()} />)
+    const ribbon = within(screen.getByRole("region", { name: "Ribbon" }))
+    const names = () =>
+      ribbon
+        .getAllByRole("button")
+        .map((button) => button.getAttribute("aria-label"))
+    expect(names()).toEqual(["Collapse sidebar", "Switch to dark theme"])
+
+    await openVault(user)
+    expect(names()).toEqual([
+      "Collapse sidebar",
+      "Command palette",
+      "Trash",
+      "Switch to dark theme",
+      "Workspace settings",
+    ])
   })
 
   it("collapses and expands with Ctrl+B and Cmd+B", () => {
@@ -275,8 +299,8 @@ describe("the sidebar on a narrow screen", () => {
         edge === "left" ? "Close sidebar" : `Close ${edge} sidebar`
 
       // The drop opened the drawer, so the tab shows where it went.
-      const drawer = screen.getByRole("region", {
-        name: `${edgeName} sidebar panel`,
+      const drawer = screen.getByRole("dialog", {
+        name: `${edgeName} sidebar`,
       })
       expect(within(drawer).getByRole("tab", { name: "Ideas" })).toBeTruthy()
 
@@ -308,6 +332,31 @@ describe("the sidebar on a narrow screen", () => {
 
     expect(screen.queryByRole("heading", { name: "Notes" })).toBeNull()
     expect(screen.getByRole("tab", { name: "Ideas" })).toBeTruthy()
+  })
+
+  it("has the ribbon's actions in the phone's bar when no tab is on the left", async () => {
+    mockNarrowViewport()
+    const user = userEvent.setup()
+    render(<App client={fakeClient()} pickVault={picks()} />)
+    await openVaultFromDrawer(user)
+    for (const name of ["Search", "Backlinks", "Contents", "Files"]) {
+      if (!screen.queryByRole("tab", { name })) {
+        await user.click(screen.getByRole("button", { name: "Open sidebar" }))
+      }
+      expect(screen.getByRole("button", { name: "Trash" })).toBeTruthy()
+      dragTab(screen.getByRole("tab", { name }), { edge: "right" })
+      await user.keyboard("{Escape}")
+    }
+    expect(screen.queryByRole("button", { name: "Open sidebar" })).toBeNull()
+
+    await user.click(screen.getByRole("button", { name: "Command palette" }))
+    await user.click(
+      screen.getByRole("button", { name: /^Workspace settings/ }),
+    )
+    // The settings are the file tree's, wherever it is.
+    expect(
+      await screen.findByRole("dialog", { name: "Workspace settings" }),
+    ).toBeTruthy()
   })
 
   it("toggles its drawer with the keybind", () => {

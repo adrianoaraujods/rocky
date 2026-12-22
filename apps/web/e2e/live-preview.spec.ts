@@ -103,7 +103,7 @@ test("typing redraws only the block being edited", async ({ page }) => {
   await expect(frames(page)).toHaveCount(count - 1)
 
   // Leaving the editor renders the edited block again, with the new words.
-  await page.getByRole("banner").click()
+  await page.getByRole("region", { name: "Ribbon" }).click()
   await expect(frames(page)).toHaveCount(count)
   const redrawn = note(page).locator(
     "[data-typst-frame]:not([data-test-original])",

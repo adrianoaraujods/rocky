@@ -92,7 +92,7 @@ export function PropertiesPanel({
   return (
     <section
       aria-label="Properties"
-      className="@container rounded-lg border p-2 text-sm"
+      className="@container -mx-2 border-b pb-3 text-sm"
     >
       {error && (
         <p role="alert" className="text-destructive px-2 pb-1 break-words">

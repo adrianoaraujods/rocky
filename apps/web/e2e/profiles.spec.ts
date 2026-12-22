@@ -52,7 +52,7 @@ test("a vault opened for the first time offers profiles; developing with agents 
   await expect.poll(() => readBrowserVault(page, "Agent notes.md")).toBe("")
 
   // Everything the profile wrote can be changed in the settings.
-  await tree.getByRole("button", { name: "Workspace settings" }).click()
+  await page.getByRole("button", { name: "Workspace settings" }).click()
   const settings = page.getByRole("dialog", { name: "Workspace settings" })
   await settings.getByLabel("Typst", { exact: true }).check()
   await expect

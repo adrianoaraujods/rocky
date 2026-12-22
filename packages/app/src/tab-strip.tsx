@@ -4,6 +4,7 @@ import { Tooltip, TooltipProvider } from "@rocky/ui/components/tooltip"
 import { cn } from "@rocky/ui/lib/utils"
 import { Columns2Icon, XIcon } from "lucide-react"
 import {
+  type CSSProperties,
   type KeyboardEvent,
   type MouseEvent,
   type PointerEvent,
@@ -37,10 +38,10 @@ export type TabStripProps = {
   details?: ReadonlyMap<string, string>
   /** Whether the strip's panel is the focused one. */
   focused: boolean
-  /** The element id of the active tab, which names the panel's content. */
-  activeTabElementId: string
-  /** The element id of the content the active tab shows. */
-  contentId: string
+  /** Whether the panel is hidden, its sidebar being collapsed. */
+  collapsed?: boolean
+  /** Room kept free at the row's end, for the window's controls. */
+  endInset?: number
   /** The tab being dragged, wherever it is; its tab here is dimmed. */
   draggedTabId?: string
   dispatch: (action: LayoutAction) => void
@@ -48,6 +49,9 @@ export type TabStripProps = {
   onPressTab: (event: PointerEvent<HTMLElement>, tabId: string) => void
   onActivate: (panelId: string, tabId: string) => void
 }
+
+/** A little more than the space before the first tab and after the last. */
+const STRIP_PADDING = 7
 
 /** The menu open on a tab, and where. */
 type TabMenu = {
@@ -61,17 +65,25 @@ function isClosable(tab: Tab): boolean {
 
 /** Gives the keyboard to the panel that has the app's focus. */
 function focusCurrentPanel() {
-  const panel = document.querySelector<HTMLElement>('[data-focused="true"]')
-  const tab = panel?.querySelector<HTMLElement>(
-    '[role="tab"][aria-selected="true"]',
+  // A panel's strip says that it is focused too, as it may be in the ribbon.
+  const tab = document.querySelector<HTMLElement>(
+    '[data-strip][data-focused="true"] [role="tab"][aria-selected="true"]',
+  )
+  const panel = document.querySelector<HTMLElement>(
+    'section[data-focused="true"]',
   )
   ;(tab ?? panel)?.focus()
 }
 
+/** The element id of the content a panel's active tab shows. */
+export const panelContentId = (panelId: string) => `panel-content-${panelId}`
+/** The element id of a panel's active tab, which names that content. */
+export const activeTabElementId = (panelId: string) => `panel-tab-${panelId}`
+
 /**
- * A panel's tabs. In the left and right sidebars they are a narrow rail of
- * icons, where only what the user opened also has its name, running down;
- * everywhere else they are a row along the top (ADR-0028).
+ * A panel's tabs. The left sidebar's are icons in the ribbon, where only what
+ * the user opened also has its name, running down; everywhere else they are a
+ * row along the top of the panel (ADR-0032).
  *
  * One tab is in the tab order. The arrow keys move among the rest without
  * showing them, Enter shows one, Delete closes it and Ctrl+Shift with an
@@ -84,15 +96,15 @@ export function TabStrip({
   tools,
   details,
   focused,
-  activeTabElementId,
-  contentId,
+  collapsed = false,
+  endInset = 0,
   draggedTabId,
   dispatch,
   onPressTab,
   onActivate,
 }: TabStripProps) {
-  const vertical = edge === "left" || edge === "right"
-  const { tabs, activeTabId } = panel
+  const vertical = edge === "left"
+  const { tabs, activeTabId: shownTabId } = panel
   const moveKeys = vertical
     ? "Control+Shift+ArrowUp Control+Shift+ArrowDown"
     : "Control+Shift+ArrowLeft Control+Shift+ArrowRight"
@@ -106,12 +118,12 @@ export function TabStrip({
   // Whether tabs are scrolled past each end; nothing else says so.
   const [more, setMore] = useState({ before: false, after: false })
   const tabStop =
-    [reached, activeTabId].find(
+    [reached, shownTabId].find(
       (id) => id !== undefined && tabs.some((tab) => tab.id === id),
     ) ?? tabs[0]?.id
   // A page in a native view is above the document, and would cover ours.
   const nativeTooltips =
-    tabs.find((tab) => tab.id === activeTabId)?.content.type === "web-page"
+    tabs.find((tab) => tab.id === shownTabId)?.content.type === "web-page"
 
   const itemOf = useCallback(
     (tabId: string) =>
@@ -145,28 +157,29 @@ export function TabStrip({
     const [at, room] = vertical
       ? [view.scrollTop, view.scrollHeight - view.clientHeight]
       : [view.scrollLeft, view.scrollWidth - view.clientWidth]
-    const [before, after] = [at > 1, at < room - 1]
+    // The space around the tabs is no tab.
+    const [before, after] = [at > STRIP_PADDING, at < room - STRIP_PADDING]
     setMore((was) =>
       was.before === before && was.after === after ? was : { before, after },
     )
   }, [vertical])
 
   useLayoutEffect(() => {
-    reveal(activeTabId)
+    reveal(shownTabId)
     lookPastEnds()
     // `tabs` is a trigger: tabs opening or moving can push it out of sight,
     // and opening the note that already shows asks for its tab again.
     // oxlint-disable-next-line react/exhaustive-effect-dependencies
-  }, [reveal, lookPastEnds, activeTabId, tabs])
+  }, [reveal, lookPastEnds, shownTabId, tabs])
   useEffect(() => {
     if (!list.current || typeof ResizeObserver === "undefined") return
     const observer = new ResizeObserver(() => {
-      reveal(activeTabId)
+      reveal(shownTabId)
       lookPastEnds()
     })
     observer.observe(list.current)
     return () => observer.disconnect()
-  }, [reveal, lookPastEnds, activeTabId])
+  }, [reveal, lookPastEnds, shownTabId])
 
   // Closing the tab that holds the keyboard focus would drop the focus on the
   // page. It goes to the tab that shows instead, here or, when the panel went
@@ -258,22 +271,23 @@ export function TabStrip({
   return (
     <header
       data-strip={panel.id}
+      data-edge={edge}
+      data-focused={focused || undefined}
+      style={{ "--end-inset": `${endInset}px` } as CSSProperties}
       className={cn(
-        "bg-muted/50 relative flex shrink-0",
-        vertical ? "w-9 flex-col" : "h-9 items-stretch",
-        edge === "right" && "order-2",
+        "bg-chrome relative flex",
+        vertical
+          ? "min-h-9 w-full flex-col"
+          : "h-10 shrink-0 items-stretch pr-(--end-inset)",
       )}
     >
       {/* The line to the content; the active tab lies over it. */}
-      <span
-        aria-hidden
-        className={cn(
-          "bg-border absolute",
-          vertical ? "inset-y-0 w-px" : "inset-x-0 bottom-0 h-px",
-          edge === "left" && "right-0",
-          edge === "right" && "left-0",
-        )}
-      />
+      {!vertical && (
+        <span
+          aria-hidden
+          className="bg-border absolute inset-x-0 bottom-0 h-px"
+        />
+      )}
       <TooltipProvider>
         <div className="relative flex min-h-0 min-w-0 flex-1">
           <div
@@ -285,7 +299,7 @@ export function TabStrip({
               "flex min-h-0 min-w-0 flex-1",
               vertical
                 ? "flex-col overflow-x-hidden overflow-y-auto"
-                : "overflow-x-auto overflow-y-hidden",
+                : "gap-0.5 overflow-x-auto overflow-y-hidden px-1.5",
             )}
             onBlur={(event) => {
               if (!event.currentTarget.contains(event.relatedTarget)) {
@@ -304,11 +318,15 @@ export function TabStrip({
               const title = tabTitle(tab, tools)
               const detail = details?.get(tab.id)
               const hint = tabHint(tab)
-              const selected = tab.id === activeTabId
+              const selected = tab.id === shownTabId
+              // A collapsed sidebar shows none of its tabs.
+              const lit = selected && !collapsed
               const closable = isClosable(tab)
-              // In a rail, a tool's icon is enough; what the user opened needs
-              // its name, as every note has the same icon.
-              const iconOnly = vertical && !closable
+              // A tool's icon is enough in the ribbon, and in the narrow right
+              // sidebar until it shows; what the user opened needs its name,
+              // as every note has the same icon.
+              const iconOnly =
+                !closable && (vertical || (edge === "right" && !selected))
               const extraDetail = tab.content.type === "tool" ? hint : undefined
               const secondary = detail ?? extraDetail
               return (
@@ -318,13 +336,16 @@ export function TabStrip({
                   role="presentation"
                   className={cn(
                     "group/tab relative flex",
-                    vertical ? "border-b" : "max-w-60 border-r",
+                    !vertical && "max-w-60",
                     iconOnly && "h-9 shrink-0",
+                    iconOnly && !vertical && "h-full w-9",
                     // What tells two tabs apart keeps room beside the title.
                     vertical &&
                       !iconOnly &&
                       (secondary ? "max-h-64 min-h-44" : "max-h-52 min-h-36"),
-                    !vertical && (secondary ? "min-w-44" : "min-w-32"),
+                    !vertical &&
+                      !iconOnly &&
+                      (secondary ? "min-w-44" : closable && "min-w-32"),
                     tab.id === draggedTabId && "opacity-40",
                   )}
                   onAuxClick={(event) => {
@@ -335,13 +356,7 @@ export function TabStrip({
                   onContextMenu={(event) => onContextMenu(event, tab.id)}
                 >
                   <Tooltip
-                    side={
-                      edge === "left"
-                        ? "right"
-                        : edge === "right"
-                          ? "left"
-                          : "bottom"
-                    }
+                    side={vertical ? "right" : "bottom"}
                     disabled={
                       nativeTooltips ||
                       menu !== undefined ||
@@ -361,9 +376,11 @@ export function TabStrip({
                     <button
                       type="button"
                       role="tab"
-                      id={selected ? activeTabElementId : undefined}
+                      id={selected ? activeTabElementId(panel.id) : undefined}
                       aria-selected={selected}
-                      aria-controls={selected ? contentId : undefined}
+                      aria-controls={
+                        selected ? panelContentId(panel.id) : undefined
+                      }
                       aria-haspopup="menu"
                       aria-describedby={
                         extraDetail && `${stripId}-detail-${index}`
@@ -382,14 +399,26 @@ export function TabStrip({
                       onPointerDown={(event) => onPressTab(event, tab.id)}
                       onClick={() => onActivate(panel.id, tab.id)}
                       className={cn(
-                        "focus-visible:ring-ring flex min-h-0 min-w-0 flex-1 items-center gap-1.5 text-sm outline-none select-none focus-visible:ring-2 focus-visible:ring-inset",
-                        vertical ? "flex-col" : "px-2",
-                        iconOnly && "justify-center",
-                        vertical && !iconOnly && "pt-2.5 pb-8",
+                        // The button reaches the window's edge, where a pointer
+                        // stops by itself; what it draws is `before`, inset.
+                        "relative isolate flex min-h-0 min-w-0 flex-1 items-center gap-1.5 text-sm outline-none select-none before:absolute before:-z-10",
+                        "focus-visible:before:ring-ring focus-visible:before:ring-2 focus-visible:before:ring-inset",
+                        vertical
+                          ? "flex-col before:inset-x-1.5 before:inset-y-0.5 before:rounded-md"
+                          : "px-2.5 pt-1.5 before:inset-x-0 before:top-1.5 before:bottom-0 before:rounded-t-lg",
+                        iconOnly && "justify-center px-0",
+                        vertical && !iconOnly && "pt-3 pb-8",
                         !vertical && closable && "pr-8",
-                        selected
-                          ? "bg-background text-foreground"
-                          : "text-muted-foreground hover:bg-foreground/5 hover:text-foreground",
+                        lit
+                          ? cn(
+                              "text-foreground",
+                              vertical
+                                ? "before:bg-foreground/8"
+                                : edge
+                                  ? "before:bg-sidebar"
+                                  : "before:bg-background",
+                            )
+                          : "text-muted-foreground hover:before:bg-foreground/5 hover:text-foreground",
                       )}
                     >
                       <TabIcon tab={tab} className="size-4 shrink-0" />
@@ -420,14 +449,15 @@ export function TabStrip({
                       </span>
                     </button>
                   </Tooltip>
-                  {selected && (
+                  {lit && (
                     <span
                       aria-hidden
                       data-tab-marker={focused ? "focused" : "resting"}
                       className={cn(
-                        "pointer-events-none absolute",
-                        vertical ? "inset-y-0 w-0.5" : "inset-x-0 top-0 h-0.5",
-                        edge === "right" ? "right-0" : "left-0",
+                        "pointer-events-none absolute rounded-full",
+                        vertical
+                          ? "inset-y-2 left-0 w-0.5"
+                          : "inset-x-3 top-1.5 h-0.5",
                         focused ? "bg-primary" : "bg-foreground/20",
                       )}
                     />
@@ -444,8 +474,8 @@ export function TabStrip({
                       className={cn(
                         "absolute",
                         vertical
-                          ? "inset-x-0 bottom-1 mx-auto"
-                          : "inset-y-0 right-1 my-auto",
+                          ? "inset-x-0 bottom-1.5 mx-auto"
+                          : "top-1.5 right-1 bottom-0 my-auto",
                         // Its place is kept, so showing it moves nothing. While
                         // hidden it lets taps through to its tab.
                         !selected &&
@@ -488,7 +518,7 @@ export function TabStrip({
           size="icon-xs"
           aria-label="Split panel"
           title="Split panel"
-          className="mx-1.5 self-center"
+          className="text-muted-foreground mx-1.5 self-center"
           onClick={() => dispatch({ type: "splitPanel" })}
         >
           <Columns2Icon aria-hidden />

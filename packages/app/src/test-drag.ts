@@ -1,44 +1,47 @@
 import { act, fireEvent, within } from "@testing-library/react"
 
 import type { SidebarEdge } from "./layout.ts"
-import { DIVIDER, type Rect, SIDEBAR_HANDLE } from "./tiling.ts"
+import { DIVIDER, type Rect, RIBBON } from "./tiling.ts"
 
 // Dragging tabs in jsdom, which has no layout: the app's zones, panels and
 // tab strips get the boxes a browser gives them.
 
-const HEADER = 49
-const BAR = 36
-const COLUMN = 36
+const BAR = 40
 const TAB = 100
 const ROW = 36
 
+const isNarrow = () =>
+  window.matchMedia?.("(max-width: 640px)").matches ?? false
+
 function windowBody(): Rect {
+  const x = isNarrow() ? 0 : RIBBON
   return {
-    x: 0,
-    y: HEADER,
-    width: window.innerWidth,
-    height: window.innerHeight - HEADER,
+    x,
+    y: 0,
+    width: window.innerWidth - x,
+    height: window.innerHeight,
   }
+}
+
+/** What a sidebar takes of the window, and its size. */
+function sidebarOf(edge: SidebarEdge) {
+  const zone = document.querySelector<HTMLElement>(`[data-zone="${edge}"]`)
+  if (!zone) return { chrome: 0, size: 0 }
+  const showing = zone.closest("[hidden]") === null
+  if (isNarrow()) return { chrome: 0, size: 0 }
+  return showing
+    ? {
+        chrome: DIVIDER,
+        size: parseFloat(zone.style.getPropertyValue("--zone-size")),
+      }
+    : { chrome: 0, size: 0 }
 }
 
 function zoneRect(key: string): Rect {
   const body = windowBody()
-  const narrow = window.matchMedia?.("(max-width: 640px)").matches ?? false
-  const sidebar = (edge: SidebarEdge) => {
-    const zone = document.querySelector<HTMLElement>(`[data-zone="${edge}"]`)
-    if (!zone) return { chrome: 0, size: 0 }
-    const showing = zone.closest("[hidden]") === null
-    if (narrow) return { chrome: 0, size: 0 }
-    return showing
-      ? {
-          chrome: SIDEBAR_HANDLE + DIVIDER,
-          size: parseFloat(zone.style.getPropertyValue("--zone-size")),
-        }
-      : { chrome: SIDEBAR_HANDLE, size: 0 }
-  }
   const [left, right, top, bottom] = (
     ["left", "right", "top", "bottom"] as const
-  ).map(sidebar)
+  ).map(sidebarOf)
   const middle = {
     y: body.y + top.chrome + top.size,
     height: body.height - top.chrome - top.size - bottom.chrome - bottom.size,
@@ -46,25 +49,25 @@ function zoneRect(key: string): Rect {
   const end = body.y + body.height
   switch (key) {
     case "left":
-      return { ...middle, x: SIDEBAR_HANDLE, width: left.size }
+      return { ...middle, x: body.x, width: left.size }
     case "right":
       return {
         ...middle,
-        x: body.width - SIDEBAR_HANDLE - right.size,
+        x: body.x + body.width - right.size,
         width: right.size,
       }
     case "top":
-      return { ...body, y: body.y + SIDEBAR_HANDLE, height: top.size }
+      return { ...body, height: top.size }
     case "bottom":
       return {
         ...body,
-        y: end - SIDEBAR_HANDLE - bottom.size,
+        y: end - bottom.size,
         height: bottom.size,
       }
     default:
       return {
         ...middle,
-        x: left.chrome + left.size,
+        x: body.x + left.chrome + left.size,
         width: body.width - left.chrome - left.size - right.chrome - right.size,
       }
   }
@@ -97,16 +100,24 @@ function rectOf(element: Element): Rect | undefined {
   if (!strip) return undefined
   const empty = { x: 0, y: 0, width: 0, height: 0 }
   if (strip.closest("[hidden]")) return empty
-  const edge = strip.closest("[data-tiles]")?.getAttribute("data-tiles")
-  const vertical = edge === "left" || edge === "right"
-  const panel = panelRect(strip)
+  const ribbon = strip.closest("[data-ribbon]")
+  const vertical = ribbon !== null
+  // The ribbon stacks its strips under the sidebar's toggle.
+  const rowsAbove = [
+    ...(ribbon?.querySelectorAll("[data-tab-id]") ?? []),
+  ].filter(
+    (one) =>
+      one.closest("[data-strip]") !== strip &&
+      one.compareDocumentPosition(strip) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).length
   const bar = vertical
     ? {
-        ...panel,
-        x: edge === "right" ? panel.x + panel.width - COLUMN : panel.x,
-        width: COLUMN,
+        x: 0,
+        y: BAR + rowsAbove * ROW,
+        width: RIBBON,
+        height: strip.querySelectorAll("[data-tab-id]").length * ROW,
       }
-    : { ...panel, height: BAR }
+    : { ...panelRect(strip), height: BAR }
   const tab = element.closest("[data-tab-id]")
   if (!tab) return bar
   const index = [...strip.querySelectorAll("[data-tab-id]")].indexOf(tab)
@@ -167,21 +178,13 @@ export function pointOf(place: DropPlace): { x: number; y: number } {
     const bar = tablist.getBoundingClientRect()
     const vertical = tablist.getAttribute("aria-orientation") === "vertical"
     return vertical
-      ? { x: bar.x + COLUMN / 2, y: bar.y + place.index * ROW + 2 }
+      ? { x: bar.x + RIBBON / 2, y: bar.y + place.index * ROW + 2 }
       : { x: bar.x + place.index * TAB + 2, y: bar.y + 10 }
   }
   if ("panel" in place) {
     const { x, y, width, height } = panelRect(place.panel)
-    const side = place.panel.closest(
-      "[data-tiles='left'], [data-tiles='right']",
-    )
-    const area = side
-      ? {
-          x: side.getAttribute("data-tiles") === "left" ? x + COLUMN : x,
-          y,
-          width: width - COLUMN,
-          height,
-        }
+    const area = place.panel.closest("[data-tiles='left']")
+      ? { x, y, width, height }
       : { x, y: y + BAR, width, height: height - BAR }
     const middle = { x: area.x + area.width / 2, y: area.y + area.height / 2 }
     switch (place.at) {
@@ -204,7 +207,7 @@ export function pointOf(place: DropPlace): { x: number; y: number } {
     case "right":
       return { x: width - 2, y: height / 2 }
     case "top":
-      return { x: width / 2, y: 20 }
+      return { x: width / 2, y: 2 }
     case "bottom":
       return { x: width / 2, y: height - 2 }
   }

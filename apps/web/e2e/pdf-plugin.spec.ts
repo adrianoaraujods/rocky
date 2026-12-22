@@ -94,9 +94,7 @@ test("a PDF opens when the plugin is on and stays out of the tree when it is off
     sidebar(page).getByText("paper.pdf", { exact: true }),
   ).toHaveCount(0)
 
-  await sidebar(page)
-    .getByRole("button", { name: "Workspace settings" })
-    .click()
+  await page.getByRole("button", { name: "Workspace settings" }).click()
   const settings = page.getByRole("dialog", { name: "Workspace settings" })
   await settings.getByRole("tab", { name: "Plugins" }).click()
   await settings.getByRole("switch", { name: "PDF" }).check()

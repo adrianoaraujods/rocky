@@ -230,14 +230,20 @@ export function tileRects(
   return { panels, dividers }
 }
 
-/** The thickness of a sidebar's collapse handle, in pixels. */
-export const SIDEBAR_HANDLE = 24
+/** The panel in a tiling's top right corner. */
+export function cornerPanel(tile: Tile): string {
+  if ("panelId" in tile) return tile.panelId
+  return cornerPanel(tile.tiles.at(tile.axis === "row" ? -1 : 0)!)
+}
+
+/** The width of the ribbon on the window's left side, in pixels. */
+export const RIBBON = 44
 
 /** What a layout is measured in. */
 export interface WindowFrame {
   /** The whole viewport. */
   window: Rect
-  /** The area below the app's header, which the zones fill. */
+  /** The area beside the ribbon, which the zones fill. */
   body: Rect
   /** What the main zone keeps for itself above and below its panels. */
   mainInsets: { top: number; bottom: number }
@@ -262,7 +268,12 @@ function drawerRect(edge: SidebarEdge, window: Rect): Rect {
   const line = 1
   switch (edge) {
     case "left":
-      return { ...window, width: width - line }
+      // The ribbon is in the drawer, before its panels.
+      return {
+        ...window,
+        x: window.x + RIBBON,
+        width: width - RIBBON - line,
+      }
     case "right":
       return {
         ...window,
@@ -288,11 +299,8 @@ export function windowRects(
   const { body, narrow, drawer } = frame
   const open = (edge: SidebarEdge) =>
     !narrow && state.sidebars[edge]?.collapsed === false
-  /** What a sidebar takes besides its panels: its handle, and the line. */
-  const chrome = (edge: SidebarEdge) =>
-    !state.sidebars[edge] || narrow
-      ? 0
-      : SIDEBAR_HANDLE + (open(edge) ? DIVIDER : 0)
+  /** What an open sidebar takes besides its panels: the line. */
+  const chrome = (edge: SidebarEdge) => (open(edge) ? DIVIDER : 0)
 
   /** The areas two opposite sidebars and the middle get along one axis. */
   const along = (
@@ -328,7 +336,7 @@ export function windowRects(
     )
     const from = start + chrome(first) + before
     return {
-      before: { from: start + SIDEBAR_HANDLE, size: before },
+      before: { from: start, size: before },
       middle: { from, size: middle },
       after: { from: from + middle + DIVIDER, size: after },
     }

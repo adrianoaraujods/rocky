@@ -109,9 +109,7 @@ test("typing [[ opens the picker only when the setting is on, and an ambiguous n
   ).toHaveCount(0)
 
   // The setting is saved as it is made, and it reaches the open editor.
-  await sidebar(page)
-    .getByRole("button", { name: "Workspace settings" })
-    .click()
+  await page.getByRole("button", { name: "Workspace settings" }).click()
   const settings = page.getByRole("dialog", { name: "Workspace settings" })
   await settings.getByLabel("Typing [[ opens the link picker").check()
   await page.keyboard.press("Escape")

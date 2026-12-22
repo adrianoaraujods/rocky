@@ -40,7 +40,7 @@ test("the web tree shows enabled images and keeps every file indexed", async ({
   await expect(page.getByRole("img", { name: "photo.png" })).toBeVisible()
 
   // Disabling Image closes its tab and hides images in the web tree again.
-  await tree.getByRole("button", { name: "Workspace settings" }).click()
+  await page.getByRole("button", { name: "Workspace settings" }).click()
   const settings = page.getByRole("dialog", { name: "Workspace settings" })
   await settings.getByRole("tab", { name: "Plugins" }).click()
   await expect(settings).toContainText("declarative")

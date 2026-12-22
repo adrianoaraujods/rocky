@@ -1,29 +1,15 @@
 import { Button } from "@rocky/ui/components/button"
 import { cn } from "@rocky/ui/lib/utils"
-import {
-  CheckIcon,
-  ChevronDownIcon,
-  PanelBottomIcon,
-  PanelLeftIcon,
-  PanelRightIcon,
-  PanelTopIcon,
-  XIcon,
-} from "lucide-react"
+import { CheckIcon, ChevronDownIcon, XIcon } from "lucide-react"
 import { type ReactNode, useEffect, useRef } from "react"
 
 import { type Panel, type SidebarEdge, type Tab, tabTitle } from "./layout.ts"
+import { EDGE_ICONS } from "./sidebar-toggle.tsx"
 import { TabIcon } from "./tab-icon.tsx"
 import { useDrawer } from "./use-drawer.ts"
 
-// What a phone has instead of edge handles and panels side by side
+// What a phone has instead of sidebar toggles and panels side by side
 // (ADR-0028): a button for each sidebar's drawer, and the tab switcher.
-
-const EDGE_ICONS = {
-  left: PanelLeftIcon,
-  right: PanelRightIcon,
-  top: PanelTopIcon,
-  bottom: PanelBottomIcon,
-}
 
 type Tools = readonly { id: string; name?: string }[]
 
@@ -43,6 +29,7 @@ export function PhoneBar({
   shownPanelId,
   tools,
   switcherOpen,
+  actions,
   onOpenDrawer,
   onOpenSwitcher,
 }: {
@@ -54,6 +41,8 @@ export function PhoneBar({
   shownPanelId: string
   tools: Tools
   switcherOpen: boolean
+  /** More buttons, before the ones of the sidebars. */
+  actions?: ReactNode
   onOpenDrawer: (edge: SidebarEdge) => void
   onOpenSwitcher: () => void
 }) {
@@ -79,7 +68,10 @@ export function PhoneBar({
     )
   }
   return (
-    <div className="flex shrink-0 items-center gap-1 border-b p-0.5">
+    <div
+      data-phone-bar=""
+      className="bg-chrome flex shrink-0 items-center gap-0.5 p-0.5"
+    >
       {drawerButton("left")}
       <Button
         variant="ghost"
@@ -102,6 +94,7 @@ export function PhoneBar({
           {count}
         </span>
       </Button>
+      {actions}
       {(["top", "bottom", "right"] as const).map(drawerButton)}
     </div>
   )

@@ -508,8 +508,8 @@ const Row = memo(
           "group/row focus-visible:ring-ring relative flex h-7 cursor-default items-center rounded-md pr-1 outline-none select-none focus-visible:ring-2 focus-visible:ring-inset",
           "hover:pr-(--actions) focus-visible:pr-(--actions) has-focus-visible:pr-(--actions) pointer-coarse:data-current:pr-(--actions)",
           active
-            ? "bg-accent text-accent-foreground before:bg-primary font-medium before:absolute before:inset-y-1 before:left-0 before:w-0.5 before:rounded-full"
-            : "hover:bg-muted/60",
+            ? "bg-foreground/8 before:bg-primary font-medium before:absolute before:inset-y-1 before:left-0 before:w-0.5 before:rounded-full"
+            : "hover:bg-foreground/5",
           dragged && "opacity-50",
           drop === "into" &&
             "bg-primary/15 outline-primary hover:bg-primary/15 font-medium outline-2 -outline-offset-2 outline-solid",

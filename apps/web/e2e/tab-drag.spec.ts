@@ -114,7 +114,7 @@ for (const edge of ["right", "top", "bottom"] as const) {
       tab(panel(page, 1), "Beta"),
       {
         right: { x: width - 5, y: height / 2 },
-        top: { x: width / 2, y: 20 },
+        top: { x: width / 2, y: 2 },
         bottom: { x: width / 2, y: height - 5 },
       }[edge],
     )

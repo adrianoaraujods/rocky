@@ -44,7 +44,7 @@ test("notes sharing a name are flagged, and a workspace setting can refuse dupli
   ).toHaveCount(3)
 
   // The setting is saved in the vault and refuses duplicates from then on.
-  await tree.getByRole("button", { name: "Workspace settings" }).click()
+  await page.getByRole("button", { name: "Workspace settings" }).click()
   const settings = page.getByRole("dialog", { name: "Workspace settings" })
   await expect(settings.getByLabel("Allow, with a warning")).toBeChecked()
   await settings.getByLabel("Don't allow").check()
@@ -68,7 +68,7 @@ test("notes sharing a name are flagged, and a workspace setting can refuse dupli
   // The setting survives reopening the vault.
   await page.reload()
   await openBrowserVault(page)
-  await tree.getByRole("button", { name: "Workspace settings" }).click()
+  await page.getByRole("button", { name: "Workspace settings" }).click()
   await expect(
     page
       .getByRole("dialog", { name: "Workspace settings" })
@@ -81,9 +81,7 @@ test("the settings dialog fits a small window, keeps its header, and gives focus
 }) => {
   await page.goto("/")
   await openBrowserVault(page)
-  const button = sidebar(page).getByRole("button", {
-    name: "Workspace settings",
-  })
+  const button = page.getByRole("button", { name: "Workspace settings" })
   await button.click()
   const settings = page.getByRole("dialog", { name: "Workspace settings" })
   // Once it has finished growing in.
@@ -167,9 +165,7 @@ test("dialogs opened with a pointer move only when motion is welcome", async ({
         }
       })
     })
-    await sidebar(page)
-      .getByRole("button", { name: "Workspace settings" })
-      .click()
+    await page.getByRole("button", { name: "Workspace settings" }).click()
     const dialog = page.getByRole("dialog", { name: "Workspace settings" })
     await expect(dialog).toHaveCSS("opacity", "1")
     await expect(dialog).toHaveCSS("transition-duration", "0.16s")

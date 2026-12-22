@@ -1,10 +1,4 @@
 import { cn } from "@rocky/ui/lib/utils"
-import {
-  ChevronsDownIcon,
-  ChevronsLeftIcon,
-  ChevronsRightIcon,
-  ChevronsUpIcon,
-} from "lucide-react"
 import { type CSSProperties, type ReactNode, useRef } from "react"
 
 import { Divider } from "./divider.tsx"
@@ -25,8 +19,6 @@ export type SidebarViewProps = {
   sidebar: Sidebar
   /** How many panels the main zone shows side by side. */
   mainColumns: number
-  /** The keybind that toggles this edge, as shown: `Ctrl+B`. */
-  shortcut?: string
   /** Whether the screen is too narrow for a fixed sidebar. */
   narrow: boolean
   /** Narrow screens: whether this sidebar's drawer is open. */
@@ -35,25 +27,18 @@ export type SidebarViewProps = {
   swipeOpens?: boolean
   /** Narrow screens: the drawer opens without sliding. */
   drawerStill?: boolean
-  /** Toggles between the sidebar and its edge handle (desktop). */
-  onToggleCollapsed: () => void
   /** Keeps new sidebar sizes in pixels; undefined for the default size. */
   onResize: (sizes: Partial<Record<SidebarEdge, number | undefined>>) => void
   /** Opens this sidebar's drawer (narrow screens). */
   onOpenDrawer: () => void
   /** Closes this sidebar's drawer (narrow screens). */
   onCloseDrawer: () => void
+  /** Narrow screens: the ribbon, which the left sidebar's drawer holds. */
+  ribbon?: ReactNode
   /** The sidebar's tiled panels: a `ZoneView`. */
   children: ReactNode
 }
 
-/** The chevron pointing at each edge, and away from it. */
-const TOWARDS = {
-  left: ChevronsLeftIcon,
-  right: ChevronsRightIcon,
-  top: ChevronsUpIcon,
-  bottom: ChevronsDownIcon,
-}
 const OPPOSITE = {
   left: "right",
   right: "left",
@@ -68,27 +53,24 @@ function pixels(element: HTMLElement | null, axis: Axis): number {
 }
 
 /**
- * One edge sidebar: ordinary tiled panels between a handle on the window's
- * edge and a divider towards the middle, or a drawer on narrow screens, where
- * a button in the app's bar (`PhoneBar`) stands in for the handle. The
- * handle stays where it is and stays the same button when the sidebar
- * collapses, so a second click (or key press) undoes the first. Hidden
- * content stays mounted so tool state and pending note edits survive
- * collapsing or closing the drawer.
+ * One edge sidebar: ordinary tiled panels with a divider towards the middle,
+ * or a drawer on narrow screens. Its toggle is outside it (`SidebarToggle`,
+ * and on narrow screens a button in the `PhoneBar`). Hidden content stays
+ * mounted so tool state and pending note edits survive collapsing or closing
+ * the drawer.
  */
 export function SidebarView({
   edge,
   sidebar,
   mainColumns,
-  shortcut,
   narrow,
   drawerOpen,
   swipeOpens = false,
   drawerStill = false,
-  onToggleCollapsed,
   onResize,
   onOpenDrawer,
   onCloseDrawer,
+  ribbon,
   children,
 }: SidebarViewProps) {
   const zone = useRef<HTMLDivElement>(null)
@@ -110,12 +92,9 @@ export function SidebarView({
   const isVertical = axis === "x"
   const before = edge === "left" || edge === "top"
   const visible = narrow ? drawerShows : !sidebar.collapsed
-  const collapsed = sidebar.collapsed
   // The left sidebar was the only one once, and its controls keep their names.
   const name = edge === "left" ? "sidebar" : `${edge} sidebar`
-  const handleLabel = `${collapsed ? "Expand" : "Collapse"} ${name}`
   const closeLabel = `Close ${name}`
-  const HandleIcon = TOWARDS[collapsed ? OPPOSITE[edge] : edge]
   const size = sidebar.size ?? defaultSidebarSize(edge)
   const columns = tilesAcross(zoneTiling(sidebar, edge), "row")
 
@@ -178,28 +157,6 @@ export function SidebarView({
     zone.current?.style.setProperty("--zone-size", `${next ?? size}px`)
   }
 
-  const handle = !narrow && (
-    <button
-      key="handle"
-      type="button"
-      aria-label={handleLabel}
-      aria-expanded={visible}
-      aria-keyshortcuts={shortcut?.replace("Ctrl", "Control")}
-      title={shortcut ? `${handleLabel} (${shortcut})` : handleLabel}
-      onClick={onToggleCollapsed}
-      className={cn(
-        "text-muted-foreground bg-background hover:bg-muted hover:text-foreground focus-visible:ring-ring flex shrink-0 cursor-pointer items-center justify-center outline-none focus-visible:ring-2 focus-visible:ring-inset",
-        isVertical ? "w-6" : "h-6 w-full",
-        edge === "left" && "border-r",
-        edge === "right" && "border-l",
-        edge === "top" && "border-b",
-        edge === "bottom" && "border-t",
-      )}
-    >
-      <HandleIcon className="size-4" aria-hidden />
-    </button>
-  )
-
   const divider = !narrow && visible && (
     <Divider
       key="divider"
@@ -246,7 +203,7 @@ export function SidebarView({
           "aria-label": `${edge[0].toUpperCase()}${edge.slice(1)} sidebar`,
         })}
       className={cn(
-        "bg-background flex min-h-0 min-w-0",
+        "flex min-h-0 min-w-0",
         !visible && "hidden",
         narrow
           ? "fixed inset-x-0 top-0 z-40 h-(--app-height)"
@@ -281,7 +238,7 @@ export function SidebarView({
         data-drawer={narrow ? edge : undefined}
         tabIndex={narrow ? -1 : undefined}
         className={cn(
-          "bg-background flex min-h-0 min-w-0",
+          "bg-sidebar flex min-h-0 min-w-0",
           narrow ? "absolute shadow-xl outline-none" : "flex-1",
           narrow &&
             (isVertical
@@ -301,10 +258,11 @@ export function SidebarView({
             "inset-x-0 bottom-0 border-t pr-(--safe-right) pb-(--safe-bottom) pl-(--safe-left)",
         )}
       >
+        {narrow && ribbon}
         {children}
       </div>
     </div>
   )
 
-  return <>{before ? [handle, content, divider] : [divider, content, handle]}</>
+  return <>{before ? [content, divider] : [divider, content]}</>
 }

@@ -618,7 +618,7 @@ describe("edge sidebars", () => {
       const { x, y } = pointOf({ edge })
       held.move(x, y)
       const shown = preview()
-      // The left sidebar is there already, with its handle on the edge.
+      // The left sidebar is there already, with the ribbon on the edge.
       expect(dropLabel()).toBe(
         edge === "left" ? "Move to left sidebar" : `New ${edge} sidebar`,
       )
@@ -626,10 +626,14 @@ describe("edge sidebars", () => {
 
       const name = `${edge[0].toUpperCase()}${edge.slice(1)} sidebar panel`
       const sidebar = screen.getByRole("region", { name })
-      expect(tabNames(sidebar)).toContain("Ideas")
+      const tabs =
+        edge === "left"
+          ? screen.getByRole("region", { name: "Ribbon" })
+          : sidebar
+      expect(tabNames(tabs)).toContain("Ideas")
       expect(
-        within(sidebar).getByRole("tablist").getAttribute("aria-orientation"),
-      ).toBe(edge === "left" || edge === "right" ? "vertical" : "horizontal")
+        within(tabs).getByRole("tablist").getAttribute("aria-orientation"),
+      ).toBe(edge === "left" ? "vertical" : "horizontal")
       expect(shown).toEqual(panelRect(sidebar))
     },
   )

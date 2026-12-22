@@ -17,7 +17,7 @@ import {
 } from "./layout.ts"
 import {
   type Rect,
-  SIDEBAR_HANDLE,
+  RIBBON,
   type Side,
   type Tile,
   type WindowFrame,
@@ -82,7 +82,10 @@ export interface DropResult {
 
 /** How deep the window-edge band is, in pixels. */
 export const EDGE_BAND = 20
+/** The tab strips are right under the window's top edge, so its band is thin. */
 const TOP_BAND = 4
+/** Beside an open sidebar, whose own panels take the tab as well. */
+const OPEN_BAND = 8
 /** How far past a boundary the pointer goes before the target changes. */
 export const HYSTERESIS = 8
 /** The part of a panel each side takes for a split, and its limits. */
@@ -92,9 +95,9 @@ const SIDE_MAX = 240
 /** The smallest panel a split may make, by the axis it divides. */
 const MIN_HEIGHT = 100
 const MIN_WIDTH = 160
-/** Side sidebars' tabs stand beside the content, so they need more width. */
-const MIN_WIDTH_VERTICAL_TABS = 240
-/** How far from a panel the pointer may be, such as over a sidebar's handle. */
+/** A tool cut to less than this is of little use in a side sidebar. */
+const MIN_WIDTH_SIDE_SIDEBAR = 240
+/** How far from a panel the pointer may be, such as over a divider. */
 const REACH = 32
 const LINE = 3
 
@@ -114,9 +117,9 @@ const EXTRA_PLACE: Record<Side, string> = {
   bottom: "below",
 }
 
-function contains(rect: Rect, point: Point, grow = 0): boolean {
+function contains(rect: Rect, point: Point, grow = 0, before = 0): boolean {
   return (
-    point.x >= rect.x - grow &&
+    point.x >= rect.x - grow - before &&
     point.x < rect.x + rect.width + grow &&
     point.y >= rect.y - grow &&
     point.y < rect.y + rect.height + grow
@@ -166,7 +169,7 @@ function fits(panel: Rect, side: Side, key: ZoneKey): boolean {
   if (side === "top" || side === "bottom") return panel.height >= MIN_HEIGHT
   return (
     panel.width >=
-    (key === "left" || key === "right" ? MIN_WIDTH_VERTICAL_TABS : MIN_WIDTH)
+    (key === "left" || key === "right" ? MIN_WIDTH_SIDE_SIDEBAR : MIN_WIDTH)
   )
 }
 
@@ -331,14 +334,18 @@ export function resolveDrop({
     return among
       .filter((edge) => {
         const held = previous?.kind === "edge" && previous.edge === edge
-        // A sidebar's handle stands on its edge; so does the band, then. The
-        // app's header is above the panels, so all of it is the top edge and
-        // the band need not cover the tab strips below it.
-        const band = state.sidebars[edge]
-          ? SIDEBAR_HANDLE
-          : edge === "top"
+        // The ribbon is outside the body, so all of it that is no tab strip
+        // is the left edge; an open left sidebar needs no band besides.
+        const open =
+          !geometry.narrow && state.sidebars[edge]?.collapsed === false
+        const band =
+          edge === "top"
             ? TOP_BAND
-            : EDGE_BAND
+            : !open
+              ? EDGE_BAND
+              : edge === "left"
+                ? 0
+                : OPEN_BAND
         return depths[edge] < band + (held ? HYSTERESIS : 0)
       })
       .toSorted((a, b) => depths[a] - depths[b])
@@ -353,7 +360,10 @@ export function resolveDrop({
   // pointer, or, beside it, the main zone.
   const drawer = geometry.narrow ? geometry.drawer : undefined
   const drawerArea = drawer && now.zones[drawer]
-  const inDrawer = drawerArea !== undefined && contains(drawerArea, point)
+  const inDrawer =
+    drawerArea !== undefined &&
+    // The left drawer holds the ribbon as well.
+    contains(drawerArea, point, 0, drawer === "left" ? RIBBON : 0)
 
   if (!inDrawer && edges(["top"]).length > 0) {
     const result = onEdge("top")
@@ -420,13 +430,11 @@ export function resolveDrop({
     .find((panel) => panel.id === nearest.id)
     ?.tabs.some((candidate) => candidate.id === tabId)
 
-  // The content area, without the tab strip.
+  // The content area, without the tab strip. A vertical strip is in the
+  // ribbon, beside the panel rather than in it.
   const area = { ...nearest.rect }
   const bar = geometry.strips.find((one) => one.panelId === nearest.id)
-  if (bar?.vertical) {
-    if (key !== "right") area.x += bar.rect.width
-    area.width -= bar.rect.width
-  } else if (bar) {
+  if (bar && !bar.vertical) {
     area.y += bar.rect.height
     area.height -= bar.rect.height
   }

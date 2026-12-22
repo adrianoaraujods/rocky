@@ -9,6 +9,7 @@ import {
 } from "./layout.ts"
 import { TOOLS } from "./test-tools.ts"
 import {
+  cornerPanel,
   resizeZone,
   splitZone,
   tilesAcross,
@@ -153,7 +154,7 @@ describe("resized tiles", () => {
 
 const FRAME: WindowFrame = {
   window: { x: 0, y: 0, width: 1280, height: 720 },
-  body: { x: 0, y: 49, width: 1280, height: 671 },
+  body: { x: 44, y: 0, width: 1236, height: 720 },
   mainInsets: { top: 0, bottom: 0 },
   narrow: false,
 }
@@ -171,35 +172,52 @@ function withEdges(...edges: ("right" | "top" | "bottom")[]): LayoutState {
   )
 }
 
+const cornerOf = (area: Zone) => cornerPanel(zoneTiling(area, "main"))
+
+describe("the panel in the top right corner", () => {
+  it("is the last one across and the first one down", () => {
+    const one: Zone = { panels: [panel("a")] }
+    expect(cornerOf(one)).toBe("a")
+    const beside = splitZone(one, "main", "a", panel("b"), "right")
+    expect(cornerOf(beside)).toBe("b")
+    expect(cornerOf(splitZone(beside, "main", "b", panel("c"), "bottom"))).toBe(
+      "b",
+    )
+    expect(cornerOf(splitZone(beside, "main", "b", panel("c"), "top"))).toBe(
+      "c",
+    )
+  })
+})
+
 describe("the window's zones", () => {
   it("gives sidebars their size and the main zone the rest", () => {
     const { zones } = windowRects(withEdges("right", "bottom"), FRAME)
-    expect(zones.left).toEqual({ x: 24, y: 49, width: 352, height: 390 })
-    expect(zones.main).toEqual({ x: 377, y: 49, width: 526, height: 390 })
-    expect(zones.right).toEqual({ x: 904, y: 49, width: 352, height: 390 })
-    expect(zones.bottom).toEqual({ x: 0, y: 440, width: 1280, height: 256 })
+    expect(zones.left).toEqual({ x: 44, y: 0, width: 300, height: 463 })
+    expect(zones.main).toEqual({ x: 345, y: 0, width: 634, height: 463 })
+    expect(zones.right).toEqual({ x: 980, y: 0, width: 300, height: 463 })
+    expect(zones.bottom).toEqual({ x: 44, y: 464, width: 1236, height: 256 })
   })
 
   it("uses the sizes sidebars were given", () => {
     const state = layout(withEdges("right", "top"), {
       type: "resizeSidebars",
-      sizes: { left: 200, right: 300, top: 120 },
+      sizes: { left: 200, right: 260, top: 120 },
     })
     const { zones } = windowRects(state, FRAME)
-    expect(zones.top).toEqual({ x: 0, y: 73, width: 1280, height: 120 })
-    expect(zones.left).toEqual({ x: 24, y: 194, width: 200, height: 526 })
-    expect(zones.main).toEqual({ x: 225, y: 194, width: 730, height: 526 })
-    expect(zones.right).toEqual({ x: 956, y: 194, width: 300, height: 526 })
+    expect(zones.top).toEqual({ x: 44, y: 0, width: 1236, height: 120 })
+    expect(zones.left).toEqual({ x: 44, y: 121, width: 200, height: 599 })
+    expect(zones.main).toEqual({ x: 245, y: 121, width: 774, height: 599 })
+    expect(zones.right).toEqual({ x: 1020, y: 121, width: 260, height: 599 })
   })
 
-  it("leaves a collapsed sidebar its handle and hides its panels", () => {
+  it("gives a collapsed sidebar's room to the main zone", () => {
     const state = layout(initialLayout(TOOLS), {
       type: "setSidebarCollapsed",
       collapsed: true,
     })
     const { zones, panels } = windowRects(state, FRAME)
     expect(zones.left).toBeUndefined()
-    expect(zones.main?.x).toBe(24)
+    expect(zones.main).toEqual(FRAME.body)
     expect(panels.size).toBe(1)
   })
 
@@ -208,7 +226,7 @@ describe("the window's zones", () => {
       ...FRAME,
       body: { ...FRAME.body, width: 700 },
     })
-    expect(zones.left?.width).toBeCloseTo(205, 0)
+    expect(zones.left?.width).toBeCloseTo(229, 0)
     expect(zones.right?.width).toBe(zones.left?.width)
     expect(zones.main?.width).toBeCloseTo(240, 0)
   })
@@ -218,15 +236,15 @@ describe("the window's zones", () => {
     const phone: WindowFrame = {
       ...FRAME,
       window: { x: 0, y: 0, width: 500, height: 800 },
-      body: { x: 0, y: 49, width: 500, height: 751 },
+      body: { x: 0, y: 48, width: 500, height: 752 },
       narrow: true,
     }
     expect([...windowRects(state, phone).panels.keys()]).toEqual([
       state.focusedPanelId,
     ])
-    // A phone has buttons for its drawers, not handles beside the panel.
+    // A phone has buttons for its drawers, not a ribbon beside the panel.
     expect(windowRects(state, phone).zones.main).toEqual(phone.body)
     const open = windowRects(state, { ...phone, drawer: "left" })
-    expect(open.zones.left).toEqual({ x: 0, y: 0, width: 449, height: 800 })
+    expect(open.zones.left).toEqual({ x: 44, y: 0, width: 405, height: 800 })
   })
 })

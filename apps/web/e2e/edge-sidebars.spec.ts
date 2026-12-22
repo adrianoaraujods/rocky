@@ -27,7 +27,7 @@ async function dragToWindowEdge(
   const point = {
     left: { x: 2, y: height / 2 },
     right: { x: width - 2, y: height / 2 },
-    top: { x: width / 2, y: 20 },
+    top: { x: width / 2, y: 2 },
     bottom: { x: width / 2, y: height - 2 },
   }[edge]
   await holdTab(page, source, point)
@@ -60,7 +60,7 @@ test("a note dragged to a window edge stays editable and closing it removes the 
   ).toBeVisible()
   await expect(edge.getByRole("tablist")).toHaveAttribute(
     "aria-orientation",
-    "vertical",
+    "horizontal",
   )
   await edge.getByRole("button", { name: "Source", exact: true }).click()
   await edge
@@ -202,9 +202,7 @@ test("a sidebar shortcut can be reassigned and an absent edge does nothing", asy
   await expect(absent).toBeVisible()
   await page.keyboard.press("Escape")
 
-  await sidebar(page)
-    .getByRole("button", { name: "Workspace settings" })
-    .click()
+  await page.getByRole("button", { name: "Workspace settings" }).click()
   await page.getByRole("tab", { name: "Shortcuts" }).click()
   const shortcut = page.getByRole("textbox", { name: "Left sidebar" })
   await expect(shortcut).toHaveValue("Ctrl+B")
@@ -228,9 +226,7 @@ test("a sidebar shortcut can be reassigned and an absent edge does nothing", asy
   await expand.click()
   await expect(sidebar(page)).toBeVisible()
 
-  await sidebar(page)
-    .getByRole("button", { name: "Workspace settings" })
-    .click()
+  await page.getByRole("button", { name: "Workspace settings" }).click()
   await page.getByRole("tab", { name: "Shortcuts" }).click()
   await page
     .getByRole("button", { name: "Reset left sidebar shortcut" })

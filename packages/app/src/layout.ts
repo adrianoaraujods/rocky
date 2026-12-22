@@ -141,7 +141,7 @@ export interface Zone {
 /** The window edges on which a sidebar can live. */
 export type SidebarEdge = "left" | "right" | "top" | "bottom"
 
-/** A sidebar zone, collapsible to a thin edge handle. */
+/** A sidebar zone, which its toggle collapses. */
 export interface Sidebar extends Zone {
   collapsed: boolean
   /** Pixels across its edge once resized; the default size when absent. */

@@ -368,7 +368,7 @@ export function NoteEditor({
       )}
       <NoteScroller view={view} scrollerRef={scroller} wide={sideBySide}>
         {properties && (
-          <h1 className="font-heading truncate text-2xl font-semibold">
+          <h1 className="font-heading truncate text-3xl font-bold tracking-tight">
             {displayTitle}
           </h1>
         )}

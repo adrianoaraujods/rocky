@@ -328,14 +328,14 @@ describe("The file tree's keyboard", () => {
     })
     const { user } = await show(setup)
     await user.click(screen.getByRole("button", { name: "Plain" }))
-    const settingsButton = screen.getByRole("button", { name: "Trash" })
-    act(() => settingsButton.focus())
+    const elsewhere = screen.getByRole("button", { name: "New folder" })
+    act(() => elsewhere.focus())
 
     setup.vault.paths = files.filter((path) => path !== "Plain.typ")
     act(() => changed?.())
 
     await waitFor(() => expect(names()).not.toContain("Plain"))
-    expect(document.activeElement).toBe(settingsButton)
+    expect(document.activeElement).toBe(elsewhere)
   })
 })
 

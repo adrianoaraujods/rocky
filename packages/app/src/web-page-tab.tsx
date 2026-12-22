@@ -267,7 +267,7 @@ export function WebPageTab({
   return (
     <div className="flex h-full min-h-0 flex-col">
       <form onSubmit={go} className="shrink-0">
-        <TabToolbar>
+        <TabToolbar ownHistory>
           <ToolbarButton
             label="Back"
             icon={ArrowLeftIcon}

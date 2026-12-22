@@ -9,11 +9,10 @@ import { Button } from "@rocky/ui/components/button"
 import { AppDialog } from "@rocky/ui/components/dialog"
 import {
   DownloadIcon,
-  FilePlusIcon,
+  ArrowLeftRightIcon,
   FileTypeIcon,
   FolderPlusIcon,
-  SettingsIcon,
-  TrashIcon,
+  SquarePenIcon,
   TriangleAlertIcon,
 } from "lucide-react"
 import { type ReactNode, type RefObject } from "react"
@@ -178,6 +177,7 @@ export function VaultSidebar(props: VaultSidebarProps) {
     setShowTrash,
     showSettings,
     setShowSettings,
+    dialogFocus,
     offerProfile,
     chooseProfile,
     treeState,
@@ -225,78 +225,56 @@ export function VaultSidebar(props: VaultSidebarProps) {
       )}
       {vault ? (
         <>
-          <div className="flex items-center justify-between gap-2 px-2 pb-1">
-            <h2 className="truncate font-medium">{vaultName(vault.ref)}</h2>
-            {(!props.initialVault || props.permanent) && (
-              <Button variant="ghost" size="sm" onClick={closeVault}>
-                Switch vault
-              </Button>
-            )}
-          </div>
-          {vault.ref.kind === "browser" && (
-            <div className="border-border bg-muted/50 mx-2 mb-1 flex flex-col gap-1.5 rounded-md border p-2 text-xs">
-              <p className="flex items-start gap-1.5">
-                <TriangleAlertIcon
-                  className="mt-0.5 size-4 shrink-0"
-                  aria-hidden
-                />
-                <span>
-                  This vault's files live inside this browser, on this device
-                  only. They are lost when the browser's storage is cleared;
-                  export a copy to keep them.
-                </span>
-              </p>
-              {client.exportVault && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="self-start"
-                  onClick={() => void exportVault(vault.ref)}
+          <div className="flex items-center gap-2 pb-2 pl-2">
+            <h2
+              className="min-w-0 flex-1 truncate font-medium"
+              title={vaultName(vault.ref)}
+            >
+              {vaultName(vault.ref)}
+            </h2>
+            <div className="text-muted-foreground flex shrink-0">
+              <ActionButton
+                label="New note"
+                onClick={() => setDraft({ action: "note", folder: root })}
+              >
+                <SquarePenIcon />
+              </ActionButton>
+              {noteTypes.map((type) => (
+                <ActionButton
+                  key={type.id}
+                  label={`New ${type.name}`}
+                  onClick={() =>
+                    setDraft({
+                      action: "note",
+                      folder: root,
+                      documentType: type,
+                    })
+                  }
                 >
-                  <DownloadIcon aria-hidden />
-                  Export vault
-                </Button>
+                  <FileTypeIcon />
+                </ActionButton>
+              ))}
+              <ActionButton
+                label="New folder"
+                onClick={() => setDraft({ action: "folder", folder: root })}
+              >
+                <FolderPlusIcon />
+              </ActionButton>
+              {(!props.initialVault || props.permanent) && (
+                <ActionButton
+                  label="Switch vault"
+                  onClick={() => void closeVault()}
+                >
+                  <ArrowLeftRightIcon />
+                </ActionButton>
               )}
             </div>
-          )}
-          <div className="flex justify-end gap-0.5 pb-1">
-            <ActionButton
-              label="Workspace settings"
-              onClick={() => setShowSettings(true)}
-            >
-              <SettingsIcon />
-            </ActionButton>
-            <ActionButton
-              label="New note"
-              onClick={() => setDraft({ action: "note", folder: root })}
-            >
-              <FilePlusIcon />
-            </ActionButton>
-            {noteTypes.map((type) => (
-              <ActionButton
-                key={type.id}
-                label={`New ${type.name}`}
-                onClick={() =>
-                  setDraft({ action: "note", folder: root, documentType: type })
-                }
-              >
-                <FileTypeIcon />
-              </ActionButton>
-            ))}
-            <ActionButton
-              label="New folder"
-              onClick={() => setDraft({ action: "folder", folder: root })}
-            >
-              <FolderPlusIcon />
-            </ActionButton>
-            <ActionButton label="Trash" onClick={() => setShowTrash(true)}>
-              <TrashIcon />
-            </ActionButton>
           </div>
           <AppDialog
             open={showSettings}
             onOpenChange={setShowSettings}
             title="Workspace settings"
+            finalFocus={dialogFocus}
             className="h-144 max-w-xl"
           >
             <WorkspaceSettingsPanel
@@ -308,7 +286,12 @@ export function VaultSidebar(props: VaultSidebarProps) {
             />
           </AppDialog>
           <ProfilePicker open={offerProfile} onChoose={chooseProfile} />
-          <AppDialog open={showTrash} onOpenChange={setShowTrash} title="Trash">
+          <AppDialog
+            open={showTrash}
+            onOpenChange={setShowTrash}
+            title="Trash"
+            finalFocus={dialogFocus}
+          >
             <TrashView client={client} onRestored={() => void refreshTree()} />
           </AppDialog>
           <AppDialog
@@ -416,6 +399,33 @@ export function VaultSidebar(props: VaultSidebarProps) {
               }
             />
           )}
+          {/* At the foot of the panel, or after a tree that is longer. */}
+          {vault.ref.kind === "browser" && (
+            <div className="text-muted-foreground mt-auto flex flex-col gap-2 px-2 pt-6 pb-1 text-xs">
+              <p className="flex items-start gap-1.5">
+                <TriangleAlertIcon
+                  className="mt-0.5 size-4 shrink-0"
+                  aria-hidden
+                />
+                <span>
+                  This vault's files live inside this browser, on this device
+                  only. They are lost when the browser's storage is cleared;
+                  export a copy to keep them.
+                </span>
+              </p>
+              {client.exportVault && (
+                <Button
+                  variant="outline"
+                  size="xs"
+                  className="self-start"
+                  onClick={() => void exportVault(vault.ref)}
+                >
+                  <DownloadIcon aria-hidden />
+                  Export vault
+                </Button>
+              )}
+            </div>
+          )}
         </>
       ) : (
         <VaultPicker
@@ -463,7 +473,7 @@ function ActionButton({
   return (
     <Button
       variant="ghost"
-      size="icon-xs"
+      size="icon-sm"
       aria-label={label}
       title={label}
       onClick={onClick}

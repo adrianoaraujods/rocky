@@ -27,13 +27,7 @@ import {
 import type { Engine } from "@rocky/engine"
 import { Button } from "@rocky/ui/components/button"
 import { SnippetStyles } from "@rocky/ui/components/snippet-styles"
-import {
-  ArrowLeftIcon,
-  ArrowRightIcon,
-  LinkIcon,
-  MoonIcon,
-  SunIcon,
-} from "lucide-react"
+import { CommandIcon, LinkIcon } from "lucide-react"
 import {
   type CSSProperties,
   useCallback,
@@ -88,7 +82,7 @@ import {
 } from "./layout-persist.ts"
 import { middleComfort, middleMinimum, minimumCss } from "./layout-size.ts"
 import { measureWindow } from "./measure-window.ts"
-import { PanelView } from "./panel-view.tsx"
+import { PanelView, panelLabel } from "./panel-view.tsx"
 import { tabDetails } from "./tab-label.ts"
 import { mapRenamedPath } from "./paths.ts"
 import {
@@ -118,10 +112,18 @@ import {
   type InstalledPlugin,
   loadInstalledPlugins,
 } from "./third-party-plugins.ts"
+import { Ribbon, ThemeButton } from "./ribbon.tsx"
+import {
+  SidebarToggle,
+  SidebarToggles,
+  togglesWidth,
+} from "./sidebar-toggle.tsx"
 import { SidebarView } from "./sidebar-view.tsx"
+import { TabStrip } from "./tab-strip.tsx"
+import { NoteHistoryContext } from "./tab-toolbar.tsx"
 import { TabDragOverlay } from "./tab-drag-overlay.tsx"
 import { droppedTab } from "./tab-drop.ts"
-import { tilesAcross, zoneTiling } from "./tiling.ts"
+import { cornerPanel, tilesAcross, zoneTiling } from "./tiling.ts"
 import type { TerminalController } from "./terminal-controller.ts"
 import { WebPageTab } from "./web-page-tab.tsx"
 import { type VaultFileReader } from "./vault-files.ts"
@@ -679,13 +681,13 @@ export function App({
     const place = dropped.current && droppedTab(layoutState, dropped.current)
     if (!place) return
     dropped.current = undefined
-    const strip = windowBody.current?.querySelector(
+    const strip = document.querySelector(
       `[data-strip="${CSS.escape(place.panelId)}"]`,
     )
     strip
       ?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
       ?.focus()
-  }, [dropped, windowBody, layoutState])
+  }, [dropped, layoutState])
 
   // Base UI closes the palette before React has rendered the new tool. Wait
   // for that commit, then focus its tab without restoring the old trigger.
@@ -2096,6 +2098,83 @@ export function App({
   const keybindOf = (id: string) =>
     registry.commands.find((command) => command.id === id)?.shortcut
 
+  /** The keybind that toggles a sidebar, as shown: `Ctrl+B`. */
+  const toggleKeybindOf = (edge: SidebarEdge) =>
+    registry.commands.find(
+      (command) => sidebarCommandEdges.get(command.id) === edge,
+    )?.shortcut
+
+  // The other sidebars' toggles stand in the window's top right corner, over
+  // the tab strip that reaches it.
+  const toggles = narrow
+    ? []
+    : (["top", "bottom", "right"] as const).flatMap((edge) => {
+        const sidebar = layoutState.sidebars[edge]
+        return client && sidebar ? [{ edge, collapsed: sidebar.collapsed }] : []
+      })
+  const cornerEdge = (["top", "right"] as const).find(
+    (edge) => layoutState.sidebars[edge]?.collapsed === false,
+  )
+  const cornerPanelId = cornerPanel(
+    zoneTiling(
+      (cornerEdge && layoutState.sidebars[cornerEdge]) ?? layoutState.main,
+      cornerEdge ?? "main",
+    ),
+  )
+
+  const leftSidebar = client ? layoutState.sidebars.left : undefined
+  const ribbon = (
+    <Ribbon
+      toggle={
+        narrow
+          ? undefined
+          : leftSidebar && (
+              <SidebarToggle
+                edge="left"
+                collapsed={leftSidebar.collapsed}
+                shortcut={toggleKeybindOf("left")}
+                onToggle={() => toggleSidebar("left")}
+              />
+            )
+      }
+      theme={theme}
+      onToggleTheme={toggleTheme}
+      {...(openVaultRef && {
+        onCommandPalette: showCommands,
+        commandPaletteKeybind: keybindOf("command-palette"),
+        onTrash: () => runCommand("trash"),
+        onSettings: () => runCommand("workspace-settings"),
+      })}
+    >
+      {leftSidebar?.panels.map((panel, index) => (
+        <TabStrip
+          key={panel.id}
+          panel={panel}
+          edge="left"
+          label={index === 0 ? "Tools" : `Tabs of ${panelLabel(index, "left")}`}
+          tools={registry.tools}
+          details={sameNameDetails}
+          focused={panel.id === layoutState.focusedPanelId}
+          collapsed={!narrow && leftSidebar.collapsed}
+          draggedTabId={draggedTabId}
+          dispatch={layoutDispatch}
+          onPressTab={tabDrag.press}
+          onActivate={(panelId, tabId) => {
+            void activateTab(panelId, tabId)
+            // The ribbon stays when its sidebar collapses; a tool brings it back.
+            if (!narrow && leftSidebar.collapsed) toggleSidebar("left")
+          }}
+        />
+      ))}
+    </Ribbon>
+  )
+
+  const history = client && {
+    canGoBack: trail.at > 0,
+    canGoForward: trail.at < trail.notes.length - 1,
+    go: (step: -1 | 1) => void go(step),
+  }
+
   function renderPanel(panel: Panel, index: number, edge?: SidebarEdge) {
     return (
       <PanelView
@@ -2122,6 +2201,7 @@ export function App({
         client={client}
         theme={theme}
         saveSlot={saveSlot(panel.id)}
+        endInset={panel.id === cornerPanelId ? togglesWidth(toggles.length) : 0}
         dispatch={layoutDispatch}
         draggedTabId={draggedTabId}
         onPressTab={tabDrag.press}
@@ -2180,19 +2260,14 @@ export function App({
         edge={edge}
         sidebar={sidebar}
         mainColumns={mainColumns}
-        shortcut={
-          registry.commands.find(
-            (command) => sidebarCommandEdges.get(command.id) === edge,
-          )?.shortcut
-        }
         narrow={narrow}
         drawerOpen={phone.drawer === edge}
         drawerStill={phone.still}
         swipeOpens={!phone.covered}
-        onToggleCollapsed={() => toggleSidebar(edge)}
         onResize={(sizes) => dispatch({ type: "resizeSidebars", sizes })}
         onOpenDrawer={() => phone.openDrawer(edge)}
         onCloseDrawer={closeCover}
+        ribbon={edge === "left" ? ribbon : undefined}
       >
         <ZoneView
           zone={sidebar}
@@ -2207,77 +2282,27 @@ export function App({
   }
 
   return (
-    <>
+    <NoteHistoryContext value={history}>
       {vaultOpening && <output>Opening vault…</output>}
       <div
         data-shell
         data-phone={narrow || undefined}
-        className={`flex h-(--app-height) flex-col overflow-hidden pt-(--safe-top) pr-(--safe-right) pb-(--safe-bottom) pl-(--safe-left) ${vaultOpening ? "invisible" : ""}`}
+        className={`bg-chrome flex h-(--app-height) overflow-hidden pt-(--safe-top) pr-(--safe-right) pb-(--safe-bottom) pl-(--safe-left) ${vaultOpening ? "invisible" : ""}`}
         inert={vaultOpening}
         aria-busy={vaultOpening}
       >
         <SnippetStyles snippets={snippets} enabled={settings?.snippets ?? []} />
-        <header
-          inert={phone.covered}
-          className="flex shrink-0 items-center justify-between border-b px-4 py-2"
-        >
-          <div className="flex items-center gap-2">
-            <span className="font-heading text-sm font-medium">Rocky</span>
-            {client && (
-              <>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  aria-label="Back"
-                  disabled={trail.at < 1}
-                  onClick={() => void go(-1)}
-                >
-                  <ArrowLeftIcon />
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  aria-label="Forward"
-                  disabled={trail.at >= trail.notes.length - 1}
-                  onClick={() => void go(1)}
-                >
-                  <ArrowRightIcon />
-                </Button>
-              </>
-            )}
-          </div>
-          <div className="flex items-center gap-2">
-            {narrow && client && (
-              <Button
-                variant="ghost"
-                size="icon"
-                aria-label="Insert link"
-                title="Insert link"
-                onClick={() => {
-                  // The toolbar's button opens the picker at the focused
-                  // note's cursor, as Ctrl+K does.
-                  const view = focusedView()
-                  if (view) openLinkPicker(view, linkPickerHost)
-                }}
-              >
-                <LinkIcon />
-              </Button>
-            )}
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label={`Switch to ${nextTheme} theme`}
-              onClick={toggleTheme}
-            >
-              {theme === "dark" ? <SunIcon /> : <MoonIcon />}
-            </Button>
-          </div>
-        </header>
+        {!narrow && ribbon}
         <div
           ref={windowBody}
           data-window-body
-          className="relative flex min-h-0 flex-1 flex-col"
+          className="relative flex min-h-0 min-w-0 flex-1 flex-col"
         >
+          <SidebarToggles
+            sidebars={toggles}
+            shortcutOf={toggleKeybindOf}
+            onToggle={toggleSidebar}
+          />
           {renderSidebar("top")}
           {/* The middle gives way only once the sidebars are at their least. */}
           <div
@@ -2316,6 +2341,45 @@ export function App({
                   shownPanelId={phone.shownPanelId}
                   tools={registry.tools}
                   switcherOpen={phone.switcherOpen}
+                  actions={
+                    <>
+                      {client && (
+                        <Button
+                          variant="ghost"
+                          className="size-11"
+                          aria-label="Insert link"
+                          title="Insert link"
+                          onClick={() => {
+                            // The bar's button opens the picker at the focused
+                            // note's cursor, as Ctrl+K does.
+                            const view = focusedView()
+                            if (view) openLinkPicker(view, linkPickerHost)
+                          }}
+                        >
+                          <LinkIcon aria-hidden />
+                        </Button>
+                      )}
+                      {/* The ribbon is in the left drawer. Without one, the
+                          command palette has all that the ribbon does. */}
+                      {!leftSidebar &&
+                        (openVaultRef ? (
+                          <Button
+                            variant="ghost"
+                            className="size-11"
+                            aria-label="Command palette"
+                            title="Command palette"
+                            onClick={showCommands}
+                          >
+                            <CommandIcon aria-hidden />
+                          </Button>
+                        ) : (
+                          <ThemeButton
+                            theme={theme}
+                            onToggleTheme={toggleTheme}
+                          />
+                        ))}
+                    </>
+                  }
                   onOpenDrawer={phone.openDrawer}
                   onOpenSwitcher={phone.openSwitcher}
                 />
@@ -2443,7 +2507,7 @@ export function App({
           tools={registry.tools}
         />
       )}
-    </>
+    </NoteHistoryContext>
   )
 }
 

@@ -5,7 +5,7 @@ import {
   type WorkspaceSettings,
   vaultName,
 } from "@rocky/client"
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 
 import { isInternetShortcut } from "./internet-shortcut.ts"
 import {
@@ -151,6 +151,27 @@ export function useVaultSidebar({
     setTarget({ path: to })
   }, [])
 
+  // What had the focus when the settings or the Trash last opened.
+  const dialogOpener = useRef<Element | null>(null)
+  /**
+   * Where the focus goes as they close: back to it (`true`), or, when it was a
+   * ribbon button and a resize to or from a phone's width made the ribbon
+   * anew, to the button that took its place.
+   */
+  const dialogFocus = useCallback((): HTMLElement | true => {
+    const opener = dialogOpener.current
+    const label = opener?.isConnected
+      ? null
+      : opener?.getAttribute("aria-label")
+    return (
+      (label &&
+        document.querySelector<HTMLElement>(
+          `[data-ribbon] button[aria-label="${CSS.escape(label)}"]`,
+        )) ||
+      true
+    )
+  }, [])
+
   /** Closes the open vault, back to the vault picker. */
   const closeVault = useCallback(async () => {
     // Closing the note saves it into this vault while it is still the open
@@ -229,8 +250,14 @@ export function useVaultSidebar({
           },
           newFolder: () => setDraft({ action: "folder", folder: root }),
           refreshTree,
-          showSettings: () => setShowSettings(true),
-          showTrash: () => setShowTrash(true),
+          showSettings: () => {
+            dialogOpener.current = document.activeElement
+            setShowSettings(true)
+          },
+          showTrash: () => {
+            dialogOpener.current = document.activeElement
+            setShowTrash(true)
+          },
           ...(client.exportVault && vault.ref.kind === "browser"
             ? { exportVault: () => void exportVault(vault.ref) }
             : {}),
@@ -573,6 +600,7 @@ export function useVaultSidebar({
     target,
     pending,
     setPending,
+    dialogFocus,
     closeVault,
     exportVault,
     refreshTree,

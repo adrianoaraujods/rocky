@@ -3,7 +3,7 @@ import type { Client } from "@rocky/client"
 import type { LinkDropHost, LinkPickerController } from "@rocky/editor"
 import type { Engine } from "@rocky/engine"
 import { cn } from "@rocky/ui/lib/utils"
-import { type PointerEvent, type ReactNode, type RefObject, useId } from "react"
+import type { PointerEvent, ReactNode, RefObject } from "react"
 
 import { CodeTab } from "./code-tab.tsx"
 import { EmptyPanel, type EmptyPanelKeybinds } from "./empty-panel.tsx"
@@ -23,9 +23,9 @@ import {
 } from "./layout.ts"
 import { NoteEditor } from "./note-editor.tsx"
 import sampleNote from "./sample-note.typ?raw"
-import { TabIcon } from "./tab-icon.tsx"
 import { tabHint } from "./tab-label.ts"
-import { TabStrip } from "./tab-strip.tsx"
+import { activeTabElementId, panelContentId, TabStrip } from "./tab-strip.tsx"
+import { TabToolbar } from "./tab-toolbar.tsx"
 import type { Theme } from "./theme.ts"
 import { VaultNote } from "./vault-note.tsx"
 import { readVaultText } from "./vault-text.ts"
@@ -82,6 +82,8 @@ export type PanelViewProps = {
   theme: Theme
   /** Receives the open note's save-now function (see `VaultNote`). */
   saveSlot: RefObject<(() => Promise<void>) | undefined>
+  /** Room kept free in the tab strip, for the window's controls. */
+  endInset?: number
   /** Sends an action to the layout state. */
   dispatch: (action: LayoutAction) => void
   /** The tab being dragged, wherever it is; its tab here is dimmed. */
@@ -132,9 +134,17 @@ export type PanelViewProps = {
   onFileSaved?: (path: string, text: string, source: boolean) => void
 }
 
+/** The accessible name of a panel, by its place in its zone. */
+export function panelLabel(index: number, edge?: SidebarEdge): string {
+  return edge
+    ? `${edge[0].toUpperCase()}${edge.slice(1)} sidebar panel${index ? ` ${index + 1}` : ""}`
+    : `Panel ${index + 1}`
+}
+
 /**
- * One panel of any zone. Main, top and bottom panels have horizontal tabs;
- * left and right sidebar panels stack them vertically on their own side.
+ * One panel of any zone: its tabs along the top and what the active one
+ * shows. The left sidebar's tabs are in the ribbon instead (ADR-0032), so its
+ * panels have a title in that place.
  */
 export function PanelView({
   panel,
@@ -153,6 +163,7 @@ export function PanelView({
   client,
   theme,
   saveSlot,
+  endInset,
   dispatch,
   draggedTabId,
   onPressTab,
@@ -179,23 +190,16 @@ export function PanelView({
       (active.content.type === "tool" ? tabHint(active) : undefined))
   const source =
     active?.content.type === "plugin-file" && active.content.source === true
-  const vertical = edge === "left" || edge === "right"
-  const edgeName = edge ? `${edge[0].toUpperCase()}${edge.slice(1)}` : ""
-  const label = edge
-    ? `${edgeName} sidebar panel${index ? ` ${index + 1}` : ""}`
-    : `Panel ${index + 1}`
-  const tablistLabel =
-    edge === "left" && index === 0 ? "Tools" : `Tabs of ${label}`
-  const activeTabElementId = useId()
-  const contentId = useId()
+  const inRibbon = edge === "left"
+  const label = panelLabel(index, edge)
   return (
     <section
       aria-label={label}
       data-edge={edge}
       data-focused={focused || undefined}
       className={cn(
-        "flex min-h-0 min-w-0 flex-1 outline-none",
-        vertical ? "flex-row" : "flex-col",
+        "flex min-h-0 min-w-0 flex-1 flex-col outline-none",
+        edge ? "bg-sidebar" : "bg-background",
       )}
       // Focusable so clicking (or tabbing into) the panel focuses it; out
       // of the tab order because its tabs and buttons are the keyboard's
@@ -203,34 +207,31 @@ export function PanelView({
       tabIndex={-1}
       onFocusCapture={() => dispatch({ type: "focusPanel", panelId: panel.id })}
     >
-      <TabStrip
-        panel={panel}
-        edge={edge}
-        label={tablistLabel}
-        tools={tools}
-        details={tabDetails}
-        focused={focused}
-        activeTabElementId={activeTabElementId}
-        contentId={contentId}
-        draggedTabId={draggedTabId}
-        dispatch={dispatch}
-        onPressTab={onPressTab}
-        onActivate={onActivate}
-      />
+      {!inRibbon && (
+        <TabStrip
+          panel={panel}
+          edge={edge}
+          label={`Tabs of ${label}`}
+          tools={tools}
+          details={tabDetails}
+          focused={focused}
+          endInset={endInset}
+          draggedTabId={draggedTabId}
+          dispatch={dispatch}
+          onPressTab={onPressTab}
+          onActivate={onActivate}
+        />
+      )}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        {vertical && active && (
-          // A rail's tabs are icons, so the panel says what it shows. The
+        {inRibbon && active && (
+          // The ribbon's tabs are icons, so the panel says what it shows. The
           // content is already named after its tab for screen readers.
           <p
             aria-hidden
             data-panel-title
             title={tabHint(active)}
-            className="flex h-9 shrink-0 items-center gap-1.5 border-b px-3 text-sm font-medium"
+            className="bg-chrome flex h-10 shrink-0 items-center border-b px-3 text-sm font-medium"
           >
-            <TabIcon
-              tab={active}
-              className="text-muted-foreground size-4 shrink-0"
-            />
             <span className="min-w-0 truncate">
               {tabTitle(active, tools)}
               {activeDetail && (
@@ -243,9 +244,9 @@ export function PanelView({
           </p>
         )}
         <div
-          id={contentId}
+          id={panelContentId(panel.id)}
           role={active && "tabpanel"}
-          aria-labelledby={active && activeTabElementId}
+          aria-labelledby={active && activeTabElementId(panel.id)}
           className="relative min-h-0 min-w-0 flex-1 overflow-hidden"
         >
           {active?.content.type === "note" ? (
@@ -327,14 +328,18 @@ export function PanelView({
               renderPluginFile?.(active)
             )
           ) : active ? null : (
-            <EmptyPanel
-              hasVault={client !== undefined}
-              keybinds={keybinds}
-              onNewNote={onNewNote}
-              onQuickOpen={onQuickOpen}
-              onCommandPalette={onCommandPalette}
-              onSwitchVault={onSwitchVault}
-            />
+            <div className="flex h-full flex-col">
+              {/* Back still leads to the notes closed here. */}
+              <TabToolbar />
+              <EmptyPanel
+                hasVault={client !== undefined}
+                keybinds={keybinds}
+                onNewNote={onNewNote}
+                onQuickOpen={onQuickOpen}
+                onCommandPalette={onCommandPalette}
+                onSwitchVault={onSwitchVault}
+              />
+            </div>
           )}
           {panel.tabs.map((tab) => {
             if (

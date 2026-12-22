@@ -50,9 +50,7 @@ function plugin(
 }
 
 async function pluginsTab(page: Page) {
-  await sidebar(page)
-    .getByRole("button", { name: "Workspace settings" })
-    .click()
+  await page.getByRole("button", { name: "Workspace settings" }).click()
   const settings = page.getByRole("dialog", { name: "Workspace settings" })
   await settings.getByRole("tab", { name: "Plugins" }).click()
   return settings

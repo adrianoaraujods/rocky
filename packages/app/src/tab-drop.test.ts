@@ -20,7 +20,8 @@ import { type WindowFrame, windowRects } from "./tiling.ts"
 
 const DESKTOP: WindowFrame = {
   window: { x: 0, y: 0, width: 1280, height: 720 },
-  body: { x: 0, y: 49, width: 1280, height: 671 },
+  // Below a safe area, so that the body does not start at the window's top.
+  body: { x: 44, y: 49, width: 1236, height: 671 },
   mainInsets: { top: 0, bottom: 0 },
   narrow: false,
 }
@@ -32,35 +33,32 @@ const PHONE: WindowFrame = {
   narrow: true,
 }
 
-/** Strips as the app draws them: 29px bars, or 128px columns at the sides. */
+/** Where the ribbon's strips start, under the sidebar's toggle. */
+const RIBBON_TOP = 49 + 40
+
+/** Strips as the app draws them: 29px bars, or stacked in the ribbon. */
 function geometryOf(state: LayoutState, frame: WindowFrame): DropGeometry {
   const { panels } = windowRects(state, frame)
-  const sides = new Map(
-    (["left", "right"] as const).flatMap((edge) =>
-      (state.sidebars[edge]?.panels ?? []).map(({ id }) => [id, edge] as const),
-    ),
-  )
+  const inRibbon = new Set(state.sidebars.left?.panels.map(({ id }) => id))
+  let down = RIBBON_TOP
   const strips = layoutPanels(state).flatMap((panel): StripGeometry[] => {
     const rect = panels.get(panel.id)
     if (!rect) return []
-    const edge = sides.get(panel.id)
-    const bar = edge
-      ? {
-          ...rect,
-          x: edge === "right" ? rect.x + rect.width - 128 : rect.x,
-          width: 128,
-        }
+    const vertical = inRibbon.has(panel.id)
+    const bar = vertical
+      ? { x: 0, y: down, width: 44, height: panel.tabs.length * 28 }
       : { ...rect, height: 29 }
+    if (vertical) down += bar.height
     return [
       {
         panelId: panel.id,
         rect: bar,
         view: bar,
-        vertical: edge !== undefined,
+        vertical,
         tabs: panel.tabs.map((tab, i) => ({
           id: tab.id,
-          rect: edge
-            ? { x: bar.x, y: bar.y + i * 28, width: 128, height: 28 }
+          rect: vertical
+            ? { x: bar.x, y: bar.y + i * 28, width: 44, height: 28 }
             : { x: bar.x + i * 100, y: bar.y, width: 100, height: 29 },
         })),
       },
@@ -99,15 +97,23 @@ function open(...names: string[]): LayoutAction[] {
 }
 
 const SPLIT: LayoutAction = { type: "splitPanel" }
+/** The left sidebar ends at 376. */
+const LEFT: LayoutAction = { type: "resizeSidebars", sizes: { left: 332 } }
 
 /** A and B in the left main panel (377–828), C in the right one (829–1280). */
 function twoPanels(): LayoutState {
-  return after(initialLayout(TOOLS), ...open("A", "B"), SPLIT, ...open("C"))
+  return after(
+    initialLayout(TOOLS),
+    LEFT,
+    ...open("A", "B"),
+    SPLIT,
+    ...open("C"),
+  )
 }
 
 /** One main panel (377–1280) holding only A. */
 function onePanel(): LayoutState {
-  return after(initialLayout(TOOLS), ...open("A"))
+  return after(initialLayout(TOOLS), LEFT, ...open("A"))
 }
 
 /** Where the dragged tab's panel is once the resolved action has run. */
@@ -137,11 +143,11 @@ describe("dropping in a tab strip", () => {
     expect(end.target?.line?.x).toBe(575.5)
   })
 
-  it("inserts between the stacked tabs of a side sidebar", () => {
-    const result = drop(twoPanels(), "C.typ", 60, 49 + 28 + 20)
+  it("inserts between the stacked tabs of the ribbon", () => {
+    const result = drop(twoPanels(), "C.typ", 20, RIBBON_TOP + 28 + 20)
     expect(result.region).toMatchObject({ kind: "strip", index: 2 })
-    expect(result.target?.line).toMatchObject({ x: 24, width: 128, height: 3 })
-    expect(result.target?.line?.y).toBe(49 + 56 - 1.5)
+    expect(result.target?.line).toMatchObject({ x: 0, width: 44, height: 3 })
+    expect(result.target?.line?.y).toBe(RIBBON_TOP + 56 - 1.5)
   })
 
   it("has no target where the tab already is", () => {
@@ -231,7 +237,7 @@ describe("dropping on a panel", () => {
   })
 
   it("has no target beside the panel the tab is already beside", () => {
-    const state = after(initialLayout(TOOLS), ...open("A"), SPLIT, ...open("C"))
+    const state = after(onePanel(), SPLIT, ...open("C"))
     expect(drop(state, "C.typ", 800, 400)).toEqual({
       region: expect.objectContaining({ kind: "side", side: "right" }),
     })
@@ -288,7 +294,7 @@ describe("dropping on a panel", () => {
     const small: WindowFrame = {
       ...DESKTOP,
       window: { x: 0, y: 0, width: 660, height: 240 },
-      body: { x: 0, y: 49, width: 660, height: 191 },
+      body: { x: 44, y: 49, width: 616, height: 191 },
     }
     const state = twoPanels()
     const { panels } = windowRects(state, small)
@@ -312,9 +318,9 @@ describe("dropping on a panel", () => {
 
 describe("dropping on the window's edge", () => {
   it.each([
-    ["right", 1275, 400, { x: 904, y: 49, width: 352, height: 671 }],
-    ["bottom", 840, 715, { x: 0, y: 440, width: 1280, height: 256 }],
-    ["top", 840, 20, { x: 0, y: 73, width: 1280, height: 256 }],
+    ["right", 1275, 400, { x: 980, y: 49, width: 300, height: 671 }],
+    ["bottom", 840, 715, { x: 44, y: 464, width: 1236, height: 256 }],
+    ["top", 840, 20, { x: 44, y: 49, width: 1236, height: 256 }],
   ] as const)(
     "creates the %s sidebar, shown at the size it gets",
     (edge, x, y, place) => {
@@ -345,8 +351,15 @@ describe("dropping on the window's edge", () => {
     expect(drop(state, "A.typ", 1257, 400).region?.kind).toBe("side")
   })
 
-  it("leaves the whole tab strip below the app's header to insertions", () => {
-    expect(drop(twoPanels(), "C.typ", 500, 54).region?.kind).toBe("strip")
+  it("leaves the tab strip under the window's top edge to insertions", () => {
+    const top: WindowFrame = {
+      ...DESKTOP,
+      body: { x: 44, y: 0, width: 1236, height: 720 },
+    }
+    const at = (y: number) =>
+      drop(twoPanels(), "C.typ", 500, y, undefined, top).region
+    expect(at(2)).toEqual({ kind: "edge", edge: "top" })
+    expect(at(6)?.kind).toBe("strip")
   })
 
   it("reaches the edge past the end of a strip with no place for the tab", () => {
@@ -362,7 +375,7 @@ describe("dropping on the window's edge", () => {
       tabId: "C.typ",
       edge: "bottom",
     })
-    expect(drop(alone, "C.typ", 10, 445).target).toBeUndefined()
+    expect(drop(alone, "C.typ", 60, 470).target).toBeUndefined()
   })
 
   it("joins the sidebar an edge already has, expanding a collapsed one", () => {
@@ -373,9 +386,9 @@ describe("dropping on the window's edge", () => {
     const result = drop(state, "A.typ", 22, 400)
     expect(result.target?.label).toBe("Move to left sidebar")
     expect(result.target?.preview).toEqual({
-      x: 24,
+      x: 44,
       y: 49,
-      width: 352,
+      width: 332,
       height: 671,
     })
   })
@@ -408,7 +421,7 @@ describe("after panels and sidebars were resized", () => {
       {
         ...DESKTOP,
         window: { x: 0, y: 0, width: 900, height: 500 },
-        body: { x: 0, y: 49, width: 900, height: 451 },
+        body: { x: 44, y: 49, width: 856, height: 451 },
       },
     ],
   ])("shows every target where it lands in a window %s", (_, frame) => {
