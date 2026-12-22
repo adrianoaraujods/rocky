@@ -96,6 +96,9 @@
   --success: var(--green);
   --warning: var(--yellow);
   --info: var(--blue);
+  --ease-out-strong: cubic-bezier(0.23, 1, 0.32, 1);
+  --duration-fast: 120ms;
+  --duration-base: 160ms;
 }
 
 .dark {
