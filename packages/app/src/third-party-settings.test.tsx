@@ -62,6 +62,11 @@ function setup(options: {
   return { saved, user: userEvent.setup() }
 }
 
+/** What is written next to a plugin's switch. */
+function state(name: string) {
+  return screen.getByRole("switch", { name }).closest("label")?.textContent
+}
+
 async function pluginsTab(user: ReturnType<typeof userEvent.setup>) {
   await user.click(await screen.findByRole("tab", { name: "Plugins" }))
 }
@@ -185,5 +190,82 @@ describe("the plugins tab and third-party plugins (ADR-0029)", () => {
     await user.click(screen.getByRole("switch", { name: "Board" }))
 
     expect(saved.at(-1)?.enabledPlugins).toEqual(["image"])
+  })
+
+  it("says in plain words what a plugin may do before it is on", async () => {
+    const { user } = setup({
+      settings: { allowThirdPartyPlugins: true },
+      installed: [
+        {
+          folder: "board",
+          manifest: manifest({
+            permissions: ["vault:read", "vault:write", "network:a.com,b.com"],
+            contributes: {
+              documentTypes: [
+                {
+                  id: "board",
+                  name: "Board",
+                  extensions: [".board"],
+                  note: false,
+                  view: "frame",
+                },
+              ],
+            },
+          }),
+        },
+      ],
+    })
+    await pluginsTab(user)
+
+    const row = screen.getByText("Board").closest("li") as HTMLElement
+    expect(row.textContent).toContain("Opens .board files.")
+    expect(row.textContent).toContain(
+      "Can read this vault's files, create and change this vault's files and connect to a.com and b.com.",
+    )
+    expect(row.textContent).toContain("Its code runs in an isolated frame.")
+  })
+
+  it("says whether each plugin is on, off or can't run here", async () => {
+    const { user } = setup({})
+    await pluginsTab(user)
+
+    expect(state("Image")).toBe("On")
+    expect(state("Markdown notes")).toBe("Off")
+    expect(state("Terminal")).toBe("Unavailable")
+    await user.click(screen.getByRole("switch", { name: "Image" }))
+    expect(state("Image")).toBe("Off")
+  })
+})
+
+describe("the settings tabs", () => {
+  it("move with the arrow keys and show one panel at a time", async () => {
+    const { user } = setup({})
+    await user.click(await screen.findByRole("tab", { name: "General" }))
+    await user.keyboard("{ArrowRight}")
+    expect(
+      await screen.findByRole("tabpanel", { name: "Shortcuts" }),
+    ).toBeTruthy()
+    expect(screen.queryByRole("tabpanel", { name: "General" })).toBeNull()
+  })
+
+  it("explain a setting without changing its label", async () => {
+    setup({})
+    const setting = await screen.findByLabelText(
+      "Typing [[ opens the link picker",
+    )
+    const help = document.getElementById(
+      setting.getAttribute("aria-describedby") ?? "",
+    )
+    expect(help?.textContent).toBe("When off, the brackets are ordinary text.")
+  })
+
+  it("name the command that already has a shortcut", async () => {
+    const { user } = setup({})
+    await user.click(await screen.findByRole("tab", { name: "Shortcuts" }))
+    await user.click(screen.getByLabelText("Left sidebar"))
+    await user.keyboard("{Control>}o{/Control}")
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Ctrl+O is already assigned to Quick open.",
+    )
   })
 })

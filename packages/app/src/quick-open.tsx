@@ -1,5 +1,7 @@
 import type { Client, TreeNode } from "@rocky/client"
 
+import { useMemo } from "react"
+
 import { CommandDialog, type CommandDialogEntry } from "./command-dialog.tsx"
 import { noteNameOf } from "./layout.ts"
 import { isMarkdownPath } from "./paths.ts"
@@ -21,9 +23,12 @@ export type QuickOpenClient = Pick<
 /**
  * Loads the vault's notes and their display metadata through the public client.
  * Folder notes are included and clone positions are de-duplicated by real path.
+ * `onNames` gets the notes as soon as the tree is read, with names only: titles
+ * and aliases take reading every note, which is slow in a big vault.
  */
 export async function loadQuickOpenNotes(
   client: QuickOpenClient,
+  onNames?: (notes: QuickOpenNote[]) => void,
 ): Promise<QuickOpenNote[]> {
   const paths: string[] = []
   const seen = new Set<string>()
@@ -39,6 +44,14 @@ export async function loadQuickOpenNotes(
     for (const child of node.children) walk(child)
   }
   walk(await client.tree())
+  onNames?.(
+    paths.map((path) => ({
+      path,
+      name: noteNameOf(path),
+      title: null,
+      aliases: [],
+    })),
+  )
 
   return Promise.all(
     paths.map(async (path) => {
@@ -65,6 +78,8 @@ export async function loadQuickOpenNotes(
 
 export type QuickOpenDialogProps = {
   notes: QuickOpenNote[] | undefined
+  /** Titles and aliases are still being read. */
+  loading?: boolean
   onOpenChange: (open: boolean) => void
   onPick: (path: string) => void
 }
@@ -72,10 +87,29 @@ export type QuickOpenDialogProps = {
 /** Quick open: notes filtered by note name, title, alias or vault path. */
 export function QuickOpenDialog({
   notes,
+  loading,
   onOpenChange,
   onPick,
 }: QuickOpenDialogProps) {
-  const entries: CommandDialogEntry[] | undefined = notes?.map((note) => ({
+  const entries = useMemo(() => notes?.map(entryOf), [notes])
+  return (
+    <CommandDialog
+      open
+      title="Quick open"
+      inputLabel="Filter notes"
+      entries={entries}
+      loading={loading}
+      loadingMessage="Loading notes…"
+      emptyMessage="No notes match"
+      emptyHint="Notes are found by name, title, alias or path."
+      onOpenChange={onOpenChange}
+      onPick={(entry) => onPick(entry.id)}
+    />
+  )
+}
+
+function entryOf(note: QuickOpenNote): CommandDialogEntry {
+  return {
     id: note.path,
     label: note.title ?? note.name,
     keywords: [note.name, note.path, ...note.aliases],
@@ -86,17 +120,5 @@ export function QuickOpenDialog({
     ]
       .filter(Boolean)
       .join(" · "),
-  }))
-  return (
-    <CommandDialog
-      open
-      title="Quick open"
-      inputLabel="Filter notes"
-      entries={entries}
-      loadingMessage="Loading notes…"
-      emptyMessage="No notes match"
-      onOpenChange={onOpenChange}
-      onPick={(entry) => onPick(entry.id)}
-    />
-  )
+  }
 }

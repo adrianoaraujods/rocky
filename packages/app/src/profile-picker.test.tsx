@@ -228,4 +228,16 @@ describe("choosing a profile when a vault is first opened", () => {
       [...Object.keys(defaults), "defaultNoteType"].toSorted(),
     )
   })
+
+  it("starts on the first profile and can be skipped in plain sight", async () => {
+    const { user, saved } = open(false)
+    await openVault(user)
+    const writing = await screen.findByRole("button", { name: /Writing/ })
+    await waitFor(() => expect(document.activeElement).toBe(writing))
+
+    await user.click(
+      screen.getByRole("button", { name: "Skip and keep the defaults" }),
+    )
+    await waitFor(() => expect(saved).toEqual([defaults]))
+  })
 })

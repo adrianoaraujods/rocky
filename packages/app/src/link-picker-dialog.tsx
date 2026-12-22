@@ -1,7 +1,12 @@
 import type { Heading, TreeNode } from "@rocky/client"
-import { AppDialog } from "@rocky/ui/components/dialog"
-import { cn } from "@rocky/ui/lib/utils"
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
+import { flushSync } from "react-dom"
+
+import {
+  type CommandDialogEntry,
+  CommandDialogFrame,
+  CommandList,
+} from "./command-dialog.tsx"
 
 /** A file the link picker offers: any file of the vault, notes and others. */
 export type LinkFile = { path: string; name: string }
@@ -60,14 +65,15 @@ export type LinkPickerDialogProps = {
   onPick: (path: string, heading?: Heading) => void
 }
 
+/** The heading step's first entry; heading entries are numbered. */
+const WHOLE_NOTE = "whole-note"
+
 /**
- * The link picker (issue #62): the vault's files, filtered by what is typed.
- * Arrow keys move through the matches, Enter picks the highlighted one; the
- * filter takes focus as the dialog opens, so typing filters right away.
- * Picking a file that is a note with headings shows a heading step (issue
- * #63): the same filter and keys, now over the note's headings. Its first
- * entry is the whole note, so Enter — the fast path — links to the note
- * itself, without a heading.
+ * The link picker (issue #62): the vault's files in the same filtered list as
+ * quick open and the command palette. Picking a file that is a note with
+ * headings shows a heading step (issue #63), the same list over the note's
+ * headings. Its first entry is the whole note, so Enter — the fast path —
+ * links to the note itself, without a heading.
  */
 export function LinkPickerDialog({
   open,
@@ -76,225 +82,123 @@ export function LinkPickerDialog({
   loadHeadings,
   onPick,
 }: LinkPickerDialogProps) {
-  const [query, setQuery] = useState("")
-  const [active, setActive] = useState(0)
-  const [headingStep, setHeadingStep] = useState<
-    { file: LinkFile; headings: Heading[] } | undefined
-  >(undefined)
+  const [step, setStep] = useState<{ file: LinkFile; headings: Heading[] }>()
   const input = useRef<HTMLInputElement>(null)
+  // The pick whose headings are being read: a second Enter meanwhile, or the
+  // answer arriving after the dialog closed, must not link again.
+  const picking = useRef<string>(undefined)
 
-  // The dialog mounts fresh on every open (its host renders it only while
-  // open), so taking focus here is all the reset this needs.
-  useEffect(() => {
+  useEffect(
+    () => () => {
+      picking.current = undefined
+    },
+    [],
+  )
+
+  const fileEntries = useMemo(() => files?.map(fileEntry), [files])
+  const headingEntries = useMemo(
+    () => step && [wholeNote, ...step.headings.map(headingEntry)],
+    [step],
+  )
+
+  /** Changes step and moves on to its filter, so typing goes right there. */
+  function goTo(next: typeof step) {
+    flushSync(() => setStep(next))
     input.current?.focus()
-  }, [])
-
-  // The heading step keeps the same input; it takes focus again when the
-  // step opens, so typing filters the headings right away.
-  useEffect(() => {
-    if (headingStep) input.current?.focus()
-  }, [headingStep])
-
-  const q = query.trim().toLowerCase()
-  const fileMatches =
-    files?.filter(
-      (file) =>
-        q === "" ||
-        file.name.toLowerCase().includes(q) ||
-        file.path.toLowerCase().includes(q),
-    ) ?? []
-  const headingMatches = headingStep
-    ? headingStep.headings.filter(
-        (heading) =>
-          q === "" ||
-          heading.text.toLowerCase().includes(q) ||
-          heading.label?.toLowerCase().includes(q),
-      )
-    : []
-  // In the heading step, entry 0 is the whole note and entries 1.. are the
-  // headings; in the file step, the entries are the files.
-  const navBound = headingStep
-    ? headingMatches.length
-    : Math.max(fileMatches.length - 1, 0)
-  const current = Math.min(active, navBound)
-
-  /** Picks a file: its headings, when there are any, come next (issue #63). */
-  function pick(file: LinkFile) {
-    if (!loadHeadings) {
-      onPick(file.path)
-      return
-    }
-    loadHeadings(file.path).then(
-      (headings) => {
-        if (headings.length === 0) onPick(file.path)
-        else {
-          setQuery("")
-          setActive(0)
-          setHeadingStep({ file, headings })
-        }
-      },
-      // The headings could not be read: link to the file without one.
-      () => onPick(file.path),
-    )
   }
 
-  function backToFiles() {
-    setHeadingStep(undefined)
-    setQuery("")
-    setActive(0)
-    input.current?.focus()
+  /** Picks a file: its headings, when there are any, come next (issue #63). */
+  function pickFile(path: string) {
+    const file = files?.find((candidate) => candidate.path === path)
+    if (!file || picking.current !== undefined) return
+    if (!loadHeadings) {
+      onPick(path)
+      return
+    }
+    picking.current = path
+    const answered = (headings: Heading[]) => {
+      if (picking.current !== path) return
+      picking.current = undefined
+      if (headings.length === 0) onPick(path)
+      else goTo({ file, headings })
+    }
+    // Headings that could not be read: link to the file without one.
+    loadHeadings(path).then(answered, () => answered([]))
   }
 
   return (
-    <AppDialog
+    <CommandDialogFrame
       open={open}
       onOpenChange={onOpenChange}
+      input={input}
       title={
-        headingStep
-          ? `Link to a heading in ${fallbackLinkText(headingStep.file.name)}`
+        step
+          ? `Link to a heading in ${fallbackLinkText(step.file.name)}`
           : "Link to a file"
       }
     >
-      <input
-        ref={input}
-        type="text"
-        aria-label={headingStep ? "Filter headings" : "Filter files"}
-        placeholder={headingStep ? "Filter headings…" : "Filter files…"}
-        value={query}
-        onChange={(event) => {
-          setQuery(event.target.value)
-          setActive(0)
-        }}
-        onKeyDown={(event) => {
-          if (event.key === "ArrowDown") {
-            event.preventDefault()
-            setActive((was) => Math.min(was + 1, navBound))
-          } else if (event.key === "ArrowUp") {
-            event.preventDefault()
-            setActive((was) => Math.max(was - 1, 0))
-          } else if (event.key === "Enter") {
-            event.preventDefault()
-            if (headingStep) {
-              // Entry 0 is the whole note; the headings follow it.
-              if (current === 0) onPick(headingStep.file.path)
-              else {
-                const heading = headingMatches[current - 1]
-                if (heading) onPick(headingStep.file.path, heading)
-              }
-            } else {
-              const file = fileMatches[current]
-              if (file) pick(file)
-            }
+      {step ? (
+        <CommandList
+          key={step.file.path}
+          inputRef={input}
+          inputLabel="Filter headings"
+          listLabel="Headings"
+          entries={headingEntries}
+          emptyMessage="No headings match"
+          onPick={(entry) =>
+            entry.id === WHOLE_NOTE
+              ? onPick(step.file.path)
+              : onPick(step.file.path, step.headings[Number(entry.id)])
           }
-        }}
-        className="border-input bg-background w-full rounded-md border px-2 py-1 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-      />
-      {headingStep ? (
-        <>
+        >
           <button
             type="button"
             aria-label="Back to files"
-            onClick={backToFiles}
-            className="text-muted-foreground hover:text-foreground w-fit text-sm"
+            onClick={() => goTo(undefined)}
+            className="text-muted-foreground hover:text-foreground focus-visible:ring-ring/50 w-fit max-w-full truncate rounded-sm px-1 py-0.5 text-sm outline-none focus-visible:ring-3"
           >
-            ← {fallbackLinkText(headingStep.file.name)}
+            ← {fallbackLinkText(step.file.name)}
           </button>
-          <ul
-            aria-label="Headings"
-            className="max-h-64 overflow-y-auto rounded-md border"
-          >
-            <li>
-              <button
-                type="button"
-                // Out of the tab order: the filter takes the keys, and
-                // arrows and Enter move through these (issue #62).
-                tabIndex={-1}
-                aria-current={current === 0 || undefined}
-                onMouseEnter={() => setActive(0)}
-                onClick={() => onPick(headingStep.file.path)}
-                className={cn(
-                  "w-full cursor-pointer px-2 py-1 text-left text-sm",
-                  current === 0 && "bg-accent",
-                )}
-              >
-                Whole note
-              </button>
-            </li>
-            {headingMatches.map((heading, index) => (
-              <li key={`${heading.text}-${heading.label ?? ""}`}>
-                <button
-                  type="button"
-                  // Out of the tab order: the filter takes the keys, and
-                  // arrows and Enter move through these (issue #62).
-                  tabIndex={-1}
-                  aria-current={index + 1 === current || undefined}
-                  onMouseEnter={() => setActive(index + 1)}
-                  onClick={() => onPick(headingStep.file.path, heading)}
-                  className={cn(
-                    "w-full cursor-pointer px-2 py-1 text-left text-sm",
-                    index + 1 === current && "bg-accent",
-                  )}
-                >
-                  <span>{heading.text}</span>
-                  {heading.label && heading.label !== heading.text && (
-                    <span className="text-muted-foreground text-xs">
-                      {" "}
-                      {"<"}
-                      {heading.label}
-                      {">"}
-                    </span>
-                  )}
-                </button>
-              </li>
-            ))}
-          </ul>
-          {headingMatches.length === 0 && (
-            <p className="text-muted-foreground text-sm">
-              No headings match “{query}”.
-            </p>
-          )}
-        </>
-      ) : files === undefined ? (
-        <p className="text-muted-foreground text-sm">Loading files…</p>
-      ) : fileMatches.length === 0 ? (
-        <p className="text-muted-foreground text-sm">
-          No files match “{query}”.
-        </p>
+        </CommandList>
       ) : (
-        <ul
-          aria-label="Files"
-          className="max-h-64 overflow-y-auto rounded-md border"
-        >
-          {fileMatches.map((file, index) => {
-            const folder = folderOf(file.path)
-            return (
-              <li key={file.path}>
-                <button
-                  type="button"
-                  // Out of the tab order: the filter takes the keys, and
-                  // arrows and Enter move through these (issue #62).
-                  tabIndex={-1}
-                  aria-current={index === current || undefined}
-                  onMouseEnter={() => setActive(index)}
-                  onClick={() => pick(file)}
-                  className={cn(
-                    "w-full cursor-pointer px-2 py-1 text-left text-sm",
-                    index === current && "bg-accent",
-                  )}
-                >
-                  <span>{fallbackLinkText(file.name)}</span>
-                  {folder && (
-                    <span className="text-muted-foreground text-xs">
-                      {" "}
-                      {folder}
-                    </span>
-                  )}
-                </button>
-              </li>
-            )
-          })}
-        </ul>
+        <CommandList
+          key="files"
+          inputRef={input}
+          inputLabel="Filter files"
+          listLabel="Files"
+          entries={fileEntries}
+          loadingMessage="Loading files…"
+          emptyMessage="No files match"
+          emptyHint="Files are found by name or path."
+          onPick={(entry) => pickFile(entry.id)}
+        />
       )}
-    </AppDialog>
+    </CommandDialogFrame>
   )
+}
+
+const wholeNote: CommandDialogEntry = {
+  id: WHOLE_NOTE,
+  label: "Whole note",
+  always: true,
+}
+
+function fileEntry(file: LinkFile): CommandDialogEntry {
+  return {
+    id: file.path,
+    label: fallbackLinkText(file.name),
+    detail: folderOf(file.path) || undefined,
+    keywords: [file.path],
+  }
+}
+
+function headingEntry(heading: Heading, index: number): CommandDialogEntry {
+  return {
+    id: String(index),
+    label: heading.text,
+    detail:
+      heading.label && heading.label !== heading.text
+        ? `<${heading.label}>`
+        : undefined,
+  }
 }

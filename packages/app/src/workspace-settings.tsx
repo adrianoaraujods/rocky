@@ -1,5 +1,9 @@
 import type { Client, Snippet, WorkspaceSettings } from "@rocky/client"
-import { useEffect, useState } from "react"
+import { Button } from "@rocky/ui/components/button"
+import { Input } from "@rocky/ui/components/input"
+import { Switch } from "@rocky/ui/components/switch"
+import { Tabs, TabsList, TabsPanel, TabsTab } from "@rocky/ui/components/tabs"
+import { type ReactNode, useEffect, useId, useState } from "react"
 
 import {
   BUILT_IN_PLUGINS,
@@ -7,6 +11,7 @@ import {
   DEFAULT_ENABLED_PLUGINS,
   type PluginManifest,
   type PluginPlatform,
+  type PluginTier,
   isPluginShortcut,
   pluginAvailability,
 } from "./plugins.ts"
@@ -52,7 +57,6 @@ export function WorkspaceSettingsPanel({
   const [settings, setSettings] = useState<WorkspaceSettings>()
   const [snippets, setSnippets] = useState<Snippet[]>([])
   const [error, setError] = useState<string>()
-  const [tab, setTab] = useState<"General" | "Shortcuts" | "Plugins">("General")
 
   useEffect(() => {
     let current = true
@@ -99,68 +103,103 @@ export function WorkspaceSettingsPanel({
     }
   }
 
+  const change = (changed: WorkspaceSettings) => void save(changed)
   return (
-    <div className="flex flex-col gap-3">
-      <div
-        role="tablist"
-        aria-label="Workspace settings"
-        className="flex gap-1 border-b"
-      >
-        {(["General", "Shortcuts", "Plugins"] as const).map((id) => (
-          <button
-            key={id}
-            type="button"
-            role="tab"
-            aria-selected={tab === id}
-            onClick={() => setTab(id)}
-            className={`px-3 py-1.5 text-sm ${tab === id ? "border-b-2 border-primary font-medium" : "text-muted-foreground"}`}
-          >
-            {id}
-          </button>
-        ))}
+    <Tabs defaultValue="General" className="flex flex-col gap-4 text-sm">
+      {/* Stays in place while the tab's content scrolls under it. */}
+      <div className="bg-popover sticky -top-1 z-10 flex flex-col gap-2">
+        <TabsList aria-label="Workspace settings">
+          <TabsTab value="General">General</TabsTab>
+          <TabsTab value="Shortcuts">Shortcuts</TabsTab>
+          <TabsTab value="Plugins">Plugins</TabsTab>
+        </TabsList>
+        {error && (
+          <p role="alert" className="text-destructive pb-1 text-xs">
+            {error}
+          </p>
+        )}
       </div>
-      {error && (
-        <p role="alert" className="text-destructive text-xs">
-          {error}
-        </p>
-      )}
-      {settings && tab === "General" && (
+      {settings && (
         <>
-          {buildRegistry(plugins, settings.enabledPlugins).settings.map(
-            (setting) => (
-              <div key={setting.key}>
+          <TabsPanel value="General" className="flex flex-col gap-5">
+            {buildRegistry(plugins, settings.enabledPlugins).settings.map(
+              (setting) => (
                 <SettingField
+                  key={setting.key}
                   setting={setting}
                   settings={settings}
-                  onChange={(changed) => void save(changed)}
+                  onChange={change}
                 />
-              </div>
-            ),
-          )}
-          <SnippetToggles
-            settings={settings}
-            snippets={snippets}
-            onChange={(changed) => void save(changed)}
-          />
+              ),
+            )}
+            <SnippetToggles
+              settings={settings}
+              snippets={snippets}
+              onChange={change}
+            />
+          </TabsPanel>
+          <TabsPanel value="Shortcuts">
+            <SidebarShortcuts
+              plugins={plugins}
+              settings={settings}
+              onChange={change}
+            />
+          </TabsPanel>
+          <TabsPanel value="Plugins">
+            <PluginToggles
+              plugins={plugins}
+              installed={installedPlugins}
+              platform={platform}
+              settings={settings}
+              onChange={change}
+            />
+          </TabsPanel>
         </>
       )}
-      {settings && tab === "Shortcuts" && (
-        <SidebarShortcuts
-          plugins={plugins}
-          settings={settings}
-          onChange={(changed) => void save(changed)}
-        />
+    </Tabs>
+  )
+}
+
+/**
+ * What the settings Rocky ships mean. The manifest has no field for it, so a
+ * third-party plugin's settings show their title only.
+ */
+const SETTING_HELP: Record<string, string> = {
+  defaultNoteType:
+    "What New note creates. Notes you already have stay as they are.",
+  noteNameCollisions:
+    "Links find notes by name, so two notes with one name can be hard to tell apart.",
+  linkTarget:
+    "How Rocky writes a link it inserts. Shortest is the note's name, or a longer path when notes share it.",
+  doubleBracket: "When off, the brackets are ordinary text.",
+  "pdf.indexText":
+    "Search also finds words inside this vault's PDFs. Reading them takes a while the first time.",
+}
+
+/** A titled group of controls, with a line of help under its title. */
+function Section({
+  title,
+  help,
+  children,
+}: {
+  title: string
+  help?: string
+  children: ReactNode
+}) {
+  const helpId = useId()
+  return (
+    <fieldset
+      className="flex min-w-0 flex-col gap-1"
+      aria-describedby={help && helpId}
+    >
+      <legend className="font-medium">{title}</legend>
+      {help && (
+        <p id={helpId} className="text-muted-foreground pb-1 text-xs">
+          {help}
+        </p>
       )}
-      {settings && tab === "Plugins" && (
-        <PluginToggles
-          plugins={plugins}
-          installed={installedPlugins}
-          platform={platform}
-          settings={settings}
-          onChange={(changed) => void save(changed)}
-        />
-      )}
-    </div>
+      {children}
+    </fieldset>
   )
 }
 
@@ -175,22 +214,25 @@ function SidebarShortcuts({
 }) {
   const [error, setError] = useState<string>()
   const defaults = buildRegistry(plugins, settings.enabledPlugins).keybindings
-  const active = buildRegistry(
+  const { keybindings: active, commands } = buildRegistry(
     plugins,
     settings.enabledPlugins,
     settings.sidebarShortcuts,
-  ).keybindings
+  )
 
   function changeShortcut(command: string, key?: string) {
-    if (
+    const taken =
       key &&
-      [...defaults, ...active].some(
+      [...active, ...defaults].find(
         (binding) =>
           binding.command !== command &&
           binding.key.toLowerCase() === key.toLowerCase(),
       )
-    ) {
-      setError(`${shortcutLabel(key)} is already assigned.`)
+    if (taken) {
+      const title = commands.find(({ id }) => id === taken.command)?.title
+      setError(
+        `${shortcutLabel(key)} is already assigned${title ? ` to ${title}` : ""}.`,
+      )
       return
     }
     setError(undefined)
@@ -201,28 +243,25 @@ function SidebarShortcuts({
   }
 
   return (
-    <fieldset className="flex flex-col gap-2">
-      <legend className="text-sm font-medium">Sidebar shortcuts</legend>
-      <p className="text-muted-foreground text-xs" id="sidebar-shortcut-help">
-        Focus a shortcut and press Ctrl or Command plus a key. You can also hold
-        Shift or Alt.
-      </p>
+    <Section
+      title="Sidebar shortcuts"
+      help="Focus a shortcut and press Ctrl or Command plus a key. You can also hold Shift or Alt."
+    >
       {defaults
         .filter((binding) => sidebarCommandEdges.has(binding.command))
         .map((binding) => {
-          const edge = sidebarCommandEdges.get(binding.command)
+          const edge = sidebarCommandEdges.get(binding.command) ?? ""
           const current = active.find(
             (candidate) => candidate.command === binding.command,
           )
           return (
             <div key={binding.command} className="flex items-center gap-2">
-              <label className="flex flex-1 items-center justify-between gap-2 capitalize">
-                {`${edge} sidebar`}
-                <input
+              <label className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-2">
+                {`${edge.charAt(0).toUpperCase()}${edge.slice(1)} sidebar`}
+                <Input
                   readOnly
                   value={shortcutLabel(current?.key ?? binding.key)}
-                  aria-describedby="sidebar-shortcut-help"
-                  className="border-input w-40 rounded border px-2 py-1 text-sm"
+                  className="w-44"
                   onKeyDown={(event) => {
                     if (!(event.ctrlKey || event.metaKey)) return
                     const key = `Mod+${event.shiftKey ? "Shift+" : ""}${event.altKey ? "Alt+" : ""}${event.key.toUpperCase()}`
@@ -233,15 +272,15 @@ function SidebarShortcuts({
                   }}
                 />
               </label>
-              <button
-                type="button"
-                className="text-sm underline disabled:opacity-50"
+              <Button
+                variant="ghost"
+                size="sm"
                 aria-label={`Reset ${edge} sidebar shortcut`}
                 disabled={!settings.sidebarShortcuts?.[binding.command]}
                 onClick={() => changeShortcut(binding.command)}
               >
                 Reset
-              </button>
+              </Button>
             </div>
           )
         })}
@@ -250,7 +289,7 @@ function SidebarShortcuts({
           {error}
         </p>
       )}
-    </fieldset>
+    </Section>
   )
 }
 
@@ -280,6 +319,7 @@ function PluginToggles({
     <PluginRow
       key={plugin.id}
       plugin={plugin}
+      builtIn={!thirdParty.has(plugin.id)}
       platform={platform}
       on={enabled.includes(plugin.id)}
       onToggle={(on) =>
@@ -293,108 +333,177 @@ function PluginToggles({
     />
   )
   return (
-    <div className="flex flex-col gap-4">
-      <ul className="flex flex-col gap-3">
-        {plugins
-          .filter(
-            (plugin) =>
-              plugin.id !== CORE_PLUGIN_ID && !thirdParty.has(plugin.id),
-          )
-          .map(row)}
-      </ul>
-      <fieldset className="flex flex-col gap-3 border-t pt-3">
-        <legend className="text-muted-foreground pb-1 text-xs">
-          Third-party plugins
-        </legend>
-        <label className="flex items-start justify-between gap-4">
-          <span className="flex flex-col gap-1">
-            <span className="font-medium">Allow third-party plugins</span>
-            <span className="text-muted-foreground text-xs">
-              Plugins in this vault's .rocky/plugins/ can add tools and run code
-              in a frame. Turn this on only for a vault you trust; each plugin
-              then starts off.
-            </span>
-          </span>
-          <input
-            type="checkbox"
-            role="switch"
-            aria-label="Allow third-party plugins"
+    <div className="flex flex-col gap-6">
+      <Section
+        title="Built-in plugins"
+        help="These ship with Rocky. Turn on what this vault needs."
+      >
+        <ul className="divide-y">
+          {plugins
+            .filter(
+              (plugin) =>
+                plugin.id !== CORE_PLUGIN_ID && !thirdParty.has(plugin.id),
+            )
+            .map(row)}
+        </ul>
+      </Section>
+      <Section
+        title="Third-party plugins"
+        help="These live in this vault's .rocky/plugins/ and can run code in an isolated frame. Allow them only in a vault you trust."
+      >
+        <label
+          htmlFor="allow-third-party"
+          className="flex cursor-pointer items-center justify-between gap-4 py-2"
+        >
+          Allow third-party plugins
+          <Switch
+            id="allow-third-party"
             checked={allowed}
-            aria-checked={allowed}
-            onChange={(event) =>
-              onChange({
-                ...settings,
-                allowThirdPartyPlugins: event.target.checked,
-              })
+            onCheckedChange={(allowThirdPartyPlugins) =>
+              onChange({ ...settings, allowThirdPartyPlugins })
             }
           />
         </label>
-        {allowed &&
-          (installed.length === 0 ? (
-            <p className="text-muted-foreground text-xs">
-              No plugins found. Copy a plugin's folder into .rocky/plugins/ in
-              this vault.
-            </p>
-          ) : (
-            <ul className="flex flex-col gap-3">
-              {installed.map((plugin) =>
-                plugin.manifest ? (
-                  row(plugin.manifest)
-                ) : (
-                  <li key={plugin.folder} className="flex flex-col gap-1">
-                    <span className="font-medium">{plugin.folder}</span>
-                    <span className="text-destructive text-xs">
-                      {plugin.error}
-                    </span>
-                  </li>
-                ),
-              )}
-            </ul>
-          ))}
-      </fieldset>
+        {!allowed ? (
+          <p className="text-muted-foreground text-xs">
+            Allowing them turns none on: each starts off, listed here with what
+            it may do.
+          </p>
+        ) : installed.length === 0 ? (
+          <p className="text-muted-foreground text-xs">
+            No plugins found. Copy a plugin's folder into .rocky/plugins/ in
+            this vault.
+          </p>
+        ) : (
+          <ul className="divide-y border-t">
+            {installed.map((plugin) =>
+              plugin.manifest ? (
+                row(plugin.manifest)
+              ) : (
+                <li key={plugin.folder} className="flex flex-col gap-1 py-3">
+                  <span className="font-medium">{plugin.folder}</span>
+                  <span className="text-destructive text-xs break-words">
+                    {plugin.error}
+                  </span>
+                </li>
+              ),
+            )}
+          </ul>
+        )}
+      </Section>
     </div>
   )
 }
 
-/** One plugin: what it is, what it may do, and a switch unless it can't run. */
+/** One plugin: what it adds, what it may do, and a switch unless it can't run. */
 function PluginRow({
   plugin,
+  builtIn,
   platform,
   on,
   onToggle,
 }: {
   plugin: PluginManifest
+  builtIn: boolean
   platform: PluginPlatform
   on: boolean
   onToggle: (on: boolean) => void
 }) {
+  const detailsId = useId()
   const availability = pluginAvailability(plugin, platform)
+  const adds = contributionsOf(plugin)
   return (
-    <li className="flex items-start justify-between gap-4">
-      <div className="flex flex-col gap-1">
-        <span className="font-medium">{plugin.name}</span>
-        <span className="text-muted-foreground text-xs">
+    <li className="flex items-start justify-between gap-4 py-3">
+      <div id={detailsId} className="flex min-w-0 flex-col gap-1 text-xs">
+        <span className="text-sm font-medium">{plugin.name}</span>
+        {!availability.ok && <span>{availability.reason}</span>}
+        {adds && <span className="text-muted-foreground">{adds}</span>}
+        <span>
+          {plugin.permissions.length === 0
+            ? "Asks for no permissions."
+            : `Can ${listOf(plugin.permissions.map(permissionText))}.`}
+          {!builtIn && ` ${TIER_TEXT[plugin.tier]}`}
+        </span>
+        <span className="text-muted-foreground break-words">
           Tier: {plugin.tier} · Permissions:{" "}
           {plugin.permissions.join(", ") || "none"}
         </span>
-        {!availability.ok && (
-          <span className="text-destructive text-xs">
-            {availability.reason}
-          </span>
-        )}
       </div>
-      <input
-        type="checkbox"
-        role="switch"
-        aria-label={plugin.name}
-        aria-checked={on}
-        checked={on}
-        disabled={!availability.ok}
-        onChange={(event) => onToggle(event.target.checked)}
-      />
+      <label className="text-muted-foreground flex shrink-0 cursor-pointer items-center gap-2 text-xs has-disabled:cursor-default">
+        {!availability.ok ? "Unavailable" : on ? "On" : "Off"}
+        <Switch
+          aria-label={plugin.name}
+          aria-describedby={detailsId}
+          checked={on}
+          disabled={!availability.ok}
+          onCheckedChange={onToggle}
+        />
+      </label>
     </li>
   )
 }
+
+const TIER_TEXT: Record<PluginTier, string> = {
+  data: "It contains no code.",
+  declarative: "It contains no code and reuses Rocky's own views.",
+  "sandboxed-ui": "Its code runs in an isolated frame.",
+  "trusted-worker": "Its code runs outside the isolated frame.",
+}
+
+/** What a manifest permission lets a plugin do, after "Can …". */
+function permissionText(permission: string): string {
+  if (permission.startsWith("network:")) {
+    return `connect to ${listOf(permission.slice("network:".length).split(","))}`
+  }
+  switch (permission) {
+    case "vault:read":
+      return "read this vault's files"
+    case "vault:write":
+      return "create and change this vault's files"
+    case "clipboard":
+      return "copy to the clipboard"
+    case "open-external":
+      return "open links outside Rocky"
+    default:
+      return permission
+  }
+}
+
+/** What turning a plugin on adds, or "" when its manifest lists nothing. */
+function contributionsOf({ contributes }: PluginManifest): string {
+  const parts = []
+  const extensions = contributes.documentTypes.flatMap(
+    (type) => type.extensions,
+  )
+  if (extensions.length > 0) {
+    const more = extensions.length - 4
+    parts.push(
+      `Opens ${more > 1 ? `${extensions.slice(0, 4).join(", ")} and ${more} more kinds of file` : `${listOf(extensions)} files`}.`,
+    )
+  }
+  const adds = [
+    ...(contributes.tools ?? []).map((tool) => `the ${tool.name} tool`),
+    ...(contributes.commands?.length
+      ? [
+          contributes.commands.length === 1
+            ? "a command"
+            : `${contributes.commands.length} commands`,
+        ]
+      : []),
+  ]
+  if (adds.length > 0) parts.push(`Adds ${listOf(adds)}.`)
+  return parts.join(" ")
+}
+
+/** `a`, `a and b`, `a, b and c`. */
+function listOf(items: readonly string[]): string {
+  return items.length < 2
+    ? items.join("")
+    : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`
+}
+
+/** A checkbox or radio button with its label, easy to hit. */
+const OPTION = "flex min-h-6 w-fit cursor-pointer items-center gap-2"
 
 /** One setting a plugin contributes, read from and written to `settings.json`. */
 function SettingField({
@@ -406,24 +515,36 @@ function SettingField({
   settings: WorkspaceSettings
   onChange: (settings: WorkspaceSettings) => void
 }) {
+  const helpId = useId()
   const stored = settings[setting.key]
+  const help = SETTING_HELP[setting.key]
   if (setting.type === "boolean") {
     return (
-      <label className="flex items-center gap-2">
-        <input
-          type="checkbox"
-          checked={typeof stored === "boolean" ? stored : setting.default}
-          onChange={(event) =>
-            onChange({ ...settings, [setting.key]: event.target.checked })
-          }
-        />
-        {setting.title}
-      </label>
+      <div>
+        <label className={OPTION}>
+          <input
+            type="checkbox"
+            className="accent-primary"
+            aria-describedby={help && helpId}
+            checked={typeof stored === "boolean" ? stored : setting.default}
+            onChange={(event) =>
+              onChange({ ...settings, [setting.key]: event.target.checked })
+            }
+          />
+          {setting.title}
+        </label>
+        {help && (
+          <p id={helpId} className="text-muted-foreground text-xs">
+            {help}
+          </p>
+        )}
+      </div>
     )
   }
   return (
     <Choice
       legend={setting.title}
+      help={help}
       value={typeof stored === "string" ? stored : setting.default}
       options={setting.options}
       onChange={(value) => onChange({ ...settings, [setting.key]: value })}
@@ -442,55 +563,52 @@ function SnippetToggles({
   onChange: (settings: WorkspaceSettings) => void
 }) {
   return (
-    <fieldset className="flex flex-col gap-1">
-      <legend className="text-muted-foreground pb-1 text-xs">
-        CSS snippets
-      </legend>
-      {snippets.length === 0 ? (
-        <p className="text-muted-foreground text-xs">
-          Add CSS files to .rocky/snippets/ to style this vault.
-        </p>
-      ) : (
-        snippets.map((snippet) => (
-          <label key={snippet.name} className="flex items-center gap-2">
-            <input
-              type="checkbox"
-              checked={settings.snippets.includes(snippet.name)}
-              onChange={(event) =>
-                onChange({
-                  ...settings,
-                  snippets: event.target.checked
-                    ? [...settings.snippets, snippet.name]
-                    : settings.snippets.filter((name) => name !== snippet.name),
-                })
-              }
-            />
-            {snippet.name}
-          </label>
-        ))
-      )}
-    </fieldset>
+    <Section
+      title="CSS snippets"
+      help="Add CSS files to .rocky/snippets/ to style this vault."
+    >
+      {snippets.map((snippet) => (
+        <label key={snippet.name} className={OPTION}>
+          <input
+            type="checkbox"
+            className="accent-primary"
+            checked={settings.snippets.includes(snippet.name)}
+            onChange={(event) =>
+              onChange({
+                ...settings,
+                snippets: event.target.checked
+                  ? [...settings.snippets, snippet.name]
+                  : settings.snippets.filter((name) => name !== snippet.name),
+              })
+            }
+          />
+          {snippet.name}
+        </label>
+      ))}
+    </Section>
   )
 }
 
 function Choice<T extends string>({
   legend,
+  help,
   value,
   options,
   onChange,
 }: {
   legend: string
+  help?: string
   value: T
   options: { value: T; label: string }[]
   onChange: (value: T) => void
 }) {
   return (
-    <fieldset className="flex flex-col gap-1">
-      <legend className="text-muted-foreground pb-1 text-xs">{legend}</legend>
+    <Section title={legend} help={help}>
       {options.map((option) => (
-        <label key={option.value} className="flex items-center gap-2">
+        <label key={option.value} className={OPTION}>
           <input
             type="radio"
+            className="accent-primary"
             name={legend}
             value={option.value}
             checked={value === option.value}
@@ -499,6 +617,6 @@ function Choice<T extends string>({
           {option.label}
         </label>
       ))}
-    </fieldset>
+    </Section>
   )
 }
