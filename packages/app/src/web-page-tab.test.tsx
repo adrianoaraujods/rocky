@@ -389,7 +389,6 @@ describe("a web page tab (issue #101)", () => {
         url="https://example.com/"
         host={{ open }}
         active
-        suspended={false}
         dispatch={() => {}}
         onNewWindow={() => {}}
       />,
