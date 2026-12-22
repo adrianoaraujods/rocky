@@ -7,10 +7,10 @@ import { DIVIDER, type Rect, SIDEBAR_HANDLE } from "./tiling.ts"
 // tab strips get the boxes a browser gives them.
 
 const HEADER = 49
-const BAR = 29
-const COLUMN = 128
+const BAR = 36
+const COLUMN = 36
 const TAB = 100
-const ROW = 28
+const ROW = 36
 
 function windowBody(): Rect {
   return {
@@ -86,6 +86,8 @@ export function panelRect(element: Element): Rect {
 }
 
 function rectOf(element: Element): Rect | undefined {
+  // A tooltip may still measure a tab that has moved elsewhere.
+  if (!element.isConnected) return undefined
   if (element.matches("[data-window-body]")) return windowBody()
   if (element.matches("main")) return zoneRect("main")
   const zone =
@@ -165,7 +167,7 @@ export function pointOf(place: DropPlace): { x: number; y: number } {
     const bar = tablist.getBoundingClientRect()
     const vertical = tablist.getAttribute("aria-orientation") === "vertical"
     return vertical
-      ? { x: bar.x + 40, y: bar.y + place.index * ROW + 2 }
+      ? { x: bar.x + COLUMN / 2, y: bar.y + place.index * ROW + 2 }
       : { x: bar.x + place.index * TAB + 2, y: bar.y + 10 }
   }
   if ("panel" in place) {

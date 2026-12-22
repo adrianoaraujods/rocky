@@ -250,7 +250,7 @@ test("a side sidebar's strip marks the place between its stacked tabs", async ({
   const tools = page.getByRole("tablist", { name: "Tools", exact: true })
   const search = await boxOf(tools.locator('[data-tab-id="tool:search"]'))
   await holdTab(page, tab(panel(page, 1), "Beta"), {
-    x: search.x + 40,
+    x: search.x + search.width / 2,
     y: search.y + 4,
   })
   const line = await boxOf(page.locator("[data-tab-drop-line]"))

@@ -17,6 +17,11 @@
 @source "../../../app/src/**/*.{ts,tsx}";
 @source "../**/*.{ts,tsx}";
 
+/* Text that runs downwards, for the names in a sidebar's narrow tab rail. */
+@utility text-downwards {
+  writing-mode: vertical-rl;
+}
+
 @theme inline {
   --font-heading: var(--font-sans);
   --color-sidebar-ring: var(--sidebar-ring);
@@ -172,6 +177,14 @@
   [data-typst-frame] {
     font-size: 1px;
     line-height: 0;
+  }
+  /* A scrollbar would cover the tabs; the strip keeps the active one in view,
+     and the wheel, the arrow keys and a drag scroll it. */
+  [data-strip] [role="tablist"] {
+    scrollbar-width: none;
+    &::-webkit-scrollbar {
+      display: none;
+    }
   }
   /* While a tab is dragged (ADR-0028) the pointer says so wherever it is, and
      nothing it passes over gets selected. */
