@@ -1,5 +1,6 @@
 import { Button } from "@rocky/ui/components/button"
-import { useState } from "react"
+import { Input } from "@rocky/ui/components/input"
+import { useRef, useState } from "react"
 
 export type SignInProps = {
   /** Signs in with `password`; throws an error saying why it failed. */
@@ -11,6 +12,7 @@ export function SignIn({ onSignIn }: SignInProps) {
   const [password, setPassword] = useState("")
   const [problem, setProblem] = useState<string>()
   const [busy, setBusy] = useState(false)
+  const field = useRef<HTMLInputElement>(null)
 
   async function submit() {
     setBusy(true)
@@ -20,6 +22,9 @@ export function SignIn({ onSignIn }: SignInProps) {
     } catch (cause) {
       setProblem(cause instanceof Error ? cause.message : String(cause))
       setBusy(false)
+      // Ready to type the password again over the wrong one.
+      field.current?.focus()
+      field.current?.select()
     }
   }
 
@@ -36,9 +41,14 @@ export function SignIn({ onSignIn }: SignInProps) {
         <h1 id="sign-in-title" className="font-heading text-lg font-medium">
           Sign in to Rocky
         </h1>
-        <label className="flex flex-col gap-1 text-sm">
+        <label
+          htmlFor="sign-in-password"
+          className="flex flex-col gap-1 text-sm"
+        >
           Password
-          <input
+          <Input
+            ref={field}
+            id="sign-in-password"
             type="password"
             name="password"
             autoComplete="current-password"
@@ -49,17 +59,21 @@ export function SignIn({ onSignIn }: SignInProps) {
             value={password}
             readOnly={busy}
             aria-invalid={problem !== undefined}
+            aria-describedby={problem && "sign-in-problem"}
             onChange={(event) => setPassword(event.target.value)}
-            className="border-input focus-visible:border-ring focus-visible:ring-ring/50 aria-invalid:border-destructive w-full rounded-md border bg-transparent px-2 py-1 outline-none focus-visible:ring-3"
           />
         </label>
         {problem && (
-          <p role="alert" className="text-destructive text-sm">
+          <p
+            id="sign-in-problem"
+            role="alert"
+            className="text-destructive text-sm"
+          >
             {problem}
           </p>
         )}
         <Button type="submit" disabled={busy}>
-          Sign in
+          {busy ? "Signing in…" : "Sign in"}
         </Button>
       </form>
     </main>

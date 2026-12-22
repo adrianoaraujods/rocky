@@ -217,7 +217,7 @@ export function TabSheet({
         ref={sheet}
         data-drawer="tabs"
         tabIndex={-1}
-        className="bg-background absolute inset-x-0 bottom-0 flex max-h-4/5 flex-col rounded-t-xl border-t pb-(--safe-bottom) shadow-xl outline-none"
+        className="bg-popover text-popover-foreground absolute inset-x-0 bottom-0 flex max-h-4/5 flex-col rounded-t-xl border-t pb-(--safe-bottom) shadow-xl outline-none"
       >
         <div
           aria-hidden

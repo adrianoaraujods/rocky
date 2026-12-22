@@ -65,6 +65,22 @@ async function openLayout(
   await expect(region(page, "Panel 1")).toBeVisible()
 }
 
+/** Resizes the window and waits until the page has drawn at its new size. */
+async function resizeWindow(
+  page: Page,
+  width: number,
+  height: number,
+): Promise<void> {
+  await page.setViewportSize({ width, height })
+  await page.waitForFunction((now) => innerWidth === now, width)
+  await page.evaluate(
+    () =>
+      new Promise((done) =>
+        requestAnimationFrame(() => requestAnimationFrame(done)),
+      ),
+  )
+}
+
 async function savedLayout(page: Page) {
   return JSON.parse(
     (await readBrowserVault(page, ".rocky/layout.json")) ?? "{}",
@@ -332,7 +348,7 @@ test("every zone stays usable as the window shrinks, and grows back", async ({
     [1000, 600],
     [700, 420],
   ]) {
-    await page.setViewportSize({ width, height })
+    await resizeWindow(page, width, height)
     for (const [index, shown] of (await boxes()).entries()) {
       const at = `${names[index]} at ${width}x${height}`
       expect(shown.width, at).toBeGreaterThanOrEqual(95)
@@ -347,7 +363,7 @@ test("every zone stays usable as the window shrinks, and grows back", async ({
     ).toBeLessThanOrEqual(height)
   }
 
-  await page.setViewportSize({ width: 1280, height: 720 })
+  await resizeWindow(page, 1280, 720)
   const again = await boxes()
   expect(again).toEqual(wide)
 })
@@ -364,7 +380,7 @@ test("a divider follows the pointer in a window too tight for the sizes set", as
     {},
     [note("Alpha.typ")],
   )
-  await page.setViewportSize({ width: 1000, height: 600 })
+  await resizeWindow(page, 1000, 600)
   const left = region(page, "Left sidebar panel")
   const before = (await box(left)).width
   expect(before).toBeLessThan(400)

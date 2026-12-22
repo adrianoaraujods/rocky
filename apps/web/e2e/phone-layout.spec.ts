@@ -145,6 +145,34 @@ test.describe("in a narrow window", () => {
     ).toHaveAttribute("aria-current", "true")
   })
 
+  test("Insert link links from the note on screen", async ({ page }) => {
+    await openVault(page)
+    await page.keyboard.press("Escape")
+    await switcher(page).click()
+    await openTabs(page)
+      .getByRole("button", { name: "Beta", exact: true })
+      .click()
+    await expect(article(page, "Beta")).toBeVisible()
+    await switcher(page).click()
+    await openTabs(page)
+      .getByRole("button", { name: "Alpha", exact: true })
+      .click()
+    await expect(article(page, "Alpha")).toBeVisible()
+
+    await page.getByRole("button", { name: "Insert link" }).click()
+    const picker = page.getByRole("dialog", { name: "Link to a file" })
+    await picker.getByLabel("Filter files").fill("Gamma")
+    await picker.getByRole("button", { name: /Gamma/ }).click()
+    await page
+      .getByRole("dialog", { name: "Link to a heading in Gamma" })
+      .getByRole("button", { name: "Whole note" })
+      .click()
+    await expect
+      .poll(() => readBrowserVault(page, "Alpha.typ"))
+      .toContain('#link("Gamma")')
+    expect(await readBrowserVault(page, "Beta.typ")).toBe("= Beta\n")
+  })
+
   test("with reduced motion a drawer is in its place at once", async ({
     page,
   }) => {

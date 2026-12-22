@@ -92,3 +92,18 @@ test("a vault that already has settings is not offered a profile", async ({
     page.getByRole("dialog", { name: "Choose a profile" }),
   ).toHaveCount(0)
 })
+
+test("a first vault can be set up from the keyboard, or the profile skipped", async ({
+  page,
+}) => {
+  await openFresh(page)
+  const dialog = page.getByRole("dialog", { name: "Choose a profile" })
+  await expect(dialog.getByRole("button", { name: /Writing/ })).toBeFocused()
+  await dialog
+    .getByRole("button", { name: "Skip and keep the defaults" })
+    .click()
+  await expect(dialog).toHaveCount(0)
+  await expect
+    .poll(() => readBrowserVault(page, ".rocky/settings.json"))
+    .not.toBeNull()
+})

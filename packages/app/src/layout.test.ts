@@ -221,6 +221,22 @@ describe("layout state", () => {
     expect(state.main.panels[1].tabs.map((tab) => tab.id)).toEqual(["Plan.typ"])
   })
 
+  it("focuses the main panel a note opens in while a sidebar has the focus", () => {
+    let state = open(initialLayout(), note("A.typ"))
+    state = open(state, note("B.typ"))
+    state = layout(state, {
+      type: "moveTabToEdge",
+      tabId: "B.typ",
+      edge: "right",
+    })
+    expect(state.focusedPanelId).toBe(state.sidebars.right?.panels[0].id)
+
+    state = open(state, note("C.typ"))
+
+    expect(state.focusedPanelId).toBe(state.main.panels[0].id)
+    expect(activeTab(state)).toBe("C.typ")
+  })
+
   it("opening a note beside opens it in a fresh panel next to the focused one", () => {
     let state = open(initialLayout(), note("Home.typ"))
 

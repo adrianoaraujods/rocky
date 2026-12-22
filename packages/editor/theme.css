@@ -148,8 +148,11 @@
   rx: 2px;
 }
 
-.typst-render a.rocky-link:hover rect {
-  fill: color-mix(in srgb, var(--typst-color-accent) 14%, transparent);
+/* A touch screen keeps :hover on the last thing tapped. */
+@media (hover: hover) and (pointer: fine) {
+  .typst-render a.rocky-link:hover rect {
+    fill: color-mix(in srgb, var(--typst-color-accent) 14%, transparent);
+  }
 }
 
 .typst-render a.rocky-link[data-link-state="missing"] rect {
