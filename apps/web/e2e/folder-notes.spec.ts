@@ -111,3 +111,30 @@ test("a child of a plain note turns it into a folder note", async ({
     tree.getByRole("button", { name: "Garden", exact: true }),
   ).toBeVisible()
 })
+
+test("a closed folder opens with its folder note, which the tree marks", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    "Projects/Projects.typ": "= All projects\n",
+    "Projects/Rocky.typ": "= Rocky\n",
+  })
+  await openBrowserVault(page)
+  const tree = sidebar(page)
+  const rocky = tree.getByRole("treeitem", { name: "Rocky", exact: true })
+
+  // The chevron only folds; the name opens the note.
+  await tree.getByRole("button", { name: "Close folder Projects" }).click()
+  await expect(rocky).toHaveCount(0)
+  await expect(page.getByRole("article", { name: "Projects" })).toHaveCount(0)
+
+  await tree.getByRole("button", { name: "Projects", exact: true }).click()
+  await expect(
+    page.getByRole("article", { name: "Projects", exact: true }),
+  ).toBeVisible()
+  await expect(rocky).toBeVisible()
+  await expect(
+    tree.getByRole("treeitem", { name: "Projects", exact: true }),
+  ).toHaveAttribute("aria-selected", "true")
+})

@@ -1,5 +1,11 @@
 import { devices, type Locator, type Page } from "@playwright/test"
 
+import {
+  openBrowserVault,
+  readBrowserVault,
+  seedBrowserVault,
+  sidebar,
+} from "./browser-vault.ts"
 import { expect, test } from "./fixtures.ts"
 
 // Editing on a phone (spec #38, user story 22): a finger on a rendered frame.
@@ -98,4 +104,28 @@ test("the block being edited stays in view when the keyboard opens", async ({
   await page.setViewportSize({ ...viewport, height: viewport.height / 2 })
 
   await expect(open).toBeInViewport()
+})
+
+test("tapping a tree row never hits a button that does not show", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    "Ideas.typ": "= Ideas\n",
+    "Plan.typ": "= Plan\n",
+  })
+  await openBrowserVault(page)
+  const row = sidebar(page).locator('[data-path="Plan.typ"]')
+  const box = await row.boundingBox()
+  if (!box) throw new Error("The row has no box")
+
+  // Where Delete will be: the first tap opens the note and shows the buttons.
+  await page.touchscreen.tap(box.x + box.width - 14, box.y + box.height / 2)
+  await expect(
+    page.getByRole("article", { name: "Plan", exact: true }),
+  ).toBeVisible()
+  expect(await readBrowserVault(page, "Plan.typ")).toBe("= Plan\n")
+
+  await page.touchscreen.tap(box.x + box.width - 14, box.y + box.height / 2)
+  await expect(row).toHaveCount(0)
 })

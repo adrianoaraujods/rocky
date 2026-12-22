@@ -1,0 +1,193 @@
+import type { TreeNode } from "@rocky/client"
+import { describe, expect, it } from "vitest"
+
+import {
+  dragScrollStep,
+  dropFolder,
+  dropVerdict,
+  movedIds,
+  rowShowing,
+  treeMove,
+  treeRows,
+  typeAhead,
+} from "./tree-rows.ts"
+
+const note = (path: string, extra: Partial<TreeNode> = {}): TreeNode => ({
+  name: path.slice(path.lastIndexOf("/") + 1),
+  path,
+  kind: "note",
+  children: [],
+  ...extra,
+})
+const folder = (path: string, children: TreeNode[]): TreeNode => ({
+  ...note(path),
+  kind: "folder",
+  folderNote: `${path}/${path}.typ`,
+  children,
+})
+
+const shared = { clone: true, cloneParent: "Plain.typ" }
+const nodes = [
+  folder("Archive", []),
+  folder("Work", [
+    folder("Work/Clients", [note("Work/Clients/Acme.typ")]),
+    note("Work/Ideas.typ"),
+  ]),
+  note("Plain.typ", { children: [note("Work/Ideas.typ", shared)] }),
+  note("photo.png", { kind: "file" }),
+]
+const rows = (closed: string[] = []) =>
+  treeRows(nodes, {
+    root: "",
+    closed: new Set(closed),
+    visible: (node) => node.kind !== "file",
+  })
+const ids = (closed?: string[]) => rows(closed).map((row) => row.id)
+
+describe("treeRows", () => {
+  it("lists what is visible in order, with clones apart from their home", () => {
+    expect(ids()).toEqual([
+      "Archive",
+      "Work",
+      "Work/Clients",
+      "Work/Clients/Acme.typ",
+      "Work/Ideas.typ",
+      "Plain.typ",
+      "Plain.typ>Work/Ideas.typ",
+    ])
+  })
+
+  it("leaves out what a closed row holds", () => {
+    expect(ids(["Work", "Plain.typ"])).toEqual(["Archive", "Work", "Plain.typ"])
+  })
+
+  it("gives each row its depth and its place among visible siblings", () => {
+    const [archive, , , acme] = rows()
+    expect(archive).toMatchObject({ level: 1, position: 1, siblings: 3 })
+    expect(acme).toMatchObject({ level: 3, position: 1, siblings: 1 })
+    expect(acme.expandable).toBe(false)
+    expect(archive.expandable).toBe(true)
+  })
+
+  it("lists a note's clones in the folder the note is in", () => {
+    expect(rows().at(-1)?.folder).toBe("")
+  })
+})
+
+describe("rowShowing", () => {
+  it("finds a row, a folder by its note, or the closest open folder", () => {
+    expect(rowShowing(rows(), "Work/Ideas.typ")?.id).toBe("Work/Ideas.typ")
+    expect(rowShowing(rows(), "Archive/Archive.typ")?.id).toBe("Archive")
+    expect(rowShowing(rows(["Work"]), "Work/Clients/Acme.typ")?.id).toBe("Work")
+    expect(rowShowing(rows(), "Gone.typ")).toBeUndefined()
+  })
+})
+
+const move = (id: string, key: string, closed?: string[]) =>
+  treeMove(rows(closed), id, key)
+
+describe("treeMove", () => {
+  it("moves up, down and to the ends, stopping there", () => {
+    expect(move("Work", "ArrowDown")).toEqual({
+      type: "focus",
+      id: "Work/Clients",
+    })
+    expect(move("Work", "ArrowUp")).toEqual({ type: "focus", id: "Archive" })
+    expect(move("Archive", "ArrowUp")).toBeUndefined()
+    expect(move("Work", "Home")).toEqual({ type: "focus", id: "Archive" })
+    expect(move("Work", "End")).toEqual({
+      type: "focus",
+      id: "Plain.typ>Work/Ideas.typ",
+    })
+  })
+
+  it("opens with Right, then goes to the first child", () => {
+    expect(move("Work", "ArrowRight", ["Work"])).toEqual({
+      type: "open",
+      id: "Work",
+    })
+    expect(move("Work", "ArrowRight")).toEqual({
+      type: "focus",
+      id: "Work/Clients",
+    })
+    expect(move("Archive", "ArrowRight")).toBeUndefined()
+    expect(move("Work/Ideas.typ", "ArrowRight")).toBeUndefined()
+  })
+
+  it("closes with Left, then goes to the parent", () => {
+    expect(move("Work/Clients", "ArrowLeft")).toEqual({
+      type: "close",
+      id: "Work/Clients",
+    })
+    expect(move("Work/Clients", "ArrowLeft", ["Work/Clients"])).toEqual({
+      type: "focus",
+      id: "Work",
+    })
+    expect(move("Work/Ideas.typ", "ArrowLeft")).toEqual({
+      type: "focus",
+      id: "Work",
+    })
+  })
+})
+
+describe("typeAhead", () => {
+  it("moves on for one letter and wraps around", () => {
+    expect(typeAhead(rows(), "Archive", "a")?.id).toBe("Work/Clients/Acme.typ")
+    expect(typeAhead(rows(), "Work/Clients/Acme.typ", "aa")?.id).toBe("Archive")
+  })
+
+  it("narrows down as more letters come", () => {
+    expect(typeAhead(rows(), "Archive", "arc")?.id).toBe("Archive")
+    expect(typeAhead(rows(), "Archive", "pl")?.id).toBe("Plain.typ")
+    expect(typeAhead(rows(), "Archive", "zz")).toBeUndefined()
+  })
+})
+
+describe("dropping", () => {
+  it("refuses the entry itself, what it holds and the folder it is in", () => {
+    expect(dropVerdict("Work", "Work")).toBe("itself")
+    expect(dropVerdict("Work", "Work/Clients")).toBe("itself")
+    expect(dropVerdict("Work/Ideas.typ", "Work")).toBe("current")
+    expect(dropVerdict("Plain.typ", "")).toBe("current")
+  })
+
+  it("allows any other folder, also one whose name starts the same", () => {
+    expect(dropVerdict("Work", "Workshop")).toBe("move")
+    expect(dropVerdict("Work/Ideas.typ", "")).toBe("move")
+    expect(dropVerdict("Work/Ideas.typ", "Work/Clients")).toBe("move")
+  })
+
+  it("goes to the folder under the pointer, or the one a file is in", () => {
+    const folders = Object.fromEntries(
+      rows().map((row) => [row.id, dropFolder(row)]),
+    )
+    expect(folders["Work/Clients"]).toBe("Work/Clients")
+    expect(folders["Work/Clients/Acme.typ"]).toBe("Work/Clients")
+    expect(folders["Plain.typ"]).toBe("")
+  })
+})
+
+describe("dragScrollStep", () => {
+  it("scrolls only near the ends, faster closer to them", () => {
+    expect(dragScrollStep(200, 0, 400)).toBe(0)
+    expect(dragScrollStep(30, 0, 400)).toBeLessThan(0)
+    expect(dragScrollStep(2, 0, 400)).toBeLessThan(dragScrollStep(30, 0, 400))
+    expect(dragScrollStep(398, 0, 400)).toBeGreaterThan(0)
+  })
+
+  it("keeps a middle that does not scroll in a short list", () => {
+    expect(dragScrollStep(30, 0, 60)).toBe(0)
+    expect(dragScrollStep(0, 0, 0)).toBe(0)
+  })
+})
+
+describe("movedIds", () => {
+  it("keeps folders closed through a rename or move", () => {
+    const closed = new Set(["Work", "Work/Clients", "Workshop"])
+    expect([...movedIds(closed, "Work", "Jobs")]).toEqual([
+      "Jobs",
+      "Jobs/Clients",
+      "Workshop",
+    ])
+  })
+})

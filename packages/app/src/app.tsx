@@ -124,6 +124,7 @@ import type { TerminalController } from "./terminal-controller.ts"
 import { WebPageTab } from "./web-page-tab.tsx"
 import { type VaultFileReader } from "./vault-files.ts"
 import { useMediaQuery } from "./use-media-query.ts"
+import { useOpenPath } from "./use-open-path.ts"
 import { useTabDrag } from "./use-tab-drag.ts"
 import { ZoneView } from "./zone-view.tsx"
 import { type OpenedNote, VaultSidebar } from "./vault-sidebar.tsx"
@@ -226,6 +227,18 @@ function scrollToHeading(view: EditorView, offset: number) {
   view.focus()
 }
 
+/**
+ * Whether the user is typing somewhere: another name in the file tree, say.
+ * A field whose name is already being applied (`aria-busy`) is done with.
+ */
+function typingElsewhere(): boolean {
+  return (
+    document.activeElement?.matches(
+      'input:not([aria-busy="true"]), textarea, [contenteditable="true"]',
+    ) ?? false
+  )
+}
+
 /** How long a layout change waits for another before it is written. */
 const LAYOUT_SAVE_DELAY_MS = 300
 
@@ -319,6 +332,10 @@ export function App({
   const [openVaultRef, setOpenVaultRef] = useState<VaultRef>()
   const [vaultOpening, setVaultOpening] = useState(false)
   const vaultOpeningRef = useRef(false)
+  // Kept here, not in the file tree: restoring a layout mounts the tree anew,
+  // and the offer must be known before the vault shows, not asked for again
+  // once it is in use.
+  const [offerProfile, setOfferProfile] = useState(false)
   const [snippets, setSnippets] = useState<Snippet[]>([])
   const narrow = useMediaQuery("(max-width: 640px)")
   const [drawerEdge, setDrawerEdge] = useState<SidebarEdge>()
@@ -683,6 +700,7 @@ export function App({
     (tab) => tab.id === focusedPanel.activeTabId,
   )
   const focusedPath = (focusedTab ? notePathOf(focusedTab) : undefined) ?? ""
+  const openFilePath = useOpenPath(layoutState)
   // The note "Open note as source" would show raw: the focused panel's note,
   // not the built-in sample, which is no file in the vault.
   const sourceTarget: OpenedPluginFile | undefined =
@@ -817,6 +835,9 @@ export function App({
   const pendingHeading = useRef<{ path: string; offset: number } | undefined>(
     undefined,
   )
+  // A note just made in the file tree, whose editor takes the focus once it
+  // is there.
+  const createdNote = useRef<string>(undefined)
   const reportView = useCallback((view: EditorView | null, path: string) => {
     focusedView.current = view
     if (view) {
@@ -825,6 +846,10 @@ export function App({
       if (heading?.path === path) {
         scrollToHeading(view, heading.offset)
         pendingHeading.current = undefined
+      }
+      if (createdNote.current === path) {
+        createdNote.current = undefined
+        if (!typingElsewhere()) view.focus()
       }
     } else views.current.delete(path)
   }, [])
@@ -1771,12 +1796,15 @@ export function App({
                   }
                 : undefined
             }
+            offerProfile={tab.content.permanent && offerProfile}
+            onOfferProfile={tab.content.permanent ? setOfferProfile : undefined}
             onVaultOpen={async (ref, vaultSettings) => {
               if (tab.content.type === "tool" && tab.content.permanent) {
                 await restoreVaultLayout(ref, vaultSettings)
               }
               setOpenVaultRef(ref)
             }}
+            activePath={openFilePath}
             root={tab.content.root ?? ""}
             onRootChange={(root) =>
               dispatch({ type: "setToolRoot", tabId: tab.id, root })
@@ -1785,6 +1813,9 @@ export function App({
             pickVaultLabel={pickVaultLabel}
             offerBrowserVault={offerBrowserVault}
             onOpenNote={open}
+            onNoteCreated={(path) => {
+              createdNote.current = path
+            }}
             onOpenInternetShortcut={openShortcut}
             onOpenPluginFile={(file, pluginId, documentType) =>
               void openPluginFile(file, pluginId, documentType)

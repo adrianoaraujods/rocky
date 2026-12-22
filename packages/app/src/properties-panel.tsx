@@ -1,5 +1,6 @@
 import type { NoteProperties, Property, PropertyValue } from "@rocky/client"
 import { Button } from "@rocky/ui/components/button"
+import { Input } from "@rocky/ui/components/input"
 import { PlusIcon, XIcon } from "lucide-react"
 import {
   type FormEvent,
@@ -21,8 +22,8 @@ const LISTS: ReadonlySet<string> = new Set([
 
 // A field reads as text until it is pointed at or edited. Its border is only
 // ever recoloured, so nothing moves when it is.
-const INPUT =
-  "h-8 w-full min-w-0 truncate rounded-md border border-transparent bg-transparent px-2 text-sm outline-none not-read-only:hover:border-input focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 pointer-coarse:not-read-only:border-input"
+const FIELD =
+  "truncate border-transparent bg-transparent not-read-only:hover:border-input focus-visible:ring-2 pointer-coarse:not-read-only:border-input"
 
 // The name over the value in a narrow panel, beside it otherwise.
 const ROW = "group/row grid grid-cols-1 items-start gap-x-2 @xs:grid-cols-4"
@@ -250,14 +251,14 @@ function PropertyField({
   return (
     <dd className="min-w-0 @xs:col-span-3">
       <div className="flex items-center gap-1">
-        <input
+        <Input
           aria-label={name}
           aria-invalid={error ? true : undefined}
           aria-describedby={error ? errorId : undefined}
           title={nested ? "Edit this property in source view" : shown}
           value={shown}
           readOnly={readOnly || nested}
-          className={INPUT}
+          className={FIELD}
           onChange={(event) => setDraft(event.currentTarget.value)}
           onBlur={() => commit(false)}
           onKeyDown={(event: KeyboardEvent<HTMLInputElement>) => {
@@ -332,14 +333,14 @@ function NewProperty({
   return (
     <form className={ROW} onSubmit={submit}>
       <div className="min-w-0">
-        <input
+        <Input
           ref={nameField}
           aria-label="New property name"
           aria-invalid={error ? true : undefined}
           aria-describedby={error ? errorId : undefined}
           placeholder="Add property"
           value={name}
-          className={INPUT}
+          className={FIELD}
           onChange={(event) => {
             setName(event.currentTarget.value)
             setError(undefined)
@@ -348,11 +349,11 @@ function NewProperty({
         {error && <FieldError id={errorId}>{error}</FieldError>}
       </div>
       <div className="flex items-center gap-1 @xs:col-span-3">
-        <input
+        <Input
           aria-label="New property value"
           placeholder="Value"
           value={value}
-          className={INPUT}
+          className={FIELD}
           onChange={(event) => setValue(event.currentTarget.value)}
         />
         <Button

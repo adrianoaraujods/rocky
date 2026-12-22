@@ -2,6 +2,7 @@
 // context. Picking a result opens the note through the app's normal navigation.
 
 import type { Client, SearchResult } from "@rocky/client"
+import { Input } from "@rocky/ui/components/input"
 import { SearchIcon } from "lucide-react"
 import { Fragment, useEffect, useRef, useState } from "react"
 
@@ -110,7 +111,7 @@ export function SearchPanel({
               aria-hidden
               className="text-muted-foreground pointer-events-none absolute inset-y-0 left-2 my-auto size-3.5"
             />
-            <input
+            <Input
               type="search"
               data-tool-input=""
               aria-label="Search notes"
@@ -132,7 +133,7 @@ export function SearchPanel({
                   onOpen(view.results[0].path)
                 else if (busy) openFirst.current = trimmed
               }}
-              className="border-input bg-background focus-visible:border-ring focus-visible:ring-ring/50 h-7 w-full rounded-md border pr-2 pl-7 outline-none focus-visible:ring-2"
+              className="h-7 pr-2 pl-7 focus-visible:ring-2"
             />
           </span>
           {trimmed && (

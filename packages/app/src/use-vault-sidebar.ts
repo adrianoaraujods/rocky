@@ -5,7 +5,7 @@ import {
   type WorkspaceSettings,
   vaultName,
 } from "@rocky/client"
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useState } from "react"
 
 import { isInternetShortcut } from "./internet-shortcut.ts"
 import {
@@ -14,6 +14,7 @@ import {
   type PluginManifest,
   pluginEnabled,
 } from "./plugins.ts"
+import { movedIds } from "./tree-rows.ts"
 import { applyProfile, type Profile } from "./profiles.ts"
 import sampleNote from "./sample-note.typ?raw"
 import type { VaultSidebarProps } from "./vault-sidebar.tsx"
@@ -48,8 +49,9 @@ export type Draft =
   /** A note in `folder`; of `documentType`, or the vault's default (issue #98). */
   | { action: "note"; folder: string; documentType?: NoteType }
   /** A child note under a note (ADR-0025). */
-  | { action: "child"; parent: string }
-  | { action: "rename"; node: TreeNode }
+  | { action: "child"; parent: string; row: string }
+  /** `row` is the tree row it opens at: a clone shares its path with its home. */
+  | { action: "rename"; node: TreeNode; row: string }
 
 /** A rename or move whose links would break (issue #67): the rewrites were
  * fetched before the operation and are previewed in a dialog, which waits
@@ -67,10 +69,12 @@ type PendingRewrite = {
 export function useVaultSidebar({
   client,
   initialVault,
-  permanent,
   onVaultOpen,
   onVaultOpening,
+  offerProfile: offered,
+  onOfferProfile,
   onOpenNote,
+  onNoteCreated,
   onOpenInternetShortcut,
   onOpenPluginFile,
   onBeforeRename,
@@ -81,9 +85,9 @@ export function useVaultSidebar({
   onTrashed,
   actionsRef,
   onSettingsChanged,
+  root = "",
   plugins = BUILT_IN_PLUGINS,
 }: VaultSidebarProps) {
-  const openedHere = useRef(false)
   const [vault, setVault] = useState<
     { ref: VaultRef; tree: TreeNode } | undefined
   >(() =>
@@ -95,17 +99,57 @@ export function useVaultSidebar({
       : undefined,
   )
   const [vaultSettings, setVaultSettings] = useState<WorkspaceSettings>()
+  // A joined vault's tree is still to be read.
+  const [treeState, setTreeState] = useState<"loading" | "ready" | "failed">(
+    initialVault ? "loading" : "ready",
+  )
   const [error, setError] = useState<string>()
-  const [draft, setDraft] = useState<Draft>()
+  const [draft, setOpenDraft] = useState<Draft>()
+  // The rows the user closed; the rest of the tree is open.
+  const [closed, setClosed] = useState<ReadonlySet<string>>(new Set())
+  // The entry the tree goes to after it was made, renamed or moved.
+  const [target, setTarget] = useState<{ path: string }>()
   const [showTrash, setShowTrash] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
   // A vault opened without saved settings offers a profile (issue #106).
-  const [offerProfile, setOfferProfile] = useState(false)
-  // Drag-and-drop in the tree: the path picked up and the folder it hovers.
-  const [dragging, setDragging] = useState<string>()
-  const [dropTarget, setDropTarget] = useState<string>()
+  const [ownOffer, setOwnOffer] = useState(false)
+  const offerProfile = offered ?? ownOffer
+  const setOfferProfile = useCallback(
+    (offer: boolean) => {
+      setOwnOffer(offer)
+      onOfferProfile?.(offer)
+    },
+    [onOfferProfile],
+  )
   // A rename or move waiting on the link-rewrite preview dialog (issue #67).
   const [pending, setPending] = useState<PendingRewrite>()
+
+  /** Opens or closes a row of the tree. */
+  const toggleRow = useCallback((id: string, open: boolean) => {
+    setClosed((current) => {
+      if (current.has(id) !== open) return current
+      const next = new Set(current)
+      if (open) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }, [])
+
+  /** Opens a name field, and the row it is in; undefined closes it. */
+  const setDraft = useCallback(
+    (next: Draft | undefined) => {
+      setOpenDraft(next)
+      if (next?.action === "child") toggleRow(next.row, true)
+      else if (next && next.action !== "rename") toggleRow(next.folder, true)
+    },
+    [toggleRow],
+  )
+
+  /** Keeps folders closed, and goes to the entry, after a rename or move. */
+  const entryMoved = useCallback((from: string, to: string) => {
+    if (to !== from) setClosed((current) => movedIds(current, from, to))
+    setTarget({ path: to })
+  }, [])
 
   /** Closes the open vault, back to the vault picker. */
   const closeVault = useCallback(async () => {
@@ -117,6 +161,7 @@ export function useVaultSidebar({
       setVault(undefined)
       setVaultSettings(undefined)
       setDraft(undefined)
+      setClosed(new Set())
       setShowTrash(false)
       setError(undefined)
       setShowSettings(false)
@@ -124,7 +169,7 @@ export function useVaultSidebar({
     } finally {
       onVaultOpening?.(false)
     }
-  }, [onOpenNote, onVaultOpening])
+  }, [onOpenNote, onVaultOpening, setDraft, setOfferProfile])
 
   /** Saves the browser vault as a zip, downloaded like any browser download. */
   const exportVault = useCallback(
@@ -155,7 +200,14 @@ export function useVaultSidebar({
   const refreshTree = useCallback(async () => {
     const tree = await client.tree()
     setVault((open) => open && { ...open, tree })
+    setTreeState("ready")
   }, [client])
+
+  /** Reads the tree again after it could not be read. */
+  const retryTree = useCallback(() => {
+    setTreeState("loading")
+    refreshTree().catch(() => setTreeState("failed"))
+  }, [refreshTree])
 
   // Hands the actions to whoever asked for them while a vault is open.
   useEffect(() => {
@@ -164,7 +216,7 @@ export function useVaultSidebar({
       ? {
           newNote: (documentType) => {
             if (!documentType) {
-              setDraft({ action: "note", folder: "" })
+              setDraft({ action: "note", folder: root })
               return
             }
             // A type whose plugin is off cannot be created.
@@ -173,9 +225,9 @@ export function useVaultSidebar({
               vaultSettings?.enabledPlugins,
             ).find((candidate) => candidate.id === documentType)
             if (type)
-              setDraft({ action: "note", folder: "", documentType: type })
+              setDraft({ action: "note", folder: root, documentType: type })
           },
-          newFolder: () => setDraft({ action: "folder", folder: "" }),
+          newFolder: () => setDraft({ action: "folder", folder: root }),
           refreshTree,
           showSettings: () => setShowSettings(true),
           showTrash: () => setShowTrash(true),
@@ -196,6 +248,8 @@ export function useVaultSidebar({
     exportVault,
     refreshTree,
     plugins,
+    root,
+    setDraft,
     vaultSettings?.enabledPlugins,
   ])
 
@@ -207,10 +261,12 @@ export function useVaultSidebar({
     let current = true
     void client.tree().then(
       (tree) => {
-        if (current) setVault((open) => open && { ...open, tree })
+        if (!current) return
+        setVault((open) => open && { ...open, tree })
+        setTreeState("ready")
       },
       () => {
-        // The permanent instance reports tree errors; this one stays empty.
+        if (current) setTreeState("failed")
       },
     )
     void client.readSettings().then(
@@ -221,18 +277,10 @@ export function useVaultSidebar({
         // As in the permanent tree, a settings read failure is non-fatal.
       },
     )
-    if (permanent && !openedHere.current) {
-      void client.hasSettings().then(
-        (hasSettings) => {
-          if (current && !hasSettings) setOfferProfile(true)
-        },
-        () => {},
-      )
-    }
     return () => {
       current = false
     }
-  }, [client, initialVault, permanent])
+  }, [client, initialVault])
 
   // The watcher's sweep (issue #60): when the vault's storage changes
   // outside Rocky, re-read the tree so added, changed and deleted entries
@@ -248,8 +296,9 @@ export function useVaultSidebar({
     const action = pending
     setPending(undefined)
     if (!action) return
+    let landed: string | undefined
     try {
-      await action.run()
+      landed = await action.run()
       if (updateLinks) await client.applyLinkRewrites(action.rewrites)
       setError(undefined)
     } catch (cause) {
@@ -258,6 +307,7 @@ export function useVaultSidebar({
       )
     }
     await refreshTree()
+    if (landed !== undefined) entryMoved(action.from, landed)
   }
 
   /** Removes a clone position, or sends a home note, file or folder to trash. */
@@ -286,8 +336,7 @@ export function useVaultSidebar({
 
   /** Moves the entry at `path` into `folder` ("" for the vault root). */
   async function moveNode(path: string, folder: string) {
-    setDragging(undefined)
-    setDropTarget(undefined)
+    let landed: string | undefined
     try {
       await onBeforeMove?.()
       // Issue #67: preview the link rewrites the move would make. When
@@ -306,18 +355,18 @@ export function useVaultSidebar({
         })
         return
       }
-      const to = await client.moveTo(path, folder)
-      if (to !== path) onMoved?.(path, to)
+      landed = await client.moveTo(path, folder)
+      if (landed !== path) onMoved?.(path, landed)
       setError(undefined)
     } catch (cause) {
       const name = path.slice(path.lastIndexOf("/") + 1)
       setError(`${name} could not be moved: ${String(cause)}`)
     }
     await refreshTree()
+    if (landed !== undefined) entryMoved(path, landed)
   }
 
   async function openVault(ref: VaultRef) {
-    openedHere.current = true
     onVaultOpening?.(true)
     try {
       await client.openVault(ref)
@@ -342,6 +391,7 @@ export function useVaultSidebar({
       const fresh = !(await client.hasSettings().catch(() => true))
       await onVaultOpen?.(ref, settings)
       setVault({ ref, tree: opened })
+      setTreeState("ready")
       setOfferProfile(fresh)
       setError(undefined)
     } catch (cause) {
@@ -438,34 +488,39 @@ export function useVaultSidebar({
   }
 
   /** Applies the name typed for `draft`; throws when it is refused. */
-  async function submit(target: Draft, name: string) {
-    switch (target.action) {
+  async function submit(asked: Draft, name: string) {
+    let made: { from?: string; to: string } | undefined
+    switch (asked.action) {
       case "note": {
         const path = await client.createNote(
-          target.folder,
+          asked.folder,
           name,
-          target.documentType?.id,
+          asked.documentType?.id,
         )
+        onNoteCreated?.(path)
         if (!openInPlugin(path)) onOpenNote({ path, name, text: "" })
+        made = { to: path }
         break
       }
       case "folder":
-        await client.createFolder(target.folder, name)
+        made = { to: await client.createFolder(asked.folder, name) }
         break
       case "child": {
         // The parent may move (`X.typ` to `X/X.typ`): save its edits first.
         await onBeforeRename?.()
         const { path, parent } = await client.createChildNote(
-          target.parent,
+          asked.parent,
           name,
         )
-        if (parent !== target.parent) onRenamed?.(target.parent, parent)
+        if (parent !== asked.parent) onRenamed?.(asked.parent, parent)
+        onNoteCreated?.(path)
         if (!openInPlugin(path)) onOpenNote({ path, name, text: "" })
+        made = { to: path }
         break
       }
       case "rename": {
         await onBeforeRename?.()
-        const from = target.node.path
+        const from = asked.node.path
         // Issue #67: preview the link rewrites the rename would make. When
         // there are some, the dialog waits for the user's choice; closing it
         // aborts the rename.
@@ -484,11 +539,18 @@ export function useVaultSidebar({
         }
         const to = await client.rename(from, name)
         if (to !== from) onRenamed?.(from, to)
+        made = { from, to }
         break
       }
     }
-    setDraft(undefined)
-    await refreshTree()
+    // The field stays until the tree has the new name, so the old one never
+    // shows again in between.
+    try {
+      if (made) await refreshTree()
+    } finally {
+      setDraft(undefined)
+    }
+    if (made) entryMoved(made.from ?? made.to, made.to)
   }
 
   return {
@@ -504,10 +566,11 @@ export function useVaultSidebar({
     setShowSettings,
     offerProfile,
     chooseProfile,
-    dragging,
-    setDragging,
-    dropTarget,
-    setDropTarget,
+    treeState,
+    retryTree,
+    closed,
+    toggleRow,
+    target,
     pending,
     setPending,
     closeVault,

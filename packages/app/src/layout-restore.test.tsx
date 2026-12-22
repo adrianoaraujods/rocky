@@ -207,6 +207,31 @@ function tabNames(container: HTMLElement): string[] {
     .map((tab) => tab.textContent)
 }
 
+/** Makes "Fresh" while the engine is not ready, so its editor waits. */
+async function makeNote() {
+  const user = userEvent.setup()
+  const [client] = fakeClient()
+  client.createNote = async (_folder, name) => {
+    await client.writeNote(`${name}.typ`, "")
+    return `${name}.typ`
+  }
+  const waiting: (() => void)[] = []
+  const engine = fakeEngine()
+  engine.configure = () => new Promise((resolve) => waiting.push(resolve))
+  render(<App client={client} engine={engine} pickVault={picks()} />)
+  await user.click(screen.getByRole("button", { name: "Open folder…" }))
+  await user.click(await screen.findByRole("button", { name: "New note" }))
+  await user.type(
+    screen.getByRole("textbox", { name: "Note name" }),
+    "Fresh{Enter}",
+  )
+  await screen.findByRole("treeitem", { name: "Fresh" })
+  return {
+    user,
+    showEditor: () => act(async () => waiting.forEach((ready) => ready())),
+  }
+}
+
 describe("restoring the layout per vault", () => {
   it("offers a profile when restoring moves the permanent file tree", async () => {
     const user = userEvent.setup()
@@ -230,6 +255,61 @@ describe("restoring the layout per vault", () => {
     expect(
       await screen.findByRole("dialog", { name: "Choose a profile" }),
     ).toBeTruthy()
+  })
+
+  it("offers the profile by the time the vault can be used, never later over the user's work", async () => {
+    const user = userEvent.setup()
+    const [client] = fakeClient(serializeLayout(leftBehind()))
+    // The first answer comes while the vault opens; any later one is slow.
+    let asked = 0
+    let answerLate: (() => void) | undefined
+    client.hasSettings = () => {
+      asked += 1
+      if (asked === 1) return Promise.resolve(false)
+      return new Promise((resolve) => {
+        answerLate = () => resolve(false)
+      })
+    }
+    render(<App client={client} engine={fakeEngine()} pickVault={picks()} />)
+
+    await user.click(screen.getByRole("button", { name: "Open folder…" }))
+    // Everything but the dialog is hidden from the accessibility tree by it.
+    await screen.findByText("Notes")
+    await vi.waitFor(() =>
+      expect(screen.queryByText("Opening vault…")).toBeNull(),
+    )
+    const dialog = screen.getByRole("dialog", { name: "Choose a profile" })
+    await user.click(
+      within(dialog).getByRole("button", { name: "Close Choose a profile" }),
+    )
+    await act(async () => answerLate?.())
+    await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+  })
+
+  describe("a note made in the file tree", () => {
+    it("is ready to be written in", async () => {
+      const { showEditor } = await makeNote()
+      await showEditor()
+      await vi.waitFor(() =>
+        expect(
+          document.activeElement
+            ?.closest("article")
+            ?.getAttribute("aria-label"),
+        ).toBe("Fresh"),
+      )
+    })
+
+    it("does not take the focus from a name being typed", async () => {
+      const { user, showEditor } = await makeNote()
+      await user.click(screen.getByRole("button", { name: "Rename Fresh" }))
+      const field = screen.getByRole("textbox", { name: "New name for Fresh" })
+      await user.type(field, "er")
+      await showEditor()
+      await vi.waitFor(() =>
+        expect(document.querySelector(".cm-content")).not.toBeNull(),
+      )
+      expect(document.activeElement).toBe(field)
+    })
   })
 
   it("keeps the workspace unavailable until a delayed layout is restored", async () => {

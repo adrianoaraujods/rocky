@@ -104,3 +104,106 @@ test("a folder dragged onto a folder moves the pair, folder note and all", async
     note.getByRole("textbox", { name: "Projects source" }),
   ).toContainText("All projects")
 })
+
+/** Holds the dragged row over the middle of the row at `path`. */
+async function dragOver(page: Page, path: string) {
+  const box = await row(page, path).boundingBox()
+  if (!box) throw new Error(`${path} has no box`)
+  // The browser reports a drag's place on the move after it.
+  await page.mouse.move(box.x + 60, box.y + box.height / 2, { steps: 4 })
+  await page.mouse.move(box.x + 62, box.y + box.height / 2)
+}
+
+async function pickUp(page: Page, path: string) {
+  await row(page, path).hover()
+  await page.mouse.down()
+}
+
+test("a drag names its destination, refuses what moves nothing, and Escape cancels", async ({
+  page,
+  browserName,
+}) => {
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    "Shelf/Old.typ": "= Old\n",
+    "Work/Clients/Acme.typ": "= Acme\n",
+    "Work/Ideas.typ": "= Ideas\n",
+  })
+  await openBrowserVault(page)
+  const hint = sidebar(page).getByRole("status")
+
+  await pickUp(page, "Work")
+  await dragOver(page, "Work/Clients")
+  await expect(hint).toHaveText("Work can't go inside itself")
+  await page.mouse.up()
+  await expect(hint).toHaveCount(0)
+
+  // A file stands for the folder it is in.
+  await pickUp(page, "Work/Ideas.typ")
+  await dragOver(page, "Work/Clients")
+  await expect(hint).toHaveText("Move Ideas to Clients")
+  await dragOver(page, "Shelf/Old.typ")
+  await expect(hint).toHaveText("Move Ideas to Shelf")
+  // Playwright passes Escape on to a drag only in Chromium.
+  if (browserName === "chromium") {
+    await page.keyboard.press("Escape")
+    await expect(hint).toHaveCount(0)
+    await page.mouse.up()
+    await expect(row(page, "Work/Ideas.typ")).toBeVisible()
+    await pickUp(page, "Work/Ideas.typ")
+    await dragOver(page, "Shelf/Old.typ")
+  }
+  await page.mouse.up()
+  await expect(row(page, "Shelf/Ideas.typ")).toBeVisible()
+  expect(await readBrowserVault(page, "Shelf/Ideas.typ")).toBe("= Ideas\n")
+  expect(await readBrowserVault(page, "Work/Clients/Acme.typ")).toBe("= Acme\n")
+})
+
+test("a closed folder opens under a resting drag", async ({ page }) => {
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    "Welcome.typ": "= Welcome\n",
+    "Work/Clients/Acme.typ": "= Acme\n",
+  })
+  await openBrowserVault(page)
+  await sidebar(page).getByRole("button", { name: "Close folder Work" }).click()
+  await expect(row(page, "Work/Clients")).toHaveCount(0)
+
+  await pickUp(page, "Welcome.typ")
+  await dragOver(page, "Work")
+  await expect(row(page, "Work/Clients")).toBeVisible()
+  await dragOver(page, "Work/Clients")
+  await page.mouse.up()
+
+  await expect
+    .poll(() => readBrowserVault(page, "Work/Clients/Welcome.typ"))
+    .toBe("= Welcome\n")
+})
+
+test("a drag near the bottom scrolls to the folders below", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1000, height: 500 })
+  await page.goto("/")
+  const folders = Array.from({ length: 40 }, (_, at) => `Folder ${at + 10}`)
+  await seedBrowserVault(
+    page,
+    Object.fromEntries(folders.map((name) => [`${name}/${name}.typ`, name])),
+  )
+  await openBrowserVault(page)
+  const last = row(page, "Folder 49")
+  await expect(last).not.toBeInViewport()
+
+  await pickUp(page, "Folder 10")
+  const box = await row(page, "Folder 10").boundingBox()
+  if (!box) throw new Error("Folder 10 has no box")
+  await page.mouse.move(box.x + 60, 480, { steps: 4 })
+  await page.mouse.move(box.x + 62, 492)
+  await expect(last).toBeInViewport({ ratio: 1, timeout: 15_000 })
+  await dragOver(page, "Folder 49")
+  await page.mouse.up()
+
+  await expect
+    .poll(() => readBrowserVault(page, "Folder 49/Folder 10/Folder 10.typ"))
+    .toBe("Folder 10")
+})

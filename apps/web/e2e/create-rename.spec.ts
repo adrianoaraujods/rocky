@@ -119,3 +119,122 @@ test("create notes and folders, and rename them, within the note-name rules", as
     "Typed before the rename.",
   )
 })
+
+test("the tree works from the keyboard, and focus stays with the entry", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    "Archive/Old.typ": "= Old\n",
+    "Work/Ideas.typ": "= Ideas\n",
+    "Work/Shared.typ": "/*---\nparents:\n  - /Archive\n---*/\n= Shared\n",
+  })
+  await openBrowserVault(page)
+  const tree = sidebar(page)
+  const item = (name: string) =>
+    tree.getByRole("treeitem", { name, exact: true })
+
+  // Arrows fold and move; what is folded away is gone.
+  await item("Archive").focus()
+  await page.keyboard.press("ArrowLeft")
+  await expect(item("Old")).toHaveCount(0)
+  await page.keyboard.press("ArrowDown")
+  await expect(item("Work")).toBeFocused()
+  await page.keyboard.press("ArrowRight")
+  await expect(item("Ideas")).toBeFocused()
+
+  await page.keyboard.press("Enter")
+  await expect(
+    page.getByRole("article", { name: "Ideas", exact: true }),
+  ).toBeVisible()
+  await expect(item("Ideas")).toHaveAttribute("aria-selected", "true")
+
+  // Escape restores the name, and the focus.
+  await page.keyboard.press("F2")
+  const field = tree.getByRole("textbox", { name: "New name for Ideas" })
+  await expect(field).toBeFocused()
+  await page.keyboard.type("Nope")
+  await page.keyboard.press("Escape")
+  await expect(item("Ideas")).toBeFocused()
+
+  await page.keyboard.press("F2")
+  await page.keyboard.type("Thoughts")
+  await page.keyboard.press("Enter")
+  await expect(item("Thoughts")).toBeFocused()
+  expect(await readBrowserVault(page, "Work/Thoughts.typ")).toBe("= Ideas\n")
+
+  // A note with a clone opens one field, on the row it was asked from.
+  await item("Archive").focus()
+  await page.keyboard.press("ArrowRight")
+  await expect(item("Shared, clone")).toBeVisible()
+  await item("Shared").focus()
+  await page.keyboard.press("F2")
+  await enterName(page, "New name for Shared", "Common")
+  await expect(item("Common")).toBeFocused()
+
+  await page.keyboard.press("Delete")
+  await expect(item("Common")).toHaveCount(0)
+  await expect(
+    tree.getByRole("treeitem").and(page.locator(":focus")),
+  ).toHaveCount(1)
+  expect(await readBrowserVault(page, "Work/Common.typ")).toBeNull()
+})
+
+test("showing a row's actions moves nothing, and a cut name is readable", async ({
+  page,
+}) => {
+  const long = "A client name that never fits in the width of a sidebar"
+  await page.goto("/")
+  await seedBrowserVault(page, { [`Work/${long}.typ`]: "= A\n" })
+  await openBrowserVault(page)
+  const tree = sidebar(page)
+  const name = tree.getByText(long, { exact: true })
+  const row = tree.locator(`[data-path="Work/${long}.typ"]`)
+  await expect(tree.getByTitle(`Work/${long}.typ`)).toBeVisible()
+  const before = {
+    name: await name.boundingBox(),
+    row: await row.boundingBox(),
+  }
+
+  await row.hover()
+
+  const remove = tree.getByRole("button", { name: `Delete ${long}` })
+  const after = { name: await name.boundingBox(), row: await row.boundingBox() }
+  const button = await remove.boundingBox()
+  expect(after.row).toEqual(before.row)
+  expect(after.name?.x).toBe(before.name?.x)
+  // The name gives way to the buttons instead of running under them.
+  const actions = await tree
+    .getByRole("button", { name: `New note in ${long}` })
+    .boundingBox()
+  if (!after.name || !actions || !button) throw new Error("No boxes")
+  expect(after.name.x + after.name.width).toBeLessThanOrEqual(actions.x)
+  expect(button.width).toBeGreaterThanOrEqual(24)
+})
+
+test("a new note is ready to be written in, Typst or Markdown", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    "Ideas.typ": "= Ideas\n",
+    ".rocky/settings.json": JSON.stringify({ enabledPlugins: ["markdown"] }),
+  })
+  await openBrowserVault(page)
+  for (const [button, name, file] of [
+    ["New Typst note", "Fresh", "Fresh.typ"],
+    ["New Markdown note", "Plain", "Plain.md"],
+  ]) {
+    await sidebar(page)
+      .getByRole("button", { name: button, exact: true })
+      .click()
+    await enterName(page, "Note name", name)
+    await expect(page.locator(".cm-content:focus")).toBeVisible({
+      timeout: 60_000,
+    })
+    await page.keyboard.type("Written at once")
+    await expect
+      .poll(() => readBrowserVault(page, file))
+      .toContain("Written at once")
+  }
+})
