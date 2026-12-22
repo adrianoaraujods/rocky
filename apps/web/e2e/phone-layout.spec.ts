@@ -346,7 +346,9 @@ test.describe("with a finger", () => {
     await page.keyboard.press("Escape")
     const alpha = article(page, "Alpha")
     await rendered(page)
-    const top = async () => (await alpha.boundingBox())!.y
+    // The note scrolls inside its article, its title with it.
+    const title = alpha.getByRole("heading", { name: "Alpha" })
+    const top = async () => (await title.boundingBox())!.y
     const before = await top()
     const touch = await finger(page)
     await touch.down({ x: 12, y: 700 })
