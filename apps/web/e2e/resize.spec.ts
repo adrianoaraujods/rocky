@@ -191,6 +191,8 @@ test("Escape gives up a resize and a double click resets it", async ({
   await page.mouse.move(from.x + 90, from.y, { steps: 3 })
   expect((await box(panel)).width).toBeCloseTo(original + 90, 0)
   await page.keyboard.press("Escape")
+  // Firefox's press resolves before the page has heard the key.
+  await expect(line).not.toHaveAttribute("data-dragging")
   expect((await box(panel)).width).toBeCloseTo(original, 0)
   await page.mouse.move(from.x + 120, from.y)
   await page.mouse.up()
