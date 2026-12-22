@@ -114,7 +114,7 @@ test("toolbars stay one row and inside a narrow panel, and a PDF fits it as it i
 
   await page.getByRole("button", { name: "Split panel" }).first().click()
   await page.getByRole("button", { name: "Split panel" }).first().click()
-  await page.setViewportSize({ width: 1000, height: 700 })
+  await page.setViewportSize({ width: 850, height: 700 })
   await open(page, "paper.pdf")
   const panel = page.getByRole("region", { name: "Panel 1" })
   const toolbar = panel.locator("[data-tab-toolbar]")
