@@ -319,6 +319,7 @@ export function VaultSidebar(props: VaultSidebarProps) {
             open={showSettings}
             onOpenChange={setShowSettings}
             title="Workspace settings"
+            className="h-144 max-w-xl"
           >
             <WorkspaceSettingsPanel
               client={client}

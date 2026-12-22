@@ -139,3 +139,28 @@ test("typing [[ opens the picker only when the setting is on, and an ambiguous n
     .poll(() => readBrowserVault(page, "Home.typ"))
     .toContain('#link("Work/Ideas")[Ideas]')
 })
+
+test("the link picker works from the keyboard alone, heading included", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    "Home.typ": "Welcome home",
+    "Ideas.typ": "= Intro <intro>\n= Details\n",
+  })
+  await openBrowserVault(page)
+  await sidebar(page).getByRole("button", { name: "Home", exact: true }).click()
+  const source = page.getByRole("textbox", { name: "Home source" })
+  await source.focus()
+  await page.keyboard.press("Control+k")
+  await expect(page.getByLabel("Filter files")).toBeFocused()
+  await page.keyboard.type("idea")
+  await page.keyboard.press("Enter")
+  await expect(page.getByLabel("Filter headings")).toBeFocused()
+  // Enter takes the heading that matches, not the whole note above it.
+  await page.keyboard.type("intro")
+  await page.keyboard.press("Enter")
+  await expect
+    .poll(() => readBrowserVault(page, "Home.typ"))
+    .toContain('#link("Ideas#intro")')
+})
