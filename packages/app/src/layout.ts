@@ -117,6 +117,8 @@ export interface Panel {
   tabs: Tab[]
   /** The tab showing; undefined when the panel is empty. */
   activeTabId?: string
+  /** Its weight among its zone's panels once resized; 1 when absent. */
+  size?: number
 }
 
 /** A tiled area of the window. */
@@ -130,6 +132,8 @@ export type SidebarEdge = "left" | "right" | "top" | "bottom"
 /** A sidebar zone, collapsible to a thin edge handle. */
 export interface Sidebar extends Zone {
   collapsed: boolean
+  /** Pixels across its edge once resized; the default size when absent. */
+  size?: number
 }
 
 /** The whole window's layout state. */
@@ -232,6 +236,16 @@ export type LayoutAction =
       collapsed: boolean
       /** Defaults to the MVP's left sidebar. */
       edge?: SidebarEdge
+    }
+  /** Sets sidebars' sizes in pixels; undefined gives back the default. */
+  | {
+      type: "resizeSidebars"
+      sizes: Partial<Record<SidebarEdge, number | undefined>>
+    }
+  /** Sets panels' weights by panel id; undefined gives back the even share. */
+  | {
+      type: "resizePanels"
+      sizes: Readonly<Record<string, number | undefined>>
     }
   | { type: "activateSidebarTool"; toolId: ToolId }
   /**
@@ -1006,6 +1020,22 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
         },
       }
     }
+    case "resizeSidebars": {
+      const sidebars = { ...state.sidebars }
+      for (const edge of SIDEBAR_EDGES) {
+        const sidebar = sidebars[edge]
+        if (sidebar && edge in action.sizes) {
+          sidebars[edge] = { ...sidebar, size: action.sizes[edge] }
+        }
+      }
+      return { ...state, sidebars }
+    }
+    case "resizePanels":
+      return mapPanels(state, (panel) =>
+        panel.id in action.sizes
+          ? { ...panel, size: action.sizes[panel.id] }
+          : panel,
+      )
     case "activateSidebarTool": {
       const tabId = toolTabId(action.toolId)
       const holder = tabHolder(state, tabId)

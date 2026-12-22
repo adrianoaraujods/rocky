@@ -86,6 +86,8 @@ import {
   serializeLayout,
   vaultPaths,
 } from "./layout-persist.ts"
+import { middleComfort, middleMinimum, minimumCss } from "./layout-size.ts"
+import { PanelTiles } from "./panel-tiles.tsx"
 import { PanelView } from "./panel-view.tsx"
 import { mapRenamedPath } from "./paths.ts"
 import {
@@ -2010,6 +2012,11 @@ export function App({
     )
   }
 
+  // On narrow screens the main zone shows one panel at a time: the focused one.
+  const mainPanels = layoutState.main.panels.filter(
+    (panel) => !narrow || panel.id === layoutState.focusedPanelId,
+  )
+
   function toggleSidebar(edge: SidebarEdge) {
     const sidebar = layoutState.sidebars[edge]
     if (!sidebar) return
@@ -2031,13 +2038,26 @@ export function App({
       <SidebarView
         edge={edge}
         sidebar={sidebar}
+        mainPanels={mainPanels.length}
+        shortcut={
+          registry.commands.find(
+            (command) => sidebarCommandEdges.get(command.id) === edge,
+          )?.shortcut
+        }
         narrow={narrow}
         drawerOpen={drawerEdge === edge}
         onToggleCollapsed={() => toggleSidebar(edge)}
+        onResize={(sizes) => dispatch({ type: "resizeSidebars", sizes })}
         onOpenDrawer={() => setDrawerEdge(edge)}
         onCloseDrawer={() => setDrawerEdge(undefined)}
       >
-        {sidebar.panels.map((panel, index) => renderPanel(panel, index, edge))}
+        <PanelTiles
+          zone={`${edge} sidebar`}
+          panels={sidebar.panels}
+          onResize={(sizes) => dispatch({ type: "resizePanels", sizes })}
+        >
+          {(panel, index) => renderPanel(panel, index, edge)}
+        </PanelTiles>
       </SidebarView>
     )
   }
@@ -2046,7 +2066,7 @@ export function App({
     <>
       {vaultOpening && <output>Opening vault…</output>}
       <div
-        className={`flex min-h-svh flex-col ${vaultOpening ? "invisible" : ""}`}
+        className={`flex h-svh flex-col overflow-hidden ${vaultOpening ? "invisible" : ""}`}
         inert={vaultOpening}
         aria-busy={vaultOpening}
       >
@@ -2106,9 +2126,28 @@ export function App({
         </header>
         <div className="relative flex min-h-0 flex-1 flex-col">
           {renderSidebar("top")}
-          <div className="flex min-h-0 min-w-0 flex-1">
+          {/* The middle gives way only once the sidebars are at their least. */}
+          <div
+            data-zone="middle"
+            className="flex min-h-(--zone-min) min-w-0 grow basis-(--zone-size) overflow-hidden"
+            style={
+              {
+                "--zone-size": `${middleComfort("y")}px`,
+                "--zone-min": minimumCss(middleMinimum("y")),
+              } as CSSProperties
+            }
+          >
             {renderSidebar("left")}
-            <main className="flex min-w-0 flex-1 flex-col">
+            <main
+              data-zone="middle"
+              className="flex min-h-0 min-w-(--zone-min) grow basis-(--zone-size) flex-col overflow-hidden"
+              style={
+                {
+                  "--zone-size": `${middleComfort("x", mainPanels.length)}px`,
+                  "--zone-min": minimumCss(middleMinimum("x")),
+                } as CSSProperties
+              }
+            >
               {narrow && (
                 <TabSwitcher
                   panels={layoutState.main.panels}
@@ -2119,17 +2158,17 @@ export function App({
                   }
                 />
               )}
-              <div className="flex min-h-0 flex-1">
-                {layoutState.main.panels.map((panel, index) =>
-                  // On narrow screens the main zone shows one panel at a time:
-                  // the focused one.
-                  !narrow || panel.id === layoutState.focusedPanelId
-                    ? renderPanel(panel, index)
-                    : null,
-                )}
-              </div>
+              <PanelTiles
+                zone="main zone"
+                panels={mainPanels}
+                onResize={(sizes) => dispatch({ type: "resizePanels", sizes })}
+              >
+                {(panel) =>
+                  renderPanel(panel, layoutState.main.panels.indexOf(panel))
+                }
+              </PanelTiles>
               {notice && (
-                <output className="text-muted-foreground mx-auto max-w-3xl px-6 text-sm">
+                <output className="text-muted-foreground mx-auto max-w-3xl shrink-0 px-6 text-sm">
                   {notice}
                 </output>
               )}

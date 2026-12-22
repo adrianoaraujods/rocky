@@ -406,6 +406,61 @@ describe("tools whose plugin is off", () => {
   })
 })
 
+/** Two notes side by side and a left sidebar, all resized. */
+function resized(): LayoutState {
+  let state = open(initialLayout(), "A.typ")
+  state = layout(state, { type: "splitPanel" })
+  state = open(state, "B.typ")
+  const [first, second] = state.main.panels
+  state = layout(state, {
+    type: "resizePanels",
+    sizes: { [first.id]: 0.5, [second.id]: 1.5 },
+  })
+  return layout(state, { type: "resizeSidebars", sizes: { left: 412 } })
+}
+
+describe("sizes in the saved layout", () => {
+  it("brings back resized sidebars and panels, collapsed ones too", () => {
+    const state = layout(resized(), {
+      type: "setSidebarCollapsed",
+      edge: "left",
+      collapsed: true,
+    })
+
+    const restored = restoreLayout(
+      serializeLayout(state),
+      context(["A.typ", "B.typ"]),
+    )
+
+    expect(restored.sidebars.left).toMatchObject({ collapsed: true, size: 412 })
+    expect(restored.main.panels.map((panel) => panel.size)).toEqual([0.5, 1.5])
+    expect(serializeLayout(restored)).toBe(serializeLayout(state))
+  })
+
+  it("saves no size for what was never resized", () => {
+    expect(serializeLayout(initialLayout())).not.toContain("size")
+  })
+
+  it("ignores sizes that make no sense and keeps the rest of the layout", () => {
+    const saved = JSON.parse(serializeLayout(resized()))
+    saved.sidebars.left.size = -40
+    saved.main.panels[0].size = "wide"
+    saved.main.panels[1].size = 1e9
+
+    const restored = restoreLayout(
+      JSON.stringify(saved),
+      context(["A.typ", "B.typ"]),
+    )
+
+    expect(restored.sidebars.left?.size).toBeUndefined()
+    expect(restored.main.panels.map((panel) => panel.size)).toEqual([
+      undefined,
+      undefined,
+    ])
+    expect(outline(restored)).toEqual(outline(resized()))
+  })
+})
+
 describe("a vault without a usable layout", () => {
   const defaults = outline(initialLayout())
 

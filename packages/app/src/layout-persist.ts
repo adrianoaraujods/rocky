@@ -17,6 +17,7 @@ import {
   type ToolDefault,
   type ToolId,
 } from "./layout.ts"
+import { readSize } from "./layout-size.ts"
 import { noteNameOf } from "./paths.ts"
 import { TERMINAL_PLUGIN_ID, WEB_PAGE_PLUGIN_ID } from "./plugins.ts"
 import { isWebUrl } from "./web-address.ts"
@@ -24,8 +25,8 @@ import type { OpenedNote } from "./vault-sidebar.tsx"
 
 /**
  * The layout a vault keeps in `.rocky/layout.json` (ADR-0028, issue #87): its
- * zones, panels, tabs and which sidebars are collapsed. Pure and defensive:
- * the file belongs to the user's vault, so anything unreadable, from an older
+ * zones, panels, tabs, sizes and which sidebars are collapsed. Pure and
+ * defensive: the file belongs to the user's vault, so anything unreadable, from an older
  * or newer Rocky or edited by hand, gives the default layout instead of an
  * error, and tabs whose file is gone are dropped.
  *
@@ -60,16 +61,33 @@ type SavedPanel = {
   tabs: SavedTab[]
   /** The index in `tabs` of the tab showing. */
   active?: number
+  /** The panel's weight in its zone, once resized. */
+  size?: number
 }
 
 type SavedZone = { panels: SavedPanel[] }
+
+type SavedSidebar = SavedZone & {
+  collapsed: boolean
+  /** Pixels across its edge, once resized. */
+  size?: number
+}
+
+/** The largest sizes read back: more was not made by a divider. */
+const MAX_PANEL_SIZE = 1_000
+const MAX_SIDEBAR_SIZE = 10_000
+
+/** A `size` to spread into a saved or restored object, if there is one. */
+function sized(size: number | undefined): { size?: number } {
+  return size === undefined ? {} : { size }
+}
 
 type FocusZone = "main" | SidebarEdge
 
 type SavedLayout = {
   version: typeof LAYOUT_VERSION
   main: SavedZone
-  sidebars: Partial<Record<SidebarEdge, SavedZone & { collapsed: boolean }>>
+  sidebars: Partial<Record<SidebarEdge, SavedSidebar>>
   /** The focused panel: its zone and its index in that zone. */
   focus?: { zone: FocusZone; panel: number }
 }
@@ -137,7 +155,11 @@ function savedPanel(panel: Panel): SavedPanel {
     if (tab.id === panel.activeTabId) active = tabs.length
     tabs.push(saved)
   }
-  return active === undefined ? { tabs } : { tabs, active }
+  return {
+    tabs,
+    ...(active === undefined ? {} : { active }),
+    ...sized(panel.size),
+  }
 }
 
 /** The text to keep in `.rocky/layout.json` for `state`. */
@@ -148,6 +170,7 @@ export function serializeLayout(state: LayoutState): string {
     if (sidebar) {
       sidebars[edge] = {
         collapsed: sidebar.collapsed,
+        ...sized(sidebar.size),
         panels: sidebar.panels.map(savedPanel),
       }
     }
@@ -242,7 +265,11 @@ function readPanels(value: unknown): SavedPanel[] | undefined {
       if (index === panel.active) active = tabs.length
       if (read) tabs.push(read)
     })
-    panels.push(active === undefined ? { tabs } : { tabs, active })
+    panels.push({
+      tabs,
+      ...(active === undefined ? {} : { active }),
+      ...sized(readSize(panel.size, MAX_PANEL_SIZE)),
+    })
   }
   return panels
 }
@@ -264,7 +291,11 @@ function parse(text: string | null): SavedLayout | undefined {
     if (zone === undefined) continue
     const panels = readPanels(zone)
     if (!panels || !isRecord(zone)) return undefined
-    sidebars[edge] = { panels, collapsed: zone.collapsed === true }
+    sidebars[edge] = {
+      panels,
+      collapsed: zone.collapsed === true,
+      ...sized(readSize(zone.size, MAX_SIDEBAR_SIZE)),
+    }
   }
   const focus = value.focus
   return {
@@ -339,7 +370,7 @@ function restorePanel(
   context: RestoreContext,
   placed: Set<string>,
 ): Panel {
-  const panel = newPanel()
+  const panel: Panel = { ...newPanel(), ...sized(saved.size) }
   let activeAt: number | undefined
   let before = 0
   saved.tabs.forEach((tab, index) => {
@@ -477,7 +508,11 @@ export function restoreLayout(
       }
     })
     if (panels.length > 0) {
-      sidebars[edge] = { panels, collapsed: zone.collapsed }
+      sidebars[edge] = {
+        panels,
+        collapsed: zone.collapsed,
+        ...sized(zone.size),
+      }
       origins[edge] = origin
     }
   }
