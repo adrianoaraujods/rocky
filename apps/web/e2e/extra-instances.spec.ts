@@ -2,6 +2,7 @@ import type { Locator, Page } from "@playwright/test"
 
 import { openBrowserVault, seedBrowserVault } from "./browser-vault.ts"
 import { expect, test } from "./fixtures.ts"
+import { boxOf, dropLabel, holdTab } from "./tab-drag.ts"
 
 // The first compile loads the engine's WASM and fonts in a worker.
 test.setTimeout(120_000)
@@ -135,13 +136,13 @@ test("dragging a permanent file tree into the main zone clones it without moving
   const permanent = tools.getByRole("tab", { name: "Files", exact: true })
   const main = panel(page, 1)
 
-  const strip = main.getByRole("tablist")
-  const stripBox = await strip.boundingBox()
-  if (!stripBox) throw new Error("The main tab strip has no box")
-  // Stay below the window-edge drop overlay at the top of the main zone.
-  await permanent.dragTo(strip, {
-    targetPosition: { x: stripBox.width / 2, y: stripBox.height - 2 },
+  const strip = await boxOf(main.getByRole("tablist"))
+  await holdTab(page, permanent, {
+    x: strip.x + strip.width - 2,
+    y: strip.y + strip.height / 2,
   })
+  await expect(dropLabel(page)).toHaveText("Open another Files here")
+  await page.mouse.up()
 
   const extra = main.getByRole("tab", { name: "Files", exact: true })
   await expect(extra).toHaveAttribute("aria-selected", "true")

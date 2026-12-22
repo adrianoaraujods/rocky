@@ -208,7 +208,7 @@ export function VaultSidebar(props: VaultSidebarProps) {
   return (
     <nav
       aria-label="Vault"
-      className="flex h-full w-64 shrink-0 flex-col overflow-y-auto border-r p-2 text-sm"
+      className="flex size-full flex-col overflow-y-auto p-2 text-sm"
     >
       {error && (
         <p role="alert" className="text-destructive px-2 py-1">

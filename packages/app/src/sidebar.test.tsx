@@ -13,9 +13,12 @@ import {
   within,
 } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, beforeAll, describe, expect, it } from "vitest"
 
 import { App } from "./index.ts"
+import { dragTab, layOutWindow } from "./test-drag.ts"
+
+beforeAll(() => layOutWindow())
 
 const originalMatchMedia = window.matchMedia
 
@@ -174,18 +177,6 @@ function tabNames(container: HTMLElement): string[] {
     .map((tab) => tab.textContent)
 }
 
-/** A stand-in for the browser's drag data, carrying one dragged tab. */
-function tabDragData(tabId: string) {
-  const values = new Map<string, string>([["text/rocky-tab", tabId]])
-  return {
-    types: [...values.keys()],
-    getData: (type: string) => values.get(type) ?? "",
-    setData: (type: string, value: string) => void values.set(type, value),
-    effectAllowed: "move",
-    dropEffect: "move",
-  }
-}
-
 describe("the sidebar's tools", () => {
   it("holds its tools as a vertical tablist", async () => {
     const user = userEvent.setup()
@@ -224,11 +215,13 @@ describe("the sidebar's tools", () => {
     await openVault(user)
 
     const rail = screen.getByRole("tablist", { name: "Tools" })
-    expect(within(rail).getByRole("tab", { name: "Files" }).draggable).toBe(
-      true,
-    )
+    dragTab(within(rail).getByRole("tab", { name: "Files" }), {
+      edge: "right",
+    })
+    const right = screen.getByRole("region", { name: "Right sidebar panel" })
+    expect(tabNames(right)).toEqual(["Files"])
     expect(
-      within(rail).queryByRole("button", { name: "Close Files" }),
+      within(right).queryByRole("button", { name: "Close Files" }),
     ).toBeNull()
   })
 
@@ -273,20 +266,14 @@ describe("the sidebar on a narrow screen", () => {
       render(<App client={fakeClient()} pickVault={picks()} />)
       await openVaultFromDrawer(user)
       await user.click(screen.getByRole("button", { name: "Ideas" }))
-      const transfer = tabDragData("Ideas.typ")
-      fireEvent.dragStart(screen.getByRole("tab", { name: "Ideas" }), {
-        dataTransfer: transfer,
-      })
-      fireEvent.drop(document.querySelector(`[data-window-edge="${edge}"]`)!, {
-        dataTransfer: transfer,
-      })
+      dragTab(screen.getByRole("tab", { name: "Ideas" }), { edge })
       const edgeName = `${edge[0].toUpperCase()}${edge.slice(1)}`
       const openLabel =
         edge === "left" ? "Open sidebar" : `Open ${edge} sidebar`
       const closeLabel =
         edge === "left" ? "Close sidebar" : `Close ${edge} sidebar`
 
-      await user.click(screen.getByRole("button", { name: openLabel }))
+      // The drop opened the drawer, so the tab shows where it went.
       const drawer = screen.getByRole("region", {
         name: `${edgeName} sidebar panel`,
       })
@@ -299,6 +286,9 @@ describe("the sidebar on a narrow screen", () => {
           name: `${edgeName} sidebar panel`,
         }),
       ).toBeNull()
+
+      await user.click(screen.getByRole("button", { name: openLabel }))
+      expect(screen.getByRole("tab", { name: "Ideas" })).toBeTruthy()
     },
   )
 

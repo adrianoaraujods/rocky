@@ -8,6 +8,7 @@ import {
 import { type CSSProperties, type ReactNode } from "react"
 
 import type { Sidebar, SidebarEdge } from "./layout.ts"
+import { SIDEBAR_HEIGHT, SIDEBAR_MAX_SHARE, SIDEBAR_WIDTH } from "./tiling.ts"
 
 export type SidebarViewProps = {
   edge: SidebarEdge
@@ -22,7 +23,7 @@ export type SidebarViewProps = {
   onOpenDrawer: () => void
   /** Closes this sidebar's drawer (narrow screens). */
   onCloseDrawer: () => void
-  /** The sidebar's tiled panels. */
+  /** The sidebar's tiled panels: a `ZoneView`. */
   children: ReactNode
 }
 
@@ -46,7 +47,8 @@ export function SidebarView({
   const isVertical = vertical(edge)
   const visible = narrow ? drawerOpen : !sidebar.collapsed
   const sizeStyle = {
-    "--sidebar-max-height": "50svh",
+    // The size `windowRects` gives it, so a drag can preview a new sidebar.
+    "--sidebar-size": `min(${isVertical ? SIDEBAR_WIDTH : SIDEBAR_HEIGHT}px, ${SIDEBAR_MAX_SHARE * 100}%)`,
     "--drawer-size": isVertical ? "min(90vw, 32rem)" : "min(70svh, 32rem)",
   } as CSSProperties
   // Keep the original left-sidebar control names for its keybind and tests.
@@ -113,9 +115,8 @@ export function SidebarView({
         hidden={!visible}
         className={cn(
           "bg-background flex min-h-0 min-w-0 shrink-0",
-          isVertical
-            ? "max-w-full flex-row"
-            : "h-64 max-h-(--sidebar-max-height) flex-col",
+          isVertical ? "flex-row" : "flex-col",
+          !narrow && (isVertical ? "w-(--sidebar-size)" : "h-(--sidebar-size)"),
           narrow && drawerOpen && "fixed inset-0 z-40",
           !visible && "hidden",
         )}
@@ -133,9 +134,8 @@ export function SidebarView({
         <div
           className={cn(
             "bg-background relative flex min-h-0 min-w-0",
-            isVertical
-              ? "max-w-full flex-row"
-              : "h-64 max-h-(--sidebar-max-height) flex-col",
+            isVertical ? "flex-row" : "flex-col",
+            !narrow && "size-full",
             narrow &&
               (isVertical
                 ? "h-full w-(--drawer-size)"

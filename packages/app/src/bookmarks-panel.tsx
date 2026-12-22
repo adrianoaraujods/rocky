@@ -50,7 +50,7 @@ export function BookmarksPanel({
   return (
     <section
       aria-label="Bookmarks"
-      className="w-64 shrink-0 overflow-y-auto border-r p-2 text-sm"
+      className="size-full overflow-y-auto p-2 text-sm"
     >
       {error && (
         <p role="alert" className="text-destructive px-2 py-1">
