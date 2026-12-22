@@ -11,6 +11,7 @@ import {
   type ToolDefault,
 } from "./layout.ts"
 import { TOOLS } from "./test-tools.ts"
+import { zoneTiling } from "./tiling.ts"
 
 function initialLayout(tools: readonly ToolDefault[] = TOOLS): LayoutState {
   return initialLayoutFor(tools)
@@ -556,6 +557,50 @@ describe("layout state", () => {
       expect(
         state.main.panels.map((panel) => panel.tabs.map((t) => t.id)),
       ).toEqual([["B.typ"], ["C.typ"], ["A.typ"]])
+    })
+
+    it("a drop below a panel stacks the fresh one under it", () => {
+      const state = splitState()
+      const [first, second] = state.main.panels
+
+      const next = layout(state, {
+        type: "moveTab",
+        tabId: "A.typ",
+        toPanelId: second.id,
+        beside: true,
+        side: "bottom",
+      })
+
+      expect(zoneTiling(next.main, "main")).toEqual({
+        axis: "row",
+        tiles: [
+          { panelId: first.id },
+          {
+            axis: "column",
+            tiles: [{ panelId: second.id }, { panelId: next.focusedPanelId }],
+          },
+        ],
+      })
+    })
+
+    it("a panel emptied by the move does not count against the cap", () => {
+      let state = open(initialLayout(), note("A.typ"))
+      for (const name of ["B.typ", "C.typ", "D.typ"]) {
+        state = layout(state, { type: "splitPanel" })
+        state = open(state, note(name))
+      }
+
+      state = layout(state, {
+        type: "moveTab",
+        tabId: "A.typ",
+        toPanelId: state.main.panels[3].id,
+        beside: true,
+        side: "right",
+      })
+
+      expect(
+        state.main.panels.map((panel) => panel.tabs.map((tab) => tab.id)),
+      ).toEqual([["B.typ"], ["C.typ"], ["D.typ"], ["A.typ"]])
     })
 
     it("a panel emptied by a drag disappears", () => {

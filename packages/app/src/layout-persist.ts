@@ -16,9 +16,11 @@ import {
   type Tab,
   type ToolDefault,
   type ToolId,
+  type Zone,
 } from "./layout.ts"
 import { noteNameOf } from "./paths.ts"
 import { TERMINAL_PLUGIN_ID, WEB_PAGE_PLUGIN_ID } from "./plugins.ts"
+import { type Tile, type ZoneKey, zoneTiling } from "./tiling.ts"
 import { isWebUrl } from "./web-address.ts"
 import type { OpenedNote } from "./vault-sidebar.tsx"
 
@@ -62,7 +64,14 @@ type SavedPanel = {
   active?: number
 }
 
-type SavedZone = { panels: SavedPanel[] }
+/** A `Tile`, its panels named by their index in the saved zone. */
+type SavedTile = number | { axis: "row" | "column"; tiles: SavedTile[] }
+
+type SavedZone = {
+  panels: SavedPanel[]
+  /** How the panels tile the zone; absent for a zone never split by hand. */
+  tiling?: SavedTile
+}
 
 type FocusZone = "main" | SidebarEdge
 
@@ -140,6 +149,16 @@ function savedPanel(panel: Panel): SavedPanel {
   return active === undefined ? { tabs } : { tabs, active }
 }
 
+function savedZone(zone: Zone, key: ZoneKey): SavedZone {
+  const panels = zone.panels.map(savedPanel)
+  if (!zone.tiling || panels.length < 2) return { panels }
+  const save = (tile: Tile): SavedTile =>
+    "panelId" in tile
+      ? zone.panels.findIndex((panel) => panel.id === tile.panelId)
+      : { axis: tile.axis, tiles: tile.tiles.map(save) }
+  return { panels, tiling: save(zoneTiling(zone, key)) }
+}
+
 /** The text to keep in `.rocky/layout.json` for `state`. */
 export function serializeLayout(state: LayoutState): string {
   const sidebars: SavedLayout["sidebars"] = {}
@@ -148,7 +167,7 @@ export function serializeLayout(state: LayoutState): string {
     if (sidebar) {
       sidebars[edge] = {
         collapsed: sidebar.collapsed,
-        panels: sidebar.panels.map(savedPanel),
+        ...savedZone(sidebar, edge),
       }
     }
   }
@@ -166,7 +185,7 @@ export function serializeLayout(state: LayoutState): string {
   }
   const saved: SavedLayout = {
     version: LAYOUT_VERSION,
-    main: { panels: state.main.panels.map(savedPanel) },
+    main: savedZone(state.main, "main"),
     sidebars,
     ...(focus ? { focus } : {}),
   }
@@ -247,6 +266,36 @@ function readPanels(value: unknown): SavedPanel[] | undefined {
   return panels
 }
 
+/**
+ * A zone's saved tiling, or undefined when it is not a tree that names each
+ * of the zone's `count` panels once: the zone then lines its panels up.
+ */
+function readTiling(value: unknown, count: number): SavedTile | undefined {
+  const seen = new Set<number>()
+  const read = (tile: unknown): SavedTile | undefined => {
+    if (typeof tile === "number") {
+      if (!Number.isInteger(tile) || tile < 0 || tile >= count) return undefined
+      if (seen.has(tile)) return undefined
+      seen.add(tile)
+      return tile
+    }
+    if (!isRecord(tile) || !Array.isArray(tile.tiles)) return undefined
+    if (tile.axis !== "row" && tile.axis !== "column") return undefined
+    const tiles = tile.tiles.map(read)
+    if (tiles.length < 2 || tiles.includes(undefined)) return undefined
+    return { axis: tile.axis, tiles: tiles as SavedTile[] }
+  }
+  const tiling = read(value)
+  return seen.size === count ? tiling : undefined
+}
+
+function readZone(value: unknown): SavedZone | undefined {
+  const panels = readPanels(value)
+  if (!panels || !isRecord(value)) return undefined
+  const tiling = readTiling(value.tiling, panels.length)
+  return tiling === undefined ? { panels } : { panels, tiling }
+}
+
 function parse(text: string | null): SavedLayout | undefined {
   if (!text) return undefined
   let value: unknown
@@ -256,20 +305,20 @@ function parse(text: string | null): SavedLayout | undefined {
     return undefined
   }
   if (!isRecord(value) || value.version !== LAYOUT_VERSION) return undefined
-  const main = readPanels(value.main)
+  const main = readZone(value.main)
   if (!main || !isRecord(value.sidebars)) return undefined
   const sidebars: SavedLayout["sidebars"] = {}
   for (const edge of SIDEBAR_EDGES) {
     const zone = value.sidebars[edge]
     if (zone === undefined) continue
-    const panels = readPanels(zone)
-    if (!panels || !isRecord(zone)) return undefined
-    sidebars[edge] = { panels, collapsed: zone.collapsed === true }
+    const read = readZone(zone)
+    if (!read || !isRecord(zone)) return undefined
+    sidebars[edge] = { ...read, collapsed: zone.collapsed === true }
   }
   const focus = value.focus
   return {
     version: LAYOUT_VERSION,
-    main: { panels: main },
+    main,
     sidebars,
     ...(isRecord(focus) &&
     typeof focus.panel === "number" &&
@@ -437,6 +486,21 @@ function restoreTab(
   }
 }
 
+/** A saved tiling over the panels restored; `origin` is their saved indexes. */
+function restoreTiling(
+  saved: SavedTile | undefined,
+  panels: Panel[],
+  origin: number[],
+): { tiling?: Tile } {
+  if (saved === undefined) return {}
+  const restore = (tile: SavedTile): Tile =>
+    typeof tile === "number"
+      ? // A panel that was not restored has no id here; `zoneTiling` skips it.
+        { panelId: panels[origin.indexOf(tile)]?.id ?? "" }
+      : { axis: tile.axis, tiles: tile.tiles.map(restore) }
+  return { tiling: restore(saved) }
+}
+
 /**
  * The layout for a vault whose saved layout is `text` (null when it has
  * none): the saved zones and panels, minus tabs `context` no longer has;
@@ -477,7 +541,11 @@ export function restoreLayout(
       }
     })
     if (panels.length > 0) {
-      sidebars[edge] = { panels, collapsed: zone.collapsed }
+      sidebars[edge] = {
+        panels,
+        collapsed: zone.collapsed,
+        ...restoreTiling(zone.tiling, panels, origin),
+      }
       origins[edge] = origin
     }
   }
@@ -498,7 +566,10 @@ export function restoreLayout(
 
   const mainPanels = main.length > 0 ? main : [newPanel()]
   const state: LayoutState = {
-    main: { panels: mainPanels },
+    main: {
+      panels: mainPanels,
+      ...restoreTiling(saved.main.tiling, mainPanels, mainOrigin),
+    },
     sidebars,
     focusedPanelId: mainPanels[0].id,
   }
