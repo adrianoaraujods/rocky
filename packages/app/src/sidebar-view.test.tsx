@@ -84,9 +84,9 @@ describe("a sidebar's handle", () => {
     expect((draft as HTMLInputElement).value).toBe("kept")
   })
 
-  it("opens a drawer on a narrow screen, which cannot be resized", () => {
+  it("is a drawer on a narrow screen: no handle, nothing to resize", () => {
     render(<Harness narrow />)
-    expect(screen.getByRole("button", { name: "Open sidebar" })).toBeTruthy()
+    expect(screen.queryByRole("button")).toBeNull()
     expect(screen.queryByRole("separator")).toBeNull()
   })
 })

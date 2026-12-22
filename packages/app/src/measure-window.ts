@@ -10,11 +10,12 @@ function rectOf(element: Element): Rect {
 /**
  * Measures what a tab drag needs of the window as it is on screen: the area
  * `body` the zones fill, what the main zone keeps for itself, and the tab
- * strips. `phone` is given on a narrow screen, with the open drawer if any.
+ * strips. `phone` is given on a narrow screen, with the open drawer if any and
+ * the main panel shown.
  */
 export function measureWindow(
   body: HTMLElement,
-  phone?: { drawer?: SidebarEdge },
+  phone?: { drawer?: SidebarEdge; shown?: string },
 ): DropGeometry {
   const zone = body.querySelector('[data-tiles="main"]')
   const main = zone?.closest("main")
@@ -55,6 +56,7 @@ export function measureWindow(
     mainInsets,
     narrow: phone !== undefined,
     drawer: phone?.drawer,
+    shown: phone?.shown,
     strips,
   }
 }

@@ -64,6 +64,7 @@ import {
   notePathOf,
   noteNameOf,
   SAMPLE_TAB_ID,
+  SIDEBAR_EDGES,
   tabSidebarEdge,
   tabTitle,
   toolTabId,
@@ -123,7 +124,10 @@ import { tilesAcross, zoneTiling } from "./tiling.ts"
 import type { TerminalController } from "./terminal-controller.ts"
 import { WebPageTab } from "./web-page-tab.tsx"
 import { type VaultFileReader } from "./vault-files.ts"
+import { PhoneBar, TabSheet } from "./phone-bar.tsx"
+import { useAppHeight } from "./use-app-height.ts"
 import { useMediaQuery } from "./use-media-query.ts"
+import { usePhoneLayout } from "./use-phone-layout.ts"
 import { useTabDrag } from "./use-tab-drag.ts"
 import { ZoneView } from "./zone-view.tsx"
 import { type OpenedNote, VaultSidebar } from "./vault-sidebar.tsx"
@@ -320,7 +324,8 @@ export function App({
   const vaultOpeningRef = useRef(false)
   const [snippets, setSnippets] = useState<Snippet[]>([])
   const narrow = useMediaQuery("(max-width: 640px)")
-  const [drawerEdge, setDrawerEdge] = useState<SidebarEdge>()
+  const phone = usePhoneLayout(layoutState, narrow)
+  useAppHeight()
   const windowBody = useRef<HTMLDivElement>(null)
   // The tab a drop has just moved, until the layout shows it in its place.
   const dropped = useRef<Tab | undefined>(undefined)
@@ -634,12 +639,16 @@ export function App({
       windowBody.current
         ? measureWindow(
             windowBody.current,
-            narrow ? { drawer: drawerEdge } : undefined,
+            narrow
+              ? { drawer: phone.drawer, shown: phone.shownPanelId }
+              : undefined,
           )
         : undefined,
     onDrop: (target, tab) => {
       dropped.current = tab
-      if (narrow) setDrawerEdge(target.drawer)
+      // The drop's preview was already in the drawer's place.
+      if (narrow && target.drawer) phone.openDrawer(target.drawer, true)
+      else phone.close()
       layoutDispatch(target.action)
     },
   })
@@ -805,9 +814,6 @@ export function App({
   const [linkPicker] = useState<LinkPickerController>(() =>
     linkPickerController(linkPickerHost),
   )
-  // The focused note's editor view, for the toolbar's button on narrow
-  // screens, where only the focused panel is shown.
-  const focusedView = useRef<EditorView | null>(null)
   // The open notes' editor views, by vault path (issue #68): a save
   // re-renders the open notes that use the saved one.
   const views = useRef(new Map<string, EditorView>())
@@ -817,7 +823,6 @@ export function App({
     undefined,
   )
   const reportView = useCallback((view: EditorView | null, path: string) => {
-    focusedView.current = view
     if (view) {
       views.current.set(path, view)
       const heading = pendingHeading.current
@@ -926,6 +931,14 @@ export function App({
       }
     })
   }, [client, dispatch, refreshDependents, syncPdfText])
+
+  /**
+   * The editor of the note shown in the focused panel. Every panel's editor
+   * stays mounted, on a phone too, so the last one mounted may be another.
+   */
+  function focusedView(): EditorView | undefined {
+    return views.current.get(focusedPath || SAMPLE_PATH)
+  }
 
   const showQuickOpen = useCallback(() => {
     if (!client) return
@@ -1151,7 +1164,7 @@ export function App({
    * focused one (#66).
    */
   async function open(next: OpenedNote | undefined, beside = false) {
-    if (narrow && next) setDrawerEdge(undefined)
+    if (next) closeCover()
     setCandidates(undefined)
     setNotice(undefined)
     if (!(await settleSaves(next ? "focused" : "all"))) return
@@ -1184,7 +1197,7 @@ export function App({
     beside = false,
     source = false,
   ) {
-    if (narrow) setDrawerEdge(undefined)
+    closeCover()
     setCandidates(undefined)
     setNotice(undefined)
     if (!(await settleSaves())) return
@@ -1351,7 +1364,7 @@ export function App({
       }
       if (webPagesOn) {
         if (!(await settleSaves())) return
-        if (narrow) setDrawerEdge(undefined)
+        closeCover()
         dispatch({ type: "openWebPage", url, beside })
       } else if (openExternal) {
         await openExternal(url)
@@ -1467,11 +1480,23 @@ export function App({
     dispatch({ type: "renamePath", from, to })
   }
 
+  /**
+   * Closes what covers a phone's screen. The focus goes back to the main
+   * panel shown, so that is where the next note opens.
+   */
+  function closeCover() {
+    if (!narrow) return
+    phone.close()
+    if (!layoutState.main.panels.some(({ id }) => id === focusedPanel?.id)) {
+      dispatch({ type: "focusPanel", panelId: phone.shownPanelId })
+    }
+  }
+
   /** Shows a sidebar tool, expanding the sidebar or drawer when necessary. */
   function showTool(toolId: ToolId) {
     dispatch({ type: "activateSidebarTool", toolId })
     const edge = tabSidebarEdge(layoutRef.current, toolTabId(toolId)) ?? "left"
-    if (narrow) setDrawerEdge(edge)
+    if (narrow) phone.openDrawer(edge)
     else dispatch({ type: "setSidebarCollapsed", edge, collapsed: false })
   }
 
@@ -1505,7 +1530,7 @@ export function App({
     if (edge) {
       const sidebar = layoutState.sidebars[edge]
       const expanded = narrow
-        ? drawerEdge === edge
+        ? phone.drawer === edge
         : sidebar && !sidebar.collapsed
       return {
         title: `${expanded ? "Collapse" : "Expand"} ${edge} sidebar`,
@@ -1595,6 +1620,7 @@ export function App({
       return
     }
     if (runs.startsWith(newToolPrefix)) {
+      closeCover()
       dispatch({
         type: "openExtraTool",
         toolId: runs.slice(newToolPrefix.length),
@@ -1669,13 +1695,14 @@ export function App({
         void newSpreadsheet()
         break
       case "open-web-page":
+        closeCover()
         dispatch({ type: "openWebPage" })
         break
       case "save-web-page-shortcut":
         if (currentWebUrl) chooseShortcutFolder(currentWebUrl)
         break
       case "insert-link": {
-        const view = focusedView.current
+        const view = focusedView()
         if (view) openLinkPicker(view, linkPickerHost)
         break
       }
@@ -1690,7 +1717,7 @@ export function App({
         break
       case "new-terminal":
       case "new-terminal-beside":
-        if (narrow) setDrawerEdge(undefined)
+        closeCover()
         dispatch({
           type: "openTerminal",
           // Made here, not in the reducer: React may run an updater twice,
@@ -1710,11 +1737,11 @@ export function App({
         }
         break
       case "workspace-settings":
-        setDrawerEdge(undefined)
+        closeCover()
         sidebarActions.current?.showSettings()
         break
       case "trash":
-        setDrawerEdge(undefined)
+        closeCover()
         sidebarActions.current?.showTrash()
         break
       case "export-vault":
@@ -1850,9 +1877,9 @@ export function App({
             path={focusedPath}
             active={active}
             onJump={(offset) => {
-              const view = focusedView.current
+              const view = focusedView()
               if (view) scrollToHeading(view, offset)
-              if (narrow) setDrawerEdge(undefined)
+              closeCover()
             }}
           />
         )
@@ -1989,6 +2016,7 @@ export function App({
       void openExternal(url)
       return true
     }
+    closeCover()
     dispatch({ type: "openWebPage", url })
     return true
   }
@@ -2059,11 +2087,6 @@ export function App({
     )
   }
 
-  const shownMainPanelId = (
-    layoutState.main.panels.find(
-      (panel) => panel.id === layoutState.focusedPanelId,
-    ) ?? layoutState.main.panels[0]
-  ).id
   const mainColumns = narrow
     ? 1
     : tilesAcross(zoneTiling(layoutState.main, "main"), "row")
@@ -2072,7 +2095,8 @@ export function App({
     const sidebar = layoutState.sidebars[edge]
     if (!sidebar) return
     if (narrow) {
-      setDrawerEdge((currentEdge) => (currentEdge === edge ? undefined : edge))
+      if (phone.drawer === edge) closeCover()
+      else phone.openDrawer(edge)
     } else {
       dispatch({
         type: "setSidebarCollapsed",
@@ -2096,11 +2120,13 @@ export function App({
           )?.shortcut
         }
         narrow={narrow}
-        drawerOpen={drawerEdge === edge}
+        drawerOpen={phone.drawer === edge}
+        drawerStill={phone.still}
+        swipeOpens={!phone.covered}
         onToggleCollapsed={() => toggleSidebar(edge)}
         onResize={(sizes) => dispatch({ type: "resizeSidebars", sizes })}
-        onOpenDrawer={() => setDrawerEdge(edge)}
-        onCloseDrawer={() => setDrawerEdge(undefined)}
+        onOpenDrawer={() => phone.openDrawer(edge)}
+        onCloseDrawer={closeCover}
       >
         <ZoneView
           zone={sidebar}
@@ -2118,12 +2144,17 @@ export function App({
     <>
       {vaultOpening && <output>Opening vault…</output>}
       <div
-        className={`flex h-svh flex-col overflow-hidden ${vaultOpening ? "invisible" : ""}`}
+        data-shell
+        data-phone={narrow || undefined}
+        className={`flex h-(--app-height) flex-col overflow-hidden pt-(--safe-top) pr-(--safe-right) pb-(--safe-bottom) pl-(--safe-left) ${vaultOpening ? "invisible" : ""}`}
         inert={vaultOpening}
         aria-busy={vaultOpening}
       >
         <SnippetStyles snippets={snippets} enabled={settings?.snippets ?? []} />
-        <header className="flex items-center justify-between border-b px-4 py-2">
+        <header
+          inert={phone.covered}
+          className="flex shrink-0 items-center justify-between border-b px-4 py-2"
+        >
           <div className="flex items-center gap-2">
             <span className="font-heading text-sm font-medium">Rocky</span>
             {client && (
@@ -2159,7 +2190,7 @@ export function App({
                 onClick={() => {
                   // The toolbar's button opens the picker at the focused
                   // note's cursor, as Ctrl+K does.
-                  const view = focusedView.current
+                  const view = focusedView()
                   if (view) openLinkPicker(view, linkPickerHost)
                 }}
               >
@@ -2196,6 +2227,7 @@ export function App({
             {renderSidebar("left")}
             <main
               data-zone="middle"
+              inert={phone.covered}
               className="flex min-h-0 min-w-(--zone-min) grow basis-(--zone-size) flex-col overflow-hidden"
               style={
                 {
@@ -2205,22 +2237,29 @@ export function App({
               }
             >
               {narrow && (
-                <TabSwitcher
-                  panels={layoutState.main.panels}
-                  tools={registry.tools}
-                  focusedPanelId={layoutState.focusedPanelId}
-                  onActivate={(panelId, tabId) =>
-                    void activateTab(panelId, tabId)
+                <PhoneBar
+                  edges={
+                    client
+                      ? SIDEBAR_EDGES.filter(
+                          (edge) => layoutState.sidebars[edge],
+                        )
+                      : []
                   }
+                  drawer={phone.drawer}
+                  panels={layoutState.main.panels}
+                  shownPanelId={phone.shownPanelId}
+                  tools={registry.tools}
+                  switcherOpen={phone.switcherOpen}
+                  onOpenDrawer={phone.openDrawer}
+                  onOpenSwitcher={phone.openSwitcher}
                 />
               )}
-              {/* On narrow screens the main zone shows one panel at a time: the
-                  focused one. */}
+              {/* On narrow screens the main zone shows one panel at a time. */}
               <ZoneView
                 zone={layoutState.main}
                 zoneKey="main"
                 name="main zone"
-                only={narrow ? shownMainPanelId : undefined}
+                only={narrow ? phone.shownPanelId : undefined}
                 onResize={(change) =>
                   dispatch({ type: "resizeTiles", ...change })
                 }
@@ -2315,6 +2354,20 @@ export function App({
             />
           )}
         </div>
+        {narrow && (
+          <TabSheet
+            open={phone.switcherOpen}
+            panels={layoutState.main.panels}
+            shownPanelId={phone.shownPanelId}
+            tools={registry.tools}
+            onPick={(panelId, tabId) => {
+              closeCover()
+              void activateTab(panelId, tabId)
+            }}
+            onCloseTab={(tabId) => layoutDispatch({ type: "closeTab", tabId })}
+            onClose={phone.close}
+          />
+        )}
       </div>
       {tabDrag.drag && (
         <TabDragOverlay
@@ -2341,6 +2394,9 @@ const EMPTY_DRAWING = `${JSON.stringify(
   2,
 )}\n`
 
+/** The path the sample note reports for its editor; it is no vault file. */
+const SAMPLE_PATH = "Welcome.typ"
+
 /** Commands that open a name field in the file tree. */
 const NAME_FIELD_COMMANDS = new Set([
   "new-note",
@@ -2348,54 +2404,3 @@ const NAME_FIELD_COMMANDS = new Set([
   "new-markdown-note",
   "new-folder",
 ])
-
-/**
- * On narrow screens the main zone shows one panel at a time, so a select
- * picks among the open tabs: each option names the tab's note (and its
- * panel when there is more than one), and picking one shows it.
- */
-function TabSwitcher({
-  panels,
-  tools,
-  focusedPanelId,
-  onActivate,
-}: {
-  panels: Panel[]
-  tools: readonly { id: string; name?: string }[]
-  focusedPanelId: string
-  onActivate: (panelId: string, tabId: string) => void
-}) {
-  const entries = panels.flatMap((panel, index) =>
-    panel.tabs.map((tab) => ({
-      tab,
-      panelId: panel.id,
-      panelNumber: index + 1,
-    })),
-  )
-  if (entries.length === 0) return null
-  const focusedPanel = panels.find((panel) => panel.id === focusedPanelId)
-  const value = focusedPanel?.activeTabId ?? ""
-  const many = panels.length > 1
-  return (
-    <div className="border-b p-1">
-      <select
-        aria-label="Switch tab"
-        title="Switch tab"
-        value={value}
-        onChange={(event) => {
-          const entry = entries.find(({ tab }) => tab.id === event.target.value)
-          if (entry) onActivate(entry.panelId, entry.tab.id)
-        }}
-        className="border-input bg-background w-full rounded-md border px-2 py-1 text-sm"
-      >
-        {value === "" && <option value="">No note open</option>}
-        {entries.map(({ tab, panelId, panelNumber }) => (
-          <option key={`${panelId}:${tab.id}`} value={tab.id}>
-            {tabTitle(tab, tools)}
-            {many ? ` (Panel ${panelNumber})` : ""}
-          </option>
-        ))}
-      </select>
-    </div>
-  )
-}

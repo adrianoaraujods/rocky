@@ -18,6 +18,7 @@ import {
   sidebarSpan,
 } from "./layout-size.ts"
 import { tilesAcross, zoneTiling } from "./tiling.ts"
+import { useDrawer } from "./use-drawer.ts"
 
 export type SidebarViewProps = {
   edge: SidebarEdge
@@ -30,6 +31,10 @@ export type SidebarViewProps = {
   narrow: boolean
   /** Narrow screens: whether this sidebar's drawer is open. */
   drawerOpen: boolean
+  /** Narrow screens: whether a swipe from the edge may open the drawer now. */
+  swipeOpens?: boolean
+  /** Narrow screens: the drawer opens without sliding. */
+  drawerStill?: boolean
   /** Toggles between the sidebar and its edge handle (desktop). */
   onToggleCollapsed: () => void
   /** Keeps new sidebar sizes in pixels; undefined for the default size. */
@@ -64,7 +69,8 @@ function pixels(element: HTMLElement | null, axis: Axis): number {
 
 /**
  * One edge sidebar: ordinary tiled panels between a handle on the window's
- * edge and a divider towards the middle, or a drawer on narrow screens. The
+ * edge and a divider towards the middle, or a drawer on narrow screens, where
+ * a button in the app's bar (`PhoneBar`) stands in for the handle. The
  * handle stays where it is and stays the same button when the sidebar
  * collapses, so a second click (or key press) undoes the first. Hidden
  * content stays mounted so tool state and pending note edits survive
@@ -77,6 +83,8 @@ export function SidebarView({
   shortcut,
   narrow,
   drawerOpen,
+  swipeOpens = false,
+  drawerStill = false,
   onToggleCollapsed,
   onResize,
   onOpenDrawer,
@@ -84,14 +92,28 @@ export function SidebarView({
   children,
 }: SidebarViewProps) {
   const zone = useRef<HTMLDivElement>(null)
+  const panel = useRef<HTMLDivElement>(null)
+  const scrim = useRef<HTMLButtonElement>(null)
+  const drawerShows = useDrawer({
+    edge,
+    active: narrow,
+    open: drawerOpen,
+    swipeOpens,
+    still: drawerStill,
+    onOpen: onOpenDrawer,
+    onClose: onCloseDrawer,
+    root: zone,
+    panel,
+    scrim,
+  })
   const axis = edgeAxis(edge)
   const isVertical = axis === "x"
   const before = edge === "left" || edge === "top"
-  const visible = narrow ? drawerOpen : !sidebar.collapsed
-  const collapsed = narrow || sidebar.collapsed
+  const visible = narrow ? drawerShows : !sidebar.collapsed
+  const collapsed = sidebar.collapsed
   // The left sidebar was the only one once, and its controls keep their names.
   const name = edge === "left" ? "sidebar" : `${edge} sidebar`
-  const handleLabel = `${narrow ? "Open" : collapsed ? "Expand" : "Collapse"} ${name}`
+  const handleLabel = `${collapsed ? "Expand" : "Collapse"} ${name}`
   const closeLabel = `Close ${name}`
   const HandleIcon = TOWARDS[collapsed ? OPPOSITE[edge] : edge]
   const size = sidebar.size ?? defaultSidebarSize(edge)
@@ -156,7 +178,7 @@ export function SidebarView({
     zone.current?.style.setProperty("--zone-size", `${next ?? size}px`)
   }
 
-  const handle = (!narrow || !drawerOpen) && (
+  const handle = !narrow && (
     <button
       key="handle"
       type="button"
@@ -164,7 +186,7 @@ export function SidebarView({
       aria-expanded={visible}
       aria-keyshortcuts={shortcut?.replace("Ctrl", "Control")}
       title={shortcut ? `${handleLabel} (${shortcut})` : handleLabel}
-      onClick={narrow ? onOpenDrawer : onToggleCollapsed}
+      onClick={onToggleCollapsed}
       className={cn(
         "text-muted-foreground bg-background hover:bg-muted hover:text-foreground focus-visible:ring-ring flex shrink-0 cursor-pointer items-center justify-center outline-none focus-visible:ring-2 focus-visible:ring-inset",
         isVertical ? "w-6" : "h-6 w-full",
@@ -215,11 +237,19 @@ export function SidebarView({
       ref={zone}
       data-zone={edge}
       hidden={!visible}
+      // Sliding out, it is already closed to everything but a finger.
+      inert={narrow && !drawerOpen}
+      {...(narrow &&
+        drawerOpen && {
+          role: "dialog",
+          "aria-modal": true,
+          "aria-label": `${edge[0].toUpperCase()}${edge.slice(1)} sidebar`,
+        })}
       className={cn(
         "bg-background flex min-h-0 min-w-0",
         !visible && "hidden",
         narrow
-          ? "fixed inset-0 z-40"
+          ? "fixed inset-x-0 top-0 z-40 h-(--app-height)"
           : // What does not fit is taken from the sidebars before the middle.
             cn(
               "shrink-1000 basis-(--zone-size) overflow-hidden",
@@ -232,31 +262,43 @@ export function SidebarView({
           "--zone-min": minimumCss(sidebarMinimum(edge, columns)),
           "--drawer-size": isVertical
             ? "min(90vw, 32rem)"
-            : "min(70svh, 32rem)",
+            : "min(70dvh, 32rem)",
         } as CSSProperties
       }
     >
-      {narrow && drawerOpen && (
+      {narrow && (
         <button
+          ref={scrim}
           type="button"
           aria-label={closeLabel}
           title={closeLabel}
           onClick={onCloseDrawer}
-          className="absolute inset-0 bg-black/30"
+          className="absolute inset-0 cursor-default bg-black/30 outline-none"
         />
       )}
       <div
+        ref={panel}
+        data-drawer={narrow ? edge : undefined}
+        tabIndex={narrow ? -1 : undefined}
         className={cn(
           "bg-background flex min-h-0 min-w-0",
-          narrow ? "absolute shadow-xl" : "flex-1",
+          narrow ? "absolute shadow-xl outline-none" : "flex-1",
           narrow &&
             (isVertical
               ? "h-full w-(--drawer-size)"
               : "h-(--drawer-size) w-full"),
-          narrow && edge === "left" && "inset-y-0 left-0 border-r",
-          narrow && edge === "right" && "inset-y-0 right-0 border-l",
-          narrow && edge === "top" && "inset-x-0 top-0 border-b",
-          narrow && edge === "bottom" && "inset-x-0 bottom-0 border-t",
+          narrow &&
+            edge === "left" &&
+            "inset-y-0 left-0 border-r pt-(--safe-top) pb-(--safe-bottom) pl-(--safe-left)",
+          narrow &&
+            edge === "right" &&
+            "inset-y-0 right-0 border-l pt-(--safe-top) pr-(--safe-right) pb-(--safe-bottom)",
+          narrow &&
+            edge === "top" &&
+            "inset-x-0 top-0 border-b pt-(--safe-top) pr-(--safe-right) pl-(--safe-left)",
+          narrow &&
+            edge === "bottom" &&
+            "inset-x-0 bottom-0 border-t pr-(--safe-right) pb-(--safe-bottom) pl-(--safe-left)",
         )}
       >
         {children}

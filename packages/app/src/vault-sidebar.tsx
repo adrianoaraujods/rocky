@@ -806,7 +806,10 @@ function NameField({ label, initial, onSubmit, onCancel }: NameFieldProps) {
         }}
         onFocus={(event) => event.target.select()}
         onKeyDown={(event) => {
-          if (event.key === "Escape") onCancel()
+          if (event.key !== "Escape") return
+          // Only the field: the drawer around it stays open.
+          event.preventDefault()
+          onCancel()
         }}
         onBlur={() => {
           if (!busy) onCancel()

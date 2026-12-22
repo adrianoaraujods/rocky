@@ -13,7 +13,7 @@ const held = () => window.history.state?.rockyOverlay === true
 
 afterEach(async () => {
   cleanup()
-  await waitFor(() => expect(held()).toBe(false))
+  await vi.waitUntil(() => !held())
 })
 
 it("calls back once, and leaves no entry behind", async () => {
