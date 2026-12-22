@@ -9,6 +9,7 @@ import {
   type Panel,
   type Tab,
   type ToolDefault,
+  type Zone,
 } from "./layout.ts"
 import {
   restoreLayout,
@@ -18,6 +19,7 @@ import {
   type RestoreContext,
 } from "./layout-persist.ts"
 import { TOOLS } from "./test-tools.ts"
+import { type Tile, type ZoneKey, zoneTiling } from "./tiling.ts"
 import type { OpenedNote } from "./vault-sidebar.tsx"
 
 function initialLayout(tools: readonly ToolDefault[] = TOOLS): LayoutState {
@@ -93,6 +95,72 @@ function focusedTabLabel(state: LayoutState): string | undefined {
   const tab = panel?.tabs.find((t) => t.id === panel.activeTabId)
   return tab && label(tab)
 }
+
+/** A zone's tiling with each panel named by its first tab. */
+function tilingOf(zone: Zone, key: ZoneKey = "main") {
+  const name = (tile: Tile): unknown =>
+    "panelId" in tile
+      ? label(zone.panels.find(({ id }) => id === tile.panelId)!.tabs[0])
+      : { [tile.axis]: tile.tiles.map(name) }
+  return name(zoneTiling(zone, key))
+}
+
+/** A beside C, which has B below it. */
+function stacked(): LayoutState {
+  const split = open(
+    layout(open(open(initialLayout(), "A.typ"), "B.typ"), {
+      type: "splitPanel",
+    }),
+    "C.typ",
+  )
+  return layout(split, {
+    type: "moveTab",
+    tabId: "B.typ",
+    toPanelId: split.main.panels[1].id,
+    beside: true,
+    side: "bottom",
+  })
+}
+
+describe("saving and restoring how panels tile", () => {
+  it("brings back a zone split in both directions", () => {
+    const text = serializeLayout(stacked())
+    const restored = restoreLayout(text, context(["A.typ", "B.typ", "C.typ"]))
+    expect(tilingOf(restored.main)).toEqual({
+      row: ["A.typ", { column: ["C.typ", "B.typ"] }],
+    })
+  })
+
+  it("closes the gap of a panel whose files are gone", () => {
+    const text = serializeLayout(stacked())
+    const restored = restoreLayout(text, context(["A.typ", "B.typ"]))
+    expect(tilingOf(restored.main)).toEqual({ row: ["A.typ", "B.typ"] })
+  })
+
+  it.each([
+    ["names a panel twice", { axis: "row", tiles: [0, 0, 1] }],
+    ["misses a panel", { axis: "row", tiles: [0, 1] }],
+    ["names a panel there is not", { axis: "row", tiles: [0, 1, 7] }],
+    ["has an unknown axis", { axis: "spiral", tiles: [0, 1, 2] }],
+    ["is not a tree", "sideways"],
+  ])("lines panels up when the saved tiling %s", (_, tiling) => {
+    const saved = JSON.parse(serializeLayout(stacked()))
+    saved.main.tiling = tiling
+    const restored = restoreLayout(
+      JSON.stringify(saved),
+      context(["A.typ", "B.typ", "C.typ"]),
+    )
+    expect(tilingOf(restored.main)).toEqual({
+      row: ["A.typ", "C.typ", "B.typ"],
+    })
+  })
+
+  it("does not write a tiling for zones never split", () => {
+    expect(serializeLayout(open(initialLayout(), "A.typ"))).not.toContain(
+      "tiling",
+    )
+  })
+})
 
 describe("saving and restoring the layout", () => {
   it("brings back zones, panels, open tabs, extra tool instances and collapsed sidebars", () => {

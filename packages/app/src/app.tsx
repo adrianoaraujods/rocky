@@ -27,7 +27,6 @@ import {
 import type { Engine } from "@rocky/engine"
 import { Button } from "@rocky/ui/components/button"
 import { SnippetStyles } from "@rocky/ui/components/snippet-styles"
-import { cn } from "@rocky/ui/lib/utils"
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
@@ -86,6 +85,7 @@ import {
   serializeLayout,
   vaultPaths,
 } from "./layout-persist.ts"
+import { measureWindow } from "./measure-window.ts"
 import { PanelView } from "./panel-view.tsx"
 import { mapRenamedPath } from "./paths.ts"
 import {
@@ -116,10 +116,14 @@ import {
   loadInstalledPlugins,
 } from "./third-party-plugins.ts"
 import { SidebarView } from "./sidebar-view.tsx"
+import { TabDragOverlay } from "./tab-drag-overlay.tsx"
+import { droppedTab } from "./tab-drop.ts"
 import type { TerminalController } from "./terminal-controller.ts"
 import { WebPageTab } from "./web-page-tab.tsx"
 import { type VaultFileReader } from "./vault-files.ts"
 import { useMediaQuery } from "./use-media-query.ts"
+import { useTabDrag } from "./use-tab-drag.ts"
+import { ZoneView } from "./zone-view.tsx"
 import { type OpenedNote, VaultSidebar } from "./vault-sidebar.tsx"
 import type { SidebarActions } from "./vault-sidebar.tsx"
 
@@ -316,9 +320,9 @@ export function App({
   const [snippets, setSnippets] = useState<Snippet[]>([])
   const narrow = useMediaQuery("(max-width: 640px)")
   const [drawerEdge, setDrawerEdge] = useState<SidebarEdge>()
-  // The tab a drag carries between panels (issue #83): while it is set,
-  // every panel shows its side drop zones.
-  const [draggingTabId, setDraggingTabId] = useState<string | null>(null)
+  const windowBody = useRef<HTMLDivElement>(null)
+  // The tab a drop has just moved, until the layout shows it in its place.
+  const dropped = useRef<Tab | undefined>(undefined)
   // Each panel's open note hands its save-now function through its own slot.
   const [saveSlots] = useState(
     () => new Map<string, { current: (() => Promise<void>) | undefined }>(),
@@ -621,6 +625,38 @@ export function App({
   useEffect(() => {
     layoutRef.current = layoutState
   }, [layoutState])
+
+  const tabDrag = useTabDrag({
+    state: layoutState,
+    tools: registry.tools,
+    measure: () =>
+      windowBody.current
+        ? measureWindow(
+            windowBody.current,
+            narrow ? { drawer: drawerEdge } : undefined,
+          )
+        : undefined,
+    onDrop: (target, tab) => {
+      dropped.current = tab
+      if (narrow) setDrawerEdge(target.drawer)
+      layoutDispatch(target.action)
+    },
+  })
+  const draggedTabId = tabDrag.drag?.tab.id
+
+  // A dropped tab takes the keyboard focus once it is in its new panel, which
+  // for a drawing is only after its frame has saved.
+  useEffect(() => {
+    const place = dropped.current && droppedTab(layoutState, dropped.current)
+    if (!place) return
+    dropped.current = undefined
+    const strip = windowBody.current?.querySelector(
+      `[data-strip="${CSS.escape(place.panelId)}"]`,
+    )
+    strip
+      ?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
+      ?.focus()
+  }, [dropped, windowBody, layoutState])
 
   // Base UI closes the palette before React has rendered the new tool. Wait
   // for that commit, then focus its tab without restoring the old trigger.
@@ -1046,9 +1082,22 @@ export function App({
     const panels = layoutPanels(layoutRef.current)
     switch (action.type) {
       case "closeTab":
-      case "moveTab":
-      case "moveTabToEdge":
         return flushers.has(action.tabId) ? [action.tabId] : []
+      case "moveTab":
+      case "moveTabToEdge": {
+        // The tab itself, and the one it covers in the panel it joins.
+        const after = layoutPanels(layout(layoutRef.current, action))
+        const covered = panels
+          .filter(
+            ({ id, activeTabId }) =>
+              after.find((panel) => panel.id === id)?.activeTabId !==
+              activeTabId,
+          )
+          .map((panel) => panel.activeTabId)
+        return [...new Set([action.tabId, ...covered])].filter(
+          (tabId) => tabId !== undefined && flushers.has(tabId),
+        ) as string[]
+      }
       case "activateTab": {
         // Another tab takes the panel's place, and a frame is only mounted
         // while its tab shows.
@@ -1955,7 +2004,7 @@ export function App({
         url={tab.content.url}
         host={webPages}
         active={active}
-        suspended={draggingTabId !== null}
+        suspended={draggedTabId !== undefined}
         dispatch={dispatch}
         onNewWindow={(url) => dispatch({ type: "openWebPage", url })}
         openExternal={openExternal}
@@ -1989,9 +2038,8 @@ export function App({
         theme={theme}
         saveSlot={saveSlot(panel.id)}
         dispatch={layoutDispatch}
-        dragging={draggingTabId !== null}
-        onDragTabStart={setDraggingTabId}
-        onDragTabEnd={() => setDraggingTabId(null)}
+        draggedTabId={draggedTabId}
+        onPressTab={tabDrag.press}
         onActivate={activateTab}
         onOpenWebLink={openWebLink}
         onFollowLink={(target, chip, beside, sourcePath) =>
@@ -2012,6 +2060,12 @@ export function App({
       />
     )
   }
+
+  const shownMainPanelId = (
+    layoutState.main.panels.find(
+      (panel) => panel.id === layoutState.focusedPanelId,
+    ) ?? layoutState.main.panels[0]
+  ).id
 
   function toggleSidebar(edge: SidebarEdge) {
     const sidebar = layoutState.sidebars[edge]
@@ -2040,7 +2094,9 @@ export function App({
         onOpenDrawer={() => setDrawerEdge(edge)}
         onCloseDrawer={() => setDrawerEdge(undefined)}
       >
-        {sidebar.panels.map((panel, index) => renderPanel(panel, index, edge))}
+        <ZoneView zone={sidebar} zoneKey={edge}>
+          {(panel, index) => renderPanel(panel, index, edge)}
+        </ZoneView>
       </SidebarView>
     )
   }
@@ -2049,7 +2105,7 @@ export function App({
     <>
       {vaultOpening && <output>Opening vault…</output>}
       <div
-        className={`flex min-h-svh flex-col ${vaultOpening ? "invisible" : ""}`}
+        className={`flex h-svh flex-col overflow-hidden ${vaultOpening ? "invisible" : ""}`}
         inert={vaultOpening}
         aria-busy={vaultOpening}
       >
@@ -2107,7 +2163,11 @@ export function App({
             </Button>
           </div>
         </header>
-        <div className="relative flex min-h-0 flex-1 flex-col">
+        <div
+          ref={windowBody}
+          data-window-body
+          className="relative flex min-h-0 flex-1 flex-col"
+        >
           {renderSidebar("top")}
           <div className="flex min-h-0 min-w-0 flex-1">
             {renderSidebar("left")}
@@ -2123,13 +2183,15 @@ export function App({
                 />
               )}
               <div className="flex min-h-0 flex-1">
-                {layoutState.main.panels.map((panel, index) =>
-                  // On narrow screens the main zone shows one panel at a time:
-                  // the focused one.
-                  !narrow || panel.id === layoutState.focusedPanelId
-                    ? renderPanel(panel, index)
-                    : null,
-                )}
+                {/* On narrow screens the main zone shows one panel at a time:
+                    the focused one. */}
+                <ZoneView
+                  zone={layoutState.main}
+                  zoneKey="main"
+                  only={narrow ? shownMainPanelId : undefined}
+                >
+                  {(panel, index) => renderPanel(panel, index)}
+                </ZoneView>
               </div>
               {notice && (
                 <output className="text-muted-foreground mx-auto max-w-3xl px-6 text-sm">
@@ -2140,38 +2202,6 @@ export function App({
             {renderSidebar("right")}
           </div>
           {renderSidebar("bottom")}
-          {draggingTabId !== null &&
-            (["left", "right", "top", "bottom"] as const).map((edge) => (
-              <div
-                key={edge}
-                data-window-edge={edge}
-                aria-hidden
-                onDragOver={(event) => {
-                  if (!event.dataTransfer.types.includes("text/rocky-tab"))
-                    return
-                  event.preventDefault()
-                  event.dataTransfer.dropEffect = "move"
-                }}
-                onDrop={(event) => {
-                  if (!event.dataTransfer.types.includes("text/rocky-tab"))
-                    return
-                  const tabId = event.dataTransfer.getData("text/rocky-tab")
-                  if (!tabId) return
-                  event.preventDefault()
-                  layoutDispatch({ type: "moveTabToEdge", tabId, edge })
-                  setDraggingTabId(null)
-                }}
-                className={cn(
-                  // Thin enough to leave most of a panel's tab strip, which
-                  // sits against the top edge, to drops on the strip.
-                  "bg-accent/30 absolute z-30",
-                  edge === "left" && "inset-y-0 left-0 w-2",
-                  edge === "right" && "inset-y-0 right-0 w-2",
-                  edge === "top" && "inset-x-0 top-0 h-2",
-                  edge === "bottom" && "inset-x-0 bottom-0 h-2",
-                )}
-              />
-            ))}
           {candidates && (
             <ul
               aria-label="Link candidates"
@@ -2253,6 +2283,13 @@ export function App({
           )}
         </div>
       </div>
+      {tabDrag.drag && (
+        <TabDragOverlay
+          drag={tabDrag.drag}
+          handle={tabDrag}
+          tools={registry.tools}
+        />
+      )}
     </>
   )
 }
