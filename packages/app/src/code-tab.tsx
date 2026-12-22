@@ -28,17 +28,36 @@ import {
   lineNumbers,
 } from "@codemirror/view"
 import { classHighlighter } from "@lezer/highlight"
-import { type RefObject, useCallback, useEffect, useRef, useState } from "react"
+import {
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react"
 
 import type { OpenedPluginFile } from "./layout.ts"
-import { describeSave, useAutosave } from "./use-autosave.ts"
+import { NoteScroller } from "./note-scroller.tsx"
+import {
+  messageOf,
+  SaveFailure,
+  TabError,
+  TabLoading,
+  TabNotice,
+} from "./tab-state.tsx"
+import {
+  TabToolbar,
+  ToolbarLocation,
+  ToolbarSaveStatus,
+} from "./tab-toolbar.tsx"
+import { useAutosave } from "./use-autosave.ts"
 
 /** Marks a replacement of the text that did not come from the user. */
 const external = Annotation.define<boolean>()
 
 const editorTheme = EditorView.theme({
   "&": {
-    height: "100%",
     backgroundColor: "var(--background)",
     color: "var(--foreground)",
   },
@@ -58,14 +77,28 @@ const editorTheme = EditorView.theme({
     backgroundColor: "color-mix(in oklab, var(--muted) 60%, transparent)",
   },
   ".cm-activeLineGutter": { backgroundColor: "var(--accent)" },
-  ".cm-cursor": { borderLeftColor: "var(--foreground)" },
-  "&.cm-focused .cm-selectionBackground, .cm-selectionBackground": {
-    backgroundColor: "color-mix(in oklab, var(--primary) 25%, transparent)",
+  ".cm-cursor, .cm-dropCursor": {
+    borderLeft: "2px solid var(--foreground)",
+    marginLeft: "-1px",
   },
+  // As specific as CodeMirror's own rule for a focused editor, whose colour
+  // is made for a light page.
+  ".cm-selectionBackground, &.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground":
+    {
+      backgroundColor: "color-mix(in oklab, var(--primary) 25%, transparent)",
+    },
   ".cm-matchingBracket": {
     backgroundColor: "color-mix(in oklab, var(--primary) 25%, transparent)",
   },
 })
+
+/** A file of code fills its tab and scrolls inside it, both ways. */
+const codeLayout: Extension = [
+  lineNumbers(),
+  highlightActiveLineGutter(),
+  highlightActiveLine(),
+  EditorView.theme({ "&": { height: "100%" } }),
+]
 
 export type CodeTabProps = {
   file: OpenedPluginFile
@@ -93,7 +126,21 @@ export type CodeTabProps = {
   extensions?: Extension[]
   /** Configures extensions that need the file’s initial source. */
   documentExtensions?: (text: string) => Extension
+  /**
+   * The text is a note: it is written in a column, without line numbers, and
+   * scrolls together with `header`.
+   */
+  prose?: boolean
+  /** Shown above a note's text. */
+  header?: ReactNode
+  /** Controls at the end of the toolbar. */
+  controls?: ReactNode
+  /** The element a note scrolls in. */
+  scrollerRef?: RefObject<HTMLDivElement | null>
 }
+
+/** What became of one try at reading the file at `path`. */
+type Opened = { path: string; attempt: number; ready: boolean; error?: string }
 
 /**
  * A code or plain-text file in CodeMirror 6, with the syntax highlighting
@@ -111,11 +158,18 @@ export function CodeTab({
   onText,
   extensions: extra,
   documentExtensions,
+  prose = false,
+  header,
+  controls,
+  scrollerRef,
 }: CodeTabProps) {
   const host = useRef<HTMLDivElement>(null)
-  const view = useRef<EditorView | null>(null)
+  const ownView = useRef<EditorView | null>(null)
+  const view = viewRef ?? ownView
   const language = useRef(new Compartment())
-  const [error, setError] = useState<string>()
+  const [opened, setOpened] = useState<Opened>()
+  // Counts the tries at reading the file; a new one reads it again.
+  const [attempt, setAttempt] = useState(0)
   const lastWritten = useRef("")
 
   // Read at edit time, so the editor is never rebuilt for a new callback.
@@ -168,15 +222,13 @@ export function CodeTab({
     void readRef.current(file.path).then(
       (text) => {
         if (!current || !host.current) return
-        setError(undefined)
+        setOpened({ path: file.path, attempt, ready: true })
         const extensions: Extension[] = [
-          lineNumbers(),
-          highlightActiveLineGutter(),
+          prose ? [] : codeLayout,
           history(),
           drawSelection(),
           indentOnInput(),
           bracketMatching(),
-          highlightActiveLine(),
           syntaxHighlighting(classHighlighter),
           EditorState.tabSize.of(2),
           keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
@@ -198,7 +250,6 @@ export function CodeTab({
           state: EditorState.create({ doc: text, extensions }),
         })
         view.current = created
-        if (viewRef) viewRef.current = created
         onTextRef.current?.(text)
         const description = LanguageDescription.matchFilename(
           languages,
@@ -220,16 +271,20 @@ export function CodeTab({
       },
       (cause: unknown) => {
         if (!current) return
-        setError(cause instanceof Error ? cause.message : String(cause))
+        setOpened({
+          path: file.path,
+          attempt,
+          ready: false,
+          error: messageOf(cause),
+        })
       },
     )
     return () => {
       current = false
       created?.destroy()
       view.current = null
-      if (viewRef) viewRef.current = null
     }
-  }, [file.path, file.name, viewRef])
+  }, [file.path, file.name, view, prose, attempt])
 
   // A change from outside: take the new text in place, dropping edits made
   // on the old one.
@@ -241,7 +296,9 @@ export function CodeTab({
     void readRef.current(file.path).then(
       (text) => {
         const editor = view.current
-        if (!current || !editor || editor.state.doc.toString() === text) return
+        if (!current || !editor) return
+        setOpened((now) => now && { ...now, error: undefined })
+        if (editor.state.doc.toString() === text) return
         discard()
         editor.dispatch({
           changes: { from: 0, to: editor.state.doc.length, insert: text },
@@ -249,26 +306,49 @@ export function CodeTab({
         })
       },
       (cause: unknown) => {
-        if (current)
-          setError(cause instanceof Error ? cause.message : String(cause))
+        // The text already open stays, with the reason above it.
+        if (current && view.current)
+          setOpened((now) => now && { ...now, error: messageOf(cause) })
       },
     )
     return () => {
       current = false
     }
-  }, [revision, file.path, discard])
+  }, [revision, file.path, discard, view])
 
+  // What happened to a file open before this one says nothing about it.
+  const shown =
+    opened?.path === file.path && opened.attempt === attempt
+      ? opened
+      : undefined
+  const failed = shown !== undefined && !shown.ready
   return (
     <div data-code-editor className="flex size-full min-h-0 flex-col">
-      <output className="text-muted-foreground block px-3 pt-1 text-xs">
-        {describeSave(save)}
-      </output>
-      {error && (
-        <p role="alert" className="text-destructive p-3 text-sm">
-          {error}
-        </p>
-      )}
-      <div ref={host} className="min-h-0 flex-1" />
+      <TabToolbar>
+        <ToolbarLocation file={file} />
+        <ToolbarSaveStatus save={save} />
+        {controls}
+      </TabToolbar>
+      <SaveFailure save={save} onRetry={() => void flush()} />
+      {shown?.ready && shown.error && <TabNotice>{shown.error}</TabNotice>}
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        {failed && (
+          <TabError
+            title={`${file.name} could not be opened`}
+            detail={shown.error ?? ""}
+            onRetry={() => setAttempt((count) => count + 1)}
+          />
+        )}
+        {!shown && <TabLoading />}
+        {prose ? (
+          <NoteScroller view={view} scrollerRef={scrollerRef}>
+            {header}
+            <div ref={host} />
+          </NoteScroller>
+        ) : (
+          <div ref={host} hidden={failed} className="min-h-0 flex-1" />
+        )}
+      </div>
     </div>
   )
 }

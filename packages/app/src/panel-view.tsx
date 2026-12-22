@@ -365,7 +365,7 @@ export function PanelView({
           </Button>
         )}
       </header>
-      <div className="relative min-w-0 flex-1">
+      <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
         {active?.content.type === "note" ? (
           active.id === SAMPLE_TAB_ID ? (
             engine && (
@@ -445,7 +445,7 @@ export function PanelView({
             renderPluginFile?.(active)
           )
         ) : active ? null : (
-          <div className="flex flex-col items-start gap-2 p-4">
+          <div className="flex h-full flex-col items-start gap-2 overflow-auto p-4">
             <p className="text-muted-foreground text-sm">No note is open.</p>
             <Button variant="outline" size="sm" onClick={onNewNote}>
               New note
@@ -474,7 +474,10 @@ export function PanelView({
             <div
               key={tab.id}
               hidden={!selected}
-              className={cn("h-full min-h-0", !selected && "hidden")}
+              className={cn(
+                "h-full min-h-0 overflow-auto",
+                !selected && "hidden",
+              )}
             >
               {tab.content.type === "tool"
                 ? renderTool?.(tab, selected)

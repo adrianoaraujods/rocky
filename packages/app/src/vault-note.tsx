@@ -12,7 +12,7 @@ import { type RefObject, useCallback, useEffect } from "react"
 import { noteNameOf } from "./layout.ts"
 import { NoteEditor } from "./note-editor.tsx"
 import type { Theme } from "./theme.ts"
-import { describeSave, useAutosave } from "./use-autosave.ts"
+import { useAutosave } from "./use-autosave.ts"
 import type { OpenedNote } from "./vault-sidebar.tsx"
 
 export type VaultNoteProps = {
@@ -121,27 +121,24 @@ export function VaultNote({
   }, [saveRef, flush])
 
   return (
-    <>
-      <output className="text-muted-foreground mx-auto block w-full max-w-3xl px-6 pt-4 text-xs">
-        {describeSave(save)}
-      </output>
-      <NoteEditor
-        engine={engine}
-        title={note.name}
-        path={note.path}
-        text={note.text}
-        theme={theme}
-        onChange={save.edit}
-        properties={client}
-        links={links}
-        completions={completions}
-        linkPicker={linkPicker}
-        linkDropHost={linkDropHost}
-        doubleBracket={doubleBracket}
-        styleKey={styleKey}
-        onView={onView}
-      />
-    </>
+    <NoteEditor
+      engine={engine}
+      title={note.name}
+      path={note.path}
+      text={note.text}
+      theme={theme}
+      onChange={save.edit}
+      save={save}
+      file={note}
+      properties={client}
+      links={links}
+      completions={completions}
+      linkPicker={linkPicker}
+      linkDropHost={linkDropHost}
+      doubleBracket={doubleBracket}
+      styleKey={styleKey}
+      onView={onView}
+    />
   )
 }
 

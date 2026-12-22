@@ -1,6 +1,12 @@
 import { Excalidraw, serializeAsJSON } from "@excalidraw/excalidraw"
 import "@excalidraw/excalidraw/index.css"
-import { StrictMode, useEffect, useMemo, useState } from "react"
+import {
+  StrictMode,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useState,
+} from "react"
 import { createRoot } from "react-dom/client"
 
 import { createSaver, parseDrawing, type SceneData } from "./drawing.ts"
@@ -95,6 +101,9 @@ function Drawing({
 function App() {
   const [opened, setOpened] = useState<Opened>({ status: "loading" })
   const [theme, setTheme] = useState<RockyTheme>("light")
+  useLayoutEffect(() => {
+    document.documentElement.dataset.theme = theme
+  }, [theme])
   useEffect(() => {
     window.rocky.on("init", ({ context, theme: initial }) => {
       setTheme(initial)

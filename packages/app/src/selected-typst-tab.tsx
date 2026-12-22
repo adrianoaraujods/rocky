@@ -4,8 +4,9 @@ import { type RefObject, useCallback, useEffect, useState } from "react"
 
 import type { OpenedPluginFile } from "./layout.ts"
 import { NoteEditor } from "./note-editor.tsx"
+import { messageOf, TabError, TabLoading } from "./tab-state.tsx"
 import type { Theme } from "./theme.ts"
-import { describeSave, useAutosave } from "./use-autosave.ts"
+import { useAutosave } from "./use-autosave.ts"
 
 export function isSelectedTypst(name: string): boolean {
   return /.+\.typ$/i.test(name)
@@ -26,8 +27,14 @@ export function SelectedTypstTab({
   saveRef?: RefObject<(() => Promise<void>) | undefined>
   onOpenWebLink?: (url: string, system: boolean) => boolean
 }) {
-  const [text, setText] = useState<string>()
-  const [error, setError] = useState<string>()
+  const [opened, setOpened] = useState<{
+    path: string
+    attempt: number
+    text?: string
+    error?: string
+  }>()
+  // Counts the tries at reading the file; a new one reads it again.
+  const [attempt, setAttempt] = useState(0)
   useEffect(() => {
     let current = true
     selected.read(file.path).then(
@@ -36,19 +43,25 @@ export function SelectedTypstTab({
           const decoded = new TextDecoder("utf-8", { fatal: true }).decode(
             bytes,
           )
-          if (current) setText(decoded)
-        } catch (cause) {
-          if (current) setError(String(cause))
+          if (current) setOpened({ path: file.path, attempt, text: decoded })
+        } catch {
+          if (current)
+            setOpened({
+              path: file.path,
+              attempt,
+              error: "It is not UTF-8 text, so it can't be edited here.",
+            })
         }
       },
-      (cause) => {
-        if (current) setError(String(cause))
+      (cause: unknown) => {
+        if (current)
+          setOpened({ path: file.path, attempt, error: messageOf(cause) })
       },
     )
     return () => {
       current = false
     }
-  }, [selected, file.path])
+  }, [selected, file.path, attempt])
   const write = useCallback(
     (value: string) =>
       selected.write(file.path, new TextEncoder().encode(value)),
@@ -63,26 +76,32 @@ export function SelectedTypstTab({
       if (saveRef.current === flush) saveRef.current = undefined
     }
   }, [saveRef, flush])
-  if (error) return <p>File could not be opened: {error}</p>
-  if (text === undefined) return null
-  return (
-    <>
-      <output className="text-muted-foreground mx-auto block w-full max-w-3xl px-6 pt-4 text-xs">
-        {describeSave(save)}
-      </output>
-      <NoteEditor
-        engine={engine}
-        title={file.name}
-        path={file.path}
-        text={text}
-        theme={theme}
-        onChange={save.edit}
-        links={{
-          resolve: async () => "missing",
-          follow: () => {},
-          openWeb: (url, system) => onOpenWebLink?.(url, system) ?? false,
-        }}
+  const { text, error } =
+    opened?.path === file.path && opened.attempt === attempt ? opened : {}
+  if (error !== undefined)
+    return (
+      <TabError
+        title="File could not be opened"
+        detail={error}
+        onRetry={() => setAttempt((count) => count + 1)}
       />
-    </>
+    )
+  if (text === undefined) return <TabLoading />
+  return (
+    <NoteEditor
+      engine={engine}
+      title={file.name}
+      path={file.path}
+      text={text}
+      theme={theme}
+      onChange={save.edit}
+      save={save}
+      file={file}
+      links={{
+        resolve: async () => "missing",
+        follow: () => {},
+        openWeb: (url, system) => onOpenWebLink?.(url, system) ?? false,
+      }}
+    />
   )
 }

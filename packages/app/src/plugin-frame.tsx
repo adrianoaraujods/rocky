@@ -10,6 +10,7 @@ import {
   parseFrameRequest,
 } from "./frame-api.ts"
 import type { PluginManifest } from "./plugins.ts"
+import { messageOf, TabError, TabLoading } from "./tab-state.tsx"
 import type { Theme } from "./theme.ts"
 
 /** What a frame was opened for. */
@@ -223,6 +224,11 @@ export function PluginFrame({
     html?: string
     error?: string
   }>()
+  // Which page the frame has finished loading: a large plugin takes a moment
+  // to start, and the app's own loading state covers it until then.
+  const [loadedPage, setLoadedPage] = useState<string>()
+  // Counts the tries at building the page; a new one builds it again.
+  const [attempt, setAttempt] = useState(0)
   // What a message handler reads without being re-created on every render.
   const live = useRef({
     client,
@@ -278,7 +284,7 @@ export function PluginFrame({
 
   const { id, entry = "index.html", permissions } = plugin
   const permissionsKey = permissions.join("\0")
-  const pageKey = `${id}\0${entry}\0${permissionsKey}`
+  const pageKey = `${id}\0${entry}\0${permissionsKey}\0${attempt}`
   useEffect(() => {
     let current = true
     const source = live.current.pageFiles
@@ -301,7 +307,7 @@ export function PluginFrame({
           current &&
           setBuilt({
             key: pageKey,
-            error: cause instanceof Error ? cause.message : String(cause),
+            error: messageOf(cause),
           }),
       )
     return () => {
@@ -399,24 +405,31 @@ export function PluginFrame({
   }, [theme])
 
   const page = built?.key === pageKey ? built : undefined
-  if (!page) {
-    return <p className="text-muted-foreground p-4 text-sm">Loading…</p>
-  }
-  if (page.html === undefined) {
+  if (page && page.html === undefined) {
     return (
-      <p role="alert" className="text-destructive p-4 text-sm">
-        {plugin.name} could not be shown: {page.error}
-      </p>
+      <TabError
+        title={`${plugin.name} could not be shown`}
+        detail={page.error ?? ""}
+        onRetry={() => {
+          setAttempt((count) => count + 1)
+        }}
+      />
     )
   }
   return (
-    <iframe
-      ref={frame}
-      title={plugin.name}
-      sandbox="allow-scripts"
-      referrerPolicy="no-referrer"
-      srcDoc={page.html}
-      className="h-full w-full border-0 bg-transparent"
-    />
+    <div className="bg-background relative size-full">
+      {page && (
+        <iframe
+          ref={frame}
+          title={plugin.name}
+          sandbox="allow-scripts"
+          referrerPolicy="no-referrer"
+          srcDoc={page.html}
+          onLoad={() => setLoadedPage(pageKey)}
+          className="block size-full border-0 bg-transparent"
+        />
+      )}
+      {loadedPage !== pageKey && <TabLoading />}
+    </div>
   )
 }

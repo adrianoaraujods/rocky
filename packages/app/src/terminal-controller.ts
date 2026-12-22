@@ -2,6 +2,7 @@ import type { TerminalHost, TerminalSession } from "@rocky/client"
 import { FitAddon } from "@xterm/addon-fit"
 import { Terminal } from "@xterm/xterm"
 
+import { tokenColor } from "./frame-theme.ts"
 import type { Theme } from "./theme.ts"
 
 /**
@@ -34,22 +35,71 @@ export type TerminalControllerOptions = {
 const FONT_FAMILY =
   'ui-monospace, SFMono-Regular, Menlo, Consolas, "DejaVu Sans Mono", "Liberation Mono", monospace'
 
+/**
+ * The colours of the shell's own output: each set is readable on its page
+ * (xterm's defaults are made for black, and its yellow and white vanish on
+ * white). The page's own colours come from the app's tokens.
+ */
 const THEMES = {
   light: {
     background: "#ffffff",
-    foreground: "#1f2328",
-    cursor: "#1f2328",
-    cursorAccent: "#ffffff",
+    foreground: "#0a0a0a",
     selectionBackground: "#b6d6fd",
+    black: "#24292f",
+    red: "#cf222e",
+    green: "#116329",
+    yellow: "#7d4e00",
+    blue: "#0969da",
+    magenta: "#8250df",
+    cyan: "#1b7c83",
+    white: "#6e7781",
+    brightBlack: "#57606a",
+    brightRed: "#a40e26",
+    brightGreen: "#1a7f37",
+    brightYellow: "#633c01",
+    brightBlue: "#0550ae",
+    brightMagenta: "#6639ba",
+    brightCyan: "#136061",
+    brightWhite: "#4b535d",
   },
   dark: {
-    background: "#1b1b1f",
-    foreground: "#d8dee9",
-    cursor: "#d8dee9",
-    cursorAccent: "#1b1b1f",
+    background: "#0a0a0a",
+    foreground: "#fafafa",
     selectionBackground: "#3b4a63",
+    black: "#484f58",
+    red: "#ff7b72",
+    green: "#3fb950",
+    yellow: "#d29922",
+    blue: "#58a6ff",
+    magenta: "#bc8cff",
+    cyan: "#39c5cf",
+    white: "#b1bac4",
+    brightBlack: "#7d8590",
+    brightRed: "#ffa198",
+    brightGreen: "#56d364",
+    brightYellow: "#e3b341",
+    brightBlue: "#79c0ff",
+    brightMagenta: "#d2a8ff",
+    brightCyan: "#56d4dd",
+    brightWhite: "#ffffff",
   },
 } as const
+
+/** The terminal's colours, on the page and in the text colour of `element`. */
+function terminalTheme(theme: Theme, element: HTMLElement) {
+  const colors = THEMES[theme]
+  const background =
+    tokenColor(element, "--background", colors.background) ?? colors.background
+  const foreground =
+    tokenColor(element, "--foreground", background) ?? colors.foreground
+  return {
+    ...colors,
+    background,
+    foreground,
+    cursor: foreground,
+    cursorAccent: background,
+  }
+}
 
 /** The text for the end of a shell, in the terminal's own screen. */
 function exitNotice(code: number | null): string {
@@ -81,6 +131,7 @@ export function createTerminalController({
   element.style.width = "100%"
   terminal.open(element)
 
+  let current = theme
   let session: TerminalSession | undefined
   let started = false
   let ended = false
@@ -146,7 +197,7 @@ export function createTerminalController({
       const message = error instanceof Error ? error.message : String(error)
       if (!disposed) {
         terminal.write(
-          `\r\n\x1b[31mCould not start a shell: ${message}\x1b[0m\r\n`,
+          `\r\n\x1b[31mCould not start a shell: ${message}\x1b[0m\r\nClose this tab and open a new terminal to try again.\r\n`,
         )
       }
     }
@@ -163,6 +214,8 @@ export function createTerminalController({
   return {
     attach(container) {
       container.append(element)
+      // The app's tokens can only be read from inside its page.
+      terminal.options.theme = terminalTheme(current, element)
       fit()
       if (!started) {
         started = true
@@ -177,7 +230,8 @@ export function createTerminalController({
       terminal.focus()
     },
     setTheme(next) {
-      terminal.options.theme = THEMES[next]
+      current = next
+      terminal.options.theme = terminalTheme(next, element)
     },
     dispose() {
       if (disposed) return

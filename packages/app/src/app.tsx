@@ -2046,7 +2046,7 @@ export function App({
     <>
       {vaultOpening && <output>Opening vault…</output>}
       <div
-        className={`flex min-h-svh flex-col ${vaultOpening ? "invisible" : ""}`}
+        className={`flex h-svh flex-col ${vaultOpening ? "invisible" : ""}`}
         inert={vaultOpening}
         aria-busy={vaultOpening}
       >

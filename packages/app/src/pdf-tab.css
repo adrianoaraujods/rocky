@@ -82,3 +82,9 @@
 [data-pdf-page] .textLayer.selecting .endOfContent {
   top: 0;
 }
+
+/* Room for the scrollbar is always kept, so a page fitted to the width does
+   not change size as the scrollbar comes and goes. */
+[role="document"]:has(> [data-pdf-page]) {
+  scrollbar-gutter: stable;
+}
