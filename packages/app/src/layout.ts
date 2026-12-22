@@ -1,4 +1,5 @@
 import { mapRenamedPath, noteNameOf } from "./paths.ts"
+import { type Side, splitZone, type Tile, type ZoneKey } from "./tiling.ts"
 import type { OpenedNote } from "./vault-sidebar.tsx"
 
 export { folderNote, noteNameOf } from "./paths.ts"
@@ -121,7 +122,13 @@ export interface Panel {
 
 /** A tiled area of the window. */
 export interface Zone {
+  /** The zone's panels, in reading order. */
   panels: Panel[]
+  /**
+   * How the panels tile the zone, once a split has shaped it. Read it with
+   * `zoneTiling`, which follows the panels that have come and gone since.
+   */
+  tiling?: Tile
 }
 
 /** The window edges on which a sidebar can live. */
@@ -212,8 +219,8 @@ export type LayoutAction =
        * panel cap the tab joins the target's strip, as an open beside does.
        */
       beside?: boolean
-      /** Which side of the target a `beside` drop named. */
-      side?: "left" | "right"
+      /** Which side of the target a `beside` drop named; right by default. */
+      side?: Side
       /**
        * The tools that can have extra instances (`ToolDefault.extra`). A
        * permanent instance dropped into the main zone opens an extra one,
@@ -365,8 +372,6 @@ function withMainPanels(state: LayoutState, panels: Panel[]): LayoutState {
   return { ...state, main: { ...state.main, panels } }
 }
 
-type ZoneKey = "main" | SidebarEdge
-
 function zoneEntries(state: LayoutState): [ZoneKey, Zone][] {
   return [
     ["main", state.main],
@@ -423,6 +428,35 @@ function withZonePanels(
       [key]: { ...sidebar, panels },
     },
   }
+}
+
+/** Puts `panel` on `side` of the panel `targetId`, wherever that one is. */
+function splitPanel(
+  state: LayoutState,
+  targetId: string,
+  panel: Panel,
+  side: Side,
+): LayoutState {
+  const holder = panelHolder(state, targetId)
+  if (!holder) return state
+  const zone = splitZone(holder.zone, holder.key, targetId, panel, side)
+  const next =
+    holder.key === "main"
+      ? { ...state, main: zone }
+      : {
+          ...state,
+          sidebars: {
+            ...state.sidebars,
+            [holder.key]: { ...state.sidebars[holder.key], ...zone },
+          },
+        }
+  return { ...next, focusedPanelId: panel.id }
+}
+
+/** Puts `panel` in the main zone, right of the focused panel. */
+function splitMain(state: LayoutState, panel: Panel): LayoutState {
+  const beside = focused(state.main.panels, state.focusedPanelId)
+  return splitPanel(state, beside.id, panel, "right")
 }
 
 function replacePanel(state: LayoutState, replacement: Panel): LayoutState {
@@ -537,15 +571,10 @@ function openMainTab(
   // tabs — the sample among them. At the cap the tab opens in the focused
   // panel instead, as a plain open would.
   if (beside && state.main.panels.length < MAX_PANELS) {
-    const index = state.main.panels.findIndex(
-      (panel) => panel.id === state.focusedPanelId,
-    )
     const panel = newPanel()
     panel.tabs = [tab]
     panel.activeTabId = tab.id
-    const panels = [...state.main.panels]
-    panels.splice(index + 1, 0, panel)
-    return { ...withMainPanels(state, panels), focusedPanelId: panel.id }
+    return splitMain(state, panel)
   }
   const target = focused(state.main.panels, state.focusedPanelId)
   const tabs =
@@ -853,13 +882,7 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
     }
     case "splitPanel": {
       if (state.main.panels.length >= MAX_PANELS) return state
-      const index = state.main.panels.findIndex(
-        (panel) => panel.id === state.focusedPanelId,
-      )
-      const panel = newPanel()
-      const panels = [...state.main.panels]
-      panels.splice(index + 1, 0, panel)
-      return { ...withMainPanels(state, panels), focusedPanelId: panel.id }
+      return splitMain(state, newPanel())
     }
     case "reorderTab": {
       const holder = panelHolder(state, action.panelId)
@@ -890,16 +913,12 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
             tabs: [tab],
             activeTabId: tab.id,
           }
-          const panels = [...to.zone.panels]
-          const targetAt = panels.findIndex(
-            (panel) => panel.id === action.toPanelId,
+          return splitPanel(
+            state,
+            action.toPanelId,
+            fresh,
+            action.side ?? "right",
           )
-          const at = action.side === "left" ? targetAt : targetAt + 1
-          panels.splice(at, 0, fresh)
-          return {
-            ...withMainPanels(state, panels),
-            focusedPanelId: fresh.id,
-          }
         }
         const tabs = [...to.panel.tabs]
         const wanted = action.toIndex ?? tabs.length
@@ -931,23 +950,24 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
       if (!target) return state
 
       // A side drop tiles a fresh panel beside the target in any zone. At
-      // the panel cap it falls back to joining the target's tab strip.
-      if (action.beside && target.zone.panels.length < MAX_PANELS) {
+      // the panel cap it falls back to joining the target's tab strip; a
+      // panel this move empties does not count.
+      const emptied =
+        rest.length === 0 &&
+        from.key === target.key &&
+        from.panel.id !== target.panel.id
+      if (
+        action.beside &&
+        target.zone.panels.length - (emptied ? 1 : 0) < MAX_PANELS
+      ) {
         const fresh: Panel = {
           ...newPanel(),
           tabs: [from.tab],
           activeTabId: from.tab.id,
         }
-        const panels = [...target.zone.panels]
-        const targetAt = panels.findIndex(
-          (panel) => panel.id === action.toPanelId,
+        return pruneEmpty(
+          splitPanel(next, action.toPanelId, fresh, action.side ?? "right"),
         )
-        const at = action.side === "left" ? targetAt : targetAt + 1
-        panels.splice(at, 0, fresh)
-        return pruneEmpty({
-          ...withZonePanels(next, target.key, panels),
-          focusedPanelId: fresh.id,
-        })
       }
 
       // Into a strip: the target takes the tab at `toIndex`, its place in

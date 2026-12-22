@@ -9,6 +9,14 @@ import { expect, test } from "./fixtures.ts"
 // Opening a note to reach the link picker loads the editor and its workers.
 test.setTimeout(120_000)
 
+/** A one-pixel PNG: a file the browser cannot decode shows an error instead. */
+const PIXEL = [
+  ...Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aV1sAAAAASUVORK5CYII=",
+    "base64",
+  ),
+]
+
 test("the web tree shows enabled images and keeps every file indexed", async ({
   page,
 }) => {
@@ -16,7 +24,7 @@ test("the web tree shows enabled images and keeps every file indexed", async ({
   await seedBrowserVault(page, {
     "Ideas.typ": "Link from here",
     "report.docx": "not a note",
-    "Assets/photo.png": "not really a png",
+    "Assets/photo.png": PIXEL,
   })
   await openBrowserVault(page)
 

@@ -7,6 +7,7 @@ import {
   sidebar,
 } from "./browser-vault.ts"
 import { expect, test } from "./fixtures.ts"
+import { dropLabel, holdTab } from "./tab-drag.ts"
 
 // The first compile loads the engine's WASM and fonts in a worker.
 test.setTimeout(120_000)
@@ -16,33 +17,21 @@ function panel(page: Page, number: number): Locator {
   return page.getByRole("region", { name: `Panel ${number}`, exact: true })
 }
 
-/** Drags a tab to a window-edge drop zone that appears after the drag starts. */
+/** Drags a tab to an edge of the window that has no sidebar yet. */
 async function dragToWindowEdge(
   page: Page,
   source: Locator,
   edge: "left" | "right" | "top" | "bottom",
 ): Promise<void> {
-  const sourceBox = await source.boundingBox()
-  if (!sourceBox) throw new Error("The tab has no box")
-  await page.mouse.move(
-    sourceBox.x + sourceBox.width / 2,
-    sourceBox.y + sourceBox.height / 2,
-  )
-  await page.mouse.down()
-  await page.mouse.move(
-    sourceBox.x + sourceBox.width / 2,
-    sourceBox.y + sourceBox.height / 2 + 40,
-    { steps: 3 },
-  )
-  const zone = page.locator(`[data-window-edge="${edge}"]`)
-  await expect(zone).toBeVisible()
-  const zoneBox = await zone.boundingBox()
-  if (!zoneBox) throw new Error("The window-edge drop zone has no box")
-  await page.mouse.move(
-    zoneBox.x + zoneBox.width / 2,
-    zoneBox.y + zoneBox.height / 2,
-    { steps: 5 },
-  )
+  const { width, height } = page.viewportSize()!
+  const point = {
+    left: { x: 2, y: height / 2 },
+    right: { x: width - 2, y: height / 2 },
+    top: { x: width / 2, y: 20 },
+    bottom: { x: width / 2, y: height - 2 },
+  }[edge]
+  await holdTab(page, source, point)
+  await expect(dropLabel(page)).toHaveText(`New ${edge} sidebar`)
   await page.mouse.up()
 }
 
@@ -107,8 +96,8 @@ test("a sidebar on a phone opens as a drawer from its edge", async ({
     exact: true,
   })
 
+  // The drop opens the drawer, so the tab shows where it went.
   await dragToWindowEdge(page, sourceTab, "right")
-  await page.keyboard.press("Control+Shift+Alt+r")
 
   const edge = page.getByRole("region", {
     name: "Right sidebar panel",
