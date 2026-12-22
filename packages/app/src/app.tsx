@@ -85,6 +85,7 @@ import {
   serializeLayout,
   vaultPaths,
 } from "./layout-persist.ts"
+import { middleComfort, middleMinimum, minimumCss } from "./layout-size.ts"
 import { measureWindow } from "./measure-window.ts"
 import { PanelView } from "./panel-view.tsx"
 import { mapRenamedPath } from "./paths.ts"
@@ -118,6 +119,7 @@ import {
 import { SidebarView } from "./sidebar-view.tsx"
 import { TabDragOverlay } from "./tab-drag-overlay.tsx"
 import { droppedTab } from "./tab-drop.ts"
+import { tilesAcross, zoneTiling } from "./tiling.ts"
 import type { TerminalController } from "./terminal-controller.ts"
 import { WebPageTab } from "./web-page-tab.tsx"
 import { type VaultFileReader } from "./vault-files.ts"
@@ -2001,7 +2003,6 @@ export function App({
         url={tab.content.url}
         host={webPages}
         active={active}
-        suspended={draggedTabId !== undefined}
         dispatch={dispatch}
         onNewWindow={(url) => dispatch({ type: "openWebPage", url })}
         openExternal={openExternal}
@@ -2063,6 +2064,9 @@ export function App({
       (panel) => panel.id === layoutState.focusedPanelId,
     ) ?? layoutState.main.panels[0]
   ).id
+  const mainColumns = narrow
+    ? 1
+    : tilesAcross(zoneTiling(layoutState.main, "main"), "row")
 
   function toggleSidebar(edge: SidebarEdge) {
     const sidebar = layoutState.sidebars[edge]
@@ -2085,13 +2089,25 @@ export function App({
       <SidebarView
         edge={edge}
         sidebar={sidebar}
+        mainColumns={mainColumns}
+        shortcut={
+          registry.commands.find(
+            (command) => sidebarCommandEdges.get(command.id) === edge,
+          )?.shortcut
+        }
         narrow={narrow}
         drawerOpen={drawerEdge === edge}
         onToggleCollapsed={() => toggleSidebar(edge)}
+        onResize={(sizes) => dispatch({ type: "resizeSidebars", sizes })}
         onOpenDrawer={() => setDrawerEdge(edge)}
         onCloseDrawer={() => setDrawerEdge(undefined)}
       >
-        <ZoneView zone={sidebar} zoneKey={edge}>
+        <ZoneView
+          zone={sidebar}
+          zoneKey={edge}
+          name={`${edge} sidebar`}
+          onResize={(change) => dispatch({ type: "resizeTiles", ...change })}
+        >
           {(panel, index) => renderPanel(panel, index, edge)}
         </ZoneView>
       </SidebarView>
@@ -2166,9 +2182,28 @@ export function App({
           className="relative flex min-h-0 flex-1 flex-col"
         >
           {renderSidebar("top")}
-          <div className="flex min-h-0 min-w-0 flex-1">
+          {/* The middle gives way only once the sidebars are at their least. */}
+          <div
+            data-zone="middle"
+            className="flex min-h-(--zone-min) min-w-0 grow basis-(--zone-size) overflow-hidden"
+            style={
+              {
+                "--zone-size": `${middleComfort("y")}px`,
+                "--zone-min": minimumCss(middleMinimum("y")),
+              } as CSSProperties
+            }
+          >
             {renderSidebar("left")}
-            <main className="flex min-w-0 flex-1 flex-col">
+            <main
+              data-zone="middle"
+              className="flex min-h-0 min-w-(--zone-min) grow basis-(--zone-size) flex-col overflow-hidden"
+              style={
+                {
+                  "--zone-size": `${middleComfort("x", mainColumns)}px`,
+                  "--zone-min": minimumCss(middleMinimum("x")),
+                } as CSSProperties
+              }
+            >
               {narrow && (
                 <TabSwitcher
                   panels={layoutState.main.panels}
@@ -2179,19 +2214,21 @@ export function App({
                   }
                 />
               )}
-              <div className="flex min-h-0 flex-1">
-                {/* On narrow screens the main zone shows one panel at a time:
-                    the focused one. */}
-                <ZoneView
-                  zone={layoutState.main}
-                  zoneKey="main"
-                  only={narrow ? shownMainPanelId : undefined}
-                >
-                  {(panel, index) => renderPanel(panel, index)}
-                </ZoneView>
-              </div>
+              {/* On narrow screens the main zone shows one panel at a time: the
+                  focused one. */}
+              <ZoneView
+                zone={layoutState.main}
+                zoneKey="main"
+                name="main zone"
+                only={narrow ? shownMainPanelId : undefined}
+                onResize={(change) =>
+                  dispatch({ type: "resizeTiles", ...change })
+                }
+              >
+                {(panel, index) => renderPanel(panel, index)}
+              </ZoneView>
               {notice && (
-                <output className="text-muted-foreground mx-auto max-w-3xl px-6 text-sm">
+                <output className="text-muted-foreground mx-auto max-w-3xl shrink-0 px-6 text-sm">
                   {notice}
                 </output>
               )}

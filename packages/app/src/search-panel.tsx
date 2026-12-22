@@ -58,7 +58,7 @@ export function SearchPanel({
   return (
     <section
       aria-label="Search"
-      className="flex size-full flex-col overflow-hidden text-sm"
+      className="flex w-72 shrink-0 flex-col overflow-hidden border-r text-sm"
     >
       <div className="border-b p-2">
         <input

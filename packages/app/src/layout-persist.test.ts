@@ -138,10 +138,19 @@ describe("saving and restoring how panels tile", () => {
   })
 
   it.each([
-    ["names a panel twice", { axis: "row", tiles: [0, 0, 1] }],
-    ["misses a panel", { axis: "row", tiles: [0, 1] }],
-    ["names a panel there is not", { axis: "row", tiles: [0, 1, 7] }],
-    ["has an unknown axis", { axis: "spiral", tiles: [0, 1, 2] }],
+    [
+      "names a panel twice",
+      { axis: "row", tiles: [{ panel: 0 }, { panel: 0 }, { panel: 1 }] },
+    ],
+    ["misses a panel", { axis: "row", tiles: [{ panel: 0 }, { panel: 1 }] }],
+    [
+      "names a panel there is not",
+      { axis: "row", tiles: [{ panel: 0 }, { panel: 1 }, { panel: 7 }] },
+    ],
+    [
+      "has an unknown axis",
+      { axis: "spiral", tiles: [{ panel: 0 }, { panel: 1 }, { panel: 2 }] },
+    ],
     ["is not a tree", "sideways"],
   ])("lines panels up when the saved tiling %s", (_, tiling) => {
     const saved = JSON.parse(serializeLayout(stacked()))
@@ -155,7 +164,7 @@ describe("saving and restoring how panels tile", () => {
     })
   })
 
-  it("does not write a tiling for zones never split", () => {
+  it("does not write a tiling for zones never split or resized", () => {
     expect(serializeLayout(open(initialLayout(), "A.typ"))).not.toContain(
       "tiling",
     )
@@ -471,6 +480,65 @@ describe("tools whose plugin is off", () => {
     })
 
     expect(edgeOf(restored, "tool:outline")).toBe("right")
+  })
+})
+
+/** Two notes side by side and a left sidebar, all resized. */
+function resized(): LayoutState {
+  let state = open(initialLayout(), "A.typ")
+  state = layout(state, { type: "splitPanel" })
+  state = open(state, "B.typ")
+  state = layout(state, {
+    type: "resizeTiles",
+    zone: "main",
+    path: [],
+    sizes: [0.5, 1.5],
+  })
+  return layout(state, { type: "resizeSidebars", sizes: { left: 412 } })
+}
+
+/** The weights of the main zone's side-by-side tiles. */
+function weights(state: LayoutState) {
+  const tile = zoneTiling(state.main, "main")
+  return "tiles" in tile ? tile.tiles.map(({ size }) => size) : []
+}
+
+describe("sizes in the saved layout", () => {
+  it("brings back resized sidebars and panels, collapsed ones too", () => {
+    const state = layout(resized(), {
+      type: "setSidebarCollapsed",
+      edge: "left",
+      collapsed: true,
+    })
+
+    const restored = restoreLayout(
+      serializeLayout(state),
+      context(["A.typ", "B.typ"]),
+    )
+
+    expect(restored.sidebars.left).toMatchObject({ collapsed: true, size: 412 })
+    expect(weights(restored)).toEqual([0.5, 1.5])
+    expect(serializeLayout(restored)).toBe(serializeLayout(state))
+  })
+
+  it("saves no size for what was never resized", () => {
+    expect(serializeLayout(initialLayout())).not.toContain("size")
+  })
+
+  it("ignores sizes that make no sense and keeps the rest of the layout", () => {
+    const saved = JSON.parse(serializeLayout(resized()))
+    saved.sidebars.left.size = -40
+    saved.main.tiling.tiles[0].size = "wide"
+    saved.main.tiling.tiles[1].size = 1e9
+
+    const restored = restoreLayout(
+      JSON.stringify(saved),
+      context(["A.typ", "B.typ"]),
+    )
+
+    expect(restored.sidebars.left?.size).toBeUndefined()
+    expect(weights(restored)).toEqual([undefined, undefined])
+    expect(outline(restored)).toEqual(outline(resized()))
   })
 })
 

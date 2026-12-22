@@ -1246,3 +1246,65 @@ describe("web page tabs (issue #101)", () => {
     expect(tabs(state)).toEqual(["A.typ"])
   })
 })
+
+describe("resizing zones and panels", () => {
+  it("sets a sidebar's size, keeps it through a collapse and resets it", () => {
+    let state = layout(initialLayout(), {
+      type: "resizeSidebars",
+      sizes: { left: 400, right: 200 },
+    })
+    expect(state.sidebars.left?.size).toBe(400)
+    // An edge without a sidebar gets none by being resized.
+    expect(state.sidebars.right).toBeUndefined()
+
+    state = layout(state, { type: "setSidebarCollapsed", collapsed: true })
+    state = layout(state, { type: "setSidebarCollapsed", collapsed: false })
+    expect(state.sidebars.left?.size).toBe(400)
+
+    state = layout(state, {
+      type: "resizeSidebars",
+      sizes: { left: undefined },
+    })
+    expect(state.sidebars.left?.size).toBeUndefined()
+  })
+
+  it("sets the weights of one group's tiles only, in any zone", () => {
+    let state = layout(open(initialLayout(), note("A.typ")), {
+      type: "splitPanel",
+    })
+    state = layout(state, {
+      type: "resizeTiles",
+      zone: "main",
+      path: [],
+      sizes: [1.4, 0.6],
+    })
+    const [first, second] = state.main.panels
+    expect(zoneTiling(state.main, "main")).toEqual({
+      axis: "row",
+      tiles: [
+        { panelId: first.id, size: 1.4 },
+        { panelId: second.id, size: 0.6 },
+      ],
+    })
+    expect(state.sidebars.left?.tiling).toBeUndefined()
+
+    // An edge without a sidebar gets none by being resized.
+    expect(
+      layout(state, {
+        type: "resizeTiles",
+        zone: "right",
+        path: [],
+        sizes: [1, 1],
+      }).sidebars.right,
+    ).toBeUndefined()
+
+    // An even share is not kept as a size.
+    state = layout(state, {
+      type: "resizeTiles",
+      zone: "main",
+      path: [],
+      sizes: [undefined, undefined],
+    })
+    expect(JSON.stringify(state.main.tiling)).not.toContain("size")
+  })
+})

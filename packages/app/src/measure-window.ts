@@ -16,7 +16,7 @@ export function measureWindow(
   body: HTMLElement,
   phone?: { drawer?: SidebarEdge },
 ): DropGeometry {
-  const zone = body.querySelector('[data-zone="main"]')
+  const zone = body.querySelector('[data-tiles="main"]')
   const main = zone?.closest("main")
   const mainInsets = { top: 0, bottom: 0 }
   if (zone && main) {

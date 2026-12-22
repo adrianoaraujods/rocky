@@ -32,8 +32,6 @@ export type WebPageTabProps = {
   host: WebPageHost
   /** Whether the tab is the one showing in its panel. */
   active: boolean
-  /** True while the app draws over panels (a dragged tab). */
-  suspended: boolean
   dispatch: (action: LayoutAction) => void
   /** The page asked for a new window; the app opens a tab for it. */
   onNewWindow: (url: string) => void
@@ -69,7 +67,6 @@ export function WebPageTab({
   url,
   host,
   active,
-  suspended,
   dispatch,
   onNewWindow,
   openExternal,
@@ -103,8 +100,8 @@ export function WebPageTab({
   }, [dispatch, onNewWindow])
   useEffect(() => {
     latest.current = url
-    wanted.current = active && !suspended
-  }, [url, active, suspended])
+    wanted.current = active
+  }, [url, active])
 
   // The tab's life: its webview is closed with it.
   useEffect(() => {
@@ -234,11 +231,7 @@ export function WebPageTab({
       if (live && element) {
         const bounds = measure(element)
         const visible =
-          active &&
-          !suspended &&
-          bounds.width > 0 &&
-          bounds.height > 0 &&
-          !overlayOpen()
+          active && bounds.width > 0 && bounds.height > 0 && !overlayOpen()
         if (visible && !same(sent.current.bounds, bounds)) {
           sent.current.bounds = bounds
           live.setBounds(bounds).catch(() => {})
@@ -252,7 +245,7 @@ export function WebPageTab({
     }
     frame = requestAnimationFrame(follow)
     return () => cancelAnimationFrame(frame)
-  }, [active, suspended])
+  }, [active])
 
   function go(event: FormEvent) {
     event.preventDefault()

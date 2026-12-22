@@ -128,10 +128,12 @@ export function TabDragOverlay({
   useLayoutEffect(placeGhost, [placeGhost, note])
   return (
     // Also the shield: while it is there, no frame, PDF or editor below gets
-    // a pointer event.
+    // a pointer event, and native web pages, which draw above the page, step
+    // aside as they do for a dialog or a divider's drag.
     <div
       aria-hidden
       data-tab-drag-overlay
+      data-covers-web-pages
       className="fixed inset-0 z-50 overflow-hidden select-none"
     >
       {target?.others.map((other, index) => (

@@ -100,12 +100,12 @@ function open(...names: string[]): LayoutAction[] {
 
 const SPLIT: LayoutAction = { type: "splitPanel" }
 
-/** A and B in the left main panel (409–844), C in the right one (844–1280). */
+/** A and B in the left main panel (377–828), C in the right one (829–1280). */
 function twoPanels(): LayoutState {
   return after(initialLayout(TOOLS), ...open("A", "B"), SPLIT, ...open("C"))
 }
 
-/** One main panel (409–1280) holding only A. */
+/** One main panel (377–1280) holding only A. */
 function onePanel(): LayoutState {
   return after(initialLayout(TOOLS), ...open("A"))
 }
@@ -122,45 +122,45 @@ function landed(state: LayoutState, result: DropResult) {
 describe("dropping in a tab strip", () => {
   it("inserts before the first tab whose middle the pointer has not passed", () => {
     const state = twoPanels()
-    const first = drop(state, "C.typ", 440, 60)
+    const first = drop(state, "C.typ", 400, 60)
     expect(first.target?.action).toMatchObject({ type: "moveTab", toIndex: 0 })
     expect(first.target?.label).toBe("Move here")
-    expect(first.target?.line).toMatchObject({ x: 409, width: 3, height: 29 })
+    expect(first.target?.line).toMatchObject({ x: 377, width: 3, height: 29 })
 
-    const second = drop(state, "C.typ", 480, 60)
+    const second = drop(state, "C.typ", 450, 60)
     expect(second.target?.action).toMatchObject({ toIndex: 1 })
-    expect(second.target?.line?.x).toBe(507.5)
+    expect(second.target?.line?.x).toBe(475.5)
 
     // The empty space after the tabs is the end of the strip.
     const end = drop(state, "C.typ", 800, 60)
     expect(end.target?.action).toMatchObject({ toIndex: 2 })
-    expect(end.target?.line?.x).toBe(607.5)
+    expect(end.target?.line?.x).toBe(575.5)
   })
 
   it("inserts between the stacked tabs of a side sidebar", () => {
     const result = drop(twoPanels(), "C.typ", 60, 49 + 28 + 20)
     expect(result.region).toMatchObject({ kind: "strip", index: 2 })
-    expect(result.target?.line).toMatchObject({ x: 0, width: 128, height: 3 })
+    expect(result.target?.line).toMatchObject({ x: 24, width: 128, height: 3 })
     expect(result.target?.line?.y).toBe(49 + 56 - 1.5)
   })
 
   it("has no target where the tab already is", () => {
     const state = twoPanels()
-    expect(drop(state, "A.typ", 420, 60).target).toBeUndefined()
-    expect(drop(state, "A.typ", 480, 60).target).toBeUndefined()
+    expect(drop(state, "A.typ", 390, 60).target).toBeUndefined()
+    expect(drop(state, "A.typ", 450, 60).target).toBeUndefined()
     expect(drop(state, "A.typ", 600, 60).target).toBeDefined()
   })
 
   it("does not flicker around a tab's middle", () => {
     const state = twoPanels()
-    const before = drop(state, "C.typ", 458, 60)
+    const before = drop(state, "C.typ", 426, 60)
     expect(before.region).toMatchObject({ index: 0 })
-    expect(drop(state, "C.typ", 460, 60, before.region).region).toEqual(
+    expect(drop(state, "C.typ", 428, 60, before.region).region).toEqual(
       before.region,
     )
-    const past = drop(state, "C.typ", 464, 60, before.region)
+    const past = drop(state, "C.typ", 432, 60, before.region)
     expect(past.region).toMatchObject({ index: 1 })
-    expect(drop(state, "C.typ", 457, 60, past.region).region).toEqual(
+    expect(drop(state, "C.typ", 425, 60, past.region).region).toEqual(
       past.region,
     )
   })
@@ -168,7 +168,7 @@ describe("dropping in a tab strip", () => {
 
 describe("dropping on a panel", () => {
   it.each([
-    ["left", 860, 400, "Split left"],
+    ["left", 850, 400, "Split left"],
     ["right", 1240, 400, "Split right"],
     ["top", 1060, 90, "Split up"],
     ["bottom", 1060, 690, "Split down"],
@@ -179,12 +179,8 @@ describe("dropping on a panel", () => {
     expect(result.target?.label).toBe(label)
     const { preview } = result.target!
     expect(preview).toEqual(landed(state, result))
-    expect(preview.width).toBe(
-      side === "top" || side === "bottom" ? 435.5 : 217.75,
-    )
-    expect(preview.height).toBe(
-      side === "top" || side === "bottom" ? 335.5 : 671,
-    )
+    expect(preview.width).toBe(side === "top" || side === "bottom" ? 451 : 225)
+    expect(preview.height).toBe(side === "top" || side === "bottom" ? 335 : 671)
     // The panel it splits is shown taking the other half.
     expect(result.target?.others).toHaveLength(1)
   })
@@ -195,9 +191,9 @@ describe("dropping on a panel", () => {
     expect(result.region?.kind).toBe("centre")
     expect(result.target?.label).toBe("Move here")
     expect(result.target?.preview).toEqual({
-      x: 844.5,
+      x: 829,
       y: 49,
-      width: 435.5,
+      width: 451,
       height: 671,
     })
   })
@@ -208,13 +204,13 @@ describe("dropping on a panel", () => {
     const result = drop(state, "C.typ", 440, 400)
     expect(result.target?.label).toBe("Split left")
     expect(result.target?.preview).toEqual({
-      x: 409,
+      x: 377,
       y: 49,
-      width: 435.5,
+      width: 451,
       height: 671,
     })
     expect(result.target?.others).toEqual([
-      { x: 844.5, y: 49, width: 435.5, height: 671 },
+      { x: 829, y: 49, width: 451, height: 671 },
     ])
   })
 
@@ -242,30 +238,30 @@ describe("dropping on a panel", () => {
   })
 
   it("does not flicker between a side and the centre, nor between sides", () => {
-    // The right panel's left side is 30% of its width deep: up to 975.15.
+    // The right panel's left side is 30% of its width deep: up to 964.3.
     const state = twoPanels()
-    const side = drop(state, "B.typ", 972, 400)
+    const side = drop(state, "B.typ", 961, 400)
     expect(side.region).toMatchObject({ kind: "side", side: "left" })
-    expect(drop(state, "B.typ", 977, 400, side.region).region).toEqual(
+    expect(drop(state, "B.typ", 966, 400, side.region).region).toEqual(
       side.region,
     )
-    const centre = drop(state, "B.typ", 980, 400, side.region)
+    const centre = drop(state, "B.typ", 970, 400, side.region)
     expect(centre.region?.kind).toBe("centre")
-    expect(drop(state, "B.typ", 973, 400, centre.region).region).toEqual(
+    expect(drop(state, "B.typ", 962, 400, centre.region).region).toEqual(
       centre.region,
     )
-    expect(drop(state, "B.typ", 968, 400, centre.region).region?.kind).toBe(
+    expect(drop(state, "B.typ", 957, 400, centre.region).region?.kind).toBe(
       "side",
     )
   })
 
   it("does not flicker between two panels", () => {
     const state = twoPanels()
-    const right = drop(state, "tool:search", 846, 400)
-    const held = drop(state, "tool:search", 842, 400, right.region)
+    const right = drop(state, "tool:search", 831, 400)
+    const held = drop(state, "tool:search", 826, 400, right.region)
     expect(held.region).toEqual(right.region)
     expect(
-      drop(state, "tool:search", 838, 400, right.region).region,
+      drop(state, "tool:search", 822, 400, right.region).region,
     ).not.toEqual(right.region)
   })
 
@@ -316,9 +312,9 @@ describe("dropping on a panel", () => {
 
 describe("dropping on the window's edge", () => {
   it.each([
-    ["right", 1275, 400, { x: 872, y: 49, width: 384, height: 671 }],
-    ["bottom", 840, 715, { x: 0, y: 465, width: 1280, height: 231 }],
-    ["top", 840, 20, { x: 0, y: 49, width: 1280, height: 231 }],
+    ["right", 1275, 400, { x: 904, y: 49, width: 352, height: 671 }],
+    ["bottom", 840, 715, { x: 0, y: 440, width: 1280, height: 256 }],
+    ["top", 840, 20, { x: 0, y: 73, width: 1280, height: 256 }],
   ] as const)(
     "creates the %s sidebar, shown at the size it gets",
     (edge, x, y, place) => {
@@ -361,9 +357,9 @@ describe("dropping on the window's edge", () => {
     const result = drop(state, "A.typ", 22, 400)
     expect(result.target?.label).toBe("Move to left sidebar")
     expect(result.target?.preview).toEqual({
-      x: 0,
+      x: 24,
       y: 49,
-      width: 384,
+      width: 352,
       height: 671,
     })
   })
@@ -375,6 +371,74 @@ describe("dropping on the window's edge", () => {
       edge: "bottom",
     })
     expect(drop(state, "A.typ", 640, 715).target).toBeUndefined()
+  })
+})
+
+/** `twoPanels`, with a right sidebar and everything resized. */
+function resized(): LayoutState {
+  return after(
+    twoPanels(),
+    { type: "moveTabToEdge", tabId: "tool:backlinks", edge: "right" },
+    { type: "resizeSidebars", sizes: { left: 250, right: 290 } },
+    { type: "resizeTiles", zone: "main", path: [], sizes: [0.7, 1.3] },
+  )
+}
+
+describe("after panels and sidebars were resized", () => {
+  it.each([
+    ["wide", DESKTOP],
+    [
+      "too tight for the sizes set",
+      {
+        ...DESKTOP,
+        window: { x: 0, y: 0, width: 900, height: 500 },
+        body: { x: 0, y: 49, width: 900, height: 451 },
+      },
+    ],
+  ])("shows every target where it lands in a window %s", (_, frame) => {
+    const state = resized()
+    const { panels } = windowRects(state, frame)
+    const kinds = new Set<string>()
+    for (const { x, y, width, height } of panels.values()) {
+      for (const [across, down] of [
+        [0.5, 0.5],
+        [0.04, 0.5],
+        [0.96, 0.5],
+        [0.5, 0.9],
+      ]) {
+        const at = [x + width * across, y + height * down] as const
+        const result = drop(state, "B.typ", ...at, undefined, frame)
+        if (!result.target || result.region?.kind === "strip") continue
+        kinds.add(result.region!.kind)
+        const next = layout(state, result.target.action)
+        expect(result.target.preview).toEqual(
+          windowRects(next, frame).panels.get(next.focusedPanelId),
+        )
+      }
+    }
+    expect(kinds).toContain("centre")
+    expect(kinds).toContain("side")
+  })
+
+  it("splits off half of the panel, whatever its size", () => {
+    const state = resized()
+    const target = windowRects(state, DESKTOP).panels.get(
+      state.main.panels[1].id,
+    )!
+    const result = drop(state, "B.typ", target.x + target.width / 2, 690)
+    expect(result.target?.label).toBe("Split down")
+    expect(result.target?.preview.width).toBe(target.width)
+    expect(result.target?.preview.height).toBe((target.height - 1) / 2)
+  })
+
+  it("joins a collapsed sidebar at the size it had", () => {
+    const state = layout(resized(), {
+      type: "setSidebarCollapsed",
+      edge: "right",
+      collapsed: true,
+    })
+    const result = drop(state, "B.typ", 1275, 400)
+    expect(result.target?.preview.width).toBe(290)
   })
 })
 

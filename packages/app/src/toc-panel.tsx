@@ -48,7 +48,7 @@ export function TocPanel({ client, path, active, onJump }: TocPanelProps) {
   return (
     <section
       aria-label="Contents"
-      className="size-full overflow-y-auto p-2 text-sm"
+      className="w-64 shrink-0 overflow-y-auto border-r p-2 text-sm"
     >
       {error && (
         <p role="alert" className="text-destructive px-2 py-1">
