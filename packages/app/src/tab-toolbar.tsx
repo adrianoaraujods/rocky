@@ -89,7 +89,7 @@ export function ToolbarLocation({ file }: { file: OpenedPluginFile }) {
  */
 export function ToolbarSaveStatus({ save }: { save: SaveState }) {
   return (
-    <output className="text-muted-foreground shrink-0 px-1 text-xs">
+    <output className="text-muted-foreground min-w-0 truncate px-1 text-xs">
       {save.status === "failed" ? "Not saved" : describeSave(save)}
     </output>
   )

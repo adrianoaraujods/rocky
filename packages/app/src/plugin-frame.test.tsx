@@ -1,4 +1,10 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react"
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import {
@@ -521,5 +527,36 @@ describe("flushing the frame before it goes away", () => {
     cleanup()
     await flushing
     expect(page.has()).toBe(false)
+  })
+})
+
+describe("while a frame's page is not there", () => {
+  it("covers a page that is still starting, until it has loaded", async () => {
+    const frame = await mounted(plugin())
+    expect(await screen.findByRole("status")).toBeTruthy()
+    fireEvent.load(frame)
+    expect(screen.queryByRole("status")).toBeNull()
+  })
+
+  it("says why a page could not be built and builds it again on request", async () => {
+    let broken = true
+    render(
+      <PluginFrame
+        plugin={plugin()}
+        client={{
+          ...client().client,
+          readPluginFile: async (id, path) =>
+            broken ? null : readPluginFile(id, path),
+        }}
+        context={{ kind: "tool", toolId: "board" }}
+        theme="dark"
+      />,
+    )
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "Board could not be shown",
+    )
+    broken = false
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }))
+    expect(await screen.findByTitle("Board")).toBeTruthy()
   })
 })

@@ -1,6 +1,6 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react"
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import type {
   PdfDocument,
@@ -185,5 +185,88 @@ describe("PdfTab", () => {
 
     const alert = await screen.findByRole("alert")
     expect(alert.textContent).toContain("Invalid PDF structure.")
+  })
+
+  it("opens again on request after it could not be read", async () => {
+    const { document } = fakeDocument(1)
+    const load = vi
+      .fn<PdfLoader>()
+      .mockRejectedValueOnce(new Error("Interrupted"))
+      .mockResolvedValue(document)
+    render(
+      <PdfTab
+        file={file}
+        readFile={async () => new Uint8Array([1])}
+        load={load}
+      />,
+    )
+    await screen.findByRole("alert")
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }))
+    expect(await screen.findByText("Text of page 1")).toBeTruthy()
+    expect(screen.queryByRole("alert")).toBeNull()
+  })
+
+  describe("in a panel with a width", () => {
+    let width = 0
+    let resized: () => void = vi.fn()
+
+    /** Lays the page area out `next` pixels wide, as its panel would. */
+    function resizeTo(next: number) {
+      width = next
+      act(() => resized())
+    }
+
+    beforeEach(() => {
+      vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(
+        () => width,
+      )
+      vi.stubGlobal("requestAnimationFrame", (run: () => void) => {
+        run()
+        return 0
+      })
+      vi.stubGlobal(
+        "ResizeObserver",
+        class {
+          constructor(callback: () => void) {
+            resized = callback
+          }
+          observe() {}
+          disconnect() {}
+        },
+      )
+    })
+    afterEach(() => {
+      vi.restoreAllMocks()
+      vi.unstubAllGlobals()
+    })
+
+    it("opens a page wider than the panel at the panel's width, never larger than itself", async () => {
+      width = 332 // 300 without the margins, half the page
+      open()
+      await screen.findByText("Text of page 1")
+      expect(screen.getByText("50%")).toBeTruthy()
+
+      resizeTo(1232)
+      expect(await screen.findByText("100%")).toBeTruthy()
+    })
+
+    it("keeps fitting the width as the panel is resized, until a zoom is picked", async () => {
+      const user = userEvent.setup()
+      width = 632
+      open()
+      await screen.findByText("Text of page 1")
+
+      const fit = screen.getByRole("button", { name: "Fit width" })
+      await user.click(fit)
+      expect(fit.getAttribute("aria-pressed")).toBe("true")
+      resizeTo(932)
+      expect(await screen.findByText("150%")).toBeTruthy()
+
+      await user.click(screen.getByRole("button", { name: "Zoom out" }))
+      expect(screen.getByText("125%")).toBeTruthy()
+      expect(fit.getAttribute("aria-pressed")).toBe("false")
+      resizeTo(632)
+      expect(screen.getByText("125%")).toBeTruthy()
+    })
   })
 })

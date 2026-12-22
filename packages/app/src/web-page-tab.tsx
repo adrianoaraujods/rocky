@@ -182,7 +182,12 @@ export function WebPageTab({
       setProblem(undefined)
       setFailed(false)
       host
-        .open({ url: target, bounds, visible, onEvent: (event) => handle(event) })
+        .open({
+          url: target,
+          bounds,
+          visible,
+          onEvent: (event) => handle(event),
+        })
         .then(
           (opened) => {
             if (generation.current !== life) {

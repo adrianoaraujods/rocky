@@ -226,6 +226,26 @@ describe("a terminal controller (issue #99)", () => {
     expect(terminal().options.theme).not.toEqual(light)
   })
 
+  it("draws on the app's own page colour, with output colours readable on it", () => {
+    const page = document.createElement("div")
+    page.style.setProperty("--background", "#102030")
+    document.body.append(page)
+    const { host } = fakeHost()
+    const controller = createTerminalController({
+      host,
+      cwd: "",
+      theme: "light",
+    })
+    controller.attach(page)
+    const light = terminal().options.theme as Record<string, string>
+    expect(light.background).toBe("#102030")
+    expect(light.cursorAccent).toBe("#102030")
+    controller.setTheme("dark")
+    const dark = terminal().options.theme as Record<string, string>
+    expect(dark.yellow).not.toBe(light.yellow)
+    page.remove()
+  })
+
   describe("copy and paste", () => {
     it("copies the selection with Ctrl+Shift+C and keeps the key from the shell", async () => {
       const writeText = vi.fn<(text: string) => Promise<void>>(async () => {})
