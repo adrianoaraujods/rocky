@@ -349,6 +349,22 @@ describe("dropping on the window's edge", () => {
     expect(drop(twoPanels(), "C.typ", 500, 54).region?.kind).toBe("strip")
   })
 
+  it("reaches the edge past the end of a strip with no place for the tab", () => {
+    const state = twoPanels()
+    expect(drop(state, "C.typ", 1276, 60).target?.label).toBe(
+      "New right sidebar",
+    )
+    // Another panel's tab does have a place there.
+    expect(drop(state, "A.typ", 1276, 60).region?.kind).toBe("strip")
+    // A slip on a tab at the window's edge is no drop on the edge.
+    const alone = layout(state, {
+      type: "moveTabToEdge",
+      tabId: "C.typ",
+      edge: "bottom",
+    })
+    expect(drop(alone, "C.typ", 10, 445).target).toBeUndefined()
+  })
+
   it("joins the sidebar an edge already has, expanding a collapsed one", () => {
     const state = after(twoPanels(), {
       type: "setSidebarCollapsed",

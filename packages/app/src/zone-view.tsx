@@ -98,6 +98,13 @@ export function ZoneView({
     redraw.current = draw
     draw(tiling)
   })
+  // Before anything else hears of the window's new size: the editor scrolls
+  // its caret above a phone's keyboard then, and an observer runs too late.
+  useEffect(() => {
+    const onWindow = () => redraw.current(drawn.current)
+    window.addEventListener("resize", onWindow, true)
+    return () => window.removeEventListener("resize", onWindow, true)
+  }, [])
   useEffect(() => {
     if (!container.current || typeof ResizeObserver === "undefined") return
     const observer = new ResizeObserver(() => redraw.current(drawn.current))

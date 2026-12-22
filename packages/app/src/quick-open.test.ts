@@ -63,4 +63,19 @@ describe("loadQuickOpenNotes", () => {
       },
     ])
   })
+
+  it("hands over the names before any note is read", async () => {
+    const seen: string[] = []
+    await loadQuickOpenNotes(
+      {
+        ...client(),
+        readNote: async (path) => {
+          seen.push(`read ${path}`)
+          return texts[path]
+        },
+      },
+      (notes) => seen.push(`names ${notes.map((note) => note.name).join()}`),
+    )
+    expect(seen[0]).toBe("names Ideas,Work")
+  })
 })

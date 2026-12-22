@@ -64,6 +64,7 @@ test("deleted notes, files and folders go to the vault's trash and are restored 
     .getByRole("button", { name: "Restore Projects/Rocky.typ", exact: true })
     .click()
   await expect(trash.getByText("The trash is empty.")).toBeVisible()
+  await expect(trash.getByText("Restored Projects/Rocky.typ")).toBeVisible()
   await trash.getByRole("button", { name: "Close Trash" }).click()
   await expect(
     tree.getByRole("button", { name: "Rocky", exact: true }),

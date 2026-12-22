@@ -303,6 +303,7 @@ export function App({
   // their shortcuts work from the editor as well as from the app chrome.
   const [quickOpen, setQuickOpen] = useState<{
     notes?: QuickOpenNote[]
+    loading?: boolean
   }>()
   const [shortcut, setShortcut] = useState<{
     url: string
@@ -935,7 +936,9 @@ export function App({
     setCandidates(undefined)
     setNotice(undefined)
     setQuickOpen({})
-    void loadQuickOpenNotes(client).then(
+    void loadQuickOpenNotes(client, (notes) =>
+      setQuickOpen((current) => (current ? { notes, loading: true } : current)),
+    ).then(
       (notes) => setQuickOpen((current) => (current ? { notes } : current)),
       (cause: unknown) => {
         setQuickOpen(undefined)
@@ -2292,6 +2295,7 @@ export function App({
           {quickOpen && (
             <QuickOpenDialog
               notes={quickOpen.notes}
+              loading={quickOpen.loading}
               onOpenChange={(next) => !next && setQuickOpen(undefined)}
               onPick={(path) => {
                 setQuickOpen(undefined)

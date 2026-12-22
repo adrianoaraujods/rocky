@@ -1,0 +1,62 @@
+import type { Client, Trash } from "@rocky/client"
+import { cleanup, render, screen } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import { afterEach, describe, expect, it, vi } from "vitest"
+
+import { TrashView } from "./trash-view.tsx"
+
+afterEach(cleanup)
+
+function setup(paths: string[], restore?: Client["restore"]) {
+  let entries: Trash["entries"] = paths.map((path) => ({
+    path: `.rocky/trash/${path}`,
+    original: path,
+    kind: "note",
+  }))
+  const client = {
+    trashed: async () => ({ system: false, entries }),
+    restore:
+      restore ??
+      (async (path: string) => {
+        entries = entries.filter((entry) => entry.path !== path)
+        return path.slice(".rocky/trash/".length)
+      }),
+  } as unknown as Client
+  const onRestored = vi.fn<(path: string) => void>()
+  const { container } = render(
+    <TrashView client={client} onRestored={onRestored} />,
+  )
+  return { user: userEvent.setup(), onRestored, container }
+}
+
+describe("TrashView", () => {
+  it("shows each file by name with the place it goes back to", async () => {
+    setup(["Work/Plan.typ"])
+    const row = await screen.findByRole("listitem")
+    expect(row.textContent).toBe("Plan.typWork/Plan.typRestore")
+  })
+
+  it("restores, says so, and keeps the keyboard in the dialog", async () => {
+    const { user, onRestored, container } = setup(["A.typ", "B.typ"])
+    await user.click(
+      await screen.findByRole("button", { name: "Restore A.typ" }),
+    )
+    expect(await screen.findByText("Restored A.typ")).toBeTruthy()
+    expect(onRestored).toHaveBeenCalledWith("A.typ")
+    expect(screen.getAllByRole("listitem")).toHaveLength(1)
+    expect(container.contains(document.activeElement)).toBe(true)
+  })
+
+  it("keeps a file it could not restore and says why", async () => {
+    const { user } = setup(["A.typ"], async () => {
+      throw new Error("A.typ already exists")
+    })
+    await user.click(
+      await screen.findByRole("button", { name: "Restore A.typ" }),
+    )
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "A.typ already exists",
+    )
+    expect(screen.getAllByRole("listitem")).toHaveLength(1)
+  })
+})

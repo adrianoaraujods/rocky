@@ -344,6 +344,11 @@ export function resolveDrop({
       .toSorted((a, b) => depths[a] - depths[b])
   }
 
+  const sideEdge = (): DropResult | undefined =>
+    edges(["left", "right", "bottom"])
+      .map(onEdge)
+      .find((result) => result?.target)
+
   // An open drawer covers the window: only its own panels are under the
   // pointer, or, beside it, the main zone.
   const drawer = geometry.narrow ? geometry.drawer : undefined
@@ -376,7 +381,7 @@ export function resolveDrop({
     .toSorted((a, b) => distance(a.rect, point) - distance(b.rect, point))[0]
   if (strip) {
     const index = stripIndex(strip, point, previous)
-    return at(
+    const result = at(
       { kind: "strip", panelId: strip.panelId, index },
       {
         type: "moveTab",
@@ -386,13 +391,16 @@ export function resolveDrop({
         extraTools,
       },
     )
+    // The empty end of a strip that has no place for the tab leaves the
+    // window's edge to its band; over a tab, a slip must not make a sidebar.
+    const overTab = strip.tabs.some(({ rect }) => contains(rect, point))
+    if (result.target || overTab) return result
+    return (inDrawer ? undefined : sideEdge()) ?? result
   }
 
   if (!inDrawer) {
-    for (const edge of edges(["left", "right", "bottom"])) {
-      const result = onEdge(edge)
-      if (result?.target) return result
-    }
+    const result = sideEdge()
+    if (result) return result
   }
 
   const previousPanel =
