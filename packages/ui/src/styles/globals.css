@@ -27,6 +27,7 @@
   --color-input: var(--input);
   --color-border: var(--border);
   --color-destructive: var(--destructive);
+  --color-info: var(--info);
   --color-accent-foreground: var(--accent-foreground);
   --color-accent: var(--accent);
   --color-muted-foreground: var(--muted-foreground);
@@ -151,5 +152,16 @@
   [data-typst-frame] {
     font-size: 1px;
     line-height: 0;
+  }
+  /* While a tab is dragged (ADR-0028) the pointer says so wherever it is, and
+     nothing it passes over gets selected. */
+  html[data-tab-drag],
+  html[data-tab-drag] * {
+    cursor: grabbing !important;
+    user-select: none !important;
+  }
+  html[data-tab-drag="refused"],
+  html[data-tab-drag="refused"] * {
+    cursor: not-allowed !important;
   }
 }

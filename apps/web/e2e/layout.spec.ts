@@ -2,6 +2,7 @@ import type { Locator, Page } from "@playwright/test"
 
 import { openBrowserVault, seedBrowserVault, sidebar } from "./browser-vault.ts"
 import { expect, test } from "./fixtures.ts"
+import { boxOf, dropLabel, holdTab } from "./tab-drag.ts"
 
 // The first compile loads the engine's WASM and fonts in a worker.
 test.setTimeout(120_000)
@@ -119,11 +120,12 @@ test("a tab dragged onto another panel's strip moves there, emptying its panel",
   // Alpha drags to the far end of the split panel's strip and joins after
   // Beta, as the drop position says.
   const strip = panel(page, 2).getByRole("tablist")
-  const box = await strip.boundingBox()
-  if (!box) throw new Error("The strip has no box")
-  await tab(page, 1, "Alpha").dragTo(strip, {
-    targetPosition: { x: box.width - 2, y: box.height / 2 },
+  const box = await boxOf(strip)
+  await holdTab(page, tab(page, 1, "Alpha"), {
+    x: box.x + box.width - 2,
+    y: box.y + box.height / 2,
   })
+  await page.mouse.up()
 
   // The first panel lost its only tab and went away; the main zone keeps one
   // panel, showing the moved tab.
@@ -153,25 +155,13 @@ test("dropping a tab on a panel's side makes a fresh panel beside it", async ({
   await page.getByRole("button", { name: "Split panel" }).click()
   await openNote(page, "Gamma")
 
-  // Picking Beta up shows every panel's side drop zones, so the drag moves
-  // the mouse by hand: dragTo could not find a zone that appears mid-drag.
-  const source = tab(page, 1, "Beta")
-  const zone = panel(page, 2).locator('[data-drop-zone="right"]')
-  const box = await source.boundingBox()
-  if (!box) throw new Error("The tab has no box")
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
-  await page.mouse.down()
-  await page.mouse.move(box.x + box.width / 2, box.y + 40, { steps: 3 })
-  await expect(zone).toBeVisible()
-
   // Dropping on the split panel's right side makes a third panel with Beta.
-  const zoneBox = await zone.boundingBox()
-  if (!zoneBox) throw new Error("The drop zone has no box")
-  await page.mouse.move(
-    zoneBox.x + zoneBox.width / 2,
-    zoneBox.y + zoneBox.height / 2,
-    { steps: 5 },
-  )
+  const target = await boxOf(panel(page, 2))
+  await holdTab(page, tab(page, 1, "Beta"), {
+    x: target.x + target.width - 40,
+    y: target.y + target.height / 2,
+  })
+  await expect(dropLabel(page)).toHaveText("Split right")
   await page.mouse.up()
 
   await expect(page.getByRole("region", { name: /^Panel / })).toHaveCount(3)
