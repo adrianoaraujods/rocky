@@ -9,7 +9,9 @@ import {
 } from "./layout.ts"
 import { TOOLS } from "./test-tools.ts"
 import {
+  resizeZone,
   splitZone,
+  tilesAcross,
   tilePanelIds,
   tileRects,
   type WindowFrame,
@@ -24,7 +26,7 @@ function zone(...ids: string[]): Zone {
 }
 
 function rects(of: Zone, key: "main" | "left" | "bottom" = "main") {
-  return Object.fromEntries(tileRects(zoneTiling(of, key), AREA))
+  return Object.fromEntries(tileRects(zoneTiling(of, key), AREA).panels)
 }
 
 const panel = (id: string) => ({ ...newPanel(), id })
@@ -32,25 +34,25 @@ const panel = (id: string) => ({ ...newPanel(), id })
 describe("tiling a zone", () => {
   it("lines panels up left to right, and stacks them in a side sidebar", () => {
     expect(rects(zone("a", "b"))).toEqual({
-      a: { x: 0, y: 0, width: 400, height: 600 },
-      b: { x: 400, y: 0, width: 400, height: 600 },
+      a: { x: 0, y: 0, width: 399.5, height: 600 },
+      b: { x: 400.5, y: 0, width: 399.5, height: 600 },
     })
     expect(rects(zone("a", "b"), "left")).toEqual({
-      a: { x: 0, y: 0, width: 800, height: 300 },
-      b: { x: 0, y: 300, width: 800, height: 300 },
+      a: { x: 0, y: 0, width: 800, height: 299.5 },
+      b: { x: 0, y: 300.5, width: 800, height: 299.5 },
     })
-    expect(rects(zone("a", "b"), "bottom").b.x).toBe(400)
+    expect(rects(zone("a", "b"), "bottom").b.x).toBe(400.5)
   })
 
   it.each([
-    ["left", { x: 400, y: 0, width: 200, height: 600 }],
-    ["right", { x: 600, y: 0, width: 200, height: 600 }],
-    ["top", { x: 400, y: 0, width: 400, height: 300 }],
-    ["bottom", { x: 400, y: 300, width: 400, height: 300 }],
+    ["left", { x: 400.5, y: 0, width: 199.25, height: 600 }],
+    ["right", { x: 600.75, y: 0, width: 199.25, height: 600 }],
+    ["top", { x: 400.5, y: 0, width: 399.5, height: 299.5 }],
+    ["bottom", { x: 400.5, y: 300.5, width: 399.5, height: 299.5 }],
   ] as const)("a %s split takes half of its target only", (side, place) => {
     const next = splitZone(zone("a", "b"), "main", "b", panel("c"), side)
     expect(rects(next).c).toEqual(place)
-    expect(rects(next).a).toEqual({ x: 0, y: 0, width: 400, height: 600 })
+    expect(rects(next).a).toEqual({ x: 0, y: 0, width: 399.5, height: 600 })
   })
 
   it("keeps panels in reading order", () => {
@@ -66,15 +68,86 @@ describe("tiling a zone", () => {
       panels: next.panels.filter(({ id }) => id !== "b"),
     }
     expect(rects(without)).toEqual({
-      a: { x: 0, y: 0, width: 400, height: 600 },
-      c: { x: 400, y: 0, width: 400, height: 600 },
+      a: { x: 0, y: 0, width: 399.5, height: 600 },
+      c: { x: 400.5, y: 0, width: 399.5, height: 600 },
     })
   })
 
   it("still places a panel its tiling does not know", () => {
     const split = splitZone(zone("a"), "main", "a", panel("b"), "bottom")
     const more = { ...split, panels: [...split.panels, panel("c")] }
-    expect(rects(more).c).toEqual({ x: 400, y: 0, width: 400, height: 600 })
+    expect(rects(more).c).toEqual({ x: 400.5, y: 0, width: 399.5, height: 600 })
+  })
+
+  it("puts a line between each two tiles and names the group it resizes", () => {
+    const next = splitZone(zone("a", "b"), "main", "b", panel("c"), "bottom")
+    const { dividers } = tileRects(zoneTiling(next, "main"), AREA)
+    expect(dividers).toMatchObject([
+      {
+        axis: "x",
+        path: [],
+        before: 0,
+        between: ["a", "b"],
+        rect: { x: 399.5, y: 0, width: 1, height: 600 },
+      },
+      {
+        axis: "y",
+        path: [1],
+        before: 0,
+        between: ["b", "c"],
+        rect: { x: 400.5, y: 299.5, width: 399.5, height: 1 },
+      },
+    ])
+    expect(tilesAcross(zoneTiling(next, "main"), "row")).toBe(2)
+    expect(tilesAcross(zoneTiling(next, "main"), "column")).toBe(2)
+  })
+})
+
+describe("resized tiles", () => {
+  const sized = resizeZone(zone("a", "b"), {
+    zone: "main",
+    path: [],
+    sizes: [0.5, 1.5],
+  })
+
+  it("share the zone by weight, never under the minimum", () => {
+    expect(rects(sized).a.width).toBe(199.75)
+    const least = resizeZone(sized, {
+      zone: "main",
+      path: [],
+      sizes: [0.01, 1.99],
+    })
+    expect(rects(least).a.width).toBe(160)
+    expect(rects(least).b.width).toBe(639)
+  })
+
+  it("give a split exactly half of the target, and its place when it goes", () => {
+    const wide = rects(sized).b
+    const next = splitZone(sized, "main", "b", panel("c"), "right")
+    expect(rects(next).a).toEqual(rects(sized).a)
+    expect(rects(next).b.width).toBe((wide.width - 1) / 2)
+    expect(rects(next).c.width).toBe((wide.width - 1) / 2)
+    const without = {
+      ...next,
+      panels: next.panels.filter(({ id }) => id !== "b"),
+    }
+    expect(rects(without).c).toEqual(wide)
+  })
+
+  it("fill the zone once those with most of the weight are gone", () => {
+    const left = { ...sized, panels: sized.panels.slice(0, 1) }
+    expect(rects(left).a).toEqual(AREA)
+  })
+
+  it("resize inside a nested group only", () => {
+    const nested = splitZone(sized, "main", "b", panel("c"), "bottom")
+    const next = resizeZone(nested, {
+      zone: "main",
+      path: [1],
+      sizes: [1.5, 0.5],
+    })
+    expect(rects(next).a).toEqual(rects(nested).a)
+    expect(rects(next).b.height).toBe(599 * 0.75)
   })
 })
 
@@ -100,12 +173,23 @@ function withEdges(...edges: ("right" | "top" | "bottom")[]): LayoutState {
 
 describe("the window's zones", () => {
   it("gives sidebars their size and the main zone the rest", () => {
-    const { zones } = windowRects(withEdges("right", "top", "bottom"), FRAME)
-    expect(zones.top).toEqual({ x: 0, y: 49, width: 1280, height: 231 })
-    expect(zones.left).toEqual({ x: 0, y: 305, width: 384, height: 159 })
-    expect(zones.main).toEqual({ x: 409, y: 305, width: 462, height: 159 })
-    expect(zones.right).toEqual({ x: 872, y: 305, width: 384, height: 159 })
-    expect(zones.bottom).toEqual({ x: 0, y: 465, width: 1280, height: 231 })
+    const { zones } = windowRects(withEdges("right", "bottom"), FRAME)
+    expect(zones.left).toEqual({ x: 24, y: 49, width: 352, height: 390 })
+    expect(zones.main).toEqual({ x: 377, y: 49, width: 526, height: 390 })
+    expect(zones.right).toEqual({ x: 904, y: 49, width: 352, height: 390 })
+    expect(zones.bottom).toEqual({ x: 0, y: 440, width: 1280, height: 256 })
+  })
+
+  it("uses the sizes sidebars were given", () => {
+    const state = layout(withEdges("right", "top"), {
+      type: "resizeSidebars",
+      sizes: { left: 200, right: 300, top: 120 },
+    })
+    const { zones } = windowRects(state, FRAME)
+    expect(zones.top).toEqual({ x: 0, y: 73, width: 1280, height: 120 })
+    expect(zones.left).toEqual({ x: 24, y: 194, width: 200, height: 526 })
+    expect(zones.main).toEqual({ x: 225, y: 194, width: 730, height: 526 })
+    expect(zones.right).toEqual({ x: 956, y: 194, width: 300, height: 526 })
   })
 
   it("leaves a collapsed sidebar its handle and hides its panels", () => {
@@ -115,16 +199,18 @@ describe("the window's zones", () => {
     })
     const { zones, panels } = windowRects(state, FRAME)
     expect(zones.left).toBeUndefined()
-    expect(zones.main?.x).toBe(25)
+    expect(zones.main?.x).toBe(24)
     expect(panels.size).toBe(1)
   })
 
-  it("caps sidebars in a small window", () => {
-    const { zones } = windowRects(initialLayout(TOOLS), {
+  it("takes from the sidebars first in a small window", () => {
+    const { zones } = windowRects(withEdges("right"), {
       ...FRAME,
       body: { ...FRAME.body, width: 700 },
     })
-    expect(zones.left?.width).toBe(255)
+    expect(zones.left?.width).toBeCloseTo(205, 0)
+    expect(zones.right?.width).toBe(zones.left?.width)
+    expect(zones.main?.width).toBeCloseTo(240, 0)
   })
 
   it("shows one main panel and the open drawer on a phone", () => {

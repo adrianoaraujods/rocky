@@ -1,13 +1,7 @@
 import { act, fireEvent, within } from "@testing-library/react"
 
 import type { SidebarEdge } from "./layout.ts"
-import {
-  type Rect,
-  SIDEBAR_BORDER,
-  SIDEBAR_HANDLE,
-  SIDEBAR_HEIGHT,
-  SIDEBAR_WIDTH,
-} from "./tiling.ts"
+import { DIVIDER, type Rect, SIDEBAR_HANDLE } from "./tiling.ts"
 
 // Dragging tabs in jsdom, which has no layout: the app's zones, panels and
 // tab strips get the boxes a browser gives them.
@@ -27,72 +21,81 @@ function windowBody(): Rect {
   }
 }
 
-function showing(edge: SidebarEdge): boolean {
-  const zone = document.querySelector(`[data-zone="${edge}"]`)
-  return zone !== null && zone.closest("[hidden]") === null
-}
-
 function zoneRect(key: string): Rect {
   const body = windowBody()
   const narrow = window.matchMedia?.("(max-width: 640px)").matches ?? false
-  const chrome = SIDEBAR_HANDLE + SIDEBAR_BORDER
-  const size = (edge: SidebarEdge, full: number) => {
-    if (!document.querySelector(`[data-zone="${edge}"]`)) return 0
-    return showing(edge) && !narrow ? full : chrome
+  const sidebar = (edge: SidebarEdge) => {
+    const zone = document.querySelector<HTMLElement>(`[data-zone="${edge}"]`)
+    if (!zone) return { chrome: 0, size: 0 }
+    const showing = zone.closest("[hidden]") === null
+    if (narrow) return { chrome: showing ? 0 : SIDEBAR_HANDLE, size: 0 }
+    return showing
+      ? {
+          chrome: SIDEBAR_HANDLE + DIVIDER,
+          size: parseFloat(zone.style.getPropertyValue("--zone-size")),
+        }
+      : { chrome: SIDEBAR_HANDLE, size: 0 }
   }
-  const left = size("left", SIDEBAR_WIDTH)
-  const right = size("right", SIDEBAR_WIDTH)
-  const top = size("top", SIDEBAR_HEIGHT)
-  const bottom = size("bottom", SIDEBAR_HEIGHT)
+  const [left, right, top, bottom] = (
+    ["left", "right", "top", "bottom"] as const
+  ).map(sidebar)
   const middle = {
-    y: body.y + top,
-    height: body.height - top - bottom,
+    y: body.y + top.chrome + top.size,
+    height: body.height - top.chrome - top.size - bottom.chrome - bottom.size,
   }
+  const end = body.y + body.height
   switch (key) {
     case "left":
-      return { ...middle, x: 0, width: left - chrome }
+      return { ...middle, x: SIDEBAR_HANDLE, width: left.size }
     case "right":
-      return { ...middle, x: body.width - right + 1, width: right - chrome }
+      return {
+        ...middle,
+        x: body.width - SIDEBAR_HANDLE - right.size,
+        width: right.size,
+      }
     case "top":
-      return { ...body, height: top - chrome }
+      return { ...body, y: body.y + SIDEBAR_HANDLE, height: top.size }
     case "bottom":
       return {
         ...body,
-        y: body.y + body.height - bottom + 1,
-        height: bottom - chrome,
+        y: end - SIDEBAR_HANDLE - bottom.size,
+        height: bottom.size,
       }
     default:
-      return { ...middle, x: left, width: body.width - left - right }
+      return {
+        ...middle,
+        x: left.chrome + left.size,
+        width: body.width - left.chrome - left.size - right.chrome - right.size,
+      }
   }
 }
 
 /** Where a panel is, by its section or anything in it. */
 export function panelRect(element: Element): Rect {
-  const zone = element.closest("[data-zone]")!
-  let place = element
-  while (place.parentElement !== zone) place = place.parentElement!
-  const area = zoneRect(zone.getAttribute("data-zone")!)
-  const part = (name: string) =>
-    parseFloat((place as HTMLElement).style.getPropertyValue(name)) / 100
+  const tile = element.closest<HTMLElement>("[data-panel-tile]")!
+  const area = zoneRect(
+    tile.closest("[data-tiles]")!.getAttribute("data-tiles")!,
+  )
+  const part = (name: string) => parseFloat(tile.style.getPropertyValue(name))
   return {
-    x: area.x + area.width * part("--x"),
-    y: area.y + area.height * part("--y"),
-    width: area.width * part("--w"),
-    height: area.height * part("--h"),
+    x: area.x + part("--x"),
+    y: area.y + part("--y"),
+    width: part("--w"),
+    height: part("--h"),
   }
 }
 
 function rectOf(element: Element): Rect | undefined {
   if (element.matches("[data-window-body]")) return windowBody()
   if (element.matches("main")) return zoneRect("main")
-  if (element.matches("[data-zone]")) {
-    return zoneRect(element.getAttribute("data-zone")!)
-  }
+  const zone =
+    element.getAttribute("data-tiles") ?? element.getAttribute("data-zone")
+  if (zone) return zoneRect(zone)
   const strip = element.closest("[data-strip]")
   if (!strip) return undefined
   const empty = { x: 0, y: 0, width: 0, height: 0 }
   if (strip.closest("[hidden]")) return empty
-  const edge = strip.closest("[data-zone]")?.getAttribute("data-zone")
+  const edge = strip.closest("[data-tiles]")?.getAttribute("data-tiles")
   const vertical = edge === "left" || edge === "right"
   const panel = panelRect(strip)
   const bar = vertical
@@ -167,10 +170,12 @@ export function pointOf(place: DropPlace): { x: number; y: number } {
   }
   if ("panel" in place) {
     const { x, y, width, height } = panelRect(place.panel)
-    const side = place.panel.closest("[data-zone='left'], [data-zone='right']")
+    const side = place.panel.closest(
+      "[data-tiles='left'], [data-tiles='right']",
+    )
     const area = side
       ? {
-          x: side.getAttribute("data-zone") === "left" ? x + COLUMN : x,
+          x: side.getAttribute("data-tiles") === "left" ? x + COLUMN : x,
           y,
           width: width - COLUMN,
           height,

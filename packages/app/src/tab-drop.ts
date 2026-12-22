@@ -17,7 +17,6 @@ import {
 } from "./layout.ts"
 import {
   type Rect,
-  SIDEBAR_BORDER,
   SIDEBAR_HANDLE,
   type Side,
   type Tile,
@@ -83,6 +82,7 @@ export interface DropResult {
 
 /** How deep the window-edge band is, in pixels. */
 export const EDGE_BAND = 20
+const TOP_BAND = 4
 /** How far past a boundary the pointer goes before the target changes. */
 export const HYSTERESIS = 8
 /** The part of a panel each side takes for a split, and its limits. */
@@ -325,18 +325,20 @@ export function resolveDrop({
     const depths: Record<SidebarEdge, number> = {
       left: point.x - body.x,
       right: body.x + body.width - point.x,
-      // The app's header is above the panels, so all of it is the top edge.
-      top: point.y - body.y + EDGE_BAND - 4,
+      top: point.y - body.y,
       bottom: body.y + body.height - point.y,
     }
     return among
       .filter((edge) => {
-        const collapsed = geometry.narrow || state.sidebars[edge]?.collapsed
-        const band =
-          state.sidebars[edge] && collapsed && edge !== "top"
-            ? SIDEBAR_HANDLE + SIDEBAR_BORDER
-            : EDGE_BAND
         const held = previous?.kind === "edge" && previous.edge === edge
+        // A sidebar's handle stands on its edge; so does the band, then. The
+        // app's header is above the panels, so all of it is the top edge and
+        // the band need not cover the tab strips below it.
+        const band = state.sidebars[edge]
+          ? SIDEBAR_HANDLE
+          : edge === "top"
+            ? TOP_BAND
+            : EDGE_BAND
         return depths[edge] < band + (held ? HYSTERESIS : 0)
       })
       .toSorted((a, b) => depths[a] - depths[b])

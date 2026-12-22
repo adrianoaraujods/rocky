@@ -197,7 +197,7 @@ export function PanelView({
         className={cn(
           "flex shrink-0 gap-1",
           vertical
-            ? "max-w-40 flex-col items-stretch justify-start py-1"
+            ? "max-w-1/2 flex-col items-stretch justify-start py-1"
             : "items-center justify-between border-b pr-1",
           edge === "left" && "border-r",
           edge === "right" && "order-2 border-l",
@@ -413,7 +413,11 @@ export function PanelView({
             <div
               key={tab.id}
               hidden={!selected}
-              className={cn("h-full min-h-0", !selected && "hidden")}
+              // A tool fills its panel, whatever the panel is resized to.
+              className={cn(
+                "h-full min-h-0 *:h-full *:w-full *:border-r-0",
+                !selected && "hidden",
+              )}
             >
               {tab.content.type === "tool"
                 ? renderTool?.(tab, selected)
