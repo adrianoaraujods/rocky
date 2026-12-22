@@ -187,6 +187,16 @@ function tabNames(container: HTMLElement): string[] {
     .map((tab) => tab.textContent)
 }
 
+/** Moves a tab one place with the items of its context menu. */
+async function moveFromMenu(
+  user: ReturnType<typeof userEvent.setup>,
+  name: string,
+  to: "left" | "right",
+) {
+  fireEvent.contextMenu(screen.getByRole("tab", { name }))
+  await user.click(await screen.findByRole("menuitem", { name: `Move ${to}` }))
+}
+
 describe("tabs in the main zone", () => {
   it("starts with the sample tab in one panel", async () => {
     const user = userEvent.setup()
@@ -282,7 +292,7 @@ describe("tabs in the main zone", () => {
     expect(tabNames(panels()[0])).toEqual(["Ideas"])
   })
 
-  it("tabs reorder within their panel with the move buttons", async () => {
+  it("tabs reorder within their panel from their menu", async () => {
     const user = userEvent.setup()
     render(<App client={fakeClient()} pickVault={picks()} />)
     await openVault(user)
@@ -292,13 +302,13 @@ describe("tabs in the main zone", () => {
     await user.click(screen.getByRole("button", { name: "Work" }))
     expect(tabNames(panels()[0])).toEqual(["Ideas", "Plan", "Work"])
 
-    await user.click(screen.getByRole("button", { name: "Move Ideas right" }))
+    await moveFromMenu(user, "Ideas", "right")
     expect(tabNames(panels()[0])).toEqual(["Plan", "Ideas", "Work"])
 
-    await user.click(screen.getByRole("button", { name: "Move Ideas right" }))
+    await moveFromMenu(user, "Ideas", "right")
     expect(tabNames(panels()[0])).toEqual(["Plan", "Work", "Ideas"])
 
-    await user.click(screen.getByRole("button", { name: "Move Ideas left" }))
+    await moveFromMenu(user, "Ideas", "left")
     expect(tabNames(panels()[0])).toEqual(["Plan", "Ideas", "Work"])
   })
 
@@ -317,6 +327,11 @@ describe("tabs in the main zone", () => {
     expect(main.getByRole("button", { name: "Switch vault" })).toBeTruthy()
     const quickOpen = main.getByRole("button", { name: "Quick open" })
     expect((quickOpen as HTMLButtonElement).disabled).toBe(false)
+    expect(quickOpen.querySelector("kbd")?.textContent).toBe("Ctrl+O")
+    await user.click(main.getByRole("button", { name: "Command palette" }))
+    expect(
+      await screen.findByRole("dialog", { name: "Command palette" }),
+    ).toBeTruthy()
   })
 
   it("the New note shortcut opens the sidebar's name field and opens the note", async () => {

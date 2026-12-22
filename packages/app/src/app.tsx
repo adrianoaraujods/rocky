@@ -88,6 +88,7 @@ import {
 import { middleComfort, middleMinimum, minimumCss } from "./layout-size.ts"
 import { measureWindow } from "./measure-window.ts"
 import { PanelView } from "./panel-view.tsx"
+import { tabDetails } from "./tab-label.ts"
 import { mapRenamedPath } from "./paths.ts"
 import {
   BUILT_IN_PLUGINS,
@@ -2010,6 +2011,14 @@ export function App({
     )
   }
 
+  const sameNameDetails = tabDetails(
+    layoutPanels(layoutState).flatMap((panel) => panel.tabs),
+    registry.tools,
+  )
+  /** The keybind a command has now, as shown: `Ctrl+O`. */
+  const keybindOf = (id: string) =>
+    registry.commands.find((command) => command.id === id)?.shortcut
+
   function renderPanel(panel: Panel, index: number, edge?: SidebarEdge) {
     return (
       <PanelView
@@ -2030,6 +2039,7 @@ export function App({
             )?.view
         }
         tools={registry.tools}
+        tabDetails={sameNameDetails}
         focused={panel.id === layoutState.focusedPanelId}
         engine={engine}
         client={client}
@@ -2045,9 +2055,16 @@ export function App({
             (cause: unknown) => setNotice(String(cause)),
           )
         }
-        onNewNote={() => sidebarActions.current?.newNote()}
-        onSwitchVault={() => sidebarActions.current?.switchVault()}
+        onNewNote={() => runCommand("new-note")}
+        onSwitchVault={() => runCommand("switch-vault")}
         onQuickOpen={showQuickOpen}
+        onCommandPalette={() => runCommand("command-palette")}
+        keybinds={{
+          newNote: keybindOf("new-note"),
+          quickOpen: keybindOf("quick-open"),
+          commandPalette: keybindOf("command-palette"),
+          switchVault: keybindOf("switch-vault"),
+        }}
         linkPicker={linkPicker}
         linkDropHost={linkDropHost}
         doubleBracket={settings?.doubleBracket ?? false}

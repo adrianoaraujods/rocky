@@ -1,0 +1,268 @@
+import type { Locator, Page } from "@playwright/test"
+
+import {
+  openBrowserVault,
+  readBrowserVault,
+  seedBrowserVault,
+  sidebar,
+} from "./browser-vault.ts"
+import { expect, test } from "./fixtures.ts"
+import { boxOf, holdTab } from "./tab-drag.ts"
+
+// The first compile loads the engine's WASM and fonts in a worker.
+test.setTimeout(120_000)
+
+function panel(page: Page, number: number): Locator {
+  return page.getByRole("region", { name: `Panel ${number}`, exact: true })
+}
+
+function tab(within: Locator, name: string): Locator {
+  return within.getByRole("tab", { name, exact: true })
+}
+
+async function openNote(page: Page, name: string): Promise<void> {
+  await sidebar(page).getByRole("button", { name, exact: true }).click()
+  await expect(tab(panel(page, 1), name)).toHaveAttribute(
+    "aria-selected",
+    "true",
+  )
+}
+
+async function openNotes(page: Page, names: string[]): Promise<void> {
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    ".rocky/settings.json": "{}",
+    ...Object.fromEntries(names.map((name) => [`${name}.typ`, `= ${name}\n`])),
+  })
+  await openBrowserVault(page)
+  for (const name of names) await openNote(page, name)
+}
+
+test("a side sidebar's tabs are a narrow rail, and the panel names the active one", async ({
+  page,
+}) => {
+  await openNotes(page, ["Alpha", "Beta"])
+  const left = page.getByRole("region", {
+    name: "Left sidebar panel",
+    exact: true,
+  })
+  const tools = left.getByRole("tablist", { name: "Tools", exact: true })
+  expect((await boxOf(tools)).width).toBeLessThanOrEqual(40)
+  await expect(left.locator("[data-panel-title]")).toHaveText("Files")
+
+  // An icon says its name to the pointer and to the keyboard.
+  await tab(tools, "Search").hover()
+  await expect(page.getByRole("tooltip")).toHaveText("Search")
+  await tab(tools, "Search").click()
+  await expect(left.locator("[data-panel-title]")).toHaveText("Search")
+  await page.keyboard.press("ArrowDown")
+  await expect(tab(tools, "Backlinks")).toBeFocused()
+  await expect(page.getByRole("tooltip")).toHaveText("Backlinks")
+
+  // Two notes there keep their names in sight.
+  for (const name of ["Alpha", "Beta"]) {
+    const rail = await boxOf(tools)
+    await holdTab(page, tab(panel(page, 1), name), {
+      x: rail.x + rail.width / 2,
+      y: rail.y + rail.height - 4,
+    })
+    await page.mouse.up()
+    await expect(tab(tools, name)).toBeFocused()
+    await expect(tab(tools, name).getByText(name)).toBeInViewport({ ratio: 1 })
+    const text = await boxOf(tab(tools, name).getByText(name))
+    expect(text.height).toBeGreaterThan(text.width)
+  }
+  expect((await boxOf(tools)).width).toBeLessThanOrEqual(40)
+  await expect(left.locator("[data-panel-title]")).toHaveText("Beta")
+})
+
+test("the keyboard moves among tabs, reorders them and closes them", async ({
+  page,
+}) => {
+  await openNotes(page, ["Alpha", "Beta", "Gamma"])
+  const strip = panel(page, 1)
+  await tab(strip, "Gamma").click()
+  await page.keyboard.press("ArrowLeft")
+  await expect(tab(strip, "Beta")).toBeFocused()
+  await expect(tab(strip, "Gamma")).toHaveAttribute("aria-selected", "true")
+
+  await page.keyboard.press("Control+Shift+ArrowLeft")
+  await expect(strip.getByRole("tab")).toHaveText(["Beta", "Alpha", "Gamma"])
+  await expect(tab(strip, "Beta")).toBeFocused()
+  await expect
+    .poll(async () => {
+      const saved = await readBrowserVault(page, ".rocky/layout.json")
+      return saved
+        ? saved.indexOf("Beta.typ") < saved.indexOf("Alpha.typ")
+        : false
+    })
+    .toBe(true)
+
+  await page.keyboard.press("Delete")
+  await expect(strip.getByRole("tab")).toHaveText(["Alpha", "Gamma"])
+  await expect(tab(strip, "Gamma")).toBeFocused()
+  await page.keyboard.press("Delete")
+  await page.keyboard.press("Delete")
+  await expect(strip.getByText("No note is open.")).toBeVisible()
+  await expect(strip).toBeFocused()
+})
+
+test("a tab's menu opens from the pointer and from the keyboard", async ({
+  page,
+}) => {
+  await openNotes(page, ["Alpha", "Beta"])
+  const strip = panel(page, 1)
+  await tab(strip, "Alpha").click({ button: "right" })
+  const menu = page.getByRole("menu", { name: "Alpha tab" })
+  await expect(menu.getByRole("menuitem", { name: "Move left" })).toBeDisabled()
+  await menu.getByRole("menuitem", { name: "Move right" }).click()
+  await expect(strip.getByRole("tab")).toHaveText(["Beta", "Alpha"])
+  await expect(menu).toHaveCount(0)
+  await expect(tab(strip, "Alpha")).toBeFocused()
+
+  await page.keyboard.press("Shift+F10")
+  await expect(menu).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(menu).toHaveCount(0)
+  await expect(tab(strip, "Alpha")).toBeFocused()
+
+  await page.keyboard.press("Shift+F10")
+  await page.keyboard.press("End")
+  await page.keyboard.press("Enter")
+  await expect(strip.getByRole("tab")).toHaveText(["Beta"])
+  await expect(tab(strip, "Beta")).toBeFocused()
+})
+
+test("the close button shows on the active tab and on hover, and moves nothing", async ({
+  page,
+}) => {
+  await openNotes(page, ["Alpha", "Beta"])
+  const strip = panel(page, 1)
+  await page.mouse.move(640, 500)
+  const close = (name: string) =>
+    strip.getByRole("button", { name: `Close ${name}`, exact: true })
+  await expect(close("Beta")).toHaveCSS("opacity", "1")
+  await expect(close("Alpha")).toHaveCSS("opacity", "0")
+
+  const widths = async () => [
+    (await boxOf(tab(strip, "Alpha"))).width,
+    (await boxOf(tab(strip, "Beta"))).width,
+  ]
+  const resting = await widths()
+  await tab(strip, "Alpha").hover()
+  await expect(close("Alpha")).toHaveCSS("opacity", "1")
+  expect(await widths()).toEqual(resting)
+  await tab(strip, "Alpha").click()
+  await expect(tab(strip, "Alpha")).toHaveAttribute("aria-selected", "true")
+  expect(await widths()).toEqual(resting)
+
+  await tab(strip, "Beta").click({ button: "middle" })
+  await expect(strip.getByRole("tab")).toHaveText(["Alpha"])
+  // Permanent tools do not close.
+  const tools = page.getByRole("tablist", { name: "Tools", exact: true })
+  await tab(tools, "Search").click({ button: "middle" })
+  await expect(tab(tools, "Search")).toBeVisible()
+  await expect(tools.getByRole("button")).toHaveCount(0)
+})
+
+test("many tabs shrink, then scroll, with the active one in view", async ({
+  page,
+}) => {
+  const names = Array.from({ length: 12 }, (_, i) => `A rather long name ${i}`)
+  await openNotes(page, names)
+  const strip = panel(page, 1)
+  const list = strip.getByRole("tablist")
+  const inView = async (name: string) => {
+    const view = await boxOf(list)
+    const box = await boxOf(tab(strip, name))
+    return box.x >= view.x - 1 && box.x + box.width <= view.x + view.width + 1
+  }
+  expect((await boxOf(tab(strip, names[11]))).width).toBeLessThan(120)
+  expect((await boxOf(tab(strip, names[11]))).width).toBeGreaterThan(100)
+  expect(await inView(names[11])).toBe(true)
+  expect(await inView(names[0])).toBe(false)
+
+  // The wheel scrolls the row; the keyboard brings its tab into view.
+  await list.hover()
+  await page.mouse.wheel(0, -4000)
+  await expect.poll(() => inView(names[0])).toBe(true)
+  await openNote(page, names[11])
+  await expect.poll(() => inView(names[11])).toBe(true)
+  await tab(strip, names[11]).focus()
+  await page.keyboard.press("Home")
+  await expect.poll(() => inView(names[0])).toBe(true)
+
+  // The cut name is whole in the tooltip.
+  await expect(page.getByRole("tooltip")).toContainText(`${names[0]}.typ`)
+})
+
+test("only the focused panel's active tab has the strong marker", async ({
+  page,
+}) => {
+  await openNotes(page, ["Alpha"])
+  await page.getByRole("button", { name: "Split panel" }).click()
+  await sidebar(page)
+    .getByRole("button", { name: "Alpha", exact: true })
+    .click()
+  const marker = panel(page, 1).locator("[data-tab-marker]")
+  await expect(marker).toHaveAttribute("data-tab-marker", "focused")
+  const strong = await marker.evaluate(
+    (element) => getComputedStyle(element).backgroundColor,
+  )
+  await panel(page, 2).getByText("No note is open.").click()
+  await expect(marker).toHaveAttribute("data-tab-marker", "resting")
+  await expect(marker).not.toHaveCSS("background-color", strong)
+})
+
+test("files with one name show their folder", async ({ page }) => {
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    ".rocky/settings.json": "{}",
+    ".rocky/layout.json": JSON.stringify({
+      version: 1,
+      main: {
+        panels: [
+          {
+            tabs: [
+              { type: "note", path: "Work/Ideas.typ" },
+              { type: "note", path: "Home/Ideas.typ" },
+            ],
+          },
+        ],
+      },
+      sidebars: {},
+    }),
+    "Work/Ideas.typ": "= Work\n",
+    "Home/Ideas.typ": "= Home\n",
+  })
+  await openBrowserVault(page)
+  await expect(panel(page, 1).getByRole("tab")).toHaveText([
+    "Ideas Work",
+    "Ideas Home",
+  ])
+})
+
+test("the empty main zone's shortcuts show the keybinds as they are set", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    ".rocky/settings.json": "{}",
+    "Alpha.typ": "= Alpha\n",
+  })
+  await openBrowserVault(page)
+  await page.getByRole("button", { name: "Close Welcome to Rocky" }).click()
+  const empty = panel(page, 1)
+  const quickOpen = empty.getByRole("button", { name: "Quick open" })
+  await expect(quickOpen).toContainText("Ctrl+O")
+  await expect(
+    empty.getByRole("button", { name: "Command palette" }),
+  ).toContainText("Ctrl+P")
+  await quickOpen.click()
+  await expect(page.getByRole("dialog", { name: "Quick open" })).toBeVisible()
+  await page.keyboard.press("Escape")
+  await empty.getByRole("button", { name: "Command palette" }).click()
+  await expect(
+    page.getByRole("dialog", { name: "Command palette" }),
+  ).toBeVisible()
+})
