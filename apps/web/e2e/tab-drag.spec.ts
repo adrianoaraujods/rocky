@@ -127,17 +127,18 @@ for (const edge of ["right", "top", "bottom"] as const) {
   })
 }
 
+const notes = (...names: string[]) => ({
+  tabs: names.map((name) => ({ type: "note", path: `${name}.typ` })),
+  active: 0,
+})
+const tool = (toolId: string, size: number) => ({
+  collapsed: false,
+  size,
+  panels: [{ tabs: [{ type: "tool", toolId, permanent: true }] }],
+})
+
 /** `twoPanels` beside two sidebars, with every size set by hand. */
 async function resizedPanels(page: Page): Promise<void> {
-  const notes = (...names: string[]) => ({
-    tabs: names.map((name) => ({ type: "note", path: `${name}.typ` })),
-    active: 0,
-  })
-  const tool = (toolId: string, size: number) => ({
-    collapsed: false,
-    size,
-    panels: [{ tabs: [{ type: "tool", toolId, permanent: true }] }],
-  })
   await page.goto("/")
   await seedBrowserVault(page, {
     ".rocky/settings.json": "{}",
