@@ -810,11 +810,16 @@ export function App({
     [engine],
   )
 
+  // Goes up when the vault's content changes, so the tools that list it read
+  // it again.
+  const [contentRevision, setContentRevision] = useState(0)
+
   // A note saved from its tab: its raw-source tab shows the file, so it reads
   // the new text; dependents re-render.
   const noteSaved = useCallback(
     (path: string) => {
       dispatch({ type: "reloadPluginFile", path })
+      setContentRevision((revision) => revision + 1)
       return refreshDependents(path)
     },
     [dispatch, refreshDependents],
@@ -825,6 +830,7 @@ export function App({
   const fileSaved = useCallback(
     (path: string, text: string, source: boolean) => {
       if (source) dispatch({ type: "updateNoteText", path, text })
+      setContentRevision((revision) => revision + 1)
       return refreshDependents(path)
     },
     [dispatch, refreshDependents],
@@ -855,6 +861,7 @@ export function App({
   useEffect(() => {
     if (!client?.watchVault) return
     return client.watchVault((delta) => {
+      setContentRevision((revision) => revision + 1)
       // A dependency need not be open itself: invalidate it and recompile every
       // open note that uses it. This includes images and other non-note files.
       for (const path of [...delta.added, ...delta.changed, ...delta.removed]) {
@@ -1780,6 +1787,9 @@ export function App({
             onQueryChange={(query) =>
               dispatch({ type: "setToolQuery", tabId: tab.id, query })
             }
+            active={active}
+            revision={contentRevision}
+            currentPath={focusedPath}
             onOpen={(path) => void openPath(path)}
           />
         )
@@ -1789,6 +1799,7 @@ export function App({
             client={client}
             path={focusedPath}
             active={active}
+            revision={contentRevision}
             onOpen={(path) => void openPath(path)}
           />
         )
@@ -1798,6 +1809,10 @@ export function App({
             client={client}
             path={focusedPath}
             active={active}
+            revision={contentRevision}
+            getCaret={() =>
+              views.current.get(focusedPath)?.state.selection.main.head
+            }
             onJump={(offset) => {
               const view = focusedView.current
               if (view) scrollToHeading(view, offset)

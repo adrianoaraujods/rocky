@@ -1,7 +1,15 @@
 import type { NoteProperties, Property, PropertyValue } from "@rocky/client"
 import { Button } from "@rocky/ui/components/button"
 import { PlusIcon, XIcon } from "lucide-react"
-import { type FormEvent, type KeyboardEvent, useState } from "react"
+import {
+  type FormEvent,
+  type KeyboardEvent,
+  type MouseEvent,
+  type ReactNode,
+  useId,
+  useRef,
+  useState,
+} from "react"
 
 /** Reserved properties that hold a list of text (ADR-0020). */
 const LISTS: ReadonlySet<string> = new Set([
@@ -11,8 +19,13 @@ const LISTS: ReadonlySet<string> = new Set([
   "cssclasses",
 ])
 
+// A field reads as text until it is pointed at or edited. Its border is only
+// ever recoloured, so nothing moves when it is.
 const INPUT =
-  "border-input bg-transparent focus-visible:border-ring focus-visible:ring-ring/50 h-8 w-full min-w-0 rounded-md border px-2 text-sm outline-none focus-visible:ring-2 read-only:border-transparent"
+  "h-8 w-full min-w-0 truncate rounded-md border border-transparent bg-transparent px-2 text-sm outline-none not-read-only:hover:border-input focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 pointer-coarse:not-read-only:border-input"
+
+// The name over the value in a narrow panel, beside it otherwise.
+const ROW = "group/row grid grid-cols-1 items-start gap-x-2 @xs:grid-cols-4"
 
 export type PropertiesPanelProps = {
   read: NoteProperties
@@ -36,13 +49,18 @@ export function PropertiesPanel({
   onChange,
 }: PropertiesPanelProps) {
   const { properties, error } = read
+  // The property the last edit was to, which a failed write is shown beside.
+  const [edited, setEdited] = useState<string>()
+  // The last property added, as typed, to give back when it is not saved.
+  const [added, setAdded] = useState<{ name: string; value: string }>()
   // A header that could not be read in full is fixed in source view, so an
   // edit never overwrites what the panel could not show.
   const locked = readOnly || error !== null
 
   if (properties.length === 0 && !error && readOnly) return null
 
-  const change = (key: string, value: PropertyValue) =>
+  const change = (key: string, value: PropertyValue) => {
+    setEdited(key)
     onChange(
       properties.some((property) => property.key === key)
         ? properties.map((property) =>
@@ -50,55 +68,86 @@ export function PropertiesPanel({
           )
         : [...properties, { key, value }],
     )
-  const remove = (key: string) =>
+  }
+  const remove = (key: string, event: MouseEvent<HTMLElement>) => {
+    // The button goes with its row, so focus moves to a field that stays.
+    const row = event.currentTarget.closest("[data-property]")
+    const next =
+      row?.nextElementSibling ??
+      row?.previousElementSibling ??
+      row?.closest("section")?.querySelector("form")
+    next?.querySelector("input")?.focus()
+    setEdited(key)
     onChange(properties.filter((property) => property.key !== key))
+  }
+  const saveError =
+    writeError && `The properties could not be saved: ${writeError}`
+  const beside = properties.some((property) => property.key === edited)
+  const failedAdd =
+    saveError && !beside && added && added.name === edited
+      ? { ...added, error: saveError }
+      : undefined
 
   return (
     <section
       aria-label="Properties"
-      className="flex flex-col gap-2 rounded-lg border p-3 text-sm"
+      className="@container rounded-lg border p-2 text-sm"
     >
       {error && (
-        <p role="alert" className="text-destructive">
+        <p role="alert" className="text-destructive px-2 pb-1 break-words">
           The properties could not be read: {error.message}. Fix them in source
           view.
         </p>
       )}
-      {writeError && (
-        <p role="alert" className="text-destructive">
-          The properties could not be saved: {writeError}
-        </p>
+      {saveError && !beside && !failedAdd && (
+        <FieldError>{saveError}</FieldError>
       )}
       {properties.length > 0 && (
-        <dl className="grid grid-cols-3 items-center gap-x-3 gap-y-1">
+        <dl className="flex flex-col gap-0.5">
           {properties.map(({ key, value }) => (
-            <div key={key} className="contents">
-              <dt className="text-muted-foreground truncate">{key}</dt>
-              <dd className="col-span-2 flex items-center gap-1">
-                <PropertyField
-                  name={key}
-                  value={value}
-                  readOnly={locked}
-                  onCommit={(next) => change(key, next)}
-                />
-                {!locked && (
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={`Remove ${key}`}
-                    title={`Remove ${key}`}
-                    onClick={() => remove(key)}
-                  >
-                    <XIcon />
-                  </Button>
-                )}
-              </dd>
+            <div key={key} data-property="" className={ROW}>
+              <dt
+                title={key}
+                className="text-muted-foreground truncate px-2 pt-1 @xs:py-1.5"
+              >
+                {key}
+              </dt>
+              <PropertyField
+                name={key}
+                value={value}
+                readOnly={locked}
+                error={key === edited ? saveError : undefined}
+                onCommit={(next) => change(key, next)}
+                onRemove={(event) => remove(key, event)}
+              />
             </div>
           ))}
         </dl>
       )}
-      {!locked && <NewProperty onAdd={change} />}
+      {!locked && (
+        <NewProperty
+          taken={properties.map((property) => property.key)}
+          failed={failedAdd}
+          onAdd={(name, text) => {
+            setAdded({ name, value: text })
+            change(name, parse(name, text, undefined))
+          }}
+        />
+      )}
     </section>
+  )
+}
+
+/** What went wrong with a field, right under it. */
+function FieldError({ id, children }: { id?: string; children: ReactNode }) {
+  return (
+    <p
+      id={id}
+      role="alert"
+      className="text-destructive px-2 py-0.5 text-xs break-words"
+    >
+      {children}
+    </p>
   )
 }
 
@@ -150,7 +199,10 @@ type PropertyFieldProps = {
   name: string
   value: PropertyValue
   readOnly: boolean
+  /** Why this property's last edit could not be saved. */
+  error?: string
   onCommit: (value: PropertyValue) => void
+  onRemove: (event: MouseEvent<HTMLElement>) => void
 }
 
 /** One property's value; Enter or leaving the field saves it. */
@@ -158,62 +210,144 @@ function PropertyField({
   name,
   value,
   readOnly,
+  error,
   onCommit,
+  onRemove,
 }: PropertyFieldProps) {
-  const shown = show(value)
+  const errorId = useId()
+  const saved = show(value)
   // Nested mappings and lists are edited in source view.
   const nested =
     !isScalar(value) && !(Array.isArray(value) && value.every(isScalar))
+  // What is typed and not saved yet, and what was last sent to be saved.
+  const [draft, setDraft] = useState<string>()
+  const [sent, setSent] = useState<string>()
+  // The saved text replaces a draft only once that draft is what was sent:
+  // typing on while a save is under way is kept.
+  const [seen, setSeen] = useState(saved)
+  if (seen !== saved) {
+    setSeen(saved)
+    if (draft === sent) setDraft(undefined)
+  }
+  // A failed save keeps the text that could not be saved, to try again.
+  const shown = draft ?? (error ? sent : undefined) ?? saved
 
-  const commit = (text: string) => {
-    if (text !== shown) onCommit(parse(name, text, value))
+  const commit = (retry: boolean) => {
+    if (readOnly || nested) return
+    if (draft === undefined && !(retry && error)) return
+    if (!retry && draft === sent && error) return
+    const next = parse(name, shown, value)
+    // The same value, written another way ("a,b" for "a, b").
+    if (show(next) === saved && !error) {
+      setDraft(undefined)
+      return
+    }
+    setDraft(shown)
+    setSent(shown)
+    onCommit(next)
   }
 
   return (
-    <input
-      // A new value from the header resets what the field shows.
-      key={shown}
-      aria-label={name}
-      defaultValue={shown}
-      readOnly={readOnly || nested}
-      className={INPUT}
-      onBlur={(event) => commit(event.currentTarget.value)}
-      onKeyDown={(event: KeyboardEvent<HTMLInputElement>) => {
-        if (event.key === "Enter") commit(event.currentTarget.value)
-        else if (event.key === "Escape") event.currentTarget.value = shown
-      }}
-    />
+    <dd className="min-w-0 @xs:col-span-3">
+      <div className="flex items-center gap-1">
+        <input
+          aria-label={name}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? errorId : undefined}
+          title={nested ? "Edit this property in source view" : shown}
+          value={shown}
+          readOnly={readOnly || nested}
+          className={INPUT}
+          onChange={(event) => setDraft(event.currentTarget.value)}
+          onBlur={() => commit(false)}
+          onKeyDown={(event: KeyboardEvent<HTMLInputElement>) => {
+            if (event.nativeEvent.isComposing) return
+            if (event.key === "Enter") commit(true)
+            else if (event.key === "Escape") {
+              setDraft(undefined)
+              setSent(undefined)
+            }
+          }}
+        />
+        {!readOnly && (
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label={`Remove ${name}`}
+            title={`Remove ${name}`}
+            // Out of the way until its row is in use, where there is a
+            // pointer that can hover; its place is always kept.
+            className="text-muted-foreground pointer-fine:not-group-hover/row:not-group-focus-within/row:opacity-0"
+            onClick={onRemove}
+          >
+            <XIcon />
+          </Button>
+        )}
+      </div>
+      {error && <FieldError id={errorId}>{error}</FieldError>}
+    </dd>
   )
 }
 
 /** A name and a value for a new property. */
 function NewProperty({
+  taken,
+  failed,
   onAdd,
 }: {
-  onAdd: (key: string, value: PropertyValue) => void
+  /** The names the note already has. */
+  taken: readonly string[]
+  /** The property last added, when it could not be saved. */
+  failed?: { name: string; value: string; error: string }
+  onAdd: (name: string, value: string) => void
 }) {
+  const errorId = useId()
+  const nameField = useRef<HTMLInputElement>(null)
   const [name, setName] = useState("")
   const [value, setValue] = useState("")
+  const [error, setError] = useState<string>()
+  const [seen, setSeen] = useState(failed?.error)
+  if (seen !== failed?.error) {
+    setSeen(failed?.error)
+    if (failed) {
+      setName(failed.name)
+      setValue(failed.value)
+      setError(failed.error)
+    }
+  }
 
   const submit = (event: FormEvent) => {
     event.preventDefault()
     const key = name.trim()
-    if (!key) return
-    onAdd(key, parse(key, value, undefined))
+    if (!key && !value.trim()) return
+    nameField.current?.focus()
+    if (!key) return setError("Give the property a name.")
+    if (taken.includes(key))
+      return setError(`This note already has “${key}”. Change it above.`)
+    onAdd(key, value)
     setName("")
     setValue("")
   }
 
   return (
-    <form className="grid grid-cols-3 items-center gap-x-3" onSubmit={submit}>
-      <input
-        aria-label="New property name"
-        placeholder="Property"
-        value={name}
-        className={INPUT}
-        onChange={(event) => setName(event.currentTarget.value)}
-      />
-      <div className="col-span-2 flex items-center gap-1">
+    <form className={ROW} onSubmit={submit}>
+      <div className="min-w-0">
+        <input
+          ref={nameField}
+          aria-label="New property name"
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? errorId : undefined}
+          placeholder="Add property"
+          value={name}
+          className={INPUT}
+          onChange={(event) => {
+            setName(event.currentTarget.value)
+            setError(undefined)
+          }}
+        />
+        {error && <FieldError id={errorId}>{error}</FieldError>}
+      </div>
+      <div className="flex items-center gap-1 @xs:col-span-3">
         <input
           aria-label="New property value"
           placeholder="Value"
@@ -227,6 +361,7 @@ function NewProperty({
           size="icon-sm"
           aria-label="Add property"
           title="Add property"
+          className="text-muted-foreground"
         >
           <PlusIcon />
         </Button>

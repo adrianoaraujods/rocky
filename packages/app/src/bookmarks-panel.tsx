@@ -2,7 +2,27 @@ import type { Client, TreeNode, VaultRef } from "@rocky/client"
 import { useEffect, useState } from "react"
 
 import { isInternetShortcut } from "./internet-shortcut.ts"
+import {
+  FileLabel,
+  fileNameOf,
+  folderOf,
+  ToolError,
+  ToolMessage,
+  ToolPanel,
+  ToolRow,
+  ToolTitle,
+  ToolWaiting,
+} from "./tool-panel.tsx"
 
+/** By name, as they are listed, then by folder. */
+function byName(a: string, b: string): number {
+  return (
+    fileNameOf(a).localeCompare(fileNameOf(b)) ||
+    folderOf(a).localeCompare(folderOf(b))
+  )
+}
+
+/** The vault's web page shortcuts (`.url` files); picking one opens it. */
 export function BookmarksPanel({
   client,
   vault,
@@ -12,7 +32,7 @@ export function BookmarksPanel({
   vault: VaultRef | undefined
   onOpen: (path: string) => void
 }) {
-  const [paths, setPaths] = useState<string[]>([])
+  const [paths, setPaths] = useState<string[]>()
   const [error, setError] = useState<string>()
 
   useEffect(() => {
@@ -30,7 +50,7 @@ export function BookmarksPanel({
             node.children.forEach(walk)
           }
           walk(tree)
-          setPaths([...found].toSorted((a, b) => a.localeCompare(b)))
+          setPaths([...found].toSorted(byName))
           setError(undefined)
         },
         (cause: unknown) => {
@@ -48,29 +68,43 @@ export function BookmarksPanel({
   }, [client, vault])
 
   return (
-    <section
-      aria-label="Bookmarks"
-      className="w-64 shrink-0 overflow-y-auto border-r p-2 text-sm"
+    <ToolPanel
+      label="Bookmarks"
+      busy={Boolean(vault) && !paths && !error}
+      header={
+        vault &&
+        !error &&
+        paths &&
+        paths.length > 0 && (
+          <ToolTitle title="Bookmarks" detail={String(paths.length)} />
+        )
+      }
     >
-      {error && (
-        <p role="alert" className="text-destructive px-2 py-1">
-          {error}
-        </p>
+      {!vault ? (
+        <ToolMessage>Open a vault to see its bookmarks.</ToolMessage>
+      ) : error ? (
+        <ToolError>{error}</ToolError>
+      ) : !paths ? (
+        <ToolWaiting>Reading…</ToolWaiting>
+      ) : paths.length === 0 ? (
+        <ToolMessage hint="Web pages saved in the vault as .url files are listed here.">
+          No bookmarks.
+        </ToolMessage>
+      ) : (
+        <ul aria-label="Bookmarks">
+          {paths.map((path) => (
+            <li key={path}>
+              <ToolRow
+                aria-label={path}
+                title={path}
+                onClick={() => onOpen(path)}
+              >
+                <FileLabel name={fileNameOf(path)} folder={folderOf(path)} />
+              </ToolRow>
+            </li>
+          ))}
+        </ul>
       )}
-      {!error && paths.length === 0 && (
-        <p className="text-muted-foreground px-2 py-1">No bookmarks.</p>
-      )}
-      {(vault ? paths : []).map((path) => (
-        <button
-          key={path}
-          type="button"
-          title={path}
-          onClick={() => onOpen(path)}
-          className="hover:bg-muted/50 block w-full truncate rounded-md px-2 py-1 text-left"
-        >
-          {path}
-        </button>
-      ))}
-    </section>
+    </ToolPanel>
   )
 }

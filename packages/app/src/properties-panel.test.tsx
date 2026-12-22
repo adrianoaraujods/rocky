@@ -1,0 +1,201 @@
+import type { NoteProperties, Property } from "@rocky/client"
+import { cleanup, render, screen, within } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import { useState } from "react"
+import { afterEach, describe, expect, it, vi } from "vitest"
+
+import { PropertiesPanel } from "./properties-panel.tsx"
+
+afterEach(cleanup)
+
+const noteWith = (properties: Property[]): NoteProperties => ({
+  properties,
+  title: null,
+  header: null,
+  error: null,
+})
+
+/** A note that takes each edit at once, as the editor does. */
+function Note({
+  initial,
+  onSave,
+}: {
+  initial: Property[]
+  /** Saves the properties; a string is why it could not. */
+  onSave?: (properties: Property[]) => string | undefined
+}) {
+  const [properties, setProperties] = useState(initial)
+  const [error, setError] = useState<string>()
+  return (
+    <PropertiesPanel
+      read={noteWith(properties)}
+      readOnly={false}
+      writeError={error}
+      onChange={(next) => {
+        const problem = onSave?.(next)
+        setError(problem)
+        if (!problem) setProperties(next)
+      }}
+    />
+  )
+}
+
+const field = (name: string) =>
+  screen.getByRole<HTMLInputElement>("textbox", { name })
+
+describe("the properties panel", () => {
+  it("saves on Enter without taking focus from the field", async () => {
+    const user = userEvent.setup()
+    const onSave = vi.fn<(properties: Property[]) => undefined>()
+    render(
+      <Note initial={[{ key: "tags", value: ["work"] }]} onSave={onSave} />,
+    )
+
+    const tags = field("tags")
+    await user.type(tags, ",garden{Enter}")
+
+    expect(onSave).toHaveBeenCalledExactlyOnceWith([
+      { key: "tags", value: ["work", "garden"] },
+    ])
+    expect(document.activeElement).toBe(tags)
+    expect(tags.value).toBe("work, garden")
+    // Leaving the field has nothing more to save.
+    await user.tab()
+    expect(onSave).toHaveBeenCalledOnce()
+  })
+
+  it("puts the saved value back on Escape", async () => {
+    const user = userEvent.setup()
+    const onSave = vi.fn<(properties: Property[]) => undefined>()
+    render(<Note initial={[{ key: "status", value: "a" }]} onSave={onSave} />)
+
+    await user.type(field("status"), "bc{Escape}")
+    expect(field("status").value).toBe("a")
+    await user.tab()
+    expect(onSave).not.toHaveBeenCalled()
+  })
+
+  it("keeps numbers and true or false as what they were", async () => {
+    const user = userEvent.setup()
+    const onSave = vi.fn<(properties: Property[]) => undefined>()
+    render(
+      <Note
+        initial={[
+          { key: "rating", value: 4 },
+          { key: "done", value: false },
+        ]}
+        onSave={onSave}
+      />,
+    )
+
+    await user.clear(field("rating"))
+    await user.type(field("rating"), "5{Enter}")
+    await user.clear(field("done"))
+    await user.type(field("done"), "true{Enter}")
+    expect(onSave).toHaveBeenLastCalledWith([
+      { key: "rating", value: 5 },
+      { key: "done", value: true },
+    ])
+  })
+
+  it("shows a failed save at its field, with the text kept to try again", async () => {
+    const user = userEvent.setup()
+    let problem: string | undefined = "disk full"
+    render(
+      <Note
+        initial={[
+          { key: "title", value: "One" },
+          { key: "status", value: "a" },
+        ]}
+        onSave={() => problem}
+      />,
+    )
+
+    await user.type(field("status"), "b{Enter}")
+
+    const alert = screen.getByRole("alert")
+    expect(alert.textContent).toContain("disk full")
+    expect(field("status").getAttribute("aria-describedby")).toBe(alert.id)
+    expect(field("status").getAttribute("aria-invalid")).toBe("true")
+    expect(field("title").getAttribute("aria-invalid")).toBeNull()
+    expect(field("status").value).toBe("ab")
+
+    problem = undefined
+    await user.keyboard("{Enter}")
+    expect(screen.queryByRole("alert")).toBeNull()
+    expect(field("status").value).toBe("ab")
+  })
+
+  it("refuses a name the note already has, and says so at the name", async () => {
+    const user = userEvent.setup()
+    const onSave = vi.fn<(properties: Property[]) => undefined>()
+    render(<Note initial={[{ key: "status", value: "a" }]} onSave={onSave} />)
+
+    await user.type(field("New property name"), "status")
+    await user.type(field("New property value"), "b{Enter}")
+
+    expect(onSave).not.toHaveBeenCalled()
+    const alert = screen.getByRole("alert")
+    expect(alert.textContent).toContain("already has “status”")
+    expect(field("New property name").getAttribute("aria-describedby")).toBe(
+      alert.id,
+    )
+    expect(field("New property value").value).toBe("b")
+    await user.type(field("New property name"), "2")
+    expect(screen.queryByRole("alert")).toBeNull()
+  })
+
+  it("adds properties one after another, and gives back one that failed", async () => {
+    const user = userEvent.setup()
+    let problem: string | undefined
+    render(<Note initial={[]} onSave={() => problem} />)
+
+    await user.type(field("New property name"), "rating")
+    await user.type(field("New property value"), "5{Enter}")
+    expect(field("rating").value).toBe("5")
+    expect(document.activeElement).toBe(field("New property name"))
+
+    problem = "disk full"
+    await user.keyboard("status")
+    await user.type(field("New property value"), "draft{Enter}")
+    expect(field("New property name").value).toBe("status")
+    expect(field("New property value").value).toBe("draft")
+    expect(screen.getAllByRole("alert")).toHaveLength(1)
+  })
+
+  it("moves focus to the next field when a property is removed", async () => {
+    const user = userEvent.setup()
+    render(
+      <Note
+        initial={[
+          { key: "a", value: "1" },
+          { key: "b", value: "2" },
+        ]}
+      />,
+    )
+
+    await user.click(screen.getByRole("button", { name: "Remove a" }))
+    expect(document.activeElement).toBe(field("b"))
+    await user.click(screen.getByRole("button", { name: "Remove b" }))
+    expect(document.activeElement).toBe(field("New property name"))
+  })
+
+  it("cannot be edited while the header has an error", () => {
+    render(
+      <PropertiesPanel
+        read={{
+          ...noteWith([{ key: "a", value: "1" }]),
+          error: { message: "unclosed bracket", from: 0, to: 1 },
+        }}
+        readOnly={false}
+        onChange={() => {}}
+      />,
+    )
+    const panel = screen.getByRole("region", { name: "Properties" })
+    expect(within(panel).getByRole("alert").textContent).toContain(
+      "unclosed bracket",
+    )
+    expect(field("a").readOnly).toBe(true)
+    expect(within(panel).queryByRole("button")).toBeNull()
+  })
+})

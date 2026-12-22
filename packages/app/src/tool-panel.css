@@ -1,0 +1,8 @@
+/* A tool fills whatever panel holds it, and lays itself out from the panel's
+   size rather than the window's. Size containment keeps its content from
+   stretching the panel; the intrinsic size is what a sidebar without a width
+   of its own gives it. */
+[data-tool-panel] {
+  container-type: size;
+  contain-intrinsic-size: 16rem 6rem;
+}
