@@ -58,3 +58,45 @@ test("a reopened vault gets its panels and tabs back; a deleted note's tab is dr
   ).toHaveAttribute("aria-selected", "true")
   expect(await readBrowserVault(page, ".rocky/settings.json")).toBe(settings)
 })
+
+test("a vault with a saved layout but no settings offers the profile before it can be used", async ({
+  page,
+}) => {
+  // The vault's worker answers in turn, so a busy one is slow to say whether
+  // there are settings.
+  await page.addInitScript(() => {
+    const { postMessage } = Worker.prototype
+    Worker.prototype.postMessage = function (
+      message: unknown,
+      ...rest: unknown[]
+    ) {
+      const send = () => Reflect.apply(postMessage, this, [message, ...rest])
+      if (JSON.stringify(message)?.includes('"hasSettings"'))
+        setTimeout(send, 400)
+      else send()
+    }
+  })
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    "Ideas.typ": "= Ideas\n",
+    ".rocky/layout.json": JSON.stringify({
+      version: 1,
+      main: { panels: [{ tabs: [{ type: "note", path: "Ideas.typ" }] }] },
+      sidebars: {
+        bottom: {
+          collapsed: false,
+          panels: [
+            { tabs: [{ type: "tool", toolId: "search", permanent: true }] },
+          ],
+        },
+      },
+    }),
+  })
+  // Closes the offer, which hides all that is behind it while it is open.
+  await openBrowserVault(page)
+  await page.waitForTimeout(1500)
+  await expect(page.getByRole("dialog")).toHaveCount(0)
+  await expect(
+    page.getByRole("region", { name: "Bottom sidebar panel" }),
+  ).toBeVisible()
+})
