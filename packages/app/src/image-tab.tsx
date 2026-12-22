@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react"
 
 import type { OpenedPluginFile } from "./layout.ts"
+import { messageOf, TabError, TabLoading } from "./tab-state.tsx"
+import { TabToolbar, ToolbarLocation } from "./tab-toolbar.tsx"
 
 const MIME_TYPES: Record<string, string> = {
   ".png": "image/png",
@@ -28,9 +30,15 @@ export function ImageTab({
 }) {
   const [result, setResult] = useState<{
     path: string
+    /** Which try at reading the file this came from. */
+    attempt: number
     url?: string
+    /** The picture's own size, once the browser has decoded it. */
+    size?: { width: number; height: number }
     error?: string
   }>()
+  // Counts the tries at reading the file; a new one reads it again.
+  const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
     let current = true
@@ -41,6 +49,7 @@ export function ImageTab({
         if (!bytes) {
           setResult({
             path: file.path,
+            attempt,
             error: `${file.name} is no longer in the vault.`,
           })
           return
@@ -49,43 +58,79 @@ export function ImageTab({
           type: imageMimeType(file.path) ?? "application/octet-stream",
         })
         objectUrl = URL.createObjectURL(blob)
-        setResult({ path: file.path, url: objectUrl })
+        setResult({ path: file.path, attempt, url: objectUrl })
       },
       (cause: unknown) => {
-        if (current) {
-          setResult({
-            path: file.path,
-            error: `The image could not be read: ${String(cause)}`,
-          })
-        }
+        if (current)
+          setResult({ path: file.path, attempt, error: messageOf(cause) })
       },
     )
     return () => {
       current = false
       if (objectUrl) URL.revokeObjectURL(objectUrl)
     }
-  }, [file.path, file.name, readFile])
+  }, [file.path, file.name, readFile, attempt])
 
   // A result from the previously-open file must not flash while this file's
   // bytes load; keying the result by path resets the view without an extra
   // synchronous state update in the effect.
-  const displayed = result?.path === file.path ? result : undefined
+  const displayed =
+    result?.path === file.path && result.attempt === attempt
+      ? result
+      : undefined
 
   return (
-    <div className="flex size-full items-center justify-center overflow-auto p-4">
-      {displayed?.url ? (
-        <img
-          src={displayed.url}
-          alt={file.name}
-          className="max-h-full max-w-full object-contain"
-        />
-      ) : (
-        displayed?.error && (
-          <p role="alert" className="text-destructive text-sm">
-            {displayed.error}
-          </p>
-        )
-      )}
+    <div className="flex size-full min-h-0 flex-col">
+      <TabToolbar>
+        <ToolbarLocation file={file} />
+        {displayed?.size && (
+          <span className="text-muted-foreground shrink-0 px-1 text-xs tabular-nums">
+            {displayed.size.width} × {displayed.size.height}
+          </span>
+        )}
+      </TabToolbar>
+      <div className="relative min-h-0 flex-1">
+        {displayed?.error ? (
+          <TabError
+            title={`${file.name} could not be shown`}
+            detail={displayed.error}
+            onRetry={() => setAttempt((count) => count + 1)}
+          />
+        ) : displayed?.url ? (
+          <div className="absolute inset-0 flex items-center justify-center p-4">
+            <img
+              src={displayed.url}
+              alt={file.name}
+              className="max-h-full max-w-full object-contain"
+              onLoad={({ currentTarget: image }) =>
+                // An SVG without a size of its own has none to show.
+                image.naturalWidth > 0 &&
+                setResult((now) =>
+                  now && now.url === displayed.url
+                    ? {
+                        ...now,
+                        size: {
+                          width: image.naturalWidth,
+                          height: image.naturalHeight,
+                        },
+                      }
+                    : now,
+                )
+              }
+              onError={() =>
+                setResult({
+                  path: file.path,
+                  attempt,
+                  error:
+                    "The file is damaged, or it is not an image this system can show.",
+                })
+              }
+            />
+          </div>
+        ) : (
+          <TabLoading />
+        )}
+      </div>
     </div>
   )
 }

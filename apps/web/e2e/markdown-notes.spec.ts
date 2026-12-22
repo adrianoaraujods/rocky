@@ -236,7 +236,7 @@ test("Markdown opens in live preview, follows vault chips and embeds, and saves 
   await expect
     .poll(() => readBrowserVault(page, "Home.md"))
     .toBe(`${source}One edit`)
-  await sourceToggle.click()
+  await page.getByRole("button", { name: "Live preview", exact: true }).click()
   await expect(content).not.toContainText("%%private%%")
 
   await editor.getByRole("link", { name: "./inside.txt" }).click()

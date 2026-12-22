@@ -177,3 +177,27 @@ export function frameTheme(
     probe.remove()
   }
 }
+
+/**
+ * The colour of one of the app's tokens in effect at `element`, as `#rrggbb`
+ * over `background`; undefined when it has none (or outside the page).
+ */
+export function tokenColor(
+  element: Element,
+  token: `--${string}`,
+  background: string,
+): string | undefined {
+  const probe = document.createElement("span")
+  probe.hidden = true
+  element.append(probe)
+  try {
+    // An unset token must not inherit the text's colour.
+    probe.style.color = `var(${token}, transparent)`
+    const color = getComputedStyle(probe).color
+    if (color === "rgba(0, 0, 0, 0)" || color === "transparent")
+      return undefined
+    return cssColorToHex(color, background)
+  } finally {
+    probe.remove()
+  }
+}

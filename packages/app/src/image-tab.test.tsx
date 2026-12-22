@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react"
+import { cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, expect, it, vi } from "vitest"
 
 import { ImageTab } from "./image-tab.tsx"
@@ -25,4 +25,31 @@ it("shows the indexed image bytes in an image tab and releases their URL", async
   )
   view.unmount()
   expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:rocky-image")
+})
+
+it("says so when the file is not a picture the browser can show, and tries again", async () => {
+  URL.createObjectURL = vi
+    .fn<typeof URL.createObjectURL>()
+    .mockReturnValue("blob:rocky-image")
+  URL.revokeObjectURL = vi.fn<typeof URL.revokeObjectURL>()
+  const readFile = vi
+    .fn<(path: string) => Promise<Uint8Array>>()
+    .mockResolvedValue(new Uint8Array([1]))
+  render(
+    <ImageTab
+      file={{ path: "bad.png", name: "bad.png" }}
+      readFile={readFile}
+    />,
+  )
+
+  fireEvent.error(await screen.findByRole("img", { name: "bad.png" }))
+  expect(screen.getByRole("alert").textContent).toContain(
+    "bad.png could not be shown",
+  )
+  expect(screen.queryByRole("img", { name: "bad.png" })).toBeNull()
+
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }))
+  expect(await screen.findByRole("img", { name: "bad.png" })).toBeTruthy()
+  expect(screen.queryByRole("alert")).toBeNull()
+  expect(readFile).toHaveBeenCalledTimes(2)
 })

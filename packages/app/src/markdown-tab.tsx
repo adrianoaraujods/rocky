@@ -2,7 +2,6 @@ import { Compartment } from "@codemirror/state"
 import { EditorView } from "@codemirror/view"
 import type { Client, NoteProperties, Property } from "@rocky/client"
 import type { LinkPickerController } from "@rocky/editor"
-import { Button } from "@rocky/ui/components/button"
 import { obsidianMd, reparse } from "codemirror-obsidian-md/editor"
 import {
   type RefObject,
@@ -21,8 +20,14 @@ import {
   parseMarkdownPreview,
 } from "./markdown-preview.ts"
 import { PropertiesPanel } from "./properties-panel.tsx"
+import { holdScrollAnchor, readScrollAnchor } from "./scroll-anchor.ts"
 import { smallestChange } from "./text-change.ts"
 import { readVaultText } from "./vault-text.ts"
+import { ViewModeSwitch } from "./view-mode-switch.tsx"
+
+/** Markdown notes have the modes their one editor can show. */
+const MODES = ["live", "source"] as const
+type MarkdownMode = (typeof MODES)[number]
 
 export type MarkdownTabProps = {
   client: Pick<
@@ -68,7 +73,8 @@ export function MarkdownTab({
     linkPicker?.setDoubleBracket(view.current, doubleBracket ?? false)
   }, [linkPicker, doubleBracket])
   const preview = useRef(new Compartment())
-  const [source, setSource] = useState(false)
+  const scroller = useRef<HTMLDivElement>(null)
+  const [mode, setMode] = useState<MarkdownMode>("live")
   const sourceRef = useRef(false)
   const actions = useRef({ onFollowLink, onOpenWebLink })
   useEffect(() => {
@@ -88,16 +94,26 @@ export function MarkdownTab({
     [client, file.path],
   )
 
-  function toggleSource() {
-    const next = !sourceRef.current
-    sourceRef.current = next
-    setSource(next)
+  const releaseScroll = useRef<(() => void) | undefined>(undefined)
+  useEffect(() => () => releaseScroll.current?.(), [])
+
+  function changeMode(next: MarkdownMode) {
+    if (next === mode) return
+    sourceRef.current = next === "source"
+    setMode(next)
     const editor = view.current
     if (!editor) return
+    const place = scroller.current
+    const anchor = place && readScrollAnchor(editor, place)
     editor.dispatch({
-      effects: preview.current.reconfigure(next ? [] : buildPreview()),
+      effects: preview.current.reconfigure(
+        sourceRef.current ? [] : buildPreview(),
+      ),
     })
     reparse(editor)
+    releaseScroll.current?.()
+    releaseScroll.current =
+      place && anchor ? holdScrollAnchor(editor, place, anchor) : undefined
   }
 
   useEffect(
@@ -209,44 +225,36 @@ export function MarkdownTab({
   )
 
   return (
-    <div className="flex size-full min-h-0 flex-col">
-      {read && (read.properties.length > 0 || read.error || writeError) && (
-        <div className="px-3 pt-2">
+    <CodeTab
+      prose
+      scrollerRef={scroller}
+      controls={
+        <ViewModeSwitch mode={mode} modes={MODES} onChange={changeMode} />
+      }
+      header={
+        read &&
+        (read.properties.length > 0 || read.error || writeError) && (
           <PropertiesPanel
             read={read}
             readOnly={false}
             writeError={writeError}
             onChange={write}
           />
-        </div>
-      )}
-      <div className="flex justify-end px-3 pt-1">
-        <Button
-          variant="outline"
-          size="sm"
-          aria-pressed={source}
-          onClick={toggleSource}
-        >
-          Source
-        </Button>
-      </div>
-      <div className="min-h-0 flex-1">
-        <CodeTab
-          file={file}
-          revision={revision}
-          read={(path) => readVaultText(client, path, { preserveBom: true })}
-          write={(path, text) => client.writeFile(path, text)}
-          saveRef={saveRef}
-          onSaved={onSaved}
-          viewRef={view}
-          onText={onText}
-          extensions={extensions}
-          documentExtensions={(text) => [
-            obsidianMd(text, { parser: parseMarkdownPreview }),
-            preview.current.of(sourceRef.current ? [] : buildPreview()),
-          ]}
-        />
-      </div>
-    </div>
+        )
+      }
+      file={file}
+      revision={revision}
+      read={(path) => readVaultText(client, path, { preserveBom: true })}
+      write={(path, text) => client.writeFile(path, text)}
+      saveRef={saveRef}
+      onSaved={onSaved}
+      viewRef={view}
+      onText={onText}
+      extensions={extensions}
+      documentExtensions={(text) => [
+        obsidianMd(text, { parser: parseMarkdownPreview }),
+        preview.current.of(sourceRef.current ? [] : buildPreview()),
+      ]}
+    />
   )
 }

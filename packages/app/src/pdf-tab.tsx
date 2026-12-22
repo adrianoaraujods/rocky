@@ -1,10 +1,10 @@
 import "./pdf-tab.css"
 
-import { Button } from "@rocky/ui/components/button"
 import {
   ChevronLeftIcon,
   ChevronRightIcon,
   MinusIcon,
+  MoveHorizontalIcon,
   PlusIcon,
 } from "lucide-react"
 import { type CSSProperties, useEffect, useRef, useState } from "react"
@@ -15,6 +15,8 @@ import {
   type PdfDocument,
   type PdfLoader,
 } from "./pdf-document.ts"
+import { messageOf, TabError, TabLoading } from "./tab-state.tsx"
+import { TabToolbar, ToolbarButton, ToolbarSeparator } from "./tab-toolbar.tsx"
 
 const ZOOM_STEPS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4] as const
 const MIN_ZOOM = ZOOM_STEPS[0]
@@ -34,7 +36,34 @@ function clampPage(page: number, pageCount: number): number {
   return Math.min(Math.max(Math.round(page), 1), pageCount)
 }
 
-type Loaded = { path: string; document?: PdfDocument; error?: string }
+/**
+ * How big the page is drawn: a set zoom; as wide as the panel, whatever its
+ * width becomes (`width`); or its own size unless the panel is narrower
+ * (`shrink`), as a PDF opens.
+ */
+type Scale = number | "width" | "shrink"
+
+function zoomFor(
+  scale: Scale,
+  pageWidth: number | undefined,
+  areaWidth: number | undefined,
+): number {
+  if (typeof scale === "number") return scale
+  if (!pageWidth || !areaWidth) return 1
+  const fit = Math.min(
+    Math.max((areaWidth - PAGE_MARGIN * 2) / pageWidth, MIN_ZOOM),
+    MAX_ZOOM,
+  )
+  return scale === "width" ? fit : Math.min(fit, 1)
+}
+
+type Loaded = {
+  path: string
+  /** Which try at opening the file this came from. */
+  attempt: number
+  document?: PdfDocument
+  error?: string
+}
 
 /**
  * A PDF from the vault: one page at a time with paging, zoom and selectable
@@ -52,7 +81,11 @@ export function PdfTab({
 }) {
   const [loaded, setLoaded] = useState<Loaded>()
   const [page, setPage] = useState(1)
-  const [zoom, setZoom] = useState(1)
+  const [scale, setScale] = useState<Scale>("shrink")
+  // The page area's width, followed as its panel is resized.
+  const [areaWidth, setAreaWidth] = useState<number>()
+  // Counts the tries at opening the file; a new one reads it again.
+  const [attempt, setAttempt] = useState(0)
   const [pageBox, setPageBox] = useState<string>()
   const [pageSize, setPageSize] = useState<{ width: number; height: number }>()
   const scroller = useRef<HTMLDivElement>(null)
@@ -68,6 +101,7 @@ export function PdfTab({
           if (current) {
             setLoaded({
               path: file.path,
+              attempt,
               error: `${file.name} is no longer in the vault.`,
             })
           }
@@ -79,14 +113,10 @@ export function PdfTab({
           return
         }
         opened = document
-        setLoaded({ path: file.path, document })
+        setLoaded({ path: file.path, attempt, document })
       } catch (cause) {
         if (current) {
-          const detail = cause instanceof Error ? cause.message : String(cause)
-          setLoaded({
-            path: file.path,
-            error: `${file.name} could not be opened: ${detail}`,
-          })
+          setLoaded({ path: file.path, attempt, error: messageOf(cause) })
         }
       }
     })()
@@ -94,12 +124,38 @@ export function PdfTab({
       current = false
       void opened?.destroy()
     }
-  }, [file.path, file.name, readFile, load])
+  }, [file.path, file.name, readFile, load, attempt])
 
   // A result for the previously-open file must not flash while this one loads.
-  const displayed = loaded?.path === file.path ? loaded : undefined
+  const displayed =
+    loaded?.path === file.path && loaded.attempt === attempt
+      ? loaded
+      : undefined
   const document = displayed?.document
   const pageCount = document?.pageCount ?? 0
+  const zoom = zoomFor(scale, pageSize?.width, areaWidth)
+  // The first draw waits for the page's size, which the zoom may depend on.
+  const measured = pageSize !== undefined
+
+  useEffect(() => {
+    const area = scroller.current
+    if (!area || !document) return
+    setAreaWidth(area.clientWidth)
+    if (typeof ResizeObserver === "undefined") return
+    let frame = 0
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => {
+        // A hidden tab has no width; the page keeps the one it had.
+        if (area.clientWidth > 0) setAreaWidth(area.clientWidth)
+      })
+    })
+    observer.observe(area)
+    return () => {
+      cancelAnimationFrame(frame)
+      observer.disconnect()
+    }
+  }, [document])
 
   useEffect(() => {
     if (!document) return
@@ -107,7 +163,13 @@ export function PdfTab({
     let rendering: { cancel(): void } | undefined
     void document.getPage(page).then(async (pdfPage) => {
       if (!current) return
-      setPageSize(pdfPage.size)
+      setPageSize((size) =>
+        size?.width === pdfPage.size.width &&
+        size.height === pdfPage.size.height
+          ? size
+          : pdfPage.size,
+      )
+      if (!measured) return // drawn once its size has set the zoom
       // A new canvas and text layer per draw: the page on screen stays until
       // the new one is ready, and a cancelled draw never shares a canvas.
       const canvas = window.document.createElement("canvas")
@@ -130,22 +192,24 @@ export function PdfTab({
       current = false
       rendering?.cancel()
     }
-  }, [document, page, zoom])
+  }, [document, page, zoom, measured])
 
   // Keys and Ctrl + wheel (a trackpad pinch too) work on the page area. They
   // are native listeners: the wheel one must not be passive to stop the
   // browser zooming the whole window.
-  const turn = useRef({ page, pageCount })
+  const turn = useRef({ page, pageCount, zoom })
   useEffect(() => {
-    turn.current = { page, pageCount }
-  }, [page, pageCount])
+    turn.current = { page, pageCount, zoom }
+  }, [page, pageCount, zoom])
   useEffect(() => {
     const area = scroller.current
     if (!area || !document) return
     function onWheel(event: WheelEvent) {
       if (!event.ctrlKey) return
       event.preventDefault()
-      setZoom((now) => stepZoom(now, event.deltaY < 0 ? 1 : -1))
+      // Several wheel events can come before a render; each builds on the last.
+      turn.current.zoom = stepZoom(turn.current.zoom, event.deltaY < 0 ? 1 : -1)
+      setScale(turn.current.zoom)
     }
     function onKey(event: KeyboardEvent) {
       if (event.target !== area) return
@@ -173,34 +237,25 @@ export function PdfTab({
     scroller.current?.scrollTo?.({ top: 0 })
   }
 
-  function fitWidth() {
-    const width = scroller.current?.clientWidth
-    if (!width || !pageSize) return
-    const fit = (width - PAGE_MARGIN * 2) / pageSize.width
-    setZoom(Math.min(Math.max(fit, MIN_ZOOM), MAX_ZOOM))
-  }
-
-  if (displayed?.error) {
+  if (displayed?.error !== undefined) {
     return (
-      <p role="alert" className="text-destructive p-4 text-sm">
-        {displayed.error}
-      </p>
+      <TabError
+        title={`${file.name} could not be opened`}
+        detail={displayed.error}
+        onRetry={() => setAttempt((count) => count + 1)}
+      />
     )
   }
 
   return (
-    <div className="flex size-full flex-col">
-      <div className="flex shrink-0 flex-wrap items-center gap-1 border-b px-2 py-1 text-sm">
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          aria-label="Previous page"
-          title="Previous page"
+    <div className="flex size-full min-h-0 flex-col">
+      <TabToolbar>
+        <ToolbarButton
+          label="Previous page"
+          icon={ChevronLeftIcon}
           disabled={!document || page <= 1}
           onClick={() => goTo(page - 1)}
-        >
-          <ChevronLeftIcon aria-hidden />
-        </Button>
+        />
         <input
           type="number"
           aria-label="Page"
@@ -216,78 +271,69 @@ export function PdfTab({
           onBlur={() => {
             if (pageBox !== undefined) goTo(Number(pageBox) || page)
           }}
-          className="bg-background h-6 w-14 rounded border px-1 text-center tabular-nums"
+          className="border-input bg-background focus-visible:border-ring focus-visible:ring-ring/50 h-7 w-12 shrink-0 rounded-md border px-1 text-center tabular-nums outline-none focus-visible:ring-2 @max-3xs:hidden"
         />
-        <span className="text-muted-foreground tabular-nums">
+        <span className="text-muted-foreground shrink-0 tabular-nums @max-xs:hidden">
           {document ? `of ${pageCount}` : ""}
         </span>
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          aria-label="Next page"
-          title="Next page"
+        <ToolbarButton
+          label="Next page"
+          icon={ChevronRightIcon}
           disabled={!document || page >= pageCount}
           onClick={() => goTo(page + 1)}
-        >
-          <ChevronRightIcon aria-hidden />
-        </Button>
-        <span className="bg-border mx-1 h-4 w-px" aria-hidden />
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          aria-label="Zoom out"
-          title="Zoom out"
+        />
+        <ToolbarSeparator />
+        <ToolbarButton
+          label="Zoom out"
+          icon={MinusIcon}
           disabled={!document || zoom <= MIN_ZOOM}
-          onClick={() => setZoom((now) => stepZoom(now, -1))}
-        >
-          <MinusIcon aria-hidden />
-        </Button>
-        <span className="w-12 text-center tabular-nums">
+          onClick={() => setScale(stepZoom(zoom, -1))}
+        />
+        <span className="w-12 shrink-0 text-center tabular-nums @max-xs:hidden">
           {Math.round(zoom * 100)}%
         </span>
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          aria-label="Zoom in"
-          title="Zoom in"
+        <ToolbarButton
+          label="Zoom in"
+          icon={PlusIcon}
           disabled={!document || zoom >= MAX_ZOOM}
-          onClick={() => setZoom((now) => stepZoom(now, 1))}
-        >
-          <PlusIcon aria-hidden />
-        </Button>
-        <Button
-          variant="ghost"
-          size="xs"
+          onClick={() => setScale(stepZoom(zoom, 1))}
+        />
+        <ToolbarButton
+          label="Fit width"
+          icon={MoveHorizontalIcon}
+          pressed={scale === "width"}
           disabled={!document}
-          onClick={fitWidth}
+          onClick={() => setScale("width")}
+        />
+      </TabToolbar>
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <div
+          ref={scroller}
+          role="document"
+          aria-label={file.name}
+          // A scrolling area takes focus so the keyboard can turn its pages.
+          // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex
+          tabIndex={0}
+          className="bg-muted/40 focus-visible:ring-ring/50 min-h-0 flex-1 overflow-auto p-4 outline-none focus-visible:ring-2 focus-visible:ring-inset"
         >
-          Fit width
-        </Button>
-      </div>
-      <div
-        ref={scroller}
-        role="document"
-        aria-label={file.name}
-        // A scrolling area takes focus so the keyboard can turn its pages.
-        // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex
-        tabIndex={0}
-        className="bg-muted/40 min-h-0 flex-1 overflow-auto p-4 outline-none"
-      >
-        {document && (
-          <div
-            ref={pageHost}
-            data-pdf-page
-            className="relative mx-auto h-(--pdf-page-height) w-(--pdf-page-width) bg-white shadow"
-            style={
-              pageSize
-                ? ({
-                    "--pdf-page-width": `${pageSize.width * zoom}px`,
-                    "--pdf-page-height": `${pageSize.height * zoom}px`,
-                  } as CSSProperties)
-                : undefined
-            }
-          />
-        )}
+          {document && (
+            <div
+              ref={pageHost}
+              data-pdf-page
+              hidden={!pageSize}
+              className="relative mx-auto h-(--pdf-page-height) w-(--pdf-page-width) bg-white shadow"
+              style={
+                pageSize
+                  ? ({
+                      "--pdf-page-width": `${pageSize.width * zoom}px`,
+                      "--pdf-page-height": `${pageSize.height * zoom}px`,
+                    } as CSSProperties)
+                  : undefined
+              }
+            />
+          )}
+        </div>
+        {!document && <TabLoading />}
       </div>
     </div>
   )

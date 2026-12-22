@@ -375,4 +375,31 @@ describe("a web page tab (issue #101)", () => {
       "Only http and https addresses open",
     )
   })
+
+  it("tries a page the shell could not open again, from the button or the bar", async () => {
+    const { host, opened } = fakeHost()
+    const open = vi
+      .fn<WebPageHost["open"]>()
+      .mockRejectedValueOnce(new Error("No webview"))
+      .mockRejectedValueOnce(new Error("No webview"))
+      .mockImplementation(host.open)
+    render(
+      <WebPageTab
+        tabId="web:1"
+        url="https://example.com/"
+        host={{ open }}
+        active
+        dispatch={() => {}}
+        onNewWindow={() => {}}
+      />,
+    )
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole("button", { name: "Try again" }))
+    await waitFor(() => expect(open).toHaveBeenCalledTimes(2))
+    await screen.findByRole("alert")
+
+    await user.type(screen.getByRole("textbox", { name: "Address" }), "{Enter}")
+    await waitFor(() => expect(opened).toHaveLength(1))
+    expect(screen.queryByRole("alert")).toBeNull()
+  })
 })

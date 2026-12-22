@@ -10,16 +10,26 @@ body {
   font-family: sans-serif;
 }
 
+/* The app's dark page shows through until the drawing is drawn. */
+:root[data-theme="dark"] body {
+  color: #fafafa;
+}
+
 [data-notice] {
   margin: 0;
   padding: 1rem;
   font-size: 0.875rem;
 }
 
-.drawing > [data-notice] {
+[data-drawing] > [data-notice] {
   position: absolute;
   z-index: 10;
   inset-inline: 0;
   background: #fde8e8;
   color: #7a1c1c;
+}
+
+:root[data-theme="dark"] [data-drawing] > [data-notice] {
+  background: #5a1c1c;
+  color: #fdd;
 }

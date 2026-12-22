@@ -30,9 +30,23 @@ import {
 } from "react"
 
 import { frameTheme } from "./frame-theme.ts"
+import type { OpenedPluginFile } from "./layout.ts"
+import { NoteScroller } from "./note-scroller.tsx"
 import { PropertiesPanel } from "./properties-panel.tsx"
+import {
+  holdScrollAnchor,
+  readScrollAnchor,
+  type ScrollAnchor,
+} from "./scroll-anchor.ts"
+import { messageOf, SaveFailure, TabLoading, TabNotice } from "./tab-state.tsx"
+import {
+  TabToolbar,
+  ToolbarLocation,
+  ToolbarSaveStatus,
+} from "./tab-toolbar.tsx"
 import { smallestChange } from "./text-change.ts"
 import type { Theme } from "./theme.ts"
+import type { SaveState } from "./use-autosave.ts"
 import { ViewModeSwitch } from "./view-mode-switch.tsx"
 import type { ViewMode } from "./view-mode.ts"
 
@@ -55,6 +69,10 @@ export type NoteEditorProps = {
   theme: Theme
   /** Called with the whole text after every edit. */
   onChange?: (text: string) => void
+  /** The note's autosave, shown in the toolbar; none for the sample note. */
+  save?: SaveState & { flush: () => Promise<void> }
+  /** The file the note is in, named in the toolbar. */
+  file?: OpenedPluginFile
   /**
    * Reads and writes the note's properties header (ADR-0020). With it, the
    * note shows its display title and a properties panel in place of the
@@ -112,6 +130,8 @@ export function NoteEditor({
   text,
   theme,
   onChange,
+  save,
+  file,
   properties,
   links,
   completions,
@@ -124,6 +144,7 @@ export function NoteEditor({
   const note = useRef<HTMLElement>(null)
   const host = useRef<HTMLDivElement>(null)
   const previewHost = useRef<HTMLDivElement>(null)
+  const scroller = useRef<HTMLDivElement>(null)
   // Read at edit time, so a new callback never reopens the editor.
   const changed = useRef(onChange)
   useEffect(() => {
@@ -208,7 +229,10 @@ export function NoteEditor({
           editor?.dispatch({ effects: recompileEffect.of(null) })
       })
       .catch((cause: unknown) => {
-        if (current) setError(String(cause))
+        if (!current) return
+        setError(messageOf(cause))
+        // The source still opens, so the text can be read and edited.
+        setConfigured(true)
       })
     return () => {
       current = false
@@ -229,7 +253,7 @@ export function NoteEditor({
           engine,
           path,
           mode: editorMode[modeRef.current],
-          onError: (cause) => setError(String(cause)),
+          onError: (cause) => setError(messageOf(cause)),
         }),
         rockyLinks(linkHost),
         rockyCompletions(rockySource),
@@ -272,11 +296,26 @@ export function NoteEditor({
     linkDropHost,
   ])
 
+  // The text at the top of the tab, read before the mode changes how the
+  // note is laid out, and kept there while the new mode settles.
+  const anchor = useRef<ScrollAnchor | undefined>(undefined)
+  const changeMode = (next: ViewMode) => {
+    if (next === mode) return
+    anchor.current =
+      view.current && scroller.current
+        ? readScrollAnchor(view.current, scroller.current)
+        : undefined
+    setMode(next)
+  }
   useEffect(() => {
     modeRef.current = mode
-    view.current?.dispatch({
-      effects: previewModeEffect.of(editorMode[mode]),
-    })
+    const editor = view.current
+    if (!editor) return
+    editor.dispatch({ effects: previewModeEffect.of(editorMode[mode]) })
+    const kept = anchor.current
+    anchor.current = undefined
+    if (kept && scroller.current)
+      return holdScrollAnchor(editor, scroller.current, kept)
   }, [mode])
 
   // Side-by-side mode adds a read-only preview of the editor's text.
@@ -292,7 +331,7 @@ export function NoteEditor({
           engine,
           path,
           mode: "read",
-          onError: (cause) => setError(String(cause)),
+          onError: (cause) => setError(messageOf(cause)),
         }),
         rockyLinks(linkHost),
         EditorView.contentAttributes.of({ "aria-label": `${title} preview` }),
@@ -313,43 +352,45 @@ export function NoteEditor({
       aria-label={displayTitle}
       data-note-editor=""
       data-view-mode={mode}
-      className={cn(
-        "mx-auto flex w-full flex-col gap-4 px-6 py-4",
-        sideBySide ? "max-w-6xl" : "max-w-3xl",
-        noteClasses,
-      )}
+      className={cn("flex size-full min-h-0 flex-col", noteClasses)}
     >
-      <div className="flex items-center justify-between gap-4">
-        {properties ? (
-          <h1 className="font-heading min-w-0 truncate text-2xl font-semibold">
+      <TabToolbar>
+        {file ? <ToolbarLocation file={file} /> : <span className="flex-1" />}
+        {save && <ToolbarSaveStatus save={save} />}
+        <ViewModeSwitch mode={mode} onChange={changeMode} />
+      </TabToolbar>
+      {save && <SaveFailure save={save} onRetry={() => void save.flush()} />}
+      {error && (
+        <TabNotice>
+          The note could not be rendered: {error}. Its text is safe; switch to
+          Source to edit it.
+        </TabNotice>
+      )}
+      <NoteScroller view={view} scrollerRef={scroller} wide={sideBySide}>
+        {properties && (
+          <h1 className="font-heading truncate text-2xl font-semibold">
             {displayTitle}
           </h1>
-        ) : (
-          <span />
         )}
-        <ViewModeSwitch mode={mode} onChange={setMode} />
-      </div>
-      {header.read && (
-        <PropertiesPanel
-          read={header.read}
-          readOnly={mode === "read"}
-          writeError={header.writeError}
-          onChange={header.write}
-        />
-      )}
-      {error && (
-        <p role="alert" className="text-destructive text-sm">
-          The note could not be rendered: {error}
-        </p>
-      )}
-      <div className={cn("grid gap-6", sideBySide && "md:grid-cols-2")}>
-        <div ref={host} className="min-w-0" />
-        <div
-          ref={previewHost}
-          hidden={!sideBySide}
-          className="min-w-0 md:border-l md:pl-6"
-        />
-      </div>
+        {header.read && (
+          <PropertiesPanel
+            read={header.read}
+            readOnly={mode === "read"}
+            writeError={header.writeError}
+            onChange={header.write}
+          />
+        )}
+        {/* Side by side while both fit; a narrow panel stacks them. */}
+        <div className="relative flex flex-wrap gap-6">
+          <div ref={host} className="min-w-0 flex-1 basis-72" />
+          <div
+            ref={previewHost}
+            hidden={!sideBySide}
+            className="min-w-0 flex-1 basis-72"
+          />
+        </div>
+        {!configured && <TabLoading label="Opening note…" />}
+      </NoteScroller>
     </article>
   )
 }

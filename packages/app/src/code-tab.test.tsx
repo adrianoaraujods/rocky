@@ -1,5 +1,12 @@
 import { EditorView } from "@codemirror/view"
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react"
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { CodeTab } from "./code-tab.tsx"
@@ -146,5 +153,64 @@ describe("CodeTab", () => {
     expect((await screen.findByRole("alert")).textContent).toContain(
       "no longer in the vault",
     )
+  })
+
+  it("reads the file again on request", async () => {
+    const read = vi
+      .fn<Read>()
+      .mockRejectedValueOnce(new Error("busy"))
+      .mockResolvedValue("fn main() {}")
+    const { container } = render(
+      <CodeTab file={file} read={read} write={vi.fn<Write>()} />,
+    )
+    await screen.findByRole("alert")
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }))
+    await waitFor(() =>
+      expect(viewOf(container).state.doc.toString()).toBe("fn main() {}"),
+    )
+    expect(screen.queryByRole("alert")).toBeNull()
+  })
+
+  it("keeps the open text when a later read fails, and says why", async () => {
+    const read = vi
+      .fn<Read>()
+      .mockResolvedValueOnce("one")
+      .mockRejectedValue(new Error("main.rs is no longer in the vault."))
+    const write = vi.fn<Write>()
+    const view = render(
+      <CodeTab file={file} read={read} write={write} revision={0} />,
+    )
+    await waitFor(() =>
+      expect(viewOf(view.container).state.doc.toString()).toBe("one"),
+    )
+    view.rerender(
+      <CodeTab file={file} read={read} write={write} revision={1} />,
+    )
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "no longer in the vault",
+    )
+    expect(viewOf(view.container).state.doc.toString()).toBe("one")
+  })
+
+  it("keeps edits that could not be saved and saves them on request", async () => {
+    const write = vi
+      .fn<Write>()
+      .mockRejectedValueOnce(new Error("disk full"))
+      .mockResolvedValue(undefined)
+    const { container } = render(
+      <CodeTab file={file} read={async () => "a"} write={write} />,
+    )
+    await waitFor(() =>
+      expect(viewOf(container).state.doc.toString()).toBe("a"),
+    )
+    act(() => typeAtEnd(viewOf(container), "b"))
+
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "disk full",
+    )
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }))
+    expect(await screen.findByText("Saved")).toBeTruthy()
+    expect(write).toHaveBeenLastCalledWith("src/main.rs", "ab")
+    expect(screen.queryByRole("alert")).toBeNull()
   })
 })

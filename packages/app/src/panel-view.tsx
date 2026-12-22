@@ -246,7 +246,7 @@ export function PanelView({
           id={contentId}
           role={active && "tabpanel"}
           aria-labelledby={active && activeTabElementId}
-          className="relative min-h-0 min-w-0 flex-1 overflow-auto"
+          className="relative min-h-0 min-w-0 flex-1 overflow-hidden"
         >
           {active?.content.type === "note" ? (
             active.id === SAMPLE_TAB_ID ? (
@@ -350,7 +350,7 @@ export function PanelView({
                 hidden={!selected}
                 // A tool fills its panel, whatever the panel is resized to.
                 className={cn(
-                  "h-full min-h-0 *:h-full *:w-full *:border-r-0",
+                  "h-full min-h-0 overflow-auto *:h-full *:w-full *:border-r-0",
                   !selected && "hidden",
                 )}
               >

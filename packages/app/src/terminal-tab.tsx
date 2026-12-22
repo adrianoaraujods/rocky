@@ -4,6 +4,9 @@ import { useEffect, useRef } from "react"
 
 import type { TerminalController } from "./terminal-controller.ts"
 
+/** Below this a terminal has no room for a prompt, so it keeps its size. */
+const MIN_FIT_PX = 24
+
 /**
  * A terminal tab's content (issue #99): the controller's xterm view in a box
  * that fits it. The box is marked `data-terminal` so the app's keyboard
@@ -23,13 +26,22 @@ export function TerminalTab({
     const container = box.current
     if (!container) return
     controller.attach(container)
+    let frame = 0
     // Follows the panel's size, and the tab being shown after being hidden.
     const observer =
       typeof ResizeObserver === "undefined"
         ? undefined
-        : new ResizeObserver(() => controller.fit())
+        : new ResizeObserver(([entry]) => {
+            // A panel squeezed to nothing must not shrink the shell with it.
+            const { width = 0, height = 0 } = entry?.contentRect ?? {}
+            if (width < MIN_FIT_PX || height < MIN_FIT_PX) return
+            // Once per frame while a panel is dragged to a new size.
+            cancelAnimationFrame(frame)
+            frame = requestAnimationFrame(() => controller.fit())
+          })
     observer?.observe(container)
     return () => {
+      cancelAnimationFrame(frame)
       observer?.disconnect()
       controller.detach()
     }
@@ -45,7 +57,7 @@ export function TerminalTab({
     <div
       ref={box}
       data-terminal
-      className="h-full min-h-0 w-full min-w-0 overflow-hidden p-1"
+      className="bg-background size-full min-h-0 min-w-0 overflow-hidden px-3 py-2"
     />
   )
 }

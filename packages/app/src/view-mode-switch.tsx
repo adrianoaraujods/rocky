@@ -1,4 +1,3 @@
-import { Button } from "@rocky/ui/components/button"
 import {
   BookOpenIcon,
   CodeIcon,
@@ -7,37 +6,44 @@ import {
   PencilLineIcon,
 } from "lucide-react"
 
+import { ToolbarButton } from "./tab-toolbar.tsx"
 import type { ViewMode } from "./view-mode.ts"
 
-const modes: { mode: ViewMode; label: string; icon: LucideIcon }[] = [
+const all: { mode: ViewMode; label: string; icon: LucideIcon }[] = [
   { mode: "live", label: "Live preview", icon: PencilLineIcon },
   { mode: "source", label: "Source", icon: CodeIcon },
   { mode: "side-by-side", label: "Side by side", icon: Columns2Icon },
   { mode: "read", label: "Read", icon: BookOpenIcon },
 ]
 
-export type ViewModeSwitchProps = {
-  mode: ViewMode
-  onChange: (mode: ViewMode) => void
+export type ViewModeSwitchProps<Mode extends ViewMode> = {
+  mode: Mode
+  /** The modes the document type has; all of them when omitted. */
+  modes?: readonly Mode[]
+  onChange: (mode: Mode) => void
 }
 
 /** Toggle buttons that switch a note between its view modes. */
-export function ViewModeSwitch({ mode, onChange }: ViewModeSwitchProps) {
+export function ViewModeSwitch<Mode extends ViewMode>({
+  mode,
+  modes,
+  onChange,
+}: ViewModeSwitchProps<Mode>) {
+  const offered = all.filter(
+    (option): option is typeof option & { mode: Mode } =>
+      !modes || (modes as readonly ViewMode[]).includes(option.mode),
+  )
   return (
-    <fieldset className="flex gap-1">
+    <fieldset className="flex shrink-0 gap-0.5">
       <legend className="sr-only">View</legend>
-      {modes.map(({ mode: option, label, icon: Icon }) => (
-        <Button
+      {offered.map(({ mode: option, label, icon }) => (
+        <ToolbarButton
           key={option}
-          variant={option === mode ? "secondary" : "ghost"}
-          size="icon"
-          aria-label={label}
-          aria-pressed={option === mode}
-          title={label}
+          label={label}
+          icon={icon}
+          pressed={option === mode}
           onClick={() => onChange(option)}
-        >
-          <Icon />
-        </Button>
+        />
       ))}
     </fieldset>
   )

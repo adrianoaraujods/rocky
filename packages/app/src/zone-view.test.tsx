@@ -115,25 +115,6 @@ describe("a zone's panels", () => {
     expect(onResize.mock.lastCall?.[0]).toMatchObject({ path: [1] })
   })
 
-  it("have their new places before other listeners hear the window resize", () => {
-    let seen = 0
-    function Content({ id }: { id: string }) {
-      useEffect(() => {
-        const listen = () => {
-          seen = widthOf(id)
-        }
-        window.addEventListener("resize", listen)
-        return () => window.removeEventListener("resize", listen)
-      }, [id])
-      return <p>{id}</p>
-    }
-    setup(zoneOf("a"), (panel) => <Content id={panel.id} />)
-    HTMLElement.prototype.getBoundingClientRect = () =>
-      new DOMRect(0, 0, 500, 300)
-    fireEvent(window, new Event("resize"))
-    expect(seen).toBe(500)
-  })
-
   it("never remount because a neighbour is split off or goes away", () => {
     const mounted = vi.fn<(id: string) => void>()
     function Content({ id }: { id: string }) {

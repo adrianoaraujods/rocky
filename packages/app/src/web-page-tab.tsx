@@ -4,16 +4,18 @@ import type {
   WebPageHost,
   WebPageSession,
 } from "@rocky/client"
-import { Button } from "@rocky/ui/components/button"
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
   ExternalLinkIcon,
+  LoaderCircleIcon,
   RotateCwIcon,
 } from "lucide-react"
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 
 import type { LayoutAction } from "./layout.ts"
+import { AfterDelay, messageOf, TabNotice } from "./tab-state.tsx"
+import { TabToolbar, ToolbarButton } from "./tab-toolbar.tsx"
 import { webAddress } from "./web-address.ts"
 
 /**
@@ -60,10 +62,6 @@ function same(a: WebPageBounds | undefined, b: WebPageBounds): boolean {
   )
 }
 
-function message(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}
-
 export function WebPageTab({
   tabId,
   url,
@@ -93,6 +91,8 @@ export function WebPageTab({
     loading: false,
   })
   const [problem, setProblem] = useState<string>()
+  // Whether the shell could not open the page, which can be tried again.
+  const [failed, setFailed] = useState(false)
   // The latest of these, readable from the page's events.
   const callbacks = useRef({ dispatch, onNewWindow })
   useEffect(() => {
@@ -153,49 +153,67 @@ export function WebPageTab({
   )
 
   // The page opens once there is an address, and navigates when it changes.
-  useEffect(() => {
-    if (!url) return
-    const live = session.current
-    if (live) {
-      if (loaded.current !== url) {
-        loaded.current = url
-        setProblem(undefined)
-        live.navigate(url).catch((error) => setProblem(message(error)))
+  const show = useCallback(
+    (target: string) => {
+      if (!target) return
+      const live = session.current
+      if (live) {
+        if (loaded.current !== target) {
+          loaded.current = target
+          setProblem(undefined)
+          live.navigate(target).catch((error) => setProblem(messageOf(error)))
+        }
+        return
       }
-      return
-    }
-    const element = area.current
-    if (opening.current || !element) return
-    opening.current = true
-    const life = generation.current
-    const bounds = measure(element)
-    const visible =
-      wanted.current && bounds.width > 0 && bounds.height > 0 && !overlayOpen()
-    loaded.current = url
-    setProblem(undefined)
-    host.open({ url, bounds, visible, onEvent: (event) => handle(event) }).then(
-      (opened) => {
-        if (generation.current !== life) {
-          void opened.close().catch(() => {})
-          return
-        }
-        opening.current = false
-        session.current = opened
-        sent.current = { bounds, visible }
-        // The address changed while the page was opening.
-        if (latest.current !== loaded.current) {
-          loaded.current = latest.current
-          opened.navigate(latest.current).catch((e) => setProblem(message(e)))
-        }
-      },
-      (error) => {
-        if (generation.current !== life) return
-        opening.current = false
-        loaded.current = ""
-        setProblem(message(error))
-      },
-    )
-  }, [url, host, handle])
+      const element = area.current
+      if (opening.current || !element) return
+      opening.current = true
+      const life = generation.current
+      const bounds = measure(element)
+      const visible =
+        wanted.current &&
+        bounds.width > 0 &&
+        bounds.height > 0 &&
+        !overlayOpen()
+      loaded.current = target
+      setProblem(undefined)
+      setFailed(false)
+      host
+        .open({
+          url: target,
+          bounds,
+          visible,
+          onEvent: (event) => handle(event),
+        })
+        .then(
+          (opened) => {
+            if (generation.current !== life) {
+              void opened.close().catch(() => {})
+              return
+            }
+            opening.current = false
+            session.current = opened
+            sent.current = { bounds, visible }
+            // The address changed while the page was opening.
+            if (latest.current !== loaded.current) {
+              loaded.current = latest.current
+              opened
+                .navigate(latest.current)
+                .catch((e) => setProblem(messageOf(e)))
+            }
+          },
+          (error) => {
+            if (generation.current !== life) return
+            opening.current = false
+            loaded.current = ""
+            setProblem(`The page could not be opened: ${messageOf(error)}`)
+            setFailed(true)
+          },
+        )
+    },
+    [host, handle],
+  )
+  useEffect(() => show(url), [show, url])
 
   // The tab's address moved on (a page navigated, or the layout set it).
   useEffect(() => {
@@ -233,85 +251,80 @@ export function WebPageTab({
     event.preventDefault()
     const next = webAddress(address)
     if (!next) {
-      setProblem(`"${address.trim()}" is not a web address (http or https).`)
+      setFailed(false)
+      setProblem(
+        `"${address.trim()}" is not a web address. Type one such as example.com or https://example.com.`,
+      )
       return
     }
     setProblem(undefined)
     setAddress(next)
+    // The same address again, after it could not be opened, is another try.
+    if (failed && next === url) show(url)
     dispatch({ type: "webPageChanged", tabId, url: next })
   }
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <form
-        onSubmit={go}
-        className="flex shrink-0 items-center gap-1 border-b p-1"
-      >
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-xs"
-          aria-label="Back"
-          title="Back"
-          disabled={!navigation.canGoBack}
-          onClick={() => void session.current?.back()}
-        >
-          <ArrowLeftIcon aria-hidden />
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-xs"
-          aria-label="Forward"
-          title="Forward"
-          disabled={!navigation.canGoForward}
-          onClick={() => void session.current?.forward()}
-        >
-          <ArrowRightIcon aria-hidden />
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-xs"
-          aria-label="Reload"
-          title="Reload"
-          disabled={!url}
-          onClick={() => void session.current?.reload()}
-        >
-          <RotateCwIcon aria-hidden />
-        </Button>
-        <input
-          ref={bar}
-          type="text"
-          aria-label="Address"
-          placeholder="Type an address"
-          spellCheck={false}
-          autoComplete="off"
-          value={address}
-          onChange={(event) => setAddress(event.target.value)}
-          className="border-input bg-background focus-visible:ring-ring/50 min-w-0 flex-1 rounded-md border px-2 py-0.5 text-sm outline-none focus-visible:ring-2"
-        />
-        {navigation.loading && (
-          <span className="text-muted-foreground text-xs">Loading…</span>
-        )}
-        {openExternal && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-xs"
-            aria-label="Open in system browser"
-            title="Open in system browser"
+      <form onSubmit={go} className="shrink-0">
+        <TabToolbar>
+          <ToolbarButton
+            label="Back"
+            icon={ArrowLeftIcon}
+            disabled={!navigation.canGoBack}
+            onClick={() => void session.current?.back()}
+          />
+          <ToolbarButton
+            label="Forward"
+            icon={ArrowRightIcon}
+            className="@max-3xs:hidden"
+            disabled={!navigation.canGoForward}
+            onClick={() => void session.current?.forward()}
+          />
+          <ToolbarButton
+            label="Reload"
+            icon={RotateCwIcon}
             disabled={!url}
-            onClick={() => void openExternal(url)}
-          >
-            <ExternalLinkIcon aria-hidden />
-          </Button>
-        )}
+            onClick={() => void session.current?.reload()}
+          />
+          <div className="relative min-w-0 flex-1">
+            <input
+              ref={bar}
+              type="text"
+              aria-label="Address"
+              placeholder="Type an address"
+              spellCheck={false}
+              autoComplete="off"
+              value={address}
+              onChange={(event) => setAddress(event.target.value)}
+              className="border-input bg-background focus-visible:border-ring focus-visible:ring-ring/50 h-7 w-full rounded-md border pr-7 pl-2 text-sm text-ellipsis outline-none focus-visible:ring-2"
+            />
+            {navigation.loading && (
+              <AfterDelay>
+                <output className="text-muted-foreground pointer-events-none absolute inset-y-0 right-2 flex items-center">
+                  <LoaderCircleIcon
+                    aria-hidden
+                    className="size-4 animate-spin motion-reduce:animate-none"
+                  />
+                  <span className="sr-only">Loading…</span>
+                </output>
+              </AfterDelay>
+            )}
+          </div>
+          {openExternal && (
+            <ToolbarButton
+              label="Open in system browser"
+              icon={ExternalLinkIcon}
+              disabled={!url}
+              onClick={() => void openExternal(url)}
+            />
+          )}
+        </TabToolbar>
       </form>
       {problem && (
-        <p role="alert" className="text-destructive shrink-0 px-2 py-1 text-sm">
+        <TabNotice onRetry={failed ? () => show(url) : undefined}>
           {problem}
-        </p>
+        </TabNotice>
       )}
       <section
         ref={area}
@@ -319,7 +332,7 @@ export function WebPageTab({
         className="relative min-h-0 flex-1"
       >
         {!url && (
-          <p className="text-muted-foreground p-4 text-sm">
+          <p className="text-muted-foreground flex size-full items-center justify-center p-4 text-center text-sm">
             Type an address in the bar above.
           </p>
         )}
