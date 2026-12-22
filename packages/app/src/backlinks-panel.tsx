@@ -16,7 +16,6 @@ import {
   ToolMessage,
   ToolPanel,
   ToolRow,
-  ToolTitle,
   ToolWaiting,
 } from "./tool-panel.tsx"
 
@@ -82,7 +81,7 @@ export function BacklinksPanel({
     <ToolPanel
       label="Backlinks"
       busy={Boolean(path) && !own}
-      header={path && <ToolTitle title={noteNameOf(path)} />}
+      subject={path && noteNameOf(path)}
     >
       {!path ? (
         <ToolMessage>Open a note to see the notes that link to it.</ToolMessage>

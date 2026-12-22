@@ -37,15 +37,25 @@ export function moveRowFocus(event: KeyboardEvent<HTMLElement>): void {
   next?.focus()
 }
 
-/** One tool's frame: a fixed header and a list that scrolls under it. */
+/**
+ * One tool's frame: what stays put, and a list that scrolls under it. The
+ * tool's own name is not repeated here: its tab or its panel shows it.
+ */
 export function ToolPanel({
   label,
   header,
+  subject,
+  detail,
   busy,
   children,
 }: {
   label: string
+  /** The tool's controls. */
   header?: ReactNode
+  /** The note the tool is about. */
+  subject?: string
+  /** How much of it there is, beside `subject`. */
+  detail?: string
   /** Whether what is shown is about to be replaced. */
   busy?: boolean
   children: ReactNode
@@ -77,6 +87,14 @@ export function ToolPanel({
           {header}
         </div>
       )}
+      {subject && (
+        <p className="text-muted-foreground flex shrink-0 gap-3 px-3 pt-2 text-xs">
+          <span className="min-w-0 flex-1 truncate" title={subject}>
+            {subject}
+          </span>
+          {detail && <span className="shrink-0 tabular-nums">{detail}</span>}
+        </p>
+      )}
       <div
         data-tool-scroll=""
         className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain p-1"
@@ -84,28 +102,6 @@ export function ToolPanel({
         {children}
       </div>
     </section>
-  )
-}
-
-/** A header's text: what the tool is showing, and how much of it. */
-export function ToolTitle({
-  title,
-  detail,
-}: {
-  title: string
-  detail?: string
-}) {
-  return (
-    <>
-      <span className="min-w-0 flex-1 truncate font-medium" title={title}>
-        {title}
-      </span>
-      {detail && (
-        <span className="text-muted-foreground shrink-0 text-xs tabular-nums">
-          {detail}
-        </span>
-      )}
-    </>
   )
 }
 

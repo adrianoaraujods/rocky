@@ -15,7 +15,6 @@ import {
   ToolMessage,
   ToolPanel,
   ToolRow,
-  ToolTitle,
   ToolWaiting,
 } from "./tool-panel.tsx"
 
@@ -127,16 +126,8 @@ export function TocPanel({
     <ToolPanel
       label="Contents"
       busy={Boolean(path) && !own}
-      header={
-        path && (
-          <ToolTitle
-            title={noteNameOf(path)}
-            detail={
-              headings?.length ? count(headings.length, "heading") : undefined
-            }
-          />
-        )
-      }
+      subject={path && noteNameOf(path)}
+      detail={headings?.length ? count(headings.length, "heading") : undefined}
     >
       {!path ? (
         <ToolMessage>Open a note to see its headings.</ToolMessage>

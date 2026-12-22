@@ -10,7 +10,6 @@ import {
   ToolMessage,
   ToolPanel,
   ToolRow,
-  ToolTitle,
   ToolWaiting,
 } from "./tool-panel.tsx"
 
@@ -68,18 +67,7 @@ export function BookmarksPanel({
   }, [client, vault])
 
   return (
-    <ToolPanel
-      label="Bookmarks"
-      busy={Boolean(vault) && !paths && !error}
-      header={
-        vault &&
-        !error &&
-        paths &&
-        paths.length > 0 && (
-          <ToolTitle title="Bookmarks" detail={String(paths.length)} />
-        )
-      }
-    >
+    <ToolPanel label="Bookmarks" busy={Boolean(vault) && !paths && !error}>
       {!vault ? (
         <ToolMessage>Open a vault to see its bookmarks.</ToolMessage>
       ) : error ? (
