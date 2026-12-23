@@ -44,9 +44,15 @@ function tokenize(effects: Effects, ok: State, nok: State): State {
       effects.exit(LINE)
       return lineEnding(code)
     }
-    if (code === EQUALS && !isBlank(previous)) return consume(code, closing)
+    if (code === EQUALS)
+      return consume(code, isBlank(previous) ? opening : closing)
     return consume(code, inside)
   }
+  // Another one starts here, so the first `==` started none.
+  const opening: State = (code) =>
+    code === EQUALS ? consume(code, opened) : inside(code)
+  const opened: State = (code) =>
+    isBlank(code) || code === EQUALS ? inside(code) : nok(code)
   const lineEnding: State = (code) => {
     effects.enter("lineEnding")
     const next = consume(code, lineStart)

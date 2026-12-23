@@ -115,6 +115,8 @@ export type Footnote = {
   number: number
   /** What it says, as Markdown; none when nothing defines it. */
   source: string | undefined
+  /** The note's definitions, which what it says may name. */
+  definitions: string
 }
 
 const footnotes = new WeakMap<Construct["node"], Footnote>()
@@ -124,29 +126,92 @@ export function footnoteOf(node: Construct["node"]): Footnote | undefined {
   return footnotes.get(node)
 }
 
+/**
+ * The source of a part of a note as a note of its own: without the quote marks
+ * or the indentation that the lines after its first have from what it is in.
+ */
+export function sourceOf(
+  text: string,
+  { from, to }: { from: number; to: number },
+): string {
+  const source = text.slice(from, to)
+  const lead = text.slice(text.lastIndexOf("\n", from - 1) + 1, from)
+  const quotes = lead.split(">").length - 1
+  if (quotes > 0)
+    return source.replace(
+      new RegExp(`(\\n)(?:[ \\t]*>[ \\t]?){1,${quotes}}`, "g"),
+      "$1",
+    )
+  return /^[ \t]+$/.test(lead) ? source.replaceAll(`\n${lead}`, "\n") : source
+}
+
+/** The definitions of a note's links and footnotes, as Markdown. */
+export function definitionsOf(
+  text: string,
+  constructs: readonly Construct[],
+): string {
+  return constructs
+    .filter(
+      ({ type }) => type === "definition" || type === "footnoteDefinition",
+    )
+    .map((construct) => sourceOf(text, construct))
+    .join("\n\n")
+}
+
+/** The nodes that name a footnote, in tables too. */
+function footnoteNodes(constructs: readonly Construct[]) {
+  const found: Construct["node"][] = []
+  const visit = (node: Construct["node"]) => {
+    if (node.type === "obsidianFootnote" || node.type === "footnoteReference")
+      found.push(node)
+    else if ("children" in node) node.children?.forEach(visit)
+  }
+  for (const { node } of constructs)
+    if (node.type === "table") visit(node)
+    else if (
+      node.type === "obsidianFootnote" ||
+      node.type === "footnoteReference"
+    )
+      found.push(node)
+  return found
+}
+
 function numberFootnotes(text: string, constructs: readonly Construct[]) {
+  const nodes = footnoteNodes(constructs)
+  if (nodes.length === 0) return
+  const all = definitionsOf(text, constructs)
   const definitions = new Map<string, string>()
-  for (const { node, from, to } of constructs)
+  for (const construct of constructs) {
+    const { node } = construct
     if (
       node.type === "footnoteDefinition" &&
       !definitions.has(node.identifier)
     ) {
-      const source = text.slice(from, to).replace(/^\[\^[^\]]*\]:[ \t]*/, "")
+      const source = sourceOf(text, construct).replace(
+        /^\[\^[^\]]*\]:[ \t]*/,
+        "",
+      )
       // The lines after the first are indented to be part of it.
       definitions.set(
         node.identifier,
         source.replace(/(\r?\n)(?: {4}|\t)/g, "$1"),
       )
     }
+  }
   let count = 0
   const named = new Map<string, Footnote>()
-  for (const { node } of constructs) {
+  for (const node of nodes) {
     if (node.type === "obsidianFootnote")
-      footnotes.set(node, { number: ++count, source: node.value })
+      footnotes.set(node, {
+        number: ++count,
+        source: node.value,
+        definitions: all,
+      })
     else if (node.type === "footnoteReference") {
       const known = named.get(node.identifier) ?? {
         number: ++count,
         source: definitions.get(node.identifier),
+        definitions: all,
       }
       named.set(node.identifier, known)
       footnotes.set(node, known)
@@ -204,3 +269,14 @@ function parseConstructs(text: string): Construct[] {
 }
 
 export const parseMarkdownPreview: NoteParser = blockIdParser(parseConstructs)
+
+/** Parses a part of a note, whose text may name the note's definitions. */
+export function partParser(definitions: string): NoteParser {
+  if (!definitions) return parseMarkdownPreview
+  return (text) =>
+    parseMarkdownPreview(`${text}\n\n${definitions}`).flatMap((construct) =>
+      construct.from < text.length
+        ? [{ ...construct, to: Math.min(construct.to, text.length) }]
+        : [],
+    )
+}

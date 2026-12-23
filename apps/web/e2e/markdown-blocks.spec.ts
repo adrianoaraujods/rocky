@@ -321,24 +321,41 @@ test("footnotes are numbers that show what they say", async ({ page }) => {
   expect(await readBrowserVault(page, "Home.md")).toBe(source)
 })
 
+test("a footnote in a table has the note's number, and its text goes with the tab", async ({
+  page,
+}) => {
+  const source =
+    "Zero^[Nil]\n\n| A[^t] | B |\n| - | - |\n| c | d |\n\n[^t]: In a [table][o]\n\n[o]: Other.md\n"
+  const editor = await openNote(page, source, { "Other.md": "# Other\n" })
+  const cell = editor.locator("th").first()
+  await cell.getByRole("button", { name: "Footnote 2" }).click()
+  const box = page.getByRole("dialog", { name: "Footnote 2" })
+  await expect(box).toHaveText("In a table")
+  await expect(box.getByRole("link", { name: "Other.md" })).toBeVisible()
+  await expect(cell.locator(".cm-editor")).toHaveCount(0)
+  await box.getByRole("link", { name: "Other.md" }).click()
+  await expect(page.locator(".rocky-footnote-text")).toHaveCount(0)
+  expect(await readBrowserVault(page, "Home.md")).toBe(source)
+})
+
 test("embeds of parts of a note are what they name, with no lines between", async ({
   page,
 }) => {
   const editor = await openNote(
     page,
-    "![[Other#One]]\n![[Other#Two]]\n![[Other#Gone]]\n![[Other#^id]]\n![[Other#^list]]\n![[Other#^no]]\n\n> [!note] Box\n> ![[Other#One]]\n",
+    "![[Other#One]]\n![[Other#Two]]\n![[Other#Gone]]\n![[Other#^id]]\n![[Other#^item]]\n![[Other#^no]]\n\n> [!note] Box\n> ![[Other#One]]\n",
     {
       "Other.md":
-        "# Other\n\n## One\n\nfirst\n\n\n## Two\n\nsecond ^id\n\n- a\n- b\n\n^list\n\nlast\n",
+        "# Other\n\n## One\n\nfirst[^f]\n\n\n## Two\n\nsecond ^id\n\n- a\n  - b ^item\n    - c\n\nlast\n\n[^f]: Said\n",
     },
   )
   const embeds = editor.locator(".rocky-embedded-note")
   await expect(embeds).toHaveCount(7)
-  await expect(embeds.nth(0)).toHaveText("Onefirst")
+  await expect(embeds.nth(0)).toHaveText("Onefirst1")
   await expect(embeds.nth(1)).toContainText("Twosecond")
   await expect(embeds.nth(2)).toHaveText("Nothing in this note matches “Gone”")
   await expect(embeds.nth(3)).toHaveText("second ")
-  await expect(embeds.nth(4)).toHaveText(/^•\s*a•\s*b$/)
+  await expect(embeds.nth(4)).toHaveText(/b.*c$/)
   await expect(embeds.nth(5)).toHaveText("Nothing in this note matches “^no”")
   await expect(editor.getByRole("link").first()).toHaveText("Other > One")
 
