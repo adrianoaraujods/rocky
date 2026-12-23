@@ -40,13 +40,13 @@ async function picture(text: string, dark: boolean): Promise<string> {
   return new XMLSerializer().serializeToString(svg)
 }
 
-/** Answers the host's `drawing.export` requests, and says that it does. */
+/** Answers the host's `picture.export` requests, and says that it does. */
 export function servePictures(parent: Window) {
   serveDataUrls()
   window.addEventListener("message", ({ source, data }: MessageEvent) => {
     if (
       source !== parent ||
-      data?.event !== "drawing.export" ||
+      data?.event !== "picture.export" ||
       typeof data.text !== "string"
     )
       return
@@ -54,7 +54,7 @@ export function servePictures(parent: Window) {
       parent.postMessage(
         {
           rocky: 1,
-          event: "drawing.exported",
+          event: "picture.exported",
           requestId: data.requestId,
           ...result,
         },
@@ -68,5 +68,5 @@ export function servePictures(parent: Window) {
         }),
     )
   })
-  parent.postMessage({ rocky: 1, event: "drawing.exports" }, "*")
+  parent.postMessage({ rocky: 1, event: "picture.exports" }, "*")
 }

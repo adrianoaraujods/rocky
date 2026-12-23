@@ -2,7 +2,7 @@ import type { Client } from "@rocky/client"
 import { useEffect, useMemo, useState } from "react"
 
 import { drawingFile } from "./drawing-note.ts"
-import type { DrawingPicture } from "./drawing-pictures.ts"
+import type { FramePicture } from "./frame-pictures.ts"
 import { type FramePageFiles, PluginFrame } from "./plugin-frame.tsx"
 import type { PluginManifest } from "./plugins.ts"
 import { messageOf, TabError, TabLoading } from "./tab-state.tsx"
@@ -14,7 +14,7 @@ export type Drawings = {
   pageFiles?: () => Promise<FramePageFiles>
   theme: Theme
   /** Draws the text of an `.excalidraw` file. */
-  picture: (text: string) => Promise<DrawingPicture>
+  picture: (text: string) => Promise<FramePicture>
 }
 
 const refuse = async () => {

@@ -29,7 +29,7 @@ import { parseWikiLink } from "remark-obsidian-md/syntax"
 
 import { markdownLanguage } from "./code-languages.ts"
 import { isDrawingNote } from "./drawing-note.ts"
-import type { DrawingPicture } from "./drawing-pictures.ts"
+import type { FramePicture } from "./frame-pictures.ts"
 import { imageMimeType } from "./image-tab.tsx"
 import { withLineFeeds } from "./lone-cr.ts"
 import { markdownBoxes } from "./markdown-boxes.ts"
@@ -57,7 +57,7 @@ export type MarkdownPreviewHost = {
   follow(target: string, chip: Element, beside: boolean, from: string): void
   openWeb(url: string, system: boolean): boolean
   /** Draws the drawing in a note; none when nothing here shows drawings. */
-  drawing?(text: string, path: string): Promise<DrawingPicture> | undefined
+  drawing?(text: string, path: string): Promise<FramePicture> | undefined
   /** Opens the menu of a table's row or column. */
   openTableMenu?(request: TableMenuRequest): void
   /** More extensions for the editor of a table's cell. */

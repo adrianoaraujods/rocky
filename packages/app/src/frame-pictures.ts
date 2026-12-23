@@ -2,10 +2,10 @@ import type { FramePageFiles } from "./plugin-frame.tsx"
 import { buildFrameDocument } from "./plugin-frame.tsx"
 import { FRAME_PROTOCOL } from "./frame-api.ts"
 
-/** A drawing as SVG: for a light page, and to be inverted on a dark one. */
-export type DrawingPicture = { light: string; dark: string }
+/** A picture as SVG, for a light page and for a dark one. */
+export type FramePicture = { light: string; dark: string }
 
-/** How long the page that draws is kept for another drawing. */
+/** How long the page that draws is kept for another picture. */
 const IDLE_MS = 30_000
 /** A page that does not answer by now is given up. */
 const TIMEOUT_MS = 30_000
@@ -14,19 +14,20 @@ const KEPT = 40
 
 type Request = {
   text: string
-  resolve: (picture: DrawingPicture) => void
+  resolve: (picture: FramePicture) => void
   reject: (cause: Error) => void
 }
 
 /**
- * Draws `.excalidraw` files as pictures, in the Excalidraw plugin's own page:
- * a sandboxed frame out of sight (ADR-0029), opened for the first drawing and
- * removed once none has been asked for in a while.
+ * Draws texts as pictures in a page of its own: a sandboxed frame out of sight
+ * (ADR-0029), opened for the first text and removed once none has been asked
+ * for in a while. The page says `picture.exports` when it is ready, and answers
+ * each `picture.export`. Nothing it runs reaches the app or the network.
  */
-export function drawingPictures(
+export function framePictures(
   pageFiles: () => Promise<FramePageFiles>,
-): (text: string) => Promise<DrawingPicture> {
-  const kept = new Map<string, Promise<DrawingPicture>>()
+): (text: string) => Promise<FramePicture> {
+  const kept = new Map<string, Promise<FramePicture>>()
   const requests = new Map<string, Request>()
   let next = 0
   let frame: HTMLIFrameElement | undefined
@@ -35,7 +36,7 @@ export function drawingPictures(
 
   const send = (requestId: string, { text }: Request) =>
     frame?.contentWindow?.postMessage(
-      { rocky: FRAME_PROTOCOL, event: "drawing.export", requestId, text },
+      { rocky: FRAME_PROTOCOL, event: "picture.export", requestId, text },
       "*",
     )
 
@@ -49,7 +50,7 @@ export function drawingPictures(
       reject(
         cause instanceof Error
           ? cause
-          : new Error("The drawing could not be drawn."),
+          : new Error("The page that draws it did not answer."),
       )
     requests.clear()
   }
@@ -72,10 +73,10 @@ export function drawingPictures(
         },
         "*",
       )
-    else if (data.event === "drawing.exports") {
+    else if (data.event === "picture.exports") {
       serving = true
       for (const [id, request] of requests) send(id, request)
-    } else if (data.event === "drawing.exported") {
+    } else if (data.event === "picture.exported") {
       const request = requests.get(data.requestId)
       if (!request) return
       requests.delete(data.requestId)
@@ -95,7 +96,7 @@ export function drawingPictures(
     element.setAttribute("aria-hidden", "true")
     element.tabIndex = -1
     element.style.cssText =
-      "position:fixed;width:1px;height:1px;border:0;visibility:hidden"
+      "position:fixed;inset:0 auto auto 0;width:800px;height:600px;border:0;visibility:hidden"
     window.addEventListener("message", onMessage)
     const files = await pageFiles()
     const html = await buildFrameDocument({
@@ -111,7 +112,7 @@ export function drawingPictures(
   return (text) => {
     const known = kept.get(text)
     if (known) return known
-    const picture = new Promise<DrawingPicture>((resolve, reject) => {
+    const picture = new Promise<FramePicture>((resolve, reject) => {
       const id = String(++next)
       const request = { text, resolve, reject }
       requests.set(id, request)

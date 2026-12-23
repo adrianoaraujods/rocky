@@ -44,7 +44,7 @@ import { ImageTab } from "./image-tab.tsx"
 import { PdfTab } from "./pdf-tab.tsx"
 import { CommandDialog, type CommandDialogEntry } from "./command-dialog.tsx"
 import { openDependents } from "./dependents.ts"
-import { drawingPictures } from "./drawing-pictures.ts"
+import { framePictures } from "./frame-pictures.ts"
 import { TocPanel } from "./toc-panel.tsx"
 import {
   type LayoutAction,
@@ -352,7 +352,7 @@ export function App({
   // Obsidian keeps drawings in Markdown notes: the drawing plugin shows them.
   const drawingPages = framePages.excalidraw
   const drawingPicture = useMemo(
-    () => drawingPages && drawingPictures(drawingPages),
+    () => drawingPages && framePictures(drawingPages),
     [drawingPages],
   )
   const drawingPlugin = pluginEnabled(settings?.enabledPlugins, "excalidraw")

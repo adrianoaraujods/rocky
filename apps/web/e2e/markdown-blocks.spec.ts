@@ -379,3 +379,67 @@ test("embeds of parts of a note are what they name, with no lines between", asyn
     expect(below).toBeLessThan(2)
   }
 })
+
+test("a Mermaid block is its diagram, code with the cursor in it or when it cannot be drawn, and reaches nothing", async ({
+  page,
+}) => {
+  const asked: string[] = []
+  await page.route("https://example.com/**", (route) => {
+    asked.push(route.request().url())
+    return route.abort()
+  })
+  const source = [
+    "Text",
+    "",
+    "```mermaid",
+    "flowchart LR",
+    '  A["One <img src=x onerror=parent.hacked=1>"] --> B[Two]',
+    '  C@{ img: "https://example.com/spy.png", label: "Three" }',
+    "```",
+    "",
+    "> ```mermaid",
+    "> pie",
+    '> "a": 1',
+    "> ```",
+    "",
+    "```mermaid",
+    "flowchart LR",
+    "  A --> [",
+    "```",
+    "",
+    "End",
+    "",
+  ].join("\n")
+  const editor = await openNote(page, source)
+  const drawn = editor.locator(".rocky-diagram[data-drawn]")
+  await expect(editor.locator(".rocky-diagram-error")).toContainText(
+    "This diagram could not be drawn",
+    { timeout: 30_000 },
+  )
+  // The first may still wait for the picture it cannot have.
+  await expect(drawn).toHaveCount(2, { timeout: 30_000 })
+  const image = drawn.first().getByRole("img", { name: "Mermaid diagram" })
+  await expect(image).toHaveCount(1)
+  await expect
+    .poll(() => image.evaluate((one: HTMLImageElement) => one.naturalWidth))
+    .toBeGreaterThan(50)
+  await expect(editor.locator(".cm-content").first()).not.toContainText("pie")
+
+  await image.click()
+  await expect(editor.locator(".cm-content").first()).toContainText("--> B[Two]")
+  await expect(drawn).toHaveCount(1)
+  await toStart(page, editor)
+  await expect(drawn).toHaveCount(2)
+
+  expect(asked).toEqual([])
+  expect(await page.evaluate(() => "hacked" in window)).toBe(false)
+  expect(await readBrowserVault(page, "Home.md")).toBe(source)
+})
+
+test("a note without a diagram does not load Mermaid", async ({ page }) => {
+  const scripts: string[] = []
+  page.on("request", (request) => scripts.push(request.url()))
+  const editor = await openNote(page, "```js\nlet x = 1\n```\n")
+  await expect(editor.locator(".tok-keyword")).toHaveText("let")
+  expect(scripts.filter((url) => /mermaid/i.test(url))).toEqual([])
+})
