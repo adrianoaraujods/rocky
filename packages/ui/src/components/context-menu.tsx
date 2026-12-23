@@ -3,6 +3,7 @@ import { CheckIcon } from "lucide-react"
 import type { ReactElement, ReactNode } from "react"
 
 import { cn } from "cn"
+import { useFinalFocus } from "../hooks/use-final-focus.ts"
 import { Kbd } from "./kbd.tsx"
 
 export type ContextMenuProps = {
@@ -12,7 +13,7 @@ export type ContextMenuProps = {
   label: string
   /** Where it opens: at a point of the window, or below an element. */
   anchor: { x: number; y: number } | Element | undefined
-  /** Where the focus goes when it closes. */
+  /** Where the focus goes when it closes, unless the user took it elsewhere. */
   finalFocus?: MenuPrimitive.Popup.Props["finalFocus"]
   children: ReactNode
 }
@@ -22,7 +23,10 @@ export type DropdownMenuProps = {
   onOpenChange: (open: boolean) => void
   /** The button that opens it, whose name is the menu's; it must take a ref. */
   trigger: ReactElement
-  /** Where the focus goes when it closes; the button by default. */
+  /**
+   * Where the focus goes when it closes, unless the user took it elsewhere; the
+   * button by default.
+   */
   finalFocus?: MenuPrimitive.Popup.Props["finalFocus"]
   children: ReactNode
 }
@@ -46,6 +50,7 @@ export function ContextMenu({
   finalFocus,
   children,
 }: ContextMenuProps) {
+  const focusAfter = useFinalFocus(finalFocus)
   return (
     <MenuPrimitive.Root open={open} onOpenChange={onOpenChange}>
       <MenuPrimitive.Portal>
@@ -61,7 +66,7 @@ export function ContextMenu({
         >
           <MenuPrimitive.Popup
             aria-label={label}
-            finalFocus={finalFocus}
+            {...focusAfter}
             data-slot="context-menu"
             className={POPUP}
           >
@@ -81,6 +86,7 @@ export function DropdownMenu({
   finalFocus,
   children,
 }: DropdownMenuProps) {
+  const focusAfter = useFinalFocus(finalFocus)
   return (
     <MenuPrimitive.Root open={open} onOpenChange={onOpenChange}>
       <MenuPrimitive.Trigger render={trigger} />
@@ -92,7 +98,7 @@ export function DropdownMenu({
           className="z-50 outline-none"
         >
           <MenuPrimitive.Popup
-            finalFocus={finalFocus}
+            {...focusAfter}
             data-slot="dropdown-menu"
             className={POPUP}
           >

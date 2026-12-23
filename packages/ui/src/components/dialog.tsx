@@ -1,8 +1,9 @@
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog"
 import { XIcon } from "lucide-react"
-import { type ComponentProps, type ReactNode, useRef, useState } from "react"
+import { type ComponentProps, type ReactNode, useState } from "react"
 
 import { cn } from "cn"
+import { useFinalFocus } from "../hooks/use-final-focus.ts"
 
 type PopupProps = ComponentProps<typeof DialogPrimitive.Popup>
 
@@ -68,21 +69,7 @@ export function AppDialog({
   if (change.open !== open) setChange({ open, keyboard: keyboardLast })
   const still = instant || change.keyboard
 
-  // The last popup, still known as it leaves the page.
-  const popup = useRef<HTMLElement>(null)
-  // A closing dialog leaves the page a frame later, or once it has faded. Base
-  // UI gives focus back only then, and when told where to does so even if the
-  // user has moved on, which would take their typing away from them.
-  const focusAfter: PopupProps["finalFocus"] = (closeType) => {
-    const active = document.activeElement
-    if (active && active !== document.body && !popup.current?.contains(active))
-      return false
-    return typeof finalFocus === "function"
-      ? finalFocus(closeType)
-      : finalFocus instanceof Object
-        ? finalFocus.current
-        : finalFocus
-  }
+  const focusAfter = useFinalFocus(finalFocus)
 
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
@@ -96,10 +83,7 @@ export function AppDialog({
         />
         <DialogPrimitive.Popup
           initialFocus={initialFocus}
-          ref={(element) => {
-            if (element) popup.current = element
-          }}
-          finalFocus={finalFocus === undefined ? undefined : focusAfter}
+          {...focusAfter}
           className={cn(
             "bg-popover text-popover-foreground fixed left-1/2 z-50 flex w-[calc(100%-1rem)] max-w-md -translate-x-1/2 flex-col overflow-hidden rounded-lg border shadow-lg outline-none",
             placement === "top"
