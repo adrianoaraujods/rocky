@@ -612,7 +612,10 @@ class TableView {
     const known = parsed.get(cell.source)
     // Links may point to a definition elsewhere, which only the note's own
     // parse sees; other text reads the same on its own.
-    cell.exact = known !== undefined || !cell.source.includes("[")
+    // A footnote's number changes with the text around the table.
+    cell.exact =
+      !/\^\[|\[\^/.test(cell.source) &&
+      (known !== undefined || !cell.source.includes("["))
     cell.dom.replaceChildren()
     if (!cell.source) return
     if (!known && !/[\\`*_~[\]<>&$=%^!@:]|www\./i.test(cell.source)) {
@@ -662,13 +665,12 @@ class TableView {
         )
         return
       case "obsidianFootnote":
-        this.element("sup", "", parent).textContent = value.replace(
-          /^\^\[|\]$/g,
-          "",
-        )
-        return
       case "footnoteReference":
-        if ("label" in node) parent.append(`[^${node.label}]`)
+        parent.append(
+          this.widget.host?.renderInline(node, this.view) ??
+            // Not numbered until the note is parsed again.
+            ("label" in node ? `[^${node.label}]` : `^[${value}]`),
+        )
         return
     }
     if (node.type === "strong") return nest("strong", node.children)
@@ -704,7 +706,8 @@ class TableView {
   private press(event: MouseEvent) {
     const cell = this.cellOf(event.target)
     if (!cell || event.button !== 0 || event.defaultPrevented) return
-    if (event.target instanceof Element && event.target.closest("a")) return
+    if (event.target instanceof Element && event.target.closest("a, button"))
+      return
     if (this.active?.cell === cell) {
       // Beside the text of a cell taller than it.
       if (this.active.editor.dom.contains(event.target as Node)) return

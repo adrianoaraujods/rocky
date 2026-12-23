@@ -3,6 +3,7 @@ import "remark-obsidian-md/styles/dark-class.css"
 import "katex/dist/katex.min.css"
 import "./markdown-preview.css"
 
+import { syntaxHighlighting } from "@codemirror/language"
 import {
   EditorState,
   type Extension,
@@ -10,13 +11,13 @@ import {
   StateField,
 } from "@codemirror/state"
 import { Decoration, EditorView, WidgetType } from "@codemirror/view"
+import { classHighlighter } from "@lezer/highlight"
 import type { Client, LinkResolution } from "@rocky/client"
 import { hasUrlScheme, markChips } from "@rocky/editor"
 import {
   type Construct,
   type ConstructProvider,
   constructProviders,
-  createNoteParser,
   frontmatterLength,
   inlineProviders,
   markdownProvider,
@@ -26,12 +27,26 @@ import {
 import { render as renderMath } from "katex"
 import { parseWikiLink } from "remark-obsidian-md/syntax"
 
+import { markdownLanguage } from "./code-languages.ts"
 import { imageMimeType } from "./image-tab.tsx"
 import { withLineFeeds } from "./lone-cr.ts"
 import { markdownBoxes } from "./markdown-boxes.ts"
 import { markdownQuotes, quoteProvider } from "./markdown-callouts.ts"
 import { codeProvider, markdownCode, ruleProvider } from "./markdown-code.ts"
-import { parseMarkdownPreview, parseTableRow } from "./markdown-parse.ts"
+import {
+  type DrawMarkdown,
+  FootnoteNumber,
+  footnoteProvider,
+} from "./markdown-footnotes.ts"
+import { inlineExtras } from "./markdown-inline.ts"
+import {
+  definitionsOf,
+  footnoteOf,
+  parseMarkdownPreview,
+  parseTableRow,
+  partParser,
+  sourceOf,
+} from "./markdown-parse.ts"
 import { markdownTables, type TableMenuRequest } from "./markdown-table.ts"
 import { readVaultText } from "./vault-text.ts"
 
@@ -112,7 +127,9 @@ function markdownTarget(url: string): string {
 
 function linkLabel(node: Construct["node"]): string {
   if ("value" in node && typeof node.value === "string") return node.value
-  if ("alt" in node && node.alt) return node.alt
+  // A size after the last pipe is not part of what it says.
+  if ("alt" in node && node.alt)
+    return node.alt.replace(/(?:^|\|)\d+(?:x\d+)?$/i, "")
   return "children" in node
     ? (node.children?.map(linkLabel).join("") ?? "")
     : ""
@@ -219,6 +236,7 @@ class VaultWidget extends WidgetType {
             once: true,
           })
           chip.replaceChildren(img)
+          container.dataset.block = ""
         } else if (
           result.path.toLowerCase().endsWith(".md") &&
           !ancestry.includes(result.path) &&
@@ -229,20 +247,17 @@ class VaultWidget extends WidgetType {
           const body = doc.createElement("span")
           body.className = "rocky-embedded-note"
           container.append(body)
-          const source = embeddedSource(withLineFeeds(text), result)
-          nested = new EditorView({
-            parent: body,
-            state: EditorState.create({
-              doc: source,
-              extensions: [
-                EditorState.readOnly.of(true),
-                EditorState.changeFilter.of(() => false),
-                EditorView.editable.of(false),
-                obsidianMd(source, { parser: parseMarkdownPreview }),
-                markdownPreview(host, [...ancestry, result.path], true),
-              ],
-            }),
-          })
+          container.dataset.block = ""
+          const part = embeddedPart(withLineFeeds(text), target, result)
+          if (part === null) {
+            body.classList.add("rocky-embed-missing")
+            body.textContent = `Nothing in this note matches “${target.slice(target.indexOf("#") + 1)}”`
+          } else {
+            nested = readOnlyPreview(body, part, host, [
+              ...ancestry,
+              result.path,
+            ])
+          }
         } else if (result.path.toLowerCase().endsWith(".txt")) {
           const text = await readVaultText(host.client, result.path)
           if (!alive) return
@@ -251,6 +266,7 @@ class VaultWidget extends WidgetType {
           preview.textContent =
             text.length > 400 ? `${text.slice(0, 400)}…` : text
           container.append(preview)
+          container.dataset.block = ""
         }
         view.requestMeasure()
       })
@@ -282,15 +298,76 @@ class VaultWidget extends WidgetType {
   }
 }
 
-function embeddedSource(
+/** A note or a part of one, with the definitions the rest of it has. */
+type NotePart = { source: string; definitions: string }
+
+/** A note, or a part of one, that is only read. */
+function readOnlyPreview(
+  parent: HTMLElement,
+  { source, definitions }: NotePart,
+  host: MarkdownPreviewHost,
+  ancestry: readonly string[],
+): EditorView {
+  const view = new EditorView({
+    parent,
+    state: EditorState.create({
+      doc: source,
+      extensions: [
+        EditorState.readOnly.of(true),
+        EditorState.changeFilter.of(() => false),
+        EditorView.editable.of(false),
+        obsidianMd(source, { parser: partParser(definitions) }),
+        markdownPreview(host, ancestry, true),
+      ],
+    }),
+  })
+  if (/^[ \t>]*(?:```|~~~)/m.test(source))
+    void markdownLanguage.load().then(
+      (language) =>
+        view.dispatch({
+          effects: StateEffect.appendConfig.of([
+            language,
+            syntaxHighlighting(classHighlighter),
+          ]),
+        }),
+      // Without its grammar the code is plain.
+      () => {},
+    )
+  return view
+}
+
+/** What an embed shows of a note, or null when it has no such part. */
+function embeddedPart(
   text: string,
+  target: string,
   result: Extract<LinkResolution, { status: "resolved" }>,
-) {
-  if (!result.heading) return text.slice(frontmatterLength(text))
-  const headings = createNoteParser()(text).filter(
-    (c) => c.node.type === "heading",
-  )
-  const from = result.heading.offset
+): NotePart | null {
+  const part = target.includes("#") ? target.slice(target.indexOf("#") + 1) : ""
+  const block = part.startsWith("^")
+  if (!block && !result.heading)
+    return part
+      ? null
+      : {
+          source: text.slice(frontmatterLength(text)).trimEnd(),
+          definitions: "",
+        }
+  const constructs = parseMarkdownPreview(text)
+  const source =
+    block || !result.heading
+      ? blockSource(text, constructs, part)
+      : headingSource(text, constructs, result.heading.offset)
+  return source === null
+    ? null
+    : { source, definitions: definitionsOf(text, constructs) }
+}
+
+/** A heading and what is under it. */
+function headingSource(
+  text: string,
+  constructs: readonly Construct[],
+  from: number,
+): string {
+  const headings = constructs.filter((c) => c.node.type === "heading")
   const heading = headings.find((c) => c.from === from)?.node
   const next = headings.find(
     (c) =>
@@ -299,7 +376,39 @@ function embeddedSource(
       heading?.type === "heading" &&
       c.node.depth <= heading.depth,
   )
-  return text.slice(from, next?.from)
+  return text.slice(from, next?.from).trimEnd()
+}
+
+/** The block a `^id` names: the one it ends, or the one above it. */
+function blockSource(
+  text: string,
+  constructs: readonly Construct[],
+  id: string,
+): string | null {
+  const alone = constructs.find(
+    ({ type, from, to }) =>
+      type === "paragraph" && text.slice(from, to).trim() === id,
+  )
+  if (alone) {
+    // The last to end, and the outermost of those that end there.
+    const end = Math.max(
+      ...constructs.map(({ to }) => (to < alone.from ? to : -1)),
+    )
+    const above = constructs.find(({ to }) => to === end)
+    return above ? sourceOf(text, above) : null
+  }
+  const mark = constructs.find(
+    ({ type, from, to }) => type === "blockId" && text.slice(from, to) === id,
+  )
+  if (!mark) return null
+  const around = constructs.filter(
+    ({ from, to }) => from <= mark.from && to >= mark.to,
+  )
+  const block =
+    around.find(({ type }) => type === "blockquote") ??
+    around.findLast(({ type }) => type === "listItem") ??
+    around.findLast(({ type }) => type === "heading" || type === "paragraph")
+  return block ? sourceOf(text, block) : null
 }
 
 /** The widget of a link or an embed; none for another node. */
@@ -315,19 +424,28 @@ function vaultWidget(
       : null
   const target =
     wiki?.rawTarget ??
-    (node.type === "link"
+    (node.type === "link" || node.type === "image"
       ? hasUrlScheme(node.url)
         ? node.url
         : markdownTarget(node.url)
       : "")
   if (!target) return undefined
-  const embed = node.type === "embed"
+  // A picture from the web is a link: opening a note loads nothing from it.
+  const embed =
+    node.type === "embed" || (node.type === "image" && !hasUrlScheme(node.url))
   const size = embed
-    ? (wiki?.alias?.match(/^(\d+)(?:x(\d+))?$/i) ?? null)
+    ? (((node.type === "image" ? node.alt : wiki?.alias) ?? "").match(
+        /^(?:.*\|)?(\d+)(?:x(\d+))?$/i,
+      ) ?? null)
     : null
   const label =
-    (node.type === "link" ? linkLabel(node) : size ? null : wiki?.alias) ||
-    target
+    (node.type === "link" || node.type === "image"
+      ? linkLabel(node)
+      : size
+        ? null
+        : wiki?.alias) ||
+    // As Obsidian writes a part of a note.
+    (wiki ? target.replace(/^#/, "").replaceAll("#", " > ") : target)
   return new VaultWidget({ host, ancestry, target, label, embed, size })
 }
 
@@ -337,7 +455,7 @@ function vaultLinks(
 ): ConstructProvider {
   return {
     name: "rocky-vault-links",
-    types: ["link", "wikiLink", "embed"],
+    types: ["link", "wikiLink", "embed", "image"],
     decorate({ from, to, node }, { revealed }) {
       if (revealed) return
       const widget = vaultWidget(node, host, ancestry)
@@ -346,7 +464,10 @@ function vaultLinks(
   }
 }
 
-/** What a table's cell can hold: text on one line. */
+/**
+ * What a table's cell can hold: text on one line. A footnote stays as written,
+ * since a cell does not know its number.
+ */
 const CELL_TYPES = new Set([
   "strong",
   "emphasis",
@@ -357,34 +478,49 @@ const CELL_TYPES = new Set([
   "embed",
   "obsidianHighlight",
   "obsidianComment",
-  "obsidianFootnote",
+  "delete",
+  "escape",
 ])
 const parseCell: NoteParser = (text) =>
   parseMarkdownPreview(text).filter(({ type }) => CELL_TYPES.has(type))
+
+/** Draws what a footnote says. */
+function footnoteDrawer(
+  host: MarkdownPreviewHost,
+  ancestry: readonly string[],
+): DrawMarkdown {
+  return (parent, source, definitions) => {
+    const preview = readOnlyPreview(
+      parent,
+      { source, definitions },
+      host,
+      ancestry,
+    )
+    return () => preview.destroy()
+  }
+}
 
 function tables(
   host: MarkdownPreviewHost,
   ancestry: readonly string[],
   embedded: boolean,
 ) {
+  const draw = footnoteDrawer(host, ancestry)
   return markdownTables({
     renderInline(node, view) {
       if (node.type === "inlineMath")
         return new MathWidget(node.value.replaceAll("\\|", "|"), false).toDOM(
           view,
         )
-      if (node.type === "image" && hasUrlScheme(node.url)) {
-        const { url } = node
-        const children = [{ type: "text" as const, value: node.alt || url }]
-        return (
-          vaultWidget({ type: "link", url, children }, host, ancestry)?.toDOM(
-            view,
-          ) ?? null
-        )
-      }
-      return vaultWidget(node, host, ancestry)?.toDOM(view) ?? null
+      const widget =
+        FootnoteNumber.of(footnoteOf(node), draw) ??
+        vaultWidget(node, host, ancestry)
+      return widget?.toDOM(view) ?? null
     },
-    release: VaultWidget.release,
+    release(dom) {
+      VaultWidget.release(dom)
+      FootnoteNumber.release(dom)
+    },
     parseRow: parseTableRow,
     cellPreview: embedded
       ? undefined
@@ -426,8 +562,11 @@ function textPreview(
     codeProvider,
     ruleProvider,
     ...inlineProviders.filter(
-      (provider) => !provider.types.includes("wikiLink"),
+      ({ types }) =>
+        !types.includes("wikiLink") && !types.includes("obsidianFootnote"),
     ),
+    ...inlineExtras,
+    footnoteProvider(footnoteDrawer(host, ancestry)),
     vaultLinks(host, ancestry),
     maths,
   ]

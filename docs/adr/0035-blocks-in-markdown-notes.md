@@ -2,7 +2,7 @@
 status: accepted
 ---
 
-# Rocky draws the blocks of a Markdown note: code, quotes, callouts and rules
+# Rocky draws the Markdown its library leaves as source: code, quotes, callouts, rules, footnotes
 
 `codemirror-obsidian-md` 0.3.0 leaves code blocks and rules as source, shows a callout's title without its markup, and can't fold a callout or draw one inside another. Obsidian does all of these, and ADR-0031 wants its look.
 
@@ -12,6 +12,9 @@ status: accepted
 - **A block of several lines is one element around its lines** (`markdown-boxes.ts`, CodeMirror's block wrappers): a callout, a quote, a code block. Boxes nest, and a line added inside a box is in it before the next parse. The styles on each line that the library uses can do neither.
 - **The source shows by the line, not by the block, where the block is long:** a callout or quote shows its `>` and `[!type]` only on the lines the cursor is on. A code block shows both its fences with the cursor anywhere in it. The fences keep their two lines when hidden, so nothing moves.
 - **Folding a callout never changes the file.** `-` starts folded and `+` starts open, and what is folded by hand is kept while the note's preview is open. A cursor that gets into a folded body, from a search for one, opens it. One key never deletes text that is folded away.
+- **A footnote is its number**, by where each is first named, and pressing it shows what it says, links and all. Rocky has no reading view with footnotes at its end.
+- **Highlights may go over several lines** (`markdown-highlights.ts`), as in Obsidian. This is an addition to the parser until `remark-obsidian-md` has it.
+- **An embed shows only what it names.** `![[Note#heading]]` and `![[Note#^block]]` that name nothing say so, instead of showing the whole note. A picture from the web is a link, since opening a note should not fetch anything.
 - **Code is highlighted by the languages the code editor already has**, each loaded when a note first needs it.
 
 ## Considered Options
