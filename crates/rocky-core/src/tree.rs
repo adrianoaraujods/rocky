@@ -153,9 +153,15 @@ pub(crate) fn build(
         nodes.extend(clone_nodes(path, children, by_name, overlay, lineage));
         if let Some(note) = &folder_note {
             // A folder stands for its folder note in the UI, so clones that
-            // name the folder note appear under the folder too.
+            // name the folder note appear under the folder too. The notes in
+            // the folder are there already.
             lineage.push(note.clone());
-            nodes.extend(clone_nodes(note, children, by_name, overlay, lineage));
+            let clones = clone_nodes(note, children, by_name, overlay, lineage);
+            nodes.extend(
+                clones
+                    .into_iter()
+                    .filter(|clone| clone.path.parent().as_ref() != Some(path)),
+            );
             lineage.pop();
         }
         if kind == NodeKind::Note {

@@ -312,10 +312,14 @@ async fn file_text_a_plugin_extracts_is_kept_and_found_by_search() {
     let pending = server
         .call("pendingText", json!({ "documentType": "pdf" }))
         .await;
+    let hash = server
+        .call("contentHash", json!({ "path": "Papers/One.pdf" }))
+        .await
+        .json();
     let set = server
         .call(
             "setText",
-            json!({ "path": "Papers/One.pdf", "pages": ["intro", "a quantum leap"] }),
+            json!({ "path": "Papers/One.pdf", "pages": ["intro", "a quantum leap"], "hash": hash }),
         )
         .await;
     let found = server.call("search", json!({ "query": "quantum" })).await;
@@ -323,7 +327,10 @@ async fn file_text_a_plugin_extracts_is_kept_and_found_by_search() {
         .call("pendingText", json!({ "documentType": "pdf" }))
         .await;
     let missing = server
-        .call("setText", json!({ "path": "Nope.pdf", "pages": [] }))
+        .call(
+            "setText",
+            json!({ "path": "Nope.pdf", "pages": [], "hash": "" }),
+        )
         .await;
     let cleared = server
         .call("clearText", json!({ "documentType": "pdf" }))
@@ -430,6 +437,27 @@ async fn saved_files_reach_the_vault_folder_and_missing_ones_are_refused() {
         .await;
     assert_eq!(missing.status, StatusCode::NOT_FOUND);
     assert!(!server.vault.path().join("gone.rs").exists());
+}
+
+#[tokio::test]
+async fn a_saved_file_keeps_its_byte_order_mark() {
+    let files = ["Ideas.typ", "main.rs"];
+    let mut server = Server::signed_in(&files.map(|file| (file, "\u{feff}one"))).await;
+
+    let read = server
+        .call("readNote", json!({ "path": "Ideas.typ" }))
+        .await;
+    for (method, path) in ["writeNote", "writeFile"].iter().zip(files) {
+        server
+            .call(method, json!({ "path": path, "text": "two" }))
+            .await;
+    }
+
+    assert_eq!(read.json(), json!("one"));
+    for file in files {
+        let saved = std::fs::read_to_string(server.vault.path().join(file)).unwrap();
+        assert_eq!(saved, "\u{feff}two", "{file}");
+    }
 }
 
 #[tokio::test]

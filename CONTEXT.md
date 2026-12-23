@@ -23,7 +23,7 @@ The one physical location of a note's file inside the vault. Every note has exac
 _Avoid_: Canonical position, original location, first clone
 
 **Clone**:
-A note that appears in more than one place in the tree: its home plus zero or more clone positions. A clone is not a copy: one identity, one file. Clone positions exist only in the tree overlay; a note declares them in its `parents` property, whose entries follow a rename or move as links do. Any note can be a parent, not only folders and folder notes.
+A note that appears in more than one place in the tree: its home plus zero or more clone positions. A clone is not a copy: one identity, one file. Clone positions exist only in the tree overlay; a note declares them in its `parents` property, whose entries follow a rename or move as links do. Any note can be a parent, not only folders and folder notes. A folder and its folder note are one parent, whichever of the two an entry names.
 _Avoid_: Symlink, copy, duplicate
 
 **Tree overlay**:

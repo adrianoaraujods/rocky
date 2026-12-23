@@ -14,4 +14,5 @@ As in Trilium, **any note can have children** in the tree, not only folders and 
 
 - Creating a child can move its parent's file. That's a real filesystem move, so external tools see it, and path-form links to `X.typ` (`rocky:/…/X.typ`) are rewritten like any other move.
 - An entry in `parents` follows a rename or move of the note or folder it names, in every note type, as links do: only the entry's own text changes, and one that cannot be updated is reported with the links. It is a place in the tree, not a link, so it is no backlink.
+- A folder and its folder note (ADR-0022) are one place in the tree, so `X`, `/X` and `/X/X.typ` in `parents` all name it. The folder note stands for it: what is under it shows under the folder and under every clone of the note. The path a note had before it became a folder note (`/X.typ`) keeps naming it, so giving a note its first real child changes no other note's `parents`. Its own `parents` that are relative paths are rewritten, as it moves one folder down; when one can't be, the child is refused and nothing moves.
 - Clone children under a plain note need no conversion, because they exist only in the tree overlay.
