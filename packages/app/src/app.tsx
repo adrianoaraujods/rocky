@@ -44,6 +44,7 @@ import { ImageTab } from "./image-tab.tsx"
 import { PdfTab } from "./pdf-tab.tsx"
 import { CommandDialog, type CommandDialogEntry } from "./command-dialog.tsx"
 import { openDependents } from "./dependents.ts"
+import { drawingPictures } from "./drawing-pictures.ts"
 import { TocPanel } from "./toc-panel.tsx"
 import {
   type LayoutAction,
@@ -324,6 +325,27 @@ export function App({
     webPages !== undefined &&
     pluginEnabled(settings?.enabledPlugins, WEB_PAGE_PLUGIN_ID) &&
     plugins.some((plugin) => plugin.id === WEB_PAGE_PLUGIN_ID)
+  // Obsidian keeps drawings in Markdown notes: the drawing plugin shows them.
+  const drawingPages = framePages.excalidraw
+  const drawingPicture = useMemo(
+    () => drawingPages && drawingPictures(drawingPages),
+    [drawingPages],
+  )
+  const drawingPlugin = pluginEnabled(settings?.enabledPlugins, "excalidraw")
+    ? plugins.find((plugin) => plugin.id === "excalidraw")
+    : undefined
+  const drawings = useMemo(
+    () =>
+      drawingPlugin && drawingPicture
+        ? {
+            plugin: drawingPlugin,
+            pageFiles: drawingPages,
+            picture: drawingPicture,
+            theme,
+          }
+        : undefined,
+    [drawingPlugin, drawingPicture, drawingPages, theme],
+  )
   const [layoutState, setLayoutState] = useState(() =>
     initialLayout(buildRegistry(plugins, undefined).tools),
   )
@@ -2237,6 +2259,7 @@ export function App({
             )?.view
         }
         tools={registry.tools}
+        drawings={drawings}
         tabDetails={sameNameDetails}
         focused={panel.id === layoutState.focusedPanelId}
         engine={engine}

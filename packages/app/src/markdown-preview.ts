@@ -28,6 +28,8 @@ import { render as renderMath } from "katex"
 import { parseWikiLink } from "remark-obsidian-md/syntax"
 
 import { markdownLanguage } from "./code-languages.ts"
+import { isDrawingNote } from "./drawing-note.ts"
+import type { DrawingPicture } from "./drawing-pictures.ts"
 import { imageMimeType } from "./image-tab.tsx"
 import { withLineFeeds } from "./lone-cr.ts"
 import { markdownBoxes } from "./markdown-boxes.ts"
@@ -54,6 +56,8 @@ export type MarkdownPreviewHost = {
   client: Pick<Client, "readFile" | "resolveLink">
   follow(target: string, chip: Element, beside: boolean, from: string): void
   openWeb(url: string, system: boolean): boolean
+  /** Draws the drawing in a note; none when nothing here shows drawings. */
+  drawing?(text: string, path: string): Promise<DrawingPicture> | undefined
   /** Opens the menu of a table's row or column. */
   openTableMenu?(request: TableMenuRequest): void
   /** More extensions for the editor of a table's cell. */
@@ -208,13 +212,24 @@ class VaultWidget extends WidgetType {
     if (!embed) return container
 
     let alive = true
-    let objectUrl: string | undefined
+    const objectUrls: string[] = []
     let nested: EditorView | undefined
     VaultWidget.disposers.set(container, () => {
       alive = false
       nested?.destroy()
-      if (objectUrl) URL.revokeObjectURL(objectUrl)
+      for (const url of objectUrls) URL.revokeObjectURL(url)
     })
+    const image = (data: BlobPart, type: string) => {
+      const img = doc.createElement("img")
+      const url = URL.createObjectURL(new Blob([data], { type }))
+      objectUrls.push(url)
+      img.src = url
+      img.alt = label
+      if (size?.[1]) img.width = Number(size[1])
+      if (size?.[2]) img.height = Number(size[2])
+      img.addEventListener("load", () => view.requestMeasure(), { once: true })
+      return img
+    }
     container.className = "rocky-markdown-embed"
     void resolution
       .then(async (result) => {
@@ -224,18 +239,7 @@ class VaultWidget extends WidgetType {
           const bytes = await host.client.readFile(result.path)
           if (!alive) return
           if (!bytes) throw new Error("The image is missing")
-          const img = doc.createElement("img")
-          objectUrl = URL.createObjectURL(
-            new Blob([new Uint8Array(bytes)], { type }),
-          )
-          img.src = objectUrl
-          img.alt = label
-          if (size?.[1]) img.width = Number(size[1])
-          if (size?.[2]) img.height = Number(size[2])
-          img.addEventListener("load", () => view.requestMeasure(), {
-            once: true,
-          })
-          chip.replaceChildren(img)
+          chip.replaceChildren(image(new Uint8Array(bytes), type))
           container.dataset.block = ""
         } else if (
           result.path.toLowerCase().endsWith(".md") &&
@@ -244,6 +248,18 @@ class VaultWidget extends WidgetType {
         ) {
           const text = await readVaultText(host.client, result.path)
           if (!alive) return
+          if (isDrawingNote(text)) {
+            // Without what draws it, its text says nothing: it is a link.
+            const picture = await host.drawing?.(text, result.path)
+            if (!alive || !picture) return
+            const light = image(picture.light, "image/svg+xml")
+            const dark = image(picture.dark, "image/svg+xml")
+            light.className = "rocky-drawing-light"
+            dark.className = "rocky-drawing-dark"
+            chip.replaceChildren(light, dark)
+            container.dataset.block = ""
+            return
+          }
           const body = doc.createElement("span")
           body.className = "rocky-embedded-note"
           container.append(body)

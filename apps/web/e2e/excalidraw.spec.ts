@@ -23,6 +23,72 @@ const EMPTY = JSON.stringify({
   files: {},
 })
 
+const RECTANGLE = {
+  id: "r1",
+  type: "rectangle",
+  x: 40,
+  y: 40,
+  width: 120,
+  height: 80,
+  angle: 0,
+  strokeColor: "#1e1e1e",
+  backgroundColor: "transparent",
+  fillStyle: "solid",
+  strokeWidth: 2,
+  strokeStyle: "solid",
+  roughness: 1,
+  opacity: 100,
+  groupIds: [],
+  frameId: null,
+  roundness: null,
+  seed: 1,
+  version: 1,
+  versionNonce: 1,
+  isDeleted: false,
+  boundElements: null,
+  updated: 1,
+  link: null,
+  locked: false,
+}
+
+/** A note of Obsidian's Excalidraw plugin, with its drawing not compressed. */
+const DRAWING_NOTE = `---
+
+excalidraw-plugin: parsed
+tags: [excalidraw]
+
+---
+# Excalidraw Data
+
+## Embedded Files
+${"a".repeat(40)}: $$x^2$$
+
+%%
+## Drawing
+\`\`\`json
+${JSON.stringify({
+  type: "excalidraw",
+  version: 2,
+  elements: [
+    RECTANGLE,
+    {
+      ...RECTANGLE,
+      id: "f1",
+      type: "image",
+      width: 40,
+      height: 40,
+      fileId: "a".repeat(40),
+      status: "pending",
+      scale: [1, 1],
+      crop: null,
+    },
+  ],
+  appState: { viewBackgroundColor: "#ffffff" },
+})}
+\`\`\`
+%%
+`
+
 /** A frame's page refused something its Content-Security-Policy does not allow. */
 function policyViolations(page: Page): string[] {
   const violations: string[] = []
@@ -132,35 +198,7 @@ test("an existing drawing is shown, and the New drawing command makes another in
     "Sketches/Plan.excalidraw": JSON.stringify({
       type: "excalidraw",
       version: 2,
-      elements: [
-        {
-          id: "r1",
-          type: "rectangle",
-          x: 40,
-          y: 40,
-          width: 120,
-          height: 80,
-          angle: 0,
-          strokeColor: "#1e1e1e",
-          backgroundColor: "transparent",
-          fillStyle: "solid",
-          strokeWidth: 2,
-          strokeStyle: "solid",
-          roughness: 1,
-          opacity: 100,
-          groupIds: [],
-          frameId: null,
-          roundness: null,
-          seed: 1,
-          version: 1,
-          versionNonce: 1,
-          isDeleted: false,
-          boundElements: null,
-          updated: 1,
-          link: null,
-          locked: false,
-        },
-      ],
+      elements: [RECTANGLE],
       appState: {},
       files: {},
     }),
@@ -208,4 +246,75 @@ test("the plugin is off until the vault turns it on", async ({ page }) => {
   await page.keyboard.press("Control+p")
   await expect(page.getByRole("button", { name: /Quick open/ })).toBeVisible()
   await expect(page.getByRole("button", { name: /New drawing/ })).toHaveCount(0)
+})
+
+test("a drawing Obsidian keeps in a note is shown, there and where it is embedded, and never written", async ({
+  page,
+}) => {
+  const violations = policyViolations(page)
+  const uses = "Before\n\n![[Sketch]]\n\n![[Sketch|50]]\n"
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    ".rocky/settings.json": JSON.stringify({
+      enabledPlugins: ["image", "code", "markdown", "excalidraw"],
+    }),
+    "Sketch.md": DRAWING_NOTE,
+    "Uses.md": uses,
+  })
+  await openBrowserVault(page)
+  await sidebar(page).getByRole("button", { name: "Uses", exact: true }).click()
+  const pictures = page.locator(".rocky-markdown-embed img:visible")
+  await expect(pictures).toHaveCount(2)
+  // The rectangle and the space around it, and as wide as the note says.
+  await expect(pictures.first()).toHaveJSProperty("complete", true)
+  await expect
+    .poll(() =>
+      pictures.evaluateAll((all) =>
+        all.map((one) => Math.round(one.getBoundingClientRect().width)),
+      ),
+    )
+    .toEqual([136, 50])
+
+  await pictures.first().click()
+  await expect(page.getByRole("tab", { name: "Sketch.md" })).toBeVisible()
+  const canvas = frameOf(page).locator("canvas.interactive")
+  await expect(canvas).toBeVisible()
+  // A viewer has no tools, and a drag moves the page.
+  await expect(frameOf(page).getByTitle(/Rectangle/)).toHaveCount(0)
+  await drawRectangle(page)
+  await page.keyboard.press("Control+a")
+  await page.keyboard.press("Delete")
+
+  await page.getByRole("button", { name: "Source", exact: true }).click()
+  await expect(page.locator(".cm-content:visible")).toContainText(
+    "excalidraw-plugin: parsed",
+  )
+  await expect(canvas).toHaveCount(0)
+  await page.getByRole("button", { name: "Live preview" }).click()
+  await expect(canvas).toBeVisible()
+
+  await page.getByRole("button", { name: "Close Sketch.md" }).click()
+  expect(await readBrowserVault(page, "Sketch.md")).toBe(DRAWING_NOTE)
+  expect(await readBrowserVault(page, "Uses.md")).toBe(uses)
+  expect(violations).toEqual([])
+})
+
+test("with the plugin off, a drawing in a note is its text, and a link where it is embedded", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    ".rocky/settings.json": JSON.stringify({ enabledPlugins: ["markdown"] }),
+    "Sketch.md": DRAWING_NOTE,
+    "Uses.md": "![[Sketch]]\n",
+  })
+  await openBrowserVault(page)
+  await sidebar(page).getByRole("button", { name: "Uses", exact: true }).click()
+  const embed = page.locator(".rocky-markdown-embed")
+  await expect(embed).toHaveText("Sketch")
+  await embed.getByRole("link").click()
+  await expect(page.locator(".cm-content:visible")).toContainText(
+    "Excalidraw Data",
+  )
+  await expect(page.locator("iframe")).toHaveCount(0)
 })

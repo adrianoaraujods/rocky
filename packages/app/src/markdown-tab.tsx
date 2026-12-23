@@ -14,6 +14,8 @@ import {
 } from "react"
 
 import { CodeTab } from "./code-tab.tsx"
+import { drawingFile, isDrawingNote } from "./drawing-note.ts"
+import { type Drawings, DrawingView } from "./drawing-view.tsx"
 import type { OpenedPluginFile } from "./layout.ts"
 import {
   frontmatterPanel,
@@ -58,6 +60,8 @@ export type MarkdownTabProps = {
   /** The link picker's keys (Ctrl+K), when the app has a picker. */
   linkPicker?: LinkPickerController
   doubleBracket?: boolean
+  /** Shows the notes that are drawings, and draws them in other notes. */
+  drawings?: Drawings
   /** Reports the editor's view as it takes focus, and `null` as it goes. */
   onView?: (view: EditorView | null, path: string) => void
 }
@@ -76,6 +80,7 @@ export function MarkdownTab({
   onSaved,
   linkPicker,
   doubleBracket,
+  drawings,
   onView,
 }: MarkdownTabProps) {
   const view = useRef<EditorView | null>(null)
@@ -86,10 +91,13 @@ export function MarkdownTab({
   const scroller = useRef<HTMLDivElement>(null)
   const [mode, setMode] = useState<MarkdownMode>("live")
   const sourceRef = useRef(false)
-  const actions = useRef({ onFollowLink, onOpenWebLink })
+  const actions = useRef({ onFollowLink, onOpenWebLink, drawings })
   useEffect(() => {
-    actions.current = { onFollowLink, onOpenWebLink }
-  }, [onFollowLink, onOpenWebLink])
+    actions.current = { onFollowLink, onOpenWebLink, drawings }
+  }, [onFollowLink, onOpenWebLink, drawings])
+  // The note's text while it is a drawing.
+  const [drawing, setDrawing] = useState<string>()
+  const covered = drawings && mode === "live" ? drawing : undefined
   const [tableMenu, setTableMenu] = useState<TableMenuRequest>()
   // Read as a table's cell opens.
   const cellLinks = useRef({ linkPicker, doubleBracket })
@@ -104,6 +112,13 @@ export function MarkdownTab({
           follow: (...args) => actions.current.onFollowLink(...args),
           openWeb: (...args) =>
             actions.current.onOpenWebLink?.(...args) ?? false,
+          drawing: (text, path) => {
+            const shown = actions.current.drawings
+            return (
+              shown &&
+              drawingFile(text, path, client, document).then(shown.picture)
+            )
+          },
           openTableMenu: setTableMenu,
           cellExtensions: () => cellLinks.current.linkPicker?.extensions ?? [],
           onCellOpen: (cell) => {
@@ -235,6 +250,12 @@ export function MarkdownTab({
     const path = file.path
     return () => onViewRef.current?.(null, path)
   }, [file.path])
+  // Commands write in the text only while it shows.
+  const hidden = covered !== undefined
+  useEffect(() => {
+    if (hidden) onViewRef.current?.(null, file.path)
+    else if (view.current) onViewRef.current?.(view.current, file.path)
+  }, [hidden, file.path])
 
   const extensions = useMemo(
     () => [
@@ -252,9 +273,12 @@ export function MarkdownTab({
   const onText = useCallback(
     (text: string) => {
       refresh(text)
+      const isDrawing = isDrawingNote(text)
+      setDrawing(isDrawing ? text : undefined)
       // The editor may have opened after the setting was last applied.
       linkPicker?.setDoubleBracket(view.current, doubleBracket ?? false)
-      if (view.current) onViewRef.current?.(view.current, file.path)
+      const shown = isDrawing && actions.current.drawings && !sourceRef.current
+      if (view.current && !shown) onViewRef.current?.(view.current, file.path)
     },
     [refresh, file.path, linkPicker, doubleBracket],
   )
@@ -266,11 +290,13 @@ export function MarkdownTab({
         scrollerRef={scroller}
         controls={
           <>
-            <ToolbarButton
-              label="Insert table"
-              icon={TableIcon}
-              onClick={() => view.current && insertTable(view.current)}
-            />
+            {covered === undefined && (
+              <ToolbarButton
+                label="Insert table"
+                icon={TableIcon}
+                onClick={() => view.current && insertTable(view.current)}
+              />
+            )}
             <ViewModeSwitch mode={mode} modes={MODES} onChange={changeMode} />
           </>
         }
@@ -282,6 +308,17 @@ export function MarkdownTab({
               readOnly={false}
               writeError={writeError}
               onChange={write}
+            />
+          )
+        }
+        cover={
+          drawings &&
+          covered !== undefined && (
+            <DrawingView
+              drawings={drawings}
+              client={client}
+              path={file.path}
+              text={covered}
             />
           )
         }

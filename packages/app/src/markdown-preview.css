@@ -211,6 +211,16 @@
   object-fit: contain;
 }
 
+/* A drawing inverts on a dark page as Excalidraw inverts its own. */
+.rocky-drawing-dark {
+  filter: invert(93%) hue-rotate(180deg);
+}
+
+.dark .rocky-drawing-light,
+:not(.dark, .dark *) > .rocky-drawing-dark {
+  display: none;
+}
+
 .rocky-embedded-note {
   display: block;
   border-inline-start: 2px solid var(--border);

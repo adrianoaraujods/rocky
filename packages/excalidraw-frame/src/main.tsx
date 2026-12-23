@@ -1,5 +1,6 @@
 import { Excalidraw, serializeAsJSON } from "@excalidraw/excalidraw"
 import "@excalidraw/excalidraw/index.css"
+import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types"
 import {
   StrictMode,
   useEffect,
@@ -10,6 +11,7 @@ import {
 import { createRoot } from "react-dom/client"
 
 import { createSaver, parseDrawing, type SceneData } from "./drawing.ts"
+import { servePictures } from "./export.ts"
 import { announceFlushable, handleFlushMessage } from "./flush-message.ts"
 import "./frame.css"
 
@@ -19,19 +21,36 @@ const SAVE_DELAY_MS = 400
 type Opened =
   | { status: "loading" }
   | { status: "error"; message: string }
-  | { status: "ready"; path: string; scene: SceneData | undefined }
+  | {
+      status: "ready"
+      path: string
+      scene: SceneData | undefined
+      readOnly: boolean
+    }
 
 function describe(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause)
 }
 
+/** Zooms out until the whole drawing is in view, once it is there. */
+function showAll(api: ExcalidrawImperativeAPI) {
+  const stop = api.onChange((elements) => {
+    if (elements.length === 0) return
+    stop()
+    api.scrollToContent(elements, { fitToContent: true, animate: false })
+  })
+}
+
 function Drawing({
   path,
   scene,
+  readOnly,
   theme,
 }: {
   path: string
   scene: SceneData | undefined
+  /** The drawing is only looked at, and never saved. */
+  readOnly: boolean
   theme: RockyTheme
 }) {
   const [saveError, setSaveError] = useState<string>()
@@ -81,8 +100,15 @@ function Drawing({
         // oxlint-disable-next-line typescript/no-explicit-any
         initialData={initialData as any}
         theme={theme}
-        onChange={(elements, appState, files) =>
-          saver.change(serializeAsJSON(elements, appState, files, "local"))
+        viewModeEnabled={readOnly || undefined}
+        excalidrawAPI={readOnly ? showAll : undefined}
+        onChange={
+          readOnly
+            ? undefined
+            : (elements, appState, files) =>
+                saver.change(
+                  serializeAsJSON(elements, appState, files, "local"),
+                )
         }
         UIOptions={{
           canvasActions: {
@@ -107,6 +133,10 @@ function App() {
   useEffect(() => {
     window.rocky.on("init", ({ context, theme: initial }) => {
       setTheme(initial)
+      if (context.kind === "export") {
+        servePictures(window.parent)
+        return
+      }
       if (context.kind !== "file") {
         setOpened({
           status: "error",
@@ -121,6 +151,7 @@ function App() {
               status: "ready",
               path: context.path,
               scene: parseDrawing(text),
+              readOnly: context.readOnly === true,
             })
           } catch (cause) {
             setOpened({ status: "error", message: describe(cause) })
@@ -140,7 +171,14 @@ function App() {
       </p>
     )
   }
-  return <Drawing path={opened.path} scene={opened.scene} theme={theme} />
+  return (
+    <Drawing
+      path={opened.path}
+      scene={opened.scene}
+      readOnly={opened.readOnly}
+      theme={theme}
+    />
+  )
 }
 
 const root = document.getElementById("root")
