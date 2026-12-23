@@ -209,11 +209,15 @@ impl Properties {
             )));
         }
         let newline = if yaml.ends_with('\n') { "" } else { "\n" };
-        Ok(format!(
-            "{}\n{yaml}{newline}{}\n{body}",
-            format.open(),
-            format.close()
-        ))
+        let mut written = format!("{}\n{yaml}{newline}{}\n", format.open(), format.close());
+        // The header ends its lines as the note's first line does.
+        if text
+            .split_once('\n')
+            .is_some_and(|(first, _)| first.ends_with('\r'))
+        {
+            written = written.replace('\n', "\r\n");
+        }
+        Ok(written + body)
     }
 }
 

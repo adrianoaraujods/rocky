@@ -331,6 +331,33 @@ test("a new table comes from the toolbar, the command palette and a typed header
   await saved(page).toContain("| Third |  |\n| --- | --- |\n|  |  |")
 })
 
+test("tables keep clear of the hidden frontmatter", async ({ page }) => {
+  const editor = await openNote(
+    page,
+    "---\ntitle: T\n---\n| a |\n|---|\n| 1 |\n",
+    { "Bare.md": "---\ntitle: B\n---" },
+  )
+  await editor.getByRole("table").getByText("a", { exact: true }).click()
+  await page.keyboard.press("ArrowUp")
+  await page.keyboard.type("Above")
+  await saved(page).toBe("---\ntitle: T\n---\nAbove\n| a |\n|---|\n| 1 |\n")
+
+  await sidebar(page).getByRole("button", { name: "Bare", exact: true }).click()
+  await page
+    .getByRole("button", { name: "Insert table" })
+    .filter({ visible: true })
+    .click()
+  await expect(
+    page.getByRole("textbox", { name: "Header of column 1" }),
+  ).toBeFocused()
+  await page.keyboard.type("x")
+  await expect
+    .poll(() => readBrowserVault(page, "Bare.md"))
+    .toMatch(
+      /^---\ntitle: B\n---\n+\| x \| {2}\|\n\| --- \| --- \|\n\| {2}\| {2}\|$/,
+    )
+})
+
 test("Ctrl+K in a cell links to a note, with the pipe of its alias escaped", async ({
   page,
 }) => {

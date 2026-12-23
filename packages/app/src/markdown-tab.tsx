@@ -16,6 +16,12 @@ import {
 import { CodeTab } from "./code-tab.tsx"
 import type { OpenedPluginFile } from "./layout.ts"
 import {
+  frontmatterPanel,
+  hideFrontmatter,
+  panelShows,
+  setFrontmatterInPanel,
+} from "./markdown-frontmatter.ts"
+import {
   type MarkdownPreviewHost,
   markdownPreview,
   parseMarkdownPreview,
@@ -58,7 +64,7 @@ export type MarkdownTabProps = {
 
 /**
  * A Markdown note (ADR-0031): source and live preview share the same editor
- * document, with frontmatter also shown in the properties panel.
+ * document. Live preview shows the frontmatter only in the properties panel.
  */
 export function MarkdownTab({
   client,
@@ -91,7 +97,7 @@ export function MarkdownTab({
     cellLinks.current = { linkPicker, doubleBracket }
   }, [linkPicker, doubleBracket])
   const buildPreview = useCallback(
-    () =>
+    () => [
       markdownPreview(
         {
           client,
@@ -108,6 +114,8 @@ export function MarkdownTab({
         },
         [file.path],
       ),
+      hideFrontmatter,
+    ],
     [client, file.path],
   )
 
@@ -152,6 +160,8 @@ export function MarkdownTab({
   )
 
   const [read, setRead] = useState<NoteProperties>()
+  // Frontmatter of only comments is left to the text: the panel would drop it.
+  const [readable, setReadable] = useState(false)
   const [writeError, setWriteError] = useState<string>()
   const latestRead = useRef(0)
   const latestWrite = useRef(0)
@@ -161,10 +171,16 @@ export function MarkdownTab({
       const request = ++latestRead.current
       client.readProperties(text, true).then(
         (result) => {
-          if (request === latestRead.current) setRead(result)
+          if (request !== latestRead.current) return
+          const inPanel = panelShows(result, text)
+          setRead(result)
+          setReadable(inPanel)
+          if (view.current) setFrontmatterInPanel(view.current, inPanel)
         },
         (cause: unknown) => {
-          if (request === latestRead.current) setWriteError(String(cause))
+          if (request !== latestRead.current) return
+          setWriteError(String(cause))
+          if (view.current) setFrontmatterInPanel(view.current, false)
         },
       )
     },
@@ -258,7 +274,7 @@ export function MarkdownTab({
         }
         header={
           read &&
-          (read.properties.length > 0 || read.error || writeError) && (
+          ((read.header && readable) || read.error || writeError) && (
             <PropertiesPanel
               read={read}
               readOnly={false}
@@ -278,6 +294,7 @@ export function MarkdownTab({
         extensions={extensions}
         documentExtensions={(text) => [
           obsidianMd(text, { parser: parseMarkdownPreview }),
+          frontmatterPanel,
           preview.current.of(sourceRef.current ? [] : buildPreview()),
         ]}
       />

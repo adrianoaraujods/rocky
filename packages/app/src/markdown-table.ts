@@ -101,7 +101,12 @@ const tableHost = Facet.define<TableHost, TableHost | undefined>({
 /** Marks the table's own edits, which already know where the cursor goes. */
 const ownEdit = Annotation.define<boolean>()
 /** A table was just written at this place: show it without a new parse. */
-const tableWritten = StateEffect.define<{ from: number; to: number }>()
+const tableWritten = StateEffect.define<{ from: number; to: number }>({
+  map: ({ from, to }, changes) => ({
+    from: changes.mapPos(from, 1),
+    to: changes.mapPos(to, 1),
+  }),
+})
 const editorFocus = StateEffect.define<boolean>()
 
 type TableEntry = {
@@ -1029,6 +1034,7 @@ class TableView {
     const { doc } = view.state
     const lineBreak = this.model.source.includes("\r\n") ? "\r\n" : "\n"
     const before = doc.lineAt(entry.from).from
+    const first = before <= frontmatterLength(doc.toString())
     if (direction > 0)
       view.dispatch({
         // The last line of the note has no line after it yet.
@@ -1046,8 +1052,9 @@ class TableView {
       })
     else
       view.dispatch({
-        changes: before === 0 ? { from: 0, insert: lineBreak } : undefined,
-        selection: { anchor: Math.max(before - 1, 0) },
+        // Nothing to write on above it: the note starts here.
+        changes: first ? { from: before, insert: lineBreak } : undefined,
+        selection: { anchor: first ? before : before - 1 },
         scrollIntoView: true,
       })
     view.focus()
@@ -1791,7 +1798,9 @@ export function insertTable(view: EditorView) {
     ? text(line.number - 1) && line.from > top
       ? lineBreak
       : ""
-    : lineBreak + lineBreak
+    : top === doc.length // The note is all frontmatter.
+      ? lineBreak
+      : lineBreak + lineBreak
   const after = text(line.number + 1) ? lineBreak : ""
   const table = emptyTable(2, lineBreak)
   const from = at + before.length

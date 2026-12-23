@@ -54,7 +54,7 @@ import {
 import { useAutosave } from "./use-autosave.ts"
 
 /** Marks a replacement of the text that did not come from the user. */
-const external = Annotation.define<boolean>()
+export const external = Annotation.define<boolean>()
 
 const editorTheme = EditorView.theme({
   "&": {
