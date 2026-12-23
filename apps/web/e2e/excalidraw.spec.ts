@@ -174,6 +174,10 @@ test("an existing drawing is shown, and the New drawing command makes another in
 
   await page.keyboard.press("Control+p")
   await page.getByRole("button", { name: /New drawing/ }).click()
+  // Left empty, the field takes the free name it suggests.
+  await sidebar(page)
+    .getByRole("textbox", { name: "Drawing name" })
+    .press("Enter")
 
   await expect(
     page.getByRole("tab", { name: "Untitled.excalidraw" }),

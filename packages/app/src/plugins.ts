@@ -41,6 +41,12 @@ export type PluginDocumentType = {
   note: boolean
   /** The built-in view this declarative contribution reuses. */
   view: string
+  /**
+   * Present when the user can make new files of this type, with its first
+   * extension: what they hold, and the name of a built-in icon. Note types
+   * don't take it: they can always be made, and start empty.
+   */
+  create?: { text: string; icon?: string }
 }
 
 /** The window edges a tool's permanent instance can start on (ADR-0028). */
@@ -151,7 +157,14 @@ const CONTRIBUTION_KEYS = new Set([
   "keybindings",
   "settings",
 ])
-const DOCUMENT_TYPE_KEYS = new Set(["id", "name", "extensions", "note", "view"])
+const DOCUMENT_TYPE_KEYS = new Set([
+  "id",
+  "name",
+  "extensions",
+  "note",
+  "view",
+  "create",
+])
 const EDGES: readonly PluginEdge[] = ["left", "right", "top", "bottom"]
 const TOOL_KEYS = new Set([
   "id",
@@ -332,12 +345,34 @@ export function validatePluginManifest(
       problem(source, `${path}.note`, "must be a boolean")
     }
     const view = string(documentType.view, source, `${path}.view`)
+    let create: PluginDocumentType["create"]
+    if (documentType.create !== undefined) {
+      if (documentType.note) {
+        problem(source, `${path}.create`, "is not for notes, which start empty")
+      }
+      const { text, icon } = object(
+        documentType.create,
+        source,
+        `${path}.create`,
+        new Set(["text", "icon"]),
+      )
+      if (typeof text !== "string") {
+        problem(source, `${path}.create.text`, "must be a string")
+      }
+      create = {
+        text,
+        ...(icon !== undefined
+          ? { icon: string(icon, source, `${path}.create.icon`) }
+          : {}),
+      }
+    }
     return {
       id: documentId,
       name: documentName,
       extensions,
       note: documentType.note,
       view,
+      ...(create ? { create } : {}),
     }
   })
   const tools = optionalArray(contributes.tools, source, "tools")?.map(

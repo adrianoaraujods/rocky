@@ -125,6 +125,10 @@ test("the New spreadsheet command makes a workbook in the folder of the open fil
   await page.getByRole("tab", { name: "Data.csv", exact: true }).focus()
   await page.keyboard.press("Control+p")
   await page.getByRole("button", { name: /New spreadsheet/ }).click()
+  // Left empty, the field takes the free name it suggests.
+  await sidebar(page)
+    .getByRole("textbox", { name: "Spreadsheet name" })
+    .press("Enter")
 
   await expect(page.getByRole("tab", { name: "Untitled.xlsx" })).toBeVisible()
   await expect

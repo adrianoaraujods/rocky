@@ -14,7 +14,11 @@
         "name": "Drawing",
         "extensions": [".excalidraw"],
         "note": false,
-        "view": "frame"
+        "view": "frame",
+        "create": {
+          "icon": "shapes",
+          "text": "{\n  \"type\": \"excalidraw\",\n  \"version\": 2,\n  \"source\": \"rocky\",\n  \"elements\": [],\n  \"appState\": {},\n  \"files\": {}\n}\n"
+        }
       }
     ],
     "tools": [],
@@ -24,7 +28,7 @@
         "title": "New drawing",
         "runs": "new-drawing",
         "keywords": ["excalidraw", "sketch", "diagram", "whiteboard"],
-        "description": "Creates an Excalidraw drawing in the folder of the open file, or the vault's root, and opens it."
+        "description": "Names a new Excalidraw drawing in the file tree, in the selected folder or the open file's, and opens it."
       }
     ],
     "keybindings": [],

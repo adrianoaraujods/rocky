@@ -44,10 +44,11 @@ test("a vault opened for the first time offers profiles; developing with agents 
   expect(JSON.parse(written).enabledPlugins).toContain("markdown")
   expect(written.toLowerCase()).not.toContain("profile")
 
-  // New note now makes a Markdown note.
+  // The first thing New file offers is now a Markdown note.
   const tree = sidebar(page)
-  await tree.getByRole("button", { name: "New note", exact: true }).click()
-  await tree.getByLabel("Note name").fill("Agent notes")
+  await tree.getByRole("button", { name: "New file" }).click()
+  await page.getByRole("menuitem").first().click()
+  await tree.getByLabel("Markdown note name").fill("Agent notes")
   await page.keyboard.press("Enter")
   await expect.poll(() => readBrowserVault(page, "Agent notes.md")).toBe("")
 

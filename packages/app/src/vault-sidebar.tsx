@@ -12,9 +12,7 @@ import {
   ArrowLeftRightIcon,
   ChevronsDownUpIcon,
   ChevronsUpDownIcon,
-  FileTypeIcon,
   FolderPlusIcon,
-  SquarePenIcon,
   TriangleAlertIcon,
 } from "lucide-react"
 import { type ReactNode, type RefObject } from "react"
@@ -28,14 +26,17 @@ import {
   type PluginPlatform,
   pluginEnabled,
 } from "./plugins.ts"
+import { NewFileButton, placeOf } from "./new-file-menu.tsx"
+import { newFileTypes } from "./new-files.ts"
 import { ProfilePicker } from "./profile-picker.tsx"
 import type { InstalledPlugin } from "./third-party-plugins.ts"
 import { treeRows } from "./tree-rows.ts"
 import { TreeView } from "./tree-view.tsx"
 import { TrashView } from "./trash-view.tsx"
 import {
-  creatableNoteTypes,
   displayNameOf,
+  folderAt,
+  newDraft,
   noteName,
   useVaultSidebar,
 } from "./use-vault-sidebar.ts"
@@ -49,9 +50,11 @@ export type OpenedNote = { path: string; name: string; text: string }
 /** What the sidebar can be asked to do from outside, such as by the
  * empty main zone's shortcuts. */
 export type SidebarActions = {
-  /** Opens the new note's name field in the tree: for the note type with id
-   * `documentType`, or the vault's default (issue #98). */
-  newNote: (documentType?: string) => void
+  /** Opens the name field in the tree of a new note of the vault's default
+   * type (issue #98). */
+  newNote: () => void
+  /** The same, of the file type with this key (see `NewFileType`). */
+  newFile: (key: string) => void
   /** Opens the new folder's name field in the tree. */
   newFolder: () => void
   /** Reads the tree again, after a file was made outside it. */
@@ -136,6 +139,8 @@ export type VaultSidebarProps = {
   /** The open vault's settings were read or changed (the `[[` picker habit
    * and link targets reach the editor through them). */
   onSettingsChanged?: (settings: WorkspaceSettings) => void
+  /** The open vault's settings, when someone else keeps them up to date. */
+  settings?: WorkspaceSettings
   /** The plugins that can run here; the built-in ones by default. */
   plugins?: readonly PluginManifest[]
   /**
@@ -149,16 +154,6 @@ export type VaultSidebarProps = {
   platform?: PluginPlatform
   /** The app's window, for its settings; only on the desktop. */
   appWindow?: AppWindow
-}
-
-function folderAt(tree: TreeNode, path: string): TreeNode | undefined {
-  if (!path) return tree
-  if (tree.path === path && tree.kind === "folder") return tree
-  for (const child of tree.children) {
-    const found = folderAt(child, path)
-    if (found) return found
-  }
-  return undefined
 }
 
 /** The open vault's folder tree, or a way to open a vault. */
@@ -179,6 +174,8 @@ export function VaultSidebar(props: VaultSidebarProps) {
     setError,
     draft,
     setDraft,
+    newIn,
+    setSelected,
     showTrash,
     setShowTrash,
     showSettings,
@@ -207,7 +204,7 @@ export function VaultSidebar(props: VaultSidebarProps) {
     submit,
   } = useVaultSidebar(props)
 
-  const noteTypes = creatableNoteTypes(plugins, settings?.enabledPlugins)
+  const fileTypes = newFileTypes(plugins, settings)
   const contributedType = (node: TreeNode) => {
     return documentTypeAt(plugins, node.path, (id) =>
       pluginEnabled(settings?.enabledPlugins, id),
@@ -252,30 +249,17 @@ export function VaultSidebar(props: VaultSidebarProps) {
               {vaultName(vault.ref)}
             </h2>
             <div className="text-muted-foreground flex shrink-0">
-              <ActionButton
-                label="New note"
-                onClick={() => setDraft({ action: "note", folder: root })}
-              >
-                <SquarePenIcon />
-              </ActionButton>
-              {noteTypes.map((type) => (
-                <ActionButton
-                  key={type.id}
-                  label={`New ${type.name}`}
-                  onClick={() =>
-                    setDraft({
-                      action: "note",
-                      folder: root,
-                      documentType: type,
-                    })
-                  }
-                >
-                  <FileTypeIcon />
-                </ActionButton>
-              ))}
+              <NewFileButton
+                folder={newIn}
+                types={fileTypes}
+                onPick={(type, opener) =>
+                  setDraft({ ...newDraft(type, newIn), opener })
+                }
+              />
               <ActionButton
                 label="New folder"
-                onClick={() => setDraft({ action: "folder", folder: root })}
+                title={`New folder ${placeOf(newIn)}`}
+                onClick={() => setDraft(newDraft("folder", newIn))}
               >
                 <FolderPlusIcon />
               </ActionButton>
@@ -390,7 +374,8 @@ export function VaultSidebar(props: VaultSidebarProps) {
               rows={rows}
               root={root}
               onToggle={toggleRow}
-              noteTypes={noteTypes}
+              fileTypes={fileTypes}
+              onSelectFolder={setSelected}
               activePath={props.activePath}
               target={target}
               draft={draft}
@@ -488,11 +473,14 @@ function TreeMessage({
 
 function ActionButton({
   label,
+  title = label,
   disabled,
   onClick,
   children,
 }: {
   label: string
+  /** Its tooltip, which also describes it when it says more than `label`. */
+  title?: string
   disabled?: boolean
   onClick: () => void
   children: ReactNode
@@ -501,8 +489,9 @@ function ActionButton({
     <Button
       variant="ghost"
       size="icon-sm"
+      className="pointer-coarse:size-9"
       aria-label={label}
-      title={label}
+      title={title}
       disabled={disabled}
       onClick={onClick}
     >

@@ -2,8 +2,10 @@ import type { Page } from "@playwright/test"
 
 import {
   expandTree,
+  newFile,
   openBrowserVault,
   readBrowserVault,
+  rowAction,
   seedBrowserVault,
   sidebar,
 } from "./browser-vault.ts"
@@ -37,8 +39,8 @@ test("create notes and folders, and rename them, within the note-name rules", as
   ).toBeVisible()
 
   // A note created in a folder is a new, empty file there, opened right away.
-  await tree.getByRole("button", { name: "New note in Projects" }).click()
-  await enterName(page, "Note name", "Roadmap")
+  await rowAction(page, "Projects", "Typst note")
+  await enterName(page, "Typst note name", "Roadmap")
   await expect(
     tree.getByRole("button", { name: "Roadmap", exact: true }),
   ).toBeVisible()
@@ -48,9 +50,10 @@ test("create notes and folders, and rename them, within the note-name rules", as
   expect(await readBrowserVault(page, "Projects/Roadmap.typ")).toBe("")
 
   // Folders, at the root and inside other folders.
+  await tree.getByRole("treeitem", { name: "Ideas", exact: true }).click()
   await tree.getByRole("button", { name: "New folder", exact: true }).click()
   await enterName(page, "Folder name", "Archive")
-  await tree.getByRole("button", { name: "New folder in Archive" }).click()
+  await rowAction(page, "Archive", "Folder")
   await enterName(page, "Folder name", "2025")
   await expect(tree.getByText("2025", { exact: true })).toBeVisible()
 
@@ -68,12 +71,12 @@ test("create notes and folders, and rename them, within the note-name rules", as
   ).toBeVisible()
   expect(await readBrowserVault(page, "Ideas.typ")).toBe("= Ideas\n")
 
-  await tree.getByRole("button", { name: "New note", exact: true }).click()
-  await enterName(page, "Note name", "A#B")
+  await newFile(page, "Typst note")
+  await enterName(page, "Typst note name", "A#B")
   await expect(tree.getByRole("alert")).toContainText(
     `"#" separates a heading in a link`,
   )
-  await tree.getByRole("textbox", { name: "Note name" }).press("Escape")
+  await tree.getByRole("textbox", { name: "Typst note name" }).press("Escape")
   await expect(
     tree.getByRole("button", { name: "A#B", exact: true }),
   ).toHaveCount(0)
@@ -209,7 +212,7 @@ test("showing a row's actions moves nothing, and a cut name is readable", async 
   expect(after.name?.x).toBe(before.name?.x)
   // The name gives way to the buttons instead of running under them.
   const actions = await tree
-    .getByRole("button", { name: `New note in ${long}` })
+    .getByRole("button", { name: `Rename ${long}` })
     .boundingBox()
   if (!after.name || !actions || !button) throw new Error("No boxes")
   expect(after.name.x + after.name.width).toBeLessThanOrEqual(actions.x)
@@ -225,14 +228,12 @@ test("a new note is ready to be written in, Typst or Markdown", async ({
     ".rocky/settings.json": JSON.stringify({ enabledPlugins: ["markdown"] }),
   })
   await openBrowserVault(page)
-  for (const [button, name, file] of [
-    ["New Typst note", "Fresh", "Fresh.typ"],
-    ["New Markdown note", "Plain", "Plain.md"],
+  for (const [type, name, file] of [
+    ["Typst note", "Fresh", "Fresh.typ"],
+    ["Markdown note", "Plain", "Plain.md"],
   ]) {
-    await sidebar(page)
-      .getByRole("button", { name: button, exact: true })
-      .click()
-    await enterName(page, "Note name", name)
+    await newFile(page, type)
+    await enterName(page, `${type} name`, name)
     await expect(page.locator(".cm-content:focus")).toBeVisible({
       timeout: 60_000,
     })

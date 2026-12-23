@@ -1,6 +1,6 @@
 import { Menu as MenuPrimitive } from "@base-ui/react/menu"
 import { CheckIcon } from "lucide-react"
-import type { ReactNode } from "react"
+import type { ReactElement, ReactNode } from "react"
 
 import { cn } from "cn"
 import { Kbd } from "./kbd.tsx"
@@ -16,6 +16,19 @@ export type ContextMenuProps = {
   finalFocus?: MenuPrimitive.Popup.Props["finalFocus"]
   children: ReactNode
 }
+
+export type DropdownMenuProps = {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  /** The button that opens it, whose name is the menu's; it must take a ref. */
+  trigger: ReactElement
+  /** Where the focus goes when it closes; the button by default. */
+  finalFocus?: MenuPrimitive.Popup.Props["finalFocus"]
+  children: ReactNode
+}
+
+const POPUP =
+  "bg-popover text-popover-foreground max-h-(--available-height) max-w-(--available-width) min-w-48 overflow-y-auto rounded-md border p-1 shadow-md outline-none"
 
 function pointAnchor({ x, y }: { x: number; y: number }) {
   return { getBoundingClientRect: () => new DOMRect(x, y, 0, 0) }
@@ -50,7 +63,7 @@ export function ContextMenu({
             aria-label={label}
             finalFocus={finalFocus}
             data-slot="context-menu"
-            className="bg-popover text-popover-foreground max-h-(--available-height) min-w-48 overflow-y-auto overscroll-contain rounded-md border p-1 shadow-md outline-none"
+            className={POPUP}
           >
             {children}
           </MenuPrimitive.Popup>
@@ -60,18 +73,68 @@ export function ContextMenu({
   )
 }
 
-/** A line between groups of actions. */
+/** A button's menu, with the same items as a `ContextMenu`. */
+export function DropdownMenu({
+  open,
+  onOpenChange,
+  trigger,
+  finalFocus,
+  children,
+}: DropdownMenuProps) {
+  return (
+    <MenuPrimitive.Root open={open} onOpenChange={onOpenChange}>
+      <MenuPrimitive.Trigger render={trigger} />
+      <MenuPrimitive.Portal>
+        <MenuPrimitive.Positioner
+          align="start"
+          sideOffset={2}
+          collisionPadding={8}
+          className="z-50 outline-none"
+        >
+          <MenuPrimitive.Popup
+            finalFocus={finalFocus}
+            data-slot="dropdown-menu"
+            className={POPUP}
+          >
+            {children}
+          </MenuPrimitive.Popup>
+        </MenuPrimitive.Positioner>
+      </MenuPrimitive.Portal>
+    </MenuPrimitive.Root>
+  )
+}
+
+/** Items that belong together, under a label that names them. */
+export function ContextMenuGroup({
+  label,
+  children,
+}: {
+  label: string
+  children: ReactNode
+}) {
+  return (
+    <MenuPrimitive.Group>
+      <MenuPrimitive.GroupLabel className="text-muted-foreground max-w-64 truncate px-2 py-1 text-xs">
+        {label}
+      </MenuPrimitive.GroupLabel>
+      {children}
+    </MenuPrimitive.Group>
+  )
+}
+
 export function ContextMenuSeparator() {
   return <MenuPrimitive.Separator className="bg-border -mx-1 my-1 h-px" />
 }
 
 export function ContextMenuItem({
   className,
+  icon,
   shortcut,
   checked,
   children,
   ...props
 }: MenuPrimitive.Item.Props & {
+  icon?: ReactNode
   /** The keys that do the same, as shown to the user. */
   shortcut?: string
   /** For one choice of several: whether it is the one in effect. */
@@ -85,18 +148,19 @@ export function ContextMenuItem({
         "aria-checked": checked,
       })}
       className={cn(
-        "data-highlighted:bg-accent data-highlighted:text-accent-foreground flex min-h-7 cursor-default items-center justify-between gap-6 rounded-sm px-2 py-1 text-sm outline-none select-none data-disabled:opacity-50 pointer-coarse:min-h-11",
+        "data-highlighted:bg-accent data-highlighted:text-accent-foreground flex min-h-7 cursor-default items-center gap-2 rounded-sm px-2 py-1 text-sm outline-none select-none data-disabled:opacity-50 pointer-coarse:min-h-10 [&>svg]:text-muted-foreground [&>svg]:size-4 [&>svg]:shrink-0",
         className,
       )}
       {...props}
     >
-      <span>{children}</span>
+      {icon}
+      <span className="min-w-0 flex-1">{children}</span>
       {shortcut && (
-        <Kbd aria-hidden className="pointer-coarse:hidden">
+        <Kbd aria-hidden className="ml-4 pointer-coarse:hidden">
           {shortcut}
         </Kbd>
       )}
-      {checked && <CheckIcon aria-hidden className="size-4" />}
+      {checked && <CheckIcon aria-hidden />}
     </MenuPrimitive.Item>
   )
 }

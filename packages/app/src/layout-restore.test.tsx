@@ -221,9 +221,10 @@ async function makeNote() {
   engine.configure = () => new Promise((resolve) => waiting.push(resolve))
   render(<App client={client} engine={engine} pickVault={picks()} />)
   await user.click(screen.getByRole("button", { name: "Open folder…" }))
-  await user.click(await screen.findByRole("button", { name: "New note" }))
+  await user.click(await screen.findByRole("button", { name: "New file" }))
+  await user.click(await screen.findByRole("menuitem", { name: "Typst note" }))
   await user.type(
-    screen.getByRole("textbox", { name: "Note name" }),
+    screen.getByRole("textbox", { name: "Typst note name" }),
     "Fresh{Enter}",
   )
   await screen.findByRole("treeitem", { name: "Fresh" })
