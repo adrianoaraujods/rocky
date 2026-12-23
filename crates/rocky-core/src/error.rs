@@ -27,7 +27,12 @@ pub enum Error {
     UnknownNoteType(String),
     /// A rename or move is done, but `links` links that should follow it,
     /// in `notes`, still have their old target.
-    LinksNotUpdated { links: usize, notes: Vec<VaultPath> },
+    LinksNotUpdated {
+        links: usize,
+        notes: Vec<VaultPath>,
+        /// The first note's error, when one could not be read or written.
+        cause: Option<String>,
+    },
 }
 
 /// The notes an error names before it only counts them.
@@ -52,7 +57,11 @@ impl fmt::Display for Error {
                 "\"{name}\" is already the name of \"{existing}\"; this vault's settings require note names to be unique"
             ),
             Self::UnknownNoteType(id) => write!(f, "\"{id}\" is not a note type this vault has on"),
-            Self::LinksNotUpdated { links, notes } => {
+            Self::LinksNotUpdated {
+                links,
+                notes,
+                cause,
+            } => {
                 let these = if *links == 1 {
                     "link still points"
                 } else {
@@ -64,8 +73,12 @@ impl fmt::Display for Error {
                     write!(f, "{separator}\"{note}\"")?;
                 }
                 match notes.len().saturating_sub(NOTES_SHOWN) {
-                    0 => Ok(()),
-                    more => write!(f, " and {more} more"),
+                    0 => {}
+                    more => write!(f, " and {more} more")?,
+                }
+                match cause {
+                    Some(cause) => write!(f, ": {cause}"),
+                    None => Ok(()),
                 }
             }
         }

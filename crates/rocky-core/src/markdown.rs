@@ -24,8 +24,8 @@ use crate::property_links::property_links;
 pub fn extract_markdown_links(text: &str) -> Vec<Link> {
     let header = header_span(text, HeaderFormat::Markdown);
     let mut links = header.map_or_else(Vec::new, |header| property_links(text, header.yaml));
-    let mut i = body_start(text);
     let text = &*with_line_feeds(text);
+    let mut i = body_start(text);
     let bytes = text.as_bytes();
     let mut dead = Dead::default();
     let mut definitions = std::collections::HashMap::new();
@@ -204,7 +204,7 @@ impl Dead {
 
 /// `text` with each `\r` that ends a line on its own as a `\n`: they are both
 /// one byte, so every offset stays the same.
-fn with_line_feeds(text: &str) -> Cow<'_, str> {
+pub(crate) fn with_line_feeds(text: &str) -> Cow<'_, str> {
     let mut parts = text.split('\r');
     let first = parts.next().unwrap_or_default();
     if parts.clone().all(|part| part.starts_with('\n')) {
@@ -590,8 +590,8 @@ pub(crate) fn percent_encode(target: &str) -> String {
 /// `label` and is not part of its text.
 pub fn extract_markdown_headings(text: &str) -> Vec<Heading> {
     let mut headings = Vec::new();
-    let mut offset = body_start(text);
     let text = &*with_line_feeds(text);
+    let mut offset = body_start(text);
     let mut units = Utf16::default();
     let mut previous: Option<(usize, &str)> = None;
     while offset < text.len() {
@@ -794,8 +794,9 @@ pub fn match_markdown_heading<'a>(headings: &'a [Heading], fragment: &str) -> Op
         .find(|heading| heading.label.as_deref() == Some(fragment))
         .or_else(|| headings.iter().find(|heading| heading.text == fragment))
         .or_else(|| {
+            // `^id` names a block, not a heading.
             let wanted = loose_heading(fragment);
-            if wanted.is_empty() {
+            if wanted.is_empty() || fragment.starts_with('^') {
                 return None;
             }
             headings.iter().find(|heading| {

@@ -714,6 +714,8 @@ mod headings {
         assert_eq!(found("C tips"), Some(4));
         assert_eq!(found("The end"), None);
         assert_eq!(found("?!"), None);
+        // A block, not a heading.
+        assert_eq!(found("^A b"), None);
         assert_eq!(found(""), None);
     }
 
@@ -1216,7 +1218,7 @@ mod rewrites {
             // `[[Rome [1]]]` would end at its first `]]`.
             assert_eq!(
                 vault.apply_link_rewrites(&rewrites).await,
-                Err(Error::LinksNotUpdated { links: 1, notes: vec![path("Trip.md")] })
+                Err(Error::LinksNotUpdated { links: 1, notes: vec![path("Trip.md")], cause: None })
             );
             assert_eq!(text(&vault, "Trip.md").await, "[[Rome]] [a](Rome%20%5B1%5D.md)");
             assert_eq!(text(&vault, "Other.md").await, "[b](Rome%20%5B1%5D.md)");
@@ -1241,6 +1243,7 @@ mod rewrites {
                 Err(Error::LinksNotUpdated {
                     links: 2,
                     notes: vec![path("A latin.md"), path("Moved.md")],
+                    cause: Some("storage error: \"A latin.md\" is not UTF-8 text".to_owned()),
                 })
             );
             assert_eq!(text(&vault, "Trip.md").await, "[[Roma]]");
@@ -1266,6 +1269,62 @@ mod rewrites {
                 text(&vault, "Mark.md").await,
                 "[[Places/Bari]] [a](Places/Bari.md) [[Places/Bari]] #link"
             );
+        }
+
+        async fn a_rewritten_link_that_reads_as_another_did_is_not_reported() {
+            let mut vault = Vault::open(with_plugin(&[
+                ("God.md", ""),
+                ("Spirit.md", "---\naliases: [Lord]\n---\n"),
+                ("Mark.md", "[[God]] [[Lord]]"),
+            ]))
+            .await
+            .unwrap();
+
+            rename(&mut vault, "God.md", "Lord").await;
+
+            assert_eq!(text(&vault, "Mark.md").await, "[[Lord]] [[Spirit]]");
+        }
+
+        async fn links_follow_a_rename_that_only_changes_case() {
+            let mut vault = Vault::open(with_plugin(&[
+                ("Places/rome.md", "---\naliases: [Urbs]\n---\n"),
+                ("Mark.md", "[[rome]] [[Rome]] [a](./Places/rome.md) [[Urbs]]"),
+            ]))
+            .await
+            .unwrap();
+
+            rename(&mut vault, "Places/rome.md", "Rome").await;
+
+            assert_eq!(
+                text(&vault, "Mark.md").await,
+                "[[Rome]] [[Rome]] [a](Places/Rome.md) [[Urbs]]"
+            );
+        }
+
+        async fn a_link_by_name_follows_a_rename_even_when_the_old_name_is_an_alias() {
+            let mut vault = Vault::open(with_plugin(&[
+                ("Rome.md", "---\naliases: [Rome, Urbs]\n---\n"),
+                ("Mark.md", "[[Rome]] [[Urbs]]"),
+            ]))
+            .await
+            .unwrap();
+
+            rename(&mut vault, "Rome.md", "Roma").await;
+
+            assert_eq!(text(&vault, "Mark.md").await, "[[Roma]] [[Urbs]]");
+        }
+
+        async fn frontmatter_of_lone_carriage_returns_is_read() {
+            let vault = Vault::open(with_plugin(&[
+                ("City.md", "---\raliases: [Rome]\rup: \"[[Mark]]\"\r---\r# Body\r"),
+                ("Mark.md", "[[Rome]]"),
+            ]))
+            .await
+            .unwrap();
+
+            assert_eq!(vault.backlinks(&path("City.md")).await.unwrap(), [path("Mark.md")]);
+            assert_eq!(vault.backlinks(&path("Mark.md")).await.unwrap(), [path("City.md")]);
+            assert_eq!(vault.note_headings(&path("City.md")).len(), 1);
         }
 
         async fn a_link_that_an_alias_or_a_second_name_would_catch_is_rewritten() {

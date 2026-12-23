@@ -56,6 +56,14 @@ describe("lone carriage returns", () => {
     view.dispatch({ changes: { from: 4, insert: "\n" } })
     expect(view.state.doc.lines).toBe(3)
     expect(open(savedText(view.state)).state.doc.lines).toBe(3)
+    undo(view)
+    expect(savedText(view.state)).toBe("one\rtwo")
+
+    const two = open("a\r\rb")
+    two.dispatch({ changes: { from: 3, insert: "\n" } })
+    expect(open(savedText(two.state)).state.doc.lines).toBe(4)
+    undo(two)
+    expect(savedText(two.state)).toBe("a\r\rb")
   })
 
   it("follow a replacement of the whole text", () => {

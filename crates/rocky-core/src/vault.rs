@@ -779,7 +779,8 @@ impl<S: Storage> Vault<S> {
             if matches!(
                 after.resolve_target(&source_after, &link.target),
                 Resolution::Resolved(found) if found == old_after
-            ) {
+            ) && !self.loses_name(&link.target, &old, &old_after)
+            {
                 continue;
             }
             // A bare name stays one while the new name is enough.
@@ -803,6 +804,28 @@ impl<S: Storage> Vault<S> {
             });
         }
         rewrites
+    }
+
+    /// Whether `target` is the name of `old` and not of `new`, its path after
+    /// a move: it may still work, as an alias or in another case, but a note
+    /// that gets the old name would take the link over.
+    fn loses_name(&self, target: &str, old: &VaultPath, new: &VaultPath) -> bool {
+        if old == new {
+            return false;
+        }
+        let mut name = Target::parse(target).path;
+        while let Some(rest) = ["/", "./", "../"].iter().find_map(|p| name.strip_prefix(p)) {
+            name = rest;
+        }
+        let names = |path: &VaultPath| {
+            let path = path.as_str();
+            ends_with(path, name)
+                || self
+                    .types
+                    .note_stem(path)
+                    .is_some_and(|stem| ends_with(stem, name))
+        };
+        !name.is_empty() && names(old) && !names(new)
     }
 
     /// The index as it would be after `moves`: every indexed path remapped
@@ -838,19 +861,26 @@ impl<S: Storage> Vault<S> {
         for rewrite in rewrites {
             by_note.entry(&rewrite.note).or_default().push(rewrite);
         }
-        let (mut links, mut notes) = (0, Vec::new());
+        let (mut links, mut notes, mut cause) = (0, Vec::new(), None);
         for (note, rewrites) in by_note {
-            let left = self
-                .rewrite_note(note, &rewrites)
-                .await
-                .unwrap_or(rewrites.len());
+            let left = match self.rewrite_note(note, &rewrites).await {
+                Ok(left) => left,
+                Err(error) => {
+                    cause.get_or_insert_with(|| error.to_string());
+                    rewrites.len()
+                }
+            };
             if left > 0 {
                 links += left;
                 notes.push(note.clone());
             }
         }
         if links > 0 {
-            return Err(Error::LinksNotUpdated { links, notes });
+            return Err(Error::LinksNotUpdated {
+                links,
+                notes,
+                cause,
+            });
         }
         Ok(())
     }
@@ -872,28 +902,34 @@ impl<S: Storage> Vault<S> {
             .map(|rewrite| (rewrite.range.start, *rewrite))
             .collect();
         let current: Vec<&LinkRewrite> = current.into_values().rev().collect();
-        let mut changed = false;
+        // The links whose rewrite is done, by their place among the links,
+        // which stays the same.
+        let mut done = vec![false; links.len()];
         // All at once, or, when that does not read back, those that do.
-        if let Some(rewritten) = self.rewritten(path, &text, &links, &current) {
-            changed = !current.is_empty();
-            (text, links) = rewritten;
-        } else {
-            for rewrite in current {
-                if let Some(rewritten) = self.rewritten(path, &text, &links, &[rewrite]) {
-                    changed = true;
-                    (text, links) = rewritten;
-                }
-            }
+        let mut tries = vec![current.as_slice()];
+        if self.rewritten(path, &text, &links, &current).is_none() {
+            tries = current.chunks(1).collect();
         }
-        if changed {
+        for rewrites in tries {
+            let Some(rewritten) = self.rewritten(path, &text, &links, rewrites) else {
+                continue;
+            };
+            for (done, link) in done.iter_mut().zip(&links) {
+                *done |= rewrites.iter().any(|rewrite| rewrite.range == link.range);
+            }
+            (text, links) = rewritten;
+        }
+        if done.contains(&true) {
             self.write_note(path, &text).await?;
         }
         Ok(links
             .iter()
-            .filter(|link| {
-                rewrites.iter().any(|rewrite| {
-                    rewrite.old_target == link.target && rewrite.new_target != link.target
-                })
+            .zip(done)
+            .filter(|(link, done)| {
+                !done
+                    && rewrites.iter().any(|rewrite| {
+                        rewrite.old_target == link.target && rewrite.new_target != link.target
+                    })
             })
             .count())
     }
@@ -1478,16 +1514,24 @@ impl<S> Vault<S> {
                 .collect(),
             _ => Vec::new(),
         };
-        candidates.extend(
-            self.index
-                .named(last_segment(target), &self.types)
-                .iter()
-                .filter(|path| {
-                    self.index.kind(path) == Some(NodeKind::Folder)
-                        && ends_with(path.as_str(), target)
-                })
-                .cloned(),
-        );
+        let folders: Vec<VaultPath> = self
+            .index
+            .named(last_segment(target), &self.types)
+            .iter()
+            .filter(|path| {
+                self.index.kind(path) == Some(NodeKind::Folder) && ends_with(path.as_str(), target)
+            })
+            .cloned()
+            .collect();
+        // A folder with this very name wins over a note with it in another
+        // case, or as an alias.
+        if !folders.is_empty() {
+            candidates.retain(|note| {
+                let stem = self.types.note_stem(note.as_str());
+                ends_with(note.as_str(), target) || stem.is_some_and(|s| ends_with(s, target))
+            });
+        }
+        candidates.extend(folders);
         candidates.sort();
         candidates.dedup();
         (candidates.len() == 1).then(|| candidates.remove(0))
