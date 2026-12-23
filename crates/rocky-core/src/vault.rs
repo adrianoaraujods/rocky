@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
 use std::time::Duration;
@@ -8,7 +9,8 @@ use crate::headings::{Heading, match_heading};
 use crate::ignore::IgnoreRules;
 use crate::index::{Content, Index, NoteIndex};
 use crate::links::{
-    Link, LinkSyntax, Resolution, ResolvedLink, Target, extract_links, join_relative,
+    Link, LinkSyntax, Resolution, ResolvedLink, Target, extract_links, has_url_scheme,
+    join_relative,
 };
 use crate::markdown::{extract_markdown_links, match_markdown_heading, percent_encode};
 use crate::search::{SearchResult, search_note, search_pages};
@@ -740,62 +742,74 @@ impl<S: Storage> Vault<S> {
             return Ok(Vec::new());
         }
         let after = self.planned_index(moves);
+        // The index says which notes to read: most have no link the moves
+        // break.
+        let broken: Vec<(&VaultPath, Vec<LinkRewrite>)> = self
+            .index
+            .notes()
+            .iter()
+            .map(|(source, note)| (source, self.broken_links(source, note, moves, &after)))
+            .filter(|(_, broken)| !broken.is_empty())
+            .collect();
         let mut rewrites = Vec::new();
-        for (source, note) in self.index.notes() {
-            // The index says which notes to read: most have no link the
-            // moves break.
-            if self
-                .broken_links(source, &note.links, moves, &after)
-                .is_empty()
-            {
-                continue;
+        for broken in broken.chunks(READS) {
+            let texts = join_all(broken.iter().map(|(source, _)| self.read_note(source))).await;
+            for ((source, broken), text) in broken.iter().zip(texts) {
+                // A note that cannot be read does not stop the rename:
+                // applying its rewrites reports it.
+                match text.map(|text| self.note_index(source, &text)) {
+                    Ok(Cow::Owned(note)) => {
+                        rewrites.extend(self.broken_links(source, &note, moves, &after));
+                    }
+                    _ => rewrites.extend_from_slice(broken),
+                }
             }
-            // A note that cannot be read does not stop the rename: applying
-            // its rewrites reports it.
-            let read = self.read_note(source).await;
-            let links = read.map(|text| self.links_in(source, &text));
-            let links = links.as_ref().unwrap_or(&note.links);
-            rewrites.extend(self.broken_links(source, links, moves, &after));
         }
         Ok(rewrites)
     }
 
-    /// The rewrites of those of `links`, in the note at `source`, that `moves`
-    /// would break, given the index `after` them.
+    /// What `text`, the note at `path`, says: as the index has it, unless the
+    /// file changed since.
+    fn note_index(&self, path: &VaultPath, text: &str) -> Cow<'_, NoteIndex> {
+        match self.index.notes().get(path) {
+            Some(note) if self.index.hash(path) == Some(content_hash(text.as_bytes())) => {
+                Cow::Borrowed(note)
+            }
+            _ => Cow::Owned(NoteIndex::read(path, text, &self.types)),
+        }
+    }
+
+    /// The rewrites of the links and `parents` of `note`, at `source`, that
+    /// `moves` would break, given the index `after` them.
     fn broken_links(
         &self,
         source: &VaultPath,
-        links: &[Link],
+        note: &NoteIndex,
         moves: &[(VaultPath, VaultPath)],
         after: &Vault<()>,
     ) -> Vec<LinkRewrite> {
         let mut rewrites = Vec::new();
         let source_after = map_through_moves(moves, source);
-        for link in links {
-            let Resolution::Resolved(old) = self.resolve_target(source, &link.target) else {
+        for link in note.targets() {
+            let Some(old) = self.follow(source, link) else {
                 continue;
             };
             let old_after = map_through_moves(moves, &old);
-            if matches!(
-                after.resolve_target(&source_after, &link.target),
-                Resolution::Resolved(found) if found == old_after
-            ) && !self.loses_name(&link.target, &old, &old_after)
+            if after.follow(&source_after, link).as_ref() == Some(&old_after)
+                && !self.loses_name(link, &old, &old_after)
             {
                 continue;
             }
-            // A bare name stays one while the new name is enough.
-            let is_bare = !Target::parse(&link.target).path.contains('/');
-            let name = (is_bare && self.settings.link_target == LinkTargetStyle::Shortest)
-                .then(|| {
-                    after.target_from(&old_after, old_after.segments().count() - 1, link.syntax)
-                })
-                .flatten();
-            let mut new_target = name
-                .unwrap_or_else(|| after.link_target_as(&source_after, &old_after, link.syntax));
-            if let Some(fragment) = link.target.split_once('#').map(|(_, f)| f) {
-                new_target.push('#');
-                new_target.push_str(fragment);
-            }
+            let new_target = if matches!(link.syntax, LinkSyntax::Parent(_)) {
+                after.parent_target(&source_after, &old_after)
+            } else {
+                let mut target = after.link_target_as(&source_after, &old_after, link.syntax);
+                if let Some((_, fragment)) = link.target.split_once('#') {
+                    target.push('#');
+                    target.push_str(fragment);
+                }
+                target
+            };
             rewrites.push(LinkRewrite {
                 note: source_after.clone(),
                 range: link.range.clone(),
@@ -806,14 +820,17 @@ impl<S: Storage> Vault<S> {
         rewrites
     }
 
-    /// Whether `target` is the name of `old` and not of `new`, its path after
+    /// Whether `link` has the name of `old` and not of `new`, its path after
     /// a move: it may still work, as an alias or in another case, but a note
     /// that gets the old name would take the link over.
-    fn loses_name(&self, target: &str, old: &VaultPath, new: &VaultPath) -> bool {
+    fn loses_name(&self, link: &Link, old: &VaultPath, new: &VaultPath) -> bool {
         if old == new {
             return false;
         }
-        let mut name = Target::parse(target).path;
+        let mut name = match link.syntax {
+            LinkSyntax::Parent(_) => link.target.as_str(),
+            _ => Target::parse(&link.target).path,
+        };
         while let Some(rest) = ["/", "./", "../"].iter().find_map(|p| name.strip_prefix(p)) {
             name = rest;
         }
@@ -846,8 +863,9 @@ impl<S: Storage> Vault<S> {
     }
 
     /// Applies link rewrites (issue #67): each note's links are rewritten in
-    /// place and written back with [`Vault::write_note`], so the index
-    /// follows. Only the targets change, and a note is written only when it
+    /// place and written back, many notes at a time, and the index follows.
+    /// Each note is replaced whole, as with any save, so stopping halfway
+    /// leaves some notes with their old links and none damaged. Only the targets change, and a note is written only when it
     /// then reads as it should: every rewritten link points at its new target
     /// and every other link is as it was.
     ///
@@ -861,18 +879,42 @@ impl<S: Storage> Vault<S> {
         for rewrite in rewrites {
             by_note.entry(&rewrite.note).or_default().push(rewrite);
         }
+        let by_note: Vec<_> = by_note.into_iter().collect();
         let (mut links, mut notes, mut cause) = (0, Vec::new(), None);
-        for (note, rewrites) in by_note {
-            let left = match self.rewrite_note(note, &rewrites).await {
-                Ok(left) => left,
-                Err(error) => {
-                    cause.get_or_insert_with(|| error.to_string());
-                    rewrites.len()
+        for by_note in by_note.chunks(READS) {
+            let done = join_all(
+                by_note
+                    .iter()
+                    .map(|(note, rewrites)| self.rewrite_note(note, rewrites)),
+            )
+            .await;
+            for ((path, rewrites), done) in by_note.iter().zip(done) {
+                let left = match done {
+                    Ok((left, written)) => {
+                        if let Some((hash, note)) = written {
+                            let content = Content {
+                                hash: Some(hash),
+                                version: None,
+                            };
+                            let document_type = self.types.document_type(path).cloned();
+                            self.index.insert_file(
+                                (*path).clone(),
+                                document_type,
+                                content,
+                                Some(note),
+                            );
+                        }
+                        left
+                    }
+                    Err(error) => {
+                        cause.get_or_insert_with(|| error.to_string());
+                        rewrites.len()
+                    }
+                };
+                if left > 0 {
+                    links += left;
+                    notes.push((*path).clone());
                 }
-            };
-            if left > 0 {
-                links += left;
-                notes.push(note.clone());
             }
         }
         if links > 0 {
@@ -885,18 +927,22 @@ impl<S: Storage> Vault<S> {
         Ok(())
     }
 
-    /// Applies `rewrites` to the note at `path`, and returns how many of its
-    /// links still have an old target.
-    async fn rewrite_note(&mut self, path: &VaultPath, rewrites: &[&LinkRewrite]) -> Result<usize> {
+    /// Applies `rewrites` to the note at `path` in storage. Returns how many
+    /// of its links still have an old target and, when the note was written,
+    /// the hash of its new text and what it says, for the index.
+    async fn rewrite_note(
+        &self,
+        path: &VaultPath,
+        rewrites: &[&LinkRewrite],
+    ) -> Result<(usize, Option<(u64, NoteIndex)>)> {
         let mut text = self.read_note(path).await?;
-        let mut links = self.links_in(path, &text);
+        let mut note = self.note_index(path, &text);
         // Links by reference share one target, and so one rewrite. The last
         // goes first, so the ranges before it stay right.
         let current: BTreeMap<usize, &LinkRewrite> = rewrites
             .iter()
             .filter(|rewrite| {
-                links
-                    .iter()
+                note.targets()
                     .any(|link| link.range == rewrite.range && link.target == rewrite.old_target)
             })
             .map(|rewrite| (rewrite.range.start, *rewrite))
@@ -904,64 +950,72 @@ impl<S: Storage> Vault<S> {
         let current: Vec<&LinkRewrite> = current.into_values().rev().collect();
         // The links whose rewrite is done, by their place among the links,
         // which stays the same.
-        let mut done = vec![false; links.len()];
+        let mut done = vec![false; note.targets().count()];
         // All at once, or, when that does not read back, those that do.
         let mut tries = vec![current.as_slice()];
-        if self.rewritten(path, &text, &links, &current).is_none() {
-            tries = current.chunks(1).collect();
-        }
-        for rewrites in tries {
-            let Some(rewritten) = self.rewritten(path, &text, &links, rewrites) else {
+        while let Some(rewrites) = tries.pop() {
+            let Some(rewritten) = self.rewritten(path, &text, &note, rewrites) else {
+                if rewrites.len() > 1 {
+                    tries.extend(rewrites.chunks(1).rev());
+                }
                 continue;
             };
-            for (done, link) in done.iter_mut().zip(&links) {
+            for (done, link) in done.iter_mut().zip(note.targets()) {
                 *done |= rewrites.iter().any(|rewrite| rewrite.range == link.range);
             }
-            (text, links) = rewritten;
+            (text, note) = (rewritten.0, Cow::Owned(rewritten.1));
         }
-        if done.contains(&true) {
-            self.write_note(path, &text).await?;
-        }
-        Ok(links
-            .iter()
-            .zip(done)
+        let left = note
+            .targets()
+            .zip(&done)
             .filter(|(link, done)| {
-                !done
+                !**done
                     && rewrites.iter().any(|rewrite| {
                         rewrite.old_target == link.target && rewrite.new_target != link.target
                     })
             })
-            .count())
+            .count();
+        if !done.contains(&true) {
+            return Ok((left, None));
+        }
+        self.storage.write(path, text.as_bytes()).await?;
+        let written = (content_hash(text.as_bytes()), note.into_owned());
+        Ok((left, Some(written)))
     }
 
-    /// `text`, whose links are `links`, after `rewrites`, which are ordered
-    /// from the last to the first, and its links then. `None` when some link
-    /// would not read as it should.
+    /// `text`, which says `note`, after `rewrites`, which are ordered from the
+    /// last to the first, and what it says then. `None` when some link would
+    /// not read as it should.
     fn rewritten(
         &self,
         path: &VaultPath,
         text: &str,
-        links: &[Link],
+        note: &NoteIndex,
         rewrites: &[&LinkRewrite],
-    ) -> Option<(String, Vec<Link>)> {
+    ) -> Option<(String, NoteIndex)> {
         let mut text = text.to_owned();
         for rewrite in rewrites {
-            let link = links.iter().find(|link| link.range == rewrite.range)?;
+            let link = note.targets().find(|link| link.range == rewrite.range)?;
             let new = match link.syntax {
                 LinkSyntax::Typst => escape_target(&rewrite.new_target),
                 LinkSyntax::Markdown => percent_encode(&rewrite.new_target),
                 LinkSyntax::Wikilink => rewrite.new_target.clone(),
                 LinkSyntax::Property(quote) => quote.escape(&rewrite.new_target),
+                LinkSyntax::Parent(quote) => quote.escape_value(&rewrite.new_target),
             };
             text.replace_range(rewrite.range.clone(), &new);
         }
-        let after = self.links_in(path, &text);
-        let as_expected = after.len() == links.len()
-            && links.iter().zip(&after).all(|(before, after)| {
+        let after = NoteIndex::read(path, &text, &self.types);
+        let as_expected = after.links.len() == note.links.len()
+            && after.parents.len() == note.parents.len()
+            && note.targets().zip(after.targets()).all(|(before, after)| {
                 let rewrite = rewrites
                     .iter()
                     .find(|rewrite| rewrite.range == before.range);
-                after.syntax == before.syntax
+                // A parent may get the quotes it needs now.
+                let same_syntax =
+                    after.syntax == before.syntax || matches!(before.syntax, LinkSyntax::Parent(_));
+                same_syntax
                     && after.target
                         == *rewrite.map_or(&before.target, |rewrite| &rewrite.new_target)
             });
@@ -990,19 +1044,26 @@ impl<S: Storage> Vault<S> {
     /// index.
     async fn move_entry(&mut self, from: &VaultPath, to: &VaultPath) -> Result<()> {
         self.storage.rename(from, to).await?;
+        let mut moved = Vec::new();
         for entry in self.index.inside(from) {
             let rest = &entry.as_str()[from.as_str().len()..];
             let moved_to = VaultPath::new(&format!("{to}{rest}"))?;
             self.index.rename(&entry, moved_to.clone());
             // A moved note's own relative dependencies are textually the same
             // but resolve elsewhere now, so re-resolve them from the new
-            // location.
-            if self.index.kind(&moved_to) == Some(NodeKind::Note)
-                && let Some(bytes) = self.storage.read(&moved_to).await?
-            {
-                let text = String::from_utf8_lossy(&bytes);
-                let dependencies = NoteIndex::read(&moved_to, &text, &self.types).dependencies;
-                self.index.set_dependencies(&moved_to, dependencies);
+            // location. Markdown notes have none (ADR-0031).
+            if self.index.kind(&moved_to) == Some(NodeKind::Note) && !self.is_markdown(&moved_to) {
+                moved.push(moved_to);
+            }
+        }
+        for notes in moved.chunks(READS) {
+            let read = join_all(notes.iter().map(|note| self.storage.read(note))).await;
+            for (note, bytes) in notes.iter().zip(read) {
+                if let Some(bytes) = bytes? {
+                    let text = String::from_utf8_lossy(&bytes);
+                    let dependencies = NoteIndex::read(note, &text, &self.types).dependencies;
+                    self.index.set_dependencies(note, dependencies);
+                }
             }
         }
         Ok(())
@@ -1470,8 +1531,8 @@ impl<S> Vault<S> {
     fn clone_edges(&self) -> BTreeMap<VaultPath, Vec<VaultPath>> {
         let mut edges: BTreeMap<VaultPath, Vec<VaultPath>> = BTreeMap::new();
         for (note, index) in self.index.notes() {
-            for target in &index.parents {
-                let Some(parent) = self.resolve_parent(note, target) else {
+            for link in &index.parents {
+                let Some(parent) = self.resolve_parent(note, &link.target) else {
                     continue;
                 };
                 if parent == *note || note.parent().as_ref() == Some(&parent) {
@@ -1535,6 +1596,42 @@ impl<S> Vault<S> {
         candidates.sort();
         candidates.dedup();
         (candidates.len() == 1).then(|| candidates.remove(0))
+    }
+
+    /// What `link`, in the note at `from`, points at, when it is one thing.
+    fn follow(&self, from: &VaultPath, link: &Link) -> Option<VaultPath> {
+        if matches!(link.syntax, LinkSyntax::Parent(_)) {
+            return self.resolve_parent(from, &link.target);
+        }
+        match self.resolve_target(from, &link.target) {
+            Resolution::Resolved(path) => Some(path),
+            _ => None,
+        }
+    }
+
+    /// The `parents` target for the folder or note at `path`, written in the
+    /// note at `from`, in the workspace setting's style.
+    fn parent_target(&self, from: &VaultPath, path: &VaultPath) -> String {
+        let from_root = format!("/{path}");
+        let candidates = match self.settings.link_target {
+            LinkTargetStyle::Shortest => {
+                let segments: Vec<&str> = path.segments().collect();
+                (0..segments.len())
+                    .rev()
+                    .flat_map(|start| {
+                        let suffix = segments[start..].join("/");
+                        let stem = self.types.note_stem(&suffix).map(str::to_owned);
+                        stem.into_iter().chain([suffix])
+                    })
+                    .collect()
+            }
+            LinkTargetStyle::VaultRoot => Vec::new(),
+            LinkTargetStyle::Relative => vec![relative_target(from, path)],
+        };
+        candidates
+            .into_iter()
+            .find(|target| self.resolve_parent(from, target).as_ref() == Some(path))
+            .unwrap_or(from_root)
     }
 
     /// The folder or note at an explicit `path`, accepting a note without
@@ -1738,7 +1835,7 @@ impl<S> Vault<S> {
         };
         match syntax {
             LinkSyntax::Wikilink | LinkSyntax::Property(_) => self.without_md(from, path, target),
-            LinkSyntax::Typst | LinkSyntax::Markdown => target,
+            LinkSyntax::Typst | LinkSyntax::Markdown | LinkSyntax::Parent(_) => target,
         }
     }
 
@@ -1759,14 +1856,14 @@ impl<S> Vault<S> {
         }
     }
 
-    /// The shortest target for `path`: the first suffix of its path that
-    /// resolves to exactly this file. A note's suffix drops its document
+    /// The shortest target for `path`: its name or, when others share it, the
+    /// shortest end of its path that resolves to exactly this file. A note's suffix drops its document
     /// type's extension (`Work/Ideas`, not `Work/Ideas.typ`), except in a
     /// Markdown link or a wikilink to a note that is not Markdown, which keep
     /// it (ADR-0031).
     fn shortest_target(&self, path: &VaultPath, syntax: LinkSyntax) -> String {
         let depth = path.segments().count();
-        for start in 0..depth {
+        for start in (0..depth).rev() {
             if let Some(target) = self.target_from(path, start, syntax) {
                 return target;
             }
@@ -1780,7 +1877,7 @@ impl<S> Vault<S> {
     /// when it resolves to exactly this file.
     fn target_from(&self, path: &VaultPath, start: usize, syntax: LinkSyntax) -> Option<String> {
         let keeps_extension = match syntax {
-            LinkSyntax::Typst => false,
+            LinkSyntax::Typst | LinkSyntax::Parent(_) => false,
             LinkSyntax::Markdown => true,
             LinkSyntax::Wikilink | LinkSyntax::Property(_) => !self.is_markdown(path),
         };
@@ -1797,10 +1894,12 @@ impl<S> Vault<S> {
         candidates
             .iter()
             .find(|candidate| {
-                matches!(
-                    self.by_name_or_path(candidate),
-                    Resolution::Resolved(found) if found == *path
-                )
+                // `Note: a` alone would be a link out of the vault.
+                !has_url_scheme(candidate)
+                    && matches!(
+                        self.by_name_or_path(candidate),
+                        Resolution::Resolved(found) if found == *path
+                    )
             })
             .map(|candidate| (*candidate).to_owned())
     }
@@ -1855,7 +1954,7 @@ enum Read {
 
 /// Files asked of storage at once. A browser answers many reads together far
 /// sooner than one after the other; a folder on the device takes them in turn.
-const READS: usize = 64;
+pub(crate) const READS: usize = 64;
 
 /// Files whose bytes are in memory at once while the index is built.
 const BATCH: usize = 1024;

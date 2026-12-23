@@ -1,6 +1,9 @@
 use std::any::Any;
 
+use futures_util::future::join_all;
+
 use crate::trash::{self, TRASH};
+use crate::vault::READS;
 use crate::{Error, Result, VaultPath};
 
 /// Where a vault's files live (ADR-0019), modelled on Typbase's
@@ -173,29 +176,68 @@ fn numbered(path: &VaultPath, copy: u32) -> Result<VaultPath> {
     folder.join(&renamed)
 }
 
+/// The bytes a copy holds in memory at once, unless one file has more.
+const COPIED_AT_ONCE: u64 = 32 * 1024 * 1024;
+
+/// Copies the file or folder at `from` to `to`, many files at a time: a
+/// browser answers many calls together far sooner than one after the other.
 async fn copy_recursive<S: Storage + ?Sized>(
     storage: &S,
     from: &VaultPath,
     to: &VaultPath,
 ) -> Result<()> {
-    let mut pending = vec![(from.clone(), to.clone())];
-    while let Some((from, to)) = pending.pop() {
-        match storage.stat(&from).await?.map(|stat| stat.kind) {
-            Some(EntryKind::File) => {
-                let bytes = storage
-                    .read(&from)
-                    .await?
-                    .ok_or_else(|| Error::NotFound(from.clone()))?;
-                storage.write(&to, &bytes).await?;
+    let Some(stat) = storage.stat(from).await? else {
+        return Err(Error::NotFound(from.clone()));
+    };
+    if stat.kind == EntryKind::File {
+        return copy_file(storage, from, to).await;
+    }
+    let mut files = Vec::new();
+    let mut folders = vec![(from.clone(), to.clone())];
+    while let Some((from, to)) = folders.pop() {
+        storage.create_folder(&to).await?;
+        for entry in storage.list(&from).await? {
+            let (from, to) = (from.join(&entry.name)?, to.join(&entry.name)?);
+            match entry.kind {
+                EntryKind::Folder => folders.push((from, to)),
+                // One of unknown size goes alone.
+                EntryKind::File => files.push((
+                    from,
+                    to,
+                    entry.version.map_or(COPIED_AT_ONCE, |version| version.size),
+                )),
             }
-            Some(EntryKind::Folder) => {
-                storage.create_folder(&to).await?;
-                for entry in storage.list(&from).await? {
-                    pending.push((from.join(&entry.name)?, to.join(&entry.name)?));
-                }
-            }
-            None => return Err(Error::NotFound(from)),
         }
     }
+    let mut rest = files.as_slice();
+    while !rest.is_empty() {
+        let mut size = 0;
+        let fit = rest
+            .iter()
+            .take(READS)
+            .take_while(|(_, _, bytes)| {
+                size += bytes;
+                size <= COPIED_AT_ONCE
+            })
+            .count();
+        let (now, later) = rest.split_at(fit.max(1));
+        let copies = now.iter().map(|(from, to, _)| copy_file(storage, from, to));
+        for copied in join_all(copies).await {
+            copied?;
+        }
+        rest = later;
+    }
     Ok(())
+}
+
+async fn copy_file<S: Storage + ?Sized>(
+    storage: &S,
+    from: &VaultPath,
+    to: &VaultPath,
+) -> Result<()> {
+    let bytes = storage
+        .read(from)
+        .await?
+        .ok_or_else(|| Error::NotFound(from.clone()))?;
+    storage.write(to, &bytes).await
 }

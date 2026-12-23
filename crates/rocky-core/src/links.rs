@@ -16,14 +16,16 @@ use crate::property_links::YamlQuote;
 use crate::source::walk;
 
 /// How a link is written in a note: a Typst `#link("…")` string, a Markdown
-/// link `[text](…)`, a wikilink `[[…]]`, or a wikilink in a property of a
-/// Markdown note (ADR-0031).
+/// link `[text](…)`, a wikilink `[[…]]`, a wikilink in a property of a Markdown
+/// note (ADR-0031), or a plain name or path in any note's `parents` property,
+/// which places the note in the tree (ADR-0025) and is not a backlink.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LinkSyntax {
     Typst,
     Markdown,
     Wikilink,
     Property(YamlQuote),
+    Parent(YamlQuote),
 }
 
 /// A link into the vault in a note's source.
