@@ -53,8 +53,16 @@ class FakeVault {
     return ["Papers/One.pdf"]
   }
 
-  async setText(path: string, pages: string[]): Promise<undefined> {
-    this.calls.push(["setText", path, pages])
+  async contentHash(path: string): Promise<string | undefined> {
+    return path === "Papers/One.pdf" ? "0f" : undefined
+  }
+
+  async setText(
+    path: string,
+    pages: string[],
+    hash: string,
+  ): Promise<undefined> {
+    this.calls.push(["setText", path, pages, hash])
     return undefined
   }
 
@@ -96,12 +104,14 @@ describe("searchable file text across transports", () => {
     await client.openVault({ kind: "browser", name: "Notes" })
 
     expect(await client.pendingText("pdf")).toEqual(["Papers/One.pdf"])
-    await client.setText("Papers/One.pdf", ["page one", "page two"])
+    expect(await client.contentHash("Papers/One.pdf")).toBe("0f")
+    expect(await client.contentHash("Gone.pdf")).toBeNull()
+    await client.setText("Papers/One.pdf", ["page one", "page two"], "0f")
     await client.clearText("pdf")
 
     expect(FakeVault.latest?.calls).toEqual([
       ["pendingText", "pdf"],
-      ["setText", "Papers/One.pdf", ["page one", "page two"]],
+      ["setText", "Papers/One.pdf", ["page one", "page two"], "0f"],
       ["clearText", "pdf"],
     ])
     client.dispose()
@@ -116,15 +126,17 @@ describe("searchable file text across transports", () => {
     const client = createHttpClient({ api: "/api" })
 
     expect(await client.pendingText("pdf")).toEqual(["Papers/One.pdf"])
-    await client.setText("Papers/One.pdf", ["a"])
+    await client.contentHash("Papers/One.pdf")
+    await client.setText("Papers/One.pdf", ["a"], "0f")
     await client.clearText("pdf")
 
     const sent = fetchMock.mock.calls as unknown as [string, RequestInit][]
     expect(sent.map(([url, init]) => [url, init.body])).toEqual([
       ["/api/vault/pendingText", JSON.stringify({ documentType: "pdf" })],
+      ["/api/vault/contentHash", JSON.stringify({ path: "Papers/One.pdf" })],
       [
         "/api/vault/setText",
-        JSON.stringify({ path: "Papers/One.pdf", pages: ["a"] }),
+        JSON.stringify({ path: "Papers/One.pdf", pages: ["a"], hash: "0f" }),
       ],
       ["/api/vault/clearText", JSON.stringify({ documentType: "pdf" })],
     ])
@@ -139,12 +151,17 @@ describe("searchable file text across transports", () => {
     const client = createTauriClient(invoke)
 
     await client.pendingText("pdf")
-    await client.setText("Papers/One.pdf", ["a"])
+    await client.contentHash("Papers/One.pdf")
+    await client.setText("Papers/One.pdf", ["a"], "0f")
     await client.clearText("pdf")
 
     expect(calls).toEqual([
       { command: "pending_text", args: { documentType: "pdf" } },
-      { command: "set_text", args: { path: "Papers/One.pdf", pages: ["a"] } },
+      { command: "content_hash", args: { path: "Papers/One.pdf" } },
+      {
+        command: "set_text",
+        args: { path: "Papers/One.pdf", pages: ["a"], hash: "0f" },
+      },
       { command: "clear_text", args: { documentType: "pdf" } },
     ])
   })

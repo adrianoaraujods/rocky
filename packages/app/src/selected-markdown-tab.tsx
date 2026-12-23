@@ -3,6 +3,7 @@ import { useMemo, type RefObject } from "react"
 
 import type { OpenedPluginFile } from "./layout.ts"
 import { MarkdownTab } from "./markdown-tab.tsx"
+import { writeSelectedText } from "./selected-text.ts"
 
 /** A Markdown document backed only by the selected file handle. */
 export function SelectedMarkdownTab({
@@ -26,7 +27,7 @@ export function SelectedMarkdownTab({
       },
       writeFile: async (path: string, text: string) => {
         if (path !== file.path) throw new Error("File is outside this document")
-        await selected.write(path, new TextEncoder().encode(text))
+        await writeSelectedText(selected, path, text)
       },
       readProperties: client.readProperties,
       writeProperties: client.writeProperties,

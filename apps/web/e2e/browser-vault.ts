@@ -95,7 +95,9 @@ export async function readBrowserVault(
     try {
       for (const part of parts) folder = await folder.getDirectoryHandle(part)
       const file = await folder.getFileHandle(name)
-      return await (await file.getFile()).text()
+      const bytes = await (await file.getFile()).arrayBuffer()
+      // With the byte order mark, which `Blob.text` leaves out.
+      return new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes)
     } catch {
       return null
     }

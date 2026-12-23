@@ -48,6 +48,7 @@ mod settings;
 mod snippets;
 mod source;
 mod storage;
+mod text;
 mod trash;
 mod tree;
 mod vault;

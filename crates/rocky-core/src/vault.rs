@@ -17,6 +17,7 @@ use crate::markdown::{extract_markdown_links, match_markdown_heading, percent_en
 use crate::search::{SearchResult, search_note, search_pages};
 use crate::search_text::{SearchText, hash_key};
 use crate::settings::{LinkTargetStyle, MarkdownLinks, settings_path};
+use crate::text::{bytes_of, is_marked, text_of};
 use crate::trash::{self, TrashEntry};
 use crate::tree::{self, NodeKind, TreeNode, name_key, note_name_key};
 use crate::{
@@ -552,7 +553,7 @@ impl<S: Storage> Vault<S> {
         let note = self
             .types
             .is_note(path)
-            .then(|| NoteIndex::read(path, &String::from_utf8_lossy(bytes), &self.types));
+            .then(|| NoteIndex::read(path, &text_of(bytes), &self.types));
         self.index.insert_file(
             path.clone(),
             self.types.document_type(path).cloned(),
@@ -586,8 +587,13 @@ impl<S: Storage> Vault<S> {
         self.index.file_types().get(path)?.as_ref()
     }
 
-    /// The text of the note at `path`.
+    /// The text of the note at `path`, without a byte order mark.
     pub async fn read_note(&self, path: &VaultPath) -> Result<String> {
+        Ok(self.read_stored(path).await?.text)
+    }
+
+    /// The note at `path` as it is in storage now.
+    async fn read_stored(&self, path: &VaultPath) -> Result<StoredNote> {
         match self.index.kind(path) {
             Some(NodeKind::Note) => {}
             Some(_) => return Err(Error::NotANote(path.clone())),
@@ -599,8 +605,14 @@ impl<S: Storage> Vault<S> {
             .await?
             .ok_or_else(|| Error::NotFound(path.clone()))?;
         self.note_read(path, &bytes);
-        String::from_utf8(bytes)
-            .map_err(|_| Error::Storage(format!("\"{path}\" is not UTF-8 text")))
+        match std::str::from_utf8(&bytes) {
+            Ok(_) => Ok(StoredNote {
+                text: text_of(&bytes).into_owned(),
+                marked: is_marked(&bytes),
+                hash: content_hash(&bytes),
+            }),
+            Err(_) => Err(Error::Storage(format!("\"{path}\" is not UTF-8 text"))),
+        }
     }
 
     /// The bytes of the file at `path` (issue #68): any indexed note or
@@ -619,21 +631,42 @@ impl<S: Storage> Vault<S> {
         Ok(bytes)
     }
 
-    /// Saves `bytes` as the file at `path` (issue #92): any indexed file, such
-    /// as the code and text files the Code plugin edits. A note goes through
-    /// [`Vault::write_note`] so the index follows its text, and so must be
-    /// UTF-8. `NotFound` for a path that is not an indexed file: a folder, a
-    /// missing path, or one the vault ignores (`.rocky/` included). It never
-    /// creates files.
+    /// Saves `text` as the file at `path` (issue #92): any indexed file, such
+    /// as the code and text files the Code plugin edits. A byte order mark the
+    /// file has stays, though `text` has none. Otherwise as
+    /// [`Vault::write_file`].
+    pub async fn write_text(&mut self, path: &VaultPath, text: &str) -> Result<()> {
+        match self.index.kind(path) {
+            Some(NodeKind::Note | NodeKind::File) => {
+                let bytes = self.marked_as_before(path, text).await?;
+                self.write_file(path, &bytes).await
+            }
+            _ => Err(Error::NotFound(path.clone())),
+        }
+    }
+
+    /// The bytes that save `text` at `path`: with a byte order mark when the
+    /// file there now has one.
+    async fn marked_as_before<'a>(&self, path: &VaultPath, text: &'a str) -> Result<Cow<'a, [u8]>> {
+        let before = self.storage.read(path).await?;
+        Ok(bytes_of(
+            text,
+            before.is_some_and(|before| is_marked(&before)),
+        ))
+    }
+
+    /// Saves `bytes`, all there is, as the file at `path`: any indexed file.
+    /// The index follows a note's text, which must be UTF-8. `NotFound` for a
+    /// path that is not an indexed file: a folder, a missing path, or one the
+    /// vault ignores (`.rocky/` included). It never creates files.
     pub async fn write_file(&mut self, path: &VaultPath, bytes: &[u8]) -> Result<()> {
         match self.index.kind(path) {
-            Some(NodeKind::Note) => {
-                let text = std::str::from_utf8(bytes)
-                    .map_err(|_| Error::Storage(format!("\"{path}\" is not UTF-8 text")))?;
-                self.write_note(path, text).await
+            Some(NodeKind::Note) if std::str::from_utf8(bytes).is_err() => {
+                Err(Error::Storage(format!("\"{path}\" is not UTF-8 text")))
             }
-            Some(NodeKind::File) => {
+            Some(NodeKind::Note | NodeKind::File) => {
                 self.storage.write(path, bytes).await?;
+                self.index_folders_of(path);
                 self.index_file(path, bytes);
                 Ok(())
             }
@@ -737,6 +770,7 @@ impl<S: Storage> Vault<S> {
         if path == moved {
             return Err(Error::AlreadyExists(path));
         }
+        let rehomed = self.rehomed(parent, &moved).await?;
         match self.storage.stat(&folder).await? {
             None => {
                 self.storage.create_folder(&folder).await?;
@@ -746,11 +780,41 @@ impl<S: Storage> Vault<S> {
             Some(_) => return Err(Error::AlreadyExists(folder)),
         }
         self.move_entry(parent, &moved).await?;
+        if let Some(text) = rehomed {
+            self.write_note(&moved, &text).await?;
+        }
         let path = self.create_note(&folder, name).await?;
         Ok(ChildNote {
             path,
             parent: moved,
         })
+    }
+
+    /// The text of the note at `path` once it is at `moved`, when some of its
+    /// `parents` have to be written another way to name the same places from
+    /// there. Fails when they cannot be.
+    async fn rehomed(&self, path: &VaultPath, moved: &VaultPath) -> Result<Option<String>> {
+        let known = self.index.notes().get(path);
+        if known.is_none_or(|note| note.parents.is_empty()) {
+            return Ok(None);
+        }
+        let moves = [(path.clone(), moved.clone())];
+        let after = self.planned_index(&moves);
+        let stored = self.read_stored(path).await?;
+        let note = self.note_index(path, &stored);
+        let mut rewrites = self.broken_links(path, &note, &moves, &after);
+        rewrites.retain(|rewrite| note.parents.iter().any(|link| link.range == rewrite.range));
+        if rewrites.is_empty() {
+            return Ok(None);
+        }
+        rewrites.sort_by_key(|rewrite| std::cmp::Reverse(rewrite.range.start));
+        let rewrites: Vec<&LinkRewrite> = rewrites.iter().collect();
+        match after.rewritten(moved, &stored.text, &note, &rewrites) {
+            Some((text, _)) => Ok(Some(text)),
+            None => Err(Error::InvalidProperties(format!(
+                "\"{path}\" moves into a folder of its own to have children, and its `parents` cannot be updated for that; write them without `./` and `../` in source view"
+            ))),
+        }
     }
 
     /// Creates an empty folder named `name` in `folder`, and returns its
@@ -968,11 +1032,11 @@ impl<S: Storage> Vault<S> {
             .collect();
         let mut rewrites = Vec::new();
         for broken in broken.chunks(READS) {
-            let texts = join_all(broken.iter().map(|(source, _)| self.read_note(source))).await;
-            for ((source, broken), text) in broken.iter().zip(texts) {
+            let notes = join_all(broken.iter().map(|(source, _)| self.read_stored(source))).await;
+            for ((source, broken), stored) in broken.iter().zip(notes) {
                 // A note that cannot be read does not stop the rename:
                 // applying its rewrites reports it.
-                match text.map(|text| self.note_index(source, &text)) {
+                match stored.map(|stored| self.note_index(source, &stored)) {
                     Ok(Cow::Owned(note)) => {
                         rewrites.extend(self.broken_links(source, &note, moves, &after));
                     }
@@ -983,14 +1047,12 @@ impl<S: Storage> Vault<S> {
         Ok(rewrites)
     }
 
-    /// What `text`, the note at `path`, says: as the index has it, unless the
+    /// What `stored`, the note at `path`, says: as the index has it, unless the
     /// file changed since.
-    fn note_index(&self, path: &VaultPath, text: &str) -> Cow<'_, NoteIndex> {
+    fn note_index(&self, path: &VaultPath, stored: &StoredNote) -> Cow<'_, NoteIndex> {
         match self.index.notes().get(path) {
-            Some(note) if self.index.hash(path) == Some(content_hash(text.as_bytes())) => {
-                Cow::Borrowed(note)
-            }
-            _ => Cow::Owned(NoteIndex::read(path, text, &self.types)),
+            Some(note) if self.index.hash(path) == Some(stored.hash) => Cow::Borrowed(note),
+            _ => Cow::Owned(NoteIndex::read(path, &stored.text, &self.types)),
         }
     }
 
@@ -1009,7 +1071,10 @@ impl<S: Storage> Vault<S> {
             let Some(old) = self.follow(source, link) else {
                 continue;
             };
-            let old_after = map_through_moves(moves, &old);
+            let mut old_after = map_through_moves(moves, &old);
+            if matches!(link.syntax, LinkSyntax::Parent(_)) {
+                old_after = after.place(old_after);
+            }
             if after.follow(&source_after, link).as_ref() == Some(&old_after)
                 && !self.loses_name(link, &old, &old_after)
             {
@@ -1064,13 +1129,20 @@ impl<S: Storage> Vault<S> {
     /// through the moves, in order, on a storage-less `Vault<()>` used only
     /// for link resolution and target styling (issue #67).
     fn planned_index(&self, moves: &[(VaultPath, VaultPath)]) -> Vault<()> {
+        let mut index = self.index.mapped(|path| map_through_moves(moves, path));
+        // A plain note that gets a child moves into a folder made for it.
+        for (_, to) in moves {
+            if let Some(folder) = to.parent().filter(|folder| !folder.is_root()) {
+                index.insert_folder(folder);
+            }
+        }
         Vault {
             storage: (),
             settings: self.settings.clone(),
             has_settings: self.has_settings,
             ignore: IgnoreRules::new(&self.settings.ignore),
             types: self.types.clone(),
-            index: self.index.mapped(|path| map_through_moves(moves, path)),
+            index,
             search_text: SearchText::default(),
             saved_text: 0,
             unsaved_text: 0,
@@ -1153,8 +1225,11 @@ impl<S: Storage> Vault<S> {
         path: &VaultPath,
         rewrites: &[&LinkRewrite],
     ) -> Result<(usize, Option<(u64, NoteIndex)>)> {
-        let mut text = self.read_note(path).await?;
-        let mut note = self.note_index(path, &text);
+        let stored = self.read_stored(path).await?;
+        let mut note = self.note_index(path, &stored);
+        let StoredNote {
+            mut text, marked, ..
+        } = stored;
         // Links by reference share one target, and so one rewrite. The last
         // goes first, so the ranges before it stay right.
         let current: BTreeMap<usize, &LinkRewrite> = rewrites
@@ -1204,70 +1279,10 @@ impl<S: Storage> Vault<S> {
         if !done.contains(&true) {
             return Ok((left, None));
         }
-        self.storage.write(path, text.as_bytes()).await?;
-        let written = (content_hash(text.as_bytes()), note.into_owned());
+        let bytes = bytes_of(&text, marked);
+        self.storage.write(path, &bytes).await?;
+        let written = (content_hash(&bytes), note.into_owned());
         Ok((left, Some(written)))
-    }
-
-    /// `text`, which says `note`, after `rewrites`, which are ordered from the
-    /// last to the first, and what it says then. `None` when some link would
-    /// not read as it should.
-    fn rewritten(
-        &self,
-        path: &VaultPath,
-        text: &str,
-        note: &NoteIndex,
-        rewrites: &[&LinkRewrite],
-    ) -> Option<(String, NoteIndex)> {
-        let mut text = text.to_owned();
-        for rewrite in rewrites {
-            let link = note.targets().find(|link| link.range == rewrite.range)?;
-            let new = match link.syntax {
-                LinkSyntax::Typst => escape_target(&rewrite.new_target),
-                LinkSyntax::Markdown => percent_encode(&rewrite.new_target),
-                LinkSyntax::Wikilink => rewrite.new_target.clone(),
-                LinkSyntax::Property(quote) => quote.escape(&rewrite.new_target),
-                LinkSyntax::Parent(quote) => {
-                    let target = &rewrite.new_target;
-                    // It would end, or open, the Typst comment around it.
-                    let breaks_comment = ["/*", "*/"].iter().any(|found| target.contains(found));
-                    if breaks_comment && !self.is_markdown(path) {
-                        return None;
-                    }
-                    // No target tells a folder from a note beside it with its
-                    // name.
-                    self.resolve_parent(path, target)?;
-                    quote.escape_value(target)
-                }
-            };
-            text.replace_range(rewrite.range.clone(), &new);
-        }
-        let after = NoteIndex::read(path, &text, &self.types);
-        let as_expected = after.links.len() == note.links.len()
-            && after.parents.len() == note.parents.len()
-            && note.targets().zip(after.targets()).all(|(before, after)| {
-                let rewrite = rewrites
-                    .iter()
-                    .find(|rewrite| rewrite.range == before.range);
-                // A parent may get the quotes it needs now.
-                let same_syntax =
-                    after.syntax == before.syntax || matches!(before.syntax, LinkSyntax::Parent(_));
-                same_syntax
-                    && after.target
-                        == *rewrite.map_or(&before.target, |rewrite| &rewrite.new_target)
-            });
-        as_expected.then_some((text, after))
-    }
-
-    /// The folder note of `folder` (`X/X.typ` for folder `X`), when it has
-    /// one.
-    pub fn folder_note(&self, folder: &VaultPath) -> Option<VaultPath> {
-        if self.index.kind(folder) != Some(NodeKind::Folder) {
-            return None;
-        }
-        tree::folder_note_of(folder, &self.types, |note| {
-            self.index.kind(note) == Some(NodeKind::Note)
-        })
     }
 
     /// Whether the note at `path` is its folder's folder note.
@@ -1297,7 +1312,7 @@ impl<S: Storage> Vault<S> {
             let read = join_all(notes.iter().map(|note| self.storage.read(note))).await;
             for (note, bytes) in notes.iter().zip(read) {
                 if let Some(bytes) = bytes? {
-                    let text = String::from_utf8_lossy(&bytes);
+                    let text = text_of(&bytes);
                     let dependencies = NoteIndex::read(note, &text, &self.types).dependencies;
                     self.index.set_dependencies(note, dependencies);
                 }
@@ -1414,7 +1429,8 @@ impl<S: Storage> Vault<S> {
     }
 
     /// Saves `text` as the note at `path`, creating the note (and its
-    /// folders) when it does not exist yet.
+    /// folders) when it does not exist yet. A byte order mark the file has
+    /// stays, though `text` has none.
     pub async fn write_note(&mut self, path: &VaultPath, text: &str) -> Result<()> {
         if !self.types.is_note(path) || self.ignore.is_ignored(path) {
             return Err(Error::NotANote(path.clone()));
@@ -1422,9 +1438,10 @@ impl<S: Storage> Vault<S> {
         if let Some(NodeKind::Folder) = self.index.kind(path) {
             return Err(Error::NotANote(path.clone()));
         }
-        self.storage.write(path, text.as_bytes()).await?;
+        let bytes = self.marked_as_before(path, text).await?;
+        self.storage.write(path, &bytes).await?;
         self.index_folders_of(path);
-        self.index_file(path, text.as_bytes());
+        self.index_file(path, &bytes);
         Ok(())
     }
 
@@ -1515,7 +1532,8 @@ impl<S: Storage> Vault<S> {
 
     /// Removes the clone position of the note at `path` from under `parent`
     /// by editing only its `parents` property (issue #69). `parent` is the
-    /// exact folder or note path carried by the tree node's `cloneParent`.
+    /// exact folder or note path carried by the tree node's `cloneParent`:
+    /// every entry that names that place goes.
     /// The file stays at its home and no other property or clone changes.
     /// Fails with [`Error::NotFound`] when that position does not exist.
     pub async fn remove_clone(&mut self, path: &VaultPath, parent: &VaultPath) -> Result<()> {
@@ -1525,8 +1543,9 @@ impl<S: Storage> Vault<S> {
         let text = self.read_note(path).await?;
         let mut properties =
             NoteHeader::parse_as(&text, self.header_format(path)).into_properties();
+        let place = self.place(parent.clone());
         let is_position = |target: &str| {
-            self.resolve_parent(path, target).as_ref() == Some(parent)
+            self.resolve_parent(path, target).as_ref() == Some(&place)
                 && parent != path
                 && path.parent().as_ref() != Some(parent)
         };
@@ -1603,7 +1622,7 @@ impl<S: Storage> Vault<S> {
             for (path, bytes) in paths.iter().zip(texts) {
                 // One deleted a moment ago has nothing to find.
                 if let Some(bytes) = bytes? {
-                    results.extend(found(path, &String::from_utf8_lossy(&bytes)));
+                    results.extend(found(path, &text_of(&bytes)));
                 }
             }
         }
@@ -1657,30 +1676,56 @@ impl<S: Storage> Vault<S> {
             .collect()
     }
 
+    /// What tells the content the file at `path` has now from any other, for
+    /// [`Vault::set_text`]. `None` for a path that is not in the index or that
+    /// storage no longer holds.
+    pub async fn content_hash(&self, path: &VaultPath) -> Result<Option<String>> {
+        let bytes = self.read_file(path).await?;
+        Ok(bytes.map(|bytes| hash_key(content_hash(&bytes))))
+    }
+
     /// Keeps `pages` — the text of the file at `path`, one entry per page — in
     /// the index, so search finds the file by it (issue #94). The text stays
-    /// valid while the file's content does. `NotFound` for a path that is not
+    /// valid while the file's content does.
+    ///
+    /// `hash` is the file's [`Vault::content_hash`] from before it was read to
+    /// extract the text, which can take a while. When the index knows the file
+    /// with another content, or it has another by now, the text is dropped and
+    /// the file stays among [`Vault::pending_text`]: the sweep that finds the
+    /// change reports it. `NotFound` for a path that is not
     /// an indexed non-note file: notes are searched as they are, and a file
     /// without a document type has no plugin to extract from it.
-    pub async fn set_text(&mut self, path: &VaultPath, pages: Vec<String>) -> Result<()> {
+    pub async fn set_text(
+        &mut self,
+        path: &VaultPath,
+        pages: Vec<String>,
+        hash: &str,
+    ) -> Result<()> {
         let document_type = match (self.index.kind(path), self.index.file_types().get(path)) {
             (Some(NodeKind::File), Some(Some(document_type))) => document_type.clone(),
             _ => return Err(Error::NotFound(path.clone())),
         };
+        let extracted_from = hash;
+        let is_same = |hash: u64| hash_key(hash) == extracted_from;
         let hash = match self.index.hash(path) {
-            Some(hash) => hash,
+            Some(hash) if is_same(hash) => hash,
+            Some(_) => return Ok(()),
             None => {
                 let bytes = self
                     .storage
                     .read(path)
                     .await?
                     .ok_or_else(|| Error::NotFound(path.clone()))?;
+                let hash = content_hash(&bytes);
+                if !is_same(hash) {
+                    return Ok(());
+                }
                 let content = Content {
-                    hash: Some(content_hash(&bytes)),
+                    hash: Some(hash),
                     ..self.index.content(path)
                 };
                 self.index.set_content(path.clone(), content);
-                content_hash(&bytes)
+                hash
             }
         };
         let document_type = document_type.as_str();
@@ -1764,6 +1809,67 @@ impl<S: Storage> Vault<S> {
 /// "after" index [`Vault::rewrites_for`] builds to preview a rename's or
 /// move's effect on links (issue #67).
 impl<S> Vault<S> {
+    /// `text`, which says `note`, after `rewrites`, which are ordered from the
+    /// last to the first, and what it says then. `None` when some link would
+    /// not read as it should.
+    fn rewritten(
+        &self,
+        path: &VaultPath,
+        text: &str,
+        note: &NoteIndex,
+        rewrites: &[&LinkRewrite],
+    ) -> Option<(String, NoteIndex)> {
+        let mut text = text.to_owned();
+        for rewrite in rewrites {
+            let link = note.targets().find(|link| link.range == rewrite.range)?;
+            let new = match link.syntax {
+                LinkSyntax::Typst => escape_target(&rewrite.new_target),
+                LinkSyntax::Markdown => percent_encode(&rewrite.new_target),
+                LinkSyntax::Wikilink => rewrite.new_target.clone(),
+                LinkSyntax::Property(quote) => quote.escape(&rewrite.new_target),
+                LinkSyntax::Parent(quote) => {
+                    let target = &rewrite.new_target;
+                    // It would end, or open, the Typst comment around it.
+                    let breaks_comment = ["/*", "*/"].iter().any(|found| target.contains(found));
+                    if breaks_comment && !self.is_markdown(path) {
+                        return None;
+                    }
+                    // No target tells a folder from a note beside it with its
+                    // name.
+                    self.resolve_parent(path, target)?;
+                    quote.escape_value(target)
+                }
+            };
+            text.replace_range(rewrite.range.clone(), &new);
+        }
+        let after = NoteIndex::read(path, &text, &self.types);
+        let as_expected = after.links.len() == note.links.len()
+            && after.parents.len() == note.parents.len()
+            && note.targets().zip(after.targets()).all(|(before, after)| {
+                let rewrite = rewrites
+                    .iter()
+                    .find(|rewrite| rewrite.range == before.range);
+                // A parent may get the quotes it needs now.
+                let same_syntax =
+                    after.syntax == before.syntax || matches!(before.syntax, LinkSyntax::Parent(_));
+                same_syntax
+                    && after.target
+                        == *rewrite.map_or(&before.target, |rewrite| &rewrite.new_target)
+            });
+        as_expected.then_some((text, after))
+    }
+
+    /// The folder note of `folder` (`X/X.typ` for folder `X`), when it has
+    /// one.
+    pub fn folder_note(&self, folder: &VaultPath) -> Option<VaultPath> {
+        if self.index.kind(folder) != Some(NodeKind::Folder) {
+            return None;
+        }
+        tree::folder_note_of(folder, &self.types, |note| {
+            self.index.kind(note) == Some(NodeKind::Note)
+        })
+    }
+
     /// Whether the note at `path` is a Markdown note (ADR-0031).
     fn is_markdown(&self, path: &VaultPath) -> bool {
         self.types.document_type(path) == Some(&DocumentType::markdown())
@@ -1815,10 +1921,27 @@ impl<S> Vault<S> {
         edges
     }
 
-    /// Resolves one `parents` target to a folder or note. Targets use the
+    /// The place in the tree that `path`, a folder or note, is: a folder with
+    /// a folder note is one place with it (ADR-0022), named by the note.
+    fn place(&self, path: VaultPath) -> VaultPath {
+        self.folder_note(&path).unwrap_or(path)
+    }
+
+    /// Resolves one `parents` target to a folder or note, by the
+    /// [`place`](Self::place) it is. Targets use the
     /// same rooted, relative, name and unique-suffix forms as note links;
     /// `/` names the vault root. Files and ambiguous targets are not parents.
+    /// The path a note had before it became a folder note (`/X.typ` for
+    /// `X/X.typ`) still names it, as its path without the extension does.
     fn resolve_parent(&self, from: &VaultPath, target: &str) -> Option<VaultPath> {
+        self.find_parent(from, target).or_else(|| {
+            let stem = self.types.note_stem(target)?;
+            self.find_parent(from, &format!("{stem}/{}", last_segment(target)))
+        })
+    }
+
+    /// [`resolve_parent`](Self::resolve_parent) with `target` as it is.
+    fn find_parent(&self, from: &VaultPath, target: &str) -> Option<VaultPath> {
         if target.is_empty() {
             return None;
         }
@@ -1859,7 +1982,7 @@ impl<S> Vault<S> {
                 ends_with(note.as_str(), target) || stem.is_some_and(|s| ends_with(s, target))
             });
         }
-        candidates.extend(folders);
+        candidates.extend(folders.into_iter().map(|folder| self.place(folder)));
         candidates.sort();
         candidates.dedup();
         (candidates.len() == 1).then(|| candidates.remove(0))
@@ -1902,14 +2025,14 @@ impl<S> Vault<S> {
     }
 
     /// The folder or note at an explicit `path`, accepting a note without
-    /// its `.typ` suffix. A folder and a note with the same stem are
-    /// ambiguous, as they are elsewhere in link resolution.
+    /// its `.typ` suffix. A folder and a note beside it with the same stem
+    /// are ambiguous, as they are elsewhere in link resolution.
     fn exact_parent(&self, path: &VaultPath) -> Option<VaultPath> {
         if path.is_root() {
             return Some(VaultPath::ROOT);
         }
         let mut candidates = match self.index.kind(path) {
-            Some(NodeKind::Folder | NodeKind::Note) => vec![path.clone()],
+            Some(NodeKind::Folder | NodeKind::Note) => vec![self.place(path.clone())],
             _ => Vec::new(),
         };
         if !self.types.is_note(path) {
@@ -2194,6 +2317,15 @@ fn last_segment(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or_default()
 }
 
+/// A note as it is in storage.
+struct StoredNote {
+    /// Without a byte order mark, which the file has when it is `marked`.
+    text: String,
+    marked: bool,
+    /// The hash of the file's bytes.
+    hash: u64,
+}
+
 /// One file or folder a sweep found in storage.
 struct Found {
     path: VaultPath,
@@ -2277,7 +2409,7 @@ fn read_files(files: Vec<(Found, Option<Vec<u8>>)>, types: &DocumentTypes) -> Ve
         let note = bytes
             .as_deref()
             .filter(|_| file.kind == NodeKind::Note)
-            .map(|bytes| NoteIndex::read(&file.path, &String::from_utf8_lossy(bytes), types));
+            .map(|bytes| NoteIndex::read(&file.path, &text_of(bytes), types));
         (hash, note)
     });
     files
