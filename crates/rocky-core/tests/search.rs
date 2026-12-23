@@ -3,7 +3,7 @@
 
 mod support;
 
-use rocky_core::{MemoryStorage, Vault, VaultPath};
+use rocky_core::{MemoryStorage, Storage as _, Vault, VaultPath};
 use support::async_test;
 
 fn path(path: &str) -> VaultPath {
@@ -83,4 +83,84 @@ async_test! {
         assert_eq!(found[0].matches[0].line, 2);
         assert_eq!(found[0].matches[0].context, "a needle now");
     }
+
+    async fn search_matches_letters_beyond_ascii_in_either_case_and_keeps_accents_apart() {
+        let vault = vault(&[(
+            "Notas.typ",
+            "Uma AÇÃO rápida\r\num acao sem acento\r\nΟΔΟΣ\r\nİstanbul e ação\n",
+        )])
+        .await;
+
+        let lines = |query: &'static str| {
+            let vault = &vault;
+            async move {
+                let found = vault.search(query).await.unwrap();
+                found
+                    .into_iter()
+                    .flat_map(|result| result.matches)
+                    .map(|found| (found.line, found.context))
+                    .collect::<Vec<_>>()
+            }
+        };
+        assert_eq!(
+            lines("Ação").await,
+            [(1, "Uma AÇÃO rápida".to_owned()), (4, "İstanbul e ação".to_owned())]
+        );
+        assert_eq!(lines("acao").await, [(2, "um acao sem acento".to_owned())]);
+        assert_eq!(lines("οδοσ").await, []);
+        assert_eq!(lines("ΟΔΟΣ").await, [(3, "ΟΔΟΣ".to_owned())]);
+        assert_eq!(lines("STANBUL").await, [(4, "İstanbul e ação".to_owned())]);
+    }
+
+    // The text a search goes through follows everything that happens to the
+    // notes, in Rocky and outside it.
+    async fn search_follows_renames_trash_and_external_changes() {
+        let storage = MemoryStorage::with_files([
+            ("Ideas.typ", b"a needle\n".as_slice()),
+            ("Plan.typ", b"nothing\n".as_slice()),
+        ]);
+        let mut vault = Vault::open(storage.clone()).await.unwrap();
+
+        let renamed = vault.rename(&path("Ideas.typ"), "Thoughts").await.unwrap();
+        assert_eq!(paths(&vault, "needle").await, [renamed.clone()]);
+        vault.trash(&renamed).await.unwrap();
+        assert!(paths(&vault, "needle").await.is_empty());
+
+        storage.write(&path("Plan.typ"), b"one needle\n").await.unwrap();
+        storage.write(&path("New.typ"), b"two needles\n").await.unwrap();
+        vault.rescan().await.unwrap();
+        assert_eq!(paths(&vault, "needle").await, [path("New.typ"), path("Plan.typ")]);
+
+        storage.delete(&path("New.typ")).await.unwrap();
+        vault.rescan().await.unwrap();
+        assert_eq!(paths(&vault, "needle").await, [path("Plan.typ")]);
+    }
+
+    async fn notes_that_do_not_fit_in_memory_are_searched_all_the_same() {
+        let storage = MemoryStorage::with_files([
+            ("A.typ", b"a needle\n".as_slice()),
+            ("B.typ", b"the NEEDLE\n".as_slice()),
+            ("C.typ", b"nothing\n".as_slice()),
+        ]);
+        let mut vault = Vault::open(storage.clone()).await.unwrap();
+        let whole = vault.search("needle").await.unwrap();
+
+        // Room for one of the two.
+        vault.set_text_budget(12);
+        assert_eq!(vault.search("needle").await.unwrap(), whole);
+        vault.write_note(&path("B.typ"), "the NEEDLE\n").await.unwrap();
+        vault.write_note(&path("A.typ"), "a needle\n").await.unwrap();
+        assert_eq!(vault.search("needle").await.unwrap(), whole);
+
+        // One deleted outside Rocky, and one that is not text, are no reason
+        // to fail.
+        storage.delete(&path("A.typ")).await.unwrap();
+        storage.write(&path("C.typ"), b"needle \xff\n").await.unwrap();
+        assert_eq!(paths(&vault, "needle").await, [path("B.typ"), path("C.typ")]);
+    }
+}
+
+async fn paths(vault: &Vault<MemoryStorage>, query: &str) -> Vec<VaultPath> {
+    let found = vault.search(query).await.unwrap();
+    found.into_iter().map(|result| result.path).collect()
 }
