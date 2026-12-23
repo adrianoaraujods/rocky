@@ -33,6 +33,9 @@ pub struct SearchMatch {
 /// The lines in `text` containing `query`, which is in lower case, whatever
 /// the case of the text.
 pub(crate) fn search_note(text: &str, query: &str) -> Vec<SearchMatch> {
+    if !may_contain(text, query) {
+        return Vec::new();
+    }
     let folded = text.to_lowercase();
     if !folded.contains(query) {
         return Vec::new();
@@ -48,6 +51,24 @@ pub(crate) fn search_note(text: &str, query: &str) -> Vec<SearchMatch> {
             context: line.to_owned(),
         })
         .collect()
+}
+
+/// Whether `text` could contain `query`, by its longest run of plain letters:
+/// most notes do not, and this tells several times sooner than putting them in
+/// lower case. `i` and `k` are left out, as letters that are not plain
+/// (`İ` and the kelvin sign) have them as their lower case.
+fn may_contain(text: &str, query: &str) -> bool {
+    let run = query
+        .split(|letter: char| !letter.is_ascii() || matches!(letter, 'i' | 'k'))
+        .max_by_key(|run| run.len())
+        .unwrap_or_default()
+        .as_bytes();
+    let Some(&first) = run.first() else {
+        return true;
+    };
+    text.as_bytes()
+        .windows(run.len())
+        .any(|bytes| bytes[0].to_ascii_lowercase() == first && bytes.eq_ignore_ascii_case(run))
 }
 
 /// The lines of a file's extracted `pages` containing `query`, each with its

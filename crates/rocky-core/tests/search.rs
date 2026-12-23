@@ -87,7 +87,7 @@ async_test! {
     async fn search_matches_letters_beyond_ascii_in_either_case_and_keeps_accents_apart() {
         let vault = vault(&[(
             "Notas.typ",
-            "Uma AÇÃO rápida\r\num acao sem acento\r\nΟΔΟΣ\r\nİstanbul e ação\n",
+            "Uma AÇÃO rápida\r\num acao sem acento\r\nΟΔΟΣ\r\nİstanbul e ação\r\n300 \u{212a}elvin",
         )])
         .await;
 
@@ -109,6 +109,9 @@ async_test! {
         assert_eq!(lines("acao").await, [(2, "um acao sem acento".to_owned())]);
         assert_eq!(lines("οδοσ").await, []);
         assert_eq!(lines("ΟΔΟΣ").await, [(3, "ΟΔΟΣ".to_owned())]);
+        assert_eq!(lines("kelvin").await, [(5, "300 \u{212a}elvin".to_owned())]);
+        assert_eq!(lines("KELVIN").await.len(), 1);
+        assert_eq!(lines("i\u{307}stanbul").await.len(), 1);
         assert_eq!(lines("STANBUL").await, [(4, "İstanbul e ação".to_owned())]);
     }
 
