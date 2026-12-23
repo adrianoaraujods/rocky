@@ -348,16 +348,20 @@ export function deleteColumn(
   column: number,
   row = 0,
 ): TableEdit | null {
-  if (model.columns < 2) return null
-  // A column only some of the rows have is not in the header.
+  // A column only some of the rows have is not in the header, which always
+  // keeps one of its own.
   const extra = column >= model.align.length
+  if (!extra && model.align.length < 2) return null
   return {
     changes: editColumns(
       model,
       0,
-      (line) => line.cells.length > column && line.cells.length > 1,
+      (line) => line.cells.length > column,
       (cells) => {
-        if (!extra || cells.length > column) cells.splice(column, 1)
+        if (extra && cells.length <= column) return
+        cells.splice(column, 1)
+        // A row of one cell stays a row.
+        if (cells.length === 0) cells.push("  ")
       },
     ),
     row,

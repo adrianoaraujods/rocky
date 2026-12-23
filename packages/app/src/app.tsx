@@ -2470,7 +2470,11 @@ export function App({
                             // The bar's button opens the picker at the focused
                             // note's cursor, as Ctrl+K does.
                             const view = focusedView()
-                            if (view) openLinkPicker(view, linkPickerHost)
+                            if (view)
+                              openLinkPicker(
+                                writingEditor(view),
+                                linkPickerHost,
+                              )
                           }}
                         >
                           <LinkIcon aria-hidden />

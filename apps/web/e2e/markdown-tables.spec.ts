@@ -30,7 +30,9 @@ async function openNote(
       .click()
   await openBrowserVault(page)
   await sidebar(page).getByRole("button", { name: "Home", exact: true }).click()
-  await expect(page.locator("[data-code-editor] .cm-content")).toBeVisible()
+  await expect(
+    page.locator("[data-code-editor] .cm-content").first(),
+  ).toBeVisible()
   return page.locator("[data-code-editor]")
 }
 
@@ -129,7 +131,9 @@ test("tables show in live preview with GitHub's whole syntax, and opening the no
     ["1", "2"],
   ])
   await expect(editor.locator('[data-callout="note"] table')).toHaveCount(1)
-  await expect(editor.locator(".cm-content")).toContainText("| not | a table |")
+  await expect(editor.locator(".cm-content").first()).toContainText(
+    "| not | a table |",
+  )
 
   await first.getByText("My plan").click()
   await expect(page.getByRole("tab", { name: "Plan.md" })).toHaveAttribute(
@@ -204,7 +208,13 @@ test("arrows go in and out of a table, and text typed below it stays out of it",
   await page.keyboard.press("Backspace")
   await page.keyboard.press("Backspace")
   await expect(page.getByRole("textbox", { name: "b, row 1" })).toBeFocused()
-  await saved(page).toContain("| 1 | 2 |\nOutside".replace("\n", "\n\n"))
+  await saved(page).toContain("| 1 | 2 |\n\nOutside")
+
+  // Deleting the lines under it never pulls the next one in.
+  await editor.getByText("Outside").click()
+  await page.keyboard.press("Control+Shift+K")
+  await page.keyboard.press("ArrowUp")
+  await saved(page).toBe(PLAIN)
 })
 
 test("rows and columns are added, moved, aligned and deleted from their menus", async ({
@@ -393,6 +403,10 @@ test("a table with Windows line breaks and missing cells keeps the rest of its s
   await saved(page).toBe(
     "a | b | c\r\n--|:-:|--\r\n1 | 22 | 3\r\n| 4 | five |\r\n\r\nEnd\r\n",
   )
+
+  await page.keyboard.press("Control+.")
+  await page.getByRole("menuitem", { name: "Delete table" }).click()
+  await saved(page).toBe("\r\n\r\nEnd\r\n")
 })
 
 test("a long table is quick to open, type in and add to", async ({ page }) => {

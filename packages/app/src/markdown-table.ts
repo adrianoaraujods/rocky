@@ -972,8 +972,9 @@ class TableView {
       return true
     }
     const history = (command: typeof undo) => () => {
+      const at = this.active && this.placeOf(this.active.cell)
       command(this.view)
-      followSelection(this.view)
+      followSelection(this.view, at)
       return true
     }
     const shift = (by: 1 | -1) => () => {
@@ -1054,7 +1055,11 @@ class TableView {
       view.dispatch({
         // Nothing to write on above it: the note starts here.
         changes: first ? { from: before, insert: lineBreak } : undefined,
-        selection: { anchor: first ? before : before - 1 },
+        selection: {
+          anchor: first
+            ? before
+            : before - (doc.sliceString(before - 2, before) === "\r\n" ? 2 : 1),
+        },
         scrollIntoView: true,
       })
     view.focus()
@@ -1090,7 +1095,12 @@ class TableView {
     const { entry, view } = this
     if (!entry) return
     view.dispatch({
-      changes: { from: entry.from, to: entry.to },
+      changes: {
+        from: entry.from,
+        to:
+          entry.from +
+          Math.max(this.model.dashes.end, this.model.rows.at(-1)?.end ?? 0),
+      },
       selection: { anchor: entry.from },
       annotations: ownEdit.of(true),
       userEvent: "delete.table",
@@ -1183,7 +1193,7 @@ class TableView {
       [
         {
           label: "Delete column",
-          disabled: columns < 2,
+          disabled: column < align.length && align.length < 2,
           run: () => this.edit((model) => deleteColumn(model, column, row)),
         },
       ],
@@ -1529,14 +1539,28 @@ function viewOf(view: EditorView, entry: TableEntry): TableView | undefined {
 
 /** Moves the focus to where the note's cursor is: a table's cell, or the text
  * outside tables. */
-function followSelection(view: EditorView) {
+function followSelection(
+  view: EditorView,
+  /** The cell the cursor was in. */
+  from?: { row: number; column: number },
+) {
   const entry = tableAtCursor(view.state)
   if (!entry) {
     view.focus()
     view.dispatch({ scrollIntoView: true })
     return
   }
-  const place = cellAt(entry.model, view.state.selection.main.head - entry.from)
+  const offset = view.state.selection.main.head - entry.from
+  const place = cellAt(entry.model, offset)
+  const line = entry.model.rows[place.row]
+  // A cell the row lacks has the row's end for its place.
+  if (
+    from?.row === place.row &&
+    line &&
+    from.column >= line.cells.length &&
+    offset >= line.end
+  )
+    place.column = from.column
   if (viewOf(view, entry)?.open(place.row, place.column, place.text)) return
   // The table is scrolled away, and is drawn once it is back.
   view.dispatch({ effects: EditorView.scrollIntoView(entry.from) })
@@ -1712,27 +1736,51 @@ function typeTable(view: EditorView) {
   return true
 }
 
-/** Text typed right below a table would become a row of it. A blank line
- * between them keeps it out. */
+/** Text right below a table is a row of it. A blank line between them keeps
+ * out what is typed or pasted there, and no command joins a line to a table or
+ * moves one into it. */
 const apart = EditorState.transactionFilter.of((tr) => {
-  if (!tr.docChanged || !tr.isUserEvent("input") || tr.annotation(ownEdit))
-    return tr
-  let at: number | undefined
-  let count = 0
-  tr.changes.iterChanges((from, to, _fromB, _toB, inserted) => {
-    count++
-    const text = inserted.toString()
-    if (from === to && /^[^\s|>]/.test(text)) at = from
-  })
-  if (count !== 1 || at === undefined) return tr
-  const line = tr.startState.doc.lineAt(at)
-  if (line.text.trim()) return tr
-  const table = tablesOf(tr.startState).find(
-    (entry) => !entry.raw && entry.to === line.from - 1,
-  )
-  if (!table) return tr
-  const insert = table.model.source.includes("\r\n") ? "\r\n" : "\n"
-  return [tr, { changes: { from: line.from, insert }, sequential: true }]
+  const typed = tr.isUserEvent("input")
+  const erased = tr.isUserEvent("delete")
+  if (!tr.docChanged || tr.annotation(ownEdit)) return tr
+  if (!typed && !erased && !tr.isUserEvent("move")) return tr
+  // What is selected is deleted as asked, tables too.
+  const strict =
+    !typed && tr.startState.selection.ranges.every((range) => range.empty)
+  const breaks: { from: number; insert: string }[] = []
+  for (const { raw, from, to, model } of tablesOf(tr.startState)) {
+    if (raw) continue
+    const doc = tr.newDoc
+    const end = tr.changes.mapPos(to, -1)
+    const line = doc.lineAt(end)
+    const start = tr.changes.mapPos(from, 1)
+    const intact =
+      end === line.to &&
+      doc.sliceString(start, end) === model.source &&
+      doc.sliceString(doc.lineAt(start).from, start) ===
+        tr.startState.sliceDoc(tr.startState.doc.lineAt(from).from, from)
+    if (!intact) {
+      if (strict) return []
+      continue
+    }
+    if (line.number === doc.lines) continue
+    const old = tr.startState.doc.lineAt(to)
+    const wasBelow =
+      old.number < tr.startState.doc.lines
+        ? tr.startState.doc.line(old.number + 1).text
+        : ""
+    const below = doc.line(line.number + 1)
+    if (below.text === wasBelow || /^[\s>]*(\||$)/.test(below.text)) continue
+    // The blank line stays, and Backspace goes on from it.
+    if (strict && !tr.isUserEvent("delete.line"))
+      return erased ? { selection: { anchor: to + 1 } } : []
+    const quote = /^[ \t]*>[\s>]*/.exec(below.text)?.[0] ?? ""
+    // A quote below a table outside it is no row.
+    if (quote && !model.dashes.prefix.includes(">")) continue
+    const lineBreak = model.source.includes("\r\n") ? "\r\n" : "\n"
+    breaks.push({ from: below.from, insert: quote.trimEnd() + lineBreak })
+  }
+  return breaks.length ? [tr, { changes: breaks, sequential: true }] : tr
 })
 
 /** A link put into a cell from outside it, such as by a command, keeps to the

@@ -21,6 +21,9 @@ import { MarkdownTab } from "./markdown-tab.tsx"
 
 afterEach(cleanup)
 
+// jsdom lays nothing out; CodeMirror asks where a line's text is.
+Range.prototype.getClientRects = () => document.body.getClientRects()
+
 function edited(
   source: string,
   edit: (model: TableModel) => TableChange[] | TableEdit | null,
@@ -98,6 +101,19 @@ describe("edits of a table's source", () => {
     )
   })
 
+  it("keeps a table when columns some rows lack are deleted", () => {
+    expect(
+      edited("| a | b |\n|---|---|\n| 3 |\n| 1 | 2 |", (table) =>
+        deleteColumn(table, 0),
+      ),
+    ).toBe("| b |\n|---|\n|  |\n| 2 |")
+    const wide = "| a |\n|---|\n| 1 | 2 |"
+    expect(edited(wide, (table) => deleteColumn(table, 0))).toBe(wide)
+    expect(edited(wide, (table) => deleteColumn(table, 1))).toBe(
+      "| a |\n|---|\n| 1 |",
+    )
+  })
+
   it("aligns a column in the row of dashes alone, at its width", () => {
     expect(edited(PADDED, (table) => setAlign(table, 0, "center"))).toBe(
       PADDED.replace(":----", ":---:"),
@@ -136,6 +152,24 @@ function openTab(text = NOTE) {
     />,
   )
   return { files, change: (delta: VaultDelta) => act(() => changed?.(delta)) }
+}
+
+/** Opens a note with the cursor at the mark, presses keys and reads it. */
+async function press(marked: string, keys: string) {
+  const at = marked.indexOf("¦")
+  openTab(marked.replace("¦", ""))
+  const user = userEvent.setup()
+  await screen.findAllByRole("table")
+  const note = EditorView.findFromDOM(
+    document.querySelector<HTMLElement>(".cm-editor") as HTMLElement,
+  )
+  if (!note) throw new Error("No editor")
+  act(() => {
+    note.focus()
+    note.dispatch({ selection: { anchor: at } })
+  })
+  if (keys) await user.keyboard(keys)
+  return note
 }
 
 describe("a table in a Markdown note", () => {
@@ -180,5 +214,48 @@ describe("a table in a Markdown note", () => {
       }),
     )
     expect(cell.textContent).toBe("12")
+  })
+
+  const TABLE = "| a |\n|---|\n| 1 |"
+
+  it.each([
+    ["Backspace", `${TABLE}\n\n¦para`, "{Backspace}"],
+    ["Delete", `${TABLE}\n\n¦para`.replace("\n¦", "¦\n"), "{Delete}"],
+    ["moving a line up", `${TABLE}\n\n¦para`, "{Alt>}{ArrowUp}{/Alt}"],
+    ["moving a line down", `¦para\n${TABLE}`, "{Alt>}{ArrowDown}{/Alt}"],
+    ["deleting a word", `${TABLE}\n¦# para`, "{Control>}{Backspace}{/Control}"],
+  ])("%s never joins a line to a table", async (_name, marked, keys) => {
+    const note = await press(marked, keys)
+    expect(note.state.doc.toString()).toBe(marked.replace("¦", ""))
+  })
+
+  it("text typed below a table in a callout stays out of it", async () => {
+    const quoted = "> [!note]\n> | a |\n> |---|\n> | 1 |\n> "
+    const note = await press(`${quoted}¦\n> end`, "")
+    act(() =>
+      note.dispatch({
+        ...note.state.replaceSelection("t"),
+        userEvent: "input.type",
+      }),
+    )
+    expect(note.state.doc.toString()).toBe(`${quoted.trimEnd()}\n> t\n> end`)
+  })
+
+  it("undo stays in a cell its row did not have", async () => {
+    openTab("| a | b | c |\n|---|---|---|\n| 1 |\n")
+    const user = userEvent.setup()
+    const cells = await screen.findAllByRole("cell")
+    await user.click(cells[2] as HTMLElement)
+    const cell = await screen.findByRole("textbox", { name: "c, row 1" })
+    const editor = EditorView.findFromDOM(cell)
+    act(() =>
+      editor?.dispatch({
+        changes: { from: 0, insert: "z" },
+        userEvent: "input.type",
+      }),
+    )
+    await user.keyboard("{Control>}z{/Control}")
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("c, row 1")
+    expect(document.activeElement?.textContent).toBe("")
   })
 })
