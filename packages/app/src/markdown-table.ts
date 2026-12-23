@@ -29,7 +29,6 @@ import {
   constructsField,
   frontmatterLength,
 } from "codemirror-obsidian-md/editor"
-import { resolveCalloutType } from "remark-obsidian-md/syntax"
 
 import {
   type Align,
@@ -118,26 +117,12 @@ type TableEntry = {
   model: TableModel
   /** The parsed text of the cells, by their source. */
   parsed: ReadonlyMap<string, readonly PhrasingContent[]>
-  frame: TableFrame
+  indent: number
   /** Shown as source, because its source is being typed. */
   raw: boolean
   widget: TableWidget
 }
 
-/** The callout, quote or list the table is in. */
-type TableFrame = {
-  className: string
-  callout: string
-  color: string
-  indent: number
-}
-
-const NO_FRAME: TableFrame = {
-  className: "",
-  callout: "",
-  color: "",
-  indent: 0,
-}
 const NO_NODES: TableEntry["parsed"] = new Map()
 
 type TablesValue = {
@@ -148,32 +133,11 @@ type TablesValue = {
   decorations: DecorationSet
 }
 
-function frameOf(
-  state: EditorState,
-  constructs: readonly Construct[],
-  from: number,
-  to: number,
-): TableFrame {
-  let quote: Construct | undefined
-  let indent = 0
-  for (const construct of constructs) {
-    if (construct.from > from || construct.to < to) continue
-    if (construct.type === "listItem") indent++
-    if (construct.type === "blockquote" && !quote) quote = construct
-  }
-  if (!quote) return { ...NO_FRAME, indent }
-  const last = state.doc.lineAt(quote.to).to <= state.doc.lineAt(to).to
-  const type = /^[ \t]*>[ \t]?\[!([^\]\n]+)\]/.exec(
-    state.doc.lineAt(quote.from).text,
-  )?.[1]
-  if (!type) return { ...NO_FRAME, className: "cm-obsidian-quote", indent }
-  const callout = resolveCalloutType(type, {})
-  return {
-    className: `callout cm-callout callout-content${last ? " cm-callout-last" : ""}`,
-    callout: callout.type,
-    color: callout.definition.color ?? "",
-    indent,
-  }
+/** How many lists the table is in. */
+function indentOf(constructs: readonly Construct[], from: number, to: number) {
+  return constructs.filter(
+    (one) => one.type === "listItem" && one.from <= from && one.to >= to,
+  ).length
 }
 
 function makeEntry(
@@ -194,7 +158,7 @@ function makeEntry(
     to,
     model,
     parsed: previous?.parsed ?? NO_NODES,
-    frame: previous?.frame ?? NO_FRAME,
+    indent: previous?.indent ?? 0,
     raw: previous?.raw ?? false,
   }
   return { ...entry, widget: widgetFor(state, entry, previous?.widget) }
@@ -211,10 +175,10 @@ function widgetFor(
     previous.host === host &&
     previous.model === entry.model &&
     previous.parsed === entry.parsed &&
-    previous.frame === entry.frame
+    previous.indent === entry.indent
   )
     return previous
-  return new TableWidget(host, entry.model, entry.parsed, entry.frame)
+  return new TableWidget(host, entry.model, entry.parsed, entry.indent)
 }
 
 function parsedCells(model: TableModel, rows: readonly TableRow[]) {
@@ -240,7 +204,7 @@ function parsedEntries(state: EditorState, value: TablesValue): TableEntry[] {
       (other) => other.from <= entry.to && other.to >= entry.from,
     )
     entry.parsed = parsedCells(entry.model, node.children)
-    entry.frame = frameOf(state, constructs, entry.from, entry.to)
+    entry.indent = indentOf(constructs, entry.from, entry.to)
     // Its source is being typed: it turns into a table once it is left.
     entry.raw =
       value.focused &&
@@ -352,19 +316,19 @@ class TableWidget extends WidgetType {
   readonly host: TableHost | undefined
   readonly model: TableModel
   readonly parsed: TableEntry["parsed"]
-  readonly frame: TableFrame
+  readonly indent: number
 
   constructor(
     host: TableHost | undefined,
     model: TableModel,
     parsed: TableEntry["parsed"],
-    frame: TableFrame,
+    indent: number,
   ) {
     super()
     this.host = host
     this.model = model
     this.parsed = parsed
-    this.frame = frame
+    this.indent = indent
   }
 
   eq(other: TableWidget) {
@@ -544,12 +508,9 @@ class TableView {
   // Drawing
 
   private draw(redraw = false) {
-    const { model, frame } = this.widget
-    this.dom.className = `rocky-table ${frame.className}`.trim()
-    if (frame.callout) this.dom.dataset.callout = frame.callout
-    else delete this.dom.dataset.callout
-    this.dom.style.setProperty("--callout-color", frame.color)
-    this.dom.style.setProperty("--rocky-table-indent", String(frame.indent))
+    const { model, indent } = this.widget
+    this.dom.className = "rocky-table"
+    this.dom.style.setProperty("--rocky-table-indent", String(indent))
     const sources = model.rows.map((_, r) =>
       Array.from({ length: model.columns }, (_cell, c) =>
         cellSource(model, r, c),

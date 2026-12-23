@@ -21,10 +21,10 @@ import {
   panelShows,
   setFrontmatterInPanel,
 } from "./markdown-frontmatter.ts"
+import { parseMarkdownPreview } from "./markdown-parse.ts"
 import {
   type MarkdownPreviewHost,
   markdownPreview,
-  parseMarkdownPreview,
 } from "./markdown-preview.ts"
 import { insertTable, type TableMenuRequest } from "./markdown-table.ts"
 import { TableMenu } from "./markdown-table-menu.tsx"

@@ -12,7 +12,6 @@ import {
   LanguageDescription,
   syntaxHighlighting,
 } from "@codemirror/language"
-import { languages } from "@codemirror/language-data"
 import {
   Annotation,
   Compartment,
@@ -37,6 +36,7 @@ import {
   useState,
 } from "react"
 
+import { codeLanguages } from "./code-languages.ts"
 import type { OpenedPluginFile } from "./layout.ts"
 import { NoteScroller } from "./note-scroller.tsx"
 import {
@@ -252,7 +252,7 @@ export function CodeTab({
         view.current = created
         onTextRef.current?.(text)
         const description = LanguageDescription.matchFilename(
-          languages,
+          codeLanguages,
           file.name,
         )
         if (description) {

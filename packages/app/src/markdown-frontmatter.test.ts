@@ -26,7 +26,8 @@ import {
   panelShows,
   setFrontmatterInPanel,
 } from "./markdown-frontmatter.ts"
-import { markdownPreview, parseMarkdownPreview } from "./markdown-preview.ts"
+import { parseMarkdownPreview } from "./markdown-parse.ts"
+import { markdownPreview } from "./markdown-preview.ts"
 
 const host: MarkdownPreviewHost = {
   client: {
