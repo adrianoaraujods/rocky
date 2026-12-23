@@ -74,6 +74,8 @@ pub struct Vault<S> {
     /// The size of the text as last saved, and of what came in since.
     saved_text: usize,
     unsaved_text: usize,
+    /// The sweep under way, between two of its steps.
+    sweep: Option<Sweep>,
 }
 
 impl<S: Storage> Vault<S> {
@@ -104,6 +106,7 @@ impl<S: Storage> Vault<S> {
             search_text,
             saved_text: 0,
             unsaved_text: 0,
+            sweep: None,
         };
         vault.rescan().await?;
         Ok(vault)
@@ -177,54 +180,185 @@ impl<S: Storage> Vault<S> {
         apply_plugin_types(&mut self.types, &self.settings);
         if rescan {
             self.ignore = IgnoreRules::new(&self.settings.ignore);
-            self.index = Index::default();
+            self.index = self.index.emptied();
             self.rescan().await?;
         }
         Ok(())
     }
 
-    /// Reconciles the index with storage — the watcher's sweep (the
-    /// snapshot-and-diff reconciler of ADR-0004) — and reports what changed
-    /// since the index was last in step as an [`IndexDelta`]: paths, never
-    /// file bytes. `None` when nothing changed.
+    /// Reconciles the index with storage (the snapshot-and-diff reconciler of
+    /// ADR-0004) and reports what changed since the index was last in step as
+    /// an [`IndexDelta`]: paths, never file bytes. `None` when nothing changed.
     ///
     /// It lists every folder but reads only the files whose
     /// [`FileVersion`] is new, so a sweep of a large vault that nobody touched
     /// costs little. When it fails the index stays as it was, and the next
     /// sweep reports what this one would have.
+    ///
+    /// It holds the vault until it is done; the watcher uses
+    /// [`Vault::sweep_step`], which does not.
     pub async fn rescan(&mut self) -> Result<Option<IndexDelta>> {
-        let found = self.listing(VaultPath::ROOT).await?;
-        let mut seen: BTreeSet<&VaultPath> = found.iter().map(|found| &found.path).collect();
-        let mut updates = Vec::new();
-        for files in batches(found.iter().filter(|found| !self.is_current(found))) {
-            let mut read = Vec::with_capacity(files.len());
-            for files in files.chunks(READS) {
-                let found = join_all(files.iter().map(|file| self.read_found(file))).await;
-                for (file, found) in files.iter().zip(found) {
-                    match found? {
-                        Read::Bytes(bytes) => read.push((*file, Some(bytes))),
-                        Read::NotNeeded => read.push((*file, None)),
-                        Read::Gone => {
-                            seen.remove(&file.path);
-                        }
-                    }
+        self.sweep = None;
+        loop {
+            if let SweepStep::Done(delta) = self.step(BATCH).await? {
+                return Ok(delta);
+            }
+        }
+    }
+
+    /// Does the next small part of the watcher's sweep: [`Vault::rescan`], in
+    /// steps. A whole sweep of a large vault can take seconds, so the watcher
+    /// lets waiting calls go first between two steps. What Rocky itself changes
+    /// meanwhile is left as it is, for the next sweep to look at.
+    pub async fn sweep_step(&mut self) -> Result<SweepStep> {
+        self.step(READS).await
+    }
+
+    /// Lists one folder, or reads up to `files` files, or, once there is
+    /// nothing left of either, brings the index up to date. A step that fails
+    /// ends its sweep.
+    async fn step(&mut self, files: usize) -> Result<SweepStep> {
+        let mut sweep = match self.sweep.take() {
+            Some(sweep) => sweep,
+            None => {
+                self.index.track_edits();
+                Sweep::default()
+            }
+        };
+        if let Some(folder) = sweep.folders.pop() {
+            self.list_into(&mut sweep, &folder).await?;
+        } else if !sweep.behind.is_empty() {
+            let rest = sweep.behind.split_off(files.min(sweep.behind.len()));
+            let batch = std::mem::replace(&mut sweep.behind, rest);
+            self.read_into(&mut sweep, batch).await?;
+        } else {
+            return Ok(SweepStep::Done(self.finish(sweep)));
+        }
+        self.sweep = Some(sweep);
+        Ok(SweepStep::More)
+    }
+
+    /// Adds what storage holds in `folder` that belongs in the index.
+    async fn list_into(&self, sweep: &mut Sweep, folder: &VaultPath) -> Result<()> {
+        let listing = match self.listing(folder).await {
+            // Deleted since its parent was listed.
+            Err(Error::NotFound(_)) if !folder.is_root() => {
+                sweep.seen.remove(folder);
+                return Ok(());
+            }
+            listing => listing?,
+        };
+        for found in listing {
+            sweep.seen.insert(found.path.clone());
+            if found.kind == NodeKind::Folder {
+                sweep.folders.push(found.path.clone());
+            }
+            if !self.is_current(&found) {
+                sweep.behind.push(found);
+            }
+        }
+        Ok(())
+    }
+
+    /// What storage holds directly in `folder` that belongs in the index.
+    async fn listing(&self, folder: &VaultPath) -> Result<Vec<Found>> {
+        let mut listing = Vec::new();
+        for entry in self.storage.list(folder).await? {
+            let path = folder.join(&entry.name)?;
+            if self.ignore.is_ignored(&path) {
+                continue;
+            }
+            let (kind, document_type) = match entry.kind {
+                EntryKind::Folder => (NodeKind::Folder, None),
+                EntryKind::File => (
+                    self.file_kind(&path),
+                    self.types.document_type(&path).cloned(),
+                ),
+            };
+            listing.push(Found {
+                path,
+                kind,
+                document_type,
+                version: entry.version,
+            });
+        }
+        Ok(listing)
+    }
+
+    /// Reads what the index needs of `files`.
+    async fn read_into(&self, sweep: &mut Sweep, files: Vec<Found>) -> Result<()> {
+        let mut bytes = Vec::with_capacity(files.len());
+        for files in files.chunks(READS) {
+            bytes.extend(join_all(files.iter().map(|file| self.read_found(file))).await);
+        }
+        let mut read = Vec::with_capacity(files.len());
+        for (file, bytes) in files.into_iter().zip(bytes) {
+            match bytes? {
+                Read::Bytes(bytes) => read.push((file, Some(bytes))),
+                Read::NotNeeded => read.push((file, None)),
+                Read::Gone => {
+                    sweep.seen.remove(&file.path);
                 }
             }
-            updates.extend(read_files(read, &self.types));
         }
+        for mut update in read_files(read, &self.types) {
+            // Not kept until the end only to be dropped there.
+            // It takes the place of the text kept now.
+            let replaced = self.index.notes().get(&update.file.path);
+            sweep.replaced_size += replaced.map_or(0, NoteIndex::text_size);
+            if let Some(note) = &mut update.note {
+                let more = sweep.text_size + note.text_size();
+                if !self
+                    .index
+                    .has_room_for_text(more.saturating_sub(sweep.replaced_size))
+                {
+                    note.text = None;
+                }
+                sweep.text_size += note.text_size();
+            }
+            sweep.updates.push(update);
+        }
+        Ok(())
+    }
 
+    /// Brings the index up to date with what the sweep found, and reports
+    /// what that changed.
+    fn finish(&mut self, sweep: Sweep) -> Option<IndexDelta> {
+        // Whatever Rocky did to these since the sweep began is newer than what
+        // the sweep saw of them, and of what is inside them.
+        let edited = self.index.take_edits();
+        let newer = |path: &VaultPath| {
+            !edited.is_empty()
+                && std::iter::successors(Some(path.clone()), VaultPath::parent)
+                    .any(|path| edited.contains(&path))
+        };
+        // Writing a file brings back the folders it is in.
+        let holds_edits: BTreeSet<VaultPath> = edited
+            .iter()
+            .filter(|path| self.index.kind(path).is_some())
+            .flat_map(|path| std::iter::successors(path.parent(), VaultPath::parent))
+            .collect();
         let mut delta = IndexDelta {
             removed: self
                 .index
                 .entries()
                 .keys()
-                .filter(|entry| !seen.contains(entry))
+                .filter(|entry| {
+                    !sweep.seen.contains(entry) && !newer(entry) && !holds_edits.contains(entry)
+                })
                 .cloned()
                 .collect(),
             ..IndexDelta::default()
         };
         for path in &delta.removed {
             self.index.remove(path);
+        }
+        let mut updates = sweep.updates;
+        // What was deleted since it was listed is no longer seen.
+        updates
+            .retain(|update| sweep.seen.contains(&update.file.path) && !newer(&update.file.path));
+        for update in &updates {
+            self.index.drop_text(&update.file.path);
         }
         for Update { file, hash, note } in updates {
             let path = &file.path;
@@ -252,47 +386,15 @@ impl<S: Storage> Vault<S> {
                 version: file.version,
             };
             match file.kind {
-                NodeKind::Folder => self.index.insert_folder(path.clone()),
-                _ => {
-                    self.index
-                        .insert_file(path.clone(), file.document_type.clone(), content, note)
-                }
+                NodeKind::Folder => self.index.insert_folder(file.path),
+                _ => self
+                    .index
+                    .insert_file(file.path, file.document_type, content, note),
             }
         }
         delta.added.sort();
         delta.changed.sort();
-        Ok((!delta.is_empty()).then_some(delta))
-    }
-
-    /// What storage holds inside `folder` that belongs in the index.
-    async fn listing(&self, folder: VaultPath) -> Result<Vec<Found>> {
-        let mut found = Vec::new();
-        let mut folders = vec![folder];
-        while let Some(folder) = folders.pop() {
-            for entry in self.storage.list(&folder).await? {
-                let path = folder.join(&entry.name)?;
-                if self.ignore.is_ignored(&path) {
-                    continue;
-                }
-                let (kind, document_type) = match entry.kind {
-                    EntryKind::Folder => {
-                        folders.push(path.clone());
-                        (NodeKind::Folder, None)
-                    }
-                    EntryKind::File => (
-                        self.file_kind(&path),
-                        self.types.document_type(&path).cloned(),
-                    ),
-                };
-                found.push(Found {
-                    path,
-                    kind,
-                    document_type,
-                    version: entry.version,
-                });
-            }
-        }
-        Ok(found)
+        (!delta.is_empty()).then_some(delta)
     }
 
     async fn read_found(&self, file: &Found) -> Result<Read> {
@@ -308,7 +410,9 @@ impl<S: Storage> Vault<S> {
         self.index.kind(&found.path) == Some(found.kind)
             && (found.kind == NodeKind::Folder
                 || found.version.is_some_and(|version| {
-                    version.settled && self.index.content(&found.path).version == Some(version)
+                    version.settled
+                        && self.index.content(&found.path).version == Some(version)
+                        && !self.index.could_keep_text(&found.path, version.size)
                 }))
     }
 
@@ -526,7 +630,7 @@ impl<S: Storage> Vault<S> {
         match self.storage.stat(&folder).await? {
             None => {
                 self.storage.create_folder(&folder).await?;
-                self.index.insert_folder(folder.clone());
+                self.index.make_folder(folder.clone());
             }
             Some(stat) if stat.kind == EntryKind::Folder && self.is_folder(&folder) => {}
             Some(_) => return Err(Error::AlreadyExists(folder)),
@@ -544,7 +648,7 @@ impl<S: Storage> Vault<S> {
     pub async fn create_folder(&mut self, folder: &VaultPath, name: &str) -> Result<VaultPath> {
         let path = self.new_child(folder, name, "").await?;
         self.storage.create_folder(&path).await?;
-        self.index.insert_folder(path.clone());
+        self.index.make_folder(path.clone());
         Ok(path)
     }
 
@@ -860,6 +964,7 @@ impl<S: Storage> Vault<S> {
             search_text: SearchText::default(),
             saved_text: 0,
             unsaved_text: 0,
+            sweep: None,
         }
     }
 
@@ -1130,12 +1235,16 @@ impl<S: Storage> Vault<S> {
             self.index_folders_of(&original);
             match self.storage.stat(&original).await?.map(|stat| stat.kind) {
                 Some(EntryKind::Folder) => {
-                    self.index.insert_folder(original.clone());
-                    for found in self.listing(original.clone()).await? {
-                        if found.kind == NodeKind::Folder {
-                            self.index.insert_folder(found.path);
-                        } else if let Some(bytes) = self.storage.read(&found.path).await? {
-                            self.index_file(&found.path, &bytes);
+                    self.index.make_folder(original.clone());
+                    let mut folders = vec![original.clone()];
+                    while let Some(folder) = folders.pop() {
+                        for found in self.listing(&folder).await? {
+                            if found.kind == NodeKind::Folder {
+                                folders.push(found.path.clone());
+                                self.index.insert_folder(found.path);
+                            } else if let Some(bytes) = self.storage.read(&found.path).await? {
+                                self.index_file(&found.path, &bytes);
+                            }
                         }
                     }
                 }
@@ -1351,20 +1460,39 @@ impl<S: Storage> Vault<S> {
     /// (issue #71). Results are sorted by path and carry each matching line,
     /// with its one-based line number and original casing, as context. Other
     /// files are not searched. An empty or whitespace-only query matches
-    /// nothing.
+    /// nothing. It goes through the text the index keeps, and reads only the
+    /// notes that did not fit in it ([`Vault::set_text_budget`]).
     pub async fn search(&self, query: &str) -> Result<Vec<SearchResult>> {
         let query = query.trim().to_lowercase();
         if query.is_empty() {
             return Ok(Vec::new());
         }
-        let mut results = Vec::new();
-        for note in self.index.notes().keys() {
-            let matches = search_note(&self.read_note(note).await?, &query);
-            if !matches.is_empty() {
-                results.push(SearchResult {
-                    path: note.clone(),
-                    matches,
-                });
+        let found = |path: &VaultPath, text: &str| {
+            let matches = search_note(text, &query);
+            (!matches.is_empty()).then(|| SearchResult {
+                path: path.clone(),
+                matches,
+            })
+        };
+        let mut kept = Vec::new();
+        let mut unkept = Vec::new();
+        for (path, note) in self.index.notes() {
+            match &note.text {
+                Some(text) => kept.push((path, text)),
+                None => unkept.push(path),
+            }
+        }
+        let mut results: Vec<SearchResult> = spread(&kept, |(path, text)| found(path, text))
+            .into_iter()
+            .flatten()
+            .collect();
+        for paths in unkept.chunks(READS) {
+            let texts = join_all(paths.iter().map(|path| self.storage.read(path))).await;
+            for (path, bytes) in paths.iter().zip(texts) {
+                // One deleted a moment ago has nothing to find.
+                if let Some(bytes) = bytes? {
+                    results.extend(found(path, &String::from_utf8_lossy(&bytes)));
+                }
             }
         }
         // Files whose plugin offered their text (issue #94), among the notes.
@@ -1389,6 +1517,13 @@ impl<S: Storage> Vault<S> {
         }
         results.sort_by(|a, b| a.path.cmp(&b.path));
         Ok(results)
+    }
+
+    /// Keeps at most `bytes` of note text in memory for search, dropping what
+    /// is kept now; the next sweep keeps what fits. A search
+    /// reads the notes that do not fit from storage, which is much slower.
+    pub fn set_text_budget(&mut self, bytes: usize) {
+        self.index.set_text_budget(bytes);
     }
 
     /// The indexed files of `document_type` whose text a plugin has yet to
@@ -1956,11 +2091,47 @@ struct Found {
 }
 
 /// What a sweep learned about a file or folder the index is behind on.
-struct Update<'a> {
-    file: &'a Found,
+struct Update {
+    file: Found,
     /// The hash of the file's bytes, when they were read.
     hash: Option<u64>,
     note: Option<NoteIndex>,
+}
+
+/// A sweep under way: what is left to look at, and what it learned so far.
+struct Sweep {
+    /// Folders still to list.
+    folders: Vec<VaultPath>,
+    /// Everything storage holds that belongs in the index.
+    seen: BTreeSet<VaultPath>,
+    /// What the index is behind on, still to be read.
+    behind: Vec<Found>,
+    updates: Vec<Update>,
+    /// The size of the note text in `updates`, and of what it replaces.
+    text_size: usize,
+    replaced_size: usize,
+}
+
+impl Default for Sweep {
+    fn default() -> Self {
+        Self {
+            folders: vec![VaultPath::ROOT],
+            seen: BTreeSet::new(),
+            behind: Vec::new(),
+            updates: Vec::new(),
+            text_size: 0,
+            replaced_size: 0,
+        }
+    }
+}
+
+/// What [`Vault::sweep_step`] came to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SweepStep {
+    /// There is more of this sweep to do.
+    More,
+    /// The index is up to date; what changed outside Rocky, if anything.
+    Done(Option<IndexDelta>),
 }
 
 /// What reading a file a sweep found came to.
@@ -1979,56 +2150,59 @@ pub(crate) const READS: usize = 64;
 /// Files whose bytes are in memory at once while the index is built.
 const BATCH: usize = 1024;
 
-fn batches<'a>(files: impl Iterator<Item = &'a Found>) -> Vec<Vec<&'a Found>> {
-    let files: Vec<_> = files.collect();
-    files.chunks(BATCH).map(<[_]>::to_vec).collect()
-}
-
 /// Reads what the index keeps from each file's bytes.
-fn read_files<'a>(
-    files: Vec<(&'a Found, Option<Vec<u8>>)>,
-    types: &DocumentTypes,
-) -> Vec<Update<'a>> {
-    let read = |(file, bytes): &(&'a Found, Option<Vec<u8>>)| Update {
-        file,
-        hash: bytes.as_deref().map(content_hash),
-        note: bytes
+fn read_files(files: Vec<(Found, Option<Vec<u8>>)>, types: &DocumentTypes) -> Vec<Update> {
+    // Parsing is most of the work of opening a vault.
+    let read = spread(&files, |(file, bytes)| {
+        let hash = bytes.as_deref().map(content_hash);
+        let note = bytes
             .as_deref()
             .filter(|_| file.kind == NodeKind::Note)
-            .map(|bytes| NoteIndex::read(&file.path, &String::from_utf8_lossy(bytes), types)),
-    };
-    // Parsing is most of the work and each note stands alone, so it is spread
-    // over the cores where there are threads (ADR-0016).
+            .map(|bytes| NoteIndex::read(&file.path, &String::from_utf8_lossy(bytes), types));
+        (hash, note)
+    });
+    files
+        .into_iter()
+        .zip(read)
+        .map(|((file, _), (hash, note))| Update { file, hash, note })
+        .collect()
+}
+
+/// `call` on every one of `items`, in order. Each note stands alone, so the
+/// work is spread over the cores where there are threads (ADR-0016).
+fn spread<T: Sync, R: Send>(items: &[T], call: impl Fn(&T) -> R + Sync) -> Vec<R> {
     #[cfg(not(target_arch = "wasm32"))]
     {
         /// Files that are worth a thread.
         const SHARE: usize = 32;
         let threads = std::thread::available_parallelism()
             .map_or(1, usize::from)
-            .min(files.len() / SHARE);
+            .min(items.len() / SHARE);
         if threads > 1 {
-            let share = files.len().div_ceil(threads);
+            let share = items.len().div_ceil(threads);
+            let call = &call;
             return std::thread::scope(|scope| {
-                let workers: Vec<_> = files
+                let workers: Vec<_> = items
                     .chunks(share)
-                    .map(|files| scope.spawn(move || files.iter().map(read).collect::<Vec<_>>()))
+                    .map(|items| scope.spawn(move || items.iter().map(call).collect::<Vec<_>>()))
                     .collect();
                 workers
                     .into_iter()
                     .flat_map(|worker| match worker.join() {
-                        Ok(updates) => updates,
+                        Ok(results) => results,
                         Err(panic) => std::panic::resume_unwind(panic),
                     })
                     .collect()
             });
         }
     }
-    files.iter().map(read).collect()
+    items.iter().map(call).collect()
 }
 
 /// How long the watcher waits after a sweep that took `sweep`: a second, or
 /// longer when sweeps are slow, so that watching a huge vault or a slow disk
-/// never keeps the vault busy.
+/// never keeps the vault busy. Within a sweep, calls go between its steps
+/// ([`Vault::sweep_step`]).
 pub fn sweep_pause(sweep: Duration) -> Duration {
     (sweep * 10).clamp(Duration::from_secs(1), Duration::from_secs(30))
 }

@@ -2,7 +2,7 @@
 //! itself, and what each file's content was when it was last looked at. All
 //! changes go through [`Index`]'s methods, which keep its parts in step.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::OnceLock;
 
 use crate::dependencies::resolve_dependency;
@@ -35,6 +35,9 @@ pub(crate) struct NoteIndex {
     pub dependencies: Vec<VaultPath>,
     /// Its links into the vault, in source order.
     pub links: Vec<Link>,
+    /// The note's whole text, for full-text search. `None` for a note that
+    /// did not fit in the index's text budget: a search reads it instead.
+    pub text: Option<Box<str>>,
 }
 
 impl NoteIndex {
@@ -77,6 +80,7 @@ impl NoteIndex {
             headings,
             dependencies,
             links,
+            text: Some(text.into()),
         }
     }
 
@@ -85,7 +89,17 @@ impl NoteIndex {
     pub fn targets(&self) -> impl Iterator<Item = &Link> {
         self.links.iter().chain(&self.parents)
     }
+
+    /// The bytes of text it holds.
+    pub fn text_size(&self) -> usize {
+        self.text.as_ref().map_or(0, |text| text.len())
+    }
 }
+
+/// How much note text the index keeps for search. A vault of 7,500 notes has
+/// about 17 MB, so all but the largest fit whole, and the app stays within what
+/// a phone can spare however large the vault.
+const TEXT_BUDGET: usize = 64 * 1024 * 1024;
 
 /// What a file held when it was last looked at.
 #[derive(Debug, Clone, Copy, Default)]
@@ -98,7 +112,6 @@ pub(crate) struct Content {
     pub version: Option<FileVersion>,
 }
 
-#[derive(Default)]
 pub(crate) struct Index {
     /// Every indexed folder, note and file (not the root).
     entries: BTreeMap<VaultPath, NodeKind>,
@@ -109,6 +122,27 @@ pub(crate) struct Index {
     contents: BTreeMap<VaultPath, Content>,
     /// Built on first use after the names in the vault change.
     names: OnceLock<Names>,
+    /// The size of the note text kept, and how large it may get.
+    text_size: usize,
+    text_budget: usize,
+    /// The paths changed since [`Index::track_edits`], while a sweep is under
+    /// way.
+    edited: Option<BTreeSet<VaultPath>>,
+}
+
+impl Default for Index {
+    fn default() -> Self {
+        Self {
+            entries: BTreeMap::new(),
+            file_types: BTreeMap::new(),
+            notes: BTreeMap::new(),
+            contents: BTreeMap::new(),
+            names: OnceLock::new(),
+            text_size: 0,
+            text_budget: TEXT_BUDGET,
+            edited: None,
+        }
+    }
 }
 
 /// Where each name occurs, so resolving a link does not go through the vault.
@@ -121,6 +155,14 @@ struct Names {
 }
 
 impl Index {
+    /// An index without anything in it, which keeps as much text as this one.
+    pub fn emptied(&self) -> Self {
+        Self {
+            text_budget: self.text_budget,
+            ..Self::default()
+        }
+    }
+
     pub fn entries(&self) -> &BTreeMap<VaultPath, NodeKind> {
         &self.entries
     }
@@ -145,6 +187,59 @@ impl Index {
         self.contents.get(path)?.hash
     }
 
+    /// Records the folder Rocky just made at `path`. The index may still list
+    /// one there that was deleted outside Rocky.
+    pub fn make_folder(&mut self, path: VaultPath) {
+        self.remove(&path);
+        self.insert_folder(path);
+    }
+
+    /// Whether `bytes` more note text would still be kept.
+    pub fn has_room_for_text(&self, bytes: usize) -> bool {
+        self.text_size + bytes <= self.text_budget
+    }
+
+    /// Drops the text kept of the note at `path`, before it is replaced.
+    pub fn drop_text(&mut self, path: &VaultPath) {
+        if let Some(note) = self.notes.get_mut(path) {
+            self.text_size -= note.text_size();
+            note.text = None;
+        }
+    }
+
+    /// Whether the text of the note at `path`, of `size` bytes, is not kept
+    /// though it would fit by now.
+    pub fn could_keep_text(&self, path: &VaultPath, size: u64) -> bool {
+        self.notes.get(path).is_some_and(|note| note.text.is_none())
+            && usize::try_from(size).is_ok_and(|size| self.has_room_for_text(size))
+    }
+
+    /// Keeps at most `bytes` of note text from now on, starting with none.
+    pub fn set_text_budget(&mut self, bytes: usize) {
+        for note in self.notes.values_mut() {
+            note.text = None;
+        }
+        self.text_size = 0;
+        self.text_budget = bytes;
+    }
+
+    /// Starts noting which paths change, for [`Index::take_edits`].
+    pub fn track_edits(&mut self) {
+        self.edited = Some(BTreeSet::new());
+    }
+
+    /// The paths that changed since [`Index::track_edits`], which are no
+    /// longer noted.
+    pub fn take_edits(&mut self) -> BTreeSet<VaultPath> {
+        self.edited.take().unwrap_or_default()
+    }
+
+    fn note_edit(&mut self, path: &VaultPath) {
+        if let Some(edited) = &mut self.edited {
+            edited.insert(path.clone());
+        }
+    }
+
     pub fn insert_folder(&mut self, path: VaultPath) {
         if self.kind(&path) != Some(NodeKind::Folder) {
             self.remove(&path);
@@ -159,8 +254,16 @@ impl Index {
         path: VaultPath,
         document_type: Option<DocumentType>,
         content: Content,
-        note: Option<NoteIndex>,
+        mut note: Option<NoteIndex>,
     ) {
+        self.note_edit(&path);
+        self.text_size -= self.notes.get(&path).map_or(0, NoteIndex::text_size);
+        if let Some(note) = &mut note {
+            if !self.has_room_for_text(note.text_size()) {
+                note.text = None;
+            }
+            self.text_size += note.text_size();
+        }
         let kind = match note {
             Some(_) => NodeKind::Note,
             None => NodeKind::File,
@@ -182,16 +285,20 @@ impl Index {
     }
 
     pub fn set_content(&mut self, path: VaultPath, content: Content) {
+        self.note_edit(&path);
         self.contents.insert(path, content);
     }
 
     /// Drops the one entry at `path`.
     pub fn remove(&mut self, path: &VaultPath) {
+        self.note_edit(path);
         if self.entries.remove(path).is_some() {
             self.names.take();
         }
         self.file_types.remove(path);
-        self.notes.remove(path);
+        if let Some(note) = self.notes.remove(path) {
+            self.text_size -= note.text_size();
+        }
         self.contents.remove(path);
     }
 
@@ -212,6 +319,8 @@ impl Index {
         let Some(kind) = self.entries.remove(from) else {
             return;
         };
+        self.note_edit(from);
+        self.note_edit(&to);
         self.names.take();
         if let Some(document_type) = self.file_types.remove(from) {
             self.file_types.insert(to.clone(), document_type);

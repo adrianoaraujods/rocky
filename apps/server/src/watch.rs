@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use axum::extract::State as Extract;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::response::Response;
-use rocky_core::{IndexDelta, sweep_pause};
+use rocky_core::{IndexDelta, SweepStep, sweep_pause};
 use tokio::sync::broadcast::{self, error::RecvError};
 
 use crate::SharedVault;
@@ -21,11 +21,21 @@ pub fn spawn(vault: SharedVault) -> broadcast::Sender<IndexDelta> {
         let mut pause = Duration::ZERO;
         loop {
             tokio::time::sleep(pause).await;
-            let mut vault = vault.lock().await;
-            let started = Instant::now();
-            let swept = vault.rescan().await;
-            pause = sweep_pause(started.elapsed());
-            drop(vault);
+            // Requests that wait for the vault get it between two steps.
+            let mut busy = Duration::ZERO;
+            let swept = loop {
+                let mut vault = vault.lock().await;
+                let started = Instant::now();
+                let step = vault.sweep_step().await;
+                busy += started.elapsed();
+                drop(vault);
+                match step {
+                    Ok(SweepStep::More) => tokio::task::yield_now().await,
+                    Ok(SweepStep::Done(delta)) => break Ok(delta),
+                    Err(error) => break Err(error),
+                }
+            };
+            pause = sweep_pause(busy);
             // A storage hiccup or a vault being reopened skips this sweep;
             // the next one reconciles, as on the Worker transport.
             let Ok(Some(delta)) = swept else {
