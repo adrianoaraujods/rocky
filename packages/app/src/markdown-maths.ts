@@ -1,5 +1,14 @@
-import { Decoration, type EditorView, WidgetType } from "@codemirror/view"
-import type { ConstructProvider } from "codemirror-obsidian-md/editor"
+import {
+  type Command,
+  Decoration,
+  EditorView,
+  keymap,
+  WidgetType,
+} from "@codemirror/view"
+import {
+  type ConstructProvider,
+  constructsField,
+} from "codemirror-obsidian-md/editor"
 import { render as renderMath } from "katex"
 import type { Data } from "unified"
 
@@ -245,3 +254,47 @@ export const mathsProvider: ConstructProvider = {
     }).range(from, to)
   },
 }
+
+/** Whether `position` is folded away, in a callout. */
+function isHidden(view: EditorView, position: number): boolean {
+  return view.state.facet(EditorView.atomicRanges).some((ranges) => {
+    let hidden = false
+    ranges(view).between(position, position, () => {
+      hidden = true
+    })
+    return hidden
+  })
+}
+
+/** Goes into a formula that moving by lines would pass over. */
+const enterMaths =
+  (forward: boolean): Command =>
+  (view) => {
+    const { state } = view
+    const { main, ranges } = state.selection
+    if (!main.empty || ranges.length > 1) return false
+    const { head } = view.moveVertically(main, forward)
+    const [above, below] = forward ? [main.head, head] : [head, main.head]
+    const passed = state
+      .field(constructsField)
+      .filter(
+        ({ type, from, to }) =>
+          type === "math" &&
+          from > above &&
+          to < below &&
+          !isHidden(view, from),
+      )
+    const next = forward ? passed[0]?.from : passed.at(-1)?.to
+    if (next === undefined) return false
+    view.dispatch({
+      selection: { anchor: next },
+      scrollIntoView: true,
+      userEvent: "select",
+    })
+    return true
+  }
+
+export const mathsKeys = keymap.of([
+  { key: "ArrowDown", run: enterMaths(true) },
+  { key: "ArrowUp", run: enterMaths(false) },
+])

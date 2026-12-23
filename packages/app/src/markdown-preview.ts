@@ -6,6 +6,7 @@ import "./markdown-preview.css"
 import {
   EditorState,
   type Extension,
+  Prec,
   StateEffect,
   StateField,
 } from "@codemirror/state"
@@ -29,7 +30,7 @@ import { imageMimeType } from "./image-tab.tsx"
 import { markdownBoxes } from "./markdown-boxes.ts"
 import { markdownQuotes, quoteProvider } from "./markdown-callouts.ts"
 import { codeProvider, markdownCode, ruleProvider } from "./markdown-code.ts"
-import { MathWidget, mathsProvider } from "./markdown-maths.ts"
+import { mathsKeys, MathWidget, mathsProvider } from "./markdown-maths.ts"
 import { parseMarkdownPreview, parseTableRow } from "./markdown-parse.ts"
 import { markdownTables, type TableMenuRequest } from "./markdown-table.ts"
 import { readVaultText } from "./vault-text.ts"
@@ -391,6 +392,7 @@ function textPreview(
       class: "markdown-rendered rocky-markdown-preview",
     }),
     EditorView.lineWrapping,
+    Prec.high(mathsKeys),
     previewFocus,
     EditorView.focusChangeEffect.of((_state, focusing) =>
       setPreviewFocus.of(focusing),
