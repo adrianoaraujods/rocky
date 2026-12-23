@@ -10,7 +10,7 @@ use std::ops::Range;
 use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde::ser::{Serialize, SerializeMap, SerializeSeq, Serializer};
 
-use crate::{Error, Result};
+use crate::{Error, Result, yaml_edit};
 
 /// The keys Rocky gives meaning to. Every other key is an attribute.
 pub const RESERVED_PROPERTIES: [&str; 5] = ["title", "aliases", "parents", "cssclasses", "tags"];
@@ -167,13 +167,17 @@ impl Properties {
         }
     }
 
-    /// `text` with its header replaced by these properties: added at the top
-    /// when the note has none, removed when there are no properties. The rest
-    /// of the text is kept byte for byte.
+    /// `text` with its header holding these properties: added at the top
+    /// when the note has none, removed when nothing is left in it. Only what
+    /// changed is written: every other entry keeps its text and its place,
+    /// new properties go last, and comments are never lost (one beside a
+    /// removed property stays, on its own line). The rest of the text is kept
+    /// byte for byte.
     ///
-    /// Fails with [`Error::InvalidProperties`] when the note's header is
-    /// never closed, or when the YAML would hold `/*` or `*/` and so break
-    /// the Typst comment around it.
+    /// Fails with [`Error::InvalidProperties`] when the note's header cannot
+    /// be read or is never closed, when it cannot be edited without losing
+    /// some of its text, or when the YAML would hold `/*` or `*/` and so
+    /// break the Typst comment around it.
     pub fn write_to(&self, text: &str) -> Result<String> {
         self.write_as(text, HeaderFormat::Typst)
     }
@@ -182,42 +186,64 @@ impl Properties {
     /// Markdown note's frontmatter may hold comment delimiters, so only
     /// Typst notes refuse them.
     pub fn write_as(&self, text: &str, format: HeaderFormat) -> Result<String> {
-        let header = NoteHeader::parse_as(text, format);
-        if header.range.is_none() && has_open_line(text, format) {
-            return Err(Error::InvalidProperties(format.never_closed()));
-        }
-        let body = match &header.range {
-            // The newline after the closing line goes with the header.
-            Some(range) => {
-                let rest = &text[range.end..];
-                rest.strip_prefix("\r\n")
-                    .or_else(|| rest.strip_prefix('\n'))
-                    .unwrap_or(rest)
+        let Some(span) = header_span(text, format) else {
+            if has_open_line(text, format) {
+                return Err(Error::InvalidProperties(format.never_closed()));
             }
-            None => text,
+            if self.is_empty() {
+                return Ok(text.to_owned());
+            }
+            let eol = line_break(text);
+            let yaml = self.edit_yaml("", format, eol)?;
+            let (open, close) = (format.open(), format.close());
+            return Ok(format!("{open}{eol}{yaml}{close}{eol}{text}"));
         };
-        if self.is_empty() {
-            return Ok(body.to_owned());
+        let yaml = self.edit_yaml(&text[span.yaml.clone()], format, line_break(text))?;
+        if yaml.trim().is_empty() && self.is_empty() {
+            // The line break after the closing line goes with the header.
+            let rest = &text[span.whole.end..];
+            return Ok(rest
+                .strip_prefix("\r\n")
+                .or_else(|| rest.strip_prefix('\n'))
+                .unwrap_or(rest)
+                .to_owned());
         }
-        let yaml = serde_saphyr::to_string(self)
-            .map_err(|error| Error::InvalidProperties(error.to_string()))?;
+        Ok([&text[..span.yaml.start], &yaml, &text[span.yaml.end..]].concat())
+    }
+
+    /// A header's `yaml` with these properties in place of its own.
+    fn edit_yaml(&self, yaml: &str, format: HeaderFormat, eol: &str) -> Result<String> {
+        let refused = |why: String| Err(Error::InvalidProperties(why));
+        let old = match serde_saphyr::from_str::<Value>(yaml) {
+            Ok(Value::Null) => Self::default(),
+            Ok(Value::Map(entries)) => Self::from_entries(entries),
+            Ok(_) => return refused(NOT_KEYS_AND_VALUES.into()),
+            Err(error) => return refused(error.without_snippet().to_string()),
+        };
+        let Some(edited) = yaml_edit::edit(yaml, &old, self, eol) else {
+            return refused(
+                "the YAML cannot be changed here without losing some of it; edit it in source view"
+                    .into(),
+            );
+        };
         if format == HeaderFormat::Typst
-            && let Some(delimiter) = comment_delimiter(&yaml)
+            && let Some(delimiter) = comment_delimiter(&edited)
         {
-            return Err(Error::InvalidProperties(format!(
+            return refused(format!(
                 "a property cannot contain `{delimiter}`: it would break the Typst comment around the properties"
-            )));
+            ));
         }
-        let newline = if yaml.ends_with('\n') { "" } else { "\n" };
-        let mut written = format!("{}\n{yaml}{newline}{}\n", format.open(), format.close());
-        // The header ends its lines as the note's first line does.
-        if text
-            .split_once('\n')
-            .is_some_and(|(first, _)| first.ends_with('\r'))
-        {
-            written = written.replace('\n', "\r\n");
-        }
-        Ok(written + body)
+        Ok(edited)
+    }
+}
+
+const NOT_KEYS_AND_VALUES: &str = "properties must be YAML keys and values, such as `title: Ideas`";
+
+/// The line break the first line of `text` ends with.
+fn line_break(text: &str) -> &'static str {
+    match text.split_once('\n') {
+        Some((first, _)) if first.ends_with('\r') => "\r\n",
+        _ => "\n",
     }
 }
 
@@ -281,8 +307,7 @@ impl NoteHeader {
             Ok(Value::Map(entries)) => header.properties = Properties::from_entries(entries),
             Ok(_) => {
                 header.error = Some(PropertiesError {
-                    message: "properties must be YAML keys and values, such as `title: Ideas`"
-                        .into(),
+                    message: NOT_KEYS_AND_VALUES.into(),
                     range: span.yaml.clone(),
                 });
             }

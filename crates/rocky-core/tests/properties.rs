@@ -194,3 +194,266 @@ fn assert_compiles_as_plain_typst(text: &str) {
     assert_eq!(first.kind(), typst_syntax::SyntaxKind::BlockComment);
     assert!(text[..first.len()].ends_with("---*/"), "{first:?}");
 }
+
+/// Edits to a header that already has properties change only what was edited
+/// (issue: the panel dropped the YAML's comments), in both kinds of note.
+mod in_place {
+    use rocky_core::{Error, HeaderFormat, NoteHeader, Properties, Value};
+
+    fn text(value: &str) -> Value {
+        Value::String(value.into())
+    }
+
+    fn list(items: &[&str]) -> Value {
+        Value::List(items.iter().map(|item| text(item)).collect())
+    }
+
+    fn write(
+        yaml: &str,
+        (open, close, format): (&str, &str, HeaderFormat),
+        eol: &str,
+        edit: impl Fn(&mut Properties),
+    ) -> Result<String, Error> {
+        let note = format!("{open}\n{yaml}{close}\nBody\n").replace('\n', eol);
+        let mut properties = NoteHeader::parse_as(&note, format).into_properties();
+        edit(&mut properties);
+        let written = properties.write_as(&note, format)?;
+        let read = NoteHeader::parse_as(&written, format);
+        assert_eq!(
+            read.properties().entries().count(),
+            properties.entries().count()
+        );
+        for (key, value) in properties.entries() {
+            assert_eq!(
+                read.properties().get(key),
+                Some(value),
+                "{key} in {written}"
+            );
+        }
+        Ok(written)
+    }
+
+    const FORMATS: [(&str, &str, HeaderFormat); 3] = [
+        ("/*---", "---*/", HeaderFormat::Typst),
+        ("---", "---", HeaderFormat::Markdown),
+        ("---  ", "... ", HeaderFormat::Markdown),
+    ];
+
+    /// `edit` on a header of `before` leaves `after`, whatever holds it.
+    #[track_caller]
+    fn check(before: &str, edit: impl Fn(&mut Properties), after: &str) {
+        for note in FORMATS {
+            for eol in ["\n", "\r\n"] {
+                assert_eq!(
+                    write(before, note, eol, &edit).unwrap(),
+                    format!("{}\n{after}{}\nBody\n", note.0, note.1).replace('\n', eol),
+                );
+            }
+        }
+    }
+
+    const YAML: &str = "\
+# About this note
+title: \"C# tips\"   # shown in the tree
+tags: [work,  'dot net']
+
+# Set by hand
+date:   2026-01-05
+rating: 4.0
+nested: {b: 1, a: [x]} # odd order
+notes: |
+  # not a comment
+  two
+# last words
+";
+
+    #[test]
+    fn writing_what_was_read_changes_nothing() {
+        check(YAML, |_| {}, YAML);
+    }
+
+    #[test]
+    fn a_changed_value_leaves_every_other_entry_and_comment_as_it_was() {
+        check(
+            YAML,
+            |p| p.set("title", text("Tips")),
+            &YAML.replace("\"C# tips\"", "Tips"),
+        );
+        check(
+            YAML,
+            |p| p.set("notes", text("short")),
+            &YAML.replace("|\n  # not a comment\n  two", "short"),
+        );
+        check(
+            "a: # to do\nb:\nc: 1\n",
+            |p| {
+                p.set("a", text("x"));
+                p.set("b", text("z"));
+            },
+            "a: x # to do\nb: z\nc: 1\n",
+        );
+    }
+
+    #[test]
+    fn a_new_property_goes_last() {
+        check(
+            YAML,
+            |p| p.set("status", text("draft")),
+            &format!("{YAML}status: draft\n"),
+        );
+        check(
+            "# only this\n",
+            |p| p.set("a", text("b")),
+            "# only this\na: b\n",
+        );
+        check("", |p| p.set("a", text("b")), "a: b\n");
+        check(
+            "  a: 1\n",
+            |p| p.set("tags", list(&["x"])),
+            "  a: 1\n  tags:\n  - x\n",
+        );
+    }
+
+    #[test]
+    fn a_removed_property_leaves_its_comments() {
+        check(
+            YAML,
+            |p| {
+                p.remove("title");
+                p.remove("notes");
+            },
+            &YAML
+                .replace("title: \"C# tips\"   ", "")
+                .replace("notes: |\n  # not a comment\n  two\n", ""),
+        );
+        check(
+            "tags: # mine\n  - a # why\n  # b\n  - c\nx: 1\n",
+            |p| {
+                p.remove("tags");
+            },
+            "# mine\n# why\n# b\nx: 1\n",
+        );
+        check(
+            "a: 1 # keep\n",
+            |p| {
+                p.remove("a");
+            },
+            "# keep\n",
+        );
+    }
+
+    #[test]
+    fn a_changed_list_keeps_its_style_and_its_items() {
+        let block = "tags: # mine\n  - one # first\n  # about two\n  - 'two'\n  - three\nx: 1\n";
+        check(
+            block,
+            |p| p.set("tags", list(&["one", "two", "three", "four"])),
+            &block.replace("- three\n", "- three\n  - four\n"),
+        );
+        check(
+            block,
+            |p| p.set("tags", list(&["zero", "one", "2", "three"])),
+            &block
+                .replace("  - one", "  - zero\n  - one")
+                .replace("'two'", "\"2\""),
+        );
+        check(
+            block,
+            |p| p.set("tags", list(&["two", "three"])),
+            &block.replace("- one # first", "# first"),
+        );
+        check(
+            block,
+            |p| p.set("tags", list(&[])),
+            "# mine\n# first\n# about two\ntags: []\nx: 1\n",
+        );
+        check(
+            "tags:\n- a\n- b\n",
+            |p| p.set("tags", list(&["b"])),
+            "tags:\n- b\n",
+        );
+
+        let flow = "tags: [one,  'two', three] # mine\n";
+        check(
+            flow,
+            |p| p.set("tags", list(&["one", "two", "three", "a, b"])),
+            "tags: [one,  'two', three,  \"a, b\"] # mine\n",
+        );
+        check(
+            flow,
+            |p| p.set("tags", list(&["two", "three"])),
+            "tags: ['two', three] # mine\n",
+        );
+        check(flow, |p| p.set("tags", list(&[])), "tags: [] # mine\n");
+        check(
+            "tags: []\n",
+            |p| p.set("tags", list(&["a", "b"])),
+            "tags: [a, b]\n",
+        );
+        check(
+            "tags: [\n  a, # first\n  b\n]\n",
+            |p| p.set("tags", list(&["a"])),
+            "# first\ntags:\n- a\n",
+        );
+    }
+
+    #[test]
+    fn a_value_of_several_lines_does_not_swallow_the_comment_beside_it() {
+        check(
+            "a: 1 # why\nb: 2\n",
+            |p| p.set("a", list(&["x", "z"])),
+            "# why\na:\n- x\n- z\nb: 2\n",
+        );
+        let written = write("a: x # why\nb: 2\n", FORMATS[1], "\n", |p| {
+            p.set("a", text("one\ntwo"));
+        })
+        .unwrap();
+        assert!(written.starts_with("---\n# why\na: "), "{written}");
+    }
+
+    /// The panel hands back every value as JavaScript holds it.
+    #[test]
+    fn a_number_the_panel_cannot_hold_exactly_is_not_rewritten() {
+        let yaml = "id: 9007199254740993\nrating: 4.0\ntitle: A # x\n";
+        let note = format!("---\n{yaml}---\n");
+        let written = Properties::from_entries([
+            ("id".into(), Value::Integer(9_007_199_254_740_992)),
+            ("rating".into(), Value::Integer(4)),
+            ("title".into(), text("B")),
+        ])
+        .write_as(&note, HeaderFormat::Markdown)
+        .unwrap();
+        assert_eq!(written, note.replace("title: A", "title: B"));
+    }
+
+    #[test]
+    fn a_header_that_cannot_be_edited_in_place_is_rewritten_or_refused_never_cut() {
+        // Nothing but its layout is lost.
+        check(
+            "{a: 1, b: 2}\n",
+            |p| p.set("a", Value::Integer(3)),
+            "a: 3\nb: 2\n",
+        );
+        // An anchor another entry uses, and an unreadable header.
+        for yaml in [
+            "a: &x 1 # why\nb: *x\n",
+            "{a: 1, # why\nb: 2}\n",
+            "a: [1\n",
+            "- a\n",
+        ] {
+            for note in FORMATS {
+                let result = write(yaml, note, "\n", |p| p.set("a", Value::Integer(3)));
+                assert!(
+                    matches!(result, Err(Error::InvalidProperties(_))),
+                    "{yaml}: {result:?}"
+                );
+            }
+        }
+        // The entry that uses the anchor can still be changed.
+        check(
+            "a: &x 1 # why\nb: *x\n",
+            |p| p.set("b", Value::Integer(3)),
+            "a: &x 1 # why\nb: 3\n",
+        );
+    }
+}

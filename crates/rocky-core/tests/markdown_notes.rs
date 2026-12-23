@@ -161,7 +161,7 @@ mod properties {
 
         properties.set("tags", Value::List(vec![Value::String("x".into())]));
         let replaced = properties.write_as(NOTE, HeaderFormat::Markdown).unwrap();
-        assert!(replaced.starts_with("---\ntitle: Hi\ntags:\n- x\n---\n# Body"));
+        assert!(replaced.starts_with("---\ntitle: Hi\ntags: [x]\n---\n# Body"));
         assert!(replaced.ends_with("# Body\n"));
 
         let removed = Properties::default()
