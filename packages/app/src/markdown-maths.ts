@@ -12,6 +12,8 @@ import {
 import { render as renderMath } from "katex"
 import type { Data } from "unified"
 
+import { isDiagram } from "./markdown-diagrams.ts"
+
 // Maths in a Markdown note. Obsidian takes `$$…$$` as display maths wherever
 // the two are; remark-math wants each alone on its line, and without the
 // second takes the whole rest of the note.
@@ -288,7 +290,7 @@ function isHidden(view: EditorView, position: number): boolean {
   })
 }
 
-/** Goes into a formula that moving by lines would pass over. */
+/** Goes into a formula or a diagram that moving by lines would pass over. */
 const enterMaths =
   (forward: boolean): Command =>
   (view) => {
@@ -300,8 +302,8 @@ const enterMaths =
     const passed = state
       .field(constructsField)
       .filter(
-        ({ type, from, to }) =>
-          type === "math" &&
+        ({ type, node, from, to }) =>
+          (type === "math" || isDiagram(node)) &&
           from > above &&
           to < below &&
           !isHidden(view, from),

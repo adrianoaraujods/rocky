@@ -11,6 +11,7 @@ import { ImageTab } from "./image-tab.tsx"
 import type { PdfLoader } from "./pdf-document.ts"
 import { PdfTab } from "./pdf-tab.tsx"
 import { MarkdownTab } from "./markdown-tab.tsx"
+import type { Drawings } from "./drawing-view.tsx"
 import {
   type LayoutAction,
   type Panel,
@@ -126,8 +127,10 @@ export type PanelViewProps = {
   doubleBracket?: boolean
   /** Enabled snippet contents, changing when frame tokens need re-reading. */
   styleKey?: string
+  /** Shows the Markdown notes that are drawings. */
+  drawings?: Drawings
   /** Reports the note's editor view and its path as it opens and closes. */
-  onView?: (view: EditorView | null, path: string) => void
+  onView?: (view: EditorView | null, path: string, covered?: boolean) => void
   /** Called with the note's path after a save landed (issue #68). */
   onSaved?: (path: string) => void
   /**
@@ -183,6 +186,7 @@ export function PanelView({
   linkDropHost,
   doubleBracket,
   styleKey,
+  drawings,
   onView,
   onSaved,
   onFileSaved,
@@ -316,6 +320,7 @@ export function PanelView({
                 onOpenWebLink={onOpenWebLink}
                 linkPicker={linkPicker}
                 doubleBracket={doubleBracket}
+                drawings={drawings}
                 onView={onView}
                 onSaved={(path, text) => onFileSaved?.(path, text, false)}
               />

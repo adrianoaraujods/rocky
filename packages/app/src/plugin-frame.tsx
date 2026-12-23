@@ -16,7 +16,8 @@ import type { Theme } from "./theme.ts"
 /** What a frame was opened for. */
 export type FrameContext =
   | { kind: "tool"; toolId: string }
-  | { kind: "file"; path: string }
+  /** `readOnly`: the page only shows the file. */
+  | { kind: "file"; path: string; readOnly?: boolean }
 
 /**
  * The script every frame gets before the plugin's own: `window.rocky`, the

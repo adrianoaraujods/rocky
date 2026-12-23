@@ -3,7 +3,8 @@ type RockyTheme = "light" | "dark"
 
 type RockyContext =
   | { kind: "tool"; toolId: string }
-  | { kind: "file"; path: string }
+  | { kind: "file"; path: string; readOnly?: boolean }
+  | { kind: "export" }
 
 interface RockyApi {
   vault: {

@@ -1,0 +1,56 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest"
+
+import { framePictures } from "./frame-pictures.ts"
+
+beforeEach(() => vi.useFakeTimers())
+afterEach(() => {
+  vi.useRealTimers()
+  document.body.replaceChildren()
+})
+
+const PAGE = async () => ({ "index.html": "<p>draws</p>" })
+
+/** The hidden page, and what it is asked for. */
+async function opened() {
+  await vi.advanceTimersByTimeAsync(0)
+  const frame = document.querySelector("iframe")
+  const page = frame?.contentWindow
+  if (!page) throw new Error("There is no page")
+  const asked = vi.spyOn(page, "postMessage")
+  const says = (data: object) =>
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        source: page,
+        data: { rocky: 1, ...data },
+      }),
+    )
+  return { frame, asked, says }
+}
+
+it("draws one at a time, and one that hangs fails alone", async () => {
+  const picture = framePictures(PAGE)
+  const slow = picture("slow").catch((cause: Error) => cause.message)
+  const good = picture("good")
+  const first = await opened()
+  first.says({ event: "picture.exports" })
+  expect(first.asked).toHaveBeenCalledTimes(1)
+  await vi.advanceTimersByTimeAsync(30_000)
+  expect(await slow).toBe("The page that draws it did not answer.")
+
+  const second = await opened()
+  expect(second.frame).not.toBe(first.frame)
+  second.says({ event: "picture.exports" })
+  const [request] = second.asked.mock.calls[0] ?? []
+  expect(request).toMatchObject({ text: "good" })
+  second.says({
+    ...(request as object),
+    event: "picture.exported",
+    light: "l",
+    dark: "d",
+  })
+  expect(await good).toEqual({ light: "l", dark: "d" })
+  // Asked again, it is there; and the page goes once nothing asks.
+  expect(await picture("good")).toEqual({ light: "l", dark: "d" })
+  await vi.advanceTimersByTimeAsync(30_000)
+  expect(document.querySelector("iframe")).toBeNull()
+})

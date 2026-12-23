@@ -373,6 +373,12 @@ importers:
       lucide-react:
         specifier: 1.89.0
         version: 1.89.0(@types/react@19.3.3)(react@19.3.1)
+      lz-string:
+        specifier: 1.5.0
+        version: 1.5.0
+      mermaid:
+        specifier: 11.17.2
+        version: 11.17.2
       pdfjs-dist:
         specifier: 6.5.438
         version: 6.5.438
