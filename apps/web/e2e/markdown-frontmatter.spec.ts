@@ -1,0 +1,172 @@
+import type { Page } from "@playwright/test"
+
+import {
+  openBrowserVault,
+  readBrowserVault,
+  seedBrowserVault,
+  sidebar,
+} from "./browser-vault.ts"
+import { expect, test } from "./fixtures.ts"
+
+// Opening a note loads the engine's WASM and fonts in a worker.
+test.setTimeout(120_000)
+
+const ON = JSON.stringify({ enabledPlugins: ["image", "code", "markdown"] })
+
+/** Opens a vault of one note, `Home.md`. */
+async function openHome(page: Page, text: string) {
+  await page.goto("/")
+  await seedBrowserVault(page, { ".rocky/settings.json": ON, "Home.md": text })
+  await openBrowserVault(page)
+  await sidebar(page).getByRole("button", { name: "Home", exact: true }).click()
+  const panel = page.getByRole("region", { name: "Properties" })
+  await expect(panel).toBeVisible()
+  return {
+    content: page.locator("[data-code-editor] .cm-content"),
+    panel,
+    saved: () => readBrowserVault(page, "Home.md"),
+  }
+}
+
+const crlf = (text: string) => text.replaceAll("\n", "\r\n")
+
+const HEADER = "---\ntitle: Home page\ntags:\n  - one\n---\n"
+
+test("frontmatter shows once, and the keyboard stays in the body", async ({
+  page,
+}) => {
+  const { content, panel, saved } = await openHome(
+    page,
+    `${HEADER}first\n\n---\n\nlast\n`,
+  )
+  await expect(panel.getByRole("textbox", { name: "title" })).toHaveValue(
+    "Home page",
+  )
+  await expect(content).toContainText("first")
+  await expect(content).not.toContainText("title")
+
+  await content.getByText("first").click()
+  for (const key of [
+    "Control+Home",
+    "ArrowUp",
+    "ArrowLeft",
+    "Shift+ArrowUp",
+    "PageUp",
+    "Backspace",
+    "Control+Backspace",
+    "Alt+ArrowUp",
+  ])
+    await page.keyboard.press(key)
+  await page.keyboard.type("A ")
+  await expect.poll(saved).toBe(`${HEADER}A first\n\n---\n\nlast\n`)
+
+  // Everything in the body is selected and deleted; the properties stay.
+  await page.keyboard.press("Control+a")
+  await page.keyboard.press("Backspace")
+  await expect.poll(saved).toBe(HEADER)
+  await page.keyboard.press("Control+z")
+  await expect.poll(saved).toBe(`${HEADER}A first\n\n---\n\nlast\n`)
+
+  // Copying everything takes the body only.
+  await page.keyboard.press("Control+a")
+  await page.keyboard.press("Control+c")
+  await page.keyboard.press("Control+End")
+  await page.keyboard.press("Control+v")
+  await expect
+    .poll(saved)
+    .toBe(`${HEADER}A first\n\n---\n\nlast\nA first\n\n---\n\nlast\n`)
+  await page.keyboard.press("Control+z")
+
+  // Deleting the body's first line leaves no blank one, and deleting its only
+  // line the line that closes the header.
+  await page.keyboard.press("Control+a")
+  await page.keyboard.insertText("one\ntwo")
+  await page.keyboard.press("Control+Home")
+  await page.keyboard.press("Control+Shift+K")
+  await expect.poll(saved).toBe(`${HEADER}two`)
+  await page.keyboard.press("Control+Shift+K")
+  await expect.poll(saved).toBe(HEADER)
+
+  await page.getByRole("button", { name: "Source", exact: true }).click()
+  await expect(content).toContainText("title: Home page")
+})
+
+test("a property edit and typing in the body leave each other alone in a CRLF note", async ({
+  page,
+}) => {
+  const { content, panel, saved } = await openHome(
+    page,
+    crlf(`${HEADER}body\n`),
+  )
+  const title = panel.getByRole("textbox", { name: "title" })
+  await title.fill("Renamed")
+  await title.press("Enter")
+  const renamed = crlf("---\ntitle: Renamed\ntags:\n- one\n---\nbody\n")
+  await expect.poll(saved).toBe(renamed)
+  await expect(content).not.toContainText("Renamed")
+
+  await content.getByText("body").click()
+  await page.keyboard.press("Control+Home")
+  await page.keyboard.type("the ")
+  await expect.poll(saved).toBe(renamed.replace("body", "the body"))
+
+  // Undo takes back the typing, then the property.
+  await page.keyboard.press("Control+z")
+  await page.keyboard.press("Control+z")
+  await expect.poll(saved).toBe(crlf(`${HEADER}body\n`))
+  await expect(title).toHaveValue("Home page")
+})
+
+test("a note of only frontmatter has a line to write on", async ({ page }) => {
+  const { content, panel, saved } = await openHome(page, "---\n---")
+  await expect(
+    panel.getByRole("textbox", { name: "New property name" }),
+  ).toBeVisible()
+  await expect(content).toHaveText("")
+  await content.click()
+  const cursor = page.locator(".cm-cursor-primary")
+  await expect(cursor).toBeVisible()
+  expect((await cursor.boundingBox())?.height).toBeGreaterThan(10)
+  await page.keyboard.type("hello")
+  await expect.poll(saved).toBe("---\n---\nhello")
+  await expect(content).toHaveText("hello")
+})
+
+test("frontmatter that cannot be read is shown and fixed in place", async ({
+  page,
+}) => {
+  const { content, panel, saved } = await openHome(
+    page,
+    "---\ntags: [one\n---\nbody\n",
+  )
+  await expect(panel.getByRole("alert")).toContainText("could not be read")
+  await expect(content).toContainText("tags: [one")
+
+  await content.getByText("tags: [one").click()
+  await page.keyboard.press("End")
+  await page.keyboard.type("]")
+  await expect(panel.getByRole("textbox", { name: "tags" })).toHaveValue("one")
+  // It does not vanish under the caret.
+  await expect(content).toContainText("tags: [one]")
+  await page.keyboard.press("Control+End")
+  await expect(content).not.toContainText("tags")
+  await expect.poll(saved).toBe("---\ntags: [one]\n---\nbody\n")
+})
+
+test("frontmatter changed outside Rocky stays hidden and shows in the panel", async ({
+  page,
+}) => {
+  const { content, panel } = await openHome(page, `${HEADER}body\n`)
+  await content.getByText("body").click()
+  await seedBrowserVault(page, {
+    "Home.md": "---\ntitle: Changed\nstatus: done\n---\nother\n",
+  })
+  await expect(content).toContainText("other")
+  await expect(panel.getByRole("textbox", { name: "status" })).toHaveValue(
+    "done",
+  )
+  await expect(content).not.toContainText("status")
+
+  await seedBrowserVault(page, { "Home.md": "---\nstatus: [\n---\nother\n" })
+  await expect(content).toContainText("status: [")
+})
