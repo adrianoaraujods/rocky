@@ -24,10 +24,11 @@ test("a write keeps its bytes when WASM memory grows before the file is open", a
   expect(written).toEqual([new Uint8Array([1, 2, 3])])
 })
 
+const missing = () => new DOMException("", "NotFoundError")
+
 /** A folder in memory that counts what is asked of it. */
 function countedFolder() {
   const calls = { folders: 0, opened: 0 }
-  const missing = () => new DOMException("", "NotFoundError")
   const folder = (entries: Record<string, unknown>) => ({
     kind: "directory",
     getDirectoryHandle: async (name: string) => {
