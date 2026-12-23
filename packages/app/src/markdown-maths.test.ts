@@ -1,3 +1,4 @@
+import mathsLinks from "../../../crates/rocky-core/tests/support/maths-links.json"
 import { describe, expect, it } from "vitest"
 
 import { parseMarkdownPreview } from "./markdown-parse.ts"
@@ -212,3 +213,14 @@ describe("inline maths in a Markdown note", () => {
     expect(inline(text)).toEqual([])
   })
 })
+
+/** The vault core reads the same cases, for backlinks and renames. */
+it.each(mathsLinks as [string, string[]][])(
+  "the links beside maths in %j are the ones the vault core finds",
+  (text, expected) => {
+    const links = parseMarkdownPreview(text)
+      .filter(({ type }) => type === "wikiLink")
+      .map(({ node }) => ("value" in node ? node.value : undefined))
+    expect(links).toEqual(expected)
+  },
+)

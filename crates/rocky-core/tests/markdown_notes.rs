@@ -335,6 +335,19 @@ mod links {
         assert!(targets(text).is_empty());
     }
 
+    /// The live preview reads the same cases (`markdown-maths.test.ts`).
+    #[test]
+    fn links_beside_math_are_the_ones_the_preview_shows() {
+        let cases: Vec<(String, Vec<String>)> =
+            serde_json::from_str(include_str!("support/maths-links.json")).unwrap();
+        let wrong: Vec<_> = cases
+            .iter()
+            .map(|(text, links)| (text, links, targets(text)))
+            .filter(|(_, links, found)| *links != found)
+            .collect();
+        assert!(wrong.is_empty(), "text, links, found: {wrong:#?}");
+    }
+
     #[test]
     fn ordinary_dollars_do_not_suppress_links_but_real_math_still_does() {
         assert_eq!(targets("Price $5; see [[Ideas]]; budget $10"), ["Ideas"]);
@@ -353,8 +366,17 @@ mod links {
         );
         assert!(targets("$$\n[[Hidden]]\n$$").is_empty());
         assert_eq!(targets("$$\n[[Hidden]]\n$$\n[[Shown]]"), ["Shown"]);
-        // A dollar never opens math across a line.
-        assert_eq!(targets("$5\n[[Shown]]\n5$"), ["Shown"]);
+        // As in the preview, math may go on over the lines of a paragraph.
+        assert!(targets("$5\n[[Hidden]]\n5$").is_empty());
+        // The cells of a table are read one by one.
+        assert_eq!(
+            targets("| a | b | c |\n|---|---|---|\n| $5 | [[Ideas]] | 6$ |"),
+            ["Ideas"]
+        );
+        assert_eq!(
+            targets("Item | Cost\n--- | ---\nA | $5\n[[Ideas]] | 5$"),
+            ["Ideas"]
+        );
         // Definitions between prices are still definitions.
         assert_eq!(targets("$5 [x] $10\n\n[x]: Ideas.md\n"), ["Ideas.md"]);
     }
@@ -1084,7 +1106,7 @@ mod rewrites {
         }
 
         async fn prices_multiline_link_text_and_crlf_definitions_rewrite_exactly() {
-            let price = "Price $5; see [[Ideas]]; budget $10\n$x [[Ideas]] y$";
+            let price = "Price $5; see [[Ideas]]; budget $10\n\n$5, see [[Ideas]] and $x$\n\n$x [[Ideas]] y$";
             let multi = "[outer\n[ref]: Ideas.md\n](Other.md) [[Ideas]]\n\n[ref]";
             let crlf = "[ref] [[Ideas]]\r\n\r\n[ref]: Ideas.md \"t\"\r\n";
             let mut vault = Vault::open(with_plugin(&[
@@ -1102,7 +1124,7 @@ mod rewrites {
             // Only real links change: not the math, nor the line inside link text.
             assert_eq!(
                 text(&vault, "Price.md").await,
-                "Price $5; see [[Plans]]; budget $10\n$x [[Ideas]] y$"
+                "Price $5; see [[Plans]]; budget $10\n\n$5, see [[Plans]] and $x$\n\n$x [[Ideas]] y$"
             );
             assert_eq!(
                 text(&vault, "Multi.md").await,
