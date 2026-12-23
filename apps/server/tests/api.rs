@@ -952,3 +952,49 @@ async fn third_party_plugin_files_are_served_only_once_the_vault_allows_them() {
         .await;
     assert_eq!(escaped.status, StatusCode::BAD_REQUEST);
 }
+
+/// Text of more than axum's own limit of 2 MB: a drawing with pictures, a
+/// large JSON file, the text of a long PDF.
+#[tokio::test]
+async fn text_of_a_few_megabytes_is_saved() {
+    let mut server = Server::signed_in(&[("Data.json", "{}"), ("Note.typ", "")]).await;
+    let text = "0123456789abcde\n".repeat(3 * 65536);
+
+    for (method, args) in [
+        ("writeFile", json!({ "path": "Data.json", "text": text })),
+        ("writeNote", json!({ "path": "Note.typ", "text": text })),
+        (
+            "createFile",
+            json!({ "folder": "", "name": "New.json", "text": text }),
+        ),
+    ] {
+        let reply = server.call(method, args).await;
+        assert_eq!(reply.status, StatusCode::OK, "{method}: {}", reply.text());
+    }
+    for path in ["Data.json", "Note.typ", "New.json"] {
+        let saved = std::fs::read_to_string(server.vault.path().join(path)).unwrap();
+        assert!(saved == text, "{path}");
+    }
+    let hash = server
+        .call("contentHash", json!({ "path": "Data.json" }))
+        .await;
+    let reply = server
+        .call(
+            "setText",
+            json!({ "path": "Data.json", "pages": [text], "hash": hash.json() }),
+        )
+        .await;
+    assert_eq!(reply.status, StatusCode::OK, "{}", reply.text());
+}
+
+#[tokio::test]
+async fn a_body_past_the_limit_is_refused() {
+    let mut server = Server::signed_in(&[("Data.json", "{}")]).await;
+    let text = "0".repeat(65 * 1024 * 1024);
+    let reply = server
+        .call("writeFile", json!({ "path": "Data.json", "text": text }))
+        .await;
+    assert_eq!(reply.status, StatusCode::PAYLOAD_TOO_LARGE);
+    let kept = std::fs::read_to_string(server.vault.path().join("Data.json")).unwrap();
+    assert_eq!(kept, "{}");
+}

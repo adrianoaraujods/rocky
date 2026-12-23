@@ -107,6 +107,10 @@ pub async fn not_found() -> ApiError {
     ApiError::new(StatusCode::NOT_FOUND, "Unknown", "No such API")
 }
 
+/// The largest body a call may have. Files travel in it whole, spreadsheets
+/// as base64, which adds a third; axum's own limit is 2 MB.
+const MAX_BODY: usize = 64 * 1024 * 1024;
+
 pub fn router(state: State) -> Router {
     Router::new()
         .route("/vault/openVault", post(open_vault))
@@ -115,11 +119,7 @@ pub fn router(state: State) -> Router {
         .route("/vault/readNote", post(read_note))
         .route("/vault/writeNote", post(write_note))
         .route("/vault/writeFile", post(write_file))
-        .route(
-            "/vault/writeFileBytes",
-            // A spreadsheet can outgrow the default 2 MB body (base64 adds a third).
-            post(write_file_bytes).layer(DefaultBodyLimit::max(64 * 1024 * 1024)),
-        )
+        .route("/vault/writeFileBytes", post(write_file_bytes))
         .route("/vault/createFile", post(create_file))
         .route("/vault/createNote", post(create_note))
         .route("/vault/createFolder", post(create_folder))
@@ -157,6 +157,7 @@ pub fn router(state: State) -> Router {
         .route("/vault/readProperties", post(read_properties))
         .route("/vault/writeProperties", post(write_properties))
         .route("/vault/recentVaults", post(recent_vaults))
+        .layer(DefaultBodyLimit::max(MAX_BODY))
         .route_layer(middleware::from_fn(require_sign_in))
         .with_state(state)
 }
