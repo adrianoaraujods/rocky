@@ -258,3 +258,54 @@ test("Markdown opens in live preview, follows vault chips and embeds, and saves 
     "true",
   )
 })
+
+test("a callout of several lines is one box, with its lines joined", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    ".rocky/settings.json": ON,
+    "Home.md":
+      "Before\n\n> [!abstract] Title\n> line 1\n>\n> - item\n> line 2\n\n> [!tip] Alone\n\n- outside\n",
+  })
+  await openBrowserVault(page)
+  await sidebar(page).getByRole("button", { name: "Home", exact: true }).click()
+
+  const editor = page.locator("[data-code-editor]")
+  const lines = editor.locator('.callout[data-callout="abstract"]')
+  await expect(lines).toHaveCount(5)
+  const boxes = await lines.evaluateAll((elements) =>
+    elements.map((element) => {
+      const { top, bottom } = element.getBoundingClientRect()
+      const style = getComputedStyle(element)
+      return {
+        top,
+        bottom,
+        borderTop: style.borderTopWidth,
+        borderBottom: style.borderBottomWidth,
+        radiusTop: style.borderTopLeftRadius,
+        radiusBottom: style.borderBottomLeftRadius,
+      }
+    }),
+  )
+  for (const [index, box] of boxes.entries()) {
+    const first = index === 0
+    const last = index === boxes.length - 1
+    expect(box.borderTop).toBe(first ? "1px" : "0px")
+    expect(box.borderBottom).toBe(last ? "1px" : "0px")
+    expect(box.radiusTop).toBe(first ? "8px" : "0px")
+    expect(box.radiusBottom).toBe(last ? "8px" : "0px")
+    if (!first) expect(box.top).toBeCloseTo(boxes[index - 1]?.bottom ?? 0, 0)
+  }
+
+  // The title takes one line, with no blank ones around it.
+  const title = await lines.first().locator(".callout-title").boundingBox()
+  const top = boxes[0]
+  if (!title || !top) throw new Error("The callout has no title")
+  expect(top.bottom - top.top - title.height).toBeLessThan(10)
+
+  // A callout of only a title keeps its whole outline.
+  const alone = editor.locator('.callout[data-callout="tip"]')
+  await expect(alone).toHaveCSS("border-top-width", "1px")
+  await expect(alone).toHaveCSS("border-bottom-width", "1px")
+})

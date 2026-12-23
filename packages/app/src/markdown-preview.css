@@ -5,6 +5,40 @@
   font-size: 1rem;
 }
 
+/* A callout is one box over several editor lines. The layered import above has
+   rules that join the lines, but the unlayered card style of
+   remark-obsidian-md and CodeMirror's line padding beat any layer. */
+.rocky-markdown-preview .cm-line.cm-callout {
+  margin: 0;
+  padding: 0 0.75rem;
+  overflow: visible;
+  border-width: 0 1px;
+  border-radius: 0;
+}
+
+.rocky-markdown-preview .cm-line.cm-callout-first {
+  padding-top: 0.25rem;
+  border-top-width: 1px;
+  border-start-start-radius: 0.5rem;
+  border-start-end-radius: 0.5rem;
+}
+
+.rocky-markdown-preview .cm-line.cm-callout-last {
+  padding-bottom: 0.5rem;
+  border-bottom-width: 1px;
+  border-end-start-radius: 0.5rem;
+  border-end-end-radius: 0.5rem;
+}
+
+.rocky-markdown-preview .cm-callout .callout-title {
+  padding: 0.25rem 0;
+}
+
+/* CodeMirror's inline images around the title, a block, each take a line. */
+.rocky-markdown-preview .cm-callout-first > .cm-widgetBuffer {
+  display: none;
+}
+
 .rocky-markdown-preview .rocky-link {
   border: 1px solid var(--border);
   border-radius: 0.35em;
