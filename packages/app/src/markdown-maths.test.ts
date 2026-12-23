@@ -35,6 +35,11 @@ describe("display maths in a Markdown note", () => {
       "a\n\n\\text{for all these words}",
     ],
     [
+      "with spaces like a fence after a blank line",
+      "$$\na\n\n~~~\\to~~ b\n$$",
+      "a\n\n~~~\\to~~ b",
+    ],
+    [
       "with inline maths in its text",
       "$$\n\\text{if $x$}\n$$",
       "\\text{if $x$}",

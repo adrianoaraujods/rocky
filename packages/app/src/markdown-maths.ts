@@ -38,7 +38,7 @@ const isLineEnd = (code: Code) => code !== null && code < -2
 
 /** Lines that are the note's own, not a formula's. */
 const NOTE_BLOCK =
-  /^\s*(?:#{1,6}\s|>|`{3}|~{3}|!?\[\[|[-*+]\s\[[ xX]\]\s|(?:-{3,}|\*{3,})\s*$)/
+  /^\s*(?:#{1,6}\s|>|(?:`{3}|~{3})[\w-]*\s*$|!?\[\[|[-*+]\s\[[ xX]\]\s|(?:-{3,}|\*{3,})\s*$)/
 const TEX = /[\\{}^_=&]/
 const WORDS = /\p{L}{2,}\s+\p{L}{2,}\s+\p{L}{2,}/u
 
