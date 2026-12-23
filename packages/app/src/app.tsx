@@ -112,7 +112,7 @@ import { type MatchPlace, matchIn } from "./search-results.ts"
 import {
   loadQuickOpenNotes,
   QuickOpenDialog,
-  type QuickOpenNote,
+  type QuickOpenList,
 } from "./quick-open.tsx"
 import { systemTheme, type Theme, useTheme } from "./theme.ts"
 import {
@@ -392,7 +392,9 @@ export function App({
   // Quick open and the command palette (issue #70) are app-level dialogs:
   // their shortcuts work from the editor as well as from the app chrome.
   const [quickOpen, setQuickOpen] = useState<{
-    notes?: QuickOpenNote[]
+    /** Which opening this is: answers to an earlier one are dropped. */
+    opening: symbol
+    list?: QuickOpenList
   }>()
   const [shortcut, setShortcut] = useState<{
     url: string
@@ -1124,14 +1126,21 @@ export function App({
     setPicker(undefined)
     setCandidates(undefined)
     setNotice(undefined)
-    setQuickOpen({})
-    void loadQuickOpenNotes(client).then(
-      (notes) => setQuickOpen((current) => (current ? { notes } : current)),
-      (cause: unknown) => {
-        setQuickOpen(undefined)
-        setNotice(`The vault's notes could not be read: ${String(cause)}`)
-      },
-    )
+    const opening = Symbol("quick open")
+    setQuickOpen({ opening })
+    loadQuickOpenNotes(client, (list) =>
+      setQuickOpen((current) =>
+        current?.opening === opening ? { opening, list } : current,
+      ),
+    ).catch((cause: unknown) => {
+      setQuickOpen((current) => {
+        if (current?.opening !== opening) return current
+        // Listed by name and path, the notes can still be opened.
+        const list = current.list && { ...current.list, loading: false }
+        return list && { opening, list }
+      })
+      setNotice(`The vault's notes could not be read: ${String(cause)}`)
+    })
   }, [client, setPicker])
 
   const showCommands = useCallback(() => {
@@ -2642,7 +2651,7 @@ export function App({
           )}
           {quickOpen && (
             <QuickOpenDialog
-              notes={quickOpen.notes}
+              list={quickOpen.list}
               onOpenChange={(next) => !next && setQuickOpen(undefined)}
               onPick={(path) => {
                 setQuickOpen(undefined)
