@@ -10,6 +10,7 @@ use std::ops::Range;
 use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde::ser::{Serialize, SerializeMap, SerializeSeq, Serializer};
 
+use crate::markdown::with_line_feeds;
 use crate::{Error, Result, yaml_edit};
 
 /// The keys Rocky gives meaning to. Every other key is an attribute.
@@ -204,7 +205,7 @@ impl Properties {
             let rest = &text[span.whole.end..];
             return Ok(rest
                 .strip_prefix("\r\n")
-                .or_else(|| rest.strip_prefix('\n'))
+                .or_else(|| rest.strip_prefix(['\r', '\n']))
                 .unwrap_or(rest)
                 .to_owned());
         }
@@ -389,14 +390,17 @@ impl NoteHeader {
     }
 }
 
-struct HeaderSpan {
-    whole: Range<usize>,
-    yaml: Range<usize>,
+/// Where a note's header is, without reading what is in it.
+pub(crate) struct HeaderSpan {
+    /// From the opening line to the end of the closing one.
+    pub whole: Range<usize>,
+    /// The YAML between those lines.
+    pub yaml: Range<usize>,
 }
 
 /// End of the first line when it opens a header (`/*---`).
 fn open_line_end(text: &str, format: HeaderFormat) -> Option<usize> {
-    let end = text.find('\n').unwrap_or(text.len());
+    let end = text.find(['\r', '\n']).unwrap_or(text.len());
     (text[..end].trim_end() == format.open()).then_some(end)
 }
 
@@ -406,8 +410,11 @@ fn has_open_line(text: &str, format: HeaderFormat) -> bool {
 
 /// Where the header and its YAML are: a first line `/*---` and the first
 /// later line that is `---*/` (trailing whitespace allowed on both).
-fn header_span(text: &str, format: HeaderFormat) -> Option<HeaderSpan> {
-    let first_end = open_line_end(text, format)?;
+pub(crate) fn header_span(text: &str, format: HeaderFormat) -> Option<HeaderSpan> {
+    open_line_end(text, format)?;
+    // A lone `\r` ends a line too; the offsets stay the same.
+    let text = &*with_line_feeds(text);
+    let first_end = text.find('\n').unwrap_or(text.len());
     let yaml_start = (first_end + 1).min(text.len());
     let mut line_start = yaml_start;
     while line_start < text.len() {

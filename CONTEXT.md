@@ -135,7 +135,7 @@ Display text for a note, from its `title` property; the note name when absent.
 _Avoid_: Name (the name is the identity)
 
 **Alias**:
-An extra name, from the `aliases` property, that note links also resolve to.
+An extra name, from the `aliases` property, that note links also resolve to when no note or file has it as its name.
 
 **Attribute**:
 Any non-reserved property: a free-form key and value on a note.
@@ -146,7 +146,7 @@ A plain string listed in a note's `tags` property.
 _Avoid_: Category, label
 
 **Link target**:
-Where a link points: any link destination without a URL scheme (ADR-0030). Four forms: a note name, found anywhere in the vault, with or without its extension (`Ideas`, `My Note`); a shortest unique path when the name alone is ambiguous (`Work/Ideas`); a vault-root path with a leading slash (`/Work/Ideas.typ`); or a path relative to the linking note, starting with `./` or `../` (`../Work/Ideas.typ`). A heading may follow after `#`. In Typst notes it matches a heading's label first (`#intro`), then its text (`#Introduction`); in Markdown notes a `{#id}` first, then the text, then the GitHub slug. Which form new links get is a workspace setting, defaulting to the shortest form, as in Obsidian.
+Where a link points: any link destination without a URL scheme (ADR-0030). Four forms: a note name, found anywhere in the vault, with or without its extension (`Ideas`, `My Note`), where a name wins over an alias and case only tells two names apart; a shortest unique path when the name alone is ambiguous (`Work/Ideas`); a vault-root path with a leading slash (`/Work/Ideas.typ`); or a path relative to the linking note, starting with `./` or `../` (`../Work/Ideas.typ`). A heading may follow after `#`. In Typst notes it matches a heading's label first (`#intro`), then its text (`#Introduction`); in Markdown notes a `{#id}` first, then the text, then the text without case and punctuation, as in Obsidian, then the GitHub slug. Which form new links get is a workspace setting, defaulting to the shortest form, as in Obsidian.
 
 **Note link**:
 A link to a note. In a Typst note it is a real Typst link, `#link("Ideas")`, so it survives export and plain Typst compiles. In a Markdown note it is a Markdown link (`[text](Ideas.md)`) or a wikilink (`[[Ideas]]`). A link whose target matches more than one note is shown as ambiguous, never resolved silently.

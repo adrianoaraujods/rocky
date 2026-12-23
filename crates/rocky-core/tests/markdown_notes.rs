@@ -5,7 +5,7 @@
 
 mod support;
 
-use rocky_core::{DocumentType, MemoryStorage, NodeKind, TreeNode, Vault, VaultPath};
+use rocky_core::{DocumentType, Error, MemoryStorage, NodeKind, TreeNode, Vault, VaultPath};
 use support::async_test;
 
 fn path(path: &str) -> VaultPath {
@@ -555,6 +555,61 @@ mod links {
     }
 
     #[test]
+    fn a_wikilink_that_fills_an_inline_footnote_is_a_link() {
+        assert_eq!(
+            read("Ana went^[[[Rome]]] and^[see [[Milan|there]]] ^[[t](Pisa.md)] ^[[[A]] [[B]]]"),
+            [
+                ("Rome".into(), "Rome".into(), LinkSyntax::Wikilink),
+                ("Milan".into(), "Milan".into(), LinkSyntax::Wikilink),
+                ("Pisa.md".into(), "Pisa.md".into(), LinkSyntax::Markdown),
+                ("A".into(), "A".into(), LinkSyntax::Wikilink),
+                ("B".into(), "B".into(), LinkSyntax::Wikilink),
+            ]
+        );
+        // Not footnotes: never closed, or escaped.
+        assert_eq!(targets("^[[Rome]] \\^[[Milan]]"), ["Rome", "Milan"]);
+    }
+
+    #[test]
+    fn a_wikilink_in_a_property_is_a_link_however_it_is_quoted() {
+        let text = concat!(
+            "---\r\n",
+            "up: \"[[Rome]]\" # [[Comment]]\r\n",
+            "\"[[Key]]\": x\r\n",
+            "related: ['[[Ana''s trip#Day 1|trip]]', \"[[A \\\"b\\\" \\u00e9]]\"]\r\n",
+            "map:\r\n  - at: see [[Pisa]] and [[Bari]]\r\n",
+            "text: |\r\n  In [[Turin]]\r\n",
+            "long: \"[[New\r\n  York]]\"\r\n",
+            "nested: [[List]]\r\n",
+            "---\r\n[[Body]]\r\n",
+        );
+        let found: Vec<(String, String)> = read(text)
+            .into_iter()
+            .map(|(target, source, _)| (target, source))
+            .collect();
+        let expected = [
+            ("Rome", "Rome"),
+            ("Ana's trip#Day 1", "Ana''s trip#Day 1"),
+            ("A \"b\" é", "A \\\"b\\\" \\u00e9"),
+            ("Pisa", "Pisa"),
+            ("Bari", "Bari"),
+            ("Turin", "Turin"),
+            ("New York", "New\r\n  York"),
+            ("Body", "Body"),
+        ];
+        assert_eq!(found, expected.map(|(a, b)| (a.to_owned(), b.to_owned())));
+    }
+
+    #[test]
+    fn a_lone_carriage_return_ends_a_line() {
+        let text = "%%x%%\r```\r[[Code]]\r```\r[[Open\rnext]] [t][ref]\r\r[ref]: Ideas.md\r\r    [[Indented]]\r";
+        assert_eq!(
+            read(text),
+            [("Ideas.md".into(), "Ideas.md".into(), LinkSyntax::Markdown)]
+        );
+    }
+
+    #[test]
     fn a_fence_stays_open_to_its_matching_close_only() {
         let text = "````\n```\n[[Inside]]\n```\n````\n[[Outside]]\n";
         assert_eq!(targets(text), ["Outside"]);
@@ -639,6 +694,43 @@ mod headings {
     }
 
     #[test]
+    fn a_fragment_matches_the_text_whatever_its_case_and_punctuation() {
+        let headings = extract_markdown_headings(
+            "## The end: Part two\n\n## [[Rome|the city]] $\\frac{a}{b}$[^1]\n\n## a-b\n\n## A b\n\n## C# (tips)\n",
+        );
+        let found = |fragment: &str| {
+            match_markdown_heading(&headings, fragment)
+                .and_then(|h| headings.iter().position(|other| other == h))
+        };
+
+        assert_eq!(found("The end Part two"), Some(0));
+        assert_eq!(found("the end: part  TWO"), Some(0));
+        // As Obsidian writes a link to a heading with markup in it.
+        assert_eq!(found("Rome the city $ frac{a}{b}$[ 1]"), Some(1));
+        assert_eq!(found("the city $\\frac{a}{b}$[^1]"), Some(1));
+        // A hyphen is not dropped, and comes before a slug.
+        assert_eq!(found("A-B"), Some(2));
+        assert_eq!(found("a b"), Some(3));
+        assert_eq!(found("C tips"), Some(4));
+        assert_eq!(found("The end"), None);
+        assert_eq!(found("?!"), None);
+        // A block, not a heading.
+        assert_eq!(found("^A b"), None);
+        assert_eq!(found(""), None);
+    }
+
+    #[test]
+    fn a_lone_carriage_return_ends_a_heading() {
+        let text = "# T\n\r###### 1\rFirst.\r\r###### 2\rSecond.\n\rSetext\r===\r\n";
+        assert_eq!(
+            texts(text),
+            ["T", "1", "2", "Setext"].map(|text| (text.to_owned(), None))
+        );
+        let at = extract_markdown_headings(text)[2].offset;
+        assert!(text[at..].starts_with("###### 2"));
+    }
+
+    #[test]
     fn hostile_text_never_panics() {
         for text in [
             "",
@@ -673,6 +765,16 @@ mod headings {
             "%",
             "%2",
             "[a](%E6%97)",
+            "^[",
+            "^[[[",
+            "^[[[a]]",
+            "\r",
+            "\r\r\n\r",
+            "---\na: \"[[\"\n---\n",
+            "---\na: \"[[b\n---\n",
+            "---\na: \"[[b\\\\|c]]\"\n---\n",
+            "---\n? [[[[\n: ]]\n---\n",
+            "---\na: 日本[[日本]]😀\n---\n",
         ] {
             let _ = extract_markdown_links(text);
             let _ = extract_markdown_headings(text);
@@ -1084,6 +1186,160 @@ mod rewrites {
             assert_eq!(rewrites.len(), 1);
             assert!(text(&vault, "Mark.md").await.starts_with("[[Ideas]] [a]("));
             assert!(text(&vault, "Mark.md").await.contains("Dest/Ideas.md"));
+        }
+
+        async fn links_in_footnotes_and_properties_follow_a_rename_and_nothing_else_changes() {
+            let original = "---\r\n# a comment\r\nup:   \"[[Rome]]\"  # [[Rome]]\r\nrelated: [ '[[rome#History|R]]' ]\r\nnote: plain [[Rome]]\r\ntags: [a,  b]\r\n---\r\n\r\nAna went^[[[Rome]]] and\rback^[see [[Rome|there]]].\n";
+            let mut vault = Vault::open(with_plugin(&[("Rome.md", ""), ("Trip.md", original)]))
+                .await
+                .unwrap();
+            assert_eq!(vault.backlinks(&path("Rome.md")).await.unwrap(), [path("Trip.md")]);
+
+            rename(&mut vault, "Rome.md", "Ana's Rome").await;
+
+            assert_eq!(
+                text(&vault, "Trip.md").await,
+                "---\r\n# a comment\r\nup:   \"[[Ana's Rome]]\"  # [[Rome]]\r\nrelated: [ '[[Ana''s Rome#History|R]]' ]\r\nnote: plain [[Ana's Rome]]\r\ntags: [a,  b]\r\n---\r\n\r\nAna went^[[[Ana's Rome]]] and\rback^[see [[Ana's Rome|there]]].\n"
+            );
+            assert_eq!(vault.backlinks(&path("Ana's Rome.md")).await.unwrap(), [path("Trip.md")]);
+        }
+
+        async fn a_link_that_would_not_survive_its_new_name_is_kept_and_reported() {
+            let mut vault = Vault::open(with_plugin(&[
+                ("Rome.md", ""),
+                ("Trip.md", "[[Rome]] [a](Rome.md)"),
+                ("Other.md", "[b](Rome.md)"),
+            ]))
+            .await
+            .unwrap();
+            let rewrites = vault.rename_rewrites(&path("Rome.md"), "Rome [1]").await.unwrap();
+            vault.rename(&path("Rome.md"), "Rome [1]").await.unwrap();
+
+            // `[[Rome [1]]]` would end at its first `]]`.
+            assert_eq!(
+                vault.apply_link_rewrites(&rewrites).await,
+                Err(Error::LinksNotUpdated { links: 1, notes: vec![path("Trip.md")], cause: None })
+            );
+            assert_eq!(text(&vault, "Trip.md").await, "[[Rome]] [a](Rome%20%5B1%5D.md)");
+            assert_eq!(text(&vault, "Other.md").await, "[b](Rome%20%5B1%5D.md)");
+        }
+
+        async fn a_link_that_moved_or_cannot_be_read_is_reported_and_the_others_are_updated() {
+            let files = [
+                (".rocky/settings.json", ON.as_bytes()),
+                ("Rome.md", b"".as_slice()),
+                ("A latin.md", b"caf\xe9 [[Rome]]".as_slice()),
+                ("Moved.md", b"[[Rome]]".as_slice()),
+                ("Trip.md", b"[[Rome]]".as_slice()),
+            ];
+            let mut vault = Vault::open(MemoryStorage::with_files(files)).await.unwrap();
+            let rewrites = vault.rename_rewrites(&path("Rome.md"), "Roma").await.unwrap();
+            assert_eq!(rewrites.len(), 3);
+            vault.rename(&path("Rome.md"), "Roma").await.unwrap();
+            vault.write_note(&path("Moved.md"), "Now later: [[Rome]]").await.unwrap();
+
+            assert_eq!(
+                vault.apply_link_rewrites(&rewrites).await,
+                Err(Error::LinksNotUpdated {
+                    links: 2,
+                    notes: vec![path("A latin.md"), path("Moved.md")],
+                    cause: Some("storage error: \"A latin.md\" is not UTF-8 text".to_owned()),
+                })
+            );
+            assert_eq!(text(&vault, "Trip.md").await, "[[Roma]]");
+        }
+
+        async fn a_bare_name_stays_bare_when_a_note_in_a_folder_is_renamed() {
+            let mut vault = Vault::open(with_plugin(&[
+                ("Places/Rome.md", ""),
+                ("Work/Bari.md", ""),
+                ("Mark.md", "[[Rome]] [a](Rome.md) [[Places/Rome]] #link"),
+                ("Typst.typ", "#link(\"Rome\")[t]"),
+            ]))
+            .await
+            .unwrap();
+
+            rename(&mut vault, "Places/Rome.md", "Roma").await;
+            assert_eq!(text(&vault, "Mark.md").await, "[[Roma]] [a](Roma.md) [[Places/Roma]] #link");
+            assert_eq!(text(&vault, "Typst.typ").await, "#link(\"Roma\")[t]");
+
+            // The name alone would be ambiguous.
+            rename(&mut vault, "Places/Roma.md", "Bari").await;
+            assert_eq!(
+                text(&vault, "Mark.md").await,
+                "[[Places/Bari]] [a](Places/Bari.md) [[Places/Bari]] #link"
+            );
+        }
+
+        async fn a_rewritten_link_that_reads_as_another_did_is_not_reported() {
+            let mut vault = Vault::open(with_plugin(&[
+                ("God.md", ""),
+                ("Spirit.md", "---\naliases: [Lord]\n---\n"),
+                ("Mark.md", "[[God]] [[Lord]]"),
+            ]))
+            .await
+            .unwrap();
+
+            rename(&mut vault, "God.md", "Lord").await;
+
+            assert_eq!(text(&vault, "Mark.md").await, "[[Lord]] [[Spirit]]");
+        }
+
+        async fn links_follow_a_rename_that_only_changes_case() {
+            let mut vault = Vault::open(with_plugin(&[
+                ("Places/rome.md", "---\naliases: [Urbs]\n---\n"),
+                ("Mark.md", "[[rome]] [[Rome]] [a](./Places/rome.md) [[Urbs]]"),
+            ]))
+            .await
+            .unwrap();
+
+            rename(&mut vault, "Places/rome.md", "Rome").await;
+
+            assert_eq!(
+                text(&vault, "Mark.md").await,
+                "[[Rome]] [[Rome]] [a](Places/Rome.md) [[Urbs]]"
+            );
+        }
+
+        async fn a_link_by_name_follows_a_rename_even_when_the_old_name_is_an_alias() {
+            let mut vault = Vault::open(with_plugin(&[
+                ("Rome.md", "---\naliases: [Rome, Urbs]\n---\n"),
+                ("Mark.md", "[[Rome]] [[Urbs]]"),
+            ]))
+            .await
+            .unwrap();
+
+            rename(&mut vault, "Rome.md", "Roma").await;
+
+            assert_eq!(text(&vault, "Mark.md").await, "[[Roma]] [[Urbs]]");
+        }
+
+        async fn frontmatter_of_lone_carriage_returns_is_read() {
+            let vault = Vault::open(with_plugin(&[
+                ("City.md", "---\raliases: [Rome]\rup: \"[[Mark]]\"\r---\r# Body\r"),
+                ("Mark.md", "[[Rome]]"),
+            ]))
+            .await
+            .unwrap();
+
+            assert_eq!(vault.backlinks(&path("City.md")).await.unwrap(), [path("Mark.md")]);
+            assert_eq!(vault.backlinks(&path("Mark.md")).await.unwrap(), [path("City.md")]);
+            assert_eq!(vault.note_headings(&path("City.md")).len(), 1);
+        }
+
+        async fn a_link_that_an_alias_or_a_second_name_would_catch_is_rewritten() {
+            let mut vault = Vault::open(with_plugin(&[
+                ("God.md", ""),
+                ("Spirit.md", "---\naliases: [God]\n---\n"),
+                ("Work/Lord.md", ""),
+                ("Mark.md", "[[God]] [a](God.md) [[Lord]]"),
+            ]))
+            .await
+            .unwrap();
+
+            rename(&mut vault, "God.md", "Lord").await;
+
+            assert_eq!(text(&vault, "Mark.md").await, "[[/Lord]] [a](/Lord.md) [[Work/Lord]]");
         }
 
         async fn a_stale_markdown_rewrite_is_skipped() {

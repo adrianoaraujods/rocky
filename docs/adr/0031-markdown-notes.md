@@ -20,9 +20,10 @@ Live preview shows frontmatter only in the properties panel: its text is hidden,
 
 - **Markdown links** use ADR-0030's grammar: `[text](Ideas.md)`. A name with spaces is written with `%20`, as Obsidian does (`[text](My%20Note.md)`), and `<My Note.md>` is read too. Rocky writes the linked note's own extension (`.md` or `.typ`) and reads links without one.
 - **Wikilinks** `[[Ideas]]`, `[[Ideas#Heading]]`, `[[Ideas|text]]` and `[[Ideas#^block]]` are stored links in Markdown notes. As in Obsidian, they leave out `.md` and keep any other extension (`[[Paper.typ]]`). Typst notes still can't store them (ADR-0021's findings), so there they stay a typing shortcut.
+- **Wikilinks in properties**, in any quoted or multi-line value (`up: "[[Ideas]]"`), are links too, as in Obsidian: they count as backlinks and follow a rename. The unquoted `up: [[Ideas]]` is a YAML list in a list, not a link.
 - Which syntax the link picker writes in a Markdown note is a workspace setting, defaulting to wikilinks, as in Obsidian.
-- Both syntaxes resolve through Rocky's resolver, plugged into `remark-obsidian-md`'s pluggable resolver. A name that matches several notes is ambiguous, not Obsidian's nearest-the-root pick.
-- `#heading` matches a Pandoc-style `{#id}` first, then the heading's text, then its GitHub slug.
+- Both syntaxes resolve through Rocky's resolver, plugged into `remark-obsidian-md`'s pluggable resolver. A note's own name wins over another note's alias. A name that several notes have is ambiguous, not Obsidian's nearest-the-root pick.
+- `#heading` matches a Pandoc-style `{#id}` first, then the heading's text, then the text as Obsidian compares it (without case and punctuation, and with the markup as it is written), then its GitHub slug.
 - `![[…]]` embeds images, other files and other Markdown notes. Embedding a Typst note in a Markdown note, or the reverse, is later work.
 
 ## Editing and preview

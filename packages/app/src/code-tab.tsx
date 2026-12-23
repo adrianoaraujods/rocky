@@ -12,7 +12,6 @@ import {
   LanguageDescription,
   syntaxHighlighting,
 } from "@codemirror/language"
-import { languages } from "@codemirror/language-data"
 import {
   Annotation,
   Compartment,
@@ -37,7 +36,14 @@ import {
   useState,
 } from "react"
 
+import { codeLanguages } from "./code-languages.ts"
 import type { OpenedPluginFile } from "./layout.ts"
+import {
+  keepLoneCrs,
+  resetLoneCrs,
+  savedText,
+  withLineFeeds,
+} from "./lone-cr.ts"
 import { NoteScroller } from "./note-scroller.tsx"
 import {
   messageOf,
@@ -51,6 +57,7 @@ import {
   ToolbarLocation,
   ToolbarSaveStatus,
 } from "./tab-toolbar.tsx"
+import { smallestChange } from "./text-change.ts"
 import { useAutosave } from "./use-autosave.ts"
 
 /** Marks a replacement of the text that did not come from the user. */
@@ -119,7 +126,8 @@ export type CodeTabProps = {
   viewRef?: RefObject<EditorView | null>
   /**
    * Called with the whole text when the editor first shows it, after every
-   * edit, and when it is replaced from outside.
+   * edit, and when it is replaced from outside. Its lines end as the editor
+   * holds them (see lone-cr.ts).
    */
   onText?: (text: string) => void
   /** Extra extensions for the editor, such as the link picker's keys. */
@@ -235,24 +243,27 @@ export function CodeTab({
           language.current.of([]),
           editorTheme,
           ...(extraRef.current ?? []),
+          prose ? keepLoneCrs(text) : [],
           documentExtensionsRef.current?.(text) ?? [],
           EditorView.updateListener.of((update) => {
             if (!update.docChanged) return
-            const doc = update.state.doc.toString()
             if (!update.transactions.some((tr) => tr.annotation(external))) {
-              editRef.current(doc)
+              editRef.current(savedText(update.state))
             }
-            onTextRef.current?.(doc)
+            onTextRef.current?.(update.state.doc.toString())
           }),
         ]
         created = new EditorView({
           parent: host.current,
-          state: EditorState.create({ doc: text, extensions }),
+          state: EditorState.create({
+            doc: prose ? withLineFeeds(text) : text,
+            extensions,
+          }),
         })
         view.current = created
-        onTextRef.current?.(text)
+        onTextRef.current?.(created.state.doc.toString())
         const description = LanguageDescription.matchFilename(
-          languages,
+          codeLanguages,
           file.name,
         )
         if (description) {
@@ -298,10 +309,12 @@ export function CodeTab({
         const editor = view.current
         if (!current || !editor) return
         setOpened((now) => now && { ...now, error: undefined })
-        if (editor.state.doc.toString() === text) return
+        if (savedText(editor.state) === text) return
+        const before = editor.state.doc.toString()
         discard()
         editor.dispatch({
-          changes: { from: 0, to: editor.state.doc.length, insert: text },
+          changes: smallestChange(before, prose ? withLineFeeds(text) : text),
+          effects: prose ? resetLoneCrs(text) : [],
           annotations: external.of(true),
         })
       },
@@ -314,7 +327,7 @@ export function CodeTab({
     return () => {
       current = false
     }
-  }, [revision, file.path, discard, view])
+  }, [revision, file.path, discard, view, prose])
 
   // What happened to a file open before this one says nothing about it.
   const shown =

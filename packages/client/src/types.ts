@@ -312,9 +312,10 @@ export interface Client {
   /**
    * Applies `rewrites` (from `renameRewrites` or `moveRewrites`, issue
    * #67): each note's links are rewritten in place, so the operation's links
-   * keep pointing at the same notes. A rewrite whose note no longer carries
-   * its old target at that range — edited outside Rocky in the meantime — is
-   * skipped, stale.
+   * keep pointing at the same notes. Fails with `LinksNotUpdated`, once all
+   * the others are updated, when some links still have their old target: their
+   * note cannot be read, or changed meanwhile, or their syntax cannot hold the
+   * new name.
    */
   applyLinkRewrites(rewrites: LinkRewrite[]): Promise<void>
 
@@ -629,6 +630,8 @@ export type ClientErrorCode =
    */
   | "DuplicateName"
   | "UnknownNoteType"
+  /** Links that should follow a rename or move were left as they are. */
+  | "LinksNotUpdated"
   /** The properties cannot be written into the note. */
   | "InvalidProperties"
   /** The user did not let Rocky reach the vault's folder. */

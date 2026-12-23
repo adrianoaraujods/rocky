@@ -136,6 +136,7 @@ impl Default for Index {
 }
 
 /// Where each name occurs, so resolving a link does not go through the vault.
+/// Names are in lower case: links find a name in another case too.
 #[derive(Default)]
 struct Names {
     /// Paths by their last segment and, for notes, also by their note name.
@@ -357,16 +358,20 @@ impl Index {
         }
     }
 
-    /// The entries whose last segment is `name`, or whose note name is.
+    /// The entries whose last segment is `name`, or whose note name is, in any
+    /// case.
     pub fn named(&self, name: &str, types: &DocumentTypes) -> &[VaultPath] {
-        self.names(types).paths.get(name).map_or(&[], Vec::as_slice)
+        self.names(types)
+            .paths
+            .get(&name.to_lowercase())
+            .map_or(&[], Vec::as_slice)
     }
 
-    /// The notes with `alias` among their aliases.
+    /// The notes with `alias` among their aliases, in any case.
     pub fn with_alias(&self, alias: &str, types: &DocumentTypes) -> &[VaultPath] {
         self.names(types)
             .aliases
-            .get(alias)
+            .get(&alias.to_lowercase())
             .map_or(&[], Vec::as_slice)
     }
 
@@ -377,7 +382,7 @@ impl Index {
                 let mut add = |name: &str| {
                     names
                         .paths
-                        .entry(name.to_owned())
+                        .entry(name.to_lowercase())
                         .or_default()
                         .push(path.clone());
                 };
@@ -390,11 +395,11 @@ impl Index {
             }
             for (path, note) in &self.notes {
                 for alias in &note.aliases {
-                    names
-                        .aliases
-                        .entry(alias.clone())
-                        .or_default()
-                        .push(path.clone());
+                    let notes = names.aliases.entry(alias.to_lowercase()).or_default();
+                    // Two of its aliases may differ only in case.
+                    if notes.last() != Some(path) {
+                        notes.push(path.clone());
+                    }
                 }
             }
             names
