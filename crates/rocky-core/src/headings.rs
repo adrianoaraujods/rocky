@@ -18,6 +18,10 @@ pub struct Heading {
     /// The heading's Typst label — the `intro` of `= Introduction <intro>`,
     /// without the angle brackets.
     pub label: Option<String>,
+    /// A Markdown heading's text as it is written, when its markup makes it
+    /// differ from `text`: Obsidian's links to a heading are made from it.
+    #[serde(skip)]
+    pub written: Option<String>,
 }
 
 impl Heading {
@@ -91,6 +95,7 @@ impl<'a> HeadingReader<'a> {
             text: title,
             offset: self.utf16,
             label,
+            written: None,
         })
     }
 }

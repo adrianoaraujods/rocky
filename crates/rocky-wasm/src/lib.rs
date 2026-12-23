@@ -5,7 +5,7 @@
 //! Errors reach JS as `Error`s whose `name` is the `rocky_core::Error`
 //! variant (`NotFound`, `NotANote`, `InvalidPath`, `InvalidProperties`,
 //! `Storage`, `InvalidName`, `AlreadyExists`, `DuplicateName`,
-//! `UnknownNoteType`).
+//! `UnknownNoteType`, `LinksNotUpdated`).
 //!
 //! [`read_properties`] and [`write_properties`] read and write a note's
 //! properties (ADR-0020) in text the editor holds, without a vault.
@@ -921,9 +921,9 @@ impl Vault {
     }
 
     /// Applies `rewrites` (from `renameRewrites` or `moveRewrites`, issue
-    /// #67): each note's links are rewritten in place. A rewrite whose note
-    /// no longer carries its old target at that range — edited outside Rocky
-    /// in the meantime — is skipped, stale.
+    /// #67): each note's links are rewritten in place. Fails with
+    /// `LinksNotUpdated`, once all the others are updated, when some links
+    /// still have their old target.
     #[wasm_bindgen(
         js_name = applyLinkRewrites,
         unchecked_return_type = "Promise<void>"
@@ -960,6 +960,7 @@ fn to_js(error: rocky_core::Error) -> JsValue {
         rocky_core::Error::AlreadyExists(_) => "AlreadyExists",
         rocky_core::Error::DuplicateName { .. } => "DuplicateName",
         rocky_core::Error::UnknownNoteType(_) => "UnknownNoteType",
+        rocky_core::Error::LinksNotUpdated { .. } => "LinksNotUpdated",
     };
     named_error(name, &error.to_string())
 }

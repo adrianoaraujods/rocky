@@ -10,7 +10,7 @@ A link whose target has no URL scheme is a link into the vault; a target with a 
 
 The target grammar is ADR-0021's without the prefix:
 
-- a **note name** (`Ideas`, or `My Note`): no `/`, so it is looked up by name and alias across the **whole vault**, however deep the note is, as in Obsidian. The note's extension may be written (`Ideas.typ`, `Ideas.md`) or left out;
+- a **note name** (`Ideas`, or `My Note`): no `/`, so it is looked up by name across the **whole vault**, however deep the note is, as in Obsidian, and by alias only when nothing has the name. A name in another case matches when none has the case written. The note's extension may be written (`Ideas.typ`, `Ideas.md`) or left out;
 - the **shortest unique path** when the name alone is ambiguous (`Work/Ideas`);
 - a **vault-root path** with a leading slash (`/Work/Ideas.typ`);
 - a **relative path** starting with `./` or `../` (`../Work/Ideas.typ`).

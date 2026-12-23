@@ -29,6 +29,7 @@ import { parseWikiLink } from "remark-obsidian-md/syntax"
 
 import { markdownLanguage } from "./code-languages.ts"
 import { imageMimeType } from "./image-tab.tsx"
+import { withLineFeeds } from "./lone-cr.ts"
 import { markdownBoxes } from "./markdown-boxes.ts"
 import { markdownQuotes, quoteProvider } from "./markdown-callouts.ts"
 import { codeProvider, markdownCode, ruleProvider } from "./markdown-code.ts"
@@ -247,7 +248,7 @@ class VaultWidget extends WidgetType {
           body.className = "rocky-embedded-note"
           container.append(body)
           container.dataset.block = ""
-          const part = embeddedPart(text, target, result)
+          const part = embeddedPart(withLineFeeds(text), target, result)
           if (part === null) {
             body.classList.add("rocky-embed-missing")
             body.textContent = `Nothing in this note matches “${target.slice(target.indexOf("#") + 1)}”`

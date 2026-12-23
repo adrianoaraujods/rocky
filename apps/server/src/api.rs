@@ -72,6 +72,7 @@ impl From<rocky_core::Error> for ApiError {
             Error::AlreadyExists(_) => (StatusCode::CONFLICT, "AlreadyExists"),
             Error::DuplicateName { .. } => (StatusCode::CONFLICT, "DuplicateName"),
             Error::UnknownNoteType(_) => (StatusCode::BAD_REQUEST, "UnknownNoteType"),
+            Error::LinksNotUpdated { .. } => (StatusCode::CONFLICT, "LinksNotUpdated"),
         };
         Self::new(status, code, error.to_string())
     }

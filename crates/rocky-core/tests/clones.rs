@@ -67,6 +67,24 @@ async_test! {
         }));
     }
 
+    async fn a_folder_wins_as_a_parent_over_a_note_named_so_in_another_case_or_by_alias() {
+        let vault = Vault::open(storage(&[
+            ("Shared.typ", "/*---\nparents: [archive]\n---*/\n"),
+            ("archive/Keep.typ", ""),
+            ("Work/Archive.typ", ""),
+            ("Old.typ", "/*---\naliases: [archive]\n---*/\n"),
+        ]))
+        .await
+        .unwrap();
+
+        let tree = vault.tree();
+        let parents: Vec<_> = positions_of(&tree, "Shared.typ")
+            .iter()
+            .filter_map(|node| node.clone_parent.clone())
+            .collect();
+        assert_eq!(parents, [path("archive")]);
+    }
+
     async fn removing_a_clone_only_edits_its_parents_property() {
         let files = storage(&[
             ("Shared.typ", "/*---\ntitle: Shared note\nparents:\n  - /Archive\n  - Plain\ntags: [keep]\n---*/\nBody stays."),

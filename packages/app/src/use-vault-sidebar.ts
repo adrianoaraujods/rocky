@@ -397,8 +397,11 @@ export function useVaultSidebar({
       if (updateLinks) await client.applyLinkRewrites(action.rewrites)
       setError(undefined)
     } catch (cause) {
+      const name = displayNameOf(action.from)
       setError(
-        `${displayNameOf(action.from)} could not be updated: ${String(cause)}`,
+        landed === undefined
+          ? `${name} could not be updated: ${String(cause)}`
+          : `Links to ${name} could not all be updated: ${String(cause)}`,
       )
     }
     await refreshTree()
