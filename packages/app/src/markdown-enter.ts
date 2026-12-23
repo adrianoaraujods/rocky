@@ -1,6 +1,11 @@
 import { insertNewlineContinueMarkupCommand } from "@codemirror/lang-markdown"
 import { syntaxTree } from "@codemirror/language"
-import { EditorSelection } from "@codemirror/state"
+import {
+  ChangeSet,
+  EditorSelection,
+  type StateCommand,
+  type Transaction,
+} from "@codemirror/state"
 import { type Command, keymap } from "@codemirror/view"
 import { constructsField } from "codemirror-obsidian-md/editor"
 
@@ -56,13 +61,86 @@ const leaveQuote: Command = (view) => {
   return true
 }
 
+/**
+ * An empty item ends its list at once, as in Obsidian, instead of first putting
+ * a blank line above itself.
+ */
+const continueMarkup = insertNewlineContinueMarkupCommand({
+  nonTightLists: false,
+})
+
+const NUMBERED_TASK = /^(\d+[.)][ \t]+)(\[[ xX]\][ \t]+)/
+/** Up to the text of a numbered item, which a new one ends with. */
+const NEW_NUMBER = /^[ \t>]*\d+[.)][ \t]+$/
+
+/**
+ * The language's command goes on with the box of `- [ ]`, but takes the one of
+ * `1. [ ]` for text: it adds no box to the next item, and no such item is empty.
+ */
+const continueTask: StateCommand = ({ state, dispatch }) => {
+  const { main, ranges } = state.selection
+  if (!main.empty || ranges.length > 1 || state.readOnly) return false
+  const line = state.doc.lineAt(main.head)
+
+  // The items the cursor is in, from the inside out.
+  const items: { from: number; task: RegExpExecArray | null }[] = []
+  const around = syntaxTree(state).resolveInner(main.head, -1)
+  for (let node = around; node.parent; node = node.parent) {
+    if (node.name === "FencedCode") return false
+    if (node.name !== "ListItem") continue
+    const text = state.sliceDoc(node.from, state.doc.lineAt(node.from).to)
+    items.push({ from: node.from, task: NUMBERED_TASK.exec(text) })
+  }
+  const [item, outer] = items
+  if (!item || !items.some(({ task }) => task)) return false
+
+  let before = state
+  let removed = state.changes()
+  // The item that the new one comes after.
+  let source: typeof outer = item
+  if (item.from >= line.from) {
+    const rest = state.sliceDoc(item.from, line.to)
+    if (/^(?:[-*+]|\d+[.)])[ \t]+\[[ xX]\][ \t]*$/.test(rest)) source = outer
+    if (item.task) {
+      const box = item.from + (item.task[1]?.length ?? 0)
+      const text = item.from + item.task[0].length
+      if (main.head < text) return false
+      if (source !== item) {
+        // Without its box the item is empty for the command too.
+        const update = state.update({ changes: { from: box, to: line.to } })
+        before = update.state
+        removed = update.changes
+      }
+    }
+  }
+
+  let result: Transaction | undefined
+  const done = continueMarkup({
+    state: before,
+    dispatch: (transaction) => {
+      result = transaction
+    },
+  })
+  if (!done || !result) return false
+  const { head } = result.newSelection.main
+  const start = result.newDoc.lineAt(head).from
+  const isNew = NEW_NUMBER.test(result.newDoc.sliceString(start, head))
+  const box = source?.task && isNew ? "[ ] " : ""
+  const added = ChangeSet.of({ from: head, insert: box }, result.newDoc.length)
+  dispatch(
+    state.update({
+      changes: removed.compose(result.changes).compose(added),
+      selection: EditorSelection.cursor(head + box.length),
+      scrollIntoView: true,
+      userEvent: "input",
+    }),
+  )
+  return true
+}
+
 /** Enter in lists and quotes. */
 export const markupEnter = keymap.of([
   { key: "Enter", run: leaveQuote },
-  {
-    key: "Enter",
-    // An empty item ends its list at once, as in Obsidian, instead of
-    // first putting a blank line above itself.
-    run: insertNewlineContinueMarkupCommand({ nonTightLists: false }),
-  },
+  { key: "Enter", run: continueTask },
+  { key: "Enter", run: continueMarkup },
 ])
