@@ -101,7 +101,7 @@ test("a property edit and typing in the body leave each other alone in a CRLF no
   const title = panel.getByRole("textbox", { name: "title" })
   await title.fill("Renamed")
   await title.press("Enter")
-  const renamed = crlf("---\ntitle: Renamed\ntags:\n- one\n---\nbody\n")
+  const renamed = crlf(HEADER.replace("Home page", "Renamed") + "body\n")
   await expect.poll(saved).toBe(renamed)
   await expect(content).not.toContainText("Renamed")
 
@@ -169,4 +169,99 @@ test("frontmatter changed outside Rocky stays hidden and shows in the panel", as
 
   await seedBrowserVault(page, { "Home.md": "---\nstatus: [\n---\nother\n" })
   await expect(content).toContainText("status: [")
+})
+
+test("the first click into the body shows the syntax it lands on", async ({
+  page,
+}) => {
+  const { content } = await openHome(
+    page,
+    `${HEADER}first\n\nsome **bold** text\n`,
+  )
+  await expect(content).toContainText("some bold text")
+  await content.getByText("bold", { exact: true }).click()
+  await expect(content).toContainText("some **bold** text")
+})
+
+test("a property edit keeps the comments and the layout of the rest", async ({
+  page,
+}) => {
+  const text = `---
+# About
+title: "Home page" # shown in the tree
+tags:
+  - one # first
+  - two
+status: 'draft'
+---
+body
+`
+  const { panel, saved } = await openHome(page, text)
+  const tags = panel.getByRole("textbox", { name: "tags" })
+  await tags.fill("one, two, three")
+  await tags.press("Enter")
+  await expect.poll(saved).toBe(text.replace("- two\n", "- two\n  - three\n"))
+  await panel.getByRole("button", { name: "Remove title" }).click()
+  await expect
+    .poll(saved)
+    .toBe(
+      text
+        .replace('title: "Home page" ', "")
+        .replace("- two\n", "- two\n  - three\n"),
+    )
+})
+
+for (const [name, extension, head, eols] of [
+  ["Markdown", "md", "---\nstatus: draft\n---", ["\n", "\r\n"]],
+  ["Typst", "typ", "/*---\nstatus: draft\n---*/", ["\n"]],
+] as const) {
+  for (const eol of eols) {
+    const lines = (text: string) => text.replaceAll("\n", eol)
+    test(`${name}: empty first lines are deleted and a whole line is pasted beside the header (${JSON.stringify(eol)})`, async ({
+      page,
+    }) => {
+      const path = `Home.${extension}`
+      await page.goto("/")
+      await seedBrowserVault(page, {
+        ".rocky/settings.json": ON,
+        [path]: lines(`${head}\n\n\nline\n`),
+      })
+      await openBrowserVault(page)
+      await sidebar(page)
+        .getByRole("button", { name: "Home", exact: true })
+        .click()
+      const saved = () => readBrowserVault(page, path)
+      const content = page.locator(".cm-content").first()
+      await expect(page.getByRole("textbox", { name: "status" })).toBeVisible()
+      await content.click()
+      for (const key of ["Home", "Shift+K", "Home", "Shift+K", "Home"])
+        await page.keyboard.press(`Control+${key}`)
+      await expect.poll(saved).toBe(lines(`${head}\nline\n`))
+
+      // With nothing selected, the whole line is copied.
+      await page.keyboard.press("Control+c")
+      await seedBrowserVault(page, { [path]: lines(head) })
+      await expect(content).not.toContainText("line")
+      await content.click()
+      await page.keyboard.press("Control+v")
+      await expect.poll(saved).toMatch(/line\r?\n$/)
+      expect(await saved()).toBe(lines(`${head}\nline\n`))
+    })
+  }
+}
+
+test("an empty reserved property can be filled in the panel", async ({
+  page,
+}) => {
+  const { panel, saved } = await openHome(
+    page,
+    "---\naliases:\nzip: 01234\n---\nbody\n",
+  )
+  await expect(panel.getByRole("alert")).toHaveCount(0)
+  const aliases = panel.getByRole("textbox", { name: "aliases" })
+  await aliases.fill("House")
+  await aliases.press("Enter")
+  await expect
+    .poll(saved)
+    .toBe("---\naliases:\n- House\nzip: 01234\n---\nbody\n")
 })

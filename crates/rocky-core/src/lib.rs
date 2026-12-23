@@ -50,6 +50,7 @@ mod storage;
 mod trash;
 mod tree;
 mod vault;
+mod yaml_edit;
 
 pub use dependencies::{extract_dependencies, resolve_dependency};
 pub use document::{DocumentType, DocumentTypes};

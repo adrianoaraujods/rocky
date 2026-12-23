@@ -18,6 +18,7 @@ export {
   ROCKY_DRAG_PATH_TYPE,
 } from "./drag-paste.ts"
 export { hostDiagnosticsEffect } from "./diagnostics.ts"
+export { guardHiddenHeader, type HiddenHeader } from "./hidden-header.ts"
 export {
   type LinkPickerHost,
   type LinkPickerController,

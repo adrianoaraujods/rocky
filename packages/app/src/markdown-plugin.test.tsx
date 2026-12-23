@@ -319,6 +319,26 @@ describe("Markdown notes in the app (ADR-0031)", () => {
     ).toBeTruthy()
   })
 
+  it("shows the syntax at the caret when one click focuses the editor and places it", async () => {
+    const { client } = fakeClient({ ...settings, doubleBracket: true })
+    const user = userEvent.setup()
+    render(<App client={client} pickVault={picks()} />)
+    await openVault(user)
+    await user.click(screen.getByRole("button", { name: "Ideas" }))
+    await editorText()
+    const view = editorViews()[0]
+    expect(view.contentDOM.textContent).not.toContain("# Ideas")
+
+    // As CodeMirror's mousedown does, both in one go.
+    act(() => {
+      view.focus()
+      view.dispatch({ selection: { anchor: NOTE.length - 2 } })
+    })
+    await waitFor(() =>
+      expect(view.contentDOM.textContent).toContain("# Ideas"),
+    )
+  })
+
   it("the Markdown plugin is a switch in the plugins tab and the link syntax a workspace setting", async () => {
     const { client } = fakeClient({
       ...settings,
