@@ -1,7 +1,6 @@
-import { insertNewlineContinueMarkupCommand } from "@codemirror/lang-markdown"
 import { indentUnit } from "@codemirror/language"
 import { Compartment, Prec } from "@codemirror/state"
-import { EditorView, keymap } from "@codemirror/view"
+import { EditorView } from "@codemirror/view"
 import type { Client, NoteProperties, Property } from "@rocky/client"
 import type { LinkPickerController } from "@rocky/editor"
 import { obsidianMd, reparse } from "codemirror-obsidian-md/editor"
@@ -19,6 +18,7 @@ import { CodeTab } from "./code-tab.tsx"
 import { drawingFile, isDrawingNote } from "./drawing-note.ts"
 import { type Drawings, DrawingView } from "./drawing-view.tsx"
 import type { OpenedPluginFile } from "./layout.ts"
+import { markupEnter } from "./markdown-enter.ts"
 import {
   frontmatterPanel,
   hideFrontmatter,
@@ -45,16 +45,7 @@ type MarkdownMode = (typeof MODES)[number]
 
 /** The Markdown language binds Enter too; Rocky's goes first. */
 const listKeys = [
-  Prec.highest(
-    keymap.of([
-      {
-        key: "Enter",
-        // An empty item ends its list at once, as in Obsidian, instead of
-        // first putting a blank line above itself.
-        run: insertNewlineContinueMarkupCommand({ nonTightLists: false }),
-      },
-    ]),
-  ),
+  Prec.highest(markupEnter),
   // A new item is indented with what the item before it is.
   indentUnit.compute(["doc", "selection"], (state) => {
     const { text } = state.doc.lineAt(state.selection.main.head)
@@ -213,7 +204,7 @@ export function MarkdownTab({
   }, [drawn, buildPreview])
 
   const [read, setRead] = useState<NoteProperties>()
-  // Frontmatter of only comments is left to the text: the panel shows none.
+  // Frontmatter that cannot be read is left to the text.
   const [readable, setReadable] = useState(false)
   const [writeError, setWriteError] = useState<string>()
   const latestRead = useRef(0)
@@ -225,7 +216,7 @@ export function MarkdownTab({
       client.readProperties(text, true).then(
         (result) => {
           if (request !== latestRead.current) return
-          const inPanel = panelShows(result, text)
+          const inPanel = panelShows(result)
           setRead(result)
           setReadable(inPanel)
           if (view.current) setFrontmatterInPanel(view.current, inPanel)
@@ -359,6 +350,8 @@ export function MarkdownTab({
               client={client}
               path={file.path}
               text={covered}
+              onFollowLink={onFollowLink}
+              onOpenWebLink={onOpenWebLink}
             />
           )
         }

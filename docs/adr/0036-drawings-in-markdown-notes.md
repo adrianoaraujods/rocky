@@ -11,6 +11,7 @@ Obsidian's Excalidraw plugin saves a drawing as a Markdown note: `excalidraw-plu
 - **While the Excalidraw plugin is on, live preview shows such a note as its drawing**, in the plugin's frame (ADR-0029) and Excalidraw's view mode. Source shows the note's text. With the plugin off it is a note like any other.
 - **Where another note embeds one, it is a picture.** One hidden frame with the plugin's page draws them all as SVG, and goes away when nothing asks. The SVG is shown as an image, which runs nothing.
 - **Rocky never writes these notes.** The frame gets the scene and no way to save. The note also lists each text, link and image of the drawing for Obsidian's index, and a save that did not keep these the same would lose work.
+- **An element's link opens as one in a note does** (`drawing-link.ts`): `[[Ideas]]` and paths in the vault, web addresses where the note's would, and any other scheme is refused. The frame can open nothing itself: it announces the link that was pressed, and the app checks it. Links in `.excalidraw` files open the same way.
 - **Images come from the vault, and formulas are drawn as MathML**, which an image can hold without fonts. A picture from the web is left empty.
 
 ## Considered Options

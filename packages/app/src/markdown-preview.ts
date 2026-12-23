@@ -29,8 +29,10 @@ import { parseWikiLink } from "remark-obsidian-md/syntax"
 
 import { markdownLanguage } from "./code-languages.ts"
 import { isDrawingNote } from "./drawing-note.ts"
+import type { LinkPlace } from "./drawing-link.ts"
 import type { FramePicture } from "./frame-pictures.ts"
 import { imageMimeType } from "./image-tab.tsx"
+import { decodeMarkdownDestination } from "./link-text.ts"
 import { markdownBoxes } from "./markdown-boxes.ts"
 import { markdownQuotes, quoteProvider } from "./markdown-callouts.ts"
 import { codeProvider, markdownCode, ruleProvider } from "./markdown-code.ts"
@@ -39,6 +41,7 @@ import {
   FootnoteNumber,
   footnoteProvider,
 } from "./markdown-footnotes.ts"
+import { FORMATTING, formattingOf } from "./markdown-html.ts"
 import { inlineExtras } from "./markdown-inline.ts"
 import { mathsKeys, MathWidget, mathsProvider } from "./markdown-maths.ts"
 import {
@@ -54,7 +57,7 @@ import { readVaultText } from "./vault-text.ts"
 
 export type MarkdownPreviewHost = {
   client: Pick<Client, "readFile" | "resolveLink">
-  follow(target: string, chip: Element, beside: boolean, from: string): void
+  follow(target: string, chip: LinkPlace, beside: boolean, from: string): void
   openWeb(url: string, system: boolean): boolean
   /** Draws the drawing in a note; none when nothing here shows drawings. */
   drawing?(text: string, path: string): Promise<FramePicture> | undefined
@@ -77,22 +80,19 @@ const previewFocus = StateField.define({
   },
 })
 
-function markdownTarget(url: string): string {
-  try {
-    return decodeURIComponent(url)
-  } catch {
-    return url
-  }
-}
-
 function linkLabel(node: Construct["node"]): string {
   if ("value" in node && typeof node.value === "string") return node.value
   // A size after the last pipe is not part of what it says.
   if ("alt" in node && node.alt)
     return node.alt.replace(/(?:^|\|)\d+(?:x\d+)?$/i, "")
-  return "children" in node
-    ? (node.children?.map(linkLabel).join("") ?? "")
-    : ""
+  if (!("children" in node)) return ""
+  const children: Construct["node"][] = node.children ?? []
+  const tags = new Set(
+    [...formattingOf(children)].flatMap(([start, { end }]) => [start, end]),
+  )
+  return children
+    .map((child, index) => (tags.has(index) ? "" : linkLabel(child)))
+    .join("")
 }
 
 type VaultWidgetOptions = {
@@ -404,7 +404,7 @@ function vaultWidget(
     (node.type === "link" || node.type === "image"
       ? hasUrlScheme(node.url)
         ? node.url
-        : markdownTarget(node.url)
+        : decodeMarkdownDestination(node.url)
       : "")
   if (!target) return undefined
   // A picture from the web is a link: opening a note loads nothing from it.
@@ -457,6 +457,7 @@ const CELL_TYPES = new Set([
   "obsidianComment",
   "delete",
   "escape",
+  FORMATTING,
 ])
 const parseCell: NoteParser = (text) =>
   parseMarkdownPreview(text).filter(({ type }) => CELL_TYPES.has(type))

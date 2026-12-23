@@ -326,3 +326,143 @@ test("with the plugin off, a drawing in a note is its text, and a link where it 
   )
   await expect(page.locator("iframe")).toHaveCount(0)
 })
+
+/** A box with a link, `at` from the middle of the drawing. */
+const linked = (id: string, at: [number, number], link: string) => ({
+  ...RECTANGLE,
+  id,
+  x: at[0] * 200 - 80,
+  y: at[1] * 100 - 40,
+  width: 160,
+  height: 80,
+  backgroundColor: "#ffc9c9",
+  link,
+})
+const LINKS = {
+  type: "excalidraw",
+  version: 2,
+  elements: [
+    linked("wiki", [-1, -1], "[[Plan of work#Next|the plan]]"),
+    linked("path", [0, -1], "../Other%20note.md"),
+    linked("web", [1, -1], "https://example.com/page"),
+    linked("script", [-1, 1], "javascript:parent.postMessage(1)"),
+    linked("file", [0, 1], "file:///etc/passwd"),
+    linked("missing", [1, 1], "[[Nothing here]]"),
+  ],
+  appState: { viewBackgroundColor: "#ffffff" },
+}
+
+async function openLinks(page: Page, name: string, text: string) {
+  await page
+    .context()
+    .route("https://example.com/**", (route) =>
+      route.fulfill({ contentType: "text/html", body: "<title>Web</title>" }),
+    )
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    ".rocky/settings.json": JSON.stringify({
+      enabledPlugins: ["image", "code", "markdown", "excalidraw"],
+    }),
+    [`Sketches/${name}`]: text,
+    "Other note.md": "The other note\n",
+    "Work/Plan of work.md": "The plan\n\n# Next\n\nMore\n",
+  })
+  await openBrowserVault(page)
+  await expandTree(page)
+  const canvas = frameOf(page).locator("canvas.interactive")
+  return {
+    canvas,
+    open: async () => {
+      await sidebar(page)
+        .getByRole("button", { name: name.replace(".md", ""), exact: true })
+        .click()
+      await expect(canvas).toBeVisible()
+      // The drawing is fitted to the page once it is there.
+      await page.waitForTimeout(500)
+    },
+  }
+}
+
+test("a link in a drawing kept in a note opens as one in a note does", async ({
+  page,
+}) => {
+  const note = DRAWING_NOTE.replace(
+    /(```json\n).*(\n```)/,
+    (_, before: string, after: string) =>
+      `${before}${JSON.stringify(LINKS)}${after}`,
+  )
+  const { canvas, open } = await openLinks(page, "Sketch.md", note)
+  // Where the drawing's middle is, also once the panel is narrower.
+  let middle: { x: number; y: number } | undefined
+  const click = async (x: number, y: number, modifiers?: "Control"[]) => {
+    if (!middle) {
+      const box = await canvas.boundingBox()
+      if (!box) throw new Error("the canvas has no box")
+      middle = { x: box.width / 2, y: box.height / 2 }
+    }
+    await canvas.click({
+      position: { x: middle.x + x * 200, y: middle.y + y * 100 },
+      modifiers,
+    })
+  }
+  const text = page.locator(".cm-content:visible")
+
+  await open()
+  await click(-1, -1)
+  await expect(page.getByRole("tab", { name: "Plan of work.md" })).toBeVisible()
+  await expect(text).toContainText("The plan")
+
+  await open()
+  await click(0, -1)
+  await expect(text).toHaveText("The other note")
+
+  await open()
+  const popup = page.waitForEvent("popup")
+  await click(1, -1)
+  const web = await popup
+  await expect(web).toHaveURL("https://example.com/page")
+  expect(await web.evaluate(() => window.opener)).toBeNull()
+  await web.close()
+
+  // Refused, and nothing opens.
+  const pages = page.context().pages().length
+  await click(-1, 1)
+  await click(0, 1)
+  await click(1, 1)
+  await expect(page.getByText(/Nothing in the vault matches/)).toBeVisible()
+  expect(page.context().pages()).toHaveLength(pages)
+  await expect(canvas).toBeVisible()
+
+  // Beside it, with the drawing still open.
+  for (const name of ["Plan of work.md", "Other note.md"])
+    await page.getByRole("tab", { name }).click({ button: "middle" })
+  await click(0, -1, ["Control"])
+  await expect(text).toHaveText("The other note")
+  await expect(canvas).toBeVisible()
+
+  // The drawing's own panel takes the next one, although the other had focus.
+  // As narrow as a phone, Excalidraw opens a link only by its mark.
+  await click(-0.56, -1.48)
+  await expect(
+    page
+      .getByRole("region", { name: "Panel 1" })
+      .getByRole("tab", { name: "Plan of work.md" }),
+  ).toBeVisible()
+  expect(await readBrowserVault(page, "Sketches/Sketch.md")).toBe(note)
+})
+
+test("a link in a drawing file opens too", async ({ page }) => {
+  const { canvas, open } = await openLinks(
+    page,
+    "Sketch.excalidraw",
+    JSON.stringify(LINKS),
+  )
+  await open()
+  const box = await canvas.boundingBox()
+  if (!box) throw new Error("the canvas has no box")
+  // While it is edited, the link is the mark at the box's top right corner.
+  const [x, y] = [box.width / 2 + 88, box.height / 2 - 148]
+  await canvas.hover({ position: { x, y } })
+  await canvas.click({ position: { x, y } })
+  await expect(page.locator(".cm-content:visible")).toHaveText("The other note")
+})

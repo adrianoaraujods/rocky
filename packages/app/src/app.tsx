@@ -47,6 +47,7 @@ import { ImageTab } from "./image-tab.tsx"
 import { PdfTab } from "./pdf-tab.tsx"
 import { CommandDialog, type CommandDialogEntry } from "./command-dialog.tsx"
 import { openDependents } from "./dependents.ts"
+import { type LinkPlace, openDrawingLink } from "./drawing-link.ts"
 import { framePictures } from "./frame-pictures.ts"
 import { TocPanel } from "./toc-panel.tsx"
 import {
@@ -1591,7 +1592,7 @@ export function App({
   async function followLink(
     panelId: string,
     target: string,
-    chip: Element,
+    chip: LinkPlace,
     beside: boolean,
     sourcePath?: string,
   ) {
@@ -1617,6 +1618,10 @@ export function App({
     }
     const box = chip.getBoundingClientRect()
     setCandidates({ paths: link.candidates, x: box.left, y: box.bottom })
+  }
+
+  function follow(...link: Parameters<typeof followLink>) {
+    followLink(...link).catch((cause: unknown) => setNotice(String(cause)))
   }
 
   /** Follows a rename of `from` to `to` through the history and the tabs. */
@@ -2154,6 +2159,16 @@ export function App({
             pageFiles={framePages[plugin.id]}
             openExternal={openExternal}
             registerFlush={registerFrameFlush(tab.id)}
+            // A file on its own has no vault to look for notes in.
+            onOpenLink={
+              pluginId === "excalidraw"
+                ? (link) =>
+                    openDrawingLink(link, {
+                      follow: () => {},
+                      openWeb: openWebLink,
+                    })
+                : undefined
+            }
           />
         )
       }
@@ -2186,6 +2201,16 @@ export function App({
         openExternal={openExternal}
         onVaultWrite={(path) => dispatch({ type: "reloadPluginFile", path })}
         registerFlush={registerFrameFlush(tab.id)}
+        onOpenLink={
+          pluginId === "excalidraw"
+            ? (link) =>
+                openDrawingLink(link, {
+                  follow: (target, place, beside) =>
+                    follow(panelId, target, place, beside, file.path),
+                  openWeb: openWebLink,
+                })
+            : undefined
+        }
       />
     )
   }
@@ -2389,9 +2414,7 @@ export function App({
         onActivate={activateTab}
         onOpenWebLink={openWebLink}
         onFollowLink={(target, chip, beside, sourcePath) =>
-          void followLink(panel.id, target, chip, beside, sourcePath).catch(
-            (cause: unknown) => setNotice(String(cause)),
-          )
+          follow(panel.id, target, chip, beside, sourcePath)
         }
         onNewNote={() => runCommand("new-note")}
         onSwitchVault={() => runCommand("switch-vault")}

@@ -127,3 +127,88 @@ describe("display maths in a Markdown note", () => {
     expect(maths("    $$x$$\n")).toEqual([])
   })
 })
+
+describe("a formula right after HTML", () => {
+  it.each(["<div>", "<div>\nx</div>", "a\n\n<br>", "<!-- x", "> <div>"])(
+    "can be missing, with the note ending in HTML: %s",
+    (text) => {
+      const read = parseMarkdownPreview(text)
+      expect(read.filter(({ type }) => type === "html")).toHaveLength(1)
+    },
+  )
+
+  it("is not a line as indented as code", () => {
+    for (const indent of ["    ", "\t"]) {
+      const text = `<div>\n${indent}$$y$$\n</div>`
+      const read = parseMarkdownPreview(text)
+      expect(read.map(({ type, to }) => [type, to])).toEqual([
+        ["html", text.length],
+      ])
+    }
+  })
+
+  it.each([
+    ["a block", "<div>x</div>\n$$\ny\n$$", ["y"]],
+    ["a block, on one line", "<div>x</div>\n$$y$$", ["y"]],
+    ["a tag alone on its line", "<br>\n$$\ny\n$$", ["y"]],
+    ["a comment", "<!-- x -->\n$$\ny\n$$", ["y"]],
+    ["a block in a quote", "> <div>x</div>\n> $$\n> y\n> $$", ["y"]],
+    ["a block in a list", "- <div>x</div>\n  $$\n  y\n  $$", ["y"]],
+    ["two blocks", "<p>a</p>\n$$x$$\n<p>b</p>\n$$y$$", ["x", "y"]],
+  ])("is read after %s", (_what, source, values) => {
+    for (const eol of ["\n", "\r\n"]) {
+      const text = `${source}\n\nafter **bold**\n`.replaceAll("\n", eol)
+      expect(maths(text)).toEqual(values)
+      expect(bold(text)).toHaveLength(1)
+    }
+  })
+
+  it.each([
+    ["that is not closed", "<div>x</div>\n$$\ny\n\nafter\n"],
+    ["inside a comment", "<!--\n$$y$$\n-->\n"],
+    ["inside a script", "<script>\n$$y$$\n</script>\n"],
+    ["in a comment that its quote ends", "> <!-- a\n\n<!--\n$$y$$\n-->\n"],
+  ])("is left alone %s", (_what, text) => {
+    expect(maths(text)).toEqual([])
+  })
+})
+
+const inline = (text: string) =>
+  parseMarkdownPreview(text)
+    .filter(({ type }) => type === "inlineMath")
+    .map(({ from, to }) => text.slice(from, to))
+
+describe("inline maths in a Markdown note", () => {
+  it.each([
+    ["$x$", ["$x$"]],
+    ["$5x$", ["$5x$"]],
+    ["$5$", ["$5$"]],
+    ["$x$, then ($y$).", ["$x$", "$y$"]],
+    ["$a b\nc$", ["$a b\nc$"]],
+    ["$a\\$b$", ["$a\\$b$"]],
+    ["**$x$** and ==$y$==", ["$x$", "$y$"]],
+    ["a $$x + y$$ b", ["$$x + y$$"]],
+    ["a $$ 5 $$ b", ["$$ 5 $$"]],
+    ["It costs $5 and $x$ is a formula", ["$x$"]],
+    ["It costs $5, then $$x$$", ["$$x$$"]],
+  ])("is read in %j", (text, expected) => {
+    expect(inline(text)).toEqual(expected)
+  })
+
+  it.each([
+    "$5 and $6",
+    "It is $5, or $6.",
+    "from $5-$6",
+    "US$5 and US$6",
+    "$ x$",
+    "$x $",
+    "$x$5",
+    "5$ and 6$",
+    "\\$x$",
+    "$x\\$",
+    "$x",
+    "$",
+  ])("is not in %j", (text) => {
+    expect(inline(text)).toEqual([])
+  })
+})
