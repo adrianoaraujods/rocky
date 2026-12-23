@@ -21,9 +21,13 @@ beforeEach(() => {
   // The keyboard state is shared: each test starts from a pointer.
   fireEvent.pointerDown(document.body)
 })
-afterEach(() => {
+afterEach(async () => {
   cleanup()
+  if (vi.isFakeTimers()) vi.runOnlyPendingTimers()
   vi.useRealTimers()
+  // A drawer that closed takes a step back of its own a moment later. Going
+  // back in the next test while it is under way would be lost.
+  await vi.waitUntil(() => window.history.state?.rockyOverlay !== true)
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
