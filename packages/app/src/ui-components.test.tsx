@@ -1,5 +1,5 @@
 /** The shared components of `@rocky/ui`, which has no test runner of its own. */
-import { AppDialog } from "@rocky/ui/components/dialog"
+import { AppDialog, type AppDialogProps } from "@rocky/ui/components/dialog"
 import { Switch } from "@rocky/ui/components/switch"
 import { Tooltip } from "@rocky/ui/components/tooltip"
 import { cleanup, render, screen, waitFor } from "@testing-library/react"
@@ -7,9 +7,19 @@ import userEvent from "@testing-library/user-event"
 import { useRef, useState } from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  Reflect.deleteProperty(Element.prototype, "getAnimations")
+})
 
-function DialogHost() {
+function DialogHost({
+  finalFocus,
+  onClosing,
+}: {
+  finalFocus?: AppDialogProps["finalFocus"]
+  /** Called once the dialog is closing, before it has left the page. */
+  onClosing?: () => void
+}) {
   const [open, setOpen] = useState(false)
   const field = useRef<HTMLInputElement>(null)
   return (
@@ -17,11 +27,17 @@ function DialogHost() {
       <button type="button" onClick={() => setOpen(true)}>
         Open
       </button>
+      <input aria-label="Note" />
       <AppDialog
         open={open}
-        onOpenChange={setOpen}
+        onOpenChange={(next) => {
+          setOpen(next)
+          // React renders the change in a microtask of its own first.
+          if (!next && onClosing) queueMicrotask(onClosing)
+        }}
         title="Example"
         initialFocus={field}
+        finalFocus={finalFocus}
       >
         <input ref={field} aria-label="Field" />
       </AppDialog>
@@ -44,6 +60,37 @@ describe("AppDialog", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
     await waitFor(() => expect(document.activeElement).toBe(opener))
   })
+
+  it.each<[string, AppDialogProps["finalFocus"]]>([
+    ["nothing", undefined],
+    ["a function", () => true],
+  ])(
+    "leaves focus where the user took it while closing, told %s of where it goes",
+    async (_told, finalFocus) => {
+      // As in a browser, where a dialog stays at least until the next frame;
+      // jsdom has no animations to wait for, and removes it at once.
+      Object.defineProperty(Element.prototype, "getAnimations", {
+        value: () => [],
+        configurable: true,
+      })
+      const user = userEvent.setup()
+      const onClosing = vi.fn<() => void>(() => {
+        expect(screen.getByLabelText("Field")).toBeTruthy()
+        screen.getByLabelText("Note").focus()
+      })
+      render(<DialogHost finalFocus={finalFocus} onClosing={onClosing} />)
+      await user.click(screen.getByRole("button", { name: "Open" }))
+      await waitFor(() =>
+        expect(document.activeElement).toBe(screen.getByLabelText("Field")),
+      )
+      await user.keyboard("{Escape}")
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+      // Focus is given back just after the dialog has left the page.
+      await new Promise((resolve) => setTimeout(resolve))
+      expect(onClosing).toHaveBeenCalledOnce()
+      expect(document.activeElement).toBe(screen.getByLabelText("Note"))
+    },
+  )
 })
 
 function SwitchHost({ disabled }: { disabled?: boolean }) {

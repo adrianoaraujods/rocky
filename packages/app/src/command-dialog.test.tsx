@@ -41,6 +41,8 @@ function open(list: CommandDialogEntry[], loading?: boolean) {
   }
 }
 
+const rows = () => screen.getAllByRole("listitem").map((row) => row.textContent)
+
 describe("CommandDialog", () => {
   it("filters by labels and keywords, then picks with the keyboard", async () => {
     const user = userEvent.setup()
@@ -141,6 +143,39 @@ describe("CommandDialog", () => {
     await user.keyboard("{ArrowDown}")
     update([{ id: "new", label: "Aardvark" }, ...entries])
     expect(active()).toContain("Beta")
+  })
+
+  it("keeps the best match highlighted, in its place, when better ones arrive", async () => {
+    const plans = [
+      { id: "a", label: "Another plan" },
+      { id: "b", label: "Old plan" },
+    ]
+    const { user, filter, active, update, onPick } = open(plans, true)
+    await user.type(filter, "plan")
+    expect(active()).toBe("Another plan")
+
+    // More than are drawn, all of them better.
+    update([
+      ...Array.from({ length: 300 }, (_, i) => ({
+        id: `new ${i}`,
+        label: "Plan",
+      })),
+      ...plans,
+    ])
+    expect(active()).toBe("Another plan")
+    expect(rows().slice(0, 3)).toEqual(["Another plan", "Plan", "Plan"])
+    await user.keyboard("{Enter}")
+    expect(onPick.mock.lastCall?.[0].id).toBe("a")
+
+    // Moving on leaves the rows where they are.
+    await user.keyboard("{ArrowDown}")
+    expect(active()).toBe("Plan")
+    expect(rows()[0]).toBe("Another plan")
+
+    // What is typed next ranks them afresh.
+    await user.type(filter, " ")
+    expect(rows()[0]).toBe("Plan")
+    expect(active()).toBe("Plan")
   })
 
   it("says it is loading, not that nothing matches, until all is there", async () => {

@@ -36,11 +36,12 @@ export type CommandListProps = {
   entries: CommandDialogEntry[] | undefined
   /** More entries, or more text to find them by, are on their way. */
   loading?: boolean
+  /** Said meanwhile: in place of the results, or quietly under them. */
+  loadingMessage?: string
   /** Said when nothing matches, followed by what was typed. */
   emptyMessage: string
   /** What to try when nothing matches. */
   emptyHint?: string
-  loadingMessage?: string
   /** Receives the filter field, for the dialog to focus. */
   inputRef?: RefObject<HTMLInputElement | null>
   /** Shown between the filter and the results. */
@@ -128,14 +129,20 @@ export function CommandList({
   const [query, setQuery] = useState("")
   // Kept by id, so that entries still arriving don't move the highlight.
   const [chosen, setChosen] = useState<string>()
+  // The entries on show, and the highlighted one of those before them.
+  const [listed, setListed] = useState(entries)
+  const [held, setHeld] = useState<Held>()
   const listId = useId()
   const list = useRef<HTMLUListElement>(null)
 
-  const matches = useMemo(() => rank(entries ?? [], query), [entries, query])
+  const matches = useMemo(
+    () => hold(rank(listed ?? [], query), held),
+    [listed, query, held],
+  )
   const shown = matches.slice(0, SHOWN)
   const enabled = shown.filter(({ entry }) => !entry.disabled)
   const current = Math.max(
-    enabled.findIndex(({ entry }) => entry.id === chosen),
+    enabled.findIndex(({ entry }) => entry.id === (chosen ?? held?.id)),
     0,
   )
   const active = enabled[current]?.entry
@@ -143,6 +150,12 @@ export function CommandList({
   const activeIndex = active
     ? shown.findIndex(({ entry }) => entry.id === active.id)
     : -1
+  // New entries arrive around the highlighted one, which stays in its place:
+  // Enter opens what was highlighted when the user reached for it.
+  if (entries !== listed) {
+    setListed(entries)
+    setHeld(active && { id: active.id, index: activeIndex })
+  }
   useEffect(() => {
     // jsdom has no layout, and no scrollIntoView.
     list.current?.children[activeIndex]?.scrollIntoView?.({ block: "nearest" })
@@ -193,6 +206,7 @@ export function CommandList({
         onChange={(event) => {
           setQuery(event.target.value)
           setChosen(undefined)
+          setHeld(undefined)
           if (list.current) list.current.scrollTop = 0
         }}
         onKeyDown={onKeyDown}
@@ -274,6 +288,9 @@ export function CommandList({
           })}
         </ul>
       )}
+      {loading && !nothing && (
+        <p className="text-muted-foreground px-2 text-xs">{loadingMessage}</p>
+      )}
       {matches.length > SHOWN && (
         <p className="text-muted-foreground px-2 text-xs">
           Showing the first {SHOWN} of {matches.length}. Type more to narrow
@@ -284,9 +301,22 @@ export function CommandList({
   )
 }
 
+type Match = { entry: CommandDialogEntry; match: EntryMatch }
+
+/** An entry and the row it keeps. */
+type Held = { id: string; index: number }
+
+/** `matches` with the held one, when it still is one, in its own row. */
+function hold(matches: Match[], held: Held | undefined): Match[] {
+  const match = matches.find(({ entry }) => entry.id === held?.id)
+  if (!held || !match) return matches
+  const others = matches.filter((other) => other !== match)
+  return others.toSpliced(held.index, 0, match)
+}
+
 /** The entries that match, best first; as given while nothing is typed. */
-function rank(entries: CommandDialogEntry[], query: string) {
-  const matches: { entry: CommandDialogEntry; match: EntryMatch }[] = []
+function rank(entries: CommandDialogEntry[], query: string): Match[] {
+  const matches: Match[] = []
   const rest: typeof matches = []
   for (const entry of entries) {
     const match = matchEntry(entry, query)
