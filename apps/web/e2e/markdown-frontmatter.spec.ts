@@ -211,6 +211,33 @@ body
     )
 })
 
+test("frontmatter left with only comments stays hidden, and takes properties", async ({
+  page,
+}) => {
+  const { content, panel, saved } = await openHome(
+    page,
+    "---\n# About\ntitle: Home # shown\n---\nbody\n",
+  )
+  await expect(content).toHaveText("body")
+  await panel.getByRole("button", { name: "Remove title" }).click()
+  const comments = "---\n# About\n# shown\n---\nbody\n"
+  await expect.poll(saved).toBe(comments)
+  await expect(panel).toBeVisible()
+  await expect(content).toHaveText("body")
+
+  // The same after the note is opened again.
+  await page.getByRole("button", { name: "Close Home.md" }).click()
+  await sidebar(page).getByRole("button", { name: "Home", exact: true }).click()
+  await expect(content).toHaveText("body")
+  await panel.getByRole("textbox", { name: "Add property" }).fill("status")
+  await page.keyboard.press("Enter")
+  await expect
+    .poll(saved)
+    .toMatch(/^---\n# About\n# shown\nstatus:.*\n---\nbody\n$/)
+  await page.getByRole("button", { name: "Source", exact: true }).click()
+  await expect(content).toContainText("# About")
+})
+
 for (const [name, extension, head, eols] of [
   ["Markdown", "md", "---\nstatus: draft\n---", ["\n", "\r\n"]],
   ["Typst", "typ", "/*---\nstatus: draft\n---*/", ["\n"]],

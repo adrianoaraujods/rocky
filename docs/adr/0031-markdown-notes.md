@@ -18,7 +18,7 @@ CommonMark plus GitHub's additions (tables, task lists, strikethrough, autolinks
 
 YAML frontmatter between `---` lines, starting on the very first line, with ADR-0020's schema and reserved keys (`title`, `aliases`, `parents`, `cssclasses`, `tags`). The panel's edits keep the rest of the YAML as ADR-0020 says. Tags come only from `tags:`. Inline `#tags` in the body are text.
 
-Live preview shows frontmatter only in the properties panel: its text is hidden, and the caret, selections and edits stay out of it. Source mode shows the text. Frontmatter whose YAML the panel cannot show (it does not parse, or holds only comments) stays visible in live preview, to be fixed there, and is hidden once it can be read and the caret has left it. A reserved key of the wrong kind (`title: 2024`) is shown read-only in the panel with the problem, and is fixed in source mode.
+Live preview shows frontmatter only in the properties panel: its text is hidden, and the caret, selections and edits stay out of it. Source mode shows the text. Frontmatter that holds only comments, as when the last property beside them is removed, is hidden too: the panel is empty, ready for a property, and the comments stay in the file. So a note that starts with a rule, a `# heading` and another rule has its heading in the frontmatter, as in Obsidian. Frontmatter whose YAML does not parse stays visible in live preview, to be fixed there, and is hidden once it can be read and the caret has left it. A reserved key of the wrong kind (`title: 2024`) is shown read-only in the panel with the problem, and is fixed in source mode.
 
 ## Links
 

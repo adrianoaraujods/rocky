@@ -204,7 +204,7 @@ export function MarkdownTab({
   }, [drawn, buildPreview])
 
   const [read, setRead] = useState<NoteProperties>()
-  // Frontmatter of only comments is left to the text: the panel shows none.
+  // Frontmatter that cannot be read is left to the text.
   const [readable, setReadable] = useState(false)
   const [writeError, setWriteError] = useState<string>()
   const latestRead = useRef(0)
@@ -216,7 +216,7 @@ export function MarkdownTab({
       client.readProperties(text, true).then(
         (result) => {
           if (request !== latestRead.current) return
-          const inPanel = panelShows(result, text)
+          const inPanel = panelShows(result)
           setRead(result)
           setReadable(inPanel)
           if (view.current) setFrontmatterInPanel(view.current, inPanel)

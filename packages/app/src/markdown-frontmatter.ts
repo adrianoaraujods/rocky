@@ -26,12 +26,12 @@ function frontmatterEnd(doc: Text): number | null {
   return null
 }
 
-const EMPTY = /^---\s*\n\s*(?:---|\.\.\.)\s*(?:\n|$)/
-
-/** Whether the panel shows all that the frontmatter of `text` holds. */
-export function panelShows(read: NoteProperties, text: string): boolean {
-  if (read.properties.length > 0) return true
-  return read.error === null && (read.header === null || EMPTY.test(text))
+/**
+ * Whether the panel stands for the frontmatter. One that holds only comments
+ * is an empty panel, which keeps them as properties are added.
+ */
+export function panelShows(read: NoteProperties): boolean {
+  return read.properties.length > 0 || read.error === null
 }
 
 const setInPanel = StateEffect.define<boolean>()
