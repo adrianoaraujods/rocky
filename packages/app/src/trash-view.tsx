@@ -17,7 +17,9 @@ export type TrashViewProps = {
 export function TrashView({ client, onRestored }: TrashViewProps) {
   const [trash, setTrash] = useState<Trash>()
   const [error, setError] = useState<string>()
-  const [restoring, setRestoring] = useState<string>()
+  // The entries being restored or waiting their turn.
+  const [restoring, setRestoring] = useState<ReadonlySet<string>>(new Set())
+  const queue = useRef(Promise.resolve())
   const [restored, setRestored] = useState<string>()
   const root = useRef<HTMLDivElement>(null)
 
@@ -32,13 +34,20 @@ export function TrashView({ client, onRestored }: TrashViewProps) {
     }
   }, [client])
 
-  async function restore(path: string) {
-    if (restoring !== undefined) return
-    setRestoring(path)
-    setRestored(undefined)
+  /** Restores an entry once the ones asked for before it are done. */
+  function restore(path: string) {
+    // What an earlier one in the queue reports stays until a fresh start.
+    if (restoring.size === 0) {
+      setError(undefined)
+      setRestored(undefined)
+    }
+    setRestoring((current) => new Set(current).add(path))
+    queue.current = queue.current.then(() => restoreNow(path))
+  }
+
+  async function restoreNow(path: string) {
     try {
       const original = await client.restore(path)
-      setError(undefined)
       setRestored(original)
       onRestored(original)
       setTrash(await client.trashed())
@@ -48,7 +57,11 @@ export function TrashView({ client, onRestored }: TrashViewProps) {
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
     } finally {
-      setRestoring(undefined)
+      setRestoring((current) => {
+        const next = new Set(current)
+        next.delete(path)
+        return next
+      })
     }
   }
 
@@ -106,8 +119,8 @@ export function TrashView({ client, onRestored }: TrashViewProps) {
                     variant="outline"
                     size="sm"
                     aria-label={`Restore ${entry.original}`}
-                    disabled={restoring === entry.path}
-                    onClick={() => void restore(entry.path)}
+                    disabled={restoring.has(entry.path)}
+                    onClick={() => restore(entry.path)}
                   >
                     <RotateCcwIcon />
                     Restore

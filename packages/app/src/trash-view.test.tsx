@@ -59,4 +59,30 @@ describe("TrashView", () => {
     )
     expect(screen.getAllByRole("listitem")).toHaveLength(1)
   })
+
+  it("restores a second file asked for while the first is on its way", async () => {
+    const asked: string[] = []
+    let failFirst!: (cause: Error) => void
+    const { user, onRestored } = setup(["A.typ", "B.typ"], (path) => {
+      asked.push(path)
+      return path.endsWith("A.typ")
+        ? new Promise((_, reject) => {
+            failFirst = reject
+          })
+        : Promise.resolve("B.typ")
+    })
+    await user.click(
+      await screen.findByRole("button", { name: "Restore A.typ" }),
+    )
+    await user.click(screen.getByRole("button", { name: "Restore B.typ" }))
+    // One at a time: the second waits for the first.
+    expect(asked).toEqual([".rocky/trash/A.typ"])
+
+    failFirst(new Error("A.typ already exists"))
+
+    expect(await screen.findByText("Restored B.typ")).toBeTruthy()
+    expect(onRestored).toHaveBeenCalledWith("B.typ")
+    // The first one's problem is still there to read.
+    expect(screen.getByRole("alert").textContent).toBe("A.typ already exists")
+  })
 })
