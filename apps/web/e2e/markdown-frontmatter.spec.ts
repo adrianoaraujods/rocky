@@ -234,9 +234,8 @@ for (const [name, extension, head, eols] of [
       const content = page.locator(".cm-content").first()
       await expect(page.getByRole("textbox", { name: "status" })).toBeVisible()
       await content.click()
-      await page.keyboard.press("Control+Home")
-      await page.keyboard.press("Control+Shift+K")
-      await page.keyboard.press("Control+Shift+K")
+      for (const key of ["Home", "Shift+K", "Home", "Shift+K", "Home"])
+        await page.keyboard.press(`Control+${key}`)
       await expect.poll(saved).toBe(lines(`${head}\nline\n`))
 
       // With nothing selected, the whole line is copied.
@@ -246,7 +245,23 @@ for (const [name, extension, head, eols] of [
       await content.click()
       await page.keyboard.press("Control+v")
       await expect.poll(saved).toMatch(/line\r?\n$/)
-      expect(await saved()).toBe(`${lines(head)}${eol}line\n`)
+      expect(await saved()).toBe(lines(`${head}\nline\n`))
     })
   }
 }
+
+test("an empty reserved property can be filled in the panel", async ({
+  page,
+}) => {
+  const { panel, saved } = await openHome(
+    page,
+    "---\naliases:\nzip: 01234\n---\nbody\n",
+  )
+  await expect(panel.getByRole("alert")).toHaveCount(0)
+  const aliases = panel.getByRole("textbox", { name: "aliases" })
+  await aliases.fill("House")
+  await aliases.press("Enter")
+  await expect
+    .poll(saved)
+    .toBe("---\naliases:\n- House\nzip: 01234\n---\nbody\n")
+})
