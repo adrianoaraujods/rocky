@@ -75,6 +75,7 @@ import {
   type LinkFile,
   LinkPickerDialog,
 } from "./link-picker-dialog.tsx"
+import { insertTable, writingEditor } from "./markdown-table.ts"
 import {
   restoreLayout,
   savedPaths,
@@ -729,6 +730,9 @@ export function App({
     (tab) => tab.id === focusedPanel.activeTabId,
   )
   const focusedPath = (focusedTab ? notePathOf(focusedTab) : undefined) ?? ""
+  const focusedMarkdown =
+    focusedTab?.content.type === "plugin-file" &&
+    focusedTab.content.documentType === "markdown"
   const openFilePath = useOpenPath(layoutState)
   // The note "Open note as source" would show raw: the focused panel's note,
   // not the built-in sample, which is no file in the vault.
@@ -1584,6 +1588,8 @@ export function App({
         return webPagesOn
           ? { disabled: !openVaultRef || !currentWebUrl }
           : undefined
+      case "insert-table":
+        return { disabled: !client || !focusedMarkdown }
       case "command-palette":
         return { hidden: true }
       case "back":
@@ -1731,7 +1737,12 @@ export function App({
         break
       case "insert-link": {
         const view = focusedView()
-        if (view) openLinkPicker(view, linkPickerHost)
+        if (view) openLinkPicker(writingEditor(view), linkPickerHost)
+        break
+      }
+      case "insert-table": {
+        const view = focusedView()
+        if (view) insertTable(view)
         break
       }
       case "back":
@@ -2421,7 +2432,11 @@ export function App({
                             // The bar's button opens the picker at the focused
                             // note's cursor, as Ctrl+K does.
                             const view = focusedView()
-                            if (view) openLinkPicker(view, linkPickerHost)
+                            if (view)
+                              openLinkPicker(
+                                writingEditor(view),
+                                linkPickerHost,
+                              )
                           }}
                         >
                           <LinkIcon aria-hidden />

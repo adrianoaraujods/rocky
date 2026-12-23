@@ -1,4 +1,5 @@
 import { Menu as MenuPrimitive } from "@base-ui/react/menu"
+import { CheckIcon } from "lucide-react"
 import type { ReactElement, ReactNode } from "react"
 
 import { cn } from "cn"
@@ -129,16 +130,23 @@ export function ContextMenuItem({
   className,
   icon,
   shortcut,
+  checked,
   children,
   ...props
 }: MenuPrimitive.Item.Props & {
   icon?: ReactNode
   /** The keys that do the same, as shown to the user. */
   shortcut?: string
+  /** For one choice of several: whether it is the one in effect. */
+  checked?: boolean
 }) {
   return (
     <MenuPrimitive.Item
       data-slot="context-menu-item"
+      {...(checked !== undefined && {
+        role: "menuitemradio",
+        "aria-checked": checked,
+      })}
       className={cn(
         "data-highlighted:bg-accent data-highlighted:text-accent-foreground flex min-h-7 cursor-default items-center gap-2 rounded-sm px-2 py-1 text-sm outline-none select-none data-disabled:opacity-50 pointer-coarse:min-h-10 [&>svg]:text-muted-foreground [&>svg]:size-4 [&>svg]:shrink-0",
         className,
@@ -152,6 +160,7 @@ export function ContextMenuItem({
           {shortcut}
         </Kbd>
       )}
+      {checked && <CheckIcon aria-hidden />}
     </MenuPrimitive.Item>
   )
 }

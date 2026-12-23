@@ -28,6 +28,11 @@
         "id": "new-markdown-note",
         "title": "New Markdown note",
         "keywords": ["create"]
+      },
+      {
+        "id": "insert-table",
+        "title": "Insert table",
+        "keywords": ["grid", "rows", "columns"]
       }
     ],
     "keybindings": [],
