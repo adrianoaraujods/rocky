@@ -1,6 +1,8 @@
 import { EditorView } from "@codemirror/view"
 import { type ReactNode, type RefObject, useEffect, useRef } from "react"
 
+import { writingEditor } from "./markdown-table.ts"
+
 /** Room kept around the line being written when its panel gets shorter. */
 const CARET_MARGIN_PX = 48
 
@@ -50,7 +52,7 @@ export function NoteScroller({
     const observer = new ResizeObserver(() => {
       const before = height
       height = element.clientHeight
-      const editor = view.current
+      const editor = view.current && writingEditor(view.current)
       if (height === 0 || height >= before || !editor?.hasFocus) return
       const { main } = editor.state.selection
       const caret = editor.coordsAtPos(main.head)

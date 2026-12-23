@@ -3,7 +3,13 @@ import "remark-obsidian-md/styles/dark-class.css"
 import "katex/dist/katex.min.css"
 import "./markdown-preview.css"
 
-import { EditorState, StateEffect, StateField, Text } from "@codemirror/state"
+import {
+  EditorState,
+  type Extension,
+  StateEffect,
+  StateField,
+  Text,
+} from "@codemirror/state"
 import { Decoration, EditorView, WidgetType } from "@codemirror/view"
 import type { Client, LinkResolution } from "@rocky/client"
 import { hasUrlScheme, markChips } from "@rocky/editor"
@@ -28,12 +34,19 @@ import remarkParse from "remark-parse"
 import { unified } from "unified"
 
 import { imageMimeType } from "./image-tab.tsx"
+import { markdownTables, type TableMenuRequest } from "./markdown-table.ts"
 import { readVaultText } from "./vault-text.ts"
 
 export type MarkdownPreviewHost = {
   client: Pick<Client, "readFile" | "resolveLink">
   follow(target: string, chip: Element, beside: boolean, from: string): void
   openWeb(url: string, system: boolean): boolean
+  /** Opens the menu of a table's row or column. */
+  openTableMenu?(request: TableMenuRequest): void
+  /** More extensions for the editor of a table's cell. */
+  cellExtensions?(): Extension
+  /** A cell's editor was made, and does not have the focus yet. */
+  onCellOpen?(editor: EditorView): void
 }
 
 const parseNote = blockIdParser()
@@ -93,31 +106,92 @@ const parseMath = unified()
   .use(remarkObsidianMd)
   .freeze()
 
-// 0.3.0 drops math nodes before providers can see them. Add their original
-// ranges from the same remark pipeline, excluding source-only regions and comments.
+/** A row of dashes, which every table has. */
+const TABLE_DASHES = /^[^\n]*-[ \t:|]*\r?$/m
+
+/** The definitions of a note, for the links in its tables. */
+function resolveCellLinks(
+  table: Construct["node"],
+  definitions: Map<string, string>,
+) {
+  const pending: Construct["node"][] = [table]
+  for (let node = pending.pop(); node; node = pending.pop()) {
+    if (!("children" in node) || !node.children) continue
+    for (const [index, child] of node.children.entries()) {
+      const url =
+        child.type === "linkReference" && definitions.get(child.identifier)
+      if (url)
+        node.children[index] = { type: "link", url, children: child.children }
+      pending.push(node.children[index] ?? child)
+    }
+  }
+}
+
+// 0.3.0 drops tables and math nodes before providers can see them. Add their
+// original ranges from the same remark pipeline, excluding source-only regions
+// and comments.
 export const parseMarkdownPreview: NoteParser = (text) => {
-  const constructs = resolveReferences(parseNote(text))
-  if (!text.includes("$")) return constructs
+  const mayHaveTable = text.includes("|") && TABLE_DASHES.test(text)
+  if (!text.includes("$") && !mayHaveTable)
+    return resolveReferences(parseNote(text))
   const offset = frontmatterLength(text)
-  const comments = constructs.filter((c) => c.type === "obsidianComment")
   const pending = [...parseMath.parse(text.slice(offset)).children]
-  const maths = []
+  const found: Construct[] = []
+  const definitions = new Map<string, string>()
+  const ends = new Map<string, number>()
   while (pending.length > 0) {
     const node = pending.pop()
-    if (!node || node.type === "table" || node.type === "footnoteDefinition")
-      continue
-    if (node.type === "math" || node.type === "inlineMath") {
+    if (!node || node.type === "footnoteDefinition") continue
+    if (node.type === "blockquote" || node.type === "listItem")
+      ends.set(
+        `${node.type} ${(node.position?.start.offset ?? 0) + offset}`,
+        (node.position?.end.offset ?? 0) + offset,
+      )
+    if (
+      node.type === "math" ||
+      node.type === "inlineMath" ||
+      node.type === "table"
+    ) {
       const from = (node.position?.start.offset ?? 0) + offset
       const to = (node.position?.end.offset ?? 0) + offset
-      if (to > from && !comments.some((c) => c.from < to && c.to > from)) {
-        maths.push({ type: node.type, from, to, node })
-      }
+      if (to > from) found.push({ type: node.type, from, to, node })
+    } else if (node.type === "definition") {
+      // The first of the note wins; they come out last to first.
+      if (!definitions.has(node.identifier))
+        definitions.set(node.identifier, node.url)
     } else if ("children" in node) {
       for (const child of (node.children ?? []).toReversed())
         pending.push(child)
     }
   }
-  return [...constructs, ...maths]
+  // Tables take most of a parse, and the note's own parser drops them: it
+  // reads the note with their rows blank.
+  let rest = text
+  for (const { node, from, to } of found) {
+    if (node.type !== "table") continue
+    resolveCellLinks(node, definitions)
+    const blank = text
+      .slice(from, to)
+      .split("\n")
+      .map((line, index) => {
+        const kept = index === 0 ? "" : (/^[\s>]*/.exec(line)?.[0] ?? "")
+        return kept + line.slice(kept.length).replace(/[^\r]/g, " ")
+      })
+      .join("\n")
+    rest = rest.slice(0, from) + blank + rest.slice(to)
+  }
+  // A quote or list that ends with a table still ends after it.
+  const constructs = resolveReferences(parseNote(rest)).map((construct) => {
+    const to = ends.get(`${construct.type} ${construct.from}`)
+    return to === undefined ? construct : { ...construct, to }
+  })
+  const comments = constructs.filter((c) => c.type === "obsidianComment")
+  return [
+    ...constructs,
+    ...found.filter(
+      ({ from, to }) => !comments.some((c) => c.from < to && c.to > from),
+    ),
+  ]
 }
 
 const setPreviewFocus = StateEffect.define<boolean>()
@@ -339,6 +413,16 @@ class VaultWidget extends WidgetType {
     return container
   }
 
+  /** Lets go of every embed inside `dom`. */
+  static release(dom: HTMLElement) {
+    for (const embed of dom.querySelectorAll<HTMLElement>(
+      ".rocky-markdown-embed",
+    )) {
+      VaultWidget.disposers.get(embed)?.()
+      VaultWidget.disposers.delete(embed)
+    }
+  }
+
   destroy(dom: HTMLElement) {
     VaultWidget.disposers.get(dom)?.()
     VaultWidget.disposers.delete(dom)
@@ -365,6 +449,35 @@ function embeddedSource(
   return text.slice(from, next?.from)
 }
 
+/** The widget of a link or an embed; none for another node. */
+function vaultWidget(
+  node: Construct["node"],
+  host: MarkdownPreviewHost,
+  ancestry: readonly string[],
+): VaultWidget | undefined {
+  // In a table the pipe before the alias is escaped.
+  const wiki =
+    node.type === "wikiLink" || node.type === "embed"
+      ? parseWikiLink((node.value ?? "").replaceAll("\\|", "|"))
+      : null
+  const target =
+    wiki?.rawTarget ??
+    (node.type === "link"
+      ? hasUrlScheme(node.url)
+        ? node.url
+        : markdownTarget(node.url)
+      : "")
+  if (!target) return undefined
+  const embed = node.type === "embed"
+  const size = embed
+    ? (wiki?.alias?.match(/^(\d+)(?:x(\d+))?$/i) ?? null)
+    : null
+  const label =
+    (node.type === "link" ? linkLabel(node) : size ? null : wiki?.alias) ||
+    target
+  return new VaultWidget({ host, ancestry, target, label, embed, size })
+}
+
 function vaultLinks(
   host: MarkdownPreviewHost,
   ancestry: readonly string[],
@@ -374,36 +487,82 @@ function vaultLinks(
     types: ["link", "wikiLink", "embed"],
     decorate({ from, to, node }, { revealed }) {
       if (revealed) return
-      const wiki =
-        node.type === "wikiLink" || node.type === "embed"
-          ? parseWikiLink(node.value ?? "")
-          : null
-      const target =
-        wiki?.rawTarget ??
-        (node.type === "link"
-          ? hasUrlScheme(node.url)
-            ? node.url
-            : markdownTarget(node.url)
-          : "")
-      if (!target) return
-      const embed = node.type === "embed"
-      const size = embed
-        ? (wiki?.alias?.match(/^(\d+)(?:x(\d+))?$/i) ?? null)
-        : null
-      const label =
-        (node.type === "link" ? linkLabel(node) : size ? null : wiki?.alias) ||
-        target
-      return Decoration.replace({
-        widget: new VaultWidget({ host, ancestry, target, label, embed, size }),
-      }).range(from, to)
+      const widget = vaultWidget(node, host, ancestry)
+      return widget && Decoration.replace({ widget }).range(from, to)
     },
   }
+}
+
+/** What a table's cell can hold: text on one line. */
+const CELL_TYPES = new Set([
+  "strong",
+  "emphasis",
+  "inlineCode",
+  "inlineMath",
+  "link",
+  "wikiLink",
+  "embed",
+  "obsidianHighlight",
+  "obsidianComment",
+  "obsidianFootnote",
+])
+const parseCell: NoteParser = (text) =>
+  parseMarkdownPreview(text).filter(({ type }) => CELL_TYPES.has(type))
+
+function tables(
+  host: MarkdownPreviewHost,
+  ancestry: readonly string[],
+  embedded: boolean,
+) {
+  return markdownTables({
+    renderInline(node, view) {
+      if (node.type === "inlineMath")
+        return new MathWidget(node.value.replaceAll("\\|", "|"), false).toDOM(
+          view,
+        )
+      if (node.type === "image" && hasUrlScheme(node.url)) {
+        const { url } = node
+        const children = [{ type: "text" as const, value: node.alt || url }]
+        return (
+          vaultWidget({ type: "link", url, children }, host, ancestry)?.toDOM(
+            view,
+          ) ?? null
+        )
+      }
+      return vaultWidget(node, host, ancestry)?.toDOM(view) ?? null
+    },
+    release: VaultWidget.release,
+    parseRow(source) {
+      const [table] = parseMath.parse(source).children
+      return table?.type === "table" ? table.children[0] : undefined
+    },
+    cellPreview: embedded
+      ? undefined
+      : (text) => [
+          host.cellExtensions?.() ?? [],
+          obsidianMd(text, { parser: parseCell }),
+          textPreview(host, ancestry, false),
+        ],
+    onCellOpen: host.onCellOpen,
+    openMenu: host.openTableMenu,
+  })
 }
 
 export function markdownPreview(
   host: MarkdownPreviewHost,
   ancestry: readonly string[],
   embedded = false,
+) {
+  return [
+    textPreview(host, ancestry, embedded),
+    tables(host, ancestry, embedded),
+  ]
+}
+
+function textPreview(
+  host: MarkdownPreviewHost,
+  ancestry: readonly string[],
+  embedded: boolean,
 ) {
   const providers = [
     markdownBlocks,

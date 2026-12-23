@@ -1,0 +1,308 @@
+/* A table in a Markdown note's live preview (markdown-table.ts). The frame
+   keeps room at its right and bottom for the buttons that add a column and a
+   row, so nothing moves when they show. */
+.rocky-table {
+  --rocky-table-gutter: 1.25rem;
+  margin: 0;
+  padding-block: 0.625rem 0;
+  /* The text's own edge: a line of the editor has 6px before it. */
+  padding-inline-start: calc(6px + var(--rocky-table-indent, 0) * 1.5em);
+  /* As wide as the page, whatever is in it: a wide table never widens it. */
+  contain: inline-size;
+  line-height: 1.5;
+  cursor: default;
+}
+
+.rocky-table-frame {
+  position: relative;
+  width: fit-content;
+  max-width: 100%;
+}
+
+.rocky-table-frame:has(.rocky-table-control) {
+  padding: 0 var(--rocky-table-gutter) var(--rocky-table-gutter) 0;
+}
+
+/* A wide table scrolls in its own box; the page never does. */
+.rocky-table-scroll {
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius) * 0.8);
+}
+
+.rocky-table table {
+  margin: 0;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.rocky-table :is(th, td) {
+  box-sizing: border-box;
+  min-width: 5.5rem;
+  max-width: 32rem;
+  height: 2.25rem;
+  padding: 0.375rem 0.75rem;
+  border: 0 solid var(--border);
+  border-inline-end-width: 1px;
+  border-block-end-width: 1px;
+  /* Words stay whole, against the editor's own wrapping: columns that need
+     more room than there is scroll. */
+  overflow-wrap: break-word;
+  word-break: normal;
+  white-space: normal;
+  text-align: start;
+  vertical-align: top;
+  cursor: text;
+}
+
+.rocky-table :is(th, td):last-child {
+  border-inline-end-width: 0;
+}
+
+.rocky-table tbody tr:last-child td,
+.rocky-table thead:has(+ tbody:empty) th {
+  border-block-end-width: 0;
+}
+
+.rocky-table th {
+  background: color-mix(in oklab, var(--muted) 70%, transparent);
+  font-weight: 600;
+}
+
+.rocky-table :is(th, td)[data-active] {
+  box-shadow: inset 0 0 0 2px color-mix(in oklab, var(--ring) 45%, transparent);
+}
+
+.rocky-table :is(th, td)[data-active]:focus-within {
+  box-shadow: inset 0 0 0 2px var(--ring);
+}
+
+/* The editor inside a cell takes the cell's own type and size. */
+.rocky-table .cm-editor {
+  background: none;
+  font: inherit;
+  outline: none;
+}
+
+.rocky-table .cm-editor > .cm-scroller {
+  overflow: visible;
+  font: inherit;
+  line-height: inherit;
+}
+
+.rocky-table .cm-editor .cm-content {
+  padding: 0;
+  min-width: 1ch;
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+
+.rocky-table .cm-editor .cm-line {
+  padding: 0;
+}
+
+/* Controls: quiet until the table is pointed at, or written in. */
+.rocky-table-control {
+  position: absolute;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  color: var(--muted-foreground);
+  background: transparent;
+  opacity: 0;
+  pointer-events: none;
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: opacity var(--duration-fast, 120ms) ease-out;
+}
+
+.rocky-table-control[hidden],
+.rocky-table-mark[hidden],
+.rocky-table-drop[hidden] {
+  display: none;
+}
+
+.rocky-table-control svg {
+  width: 1rem;
+  height: 1rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+
+.rocky-table:is([data-writing], [data-menu], [data-dragging])
+  .rocky-table-control {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.rocky-table :is(.rocky-table-column, .rocky-table-row) {
+  top: 0;
+  left: 0;
+  width: 1.75rem;
+  height: 0.875rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--popover);
+}
+
+.rocky-table .rocky-table-row {
+  width: 0.875rem;
+  height: 1.75rem;
+}
+
+.rocky-table :is(.rocky-table-column, .rocky-table-row) svg {
+  stroke-width: 2;
+}
+
+/* A larger target than what is drawn. */
+.rocky-table :is(.rocky-table-column, .rocky-table-row)::after {
+  content: "";
+  position: absolute;
+  inset: -0.25rem;
+}
+
+.rocky-table .rocky-table-add-column {
+  top: 0;
+  right: 0;
+  bottom: var(--rocky-table-gutter);
+  width: var(--rocky-table-gutter);
+  border-radius: calc(var(--radius) * 0.6);
+}
+
+.rocky-table .rocky-table-add-row {
+  left: 0;
+  right: var(--rocky-table-gutter);
+  bottom: 0;
+  height: var(--rocky-table-gutter);
+  border-radius: calc(var(--radius) * 0.6);
+}
+
+.rocky-table .rocky-table-control:active {
+  color: var(--foreground);
+  background: var(--accent);
+}
+
+.rocky-table[data-dragging] .rocky-table-control {
+  cursor: grabbing;
+}
+
+.rocky-table-control:focus-visible {
+  outline: 2px solid var(--ring);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .rocky-table:hover .rocky-table-control {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .rocky-table .rocky-table-control:hover {
+    color: var(--foreground);
+    background: var(--accent);
+  }
+}
+
+@media (pointer: coarse) {
+  .rocky-table {
+    --rocky-table-gutter: 1.5rem;
+  }
+
+  .rocky-table .rocky-table-column {
+    width: 2.25rem;
+    height: 1.125rem;
+  }
+
+  .rocky-table .rocky-table-row {
+    width: 1.125rem;
+    height: 2.25rem;
+  }
+
+  .rocky-table-control::after {
+    content: "";
+    position: absolute;
+    inset: -0.625rem;
+  }
+}
+
+.rocky-table-mark {
+  position: absolute;
+  border-radius: calc(var(--radius) * 0.4);
+  background: color-mix(in oklab, var(--primary) 12%, transparent);
+  pointer-events: none;
+}
+
+.rocky-table-drop {
+  position: absolute;
+  top: 0;
+  left: 0;
+  background: var(--primary);
+  border-radius: 999px;
+  pointer-events: none;
+}
+
+.rocky-table-drop[data-axis="row"] {
+  width: calc(100% - var(--rocky-table-gutter));
+  height: 2px;
+  margin-top: -1px;
+}
+
+.rocky-table-drop[data-axis="column"] {
+  width: 2px;
+  height: calc(100% - var(--rocky-table-gutter));
+  margin-left: -1px;
+}
+
+/* In a callout the table is one of its lines; in a quote it is behind its
+   bar. */
+.rocky-table.cm-callout {
+  margin: 0;
+  padding: 0.625rem 0.75rem 0;
+  overflow: visible;
+  border-width: 0 1px;
+  border-radius: 0;
+}
+
+.rocky-table.cm-callout-last {
+  padding-bottom: 0.5rem;
+  border-bottom-width: 1px;
+  border-end-start-radius: 0.5rem;
+  border-end-end-radius: 0.5rem;
+}
+
+.rocky-table.cm-obsidian-quote {
+  padding-inline-start: 0.9em;
+}
+
+/* Room for the handle on a table's left edge, which the editor would clip. */
+.rocky-markdown-preview.cm-editor
+  > .cm-scroller:has(> .cm-content > .rocky-table) {
+  margin-inline: -0.75rem;
+  padding-inline: 0.75rem;
+}
+
+.rocky-table .cm-editor.cm-editor > .cm-scroller {
+  margin-inline: 0;
+  padding-inline: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rocky-table-control {
+    transition: none;
+  }
+}
+
+@media (prefers-contrast: more) {
+  .rocky-table-scroll,
+  .rocky-table :is(th, td),
+  .rocky-table :is(.rocky-table-column, .rocky-table-row) {
+    border-color: var(--muted-foreground);
+  }
+}
