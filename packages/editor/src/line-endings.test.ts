@@ -87,6 +87,35 @@ describe("the line endings of a file", () => {
     expect(fileText(state)).toBe(MIXED)
   })
 
+  it("text written over an odd line break is not lost", () => {
+    const state = edit(open("a\r\nb\nc\n"), {
+      changes: { from: 1, to: 2, insert: "XYZ" },
+    })
+    expect(fileText(state)).toBe("aXYZb\nc\n")
+    const broken = edit(open("a\r\nb\nc\n"), {
+      changes: { from: 1, to: 2, insert: "\n\n" },
+    })
+    expect(fileText(broken)).toBe("a\n\nb\nc\n")
+  })
+
+  it("undo gives them back after deletions that are undone together", () => {
+    const text = "a\r\n\r\nb\nc\nd\n"
+    let state = open(text)
+    for (const from of [2, 1])
+      state = edit(state, {
+        changes: { from, to: from + 1 },
+        userEvent: "delete.backward",
+      })
+    expect(fileText(state)).toBe("ab\nc\nd\n")
+    undo({
+      state,
+      dispatch: (transaction) => {
+        state = transaction.state
+      },
+    })
+    expect(fileText(state)).toBe(text)
+  })
+
   it("follow the file when its text is replaced from outside", () => {
     const state = open("a\nb\n")
     const next = edit(state, {

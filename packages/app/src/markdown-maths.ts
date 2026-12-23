@@ -36,11 +36,21 @@ const VALUE = "mathFlowValue" as Token
 const DOLLAR = 36
 const isLineEnd = (code: Code) => code !== null && code < -2
 
-/** Lines that are the note's own, not a formula's. */
+/** Blocks that no formula has. */
 const NOTE_BLOCK =
-  /^\s*(?:#{1,6}\s|>|(?:`{3}|~{3})[\w-]*\s*$|!?\[\[|[-*+]\s\[[ xX]\]\s|(?:-{3,}|\*{3,})\s*$)/
-const TEX = /[\\{}^_=&]/
-const WORDS = /\p{L}{2,}\s+\p{L}{2,}\s+\p{L}{2,}/u
+  /^\s*(?:#{1,6}\s|>|(?:`{3}|~{3})[\w-]*\s*$|!?\[\[|(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s|\p{L}{2})|\|[\s:]*-{2}|(?:-{3,}|\*{3,})\s*$)/u
+const TWO_WORDS = /\p{L}{4}|\p{L}{2,}[\s,]+\p{L}{2,}/u
+const THREE_WORDS = /\p{L}{2,}[\s,]+\p{L}{2,}[\s,]+\p{L}{2,}/u
+
+/** Whether a line is the note's own text, not a formula's. */
+function isNoteText(line: string): boolean {
+  if (/[\\{}]/.test(line)) return false
+  return (
+    NOTE_BLOCK.test(line) ||
+    THREE_WORDS.test(line) ||
+    (!/[\^_=&]/.test(line) && TWO_WORDS.test(line))
+  )
+}
 
 /**
  * Where the `$$` that closes the one at `at` starts, when it has one. Blank
@@ -69,11 +79,7 @@ function closingOf(text: string, at: number): number | undefined {
       if (!line.trim()) {
         if (!alone) return undefined
         blank = true
-      } else if (
-        blank &&
-        (NOTE_BLOCK.test(line) || (!TEX.test(line) && WORDS.test(line)))
-      )
-        return undefined
+      } else if (blank && isNoteText(line)) return undefined
     }
     for (const { 0: found, index } of line.matchAll(/\\.|\$+/g)) {
       if (found.startsWith("\\") || found.length < size) continue
@@ -85,13 +91,29 @@ function closingOf(text: string, at: number): number | undefined {
   }
 }
 
-/** The text being parsed: a tokenizer cannot look ahead over several lines. */
+type Parser = ThisParameterType<Tokenizer>["parser"]
+
+/**
+ * The text being parsed: a tokenizer cannot look ahead over several lines. The
+ * library parses the inside of a highlight or a footnote on its own meanwhile,
+ * so the parser that reads the whole text is remembered too.
+ */
 let source = ""
+let reader: Parser | undefined
 
 /** Says which text the parser with `displayMaths` is about to read. */
 export function readingMathsOf(text: string) {
   // The parser does not count the mark.
   source = text.startsWith("\uFEFF") ? text.slice(1) : text
+  reader = undefined
+}
+
+/** Matches nothing. It is tried on every line, so it sees each parser first. */
+const noteReader: Constructs = {
+  tokenize(_effects, _ok, nok) {
+    reader ??= this.parser
+    return nok
+  },
 }
 
 const lineBreak: Constructs = {
@@ -125,7 +147,10 @@ const displayMathsFlow: Constructs = {
       code === DOLLAR && this.now().offset === closing
 
     const start: State = (code) => {
-      const found = closingOf(source, this.now().offset)
+      const found =
+        this.parser === reader
+          ? closingOf(source, this.now().offset)
+          : undefined
       if (found === undefined) return nok(code)
       closing = found
       effects.enter(FLOW)
@@ -201,6 +226,7 @@ const displayMathsFlow: Constructs = {
 /** Display maths as Obsidian reads it, in place of `remark-math`'s. */
 export const displayMaths: Syntax = {
   disable: { null: ["mathFlow"] },
+  document: { null: noteReader },
   flow: { [DOLLAR]: displayMathsFlow },
 }
 

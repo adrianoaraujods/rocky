@@ -1,3 +1,4 @@
+import { undo } from "@codemirror/commands"
 import { EditorView } from "@codemirror/view"
 import {
   act,
@@ -84,6 +85,29 @@ describe("CodeTab", () => {
     await act(async () => {})
     expect(viewOf(container).state.selection.main.head).toBe(2)
     expect(onText).toHaveBeenCalledTimes(1)
+  })
+
+  it("undo leaves line endings that were changed outside", async () => {
+    const write = vi.fn<Write>().mockResolvedValue(undefined)
+    let text = "a\nb\n"
+    const tab = (revision: number) => (
+      <CodeTab
+        file={file}
+        read={async () => text}
+        write={write}
+        revision={revision}
+      />
+    )
+    const { container, rerender } = render(tab(0))
+    await waitFor(() => viewOf(container))
+    text = "a\r\nb\r\n"
+    rerender(tab(1))
+    await act(async () => {})
+    undo(viewOf(container))
+    typeAtEnd(viewOf(container), "c")
+    await waitFor(() =>
+      expect(write).toHaveBeenCalledWith(file.path, "a\r\nb\r\nc"),
+    )
   })
 
   it("opens plain text without a language", async () => {

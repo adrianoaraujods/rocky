@@ -84,6 +84,32 @@ describe("display maths in a Markdown note", () => {
     },
   )
 
+  it.each([
+    "See below.",
+    "Here the value x_1 is the first one.",
+    "- item",
+    "1. item",
+    "| a | b |\n|---|---|",
+    "Word",
+  ])(
+    "does not pair one being typed with the next formula, over: %s",
+    (line) => {
+      expect(maths(`$$\n\n${line}\n\n$$\ny\n$$\n`)).toEqual(["y"])
+    },
+  )
+
+  it("is not looked for in the wrong text, in a highlight or footnote", () => {
+    for (const first of ["$$abc$$", "$$x+y$$"])
+      for (const text of ["==$$x+y$$==", "word^[$$x+y$$]"]) {
+        const found = parseMarkdownPreview(`${first}\n\n${text}\n`)
+        expect(found.filter(({ type }) => type === "math")).toHaveLength(1)
+        if (text.startsWith("="))
+          expect(
+            found.filter(({ type }) => type === "inlineMath"),
+          ).toHaveLength(1)
+      }
+  })
+
   it("keeps the list after one that is not closed", () => {
     const items = parseMarkdownPreview("$$x\n- one\n- two\n").filter(
       ({ type }) => type === "listItem",

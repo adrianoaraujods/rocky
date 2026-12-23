@@ -10,6 +10,7 @@ import {
   type ChangeDesc,
   EditorState,
   type Extension,
+  MapMode,
   Prec,
   RangeSet,
   RangeSetBuilder,
@@ -70,19 +71,31 @@ function readEndings(text: string): LineEndings {
   return { usual, odd: odd.finish() }
 }
 
-const mapEndings = (value: LineEndings, changes: ChangeDesc): LineEndings =>
-  value.odd.size === 0 ? value : { ...value, odd: value.odd.map(changes) }
+function mapOdd(odd: RangeSet<OddEnding>, changes: ChangeDesc) {
+  if (odd.size === 0) return odd
+  // One that text was written over would be mapped to that text.
+  const isKept = (at: number) =>
+    changes.mapPos(at, 1, MapMode.TrackAfter) !== null
+  return odd.update({ filter: isKept }).map(changes)
+}
 
-const setEndings = StateEffect.define<LineEndings>({ map: mapEndings })
+const setEndings = StateEffect.define<LineEndings>({
+  map: ({ usual, odd }, changes) => ({ usual, odd: mapOdd(odd, changes) }),
+})
+const restoreOdd = StateEffect.define<RangeSet<OddEnding>>({ map: mapOdd })
 
 const endingsField = StateField.define<LineEndings>({
   create: () => ({ usual: "\n", odd: RangeSet.empty }),
-  update(value, transaction) {
-    for (const effect of transaction.effects)
-      if (effect.is(setEndings)) return effect.value
-    return transaction.docChanged
-      ? mapEndings(value, transaction.changes)
-      : value
+  update(value, { changes, docChanged, effects }) {
+    let next = value
+    if (docChanged && value.odd.size > 0)
+      next = { ...value, odd: mapOdd(value.odd, changes) }
+    // Undoing several edits at once has the first one's last.
+    for (const effect of effects) {
+      if (effect.is(setEndings)) next = effect.value
+      if (effect.is(restoreOdd)) next = { ...next, odd: effect.value }
+    }
+    return next
   },
 })
 
@@ -100,10 +113,11 @@ export function lineEndings(text: string): Extension {
     invertedEffects.of((transaction) => {
       const before = transaction.startState.field(endingsField)
       const after = transaction.state.field(endingsField)
-      const replaced = transaction.effects.some((e) => e.is(setEndings))
-      return replaced || before.odd.size !== after.odd.size
-        ? [setEndings.of(before)]
-        : []
+      if (transaction.effects.some((effect) => effect.is(setEndings)))
+        return [setEndings.of(before)]
+      return before.odd.size === after.odd.size
+        ? []
+        : [restoreOdd.of(before.odd)]
     }),
   ]
 }

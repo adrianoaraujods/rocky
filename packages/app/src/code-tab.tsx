@@ -17,6 +17,7 @@ import {
   Compartment,
   EditorState,
   type Extension,
+  Transaction,
 } from "@codemirror/state"
 import {
   drawSelection,
@@ -313,7 +314,12 @@ export function CodeTab({
         editor.dispatch({
           changes: smallestChange(before, documentText(text)),
           effects: resetLineEndings(text),
-          annotations: external.of(true),
+          annotations: [
+            external.of(true),
+            // Undoing only other line endings would show nothing, and save
+            // them with the next edit.
+            Transaction.addToHistory.of(before !== documentText(text)),
+          ],
         })
       },
       (cause: unknown) => {
