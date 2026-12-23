@@ -30,6 +30,7 @@ import {
   frontmatterLength,
 } from "codemirror-obsidian-md/editor"
 
+import { formattingOf } from "./markdown-html.ts"
 import {
   type Align,
   cellAt,
@@ -626,7 +627,20 @@ class TableView {
       known ??
       host?.parseRow(`|${cell.source} |\n|-|`)?.children[0]?.children ??
       []
-    for (const node of nodes) this.drawInline(node, cell.dom)
+    this.drawNodes(nodes, cell.dom)
+  }
+
+  private drawNodes(nodes: readonly PhrasingContent[], parent: HTMLElement) {
+    const formatting = formattingOf(nodes)
+    for (let index = 0; index < nodes.length; index++) {
+      const node = nodes[index]
+      const pair = formatting.get(index)
+      if (pair) {
+        const inside = nodes.slice(index + 1, pair.end)
+        this.drawNodes(inside, this.element(pair.tag, "", parent))
+        index = pair.end
+      } else if (node) this.drawInline(node, parent)
+    }
   }
 
   private drawInline(node: PhrasingContent, parent: HTMLElement) {
@@ -635,8 +649,7 @@ class TableView {
       children: readonly PhrasingContent[],
       className = "",
     ) => {
-      const element = this.element(tag, className, parent)
-      for (const child of children) this.drawInline(child, element)
+      this.drawNodes(children, this.element(tag, className, parent))
     }
     // The Obsidian nodes are not in mdast's own types.
     const type: string = node.type
@@ -679,7 +692,7 @@ class TableView {
     const inline = this.widget.host?.renderInline(node, this.view)
     if (inline) parent.append(inline)
     else if (node.type === "link" || node.type === "linkReference")
-      for (const child of node.children) this.drawInline(child, parent)
+      this.drawNodes(node.children, parent)
     else parent.append("alt" in node && node.alt ? node.alt : value)
   }
 

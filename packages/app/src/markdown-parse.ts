@@ -10,6 +10,7 @@ import { remarkObsidianMd } from "remark-obsidian-md/syntax"
 import remarkParse from "remark-parse"
 import { type Processor, unified } from "unified"
 
+import { FORMATTING, formattingOf } from "./markdown-html.ts"
 import { longHighlights, placeInHighlight } from "./markdown-highlights.ts"
 import { obsidianMaths, readingMathsOf } from "./markdown-maths.ts"
 
@@ -260,7 +261,19 @@ function parseConstructs(text: string): Construct[] {
       node.type === "obsidianHighlight" && node.value?.includes("\n")
         ? placeInHighlight(body, node)
         : place
-    for (const child of node.children ?? []) walk(child, inside)
+    const children: Construct["node"][] = node.children ?? []
+    const formatting = formattingOf(children)
+    for (const [index, child] of children.entries()) {
+      const last = children[formatting.get(index)?.end ?? -1]
+      if (child.position && last?.position)
+        constructs.push({
+          type: FORMATTING,
+          from: inside(child.position.start) + offset,
+          to: inside(last.position.end) + offset,
+          node: child,
+        })
+      walk(child, inside)
+    }
   }
   try {
     for (const node of parse(body).children) walk(node, asWritten)

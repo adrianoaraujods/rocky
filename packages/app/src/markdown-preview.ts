@@ -39,6 +39,7 @@ import {
   FootnoteNumber,
   footnoteProvider,
 } from "./markdown-footnotes.ts"
+import { FORMATTING, isFormatting } from "./markdown-html.ts"
 import { inlineExtras } from "./markdown-inline.ts"
 import { mathsKeys, MathWidget, mathsProvider } from "./markdown-maths.ts"
 import {
@@ -86,6 +87,7 @@ function markdownTarget(url: string): string {
 }
 
 function linkLabel(node: Construct["node"]): string {
+  if (node.type === "html" && isFormatting(node.value)) return ""
   if ("value" in node && typeof node.value === "string") return node.value
   // A size after the last pipe is not part of what it says.
   if ("alt" in node && node.alt)
@@ -457,6 +459,7 @@ const CELL_TYPES = new Set([
   "obsidianComment",
   "delete",
   "escape",
+  FORMATTING,
 ])
 const parseCell: NoteParser = (text) =>
   parseMarkdownPreview(text).filter(({ type }) => CELL_TYPES.has(type))
