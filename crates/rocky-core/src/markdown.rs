@@ -76,12 +76,12 @@ pub fn extract_markdown_links(text: &str) -> Vec<Link> {
         match bytes[pos] {
             b'\\' => pos = (pos + 2).min(bytes.len()),
             b'`' => pos = skip_code_span(bytes, pos).unwrap_or_else(|| pos + run(bytes, pos, b'`')),
-            b'%' | b'$' if bytes.get(pos + 1) == Some(&bytes[pos]) => {
-                let delimiter = &text[pos..pos + 2];
+            b'%' if bytes.get(pos + 1) == Some(&b'%') => {
                 pos = text[pos + 2..]
-                    .find(delimiter)
+                    .find("%%")
                     .map_or(bytes.len(), |n| pos + n + 4);
             }
+            b'$' if bytes.get(pos + 1) == Some(&b'$') => pos = display_math_end(text, pos),
             b'$' => pos = inline_math_end(text, pos).unwrap_or(pos + 1),
             b'^' if bytes[pos..].starts_with(b"^[[[") => pos += 2,
             // Lines inside a link's text are paragraph text, never definitions.
@@ -121,11 +121,7 @@ pub fn extract_markdown_links(text: &str) -> Vec<Link> {
                     .find("%%")
                     .map_or(bytes.len(), |at| i + 2 + at + 2);
             }
-            b'$' if bytes.get(i + 1) == Some(&b'$') => {
-                i = text[i + 2..]
-                    .find("$$")
-                    .map_or(bytes.len(), |at| i + 2 + at + 2);
-            }
+            b'$' if bytes.get(i + 1) == Some(&b'$') => i = display_math_end(text, i),
             b'$' => i = inline_math_end(text, i).unwrap_or(i + 1),
             b'!' if bytes.get(i + 1) == Some(&b'[') => i += 1,
             // The first bracket is the inline footnote's: `^[[[Ideas]]]`.
@@ -290,37 +286,94 @@ fn strip_block_prefixes(mut line: &str) -> &str {
     }
 }
 
-/// The index after the inline math `$…$` opening at `at`, when it is math. As
-/// in Pandoc, the opening `$` is followed by a non-space, and the closing one
-/// is preceded by a non-space and not followed by a digit, on the same line, so
-/// prices such as `$5 and $10` are text.
+/// The index after the inline math `$…$` opening at `at`, when it is math, by
+/// the rule of the live preview (`inlineMaths` in `markdown-maths.ts`), which
+/// is Pandoc's: no space right inside either `$` and no digit right after the
+/// second, so prices such as `$5 and $10` are text. The first `$` after the
+/// opening one closes it or makes it text; two or more in a row are part of the
+/// formula. It may go on over the lines of a paragraph.
 fn inline_math_end(text: &str, at: usize) -> Option<usize> {
     let bytes = text.as_bytes();
-    if text[at + 1..]
-        .chars()
-        .next()
-        .is_none_or(char::is_whitespace)
-    {
+    let blank = |b: u8| matches!(b, b' ' | b'\t' | b'\r' | b'\n');
+    if bytes.get(at + 1).is_none_or(|b| blank(*b)) {
         return None;
     }
     let mut j = at + 1;
     while j < bytes.len() {
         match bytes[j] {
-            b'\n' => return None,
-            b'\\' => j += 1,
-            b'$' if text[..j]
-                .chars()
-                .next_back()
-                .is_some_and(|c| !c.is_whitespace())
-                && !bytes.get(j + 1).is_some_and(u8::is_ascii_digit) =>
-            {
-                return Some(j + 1);
+            b'\n' if !paragraph_goes_on(text, j) => return None,
+            b'\\' if matches!(bytes.get(j + 1), Some(b'$' | b'\\')) => j += 1,
+            b'$' => {
+                let count = run(bytes, j, b'$');
+                if count == 1 {
+                    let closes =
+                        !blank(bytes[j - 1]) && !bytes.get(j + 1).is_some_and(u8::is_ascii_digit);
+                    return closes.then_some(j + 1);
+                }
+                j += count - 1;
             }
             _ => {}
         }
         j += 1;
     }
     None
+}
+
+/// The index after the display math `$$…$$` opening at `at`, or after its `$$`
+/// alone when nothing closes it, which makes it text. Only math whose `$$` is
+/// alone on its line may have blank lines.
+fn display_math_end(text: &str, at: usize) -> usize {
+    let open = at + 2;
+    let line_start = text[..at].rfind('\n').map_or(0, |n| n + 1);
+    let line_end = text[open..].find('\n').map_or(text.len(), |n| open + n);
+    let alone = strip_block_prefixes(&text[line_start..at]).is_empty()
+        && text[open..line_end].trim().is_empty();
+    let mut end = text.len();
+    if !alone {
+        let mut from = line_end;
+        while from < text.len() {
+            let line = line_at(text, from + 1);
+            if unquoted(line).0.trim().is_empty() {
+                end = from;
+                break;
+            }
+            from += 1 + line.len();
+        }
+    }
+    text[open..end].find("$$").map_or(open, |n| open + n + 2)
+}
+
+/// The line that starts at `start`, without its line break.
+fn line_at(text: &str, start: usize) -> &str {
+    let rest = &text[start.min(text.len())..];
+    rest.find('\n').map_or(rest, |end| &rest[..end])
+}
+
+/// `line` without the `>` marks and the indentation before its text, and how
+/// many marks it has.
+fn unquoted(line: &str) -> (&str, usize) {
+    let rest = line.trim_start_matches([' ', '\t', '>']);
+    let marks = line[..line.len() - rest.len()].matches('>').count();
+    (rest, marks)
+}
+
+/// Whether the text of the line that ends at `line_end` goes on in the next
+/// one, by what the two lines look like.
+fn paragraph_goes_on(text: &str, line_end: usize) -> bool {
+    let start = text[..line_end].rfind('\n').map_or(0, |n| n + 1);
+    let (line, marks) = unquoted(&text[start..line_end]);
+    let (next, next_marks) = unquoted(line_at(text, line_end + 1));
+    // A heading or the row of a table is one line.
+    let one_line = |line: &str| line.starts_with('|') || atx_title(line).is_some();
+    let starts_block = next.trim().is_empty()
+        || next_marks > marks
+        || one_line(next)
+        || is_list_item(next)
+        || is_setext_underline(next)
+        || ["$$", "```", "~~~"]
+            .iter()
+            .any(|mark| next.starts_with(mark));
+    !starts_block && !one_line(strip_block_prefixes(line))
 }
 
 fn closing_bracket(text: &str, open: usize) -> Option<usize> {
