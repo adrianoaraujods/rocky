@@ -1,6 +1,6 @@
 import type { Locator, Page } from "@playwright/test"
 
-import { dismissProfileDialog } from "./browser-vault.ts"
+import { dismissProfileDialog, expandTree } from "./browser-vault.ts"
 import { expect, test } from "./fixtures.ts"
 
 // The first compile loads the engine's WASM and fonts in a worker.
@@ -61,6 +61,7 @@ test("open a browser vault, edit a note, and find the edit after a reload", asyn
   })
 
   await openBrowserVault(page)
+  await expandTree(page)
 
   // The folder tree shows notes by name; non-note files are hidden on the
   // web (issue #78), and ignored folders and .rocky/ stay out.
@@ -84,6 +85,7 @@ test("open a browser vault, edit a note, and find the edit after a reload", asyn
 
   await page.reload()
   await openBrowserVault(page)
+  await expandTree(page)
   const reopened = await openNote(page, "Rocky")
   await reopened.getByRole("textbox", { name: "Rocky source" }).focus()
   await page.keyboard.press("ControlOrMeta+End")

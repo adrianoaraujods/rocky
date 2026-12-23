@@ -136,9 +136,11 @@ const files = [
   "Plain.typ",
 ]
 
+/** Shows a vault's tree, with every folder open unless `asItStarts`. */
 async function show(
   setup: ReturnType<typeof memoryVault>,
   props: Partial<VaultSidebarProps> = {},
+  { asItStarts = false } = {},
 ) {
   const opened: (string | undefined)[] = []
   const all: VaultSidebarProps = {
@@ -151,6 +153,9 @@ async function show(
   }
   const view = render(<VaultSidebar {...all} />)
   await screen.findByRole("tree")
+  // Does nothing while it is disabled, for a tree without folders.
+  if (!asItStarts)
+    fireEvent.click(screen.getByRole("button", { name: "Expand all" }))
   return {
     opened,
     user: userEvent.setup(),
@@ -290,6 +295,44 @@ describe("The file tree's structure", () => {
   it("gives the full path of a name that may be cut", async () => {
     await show(memoryVault(files))
     expect(screen.getByTitle("Work/Clients/Acme.typ").textContent).toBe("Acme")
+  })
+})
+
+const toggle = (name: "Collapse all" | "Expand all") =>
+  screen.getByRole<HTMLButtonElement>("button", { name })
+
+describe("Collapse all and Expand all", () => {
+  it("starts with every folder closed", async () => {
+    await show(memoryVault(files), {}, { asItStarts: true })
+    expect(names()).toEqual(["Archive", "Work", "Plain"])
+    expect(item("Work").getAttribute("aria-expanded")).toBe("false")
+  })
+
+  it("opens every folder, nested ones too, then closes them all", async () => {
+    const { user } = await show(memoryVault(files), {}, { asItStarts: true })
+
+    await user.click(toggle("Expand all"))
+    expect(names()).toContain("Acme")
+
+    await user.click(toggle("Collapse all"))
+    expect(names()).toEqual(["Archive", "Work", "Plain"])
+    // The nested folder closed too, not only the one it is in.
+    await user.click(screen.getByRole("button", { name: "Work" }))
+    expect(item("Clients").getAttribute("aria-expanded")).toBe("false")
+  })
+
+  it("collapses while any folder is open, and expands once none is", async () => {
+    const { user } = await show(memoryVault(files), {}, { asItStarts: true })
+
+    await user.click(screen.getByRole("button", { name: "Work" }))
+    expect(toggle("Collapse all")).toBeTruthy()
+    await user.click(screen.getByRole("button", { name: "Work" }))
+    expect(toggle("Expand all")).toBeTruthy()
+  })
+
+  it("is disabled in a tree without folders", async () => {
+    await show(memoryVault(["Plain.typ"]))
+    expect(toggle("Expand all").disabled).toBe(true)
   })
 })
 

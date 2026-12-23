@@ -34,13 +34,7 @@ import {
 import { flushSync } from "react-dom"
 
 import { isInternetShortcut } from "./internet-shortcut.ts"
-import {
-  rowShowing,
-  treeMove,
-  type TreeRow,
-  treeRows,
-  typeAhead,
-} from "./tree-rows.ts"
+import { rowShowing, treeMove, type TreeRow, typeAhead } from "./tree-rows.ts"
 import { ROW_REM, useRowWindow } from "./use-row-window.ts"
 import { type TreeDrop, useTreeDrag } from "./use-tree-drag.ts"
 import {
@@ -54,11 +48,10 @@ import {
 const TYPE_AHEAD_MS = 600
 
 export type TreeViewProps = {
-  nodes: readonly TreeNode[]
-  /** The folder `nodes` are in ("" is the vault root). */
+  /** The visible rows, from top to bottom (see `treeRows`). */
+  rows: readonly TreeRow[]
+  /** The folder the tree lists ("" is the vault root). */
   root: string
-  /** The ids of the closed rows. */
-  closed: ReadonlySet<string>
   onToggle: (id: string, open: boolean) => void
   /** The note types to create besides the default; none with Typst alone. */
   noteTypes: readonly NoteType[]
@@ -76,8 +69,6 @@ export type TreeViewProps = {
   onOpenNote: (node: TreeNode) => void
   /** Opens a non-note file in its plugin view or system application. */
   onOpenFile: (node: TreeNode) => void
-  /** Whether this file belongs in the tree on this transport and settings. */
-  showFile: (node: TreeNode) => boolean
   onTrash: (node: TreeNode) => void
   /** Moves the entry at `path` into the folder `folder`. */
   onMove: (path: string, folder: string) => void
@@ -91,9 +82,7 @@ function canRename(node: TreeNode): boolean {
 
 /** The vault's files and folders as a WAI-ARIA tree. */
 export function TreeView(props: TreeViewProps) {
-  const { nodes, root, closed, draft, showFile, activePath, target } = props
-  const visible = (node: TreeNode) => node.kind !== "file" || showFile(node)
-  const rows = treeRows(nodes, { root, closed, visible })
+  const { rows, root, draft, activePath, target } = props
   const byId = useMemo(() => new Map<string, HTMLElement>(), [])
   // The row the arrow keys are on: the tree's one tab stop.
   const [currentAt, setCurrentAt] = useState<{ id: string; index: number }>()

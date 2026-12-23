@@ -10,6 +10,8 @@ import { AppDialog } from "@rocky/ui/components/dialog"
 import {
   DownloadIcon,
   ArrowLeftRightIcon,
+  ChevronsDownUpIcon,
+  ChevronsUpDownIcon,
   FileTypeIcon,
   FolderPlusIcon,
   SquarePenIcon,
@@ -28,6 +30,7 @@ import {
 } from "./plugins.ts"
 import { ProfilePicker } from "./profile-picker.tsx"
 import type { InstalledPlugin } from "./third-party-plugins.ts"
+import { treeRows } from "./tree-rows.ts"
 import { TreeView } from "./tree-view.tsx"
 import { TrashView } from "./trash-view.tsx"
 import {
@@ -185,7 +188,8 @@ export function VaultSidebar(props: VaultSidebarProps) {
     chooseProfile,
     treeState,
     retryTree,
-    closed,
+    opened,
+    setOpened,
     toggleRow,
     target,
     pending,
@@ -209,12 +213,24 @@ export function VaultSidebar(props: VaultSidebarProps) {
       pluginEnabled(settings?.enabledPlugins, id),
     )
   }
-  const showFile = (node: TreeNode) =>
+  // Whether an entry belongs in the tree on this transport and settings.
+  const visible = (node: TreeNode) =>
+    node.kind !== "file" ||
     client.openFile !== undefined ||
     contributedType(node) !== undefined ||
     (!!props.onOpenInternetShortcut && isInternetShortcut(node.path))
   const rootFolder = vault ? folderAt(vault.tree, root) : undefined
   const treeNodes = root && !rootFolder ? [] : (rootFolder?.children ?? [])
+  const rows = treeRows(treeNodes, { root, opened, visible })
+  const anyOpen = rows.some((row) => row.expanded)
+
+  /** Closes every row or, when none is open, opens every one. */
+  function toggleAll() {
+    const all = anyOpen
+      ? []
+      : treeRows(treeNodes, { root, opened: "all", visible })
+    setOpened(new Set(all.filter((row) => row.expandable).map(({ id }) => id)))
+  }
 
   return (
     <nav
@@ -262,6 +278,13 @@ export function VaultSidebar(props: VaultSidebarProps) {
                 onClick={() => setDraft({ action: "folder", folder: root })}
               >
                 <FolderPlusIcon />
+              </ActionButton>
+              <ActionButton
+                label={anyOpen ? "Collapse all" : "Expand all"}
+                disabled={!rows.some((row) => row.expandable)}
+                onClick={toggleAll}
+              >
+                {anyOpen ? <ChevronsDownUpIcon /> : <ChevronsUpDownIcon />}
               </ActionButton>
               {(!props.initialVault || props.permanent) && (
                 <ActionButton
@@ -364,9 +387,8 @@ export function VaultSidebar(props: VaultSidebarProps) {
             </TreeMessage>
           ) : (
             <TreeView
-              nodes={treeNodes}
+              rows={rows}
               root={root}
-              closed={closed}
               onToggle={toggleRow}
               noteTypes={noteTypes}
               activePath={props.activePath}
@@ -377,7 +399,6 @@ export function VaultSidebar(props: VaultSidebarProps) {
               onRootChange={onRootChange}
               onOpenNote={(node) => void openNote(node)}
               onOpenFile={(node) => void openFile(node)}
-              showFile={showFile}
               onTrash={(node) => void trash(node)}
               onMove={(path, folder) => void moveNode(path, folder)}
               empty={
@@ -467,10 +488,12 @@ function TreeMessage({
 
 function ActionButton({
   label,
+  disabled,
   onClick,
   children,
 }: {
   label: string
+  disabled?: boolean
   onClick: () => void
   children: ReactNode
 }) {
@@ -480,6 +503,7 @@ function ActionButton({
       size="icon-sm"
       aria-label={label}
       title={label}
+      disabled={disabled}
       onClick={onClick}
     >
       {children}

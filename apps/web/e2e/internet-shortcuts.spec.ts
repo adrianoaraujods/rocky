@@ -1,4 +1,5 @@
 import {
+  expandTree,
   openBrowserVault,
   readBrowserVault,
   seedBrowserVault,
@@ -20,6 +21,7 @@ test("opens shortcuts from the tree and a vault path link in the browser", async
     "Sites/Docs.url": `[InternetShortcut]\r\nURL=${url}\r\n`,
   })
   await openBrowserVault(page)
+  await expandTree(page)
 
   const tree = sidebar(page)
   const fromTree = page.waitForEvent("popup")
@@ -50,6 +52,7 @@ test("renames, moves and trashes a shortcut through the tree", async ({
     "Archive/Index.typ": "= Archive\n",
   })
   await openBrowserVault(page)
+  await expandTree(page)
   const tree = sidebar(page)
   await tree.getByRole("button", { name: "Rename Docs.URL" }).click()
   const name = tree.getByRole("textbox", { name: "New name for Docs.URL" })

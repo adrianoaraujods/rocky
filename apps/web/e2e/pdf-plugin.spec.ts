@@ -1,4 +1,5 @@
 import {
+  expandTree,
   openBrowserVault,
   readBrowserVault,
   seedBrowserVault,
@@ -48,6 +49,7 @@ test("a PDF opens in a PDF tab with paging, zoom and selectable text, parsed in 
   await page.goto("/")
   await seedBrowserVault(page, { "Papers/paper.pdf": PAPER })
   await openBrowserVault(page)
+  await expandTree(page)
 
   await sidebar(page)
     .getByRole("button", { name: "paper.pdf", exact: true })

@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test"
 
 import {
+  expandTree,
   openBrowserVault,
   readBrowserVault,
   seedBrowserVault,
@@ -26,6 +27,7 @@ test("dragging a tree item into the editor inserts a link to it", async ({
     "Work/Ideas.typ": "= W\n",
   })
   await openBrowserVault(page)
+  await expandTree(page)
   await sidebar(page).getByRole("button", { name: "Home", exact: true }).click()
 
   const source = page.getByRole("textbox", { name: "Home source" })

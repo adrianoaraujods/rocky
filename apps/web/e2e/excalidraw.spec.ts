@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test"
 
 import {
+  expandTree,
   openBrowserVault,
   readBrowserVault,
   seedBrowserVault,
@@ -165,6 +166,7 @@ test("an existing drawing is shown, and the New drawing command makes another in
     }),
   })
   await openBrowserVault(page)
+  await expandTree(page)
   await sidebar(page)
     .getByRole("button", { name: "Plan.excalidraw", exact: true })
     .click()

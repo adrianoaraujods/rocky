@@ -4,6 +4,7 @@ import { resolve } from "node:path"
 import type { Page } from "@playwright/test"
 
 import {
+  expandTree,
   openBrowserVault,
   readBrowserVault,
   seedBrowserVault,
@@ -67,6 +68,7 @@ test("a vault's plugins stay off until it allows them, then each is turned on on
     ...plugin("nfo-viewer"),
   })
   await openBrowserVault(page)
+  await expandTree(page)
 
   // Restricted mode: nothing of the vault's plugins shows.
   await expect(page.getByRole("tab", { name: "Vault peek" })).toHaveCount(0)

@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test"
 
 import {
+  expandTree,
   openBrowserVault,
   readBrowserVault,
   seedBrowserVault,
@@ -26,6 +27,7 @@ test("notes sharing a name are flagged, and a workspace setting can refuse dupli
     "Work/Plan.typ": "= Plan\n",
   })
   await openBrowserVault(page)
+  await expandTree(page)
   const tree = sidebar(page)
 
   // Both notes named Ideas are flagged, each naming the other.
@@ -68,6 +70,7 @@ test("notes sharing a name are flagged, and a workspace setting can refuse dupli
   // The setting survives reopening the vault.
   await page.reload()
   await openBrowserVault(page)
+  await expandTree(page)
   await page.getByRole("button", { name: "Workspace settings" }).click()
   await expect(
     page

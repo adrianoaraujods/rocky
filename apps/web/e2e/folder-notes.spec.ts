@@ -125,6 +125,9 @@ test("a closed folder opens with its folder note, which the tree marks", async (
   const rocky = tree.getByRole("treeitem", { name: "Rocky", exact: true })
 
   // The chevron only folds; the name opens the note.
+  await expect(rocky).toHaveCount(0)
+  await tree.getByRole("button", { name: "Open folder Projects" }).click()
+  await expect(rocky).toBeVisible()
   await tree.getByRole("button", { name: "Close folder Projects" }).click()
   await expect(rocky).toHaveCount(0)
   await expect(page.getByRole("article", { name: "Projects" })).toHaveCount(0)

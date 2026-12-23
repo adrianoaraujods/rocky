@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test"
 
 import {
+  expandTree,
   openBrowserVault,
   readBrowserVault,
   seedBrowserVault,
@@ -112,6 +113,7 @@ test("create notes and folders, and rename them, within the note-name rules", as
 
   await page.reload()
   await openBrowserVault(page)
+  await expandTree(page)
   for (const name of ["Thoughts", "Roadmap", "Rocky app"])
     await expect(tree.getByRole("button", { name, exact: true })).toBeVisible()
   await expect(tree.getByText("2025", { exact: true })).toBeVisible()
@@ -130,6 +132,7 @@ test("the tree works from the keyboard, and focus stays with the entry", async (
     "Work/Shared.typ": "/*---\nparents:\n  - /Archive\n---*/\n= Shared\n",
   })
   await openBrowserVault(page)
+  await expandTree(page)
   const tree = sidebar(page)
   const item = (name: string) =>
     tree.getByRole("treeitem", { name, exact: true })
@@ -187,6 +190,7 @@ test("showing a row's actions moves nothing, and a cut name is readable", async 
   await page.goto("/")
   await seedBrowserVault(page, { [`Work/${long}.typ`]: "= A\n" })
   await openBrowserVault(page)
+  await expandTree(page)
   const tree = sidebar(page)
   const name = tree.getByText(long, { exact: true })
   const row = tree.locator(`[data-path="Work/${long}.typ"]`)

@@ -106,6 +106,11 @@ export function sidebar(page: Page): Locator {
   return page.getByRole("navigation", { name: "Vault" })
 }
 
+/** Opens every folder of the tree, which starts with all of them closed. */
+export async function expandTree(page: Page): Promise<void> {
+  await sidebar(page).getByRole("button", { name: "Expand all" }).click()
+}
+
 export async function openBrowserVault(page: Page): Promise<void> {
   if (serverVault) {
     const needsProfile = !existsSync(join(serverVault, ".rocky/settings.json"))

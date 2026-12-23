@@ -14,7 +14,7 @@ import {
   type PluginManifest,
   pluginEnabled,
 } from "./plugins.ts"
-import { movedIds } from "./tree-rows.ts"
+import { movedIds, parentFolder } from "./tree-rows.ts"
 import { applyProfile, type Profile } from "./profiles.ts"
 import sampleNote from "./sample-note.typ?raw"
 import type { VaultSidebarProps } from "./vault-sidebar.tsx"
@@ -105,8 +105,8 @@ export function useVaultSidebar({
   )
   const [error, setError] = useState<string>()
   const [draft, setOpenDraft] = useState<Draft>()
-  // The rows the user closed; the rest of the tree is open.
-  const [closed, setClosed] = useState<ReadonlySet<string>>(new Set())
+  // The open rows; the rest of the tree is closed, as all of it starts.
+  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set())
   // The entry the tree goes to after it was made, renamed or moved.
   const [target, setTarget] = useState<{ path: string }>()
   const [showTrash, setShowTrash] = useState(false)
@@ -126,11 +126,11 @@ export function useVaultSidebar({
 
   /** Opens or closes a row of the tree. */
   const toggleRow = useCallback((id: string, open: boolean) => {
-    setClosed((current) => {
-      if (current.has(id) !== open) return current
+    setOpened((current) => {
+      if (current.has(id) === open) return current
       const next = new Set(current)
-      if (open) next.delete(id)
-      else next.add(id)
+      if (open) next.add(id)
+      else next.delete(id)
       return next
     })
   }, [])
@@ -145,9 +145,9 @@ export function useVaultSidebar({
     [toggleRow],
   )
 
-  /** Keeps folders closed, and goes to the entry, after a rename or move. */
+  /** Keeps folders open, and goes to the entry, after a rename or move. */
   const entryMoved = useCallback((from: string, to: string) => {
-    if (to !== from) setClosed((current) => movedIds(current, from, to))
+    if (to !== from) setOpened((current) => movedIds(current, from, to))
     setTarget({ path: to })
   }, [])
 
@@ -182,7 +182,7 @@ export function useVaultSidebar({
       setVault(undefined)
       setVaultSettings(undefined)
       setDraft(undefined)
-      setClosed(new Set())
+      setOpened(new Set())
       setShowTrash(false)
       setError(undefined)
       setShowSettings(false)
@@ -397,12 +397,12 @@ export function useVaultSidebar({
     onVaultOpening?.(true)
     try {
       await client.openVault(ref)
-      let opened = await client.tree()
-      if (opened.children.length === 0 && ref.kind === "browser") {
+      let tree = await client.tree()
+      if (tree.children.length === 0 && ref.kind === "browser") {
         // A new browser vault starts with a note to try the editor on.
         // Folders on the device are left as they are.
         await client.writeNote("Welcome.typ", sampleNote)
-        opened = await client.tree()
+        tree = await client.tree()
       }
       // Settings decide which files have plugin views. Apply them before the
       // tree becomes interactive so an Image-disabled vault never opens an
@@ -417,7 +417,7 @@ export function useVaultSidebar({
       // A vault without saved settings is being opened for the first time.
       const fresh = !(await client.hasSettings().catch(() => true))
       await onVaultOpen?.(ref, settings)
-      setVault({ ref, tree: opened })
+      setVault({ ref, tree })
       setTreeState("ready")
       setOfferProfile(fresh)
       setError(undefined)
@@ -540,6 +540,8 @@ export function useVaultSidebar({
           name,
         )
         if (parent !== asked.parent) onRenamed?.(asked.parent, parent)
+        // The parent's row may now be its folder's, which starts closed.
+        toggleRow(parentFolder(path), true)
         onNoteCreated?.(path)
         if (!openInPlugin(path)) onOpenNote({ path, name, text: "" })
         made = { to: path }
@@ -595,7 +597,8 @@ export function useVaultSidebar({
     chooseProfile,
     treeState,
     retryTree,
-    closed,
+    opened,
+    setOpened,
     toggleRow,
     target,
     pending,

@@ -131,6 +131,8 @@ const picks = (): (() => Promise<VaultRef>) => async () => ({
 async function openVault(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole("button", { name: "Open folder…" }))
   expect(await screen.findByRole("heading", { name: "Notes" })).toBeTruthy()
+  // The folders start closed; a click on a disabled button does nothing.
+  await user.click(screen.getByRole("button", { name: "Expand all" }))
 }
 
 function renderApp(

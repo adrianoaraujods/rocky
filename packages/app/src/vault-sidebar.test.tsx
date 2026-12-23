@@ -130,6 +130,8 @@ function fakeClient(): Client {
 async function openVault(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole("button", { name: "Open folder…" }))
   expect(await screen.findByRole("heading", { name: "Notes" })).toBeTruthy()
+  // The folders start closed; a click on a disabled button does nothing.
+  await user.click(screen.getByRole("button", { name: "Expand all" }))
 }
 
 async function runCommand(
@@ -665,6 +667,7 @@ describe("Non-note files in the tree (issue #78)", () => {
 
     settingsReady({ ...settings, enabledPlugins: [] })
     expect(await screen.findByRole("heading", { name: "Notes" })).toBeTruthy()
+    await user.click(screen.getByRole("button", { name: "Assets" }))
     await user.click(screen.getByRole("button", { name: "photo.png" }))
 
     expect(opened).toEqual(["Assets/photo.png"])

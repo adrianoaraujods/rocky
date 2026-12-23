@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test"
 
 import {
+  expandTree,
   openBrowserVault,
   readBrowserVault,
   seedBrowserVault,
@@ -115,6 +116,7 @@ test("the New spreadsheet command makes a workbook in the folder of the open fil
     "Work/Data.csv": "a,b\n1,2\n",
   })
   await openBrowserVault(page)
+  await expandTree(page)
   await sidebar(page)
     .getByRole("button", { name: "Data.csv", exact: true })
     .click()

@@ -25,13 +25,14 @@ export function parentFolder(path: string): string {
 
 /**
  * The tree's visible rows from top to bottom: `nodes` listed in the folder
- * `root`, without what `visible` leaves out or what sits in a closed row.
+ * `root`, without what `visible` leaves out or what sits in a row that is not
+ * in `opened`.
  */
 export function treeRows(
   nodes: readonly TreeNode[],
   options: {
     root: string
-    closed: ReadonlySet<string>
+    opened: ReadonlySet<string> | "all"
     visible: (node: TreeNode) => boolean
   },
 ): TreeRow[] {
@@ -48,7 +49,8 @@ export function treeRows(
       const id = node.clone ? `${parentId ?? ""}>${node.path}` : node.path
       const isFolder = node.kind === "folder"
       const expandable = isFolder || node.children.some(options.visible)
-      const expanded = expandable && !options.closed.has(id)
+      const expanded =
+        expandable && (options.opened === "all" || options.opened.has(id))
       rows.push({
         id,
         node,
@@ -173,14 +175,14 @@ export function dragScrollStep(y: number, top: number, bottom: number): number {
   return 0
 }
 
-/** The ids in `closed` after the entry at `from` became `to`. */
+/** The ids in `opened` after the entry at `from` became `to`. */
 export function movedIds(
-  closed: ReadonlySet<string>,
+  opened: ReadonlySet<string>,
   from: string,
   to: string,
 ): ReadonlySet<string> {
   return new Set(
-    [...closed].map((id) =>
+    [...opened].map((id) =>
       id === from || id.startsWith(`${from}/`)
         ? `${to}${id.slice(from.length)}`
         : id,

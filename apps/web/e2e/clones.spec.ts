@@ -1,4 +1,5 @@
 import {
+  expandTree,
   openBrowserVault,
   readBrowserVault,
   seedBrowserVault,
@@ -20,6 +21,7 @@ test("parents show marked clones under folders and plain notes; unlinking edits 
     "Plain.typ": "Plain",
   })
   await openBrowserVault(page)
+  await expandTree(page)
   const tree = sidebar(page)
   const home = tree.locator(
     '[data-path="Home/Shared.typ"]:not([data-clone-parent])',

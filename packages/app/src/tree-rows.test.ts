@@ -36,13 +36,13 @@ const nodes = [
   note("Plain.typ", { children: [note("Work/Ideas.typ", shared)] }),
   note("photo.png", { kind: "file" }),
 ]
-const rows = (closed: string[] = []) =>
+const rows = (opened?: string[]) =>
   treeRows(nodes, {
     root: "",
-    closed: new Set(closed),
+    opened: opened ? new Set(opened) : "all",
     visible: (node) => node.kind !== "file",
   })
-const ids = (closed?: string[]) => rows(closed).map((row) => row.id)
+const ids = (opened?: string[]) => rows(opened).map((row) => row.id)
 
 describe("treeRows", () => {
   it("lists what is visible in order, with clones apart from their home", () => {
@@ -58,7 +58,16 @@ describe("treeRows", () => {
   })
 
   it("leaves out what a closed row holds", () => {
-    expect(ids(["Work", "Plain.typ"])).toEqual(["Archive", "Work", "Plain.typ"])
+    expect(ids([])).toEqual(["Archive", "Work", "Plain.typ"])
+    // An open row in a closed one stays out of sight.
+    expect(ids(["Work/Clients"])).toEqual(["Archive", "Work", "Plain.typ"])
+    expect(ids(["Work"])).toEqual([
+      "Archive",
+      "Work",
+      "Work/Clients",
+      "Work/Ideas.typ",
+      "Plain.typ",
+    ])
   })
 
   it("gives each row its depth and its place among visible siblings", () => {
@@ -78,13 +87,13 @@ describe("rowShowing", () => {
   it("finds a row, a folder by its note, or the closest open folder", () => {
     expect(rowShowing(rows(), "Work/Ideas.typ")?.id).toBe("Work/Ideas.typ")
     expect(rowShowing(rows(), "Archive/Archive.typ")?.id).toBe("Archive")
-    expect(rowShowing(rows(["Work"]), "Work/Clients/Acme.typ")?.id).toBe("Work")
+    expect(rowShowing(rows([]), "Work/Clients/Acme.typ")?.id).toBe("Work")
     expect(rowShowing(rows(), "Gone.typ")).toBeUndefined()
   })
 })
 
-const move = (id: string, key: string, closed?: string[]) =>
-  treeMove(rows(closed), id, key)
+const move = (id: string, key: string, opened?: string[]) =>
+  treeMove(rows(opened), id, key)
 
 describe("treeMove", () => {
   it("moves up, down and to the ends, stopping there", () => {
@@ -102,7 +111,7 @@ describe("treeMove", () => {
   })
 
   it("opens with Right, then goes to the first child", () => {
-    expect(move("Work", "ArrowRight", ["Work"])).toEqual({
+    expect(move("Work", "ArrowRight", [])).toEqual({
       type: "open",
       id: "Work",
     })
@@ -119,7 +128,7 @@ describe("treeMove", () => {
       type: "close",
       id: "Work/Clients",
     })
-    expect(move("Work/Clients", "ArrowLeft", ["Work/Clients"])).toEqual({
+    expect(move("Work/Clients", "ArrowLeft", ["Work"])).toEqual({
       type: "focus",
       id: "Work",
     })
@@ -182,9 +191,9 @@ describe("dragScrollStep", () => {
 })
 
 describe("movedIds", () => {
-  it("keeps folders closed through a rename or move", () => {
-    const closed = new Set(["Work", "Work/Clients", "Workshop"])
-    expect([...movedIds(closed, "Work", "Jobs")]).toEqual([
+  it("keeps folders open through a rename or move", () => {
+    const opened = new Set(["Work", "Work/Clients", "Workshop"])
+    expect([...movedIds(opened, "Work", "Jobs")]).toEqual([
       "Jobs",
       "Jobs/Clients",
       "Workshop",

@@ -1,4 +1,5 @@
 import {
+  expandTree,
   openBrowserVault,
   readBrowserVault,
   seedBrowserVault,
@@ -27,6 +28,7 @@ test("the web tree shows enabled images and keeps every file indexed", async ({
     "Assets/photo.png": PIXEL,
   })
   await openBrowserVault(page)
+  await expandTree(page)
 
   const tree = sidebar(page)
   await expect(

@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test"
 
 import {
+  expandTree,
   openBrowserVault,
   readBrowserVault,
   seedBrowserVault,
@@ -25,6 +26,7 @@ test("deleted notes, files and folders go to the vault's trash and are restored 
     "Projects/plan.docx": "%PDF",
   })
   await openBrowserVault(page)
+  await expandTree(page)
   const tree = sidebar(page)
 
   // Deleting the open note keeps the edits made in it, in the trash.
@@ -90,6 +92,7 @@ test("deleted notes, files and folders go to the vault's trash and are restored 
   // The trash is kept with the vault.
   await page.reload()
   await openBrowserVault(page)
+  await expandTree(page)
   await page.getByRole("button", { name: "Trash", exact: true }).click()
   await expect(trash.getByRole("listitem")).toHaveCount(1)
   await expect(trash).toContainText("Ideas.typ")

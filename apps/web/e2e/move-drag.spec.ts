@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test"
 
 import {
+  expandTree,
   openBrowserVault,
   readBrowserVault,
   seedBrowserVault,
@@ -25,6 +26,7 @@ test("a note dragged onto a folder moves it, and its open tab follows", async ({
     "Shelf/Shelf.typ": "= Shelf\n",
   })
   await openBrowserVault(page)
+  await expandTree(page)
   const tree = sidebar(page)
 
   // Editing the open note before the drag: its edits must reach the file
@@ -52,6 +54,7 @@ test("a note dragged onto a folder moves it, and its open tab follows", async ({
 
   await page.reload()
   await openBrowserVault(page)
+  await expandTree(page)
   expect(await readBrowserVault(page, "Shelf/Ideas.typ")).toContain(
     "Typed before the move.",
   )
@@ -67,6 +70,7 @@ test("a folder dragged onto a folder moves the pair, folder note and all", async
     "Shelf/Shelf.typ": "= Shelf\n",
   })
   await openBrowserVault(page)
+  await expandTree(page)
   const tree = sidebar(page)
 
   // Dragging the folder onto another folder moves the folder and its folder
@@ -130,6 +134,7 @@ test("a drag names its destination, refuses what moves nothing, and Escape cance
     "Work/Ideas.typ": "= Ideas\n",
   })
   await openBrowserVault(page)
+  await expandTree(page)
   const hint = sidebar(page).getByRole("status")
 
   await pickUp(page, "Work")
@@ -166,7 +171,6 @@ test("a closed folder opens under a resting drag", async ({ page }) => {
     "Work/Clients/Acme.typ": "= Acme\n",
   })
   await openBrowserVault(page)
-  await sidebar(page).getByRole("button", { name: "Close folder Work" }).click()
   await expect(row(page, "Work/Clients")).toHaveCount(0)
 
   await pickUp(page, "Welcome.typ")

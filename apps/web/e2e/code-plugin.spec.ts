@@ -1,4 +1,5 @@
 import {
+  expandTree,
   openBrowserVault,
   readBrowserVault,
   seedBrowserVault,
@@ -20,6 +21,7 @@ test("code files open with highlighting, save edits and take outside changes", a
     "todo.txt": "buy milk\n",
   })
   await openBrowserVault(page)
+  await expandTree(page)
 
   await sidebar(page)
     .getByRole("button", { name: "main.rs", exact: true })
