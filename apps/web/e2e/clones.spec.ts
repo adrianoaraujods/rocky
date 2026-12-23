@@ -2,6 +2,7 @@ import {
   expandTree,
   openBrowserVault,
   readBrowserVault,
+  rowAction,
   seedBrowserVault,
   sidebar,
 } from "./browser-vault.ts"
@@ -75,4 +76,52 @@ test("parents show marked clones under folders and plain notes; unlinking edits 
   expect(
     await readBrowserVault(page, ".rocky/trash/Home/Shared.typ"),
   ).toContain("Body stays.")
+})
+
+test("a note's first real child keeps the clones under it, and its own", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    "Shared.typ": "/*---\nparents: [Hub, Plain]\n---*/\nShared.\n",
+    "Hub.typ": "/*---\nparents: [./Plain]\n---*/\nHub text.\n",
+    "Plain.typ": "Plain",
+  })
+  await openBrowserVault(page)
+  const tree = sidebar(page)
+  // The note that moves is open, and is edited after.
+  await tree.getByRole("treeitem", { name: "Hub", exact: true }).click()
+  await expect(page.getByRole("article", { name: "Hub" })).toBeVisible({
+    timeout: 60_000,
+  })
+
+  await rowAction(page, "Hub", "New note inside")
+  const name = tree.getByRole("textbox", { name: "Note name" })
+  await name.fill("Garden")
+  await name.press("Enter")
+
+  await expect(
+    tree.locator('[data-path="Hub/Garden.typ"]').first(),
+  ).toBeVisible()
+  await expandTree(page)
+  const under = (note: string, parent: string) =>
+    tree.locator(`[data-path="${note}"][data-clone-parent="${parent}"]`)
+  // Under Hub, and under Hub's clone below Plain.
+  await expect(under("Shared.typ", "Hub/Hub.typ")).toHaveCount(2)
+  await expect(under("Shared.typ", "Plain.typ")).toHaveCount(1)
+  await expect(under("Hub/Hub.typ", "Plain.typ")).toHaveCount(1)
+  expect(await readBrowserVault(page, "Shared.typ")).toContain(
+    "parents: [Hub, Plain]",
+  )
+
+  await page.getByRole("tab", { name: "Hub", exact: true }).click()
+  await page.getByText("Hub text.").first().click()
+  await page.keyboard.press("End")
+  await page.keyboard.type(" More")
+  await expect
+    .poll(() => readBrowserVault(page, "Hub/Hub.typ"))
+    .toContain("More")
+  expect(await readBrowserVault(page, "Hub/Hub.typ")).toContain(
+    "parents: [Plain]",
+  )
 })

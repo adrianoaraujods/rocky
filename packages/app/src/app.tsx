@@ -1045,6 +1045,15 @@ export function App({
     }
   }
 
+  /** Has the tab of the note at `path`, if any, take its text as it is now. */
+  const rereadNote = useCallback(
+    async (path: string) => {
+      const text = await client?.readNote(path)
+      if (text !== undefined) dispatch({ type: "updateNoteText", path, text })
+    },
+    [client, dispatch],
+  )
+
   // The watcher's sweep (issue #60): an open note that changed outside
   // Rocky takes the new text; a note that was deleted closes, as trashed
   // ones do. The tree refreshes itself in `VaultSidebar`.
@@ -1075,18 +1084,15 @@ export function App({
           ),
         )
         if (!isOpen) continue
-        void client.readNote(path).then(
-          (text) => dispatch({ type: "updateNoteText", path, text }),
-          // The note is gone after all: close it rather than show stale text.
-          () => dispatch({ type: "closePath", path }),
-        )
+        // The note is gone after all: close it rather than show stale text.
+        rereadNote(path).catch(() => dispatch({ type: "closePath", path }))
       }
       for (const path of delta.removed) {
         dispatch({ type: "closePath", path })
         setTrail((current) => withoutTrashed(current, path))
       }
     })
-  }, [client, dispatch, refreshDependents, syncPdfText])
+  }, [client, dispatch, refreshDependents, rereadNote, syncPdfText])
 
   /**
    * The editor of the note shown in the focused panel. Every panel's editor
@@ -1988,6 +1994,10 @@ export function App({
             }
             onBeforeRename={async () => flushSaves()}
             onRenamed={(from, to) => followRename(from, to)}
+            onBecameFolderNote={(path) => {
+              dispatch({ type: "reloadPluginFile", path })
+              rereadNote(path).catch(() => {})
+            }}
             onBeforeMove={async () => flushSaves()}
             onMoved={(from, to) => followRename(from, to)}
             onBeforeTrash={async () => flushSaves()}

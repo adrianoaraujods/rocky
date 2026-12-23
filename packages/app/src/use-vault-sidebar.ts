@@ -103,6 +103,7 @@ export function useVaultSidebar({
   onOpenPluginFile,
   onBeforeRename,
   onRenamed,
+  onBecameFolderNote,
   onBeforeMove,
   onMoved,
   onBeforeTrash,
@@ -635,7 +636,10 @@ export function useVaultSidebar({
           asked.parent,
           name,
         )
-        if (parent !== asked.parent) renamed(asked.parent, parent)
+        if (parent !== asked.parent) {
+          renamed(asked.parent, parent)
+          onBecameFolderNote?.(parent)
+        }
         // The parent's row may now be its folder's, which starts closed.
         toggleRow(parentFolder(path), true)
         onNoteCreated?.(path)

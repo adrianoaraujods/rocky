@@ -4,7 +4,7 @@
 
 mod support;
 
-use rocky_core::{MemoryStorage, NodeKind, NoteHeader, Storage, TreeNode, Vault, VaultPath};
+use rocky_core::{Error, MemoryStorage, NodeKind, NoteHeader, Storage, TreeNode, Vault, VaultPath};
 use support::async_test;
 
 fn path(path: &str) -> VaultPath {
@@ -28,6 +28,18 @@ fn positions_of<'a>(tree: &'a TreeNode, note: &str) -> Vec<&'a TreeNode> {
     let mut found = Vec::new();
     positions(tree, &path(note), &mut found);
     found
+}
+
+/// Where `note` is a clone, each place once.
+fn clone_parents(vault: &Vault<MemoryStorage>, note: &str) -> Vec<String> {
+    let tree = vault.tree();
+    let mut parents: Vec<_> = positions_of(&tree, note)
+        .iter()
+        .filter_map(|node| node.clone_parent.as_ref().map(ToString::to_string))
+        .collect();
+    parents.sort();
+    parents.dedup();
+    parents
 }
 
 async_test! {
@@ -175,5 +187,123 @@ async_test! {
         assert_eq!(positions_of(&tree, "A.typ").len(), 2);
         assert_eq!(positions_of(&tree, "B.typ").len(), 2);
         assert!(positions_of(&tree, "Missing.typ").is_empty());
+    }
+
+    // A folder and its folder note are one place in the tree (ADR-0022), so a
+    // name that both have names that place.
+    async fn a_parent_named_as_a_folder_and_its_folder_note_is_that_place() {
+        for target in ["Hub", "/Hub", "Hub.typ", "/Hub/Hub.typ", "./Hub", "./Hub.typ", "/Hub.typ"] {
+            let header = format!("/*---\nparents: [{target}, Plain]\n---*/\n");
+            let mut vault = Vault::open(storage(&[
+                ("Shared.typ", header.as_str()),
+                ("Hub/Hub.typ", ""),
+                ("Plain.typ", ""),
+            ]))
+            .await
+            .unwrap();
+            assert_eq!(clone_parents(&vault, "Shared.typ"), ["Hub/Hub.typ", "Plain.typ"], "{target}");
+
+            vault.remove_clone(&path("Shared.typ"), &path("Plain.typ")).await.unwrap();
+            assert_eq!(clone_parents(&vault, "Shared.typ"), ["Hub/Hub.typ"], "{target}");
+            assert_eq!(
+                vault.read_note(&path("Shared.typ")).await.unwrap(),
+                format!("/*---\nparents: [{target}]\n---*/\n")
+            );
+
+            vault.remove_clone(&path("Shared.typ"), &path("Hub/Hub.typ")).await.unwrap();
+            assert_eq!(clone_parents(&vault, "Shared.typ"), [""; 0], "{target}");
+        }
+    }
+
+    async fn two_names_of_one_place_make_one_clone_and_go_together() {
+        let mut vault = Vault::open(storage(&[
+            ("Shared.typ", "/*---\nparents: [/Hub, Hub, Hub/Hub, Plain]\n---*/\n"),
+            ("Hub/Hub.typ", ""),
+            ("Plain.typ", ""),
+        ]))
+        .await
+        .unwrap();
+        assert_eq!(clone_parents(&vault, "Shared.typ"), ["Hub/Hub.typ", "Plain.typ"]);
+
+        vault.remove_clone(&path("Shared.typ"), &path("Hub/Hub.typ")).await.unwrap();
+
+        assert_eq!(
+            vault.read_note(&path("Shared.typ")).await.unwrap(),
+            "/*---\nparents: [Plain]\n---*/\n"
+        );
+    }
+
+    async fn a_name_that_is_also_elsewhere_stays_ambiguous() {
+        let vault = Vault::open(storage(&[
+            ("Shared.typ", "/*---\nparents: [Hub]\n---*/\n"),
+            ("Hub/Hub.typ", ""),
+            ("Work/Hub.typ", ""),
+        ]))
+        .await
+        .unwrap();
+
+        assert_eq!(clone_parents(&vault, "Shared.typ"), [""; 0]);
+    }
+
+    // It is there already.
+    async fn a_note_in_a_folder_is_not_shown_twice_when_it_names_it() {
+        for target in ["Hub", "/Hub", "/Hub/Hub.typ"] {
+            let header = format!("/*---\nparents: [{target}]\n---*/\n");
+            let vault = Vault::open(storage(&[
+                ("Hub/Child.typ", header.as_str()),
+                ("Hub/Hub.typ", "/*---\nparents: [Hub]\n---*/\n"),
+            ]))
+            .await
+            .unwrap();
+
+            assert_eq!(positions_of(&vault.tree(), "Hub/Child.typ").len(), 1, "{target}");
+        }
+    }
+
+    // `X.typ` becomes `X/X.typ`: the notes under it stay, in every place it is
+    // in, and so do its own.
+    async fn a_first_real_child_keeps_every_clone_of_and_under_its_parent() {
+        for target in ["Hub", "/Hub", "Hub.typ", "/Hub.typ", "./Hub", "./Hub.typ"] {
+            let header = format!("/*---\nparents: [{target}, Plain]\n---*/\n");
+            let files = storage(&[
+                ("Shared.typ", header.as_str()),
+                ("Hub.typ", "/*---\nparents: [Top, ./Plain, './Archive']\n---*/\nBody."),
+                ("Top.typ", ""),
+                ("Plain.typ", ""),
+                ("Archive/Keep.typ", ""),
+            ]);
+            let mut vault = Vault::open(files.clone()).await.unwrap();
+            // Under Hub and under each of Hub's own clones.
+            assert_eq!(positions_of(&vault.tree(), "Shared.typ").len(), 6, "{target}");
+
+            vault.create_child_note(&path("Hub.typ"), "Garden").await.unwrap();
+
+            for vault in [vault, Vault::open(files.clone()).await.unwrap()] {
+                assert_eq!(
+                    clone_parents(&vault, "Hub/Hub.typ"),
+                    ["Archive", "Plain.typ", "Top.typ"],
+                    "{target}"
+                );
+                assert_eq!(positions_of(&vault.tree(), "Shared.typ").len(), 6, "{target}");
+                assert_eq!(vault.read_note(&path("Shared.typ")).await.unwrap(), header);
+                assert_eq!(
+                    vault.read_note(&path("Hub/Hub.typ")).await.unwrap(),
+                    "/*---\nparents: [Top, Plain, 'Archive']\n---*/\nBody."
+                );
+            }
+        }
+    }
+
+    async fn a_child_is_refused_when_its_parent_would_lose_a_place() {
+        let hub = "/*---\nbase: &b {parents: [./Plain]}\n<<: *b\n---*/\n";
+        let files = storage(&[("Hub.typ", hub), ("Plain.typ", "")]);
+        let mut vault = Vault::open(files.clone()).await.unwrap();
+        assert_eq!(clone_parents(&vault, "Hub.typ"), ["Plain.typ"]);
+
+        let refused = vault.create_child_note(&path("Hub.typ"), "Garden").await;
+
+        assert!(matches!(refused, Err(Error::InvalidProperties(_))));
+        assert_eq!(clone_parents(&vault, "Hub.typ"), ["Plain.typ"]);
+        assert!(files.stat(&path("Hub")).await.unwrap().is_none());
     }
 }

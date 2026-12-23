@@ -414,4 +414,50 @@ async_test! {
         assert_eq!(vault.used_by(&path("Dest/Lib.typ")), [path("Dest/Big/Sub 1/T.typ")]);
         assert_eq!(vault.rescan().await.unwrap(), None);
     }
+
+    // The name of a folder and its folder note follows them as one place.
+    async fn parents_follow_a_folder_with_a_folder_note() {
+        for target in ["Hub", "/Hub", "/Hub/Hub.typ", "./Hub.typ"] {
+            let header = format!("/*---\nparents: [Plain, {target}]\n---*/\n");
+            for renamed in ["Hub", "Hub/Hub.typ"] {
+                let mut vault = vault(&[
+                    ("Shared.typ", header.as_str()),
+                    ("Hub/Hub.typ", ""),
+                    ("Hub/Child.typ", ""),
+                    ("Plain.typ", ""),
+                    ("Work/Keep.typ", ""),
+                ])
+                .await;
+
+                rename(&mut vault, renamed, "Centre").await.unwrap();
+                assert_eq!(
+                    read(&vault, "Shared.typ").await,
+                    "/*---\nparents: [Plain, Centre]\n---*/\n",
+                    "{target}"
+                );
+                assert_eq!(clones_under(&vault, "Centre/Centre.typ"), 1, "{target}");
+
+                let rewrites = vault.move_rewrites(&path("Centre"), &path("Work")).await.unwrap();
+                assert_eq!(rewrites, []);
+                vault.move_to(&path("Centre"), &path("Work")).await.unwrap();
+                assert_eq!(clones_under(&vault, "Work/Centre/Centre.typ"), 1, "{target}");
+                assert_eq!(clones_under(&vault, "Plain.typ"), 1, "{target}");
+            }
+        }
+    }
+
+    // A note inside a folder that gets the folder's name is its folder note,
+    // which is the same place.
+    async fn a_parent_folder_that_gets_a_folder_note_needs_no_rewrite() {
+        let mut vault = vault(&[
+            ("Shared.typ", "/*---\nparents: [Hub]\n---*/\n"),
+            ("Hub/Main.typ", ""),
+        ])
+        .await;
+
+        let rewrites = vault.rename_rewrites(&path("Hub/Main.typ"), "Hub").await.unwrap();
+        assert_eq!(rewrites, []);
+        vault.rename(&path("Hub/Main.typ"), "Hub").await.unwrap();
+        assert_eq!(clones_under(&vault, "Hub/Hub.typ"), 1);
+    }
 }
