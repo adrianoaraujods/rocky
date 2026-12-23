@@ -1,4 +1,7 @@
+import type { Page } from "@playwright/test"
+
 import {
+  newFile,
   openBrowserVault,
   readBrowserVault,
   seedBrowserVault,
@@ -11,6 +14,13 @@ test.setTimeout(120_000)
 
 const ON = JSON.stringify({ enabledPlugins: ["image", "code", "markdown"] })
 
+async function runCommand(page: Page, title: string) {
+  await page.keyboard.press("Control+p")
+  const palette = page.getByRole("dialog", { name: "Command palette" })
+  await palette.getByRole("button", { name: title, exact: true }).click()
+  await expect(palette).toHaveCount(0)
+}
+
 test("the workspace setting decides what New note creates, and New Typst/Markdown note ignore it", async ({
   page,
 }) => {
@@ -20,7 +30,7 @@ test("the workspace setting decides what New note creates, and New Typst/Markdow
   const tree = sidebar(page)
 
   // Typst by default.
-  await tree.getByRole("button", { name: "New note", exact: true }).click()
+  await runCommand(page, "New note")
   await tree.getByLabel("Note name").fill("First")
   await page.keyboard.press("Enter")
   await expect.poll(() => readBrowserVault(page, "First.typ")).toBe("")
@@ -34,7 +44,15 @@ test("the workspace setting decides what New note creates, and New Typst/Markdow
     .toContain('"defaultNoteType": "markdown"')
   await page.keyboard.press("Escape")
 
-  await tree.getByRole("button", { name: "New note", exact: true }).click()
+  // New file offers the default first.
+  await tree.getByRole("button", { name: "New file" }).click()
+  await expect(page.getByRole("menuitem")).toHaveText([
+    "Markdown note",
+    "Typst note",
+  ])
+  await page.keyboard.press("Escape")
+
+  await runCommand(page, "New note")
   await tree.getByLabel("Note name").fill("Second")
   await page.keyboard.press("Enter")
   await expect.poll(() => readBrowserVault(page, "Second.md")).toBe("")
@@ -42,9 +60,7 @@ test("the workspace setting decides what New note creates, and New Typst/Markdow
   await expect(page.locator("[data-code-editor] .cm-content")).toBeVisible()
 
   // The explicit commands, from the tree and from the palette.
-  await tree
-    .getByRole("button", { name: "New Typst note", exact: true })
-    .click()
+  await newFile(page, "Typst note")
   await tree.getByLabel("Typst note name").fill("Third")
   await page.keyboard.press("Enter")
   await expect.poll(() => readBrowserVault(page, "Third.typ")).toBe("")
@@ -72,13 +88,10 @@ test("with the Markdown plugin off, Typst is the default and only type", async (
   await openBrowserVault(page)
   const tree = sidebar(page)
 
-  await expect(
-    tree.getByRole("button", { name: /New Markdown note/ }),
-  ).toHaveCount(0)
-  await expect(
-    tree.getByRole("button", { name: /New Typst note/ }),
-  ).toHaveCount(0)
-  await tree.getByRole("button", { name: "New note", exact: true }).click()
+  await tree.getByRole("button", { name: "New file" }).click()
+  await expect(page.getByRole("menuitem")).toHaveText(["Typst note"])
+  await page.keyboard.press("Escape")
+  await runCommand(page, "New note")
   await tree.getByLabel("Note name").fill("Only")
   await page.keyboard.press("Enter")
   await expect.poll(() => readBrowserVault(page, "Only.typ")).toBe("")

@@ -1,57 +1,81 @@
 import {
+  ClientError,
   type LinkRewrite,
   type TreeNode,
   type VaultRef,
   type WorkspaceSettings,
   vaultName,
 } from "@rocky/client"
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
 import { isInternetShortcut } from "./internet-shortcut.ts"
+import { BUILT_IN_PLUGINS, documentTypeAt, pluginEnabled } from "./plugins.ts"
 import {
-  BUILT_IN_PLUGINS,
-  documentTypeAt,
-  type PluginManifest,
-  pluginEnabled,
-} from "./plugins.ts"
+  fileNameOf,
+  freeFileName,
+  freeNoteName,
+  isBlank,
+  type NewFileType,
+  newFileTypes,
+  nextFreeName,
+} from "./new-files.ts"
 import { movedIds, parentFolder } from "./tree-rows.ts"
 import { applyProfile, type Profile } from "./profiles.ts"
 import sampleNote from "./sample-note.typ?raw"
 import type { VaultSidebarProps } from "./vault-sidebar.tsx"
 
-/** A note type "New note" can create: its id and its name ("Typst note"). */
-export type NoteType = { id: string; name: string }
-
-/**
- * The note types a vault can create besides the default: only listed once a
- * plugin besides Typst contributes one (issue #98), so with the Markdown
- * plugin off Typst is the only type and there is nothing to pick.
- */
-export function creatableNoteTypes(
-  plugins: readonly PluginManifest[],
-  enabledPlugins: readonly string[] | undefined,
-): NoteType[] {
-  const contributed = plugins.flatMap((plugin) =>
-    pluginEnabled(enabledPlugins, plugin.id)
-      ? plugin.contributes.documentTypes
-          .filter((type) => type.note)
-          .map((type) => ({ id: type.id, name: type.name }))
-      : [],
-  )
-  return contributed.length === 0
-    ? []
-    : [{ id: "typst", name: "Typst note" }, ...contributed]
-}
-
 /** What the name field is open for. */
-export type Draft =
+export type Draft = {
+  /** The name an empty field stands for: a free "Untitled". */
+  suggested?: string
+  /** What asked for it, focused again on Escape when it is not the focus. */
+  opener?: HTMLElement | null
+} & (
   | { action: "folder"; folder: string }
-  /** A note in `folder`; of `documentType`, or the vault's default (issue #98). */
-  | { action: "note"; folder: string; documentType?: NoteType }
+  /** A note in `folder`; of `type`, or the vault's default (issue #98). */
+  | { action: "note"; folder: string; type?: NewFileType }
+  /** A file of a type that is not a note, such as a drawing. */
+  | { action: "file"; folder: string; type: NewFileType }
   /** A child note under a note (ADR-0025). */
   | { action: "child"; parent: string; row: string }
   /** `row` is the tree row it opens at: a clone shares its path with its home. */
   | { action: "rename"; node: TreeNode; row: string }
+)
+
+/** The draft of a new `what` in `folder`: a type of file, or a folder. */
+export function newDraft(what: NewFileType | "folder", folder: string): Draft {
+  if (what === "folder") return { action: "folder", folder }
+  return { action: what.note ? "note" : "file", folder, type: what }
+}
+
+/** The folder at `path` in `tree` ("" is `tree` itself). */
+export function folderAt(tree: TreeNode, path: string): TreeNode | undefined {
+  if (!path) return tree
+  if (tree.path === path && tree.kind === "folder") return tree
+  for (const child of tree.children) {
+    if (path !== child.path && !path.startsWith(`${child.path}/`)) continue
+    const found = folderAt(child, path)
+    if (found) return found
+  }
+  return undefined
+}
+
+function suggestedName(tree: TreeNode, draft: Draft): string | undefined {
+  switch (draft.action) {
+    case "note":
+    case "child":
+      return freeNoteName(tree)
+    case "file":
+      return freeFileName(
+        folderAt(tree, draft.folder),
+        draft.type.extensions[0],
+      )
+    case "folder":
+      return freeFileName(folderAt(tree, draft.folder))
+    case "rename":
+      return undefined
+  }
+}
 
 /** A rename or move whose links would break (issue #67): the rewrites were
  * fetched before the operation and are previewed in a dialog, which waits
@@ -85,8 +109,10 @@ export function useVaultSidebar({
   onTrashed,
   actionsRef,
   onSettingsChanged,
+  activePath,
   root = "",
   plugins = BUILT_IN_PLUGINS,
+  settings: givenSettings,
 }: VaultSidebarProps) {
   const [vault, setVault] = useState<
     { ref: VaultRef; tree: TreeNode } | undefined
@@ -98,7 +124,8 @@ export function useVaultSidebar({
         }
       : undefined,
   )
-  const [vaultSettings, setVaultSettings] = useState<WorkspaceSettings>()
+  const [ownSettings, setVaultSettings] = useState<WorkspaceSettings>()
+  const vaultSettings = givenSettings ?? ownSettings
   // A joined vault's tree is still to be read.
   const [treeState, setTreeState] = useState<"loading" | "ready" | "failed">(
     initialVault ? "loading" : "ready",
@@ -109,6 +136,13 @@ export function useVaultSidebar({
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set())
   // The entry the tree goes to after it was made, renamed or moved.
   const [target, setTarget] = useState<{ path: string }>()
+  // The folder the user last went to in the tree, until another file is opened.
+  const [selected, setSelected] = useState<string>()
+  const [followed, setFollowed] = useState(activePath)
+  if (activePath !== followed) {
+    setFollowed(activePath)
+    if (activePath) setSelected(undefined)
+  }
   const [showTrash, setShowTrash] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
   // A vault opened without saved settings offers a profile (issue #106).
@@ -135,15 +169,53 @@ export function useVaultSidebar({
     })
   }, [])
 
-  /** Opens a name field, and the row it is in; undefined closes it. */
+  const shownTree = vault?.tree
+  /** Opens a name field, and the rows it is in; undefined closes it. */
   const setDraft = useCallback(
     (next: Draft | undefined) => {
-      setOpenDraft(next)
+      setOpenDraft(
+        next && shownTree
+          ? { ...next, suggested: suggestedName(shownTree, next) }
+          : undefined,
+      )
       if (next?.action === "child") toggleRow(next.row, true)
-      else if (next && next.action !== "rename") toggleRow(next.folder, true)
+      else if (next && next.action !== "rename") {
+        for (let at = next.folder; at; at = parentFolder(at))
+          toggleRow(at, true)
+      }
     },
-    [toggleRow],
+    [toggleRow, shownTree],
   )
+
+  // Where New file and New folder make things: the selected folder, or else
+  // the open file's, or the closest one above it that this tree has.
+  const newIn = useMemo(() => {
+    const inRoot = (path: string) =>
+      !root || path === root || path.startsWith(`${root}/`)
+    const known = (path: string) =>
+      !path || !!(shownTree && folderAt(shownTree, path))
+    let at = selected ?? parentFolder(activePath ?? "")
+    while (!known(at)) at = parentFolder(at)
+    return inRoot(at) ? at : root
+  }, [activePath, root, selected, shownTree])
+
+  /** The selected folder stays selected as it, or the open file, moves. */
+  function followMove(from: string, to: string) {
+    const follow = (path: string | undefined) =>
+      path === from || path?.startsWith(`${from}/`)
+        ? `${to}${path.slice(from.length)}`
+        : path
+    setSelected(follow)
+    setFollowed(follow)
+  }
+  function renamed(from: string, to: string) {
+    followMove(from, to)
+    onRenamed?.(from, to)
+  }
+  function moved(from: string, to: string) {
+    followMove(from, to)
+    onMoved?.(from, to)
+  }
 
   /** Keeps folders open, and goes to the entry, after a rename or move. */
   const entryMoved = useCallback((from: string, to: string) => {
@@ -183,6 +255,7 @@ export function useVaultSidebar({
       setVaultSettings(undefined)
       setDraft(undefined)
       setOpened(new Set())
+      setSelected(undefined)
       setShowTrash(false)
       setError(undefined)
       setShowSettings(false)
@@ -235,20 +308,15 @@ export function useVaultSidebar({
     if (!actionsRef) return
     actionsRef.current = vault
       ? {
-          newNote: (documentType) => {
-            if (!documentType) {
-              setDraft({ action: "note", folder: root })
-              return
-            }
+          newNote: () => setDraft({ action: "note", folder: newIn }),
+          newFile: (key) => {
             // A type whose plugin is off cannot be created.
-            const type = creatableNoteTypes(
-              plugins,
-              vaultSettings?.enabledPlugins,
-            ).find((candidate) => candidate.id === documentType)
-            if (type)
-              setDraft({ action: "note", folder: root, documentType: type })
+            const type = newFileTypes(plugins, vaultSettings).find(
+              (candidate) => candidate.key === key,
+            )
+            if (type) setDraft(newDraft(type, newIn))
           },
-          newFolder: () => setDraft({ action: "folder", folder: root }),
+          newFolder: () => setDraft(newDraft("folder", newIn)),
           refreshTree,
           showSettings: () => {
             dialogOpener.current = document.activeElement
@@ -274,10 +342,10 @@ export function useVaultSidebar({
     client,
     exportVault,
     refreshTree,
+    newIn,
     plugins,
-    root,
     setDraft,
-    vaultSettings?.enabledPlugins,
+    vaultSettings,
   ])
 
   // Extra instances join the vault the shared client already has open. The
@@ -376,14 +444,14 @@ export function useVaultSidebar({
           from: path,
           run: async () => {
             const to = await client.moveTo(path, folder)
-            if (to !== path) onMoved?.(path, to)
+            if (to !== path) moved(path, to)
             return to
           },
         })
         return
       }
       landed = await client.moveTo(path, folder)
-      if (landed !== path) onMoved?.(path, landed)
+      if (landed !== path) moved(path, landed)
       setError(undefined)
     } catch (cause) {
       const name = path.slice(path.lastIndexOf("/") + 1)
@@ -514,23 +582,48 @@ export function useVaultSidebar({
     }
   }
 
-  /** Applies the name typed for `draft`; throws when it is refused. */
-  async function submit(asked: Draft, name: string) {
+  /**
+   * Applies the name typed for `draft`; throws when it is refused. A blank one
+   * stands for the suggested name, or the next that is free: the tree may not
+   * show everything the folder has.
+   */
+  async function submit(asked: Draft, typed: string) {
+    const type = "type" in asked ? asked.type : undefined
+    if (!asked.suggested || !isBlank(typed, type)) return apply(asked, typed)
+    let name = asked.suggested
+    for (let tries = 1; ; tries++) {
+      try {
+        return await apply(asked, name)
+      } catch (cause) {
+        const taken =
+          cause instanceof ClientError && cause.code === "AlreadyExists"
+        if (!taken || tries === 100) throw cause
+        name = nextFreeName(name)
+      }
+    }
+  }
+
+  async function apply(asked: Draft, name: string) {
     let made: { from?: string; to: string } | undefined
     switch (asked.action) {
       case "note": {
-        const path = await client.createNote(
-          asked.folder,
-          name,
-          asked.documentType?.id,
-        )
+        const path = await client.createNote(asked.folder, name, asked.type?.id)
         onNoteCreated?.(path)
         if (!openInPlugin(path)) onOpenNote({ path, name, text: "" })
         made = { to: path }
         break
       }
+      case "file": {
+        const { id, pluginId, text } = asked.type
+        const file = fileNameOf(asked.type, name)
+        const path = await client.createFile(asked.folder, file, text)
+        onOpenPluginFile?.({ path, name: file }, pluginId, id)
+        made = { to: path }
+        break
+      }
       case "folder":
         made = { to: await client.createFolder(asked.folder, name) }
+        setSelected(made.to)
         break
       case "child": {
         // The parent may move (`X.typ` to `X/X.typ`): save its edits first.
@@ -539,7 +632,7 @@ export function useVaultSidebar({
           asked.parent,
           name,
         )
-        if (parent !== asked.parent) onRenamed?.(asked.parent, parent)
+        if (parent !== asked.parent) renamed(asked.parent, parent)
         // The parent's row may now be its folder's, which starts closed.
         toggleRow(parentFolder(path), true)
         onNoteCreated?.(path)
@@ -560,14 +653,14 @@ export function useVaultSidebar({
             from,
             run: async () => {
               const to = await client.rename(from, name)
-              if (to !== from) onRenamed?.(from, to)
+              if (to !== from) renamed(from, to)
               return to
             },
           })
           break
         }
         const to = await client.rename(from, name)
-        if (to !== from) onRenamed?.(from, to)
+        if (to !== from) renamed(from, to)
         made = { from, to }
         break
       }
@@ -589,6 +682,8 @@ export function useVaultSidebar({
     setError,
     draft,
     setDraft,
+    newIn,
+    setSelected,
     showTrash,
     setShowTrash,
     showSettings,

@@ -4,7 +4,7 @@ status: accepted
 
 # Plugins: one manifest, four tiers, allowed per vault
 
-Every document type and tool other than Typst notes comes from a **plugin**, and the built-in ones register through the same contract a third-party plugin uses (ADR-0027). A plugin is a folder with a `rocky-plugin.json` manifest, modelled on Orca's `orca-plugin.json` v2 schema (MIT). The manifest names the plugin, its version, the Rocky plugin API version it targets, the platforms it runs on, its **tier**, the permissions it needs and what it contributes: document types, tools (each with a default edge, ADR-0028), commands, keybindings and settings. Rocky validates the manifest before loading anything. A plugin whose API version or platform doesn't match is listed but can't be turned on.
+Every document type and tool other than Typst notes comes from a **plugin**, and the built-in ones register through the same contract a third-party plugin uses (ADR-0027). A plugin is a folder with a `rocky-plugin.json` manifest, modelled on Orca's `orca-plugin.json` v2 schema (MIT). The manifest names the plugin, its version, the Rocky plugin API version it targets, the platforms it runs on, its **tier**, the permissions it needs and what it contributes: document types, tools (each with a default edge, ADR-0028), commands, keybindings and settings. A document type with a `create` field (the text a new file holds, and optionally a built-in icon) is offered by the file tree's New file button next to the vault's note types; the user names the file in the tree and Rocky writes it, so the plugin needs no permission for it. Rocky validates the manifest before loading anything. A plugin whose API version or platform doesn't match is listed but can't be turned on.
 
 ## Tiers
 

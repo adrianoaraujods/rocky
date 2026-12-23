@@ -147,6 +147,14 @@ async function runCommand(
   await user.click(await screen.findByRole("button", { name: title }))
 }
 
+/** What the tree's New file button offers. */
+async function newFileMenu(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole("button", { name: "New file" }))
+  return (await screen.findAllByRole("menuitem")).map(
+    (item) => item.textContent,
+  )
+}
+
 describe("the default note type and New Typst/Markdown note (issue #98)", () => {
   it("New note creates a note of the vault's default type", async () => {
     const { client, created } = fakeClient({
@@ -157,7 +165,7 @@ describe("the default note type and New Typst/Markdown note (issue #98)", () => 
     render(<App client={client} pickVault={picks()} />)
     await openVault(user)
 
-    await user.click(screen.getByRole("button", { name: "New note" }))
+    await runCommand(user, /New note/)
     await user.type(await screen.findByLabelText("Note name"), "Ideas{Enter}")
 
     await waitFor(() =>
@@ -195,15 +203,16 @@ describe("the default note type and New Typst/Markdown note (issue #98)", () => 
     ])
   })
 
-  it("New Markdown note and New Typst note are in the tree, in the folder", async () => {
+  it("New file offers Markdown and Typst notes, the default first, in the selected folder", async () => {
     const { client, created } = fakeClient(base)
     const user = userEvent.setup()
     render(<App client={client} pickVault={picks()} />)
     await openVault(user)
 
-    await user.click(
-      await screen.findByRole("button", { name: "New Markdown note in Docs" }),
-    )
+    await user.click(await screen.findByRole("button", { name: "Docs" }))
+    expect(await newFileMenu(user)).toEqual(["Typst note", "Markdown note"])
+    expect(screen.getByRole("group", { name: "New file in Docs" })).toBeTruthy()
+    await user.click(screen.getByRole("menuitem", { name: "Markdown note" }))
     await user.type(
       await screen.findByLabelText("Markdown note name"),
       "Spec{Enter}",
@@ -214,15 +223,9 @@ describe("the default note type and New Typst/Markdown note (issue #98)", () => 
         { folder: "Docs", name: "Spec", documentType: "markdown" },
       ]),
     )
-    expect(
-      screen.getByRole("button", { name: "New Typst note in Docs" }),
-    ).toBeTruthy()
-    expect(
-      screen.getByRole("button", { name: "New Markdown note" }),
-    ).toBeTruthy()
   })
 
-  it("with the Markdown plugin off, Typst is the only type: no type commands, no typed buttons, no setting", async () => {
+  it("with the Markdown plugin off, Typst is the only type: no type commands, nothing else in New file, no setting", async () => {
     const { client } = fakeClient({
       ...base,
       enabledPlugins: ["image", "code"],
@@ -232,10 +235,8 @@ describe("the default note type and New Typst/Markdown note (issue #98)", () => 
     render(<App client={client} pickVault={picks()} />)
     await openVault(user)
 
-    expect(
-      screen.queryByRole("button", { name: /New Markdown note/ }),
-    ).toBeNull()
-    expect(screen.queryByRole("button", { name: /New Typst note/ })).toBeNull()
+    expect(await newFileMenu(user)).toEqual(["Typst note"])
+    await user.keyboard("{Escape}")
     await user.keyboard("{Control>}p{/Control}")
     await screen.findByRole("button", { name: /Quick open/ })
     expect(screen.getByRole("button", { name: /New note/ })).toBeTruthy()
@@ -262,5 +263,8 @@ describe("the default note type and New Typst/Markdown note (issue #98)", () => 
     await waitFor(() =>
       expect(saved.at(-1)).toMatchObject({ defaultNoteType: "markdown" }),
     )
+    // New file follows it at once.
+    await user.keyboard("{Escape}")
+    expect(await newFileMenu(user)).toEqual(["Markdown note", "Typst note"])
   })
 })

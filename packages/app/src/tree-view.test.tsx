@@ -1,4 +1,9 @@
-import type { Client, TreeNode, WorkspaceSettings } from "@rocky/client"
+import {
+  type Client,
+  ClientError,
+  type TreeNode,
+  type WorkspaceSettings,
+} from "@rocky/client"
 import {
   act,
   cleanup,
@@ -10,6 +15,7 @@ import {
 import userEvent from "@testing-library/user-event"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
+import { validatePluginManifest } from "./plugins.ts"
 import { OPEN_AFTER_MS } from "./use-tree-drag.ts"
 import { VaultSidebar, type VaultSidebarProps } from "./vault-sidebar.tsx"
 
@@ -99,6 +105,15 @@ function memoryVault(
       vault.paths = [...vault.paths, path]
       return path
     },
+    async createFile(folder: string, name: string) {
+      const path = join(folder, name)
+      if (vault.paths.includes(path)) {
+        throw new ClientError("AlreadyExists", `${path} already exists`)
+      }
+      calls.push(`file ${path}`)
+      vault.paths = [...vault.paths, path]
+      return path
+    },
     async createFolder(folder: string, name: string) {
       vault.paths = [...vault.paths, `${join(folder, name)}/`]
       return join(folder, name)
@@ -174,6 +189,19 @@ const selected = () =>
     .getAllByRole("treeitem", { selected: true })
     .map((element) => element.getAttribute("aria-label"))
 const focused = () => document.activeElement?.getAttribute("aria-label")
+
+type User = ReturnType<typeof userEvent.setup>
+
+async function newFile(user: User, type: string) {
+  await user.click(screen.getByRole("button", { name: "New file" }))
+  await user.click(await screen.findByRole("menuitem", { name: type }))
+}
+
+/** Picks `action` in the menu of the row `name`. */
+async function chooseFrom(user: User, name: string, action: string | RegExp) {
+  fireEvent.contextMenu(item(name))
+  await user.click(await screen.findByRole("menuitem", { name: action }))
+}
 
 const hint = () => screen.queryByRole("status")?.textContent ?? ""
 
@@ -371,7 +399,7 @@ describe("The file tree's keyboard", () => {
     act(() => item("Plain").focus())
 
     await user.tab()
-    expect(focused()).toBe("New note in Plain")
+    expect(focused()).toBe("More actions for Plain")
     await user.keyboard("{Escape}")
     expect(focused()).toBe("Plain")
   })
@@ -467,7 +495,7 @@ describe("Names typed in the tree", () => {
     const { user } = await show(memoryVault(files))
     await user.click(screen.getByRole("button", { name: "Close folder Work" }))
 
-    await user.click(screen.getByRole("button", { name: "New folder in Work" }))
+    await chooseFrom(user, "Work", "Folder")
     await user.keyboard("Drafts{Enter}")
 
     await waitFor(() => expect(focused()).toBe("Drafts"))
@@ -476,7 +504,7 @@ describe("Names typed in the tree", () => {
 
   it("goes back to the button that opened the field on Escape", async () => {
     const { user } = await show(memoryVault(files))
-    const button = screen.getByRole("button", { name: "New folder in Work" })
+    const button = screen.getByRole("button", { name: "New folder" })
 
     await user.click(button)
     await user.keyboard("Dra{Escape}")
@@ -511,10 +539,282 @@ describe("Names typed in the tree", () => {
     const setup = memoryVault(files)
     const { user, opened } = await show(setup, { root: "Work" })
 
-    await user.click(screen.getByRole("button", { name: "New note" }))
+    await newFile(user, "Typst note")
     await user.keyboard("Plan{Enter}")
 
     await waitFor(() => expect(opened).toEqual(["Work/Plan.typ"]))
+  })
+})
+
+const menuItems = async () =>
+  (await screen.findAllByRole("menuitem")).map((each) => each.textContent)
+const field = () => screen.getByRole<HTMLInputElement>("textbox")
+const placed = () => screen.getByRole("button", { name: "New folder" }).title
+
+describe("New file and New folder", () => {
+  const drawings: Partial<VaultSidebarProps> = {
+    settings: {
+      ...settings,
+      enabledPlugins: ["markdown", "excalidraw", "spreadsheet"],
+    },
+  }
+
+  it("are the only buttons that make something", async () => {
+    await show(memoryVault(files), drawings)
+    const buttons = screen
+      .getAllByRole("button", { name: /new|create/i })
+      .map((button) => button.getAttribute("aria-label"))
+    expect(buttons).toEqual(["New file", "New folder"])
+  })
+
+  it("New file follows the enabled plugins, a third party's too", async () => {
+    const { user, update } = await show(memoryVault(files), drawings)
+    await user.click(screen.getByRole("button", { name: "New file" }))
+    expect(await menuItems()).toEqual([
+      "Typst note",
+      "Markdown note",
+      "Drawing",
+      "Spreadsheet",
+    ])
+    await user.keyboard("{Escape}")
+    expect(focused()).toBe("New file")
+
+    const nfo = {
+      id: "nfo",
+      name: "NFO",
+      version: "1.0.0",
+      apiVersion: 1,
+      platforms: ["web"],
+      tier: "declarative",
+      permissions: [],
+      contributes: {
+        documentTypes: [
+          {
+            id: "nfo",
+            name: "NFO file",
+            extensions: [".nfo"],
+            note: false,
+            view: "code",
+            create: { text: "hi" },
+          },
+          // Only shown, never made.
+          {
+            id: "diz",
+            name: "DIZ file",
+            extensions: [".diz"],
+            note: false,
+            view: "code",
+          },
+        ],
+      },
+    }
+    update({
+      plugins: [validatePluginManifest(nfo)],
+      settings: { ...settings, enabledPlugins: ["nfo"] },
+    })
+    await user.click(screen.getByRole("button", { name: "New file" }))
+    expect(await menuItems()).toEqual(["Typst note", "NFO file"])
+  })
+
+  it("make a file from the keyboard alone, and Escape goes back", async () => {
+    const setup = memoryVault(files)
+    const opened: string[] = []
+    const { user } = await show(setup, {
+      ...drawings,
+      onOpenPluginFile: (file, plugin, type) =>
+        void opened.push(`${file.path} ${plugin} ${type}`),
+    })
+    act(() => screen.getByRole("button", { name: "New file" }).focus())
+    await user.keyboard("{Enter}")
+    await screen.findByRole("menu", { name: "New file" })
+    await user.keyboard("Dr{Enter}")
+    expect(document.activeElement).toBe(field())
+    await user.keyboard("Nope{Escape}")
+    expect(screen.queryByRole("textbox")).toBeNull()
+    expect(focused()).toBe("New file")
+
+    await user.keyboard("{Enter}")
+    await screen.findByRole("menu")
+    await user.keyboard("Dr{Enter}Sketch.excalidraw{Enter}")
+    await waitFor(() =>
+      expect(opened).toEqual(["Sketch.excalidraw excalidraw drawing"]),
+    )
+    expect(setup.calls).toEqual(["file Sketch.excalidraw"])
+  })
+
+  it("go in the selected folder, opening every folder around it", async () => {
+    const { user, update } = await show(
+      memoryVault(files),
+      { activePath: "Plain.typ" },
+      { asItStarts: true },
+    )
+    expect(placed()).toBe("New folder at the top level")
+
+    // The open file's folder, although it is closed.
+    update({ activePath: "Work/Clients/Acme.typ" })
+    expect(placed()).toBe("New folder in Clients")
+    await user.click(screen.getByRole("button", { name: "New folder" }))
+    await user.keyboard("Old{Enter}")
+    await waitFor(() => expect(focused()).toBe("Old"))
+    expect(item("Old").getAttribute("aria-level")).toBe("3")
+
+    // What was made is selected, and so is what the user goes to next.
+    expect(placed()).toBe("New folder in Old")
+    await user.click(item("Archive"))
+    expect(placed()).toBe("New folder in Archive")
+    // Archive is open now: the first arrow closes it, the next leaves it.
+    await user.keyboard("{ArrowLeft}")
+    expect(placed()).toBe("New folder in Archive")
+    await user.keyboard("{ArrowLeft}")
+    expect(placed()).toBe("New folder at the top level")
+    await user.click(item("Archive"))
+    await user.click(screen.getByRole("tree").parentElement as Element)
+    expect(placed()).toBe("New folder at the top level")
+    // Opening another file goes to its folder.
+    await user.click(item("Archive"))
+    update({ activePath: "Work/Ideas.typ" })
+    expect(placed()).toBe("New folder in Work")
+  })
+
+  it("leave a folder that is gone for the one around it", async () => {
+    const setup = memoryVault(files)
+    const { user } = await show(setup)
+    act(() => item("Clients").focus())
+    await user.click(screen.getByRole("button", { name: "Clients" }))
+    await user.keyboard("{Delete}")
+    await waitFor(() => expect(names()).not.toContain("Clients"))
+    expect(screen.getByRole("button", { name: "New folder" }).title).toBe(
+      "New folder in Work",
+    )
+  })
+
+  it("an empty name is a free one", async () => {
+    const setup = memoryVault([
+      "Untitled/",
+      "Work/",
+      "Work/untitled.typ",
+      "Work/Untitled.xlsx",
+    ])
+    const { user, opened } = await show(setup, drawings)
+
+    await newFile(user, "Typst note")
+    // Notes share one name space, whatever folder they are in.
+    expect(field().placeholder).toBe("Untitled 2")
+    await user.keyboard("{Enter}")
+    await waitFor(() => expect(opened).toEqual(["Untitled 2.typ"]))
+
+    await user.click(screen.getByRole("button", { name: "New folder" }))
+    expect(field().placeholder).toBe("Untitled 2")
+    await user.keyboard("{Escape}")
+    await newFile(user, "Spreadsheet")
+    expect(field().placeholder).toBe("Untitled")
+    await user.keyboard("{Escape}")
+    await user.click(item("Work"))
+    await newFile(user, "Spreadsheet")
+    expect(field().placeholder).toBe("Untitled 2")
+  })
+
+  it("a blank name moves on when the tree did not show what is there", async () => {
+    const setup = memoryVault([])
+    const { user } = await show(setup, drawings)
+    setup.vault.paths = ["Untitled.xlsx", "Untitled 2.xlsx"]
+    await newFile(user, "Spreadsheet")
+    // Only the extension is no name either.
+    await user.keyboard(".xlsx{Enter}")
+    await waitFor(() => expect(setup.calls).toEqual(["file Untitled 3.xlsx"]))
+  })
+
+  it("keeps another extension of the type", async () => {
+    const setup = memoryVault([])
+    const { user } = await show(setup, drawings)
+    await newFile(user, "Spreadsheet")
+    await user.keyboard("Data.csv{Enter}")
+    await waitFor(() => expect(setup.calls).toEqual(["file Data.csv"]))
+  })
+
+  it("the selected folder stays selected as it is renamed", async () => {
+    const shown: { update?: (next: Partial<VaultSidebarProps>) => void } = {}
+    const view = await show(memoryVault(files), {
+      activePath: "Work/Clients/Acme.typ",
+      onRenamed: () => shown.update?.({ activePath: "Jobs/Clients/Acme.typ" }),
+    })
+    shown.update = view.update
+    await view.user.click(item("Work"))
+    await view.user.keyboard("{F2}Jobs{Enter}")
+    await waitFor(() => expect(focused()).toBe("Jobs"))
+    expect(placed()).toBe("New folder in Jobs")
+  })
+
+  it("a name that is taken is refused at the field", async () => {
+    const setup = memoryVault(["Sales.xlsx"])
+    const { user } = await show(setup, drawings)
+    await newFile(user, "Spreadsheet")
+    await user.keyboard("Sales{Enter}")
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "already exists",
+    )
+    expect(field().value).toBe("Sales")
+    expect(document.activeElement).toBe(field())
+  })
+})
+
+describe("A row's menu", () => {
+  it("makes things in its folder, from a right click", async () => {
+    const { user, opened } = await show(memoryVault(files))
+    fireEvent.contextMenu(item("Clients"), { clientX: 20, clientY: 30 })
+    expect(await menuItems()).toEqual([
+      "Typst note",
+      "Folder",
+      "RenameF2",
+      "DeleteDelete",
+    ])
+    await user.click(screen.getByRole("menuitem", { name: "Typst note" }))
+    expect(focused()).toBe("Typst note name")
+    await user.keyboard("Zeta{Enter}")
+    await waitFor(() => expect(opened).toEqual(["Work/Clients/Zeta.typ"]))
+  })
+
+  it("opens with Shift+F10, and Escape goes back to the row", async () => {
+    const { user } = await show(memoryVault(files))
+    act(() => item("Work").focus())
+    await user.keyboard("{Shift>}{F10}{/Shift}")
+    await screen.findByRole("menu", { name: "Work" })
+    await user.keyboard("{Escape}")
+    await waitFor(() => expect(focused()).toBe("Work"))
+
+    await user.keyboard("{Shift>}{F10}{/Shift}")
+    await screen.findByRole("menu", { name: "Work" })
+    await user.keyboard("Fo{Enter}")
+    expect(focused()).toBe("Folder name")
+    await user.keyboard("{Escape}")
+    expect(focused()).toBe("Work")
+  })
+
+  it("makes things at the top level from the space below the rows", async () => {
+    const { user, opened } = await show(memoryVault(files))
+    fireEvent.contextMenu(screen.getByRole("tree").parentElement as Element, {
+      clientX: 20,
+      clientY: 300,
+    })
+    await user.click(screen.getByRole("menuitem", { name: "Typst note" }))
+    await user.keyboard("Top{Enter}")
+    await waitFor(() => expect(opened).toEqual(["Top.typ"]))
+  })
+
+  it("stays the row's when the menu itself is right-clicked", async () => {
+    await show(memoryVault(files))
+    fireEvent.contextMenu(item("Work"))
+    fireEvent.contextMenu(
+      await screen.findByRole("menuitem", { name: "Typst note" }),
+    )
+    expect(screen.getByRole("menu", { name: "Work" })).toBeTruthy()
+  })
+
+  it("deletes the row it is on", async () => {
+    const setup = memoryVault(files)
+    const { user } = await show(setup)
+    await chooseFrom(user, "Ideas", /Delete/)
+    await waitFor(() => expect(setup.calls).toEqual(["trash Work/Ideas.typ"]))
   })
 })
 
