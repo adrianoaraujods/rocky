@@ -39,6 +39,21 @@
   display: none;
 }
 
+/* The import's list indent also loses to CodeMirror's line padding, which left
+   the hanging bullet past the line's edge. */
+.rocky-markdown-preview .cm-line.cm-obsidian-li {
+  padding-inline-start: 1.5em;
+}
+
+.rocky-markdown-preview .cm-line.cm-callout.cm-obsidian-li {
+  padding-inline-start: calc(0.75rem + 1.5em);
+}
+
+/* The bullet's box would inherit the line's negative indent. */
+.rocky-markdown-preview .cm-obsidian-bullet {
+  text-indent: 0;
+}
+
 .rocky-markdown-preview .rocky-link {
   border: 1px solid var(--border);
   border-radius: 0.35em;

@@ -309,3 +309,48 @@ test("a callout of several lines is one box, with its lines joined", async ({
   await expect(alone).toHaveCSS("border-top-width", "1px")
   await expect(alone).toHaveCSS("border-bottom-width", "1px")
 })
+
+test("list bullets show inside their line, in and out of a callout", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    ".rocky/settings.json": ON,
+    "Home.md":
+      "Before\n\n- outside\n  - nested\n- [ ] task\n\n1. numbered\n\n> [!note] Title\n> - inside\n> - [x] done\n",
+  })
+  await openBrowserVault(page)
+  await sidebar(page).getByRole("button", { name: "Home", exact: true }).click()
+
+  const editor = page.locator("[data-code-editor]")
+  const items = editor.locator(".cm-obsidian-li")
+  await expect(items).toHaveCount(6)
+  await expect(editor.locator(".cm-obsidian-bullet")).toHaveCount(3)
+  await expect(editor.locator(".cm-obsidian-checkbox")).toHaveCount(2)
+  // Where each item's marker and first text are drawn, from its line's edge.
+  const drawn = await items.evaluateAll((lines) =>
+    lines.map((line) => {
+      const edge = line.getBoundingClientRect().left
+      const marker = line.querySelector(
+        ".cm-obsidian-bullet, .cm-obsidian-checkbox",
+      )
+      const range = document.createRange()
+      range.selectNodeContents(marker?.firstChild ? marker : line)
+      const box =
+        marker && !marker.firstChild
+          ? marker.getBoundingClientRect()
+          : range.getBoundingClientRect()
+      const bounds = marker?.getBoundingClientRect() ?? box
+      return {
+        text: line.textContent,
+        left: box.left - edge,
+        // The glyph stays in the box kept for it, clear of the item's text.
+        inBox: box.left >= bounds.left - 1 && box.right <= bounds.right + 1,
+      }
+    }),
+  )
+  for (const { text, left, inBox } of drawn) {
+    expect(left, text ?? "").toBeGreaterThanOrEqual(0)
+    expect(inBox, text ?? "").toBe(true)
+  }
+})
