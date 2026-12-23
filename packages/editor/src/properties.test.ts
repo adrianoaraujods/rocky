@@ -58,6 +58,9 @@ function engine(diagnostics: Diagnostic[] = []): Engine {
   }
 }
 
+// jsdom lays nothing out, and CodeMirror measures to move by lines.
+Range.prototype.getClientRects = () => [] as unknown as DOMRectList
+
 const views: EditorView[] = []
 
 afterEach(() => {

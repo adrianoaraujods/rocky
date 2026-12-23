@@ -10,13 +10,12 @@ import { type EditorState, type Text, StateField } from "@codemirror/state"
 const OPEN = "/*---"
 const CLOSE = "---*/"
 
-/** The offset just past the header's closing line, when `doc` has one. */
+/** The end of the header's closing line, when `doc` has one. */
 function headerEnd(doc: Text): number | null {
   if (doc.line(1).text.trimEnd() !== OPEN) return null
   for (let number = 2; number <= doc.lines; number++) {
     const line = doc.line(number)
-    const text = line.text.trimEnd()
-    if (text === CLOSE) return line.from + text.length
+    if (line.text.trimEnd() === CLOSE) return line.to
   }
   return null
 }
