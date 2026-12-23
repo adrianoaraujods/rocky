@@ -11,6 +11,7 @@ import type {
   LocaleType,
 } from "@univerjs/presets"
 
+import { moveFormula } from "./formula.ts"
 import type { Cell, CellStyle, CellValue, Sheet, Workbook } from "./workbook.ts"
 
 /** `CellValueType`: the kind of a cell's value. */
@@ -159,15 +160,48 @@ function valueOf(cell: ICellData): CellValue | undefined {
   return value
 }
 
+type CellVisit = (row: number, column: number, cell: ICellData) => void
+
+function eachCell(sheet: Partial<IWorksheetData>, visit: CellVisit): void {
+  for (const [row, columns] of Object.entries(sheet.cellData ?? {})) {
+    for (const [column, cell] of Object.entries(
+      (columns ?? {}) as Record<string, ICellData | null>,
+    )) {
+      if (cell) visit(Number(row), Number(column), cell)
+    }
+  }
+}
+
+/**
+ * Finds a cell's formula. One filled over a range (`si`) has its text only in
+ * one cell, which Univer hands to another when that cell is edited or
+ * cleared; the rest have it as moved from there.
+ */
+function formulasOf(
+  sheet: Partial<IWorksheetData>,
+): (row: number, column: number, cell: ICellData) => string | undefined {
+  const shared = new Map<
+    string,
+    { row: number; column: number; formula: string }
+  >()
+  eachCell(sheet, (row, column, { f, si }) => {
+    if (f && si) shared.set(si, { row, column, formula: f })
+  })
+  return (row, column, { f, si }) => {
+    if (f) return f
+    const from = si ? shared.get(si) : undefined
+    return (
+      from && moveFormula(from.formula, row - from.row, column - from.column)
+    )
+  }
+}
+
 function cellFromUniver(
   cell: ICellData,
+  formula: string | undefined,
   styles: IWorkbookData["styles"],
 ): Cell | undefined {
   const value = valueOf(cell)
-  // A shared formula (`si`) carries its text only on its first cell; the
-  // others keep their value.
-  const formula =
-    typeof cell.f === "string" && cell.f !== "" ? cell.f : undefined
   const style = styleFromUniver(cell.s, styles)
   if (value === undefined && !formula && !style) return undefined
   return {
@@ -184,14 +218,11 @@ function sheetFromUniver(
   styles: IWorkbookData["styles"],
 ): Sheet {
   const cells: Sheet["cells"] = {}
-  for (const [row, columns] of Object.entries(sheet.cellData ?? {})) {
-    for (const [column, data] of Object.entries(
-      (columns ?? {}) as Record<string, ICellData>,
-    )) {
-      const cell = cellFromUniver(data, styles)
-      if (cell) (cells[Number(row)] ??= {})[Number(column)] = cell
-    }
-  }
+  const formulaAt = formulasOf(sheet)
+  eachCell(sheet, (row, column, data) => {
+    const cell = cellFromUniver(data, formulaAt(row, column, data), styles)
+    if (cell) (cells[row] ??= {})[column] = cell
+  })
   const columnWidths: Sheet["columnWidths"] = {}
   for (const [column, data] of Object.entries(sheet.columnData ?? {})) {
     if (typeof data?.w === "number") columnWidths[Number(column)] = data.w
