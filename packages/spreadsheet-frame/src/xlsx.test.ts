@@ -90,6 +90,28 @@ describe("an .xlsx file", () => {
     expect(row?.[4]).toEqual({ v: 3, f: "=SUM(1,2)" })
   })
 
+  it("reads each cell of a filled-down formula as its own, and saves it so", async () => {
+    const source = new ExcelJS.Workbook()
+    const sheet = source.addWorksheet("Q1 2024")
+    sheet.getCell("A1").value = 1
+    sheet.getCell("A2").value = 2
+    sheet.getCell("A3").value = 3
+    sheet.fillFormula("B1:B3", "A1*2+$A$1+'Q1 2024'!A1", [4, 7, 10])
+    const bytes = new Uint8Array(await source.xlsx.writeBuffer())
+
+    const read = await readXlsx(bytes)
+
+    const formulas = (workbook: Workbook) =>
+      [0, 1, 2].map((row) => workbook.sheets[0]?.cells[row]?.[1])
+    const expected = [
+      { v: 4, f: "=A1*2+$A$1+'Q1 2024'!A1" },
+      { v: 7, f: "=A2*2+$A$1+'Q1 2024'!A2" },
+      { v: 10, f: "=A3*2+$A$1+'Q1 2024'!A3" },
+    ]
+    expect(formulas(read)).toEqual(expected)
+    expect(formulas(await readXlsx(await writeXlsx(read)))).toEqual(expected)
+  })
+
   it("reads a file with no sheets as an empty sheet, and refuses what is not a workbook", async () => {
     const empty = await readXlsx(new Uint8Array())
     expect(empty.sheets).toHaveLength(1)

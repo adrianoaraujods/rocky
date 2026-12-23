@@ -6,6 +6,7 @@
  */
 import ExcelJS from "exceljs"
 
+import { moveFormula } from "./formula.ts"
 import {
   type Cell,
   type CellStyle,
@@ -33,30 +34,52 @@ function toArgb(hex: string): string {
   return `FF${hex.slice(1).toUpperCase()}`
 }
 
-/** A cell's value as a plain value (and a formula), or nothing. */
+/** `B3` as zero-based row and column. */
+function addressOf(address: string): { row: number; column: number } {
+  const match = /^([A-Z]+)(\d+)$/.exec(address)
+  if (!match) throw new Error(`Not a cell address: ${address}`)
+  let column = 0
+  for (const letter of match[1] ?? "")
+    column = column * 26 + letter.charCodeAt(0) - 64
+  return { row: Number(match[2]) - 1, column: column - 1 }
+}
+
+/**
+ * The formula of a cell. One filled over a range is kept once, in the cell
+ * `sharedFormula` names. Moved here, because ExcelJS's own `cell.formula`
+ * also moves what only looks like a cell (a sheet called `Q1 2024`, a text).
+ */
+function formulaOf(cell: ExcelJS.Cell): string | undefined {
+  const value = cell.value
+  if (typeof value !== "object" || value === null) return undefined
+  if ("formula" in value) return value.formula
+  if (!("sharedFormula" in value)) return undefined
+  const first = cell.worksheet.getCell(value.sharedFormula)
+  if (!first.formula) return undefined
+  const from = addressOf(first.address)
+  const to = addressOf(cell.address)
+  return moveFormula(first.formula, to.row - from.row, to.column - from.column)
+}
+
+/** A cell's value as a plain value, or nothing. */
 function valueOf(
   value: ExcelJS.CellValue,
-): { v?: CellValue; f?: string } | undefined {
+): CellValue | undefined {
   if (value === null || value === undefined) return undefined
   if (value instanceof Date) {
-    return { v: (value.getTime() - EXCEL_EPOCH) / DAY_MS }
+    return (value.getTime() - EXCEL_EPOCH) / DAY_MS
   }
-  if (typeof value !== "object") return { v: value }
+  if (typeof value !== "object") return value
   if ("richText" in value) {
-    return { v: value.richText.map((run) => run.text).join("") }
+    return value.richText.map((run) => run.text).join("")
   }
-  if ("error" in value) return { v: value.error }
+  if ("error" in value) return value.error
   if ("formula" in value || "sharedFormula" in value) {
-    const formula = "formula" in value ? value.formula : value.sharedFormula
-    const result = valueOf(value.result as ExcelJS.CellValue)
-    return {
-      ...(result?.v === undefined ? {} : { v: result.v }),
-      ...(formula ? { f: `=${formula}` } : {}),
-    }
+    return valueOf(value.result as ExcelJS.CellValue)
   }
   if ("text" in value) {
     const text = value.text
-    return typeof text === "string" ? { v: text } : valueOf(text)
+    return typeof text === "string" ? text : valueOf(text)
   }
   return undefined
 }
@@ -82,16 +105,6 @@ function styleOf(cell: ExcelJS.Cell): CellStyle | undefined {
   return Object.keys(style).length > 0 ? style : undefined
 }
 
-/** `B3` as zero-based row and column. */
-function addressOf(address: string): { row: number; column: number } {
-  const match = /^([A-Z]+)(\d+)$/.exec(address)
-  if (!match) throw new Error(`Not a cell address: ${address}`)
-  let column = 0
-  for (const letter of match[1] ?? "")
-    column = column * 26 + letter.charCodeAt(0) - 64
-  return { row: Number(match[2]) - 1, column: column - 1 }
-}
-
 function mergeOf(range: string): Merge {
   const [from = "", to = from] = range.split(":")
   const start = addressOf(from)
@@ -108,10 +121,15 @@ function readSheet(source: ExcelJS.Worksheet): Sheet {
   const cells: Sheet["cells"] = {}
   source.eachRow({ includeEmpty: false }, (row, rowNumber) => {
     row.eachCell({ includeEmpty: false }, (cell, columnNumber) => {
-      const content = valueOf(cell.value)
+      const value = valueOf(cell.value)
+      const formula = formulaOf(cell)
       const style = styleOf(cell)
-      if (!content && !style) return
-      const entry: Cell = { ...content, ...(style ? { s: style } : {}) }
+      if (value === undefined && !formula && !style) return
+      const entry: Cell = {
+        ...(value === undefined ? {} : { v: value }),
+        ...(formula ? { f: `=${formula}` } : {}),
+        ...(style ? { s: style } : {}),
+      }
       ;(cells[rowNumber - 1] ??= {})[columnNumber - 1] = entry
     })
   })
