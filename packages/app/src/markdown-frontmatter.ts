@@ -5,15 +5,13 @@
 
 import type { NoteProperties } from "@rocky/client"
 import {
-  EditorSelection,
-  EditorState,
   type Extension,
   StateEffect,
   StateField,
   type Text,
-  type Transaction,
 } from "@codemirror/state"
 import { Decoration, EditorView } from "@codemirror/view"
+import { guardHiddenHeader } from "@rocky/editor"
 
 import { external } from "./code-tab.tsx"
 
@@ -98,108 +96,17 @@ const frontmatterField = StateField.define<Frontmatter>({
     }),
 })
 
-/** Where the text after hidden frontmatter starts, or 0 when none is hidden. */
-function bodyStart(state: EditorState): number {
-  const { end, hidden } = state.field(frontmatterField, false) ?? {}
-  return hidden && end != null ? Math.min(end + 1, state.doc.length) : 0
-}
-
-/** The selection moved out of hidden frontmatter, or null if it is not in it. */
-function selectionInBody(state: EditorState): EditorSelection | null {
-  const start = bodyStart(state)
-  const { ranges, mainIndex } = state.selection
-  if (ranges.every((range) => range.from >= start)) return null
-  return EditorSelection.create(
-    ranges.map((range) =>
-      range.from >= start
-        ? range
-        : EditorSelection.range(
-            Math.max(range.anchor, start),
-            Math.max(range.head, start),
-          ),
-    ),
-    mainIndex,
-  )
-}
-
-/** True for an edit made in the text, not by the panel or from outside. */
-function isTyped(transaction: Transaction): boolean {
-  return (
-    !transaction.changes.empty &&
-    !transaction.annotation(external) &&
-    !transaction.isUserEvent("input.properties")
-  )
-}
-
-/** True when nothing follows the hidden frontmatter, not even a line break. */
-function endsWithFrontmatter(state: EditorState): boolean {
-  const { end, hidden } = state.field(frontmatterField, false) ?? {}
-  return hidden === true && end === state.doc.length
-}
-
-/** Backspace at the start of the body, for one, must not join it to `---`. */
-const keepFrontmatter = EditorState.changeFilter.of((transaction) => {
-  const { startState } = transaction
-  const start = bodyStart(startState)
-  if (start === 0 || !isTyped(transaction)) return true
-  // The caret's line is the frontmatter's own until the body has one.
-  if (transaction.isUserEvent("input.copyline"))
-    return !endsWithFrontmatter(startState)
-  let touched = false
-  transaction.changes.iterChangedRanges((from) => {
-    if (from < start) touched = true
-  })
-  if (!touched) return true
-  // Half of a moved line would be a lost or a doubled one.
-  return transaction.isUserEvent("move") ? false : [0, start]
-})
-
-/** Completes edits at the start of the body, next to hidden frontmatter. */
-const startBody = EditorState.transactionFilter.of((transaction) => {
-  const { startState } = transaction
-  const start = bodyStart(startState)
-  if (start === 0 || !isTyped(transaction)) return transaction
-  // The first text after frontmatter that ends the file goes on a new line.
-  if (endsWithFrontmatter(startState)) {
-    const insert = startState.doc.line(1).text.endsWith("\r") ? "\r\n" : "\n"
-    return [{ changes: { from: start, insert } }, transaction]
-  }
-  // Deleting a line takes the line break before it, which the first line of
-  // the body has to leave: it takes the one after it instead.
-  if (transaction.isUserEvent("delete.line")) {
-    let rest = -1
-    transaction.changes.iterChangedRanges((from, to) => {
-      if (from === start && to < startState.doc.length) rest = to
-    })
-    if (rest >= 0)
-      return [transaction, { changes: { from: rest, to: rest + 1 } }]
-  }
-  return transaction
-})
-
-const caretInBody = [
-  EditorState.transactionFilter.of((transaction) => {
-    if (!transaction.selection && !transaction.docChanged) return transaction
-    const selection = selectionInBody(transaction.state)
-    return selection
-      ? [transaction, { selection, sequential: true }]
-      : transaction
-  }),
-  // Undo skips the filter, and hiding the frontmatter can catch the caret in it.
-  EditorView.updateListener.of(({ view }) => {
-    const selection = selectionInBody(view.state)
-    if (selection) view.dispatch({ selection })
-  }),
-]
-
 /** Hides the frontmatter the panel shows. Needs `frontmatterPanel`. */
 export const hideFrontmatter: Extension = [
   frontmatterField,
   EditorView.focusChangeEffect.of((_state, focusing) =>
     focusing ? null : blurred.of(null),
   ),
-  keepFrontmatter,
-  // Filters run last to first: the caret is placed in the final text.
-  caretInBody,
-  startBody,
+  guardHiddenHeader({
+    end: (state) => {
+      const { end, hidden } = state.field(frontmatterField, false) ?? {}
+      return hidden && end !== undefined ? end : null
+    },
+    fromOutside: (transaction) => transaction.annotation(external) === true,
+  }),
 ]

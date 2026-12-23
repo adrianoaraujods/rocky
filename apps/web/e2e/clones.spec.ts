@@ -51,9 +51,9 @@ test("parents show marked clones under folders and plain notes; unlinking edits 
   await expect(archiveClone).toHaveCount(1)
   const afterUnlink = await readBrowserVault(page, "Home/Shared.typ")
   expect(afterUnlink).toContain("title: Shared note")
-  expect(afterUnlink).toContain("parents:\n- /Archive")
+  expect(afterUnlink).toContain("parents:\n  - /Archive\n")
   expect(afterUnlink).not.toContain("Plain")
-  expect(afterUnlink).toContain("tags:\n- keep")
+  expect(afterUnlink).toContain("tags: [keep]")
   expect(afterUnlink?.endsWith("Body stays.\n")).toBe(true)
   expect(
     await readBrowserVault(page, ".rocky/trash/Home/Shared.typ"),

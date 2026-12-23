@@ -35,6 +35,7 @@ import {
   SharedDefs,
   TypstWidget,
 } from "./frames.ts"
+import { guardHiddenHeader } from "./hidden-header.ts"
 import { propertiesHeaderEnd, propertiesHeaderField } from "./properties.ts"
 
 /** What the live preview knows about the note's last compile. */
@@ -258,7 +259,9 @@ function buildDecorations(state: EditorState, open: OpenFrame): DecorationSet {
   // The properties header is the host's panel, not source or a frame.
   const header = propertiesHeaderEnd(state)
   if (header !== null) {
-    decorations.push(Decoration.replace({ block: true }).range(0, header))
+    // With no line after it, its own last line is left to write on.
+    const block = header < state.doc.length
+    decorations.push(Decoration.replace({ block }).range(0, header))
     lastEnd = header
   }
 
@@ -517,35 +520,15 @@ const openFrame: OpenFrame = (view, dom, hash, touch) => {
 }
 
 /**
- * Outside source mode the properties header is hidden, so a caret placed in
- * it moves to just after it.
+ * Outside source mode the properties header is hidden, so the caret and
+ * edits stay out of it.
  */
-const caretOutOfHeader = EditorState.transactionFilter.of((tr) => {
-  if (!tr.selection && !tr.docChanged) return tr
-  const { state } = tr
-  if (state.field(modeField) === "source") return tr
-  const header = propertiesHeaderEnd(state)
-  if (header === null) return tr
-  const after = Math.min(header + 1, state.doc.length)
-  const { selection } = state
-  if (selection.ranges.every((range) => range.from > header)) return tr
-  return [
-    tr,
-    {
-      selection: EditorSelection.create(
-        selection.ranges.map((range) =>
-          range.from > header
-            ? range
-            : EditorSelection.range(
-                Math.max(range.anchor, after),
-                Math.max(range.head, after),
-              ),
-        ),
-        selection.mainIndex,
-      ),
-      sequential: true,
-    },
-  ]
+const headerGuard = guardHiddenHeader({
+  end: (state) =>
+    state.field(modeField) === "source" ? null : propertiesHeaderEnd(state),
+  // Nobody writes in read mode: a change there is the host's, which mirrors
+  // the source beside it.
+  fromOutside: ({ startState }) => startState.field(modeField) === "read",
 })
 
 /**
@@ -561,7 +544,7 @@ export function livePreviewFrames(options: LivePreviewOptions): Extension {
     pointerTracker,
     keepCaretAboveKeyboard,
     propertiesHeaderField,
-    caretOutOfHeader,
+    headerGuard,
     hostDiagnostics,
     EditorView.decorations.compute(
       [modeField, previewField, touchField, propertiesHeaderField, "selection"],
