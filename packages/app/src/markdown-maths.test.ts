@@ -155,12 +155,12 @@ describe("a formula right after HTML", () => {
   })
 })
 
-describe("inline maths in a Markdown note", () => {
-  const inline = (text: string) =>
-    parseMarkdownPreview(text)
-      .filter(({ type }) => type === "inlineMath")
-      .map(({ from, to }) => text.slice(from, to))
+const inline = (text: string) =>
+  parseMarkdownPreview(text)
+    .filter(({ type }) => type === "inlineMath")
+    .map(({ from, to }) => text.slice(from, to))
 
+describe("inline maths in a Markdown note", () => {
   it.each([
     ["$x$", ["$x$"]],
     ["$5x$", ["$5x$"]],

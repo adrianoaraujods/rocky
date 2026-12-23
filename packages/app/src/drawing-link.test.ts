@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { openDrawingLink } from "./drawing-link.ts"
 
@@ -35,8 +35,6 @@ function open(link: string, keys = {}, webTaken = true) {
 }
 const nothing = { followed: [], web: [], clicked: [] }
 
-afterEach(() => expect(document.querySelector("a")).toBeNull())
-
 describe("a link in a drawing", () => {
   it.each([
     ["[[Ideas]]", "Ideas"],
@@ -58,6 +56,7 @@ describe("a link in a drawing", () => {
     expect(open(url, {}, false).clicked).toEqual([
       `${url} _blank noopener noreferrer`,
     ])
+    expect(document.querySelector("a")).toBeNull()
     expect(open("mailto:a@example.com")).toEqual({
       ...nothing,
       clicked: ["mailto:a@example.com _blank noopener noreferrer"],

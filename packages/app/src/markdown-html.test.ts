@@ -136,10 +136,10 @@ describe("inline HTML", () => {
   })
 })
 
-describe("a numbered task", () => {
-  const box = (view: EditorView, index = 0) =>
-    all(view, "input[type=checkbox]")[index] as HTMLInputElement
+const box = (view: EditorView, index = 0) =>
+  all(view, "input[type=checkbox]")[index] as HTMLInputElement
 
+describe("a numbered task", () => {
   it("has a checkbox, and keeps its number", async () => {
     const view = open("1. [ ] one\n2. [x] two\n10) [X] ten\n\n> 1. [ ] in\n")
     expect(lines(view)).toEqual(

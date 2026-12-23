@@ -562,14 +562,15 @@ describe("while a frame's page is not there", () => {
   })
 })
 
+const press = async (onOpenLink?: (link: FrameLink) => void) => {
+  const frame = await mounted(plugin(), client(), { onOpenLink })
+  vi.spyOn(frame, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(100, 50, 400, 300),
+  )
+  return (data: unknown) => send(frame, data)
+}
+
 describe("a link pressed in a frame's page", () => {
-  const press = async (onOpenLink?: (link: FrameLink) => void) => {
-    const frame = await mounted(plugin(), client(), { onOpenLink })
-    vi.spyOn(frame, "getBoundingClientRect").mockReturnValue(
-      new DOMRect(100, 50, 400, 300),
-    )
-    return (data: unknown) => send(frame, data)
-  }
   const message = { rocky: 1, event: "link.open", link: "[[A]]", x: 5, y: 7 }
 
   it("is handed to the host, with its place on the app's page", async () => {
