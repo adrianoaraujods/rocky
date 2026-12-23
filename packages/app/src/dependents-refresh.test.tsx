@@ -3,6 +3,7 @@
 // Saving a note refreshes the open notes that use it (issue #68, ADR-0024),
 // through the public App UI and a real CodeMirror editor.
 
+import { EditorView } from "@codemirror/view"
 import type {
   Client,
   TreeNode,
@@ -13,15 +14,17 @@ import type { Engine, NoteInput } from "@rocky/engine"
 import {
   act,
   cleanup,
+  fireEvent,
   render,
   screen,
   waitFor,
-  within,
 } from "@testing-library/react"
-import userEvent from "@testing-library/user-event"
 import { afterEach, describe, expect, it } from "vitest"
 
 import { App } from "./index.ts"
+import { serializeLayout } from "./layout-persist.ts"
+import { initialLayout, layout } from "./layout.ts"
+import { TOOLS } from "./test-tools.ts"
 
 afterEach(cleanup)
 
@@ -62,7 +65,7 @@ async function unused(): Promise<never> {
   throw new Error("not used by these tests")
 }
 
-function fakeClient(): {
+function fakeClient(saved: string | null = null): {
   client: Client
   dependentReads: string[]
   changed: (delta: VaultDelta) => Promise<void>
@@ -111,7 +114,7 @@ function fakeClient(): {
       return []
     },
     async readLayout() {
-      return null
+      return saved
     },
     async writeLayout() {},
     async trashed() {
@@ -203,10 +206,25 @@ function picks(): () => Promise<{ kind: "folder"; path: string }> {
   return async () => ({ kind: "folder", path: "/home/me/Notes" })
 }
 
-function panels(): HTMLElement[] {
-  return screen
-    .getAllByRole("region", { name: /Panel \d+/ })
-    .filter((element) => element.tagName === "SECTION")
+/**
+ * Work, Ideas and Plan in a panel each. Building this by clicking took most
+ * of the test's time, which then ran out on a busy machine.
+ */
+function threePanels(): string {
+  let state = initialLayout(TOOLS)
+  for (const name of ["Work", "Ideas", "Plan"]) {
+    if (name !== "Work") state = layout(state, { type: "splitPanel" })
+    const note = { path: `${name}.typ`, name, text: "" }
+    state = layout(state, { type: "openNote", note })
+  }
+  return serializeLayout(state)
+}
+
+/** Clicks, and waits for all that the click starts, however long it takes. */
+async function click(element: Element) {
+  await act(async () => {
+    fireEvent.click(element)
+  })
 }
 
 function compileCount(engine: { compiles: NoteInput[] }, path: string): number {
@@ -215,9 +233,8 @@ function compileCount(engine: { compiles: NoteInput[] }, path: string): number {
 
 describe("refreshing dependents after a save", () => {
   it("invalidates the saved note and recompiles its open dependent only", async () => {
-    const { client, dependentReads } = fakeClient()
+    const { client, dependentReads } = fakeClient(threePanels())
     const engine = fakeEngine()
-    const user = userEvent.setup()
     render(
       <App
         initialTheme="light"
@@ -227,18 +244,7 @@ describe("refreshing dependents after a save", () => {
       />,
     )
 
-    await user.click(screen.getByRole("button", { name: "Open folder…" }))
-    expect(await screen.findByRole("heading", { name: "Notes" })).toBeTruthy()
-    await user.click(screen.getByRole("button", { name: "Work" }))
-    await user.click(
-      within(panels()[0]).getByRole("button", { name: "Split panel" }),
-    )
-    await user.click(screen.getByRole("button", { name: "Ideas" }))
-    await user.click(
-      within(panels()[1]).getByRole("button", { name: "Split panel" }),
-    )
-    await user.click(screen.getByRole("button", { name: "Plan" }))
-
+    await click(screen.getByText("Open folder…"))
     await waitFor(() => {
       expect(compileCount(engine, "Work.typ")).toBeGreaterThan(0)
       expect(compileCount(engine, "Ideas.typ")).toBeGreaterThan(0)
@@ -247,7 +253,8 @@ describe("refreshing dependents after a save", () => {
     const workBefore = compileCount(engine, "Work.typ")
     const ideasBefore = compileCount(engine, "Ideas.typ")
 
-    await user.type(screen.getByRole("textbox", { name: "Plan source" }), "!")
+    const plan = EditorView.findFromDOM(screen.getByLabelText("Plan source"))
+    act(() => plan?.dispatch({ changes: { from: 0, insert: "!" } }))
     expect(await screen.findByText("Saved")).toBeTruthy()
 
     await waitFor(() => {
@@ -261,7 +268,6 @@ describe("refreshing dependents after a save", () => {
   it("refreshes an open dependent when an image changes outside Rocky", async () => {
     const { client, dependentReads, changed } = fakeClient()
     const engine = fakeEngine()
-    const user = userEvent.setup()
     render(
       <App
         initialTheme="light"
@@ -271,9 +277,8 @@ describe("refreshing dependents after a save", () => {
       />,
     )
 
-    await user.click(screen.getByRole("button", { name: "Open folder…" }))
-    expect(await screen.findByRole("heading", { name: "Notes" })).toBeTruthy()
-    await user.click(screen.getByRole("button", { name: "Work" }))
+    await click(screen.getByText("Open folder…"))
+    await click(await screen.findByRole("button", { name: "Work" }))
     await waitFor(() =>
       expect(compileCount(engine, "Work.typ")).toBeGreaterThan(0),
     )
@@ -290,7 +295,6 @@ describe("refreshing dependents after a save", () => {
   it("renders the open notes once when a great many files change", async () => {
     const { client, dependentReads, changed } = fakeClient()
     const engine = fakeEngine()
-    const user = userEvent.setup()
     render(
       <App
         initialTheme="light"
@@ -299,9 +303,8 @@ describe("refreshing dependents after a save", () => {
         pickVault={picks()}
       />,
     )
-    await user.click(screen.getByRole("button", { name: "Open folder…" }))
-    expect(await screen.findByRole("heading", { name: "Notes" })).toBeTruthy()
-    await user.click(screen.getByRole("button", { name: "Work" }))
+    await click(screen.getByText("Open folder…"))
+    await click(await screen.findByRole("button", { name: "Work" }))
     await waitFor(() =>
       expect(compileCount(engine, "Work.typ")).toBeGreaterThan(0),
     )

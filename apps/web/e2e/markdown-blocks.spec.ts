@@ -1,3 +1,6 @@
+import { createServer } from "node:http"
+import type { AddressInfo } from "node:net"
+
 import type { Locator, Page } from "@playwright/test"
 
 import {
@@ -415,11 +418,14 @@ test("a Mermaid block is its diagram, and code with the cursor in it or when it 
 test("a hostile Mermaid diagram runs no script and reaches no network", async ({
   page,
 }) => {
-  const asked: string[] = []
-  page.on("request", (request) => {
-    if (request.url().includes("example.com")) asked.push(request.url())
+  // A real server: a browser also reports the requests that it refuses.
+  const asked: (string | undefined)[] = []
+  const server = createServer((request, response) => {
+    asked.push(request.url)
+    response.end()
   })
-  await page.route("https://example.com/**", (route) => route.abort())
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done))
+  const web = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   // Script that ran in the diagram's frame could still say so to the page.
   await page.addInitScript(() => {
     window.addEventListener("message", ({ data }) => {
@@ -428,9 +434,9 @@ test("a hostile Mermaid diagram runs no script and reaches no network", async ({
   })
   const run = "top.postMessage('hacked','*')"
   const diagrams = [
-    `%%{init: {"securityLevel": "loose", "htmlLabels": true, "themeCSS": "* { background: url(https://example.com/css) }"}}%%\nflowchart LR\n  A["<img src=x onerror=${run}><script>${run}</script>"] --> B[Two]\n  click B "javascript:${run}"\n  style A fill:url(https://example.com/fill)`,
-    'flowchart LR\n  C@{ img: "https://example.com/image.png", label: "Three" }',
-    `sequenceDiagram\n  A->>B: <svg onload=${run}><iframe src="https://example.com/frame"></iframe>`,
+    `%%{init: {"securityLevel": "loose", "htmlLabels": true, "themeCSS": "* { background: url(${web}/css) }"}}%%\nflowchart LR\n  A["<img src=x onerror=${run}><script>${run}</script>"] --> B[Two]\n  click B "javascript:${run}"\n  style A fill:url(${web}/fill)`,
+    `flowchart LR\n  C@{ img: "${web}/image.png", label: "Three" }`,
+    `sequenceDiagram\n  A->>B: <svg onload=${run}><iframe src="${web}/frame"></iframe>`,
   ]
   const source = diagrams
     .map((diagram) => `\`\`\`mermaid\n${diagram}\n\`\`\`\n`)
@@ -447,6 +453,10 @@ test("a hostile Mermaid diagram runs no script and reaches no network", async ({
   ).toBeVisible()
   await page.waitForTimeout(500)
   expect(asked).toEqual([])
+  // The page itself does reach it, so silence means something.
+  await page.evaluate((url) => fetch(url, { mode: "no-cors" }), `${web}/page`)
+  expect(asked).toEqual(["/page"])
+  server.close()
   await expect(page.locator("html")).not.toHaveAttribute("data-hacked")
   await expect(page.locator("body > iframe")).toHaveAttribute(
     "sandbox",

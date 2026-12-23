@@ -90,17 +90,11 @@ export const codeProvider: ConstructProvider = {
     const first = doc.lineAt(from)
     const fence = FENCE.exec(first.text.slice(from - first.from))
     if (!fence) return null
-    if (
-      !revealed &&
-      node.value.trim() &&
-      isDiagram(languageOf(fence[2] ?? ""))
-    ) {
-      const lead = first.text.slice(0, from - first.from)
+    // In its line, as display maths is, so that it stays in its callout.
+    if (!revealed && node.value.trim() && isDiagram(node))
       return Decoration.replace({
         widget: new DiagramWidget(node.value),
-        block: true,
-      }).range(/^[\s>]*$/.test(lead) ? first.from : from, to)
-    }
+      }).range(from, to)
     const openTo = from + fence[0].length
     const out: Range<Decoration>[] = []
     const head = (language: string) =>

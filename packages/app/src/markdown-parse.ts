@@ -11,13 +11,12 @@ import remarkParse from "remark-parse"
 import { type Processor, unified } from "unified"
 
 import { longHighlights, placeInHighlight } from "./markdown-highlights.ts"
+import { displayMaths, readingMathsOf } from "./markdown-maths.ts"
 
-function useLongHighlights(this: Processor) {
+/** Adds what Rocky reads itself to the library's syntax. */
+function useSyntax(this: Processor, syntax: object) {
   const data = this.data() as { micromarkExtensions?: unknown[] }
-  data.micromarkExtensions = [
-    ...(data.micromarkExtensions ?? []),
-    longHighlights,
-  ]
+  data.micromarkExtensions = [...(data.micromarkExtensions ?? []), syntax]
 }
 
 const processor = unified()
@@ -25,8 +24,13 @@ const processor = unified()
   .use(remarkGfm)
   .use(remarkMath)
   .use(remarkObsidianMd)
-  .use(useLongHighlights)
+  .use(useSyntax, { ...displayMaths, ...longHighlights })
   .freeze()
+
+function parse(text: string) {
+  readingMathsOf(text)
+  return processor.parse(text)
+}
 
 /** Everything a backslash takes the meaning from. */
 const ESCAPE = /\\[!-/:-@[-`{-~]/g
@@ -36,7 +40,7 @@ type TableRow = Table["children"][number]
 
 /** Parses one table's source, for a cell edited since the note's last parse. */
 export function parseTableRow(source: string): TableRow | undefined {
-  const [table] = processor.parse(source).children
+  const [table] = parse(source).children
   return table?.type === "table" ? table.children[0] : undefined
 }
 
@@ -259,7 +263,7 @@ function parseConstructs(text: string): Construct[] {
     for (const child of node.children ?? []) walk(child, inside)
   }
   try {
-    for (const node of processor.parse(body).children) walk(node, asWritten)
+    for (const node of parse(body).children) walk(node, asWritten)
   } catch {
     return []
   }

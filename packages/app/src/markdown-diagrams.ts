@@ -1,5 +1,7 @@
 import { type EditorView, WidgetType } from "@codemirror/view"
 
+import type { Construct } from "codemirror-obsidian-md/editor"
+
 import { framePictures } from "./frame-pictures.ts"
 
 // Mermaid diagrams in a Markdown note's live preview. Mermaid is large and
@@ -77,8 +79,8 @@ const diagramPicture = framePictures(async () => ({
   "page.js": PAGE_SCRIPT,
 }))
 
-export const isDiagram = (language: string) =>
-  language.toLowerCase() === "mermaid"
+export const isDiagram = (node: Construct["node"]) =>
+  node.type === "code" && node.lang?.toLowerCase() === "mermaid"
 
 /** A diagram, or its source until it is drawn and when it cannot be. */
 export class DiagramWidget extends WidgetType {
@@ -95,9 +97,9 @@ export class DiagramWidget extends WidgetType {
 
   toDOM(view: EditorView) {
     const doc = view.dom.ownerDocument
-    const box = doc.createElement("div")
+    const box = doc.createElement("span")
     box.className = "rocky-diagram"
-    const code = doc.createElement("div")
+    const code = doc.createElement("span")
     code.className = "rocky-diagram-source"
     code.textContent = this.source
     box.append(code)
@@ -118,7 +120,7 @@ export class DiagramWidget extends WidgetType {
         view.requestMeasure()
       },
       (cause: unknown) => {
-        const reason = doc.createElement("div")
+        const reason = doc.createElement("span")
         reason.className = "rocky-diagram-error"
         const [first] = (
           cause instanceof Error ? cause.message : String(cause)

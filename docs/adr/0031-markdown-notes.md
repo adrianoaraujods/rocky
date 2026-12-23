@@ -10,6 +10,8 @@ Markdown notes (`.md`) are the second note document type (ADR-0027), shipped as 
 
 CommonMark plus GitHub's additions (tables, task lists, strikethrough, autolinks), `$…$` maths, and the Obsidian syntax that `remark-obsidian-md` parses: wikilinks, `![[…]]` embeds, callouts, highlights, `%%comments%%` and `^block` ids.
 
+`$$…$$` is display maths wherever the two are, as in Obsidian: alone on their lines, beside the formula, or in the middle of a line. A `$$` that nothing closes is text, so it never takes the rest of the note. Blank lines are allowed only in a formula whose opening `$$` is alone on its line, and only before lines that could be maths: the opening `$$` of a formula being typed would otherwise pair with the next one's.
+
 ## Properties
 
 YAML frontmatter between `---` lines, starting on the very first line, with ADR-0020's schema and reserved keys (`title`, `aliases`, `parents`, `cssclasses`, `tags`). The panel's edits keep the rest of the YAML as ADR-0020 says. Tags come only from `tags:`. Inline `#tags` in the body are text.
@@ -29,6 +31,8 @@ Live preview shows frontmatter only in the properties panel: its text is hidden,
 ## Editing and preview
 
 The editor is `codemirror-obsidian-md`, parsing with remark (`remark-parse`, `remark-gfm`, `remark-math`, `remark-obsidian-md`). Its live preview is Obsidian's inline style, built from CodeMirror decorations; it doesn't use the frame model of Typst notes. Rocky depends on the published npm packages, pinned exactly. When Rocky needs something they lack, an issue is opened in the obsidian-md repository and the change lands there first.
+
+The editor's document breaks lines at `\n` only, and Rocky remembers each line ending of the file (`packages/editor/src/line-endings.ts`, used for every text file, Typst notes too). Saving writes them back: an untouched line keeps its own, also in a file that mixes them, and a new line gets what most of the file uses. A place in the file (a heading the vault core found) and one in the document differ when lines end with `\r\n`; `toDocPosition` and `toFileOffset` convert them.
 
 ## Defaults
 

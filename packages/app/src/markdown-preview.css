@@ -96,6 +96,16 @@
   font-size: 0.875em;
 }
 
+.rocky-diagram,
+.rocky-diagram > span {
+  display: block;
+}
+
+/* CodeMirror's inline images around it would each take a line. */
+.cm-line:has(> .rocky-diagram) > .cm-widgetBuffer {
+  display: none;
+}
+
 .rocky-diagram-source {
   white-space: pre-wrap;
 }
@@ -106,7 +116,7 @@
 }
 
 /* Drawn, it is a figure and not code. */
-.rocky-code:has(> .rocky-diagram[data-drawn]) {
+.rocky-code:has(.rocky-diagram[data-drawn]) {
   border-color: transparent;
   background: none;
 }
@@ -256,6 +266,12 @@
 .rocky-display-math {
   display: block;
   overflow-x: auto;
+}
+
+/* CodeMirror's inline images around the formula, a block, each take a line. */
+.cm-widgetBuffer:has(+ .rocky-display-math),
+.rocky-display-math + .cm-widgetBuffer {
+  display: none;
 }
 
 .rocky-embedded-text {

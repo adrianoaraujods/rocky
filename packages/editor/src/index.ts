@@ -20,6 +20,14 @@ export {
 export { hostDiagnosticsEffect } from "./diagnostics.ts"
 export { guardHiddenHeader, type HiddenHeader } from "./hidden-header.ts"
 export {
+  documentText,
+  fileText,
+  lineEndings,
+  resetLineEndings,
+  toDocPosition,
+  toFileOffset,
+} from "./line-endings.ts"
+export {
   type LinkPickerHost,
   type LinkPickerController,
   type LinkPickerRequest,
