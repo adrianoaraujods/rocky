@@ -224,6 +224,12 @@
   overflow-x: auto;
 }
 
+/* CodeMirror's inline images around the formula, a block, each take a line. */
+.cm-widgetBuffer:has(+ .rocky-display-math),
+.rocky-display-math + .cm-widgetBuffer {
+  display: none;
+}
+
 .rocky-embedded-text {
   display: block;
   padding: 0.35em 0.5em;

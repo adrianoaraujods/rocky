@@ -23,13 +23,13 @@ import {
   type NoteParser,
   obsidianMd,
 } from "codemirror-obsidian-md/editor"
-import { render as renderMath } from "katex"
 import { parseWikiLink } from "remark-obsidian-md/syntax"
 
 import { imageMimeType } from "./image-tab.tsx"
 import { markdownBoxes } from "./markdown-boxes.ts"
 import { markdownQuotes, quoteProvider } from "./markdown-callouts.ts"
 import { codeProvider, markdownCode, ruleProvider } from "./markdown-code.ts"
+import { MathWidget, mathsProvider } from "./markdown-maths.ts"
 import { parseMarkdownPreview, parseTableRow } from "./markdown-parse.ts"
 import { markdownTables, type TableMenuRequest } from "./markdown-table.ts"
 import { readVaultText } from "./vault-text.ts"
@@ -56,50 +56,6 @@ const previewFocus = StateField.define({
     )
   },
 })
-
-class MathWidget extends WidgetType {
-  readonly value: string
-  readonly display: boolean
-
-  constructor(value: string, display: boolean) {
-    super()
-    this.value = value
-    this.display = display
-  }
-
-  eq(other: MathWidget) {
-    return this.value === other.value && this.display === other.display
-  }
-
-  toDOM(view: EditorView) {
-    const element = view.dom.ownerDocument.createElement("span")
-    if (this.display) element.className = "rocky-display-math"
-    renderMath(this.value, element, {
-      displayMode: this.display,
-      throwOnError: false,
-      trust: false,
-      maxExpand: 1000,
-      maxSize: 20,
-    })
-    return element
-  }
-
-  ignoreEvent() {
-    return false
-  }
-}
-
-const maths: ConstructProvider = {
-  name: "rocky-maths",
-  types: ["math", "inlineMath"],
-  decorate({ from, to, node }, { revealed }) {
-    if (revealed || (node.type !== "math" && node.type !== "inlineMath")) return
-    return Decoration.replace({
-      widget: new MathWidget(node.value, node.type === "math"),
-      block: node.type === "math",
-    }).range(from, to)
-  },
-}
 
 function markdownTarget(url: string): string {
   try {
@@ -428,7 +384,7 @@ function textPreview(
       (provider) => !provider.types.includes("wikiLink"),
     ),
     vaultLinks(host, ancestry),
-    maths,
+    mathsProvider,
   ]
   return [
     EditorView.editorAttributes.of({

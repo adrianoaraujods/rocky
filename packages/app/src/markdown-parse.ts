@@ -10,19 +10,27 @@ import { remarkObsidianMd } from "remark-obsidian-md/syntax"
 import remarkParse from "remark-parse"
 import { unified } from "unified"
 
+import { displayMaths, readingMathsOf } from "./markdown-maths.ts"
+
 const processor = unified()
   .use(remarkParse)
   .use(remarkGfm)
   .use(remarkMath)
+  .use(displayMaths)
   .use(remarkObsidianMd)
   .freeze()
+
+function parse(text: string) {
+  readingMathsOf(text)
+  return processor.parse(text)
+}
 
 type Table = Extract<Construct["node"], { type: "table" }>
 type TableRow = Table["children"][number]
 
 /** Parses one table's source, for a cell edited since the note's last parse. */
 export function parseTableRow(source: string): TableRow | undefined {
-  const [table] = processor.parse(source).children
+  const [table] = parse(source).children
   return table?.type === "table" ? table.children[0] : undefined
 }
 
@@ -119,7 +127,7 @@ function parseConstructs(text: string): Construct[] {
     for (const child of node.children ?? []) walk(child)
   }
   try {
-    for (const node of processor.parse(text.slice(offset)).children) walk(node)
+    for (const node of parse(text.slice(offset)).children) walk(node)
   } catch {
     return []
   }

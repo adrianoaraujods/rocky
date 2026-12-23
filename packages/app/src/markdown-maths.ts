@@ -1,0 +1,247 @@
+import { Decoration, type EditorView, WidgetType } from "@codemirror/view"
+import type { ConstructProvider } from "codemirror-obsidian-md/editor"
+import { render as renderMath } from "katex"
+import type { Data } from "unified"
+
+// Maths in a Markdown note. Obsidian takes `$$…$$` as display maths wherever
+// the two are; remark-math wants each alone on its line, and without the
+// second takes the whole rest of the note.
+
+type Syntax = NonNullable<Data["micromarkExtensions"]>[number]
+type Constructs = Exclude<
+  NonNullable<Syntax["flow"]>[string],
+  readonly unknown[] | undefined
+>
+type Tokenizer = Constructs["tokenize"]
+type State = ReturnType<Tokenizer>
+type Code = Parameters<State>[0]
+
+type Token = Parameters<Parameters<Tokenizer>[0]["enter"]>[0]
+
+/** The tokens of `mdast-util-math`, which makes the nodes. */
+const FLOW = "mathFlow" as Token
+const FENCE = "mathFlowFence" as Token
+const SEQUENCE = "mathFlowFenceSequence" as Token
+const VALUE = "mathFlowValue" as Token
+
+const DOLLAR = 36
+const isLineEnd = (code: Code) => code !== null && code < -2
+
+/** Lines that are the note's own, not a formula's. */
+const NOTE_BLOCK =
+  /^\s*(?:#{1,6}\s|>|`{3}|~{3}|!?\[\[|[-*+]\s\[[ xX]\]\s|(?:-{3,}|\*{3,})\s*$)/
+const TEX = /[\\{}^_=&]/
+const WORDS = /\p{L}{2,}\s+\p{L}{2,}\s+\p{L}{2,}/u
+
+/**
+ * Where the `$$` that closes the one at `at` starts, when it has one. Blank
+ * lines can only be in a formula whose `$$` is alone on its line, and only
+ * while what follows them could be one: a `$$` just typed would otherwise pair
+ * with the next formula's, and take all the text between them.
+ */
+function closingOf(text: string, at: number): number | undefined {
+  const size = /^\$+/.exec(text.slice(at))?.[0].length ?? 0
+  if (size < 2) return undefined
+  const lineStart = text.lastIndexOf("\n", at - 1) + 1
+  const quotes = text.slice(lineStart, at).split(">").length - 1
+  const quoted = new RegExp(`^(?:[ \\t]*>){${quotes}}`)
+  let from = at + size
+  let end = text.indexOf("\n", from)
+  const alone = !text.slice(from, end < 0 ? undefined : end).trim()
+  let blank = false
+  for (let first = true; ; first = false) {
+    if (end < 0) end = text.length
+    let line = text.slice(from, end)
+    if (!first) {
+      const prefix = quoted.exec(line)?.[0].length
+      if (prefix === undefined) return undefined
+      from += prefix
+      line = line.slice(prefix)
+      if (!line.trim()) {
+        if (!alone) return undefined
+        blank = true
+      } else if (
+        blank &&
+        (NOTE_BLOCK.test(line) || (!TEX.test(line) && WORDS.test(line)))
+      )
+        return undefined
+    }
+    for (const { 0: found, index } of line.matchAll(/\\.|\$+/g)) {
+      if (found.startsWith("\\") || found.length < size) continue
+      return line.slice(index + found.length).trim() ? undefined : from + index
+    }
+    if (end === text.length) return undefined
+    from = end + 1
+    end = text.indexOf("\n", from)
+  }
+}
+
+/** The text being parsed: a tokenizer cannot look ahead over several lines. */
+let source = ""
+
+/** Says which text the parser with `displayMaths` is about to read. */
+export function readingMathsOf(text: string) {
+  // The parser does not count the mark.
+  source = text.startsWith("\uFEFF") ? text.slice(1) : text
+}
+
+const lineBreak: Constructs = {
+  partial: true,
+  tokenize(effects, ok, nok) {
+    return (code) => {
+      effects.enter("lineEnding")
+      effects.consume(code)
+      effects.exit("lineEnding")
+      return (next) =>
+        next === null || this.parser.lazy[this.now().line]
+          ? nok(next)
+          : ok(next)
+    }
+  },
+}
+
+const displayMathsFlow: Constructs = {
+  name: "displayMaths",
+  // Lines like `- x` stay in the formula.
+  concrete: true,
+  tokenize(effects, ok, nok) {
+    const tail = this.events.at(-1)
+    const indent =
+      tail?.[1].type === "linePrefix"
+        ? tail[2].sliceSerialize(tail[1], true).length
+        : 0
+    let closing = 0
+    // A tab is several codes at one place.
+    const closes = (code: Code) =>
+      code === DOLLAR && this.now().offset === closing
+
+    const start: State = (code) => {
+      const found = closingOf(source, this.now().offset)
+      if (found === undefined) return nok(code)
+      closing = found
+      effects.enter(FLOW)
+      effects.enter(FENCE)
+      effects.enter(SEQUENCE)
+      return opening(code)
+    }
+    const opening: State = (code) => {
+      if (code === DOLLAR) {
+        effects.consume(code)
+        return opening
+      }
+      effects.exit(SEQUENCE)
+      effects.exit(FENCE)
+      return this.interrupt ? ok(code) : content(code)
+    }
+    const content: State = (code) => {
+      if (closes(code)) return closingFence(code)
+      // Its quote or list ended first.
+      if (code === null) return nok(code)
+      if (isLineEnd(code))
+        return effects.attempt(lineBreak, lineStart(indent), nok)(code)
+      effects.enter(VALUE)
+      return value(code)
+    }
+    const value: State = (code) => {
+      if (code === null || isLineEnd(code) || closes(code)) {
+        effects.exit(VALUE)
+        return content(code)
+      }
+      effects.consume(code)
+      return value
+    }
+    /** Leaves out as much indentation as the opening `$$` has. */
+    const lineStart =
+      (left: number): State =>
+      (code) => {
+        if (left === 0 || (code !== -2 && code !== -1 && code !== 32))
+          return content(code)
+        effects.enter("linePrefix")
+        effects.consume(code)
+        effects.exit("linePrefix")
+        return lineStart(left - 1)
+      }
+    const closingFence: State = (code) => {
+      effects.enter(FENCE)
+      effects.enter(SEQUENCE)
+      return closingSequence(code)
+    }
+    const closingSequence: State = (code) => {
+      if (code === DOLLAR) {
+        effects.consume(code)
+        return closingSequence
+      }
+      effects.exit(SEQUENCE)
+      return trailing(code)
+    }
+    const trailing: State = (code) => {
+      if (code !== null && !isLineEnd(code)) {
+        effects.enter("whitespace")
+        effects.consume(code)
+        effects.exit("whitespace")
+        return trailing
+      }
+      effects.exit(FENCE)
+      effects.exit(FLOW)
+      return ok(code)
+    }
+    return start
+  },
+}
+
+/** Reads display maths as Obsidian does. Goes after `remark-math`. */
+export function displayMaths(this: { data(): Data }) {
+  const data = this.data()
+  data.micromarkExtensions ??= []
+  data.micromarkExtensions.push({
+    disable: { null: ["mathFlow"] },
+    flow: { [DOLLAR]: displayMathsFlow },
+  })
+}
+
+export class MathWidget extends WidgetType {
+  readonly value: string
+  readonly display: boolean
+
+  constructor(value: string, display: boolean) {
+    super()
+    this.value = value
+    this.display = display
+  }
+
+  eq(other: MathWidget) {
+    return this.value === other.value && this.display === other.display
+  }
+
+  toDOM(view: EditorView) {
+    const element = view.dom.ownerDocument.createElement("span")
+    if (this.display) element.className = "rocky-display-math"
+    renderMath(this.value, element, {
+      displayMode: this.display,
+      throwOnError: false,
+      trust: false,
+      maxExpand: 1000,
+      maxSize: 20,
+    })
+    return element
+  }
+
+  ignoreEvent() {
+    return false
+  }
+}
+
+export const mathsProvider: ConstructProvider = {
+  name: "rocky-maths",
+  types: ["math", "inlineMath"],
+  decorate({ from, to, node }, { state, revealed }) {
+    if (revealed || (node.type !== "math" && node.type !== "inlineMath")) return
+    // In the middle of a line `$$` is display maths too. It stays in its line:
+    // a block of its own would be outside the callout, and passed over by the
+    // arrow keys.
+    const display = state.sliceDoc(from, from + 2) === "$$"
+    return Decoration.replace({
+      widget: new MathWidget(node.value, display),
+    }).range(from, to)
+  },
+}
