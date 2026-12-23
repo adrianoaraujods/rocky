@@ -3,6 +3,7 @@
  * shows, and that the caret and typed edits stay out of what it does not.
  */
 import {
+  copyLineUp,
   cursorCharLeft,
   cursorDocStart,
   deleteCharBackward,
@@ -18,6 +19,7 @@ import type { MarkdownPreviewHost } from "./markdown-preview.ts"
 import { obsidianMd } from "codemirror-obsidian-md/editor"
 import { afterEach, describe, expect, it } from "vitest"
 
+import { external } from "./code-tab.tsx"
 import {
   frontmatterPanel,
   hideFrontmatter,
@@ -141,6 +143,8 @@ describe("frontmatter in live preview", () => {
       expect(shown()).toBe("xy")
       undo(view)
       expect(text()).toBe(doc)
+      copyLineUp(view)
+      expect(text()).toBe(doc)
       insertNewlineAndIndent(view)
       expect(text()).toBe(`${doc}${eol}\n`)
     },
@@ -179,9 +183,14 @@ describe("frontmatter in live preview", () => {
   })
 
   it("follows a change from outside, with the caret in the body", async () => {
-    const { view, shown } = editor("Old\n")
+    const { view, shown } = editor("---\ntitle: [\n---\n")
+    setFrontmatterInPanel(view, false)
     await focus(view)
-    view.dispatch({ changes: { from: 0, to: 4, insert: NOTE } })
+    view.dispatch({
+      changes: { from: 0, to: view.state.doc.length, insert: NOTE },
+      annotations: external.of(true),
+    })
+    setFrontmatterInPanel(view, true)
     expect(shown()).not.toContain("title")
     expect(view.state.selection.main.head).toBeGreaterThanOrEqual(HEADER.length)
   })
@@ -203,8 +212,14 @@ describe("frontmatter in live preview", () => {
 })
 
 describe("panelShows", () => {
-  const read = { properties: [], title: null, header: null, error: null }
+  const read = {
+    properties: [],
+    title: null,
+    header: { from: 0, to: 9 },
+    error: null,
+  }
   it("is false for what only the text holds", () => {
+    expect(panelShows({ ...read, header: null }, "Body")).toBe(true)
     expect(panelShows(read, "---\n---\nBody")).toBe(true)
     expect(panelShows(read, "---\r\n\r\n...\r\n")).toBe(true)
     expect(panelShows(read, "---\n# a comment\n---\nBody")).toBe(false)

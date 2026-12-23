@@ -11,9 +11,11 @@ import {
   StateEffect,
   StateField,
   type Text,
-  Transaction,
+  type Transaction,
 } from "@codemirror/state"
 import { Decoration, EditorView } from "@codemirror/view"
+
+import { external } from "./code-tab.tsx"
 
 /** The end of the frontmatter's closing line, as `rocky-core` finds it. */
 function frontmatterEnd(doc: Text): number | null {
@@ -31,7 +33,7 @@ const EMPTY = /^---\s*\n\s*(?:---|\.\.\.)\s*(?:\n|$)/
 /** Whether the panel shows all that the frontmatter of `text` holds. */
 export function panelShows(read: NoteProperties, text: string): boolean {
   if (read.properties.length > 0) return true
-  return read.error === null && EMPTY.test(text)
+  return read.error === null && (read.header === null || EMPTY.test(text))
 }
 
 const setInPanel = StateEffect.define<boolean>()
@@ -47,39 +49,44 @@ export const frontmatterPanel: Extension = inPanelField
 
 export function setFrontmatterInPanel(view: EditorView, inPanel: boolean) {
   if (view.state.field(inPanelField, false) === inPanel) return
-  const effects: StateEffect<unknown>[] = [setInPanel.of(inPanel)]
-  if (!view.hasFocus) effects.push(caretGone.of(null))
-  view.dispatch({ effects })
+  view.dispatch({ effects: setInPanel.of(inPanel) })
 }
 
-/** Nobody is writing at the caret, wherever it is. */
-const caretGone = StateEffect.define<null>()
+/** The editor lost focus, so nobody is writing at the caret. */
+const blurred = StateEffect.define<null>()
 
-type Frontmatter = { end: number | null; hidden: boolean }
+type Frontmatter = {
+  end: number | null
+  hidden: boolean
+  /** The text was last changed here, and the editor has kept focus since. */
+  writing: boolean
+}
 
 const frontmatterField = StateField.define<Frontmatter>({
   create(state) {
     const end = frontmatterEnd(state.doc)
-    return { end, hidden: end !== null && state.field(inPanelField) }
+    const hidden = end !== null && state.field(inPanelField)
+    return { end, hidden, writing: false }
   },
   update(value, transaction) {
     const { state, docChanged } = transaction
     const end = docChanged ? frontmatterEnd(state.doc) : value.end
-    let hidden = end !== null && state.field(inPanelField)
+    const writing = docChanged
+      ? !transaction.annotation(external)
+      : value.writing && !transaction.effects.some((e) => e.is(blurred))
     // Frontmatter being written or fixed stays until the caret leaves it,
     // instead of vanishing under it the moment it can be read.
-    if (hidden && end !== null && !value.hidden) {
-      const replaced =
-        docChanged &&
-        transaction.annotation(Transaction.userEvent) === undefined
-      hidden =
-        replaced ||
-        transaction.effects.some((effect) => effect.is(caretGone)) ||
-        state.selection.ranges.every((range) => range.from > end)
-    }
-    return end === value.end && hidden === value.hidden
+    const hidden =
+      end !== null &&
+      state.field(inPanelField) &&
+      (value.hidden ||
+        !writing ||
+        state.selection.ranges.every((range) => range.from > end))
+    return end === value.end &&
+      hidden === value.hidden &&
+      writing === value.writing
       ? value
-      : { end, hidden }
+      : { end, hidden, writing }
   },
   provide: (field) =>
     EditorView.decorations.compute([field, "doc"], (state) => {
@@ -118,17 +125,26 @@ function selectionInBody(state: EditorState): EditorSelection | null {
 /** True for an edit made in the text, not by the panel or from outside. */
 function isTyped(transaction: Transaction): boolean {
   return (
-    (transaction.isUserEvent("input") &&
-      !transaction.isUserEvent("input.properties")) ||
-    transaction.isUserEvent("delete") ||
-    transaction.isUserEvent("move")
+    !transaction.changes.empty &&
+    !transaction.annotation(external) &&
+    !transaction.isUserEvent("input.properties")
   )
+}
+
+/** True when nothing follows the hidden frontmatter, not even a line break. */
+function endsWithFrontmatter(state: EditorState): boolean {
+  const { end, hidden } = state.field(frontmatterField, false) ?? {}
+  return hidden === true && end === state.doc.length
 }
 
 /** Backspace at the start of the body, for one, must not join it to `---`. */
 const keepFrontmatter = EditorState.changeFilter.of((transaction) => {
-  const start = bodyStart(transaction.startState)
+  const { startState } = transaction
+  const start = bodyStart(startState)
   if (start === 0 || !isTyped(transaction)) return true
+  // The caret's line is the frontmatter's own until the body has one.
+  if (transaction.isUserEvent("input.copyline"))
+    return !endsWithFrontmatter(startState)
   let touched = false
   transaction.changes.iterChangedRanges((from) => {
     if (from < start) touched = true
@@ -138,19 +154,27 @@ const keepFrontmatter = EditorState.changeFilter.of((transaction) => {
   return transaction.isUserEvent("move") ? false : [0, start]
 })
 
-/** The first text after frontmatter that ends the file goes on a new line. */
+/** Completes edits at the start of the body, next to hidden frontmatter. */
 const startBody = EditorState.transactionFilter.of((transaction) => {
   const { startState } = transaction
-  const { end, hidden } = startState.field(frontmatterField, false) ?? {}
-  if (
-    !hidden ||
-    end !== startState.doc.length ||
-    transaction.changes.empty ||
-    !isTyped(transaction)
-  )
-    return transaction
-  const insert = startState.doc.line(1).text.endsWith("\r") ? "\r\n" : "\n"
-  return [{ changes: { from: end, insert } }, transaction]
+  const start = bodyStart(startState)
+  if (start === 0 || !isTyped(transaction)) return transaction
+  // The first text after frontmatter that ends the file goes on a new line.
+  if (endsWithFrontmatter(startState)) {
+    const insert = startState.doc.line(1).text.endsWith("\r") ? "\r\n" : "\n"
+    return [{ changes: { from: start, insert } }, transaction]
+  }
+  // Deleting a line takes the line break before it, which the first line of
+  // the body has to leave: it takes the one after it instead.
+  if (transaction.isUserEvent("delete.line")) {
+    let rest = -1
+    transaction.changes.iterChangedRanges((from, to) => {
+      if (from === start && to < startState.doc.length) rest = to
+    })
+    if (rest >= 0)
+      return [transaction, { changes: { from: rest, to: rest + 1 } }]
+  }
+  return transaction
 })
 
 const caretInBody = [
@@ -172,7 +196,7 @@ const caretInBody = [
 export const hideFrontmatter: Extension = [
   frontmatterField,
   EditorView.focusChangeEffect.of((_state, focusing) =>
-    focusing ? null : caretGone.of(null),
+    focusing ? null : blurred.of(null),
   ),
   keepFrontmatter,
   // Filters run last to first: the caret is placed in the final text.

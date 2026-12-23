@@ -28,6 +28,8 @@ async function openHome(page: Page, text: string) {
   }
 }
 
+const crlf = (text: string) => text.replaceAll("\n", "\r\n")
+
 const HEADER = "---\ntitle: Home page\ntags:\n  - one\n---\n"
 
 test("frontmatter shows once, and the keyboard stays in the body", async ({
@@ -75,9 +77,13 @@ test("frontmatter shows once, and the keyboard stays in the body", async ({
     .toBe(`${HEADER}A first\n\n---\n\nlast\nA first\n\n---\n\nlast\n`)
   await page.keyboard.press("Control+z")
 
-  // Deleting the body's only line leaves the line that closes the header.
+  // Deleting the body's first line leaves no blank one, and deleting its only
+  // line the line that closes the header.
   await page.keyboard.press("Control+a")
-  await page.keyboard.insertText("only")
+  await page.keyboard.insertText("one\ntwo")
+  await page.keyboard.press("Control+Home")
+  await page.keyboard.press("Control+Shift+K")
+  await expect.poll(saved).toBe(`${HEADER}two`)
   await page.keyboard.press("Control+Shift+K")
   await expect.poll(saved).toBe(HEADER)
 
@@ -88,7 +94,6 @@ test("frontmatter shows once, and the keyboard stays in the body", async ({
 test("a property edit and typing in the body leave each other alone in a CRLF note", async ({
   page,
 }) => {
-  const crlf = (text: string) => text.replaceAll("\n", "\r\n")
   const { content, panel, saved } = await openHome(
     page,
     crlf(`${HEADER}body\n`),

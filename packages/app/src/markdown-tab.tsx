@@ -143,6 +143,8 @@ export function MarkdownTab({
   )
 
   const [read, setRead] = useState<NoteProperties>()
+  // Frontmatter of only comments is left to the text: the panel would drop it.
+  const [readable, setReadable] = useState(false)
   const [writeError, setWriteError] = useState<string>()
   const latestRead = useRef(0)
   const latestWrite = useRef(0)
@@ -153,9 +155,10 @@ export function MarkdownTab({
       client.readProperties(text, true).then(
         (result) => {
           if (request !== latestRead.current) return
+          const inPanel = panelShows(result, text)
           setRead(result)
-          if (view.current)
-            setFrontmatterInPanel(view.current, panelShows(result, text))
+          setReadable(inPanel)
+          if (view.current) setFrontmatterInPanel(view.current, inPanel)
         },
         (cause: unknown) => {
           if (request !== latestRead.current) return
@@ -246,7 +249,7 @@ export function MarkdownTab({
       }
       header={
         read &&
-        (read.header || read.error || writeError) && (
+        ((read.header && readable) || read.error || writeError) && (
           <PropertiesPanel
             read={read}
             readOnly={false}
