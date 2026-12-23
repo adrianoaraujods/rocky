@@ -47,6 +47,15 @@ const grid = (table: Locator) =>
       ),
     )
 
+function median(list: number[] = []) {
+  return list.toSorted((a, b) => a - b)[Math.floor(list.length / 2)] ?? 0
+}
+
+/** A table row of nine cells. */
+function wideRow(cell: string) {
+  return `|${` ${cell} |`.repeat(9)}`
+}
+
 const PLAIN = "Before\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n\nAfter\n"
 
 test("tables show in live preview with GitHub's whole syntax, and opening the note leaves the file as it is", async ({
@@ -393,7 +402,10 @@ test("a long table is quick to open, type in and add to", async ({ page }) => {
           else document.execCommand("insertText", false, pressed)
           requestAnimationFrame(() => {
             const channel = new MessageChannel()
-            channel.port1.onmessage = () => resolve(performance.now() - start)
+            channel.port1.addEventListener("message", () =>
+              resolve(performance.now() - start),
+            )
+            channel.port1.start()
             channel.port2.postMessage(null)
           })
         }),
@@ -404,9 +416,6 @@ test("a long table is quick to open, type in and add to", async ({ page }) => {
     times.x?.push(await time("x"))
     times.Tab?.push(await time("Tab"))
   }
-  const median = (list: number[] = []) =>
-    list.toSorted((a, b) => a - b)[Math.floor(list.length / 2)] ?? 0
-  console.log("long table, ms:", median(times.x), median(times.Tab))
   // Generous for a busy machine; both take about a frame.
   expect(median(times.x)).toBeLessThan(100)
   expect(median(times.Tab)).toBeLessThan(100)
@@ -418,10 +427,9 @@ test.describe("on a phone", () => {
   test("a wide table scrolls in its own box, and a tapped cell shows the controls", async ({
     page,
   }) => {
-    const line = (cell: string) => `|${` ${cell} |`.repeat(9)}`
     const editor = await openNote(
       page,
-      `${line("Heading")}\n${line("---")}\n${line("text")}\n`,
+      `${wideRow("Heading")}\n${wideRow("---")}\n${wideRow("text")}\n`,
     )
     const sizes = await editor
       .locator(".rocky-table-scroll")

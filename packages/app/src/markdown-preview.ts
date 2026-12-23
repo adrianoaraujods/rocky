@@ -45,6 +45,8 @@ export type MarkdownPreviewHost = {
   openTableMenu?(request: TableMenuRequest): void
   /** More extensions for the editor of a table's cell. */
   cellExtensions?(): Extension
+  /** A cell's editor was made, and does not have the focus yet. */
+  onCellOpen?(editor: EditorView): void
 }
 
 const parseNote = blockIdParser()
@@ -541,6 +543,7 @@ function tables(
           obsidianMd(text, { parser: parseCell }),
           textPreview(host, ancestry, false),
         ],
+    onCellOpen: host.onCellOpen,
     openMenu: host.openTableMenu,
   })
 }

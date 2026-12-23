@@ -108,7 +108,7 @@ describe("edits of a table's source", () => {
 const NOTE = "| a | b |\n|---|---|\n| 1 | 2 |\n"
 
 function openTab(text = NOTE) {
-  let changed: (delta: VaultDelta) => void = () => {}
+  let changed: ((delta: VaultDelta) => void) | undefined
   const files = new Map([["Home.md", text]])
   render(
     <MarkdownTab
@@ -135,7 +135,7 @@ function openTab(text = NOTE) {
       onFollowLink={() => {}}
     />,
   )
-  return { files, change: (delta: VaultDelta) => act(() => changed(delta)) }
+  return { files, change: (delta: VaultDelta) => act(() => changed?.(delta)) }
 }
 
 describe("a table in a Markdown note", () => {

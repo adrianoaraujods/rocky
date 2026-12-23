@@ -89,6 +89,8 @@ export type TableHost = {
   parseRow(source: string): TableRow | undefined
   /** The live preview of the cell being written; none when read only. */
   cellPreview?: (text: string) => Extension
+  /** A cell's editor was made, and does not have the focus yet. */
+  onCellOpen?: (editor: EditorView) => void
   openMenu?: (request: TableMenuRequest) => void
 }
 
@@ -792,6 +794,7 @@ class TableView {
           if (typed) this.write(cell, target, typed)
         },
       })
+      host.onCellOpen?.(editor)
       host.release(cell.dom)
       cell.dom.replaceChildren(editor.dom)
       cell.dom.dataset.active = ""

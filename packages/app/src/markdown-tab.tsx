@@ -99,16 +99,11 @@ export function MarkdownTab({
           openWeb: (...args) =>
             actions.current.onOpenWebLink?.(...args) ?? false,
           openTableMenu: setTableMenu,
-          cellExtensions: () => {
+          cellExtensions: () => cellLinks.current.linkPicker?.extensions ?? [],
+          onCellOpen: (cell) => {
             const { linkPicker: picker, doubleBracket: brackets } =
               cellLinks.current
-            return [
-              picker?.extensions ?? [],
-              EditorView.domEventHandlers({
-                focus: (_event, cell) =>
-                  picker?.setDoubleBracket(cell, brackets ?? false),
-              }),
-            ]
+            picker?.setDoubleBracket(cell, brackets ?? false)
           },
         },
         [file.path],
