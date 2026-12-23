@@ -55,14 +55,19 @@ const pauseAfter = (sweep: number): number =>
   Math.min(Math.max(sweep * 10, 1000), 30_000)
 
 /**
- * The calls that change nothing and do not depend on what the notes say, so
- * they are answered while the notes of a vault just opened are still being
- * read.
+ * The calls that do not depend on what the notes say, so they are answered
+ * while the notes of a vault just opened are still being read.
  */
-const READS_EARLY: ReadonlySet<Method> = new Set<Method>([
+const EARLY: ReadonlySet<Method> = new Set<Method>([
   "tree",
   "readNote",
   "readFile",
+  "writeNote",
+  "writeFile",
+  "writeFileBytes",
+  "createNote",
+  "createFile",
+  "createFolder",
   "readSettings",
   "hasSettings",
   "listSnippets",
@@ -72,27 +77,24 @@ const READS_EARLY: ReadonlySet<Method> = new Set<Method>([
   "writeLayout",
   "readProperties",
   "writeProperties",
+  "exportVault",
   "recentVaults",
 ])
 
-/** The same for calls that write, which never overtake one another. */
-const WRITES_EARLY: ReadonlySet<Method> = new Set<Method>([
-  "writeNote",
-  "writeFile",
-  "writeFileBytes",
-  "createNote",
-  "createFile",
-  "createFolder",
-])
-
-/** The calls that need the notes read, and change nothing. */
-const READS_LATE: ReadonlySet<Method> = new Set<Method>([
+/**
+ * The calls that have to wait and leave the vault's files alone, so that the
+ * calls above may go ahead of them. None goes ahead of any other call that
+ * waits, such as a rename: a file read or saved after it is the one it left.
+ */
+const LEAVES_FILES: ReadonlySet<Method> = new Set<Method>([
   "resolveLink",
   "linkTarget",
   "noteHeadings",
   "listNotes",
   "search",
   "pendingText",
+  "setText",
+  "clearText",
   "backlinks",
   "usedBy",
   "dependents",
@@ -118,6 +120,8 @@ export function serveVault(port: Port, options: ServeOptions): void {
   let indexed = true
   /** Calls to answer once it has, in order. */
   let waiting: Request[] = []
+  /** Whether calls failed because the notes could not be read. */
+  let failedCalls = false
 
   const open = (): Wasm.Vault => {
     if (!vault) throw new ClientError("NoVault", "No vault is open")
@@ -150,8 +154,13 @@ export function serveVault(port: Port, options: ServeOptions): void {
       try {
         const step = await swept?.sweepStep()
         done = step?.done ?? true
-        if (step?.delta)
-          port.postMessage({ event: "vaultChanged", delta: step.delta })
+        // Whoever was told that the notes could not be read asks again.
+        const retry = done && failedCalls
+        if (retry) failedCalls = false
+        const delta =
+          step?.delta ??
+          (retry ? { added: [], removed: [], changed: [] } : undefined)
+        if (delta) port.postMessage({ event: "vaultChanged", delta })
       } catch (error) {
         // Skipped; the next sweep catches up.
         failure = error
@@ -164,8 +173,9 @@ export function serveVault(port: Port, options: ServeOptions): void {
         if (request.method === "openVault") {
           await answer(request)
           failure = undefined
-        } else if (!indexed && failure !== undefined) {
+        } else if (failure !== undefined && !EARLY.has(request.method)) {
           // Without its notes read, the vault cannot answer.
+          failedCalls = true
           await answer(request, failure)
         } else if (mustWait(request)) waiting.push(request)
         else await answer(request)
@@ -174,7 +184,7 @@ export function serveVault(port: Port, options: ServeOptions): void {
       if (!indexed && failure === undefined) return sweep(0)
       watching = false
       // Only now, so that slow sweeps never pile up in the queue.
-      sweepAfter(first ? pauseAfter(0) : pauseAfter(taken))
+      sweepAfter(pauseAfter(first && indexed ? 0 : taken))
     })
   }
 
@@ -299,10 +309,13 @@ export function serveVault(port: Port, options: ServeOptions): void {
   }
 
   const mustWait = ({ method }: Request): boolean => {
-    if (indexed || READS_EARLY.has(method)) return false
-    if (WRITES_EARLY.has(method) || method === "exportVault")
-      return waiting.some((request) => !READS_LATE.has(request.method))
-    return method !== "openVault" || waiting.length > 0
+    if (indexed) return false
+    // Those waiting are for the vault that is open now.
+    if (method === "openVault") return waiting.length > 0
+    return (
+      !EARLY.has(method) ||
+      waiting.some((request) => !LEAVES_FILES.has(request.method))
+    )
   }
 
   port.addEventListener("message", (event: MessageEvent<Request>) => {

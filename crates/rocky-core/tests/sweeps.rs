@@ -277,6 +277,7 @@ async_test! {
         vault.read_file(&path("c.png")).await.unwrap();
 
         storage.write(&path("A.typ"), b"new").await.unwrap();
+        vault.read_note(&path("A.typ")).await.unwrap();
         storage.write(&path("c.png"), b"new").await.unwrap();
         storage.write(&path("New.typ"), b"").await.unwrap();
         storage.delete(&path("d.png")).await.unwrap();

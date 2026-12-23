@@ -529,11 +529,13 @@ impl<S: Storage> Vault<S> {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Remembers that `bytes` were read of the file at `path`, when the index
-    /// has yet to look at it.
+    /// Remembers what the file at `path` was when it was first read, when the
+    /// index has yet to look at it: whoever read it then may still show it.
     fn note_read(&self, path: &VaultPath, bytes: &[u8]) {
         if !self.indexed {
-            self.early_reads().insert(path.clone(), content_hash(bytes));
+            self.early_reads()
+                .entry(path.clone())
+                .or_insert_with(|| content_hash(bytes));
         }
     }
 

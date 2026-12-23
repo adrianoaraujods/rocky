@@ -9,6 +9,7 @@ import { serveVault, type ServeOptions } from "./serve.ts"
 /** Serves a vault whose first sweep ends when the test says so. */
 function openedVault() {
   const ran: string[] = []
+  const events: unknown[] = []
   let ending: { failure?: Error } | undefined
   const run =
     (name: string) =>
@@ -32,13 +33,15 @@ function openedVault() {
     writeNote: run("writeNote"),
     rename: run("rename"),
     listNotes: run("listNotes"),
+    clearText: run("clearText"),
   }
   let receive: ((event: MessageEvent) => void) | undefined
   const waiting = new Map<number, (answer: unknown) => void>()
   const port: Port = {
     postMessage: (message) => {
-      const { id, ...answer } = message as { id: number }
-      waiting.get(id)?.(answer)
+      const { id, ...rest } = message as { id?: number }
+      if (id === undefined) events.push(rest)
+      else waiting.get(id)?.(rest)
     },
     addEventListener: (_type, listener) => {
       receive = listener
@@ -60,13 +63,15 @@ function openedVault() {
   const end = (failure?: Error) => {
     ending = { failure }
   }
-  return { call, open, ran, end }
+  return { call, open, ran, events, end }
 }
 
 it("answers what needs no index before the notes are read", async () => {
   const { call, open, ran, end } = openedVault()
   await open()
   const notes = call("listNotes")
+  // The app sends this on every opening; it leaves the files alone.
+  const cleared = call("clearText", "pdf")
 
   expect(await call("tree")).toEqual({ ok: true, value: "tree" })
   expect(await call("readNote", "A.md")).toMatchObject({ ok: true })
@@ -75,39 +80,57 @@ it("answers what needs no index before the notes are read", async () => {
 
   end()
   expect(await notes).toMatchObject({ ok: true })
-  expect(ran.at(-1)).toBe("listNotes")
+  expect(await cleared).toMatchObject({ ok: true })
+  expect(ran.slice(2)).toEqual(["listNotes", "clearText pdf"])
 })
 
-it("never lets a save overtake a rename that waits", async () => {
+it("keeps saves and reads after a rename that waits", async () => {
   const { call, open, ran, end } = openedVault()
   await open()
   const calls = [
     call("writeNote", "A.md", "a"),
     call("rename", "A.md", "B"),
     call("writeNote", "B.md", "b"),
+    call("readNote", "B.md"),
   ]
   await calls[0]
-  await call("tree")
+  // Long enough for a few steps of the sweep.
+  await new Promise((resolve) => setTimeout(resolve, 20))
   expect(ran).toEqual(["writeNote A.md a"])
 
   end()
   await Promise.all(calls)
-  expect(ran).toEqual(["writeNote A.md a", "rename A.md B", "writeNote B.md b"])
+  expect(ran).toEqual([
+    "writeNote A.md a",
+    "rename A.md B",
+    "writeNote B.md b",
+    "readNote B.md",
+  ])
 })
 
-it("fails the calls that waited when the notes cannot be read", async () => {
-  const { call, open, ran, end } = openedVault()
+it("fails only what needs the notes when they cannot be read, and tells when they are", async () => {
+  const { call, open, ran, events, end } = openedVault()
   await open()
   const notes = call("listNotes")
-  await call("tree")
+  const rename = call("rename", "A.md", "B")
+  const save = call("writeNote", "C.md", "c")
 
   end(new Error("offline"))
-  expect(await notes).toMatchObject({
-    ok: false,
-    error: { message: "offline" },
-  })
-  expect(ran).toEqual([])
-  expect(await call("tree")).toMatchObject({ ok: true })
+  const offline = { ok: false, error: { message: "offline" } }
+  expect(await notes).toMatchObject(offline)
+  expect(await rename).toMatchObject(offline)
+  expect(await save).toMatchObject({ ok: true })
+  expect(ran).toEqual(["writeNote C.md c"])
+  expect(events).toEqual([])
+
+  end()
+  expect(await call("listNotes")).toMatchObject({ ok: true })
+  expect(events).toEqual([
+    {
+      event: "vaultChanged",
+      delta: { added: [], removed: [], changed: [] },
+    },
+  ])
 })
 
 it("opens another vault after the calls that wait for the first", async () => {
@@ -116,7 +139,6 @@ it("opens another vault after the calls that wait for the first", async () => {
   const notes = call("listNotes")
   const second = open()
   const secondNotes = call("listNotes")
-  await call("tree")
 
   end()
   await notes
