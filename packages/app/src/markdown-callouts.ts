@@ -7,6 +7,7 @@ import {
   type Range,
   StateEffect,
   StateField,
+  type Transaction,
 } from "@codemirror/state"
 import {
   type Command,
@@ -38,7 +39,10 @@ type Callout = {
   icon: string
   color: string
   defaultTitle: string
-  /** `+` starts open, `-` starts folded, and one without either never folds. */
+  /**
+   * `+` starts open and `-` starts folded. One without either never folds, nor
+   * does one with only a title.
+   */
   fold: string
   /** The callout's own `>`, and where its title starts and ends. */
   from: number
@@ -63,16 +67,17 @@ function readCallout(state: EditorState, construct: Construct): Callout | null {
     match[1] ?? "",
     {},
   )
+  const last = state.doc.lineAt(construct.to)
   return {
     type,
     icon: definition.icon ?? "pencil",
     color: definition.color ?? "",
     defaultTitle,
-    fold: match[2] ?? "",
+    fold: last.from > from ? (match[2] ?? "") : "",
     from,
     titleFrom: from + match[0].length,
     titleTo,
-    to: state.doc.lineAt(construct.to).to,
+    to: last.to,
   }
 }
 
@@ -105,16 +110,19 @@ function fold(
   state: EditorState,
   callouts: readonly Callout[],
   choices: readonly Choice[],
+  edited = false,
 ): Folding {
   const opened: Choice[] = []
   const folded = callouts.filter(({ fold: mark, from, titleTo, to }) => {
-    if (!mark || to <= titleTo) return false
+    if (!mark) return false
     // Another mark in the text is a new choice.
     const chosen = choices.find((c) => c.from === from && c.mark === mark)
     if (!(chosen?.folded ?? mark === "-")) return false
     // Text the cursor gets into, from a search or by editing, is shown.
     const inside = state.selection.ranges.some(({ anchor, head }) =>
-      [anchor, head].some((at) => at > titleTo && at < to),
+      [anchor, head].some(
+        (at) => at > titleTo && (at < to || (edited && at === to)),
+      ),
     )
     if (inside) opened.push({ from, mark, folded: false })
     return !inside
@@ -151,7 +159,12 @@ const foldingField = StateField.define<Folding>({
         return from === null ? [] : [{ ...choice, from }]
       })
     choices = chosen.reduce((all, { value: one }) => choose(all, one), choices)
-    return fold(state, parsed ? calloutsOf(state) : value.callouts, choices)
+    return fold(
+      state,
+      parsed ? calloutsOf(state) : value.callouts,
+      choices,
+      docChanged,
+    )
   },
   provide: (field) => [
     EditorView.decorations.from(field, ({ decorations }) => decorations),
@@ -191,7 +204,6 @@ function foldAtCursor(folded: boolean): Command {
     const callout = folding?.callouts.findLast(
       (one) =>
         one.fold !== "" &&
-        one.to > one.titleTo &&
         one.from <= head &&
         one.to >= head &&
         folding.folded.includes(one) !== folded,
@@ -216,21 +228,41 @@ const passFolded: Command = (view) => {
   return true
 }
 
+/** The folded callouts an edit would tear or empty without showing it. */
+function unseen(transaction: Transaction, folded: readonly Callout[]) {
+  const { changes, startState } = transaction
+  const { main } = startState.selection
+  const typed = ["input", "delete", "move"].some((event) =>
+    transaction.isUserEvent(event),
+  )
+  if (!typed || transaction.isUserEvent("input.properties")) return []
+  // A line that is moved or copied leaves the rest of its callout behind.
+  const lines =
+    transaction.isUserEvent("move.line") ||
+    transaction.isUserEvent("input.copyline")
+  return folded.filter(({ from, titleTo, to }) => {
+    if (lines) return changes.touchesRange(from, to) !== false
+    // A selection that goes past the callout has it whole.
+    if (!main.empty && (main.from < from || main.to > to)) return false
+    let cut = false
+    changes.iterChangedRanges((start, end) => {
+      if (end > start && end > titleTo && start <= to) cut = true
+    })
+    return cut
+  })
+}
+
 const keepFolded = EditorState.transactionFilter.of((transaction) => {
-  const { changes, docChanged, startState } = transaction
+  const { docChanged, startState } = transaction
   const folded = foldingOf(startState)?.folded
   if (!folded || folded.length === 0) return transaction
   if (docChanged) {
-    // One press of a key does not delete text that is not seen: it shows it.
-    if (!transaction.isUserEvent("delete") || !startState.selection.main.empty)
-      return transaction
-    const cut = folded.filter(({ titleTo, to }) =>
-      changes.touchesRange(titleTo + 1, to - 1),
-    )
-    return cut.length === 0
+    // The first press of the key shows the text, and the next one changes it.
+    const shown = unseen(transaction, folded)
+    return shown.length === 0
       ? transaction
       : {
-          effects: cut.map(({ from, fold: mark }) =>
+          effects: shown.map(({ from, fold: mark }) =>
             setFolded.of({ from, mark, folded: false }),
           ),
           selection: startState.selection,
@@ -240,21 +272,20 @@ const keepFolded = EditorState.transactionFilter.of((transaction) => {
     return transaction
   // The end of a folded title's line is the end of the hidden text too.
   const { ranges, mainIndex } = transaction.selection
-  const titleAt = (at: number) => folded.find(({ to }) => to === at)?.titleTo
-  if (!ranges.some(({ empty, head }) => empty && titleAt(head) !== undefined))
+  const clamped = ranges.map((range) => {
+    const callout = folded.find(({ to }) => to === range.head)
+    if (!callout) return range
+    const { from, titleTo } = callout
+    if (range.empty) return EditorSelection.cursor(titleTo)
+    return range.anchor > from && range.anchor <= titleTo
+      ? EditorSelection.range(range.anchor, titleTo)
+      : range
+  })
+  if (clamped.every((range, index) => range === ranges[index]))
     return transaction
   return [
     transaction,
-    {
-      selection: EditorSelection.create(
-        ranges.map((range) =>
-          range.empty
-            ? EditorSelection.cursor(titleAt(range.head) ?? range.head)
-            : range,
-        ),
-        mainIndex,
-      ),
-    },
+    { selection: EditorSelection.create(clamped, mainIndex) },
   ]
 })
 
@@ -398,7 +429,7 @@ export const quoteProvider: ConstructProvider = {
           : Decoration.replace({ widget: new CalloutHead(callout.icon, name) })
         ).range(from, titleFrom),
       )
-      if (callout.fold && callout.to > titleTo)
+      if (callout.fold)
         out.push(
           Decoration.widget({
             widget: new FoldButton(folded === true),

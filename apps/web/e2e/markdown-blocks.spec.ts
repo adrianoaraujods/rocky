@@ -184,9 +184,13 @@ test("a callout's title shows its markup, and boxes nest", async ({ page }) => {
 test("the cursor stays out of a folded callout with Windows line breaks", async ({
   page,
 }) => {
-  const source = "Top\r\n\r\n> [!tip]- Shut\r\n> body\r\n\r\nEnd\r\n"
+  const source =
+    "Top\r\n\r\n> [!tip]- Shut\r\n> body\r\n\r\n> [!bug]- Alone\r\n"
   const editor = await openNote(page, source)
   const callout = editor.locator('[data-callout="tip"]')
+  await expect(
+    editor.locator('[data-callout="bug"]').getByRole("button"),
+  ).toHaveCount(0)
   const box = await callout.locator(".cm-line").boundingBox()
   if (!box) throw new Error("The callout is not shown")
 
@@ -208,4 +212,44 @@ test("the cursor stays out of a folded callout with Windows line breaks", async 
   // Enter starts a line of the body, which shows it.
   await page.keyboard.press("Enter")
   await expect(editor.getByText("body")).toBeVisible()
+})
+
+test("no single key changes the text of a folded callout", async ({ page }) => {
+  const source = "Top\n\n> [!tip]- Shut\n> body\n# End\n"
+  const editor = await openNote(page, source)
+  const body = editor.getByText("body")
+  const fold = async () => {
+    await page.keyboard.press("Control+Shift+BracketLeft")
+    await expect(body).toHaveCount(0)
+  }
+  const down = async (lines: number) => {
+    for (let i = 0; i < lines; i++) await page.keyboard.press("ArrowDown")
+  }
+  await toStart(page, editor)
+  await down(3)
+  await page.keyboard.press("Home")
+  await expect(body).toHaveCount(0)
+  await page.keyboard.press("Backspace")
+  await expect(body).toBeVisible()
+
+  for (const keys of ["Alt+ArrowDown", "Alt+ArrowUp", "Alt+Shift+ArrowDown"]) {
+    await page.keyboard.press("Control+Home")
+    await down(2)
+    await fold()
+    await page.keyboard.press(keys)
+    await expect(body, keys).toBeVisible()
+  }
+
+  // The end of the title is where a selection of its line ends.
+  await page.keyboard.press("Control+Home")
+  await down(2)
+  await fold()
+  await page.keyboard.press("Home")
+  for (let i = 0; i < 10; i++) await page.keyboard.press("ArrowRight")
+  await page.keyboard.press("Shift+End")
+  await page.keyboard.type("New")
+  await expect(body).toHaveCount(0)
+  await expect
+    .poll(() => readBrowserVault(page, "Home.md"))
+    .toBe(source.replace("Shut", "New"))
 })

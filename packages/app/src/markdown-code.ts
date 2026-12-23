@@ -12,7 +12,7 @@ import { boxProviders } from "./markdown-boxes.ts"
 // that copies the code, and the source of both shows with the cursor in the
 // block.
 
-const FENCE = /^(?:`{3,}|~{3,})[ \t]*([^\r\n]*)/
+const FENCE = /^(`{3,}|~{3,})[ \t]*([^\r\n]*)/
 
 const COPY = "M6 6h7v7H6z M10 6V3H3v7h3"
 const COPIED = "M3.5 8.5l3 3 6-7"
@@ -52,6 +52,7 @@ class CodeHead extends WidgetType {
       button.title = label
       button.innerHTML = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="${icon}"/></svg>`
     }
+    const failed = () => show("The code could not be copied", COPY)
     show("Copy code", COPY)
     let back: ReturnType<typeof setTimeout> | undefined
     // The text keeps the focus, and a phone its keyboard.
@@ -59,10 +60,11 @@ class CodeHead extends WidgetType {
     button.addEventListener("click", () => {
       clearTimeout(back)
       back = setTimeout(() => show("Copy code", COPY), 1500)
-      navigator.clipboard.writeText(this.code).then(
-        () => show("Copied", COPIED),
-        () => show("The code could not be copied", COPY),
-      )
+      // A page that is not served over HTTPS has no clipboard.
+      if (!navigator.clipboard) return failed()
+      navigator.clipboard
+        .writeText(this.code)
+        .then(() => show("Copied", COPIED), failed)
     })
     head.append(language, button)
     return head
@@ -95,10 +97,11 @@ export const codeProvider: ConstructProvider = {
         side: 1,
       }).range(openTo)
     if (revealed) out.push(rawMark.range(from, openTo), head(""))
-    else out.push(hidden.range(from, openTo), head(languageOf(fence[1] ?? "")))
+    else out.push(hidden.range(from, openTo), head(languageOf(fence[2] ?? "")))
     const last = doc.lineAt(to)
-    const close = /(?:`{3,}|~{3,})[ \t]*\r?$/.exec(last.text)
-    if (last.from > first.from && close && last.from + close.index < to)
+    // A block that is not closed ends with its own code.
+    const close = /(?<=^[\s>]*)(?:`{3,}|~{3,})[ \t]*\r?$/.exec(last.text)
+    if (last.from > first.from && close?.[0].startsWith(fence[1] ?? ""))
       out.push((revealed ? rawMark : hidden).range(last.from + close.index, to))
     return out
   },

@@ -51,6 +51,7 @@ import {
   ToolbarLocation,
   ToolbarSaveStatus,
 } from "./tab-toolbar.tsx"
+import { smallestChange } from "./text-change.ts"
 import { useAutosave } from "./use-autosave.ts"
 
 /** Marks a replacement of the text that did not come from the user. */
@@ -298,10 +299,11 @@ export function CodeTab({
         const editor = view.current
         if (!current || !editor) return
         setOpened((now) => now && { ...now, error: undefined })
-        if (editor.state.doc.toString() === text) return
+        const before = editor.state.doc.toString()
+        if (before === text) return
         discard()
         editor.dispatch({
-          changes: { from: 0, to: editor.state.doc.length, insert: text },
+          changes: smallestChange(before, text),
           annotations: external.of(true),
         })
       },
