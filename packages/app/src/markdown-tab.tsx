@@ -85,6 +85,8 @@ export function MarkdownTab({
   const preview = useRef(new Compartment())
   const scroller = useRef<HTMLDivElement>(null)
   const [mode, setMode] = useState<MarkdownMode>("live")
+  // The editor is there once the file has been read.
+  const [editing, setEditing] = useState(false)
   const sourceRef = useRef(false)
   const actions = useRef({ onFollowLink, onOpenWebLink })
   useEffect(() => {
@@ -251,6 +253,7 @@ export function MarkdownTab({
 
   const onText = useCallback(
     (text: string) => {
+      setEditing(true)
       refresh(text)
       // The editor may have opened after the setting was last applied.
       linkPicker?.setDoubleBracket(view.current, doubleBracket ?? false)
@@ -269,6 +272,7 @@ export function MarkdownTab({
             <ToolbarButton
               label="Insert table"
               icon={TableIcon}
+              disabled={!editing}
               onClick={() => view.current && insertTable(view.current)}
             />
             <ViewModeSwitch mode={mode} modes={MODES} onChange={changeMode} />

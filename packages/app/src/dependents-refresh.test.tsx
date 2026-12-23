@@ -211,14 +211,11 @@ function picks(): () => Promise<{ kind: "folder"; path: string }> {
  * of the test's time, which then ran out on a busy machine.
  */
 function threePanels(): string {
-  const open = (name: string) => ({
-    type: "openNote" as const,
-    note: { path: `${name}.typ`, name, text: "" },
-  })
-  let state = layout(initialLayout(TOOLS), open("Work"))
-  for (const name of ["Ideas", "Plan"]) {
-    state = layout(state, { type: "splitPanel" })
-    state = layout(state, open(name))
+  let state = initialLayout(TOOLS)
+  for (const name of ["Work", "Ideas", "Plan"]) {
+    if (name !== "Work") state = layout(state, { type: "splitPanel" })
+    const note = { path: `${name}.typ`, name, text: "" }
+    state = layout(state, { type: "openNote", note })
   }
   return serializeLayout(state)
 }

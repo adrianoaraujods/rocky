@@ -868,6 +868,20 @@ export function App({
   // A note just made in the file tree, whose editor takes the focus once it
   // is there.
   const createdNote = useRef<string>(undefined)
+  // What was asked of the note on screen before its editor was there.
+  const awaitingEditor = useRef<{
+    tabId: string | undefined
+    path: string
+    act: (view: EditorView) => void
+  }>(undefined)
+  const focusedTabId = focusedTab?.id
+  useEffect(
+    () => () => {
+      if (awaitingEditor.current?.tabId === focusedTabId)
+        awaitingEditor.current = undefined
+    },
+    [focusedTabId],
+  )
   const reportView = useCallback((view: EditorView | null, path: string) => {
     if (view) {
       views.current.set(path, view)
@@ -879,6 +893,11 @@ export function App({
       if (createdNote.current === path) {
         createdNote.current = undefined
         if (!typingElsewhere()) view.focus()
+      }
+      const waiting = awaitingEditor.current
+      if (waiting?.path === path) {
+        awaitingEditor.current = undefined
+        waiting.act(view)
       }
     } else views.current.delete(path)
   }, [])
@@ -1010,6 +1029,28 @@ export function App({
    */
   function focusedView(): EditorView | undefined {
     return views.current.get(focusedPath || SAMPLE_PATH)
+  }
+
+  /** Whether the focused panel shows a note, or is about to. */
+  const showsNote = focusedPath !== "" || focusedTab?.id === SAMPLE_TAB_ID
+
+  /** Runs `act` on the focused note's editor, once it is there. */
+  function withFocusedView(act: (view: EditorView) => void) {
+    const view = focusedView()
+    if (view) act(view)
+    else if (showsNote)
+      awaitingEditor.current = {
+        tabId: focusedTabId,
+        path: focusedPath || SAMPLE_PATH,
+        act,
+      }
+  }
+
+  /** Opens the link picker at the focused note's cursor, as Ctrl+K does. */
+  function insertLink() {
+    withFocusedView((view) =>
+      openLinkPicker(writingEditor(view), linkPickerHost),
+    )
   }
 
   const showQuickOpen = useCallback(() => {
@@ -1735,16 +1776,12 @@ export function App({
       case "save-web-page-shortcut":
         if (currentWebUrl) chooseShortcutFolder(currentWebUrl)
         break
-      case "insert-link": {
-        const view = focusedView()
-        if (view) openLinkPicker(writingEditor(view), linkPickerHost)
+      case "insert-link":
+        insertLink()
         break
-      }
-      case "insert-table": {
-        const view = focusedView()
-        if (view) insertTable(view)
+      case "insert-table":
+        withFocusedView(insertTable)
         break
-      }
       case "back":
         void go(-1)
         break
@@ -2428,16 +2465,8 @@ export function App({
                           className="size-11"
                           aria-label="Insert link"
                           title="Insert link"
-                          onClick={() => {
-                            // The bar's button opens the picker at the focused
-                            // note's cursor, as Ctrl+K does.
-                            const view = focusedView()
-                            if (view)
-                              openLinkPicker(
-                                writingEditor(view),
-                                linkPickerHost,
-                              )
-                          }}
+                          disabled={!showsNote}
+                          onClick={insertLink}
                         >
                           <LinkIcon aria-hidden />
                         </Button>
