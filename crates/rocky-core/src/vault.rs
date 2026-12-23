@@ -268,7 +268,9 @@ impl<S: Storage> Vault<S> {
     /// lets waiting calls go first between two steps. What Rocky itself changes
     /// meanwhile is left as it is, for the next sweep to look at.
     pub async fn sweep_step(&mut self) -> Result<SweepStep> {
-        self.step(READS).await
+        // Nothing that needs the notes is answered before they are all read.
+        self.step(if self.indexed { READS } else { FIRST_READS })
+            .await
     }
 
     /// Lists a few folders, or reads up to `files` files, or, once there is
@@ -360,7 +362,8 @@ impl<S: Storage> Vault<S> {
     /// Reads what the index needs of `files`.
     async fn read_into(&self, sweep: &mut Sweep, files: Vec<Found>) -> Result<()> {
         let mut bytes = Vec::with_capacity(files.len());
-        for files in files.chunks(READS) {
+        let at_once = if self.indexed { READS } else { FIRST_READS };
+        for files in files.chunks(at_once) {
             bytes.extend(join_all(files.iter().map(|file| self.read_found(file))).await);
         }
         let mut read = Vec::with_capacity(files.len());
@@ -2257,6 +2260,9 @@ const LISTS: usize = 16;
 /// Files asked of storage at once. A browser answers many reads together far
 /// sooner than one after the other; a folder on the device takes them in turn.
 pub(crate) const READS: usize = 64;
+
+/// [`READS`] while a vault is read for the first time.
+const FIRST_READS: usize = 256;
 
 /// Files whose bytes are in memory at once while the index is built.
 const BATCH: usize = 1024;
