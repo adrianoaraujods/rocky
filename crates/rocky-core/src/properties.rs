@@ -361,9 +361,12 @@ impl NoteHeader {
     }
 }
 
-struct HeaderSpan {
-    whole: Range<usize>,
-    yaml: Range<usize>,
+/// Where a note's header is, without reading what is in it.
+pub(crate) struct HeaderSpan {
+    /// From the opening line to the end of the closing one.
+    pub whole: Range<usize>,
+    /// The YAML between those lines.
+    pub yaml: Range<usize>,
 }
 
 /// End of the first line when it opens a header (`/*---`).
@@ -378,7 +381,7 @@ fn has_open_line(text: &str, format: HeaderFormat) -> bool {
 
 /// Where the header and its YAML are: a first line `/*---` and the first
 /// later line that is `---*/` (trailing whitespace allowed on both).
-fn header_span(text: &str, format: HeaderFormat) -> Option<HeaderSpan> {
+pub(crate) fn header_span(text: &str, format: HeaderFormat) -> Option<HeaderSpan> {
     let first_end = open_line_end(text, format)?;
     let yaml_start = (first_end + 1).min(text.len());
     let mut line_start = yaml_start;
