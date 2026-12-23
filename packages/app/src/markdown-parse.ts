@@ -229,6 +229,9 @@ function numberFootnotes(text: string, constructs: readonly Construct[]) {
   }
 }
 
+/** What has blocks in it, whose HTML is not part of a text. */
+const HOLDS_BLOCKS = new Set(["blockquote", "footnoteDefinition", "listItem"])
+
 type Place = ReturnType<typeof placeInHighlight>
 const asWritten: Place = ({ offset = 0 }) => offset
 
@@ -262,7 +265,7 @@ function parseConstructs(text: string): Construct[] {
         ? placeInHighlight(body, node)
         : place
     const children: Construct["node"][] = node.children ?? []
-    const formatting = formattingOf(children)
+    const formatting = formattingOf(HOLDS_BLOCKS.has(node.type) ? [] : children)
     for (const [index, child] of children.entries()) {
       const last = children[formatting.get(index)?.end ?? -1]
       if (child.position && last?.position)

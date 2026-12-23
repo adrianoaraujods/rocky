@@ -145,6 +145,7 @@ describe.each([
       "> one\n> > two\n> > |",
       "> one\n> > two\n>\n> out",
     ],
+    ["the quote around a nested one", "> > two\n> >\n> |", "> > two\n> >\nout"],
     ["a nested quote without spaces", ">> two\n>> |", ">> two\n>\n>out"],
     [
       "a nested callout, one level",
@@ -179,6 +180,12 @@ describe.each([
   it.each([
     ["with text", "> one|", "> one\n> x"],
     ["in code", "> ```\n> |\n> ```", "> ```\n> \nx\n> ```"],
+    ["in a formula", "> $$\n> a\n> |\n> $$", "> $$\n> a\n>\n> x\n> $$"],
+    [
+      "in an HTML comment",
+      "> <!--\n> a\n> |\n> -->",
+      "> <!--\n> a\n> \nx\n> -->",
+    ],
     ["before its mark", "> one\n|> ", "> one\n\nx> "],
   ])("does not leave a quote from a line %s", async (_what, before, after) => {
     const note = await openNote(lines(before))

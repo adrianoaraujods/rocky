@@ -40,11 +40,6 @@ function closingOf(html: string) {
   return tag && { tag, length: source.length }
 }
 
-/** Whether a piece of HTML is only the start or the end of formatting. */
-export function isFormatting(html: string): boolean {
-  return (openingOf(html) ?? closingOf(html)) !== undefined
-}
-
 type Node = { type: string; value?: string }
 
 /**

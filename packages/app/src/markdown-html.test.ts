@@ -129,6 +129,13 @@ describe("inline HTML", () => {
     ).toEqual([])
   })
 
+  it("pairs tags in a text, not over blocks nor in half", () => {
+    const quote = open("> <b>\n>\n> text\n>\n> </b>\n")
+    expect(all(quote, "b")).toEqual([])
+    expect(quote.contentDOM.textContent).toContain("<b>")
+    expect(lines(open("[The <b> *tag*](Tags.md)\n"))[0]).toBe("The <b> tag")
+  })
+
   it("pairs tags that cross as well as it can", () => {
     const view = open("<b>a<i>b</b>c</i>\n")
     expect(all(view, "b")[0]?.textContent).toBe("a<i>b")

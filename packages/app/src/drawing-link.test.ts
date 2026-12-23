@@ -40,6 +40,7 @@ describe("a link in a drawing", () => {
     ["[[Ideas]]", "Ideas"],
     ["[[Work/Ideas#Next|the text]]", "Work/Ideas#Next"],
     [" [[100% done]] ", "100% done"],
+    ["[[Ideas]] [[Plan]]", "Ideas"],
     ["../Other%20note.md", "../Other note.md"],
     ["Ideas.md#Next", "Ideas.md#Next"],
     ["//example.com/x", "//example.com/x"],

@@ -312,12 +312,15 @@ const inlineMaths: Constructs = {
 const mathsNext: Constructs = {
   partial: true,
   tokenize(effects, ok, nok) {
+    let indent = 0
     const lineStart: State = (code) => {
       if (code === null || this.parser.lazy[this.now().line]) return nok(code)
       return indented(code)
     }
     const indented: State = (code) => {
       if (code === -2 || code === -1 || code === 32) {
+        // As much as makes a line code.
+        if (++indent > 3) return nok(code)
         effects.enter("linePrefix")
         effects.consume(code)
         effects.exit("linePrefix")
@@ -330,6 +333,7 @@ const mathsNext: Constructs = {
         : nok(code)
     }
     return (code) => {
+      if (code === null) return nok(code)
       effects.enter("lineEnding")
       effects.consume(code)
       effects.exit("lineEnding")

@@ -20,7 +20,7 @@ export function openDrawingLink(
   doc: Document = document,
 ) {
   const text = link.trim()
-  const wiki = /^!?\[\[(.*)\]\]$/.exec(text)?.[1]
+  const wiki = /^!?\[\[(.*?)\]\]/.exec(text)?.[1]
   const target =
     wiki === undefined ? text : (parseWikiLink(wiki)?.rawTarget ?? "")
   if (!target) return

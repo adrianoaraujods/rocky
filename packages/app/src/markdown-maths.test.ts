@@ -129,6 +129,24 @@ describe("display maths in a Markdown note", () => {
 })
 
 describe("a formula right after HTML", () => {
+  it.each(["<div>", "<div>\nx</div>", "a\n\n<br>", "<!-- x", "> <div>"])(
+    "can be missing, with the note ending in HTML: %s",
+    (text) => {
+      const read = parseMarkdownPreview(text)
+      expect(read.filter(({ type }) => type === "html")).toHaveLength(1)
+    },
+  )
+
+  it("is not a line as indented as code", () => {
+    for (const indent of ["    ", "\t"]) {
+      const text = `<div>\n${indent}$$y$$\n</div>`
+      const read = parseMarkdownPreview(text)
+      expect(read.map(({ type, to }) => [type, to])).toEqual([
+        ["html", text.length],
+      ])
+    }
+  })
+
   it.each([
     ["a block", "<div>x</div>\n$$\ny\n$$", ["y"]],
     ["a block, on one line", "<div>x</div>\n$$y$$", ["y"]],

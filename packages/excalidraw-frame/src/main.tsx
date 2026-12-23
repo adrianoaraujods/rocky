@@ -127,7 +127,8 @@ function Drawing({
           event.preventDefault()
           // Excalidraw rewrites the links it loads; the file has them whole.
           const written = readOnly && linkIn(scene, element.id)
-          openLink(written || (element.link ?? ""), event.detail)
+          const loaded = element.link?.replaceAll("&quot;", '"') ?? ""
+          openLink(written || loaded, event.detail)
         }}
         excalidrawAPI={readOnly ? showAll : undefined}
         onChange={
