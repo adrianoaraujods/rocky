@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
 use std::time::Duration;
@@ -8,7 +9,8 @@ use crate::headings::{Heading, match_heading};
 use crate::ignore::IgnoreRules;
 use crate::index::{Content, Index, NoteIndex};
 use crate::links::{
-    Link, LinkSyntax, Resolution, ResolvedLink, Target, extract_links, join_relative,
+    Link, LinkSyntax, Resolution, ResolvedLink, Target, extract_links, has_url_scheme,
+    join_relative,
 };
 use crate::markdown::{extract_markdown_links, match_markdown_heading, percent_encode};
 use crate::search::{SearchResult, search_note, search_pages};
@@ -33,7 +35,8 @@ pub struct ChildNote {
 
 /// A link rewrite a rename or move would make (issue #67): the link in the
 /// note at `note` — at its path AFTER the operation — whose target text at
-/// `range` changes from `old_target` to `new_target`.
+/// `range` changes from `old_target` to `new_target`. An entry of the note's
+/// `parents` (ADR-0025) counts as one.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct LinkRewrite {
     /// The note holding the link, at its path after the operation.
@@ -71,6 +74,8 @@ pub struct Vault<S> {
     /// The size of the text as last saved, and of what came in since.
     saved_text: usize,
     unsaved_text: usize,
+    /// The sweep under way, between two of its steps.
+    sweep: Option<Sweep>,
 }
 
 impl<S: Storage> Vault<S> {
@@ -101,6 +106,7 @@ impl<S: Storage> Vault<S> {
             search_text,
             saved_text: 0,
             unsaved_text: 0,
+            sweep: None,
         };
         vault.rescan().await?;
         Ok(vault)
@@ -174,54 +180,185 @@ impl<S: Storage> Vault<S> {
         apply_plugin_types(&mut self.types, &self.settings);
         if rescan {
             self.ignore = IgnoreRules::new(&self.settings.ignore);
-            self.index = Index::default();
+            self.index = self.index.emptied();
             self.rescan().await?;
         }
         Ok(())
     }
 
-    /// Reconciles the index with storage — the watcher's sweep (the
-    /// snapshot-and-diff reconciler of ADR-0004) — and reports what changed
-    /// since the index was last in step as an [`IndexDelta`]: paths, never
-    /// file bytes. `None` when nothing changed.
+    /// Reconciles the index with storage (the snapshot-and-diff reconciler of
+    /// ADR-0004) and reports what changed since the index was last in step as
+    /// an [`IndexDelta`]: paths, never file bytes. `None` when nothing changed.
     ///
     /// It lists every folder but reads only the files whose
     /// [`FileVersion`] is new, so a sweep of a large vault that nobody touched
     /// costs little. When it fails the index stays as it was, and the next
     /// sweep reports what this one would have.
+    ///
+    /// It holds the vault until it is done; the watcher uses
+    /// [`Vault::sweep_step`], which does not.
     pub async fn rescan(&mut self) -> Result<Option<IndexDelta>> {
-        let found = self.listing(VaultPath::ROOT).await?;
-        let mut seen: BTreeSet<&VaultPath> = found.iter().map(|found| &found.path).collect();
-        let mut updates = Vec::new();
-        for files in batches(found.iter().filter(|found| !self.is_current(found))) {
-            let mut read = Vec::with_capacity(files.len());
-            for files in files.chunks(READS) {
-                let found = join_all(files.iter().map(|file| self.read_found(file))).await;
-                for (file, found) in files.iter().zip(found) {
-                    match found? {
-                        Read::Bytes(bytes) => read.push((*file, Some(bytes))),
-                        Read::NotNeeded => read.push((*file, None)),
-                        Read::Gone => {
-                            seen.remove(&file.path);
-                        }
-                    }
+        self.sweep = None;
+        loop {
+            if let SweepStep::Done(delta) = self.step(BATCH).await? {
+                return Ok(delta);
+            }
+        }
+    }
+
+    /// Does the next small part of the watcher's sweep: [`Vault::rescan`], in
+    /// steps. A whole sweep of a large vault can take seconds, so the watcher
+    /// lets waiting calls go first between two steps. What Rocky itself changes
+    /// meanwhile is left as it is, for the next sweep to look at.
+    pub async fn sweep_step(&mut self) -> Result<SweepStep> {
+        self.step(READS).await
+    }
+
+    /// Lists one folder, or reads up to `files` files, or, once there is
+    /// nothing left of either, brings the index up to date. A step that fails
+    /// ends its sweep.
+    async fn step(&mut self, files: usize) -> Result<SweepStep> {
+        let mut sweep = match self.sweep.take() {
+            Some(sweep) => sweep,
+            None => {
+                self.index.track_edits();
+                Sweep::default()
+            }
+        };
+        if let Some(folder) = sweep.folders.pop() {
+            self.list_into(&mut sweep, &folder).await?;
+        } else if !sweep.behind.is_empty() {
+            let rest = sweep.behind.split_off(files.min(sweep.behind.len()));
+            let batch = std::mem::replace(&mut sweep.behind, rest);
+            self.read_into(&mut sweep, batch).await?;
+        } else {
+            return Ok(SweepStep::Done(self.finish(sweep)));
+        }
+        self.sweep = Some(sweep);
+        Ok(SweepStep::More)
+    }
+
+    /// Adds what storage holds in `folder` that belongs in the index.
+    async fn list_into(&self, sweep: &mut Sweep, folder: &VaultPath) -> Result<()> {
+        let listing = match self.listing(folder).await {
+            // Deleted since its parent was listed.
+            Err(Error::NotFound(_)) if !folder.is_root() => {
+                sweep.seen.remove(folder);
+                return Ok(());
+            }
+            listing => listing?,
+        };
+        for found in listing {
+            sweep.seen.insert(found.path.clone());
+            if found.kind == NodeKind::Folder {
+                sweep.folders.push(found.path.clone());
+            }
+            if !self.is_current(&found) {
+                sweep.behind.push(found);
+            }
+        }
+        Ok(())
+    }
+
+    /// What storage holds directly in `folder` that belongs in the index.
+    async fn listing(&self, folder: &VaultPath) -> Result<Vec<Found>> {
+        let mut listing = Vec::new();
+        for entry in self.storage.list(folder).await? {
+            let path = folder.join(&entry.name)?;
+            if self.ignore.is_ignored(&path) {
+                continue;
+            }
+            let (kind, document_type) = match entry.kind {
+                EntryKind::Folder => (NodeKind::Folder, None),
+                EntryKind::File => (
+                    self.file_kind(&path),
+                    self.types.document_type(&path).cloned(),
+                ),
+            };
+            listing.push(Found {
+                path,
+                kind,
+                document_type,
+                version: entry.version,
+            });
+        }
+        Ok(listing)
+    }
+
+    /// Reads what the index needs of `files`.
+    async fn read_into(&self, sweep: &mut Sweep, files: Vec<Found>) -> Result<()> {
+        let mut bytes = Vec::with_capacity(files.len());
+        for files in files.chunks(READS) {
+            bytes.extend(join_all(files.iter().map(|file| self.read_found(file))).await);
+        }
+        let mut read = Vec::with_capacity(files.len());
+        for (file, bytes) in files.into_iter().zip(bytes) {
+            match bytes? {
+                Read::Bytes(bytes) => read.push((file, Some(bytes))),
+                Read::NotNeeded => read.push((file, None)),
+                Read::Gone => {
+                    sweep.seen.remove(&file.path);
                 }
             }
-            updates.extend(read_files(read, &self.types));
         }
+        for mut update in read_files(read, &self.types) {
+            // Not kept until the end only to be dropped there.
+            // It takes the place of the text kept now.
+            let replaced = self.index.notes().get(&update.file.path);
+            sweep.replaced_size += replaced.map_or(0, NoteIndex::text_size);
+            if let Some(note) = &mut update.note {
+                let more = sweep.text_size + note.text_size();
+                if !self
+                    .index
+                    .has_room_for_text(more.saturating_sub(sweep.replaced_size))
+                {
+                    note.text = None;
+                }
+                sweep.text_size += note.text_size();
+            }
+            sweep.updates.push(update);
+        }
+        Ok(())
+    }
 
+    /// Brings the index up to date with what the sweep found, and reports
+    /// what that changed.
+    fn finish(&mut self, sweep: Sweep) -> Option<IndexDelta> {
+        // Whatever Rocky did to these since the sweep began is newer than what
+        // the sweep saw of them, and of what is inside them.
+        let edited = self.index.take_edits();
+        let newer = |path: &VaultPath| {
+            !edited.is_empty()
+                && std::iter::successors(Some(path.clone()), VaultPath::parent)
+                    .any(|path| edited.contains(&path))
+        };
+        // Writing a file brings back the folders it is in.
+        let holds_edits: BTreeSet<VaultPath> = edited
+            .iter()
+            .filter(|path| self.index.kind(path).is_some())
+            .flat_map(|path| std::iter::successors(path.parent(), VaultPath::parent))
+            .collect();
         let mut delta = IndexDelta {
             removed: self
                 .index
                 .entries()
                 .keys()
-                .filter(|entry| !seen.contains(entry))
+                .filter(|entry| {
+                    !sweep.seen.contains(entry) && !newer(entry) && !holds_edits.contains(entry)
+                })
                 .cloned()
                 .collect(),
             ..IndexDelta::default()
         };
         for path in &delta.removed {
             self.index.remove(path);
+        }
+        let mut updates = sweep.updates;
+        // What was deleted since it was listed is no longer seen.
+        updates
+            .retain(|update| sweep.seen.contains(&update.file.path) && !newer(&update.file.path));
+        for update in &updates {
+            self.index.drop_text(&update.file.path);
         }
         for Update { file, hash, note } in updates {
             let path = &file.path;
@@ -249,47 +386,15 @@ impl<S: Storage> Vault<S> {
                 version: file.version,
             };
             match file.kind {
-                NodeKind::Folder => self.index.insert_folder(path.clone()),
-                _ => {
-                    self.index
-                        .insert_file(path.clone(), file.document_type.clone(), content, note)
-                }
+                NodeKind::Folder => self.index.insert_folder(file.path),
+                _ => self
+                    .index
+                    .insert_file(file.path, file.document_type, content, note),
             }
         }
         delta.added.sort();
         delta.changed.sort();
-        Ok((!delta.is_empty()).then_some(delta))
-    }
-
-    /// What storage holds inside `folder` that belongs in the index.
-    async fn listing(&self, folder: VaultPath) -> Result<Vec<Found>> {
-        let mut found = Vec::new();
-        let mut folders = vec![folder];
-        while let Some(folder) = folders.pop() {
-            for entry in self.storage.list(&folder).await? {
-                let path = folder.join(&entry.name)?;
-                if self.ignore.is_ignored(&path) {
-                    continue;
-                }
-                let (kind, document_type) = match entry.kind {
-                    EntryKind::Folder => {
-                        folders.push(path.clone());
-                        (NodeKind::Folder, None)
-                    }
-                    EntryKind::File => (
-                        self.file_kind(&path),
-                        self.types.document_type(&path).cloned(),
-                    ),
-                };
-                found.push(Found {
-                    path,
-                    kind,
-                    document_type,
-                    version: entry.version,
-                });
-            }
-        }
-        Ok(found)
+        (!delta.is_empty()).then_some(delta)
     }
 
     async fn read_found(&self, file: &Found) -> Result<Read> {
@@ -305,7 +410,9 @@ impl<S: Storage> Vault<S> {
         self.index.kind(&found.path) == Some(found.kind)
             && (found.kind == NodeKind::Folder
                 || found.version.is_some_and(|version| {
-                    version.settled && self.index.content(&found.path).version == Some(version)
+                    version.settled
+                        && self.index.content(&found.path).version == Some(version)
+                        && !self.index.could_keep_text(&found.path, version.size)
                 }))
     }
 
@@ -523,7 +630,7 @@ impl<S: Storage> Vault<S> {
         match self.storage.stat(&folder).await? {
             None => {
                 self.storage.create_folder(&folder).await?;
-                self.index.insert_folder(folder.clone());
+                self.index.make_folder(folder.clone());
             }
             Some(stat) if stat.kind == EntryKind::Folder && self.is_folder(&folder) => {}
             Some(_) => return Err(Error::AlreadyExists(folder)),
@@ -541,7 +648,7 @@ impl<S: Storage> Vault<S> {
     pub async fn create_folder(&mut self, folder: &VaultPath, name: &str) -> Result<VaultPath> {
         let path = self.new_child(folder, name, "").await?;
         self.storage.create_folder(&path).await?;
-        self.index.insert_folder(path.clone());
+        self.index.make_folder(path.clone());
         Ok(path)
     }
 
@@ -740,62 +847,74 @@ impl<S: Storage> Vault<S> {
             return Ok(Vec::new());
         }
         let after = self.planned_index(moves);
+        // The index says which notes to read: most have no link the moves
+        // break.
+        let broken: Vec<(&VaultPath, Vec<LinkRewrite>)> = self
+            .index
+            .notes()
+            .iter()
+            .map(|(source, note)| (source, self.broken_links(source, note, moves, &after)))
+            .filter(|(_, broken)| !broken.is_empty())
+            .collect();
         let mut rewrites = Vec::new();
-        for (source, note) in self.index.notes() {
-            // The index says which notes to read: most have no link the
-            // moves break.
-            if self
-                .broken_links(source, &note.links, moves, &after)
-                .is_empty()
-            {
-                continue;
+        for broken in broken.chunks(READS) {
+            let texts = join_all(broken.iter().map(|(source, _)| self.read_note(source))).await;
+            for ((source, broken), text) in broken.iter().zip(texts) {
+                // A note that cannot be read does not stop the rename:
+                // applying its rewrites reports it.
+                match text.map(|text| self.note_index(source, &text)) {
+                    Ok(Cow::Owned(note)) => {
+                        rewrites.extend(self.broken_links(source, &note, moves, &after));
+                    }
+                    _ => rewrites.extend_from_slice(broken),
+                }
             }
-            // A note that cannot be read does not stop the rename: applying
-            // its rewrites reports it.
-            let read = self.read_note(source).await;
-            let links = read.map(|text| self.links_in(source, &text));
-            let links = links.as_ref().unwrap_or(&note.links);
-            rewrites.extend(self.broken_links(source, links, moves, &after));
         }
         Ok(rewrites)
     }
 
-    /// The rewrites of those of `links`, in the note at `source`, that `moves`
-    /// would break, given the index `after` them.
+    /// What `text`, the note at `path`, says: as the index has it, unless the
+    /// file changed since.
+    fn note_index(&self, path: &VaultPath, text: &str) -> Cow<'_, NoteIndex> {
+        match self.index.notes().get(path) {
+            Some(note) if self.index.hash(path) == Some(content_hash(text.as_bytes())) => {
+                Cow::Borrowed(note)
+            }
+            _ => Cow::Owned(NoteIndex::read(path, text, &self.types)),
+        }
+    }
+
+    /// The rewrites of the links and `parents` of `note`, at `source`, that
+    /// `moves` would break, given the index `after` them.
     fn broken_links(
         &self,
         source: &VaultPath,
-        links: &[Link],
+        note: &NoteIndex,
         moves: &[(VaultPath, VaultPath)],
         after: &Vault<()>,
     ) -> Vec<LinkRewrite> {
         let mut rewrites = Vec::new();
         let source_after = map_through_moves(moves, source);
-        for link in links {
-            let Resolution::Resolved(old) = self.resolve_target(source, &link.target) else {
+        for link in note.targets() {
+            let Some(old) = self.follow(source, link) else {
                 continue;
             };
             let old_after = map_through_moves(moves, &old);
-            if matches!(
-                after.resolve_target(&source_after, &link.target),
-                Resolution::Resolved(found) if found == old_after
-            ) && !self.loses_name(&link.target, &old, &old_after)
+            if after.follow(&source_after, link).as_ref() == Some(&old_after)
+                && !self.loses_name(link, &old, &old_after)
             {
                 continue;
             }
-            // A bare name stays one while the new name is enough.
-            let is_bare = !Target::parse(&link.target).path.contains('/');
-            let name = (is_bare && self.settings.link_target == LinkTargetStyle::Shortest)
-                .then(|| {
-                    after.target_from(&old_after, old_after.segments().count() - 1, link.syntax)
-                })
-                .flatten();
-            let mut new_target = name
-                .unwrap_or_else(|| after.link_target_as(&source_after, &old_after, link.syntax));
-            if let Some(fragment) = link.target.split_once('#').map(|(_, f)| f) {
-                new_target.push('#');
-                new_target.push_str(fragment);
-            }
+            let new_target = if matches!(link.syntax, LinkSyntax::Parent(_)) {
+                after.parent_target(&source_after, &old_after)
+            } else {
+                let mut target = after.link_target_as(&source_after, &old_after, link.syntax);
+                if let Some((_, fragment)) = link.target.split_once('#') {
+                    target.push('#');
+                    target.push_str(fragment);
+                }
+                target
+            };
             rewrites.push(LinkRewrite {
                 note: source_after.clone(),
                 range: link.range.clone(),
@@ -806,14 +925,17 @@ impl<S: Storage> Vault<S> {
         rewrites
     }
 
-    /// Whether `target` is the name of `old` and not of `new`, its path after
+    /// Whether `link` has the name of `old` and not of `new`, its path after
     /// a move: it may still work, as an alias or in another case, but a note
     /// that gets the old name would take the link over.
-    fn loses_name(&self, target: &str, old: &VaultPath, new: &VaultPath) -> bool {
+    fn loses_name(&self, link: &Link, old: &VaultPath, new: &VaultPath) -> bool {
         if old == new {
             return false;
         }
-        let mut name = Target::parse(target).path;
+        let mut name = match link.syntax {
+            LinkSyntax::Parent(_) => link.target.as_str(),
+            _ => Target::parse(&link.target).path,
+        };
         while let Some(rest) = ["/", "./", "../"].iter().find_map(|p| name.strip_prefix(p)) {
             name = rest;
         }
@@ -842,12 +964,14 @@ impl<S: Storage> Vault<S> {
             search_text: SearchText::default(),
             saved_text: 0,
             unsaved_text: 0,
+            sweep: None,
         }
     }
 
     /// Applies link rewrites (issue #67): each note's links are rewritten in
-    /// place and written back with [`Vault::write_note`], so the index
-    /// follows. Only the targets change, and a note is written only when it
+    /// place and written back, many notes at a time, and the index follows.
+    /// Each note is replaced whole, as with any save, so stopping halfway
+    /// leaves some notes with their old links and none damaged. Only the targets change, and a note is written only when it
     /// then reads as it should: every rewritten link points at its new target
     /// and every other link is as it was.
     ///
@@ -861,18 +985,42 @@ impl<S: Storage> Vault<S> {
         for rewrite in rewrites {
             by_note.entry(&rewrite.note).or_default().push(rewrite);
         }
+        let by_note: Vec<_> = by_note.into_iter().collect();
         let (mut links, mut notes, mut cause) = (0, Vec::new(), None);
-        for (note, rewrites) in by_note {
-            let left = match self.rewrite_note(note, &rewrites).await {
-                Ok(left) => left,
-                Err(error) => {
-                    cause.get_or_insert_with(|| error.to_string());
-                    rewrites.len()
+        for by_note in by_note.chunks(READS) {
+            let done = join_all(
+                by_note
+                    .iter()
+                    .map(|(note, rewrites)| self.rewrite_note(note, rewrites)),
+            )
+            .await;
+            for ((path, rewrites), done) in by_note.iter().zip(done) {
+                let left = match done {
+                    Ok((left, written)) => {
+                        if let Some((hash, note)) = written {
+                            let content = Content {
+                                hash: Some(hash),
+                                version: None,
+                            };
+                            let document_type = self.types.document_type(path).cloned();
+                            self.index.insert_file(
+                                (*path).clone(),
+                                document_type,
+                                content,
+                                Some(note),
+                            );
+                        }
+                        left
+                    }
+                    Err(error) => {
+                        cause.get_or_insert_with(|| error.to_string());
+                        rewrites.len()
+                    }
+                };
+                if left > 0 {
+                    links += left;
+                    notes.push((*path).clone());
                 }
-            };
-            if left > 0 {
-                links += left;
-                notes.push(note.clone());
             }
         }
         if links > 0 {
@@ -885,18 +1033,22 @@ impl<S: Storage> Vault<S> {
         Ok(())
     }
 
-    /// Applies `rewrites` to the note at `path`, and returns how many of its
-    /// links still have an old target.
-    async fn rewrite_note(&mut self, path: &VaultPath, rewrites: &[&LinkRewrite]) -> Result<usize> {
+    /// Applies `rewrites` to the note at `path` in storage. Returns how many
+    /// of its links still have an old target and, when the note was written,
+    /// the hash of its new text and what it says, for the index.
+    async fn rewrite_note(
+        &self,
+        path: &VaultPath,
+        rewrites: &[&LinkRewrite],
+    ) -> Result<(usize, Option<(u64, NoteIndex)>)> {
         let mut text = self.read_note(path).await?;
-        let mut links = self.links_in(path, &text);
+        let mut note = self.note_index(path, &text);
         // Links by reference share one target, and so one rewrite. The last
         // goes first, so the ranges before it stay right.
         let current: BTreeMap<usize, &LinkRewrite> = rewrites
             .iter()
             .filter(|rewrite| {
-                links
-                    .iter()
+                note.targets()
                     .any(|link| link.range == rewrite.range && link.target == rewrite.old_target)
             })
             .map(|rewrite| (rewrite.range.start, *rewrite))
@@ -904,64 +1056,91 @@ impl<S: Storage> Vault<S> {
         let current: Vec<&LinkRewrite> = current.into_values().rev().collect();
         // The links whose rewrite is done, by their place among the links,
         // which stays the same.
-        let mut done = vec![false; links.len()];
+        let mut done = vec![false; note.targets().count()];
+        let mut applied = Vec::new();
         // All at once, or, when that does not read back, those that do.
         let mut tries = vec![current.as_slice()];
-        if self.rewritten(path, &text, &links, &current).is_none() {
-            tries = current.chunks(1).collect();
-        }
-        for rewrites in tries {
-            let Some(rewritten) = self.rewritten(path, &text, &links, rewrites) else {
+        while let Some(rewrites) = tries.pop() {
+            let Some(rewritten) = self.rewritten(path, &text, &note, rewrites) else {
+                if rewrites.len() > 1 {
+                    tries.extend(rewrites.chunks(1).rev());
+                }
                 continue;
             };
-            for (done, link) in done.iter_mut().zip(&links) {
+            for (done, link) in done.iter_mut().zip(note.targets()) {
                 *done |= rewrites.iter().any(|rewrite| rewrite.range == link.range);
             }
-            (text, links) = rewritten;
+            applied.extend(rewrites.iter().map(|rewrite| rewrite.range.clone()));
+            (text, note) = (rewritten.0, Cow::Owned(rewritten.1));
         }
-        if done.contains(&true) {
-            self.write_note(path, &text).await?;
-        }
-        Ok(links
+        // A link may have an old target and not be one of those to update, as
+        // when it was ambiguous: no more are left than rewrites are.
+        let mut unapplied: Vec<&str> = rewrites
             .iter()
-            .zip(done)
-            .filter(|(link, done)| {
-                !done
-                    && rewrites.iter().any(|rewrite| {
-                        rewrite.old_target == link.target && rewrite.new_target != link.target
-                    })
+            .filter(|rewrite| {
+                rewrite.new_target != rewrite.old_target && !applied.contains(&rewrite.range)
             })
-            .count())
+            .map(|rewrite| rewrite.old_target.as_str())
+            .collect();
+        let mut left = 0;
+        for (link, _) in note.targets().zip(&done).filter(|(_, done)| !**done) {
+            if let Some(at) = unapplied.iter().position(|old| *old == link.target) {
+                unapplied.swap_remove(at);
+                left += 1;
+            }
+        }
+        if !done.contains(&true) {
+            return Ok((left, None));
+        }
+        self.storage.write(path, text.as_bytes()).await?;
+        let written = (content_hash(text.as_bytes()), note.into_owned());
+        Ok((left, Some(written)))
     }
 
-    /// `text`, whose links are `links`, after `rewrites`, which are ordered
-    /// from the last to the first, and its links then. `None` when some link
-    /// would not read as it should.
+    /// `text`, which says `note`, after `rewrites`, which are ordered from the
+    /// last to the first, and what it says then. `None` when some link would
+    /// not read as it should.
     fn rewritten(
         &self,
         path: &VaultPath,
         text: &str,
-        links: &[Link],
+        note: &NoteIndex,
         rewrites: &[&LinkRewrite],
-    ) -> Option<(String, Vec<Link>)> {
+    ) -> Option<(String, NoteIndex)> {
         let mut text = text.to_owned();
         for rewrite in rewrites {
-            let link = links.iter().find(|link| link.range == rewrite.range)?;
+            let link = note.targets().find(|link| link.range == rewrite.range)?;
             let new = match link.syntax {
                 LinkSyntax::Typst => escape_target(&rewrite.new_target),
                 LinkSyntax::Markdown => percent_encode(&rewrite.new_target),
                 LinkSyntax::Wikilink => rewrite.new_target.clone(),
                 LinkSyntax::Property(quote) => quote.escape(&rewrite.new_target),
+                LinkSyntax::Parent(quote) => {
+                    let target = &rewrite.new_target;
+                    // It would end, or open, the Typst comment around it.
+                    let breaks_comment = ["/*", "*/"].iter().any(|found| target.contains(found));
+                    if breaks_comment && !self.is_markdown(path) {
+                        return None;
+                    }
+                    // No target tells a folder from a note beside it with its
+                    // name.
+                    self.resolve_parent(path, target)?;
+                    quote.escape_value(target)
+                }
             };
             text.replace_range(rewrite.range.clone(), &new);
         }
-        let after = self.links_in(path, &text);
-        let as_expected = after.len() == links.len()
-            && links.iter().zip(&after).all(|(before, after)| {
+        let after = NoteIndex::read(path, &text, &self.types);
+        let as_expected = after.links.len() == note.links.len()
+            && after.parents.len() == note.parents.len()
+            && note.targets().zip(after.targets()).all(|(before, after)| {
                 let rewrite = rewrites
                     .iter()
                     .find(|rewrite| rewrite.range == before.range);
-                after.syntax == before.syntax
+                // A parent may get the quotes it needs now.
+                let same_syntax =
+                    after.syntax == before.syntax || matches!(before.syntax, LinkSyntax::Parent(_));
+                same_syntax
                     && after.target
                         == *rewrite.map_or(&before.target, |rewrite| &rewrite.new_target)
             });
@@ -990,19 +1169,26 @@ impl<S: Storage> Vault<S> {
     /// index.
     async fn move_entry(&mut self, from: &VaultPath, to: &VaultPath) -> Result<()> {
         self.storage.rename(from, to).await?;
+        let mut moved = Vec::new();
         for entry in self.index.inside(from) {
             let rest = &entry.as_str()[from.as_str().len()..];
             let moved_to = VaultPath::new(&format!("{to}{rest}"))?;
             self.index.rename(&entry, moved_to.clone());
             // A moved note's own relative dependencies are textually the same
             // but resolve elsewhere now, so re-resolve them from the new
-            // location.
-            if self.index.kind(&moved_to) == Some(NodeKind::Note)
-                && let Some(bytes) = self.storage.read(&moved_to).await?
-            {
-                let text = String::from_utf8_lossy(&bytes);
-                let dependencies = NoteIndex::read(&moved_to, &text, &self.types).dependencies;
-                self.index.set_dependencies(&moved_to, dependencies);
+            // location. Markdown notes have none (ADR-0031).
+            if self.index.kind(&moved_to) == Some(NodeKind::Note) && !self.is_markdown(&moved_to) {
+                moved.push(moved_to);
+            }
+        }
+        for notes in moved.chunks(READS) {
+            let read = join_all(notes.iter().map(|note| self.storage.read(note))).await;
+            for (note, bytes) in notes.iter().zip(read) {
+                if let Some(bytes) = bytes? {
+                    let text = String::from_utf8_lossy(&bytes);
+                    let dependencies = NoteIndex::read(note, &text, &self.types).dependencies;
+                    self.index.set_dependencies(note, dependencies);
+                }
             }
         }
         Ok(())
@@ -1049,12 +1235,16 @@ impl<S: Storage> Vault<S> {
             self.index_folders_of(&original);
             match self.storage.stat(&original).await?.map(|stat| stat.kind) {
                 Some(EntryKind::Folder) => {
-                    self.index.insert_folder(original.clone());
-                    for found in self.listing(original.clone()).await? {
-                        if found.kind == NodeKind::Folder {
-                            self.index.insert_folder(found.path);
-                        } else if let Some(bytes) = self.storage.read(&found.path).await? {
-                            self.index_file(&found.path, &bytes);
+                    self.index.make_folder(original.clone());
+                    let mut folders = vec![original.clone()];
+                    while let Some(folder) = folders.pop() {
+                        for found in self.listing(&folder).await? {
+                            if found.kind == NodeKind::Folder {
+                                folders.push(found.path.clone());
+                                self.index.insert_folder(found.path);
+                            } else if let Some(bytes) = self.storage.read(&found.path).await? {
+                                self.index_file(&found.path, &bytes);
+                            }
                         }
                     }
                 }
@@ -1270,20 +1460,39 @@ impl<S: Storage> Vault<S> {
     /// (issue #71). Results are sorted by path and carry each matching line,
     /// with its one-based line number and original casing, as context. Other
     /// files are not searched. An empty or whitespace-only query matches
-    /// nothing.
+    /// nothing. It goes through the text the index keeps, and reads only the
+    /// notes that did not fit in it ([`Vault::set_text_budget`]).
     pub async fn search(&self, query: &str) -> Result<Vec<SearchResult>> {
         let query = query.trim().to_lowercase();
         if query.is_empty() {
             return Ok(Vec::new());
         }
-        let mut results = Vec::new();
-        for note in self.index.notes().keys() {
-            let matches = search_note(&self.read_note(note).await?, &query);
-            if !matches.is_empty() {
-                results.push(SearchResult {
-                    path: note.clone(),
-                    matches,
-                });
+        let found = |path: &VaultPath, text: &str| {
+            let matches = search_note(text, &query);
+            (!matches.is_empty()).then(|| SearchResult {
+                path: path.clone(),
+                matches,
+            })
+        };
+        let mut kept = Vec::new();
+        let mut unkept = Vec::new();
+        for (path, note) in self.index.notes() {
+            match &note.text {
+                Some(text) => kept.push((path, text)),
+                None => unkept.push(path),
+            }
+        }
+        let mut results: Vec<SearchResult> = spread(&kept, |(path, text)| found(path, text))
+            .into_iter()
+            .flatten()
+            .collect();
+        for paths in unkept.chunks(READS) {
+            let texts = join_all(paths.iter().map(|path| self.storage.read(path))).await;
+            for (path, bytes) in paths.iter().zip(texts) {
+                // One deleted a moment ago has nothing to find.
+                if let Some(bytes) = bytes? {
+                    results.extend(found(path, &String::from_utf8_lossy(&bytes)));
+                }
             }
         }
         // Files whose plugin offered their text (issue #94), among the notes.
@@ -1308,6 +1517,13 @@ impl<S: Storage> Vault<S> {
         }
         results.sort_by(|a, b| a.path.cmp(&b.path));
         Ok(results)
+    }
+
+    /// Keeps at most `bytes` of note text in memory for search, dropping what
+    /// is kept now; the next sweep keeps what fits. A search
+    /// reads the notes that do not fit from storage, which is much slower.
+    pub fn set_text_budget(&mut self, bytes: usize) {
+        self.index.set_text_budget(bytes);
     }
 
     /// The indexed files of `document_type` whose text a plugin has yet to
@@ -1470,8 +1686,8 @@ impl<S> Vault<S> {
     fn clone_edges(&self) -> BTreeMap<VaultPath, Vec<VaultPath>> {
         let mut edges: BTreeMap<VaultPath, Vec<VaultPath>> = BTreeMap::new();
         for (note, index) in self.index.notes() {
-            for target in &index.parents {
-                let Some(parent) = self.resolve_parent(note, target) else {
+            for link in &index.parents {
+                let Some(parent) = self.resolve_parent(note, &link.target) else {
                     continue;
                 };
                 if parent == *note || note.parent().as_ref() == Some(&parent) {
@@ -1535,6 +1751,42 @@ impl<S> Vault<S> {
         candidates.sort();
         candidates.dedup();
         (candidates.len() == 1).then(|| candidates.remove(0))
+    }
+
+    /// What `link`, in the note at `from`, points at, when it is one thing.
+    fn follow(&self, from: &VaultPath, link: &Link) -> Option<VaultPath> {
+        if matches!(link.syntax, LinkSyntax::Parent(_)) {
+            return self.resolve_parent(from, &link.target);
+        }
+        match self.resolve_target(from, &link.target) {
+            Resolution::Resolved(path) => Some(path),
+            _ => None,
+        }
+    }
+
+    /// The `parents` target for the folder or note at `path`, written in the
+    /// note at `from`, in the workspace setting's style.
+    fn parent_target(&self, from: &VaultPath, path: &VaultPath) -> String {
+        let from_root = format!("/{path}");
+        let candidates = match self.settings.link_target {
+            LinkTargetStyle::Shortest => {
+                let segments: Vec<&str> = path.segments().collect();
+                (0..segments.len())
+                    .rev()
+                    .flat_map(|start| {
+                        let suffix = segments[start..].join("/");
+                        let stem = self.types.note_stem(&suffix).map(str::to_owned);
+                        stem.into_iter().chain([suffix])
+                    })
+                    .collect()
+            }
+            LinkTargetStyle::VaultRoot => Vec::new(),
+            LinkTargetStyle::Relative => vec![relative_target(from, path)],
+        };
+        candidates
+            .into_iter()
+            .find(|target| self.resolve_parent(from, target).as_ref() == Some(path))
+            .unwrap_or(from_root)
     }
 
     /// The folder or note at an explicit `path`, accepting a note without
@@ -1738,7 +1990,7 @@ impl<S> Vault<S> {
         };
         match syntax {
             LinkSyntax::Wikilink | LinkSyntax::Property(_) => self.without_md(from, path, target),
-            LinkSyntax::Typst | LinkSyntax::Markdown => target,
+            LinkSyntax::Typst | LinkSyntax::Markdown | LinkSyntax::Parent(_) => target,
         }
     }
 
@@ -1759,14 +2011,14 @@ impl<S> Vault<S> {
         }
     }
 
-    /// The shortest target for `path`: the first suffix of its path that
-    /// resolves to exactly this file. A note's suffix drops its document
+    /// The shortest target for `path`: its name or, when others share it, the
+    /// shortest end of its path that resolves to exactly this file. A note's suffix drops its document
     /// type's extension (`Work/Ideas`, not `Work/Ideas.typ`), except in a
     /// Markdown link or a wikilink to a note that is not Markdown, which keep
     /// it (ADR-0031).
     fn shortest_target(&self, path: &VaultPath, syntax: LinkSyntax) -> String {
         let depth = path.segments().count();
-        for start in 0..depth {
+        for start in (0..depth).rev() {
             if let Some(target) = self.target_from(path, start, syntax) {
                 return target;
             }
@@ -1780,7 +2032,7 @@ impl<S> Vault<S> {
     /// when it resolves to exactly this file.
     fn target_from(&self, path: &VaultPath, start: usize, syntax: LinkSyntax) -> Option<String> {
         let keeps_extension = match syntax {
-            LinkSyntax::Typst => false,
+            LinkSyntax::Typst | LinkSyntax::Parent(_) => false,
             LinkSyntax::Markdown => true,
             LinkSyntax::Wikilink | LinkSyntax::Property(_) => !self.is_markdown(path),
         };
@@ -1797,10 +2049,12 @@ impl<S> Vault<S> {
         candidates
             .iter()
             .find(|candidate| {
-                matches!(
-                    self.by_name_or_path(candidate),
-                    Resolution::Resolved(found) if found == *path
-                )
+                // `Note: a` alone would be a link out of the vault.
+                !has_url_scheme(candidate)
+                    && matches!(
+                        self.by_name_or_path(candidate),
+                        Resolution::Resolved(found) if found == *path
+                    )
             })
             .map(|candidate| (*candidate).to_owned())
     }
@@ -1837,11 +2091,47 @@ struct Found {
 }
 
 /// What a sweep learned about a file or folder the index is behind on.
-struct Update<'a> {
-    file: &'a Found,
+struct Update {
+    file: Found,
     /// The hash of the file's bytes, when they were read.
     hash: Option<u64>,
     note: Option<NoteIndex>,
+}
+
+/// A sweep under way: what is left to look at, and what it learned so far.
+struct Sweep {
+    /// Folders still to list.
+    folders: Vec<VaultPath>,
+    /// Everything storage holds that belongs in the index.
+    seen: BTreeSet<VaultPath>,
+    /// What the index is behind on, still to be read.
+    behind: Vec<Found>,
+    updates: Vec<Update>,
+    /// The size of the note text in `updates`, and of what it replaces.
+    text_size: usize,
+    replaced_size: usize,
+}
+
+impl Default for Sweep {
+    fn default() -> Self {
+        Self {
+            folders: vec![VaultPath::ROOT],
+            seen: BTreeSet::new(),
+            behind: Vec::new(),
+            updates: Vec::new(),
+            text_size: 0,
+            replaced_size: 0,
+        }
+    }
+}
+
+/// What [`Vault::sweep_step`] came to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SweepStep {
+    /// There is more of this sweep to do.
+    More,
+    /// The index is up to date; what changed outside Rocky, if anything.
+    Done(Option<IndexDelta>),
 }
 
 /// What reading a file a sweep found came to.
@@ -1855,61 +2145,64 @@ enum Read {
 
 /// Files asked of storage at once. A browser answers many reads together far
 /// sooner than one after the other; a folder on the device takes them in turn.
-const READS: usize = 64;
+pub(crate) const READS: usize = 64;
 
 /// Files whose bytes are in memory at once while the index is built.
 const BATCH: usize = 1024;
 
-fn batches<'a>(files: impl Iterator<Item = &'a Found>) -> Vec<Vec<&'a Found>> {
-    let files: Vec<_> = files.collect();
-    files.chunks(BATCH).map(<[_]>::to_vec).collect()
-}
-
 /// Reads what the index keeps from each file's bytes.
-fn read_files<'a>(
-    files: Vec<(&'a Found, Option<Vec<u8>>)>,
-    types: &DocumentTypes,
-) -> Vec<Update<'a>> {
-    let read = |(file, bytes): &(&'a Found, Option<Vec<u8>>)| Update {
-        file,
-        hash: bytes.as_deref().map(content_hash),
-        note: bytes
+fn read_files(files: Vec<(Found, Option<Vec<u8>>)>, types: &DocumentTypes) -> Vec<Update> {
+    // Parsing is most of the work of opening a vault.
+    let read = spread(&files, |(file, bytes)| {
+        let hash = bytes.as_deref().map(content_hash);
+        let note = bytes
             .as_deref()
             .filter(|_| file.kind == NodeKind::Note)
-            .map(|bytes| NoteIndex::read(&file.path, &String::from_utf8_lossy(bytes), types)),
-    };
-    // Parsing is most of the work and each note stands alone, so it is spread
-    // over the cores where there are threads (ADR-0016).
+            .map(|bytes| NoteIndex::read(&file.path, &String::from_utf8_lossy(bytes), types));
+        (hash, note)
+    });
+    files
+        .into_iter()
+        .zip(read)
+        .map(|((file, _), (hash, note))| Update { file, hash, note })
+        .collect()
+}
+
+/// `call` on every one of `items`, in order. Each note stands alone, so the
+/// work is spread over the cores where there are threads (ADR-0016).
+fn spread<T: Sync, R: Send>(items: &[T], call: impl Fn(&T) -> R + Sync) -> Vec<R> {
     #[cfg(not(target_arch = "wasm32"))]
     {
         /// Files that are worth a thread.
         const SHARE: usize = 32;
         let threads = std::thread::available_parallelism()
             .map_or(1, usize::from)
-            .min(files.len() / SHARE);
+            .min(items.len() / SHARE);
         if threads > 1 {
-            let share = files.len().div_ceil(threads);
+            let share = items.len().div_ceil(threads);
+            let call = &call;
             return std::thread::scope(|scope| {
-                let workers: Vec<_> = files
+                let workers: Vec<_> = items
                     .chunks(share)
-                    .map(|files| scope.spawn(move || files.iter().map(read).collect::<Vec<_>>()))
+                    .map(|items| scope.spawn(move || items.iter().map(call).collect::<Vec<_>>()))
                     .collect();
                 workers
                     .into_iter()
                     .flat_map(|worker| match worker.join() {
-                        Ok(updates) => updates,
+                        Ok(results) => results,
                         Err(panic) => std::panic::resume_unwind(panic),
                     })
                     .collect()
             });
         }
     }
-    files.iter().map(read).collect()
+    items.iter().map(call).collect()
 }
 
 /// How long the watcher waits after a sweep that took `sweep`: a second, or
 /// longer when sweeps are slow, so that watching a huge vault or a slow disk
-/// never keeps the vault busy.
+/// never keeps the vault busy. Within a sweep, calls go between its steps
+/// ([`Vault::sweep_step`]).
 pub fn sweep_pause(sweep: Duration) -> Duration {
     (sweep * 10).clamp(Duration::from_secs(1), Duration::from_secs(30))
 }

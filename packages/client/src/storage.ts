@@ -100,13 +100,15 @@ export function directoryStorage(
     },
 
     async write(path, bytes) {
+      // A plain ArrayBuffer copy, made before anything is awaited: the bytes
+      // may be a view of WASM memory, which another call can grow meanwhile,
+      // and that empties the view.
+      const data = new Uint8Array(bytes)
       const found = await parentOf(path, true)
       if (!found) throw new Error(`Cannot write the vault root`)
       const handle = await found.parent.getFileHandle(found.name, {
         create: true,
       })
-      // A plain ArrayBuffer copy: the bytes may be a view of WASM memory.
-      const data = new Uint8Array(bytes)
       if ("createWritable" in handle) {
         const writable = await handle.createWritable()
         await writable.write(data)

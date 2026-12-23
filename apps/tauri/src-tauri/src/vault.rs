@@ -12,7 +12,8 @@ use std::time::{Duration, Instant};
 
 use rocky_core::{
     ChildNote, FolderStorage, Heading, NodeKind, NoteSummary, PluginFolder, ResolvedLink,
-    SearchResult, Settings, Snippet, TrashEntry, TreeNode, Vault, VaultPath, sweep_pause,
+    SearchResult, Settings, Snippet, SweepStep, TrashEntry, TreeNode, Vault, VaultPath,
+    sweep_pause,
 };
 use serde::{Deserialize, Serialize};
 use tauri::Emitter as _;
@@ -40,7 +41,8 @@ impl OpenVault {
 }
 
 /// Spawns the watcher's sweep for this open (issue #60): every second, or
-/// less often when sweeps are slow ([`sweep_pause`]), it reconciles the index with the folder (`Vault::rescan`) and emits
+/// less often when sweeps are slow ([`sweep_pause`]), it reconciles the index
+/// with the folder (`Vault::sweep_step`) and emits
 /// `vault-changed` with what changed outside Rocky, as index deltas —
 /// paths, never file bytes. Every open bumps the generation, so a sweep
 /// for a vault that was replaced or closed stops itself, and tasks never
@@ -54,13 +56,27 @@ fn spawn_watcher(app: tauri::AppHandle, open: OpenVault) {
             if open.1.load(Ordering::SeqCst) != generation {
                 break;
             }
-            let mut vault = open.0.lock().await;
-            let Some(vault) = vault.as_mut() else {
-                continue;
+            // Calls that wait for the vault get it between two steps.
+            let mut busy = Duration::ZERO;
+            let swept = loop {
+                let mut vault = open.0.lock().await;
+                // Replaced or closed since the last step.
+                if open.1.load(Ordering::SeqCst) != generation {
+                    return;
+                }
+                let Some(vault) = vault.as_mut() else {
+                    break Ok(None);
+                };
+                let started = Instant::now();
+                let step = vault.sweep_step().await;
+                busy += started.elapsed();
+                match step {
+                    Ok(SweepStep::More) => {}
+                    Ok(SweepStep::Done(delta)) => break Ok(delta),
+                    Err(error) => break Err(error),
+                }
             };
-            let started = Instant::now();
-            let swept = vault.rescan().await;
-            pause = sweep_pause(started.elapsed());
+            pause = sweep_pause(busy);
             // Busy or a storage hiccup: the next sweep reconciles.
             if let Ok(Some(delta)) = swept {
                 // A window that is gone takes this sweep with it.

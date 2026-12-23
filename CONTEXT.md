@@ -23,7 +23,7 @@ The one physical location of a note's file inside the vault. Every note has exac
 _Avoid_: Canonical position, original location, first clone
 
 **Clone**:
-A note that appears in more than one place in the tree: its home plus zero or more clone positions. A clone is not a copy: one identity, one file. Clone positions exist only in the tree overlay; a note declares them in its `parents` property. Any note can be a parent, not only folders and folder notes.
+A note that appears in more than one place in the tree: its home plus zero or more clone positions. A clone is not a copy: one identity, one file. Clone positions exist only in the tree overlay; a note declares them in its `parents` property, whose entries follow a rename or move as links do. Any note can be a parent, not only folders and folder notes.
 _Avoid_: Symlink, copy, duplicate
 
 **Tree overlay**:
@@ -31,7 +31,7 @@ The app's view of the vault: the real folder tree with clone edges injected as e
 _Avoid_: Virtual tree
 
 **Vault index**:
-A derived, rebuildable catalog in `.rocky/`: every file keyed by vault-relative path with its document type, plus what Rocky reads from inside notes (names, properties, links, dependencies). Other files are listed but not read, unless their plugin opts in to make them searchable: it extracts the file's text (the PDF plugin does, page by page) and the index keeps it in `.rocky/search-text.json`, keyed by the file's content so an edit makes it stale. The filesystem stays the source of truth; the index can be regenerated at any time.
+A derived, rebuildable catalog in `.rocky/`: every file keyed by vault-relative path with its document type, plus what Rocky reads from inside notes (names, properties, links, dependencies). Other files are listed but not read, unless their plugin opts in to make them searchable: it extracts the file's text (the PDF plugin does, page by page) and the index keeps it in `.rocky/search-text.json`, keyed by the file's content so an edit makes it stale. In memory it also holds the text of the notes (up to 64 MB of it; the rest is read when searched), so full-text search does not read the vault again. The filesystem stays the source of truth; the index can be regenerated at any time.
 _Avoid_: Database, store, cache
 
 **Kind**:
