@@ -952,6 +952,7 @@ impl<S: Storage> Vault<S> {
         // The links whose rewrite is done, by their place among the links,
         // which stays the same.
         let mut done = vec![false; note.targets().count()];
+        let mut applied = Vec::new();
         // All at once, or, when that does not read back, those that do.
         let mut tries = vec![current.as_slice()];
         while let Some(rewrites) = tries.pop() {
@@ -964,18 +965,25 @@ impl<S: Storage> Vault<S> {
             for (done, link) in done.iter_mut().zip(note.targets()) {
                 *done |= rewrites.iter().any(|rewrite| rewrite.range == link.range);
             }
+            applied.extend(rewrites.iter().map(|rewrite| rewrite.range.clone()));
             (text, note) = (rewritten.0, Cow::Owned(rewritten.1));
         }
-        let left = note
-            .targets()
-            .zip(&done)
-            .filter(|(link, done)| {
-                !**done
-                    && rewrites.iter().any(|rewrite| {
-                        rewrite.old_target == link.target && rewrite.new_target != link.target
-                    })
+        // A link may have an old target and not be one of those to update, as
+        // when it was ambiguous: no more are left than rewrites are.
+        let mut unapplied: Vec<&str> = rewrites
+            .iter()
+            .filter(|rewrite| {
+                rewrite.new_target != rewrite.old_target && !applied.contains(&rewrite.range)
             })
-            .count();
+            .map(|rewrite| rewrite.old_target.as_str())
+            .collect();
+        let mut left = 0;
+        for (link, _) in note.targets().zip(&done).filter(|(_, done)| !**done) {
+            if let Some(at) = unapplied.iter().position(|old| *old == link.target) {
+                unapplied.swap_remove(at);
+                left += 1;
+            }
+        }
         if !done.contains(&true) {
             return Ok((left, None));
         }
@@ -1002,7 +1010,18 @@ impl<S: Storage> Vault<S> {
                 LinkSyntax::Markdown => percent_encode(&rewrite.new_target),
                 LinkSyntax::Wikilink => rewrite.new_target.clone(),
                 LinkSyntax::Property(quote) => quote.escape(&rewrite.new_target),
-                LinkSyntax::Parent(quote) => quote.escape_value(&rewrite.new_target),
+                LinkSyntax::Parent(quote) => {
+                    let target = &rewrite.new_target;
+                    // It would end, or open, the Typst comment around it.
+                    let breaks_comment = ["/*", "*/"].iter().any(|found| target.contains(found));
+                    if breaks_comment && !self.is_markdown(path) {
+                        return None;
+                    }
+                    // No target tells a folder from a note beside it with its
+                    // name.
+                    self.resolve_parent(path, target)?;
+                    quote.escape_value(target)
+                }
             };
             text.replace_range(rewrite.range.clone(), &new);
         }

@@ -311,6 +311,59 @@ async_test! {
         assert_eq!(read(&vault, "B.typ").await, "/*---\nparents: [Roma]\n---*/\n");
     }
 
+    // A folder whose name a note beside it has cannot be named, and `*/` would
+    // end the comment around the properties of a Typst note.
+    async fn a_parent_without_a_safe_target_is_reported() {
+        let files = [
+            ("A.typ", "/*---\nparents: [Trips]\n---*/\n"),
+            ("Trips/x.typ", ""),
+            ("Rome.typ", ""),
+        ];
+        let not_updated = |links| {
+            Err(Error::LinksNotUpdated { links, notes: vec![path("A.typ")], cause: None })
+        };
+        let mut note_beside = vault(&files).await;
+        assert_eq!(rename(&mut note_beside, "Trips", "Rome").await, not_updated(1));
+        assert_eq!(read(&note_beside, "A.typ").await, files[0].1);
+
+        let mut comment = vault(&[
+            ("A.typ", "/*---\nparents: [Trips/Rome]\n---*/\n"),
+            ("Trips/Rome.typ", ""),
+            ("Rome.typ", ""),
+            ("Work*/x.typ", ""),
+        ])
+        .await;
+        assert_eq!(move_to(&mut comment, "Trips/Rome.typ", "Work*").await, not_updated(1));
+    }
+
+    // The two resolve by different rules, so one may be left alone rightly.
+    async fn a_parent_and_a_link_with_one_text_are_told_apart() {
+        let mut vault = vault(&[
+            ("A.typ", "/*---\nparents: [Rome]\n---*/\n#link(\"Rome\")[r]"),
+            ("Rome.typ", ""),
+            ("Archive/Rome/x.typ", ""),
+        ])
+        .await;
+        rename(&mut vault, "Rome.typ", "Roma").await.unwrap();
+        assert_eq!(
+            read(&vault, "A.typ").await,
+            "/*---\nparents: [Rome]\n---*/\n#link(\"Roma\")[r]"
+        );
+    }
+
+    async fn a_wikilink_in_parents_follows_as_a_link() {
+        let mut vault = markdown_vault(&[
+            ("Walk.md", "---\nparents: [\"[[Rome]]\", Rome]\n---\n"),
+            ("Rome.md", ""),
+        ])
+        .await;
+        rename(&mut vault, "Rome.md", "Roma").await.unwrap();
+        assert_eq!(
+            read(&vault, "Walk.md").await,
+            "---\nparents: [\"[[Roma]]\", Roma]\n---\n"
+        );
+    }
+
     async fn parents_are_not_backlinks() {
         let vault = vault(&[("A.typ", "/*---\nparents: [Rome]\n---*/\n"), ("Rome.typ", "")]).await;
         assert!(vault.backlinks(&path("Rome.typ")).await.unwrap().is_empty());

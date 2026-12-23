@@ -156,7 +156,8 @@ fn scalar_links(raw: &str, offset: usize, quote: YamlQuote, links: &mut Vec<Link
 /// The strings of the `parents` property, in order, given the note's
 /// `properties` and where their YAML is in `text`. One whose place cannot be
 /// told (a `<<` merge brings it in, say) has an empty range at the start of the
-/// note, where writing a target breaks the header and so is never kept.
+/// note, where writing a target breaks the header and so is never kept. One
+/// that holds a wikilink is left to [`property_links`].
 pub(crate) fn parent_links(text: &str, yaml: Range<usize>, properties: &Properties) -> Vec<Link> {
     let values = match properties.get("parents") {
         Some(Value::List(items)) => items.as_slice(),
@@ -173,6 +174,9 @@ pub(crate) fn parent_links(text: &str, yaml: Range<usize>, properties: &Properti
             let Value::String(target) = value else {
                 return None;
             };
+            if target.contains("[[") {
+                return None;
+            }
             let (range, quote) = match places.get(at) {
                 Some((range, quote)) => (yaml.start + range.start..yaml.start + range.end, *quote),
                 None => (0..0, YamlQuote::None),
