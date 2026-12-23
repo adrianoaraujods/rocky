@@ -17,12 +17,16 @@ status: accepted
 - **An embed shows only what it names.** `![[Note#heading]]` and `![[Note#^block]]` that name nothing say so, instead of showing the whole note. A picture from the web is a link, since opening a note should not fetch anything.
 - **Code is highlighted by the languages the code editor already has**, each loaded when a note first needs it.
 
+- **A Mermaid block is its diagram**, drawn by Mermaid at its strict level in a sandboxed frame without network (ADR-0029, `markdown-diagrams.ts`) and shown as an image. A note can come from anywhere, and a diagram may name pictures on the web. Until it is drawn, and when it can't be, the block is its code.
+
 ## Considered Options
 
 - **Wait for the library:** ADR-0031's rule. These blocks depend on Rocky's styles, menus and languages, as tables (ADR-0034) do.
 - **Write the fold back to the file as `+` or `-`:** it would survive closing the note, but reading a note would change it.
+- **Mermaid in the app's page, in parts:** a flowchart would load less than the whole 3.6 MB, but a note's text would run through it beside the vault.
 
 ## Consequences
 
+- Mermaid adds 3.6 MB to the app, loaded when a note first has a diagram.
 - A CSS snippet can style `.callout[data-callout="…"]`, `.callout-title`, `.rocky-quote` and `.rocky-code` as whole boxes.
 - Code inside a block is not kept on one line: long lines wrap, which suits a phone.

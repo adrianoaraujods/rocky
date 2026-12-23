@@ -46,6 +46,7 @@ import { ImageTab } from "./image-tab.tsx"
 import { PdfTab } from "./pdf-tab.tsx"
 import { CommandDialog, type CommandDialogEntry } from "./command-dialog.tsx"
 import { openDependents } from "./dependents.ts"
+import { framePictures } from "./frame-pictures.ts"
 import { TocPanel } from "./toc-panel.tsx"
 import {
   type LayoutAction,
@@ -354,6 +355,27 @@ export function App({
     webPages !== undefined &&
     pluginEnabled(settings?.enabledPlugins, WEB_PAGE_PLUGIN_ID) &&
     plugins.some((plugin) => plugin.id === WEB_PAGE_PLUGIN_ID)
+  // Obsidian keeps drawings in Markdown notes: the drawing plugin shows them.
+  const drawingPages = framePages.excalidraw
+  const drawingPicture = useMemo(
+    () => drawingPages && framePictures(drawingPages),
+    [drawingPages],
+  )
+  const drawingPlugin = pluginEnabled(settings?.enabledPlugins, "excalidraw")
+    ? plugins.find((plugin) => plugin.id === "excalidraw")
+    : undefined
+  const drawings = useMemo(
+    () =>
+      drawingPlugin && drawingPicture
+        ? {
+            plugin: drawingPlugin,
+            pageFiles: drawingPages,
+            picture: drawingPicture,
+            theme,
+          }
+        : undefined,
+    [drawingPlugin, drawingPicture, drawingPages, theme],
+  )
   const [layoutState, setLayoutState] = useState(() =>
     initialLayout(buildRegistry(plugins, undefined).tools),
   )
@@ -903,6 +925,9 @@ export function App({
     path: string
     act: (view: EditorView) => void
   }>(undefined)
+  // Notes whose editor is there but out of sight, behind their drawing: what
+  // is asked of them is not kept for when it shows.
+  const coveredNotes = useRef(new Set<string>())
   const focusedTabId = focusedTab?.id
   useEffect(
     () => () => {
@@ -919,7 +944,9 @@ export function App({
     }, JUMP_AGAIN_MS)
   }, [])
   const reportView = useCallback(
-    (view: EditorView | null, path: string) => {
+    (view: EditorView | null, path: string, covered = false) => {
+      if (covered) coveredNotes.current.add(path)
+      else coveredNotes.current.delete(path)
       if (view) {
         views.current.set(path, view)
         const pending = pendingJump.current
@@ -1076,7 +1103,7 @@ export function App({
   function withFocusedView(act: (view: EditorView) => void) {
     const view = focusedView()
     if (view) act(view)
-    else if (showsNote)
+    else if (showsNote && !coveredNotes.current.has(focusedPath))
       awaitingEditor.current = {
         tabId: focusedTabId,
         path: focusedPath || SAMPLE_PATH,
@@ -2333,6 +2360,7 @@ export function App({
             )?.view
         }
         tools={registry.tools}
+        drawings={drawings}
         tabDetails={sameNameDetails}
         focused={panel.id === layoutState.focusedPanelId}
         engine={engine}

@@ -1,3 +1,6 @@
+import { createServer } from "node:http"
+import type { AddressInfo } from "node:net"
+
 import type { Locator, Page } from "@playwright/test"
 
 import {
@@ -378,4 +381,94 @@ test("embeds of parts of a note are what they name, with no lines between", asyn
     expect(above).toBeLessThan(2)
     expect(below).toBeLessThan(2)
   }
+})
+
+test("a Mermaid block is its diagram, and code with the cursor in it or when it cannot be drawn", async ({
+  page,
+}) => {
+  const source =
+    'Text\n\n```mermaid\nflowchart LR\n  A[One] --> B[Two]\n```\n\n> ```mermaid\n> pie\n> "a": 1\n> ```\n\n```mermaid\nflowchart LR\n  A --> [\n```\n\nEnd\n'
+  const editor = await openNote(page, source)
+  const content = editor.locator(".cm-content").first()
+  const drawn = editor.locator(".rocky-diagram[data-drawn]")
+  await expect(drawn).toHaveCount(2, { timeout: 30_000 })
+  await expect(editor.locator(".rocky-diagram-error")).toContainText(
+    "This diagram could not be drawn",
+  )
+  const image = drawn.first().getByRole("img", { name: "Mermaid diagram" })
+  await expect(image).toHaveCount(1)
+  await expect
+    .poll(() => image.evaluate((one: HTMLImageElement) => one.naturalWidth))
+    .toBeGreaterThan(50)
+  await expect(content).not.toContainText("pie")
+
+  await image.click()
+  await expect(content).toContainText("--> B[Two]")
+  await expect(drawn).toHaveCount(1)
+  await toStart(page, editor)
+  await expect(drawn).toHaveCount(2)
+
+  // The arrow keys go in as well.
+  await page.keyboard.press("ArrowDown")
+  await page.keyboard.press("ArrowDown")
+  await expect(content).toContainText("--> B[Two]")
+  expect(await readBrowserVault(page, "Home.md")).toBe(source)
+})
+
+test("a hostile Mermaid diagram runs no script and reaches no network", async ({
+  page,
+}) => {
+  // A real server: a browser also reports the requests that it refuses.
+  const asked: (string | undefined)[] = []
+  const server = createServer((request, response) => {
+    asked.push(request.url)
+    response.end()
+  })
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done))
+  const web = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  // Script that ran in the diagram's frame could still say so to the page.
+  await page.addInitScript(() => {
+    window.addEventListener("message", ({ data }) => {
+      if (data === "hacked") document.documentElement.dataset.hacked = ""
+    })
+  })
+  const run = "top.postMessage('hacked','*')"
+  const diagrams = [
+    `%%{init: {"securityLevel": "loose", "htmlLabels": true, "themeCSS": "* { background: url(${web}/css) }"}}%%\nflowchart LR\n  A["<img src=x onerror=${run}><script>${run}</script>"] --> B[Two]\n  click B "javascript:${run}"\n  style A fill:url(${web}/fill)`,
+    `flowchart LR\n  C@{ img: "${web}/image.png", label: "Three" }`,
+    `sequenceDiagram\n  A->>B: <svg onload=${run}><iframe src="${web}/frame"></iframe>`,
+  ]
+  const source = diagrams
+    .map((diagram) => `\`\`\`mermaid\n${diagram}\n\`\`\`\n`)
+    .join("\nText\n\n")
+  const editor = await openNote(page, `Text\n\n${source}`)
+  // Each was tried: it is drawn, or it is code with the reason.
+  await expect(
+    editor.locator(
+      ".rocky-diagram[data-drawn], .rocky-diagram:has(.rocky-diagram-error)",
+    ),
+  ).toHaveCount(3, { timeout: 30_000 })
+  await expect(
+    editor.locator(".rocky-diagram[data-drawn]").first(),
+  ).toBeVisible()
+  await page.waitForTimeout(500)
+  expect(asked).toEqual([])
+  // The page itself does reach it, so silence means something.
+  await page.evaluate((url) => fetch(url, { mode: "no-cors" }), `${web}/page`)
+  expect(asked).toEqual(["/page"])
+  server.close()
+  await expect(page.locator("html")).not.toHaveAttribute("data-hacked")
+  await expect(page.locator("body > iframe")).toHaveAttribute(
+    "sandbox",
+    "allow-scripts",
+  )
+  expect(await readBrowserVault(page, "Home.md")).toBe(`Text\n\n${source}`)
+})
+
+test("a note without a diagram does not load Mermaid", async ({ page }) => {
+  const scripts: string[] = []
+  page.on("request", (request) => scripts.push(request.url()))
+  const editor = await openNote(page, "```js\nlet x = 1\n```\n")
+  await expect(editor.locator(".tok-keyword")).toHaveText("let")
+  expect(scripts.filter((url) => /mermaid/i.test(url))).toEqual([])
 })

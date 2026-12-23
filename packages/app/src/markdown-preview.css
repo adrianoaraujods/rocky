@@ -96,6 +96,41 @@
   font-size: 0.875em;
 }
 
+.rocky-diagram,
+.rocky-diagram > span {
+  display: block;
+}
+
+/* CodeMirror's inline images around it would each take a line. */
+.cm-line:has(> .rocky-diagram) > .cm-widgetBuffer {
+  display: none;
+}
+
+.rocky-diagram-source {
+  white-space: pre-wrap;
+}
+
+.rocky-diagram-error {
+  color: var(--muted-foreground);
+  font-family: var(--font-sans, sans-serif);
+}
+
+/* Drawn, it is a figure and not code. */
+.rocky-code:has(.rocky-diagram[data-drawn]) {
+  border-color: transparent;
+  background: none;
+}
+
+.rocky-diagram img {
+  max-width: 100%;
+  margin-inline: auto;
+}
+
+.dark .rocky-diagram-light,
+:not(.dark, .dark *) > .rocky-diagram-dark {
+  display: none;
+}
+
 .rocky-code-language {
   color: var(--muted-foreground);
   user-select: none;
@@ -209,6 +244,16 @@
 .rocky-markdown-preview .rocky-markdown-embed img {
   max-width: 100%;
   object-fit: contain;
+}
+
+/* A drawing inverts on a dark page as Excalidraw inverts its own. */
+.rocky-drawing-dark {
+  filter: invert(93%) hue-rotate(180deg);
+}
+
+.dark .rocky-drawing-light,
+:not(.dark, .dark *) > .rocky-drawing-dark {
+  display: none;
 }
 
 .rocky-embedded-note {

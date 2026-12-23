@@ -142,6 +142,8 @@ export type CodeTabProps = {
   prose?: boolean
   /** Shown above a note's text. */
   header?: ReactNode
+  /** Shown in the place of the text, which stays as it is behind it. */
+  cover?: ReactNode
   /** Controls at the end of the toolbar. */
   controls?: ReactNode
   /** The element a note scrolls in. */
@@ -169,6 +171,7 @@ export function CodeTab({
   documentExtensions,
   prose = false,
   header,
+  cover,
   controls,
   scrollerRef,
 }: CodeTabProps) {
@@ -357,11 +360,14 @@ export function CodeTab({
           />
         )}
         {!shown && <TabLoading />}
+        {cover}
         {prose ? (
-          <NoteScroller view={view} scrollerRef={scrollerRef}>
-            {header}
-            <div ref={host} />
-          </NoteScroller>
+          <div className={cover ? "hidden" : "contents"}>
+            <NoteScroller view={view} scrollerRef={scrollerRef}>
+              {header}
+              <div ref={host} />
+            </NoteScroller>
+          </div>
         ) : (
           <div ref={host} hidden={failed} className="min-h-0 flex-1" />
         )}
