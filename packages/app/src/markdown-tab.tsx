@@ -160,7 +160,7 @@ export function MarkdownTab({
   )
 
   const [read, setRead] = useState<NoteProperties>()
-  // Frontmatter of only comments is left to the text: the panel would drop it.
+  // Frontmatter of only comments is left to the text: the panel shows none.
   const [readable, setReadable] = useState(false)
   const [writeError, setWriteError] = useState<string>()
   const latestRead = useRef(0)
@@ -240,21 +240,23 @@ export function MarkdownTab({
     () => [
       ...(linkPicker?.extensions ?? []),
       EditorView.domEventHandlers({
-        focus: (_event, editor) => {
-          linkPicker?.setDoubleBracket(editor, doubleBracket ?? false)
-          onView?.(editor, file.path)
-        },
+        // Must not dispatch: a click moves the caret right after, and
+        // CodeMirror then drops the focus change it had queued behind the
+        // first transaction, so the preview never learns of the focus.
+        focus: (_event, editor) => onView?.(editor, file.path),
       }),
     ],
-    [linkPicker, doubleBracket, file.path, onView],
+    [linkPicker, file.path, onView],
   )
 
   const onText = useCallback(
     (text: string) => {
       refresh(text)
+      // The editor may have opened after the setting was last applied.
+      linkPicker?.setDoubleBracket(view.current, doubleBracket ?? false)
       if (view.current) onViewRef.current?.(view.current, file.path)
     },
-    [refresh, file.path],
+    [refresh, file.path, linkPicker, doubleBracket],
   )
 
   return (
