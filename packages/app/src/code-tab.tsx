@@ -12,7 +12,6 @@ import {
   LanguageDescription,
   syntaxHighlighting,
 } from "@codemirror/language"
-import { languages } from "@codemirror/language-data"
 import {
   Annotation,
   Compartment,
@@ -37,6 +36,7 @@ import {
   useState,
 } from "react"
 
+import { codeLanguages } from "./code-languages.ts"
 import type { OpenedPluginFile } from "./layout.ts"
 import {
   keepLoneCrs,
@@ -57,6 +57,7 @@ import {
   ToolbarLocation,
   ToolbarSaveStatus,
 } from "./tab-toolbar.tsx"
+import { smallestChange } from "./text-change.ts"
 import { useAutosave } from "./use-autosave.ts"
 
 /** Marks a replacement of the text that did not come from the user. */
@@ -262,7 +263,7 @@ export function CodeTab({
         view.current = created
         onTextRef.current?.(created.state.doc.toString())
         const description = LanguageDescription.matchFilename(
-          languages,
+          codeLanguages,
           file.name,
         )
         if (description) {
@@ -309,13 +310,10 @@ export function CodeTab({
         if (!current || !editor) return
         setOpened((now) => now && { ...now, error: undefined })
         if (savedText(editor.state) === text) return
+        const before = editor.state.doc.toString()
         discard()
         editor.dispatch({
-          changes: {
-            from: 0,
-            to: editor.state.doc.length,
-            insert: prose ? withLineFeeds(text) : text,
-          },
+          changes: smallestChange(before, prose ? withLineFeeds(text) : text),
           effects: prose ? resetLoneCrs(text) : [],
           annotations: external.of(true),
         })

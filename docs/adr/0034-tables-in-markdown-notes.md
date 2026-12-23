@@ -24,4 +24,4 @@ status: accepted
 ## Consequences
 
 - The whole table is drawn at once, not by the lines in view. Edits redraw only the rows they change, which keeps a table of 200 rows within a frame or two per key.
-- The note is parsed twice when it has a table or maths. The library's own parse gets the note with the tables blank, as they take most of the time.
+- The library's parse drops tables, so Rocky parses the note itself (ADR-0035).

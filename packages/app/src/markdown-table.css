@@ -260,27 +260,6 @@
   margin-left: -1px;
 }
 
-/* In a callout the table is one of its lines; in a quote it is behind its
-   bar. */
-.rocky-table.cm-callout {
-  margin: 0;
-  padding: 0.625rem 0.75rem 0;
-  overflow: visible;
-  border-width: 0 1px;
-  border-radius: 0;
-}
-
-.rocky-table.cm-callout-last {
-  padding-bottom: 0.5rem;
-  border-bottom-width: 1px;
-  border-end-start-radius: 0.5rem;
-  border-end-end-radius: 0.5rem;
-}
-
-.rocky-table.cm-obsidian-quote {
-  padding-inline-start: 0.9em;
-}
-
 /* Room for the handle on a table's left edge, which the editor would clip. */
 .rocky-markdown-preview.cm-editor
   > .cm-scroller:has(> .cm-content > .rocky-table) {
