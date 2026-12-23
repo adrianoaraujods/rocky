@@ -177,6 +177,8 @@ export function TreeView(props: TreeViewProps) {
     anchor: { x: number; y: number } | Element
   }>()
   const menuRow = rows.find((row) => row.id === menu?.rowId)
+  // Its row is gone, and must not bring it back.
+  if (menu?.rowId !== undefined && !menuRow) setMenu(undefined)
   // Where the focus goes as the menu closes: the row it was opened for, or
   // nowhere when a name field takes it.
   const menuReturn = useRef<string>(undefined)
@@ -190,6 +192,11 @@ export function TreeView(props: TreeViewProps) {
   }
 
   function onContextMenu(event: MouseEvent) {
+    // From the menu itself, or the page behind it, which React bubbles here.
+    if (!event.currentTarget.contains(event.target as Node)) {
+      event.preventDefault()
+      return
+    }
     // A name field keeps the browser's own menu.
     if ((event.target as Element).closest("form")) return
     event.preventDefault()
@@ -408,7 +415,7 @@ export function TreeView(props: TreeViewProps) {
       {rows.length === 0 && !draft && props.empty}
       {drop && <DropHint drop={drop} />}
       <ContextMenu
-        open={menu !== undefined && (menu.rowId === undefined || !!menuRow)}
+        open={menu !== undefined}
         onOpenChange={(open) => !open && setMenu(undefined)}
         label={menuRow ? displayName(menuRow.node) : "Files"}
         anchor={menu?.anchor}
@@ -827,8 +834,8 @@ type NameFieldProps = {
 }
 
 /**
- * A name typed in place in the tree. Enter applies it, or `suggested` when
- * the field is empty. Escape (or leaving the field) cancels, keeping the old
+ * A name typed in place in the tree. Enter applies it; an empty field shows
+ * `suggested`, which it stands for. Escape (or leaving the field) cancels, keeping the old
  * name.
  */
 function NameField({
@@ -862,7 +869,7 @@ function NameField({
     }
     setBusy(true)
     try {
-      await onSubmit(name.trim() ? name : (suggested ?? name))
+      await onSubmit(name)
     } catch (cause) {
       setProblem(cause instanceof Error ? cause.message : String(cause))
       setBusy(false)

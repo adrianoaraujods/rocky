@@ -126,7 +126,7 @@
           "minLength": 1
         },
         "create": {
-          "description": "Lets the user make new files of this type, from New file. Note types are always offered and don't need it.",
+          "description": "Lets the user make new files of this type, from New file. Note types are always offered, start empty and can't have it.",
           "type": "object",
           "required": ["text"],
           "properties": {

@@ -44,7 +44,7 @@ export type PluginDocumentType = {
   /**
    * Present when the user can make new files of this type, with its first
    * extension: what they hold, and the name of a built-in icon. Note types
-   * don't need it; they can always be made.
+   * don't take it: they can always be made, and start empty.
    */
   create?: { text: string; icon?: string }
 }
@@ -347,6 +347,9 @@ export function validatePluginManifest(
     const view = string(documentType.view, source, `${path}.view`)
     let create: PluginDocumentType["create"]
     if (documentType.create !== undefined) {
+      if (documentType.note) {
+        problem(source, `${path}.create`, "is not for notes, which start empty")
+      }
       const { text, icon } = object(
         documentType.create,
         source,

@@ -1,4 +1,9 @@
-import type { Client, TreeNode, WorkspaceSettings } from "@rocky/client"
+import {
+  type Client,
+  ClientError,
+  type TreeNode,
+  type WorkspaceSettings,
+} from "@rocky/client"
 import {
   act,
   cleanup,
@@ -102,7 +107,9 @@ function memoryVault(
     },
     async createFile(folder: string, name: string) {
       const path = join(folder, name)
-      if (vault.paths.includes(path)) throw new Error(`${path} already exists`)
+      if (vault.paths.includes(path)) {
+        throw new ClientError("AlreadyExists", `${path} already exists`)
+      }
       calls.push(`file ${path}`)
       vault.paths = [...vault.paths, path]
       return path
@@ -392,7 +399,7 @@ describe("The file tree's keyboard", () => {
     act(() => item("Plain").focus())
 
     await user.tab()
-    expect(focused()).toBe("Rename Plain")
+    expect(focused()).toBe("More actions for Plain")
     await user.keyboard("{Escape}")
     expect(focused()).toBe("Plain")
   })
@@ -707,6 +714,37 @@ describe("New file and New folder", () => {
     expect(field().placeholder).toBe("Untitled 2")
   })
 
+  it("a blank name moves on when the tree did not show what is there", async () => {
+    const setup = memoryVault([])
+    const { user } = await show(setup, drawings)
+    setup.vault.paths = ["Untitled.xlsx", "Untitled 2.xlsx"]
+    await newFile(user, "Spreadsheet")
+    // Only the extension is no name either.
+    await user.keyboard(".xlsx{Enter}")
+    await waitFor(() => expect(setup.calls).toEqual(["file Untitled 3.xlsx"]))
+  })
+
+  it("keeps another extension of the type", async () => {
+    const setup = memoryVault([])
+    const { user } = await show(setup, drawings)
+    await newFile(user, "Spreadsheet")
+    await user.keyboard("Data.csv{Enter}")
+    await waitFor(() => expect(setup.calls).toEqual(["file Data.csv"]))
+  })
+
+  it("the selected folder stays selected as it is renamed", async () => {
+    const shown: { update?: (next: Partial<VaultSidebarProps>) => void } = {}
+    const view = await show(memoryVault(files), {
+      activePath: "Work/Clients/Acme.typ",
+      onRenamed: () => shown.update?.({ activePath: "Jobs/Clients/Acme.typ" }),
+    })
+    shown.update = view.update
+    await view.user.click(item("Work"))
+    await view.user.keyboard("{F2}Jobs{Enter}")
+    await waitFor(() => expect(focused()).toBe("Jobs"))
+    expect(placed()).toBe("New folder in Jobs")
+  })
+
   it("a name that is taken is refused at the field", async () => {
     const setup = memoryVault(["Sales.xlsx"])
     const { user } = await show(setup, drawings)
@@ -761,6 +799,15 @@ describe("A row's menu", () => {
     await user.click(screen.getByRole("menuitem", { name: "Typst note" }))
     await user.keyboard("Top{Enter}")
     await waitFor(() => expect(opened).toEqual(["Top.typ"]))
+  })
+
+  it("stays the row's when the menu itself is right-clicked", async () => {
+    await show(memoryVault(files))
+    fireEvent.contextMenu(item("Work"))
+    fireEvent.contextMenu(
+      await screen.findByRole("menuitem", { name: "Typst note" }),
+    )
+    expect(screen.getByRole("menu", { name: "Work" })).toBeTruthy()
   })
 
   it("deletes the row it is on", async () => {

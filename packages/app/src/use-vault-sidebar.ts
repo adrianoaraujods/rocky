@@ -1,4 +1,5 @@
 import {
+  ClientError,
   type LinkRewrite,
   type TreeNode,
   type VaultRef,
@@ -10,10 +11,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { isInternetShortcut } from "./internet-shortcut.ts"
 import { BUILT_IN_PLUGINS, documentTypeAt, pluginEnabled } from "./plugins.ts"
 import {
+  fileNameOf,
   freeFileName,
   freeNoteName,
+  isBlank,
   type NewFileType,
   newFileTypes,
+  nextFreeName,
 } from "./new-files.ts"
 import { movedIds, parentFolder } from "./tree-rows.ts"
 import { applyProfile, type Profile } from "./profiles.ts"
@@ -62,7 +66,10 @@ function suggestedName(tree: TreeNode, draft: Draft): string | undefined {
     case "child":
       return freeNoteName(tree)
     case "file":
-      return freeFileName(folderAt(tree, draft.folder), draft.type.extension)
+      return freeFileName(
+        folderAt(tree, draft.folder),
+        draft.type.extensions[0],
+      )
     case "folder":
       return freeFileName(folderAt(tree, draft.folder))
     case "rename":
@@ -192,14 +199,27 @@ export function useVaultSidebar({
     return inRoot(at) ? at : root
   }, [activePath, root, selected, shownTree])
 
+  /** The selected folder stays selected as it, or the open file, moves. */
+  function followMove(from: string, to: string) {
+    const follow = (path: string | undefined) =>
+      path === from || path?.startsWith(`${from}/`)
+        ? `${to}${path.slice(from.length)}`
+        : path
+    setSelected(follow)
+    setFollowed(follow)
+  }
+  function renamed(from: string, to: string) {
+    followMove(from, to)
+    onRenamed?.(from, to)
+  }
+  function moved(from: string, to: string) {
+    followMove(from, to)
+    onMoved?.(from, to)
+  }
+
   /** Keeps folders open, and goes to the entry, after a rename or move. */
   const entryMoved = useCallback((from: string, to: string) => {
     if (to !== from) setOpened((current) => movedIds(current, from, to))
-    setSelected((folder) =>
-      folder === from || folder?.startsWith(`${from}/`)
-        ? `${to}${folder.slice(from.length)}`
-        : folder,
-    )
     setTarget({ path: to })
   }, [])
 
@@ -424,14 +444,14 @@ export function useVaultSidebar({
           from: path,
           run: async () => {
             const to = await client.moveTo(path, folder)
-            if (to !== path) onMoved?.(path, to)
+            if (to !== path) moved(path, to)
             return to
           },
         })
         return
       }
       landed = await client.moveTo(path, folder)
-      if (landed !== path) onMoved?.(path, landed)
+      if (landed !== path) moved(path, landed)
       setError(undefined)
     } catch (cause) {
       const name = path.slice(path.lastIndexOf("/") + 1)
@@ -562,8 +582,28 @@ export function useVaultSidebar({
     }
   }
 
-  /** Applies the name typed for `draft`; throws when it is refused. */
-  async function submit(asked: Draft, name: string) {
+  /**
+   * Applies the name typed for `draft`; throws when it is refused. A blank one
+   * stands for the suggested name, or the next that is free: the tree may not
+   * show everything the folder has.
+   */
+  async function submit(asked: Draft, typed: string) {
+    const type = "type" in asked ? asked.type : undefined
+    if (!asked.suggested || !isBlank(typed, type)) return apply(asked, typed)
+    let name = asked.suggested
+    for (let tries = 1; ; tries++) {
+      try {
+        return await apply(asked, name)
+      } catch (cause) {
+        const taken =
+          cause instanceof ClientError && cause.code === "AlreadyExists"
+        if (!taken || tries === 100) throw cause
+        name = nextFreeName(name)
+      }
+    }
+  }
+
+  async function apply(asked: Draft, name: string) {
     let made: { from?: string; to: string } | undefined
     switch (asked.action) {
       case "note": {
@@ -574,11 +614,8 @@ export function useVaultSidebar({
         break
       }
       case "file": {
-        const { extension, id, pluginId, text } = asked.type
-        const typed = name.toLowerCase().endsWith(extension)
-          ? name.slice(0, -extension.length)
-          : name
-        const file = `${typed}${extension}`
+        const { id, pluginId, text } = asked.type
+        const file = fileNameOf(asked.type, name)
         const path = await client.createFile(asked.folder, file, text)
         onOpenPluginFile?.({ path, name: file }, pluginId, id)
         made = { to: path }
@@ -595,7 +632,7 @@ export function useVaultSidebar({
           asked.parent,
           name,
         )
-        if (parent !== asked.parent) onRenamed?.(asked.parent, parent)
+        if (parent !== asked.parent) renamed(asked.parent, parent)
         // The parent's row may now be its folder's, which starts closed.
         toggleRow(parentFolder(path), true)
         onNoteCreated?.(path)
@@ -616,14 +653,14 @@ export function useVaultSidebar({
             from,
             run: async () => {
               const to = await client.rename(from, name)
-              if (to !== from) onRenamed?.(from, to)
+              if (to !== from) renamed(from, to)
               return to
             },
           })
           break
         }
         const to = await client.rename(from, name)
-        if (to !== from) onRenamed?.(from, to)
+        if (to !== from) renamed(from, to)
         made = { from, to }
         break
       }

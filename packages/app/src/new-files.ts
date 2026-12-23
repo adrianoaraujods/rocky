@@ -16,8 +16,8 @@ export type NewFileType = {
   /** Its name, such as "Typst note". */
   name: string
   note: boolean
-  /** The extension a new file gets, unless it is a note: the core picks one. */
-  extension: string
+  /** A new file gets the first, unless its name has another one of them. */
+  extensions: readonly string[]
   /** What a new file holds. */
   text: string
   icon?: string
@@ -30,7 +30,7 @@ const TYPST: NewFileType = {
   id: "typst",
   name: "Typst note",
   note: true,
-  extension: ".typ",
+  extensions: [".typ"],
   text: "",
 }
 
@@ -56,7 +56,7 @@ export function newFileTypes(
             id: type.id,
             name: type.name,
             note: type.note,
-            extension: type.extensions[0] ?? "",
+            extensions: type.extensions,
             text: type.create?.text ?? "",
             icon: type.create?.icon,
           }),
@@ -100,4 +100,24 @@ export function freeFileName(
     new Set(folder?.children.map((node) => node.name.toLowerCase())),
     extension,
   )
+}
+
+/** The file name for a typed `name`: with an extension of its type. */
+export function fileNameOf(type: NewFileType, name: string): string {
+  const has = type.extensions.some((extension) =>
+    name.toLowerCase().endsWith(extension),
+  )
+  return has ? name : `${name}${type.extensions[0] ?? ""}`
+}
+
+/** "Untitled 2" after "Untitled". */
+export function nextFreeName(name: string): string {
+  const count = Number(/ (\d+)$/.exec(name)?.[1] ?? 1) + 1
+  return `${name.replace(/ \d+$/, "")} ${count}`
+}
+
+/** Whether `name` names nothing: blank, or only an extension of `type`. */
+export function isBlank(name: string, type?: NewFileType): boolean {
+  const text = name.trim().toLowerCase()
+  return !text || (type?.extensions.includes(text) ?? false)
 }
