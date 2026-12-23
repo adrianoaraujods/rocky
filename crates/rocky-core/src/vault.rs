@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use futures_util::future::join_all;
@@ -19,8 +20,9 @@ use crate::settings::{LinkTargetStyle, MarkdownLinks, settings_path};
 use crate::trash::{self, TrashEntry};
 use crate::tree::{self, NodeKind, TreeNode, name_key, note_name_key};
 use crate::{
-    DocumentType, DocumentTypes, EntryKind, Error, FileVersion, HeaderFormat, NameCollisions,
-    NameProblem, NoteHeader, Properties, Result, Settings, Storage, Value, VaultPath,
+    DirEntry, DocumentType, DocumentTypes, EntryKind, Error, FileVersion, HeaderFormat,
+    NameCollisions, NameProblem, NoteHeader, Properties, Result, Settings, Storage, Value,
+    VaultPath,
 };
 
 /// A note created under a parent by [`Vault::create_child_note`].
@@ -76,6 +78,11 @@ pub struct Vault<S> {
     unsaved_text: usize,
     /// The sweep under way, between two of its steps.
     sweep: Option<Sweep>,
+    /// Whether the notes were read since the vault was listed.
+    indexed: bool,
+    /// The hashes of what was read of files before then, to notice when the
+    /// index then finds something else in them.
+    read_early: Mutex<HashMap<VaultPath, u64>>,
 }
 
 impl<S: Storage> Vault<S> {
@@ -89,14 +96,64 @@ impl<S: Storage> Vault<S> {
     /// Opens a vault with a custom document-type lookup. Production uses
     /// [`Vault::open`], whose lookup contains Typst only; custom lookups let
     /// tests and future document types exercise the same vault rules.
-    pub async fn open_with_document_types(storage: S, mut types: DocumentTypes) -> Result<Self> {
+    pub async fn open_with_document_types(storage: S, types: DocumentTypes) -> Result<Self> {
+        let mut vault = Self::unlisted(storage, types).await?;
+        vault.rescan().await?;
+        Ok(vault)
+    }
+
+    /// Opens the vault kept in `storage` without reading its notes yet, which
+    /// is most of the work where storage is slow, as in a browser. The first
+    /// sweep reads them: call [`Vault::sweep_step`] until it is done.
+    ///
+    /// Until then the tree has every folder and file but no clones, files can
+    /// be read, written and created, and the vault does not know yet what the
+    /// notes say: their titles, aliases, headings and links. The first sweep
+    /// reports, besides what changed since the files were listed or read, a
+    /// delta without any paths when the tree got clones.
+    pub async fn open_listed(storage: S) -> Result<Self> {
+        let mut vault = Self::unlisted(storage, DocumentTypes::default()).await?;
+        let mut folders = vec![VaultPath::ROOT];
+        while !folders.is_empty() {
+            let now = folders.split_off(folders.len().saturating_sub(READS));
+            let listings = join_all(now.iter().map(|folder| vault.storage.list_names(folder)));
+            for (folder, listing) in now.iter().zip(listings.await) {
+                let listing = match listing {
+                    // Deleted since its parent was listed.
+                    Err(Error::NotFound(_)) if !folder.is_root() => {
+                        vault.index.remove(folder);
+                        continue;
+                    }
+                    listing => listing?,
+                };
+                for found in vault.indexable(folder, listing)? {
+                    if found.kind == NodeKind::Folder {
+                        folders.push(found.path.clone());
+                        vault.index.insert_folder(found.path);
+                        continue;
+                    }
+                    let note = (found.kind == NodeKind::Note).then(NoteIndex::default);
+                    vault.index.insert_file(
+                        found.path,
+                        found.document_type,
+                        Content::default(),
+                        note,
+                    );
+                }
+            }
+        }
+        Ok(vault)
+    }
+
+    /// The vault kept in `storage`, with nothing in its index yet.
+    async fn unlisted(storage: S, mut types: DocumentTypes) -> Result<Self> {
         let (settings, has_settings) = match storage.read(&settings_path()?).await? {
             Some(bytes) => (Settings::from_json(&bytes), true),
             None => (Settings::default(), false),
         };
         apply_plugin_types(&mut types, &settings);
         let search_text = SearchText::load(&storage).await?;
-        let mut vault = Self {
+        Ok(Self {
             storage,
             ignore: IgnoreRules::new(&settings.ignore),
             settings,
@@ -107,9 +164,9 @@ impl<S: Storage> Vault<S> {
             saved_text: 0,
             unsaved_text: 0,
             sweep: None,
-        };
-        vault.rescan().await?;
-        Ok(vault)
+            indexed: false,
+            read_early: Mutex::default(),
+        })
     }
 
     /// The storage behind the open vault.
@@ -214,7 +271,7 @@ impl<S: Storage> Vault<S> {
         self.step(READS).await
     }
 
-    /// Lists one folder, or reads up to `files` files, or, once there is
+    /// Lists a few folders, or reads up to `files` files, or, once there is
     /// nothing left of either, brings the index up to date. A step that fails
     /// ends its sweep.
     async fn step(&mut self, files: usize) -> Result<SweepStep> {
@@ -225,8 +282,13 @@ impl<S: Storage> Vault<S> {
                 Sweep::default()
             }
         };
-        if let Some(folder) = sweep.folders.pop() {
-            self.list_into(&mut sweep, &folder).await?;
+        if !sweep.folders.is_empty() {
+            let first = sweep.folders.len().saturating_sub(LISTS);
+            let folders = sweep.folders.split_off(first);
+            let listings = join_all(folders.iter().map(|folder| self.listing(folder))).await;
+            for (folder, listing) in folders.iter().zip(listings) {
+                self.list_into(&mut sweep, folder, listing)?;
+            }
         } else if !sweep.behind.is_empty() {
             let rest = sweep.behind.split_off(files.min(sweep.behind.len()));
             let batch = std::mem::replace(&mut sweep.behind, rest);
@@ -238,9 +300,14 @@ impl<S: Storage> Vault<S> {
         Ok(SweepStep::More)
     }
 
-    /// Adds what storage holds in `folder` that belongs in the index.
-    async fn list_into(&self, sweep: &mut Sweep, folder: &VaultPath) -> Result<()> {
-        let listing = match self.listing(folder).await {
+    /// Adds what storage holds in `folder`, its `listing`.
+    fn list_into(
+        &self,
+        sweep: &mut Sweep,
+        folder: &VaultPath,
+        listing: Result<Vec<Found>>,
+    ) -> Result<()> {
+        let listing = match listing {
             // Deleted since its parent was listed.
             Err(Error::NotFound(_)) if !folder.is_root() => {
                 sweep.seen.remove(folder);
@@ -262,8 +329,13 @@ impl<S: Storage> Vault<S> {
 
     /// What storage holds directly in `folder` that belongs in the index.
     async fn listing(&self, folder: &VaultPath) -> Result<Vec<Found>> {
+        self.indexable(folder, self.storage.list(folder).await?)
+    }
+
+    /// Those of `entries`, in `folder`, that belong in the index.
+    fn indexable(&self, folder: &VaultPath, entries: Vec<DirEntry>) -> Result<Vec<Found>> {
         let mut listing = Vec::new();
-        for entry in self.storage.list(folder).await? {
+        for entry in entries {
             let path = folder.join(&entry.name)?;
             if self.ignore.is_ignored(&path) {
                 continue;
@@ -353,6 +425,12 @@ impl<S: Storage> Vault<S> {
         for path in &delta.removed {
             self.index.remove(path);
         }
+        let first = !std::mem::replace(&mut self.indexed, true);
+        let mut read_early = std::mem::take(
+            self.read_early
+                .get_mut()
+                .unwrap_or_else(PoisonError::into_inner),
+        );
         let mut updates = sweep.updates;
         // What was deleted since it was listed is no longer seen.
         updates
@@ -367,7 +445,8 @@ impl<S: Storage> Vault<S> {
                 None => delta.added.push(path.clone()),
                 Some(kind) if kind != file.kind => delta.changed.push(path.clone()),
                 Some(_) => {
-                    let changed = match (old.hash, hash) {
+                    let known = old.hash.or_else(|| read_early.remove(path));
+                    let changed = match (known, hash) {
                         (Some(old), Some(new)) => old != new,
                         // Never read before: go by the version, unless Rocky
                         // moved the file since and there is none.
@@ -394,7 +473,13 @@ impl<S: Storage> Vault<S> {
         }
         delta.added.sort();
         delta.changed.sort();
-        (!delta.is_empty()).then_some(delta)
+        let clones = first
+            && self
+                .index
+                .notes()
+                .values()
+                .any(|note| !note.parents.is_empty());
+        (clones || !delta.is_empty()).then_some(delta)
     }
 
     async fn read_found(&self, file: &Found) -> Result<Read> {
@@ -426,11 +511,26 @@ impl<S: Storage> Vault<S> {
             NodeKind::File => {
                 !file.version.is_some_and(|version| version.settled)
                     || self.index.hash(&file.path).is_some()
+                    || self.early_reads().contains_key(&file.path)
                     || file
                         .document_type
                         .as_ref()
                         .is_some_and(|found| self.search_text.has(found.as_str()))
             }
+        }
+    }
+
+    fn early_reads(&self) -> std::sync::MutexGuard<'_, HashMap<VaultPath, u64>> {
+        self.read_early
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Remembers that `bytes` were read of the file at `path`, when the index
+    /// has yet to look at it.
+    fn note_read(&self, path: &VaultPath, bytes: &[u8]) {
+        if !self.indexed {
+            self.early_reads().insert(path.clone(), content_hash(bytes));
         }
     }
 
@@ -493,6 +593,7 @@ impl<S: Storage> Vault<S> {
             .read(path)
             .await?
             .ok_or_else(|| Error::NotFound(path.clone()))?;
+        self.note_read(path, &bytes);
         String::from_utf8(bytes)
             .map_err(|_| Error::Storage(format!("\"{path}\" is not UTF-8 text")))
     }
@@ -506,7 +607,11 @@ impl<S: Storage> Vault<S> {
             Some(NodeKind::Note) | Some(NodeKind::File) => {}
             _ => return Ok(None),
         }
-        self.storage.read(path).await
+        let bytes = self.storage.read(path).await?;
+        if let Some(bytes) = &bytes {
+            self.note_read(path, bytes);
+        }
+        Ok(bytes)
     }
 
     /// Saves `bytes` as the file at `path` (issue #92): any indexed file, such
@@ -965,6 +1070,8 @@ impl<S: Storage> Vault<S> {
             saved_text: 0,
             unsaved_text: 0,
             sweep: None,
+            indexed: self.indexed,
+            read_early: Mutex::default(),
         }
     }
 
@@ -2142,6 +2249,10 @@ enum Read {
     /// Deleted since it was listed.
     Gone,
 }
+
+/// Folders asked of storage in one step of a sweep, for the same reason as
+/// [`READS`]. Fewer, as each can hold many files.
+const LISTS: usize = 16;
 
 /// Files asked of storage at once. A browser answers many reads together far
 /// sooner than one after the other; a folder on the device takes them in turn.

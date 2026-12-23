@@ -24,9 +24,10 @@ export interface StorageBackend {
   delete(path: string): Promise<void>
   /**
    * What the folder directly contains, or null when there is no folder. A
-   * file's `version` spares the watcher from reading it on every sweep.
+   * file's `version` spares the watcher from reading it on every sweep; it is
+   * not needed when `versions` is false.
    */
-  list(path: string): Promise<StorageEntry[] | null>
+  list(path: string, versions?: boolean): Promise<StorageEntry[] | null>
   /** What is at `path`, or null when nothing is. */
   stat(path: string): Promise<{ kind: "file" | "folder"; size: number; modified?: number } | null>
 }
@@ -65,7 +66,7 @@ extern "C" {
     fn delete(this: &JsBackend, path: &str) -> std::result::Result<Promise, JsValue>;
 
     #[wasm_bindgen(method, catch)]
-    fn list(this: &JsBackend, path: &str) -> std::result::Result<Promise, JsValue>;
+    fn list(this: &JsBackend, path: &str, versions: bool) -> std::result::Result<Promise, JsValue>;
 
     #[wasm_bindgen(method, catch)]
     fn stat(this: &JsBackend, path: &str) -> std::result::Result<Promise, JsValue>;
@@ -166,7 +167,27 @@ impl Storage for JsStorage {
     }
 
     async fn list(&self, path: &VaultPath) -> Result<Vec<DirEntry>> {
-        let value = settle(self.backend.list(path.as_str())).await?;
+        self.entries(path, true).await
+    }
+
+    async fn list_names(&self, path: &VaultPath) -> Result<Vec<DirEntry>> {
+        self.entries(path, false).await
+    }
+
+    async fn stat(&self, path: &VaultPath) -> Result<Option<Stat>> {
+        let value = settle(self.backend.stat(path.as_str())).await?;
+        let stat: Option<JsStat> = decode(value)?;
+        Ok(stat.map(|stat| Stat {
+            kind: stat.kind.into(),
+            size: stat.size as u64,
+            modified: stat.modified.map(|modified| modified as u64),
+        }))
+    }
+}
+
+impl JsStorage {
+    async fn entries(&self, path: &VaultPath, versions: bool) -> Result<Vec<DirEntry>> {
+        let value = settle(self.backend.list(path.as_str(), versions)).await?;
         let entries: Option<Vec<JsEntry>> = decode(value)?;
         let entries = entries.ok_or_else(|| Error::NotFound(path.clone()))?;
         Ok(entries
@@ -183,15 +204,5 @@ impl Storage for JsStorage {
                 }),
             })
             .collect())
-    }
-
-    async fn stat(&self, path: &VaultPath) -> Result<Option<Stat>> {
-        let value = settle(self.backend.stat(path.as_str())).await?;
-        let stat: Option<JsStat> = decode(value)?;
-        Ok(stat.map(|stat| Stat {
-            kind: stat.kind.into(),
-            size: stat.size as u64,
-            modified: stat.modified.map(|modified| modified as u64),
-        }))
     }
 }

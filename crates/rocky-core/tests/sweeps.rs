@@ -242,6 +242,73 @@ async_test! {
         assert!(reopened.pending_text("pdf").is_empty());
         assert_eq!(reopened.search("words of").await.unwrap().len(), 40);
     }
+
+    async fn a_listed_vault_shows_its_files_and_reads_them_in_the_first_sweep() {
+        let storage = Versioned::new(&[
+            ("Work/Ideas.typ", "= Ideas"),
+            ("Home.typ", "#link(\"Ideas\")[i]"),
+            ("photo.png", ""),
+        ]);
+        let whole = Vault::open(storage.clone()).await.unwrap();
+        storage.reads();
+
+        let mut vault = Vault::open_listed(storage.clone()).await.unwrap();
+        assert!(storage.reads().is_empty());
+        assert_eq!(vault.tree(), whole.tree());
+        assert_eq!(vault.read_note(&path("Work/Ideas.typ")).await.unwrap(), "= Ideas");
+        storage.reads();
+
+        assert_eq!(vault.rescan().await.unwrap(), None);
+        assert_eq!(storage.reads(), ["Home.typ", "Work/Ideas.typ"]);
+        assert_eq!(
+            vault.backlinks(&path("Work/Ideas.typ")).await.unwrap(),
+            [path("Home.typ")]
+        );
+        assert_eq!(vault.rescan().await.unwrap(), None);
+        assert!(storage.reads().is_empty());
+    }
+
+    // What is open in the app was read before the index looked at it.
+    async fn an_edit_between_reading_and_indexing_is_reported() {
+        let storage = Versioned::new(&[("A.typ", "a"), ("B.typ", "b"), ("c.png", "c"), ("d.png", "d")]);
+        let mut vault = Vault::open_listed(storage.clone()).await.unwrap();
+        vault.read_note(&path("A.typ")).await.unwrap();
+        vault.read_file(&path("B.typ")).await.unwrap();
+        vault.read_file(&path("c.png")).await.unwrap();
+
+        storage.write(&path("A.typ"), b"new").await.unwrap();
+        storage.write(&path("c.png"), b"new").await.unwrap();
+        storage.write(&path("New.typ"), b"").await.unwrap();
+        storage.delete(&path("d.png")).await.unwrap();
+
+        let delta = vault.rescan().await.unwrap().unwrap();
+        assert_eq!(delta.changed, [path("A.typ"), path("c.png")]);
+        assert_eq!(delta.added, [path("New.typ")]);
+        assert_eq!(delta.removed, [path("d.png")]);
+    }
+
+    async fn a_note_saved_before_the_first_sweep_keeps_its_new_text() {
+        let storage = Versioned::new(&[("A.typ", "a"), ("B.typ", "b")]);
+        let mut vault = Vault::open_listed(storage.clone()).await.unwrap();
+        vault.read_note(&path("A.typ")).await.unwrap();
+        vault.write_note(&path("A.typ"), "#link(\"B\")[b]").await.unwrap();
+
+        assert_eq!(vault.rescan().await.unwrap(), None);
+        assert_eq!(vault.backlinks(&path("B.typ")).await.unwrap(), [path("A.typ")]);
+    }
+
+    async fn the_first_sweep_tells_that_the_tree_got_clones() {
+        let storage = Versioned::new(&[
+            ("Plain.typ", ""),
+            ("Ideas.typ", "/*---\nparents: [Plain]\n---*/\n"),
+        ]);
+        let mut vault = Vault::open_listed(storage.clone()).await.unwrap();
+        let listed = vault.tree();
+
+        assert_eq!(vault.rescan().await.unwrap(), Some(IndexDelta::default()));
+        assert_ne!(vault.tree(), listed);
+        assert_eq!(vault.rescan().await.unwrap(), None);
+    }
 }
 
 // The real filesystem: versions come from `stat`.

@@ -15,9 +15,10 @@ export interface StorageBackend {
   delete(path: string): Promise<void>
   /**
    * What the folder directly contains, or null when there is no folder. A
-   * file's `version` spares the watcher from reading it on every sweep.
+   * file's `version` spares the watcher from reading it on every sweep; it is
+   * not needed when `versions` is false.
    */
-  list(path: string): Promise<StorageEntry[] | null>
+  list(path: string, versions?: boolean): Promise<StorageEntry[] | null>
   /** What is at `path`, or null when nothing is. */
   stat(path: string): Promise<StorageStat | null>
 }
@@ -81,6 +82,39 @@ export function directoryStorage(
     return parent && { parent, name }
   }
 
+  /**
+   * The folders that the reads under way are looking up, by path. Reading a
+   * vault asks for many files of a folder together, and walking down to it for
+   * each took longer than reading them. Nothing is kept once the reads are
+   * done, as a folder can be replaced by another outside Rocky.
+   */
+  const lookups = new Map<string, Promise<FileSystemDirectoryHandle | null>>()
+  let reads = 0
+
+  function sharedFolder(
+    path: string,
+  ): Promise<FileSystemDirectoryHandle | null> {
+    if (!path) return Promise.resolve(root)
+    let found = lookups.get(path)
+    if (!found) {
+      const slash = path.lastIndexOf("/")
+      found = sharedFolder(path.slice(0, Math.max(slash, 0))).then(
+        async (parent) => {
+          try {
+            return (
+              (await parent?.getDirectoryHandle(path.slice(slash + 1))) ?? null
+            )
+          } catch (error) {
+            if (isMissing(error)) return null
+            throw error
+          }
+        },
+      )
+      lookups.set(path, found)
+    }
+    return found
+  }
+
   async function fileHandle(path: string) {
     const found = await parentOf(path)
     if (!found) return null
@@ -94,9 +128,20 @@ export function directoryStorage(
 
   return {
     async read(path) {
-      const handle = await fileHandle(path)
-      if (!handle) return null
-      return new Uint8Array(await (await handle.getFile()).arrayBuffer())
+      const parts = segments(path)
+      const name = parts.pop()
+      if (name === undefined) return null
+      reads++
+      try {
+        const parent = await sharedFolder(parts.join("/"))
+        const file = await (await parent?.getFileHandle(name))?.getFile()
+        return file ? new Uint8Array(await file.arrayBuffer()) : null
+      } catch (error) {
+        if (isMissing(error)) return null
+        throw error
+      } finally {
+        if (--reads === 0) lookups.clear()
+      }
     },
 
     async write(path, bytes) {
@@ -144,14 +189,17 @@ export function directoryStorage(
       }
     },
 
-    async list(path) {
+    async list(path, versions = true) {
       const dir = await folder(segments(path))
       if (!dir) return null
       const entries: Promise<StorageEntry>[] = []
       for await (const [name, handle] of dir.entries())
         entries.push(
-          handle.kind === "directory"
-            ? Promise.resolve({ name, kind: "folder" })
+          handle.kind === "directory" || !versions
+            ? Promise.resolve({
+                name,
+                kind: handle.kind === "directory" ? "folder" : "file",
+              })
             : versionOf(handle as FileSystemFileHandle).then((version) => ({
                 name,
                 kind: "file",

@@ -383,9 +383,12 @@ pub struct Vault {
 #[allow(clippy::await_holding_refcell_ref)]
 #[wasm_bindgen]
 impl Vault {
-    /// Opens the vault kept in `backend` and builds its index.
+    /// Opens the vault kept in `backend` and lists it. Its notes are yet to be
+    /// read: until `sweepStep` is done for the first time, only the tree,
+    /// reading, writing and creating files, and what is in `.rocky/` can be
+    /// relied on (see `rocky_core::Vault::open_listed`).
     pub async fn open(backend: JsBackend) -> Result<Vault, JsValue> {
-        let vault = rocky_core::Vault::open(JsStorage::new(backend))
+        let vault = rocky_core::Vault::open_listed(JsStorage::new(backend))
             .await
             .map_err(to_js)?;
         Ok(Self {
