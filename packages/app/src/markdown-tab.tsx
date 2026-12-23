@@ -3,6 +3,7 @@ import { EditorView } from "@codemirror/view"
 import type { Client, NoteProperties, Property } from "@rocky/client"
 import type { LinkPickerController } from "@rocky/editor"
 import { obsidianMd, reparse } from "codemirror-obsidian-md/editor"
+import { TableIcon } from "lucide-react"
 import {
   type RefObject,
   useCallback,
@@ -19,8 +20,11 @@ import {
   markdownPreview,
   parseMarkdownPreview,
 } from "./markdown-preview.ts"
+import { insertTable, type TableMenuRequest } from "./markdown-table.ts"
+import { TableMenu } from "./markdown-table-menu.tsx"
 import { PropertiesPanel } from "./properties-panel.tsx"
 import { holdScrollAnchor, readScrollAnchor } from "./scroll-anchor.ts"
+import { ToolbarButton } from "./tab-toolbar.tsx"
 import { smallestChange } from "./text-change.ts"
 import { readVaultText } from "./vault-text.ts"
 import { ViewModeSwitch } from "./view-mode-switch.tsx"
@@ -80,6 +84,12 @@ export function MarkdownTab({
   useEffect(() => {
     actions.current = { onFollowLink, onOpenWebLink }
   }, [onFollowLink, onOpenWebLink])
+  const [tableMenu, setTableMenu] = useState<TableMenuRequest>()
+  // Read as a table's cell opens.
+  const cellLinks = useRef({ linkPicker, doubleBracket })
+  useEffect(() => {
+    cellLinks.current = { linkPicker, doubleBracket }
+  }, [linkPicker, doubleBracket])
   const buildPreview = useCallback(
     () =>
       markdownPreview(
@@ -88,6 +98,18 @@ export function MarkdownTab({
           follow: (...args) => actions.current.onFollowLink(...args),
           openWeb: (...args) =>
             actions.current.onOpenWebLink?.(...args) ?? false,
+          openTableMenu: setTableMenu,
+          cellExtensions: () => {
+            const { linkPicker: picker, doubleBracket: brackets } =
+              cellLinks.current
+            return [
+              picker?.extensions ?? [],
+              EditorView.domEventHandlers({
+                focus: (_event, cell) =>
+                  picker?.setDoubleBracket(cell, brackets ?? false),
+              }),
+            ]
+          },
         },
         [file.path],
       ),
@@ -225,36 +247,53 @@ export function MarkdownTab({
   )
 
   return (
-    <CodeTab
-      prose
-      scrollerRef={scroller}
-      controls={
-        <ViewModeSwitch mode={mode} modes={MODES} onChange={changeMode} />
-      }
-      header={
-        read &&
-        (read.properties.length > 0 || read.error || writeError) && (
-          <PropertiesPanel
-            read={read}
-            readOnly={false}
-            writeError={writeError}
-            onChange={write}
-          />
-        )
-      }
-      file={file}
-      revision={revision}
-      read={(path) => readVaultText(client, path, { preserveBom: true })}
-      write={(path, text) => client.writeFile(path, text)}
-      saveRef={saveRef}
-      onSaved={onSaved}
-      viewRef={view}
-      onText={onText}
-      extensions={extensions}
-      documentExtensions={(text) => [
-        obsidianMd(text, { parser: parseMarkdownPreview }),
-        preview.current.of(sourceRef.current ? [] : buildPreview()),
-      ]}
-    />
+    <>
+      <CodeTab
+        prose
+        scrollerRef={scroller}
+        controls={
+          <>
+            <ToolbarButton
+              label="Insert table"
+              icon={TableIcon}
+              onClick={() => view.current && insertTable(view.current)}
+            />
+            <ViewModeSwitch mode={mode} modes={MODES} onChange={changeMode} />
+          </>
+        }
+        header={
+          read &&
+          (read.properties.length > 0 || read.error || writeError) && (
+            <PropertiesPanel
+              read={read}
+              readOnly={false}
+              writeError={writeError}
+              onChange={write}
+            />
+          )
+        }
+        file={file}
+        revision={revision}
+        read={(path) => readVaultText(client, path, { preserveBom: true })}
+        write={(path, text) => client.writeFile(path, text)}
+        saveRef={saveRef}
+        onSaved={onSaved}
+        viewRef={view}
+        onText={onText}
+        extensions={extensions}
+        documentExtensions={(text) => [
+          obsidianMd(text, { parser: parseMarkdownPreview }),
+          preview.current.of(sourceRef.current ? [] : buildPreview()),
+        ]}
+      />
+      <TableMenu
+        request={tableMenu}
+        view={view}
+        onClose={() => {
+          tableMenu?.onClose()
+          setTableMenu(undefined)
+        }}
+      />
+    </>
   )
 }

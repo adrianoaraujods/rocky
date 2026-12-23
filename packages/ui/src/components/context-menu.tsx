@@ -1,4 +1,5 @@
 import { Menu as MenuPrimitive } from "@base-ui/react/menu"
+import { CheckIcon } from "lucide-react"
 import type { ReactNode } from "react"
 
 import { cn } from "cn"
@@ -49,7 +50,7 @@ export function ContextMenu({
             aria-label={label}
             finalFocus={finalFocus}
             data-slot="context-menu"
-            className="bg-popover text-popover-foreground min-w-48 rounded-md border p-1 shadow-md outline-none"
+            className="bg-popover text-popover-foreground max-h-(--available-height) min-w-48 overflow-y-auto overscroll-contain rounded-md border p-1 shadow-md outline-none"
           >
             {children}
           </MenuPrimitive.Popup>
@@ -59,26 +60,43 @@ export function ContextMenu({
   )
 }
 
+/** A line between groups of actions. */
+export function ContextMenuSeparator() {
+  return <MenuPrimitive.Separator className="bg-border -mx-1 my-1 h-px" />
+}
+
 export function ContextMenuItem({
   className,
   shortcut,
+  checked,
   children,
   ...props
 }: MenuPrimitive.Item.Props & {
   /** The keys that do the same, as shown to the user. */
   shortcut?: string
+  /** For one choice of several: whether it is the one in effect. */
+  checked?: boolean
 }) {
   return (
     <MenuPrimitive.Item
       data-slot="context-menu-item"
+      {...(checked !== undefined && {
+        role: "menuitemradio",
+        "aria-checked": checked,
+      })}
       className={cn(
-        "data-highlighted:bg-accent data-highlighted:text-accent-foreground flex min-h-7 cursor-default items-center justify-between gap-6 rounded-sm px-2 py-1 text-sm outline-none select-none data-disabled:opacity-50",
+        "data-highlighted:bg-accent data-highlighted:text-accent-foreground flex min-h-7 cursor-default items-center justify-between gap-6 rounded-sm px-2 py-1 text-sm outline-none select-none data-disabled:opacity-50 pointer-coarse:min-h-11",
         className,
       )}
       {...props}
     >
       <span>{children}</span>
-      {shortcut && <Kbd aria-hidden>{shortcut}</Kbd>}
+      {shortcut && (
+        <Kbd aria-hidden className="pointer-coarse:hidden">
+          {shortcut}
+        </Kbd>
+      )}
+      {checked && <CheckIcon aria-hidden className="size-4" />}
     </MenuPrimitive.Item>
   )
 }
