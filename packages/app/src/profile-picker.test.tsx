@@ -184,8 +184,9 @@ describe("choosing a profile when a vault is first opened", () => {
     expect(
       screen.queryByRole("dialog", { name: "Choose a profile" }),
     ).toBeNull()
+    await user.click(await screen.findByRole("button", { name: "New file" }))
     expect(
-      await screen.findByRole("button", { name: "New Markdown note" }),
+      await screen.findByRole("menuitem", { name: "Markdown note" }),
     ).toBeTruthy()
   })
 

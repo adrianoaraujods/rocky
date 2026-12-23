@@ -124,6 +124,23 @@
         "view": {
           "type": "string",
           "minLength": 1
+        },
+        "create": {
+          "description": "Lets the user make new files of this type, from New file. Note types are always offered, start empty and can't have it.",
+          "type": "object",
+          "required": ["text"],
+          "properties": {
+            "text": {
+              "description": "What a new file holds. It gets the type's first extension.",
+              "type": "string"
+            },
+            "icon": {
+              "description": "The name of a built-in icon; unknown names fall back to a file.",
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "additionalProperties": false
         }
       },
       "additionalProperties": false

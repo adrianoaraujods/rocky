@@ -106,6 +106,30 @@ export function sidebar(page: Page): Locator {
   return page.getByRole("navigation", { name: "Vault" })
 }
 
+/** Opens the name field of a new file of `type`, from the tree's New file. */
+export async function newFile(page: Page, type: string): Promise<void> {
+  await sidebar(page).getByRole("button", { name: "New file" }).click()
+  await page
+    .getByRole("menu", { name: "New file" })
+    .getByRole("menuitem", { name: type, exact: true })
+    .click()
+}
+
+/** Picks `action` in the menu of the tree's row `name`. */
+export async function rowAction(
+  page: Page,
+  name: string,
+  action: string,
+): Promise<void> {
+  await sidebar(page)
+    .getByRole("treeitem", { name, exact: true })
+    .click({ button: "right" })
+  await page
+    .getByRole("menu", { name, exact: true })
+    .getByRole("menuitem", { name: action, exact: true })
+    .click()
+}
+
 /** Opens every folder of the tree, which starts with all of them closed. */
 export async function expandTree(page: Page): Promise<void> {
   await sidebar(page).getByRole("button", { name: "Expand all" }).click()

@@ -2,6 +2,7 @@ import type { Page } from "@playwright/test"
 
 import {
   expandTree,
+  newFile,
   openBrowserVault,
   readBrowserVault,
   seedBrowserVault,
@@ -80,8 +81,8 @@ test("deleted notes, files and folders go to the vault's trash and are restored 
 
   // Restoring never overwrites a note made since at the same path.
   await tree.getByRole("button", { name: "Delete Ideas" }).click()
-  await tree.getByRole("button", { name: "New note", exact: true }).click()
-  const name = tree.getByRole("textbox", { name: "Note name" })
+  await newFile(page, "Typst note")
+  const name = tree.getByRole("textbox", { name: "Typst note name" })
   await name.fill("Ideas")
   await name.press("Enter")
   await page.getByRole("button", { name: "Trash", exact: true }).click()

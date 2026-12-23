@@ -129,3 +129,23 @@ test("tapping a tree row never hits a button that does not show", async ({
   await page.touchscreen.tap(box.x + box.width - 14, box.y + box.height / 2)
   await expect(row).toHaveCount(0)
 })
+
+test("a row's button opens its menu, which makes things inside it", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await seedBrowserVault(page, { "Work/Plan.typ": "= Plan\n" })
+  await openBrowserVault(page)
+  const tree = sidebar(page)
+  await tree.getByRole("treeitem", { name: "Work", exact: true }).tap()
+
+  await tree.getByRole("button", { name: "More actions for Work" }).tap()
+  await page.getByRole("menuitem", { name: "Folder", exact: true }).tap()
+  const field = tree.getByRole("textbox", { name: "Folder name" })
+  await expect(field).toBeFocused()
+  await field.fill("Trips")
+  await field.press("Enter")
+
+  const made = tree.getByRole("treeitem", { name: "Trips", exact: true })
+  await expect(made).toHaveAttribute("aria-level", "2")
+})

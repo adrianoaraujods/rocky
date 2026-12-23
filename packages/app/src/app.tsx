@@ -1279,48 +1279,6 @@ export function App({
     })
   }
 
-  /**
-   * Makes an empty file of `pluginId`'s first document type, holding `text`,
-   * next to the file in focus (the vault's root when none is), under the first
-   * free name, and opens it in that plugin.
-   */
-  async function newPluginFile(pluginId: string, text: string, what: string) {
-    if (!client) return
-    const focusedFile =
-      focusedTab?.content.type === "note" && focusedTab.id !== SAMPLE_TAB_ID
-        ? focusedTab.content.note.path
-        : focusedTab?.content.type === "plugin-file" &&
-            !focusedTab.content.file.outside
-          ? focusedTab.content.file.path
-          : undefined
-    const folder = focusedFile?.includes("/")
-      ? focusedFile.slice(0, focusedFile.lastIndexOf("/"))
-      : ""
-    const plugin = plugins.find((candidate) => candidate.id === pluginId)
-    const documentType = plugin?.contributes.documentTypes[0]
-    if (!plugin || !documentType) return
-    const extension = documentType.extensions[0] ?? ""
-    for (let attempt = 1; attempt <= 100; attempt++) {
-      const name = `Untitled${attempt > 1 ? ` ${attempt}` : ""}${extension}`
-      try {
-        const path = await client.createFile(folder, name, text)
-        await sidebarActions.current?.refreshTree()
-        await openPluginFile({ path, name }, plugin.id, documentType.id)
-        return
-      } catch (cause) {
-        if (cause instanceof ClientError && cause.code === "AlreadyExists") {
-          continue
-        }
-        setNotice(`The ${what} could not be made: ${String(cause)}`)
-        return
-      }
-    }
-  }
-
-  const newDrawing = () => newPluginFile("excalidraw", EMPTY_DRAWING, "drawing")
-  // An empty file: the spreadsheet page writes a valid workbook into it.
-  const newSpreadsheet = () => newPluginFile("spreadsheet", "", "spreadsheet")
-
   /** Shows `tabId` in the panel, re-reading its note so its text is current. */
   async function activateTab(panelId: string, tabId: string) {
     if (tabId === SAMPLE_TAB_ID) {
@@ -1746,21 +1704,23 @@ export function App({
         break
       case "new-typst-note":
         showTool("files")
-        sidebarActions.current?.newNote("typst")
+        sidebarActions.current?.newFile("core/typst")
         break
       case "new-markdown-note":
         showTool("files")
-        sidebarActions.current?.newNote("markdown")
+        sidebarActions.current?.newFile("markdown/markdown")
         break
       case "new-folder":
         showTool("files")
         sidebarActions.current?.newFolder()
         break
       case "new-drawing":
-        void newDrawing()
+        showTool("files")
+        sidebarActions.current?.newFile("excalidraw/drawing")
         break
       case "new-spreadsheet":
-        void newSpreadsheet()
+        showTool("files")
+        sidebarActions.current?.newFile("spreadsheet/spreadsheet")
         break
       case "open-web-page":
         closeCover()
@@ -1864,6 +1824,8 @@ export function App({
               }
             }
             permanent={tab.content.permanent}
+            // The permanent tree reads and changes them; the others follow.
+            settings={tab.content.permanent ? undefined : settings}
             onVaultOpening={
               tab.content.permanent
                 ? (opening) => {
@@ -2616,20 +2578,6 @@ export function App({
   )
 }
 
-/** A drawing with nothing drawn yet, as Excalidraw writes one. */
-const EMPTY_DRAWING = `${JSON.stringify(
-  {
-    type: "excalidraw",
-    version: 2,
-    source: "rocky",
-    elements: [],
-    appState: {},
-    files: {},
-  },
-  null,
-  2,
-)}\n`
-
 /** The path the sample note reports for its editor; it is no vault file. */
 const SAMPLE_PATH = "Welcome.typ"
 
@@ -2639,4 +2587,6 @@ const NAME_FIELD_COMMANDS = new Set([
   "new-typst-note",
   "new-markdown-note",
   "new-folder",
+  "new-drawing",
+  "new-spreadsheet",
 ])
