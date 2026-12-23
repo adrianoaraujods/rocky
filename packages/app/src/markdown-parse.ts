@@ -11,20 +11,20 @@ import remarkParse from "remark-parse"
 import { type Processor, unified } from "unified"
 
 import { longHighlights, placeInHighlight } from "./markdown-highlights.ts"
-import { displayMaths, readingMathsOf } from "./markdown-maths.ts"
+import { obsidianMaths, readingMathsOf } from "./markdown-maths.ts"
 
 /** Adds what Rocky reads itself to the library's syntax. */
-function useSyntax(this: Processor, syntax: object) {
+function useSyntax(this: Processor, ...syntaxes: object[]) {
   const data = this.data() as { micromarkExtensions?: unknown[] }
-  data.micromarkExtensions = [...(data.micromarkExtensions ?? []), syntax]
+  data.micromarkExtensions = [...(data.micromarkExtensions ?? []), ...syntaxes]
 }
 
 const processor = unified()
   .use(remarkParse)
   .use(remarkGfm)
-  .use(remarkMath)
+  .use(remarkMath, { singleDollarTextMath: false })
   .use(remarkObsidianMd)
-  .use(useSyntax, { ...displayMaths, ...longHighlights })
+  .use(useSyntax, obsidianMaths, longHighlights)
   .freeze()
 
 function parse(text: string) {

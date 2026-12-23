@@ -32,6 +32,7 @@
     "lucide-react": "1.89.0",
     "lz-string": "1.5.0",
     "mermaid": "11.17.2",
+    "micromark-core-commonmark": "2.0.4",
     "pdfjs-dist": "6.5.438",
     "remark-gfm": "4.0.1",
     "remark-math": "6.0.0",
