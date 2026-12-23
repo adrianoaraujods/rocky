@@ -198,14 +198,10 @@ const displayMathsFlow: Constructs = {
   },
 }
 
-/** Reads display maths as Obsidian does. Goes after `remark-math`. */
-export function displayMaths(this: { data(): Data }) {
-  const data = this.data()
-  data.micromarkExtensions ??= []
-  data.micromarkExtensions.push({
-    disable: { null: ["mathFlow"] },
-    flow: { [DOLLAR]: displayMathsFlow },
-  })
+/** Display maths as Obsidian reads it, in place of `remark-math`'s. */
+export const displayMaths: Syntax = {
+  disable: { null: ["mathFlow"] },
+  flow: { [DOLLAR]: displayMathsFlow },
 }
 
 export class MathWidget extends WidgetType {

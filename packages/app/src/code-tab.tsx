@@ -325,7 +325,7 @@ export function CodeTab({
     return () => {
       current = false
     }
-  }, [revision, file.path, discard, view, prose])
+  }, [revision, file.path, discard, view])
 
   // What happened to a file open before this one says nothing about it.
   const shown =
