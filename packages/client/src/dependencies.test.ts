@@ -91,8 +91,8 @@ class FakeVault {
   }
 
   /** The watcher's sweep finds nothing ever changed (issue #60). */
-  async rescan(): Promise<undefined> {
-    return undefined
+  async sweepStep(): Promise<{ done: boolean }> {
+    return { done: true }
   }
 }
 

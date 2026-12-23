@@ -54,8 +54,8 @@ class FakeVault {
     this.removed.push({ path, parent })
   }
 
-  async rescan(): Promise<undefined> {
-    return undefined
+  async sweepStep(): Promise<{ done: boolean }> {
+    return { done: true }
   }
 }
 

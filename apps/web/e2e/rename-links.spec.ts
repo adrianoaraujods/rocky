@@ -45,3 +45,31 @@ test("renaming a linked note previews the link rewrites and updates them", async
     home.getByRole("link", { name: "Thoughts", exact: true }),
   ).toHaveAttribute("data-link-state", "resolved", { timeout: 60_000 })
 })
+
+test("a note stays under a parent that is renamed", async ({ page }) => {
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    "Trip.typ": "/*---\nparents: [Rome]\n---*/\n= Trip\n",
+    "Rome.typ": "= Rome\n",
+  })
+  await openBrowserVault(page)
+  const tree = sidebar(page)
+  const trips = tree.getByRole("button", { name: "Trip", exact: true })
+
+  await tree.getByRole("button", { name: "Expand all" }).click()
+  await expect(trips).toHaveCount(2)
+  await tree.getByRole("button", { name: "Rename Rome" }).click()
+  await enterName(page, "New name for Rome", "Rome, 2024")
+  const dialog = page.getByRole("dialog", { name: "Update links?" })
+  await expect(dialog).toContainText("Trip: Rome → Rome, 2024", {
+    timeout: 60_000,
+  })
+  await dialog
+    .getByRole("button", { name: "Update links", exact: true })
+    .click()
+
+  await expect(
+    tree.getByRole("button", { name: "Rome, 2024", exact: true }),
+  ).toBeVisible()
+  await expect(trips).toHaveCount(2)
+})

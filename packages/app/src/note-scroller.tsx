@@ -70,7 +70,11 @@ export function NoteScroller({
     return () => observer.disconnect()
   }, [scroller, view])
   return (
-    <div ref={scroller} className="relative min-h-0 flex-1 overflow-y-auto">
+    <div
+      ref={scroller}
+      data-note-scroller=""
+      className="relative min-h-0 flex-1 overflow-y-auto"
+    >
       <div
         data-note-column={wide ? "wide" : ""}
         className="mx-auto flex w-full flex-col gap-4 py-4"
