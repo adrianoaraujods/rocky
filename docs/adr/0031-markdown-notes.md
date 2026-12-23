@@ -14,6 +14,8 @@ CommonMark plus GitHub's additions (tables, task lists, strikethrough, autolinks
 
 YAML frontmatter between `---` lines, starting on the very first line, with ADR-0020's schema and reserved keys (`title`, `aliases`, `parents`, `cssclasses`, `tags`). Tags come only from `tags:`. Inline `#tags` in the body are text.
 
+Live preview shows frontmatter only in the properties panel: its text is hidden, and the caret, selections and edits stay out of it. Source mode shows the text. Frontmatter whose YAML the panel cannot show (it does not parse, or holds only comments) stays visible in live preview, to be fixed there, and is hidden once it can be read and the caret has left it.
+
 ## Links
 
 - **Markdown links** use ADR-0030's grammar: `[text](Ideas.md)`. A name with spaces is written with `%20`, as Obsidian does (`[text](My%20Note.md)`), and `<My Note.md>` is read too. Rocky writes the linked note's own extension (`.md` or `.typ`) and reads links without one.
