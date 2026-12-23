@@ -42,6 +42,7 @@
   ["$$\n\n- [ ] [[Shown]]\n\n$$\ny\n$$\n", ["Shown"]],
   ["$$\n\n[[Shown]]\n\n$$\ny\n$$ [[Too]]\n", ["Shown", "Too"]],
   ["> $$\n\n[[Shown]]\n\n$$\ny\n$$\n", ["Shown"]],
+  ["- > $$\n  > x\n  >\n  > y = [[Hidden]]\n  > $$", []],
   ["- $$\n\nx [[Shown]]\n\n$$\ny\n$$\n", ["Shown"]],
   ["$$\nx\n\ny = [[Hidden]]\n$$\n[[Shown]]", ["Shown"]],
   ["$$\n[[Hidden]] \\$$ x\n$$\n[[Shown]]", ["Shown"]],

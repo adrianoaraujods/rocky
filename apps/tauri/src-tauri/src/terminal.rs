@@ -215,7 +215,8 @@ mod ready {
                     Ok(_) if fds[0].revents != 0 => return Err(ErrorKind::BrokenPipe.into()),
                     Ok(_) if fds[1].revents != 0 => return Ok(()),
                     Ok(_) => {}
-                    Err(filedescriptor::Error::Poll(error))
+                    // On macOS it is an `Io` one.
+                    Err(filedescriptor::Error::Poll(error) | filedescriptor::Error::Io(error))
                         if error.kind() == ErrorKind::Interrupted => {}
                     Err(error) => return Err(Error::other(error)),
                 }

@@ -369,7 +369,7 @@ fn math_block_end(text: &str, at: usize) -> Option<usize> {
     let size = run(text.as_bytes(), at, b'$');
     let before = &text[line_start(text, at)..at];
     let quotes = before.matches('>').count();
-    let item = after_quotes(before, quotes)?;
+    let item = before.rsplit('>').next().unwrap_or(before);
     // The text of a list item is indented as far as its first line's.
     let indent = if item.trim().is_empty() {
         0

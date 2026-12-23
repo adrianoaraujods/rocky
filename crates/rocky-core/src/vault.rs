@@ -762,6 +762,7 @@ impl<S: Storage> Vault<S> {
         if path == moved {
             return Err(Error::AlreadyExists(path));
         }
+        self.check_unique(name, None)?;
         let moves = [(parent.clone(), moved.clone())];
         let mut after = self.planned_index(&moves);
         // The child can have the name of a note that the parent links to.
@@ -781,16 +782,20 @@ impl<S: Storage> Vault<S> {
             Some(stat) if stat.kind == EntryKind::Folder && self.is_folder(&folder) => {}
             Some(_) => return Err(Error::AlreadyExists(folder)),
         }
+        // First, so that nothing has moved when there is no room for it.
+        let path = self.create_note(&folder, name).await?;
         self.move_entry(parent, &moved).await?;
         if let Some((text, ranges)) = rehomed {
-            self.write_note(&moved, &text).await?;
+            if let Err(error) = self.write_note(&moved, &text).await {
+                self.move_entry(&moved, parent).await?;
+                return Err(error);
+            }
             for rewrite in rewrites.iter_mut().filter(|rewrite| rewrite.note == moved) {
                 if let Some((_, now)) = ranges.iter().find(|(was, _)| *was == rewrite.range) {
                     rewrite.range = now.clone();
                 }
             }
         }
-        let path = self.create_note(&folder, name).await?;
         Ok(ChildNote {
             path,
             parent: moved,
