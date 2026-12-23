@@ -41,6 +41,7 @@ mod name;
 mod path;
 mod plugins;
 mod properties;
+mod property_links;
 mod search;
 mod search_text;
 mod settings;
@@ -67,6 +68,7 @@ pub use plugins::PluginFolder;
 pub use properties::{
     HeaderFormat, NoteHeader, Properties, PropertiesError, RESERVED_PROPERTIES, Value, is_reserved,
 };
+pub use property_links::YamlQuote;
 pub use search::{SearchMatch, SearchResult};
 pub use settings::{LinkTargetStyle, MarkdownLinks, NameCollisions, Settings};
 pub use snippets::Snippet;

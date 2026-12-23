@@ -8,14 +8,11 @@ import {
   type Extension,
   StateEffect,
   StateField,
-  Text,
 } from "@codemirror/state"
 import { Decoration, EditorView, WidgetType } from "@codemirror/view"
 import type { Client, LinkResolution } from "@rocky/client"
-import { hasUrlScheme, markChips } from "@rocky/editor"
+import { documentText, hasUrlScheme, markChips } from "@rocky/editor"
 import {
-  blockIdParser,
-  calloutEmbed,
   type Construct,
   type ConstructProvider,
   constructProviders,
@@ -27,13 +24,13 @@ import {
   obsidianMd,
 } from "codemirror-obsidian-md/editor"
 import { render as renderMath } from "katex"
-import remarkGfm from "remark-gfm"
-import remarkMath from "remark-math"
-import { parseWikiLink, remarkObsidianMd } from "remark-obsidian-md/syntax"
-import remarkParse from "remark-parse"
-import { unified } from "unified"
+import { parseWikiLink } from "remark-obsidian-md/syntax"
 
 import { imageMimeType } from "./image-tab.tsx"
+import { markdownBoxes } from "./markdown-boxes.ts"
+import { markdownQuotes, quoteProvider } from "./markdown-callouts.ts"
+import { codeProvider, markdownCode, ruleProvider } from "./markdown-code.ts"
+import { parseMarkdownPreview, parseTableRow } from "./markdown-parse.ts"
 import { markdownTables, type TableMenuRequest } from "./markdown-table.ts"
 import { readVaultText } from "./vault-text.ts"
 
@@ -47,151 +44,6 @@ export type MarkdownPreviewHost = {
   cellExtensions?(): Extension
   /** A cell's editor was made, and does not have the focus yet. */
   onCellOpen?(editor: EditorView): void
-}
-
-const parseNote = blockIdParser()
-// The published bundle also registers an embed provider. Rocky owns those ranges.
-const calloutProvider = EditorState.create({ extensions: calloutEmbed() })
-  .facet(constructProviders)
-  .find((provider) => provider.types.includes("blockquote"))
-
-const markdownBlocks: ConstructProvider = {
-  ...markdownProvider,
-  decorate(construct, context) {
-    if (construct.type === "blockquote" && calloutProvider) {
-      const { state } = context
-      const first = state.doc.lineAt(construct.from)
-      // 0.3.0's callout matcher rejects a trailing CR. The provider sees a
-      // same-length, preview-only line so its source positions stay valid.
-      const calloutState = first.text.endsWith("\r")
-        ? EditorState.create({
-            doc: state.doc.replace(first.to - 1, first.to, Text.of([" "])),
-          })
-        : state
-      const callout = calloutProvider.decorate(construct, {
-        ...context,
-        state: calloutState,
-      })
-      if (callout) return callout
-    }
-    return markdownProvider.decorate(construct, context)
-  },
-}
-
-function resolveReferences(
-  constructs: ReturnType<NoteParser>,
-): ReturnType<NoteParser> {
-  const definitions = new Map<string, string>()
-  for (const { node } of constructs) {
-    if (node.type === "definition" && !definitions.has(node.identifier)) {
-      definitions.set(node.identifier, node.url)
-    }
-  }
-  return constructs.map((construct) => {
-    const { node } = construct
-    if (node.type !== "linkReference") return construct
-    const url = definitions.get(node.identifier)
-    if (url === undefined) return construct
-    return {
-      ...construct,
-      type: "link",
-      node: { type: "link", url, children: node.children },
-    }
-  })
-}
-const parseMath = unified()
-  .use(remarkParse)
-  .use(remarkGfm)
-  .use(remarkMath)
-  .use(remarkObsidianMd)
-  .freeze()
-
-/** A row of dashes, which every table has. */
-const TABLE_DASHES = /^[^\n]*-[ \t:|]*\r?$/m
-
-/** The definitions of a note, for the links in its tables. */
-function resolveCellLinks(
-  table: Construct["node"],
-  definitions: Map<string, string>,
-) {
-  const pending: Construct["node"][] = [table]
-  for (let node = pending.pop(); node; node = pending.pop()) {
-    if (!("children" in node) || !node.children) continue
-    for (const [index, child] of node.children.entries()) {
-      const url =
-        child.type === "linkReference" && definitions.get(child.identifier)
-      if (url)
-        node.children[index] = { type: "link", url, children: child.children }
-      pending.push(node.children[index] ?? child)
-    }
-  }
-}
-
-// 0.3.0 drops tables and math nodes before providers can see them. Add their
-// original ranges from the same remark pipeline, excluding source-only regions
-// and comments.
-export const parseMarkdownPreview: NoteParser = (text) => {
-  const mayHaveTable = text.includes("|") && TABLE_DASHES.test(text)
-  if (!text.includes("$") && !mayHaveTable)
-    return resolveReferences(parseNote(text))
-  const offset = frontmatterLength(text)
-  const pending = [...parseMath.parse(text.slice(offset)).children]
-  const found: Construct[] = []
-  const definitions = new Map<string, string>()
-  const ends = new Map<string, number>()
-  while (pending.length > 0) {
-    const node = pending.pop()
-    if (!node || node.type === "footnoteDefinition") continue
-    if (node.type === "blockquote" || node.type === "listItem")
-      ends.set(
-        `${node.type} ${(node.position?.start.offset ?? 0) + offset}`,
-        (node.position?.end.offset ?? 0) + offset,
-      )
-    if (
-      node.type === "math" ||
-      node.type === "inlineMath" ||
-      node.type === "table"
-    ) {
-      const from = (node.position?.start.offset ?? 0) + offset
-      const to = (node.position?.end.offset ?? 0) + offset
-      if (to > from) found.push({ type: node.type, from, to, node })
-    } else if (node.type === "definition") {
-      // The first of the note wins; they come out last to first.
-      if (!definitions.has(node.identifier))
-        definitions.set(node.identifier, node.url)
-    } else if ("children" in node) {
-      for (const child of (node.children ?? []).toReversed())
-        pending.push(child)
-    }
-  }
-  // Tables take most of a parse, and the note's own parser drops them: it
-  // reads the note with their rows blank.
-  let rest = text
-  for (const { node, from, to } of found) {
-    if (node.type !== "table") continue
-    resolveCellLinks(node, definitions)
-    const blank = text
-      .slice(from, to)
-      .split("\n")
-      .map((line, index) => {
-        const kept = index === 0 ? "" : (/^[\s>]*/.exec(line)?.[0] ?? "")
-        return kept + line.slice(kept.length).replace(/[^\r]/g, " ")
-      })
-      .join("\n")
-    rest = rest.slice(0, from) + blank + rest.slice(to)
-  }
-  // A quote or list that ends with a table still ends after it.
-  const constructs = resolveReferences(parseNote(rest)).map((construct) => {
-    const to = ends.get(`${construct.type} ${construct.from}`)
-    return to === undefined ? construct : { ...construct, to }
-  })
-  const comments = constructs.filter((c) => c.type === "obsidianComment")
-  return [
-    ...constructs,
-    ...found.filter(
-      ({ from, to }) => !comments.some((c) => c.from < to && c.to > from),
-    ),
-  ]
 }
 
 const setPreviewFocus = StateEffect.define<boolean>()
@@ -376,7 +228,7 @@ class VaultWidget extends WidgetType {
           const body = doc.createElement("span")
           body.className = "rocky-embedded-note"
           container.append(body)
-          const source = embeddedSource(text, result)
+          const source = documentText(embeddedSource(text, result))
           nested = new EditorView({
             parent: body,
             state: EditorState.create({
@@ -532,10 +384,7 @@ function tables(
       return vaultWidget(node, host, ancestry)?.toDOM(view) ?? null
     },
     release: VaultWidget.release,
-    parseRow(source) {
-      const [table] = parseMath.parse(source).children
-      return table?.type === "table" ? table.children[0] : undefined
-    },
+    parseRow: parseTableRow,
     cellPreview: embedded
       ? undefined
       : (text) => [
@@ -555,6 +404,9 @@ export function markdownPreview(
 ) {
   return [
     textPreview(host, ancestry, embedded),
+    markdownBoxes,
+    markdownQuotes,
+    markdownCode,
     tables(host, ancestry, embedded),
   ]
 }
@@ -565,7 +417,13 @@ function textPreview(
   embedded: boolean,
 ) {
   const providers = [
-    markdownBlocks,
+    {
+      ...markdownProvider,
+      types: markdownProvider.types.filter((type) => type !== "blockquote"),
+    },
+    quoteProvider,
+    codeProvider,
+    ruleProvider,
     ...inlineProviders.filter(
       (provider) => !provider.types.includes("wikiLink"),
     ),

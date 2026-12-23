@@ -3,9 +3,10 @@ import { EditorState, type TransactionSpec } from "@codemirror/state"
 import { describe, expect, it } from "vitest"
 
 import {
+  documentText,
   fileText,
   lineEndings,
-  replaceFileText,
+  resetLineEndings,
   toDocPosition,
   toFileOffset,
 } from "./line-endings.ts"
@@ -59,6 +60,17 @@ describe("the line endings of a file", () => {
     expect(fileText(state)).toBe("a\r\nb12c\r\nd\re\r\n")
   })
 
+  it("a lone carriage return never joins a line break put after it", () => {
+    for (const text of ["one\rtwo", "a\r\rb", "a\nb\rc\r\n"]) {
+      const before = open(text)
+      for (let line = 1; line <= before.doc.lines; line++) {
+        const { from } = before.doc.line(line)
+        const after = edit(before, { changes: { from, insert: "\n" } })
+        expect(documentText(fileText(after))).toBe(after.doc.toString())
+      }
+    }
+  })
+
   it("undo and redo give the exact file back", () => {
     let state = open(MIXED)
     const dispatch = (transaction: { state: EditorState }) => {
@@ -77,7 +89,10 @@ describe("the line endings of a file", () => {
 
   it("follow the file when its text is replaced from outside", () => {
     const state = open("a\nb\n")
-    const next = edit(state, replaceFileText(state, MIXED))
+    const next = edit(state, {
+      changes: { from: 0, to: 4, insert: documentText(MIXED) },
+      effects: resetLineEndings(MIXED),
+    })
     expect(fileText(next)).toBe(MIXED)
     expect(next.doc.toString()).toBe("a\nb\nc\nd\ne\n")
   })

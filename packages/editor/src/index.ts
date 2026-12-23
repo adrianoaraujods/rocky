@@ -20,9 +20,10 @@ export {
 export { hostDiagnosticsEffect } from "./diagnostics.ts"
 export { guardHiddenHeader, type HiddenHeader } from "./hidden-header.ts"
 export {
+  documentText,
   fileText,
   lineEndings,
-  replaceFileText,
+  resetLineEndings,
   toDocPosition,
   toFileOffset,
 } from "./line-endings.ts"

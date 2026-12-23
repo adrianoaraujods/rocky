@@ -34,6 +34,7 @@ const CODES: ReadonlySet<string> = new Set<ClientErrorCode>([
   "AlreadyExists",
   "DuplicateName",
   "UnknownNoteType",
+  "LinksNotUpdated",
   // The shell's folder picker refuses when the user did not grant all-files
   // access (Android 11+); the code exists on every client (web.ts throws it).
   "PermissionDenied",

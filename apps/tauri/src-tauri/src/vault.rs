@@ -112,6 +112,7 @@ impl From<rocky_core::Error> for CommandError {
             Error::AlreadyExists(_) => "AlreadyExists",
             Error::DuplicateName { .. } => "DuplicateName",
             Error::UnknownNoteType(_) => "UnknownNoteType",
+            Error::LinksNotUpdated { .. } => "LinksNotUpdated",
         };
         Self::new(code, error.to_string())
     }

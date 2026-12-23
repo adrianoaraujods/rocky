@@ -100,9 +100,10 @@ export function lineEndings(text: string): Extension {
     invertedEffects.of((transaction) => {
       const before = transaction.startState.field(endingsField)
       const after = transaction.state.field(endingsField)
-      return before.usual === after.usual && before.odd.size === after.odd.size
-        ? []
-        : [setEndings.of(before)]
+      const replaced = transaction.effects.some((e) => e.is(setEndings))
+      return replaced || before.odd.size !== after.odd.size
+        ? [setEndings.of(before)]
+        : []
     }),
   ]
 }
@@ -112,20 +113,29 @@ export function fileText(state: EditorState): string {
   const { usual, odd } = state.field(endingsField)
   let text = ""
   let from = 0
+  const add = (more: string) => {
+    // A line put between the two must not make one line break of them.
+    if (more.startsWith("\n") && text.endsWith("\r"))
+      text = `${text.slice(0, -1)}\n`
+    text += more
+  }
   for (const cursor = odd.iter(); cursor.value; cursor.next()) {
-    text += state.doc.sliceString(from, cursor.from, usual)
-    text += cursor.value.ending
+    add(state.doc.sliceString(from, cursor.from, usual))
+    add(cursor.value.ending)
     from = cursor.to
   }
-  return text + state.doc.sliceString(from, state.doc.length, usual)
+  add(state.doc.sliceString(from, state.doc.length, usual))
+  return text
 }
 
-/** A transaction that replaces the whole document with a file's new text. */
-export function replaceFileText(state: EditorState, text: string) {
-  return {
-    changes: { from: 0, to: state.doc.length, insert: text },
-    effects: setEndings.of(readEndings(text)),
-  }
+/** A file's text as the document has it. */
+export function documentText(text: string): string {
+  return text.replace(/\r\n?/g, "\n")
+}
+
+/** Goes with a change that makes the document that of a file's new `text`. */
+export function resetLineEndings(text: string): StateEffect<unknown> {
+  return setEndings.of(readEndings(text))
 }
 
 /** Where a position of the document is in the file's text. */

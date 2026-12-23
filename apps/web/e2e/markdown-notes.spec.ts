@@ -273,41 +273,22 @@ test("a callout of several lines is one box, with its lines joined", async ({
   await sidebar(page).getByRole("button", { name: "Home", exact: true }).click()
 
   const editor = page.locator("[data-code-editor]")
-  const lines = editor.locator('.callout[data-callout="abstract"]')
+  const box = editor.locator('.callout[data-callout="abstract"]')
+  const lines = box.locator(".cm-line")
   await expect(lines).toHaveCount(5)
-  const boxes = await lines.evaluateAll((elements) =>
-    elements.map((element) => {
-      const { top, bottom } = element.getBoundingClientRect()
-      const style = getComputedStyle(element)
-      return {
-        top,
-        bottom,
-        borderTop: style.borderTopWidth,
-        borderBottom: style.borderBottomWidth,
-        radiusTop: style.borderTopLeftRadius,
-        radiusBottom: style.borderBottomLeftRadius,
-      }
-    }),
+  await expect(box).toHaveCSS("border-top-width", "1px")
+  const heights = await lines.evaluateAll((elements) =>
+    elements.map((element) => element.getBoundingClientRect()),
   )
-  for (const [index, box] of boxes.entries()) {
-    const first = index === 0
-    const last = index === boxes.length - 1
-    expect(box.borderTop).toBe(first ? "1px" : "0px")
-    expect(box.borderBottom).toBe(last ? "1px" : "0px")
-    expect(box.radiusTop).toBe(first ? "8px" : "0px")
-    expect(box.radiusBottom).toBe(last ? "8px" : "0px")
-    if (!first) expect(box.top).toBeCloseTo(boxes[index - 1]?.bottom ?? 0, 0)
-  }
+  for (const [index, line] of heights.entries())
+    if (index > 0)
+      expect(line.top).toBeCloseTo(heights[index - 1]?.bottom ?? 0, 0)
+  // The title takes one line, as high as the others.
+  expect(heights[0]?.height).toBeCloseTo(heights[1]?.height ?? 0, 0)
 
-  // The title takes one line, with no blank ones around it.
-  const title = await lines.first().locator(".callout-title").boundingBox()
-  const top = boxes[0]
-  if (!title || !top) throw new Error("The callout has no title")
-  expect(top.bottom - top.top - title.height).toBeLessThan(10)
-
-  // A callout of only a title keeps its whole outline.
+  // A callout of only a title is a box too.
   const alone = editor.locator('.callout[data-callout="tip"]')
-  await expect(alone).toHaveCSS("border-top-width", "1px")
+  await expect(alone.locator(".cm-line")).toHaveCount(1)
   await expect(alone).toHaveCSS("border-bottom-width", "1px")
 })
 

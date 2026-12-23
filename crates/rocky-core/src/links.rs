@@ -12,15 +12,18 @@ use typst_syntax::{LinkedNode, SyntaxKind};
 
 use crate::VaultPath;
 use crate::headings::Heading;
+use crate::property_links::YamlQuote;
 use crate::source::walk;
 
 /// How a link is written in a note: a Typst `#link("…")` string, a Markdown
-/// link `[text](…)` or a wikilink `[[…]]` (ADR-0031).
+/// link `[text](…)`, a wikilink `[[…]]`, or a wikilink in a property of a
+/// Markdown note (ADR-0031).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LinkSyntax {
     Typst,
     Markdown,
     Wikilink,
+    Property(YamlQuote),
 }
 
 /// A link into the vault in a note's source.
@@ -132,8 +135,8 @@ pub enum Resolution {
     Resolved(VaultPath),
     /// Nothing in the vault.
     Missing,
-    /// Several notes (by name or alias) or files: the link is never resolved
-    /// silently. The candidates are sorted by path.
+    /// Several notes or files with the name, or, when none has it, several
+    /// notes with the alias: the link is never resolved silently. The candidates are sorted by path.
     Ambiguous(Vec<VaultPath>),
 }
 

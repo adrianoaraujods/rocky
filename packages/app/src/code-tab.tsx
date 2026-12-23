@@ -12,13 +12,11 @@ import {
   LanguageDescription,
   syntaxHighlighting,
 } from "@codemirror/language"
-import { languages } from "@codemirror/language-data"
 import {
   Annotation,
   Compartment,
   EditorState,
   type Extension,
-  Text,
 } from "@codemirror/state"
 import {
   drawSelection,
@@ -29,7 +27,12 @@ import {
   lineNumbers,
 } from "@codemirror/view"
 import { classHighlighter } from "@lezer/highlight"
-import { fileText, lineEndings, replaceFileText } from "@rocky/editor"
+import {
+  documentText,
+  fileText,
+  lineEndings,
+  resetLineEndings,
+} from "@rocky/editor"
 import {
   type ReactNode,
   type RefObject,
@@ -39,6 +42,7 @@ import {
   useState,
 } from "react"
 
+import { codeLanguages } from "./code-languages.ts"
 import type { OpenedPluginFile } from "./layout.ts"
 import { NoteScroller } from "./note-scroller.tsx"
 import {
@@ -53,6 +57,7 @@ import {
   ToolbarLocation,
   ToolbarSaveStatus,
 } from "./tab-toolbar.tsx"
+import { smallestChange } from "./text-change.ts"
 import { useAutosave } from "./use-autosave.ts"
 
 /** Marks a replacement of the text that did not come from the user. */
@@ -226,7 +231,7 @@ export function CodeTab({
       (text) => {
         if (!current || !host.current) return
         setOpened({ path: file.path, attempt, ready: true })
-        const doc = Text.of(text.split(/\r\n?|\n/))
+        const doc = documentText(text)
         const extensions: Extension[] = [
           lineEndings(text),
           prose ? [] : codeLayout,
@@ -240,7 +245,7 @@ export function CodeTab({
           language.current.of([]),
           editorTheme,
           ...(extraRef.current ?? []),
-          documentExtensionsRef.current?.(doc.toString()) ?? [],
+          documentExtensionsRef.current?.(doc) ?? [],
           EditorView.updateListener.of((update) => {
             if (!update.docChanged) return
             if (!update.transactions.some((tr) => tr.annotation(external))) {
@@ -254,9 +259,9 @@ export function CodeTab({
           state: EditorState.create({ doc, extensions }),
         })
         view.current = created
-        onTextRef.current?.(doc.toString())
+        onTextRef.current?.(doc)
         const description = LanguageDescription.matchFilename(
-          languages,
+          codeLanguages,
           file.name,
         )
         if (description) {
@@ -303,9 +308,11 @@ export function CodeTab({
         if (!current || !editor) return
         setOpened((now) => now && { ...now, error: undefined })
         if (fileText(editor.state) === text) return
+        const before = editor.state.doc.toString()
         discard()
         editor.dispatch({
-          ...replaceFileText(editor.state, text),
+          changes: smallestChange(before, documentText(text)),
+          effects: resetLineEndings(text),
           annotations: external.of(true),
         })
       },
@@ -318,7 +325,7 @@ export function CodeTab({
     return () => {
       current = false
     }
-  }, [revision, file.path, discard, view])
+  }, [revision, file.path, discard, view, prose])
 
   // What happened to a file open before this one says nothing about it.
   const shown =
