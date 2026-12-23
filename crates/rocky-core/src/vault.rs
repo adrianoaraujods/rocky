@@ -627,7 +627,7 @@ impl<S: Storage> Vault<S> {
         match self.storage.stat(&folder).await? {
             None => {
                 self.storage.create_folder(&folder).await?;
-                self.index.insert_folder(folder.clone());
+                self.index.make_folder(folder.clone());
             }
             Some(stat) if stat.kind == EntryKind::Folder && self.is_folder(&folder) => {}
             Some(_) => return Err(Error::AlreadyExists(folder)),
@@ -645,7 +645,7 @@ impl<S: Storage> Vault<S> {
     pub async fn create_folder(&mut self, folder: &VaultPath, name: &str) -> Result<VaultPath> {
         let path = self.new_child(folder, name, "").await?;
         self.storage.create_folder(&path).await?;
-        self.index.insert_folder(path.clone());
+        self.index.make_folder(path.clone());
         Ok(path)
     }
 
@@ -1154,7 +1154,7 @@ impl<S: Storage> Vault<S> {
             self.index_folders_of(&original);
             match self.storage.stat(&original).await?.map(|stat| stat.kind) {
                 Some(EntryKind::Folder) => {
-                    self.index.insert_folder(original.clone());
+                    self.index.make_folder(original.clone());
                     let mut folders = vec![original.clone()];
                     while let Some(folder) = folders.pop() {
                         for found in self.listing(&folder).await? {

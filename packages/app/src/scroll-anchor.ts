@@ -53,8 +53,12 @@ export function holdScrollAnchor(
   return hold(scroller, () => restore(view, scroller, anchor))
 }
 
+/** What keeps each scroller's place now: there is only ever one place. */
+const held = new WeakMap<HTMLElement, () => void>()
+
 /** Runs `keep` each frame for a moment, or until the user does anything. */
 function hold(scroller: HTMLElement, keep: () => void): () => void {
+  held.get(scroller)?.()
   const end = performance.now() + SETTLE_MS
   let frame = 0
   const release = () => {
@@ -69,32 +73,38 @@ function hold(scroller: HTMLElement, keep: () => void): () => void {
   for (const type of INPUTS) {
     scroller.addEventListener(type, release, { capture: true, passive: true })
   }
+  held.set(scroller, release)
   step()
   return release
 }
 
-const held = new WeakMap<EditorView, () => void>()
+function scrollerOf(view: EditorView): HTMLElement | null {
+  return view.dom.closest<HTMLElement>("[data-note-scroller]")
+}
+
+/** Lets the note be scrolled somewhere else than the place it is kept at. */
+export function releaseScroll(view: EditorView): void {
+  const scroller = scrollerOf(view)
+  if (scroller) held.get(scroller)?.()
+}
 
 /**
  * Scrolls the text at `pos` to the middle, and there again whenever what loads
  * above it (embeds, images, rendered frames) pushes it out of sight.
  */
 export function holdInView(view: EditorView, pos: number): void {
-  held.get(view)?.()
+  releaseScroll(view)
   const show = () =>
     view.dispatch({ effects: EditorView.scrollIntoView(pos, { y: "center" }) })
   show()
-  const scroller = view.dom.closest<HTMLElement>("[data-note-scroller]")
+  const scroller = scrollerOf(view)
   if (!scroller) return
-  held.set(
-    view,
-    hold(scroller, () => {
-      if (!view.dom.isConnected || pos > view.state.doc.length) return
-      const place = view.coordsAtPos(pos)
-      const { top, bottom } = scroller.getBoundingClientRect()
-      if (!place || place.top < top || place.bottom > bottom) show()
-    }),
-  )
+  hold(scroller, () => {
+    if (!view.dom.isConnected || pos > view.state.doc.length) return
+    const place = view.coordsAtPos(pos)
+    const { top, bottom } = scroller.getBoundingClientRect()
+    if (!place || place.top < top || place.bottom > bottom) show()
+  })
 }
 
 const INPUTS = ["wheel", "pointerdown", "touchstart", "keydown"] as const

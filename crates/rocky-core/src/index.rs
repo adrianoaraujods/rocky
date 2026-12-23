@@ -177,6 +177,13 @@ impl Index {
         self.contents.get(path)?.hash
     }
 
+    /// Records the folder Rocky just made at `path`. The index may still list
+    /// one there that was deleted outside Rocky.
+    pub fn make_folder(&mut self, path: VaultPath) {
+        self.remove(&path);
+        self.insert_folder(path);
+    }
+
     /// Whether `bytes` more note text would still be kept.
     pub fn has_room_for_text(&self, bytes: usize) -> bool {
         self.text_size + bytes <= self.text_budget

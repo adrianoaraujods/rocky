@@ -104,7 +104,7 @@ import { BUILT_IN_FRAME_PAGES, type FramePages } from "./built-in-frames.ts"
 import { PluginFrame } from "./plugin-frame.tsx"
 import { buildRegistry, sidebarCommandEdges } from "./registry.ts"
 import { SearchPanel } from "./search-panel.tsx"
-import { holdInView } from "./scroll-anchor.ts"
+import { holdInView, releaseScroll } from "./scroll-anchor.ts"
 import { type MatchPlace, matchIn } from "./search-results.ts"
 import {
   loadQuickOpenNotes,
@@ -248,6 +248,7 @@ type Jump = {
 
 /** Puts the editor's cursor at a heading and scrolls it into view. */
 function scrollToHeading(view: EditorView, offset: number) {
+  releaseScroll(view)
   // The heading may sit below the fold, in a rendered frame or in source;
   // CodeMirror scrolls to whichever the position resolves to. Focusing opens
   // the frame under the cursor, showing its source at the same height.
@@ -890,21 +891,29 @@ export function App({
   // A note just made in the file tree, whose editor takes the focus once it
   // is there.
   const createdNote = useRef<string>(undefined)
-  const reportView = useCallback((view: EditorView | null, path: string) => {
-    if (view) {
-      views.current.set(path, view)
-      const pending = pendingJump.current
-      // Markdown notes report the same view again with every edit.
-      if (pending?.path === path && pending.view !== view) {
-        pending.view = view
-        pending.visit(view)
-      }
-      if (createdNote.current === path) {
-        createdNote.current = undefined
-        if (!typingElsewhere()) view.focus()
-      }
-    } else views.current.delete(path)
+  const visitNow = useCallback((jump: Jump, view: EditorView) => {
+    jump.view = view
+    jump.visit(view)
+    setTimeout(() => {
+      if (pendingJump.current === jump) pendingJump.current = undefined
+    }, JUMP_AGAIN_MS)
   }, [])
+  const reportView = useCallback(
+    (view: EditorView | null, path: string) => {
+      if (view) {
+        views.current.set(path, view)
+        const pending = pendingJump.current
+        // Markdown notes report the same view again with every edit.
+        if (pending?.path === path && pending.view !== view)
+          visitNow(pending, view)
+        if (createdNote.current === path) {
+          createdNote.current = undefined
+          if (!typingElsewhere()) view.focus()
+        }
+      } else views.current.delete(path)
+    },
+    [visitNow],
+  )
 
   // Files changed (issue #68, ADR-0024): the engine forgets its cached copies,
   // and every open note that uses one re-renders. Failures are logged, not
@@ -1489,11 +1498,8 @@ export function App({
     // newly opened one jumps in `reportView` once it has mounted. So does one
     // about to replace the open one, as the note is read again.
     const view = views.current.get(path)
-    if (view && jump.view !== view) {
-      jump.view = view
-      jump.visit(view)
-    }
-    setTimeout(drop, jump.view ? JUMP_AGAIN_MS : JUMP_WAIT_MS)
+    if (view && jump.view !== view) visitNow(jump, view)
+    setTimeout(drop, JUMP_WAIT_MS)
   }
 
   /**

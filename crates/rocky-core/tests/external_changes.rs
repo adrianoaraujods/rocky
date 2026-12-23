@@ -290,6 +290,18 @@ async_test! {
         assert_eq!(vault.rescan().await.unwrap(), None);
     }
 
+    async fn a_folder_made_again_during_a_sweep_stays() {
+        let storage = storage(&[("Folder/Gone.typ", "")]);
+        let mut vault = Vault::open(storage.clone()).await.unwrap();
+        storage.delete(&path("Folder")).await.unwrap();
+
+        assert_eq!(vault.sweep_step().await.unwrap(), SweepStep::More);
+        vault.create_folder(&VaultPath::ROOT, "Folder").await.unwrap();
+        while vault.sweep_step().await.unwrap() == SweepStep::More {}
+
+        vault.create_note(&path("Folder"), "New").await.unwrap();
+    }
+
     async fn a_folder_that_comes_and_goes_during_a_sweep_is_not_added() {
         let storage = storage(&[("Notes.typ", "")]);
         let mut vault = Vault::open(storage.clone()).await.unwrap();
