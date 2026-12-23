@@ -181,6 +181,43 @@ async function editorText(): Promise<string> {
   return editorViews()[0].state.doc.toString()
 }
 
+/**
+ * Opens Ideas.md on a phone's width. Its text arrives when the returned
+ * function runs.
+ */
+async function openSlowly() {
+  const narrows = new Set<(event: { matches: boolean }) => void>()
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: false,
+    addEventListener(_type: string, run: () => void) {
+      if (query === "(max-width: 640px)") narrows.add(run)
+    },
+    removeEventListener() {},
+  }))
+  const { client } = fakeClient()
+  const { readFile } = client
+  let held: (() => void)[] | undefined = []
+  client.readFile = async (path) => {
+    if (path.endsWith(".md"))
+      await new Promise<void>((go) => (held ? held.push(go) : go()))
+    return readFile(path)
+  }
+  const user = userEvent.setup()
+  render(<App client={client} pickVault={picks()} />)
+  await openVault(user)
+  await user.click(screen.getByRole("button", { name: "Ideas" }))
+  act(() => {
+    for (const narrow of narrows) narrow({ matches: true })
+  })
+  return {
+    user,
+    arrive() {
+      for (const go of held ?? []) go()
+      held = undefined
+    },
+  }
+}
+
 describe("Markdown notes in the app (ADR-0031)", () => {
   it("opens a Markdown note in the code editor and saves edits to the file", async () => {
     const { client, writes } = fakeClient()
@@ -269,6 +306,52 @@ describe("Markdown notes in the app (ADR-0031)", () => {
         timeout: 2000,
       },
     )
+  })
+
+  describe("while the note is still being read", () => {
+    afterEach(() => vi.unstubAllGlobals())
+
+    it("Insert link opens the picker once the editor is there", async () => {
+      const { user, arrive } = await openSlowly()
+
+      await user.click(screen.getByRole("button", { name: "Insert link" }))
+      expect(editorViews()).toHaveLength(0)
+      arrive()
+
+      expect(
+        await screen.findByRole("dialog", { name: "Link to a file" }),
+      ).toBeTruthy()
+    })
+
+    it("Insert link is forgotten when another tab is shown first", async () => {
+      const { user, arrive } = await openSlowly()
+
+      await user.click(screen.getByRole("button", { name: "Insert link" }))
+      await user.click(screen.getByRole("button", { name: "Open sidebar" }))
+      await user.click(screen.getByRole("button", { name: "My Plan" }))
+      await user.click(screen.getByRole("button", { name: "Open sidebar" }))
+      await user.click(screen.getByRole("button", { name: "Ideas" }))
+      arrive()
+
+      await waitFor(() => expect(editorViews()).toHaveLength(1))
+      expect(
+        screen.queryByRole("dialog", { name: "Link to a file" }),
+      ).toBeNull()
+    })
+
+    it("Insert table waits for the editor", async () => {
+      const { user, arrive } = await openSlowly()
+      const button = screen.getByRole<HTMLButtonElement>("button", {
+        name: "Insert table",
+      })
+
+      expect(button.disabled).toBe(true)
+      arrive()
+
+      await waitFor(() => expect(button.disabled).toBe(false))
+      await user.click(button)
+      expect(editorViews()[0].state.doc.toString()).toContain("| --- |")
+    })
   })
 
   it("Ctrl+K writes a Markdown link when the workspace setting asks for it", async () => {

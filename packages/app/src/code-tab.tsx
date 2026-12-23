@@ -17,6 +17,7 @@ import {
   Compartment,
   EditorState,
   type Extension,
+  Transaction,
 } from "@codemirror/state"
 import {
   drawSelection,
@@ -28,6 +29,12 @@ import {
 } from "@codemirror/view"
 import { classHighlighter } from "@lezer/highlight"
 import {
+  documentText,
+  fileText,
+  lineEndings,
+  resetLineEndings,
+} from "@rocky/editor"
+import {
   type ReactNode,
   type RefObject,
   useCallback,
@@ -38,12 +45,6 @@ import {
 
 import { codeLanguages } from "./code-languages.ts"
 import type { OpenedPluginFile } from "./layout.ts"
-import {
-  keepLoneCrs,
-  resetLoneCrs,
-  savedText,
-  withLineFeeds,
-} from "./lone-cr.ts"
 import { NoteScroller } from "./note-scroller.tsx"
 import {
   messageOf,
@@ -126,8 +127,8 @@ export type CodeTabProps = {
   viewRef?: RefObject<EditorView | null>
   /**
    * Called with the whole text when the editor first shows it, after every
-   * edit, and when it is replaced from outside. Its lines end as the editor
-   * holds them (see lone-cr.ts).
+   * edit, and when it is replaced from outside. It is the editor's document,
+   * whose line breaks are all `\n`.
    */
   onText?: (text: string) => void
   /** Extra extensions for the editor, such as the link picker's keys. */
@@ -231,7 +232,9 @@ export function CodeTab({
       (text) => {
         if (!current || !host.current) return
         setOpened({ path: file.path, attempt, ready: true })
+        const doc = documentText(text)
         const extensions: Extension[] = [
+          lineEndings(text),
           prose ? [] : codeLayout,
           history(),
           drawSelection(),
@@ -243,25 +246,21 @@ export function CodeTab({
           language.current.of([]),
           editorTheme,
           ...(extraRef.current ?? []),
-          prose ? keepLoneCrs(text) : [],
-          documentExtensionsRef.current?.(text) ?? [],
+          documentExtensionsRef.current?.(doc) ?? [],
           EditorView.updateListener.of((update) => {
             if (!update.docChanged) return
             if (!update.transactions.some((tr) => tr.annotation(external))) {
-              editRef.current(savedText(update.state))
+              editRef.current(fileText(update.state))
             }
             onTextRef.current?.(update.state.doc.toString())
           }),
         ]
         created = new EditorView({
           parent: host.current,
-          state: EditorState.create({
-            doc: prose ? withLineFeeds(text) : text,
-            extensions,
-          }),
+          state: EditorState.create({ doc, extensions }),
         })
         view.current = created
-        onTextRef.current?.(created.state.doc.toString())
+        onTextRef.current?.(doc)
         const description = LanguageDescription.matchFilename(
           codeLanguages,
           file.name,
@@ -309,13 +308,18 @@ export function CodeTab({
         const editor = view.current
         if (!current || !editor) return
         setOpened((now) => now && { ...now, error: undefined })
-        if (savedText(editor.state) === text) return
+        if (fileText(editor.state) === text) return
         const before = editor.state.doc.toString()
         discard()
         editor.dispatch({
-          changes: smallestChange(before, prose ? withLineFeeds(text) : text),
-          effects: prose ? resetLoneCrs(text) : [],
-          annotations: external.of(true),
+          changes: smallestChange(before, documentText(text)),
+          effects: resetLineEndings(text),
+          annotations: [
+            external.of(true),
+            // Undoing only other line endings would show nothing, and save
+            // them with the next edit.
+            Transaction.addToHistory.of(before !== documentText(text)),
+          ],
         })
       },
       (cause: unknown) => {
@@ -327,7 +331,7 @@ export function CodeTab({
     return () => {
       current = false
     }
-  }, [revision, file.path, discard, view, prose])
+  }, [revision, file.path, discard, view])
 
   // What happened to a file open before this one says nothing about it.
   const shown =

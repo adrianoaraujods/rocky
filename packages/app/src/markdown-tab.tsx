@@ -1,5 +1,7 @@
-import { Compartment } from "@codemirror/state"
-import { EditorView } from "@codemirror/view"
+import { insertNewlineContinueMarkupCommand } from "@codemirror/lang-markdown"
+import { indentUnit } from "@codemirror/language"
+import { Compartment, Prec } from "@codemirror/state"
+import { EditorView, keymap } from "@codemirror/view"
 import type { Client, NoteProperties, Property } from "@rocky/client"
 import type { LinkPickerController } from "@rocky/editor"
 import { obsidianMd, reparse } from "codemirror-obsidian-md/editor"
@@ -38,6 +40,25 @@ import { ViewModeSwitch } from "./view-mode-switch.tsx"
 /** Markdown notes have the modes their one editor can show. */
 const MODES = ["live", "source"] as const
 type MarkdownMode = (typeof MODES)[number]
+
+/** The Markdown language binds Enter too; Rocky's goes first. */
+const listKeys = [
+  Prec.highest(
+    keymap.of([
+      {
+        key: "Enter",
+        // An empty item ends its list at once, as in Obsidian, instead of
+        // first putting a blank line above itself.
+        run: insertNewlineContinueMarkupCommand({ nonTightLists: false }),
+      },
+    ]),
+  ),
+  // A new item is indented with what the item before it is.
+  indentUnit.compute(["doc", "selection"], (state) => {
+    const { text } = state.doc.lineAt(state.selection.main.head)
+    return /^[\s>]*\t/.test(text) ? "\t" : "  "
+  }),
+]
 
 export type MarkdownTabProps = {
   client: Pick<
@@ -85,6 +106,8 @@ export function MarkdownTab({
   const preview = useRef(new Compartment())
   const scroller = useRef<HTMLDivElement>(null)
   const [mode, setMode] = useState<MarkdownMode>("live")
+  // The editor is there once the file has been read.
+  const [editing, setEditing] = useState(false)
   const sourceRef = useRef(false)
   const actions = useRef({ onFollowLink, onOpenWebLink })
   useEffect(() => {
@@ -251,6 +274,7 @@ export function MarkdownTab({
 
   const onText = useCallback(
     (text: string) => {
+      setEditing(true)
       refresh(text)
       // The editor may have opened after the setting was last applied.
       linkPicker?.setDoubleBracket(view.current, doubleBracket ?? false)
@@ -269,6 +293,7 @@ export function MarkdownTab({
             <ToolbarButton
               label="Insert table"
               icon={TableIcon}
+              disabled={!editing}
               onClick={() => view.current && insertTable(view.current)}
             />
             <ViewModeSwitch mode={mode} modes={MODES} onChange={changeMode} />
@@ -297,6 +322,7 @@ export function MarkdownTab({
         documentExtensions={(text) => [
           obsidianMd(text, { parser: parseMarkdownPreview }),
           frontmatterPanel,
+          listKeys,
           preview.current.of(sourceRef.current ? [] : buildPreview()),
         ]}
       />

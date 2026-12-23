@@ -7,13 +7,14 @@ import { syntaxHighlighting } from "@codemirror/language"
 import {
   EditorState,
   type Extension,
+  Prec,
   StateEffect,
   StateField,
 } from "@codemirror/state"
 import { Decoration, EditorView, WidgetType } from "@codemirror/view"
 import { classHighlighter } from "@lezer/highlight"
 import type { Client, LinkResolution } from "@rocky/client"
-import { hasUrlScheme, markChips } from "@rocky/editor"
+import { documentText, hasUrlScheme, markChips } from "@rocky/editor"
 import {
   type Construct,
   type ConstructProvider,
@@ -24,12 +25,10 @@ import {
   type NoteParser,
   obsidianMd,
 } from "codemirror-obsidian-md/editor"
-import { render as renderMath } from "katex"
 import { parseWikiLink } from "remark-obsidian-md/syntax"
 
 import { markdownLanguage } from "./code-languages.ts"
 import { imageMimeType } from "./image-tab.tsx"
-import { withLineFeeds } from "./lone-cr.ts"
 import { markdownBoxes } from "./markdown-boxes.ts"
 import { markdownQuotes, quoteProvider } from "./markdown-callouts.ts"
 import { codeProvider, markdownCode, ruleProvider } from "./markdown-code.ts"
@@ -39,6 +38,7 @@ import {
   footnoteProvider,
 } from "./markdown-footnotes.ts"
 import { inlineExtras } from "./markdown-inline.ts"
+import { mathsKeys, MathWidget, mathsProvider } from "./markdown-maths.ts"
 import {
   definitionsOf,
   footnoteOf,
@@ -72,50 +72,6 @@ const previewFocus = StateField.define({
     )
   },
 })
-
-class MathWidget extends WidgetType {
-  readonly value: string
-  readonly display: boolean
-
-  constructor(value: string, display: boolean) {
-    super()
-    this.value = value
-    this.display = display
-  }
-
-  eq(other: MathWidget) {
-    return this.value === other.value && this.display === other.display
-  }
-
-  toDOM(view: EditorView) {
-    const element = view.dom.ownerDocument.createElement("span")
-    if (this.display) element.className = "rocky-display-math"
-    renderMath(this.value, element, {
-      displayMode: this.display,
-      throwOnError: false,
-      trust: false,
-      maxExpand: 1000,
-      maxSize: 20,
-    })
-    return element
-  }
-
-  ignoreEvent() {
-    return false
-  }
-}
-
-const maths: ConstructProvider = {
-  name: "rocky-maths",
-  types: ["math", "inlineMath"],
-  decorate({ from, to, node }, { revealed }) {
-    if (revealed || (node.type !== "math" && node.type !== "inlineMath")) return
-    return Decoration.replace({
-      widget: new MathWidget(node.value, node.type === "math"),
-      block: node.type === "math",
-    }).range(from, to)
-  },
-}
 
 function markdownTarget(url: string): string {
   try {
@@ -248,7 +204,7 @@ class VaultWidget extends WidgetType {
           body.className = "rocky-embedded-note"
           container.append(body)
           container.dataset.block = ""
-          const part = embeddedPart(withLineFeeds(text), target, result)
+          const part = embeddedPart(text, target, result)
           if (part === null) {
             body.classList.add("rocky-embed-missing")
             body.textContent = `Nothing in this note matches “${target.slice(target.indexOf("#") + 1)}”`
@@ -338,10 +294,11 @@ function readOnlyPreview(
 
 /** What an embed shows of a note, or null when it has no such part. */
 function embeddedPart(
-  text: string,
+  file: string,
   target: string,
   result: Extract<LinkResolution, { status: "resolved" }>,
 ): NotePart | null {
+  const text = documentText(file)
   const part = target.includes("#") ? target.slice(target.indexOf("#") + 1) : ""
   const block = part.startsWith("^")
   if (!block && !result.heading)
@@ -355,7 +312,11 @@ function embeddedPart(
   const source =
     block || !result.heading
       ? blockSource(text, constructs, part)
-      : headingSource(text, constructs, result.heading.offset)
+      : headingSource(
+          text,
+          constructs,
+          documentText(file.slice(0, result.heading.offset)).length,
+        )
   return source === null
     ? null
     : { source, definitions: definitionsOf(text, constructs) }
@@ -568,13 +529,14 @@ function textPreview(
     ...inlineExtras,
     footnoteProvider(footnoteDrawer(host, ancestry)),
     vaultLinks(host, ancestry),
-    maths,
+    mathsProvider,
   ]
   return [
     EditorView.editorAttributes.of({
       class: "markdown-rendered rocky-markdown-preview",
     }),
     EditorView.lineWrapping,
+    Prec.high(mathsKeys),
     previewFocus,
     EditorView.focusChangeEffect.of((_state, focusing) =>
       setPreviewFocus.of(focusing),

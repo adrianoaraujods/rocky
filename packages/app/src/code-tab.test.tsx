@@ -1,3 +1,4 @@
+import { undo } from "@codemirror/commands"
 import { EditorView } from "@codemirror/view"
 import {
   act,
@@ -47,6 +48,65 @@ describe("CodeTab", () => {
     // The Rust grammar loads lazily; once in, keywords carry highlight classes.
     await waitFor(() =>
       expect(container.querySelector(".tok-keyword")).not.toBeNull(),
+    )
+  })
+
+  it.each([
+    ["CRLF", "a\r\nb\r\n", "a\r\nb\r\nc\r\nd"],
+    ["LF", "a\nb\n", "a\nb\nc\nd"],
+    ["mixed", "a\r\nb\nc\r\n", "a\r\nb\nc\r\nc\r\nd"],
+  ])("keeps the line endings of a %s file", async (_name, text, after) => {
+    const write = vi.fn<Write>().mockResolvedValue(undefined)
+    const { container } = render(
+      <CodeTab file={file} read={async () => text} write={write} />,
+    )
+    await waitFor(() => viewOf(container))
+
+    typeAtEnd(viewOf(container), "c\nd")
+
+    await waitFor(() => expect(write).toHaveBeenCalledWith(file.path, after))
+  })
+
+  it("does not take a CRLF file read again for a changed one", async () => {
+    const onText = vi.fn<(text: string) => void>()
+    const tab = (revision: number) => (
+      <CodeTab
+        file={file}
+        read={async () => "a\r\nb\r\n"}
+        write={vi.fn<Write>()}
+        revision={revision}
+        onText={onText}
+      />
+    )
+    const { container, rerender } = render(tab(0))
+    await waitFor(() => viewOf(container))
+    viewOf(container).dispatch({ selection: { anchor: 2 } })
+    rerender(tab(1))
+    await act(async () => {})
+    expect(viewOf(container).state.selection.main.head).toBe(2)
+    expect(onText).toHaveBeenCalledTimes(1)
+  })
+
+  it("undo leaves line endings that were changed outside", async () => {
+    const write = vi.fn<Write>().mockResolvedValue(undefined)
+    let text = "a\nb\n"
+    const tab = (revision: number) => (
+      <CodeTab
+        file={file}
+        read={async () => text}
+        write={write}
+        revision={revision}
+      />
+    )
+    const { container, rerender } = render(tab(0))
+    await waitFor(() => viewOf(container))
+    text = "a\r\nb\r\n"
+    rerender(tab(1))
+    await act(async () => {})
+    undo(viewOf(container))
+    typeAtEnd(viewOf(container), "c")
+    await waitFor(() =>
+      expect(write).toHaveBeenCalledWith(file.path, "a\r\nb\r\nc"),
     )
   })
 
