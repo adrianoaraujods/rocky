@@ -368,6 +368,15 @@ mod links {
         assert_eq!(targets("$$\n[[Hidden]]\n$$\n[[Shown]]"), ["Shown"]);
         // As in the preview, math may go on over the lines of a paragraph.
         assert!(targets("$5\n[[Hidden]]\n5$").is_empty());
+        // The cells of a table are read one by one.
+        assert_eq!(
+            targets("| a | b | c |\n|---|---|---|\n| $5 | [[Ideas]] | 6$ |"),
+            ["Ideas"]
+        );
+        assert_eq!(
+            targets("Item | Cost\n--- | ---\nA | $5\n[[Ideas]] | 5$"),
+            ["Ideas"]
+        );
         // Definitions between prices are still definitions.
         assert_eq!(targets("$5 [x] $10\n\n[x]: Ideas.md\n"), ["Ideas.md"]);
     }

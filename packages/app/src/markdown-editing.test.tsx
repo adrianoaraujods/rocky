@@ -163,6 +163,27 @@ describe.each([
       "> 1. [ ] one\n> 2. [ ] |",
       "> 1. [ ] one\n> out",
     ],
+    ["a numbered task right under text", "Steps:\n1. [ ] |", "Steps:\nout"],
+    [
+      "the first numbered task in a task, one level",
+      "- [ ] one\n  1. [ ] |",
+      "- [ ] one\n- [ ] out",
+    ],
+    [
+      "the first numbered task in a numbered one, one level",
+      "1. [ ] one\n   1. [ ] |",
+      "1. [ ] one\n2. [ ] out",
+    ],
+    [
+      "a numbered task under a quote's text",
+      "> one\n> 1. [ ] |",
+      "> one\n> out",
+    ],
+    [
+      "a bullet in a numbered task, one level",
+      "1. [ ] one\n   - two\n   - |",
+      "1. [ ] one\n   - two\n2. [ ] out",
+    ],
     ["a quoted item, not the quote", "> - one\n> - |", "> - one\n> out"],
     [
       "a quoted task, not the quote",

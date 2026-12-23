@@ -3,6 +3,7 @@ import { syntaxTree } from "@codemirror/language"
 import {
   ChangeSet,
   EditorSelection,
+  type EditorState,
   type StateCommand,
   type Transaction,
 } from "@codemirror/state"
@@ -73,6 +74,13 @@ const NUMBERED_TASK = /^(\d+[.)][ \t]+)(\[[ xX]\][ \t]+)/
 /** Up to the text of a numbered item, which a new one ends with. */
 const NEW_NUMBER = /^[ \t>]*\d+[.)][ \t]+$/
 
+function startsItem(state: EditorState, at: number): boolean {
+  const around = syntaxTree(state).resolveInner(at, 1)
+  for (let node = around; node.parent; node = node.parent)
+    if (node.name === "ListItem" && node.from === at) return true
+  return false
+}
+
 /**
  * The language's command goes on with the box of `- [ ]`, but takes the one of
  * `1. [ ]` for text: it adds no box to the next item, and no such item is empty.
@@ -100,14 +108,22 @@ const continueTask: StateCommand = ({ state, dispatch }) => {
   let source: typeof outer = item
   if (item.from >= line.from) {
     const rest = state.sliceDoc(item.from, line.to)
-    if (/^(?:[-*+]|\d+[.)])[ \t]+\[[ xX]\][ \t]*$/.test(rest)) source = outer
+    if (/^(?:[-*+]|\d+[.)])(?:[ \t]+\[[ xX]\])?[ \t]*$/.test(rest))
+      source = outer
     if (item.task) {
       const box = item.from + (item.task[1]?.length ?? 0)
       const text = item.from + item.task[0].length
       if (main.head < text) return false
       if (source !== item) {
         // Without its box the item is empty for the command too.
-        const update = state.update({ changes: { from: box, to: line.to } })
+        let update = state.update({ changes: { from: box, to: line.to } })
+        // Right under text it is then no item, but `- [ ]` is, which the
+        // command knows.
+        if (!startsItem(update.state, item.from))
+          update = state.update({
+            changes: { from: item.from, to: line.to, insert: "- [ ] " },
+            selection: { anchor: item.from + 6 },
+          })
         before = update.state
         removed = update.changes
       }

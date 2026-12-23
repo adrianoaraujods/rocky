@@ -298,9 +298,13 @@ fn inline_math_end(text: &str, at: usize) -> Option<usize> {
     if bytes.get(at + 1).is_none_or(|b| blank(*b)) {
         return None;
     }
+    let line_start = text[..at].rfind('\n').map_or(0, |n| n + 1);
+    let in_row = unquoted(&text[line_start..at]).0.starts_with('|');
     let mut j = at + 1;
     while j < bytes.len() {
         match bytes[j] {
+            // The end of its cell.
+            b'|' if in_row => return None,
             b'\n' if !paragraph_goes_on(text, j) => return None,
             b'\\' if matches!(bytes.get(j + 1), Some(b'$' | b'\\')) => j += 1,
             b'$' => {
@@ -326,14 +330,19 @@ fn display_math_end(text: &str, at: usize) -> usize {
     let open = at + 2;
     let line_start = text[..at].rfind('\n').map_or(0, |n| n + 1);
     let line_end = text[open..].find('\n').map_or(text.len(), |n| open + n);
-    let alone = strip_block_prefixes(&text[line_start..at]).is_empty()
-        && text[open..line_end].trim().is_empty();
+    let starts_line = strip_block_prefixes(&text[line_start..at]).is_empty();
+    let alone = starts_line && text[open..line_end].trim().is_empty();
     let mut end = text.len();
     if !alone {
         let mut from = line_end;
         while from < text.len() {
             let line = line_at(text, from + 1);
-            if unquoted(line).0.trim().is_empty() {
+            let goes_on = if starts_line {
+                !unquoted(line).0.trim().is_empty()
+            } else {
+                paragraph_goes_on(text, from) || unquoted(line).0.starts_with("$$")
+            };
+            if !goes_on {
                 end = from;
                 break;
             }
@@ -357,19 +366,30 @@ fn unquoted(line: &str) -> (&str, usize) {
     (rest, marks)
 }
 
+/// Whether `line` is a rule: three or more `*`, `-` or `_`.
+fn is_rule(line: &str) -> bool {
+    let marks: Vec<u8> = line.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
+    marks.len() >= 3
+        && matches!(marks[0], b'*' | b'-' | b'_')
+        && marks.iter().all(|mark| *mark == marks[0])
+}
+
 /// Whether the text of the line that ends at `line_end` goes on in the next
-/// one, by what the two lines look like.
+/// one, by what the two lines look like. In doubt it does not: a link is better
+/// found in a formula than lost.
 fn paragraph_goes_on(text: &str, line_end: usize) -> bool {
     let start = text[..line_end].rfind('\n').map_or(0, |n| n + 1);
     let (line, marks) = unquoted(&text[start..line_end]);
     let (next, next_marks) = unquoted(line_at(text, line_end + 1));
     // A heading or the row of a table is one line.
-    let one_line = |line: &str| line.starts_with('|') || atx_title(line).is_some();
+    let one_line = |line: &str| line.contains('|') || atx_title(line).is_some();
     let starts_block = next.trim().is_empty()
         || next_marks > marks
         || one_line(next)
         || is_list_item(next)
         || is_setext_underline(next)
+        || is_rule(next)
+        || next.starts_with('<')
         || ["$$", "```", "~~~"]
             .iter()
             .any(|mark| next.starts_with(mark));
