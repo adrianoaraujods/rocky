@@ -40,21 +40,24 @@ it("waits longer between slow sweeps, and never queues them up", async () => {
 
   await vi.advanceTimersByTimeAsync(60_000)
 
-  // After 1 s, and then 20 s after each one ends.
+  // The first reads the notes, at once; then after 1 s, and then 20 s after
+  // each one ends.
   expect(sweeps.map((at) => Math.round((at - sweeps[0]) / 1000))).toEqual([
-    0, 22, 44,
+    0, 3, 25, 47,
   ])
 })
 
 it("answers a call between two steps of a sweep, not after the whole of it", async () => {
   vi.useFakeTimers()
-  let steps = 0
+  let steps = -1
   const delta = { added: [], removed: [], changed: ["Ideas.md"] }
   const vault = {
     // Ten steps of a tenth of a second each.
     async sweepStep() {
       await new Promise((resolve) => setTimeout(resolve, 100))
       steps++
+      // The first sweep, which reads the notes of the vault just opened.
+      if (steps === 0) return { done: true }
       return steps === 10 ? { done: true, delta } : { done: false }
     },
     readNote: async () => "text",
@@ -79,8 +82,8 @@ it("answers a call between two steps of a sweep, not after the whole of it", asy
     method: "openVault",
     args: [{ kind: "browser", name: "Notes" }],
   })
-  // The first sweep starts after a second; this is in its third step.
-  await vi.advanceTimersByTimeAsync(1250)
+  // The next sweep starts a second after the first; this is in its third step.
+  await vi.advanceTimersByTimeAsync(1350)
   posted.length = 0
   send({ id: 1, method: "readNote", args: ["Ideas.md"] })
 

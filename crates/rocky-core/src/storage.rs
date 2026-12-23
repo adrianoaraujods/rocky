@@ -36,6 +36,14 @@ pub trait Storage {
     /// Fails with [`Error::NotFound`] when there is no folder at `path`.
     async fn list(&self, path: &VaultPath) -> Result<Vec<DirEntry>>;
 
+    /// [`Storage::list`], where the versions may be left out: a vault that is
+    /// only listed ([`Vault::open_listed`](crate::Vault::open_listed)) does
+    /// not need them. Backends that have to open each file to tell its version
+    /// override this.
+    async fn list_names(&self, path: &VaultPath) -> Result<Vec<DirEntry>> {
+        self.list(path).await
+    }
+
     /// What is at `path`, or `None` when nothing is.
     async fn stat(&self, path: &VaultPath) -> Result<Option<Stat>>;
 
