@@ -356,10 +356,13 @@ impl NoteHeader {
         self.properties.title().unwrap_or(name)
     }
 
-    /// Reserved properties must hold strings (`title`) or lists of strings.
+    /// Reserved properties must hold strings (`title`) or lists of strings,
+    /// or nothing.
     fn check_reserved(&self, yaml: &str, offset: usize) -> Option<PropertiesError> {
         for (key, value) in self.properties.entries() {
             let message = match (key, value) {
+                // `aliases:` with nothing after it, as Obsidian writes it.
+                (_, Value::Null) => continue,
                 ("title", Value::String(_)) => continue,
                 ("title", _) => "`title` must be text",
                 (key, Value::String(_)) if is_reserved(key) => continue,

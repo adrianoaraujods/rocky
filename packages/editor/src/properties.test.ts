@@ -223,6 +223,19 @@ describe("edits next to the hidden header", () => {
     expect(view.state.selection.main.head).toBe(text().length)
   })
 
+  it("let an empty first line be deleted", async () => {
+    const view = editor(`${HEADER}\n\nSecond\n`)
+    await settle()
+    view.focus()
+    view.dispatch({ selection: { anchor: HEADER.length } })
+    deleteLine(view)
+    expect(view.state.doc.toString()).toBe(`${HEADER}\nSecond\n`)
+    // jsdom has no lines to move the caret by.
+    view.dispatch({ selection: { anchor: HEADER.length } })
+    deleteLine(view)
+    expect(view.state.doc.toString()).toBe(`${HEADER}Second\n`)
+  })
+
   it("put what is dropped on the header at the start of the body", async () => {
     for (const [doc, dropped] of [
       [`${HEADER}Body`, `${HEADER}linkBody`],

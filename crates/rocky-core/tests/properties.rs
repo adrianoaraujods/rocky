@@ -426,6 +426,30 @@ notes: |
         assert_eq!(written, note.replace("title: A", "title: B"));
     }
 
+    #[test]
+    fn plain_values_keep_the_way_they_are_written() {
+        let yaml = "tags:\n  - a\n# keep\nphone: +5531\nzip: 01234\nversion: 1.10\ndate: 2024-01-02\nyes: on\nempty:\n";
+        check(
+            yaml,
+            |p| p.set("tags", list(&["b"])),
+            &yaml.replace("- a", "- b"),
+        );
+    }
+
+    #[test]
+    fn an_empty_reserved_property_is_nothing_yet_and_can_be_filled() {
+        let yaml = "title:\naliases:\ntags: # none\n";
+        let header = NoteHeader::parse(&format!("/*---\n{yaml}---*/\n"));
+        assert_eq!(header.error(), None);
+        assert_eq!(header.properties().title(), None);
+        assert!(header.properties().aliases().is_empty());
+        check(
+            yaml,
+            |p| p.set("aliases", list(&["a"])),
+            "title:\naliases:\n- a\ntags: # none\n",
+        );
+    }
+
     /// JavaScript lists an object's number-like keys first, in order.
     #[test]
     fn a_nested_mapping_in_another_order_is_not_rewritten() {

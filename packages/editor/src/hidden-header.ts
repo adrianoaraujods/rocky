@@ -81,6 +81,22 @@ export function guardHiddenHeader({
     return lands
   }
 
+  /**
+   * Deleting a line takes the line break before it. For the body's first line
+   * that is the header's, and the one after the line takes its place.
+   */
+  function isBodyLineDeleted(transaction: Transaction): boolean {
+    if (!transaction.isUserEvent("delete.line")) return false
+    const { startState } = transaction
+    const start = bodyStart(startState)
+    let deleted = !endsWithHeader(startState)
+    transaction.changes.iterChanges((from, to) => {
+      if (from < start && (from !== start - 1 || to >= startState.doc.length))
+        deleted = false
+    })
+    return deleted
+  }
+
   /** Backspace at the start of the body, for one, must not join the two. */
   const keepHeader = EditorState.changeFilter.of((transaction) => {
     const { startState } = transaction
@@ -89,7 +105,8 @@ export function guardHiddenHeader({
     // The caret's line is the header's own until the body has one.
     if (transaction.isUserEvent("input.copyline"))
       return !endsWithHeader(startState)
-    if (landsInHeader(transaction)) return true
+    if (landsInHeader(transaction) || isBodyLineDeleted(transaction))
+      return true
     let touched = false
     transaction.changes.iterChangedRanges((from) => {
       if (from < start) touched = true
@@ -124,16 +141,6 @@ export function guardHiddenHeader({
       }
     }
     if (lineBreak.length > 0) return [{ changes: lineBreak }, transaction]
-    // Deleting a line takes the line break before it, which the first line of
-    // the body has to leave: it takes the one after it instead.
-    if (transaction.isUserEvent("delete.line")) {
-      let rest = -1
-      transaction.changes.iterChangedRanges((from, to) => {
-        if (from === start && to < startState.doc.length) rest = to
-      })
-      if (rest >= 0)
-        return [transaction, { changes: { from: rest, to: rest + 1 } }]
-    }
     return transaction
   })
 

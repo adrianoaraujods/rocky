@@ -210,3 +210,43 @@ body
         .replace("- two\n", "- two\n  - three\n"),
     )
 })
+
+for (const [name, extension, head, eols] of [
+  ["Markdown", "md", "---\nstatus: draft\n---", ["\n", "\r\n"]],
+  ["Typst", "typ", "/*---\nstatus: draft\n---*/", ["\n"]],
+] as const) {
+  for (const eol of eols) {
+    test(`${name}: empty first lines are deleted and a whole line is pasted beside the header (${JSON.stringify(eol)})`, async ({
+      page,
+    }) => {
+      const path = `Home.${extension}`
+      const lines = (text: string) => text.replaceAll("\n", eol)
+      await page.goto("/")
+      await seedBrowserVault(page, {
+        ".rocky/settings.json": ON,
+        [path]: lines(`${head}\n\n\nline\n`),
+      })
+      await openBrowserVault(page)
+      await sidebar(page)
+        .getByRole("button", { name: "Home", exact: true })
+        .click()
+      const saved = () => readBrowserVault(page, path)
+      const content = page.locator(".cm-content").first()
+      await expect(page.getByRole("textbox", { name: "status" })).toBeVisible()
+      await content.click()
+      await page.keyboard.press("Control+Home")
+      await page.keyboard.press("Control+Shift+K")
+      await page.keyboard.press("Control+Shift+K")
+      await expect.poll(saved).toBe(lines(`${head}\nline\n`))
+
+      // With nothing selected, the whole line is copied.
+      await page.keyboard.press("Control+c")
+      await seedBrowserVault(page, { [path]: lines(head) })
+      await expect(content).not.toContainText("line")
+      await content.click()
+      await page.keyboard.press("Control+v")
+      await expect.poll(saved).toMatch(/line\r?\n$/)
+      expect(await saved()).toBe(`${lines(head)}${eol}line\n`)
+    })
+  }
+}
