@@ -469,7 +469,10 @@ describe("the sidebar on a narrow screen", () => {
     expect(tabNames(panels()[0])).toEqual(["Plan"])
     // And what is opened next joins the panel on screen.
     await user.click(screen.getByRole("button", { name: "Open sidebar" }))
-    await user.click(screen.getByRole("button", { name: "New note" }))
+    await user.click(screen.getByRole("button", { name: "New file" }))
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Typst note" }),
+    )
     await user.keyboard("Fresh{Enter}")
     await waitFor(() =>
       expect(tabNames(panels()[0])).toEqual(["Plan", "Fresh"]),

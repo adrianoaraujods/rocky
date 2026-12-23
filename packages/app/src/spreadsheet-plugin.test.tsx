@@ -219,6 +219,9 @@ describe("spreadsheets in the app", () => {
     await user.click(
       await screen.findByRole("button", { name: /New spreadsheet/ }),
     )
+    await screen.findByRole("textbox", { name: "Spreadsheet name" })
+    // An empty name is the one it suggests.
+    await user.keyboard("{Enter}")
 
     await waitFor(() => expect(created).toHaveLength(1))
     // Empty: the page writes a valid workbook into it when it opens.
@@ -242,6 +245,9 @@ describe("spreadsheets in the app", () => {
     await user.click(
       await screen.findByRole("button", { name: /New spreadsheet/ }),
     )
+    await screen.findByRole("textbox", { name: "Spreadsheet name" })
+    // An empty name is the one it suggests.
+    await user.keyboard("{Enter}")
 
     await waitFor(() => expect(created).toHaveLength(1))
     expect(created[0]).toMatchObject({

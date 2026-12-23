@@ -1,18 +1,22 @@
 import type { TreeNode } from "@rocky/client"
 import { Button } from "@rocky/ui/components/button"
+import {
+  ContextMenu,
+  ContextMenuGroup,
+  ContextMenuItem,
+  ContextMenuSeparator,
+} from "@rocky/ui/components/context-menu"
 import { Input } from "@rocky/ui/components/input"
 import { cn } from "@rocky/ui/lib/utils"
 import {
   BanIcon,
   ChevronRightIcon,
+  EllipsisIcon,
   FileIcon,
-  FilePlusIcon,
   FileTextIcon,
-  FileTypeIcon,
   FolderIcon,
   FolderInputIcon,
   FolderOpenIcon,
-  FolderPlusIcon,
   FolderRootIcon,
   PencilIcon,
   Trash2Icon,
@@ -23,6 +27,7 @@ import {
   type CSSProperties,
   Fragment,
   type KeyboardEvent,
+  type MouseEvent,
   memo,
   type ReactNode,
   useId,
@@ -34,14 +39,22 @@ import {
 import { flushSync } from "react-dom"
 
 import { isInternetShortcut } from "./internet-shortcut.ts"
-import { rowShowing, treeMove, type TreeRow, typeAhead } from "./tree-rows.ts"
+import { NewFileIcon, NewFileItems, placeOf } from "./new-file-menu.tsx"
+import type { NewFileType } from "./new-files.ts"
+import {
+  dropFolder,
+  rowShowing,
+  treeMove,
+  type TreeRow,
+  typeAhead,
+} from "./tree-rows.ts"
 import { ROW_REM, useRowWindow } from "./use-row-window.ts"
 import { type TreeDrop, useTreeDrag } from "./use-tree-drag.ts"
 import {
   displayName,
   displayNameOf,
   type Draft,
-  type NoteType,
+  newDraft,
 } from "./use-vault-sidebar.ts"
 
 /** Letters typed closer together than this look for one name. */
@@ -53,8 +66,10 @@ export type TreeViewProps = {
   /** The folder the tree lists ("" is the vault root). */
   root: string
   onToggle: (id: string, open: boolean) => void
-  /** The note types to create besides the default; none with Typst alone. */
-  noteTypes: readonly NoteType[]
+  /** The types of file a folder's menu can make. */
+  fileTypes: readonly NewFileType[]
+  /** The user went to a row in this folder, or to the space below the rows. */
+  onSelectFolder: (folder: string) => void
   /** What is open in the focused tab, marked in the tree. */
   activePath?: string
   /** The entry to go to after it was made, renamed or moved. */
@@ -134,7 +149,10 @@ export function TreeView(props: TreeViewProps) {
   })
 
   const typed = useRef({ text: "", at: 0 })
+  /** Goes to a row for the user: new files go in its folder from now on. */
   function focusRow(id: string) {
+    const to = rows.find((candidate) => candidate.id === id)
+    if (to) props.onSelectFolder(dropFolder(to))
     if (!byId.has(id)) {
       // Scrolled away, so it is not drawn: the current row always is.
       const index = rows.findIndex((row) => row.id === id)
@@ -153,6 +171,54 @@ export function TreeView(props: TreeViewProps) {
     props.onOpenNote(row.node)
   }
 
+  // The menu of a row, or of the space below the rows.
+  const [menu, setMenu] = useState<{
+    rowId?: string
+    anchor: { x: number; y: number } | Element
+  }>()
+  const menuRow = rows.find((row) => row.id === menu?.rowId)
+  // Where the focus goes as the menu closes: the row it was opened for, or
+  // nowhere when a name field takes it.
+  const menuReturn = useRef<string>(undefined)
+
+  function openMenu(
+    row: TreeRow | undefined,
+    anchor: { x: number; y: number } | Element,
+  ) {
+    menuReturn.current = row?.id
+    setMenu({ rowId: row?.id, anchor })
+  }
+
+  function onContextMenu(event: MouseEvent) {
+    // A name field keeps the browser's own menu.
+    if ((event.target as Element).closest("form")) return
+    event.preventDefault()
+    const row = rowAt(event.target)
+    openMenu(
+      row,
+      // The keyboard's menu key has no pointer.
+      row && event.clientX === 0 && event.clientY === 0
+        ? (byId.get(row.id) ?? event.currentTarget)
+        : { x: event.clientX, y: event.clientY },
+    )
+  }
+
+  const space = {
+    onContextMenu,
+    // A click below the rows goes to the folder they are listed in.
+    onClick(event: MouseEvent) {
+      if (event.target === event.currentTarget) props.onSelectFolder(root)
+    },
+  }
+
+  function draftFromMenu(next: Draft) {
+    menuReturn.current = undefined
+    props.onDraft({
+      ...next,
+      opener: menuRow ? byId.get(menuRow.id) : undefined,
+    })
+  }
+
   function onKeyDown(event: KeyboardEvent) {
     const element = event.target as HTMLElement
     const row = rowAt(element)
@@ -165,8 +231,12 @@ export function TreeView(props: TreeViewProps) {
       performance.now() - typed.current.at < TYPE_AHEAD_MS
         ? typed.current.text
         : ""
-    if (move?.type === "focus") focusRow(move.id)
+    if (event.key === "F10" && event.shiftKey && plain)
+      openMenu(row, byId.get(row.id) ?? element)
+    else if (move?.type === "focus") focusRow(move.id)
     else if (move) props.onToggle(move.id, move.type === "open")
+    // The folder around a top-level row is the tree itself.
+    else if (event.key === "ArrowLeft" && plain) props.onSelectFolder(root)
     else if (event.key === "F2" && plain) {
       if (canRename(row.node))
         props.onDraft({ action: "rename", node: row.node, row: row.id })
@@ -193,7 +263,7 @@ export function TreeView(props: TreeViewProps) {
 
   // Rows take one unchanging object, so moving around the tree re-renders
   // only the rows that change.
-  const latest = { ...props, focusRow }
+  const latest = { ...props, focusRow, openMenu }
   const actions = useRef(latest)
   useLayoutEffect(() => {
     actions.current = latest
@@ -201,7 +271,7 @@ export function TreeView(props: TreeViewProps) {
 
   const field = (made: Draft, level: number) => (
     <NameField
-      key={`${made.action}:${made.action === "note" ? (made.documentType?.id ?? "") : ""}`}
+      key={`${made.action}:${"type" in made ? (made.type?.key ?? "") : ""}`}
       label={fieldLabel(made)}
       initial={
         made.action === "rename"
@@ -217,9 +287,14 @@ export function TreeView(props: TreeViewProps) {
         ) : made.action === "folder" ? (
           <FolderIcon className="size-4 shrink-0" aria-hidden />
         ) : (
-          <FileTextIcon className="size-4 shrink-0" aria-hidden />
+          <NewFileIcon
+            type={"type" in made ? made.type : undefined}
+            className="size-4 shrink-0"
+          />
         )
       }
+      suggested={made.suggested}
+      opener={made.opener}
       onSubmit={(name) => props.onSubmit(made, name)}
       onCancel={() => props.onDraft(undefined)}
     />
@@ -254,14 +329,14 @@ export function TreeView(props: TreeViewProps) {
   })
   if (gap > 0) lines.push({ gap, before: "" })
   const createsAtRoot =
-    (draft?.action === "note" || draft?.action === "folder") &&
-    draft.folder === root
+    draft !== undefined && "folder" in draft && draft.folder === root
 
   return (
     // The rows carry the roles and the keyboard; this only gathers drags, so
     // that the space below them is the root folder.
     <div
       {...handlers}
+      {...space}
       data-drop={
         drop?.folder === root && drop.verdict === "move" ? "" : undefined
       }
@@ -318,7 +393,6 @@ export function TreeView(props: TreeViewProps) {
                   active={isActive(row)}
                   dragged={dragging !== undefined && dragging === row.node.path}
                   drop={dropStateOf(row, drop, root)}
-                  noteTypes={props.noteTypes}
                   canRoot={props.onRootChange !== undefined}
                   elements={byId}
                   actions={actions}
@@ -333,16 +407,106 @@ export function TreeView(props: TreeViewProps) {
       </ul>
       {rows.length === 0 && !draft && props.empty}
       {drop && <DropHint drop={drop} />}
+      <ContextMenu
+        open={menu !== undefined && (menu.rowId === undefined || !!menuRow)}
+        onOpenChange={(open) => !open && setMenu(undefined)}
+        label={menuRow ? displayName(menuRow.node) : "Files"}
+        anchor={menu?.anchor}
+        finalFocus={() =>
+          (menuReturn.current && byId.get(menuReturn.current)) || false
+        }
+      >
+        <RowMenu
+          row={menuRow}
+          root={root}
+          fileTypes={props.fileTypes}
+          onDraft={draftFromMenu}
+          onTrash={props.onTrash}
+        />
+      </ContextMenu>
     </div>
+  )
+}
+
+/** What a row's menu can do, or that of the space below the rows. */
+function RowMenu({
+  row,
+  root,
+  fileTypes,
+  onDraft,
+  onTrash,
+}: {
+  row?: TreeRow
+  root: string
+  fileTypes: readonly NewFileType[]
+  onDraft: (draft: Draft) => void
+  onTrash: (node: TreeNode) => void
+}) {
+  const node = row?.node
+  const folder = !node ? root : node.kind === "folder" ? node.path : undefined
+  return (
+    <>
+      {folder !== undefined && (
+        <ContextMenuGroup label={`New ${placeOf(folder)}`}>
+          <NewFileItems
+            types={fileTypes}
+            onPick={(type) => onDraft(newDraft(type, folder))}
+          />
+          <ContextMenuItem
+            icon={<FolderIcon aria-hidden />}
+            onClick={() => onDraft(newDraft("folder", folder))}
+          >
+            Folder
+          </ContextMenuItem>
+        </ContextMenuGroup>
+      )}
+      {row && node?.kind === "note" && (
+        <ContextMenuItem
+          icon={<FileTextIcon aria-hidden />}
+          onClick={() =>
+            onDraft({ action: "child", parent: node.path, row: row.id })
+          }
+        >
+          New note inside
+        </ContextMenuItem>
+      )}
+      {row && node && (
+        <>
+          {node.kind !== "file" && <ContextMenuSeparator />}
+          {canRename(node) && (
+            <ContextMenuItem
+              icon={<PencilIcon aria-hidden />}
+              shortcut="F2"
+              onClick={() => onDraft({ action: "rename", node, row: row.id })}
+            >
+              Rename
+            </ContextMenuItem>
+          )}
+          <ContextMenuItem
+            icon={
+              node.clone ? (
+                <UnlinkIcon aria-hidden />
+              ) : (
+                <Trash2Icon aria-hidden />
+              )
+            }
+            shortcut="Delete"
+            onClick={() => onTrash(node)}
+          >
+            {node.clone ? "Remove clone" : "Delete"}
+          </ContextMenuItem>
+        </>
+      )}
+    </>
   )
 }
 
 function fieldLabel(draft: Draft): string {
   switch (draft.action) {
     case "note":
-      return draft.documentType
-        ? `${draft.documentType.name} name`
-        : "Note name"
+      return draft.type ? `${draft.type.name} name` : "Note name"
+    case "file":
+      return `${draft.type.name} name`
     case "child":
       return "Note name"
     case "folder":
@@ -419,6 +583,7 @@ function NodeIcon({ node, open }: { node: TreeNode; open?: boolean }) {
 
 type RowActions = TreeViewProps & {
   focusRow: (id: string) => void
+  openMenu: (row: TreeRow, anchor: Element) => void
 }
 
 type RowProps = {
@@ -430,7 +595,6 @@ type RowProps = {
   active: boolean
   dragged: boolean
   drop: DropState
-  noteTypes: readonly NoteType[]
   canRoot: boolean
   elements: Map<string, HTMLElement>
   actions: { current: RowActions }
@@ -449,7 +613,6 @@ const Row = memo(
     active,
     dragged,
     drop,
-    noteTypes,
     canRoot,
     elements,
     actions,
@@ -465,35 +628,7 @@ const Row = memo(
           icon: <FolderRootIcon />,
           run: () => does().onRootChange?.(node.path),
         })
-      buttons.push({
-        label: `New note in ${name}`,
-        icon: <FilePlusIcon />,
-        run: () => does().onDraft({ action: "note", folder: node.path }),
-      })
-      for (const type of noteTypes)
-        buttons.push({
-          label: `New ${type.name} in ${name}`,
-          icon: <FileTypeIcon />,
-          run: () =>
-            does().onDraft({
-              action: "note",
-              folder: node.path,
-              documentType: type,
-            }),
-        })
-      buttons.push({
-        label: `New folder in ${name}`,
-        icon: <FolderPlusIcon />,
-        run: () => does().onDraft({ action: "folder", folder: node.path }),
-      })
     }
-    if (node.kind === "note")
-      buttons.push({
-        label: `New note in ${name}`,
-        icon: <FilePlusIcon />,
-        run: () =>
-          does().onDraft({ action: "child", parent: node.path, row: id }),
-      })
     if (canRename(node))
       buttons.push({
         label: `Rename ${name}`,
@@ -505,6 +640,9 @@ const Row = memo(
       icon: node.clone ? <UnlinkIcon /> : <Trash2Icon />,
       run: () => does().onTrash(node),
     })
+
+    // A file's menu has nothing its buttons don't do.
+    const hasMenuButton = node.kind !== "file"
 
     return (
       <li
@@ -530,11 +668,16 @@ const Row = memo(
         data-drop={drop}
         draggable={!node.clone}
         style={
-          { "--actions": `${buttons.length * 1.5 + 0.25}rem` } as CSSProperties
+          {
+            "--actions": `${buttons.length * 1.5 + 0.25}rem`,
+            "--touch-actions": `${(buttons.length + (hasMenuButton ? 1 : 0)) * 1.5 + 0.25}rem`,
+          } as CSSProperties
         }
         className={cn(
           "group/row focus-visible:ring-ring relative flex h-7 cursor-default items-center rounded-md pr-1 outline-none select-none focus-visible:ring-2 focus-visible:ring-inset",
-          "hover:pr-(--actions) focus-visible:pr-(--actions) has-focus-visible:pr-(--actions) pointer-coarse:data-current:pr-(--actions)",
+          "hover:pr-(--actions) focus-visible:pr-(--actions) has-focus-visible:pr-(--actions)",
+          // A finger's rows can have one button more, for the menu.
+          "pointer-coarse:data-current:pr-(--touch-actions) pointer-coarse:focus-visible:pr-(--touch-actions) pointer-coarse:has-focus-visible:pr-(--touch-actions)",
           active
             ? "bg-foreground/8 before:bg-primary font-medium before:absolute before:inset-y-1 before:left-0 before:w-0.5 before:rounded-full"
             : "hover:bg-foreground/5",
@@ -607,6 +750,21 @@ const Row = memo(
           data-row-control
           className="group-hover/row:opacity-100 group-focus-visible/row:opacity-100 group-has-focus-visible/row:opacity-100 pointer-coarse:pointer-events-none pointer-coarse:group-data-current/row:pointer-events-auto pointer-coarse:group-data-current/row:opacity-100 absolute inset-y-0 right-0.5 flex items-center opacity-0 group-data-dragging/tree:invisible"
         >
+          {/* A mouse has the right click and a keyboard Shift+F10. */}
+          {hasMenuButton && (
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              tabIndex={tabIndex}
+              aria-label={`More actions for ${name}`}
+              title={`More actions for ${name}`}
+              aria-haspopup="menu"
+              className="hidden pointer-coarse:inline-flex"
+              onClick={(event) => does().openMenu(row, event.currentTarget)}
+            >
+              <EllipsisIcon />
+            </Button>
+          )}
           {buttons.map((button) => (
             <Button
               key={button.label}
@@ -631,9 +789,7 @@ const Row = memo(
     before.active === after.active &&
     before.dragged === after.dragged &&
     before.drop === after.drop &&
-    before.canRoot === after.canRoot &&
-    before.noteTypes.map((type) => type.id).join() ===
-      after.noteTypes.map((type) => type.id).join(),
+    before.canRoot === after.canRoot,
 )
 
 function RowWarning({
@@ -661,20 +817,27 @@ type NameFieldProps = {
   initial: string
   level: number
   icon: ReactNode
+  /** The name an empty field stands for. */
+  suggested?: string
+  /** Focused again on Escape; by default, what had the focus before. */
+  opener?: HTMLElement | null
   /** Applies the name; a rejection is shown and the field stays open. */
   onSubmit: (name: string) => Promise<void>
   onCancel: () => void
 }
 
 /**
- * A name typed in place in the tree. Enter applies it, Escape (or leaving
- * the field) cancels, keeping the old name.
+ * A name typed in place in the tree. Enter applies it, or `suggested` when
+ * the field is empty. Escape (or leaving the field) cancels, keeping the old
+ * name.
  */
 function NameField({
   label,
   initial,
   level,
   icon,
+  suggested,
+  opener: asker,
   onSubmit,
   onCancel,
 }: NameFieldProps) {
@@ -683,7 +846,7 @@ function NameField({
   const [busy, setBusy] = useState(false)
   const problemId = useId()
   // What opened the field, focused again on Escape.
-  const [opener] = useState(() => document.activeElement)
+  const [opener] = useState(() => asker ?? document.activeElement)
 
   function cancel() {
     onCancel()
@@ -699,7 +862,7 @@ function NameField({
     }
     setBusy(true)
     try {
-      await onSubmit(name)
+      await onSubmit(name.trim() ? name : (suggested ?? name))
     } catch (cause) {
       setProblem(cause instanceof Error ? cause.message : String(cause))
       setBusy(false)
@@ -727,6 +890,7 @@ function NameField({
           autoFocus
           autoComplete="off"
           spellCheck={false}
+          placeholder={suggested}
           value={name}
           readOnly={busy}
           onChange={(event) => {

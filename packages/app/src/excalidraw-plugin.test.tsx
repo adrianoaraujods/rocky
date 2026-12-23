@@ -221,6 +221,9 @@ describe("drawings in the app", () => {
 
     await user.keyboard("{Control>}p{/Control}")
     await user.click(await screen.findByRole("button", { name: /New drawing/ }))
+    await screen.findByRole("textbox", { name: "Drawing name" })
+    // An empty name is the one it suggests.
+    await user.keyboard("{Enter}")
 
     await waitFor(() => expect(created).toHaveLength(1))
     expect(created[0]).toMatchObject({
@@ -251,6 +254,9 @@ describe("drawings in the app", () => {
 
     await user.keyboard("{Control>}p{/Control}")
     await user.click(await screen.findByRole("button", { name: /New drawing/ }))
+    await screen.findByRole("textbox", { name: "Drawing name" })
+    // An empty name is the one it suggests.
+    await user.keyboard("{Enter}")
 
     await waitFor(() => expect(created).toHaveLength(1))
     expect(created[0]).toMatchObject({
@@ -365,6 +371,9 @@ describe("closing a drawing", () => {
 
     await user.keyboard("{Control>}p{/Control}")
     await user.click(await screen.findByRole("button", { name: /New drawing/ }))
+    await screen.findByRole("textbox", { name: "Drawing name" })
+    // An empty name is the one it suggests.
+    await user.keyboard("{Enter}")
     expect(frame.isConnected).toBe(true)
     say({ rocky: 1, event: "drawing.flushed", requestId: await requestId() })
     await waitFor(() => expect(frame.isConnected).toBe(false))

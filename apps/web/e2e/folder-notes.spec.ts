@@ -3,6 +3,7 @@ import type { Page } from "@playwright/test"
 import {
   openBrowserVault,
   readBrowserVault,
+  rowAction,
   seedBrowserVault,
   sidebar,
 } from "./browser-vault.ts"
@@ -78,7 +79,7 @@ test("a child of a plain note turns it into a folder note", async ({
   await page.keyboard.press("ControlOrMeta+End")
   await page.keyboard.type("Typed before the move.")
 
-  await tree.getByRole("button", { name: "New note in Ideas" }).click()
+  await rowAction(page, "Ideas", "New note inside")
   await enterName(page, "Note name", "Garden")
   await expect(
     page.getByRole("article", { name: "Garden", exact: true }),

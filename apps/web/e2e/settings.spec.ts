@@ -2,6 +2,7 @@ import type { Page } from "@playwright/test"
 
 import {
   expandTree,
+  newFile,
   openBrowserVault,
   readBrowserVault,
   seedBrowserVault,
@@ -59,12 +60,12 @@ test("notes sharing a name are flagged, and a workspace setting can refuse dupli
     .toMatchObject({ noteNameCollisions: "block" })
   await page.keyboard.press("Escape")
 
-  await tree.getByRole("button", { name: "New note", exact: true }).click()
-  await enterName(page, "Note name", "IDEAS")
+  await newFile(page, "Typst note")
+  await enterName(page, "Typst note name", "IDEAS")
   await expect(tree.getByRole("alert")).toContainText(
     "this vault's settings require note names to be unique",
   )
-  await tree.getByRole("textbox", { name: "Note name" }).press("Escape")
+  await tree.getByRole("textbox", { name: "Typst note name" }).press("Escape")
   expect(await readBrowserVault(page, "IDEAS.typ")).toBeNull()
 
   // The setting survives reopening the vault.

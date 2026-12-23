@@ -11,6 +11,30 @@ import {
 } from "./plugins.ts"
 import imageManifest from "./plugins/image/rocky-plugin.json"
 
+/** What validation leaves of a document type's `create`. */
+const validatedCreate = (create: unknown) =>
+  validatePluginManifest({
+    id: "demo",
+    name: "Demo",
+    version: "1.0.0",
+    apiVersion: 1,
+    platforms: ["web"],
+    tier: "declarative",
+    permissions: [],
+    contributes: {
+      documentTypes: [
+        {
+          id: "demo",
+          name: "Demo",
+          extensions: [".demo"],
+          note: false,
+          view: "code",
+          create,
+        },
+      ],
+    },
+  }).contributes.documentTypes[0]?.create
+
 describe("plugin manifests (ADR-0029)", () => {
   it("loads the built-in Image manifest through the shared contract", () => {
     expect(BUILT_IN_PLUGINS.map((plugin) => plugin.id)).toEqual([
@@ -129,6 +153,18 @@ describe("plugin manifests (ADR-0029)", () => {
     expect(() =>
       validatePluginManifest({ ...imageManifest, permissions: ["vault:*"] }),
     ).toThrow(/permissions\[0\].*unsupported permission/)
+  })
+
+  it("reads what a new file of a type holds", () => {
+    expect(validatedCreate({ text: "", icon: "sheet" })).toEqual({
+      text: "",
+      icon: "sheet",
+    })
+    expect(validatedCreate(undefined)).toBeUndefined()
+    expect(() => validatedCreate({})).toThrow(/create\.text must be a string/)
+    expect(() => validatedCreate({ text: "", html: "" })).toThrow(
+      /html is not a known/,
+    )
   })
 
   describe("contributions", () => {

@@ -14,7 +14,8 @@
         "name": "Spreadsheet",
         "extensions": [".xlsx", ".csv"],
         "note": false,
-        "view": "frame"
+        "view": "frame",
+        "create": { "icon": "sheet", "text": "" }
       }
     ],
     "tools": [],
@@ -24,7 +25,7 @@
         "title": "New spreadsheet",
         "runs": "new-spreadsheet",
         "keywords": ["xlsx", "csv", "excel", "table", "sheet"],
-        "description": "Creates an .xlsx spreadsheet in the folder of the open file, or the vault's root, and opens it."
+        "description": "Names a new .xlsx spreadsheet in the file tree, in the selected folder or the open file's, and opens it."
       }
     ],
     "keybindings": [],
