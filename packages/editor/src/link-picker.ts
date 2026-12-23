@@ -49,7 +49,8 @@ export function linkPickerController(
   return {
     extensions: [linkPicker(host), brackets.of(doubleBracket(false))],
     setDoubleBracket(view, enabled) {
-      view?.dispatch({
+      if (!view || view.state.facet(doubleBracketFacet) === enabled) return
+      view.dispatch({
         effects: brackets.reconfigure(doubleBracket(enabled)),
       })
     },
