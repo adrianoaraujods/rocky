@@ -4,6 +4,7 @@ import { type RefObject, useCallback, useEffect, useState } from "react"
 
 import type { OpenedPluginFile } from "./layout.ts"
 import { NoteEditor } from "./note-editor.tsx"
+import { writeSelectedText } from "./selected-text.ts"
 import { messageOf, TabError, TabLoading } from "./tab-state.tsx"
 import type { Theme } from "./theme.ts"
 import { useAutosave } from "./use-autosave.ts"
@@ -63,8 +64,7 @@ export function SelectedTypstTab({
     }
   }, [selected, file.path, attempt])
   const write = useCallback(
-    (value: string) =>
-      selected.write(file.path, new TextEncoder().encode(value)),
+    (value: string) => writeSelectedText(selected, file.path, value),
     [selected, file.path],
   )
   const save = useAutosave(write)

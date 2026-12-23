@@ -42,3 +42,4 @@ Tested by compiling files with Typst 0.15.1:
 - A `*/` inside a YAML value would end the comment early. This is rare, and the parser should report it.
 - Included notes (`#include`) stay valid, because their header is a comment.
 - Tags are plain strings; tags as notes may come later.
+- A UTF-8 byte order mark may come before the header, or start any other text file. Rocky reads and shows the text without it, so the header is still at the very top, and saving keeps the mark the file has. It never adds one.

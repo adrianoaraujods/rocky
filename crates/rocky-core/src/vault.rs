@@ -17,6 +17,7 @@ use crate::markdown::{extract_markdown_links, match_markdown_heading, percent_en
 use crate::search::{SearchResult, search_note, search_pages};
 use crate::search_text::{SearchText, hash_key};
 use crate::settings::{LinkTargetStyle, MarkdownLinks, settings_path};
+use crate::text::{bytes_of, is_marked, text_of};
 use crate::trash::{self, TrashEntry};
 use crate::tree::{self, NodeKind, TreeNode, name_key, note_name_key};
 use crate::{
@@ -552,7 +553,7 @@ impl<S: Storage> Vault<S> {
         let note = self
             .types
             .is_note(path)
-            .then(|| NoteIndex::read(path, &String::from_utf8_lossy(bytes), &self.types));
+            .then(|| NoteIndex::read(path, &text_of(bytes), &self.types));
         self.index.insert_file(
             path.clone(),
             self.types.document_type(path).cloned(),
@@ -586,8 +587,13 @@ impl<S: Storage> Vault<S> {
         self.index.file_types().get(path)?.as_ref()
     }
 
-    /// The text of the note at `path`.
+    /// The text of the note at `path`, without a byte order mark.
     pub async fn read_note(&self, path: &VaultPath) -> Result<String> {
+        Ok(self.read_stored(path).await?.text)
+    }
+
+    /// The note at `path` as it is in storage now.
+    async fn read_stored(&self, path: &VaultPath) -> Result<StoredNote> {
         match self.index.kind(path) {
             Some(NodeKind::Note) => {}
             Some(_) => return Err(Error::NotANote(path.clone())),
@@ -599,8 +605,14 @@ impl<S: Storage> Vault<S> {
             .await?
             .ok_or_else(|| Error::NotFound(path.clone()))?;
         self.note_read(path, &bytes);
-        String::from_utf8(bytes)
-            .map_err(|_| Error::Storage(format!("\"{path}\" is not UTF-8 text")))
+        match std::str::from_utf8(&bytes) {
+            Ok(_) => Ok(StoredNote {
+                text: text_of(&bytes).into_owned(),
+                marked: is_marked(&bytes),
+                hash: content_hash(&bytes),
+            }),
+            Err(_) => Err(Error::Storage(format!("\"{path}\" is not UTF-8 text"))),
+        }
     }
 
     /// The bytes of the file at `path` (issue #68): any indexed note or
@@ -619,21 +631,42 @@ impl<S: Storage> Vault<S> {
         Ok(bytes)
     }
 
-    /// Saves `bytes` as the file at `path` (issue #92): any indexed file, such
-    /// as the code and text files the Code plugin edits. A note goes through
-    /// [`Vault::write_note`] so the index follows its text, and so must be
-    /// UTF-8. `NotFound` for a path that is not an indexed file: a folder, a
-    /// missing path, or one the vault ignores (`.rocky/` included). It never
-    /// creates files.
+    /// Saves `text` as the file at `path` (issue #92): any indexed file, such
+    /// as the code and text files the Code plugin edits. A byte order mark the
+    /// file has stays, though `text` has none. Otherwise as
+    /// [`Vault::write_file`].
+    pub async fn write_text(&mut self, path: &VaultPath, text: &str) -> Result<()> {
+        match self.index.kind(path) {
+            Some(NodeKind::Note | NodeKind::File) => {
+                let bytes = self.marked_as_before(path, text).await?;
+                self.write_file(path, &bytes).await
+            }
+            _ => Err(Error::NotFound(path.clone())),
+        }
+    }
+
+    /// The bytes that save `text` at `path`: with a byte order mark when the
+    /// file there now has one.
+    async fn marked_as_before<'a>(&self, path: &VaultPath, text: &'a str) -> Result<Cow<'a, [u8]>> {
+        let before = self.storage.read(path).await?;
+        Ok(bytes_of(
+            text,
+            before.is_some_and(|before| is_marked(&before)),
+        ))
+    }
+
+    /// Saves `bytes`, all there is, as the file at `path`: any indexed file.
+    /// The index follows a note's text, which must be UTF-8. `NotFound` for a
+    /// path that is not an indexed file: a folder, a missing path, or one the
+    /// vault ignores (`.rocky/` included). It never creates files.
     pub async fn write_file(&mut self, path: &VaultPath, bytes: &[u8]) -> Result<()> {
         match self.index.kind(path) {
-            Some(NodeKind::Note) => {
-                let text = std::str::from_utf8(bytes)
-                    .map_err(|_| Error::Storage(format!("\"{path}\" is not UTF-8 text")))?;
-                self.write_note(path, text).await
+            Some(NodeKind::Note) if std::str::from_utf8(bytes).is_err() => {
+                Err(Error::Storage(format!("\"{path}\" is not UTF-8 text")))
             }
-            Some(NodeKind::File) => {
+            Some(NodeKind::Note | NodeKind::File) => {
                 self.storage.write(path, bytes).await?;
+                self.index_folders_of(path);
                 self.index_file(path, bytes);
                 Ok(())
             }
@@ -767,8 +800,8 @@ impl<S: Storage> Vault<S> {
         }
         let moves = [(path.clone(), moved.clone())];
         let after = self.planned_index(&moves);
-        let text = self.read_note(path).await?;
-        let note = self.note_index(path, &text);
+        let stored = self.read_stored(path).await?;
+        let note = self.note_index(path, &stored);
         let mut rewrites = self.broken_links(path, &note, &moves, &after);
         rewrites.retain(|rewrite| note.parents.iter().any(|link| link.range == rewrite.range));
         if rewrites.is_empty() {
@@ -776,7 +809,7 @@ impl<S: Storage> Vault<S> {
         }
         rewrites.sort_by_key(|rewrite| std::cmp::Reverse(rewrite.range.start));
         let rewrites: Vec<&LinkRewrite> = rewrites.iter().collect();
-        match after.rewritten(moved, &text, &note, &rewrites) {
+        match after.rewritten(moved, &stored.text, &note, &rewrites) {
             Some((text, _)) => Ok(Some(text)),
             None => Err(Error::InvalidProperties(format!(
                 "\"{path}\" moves into a folder of its own to have children, and its `parents` cannot be updated for that; write them without `./` and `../` in source view"
@@ -999,11 +1032,11 @@ impl<S: Storage> Vault<S> {
             .collect();
         let mut rewrites = Vec::new();
         for broken in broken.chunks(READS) {
-            let texts = join_all(broken.iter().map(|(source, _)| self.read_note(source))).await;
-            for ((source, broken), text) in broken.iter().zip(texts) {
+            let notes = join_all(broken.iter().map(|(source, _)| self.read_stored(source))).await;
+            for ((source, broken), stored) in broken.iter().zip(notes) {
                 // A note that cannot be read does not stop the rename:
                 // applying its rewrites reports it.
-                match text.map(|text| self.note_index(source, &text)) {
+                match stored.map(|stored| self.note_index(source, &stored)) {
                     Ok(Cow::Owned(note)) => {
                         rewrites.extend(self.broken_links(source, &note, moves, &after));
                     }
@@ -1014,14 +1047,12 @@ impl<S: Storage> Vault<S> {
         Ok(rewrites)
     }
 
-    /// What `text`, the note at `path`, says: as the index has it, unless the
+    /// What `stored`, the note at `path`, says: as the index has it, unless the
     /// file changed since.
-    fn note_index(&self, path: &VaultPath, text: &str) -> Cow<'_, NoteIndex> {
+    fn note_index(&self, path: &VaultPath, stored: &StoredNote) -> Cow<'_, NoteIndex> {
         match self.index.notes().get(path) {
-            Some(note) if self.index.hash(path) == Some(content_hash(text.as_bytes())) => {
-                Cow::Borrowed(note)
-            }
-            _ => Cow::Owned(NoteIndex::read(path, text, &self.types)),
+            Some(note) if self.index.hash(path) == Some(stored.hash) => Cow::Borrowed(note),
+            _ => Cow::Owned(NoteIndex::read(path, &stored.text, &self.types)),
         }
     }
 
@@ -1194,8 +1225,11 @@ impl<S: Storage> Vault<S> {
         path: &VaultPath,
         rewrites: &[&LinkRewrite],
     ) -> Result<(usize, Option<(u64, NoteIndex)>)> {
-        let mut text = self.read_note(path).await?;
-        let mut note = self.note_index(path, &text);
+        let stored = self.read_stored(path).await?;
+        let mut note = self.note_index(path, &stored);
+        let StoredNote {
+            mut text, marked, ..
+        } = stored;
         // Links by reference share one target, and so one rewrite. The last
         // goes first, so the ranges before it stay right.
         let current: BTreeMap<usize, &LinkRewrite> = rewrites
@@ -1245,8 +1279,9 @@ impl<S: Storage> Vault<S> {
         if !done.contains(&true) {
             return Ok((left, None));
         }
-        self.storage.write(path, text.as_bytes()).await?;
-        let written = (content_hash(text.as_bytes()), note.into_owned());
+        let bytes = bytes_of(&text, marked);
+        self.storage.write(path, &bytes).await?;
+        let written = (content_hash(&bytes), note.into_owned());
         Ok((left, Some(written)))
     }
 
@@ -1277,7 +1312,7 @@ impl<S: Storage> Vault<S> {
             let read = join_all(notes.iter().map(|note| self.storage.read(note))).await;
             for (note, bytes) in notes.iter().zip(read) {
                 if let Some(bytes) = bytes? {
-                    let text = String::from_utf8_lossy(&bytes);
+                    let text = text_of(&bytes);
                     let dependencies = NoteIndex::read(note, &text, &self.types).dependencies;
                     self.index.set_dependencies(note, dependencies);
                 }
@@ -1394,7 +1429,8 @@ impl<S: Storage> Vault<S> {
     }
 
     /// Saves `text` as the note at `path`, creating the note (and its
-    /// folders) when it does not exist yet.
+    /// folders) when it does not exist yet. A byte order mark the file has
+    /// stays, though `text` has none.
     pub async fn write_note(&mut self, path: &VaultPath, text: &str) -> Result<()> {
         if !self.types.is_note(path) || self.ignore.is_ignored(path) {
             return Err(Error::NotANote(path.clone()));
@@ -1402,9 +1438,10 @@ impl<S: Storage> Vault<S> {
         if let Some(NodeKind::Folder) = self.index.kind(path) {
             return Err(Error::NotANote(path.clone()));
         }
-        self.storage.write(path, text.as_bytes()).await?;
+        let bytes = self.marked_as_before(path, text).await?;
+        self.storage.write(path, &bytes).await?;
         self.index_folders_of(path);
-        self.index_file(path, text.as_bytes());
+        self.index_file(path, &bytes);
         Ok(())
     }
 
@@ -1585,7 +1622,7 @@ impl<S: Storage> Vault<S> {
             for (path, bytes) in paths.iter().zip(texts) {
                 // One deleted a moment ago has nothing to find.
                 if let Some(bytes) = bytes? {
-                    results.extend(found(path, &String::from_utf8_lossy(&bytes)));
+                    results.extend(found(path, &text_of(&bytes)));
                 }
             }
         }
@@ -2254,6 +2291,15 @@ fn last_segment(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or_default()
 }
 
+/// A note as it is in storage.
+struct StoredNote {
+    /// Without a byte order mark, which the file has when it is `marked`.
+    text: String,
+    marked: bool,
+    /// The hash of the file's bytes.
+    hash: u64,
+}
+
 /// One file or folder a sweep found in storage.
 struct Found {
     path: VaultPath,
@@ -2337,7 +2383,7 @@ fn read_files(files: Vec<(Found, Option<Vec<u8>>)>, types: &DocumentTypes) -> Ve
         let note = bytes
             .as_deref()
             .filter(|_| file.kind == NodeKind::Note)
-            .map(|bytes| NoteIndex::read(&file.path, &String::from_utf8_lossy(bytes), types));
+            .map(|bytes| NoteIndex::read(&file.path, &text_of(bytes), types));
         (hash, note)
     });
     files

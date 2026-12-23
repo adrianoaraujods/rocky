@@ -1,5 +1,6 @@
 import { isSelectedTypst, SelectedTypstTab } from "./selected-typst-tab.tsx"
 import { SelectedMarkdownTab } from "./selected-markdown-tab.tsx"
+import { writeSelectedText } from "./selected-text.ts"
 import { selectedFrameClient } from "./selected-frame-client.ts"
 import { BookmarksPanel } from "./bookmarks-panel.tsx"
 import { EditorView } from "@codemirror/view"
@@ -2164,9 +2165,7 @@ export function App({
           read={async (id) =>
             new TextDecoder().decode(await selectedFiles.read(id))
           }
-          write={(id, text) =>
-            selectedFiles.write(id, new TextEncoder().encode(text))
-          }
+          write={(id, text) => writeSelectedText(selectedFiles, id, text)}
         />
       )
     }

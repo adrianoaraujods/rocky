@@ -2,7 +2,6 @@ import {
   expandTree,
   openBrowserVault,
   readBrowserVault,
-  rowAction,
   seedBrowserVault,
   sidebar,
 } from "./browser-vault.ts"
@@ -89,13 +88,17 @@ test("a note's first real child keeps the clones under it, and its own", async (
   })
   await openBrowserVault(page)
   const tree = sidebar(page)
+  await expandTree(page)
   // The note that moves is open, and is edited after.
-  await tree.getByRole("treeitem", { name: "Hub", exact: true }).click()
+  await tree.locator('[data-path="Hub.typ"]:not([data-clone-parent])').click()
   await expect(page.getByRole("article", { name: "Hub" })).toBeVisible({
     timeout: 60_000,
   })
 
-  await rowAction(page, "Hub", "New note inside")
+  await tree
+    .locator('[data-path="Hub.typ"]:not([data-clone-parent])')
+    .click({ button: "right" })
+  await page.getByRole("menuitem", { name: "New note inside" }).click()
   const name = tree.getByRole("textbox", { name: "Note name" })
   await name.fill("Garden")
   await name.press("Enter")
@@ -103,6 +106,7 @@ test("a note's first real child keeps the clones under it, and its own", async (
   await expect(
     tree.locator('[data-path="Hub/Garden.typ"]').first(),
   ).toBeVisible()
+  await tree.getByRole("button", { name: "Collapse all" }).click()
   await expandTree(page)
   const under = (note: string, parent: string) =>
     tree.locator(`[data-path="${note}"][data-clone-parent="${parent}"]`)
@@ -115,8 +119,10 @@ test("a note's first real child keeps the clones under it, and its own", async (
   )
 
   await page.getByRole("tab", { name: "Hub", exact: true }).click()
-  await page.getByText("Hub text.").first().click()
-  await page.keyboard.press("End")
+  const hub = page.getByRole("article", { name: "Hub", exact: true })
+  await hub.getByRole("button", { name: "Source", exact: true }).click()
+  await hub.getByRole("textbox", { name: "Hub source" }).click()
+  await page.keyboard.press("ControlOrMeta+End")
   await page.keyboard.type(" More")
   await expect
     .poll(() => readBrowserVault(page, "Hub/Hub.typ"))

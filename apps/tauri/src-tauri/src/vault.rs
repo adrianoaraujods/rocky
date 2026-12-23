@@ -200,9 +200,7 @@ pub async fn write_file(
 ) -> Result<()> {
     let mut vault = open.0.lock().await;
     let vault = vault.as_mut().ok_or_else(no_vault)?;
-    Ok(vault
-        .write_file(&VaultPath::new(&path)?, text.as_bytes())
-        .await?)
+    Ok(vault.write_text(&VaultPath::new(&path)?, &text).await?)
 }
 
 /// Saves `bytes` (base64: Tauri's raw request bodies do not reach Android) as

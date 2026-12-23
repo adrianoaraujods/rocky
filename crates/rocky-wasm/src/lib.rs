@@ -537,10 +537,7 @@ impl Vault {
         future_to_promise(async move {
             let path = VaultPath::new(&path).map_err(to_js)?;
             let mut vault = inner.try_borrow_mut().map_err(|_| busy())?;
-            vault
-                .write_file(&path, text.as_bytes())
-                .await
-                .map_err(to_js)?;
+            vault.write_text(&path, &text).await.map_err(to_js)?;
             Ok(JsValue::UNDEFINED)
         })
     }

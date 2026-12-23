@@ -212,7 +212,7 @@ async fn write_note(Extract(state): Extract<State>, Json(args): Json<WriteNote>)
 async fn write_file(Extract(state): Extract<State>, Json(args): Json<WriteNote>) -> Result<()> {
     let mut vault = state.vault.lock().await;
     vault
-        .write_file(&VaultPath::new(&args.path)?, args.text.as_bytes())
+        .write_text(&VaultPath::new(&args.path)?, &args.text)
         .await?;
     Ok(Json(()))
 }

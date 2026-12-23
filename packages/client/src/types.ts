@@ -14,16 +14,22 @@ export interface Client {
   /** The open vault's folder tree, rooted at the vault root. */
   tree(): Promise<TreeNode>
 
-  /** The text of the note at `path` (vault-relative, `/`-separated). */
+  /**
+   * The text of the note at `path` (vault-relative, `/`-separated), without
+   * the UTF-8 byte order mark its file may start with.
+   */
   readNote(path: string): Promise<string>
 
-  /** Saves `text` as the note at `path`, creating it when needed. */
+  /**
+   * Saves `text` as the note at `path`, creating it when needed. A byte order
+   * mark the file has stays, and none is ever added.
+   */
   writeNote(path: string, text: string): Promise<void>
 
   /**
    * Saves `text` as the existing file at `path` (issue #92): code and other
    * text files, which `writeNote` refuses. A note goes through the same
-   * path as `writeNote`. Fails with `NotFound` for a folder, an ignored
+   * path as `writeNote`, and a byte order mark stays as it does there. Fails with `NotFound` for a folder, an ignored
    * path or a path the vault does not hold; it never creates files.
    */
   writeFile(path: string, text: string): Promise<void>
@@ -38,7 +44,7 @@ export interface Client {
   createFile(folder: string, name: string, text: string): Promise<string>
 
   /**
-   * Saves `bytes` as the existing file at `path`, as `writeFile` does text:
+   * Saves `bytes`, exactly, as the existing file at `path`, as `writeFile` does text:
    * for a plugin's binary files, such as a spreadsheet's `.xlsx`. Fails with
    * `NotFound` for a path that is not an indexed file, and for a note whose
    * bytes are not UTF-8; it never creates files.

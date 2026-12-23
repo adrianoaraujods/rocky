@@ -433,6 +433,27 @@ async fn saved_files_reach_the_vault_folder_and_missing_ones_are_refused() {
 }
 
 #[tokio::test]
+async fn a_saved_file_keeps_its_byte_order_mark() {
+    let files = ["Ideas.typ", "main.rs"];
+    let mut server = Server::signed_in(&files.map(|file| (file, "\u{feff}one"))).await;
+
+    let read = server
+        .call("readNote", json!({ "path": "Ideas.typ" }))
+        .await;
+    for (method, path) in ["writeNote", "writeFile"].iter().zip(files) {
+        server
+            .call(method, json!({ "path": path, "text": "two" }))
+            .await;
+    }
+
+    assert_eq!(read.json(), json!("one"));
+    for file in files {
+        let saved = std::fs::read_to_string(server.vault.path().join(file)).unwrap();
+        assert_eq!(saved, "\u{feff}two", "{file}");
+    }
+}
+
+#[tokio::test]
 async fn a_files_bytes_are_saved_from_base64_and_missing_files_are_refused() {
     let mut server = Server::signed_in(&[("Budget.xlsx", "")]).await;
 

@@ -1,5 +1,7 @@
 import type { Client, SelectedFilesHost } from "@rocky/client"
 
+import { writeSelectedText } from "./selected-text.ts"
+
 /** Restrict a selected-file frame to the one handle the user picked. */
 export function selectedFrameClient(
   client: Pick<Client, "readPluginFile">,
@@ -21,7 +23,7 @@ export function selectedFrameClient(
     },
     writeFile: async (path, text) => {
       check(path)
-      await selected.write(handle, new TextEncoder().encode(text))
+      await writeSelectedText(selected, handle, text)
     },
     writeFileBytes: async (path, bytes) => {
       check(path)
