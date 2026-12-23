@@ -43,11 +43,14 @@ A frame protects the app from what a plugin can **reach**, not from a plugin tha
 - **A second page closes the frame.** When the frame loads again, or what loaded is not the page Rocky built, Rocky removes the frame, drops the port and says so in the tab, with a button to open the plugin again. This includes a plugin that reloads itself, and a link to `#part`, which in a frame without an address leads to the app's own. Where the browser refuses the move and keeps the plugin's page (Firefox), nothing is closed.
 - **WebRTC and inner frames are taken away** from the vault's plugins, since no policy that browsers apply covers WebRTC. A script ahead of the plugin's removes its constructors and any frame the plugin adds, whose page would have them again.
 
+- **Frames don't hear each other.** Two frames can post messages to each other past Rocky, so a plugin that reads notes could hand them to one with a `network:` permission. The bridge drops, ahead of the plugin's own listeners, every message that is not from the app or the page itself.
+
 The sandbox (`allow-scripts` alone) and the frame's policy already stop popups, forms, downloads, links to other windows, moving the app's page, beacons, sockets, workers, images, fonts, styles, media and prefetching. `apps/web/e2e/plugin-network.spec.ts` tries each against a local server, in Chromium and Firefox.
 
 What stays open:
 
 - **WebRTC, to a plugin that works at it.** The script above is a hurdle in the plugin's own page, not a wall: a shadow root written in the page's HTML, for one, can hold an inner frame it does not see.
+- **Two plugins that work together** may find another way to signal, such as timing, or a file in the vault that one writes and the other reads.
 - **`preconnect` and `dns-prefetch` hints.** No policy covers them. A browser may look up or connect to a host whose name holds a few bytes of a note. The tests' browsers follow neither hint, so this is not tested.
 - **`open-external`.** An address opened in the browser can carry anything. A plugin with this permission can send data out, though the user sees the page open.
 - **`network:<hosts>`** limits where a plugin sends data, not what it sends.

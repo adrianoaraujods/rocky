@@ -185,17 +185,23 @@ function connect(frame: HTMLIFrameElement) {
   const heard = vi.fn<(message: unknown) => void>()
   // Not a real port: jsdom has none, and Node's would hand over byte arrays
   // that are not jsdom's.
-  const port: Pick<MessagePort, "onmessage" | "postMessage" | "close"> = {
-    onmessage: null,
+  let listener: ((event: MessageEvent) => void) | undefined
+  const port = {
+    addEventListener: (
+      _type: "message",
+      added: (event: MessageEvent) => void,
+    ) => {
+      listener = added
+    },
+    start: () => {},
     postMessage: heard,
     close: () => {},
   }
-  send(frame, { rocky: 1, event: "ready" }, undefined, [port as MessagePort])
+  send(frame, { rocky: 1, event: "ready" }, undefined, [
+    port as unknown as MessagePort,
+  ])
   const call = (data: unknown) =>
-    port.onmessage?.call(
-      port as MessagePort,
-      new MessageEvent("message", { data }),
-    )
+    listener?.(new MessageEvent("message", { data }))
   return { heard, call }
 }
 
@@ -557,11 +563,13 @@ describe("flushing the frame before it goes away", () => {
   })
 })
 
+async function closed() {
+  expect((await screen.findByRole("alert")).textContent).toContain(
+    "Board was closed",
+  )
+}
+
 describe("when another page takes the place of the plugin's", () => {
-  const closed = async () =>
-    expect((await screen.findByRole("alert")).textContent).toContain(
-      "Board was closed",
-    )
   const call = { rocky: 1, id: 1, method: "vault.read", params: { path: "a" } }
 
   it.each<[string, (frame: HTMLIFrameElement) => void]>([
@@ -601,18 +609,18 @@ describe("when another page takes the place of the plugin's", () => {
   })
 
   it("stops waiting for the edits of a page that is gone", async () => {
-    let flush = async () => {}
+    let flush: (() => Promise<void>) | undefined
     const frame = await mounted(plugin(), client(), {
       registerFlush: (registered) => {
-        if (registered) flush = registered
+        flush ??= registered
       },
     })
     connect(frame)
     send(frame, { rocky: 1, event: "drawing.flushable" })
-    const flushing = flush()
+    const flushing = flush?.()
     fireEvent.load(frame)
     fireEvent.load(frame)
-    await flushing
+    await expect(flushing).resolves.toBeUndefined()
     await closed()
   })
 })

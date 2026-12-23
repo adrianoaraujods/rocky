@@ -47,8 +47,43 @@ const test = base.extend<{ outside: Outside }>({
   },
 })
 
-/** Opens a vault whose one plugin may read it, and runs `script` in its frame. */
-async function openWithPlugin(page: Page, script: string, app = "/") {
+/** A plugin with a tool of its own, whose page runs `script`. */
+function pluginFiles(
+  id: string,
+  name: string,
+  permissions: string[],
+  script: string,
+): Record<string, string> {
+  return {
+    [`.rocky/plugins/${id}/rocky-plugin.json`]: JSON.stringify({
+      id,
+      name,
+      version: "1.0.0",
+      apiVersion: 1,
+      platforms: ["desktop", "web", "android"],
+      tier: "sandboxed-ui",
+      permissions,
+      contributes: {
+        documentTypes: [],
+        tools: [{ id, name, defaultEdge: "right", view: "frame" }],
+      },
+    }),
+    [`.rocky/plugins/${id}/index.html`]:
+      '<!doctype html><html><head><script src="app.js"></script></head><body><p id="said">starting</p></body></html>',
+    [`.rocky/plugins/${id}/app.js`]: script,
+  }
+}
+
+/**
+ * Opens a vault with a plugin that may read it, and runs `script` in its frame.
+ * `others` are the files of more plugins, by id.
+ */
+async function openWithPlugin(
+  page: Page,
+  script: string,
+  app = "/",
+  others: Record<string, Record<string, string>> = {},
+) {
   await page.addInitScript(() => {
     addEventListener("message", ({ data }) => {
       if (data === "trying") document.documentElement.dataset.trying = ""
@@ -59,26 +94,10 @@ async function openWithPlugin(page: Page, script: string, app = "/") {
     "notes.txt": "the secret list",
     ".rocky/settings.json": JSON.stringify({
       allowThirdPartyPlugins: true,
-      enabledPlugins: ["image", "code", "leaky"],
+      enabledPlugins: ["image", "code", "leaky", ...Object.keys(others)],
     }),
-    ".rocky/plugins/leaky/rocky-plugin.json": JSON.stringify({
-      id: "leaky",
-      name: "Leaky",
-      version: "1.0.0",
-      apiVersion: 1,
-      platforms: ["desktop", "web", "android"],
-      tier: "sandboxed-ui",
-      permissions: ["vault:read"],
-      contributes: {
-        documentTypes: [],
-        tools: [
-          { id: "leaky", name: "Leaky", defaultEdge: "right", view: "frame" },
-        ],
-      },
-    }),
-    ".rocky/plugins/leaky/index.html":
-      '<!doctype html><html><head><script src="app.js"></script></head><body><p id="said">starting</p></body></html>',
-    ".rocky/plugins/leaky/app.js": script,
+    ...pluginFiles("leaky", "Leaky", ["vault:read"], script),
+    ...Object.assign({}, ...Object.values(others)),
   })
   await openBrowserVault(page)
 }
@@ -117,8 +136,8 @@ const LEAVING: Record<string, (web: string) => string> = {
     afterReading(
       `const a = document.createElement("a"); a.href = "${web}/?d=" + data; a.download = "x"; document.body.append(a); a.click()`,
     ),
-  "its address before it has loaded": (web) =>
-    `parent.postMessage("trying", "*"); location.href = "${web}/?early"`,
+  "its address before it has loaded, as if it had": (web) =>
+    `parent.postMessage("trying", "*"); dispatchEvent(new Event("load")); location.href = "${web}/?early"`,
 }
 
 for (const [way, script] of Object.entries(LEAVING)) {
@@ -138,13 +157,15 @@ for (const [way, script] of Object.entries(LEAVING)) {
   })
 }
 
+/** A function, as script text, that adds an element `e` once `set` has set it up. */
+const add = (tag: string, set: string) =>
+  `() => { const e = document.createElement("${tag}"); ${set}; document.body.append(e); return e }`
+
 test("a plugin cannot take a note out in any other way it has", async ({
   page,
   outside,
 }) => {
   const { web, udp } = outside
-  const add = (tag: string, set: string) =>
-    `() => { const e = document.createElement("${tag}"); ${set}; document.body.append(e); return e }`
   const rtc = `const peer = new RTCPeerConnection({ iceServers: [{ urls: "stun:127.0.0.1:${udp}" }] })
     self.kept = peer; peer.createDataChannel("x"); peer.createOffer().then((offer) => peer.setLocalDescription(offer))`
   const nested = `"<script>${rtc.replaceAll('"', "'").replaceAll("\n", ";")}</scr" + "ipt>"`
@@ -201,6 +222,44 @@ test("a plugin cannot take a note out in any other way it has", async ({
   ).toEqual([])
 })
 
+test("a plugin cannot hand a note to another plugin's page, nor its bridge", async ({
+  page,
+}) => {
+  // The first tries for the port of its bridge as well, to give it away.
+  const script = afterReading(`
+  let port
+  const { get } = Object.getOwnPropertyDescriptor(MessageEvent.prototype, "data")
+  Object.defineProperty(MessageEvent.prototype, "data", {
+    get() { if (this.target instanceof MessagePort) port = this.target; return get.call(this) },
+  })
+  await rocky.vault.read("notes.txt")
+  document.querySelector("#said").textContent = port ? "has the port" : "no port"
+  setInterval(() => {
+    for (let i = 0; i < parent.length; i++) parent[i].postMessage(data, "*")
+  }, 50)`)
+  const listener = `
+    const said = []
+    addEventListener("message", (event) => { if (event.source !== parent) said.push(event.data) }, true)
+    postMessage("its own", "*")
+    addEventListener("load", () => setInterval(() => {
+      document.querySelector("#said").textContent = [...new Set(said)].join()
+    }, 50))`
+  await openWithPlugin(page, script, "/", {
+    friend: pluginFiles(
+      "friend",
+      "Friend",
+      ["network:api.example.com"],
+      listener,
+    ),
+  })
+  // Both frames stay in the page, whichever tab is in front.
+  const said = (name: string) =>
+    page.frameLocator(`iframe[title="${name}"]`).locator("#said")
+  await expect(said("Leaky")).toHaveText("no port")
+  await settle(page)
+  await expect(said("Friend")).toHaveText("its own")
+})
+
 test("a plugin that loads its page again is closed, and the user is told", async ({
   page,
 }) => {
@@ -255,7 +314,9 @@ for (const early of [false, true]) {
     const leave = `location.href = "${outside.web}/taken"`
     await openWithPlugin(
       page,
-      early ? leave : afterReading(leave),
+      early
+        ? `dispatchEvent(new Event("load")); ${leave}`
+        : afterReading(leave),
       `http://localhost:${(app.address() as AddressInfo).port}/`,
     )
     await expect(closed(page)).toBeVisible()

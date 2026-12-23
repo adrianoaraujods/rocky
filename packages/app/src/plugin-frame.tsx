@@ -26,11 +26,20 @@ export type FrameContext =
  *
  * Calls go through a port of the page's own, handed to the app with `ready`.
  * The port dies with the page, and no script of the plugin's can get at it, so
- * a page that takes this one's place in the frame has no way to call.
+ * a page that takes this one's place in the frame has no way to call. What a
+ * script could replace to get at it is taken before the plugin's run.
  */
 const BRIDGE = `(() => {
   const { port1: port, port2 } = new MessageChannel()
   const send = port.postMessage.bind(port)
+  const { apply, getOwnPropertyDescriptor } = Reflect
+  const reader = (name) => {
+    const { get } = getOwnPropertyDescriptor(MessageEvent.prototype, name)
+    return (event) => apply(get, event, [])
+  }
+  const dataOf = reader("data")
+  const sourceOf = reader("source")
+  const { stopImmediatePropagation } = Event.prototype
   const pending = new Map()
   const handlers = { init: [], theme: [] }
   const last = {}
@@ -57,15 +66,19 @@ const BRIDGE = `(() => {
       waiting.reject(error)
     } else waiting.resolve(message.result)
   }
-  port.onmessage = (event) => receive(event.data)
+  port.onmessage = (event) => receive(dataOf(event))
+  // Another plugin's frame can post here too. Were it heard, a plugin that may
+  // read notes could hand them to one that may use the network.
   addEventListener("message", (event) => {
-    if (event.source === parent) receive(event.data)
-  })
-  // The app hears from this page itself that it is the one that loaded.
-  addEventListener("load", () => send({ rocky: ${FRAME_PROTOCOL}, event: "loaded" }), {
-    capture: true,
-    once: true,
-  })
+    const source = sourceOf(event)
+    if (source === parent) receive(dataOf(event))
+    else if (source !== window) apply(stopImmediatePropagation, event, [])
+  }, true)
+  // The app hears from this page itself that it is the one that loaded, not
+  // from a load event of the plugin's making.
+  addEventListener("load", (event) => {
+    if (event.isTrusted) send({ rocky: ${FRAME_PROTOCOL}, event: "loaded" })
+  }, true)
   window.rocky = {
     protocol: ${FRAME_PROTOCOL},
     call,
@@ -322,7 +335,7 @@ export function PluginFrame({
   const [loadedPage, setLoadedPage] = useState<string>()
   // The page that was closed because another one took its place.
   const [closedPage, setClosedPage] = useState<string>()
-  // The current page's `frameLoaded`, for the frame's load event.
+  // What the frame's load event does, set along with the current page's bridge.
   const onFrameLoad = useRef<() => void>(undefined)
   // The app's end of the page's port.
   const sendToPage = useRef<(message: unknown) => void>(undefined)
@@ -464,6 +477,7 @@ export function PluginFrame({
       // and it is another page's.
       if (!confirmed) timer = setTimeout(cutOff, FRAME_LOADED_TIMEOUT_MS)
     }
+    const reply = (message: unknown) => port?.postMessage(message)
     /** What the page Rocky built says through its port. */
     const onPortMessage = ({ data }: MessageEvent) => {
       if (over) return
@@ -474,7 +488,6 @@ export function PluginFrame({
       }
       const request = parseFrameRequest(data)
       if (!request) return
-      const reply = (message: unknown) => port?.postMessage(message)
       handleFrameCall(request.method, request.params, host).then(
         (result) => reply({ rocky: FRAME_PROTOCOL, id: request.id, result }),
         (cause: unknown) =>
@@ -503,11 +516,13 @@ export function PluginFrame({
           : undefined
       if (announced?.event === "ready") {
         // The bridge says it once, ahead of every script of the plugin's.
-        if (port || !event.ports[0]) return cutOff()
+        if (port) return cutOff()
         port = event.ports[0]
-        port.onmessage = onPortMessage
-        sendToPage.current = (message) => port?.postMessage(message)
-        sendToPage.current({
+        if (!port) return
+        port.addEventListener("message", onPortMessage)
+        port.start()
+        sendToPage.current = reply
+        reply({
           rocky: FRAME_PROTOCOL,
           event: "init",
           context: live.current.context,
