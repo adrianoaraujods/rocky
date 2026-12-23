@@ -1,6 +1,8 @@
 //! Full-text search (issue #71): note content, with the matching lines as
-//! context. The filesystem stays the source of truth, so a search reads the
-//! indexed notes as they are now rather than maintaining a second text index.
+//! context. Reading thousands of notes takes seconds in a browser, so the vault
+//! index keeps their text in memory (`Index::insert_file`) and a search goes
+//! through that. The filesystem stays the source of truth: the text follows
+//! Rocky's own writes at once and other programs' with the watcher's sweep.
 
 use serde::Serialize;
 
@@ -28,12 +30,19 @@ pub struct SearchMatch {
     pub context: String,
 }
 
-/// The lines in `text` containing `query`, case-insensitively.
+/// The lines in `text` containing `query`, which is in lower case, whatever
+/// the case of the text.
 pub(crate) fn search_note(text: &str, query: &str) -> Vec<SearchMatch> {
+    let folded = text.to_lowercase();
+    if !folded.contains(query) {
+        return Vec::new();
+    }
+    // No letter changes to or from a line break, so the lines stay in step.
     text.lines()
+        .zip(folded.lines())
         .enumerate()
-        .filter(|(_, line)| line.to_lowercase().contains(query))
-        .map(|(index, line)| SearchMatch {
+        .filter(|(_, (_, folded))| folded.contains(query))
+        .map(|(index, (line, _))| SearchMatch {
             line: index + 1,
             page: None,
             context: line.to_owned(),

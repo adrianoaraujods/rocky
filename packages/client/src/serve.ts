@@ -74,25 +74,34 @@ export function serveVault(port: Port, options: ServeOptions): void {
   // The watcher's sweep (issue #60): while a vault is open, reconcile its
   // index with storage now and then, and post what changed outside Rocky as
   // an event. The sweep joins the same queue as the calls, so the vault
-  // never sees overlapping calls, and a tick that fails (a storage hiccup,
-  // a vault being replaced) is simply skipped — the next one reconciles.
+  // never sees overlapping calls, and does so again for each of its steps: a
+  // call waits for one step at most, never for the seconds a sweep of a large
+  // vault takes. One that fails (a storage hiccup, a vault being replaced) is
+  // simply skipped — the next one reconciles.
   const startWatching = (): void => {
     if (watching) return
     watching = true
     const sweepAfter = (pause: number): void => {
-      setTimeout(() => {
-        queue = queue.then(async () => {
-          const started = performance.now()
-          try {
-            const delta = await vault?.rescan()
-            if (delta) port.postMessage({ event: "vaultChanged", delta })
-          } catch {
-            // Skipped; the next sweep catches up.
-          }
-          // Only now, so that slow sweeps never pile up in the queue.
-          sweepAfter(pauseAfter(performance.now() - started))
-        })
-      }, pause)
+      setTimeout(() => sweep(0), pause)
+    }
+    /** Queues the sweep's next step; those before it took `busy` ms. */
+    const sweep = (busy: number): void => {
+      queue = queue.then(async () => {
+        const started = performance.now()
+        let done = true
+        try {
+          const step = await vault?.sweepStep()
+          done = step?.done ?? true
+          if (step?.delta)
+            port.postMessage({ event: "vaultChanged", delta: step.delta })
+        } catch {
+          // Skipped; the next sweep catches up.
+        }
+        const taken = busy + performance.now() - started
+        // Only now, so that slow sweeps never pile up in the queue.
+        if (done) sweepAfter(pauseAfter(taken))
+        else sweep(taken)
+      })
     }
     sweepAfter(pauseAfter(0))
   }

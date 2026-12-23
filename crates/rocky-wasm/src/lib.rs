@@ -244,6 +244,15 @@ export interface VaultDelta {
   /** Paths whose content changed outside Rocky. */
   changed: string[]
 }
+
+/** What one step of the watcher's sweep came to. */
+export interface SweepStep {
+  /** Whether the sweep is over, rather than having more steps. */
+  done: boolean
+  /** What changed outside Rocky, once the sweep is over; absent when nothing
+   * did. */
+  delta?: VaultDelta
+}
 "#;
 
 #[derive(Serialize, Deserialize)]
@@ -701,23 +710,30 @@ impl Vault {
         })
     }
 
-    /// Reconciles the index with storage — the watcher's sweep (issue #60):
-    /// resolves to what changed outside Rocky since the index was last in
-    /// step as a `VaultDelta` (paths, never file bytes), or `null` when
-    /// nothing changed. Fails with `Busy` when another call is running, so
-    /// the sweep can skip that tick and try again.
-    #[wasm_bindgen(unchecked_return_type = "Promise<VaultDelta | null>")]
-    pub fn rescan(&self) -> Promise {
+    /// Does the next small part of the watcher's sweep (issue #60), which
+    /// reconciles the index with storage. Resolves to a `SweepStep`: whether
+    /// the sweep is over and, if so, what changed outside Rocky since the
+    /// index was last in step. Other calls can run between two steps. Fails
+    /// with `Busy` when another call is running.
+    #[wasm_bindgen(js_name = sweepStep, unchecked_return_type = "Promise<SweepStep>")]
+    pub fn sweep_step(&self) -> Promise {
         let inner = Rc::clone(&self.inner);
         future_to_promise(async move {
             let mut vault = inner.try_borrow_mut().map_err(|_| busy())?;
-            let delta = vault.rescan().await.map_err(to_js)?;
-            match delta {
-                Some(delta) => serde_wasm_bindgen::to_value(&delta).map_err(JsValue::from),
-                None => Ok(JsValue::NULL),
-            }
+            let step = match vault.sweep_step().await.map_err(to_js)? {
+                rocky_core::SweepStep::More => SweepStep::default(),
+                rocky_core::SweepStep::Done(delta) => SweepStep { done: true, delta },
+            };
+            serde_wasm_bindgen::to_value(&step).map_err(JsValue::from)
         })
     }
+}
+
+#[derive(Default, Serialize)]
+struct SweepStep {
+    done: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    delta: Option<rocky_core::IndexDelta>,
 }
 
 #[derive(Serialize)]

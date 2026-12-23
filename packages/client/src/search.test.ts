@@ -63,8 +63,8 @@ class FakeVault {
     return results
   }
 
-  async rescan(): Promise<undefined> {
-    return undefined
+  async sweepStep(): Promise<{ done: boolean }> {
+    return { done: true }
   }
 }
 
