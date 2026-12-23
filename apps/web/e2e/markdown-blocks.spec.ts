@@ -253,3 +253,129 @@ test("no single key changes the text of a folded callout", async ({ page }) => {
     .poll(() => readBrowserVault(page, "Home.md"))
     .toBe(source.replace("Shut", "New"))
 })
+
+test("inline Markdown shows as it reads, and as source with the cursor in it", async ({
+  page,
+}) => {
+  const source =
+    "Top\n\nA ==highlight\nover **two** lines== end\n\n~~struck~~ \\*escaped\\* a<br>b\n\nTitle\n=====\n\n> ==in a\n> [[Other]] quote==\n"
+  const editor = await openNote(page, source, { "Other.md": "# Other\n" })
+  const content = editor.locator(".cm-content").first()
+  await expect(content.locator("mark").first()).toContainText("highlight")
+  await expect(content.locator("mark .cm-obsidian-strong")).toHaveText("two")
+  await expect(content.getByRole("link", { name: "Other" })).toBeVisible()
+  await expect(content.locator("del")).toHaveText("struck")
+  await expect(content).toContainText("*escaped*")
+  for (const mark of ["==", "~~", "\\", "<br>"])
+    await expect(content).not.toContainText(mark)
+
+  await toStart(page, editor)
+  await page.keyboard.press("ArrowDown")
+  await page.keyboard.press("ArrowDown")
+  await page.keyboard.press("End")
+  await expect(content).toContainText("A ==highlight")
+  await expect(content).toContainText("lines== end")
+  expect(await readBrowserVault(page, "Home.md")).toBe(source)
+})
+
+test("footnotes are numbers that show what they say", async ({ page }) => {
+  const source =
+    "One^[Inline with **bold** and [[Other]]] two[^x] three[^none].\n\n[^x]: Defined *here*\n"
+  const editor = await openNote(page, source, { "Other.md": "# Other\n" })
+  const content = editor.locator(".cm-content").first()
+  await expect(content).toContainText("three[^none]")
+  await expect(content).not.toContainText("Inline")
+  await expect(content.locator(".rocky-footnote-definition")).toHaveText(
+    "2. Defined here",
+  )
+
+  const second = content.getByRole("button", { name: "Footnote 2" })
+  const box = page.getByRole("dialog", { name: "Footnote 2" })
+  await second.click()
+  await expect(box).toHaveText("Defined here")
+  await expect(box.locator(".cm-obsidian-em")).toHaveText("here")
+  await second.click()
+  await expect(box).toHaveCount(0)
+
+  // By the keyboard, and back.
+  await second.press("Enter")
+  await expect(box).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(box).toHaveCount(0)
+  await expect(second).toBeFocused()
+
+  await toStart(page, editor)
+  for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowRight")
+  await expect(content).toContainText("^[Inline with")
+
+  await page.keyboard.press("Control+Home")
+  await content.getByRole("button", { name: "Footnote 1" }).click()
+  await page
+    .getByRole("dialog", { name: "Footnote 1" })
+    .getByRole("link", { name: "Other" })
+    .click()
+  await expect(page.getByRole("tab", { name: "Other.md" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  )
+  expect(await readBrowserVault(page, "Home.md")).toBe(source)
+})
+
+test("a footnote in a table has the note's number, and its text goes with the tab", async ({
+  page,
+}) => {
+  const source =
+    "Zero^[Nil]\n\n| A[^t] | B |\n| - | - |\n| c | d |\n\n[^t]: In a [table][o]\n\n[o]: Other.md\n"
+  const editor = await openNote(page, source, { "Other.md": "# Other\n" })
+  const cell = editor.locator("th").first()
+  await cell.getByRole("button", { name: "Footnote 2" }).click()
+  const box = page.getByRole("dialog", { name: "Footnote 2" })
+  await expect(box).toHaveText("In a table")
+  await expect(box.getByRole("link", { name: "Other.md" })).toBeVisible()
+  await expect(cell.locator(".cm-editor")).toHaveCount(0)
+  await box.getByRole("link", { name: "Other.md" }).click()
+  await expect(page.locator(".rocky-footnote-text")).toHaveCount(0)
+  expect(await readBrowserVault(page, "Home.md")).toBe(source)
+})
+
+test("embeds of parts of a note are what they name, with no lines between", async ({
+  page,
+}) => {
+  const editor = await openNote(
+    page,
+    "![[Other#One]]\n![[Other#Two]]\n![[Other#Gone]]\n![[Other#^id]]\n![[Other#^item]]\n![[Other#^no]]\n\n> [!note] Box\n> ![[Other#One]]\n",
+    {
+      "Other.md":
+        "# Other\n\n## One\n\nfirst[^f]\n\n\n## Two\n\nsecond ^id\n\n- a\n  - b ^item\n    - c\n\nlast\n\n[^f]: Said\n",
+    },
+  )
+  const embeds = editor.locator(".rocky-embedded-note")
+  await expect(embeds).toHaveCount(7)
+  await expect(embeds.nth(0)).toHaveText("Onefirst1")
+  await expect(embeds.nth(1)).toContainText("Twosecond")
+  await expect(embeds.nth(2)).toHaveText("Nothing in this note matches “Gone”")
+  await expect(embeds.nth(3)).toHaveText("second ")
+  await expect(embeds.nth(4)).toHaveText(/b.*c$/)
+  await expect(embeds.nth(5)).toHaveText("Nothing in this note matches “^no”")
+  await expect(editor.getByRole("link").first()).toHaveText("Other > One")
+
+  const lines = await editor
+    .locator(".cm-line:has(> .rocky-markdown-embed)")
+    .evaluateAll((elements) =>
+      elements.map((line) => {
+        const box = line.getBoundingClientRect()
+        const embed = line
+          .querySelector(".rocky-markdown-embed")
+          ?.getBoundingClientRect()
+        return [
+          embed && embed.top - box.top,
+          embed && box.bottom - embed.bottom,
+        ]
+      }),
+    )
+  expect(lines).toHaveLength(7)
+  for (const [above, below] of lines) {
+    expect(above).toBeLessThan(2)
+    expect(below).toBeLessThan(2)
+  }
+})
