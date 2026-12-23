@@ -69,3 +69,52 @@ test("the search tool is worked from the keyboard, marks the match and keeps up 
   await expect(beta).toHaveCount(0)
   await expect(tool.getByText("1 line in 1 file")).toBeVisible()
 })
+
+for (const { type, extension } of [
+  { type: "Markdown", extension: "md" },
+  { type: "Typst", extension: "typ" },
+])
+  test(`a result opens its ${type} note at the match, in live preview and source`, async ({
+    page,
+  }) => {
+    const text = Array.from({ length: 200 }, (_, index) =>
+      index === 149 ? "Here is the Órgão itself." : `Paragraph ${index}.`,
+    ).join("\n\n")
+    await page.goto("/")
+    await seedBrowserVault(page, {
+      ".rocky/settings.json": JSON.stringify({ enabledPlugins: ["markdown"] }),
+      [`Long.${extension}`]: `${text}\n`,
+      [`Other.${extension}`]: "An órgão at the start.\n",
+    })
+    await openBrowserVault(page)
+    await page.getByRole("tab", { name: "Search", exact: true }).click()
+    const tool = page.getByRole("region", { name: "Search", exact: true })
+    await tool.getByLabel("Search notes").fill("ÓRGÃO")
+    const open = (name: string) =>
+      tool.getByRole("button", { name: new RegExp(name) }).click()
+    const match = page.locator(".cm-line:visible", {
+      hasText: "Here is the Órgão itself.",
+    })
+    const selected = () =>
+      page.evaluate(() => window.getSelection()?.toString())
+
+    // A note that was not open yet.
+    await open("Long")
+    await expect(match).toBeInViewport()
+    await expect.poll(selected).toBe("Órgão")
+
+    // One in a tab behind another, in source mode.
+    await page.getByRole("button", { name: "Source", exact: true }).click()
+    await open("Other")
+    await expect(match).toHaveCount(0)
+    await open("Long")
+    await expect(match).toBeInViewport()
+    await expect.poll(selected).toBe("Órgão")
+
+    // The one already showing, scrolled elsewhere.
+    await page.keyboard.press("ControlOrMeta+Home")
+    await expect(match).not.toBeInViewport()
+    await open("Long")
+    await expect(match).toBeInViewport()
+    await expect.poll(selected).toBe("Órgão")
+  })

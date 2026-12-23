@@ -1,6 +1,7 @@
+import { Text } from "@codemirror/state"
 import { describe, expect, it } from "vitest"
 
-import { excerpt, searchView } from "./search-results.ts"
+import { excerpt, matchIn, searchView } from "./search-results.ts"
 
 const parts = (text: string, query: string) =>
   excerpt(text, query).map(({ text: part, match }) => (match ? [part] : part))
@@ -78,5 +79,30 @@ describe("excerpt", () => {
 
   it("marks the right letters after one whose lower case is longer", () => {
     expect(parts("İİ mile", "mile")).toEqual(["İİ ", ["mile"]])
+  })
+})
+
+describe("matchIn", () => {
+  const doc = Text.of(["A mile", "İ two MILES", "nothing", "last"])
+  const found = (line: number, query: string) => {
+    const { from, to } = matchIn(doc, { line, query })
+    return doc.sliceString(from, to)
+  }
+
+  it("finds the match on its line, whatever its case", () => {
+    expect(found(1, "mile")).toBe("mile")
+    expect(found(2, "mile")).toBe("MILE")
+  })
+
+  it("goes to the nearest match when the note changed since", () => {
+    expect(found(3, "mile")).toBe("MILE")
+    expect(found(90, "mile")).toBe("MILE")
+  })
+
+  it("goes to the line when the match is gone", () => {
+    expect(matchIn(doc, { line: 3, query: "gone" })).toEqual({
+      from: doc.line(3).from,
+      to: doc.line(3).from,
+    })
   })
 })

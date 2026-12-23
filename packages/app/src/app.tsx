@@ -104,6 +104,7 @@ import { BUILT_IN_FRAME_PAGES, type FramePages } from "./built-in-frames.ts"
 import { PluginFrame } from "./plugin-frame.tsx"
 import { buildRegistry, sidebarCommandEdges } from "./registry.ts"
 import { SearchPanel } from "./search-panel.tsx"
+import { type MatchPlace, matchIn } from "./search-results.ts"
 import {
   loadQuickOpenNotes,
   QuickOpenDialog,
@@ -236,6 +237,9 @@ function withoutTrashed(
   return { notes, at: notes.length ? Math.max(at, 0) : -1 }
 }
 
+/** Goes to a place in the note an editor holds. */
+type Jump = (view: EditorView) => void
+
 /** Puts the editor's cursor at a heading and scrolls it into view. */
 function scrollToHeading(view: EditorView, offset: number) {
   // The heading may sit below the fold, in a rendered frame or in source;
@@ -244,6 +248,16 @@ function scrollToHeading(view: EditorView, offset: number) {
   view.dispatch({
     selection: { anchor: offset },
     effects: EditorView.scrollIntoView(offset, { y: "start" }),
+  })
+  view.focus()
+}
+
+/** Selects a search match and scrolls it into view. */
+function showMatch(view: EditorView, place: MatchPlace) {
+  const { from, to } = matchIn(view.state.doc, place)
+  view.dispatch({
+    selection: { anchor: from, head: to },
+    effects: EditorView.scrollIntoView(from, { y: "center" }),
   })
   view.focus()
 }
@@ -860,9 +874,10 @@ export function App({
   // The open notes' editor views, by vault path (issue #68): a save
   // re-renders the open notes that use the saved one.
   const views = useRef(new Map<string, EditorView>())
-  // A heading link can open a note whose editor has not mounted yet. Keep its
-  // resolved offset until that editor reports its view (issue #63).
-  const pendingHeading = useRef<{ path: string; offset: number } | undefined>(
+  // A heading link or a search result can open a note whose editor has not
+  // mounted yet. Keep where to go in it until that editor reports its view
+  // (issue #63).
+  const pendingJump = useRef<{ path: string; jump: Jump } | undefined>(
     undefined,
   )
   // A note just made in the file tree, whose editor takes the focus once it
@@ -871,10 +886,10 @@ export function App({
   const reportView = useCallback((view: EditorView | null, path: string) => {
     if (view) {
       views.current.set(path, view)
-      const heading = pendingHeading.current
-      if (heading?.path === path) {
-        scrollToHeading(view, heading.offset)
-        pendingHeading.current = undefined
+      const pending = pendingJump.current
+      if (pending?.path === path) {
+        pendingJump.current = undefined
+        pending.jump(view)
       }
       if (createdNote.current === path) {
         createdNote.current = undefined
@@ -1442,6 +1457,25 @@ export function App({
     await open({ path, name, text: await client.readNote(path) }, beside)
   }
 
+  /** Opens the note at `path` and goes to a place in it, when given one. */
+  async function openAt(path: string, jump?: Jump | null, beside = false) {
+    const pending = jump ? { path, jump } : undefined
+    pendingJump.current = pending
+    try {
+      await openPath(path, beside)
+    } catch (cause) {
+      pendingJump.current = undefined
+      throw cause
+    }
+    // An already-open editor does not report its view again, so jump now; a
+    // newly opened one jumps in `reportView` once it has mounted.
+    const view = views.current.get(path)
+    if (view && pending && pendingJump.current === pending) {
+      pendingJump.current = undefined
+      pending.jump(view)
+    }
+  }
+
   /**
    * Follows a clicked vault link: opens it, or lists its candidates.
    * `beside` (a Ctrl+click) opens it in a panel beside the current one;
@@ -1463,25 +1497,12 @@ export function App({
     setCandidates(undefined)
     const link = await client.resolveLink(from, target)
     if (link.status === "resolved") {
-      pendingHeading.current = link.heading
-        ? { path: link.path, offset: link.heading.offset }
-        : undefined
-      try {
-        await openPath(link.path, beside)
-        // An already-open editor does not report its view again, so jump now;
-        // a newly opened one jumps in `reportView` once it has mounted.
-        if (link.heading) {
-          const view = views.current.get(link.path)
-          if (view) {
-            scrollToHeading(view, link.heading.offset)
-            pendingHeading.current = undefined
-          }
-        }
-      } catch (cause) {
-        pendingHeading.current = undefined
-        throw cause
-      }
-      return
+      const { heading } = link
+      return openAt(
+        link.path,
+        heading && ((view) => scrollToHeading(view, heading.offset)),
+        beside,
+      )
     }
     if (link.status === "missing") {
       setCandidates(undefined)
@@ -1924,7 +1945,9 @@ export function App({
             active={active}
             revision={contentRevision}
             currentPath={focusedPath}
-            onOpen={(path) => void openPath(path)}
+            onOpen={(path, place) =>
+              void openAt(path, place && ((view) => showMatch(view, place)))
+            }
           />
         )
       case "backlinks":

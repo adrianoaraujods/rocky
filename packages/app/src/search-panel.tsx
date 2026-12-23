@@ -1,13 +1,14 @@
 // Full-text search (issue #71): every note's content, with matching lines as
-// context. Picking a result opens the note through the app's normal navigation.
+// context. Picking a result opens the note at the line that matches.
 
-import type { Client, SearchResult } from "@rocky/client"
+import type { Client, SearchMatch, SearchResult } from "@rocky/client"
 import { Input } from "@rocky/ui/components/input"
 import { SearchIcon } from "lucide-react"
 import { Fragment, useEffect, useMemo, useRef, useState } from "react"
 
 import {
   excerpt,
+  type MatchPlace,
   type SearchAnswer,
   type SearchView,
   searchView,
@@ -37,8 +38,8 @@ export type SearchPanelProps = {
   revision?: number
   /** The focused note's path, marked among the results. */
   currentPath?: string
-  /** Opens the note at `path` in a main-zone tab. */
-  onOpen: (path: string) => void
+  /** Opens the note at `path` in a main-zone tab, at a match in it. */
+  onOpen: (path: string, place?: MatchPlace) => void
 }
 
 /** How long typing pauses before the vault is searched. */
@@ -49,6 +50,11 @@ const FILES_SHOWN = 100
 const LINES_SHOWN = 5
 
 const NONE: SearchResult[] = []
+
+/** The match to show in a note; a page of a PDF has no line to go to. */
+function placeOf(match: SearchMatch, query: string): MatchPlace | undefined {
+  return match.page === undefined ? { line: match.line, query } : undefined
+}
 
 /** One full-text search tool instance. */
 export function SearchPanel({
@@ -70,33 +76,48 @@ export function SearchPanel({
     open.current = onOpen
   }, [onOpen])
   const trimmed = query.trim()
+  // One search at a time: while one runs, only the newest query waits for it,
+  // so typing never queues up searches nobody wants any more.
+  const running = useRef(false)
+  const waiting = useRef<() => void>(undefined)
 
   useEffect(() => {
     if (!trimmed || !active) return
     let stale = false
+    const search = async () => {
+      running.current = true
+      try {
+        const results = await client.search(trimmed)
+        if (stale) return
+        setAnswer({ query: trimmed, results })
+        const [first] = results
+        if (openFirst.current === trimmed && first)
+          open.current(first.path, placeOf(first.matches[0], trimmed))
+        openFirst.current = undefined
+      } catch (cause) {
+        if (stale) return
+        openFirst.current = undefined
+        setAnswer({
+          query: trimmed,
+          error: `Search failed: ${String(cause)}`,
+        })
+      } finally {
+        running.current = false
+        const next = waiting.current
+        waiting.current = undefined
+        next?.()
+      }
+    }
+    const start = () => void search()
     const timer = setTimeout(() => {
-      client.search(trimmed).then(
-        (results) => {
-          if (stale) return
-          setAnswer({ query: trimmed, results })
-          const first = results[0]
-          if (openFirst.current === trimmed && first) open.current(first.path)
-          openFirst.current = undefined
-        },
-        (cause: unknown) => {
-          if (stale) return
-          openFirst.current = undefined
-          setAnswer({
-            query: trimmed,
-            error: `Search failed: ${String(cause)}`,
-          })
-        },
-      )
+      if (running.current) waiting.current = start
+      else start()
     }, TYPING_DELAY_MS)
     // A slower answer for an earlier query must not replace this one's.
     return () => {
       stale = true
       clearTimeout(timer)
+      if (waiting.current === start) waiting.current = undefined
     }
     // A new revision means the vault changed, so what was read may be old.
     // oxlint-disable-next-line react/exhaustive-effect-dependencies
@@ -145,9 +166,10 @@ export function SearchPanel({
                 if (event.key === "ArrowDown") moveRowFocus(event)
                 if (event.key !== "Enter" || !trimmed) return
                 event.preventDefault()
-                if (view.state === "results" && !view.partial)
-                  onOpen(view.results[0].path)
-                else if (busy) openFirst.current = trimmed
+                if (view.state === "results" && !view.partial) {
+                  const [first] = view.results
+                  onOpen(first.path, placeOf(first.matches[0], trimmed))
+                } else if (busy) openFirst.current = trimmed
               }}
               className="h-7 pr-2 pl-7 focus-visible:ring-2"
             />
@@ -234,7 +256,7 @@ function Result({
   name: string
   query: string
   current: boolean
-  onOpen: (path: string) => void
+  onOpen: SearchPanelProps["onOpen"]
 }) {
   const [all, setAll] = useState(false)
   const { path, matches } = result
@@ -245,14 +267,24 @@ function Result({
       <ToolRow
         title={path}
         aria-current={current || undefined}
-        onClick={() => onOpen(path)}
+        onClick={(event) => {
+          // On one of its lines, that line; else the first.
+          const line = (event.target as Element).closest<HTMLElement>(
+            "[data-match]",
+          )
+          onOpen(
+            path,
+            placeOf(matches[Number(line?.dataset.match ?? 0)], query),
+          )
+        }}
       >
         <span className="block font-medium">
           <FileLabel name={name} folder={folderOf(path)} />
         </span>{" "}
-        {shown.map((match) => (
+        {shown.map((match, index) => (
           <span
             key={`${match.page ?? 0}:${match.line}`}
+            data-match={index}
             className="mt-0.5 flex gap-2 text-xs"
           >
             <span className="text-muted-foreground min-w-11 shrink-0 tabular-nums">

@@ -2,6 +2,7 @@
 // Search matches lines containing the query, whatever the case, so an earlier
 // answer already holds part (or all) of the next one.
 
+import type { Text } from "@codemirror/state"
 import type { SearchResult } from "@rocky/client"
 
 /** The last answer the vault gave. */
@@ -66,17 +67,7 @@ const LENGTH = 320
  * a line whose first match is far in is cut, so the match is always in sight.
  */
 export function excerpt(line: string, query: string): Segment[] {
-  const { folded, origin } = fold(line)
-  const needle = query.trim().toLowerCase()
-  const ranges: [number, number][] = []
-  if (needle) {
-    let at = folded.indexOf(needle)
-    while (at !== -1) {
-      const end = at + needle.length
-      ranges.push([origin[at], origin[end]])
-      at = folded.indexOf(needle, end)
-    }
-  }
+  const ranges = matchRanges(line, query)
   let start = line.length - line.trimStart().length
   const first = ranges[0]?.[0] ?? start
   let cut = false
@@ -105,6 +96,45 @@ export function excerpt(line: string, query: string): Segment[] {
   if (stop < line.length)
     segments.push({ text: "…", match: false, at: line.length })
   return segments
+}
+
+/** Where `line` holds `query`, whatever the case. */
+function matchRanges(line: string, query: string): [number, number][] {
+  const { folded, origin } = fold(line)
+  const needle = query.trim().toLowerCase()
+  const ranges: [number, number][] = []
+  if (!needle) return ranges
+  let at = folded.indexOf(needle)
+  while (at !== -1) {
+    const end = at + needle.length
+    ranges.push([origin[at], origin[end]])
+    at = folded.indexOf(needle, end)
+  }
+  return ranges
+}
+
+/** A match to show in its note: the one-based line it was found on. */
+export type MatchPlace = { line: number; query: string }
+
+/**
+ * Where the match is in `doc`, the note as the editor has it. That can be
+ * ahead of what was searched, by edits or by how it counts lines, so it is the
+ * match nearest to the line; with none left, the start of the line.
+ */
+export function matchIn(
+  doc: Text,
+  { line, query }: MatchPlace,
+): { from: number; to: number } {
+  const wanted = Math.min(Math.max(line, 1), doc.lines)
+  for (let off = 0; off < doc.lines; off++)
+    for (const number of off ? [wanted - off, wanted + off] : [wanted]) {
+      if (number < 1 || number > doc.lines) continue
+      const { from, text } = doc.line(number)
+      const [first] = matchRanges(text, query)
+      if (first) return { from: from + first[0], to: from + first[1] }
+    }
+  const { from } = doc.line(wanted)
+  return { from, to: from }
 }
 
 /**
