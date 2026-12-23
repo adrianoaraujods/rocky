@@ -137,5 +137,9 @@ mod native {
         time("rename preview", 1, || {
             block_on(vault.rename_rewrites(&middle, "Renamed")).unwrap()
         });
+        let child = time("first child of a note", 1, || {
+            block_on(vault.create_child_note(&middle, "Child")).unwrap()
+        });
+        println!("    which moves {} links", child.rewrites.len());
     }
 }

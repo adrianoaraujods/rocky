@@ -15,8 +15,8 @@ use axum::routing::{get, post};
 use axum::{Router, middleware};
 use base64::Engine as _;
 use rocky_core::{
-    ChildNote, FolderStorage, Heading, NoteSummary, PluginFolder, ResolvedLink, SearchResult,
-    Settings, Snippet, TrashEntry, TreeNode, Vault, VaultPath,
+    FolderStorage, Heading, NoteSummary, PluginFolder, ResolvedLink, SearchResult, Settings,
+    Snippet, TrashEntry, TreeNode, Vault, VaultPath,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -537,6 +537,24 @@ impl TryFrom<RewriteDto> for rocky_core::LinkRewrite {
     }
 }
 
+/// A [`rocky_core::ChildNote`] over the wire.
+#[derive(Serialize)]
+struct ChildNoteDto {
+    path: String,
+    parent: String,
+    rewrites: Vec<RewriteDto>,
+}
+
+impl From<rocky_core::ChildNote> for ChildNoteDto {
+    fn from(child: rocky_core::ChildNote) -> Self {
+        Self {
+            path: child.path.to_string(),
+            parent: child.parent.to_string(),
+            rewrites: child.rewrites.iter().map(RewriteDto::from).collect(),
+        }
+    }
+}
+
 /// The link rewrites renaming the note at `path` to `name` would make
 /// (issue #67): planned, not applied — see `apply_link_rewrites`.
 #[derive(Deserialize)]
@@ -680,13 +698,12 @@ struct CreateChildNote {
 async fn create_child_note(
     Extract(state): Extract<State>,
     Json(args): Json<CreateChildNote>,
-) -> Result<ChildNote> {
+) -> Result<ChildNoteDto> {
     let mut vault = state.vault.lock().await;
-    Ok(Json(
-        vault
-            .create_child_note(&VaultPath::new(&args.parent)?, &args.name)
-            .await?,
-    ))
+    let child = vault
+        .create_child_note(&VaultPath::new(&args.parent)?, &args.name)
+        .await?;
+    Ok(Json(child.into()))
 }
 
 async fn read_settings(Extract(state): Extract<State>) -> Result<Settings> {

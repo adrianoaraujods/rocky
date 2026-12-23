@@ -953,6 +953,47 @@ async fn third_party_plugin_files_are_served_only_once_the_vault_allows_them() {
     assert_eq!(escaped.status, StatusCode::BAD_REQUEST);
 }
 
+#[tokio::test]
+async fn a_first_child_comes_with_the_rewrites_of_its_parents_links() {
+    let mut server = Server::signed_in(&[
+        ("Home.typ", "#link(\"/Work/Hub.typ\")[link]\n"),
+        ("Work/Hub.typ", ""),
+    ])
+    .await;
+
+    let child = server
+        .call(
+            "createChildNote",
+            json!({ "parent": "Work/Hub.typ", "name": "Kid" }),
+        )
+        .await
+        .json();
+
+    assert_eq!(
+        child,
+        json!({
+            "path": "Work/Hub/Kid.typ",
+            "parent": "Work/Hub/Hub.typ",
+            "rewrites": [{
+                "note": "Home.typ",
+                "from": 7,
+                "to": 20,
+                "oldTarget": "/Work/Hub.typ",
+                "newTarget": "Hub"
+            }]
+        })
+    );
+    let applied = server
+        .call(
+            "applyLinkRewrites",
+            json!({ "rewrites": child["rewrites"] }),
+        )
+        .await;
+    assert_eq!(applied.status, StatusCode::OK);
+    let home = std::fs::read_to_string(server.vault.path().join("Home.typ")).unwrap();
+    assert_eq!(home, "#link(\"Hub\")[link]\n");
+}
+
 /// Text of more than axum's own limit of 2 MB: a drawing with pictures, a
 /// large JSON file, the text of a long PDF.
 #[tokio::test]
