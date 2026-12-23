@@ -98,6 +98,7 @@ function fakeClient(enabled: string[]): Client {
     async resolveLink() {
       return { status: "missing", heading: null }
     },
+    listNotes: async () => [],
     async readProperties() {
       return { properties: [], title: null, header: null, error: null }
     },

@@ -1,33 +1,34 @@
 //! Watches the server's vault folder and carries index deltas to browsers.
-//! The Worker transport uses the same one-second reconciling sweep (issue
-//! #60); here each delta goes to every signed-in WebSocket subscriber.
+//! The Worker transport uses the same reconciling sweep, every second or less
+//! often when sweeps are slow (issue #60); here each delta goes to every signed-in WebSocket subscriber.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::extract::State as Extract;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::response::Response;
-use rocky_core::IndexDelta;
+use rocky_core::{IndexDelta, sweep_pause};
 use tokio::sync::broadcast::{self, error::RecvError};
 
 use crate::SharedVault;
 use crate::api::State;
-
-/// How often the watcher reconciles the index with the vault folder.
-const WATCH: Duration = Duration::from_secs(1);
 
 /// Starts the vault watcher. The returned sender feeds every WebSocket.
 pub fn spawn(vault: SharedVault) -> broadcast::Sender<IndexDelta> {
     let (changes, _) = broadcast::channel(16);
     let sender = changes.clone();
     tokio::spawn(async move {
-        let mut interval = tokio::time::interval(WATCH);
-        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut pause = Duration::ZERO;
         loop {
-            interval.tick().await;
+            tokio::time::sleep(pause).await;
+            let mut vault = vault.lock().await;
+            let started = Instant::now();
+            let swept = vault.rescan().await;
+            pause = sweep_pause(started.elapsed());
+            drop(vault);
             // A storage hiccup or a vault being reopened skips this sweep;
             // the next one reconciles, as on the Worker transport.
-            let Ok(Some(delta)) = vault.lock().await.rescan().await else {
+            let Ok(Some(delta)) = swept else {
                 continue;
             };
             // No browsers is normal; keep watching for the next subscriber.

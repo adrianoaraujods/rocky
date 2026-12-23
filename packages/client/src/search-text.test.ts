@@ -89,7 +89,7 @@ afterEach(() => {
 
 describe("searchable file text across transports", () => {
   it("lists, sets and clears a document type's text over the Worker port", async () => {
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] })
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
     const [app, worker] = portPair()
     serveVault(worker, options)
     const client = createWorkerClient(app)

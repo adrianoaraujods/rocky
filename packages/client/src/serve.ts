@@ -45,8 +45,13 @@ const CODES: ReadonlySet<string> = new Set<ClientErrorCode>([
   "PermissionDenied",
 ])
 
-/** How often the watcher sweeps storage for external changes (issue #60). */
-const WATCH_MS = 1000
+/**
+ * How long the watcher waits after a sweep for external changes (issue #60)
+ * that took `sweep` ms: a second, or longer when sweeps are slow, so watching a
+ * big vault never keeps calls waiting. As `sweep_pause` in rocky-core.
+ */
+const pauseAfter = (sweep: number): number =>
+  Math.min(Math.max(sweep * 10, 1000), 30_000)
 
 /**
  * Answers client calls arriving on `port`, one at a time, in order (the
@@ -59,7 +64,7 @@ export function serveVault(port: Port, options: ServeOptions): void {
   /** The storage behind the open vault, kept for exporting it. */
   let storage: StorageBackend | undefined
   let queue: Promise<unknown> = Promise.resolve()
-  let watching: ReturnType<typeof setInterval> | undefined
+  let watching = false
 
   const open = (): Wasm.Vault => {
     if (!vault) throw new ClientError("NoVault", "No vault is open")
@@ -73,17 +78,23 @@ export function serveVault(port: Port, options: ServeOptions): void {
   // a vault being replaced) is simply skipped — the next one reconciles.
   const startWatching = (): void => {
     if (watching) return
-    watching = setInterval(() => {
-      queue = queue.then(async () => {
-        if (!vault) return
-        try {
-          const delta = await vault.rescan()
-          if (delta) port.postMessage({ event: "vaultChanged", delta })
-        } catch {
-          // Skipped; the next sweep catches up.
-        }
-      })
-    }, WATCH_MS)
+    watching = true
+    const sweepAfter = (pause: number): void => {
+      setTimeout(() => {
+        queue = queue.then(async () => {
+          const started = performance.now()
+          try {
+            const delta = await vault?.rescan()
+            if (delta) port.postMessage({ event: "vaultChanged", delta })
+          } catch {
+            // Skipped; the next sweep catches up.
+          }
+          // Only now, so that slow sweeps never pile up in the queue.
+          sweepAfter(pauseAfter(performance.now() - started))
+        })
+      }, pause)
+    }
+    sweepAfter(pauseAfter(0))
   }
 
   const handle = async (request: Request): Promise<unknown> => {
@@ -156,6 +167,8 @@ export function serveVault(port: Port, options: ServeOptions): void {
         return open().linkTarget(...request.args)
       case "noteHeadings":
         return open().noteHeadings(...request.args)
+      case "listNotes":
+        return open().listNotes()
       case "search":
         return open().search(...request.args)
       case "pendingText":

@@ -162,16 +162,19 @@ export function fileNameOf(path: string): string {
   return path.slice(path.lastIndexOf("/") + 1)
 }
 
+/** A note's path without its extension. */
+const place = (path: string) => `${folderOf(path)}/${noteNameOf(path)}`
+
 /**
- * The name to list the note at `path` by. The extension stays when another
- * of `paths` would otherwise read the same (`Ideas.typ` and `Ideas.md`).
+ * The names to list the notes at `paths` by. A note keeps its extension when
+ * another would otherwise read the same (`Ideas.typ` and `Ideas.md`).
  */
-export function noteLabel(path: string, paths: readonly string[]): string {
-  const same = (other: string) =>
-    other !== path &&
-    folderOf(other) === folderOf(path) &&
-    noteNameOf(other) === noteNameOf(path)
-  return paths.some(same) ? fileNameOf(path) : noteNameOf(path)
+export function noteLabels(paths: readonly string[]): (path: string) => string {
+  const places = new Map<string, number>()
+  for (const path of new Set(paths))
+    places.set(place(path), (places.get(place(path)) ?? 0) + 1)
+  return (path) =>
+    (places.get(place(path)) ?? 0) > 1 ? fileNameOf(path) : noteNameOf(path)
 }
 
 /** `1 note`, `2 notes`. */

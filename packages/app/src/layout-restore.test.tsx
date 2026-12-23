@@ -136,6 +136,7 @@ function fakeClient(saved: string | null = null): [Client, FakeVault] {
     moveTo: unused,
     createChildNote: unused,
     readProperties: unused,
+    listNotes: unused,
     writeProperties: unused,
     trash: unused,
     removeClone: unused,

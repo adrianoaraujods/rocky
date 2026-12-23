@@ -47,8 +47,8 @@ export interface TreeNode {
    */
   folderNote?: string
   /**
-   * The other notes with this note's name (ignoring case), so links to that
-   * name are ambiguous; absent when the name is unique.
+   * Other notes with this note's name (ignoring case), at most 10, so links to
+   * that name are ambiguous; absent when the name is unique.
    */
   sameName?: string[]
   /** Folders first, then files, each by name ignoring case. */
@@ -217,6 +217,17 @@ export interface SearchMatch {
   line: number
   /** The complete matching line, with its original casing. */
   context: string
+}
+"#;
+
+#[wasm_bindgen(typescript_custom_section)]
+const NOTE_SUMMARY: &str = r#"
+/** A note and the names it can be found by. */
+export interface NoteSummary {
+  path: string
+  /** Its `title` property; null when it has none. */
+  title: string | null
+  aliases: string[]
 }
 "#;
 
@@ -795,6 +806,16 @@ impl Vault {
             vault.clear_text(&document_type).await.map_err(to_js)?;
             Ok(JsValue::UNDEFINED)
         })
+    }
+
+    /// Every note with its title and aliases, sorted by path, from the index.
+    #[wasm_bindgen(js_name = listNotes, unchecked_return_type = "NoteSummary[]")]
+    pub fn list_notes(&self) -> Result<JsValue, JsValue> {
+        let vault = self.inner.try_borrow().map_err(|_| busy())?;
+        vault
+            .list_notes()
+            .serialize(&serde_wasm_bindgen::Serializer::json_compatible())
+            .map_err(JsValue::from)
     }
 
     /// The notes that link to the note at `path`, sorted by path (issue

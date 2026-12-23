@@ -29,15 +29,19 @@ pub struct TreeNode {
     /// It is not listed among the folder's children.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub folder_note: Option<VaultPath>,
-    /// The other notes with this note's note name (ignoring case), so links
-    /// to that name are ambiguous. Empty for folders, files and notes whose
-    /// name is unique.
+    /// Other notes with this note's note name (ignoring case), so links to
+    /// that name are ambiguous: the first [`SAME_NAME_SHOWN`] of them. Empty
+    /// for folders, files and notes whose name is unique.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub same_name: Vec<VaultPath>,
     /// Folders first, then files, each by name ignoring case. Empty for
     /// files. Notes have the clone children whose `parents` name them.
     pub children: Vec<TreeNode>,
 }
+
+/// How many of the notes sharing a name each of them lists. A vault with a
+/// `README` in every folder would otherwise list them all in every one.
+const SAME_NAME_SHOWN: usize = 10;
 
 /// The index's classification of a tree node (the glossary's Kind, plus
 /// folders).
@@ -157,11 +161,12 @@ pub(crate) fn build(
         if kind == NodeKind::Note {
             lineage.pop();
         }
-        nodes.sort_by(|a, b| {
-            (a.kind != NodeKind::Folder)
-                .cmp(&(b.kind != NodeKind::Folder))
-                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-                .then_with(|| a.name.cmp(&b.name))
+        nodes.sort_by_cached_key(|node| {
+            (
+                node.kind != NodeKind::Folder,
+                node.name.to_lowercase(),
+                node.name.clone(),
+            )
         });
         let name_problem = match kind {
             _ if path.is_root() => None,
@@ -178,6 +183,7 @@ pub(crate) fn build(
                 .into_iter()
                 .flatten()
                 .filter(|other| **other != path)
+                .take(SAME_NAME_SHOWN)
                 .map(|other| (*other).clone())
                 .collect(),
             _ => Vec::new(),

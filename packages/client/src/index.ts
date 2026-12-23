@@ -26,6 +26,7 @@ export {
   type ClientErrorCode,
   type NameCollisions,
   type NoteProperties,
+  type NoteSummary,
   type PluginFolder,
   type Property,
   type PropertyValue,

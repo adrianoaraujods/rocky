@@ -1,10 +1,10 @@
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::storage::fallback_trash;
-use crate::{DirEntry, EntryKind, Error, Result, Stat, Storage, VaultPath};
+use crate::{DirEntry, EntryKind, Error, FileVersion, Result, Stat, Storage, VaultPath};
 
 /// A vault in a folder on the device, through `std::fs` (ADR-0016,
 /// ADR-0019): desktop, Android and the self-hosted server.
@@ -73,15 +73,44 @@ fn kind(metadata: &fs::Metadata) -> EntryKind {
     }
 }
 
+/// The file's version, as of `now`; `None` where the filesystem keeps no
+/// modification times.
+fn version(metadata: &fs::Metadata, now: SystemTime) -> Option<FileVersion> {
+    if metadata.is_dir() {
+        return None;
+    }
+    let modified = metadata.modified().ok()?;
+    #[cfg(unix)]
+    let changed = {
+        use std::os::unix::fs::MetadataExt as _;
+        let seconds = u64::try_from(metadata.ctime()).ok()?;
+        let nanos = u32::try_from(metadata.ctime_nsec()).ok()?;
+        Some(UNIX_EPOCH + Duration::new(seconds, nanos))
+    };
+    #[cfg(not(unix))]
+    let changed: Option<SystemTime> = None;
+    // A time in the future says nothing about how long ago the change was.
+    let settled = now
+        .duration_since(changed.unwrap_or(modified))
+        .is_ok_and(|age| age > Duration::from_millis(FileVersion::SETTLED_AFTER_MS));
+    Some(FileVersion {
+        size: metadata.len(),
+        modified: nanos(modified)?,
+        changed: changed.and_then(nanos).unwrap_or_default(),
+        settled,
+    })
+}
+
+fn nanos(time: SystemTime) -> Option<u64> {
+    u64::try_from(time.duration_since(UNIX_EPOCH).ok()?.as_nanos()).ok()
+}
+
 impl Storage for FolderStorage {
     async fn read(&self, path: &VaultPath) -> Result<Option<Vec<u8>>> {
         let full = self.resolve(path);
-        if full.is_dir() {
-            return Ok(None);
-        }
-        match fs::read(full) {
+        match fs::read(&full) {
             Ok(bytes) => Ok(Some(bytes)),
-            Err(error) if is_missing(&error) => Ok(None),
+            Err(error) if is_missing(&error) || full.is_dir() => Ok(None),
             Err(error) => Err(failed(path, &error)),
         }
     }
@@ -180,10 +209,17 @@ impl Storage for FolderStorage {
             Err(error) if is_missing(&error) => return Err(Error::NotFound(path.clone())),
             Err(error) => return Err(failed(path, &error)),
         };
+        let now = SystemTime::now();
         let mut listed = Vec::new();
         for entry in entries {
             let entry = entry.map_err(|error| failed(path, &error))?;
-            let Ok(metadata) = fs::metadata(entry.path()) else {
+            let link = entry.file_type().is_ok_and(|kind| kind.is_symlink());
+            let metadata = if link {
+                fs::metadata(entry.path())
+            } else {
+                entry.metadata()
+            };
+            let Ok(metadata) = metadata else {
                 continue;
             };
             // Names that are not UTF-8 cannot be vault paths.
@@ -193,6 +229,7 @@ impl Storage for FolderStorage {
             listed.push(DirEntry {
                 name,
                 kind: kind(&metadata),
+                version: version(&metadata, now),
             });
         }
         Ok(listed)

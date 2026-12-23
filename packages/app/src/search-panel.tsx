@@ -4,7 +4,7 @@
 import type { Client, SearchResult } from "@rocky/client"
 import { Input } from "@rocky/ui/components/input"
 import { SearchIcon } from "lucide-react"
-import { Fragment, useEffect, useRef, useState } from "react"
+import { Fragment, useEffect, useMemo, useRef, useState } from "react"
 
 import {
   excerpt,
@@ -18,7 +18,7 @@ import {
   FileLabel,
   folderOf,
   moveRowFocus,
-  noteLabel,
+  noteLabels,
   ToolError,
   ToolMessage,
   ToolPanel,
@@ -43,8 +43,12 @@ export type SearchPanelProps = {
 
 /** How long typing pauses before the vault is searched. */
 const TYPING_DELAY_MS = 100
+/** How many files show before more are asked for. */
+const FILES_SHOWN = 100
 /** How many of a file's lines show before the rest are asked for. */
 const LINES_SHOWN = 5
+
+const NONE: SearchResult[] = []
 
 /** One full-text search tool instance. */
 export function SearchPanel({
@@ -57,6 +61,8 @@ export function SearchPanel({
   onOpen,
 }: SearchPanelProps) {
   const [answer, setAnswer] = useState<SearchAnswer>()
+  // How many files were asked for, and for which query.
+  const [more, setMore] = useState<{ query: string; files: number }>()
   // Enter came before the answer: the query whose first result to open.
   const openFirst = useRef<string>(undefined)
   const open = useRef(onOpen)
@@ -96,7 +102,17 @@ export function SearchPanel({
     // oxlint-disable-next-line react/exhaustive-effect-dependencies
   }, [client, trimmed, active, revision])
 
-  const view = searchView(trimmed, answer)
+  const view = useMemo(() => searchView(trimmed, answer), [trimmed, answer])
+  const found = view.state === "results" ? view.results : NONE
+  const label = useMemo(
+    () => noteLabels(found.map(({ path }) => path)),
+    [found],
+  )
+  const listed = found.slice(
+    0,
+    more?.query === trimmed ? more.files : FILES_SHOWN,
+  )
+  const unlisted = found.length - listed.length
   const busy =
     view.state === "searching" || (view.state === "results" && view.partial)
 
@@ -161,23 +177,35 @@ export function SearchPanel({
       )}
       {view.state === "results" && (
         <ul aria-label="Search results" className="flex flex-col gap-1">
-          {view.results.map((result) => (
+          {listed.map((result) => (
             <Result
               key={result.path}
               result={result}
               name={
                 result.matches.some((match) => match.page !== undefined)
                   ? fileNameOf(result.path)
-                  : noteLabel(
-                      result.path,
-                      view.results.map(({ path }) => path),
-                    )
+                  : label(result.path)
               }
               query={trimmed}
               current={result.path === currentPath}
               onOpen={onOpen}
             />
           ))}
+          {unlisted > 0 && (
+            <li>
+              <ToolRow
+                className="text-muted-foreground text-xs"
+                onClick={() =>
+                  setMore({
+                    query: trimmed,
+                    files: listed.length + FILES_SHOWN,
+                  })
+                }
+              >
+                Show more of the {count(unlisted, "other file")}
+              </ToolRow>
+            </li>
+          )}
         </ul>
       )}
     </ToolPanel>

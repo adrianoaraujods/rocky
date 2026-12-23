@@ -7,39 +7,35 @@
 //! Package imports (`@preview/...`) are not vault files and are skipped.
 
 use typst_syntax::ast;
-use typst_syntax::{LinkedNode, Source, SyntaxKind};
+use typst_syntax::{LinkedNode, SyntaxKind};
 
 use crate::VaultPath;
 use crate::links::join_relative;
+use crate::source::walk;
 
 /// Every dependency path in a note's `text`, in source order: the string of
 /// each `#import "<path>"`, `#include "<path>"` and `image("<path>")` call,
 /// in markup or in code. Package imports (paths starting with `@`) are
 /// skipped, and so are links in comments and raw text.
 pub fn extract_dependencies(text: &str) -> Vec<String> {
-    // A detached source numbers its spans, so a node can be found by span.
-    let source = Source::detached(text);
-    let mut deps = Vec::new();
-    let mut stack = vec![LinkedNode::new(source.root())];
-    while let Some(node) = stack.pop() {
-        let found = match node.kind() {
-            SyntaxKind::ModuleImport => node
-                .cast::<ast::ModuleImport>()
-                .and_then(|import| string_source(&import.source())),
-            SyntaxKind::ModuleInclude => node
-                .cast::<ast::ModuleInclude>()
-                .and_then(|include| string_source(&include.source())),
-            SyntaxKind::FuncCall => image_call(&node),
-            _ => None,
-        };
-        if let Some(path) = found.filter(|path| !path.starts_with('@')) {
-            deps.push(path);
-        }
-        let mut children: Vec<_> = node.children().collect();
-        children.reverse();
-        stack.extend(children);
-    }
-    deps
+    let mut dependencies = Vec::new();
+    walk(text, |node| dependencies.extend(dependency_at(node)));
+    dependencies
+}
+
+/// The dependency path `node` names, when it is one of those calls.
+pub(crate) fn dependency_at(node: &LinkedNode) -> Option<String> {
+    let found = match node.kind() {
+        SyntaxKind::ModuleImport => node
+            .cast::<ast::ModuleImport>()
+            .and_then(|import| string_source(&import.source())),
+        SyntaxKind::ModuleInclude => node
+            .cast::<ast::ModuleInclude>()
+            .and_then(|include| string_source(&include.source())),
+        SyntaxKind::FuncCall => image_call(node),
+        _ => None,
+    };
+    found.filter(|path| !path.starts_with('@'))
 }
 
 /// The string an import or include source points at, when it is a literal

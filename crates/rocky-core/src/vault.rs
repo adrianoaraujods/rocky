@@ -1,15 +1,17 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
+use std::time::Duration;
 
-use crate::dependencies::{extract_dependencies, resolve_dependency};
-use crate::headings::{Heading, extract_headings, match_heading};
+use futures_util::future::join_all;
+
+use crate::headings::{Heading, match_heading};
 use crate::ignore::IgnoreRules;
+use crate::index::{Content, Index, NoteIndex};
 use crate::links::{
     Link, LinkSyntax, Resolution, ResolvedLink, Target, extract_links, join_relative,
 };
 use crate::markdown::{
-    extract_markdown_headings, extract_markdown_links, match_markdown_heading, percent_decode,
-    percent_encode,
+    extract_markdown_links, match_markdown_heading, percent_decode, percent_encode,
 };
 use crate::search::{SearchResult, search_note, search_pages};
 use crate::search_text::{SearchText, hash_key};
@@ -17,8 +19,8 @@ use crate::settings::{LinkTargetStyle, MarkdownLinks, settings_path};
 use crate::trash::{self, TrashEntry};
 use crate::tree::{self, NodeKind, TreeNode, name_key, note_name_key};
 use crate::{
-    DocumentType, DocumentTypes, EntryKind, Error, HeaderFormat, NameCollisions, NameProblem,
-    NoteHeader, Properties, Result, Settings, Storage, Value, VaultPath,
+    DocumentType, DocumentTypes, EntryKind, Error, FileVersion, HeaderFormat, NameCollisions,
+    NameProblem, NoteHeader, Properties, Result, Settings, Storage, Value, VaultPath,
 };
 
 /// A note created under a parent by [`Vault::create_child_note`].
@@ -63,35 +65,14 @@ pub struct Vault<S> {
     ignore: IgnoreRules,
     /// How paths map to document types and new notes get their extension.
     types: DocumentTypes,
-    /// Every indexed folder, note and file (not the root).
-    entries: BTreeMap<VaultPath, NodeKind>,
-    /// Every indexed file's document type: Typst for Typst notes, another
-    /// registered type for other notes, and `None` for non-note files.
-    file_types: BTreeMap<VaultPath, Option<DocumentType>>,
-    /// Each note's aliases (from its `aliases` property), which links
-    /// resolve to as well as its note name. Notes without any are left out.
-    aliases: BTreeMap<VaultPath, Vec<String>>,
-    /// Each note's raw `parents` targets. They resolve against the current
-    /// index whenever the tree is built, so moves and newly-created parents
-    /// cannot leave a resolved clone edge stale (issue #69).
-    parents: BTreeMap<VaultPath, Vec<String>>,
-    /// Each note's headings, so a link's `#heading` fragment can be matched
-    /// against them: label first, then text (issue #63). Notes without any
-    /// are left out.
-    headings: BTreeMap<VaultPath, Vec<Heading>>,
-    /// Each note's dependencies: the files its `#import`, `#include` and
-    /// `image()` calls point at, resolved against the vault (ADR-0024, issue
-    /// #68). Editing a dependency invalidates these notes. Notes without any
-    /// are left out.
-    dependencies: BTreeMap<VaultPath, Vec<VaultPath>>,
-    /// Each indexed file's content hash, so [`Vault::rescan`] tells an external
-    /// edit from no change even when the file's size does not change. Images
-    /// and other non-note files are dependencies too (issue #68).
-    fingerprints: BTreeMap<VaultPath, u64>,
+    index: Index,
     /// The text plugins extracted from their files for search, by content
     /// (issue #94). Kept in `.rocky/search-text.json`; empty unless a plugin
     /// opted in.
     search_text: SearchText,
+    /// The size of the text as last saved, and of what came in since.
+    saved_text: usize,
+    unsaved_text: usize,
 }
 
 impl<S: Storage> Vault<S> {
@@ -118,16 +99,12 @@ impl<S: Storage> Vault<S> {
             settings,
             has_settings,
             types,
-            entries: BTreeMap::new(),
-            file_types: BTreeMap::new(),
-            aliases: BTreeMap::new(),
-            parents: BTreeMap::new(),
-            headings: BTreeMap::new(),
-            dependencies: BTreeMap::new(),
-            fingerprints: BTreeMap::new(),
+            index: Index::default(),
             search_text,
+            saved_text: 0,
+            unsaved_text: 0,
         };
-        vault.scan(VaultPath::ROOT).await?;
+        vault.rescan().await?;
         Ok(vault)
     }
 
@@ -199,62 +176,96 @@ impl<S: Storage> Vault<S> {
         apply_plugin_types(&mut self.types, &self.settings);
         if rescan {
             self.ignore = IgnoreRules::new(&self.settings.ignore);
-            self.entries.clear();
-            self.file_types.clear();
-            self.aliases.clear();
-            self.parents.clear();
-            self.headings.clear();
-            self.dependencies.clear();
-            self.fingerprints.clear();
-            self.scan(VaultPath::ROOT).await?;
+            self.index = Index::default();
+            self.rescan().await?;
         }
         Ok(())
     }
 
     /// Reconciles the index with storage — the watcher's sweep (the
-    /// snapshot-and-diff reconciler of ADR-0004): it reads storage afresh, so
-    /// a missing or stale index is rebuilt here, and reports what changed
+    /// snapshot-and-diff reconciler of ADR-0004) — and reports what changed
     /// since the index was last in step as an [`IndexDelta`]: paths, never
     /// file bytes. `None` when nothing changed.
+    ///
+    /// It lists every folder but reads only the files whose
+    /// [`FileVersion`] is new, so a sweep of a large vault that nobody touched
+    /// costs little. When it fails the index stays as it was, and the next
+    /// sweep reports what this one would have.
     pub async fn rescan(&mut self) -> Result<Option<IndexDelta>> {
-        let entries = std::mem::take(&mut self.entries);
-        let fingerprints = std::mem::take(&mut self.fingerprints);
-        self.file_types.clear();
-        self.aliases.clear();
-        self.parents.clear();
-        self.headings.clear();
-        self.dependencies.clear();
-        self.scan(VaultPath::ROOT).await?;
-        let mut added = Vec::new();
-        let mut changed = Vec::new();
-        for (entry, kind) in &self.entries {
-            match entries.get(entry) {
-                None => added.push(entry.clone()),
-                Some(old_kind) if old_kind != kind => changed.push(entry.clone()),
-                Some(_) if self.fingerprints.get(entry) != fingerprints.get(entry) => {
-                    changed.push(entry.clone())
+        let found = self.listing(VaultPath::ROOT).await?;
+        let mut seen: BTreeSet<&VaultPath> = found.iter().map(|found| &found.path).collect();
+        let mut updates = Vec::new();
+        for files in batches(found.iter().filter(|found| !self.is_current(found))) {
+            let mut read = Vec::with_capacity(files.len());
+            for files in files.chunks(READS) {
+                let found = join_all(files.iter().map(|file| self.read_found(file))).await;
+                for (file, found) in files.iter().zip(found) {
+                    match found? {
+                        Read::Bytes(bytes) => read.push((*file, Some(bytes))),
+                        Read::NotNeeded => read.push((*file, None)),
+                        Read::Gone => {
+                            seen.remove(&file.path);
+                        }
+                    }
                 }
-                Some(_) => {}
+            }
+            updates.extend(read_files(read, &self.types));
+        }
+
+        let mut delta = IndexDelta {
+            removed: self
+                .index
+                .entries()
+                .keys()
+                .filter(|entry| !seen.contains(entry))
+                .cloned()
+                .collect(),
+            ..IndexDelta::default()
+        };
+        for path in &delta.removed {
+            self.index.remove(path);
+        }
+        for Update { file, hash, note } in updates {
+            let path = &file.path;
+            let old = self.index.content(path);
+            match self.index.kind(path) {
+                None => delta.added.push(path.clone()),
+                Some(kind) if kind != file.kind => delta.changed.push(path.clone()),
+                Some(_) => {
+                    let changed = match (old.hash, hash) {
+                        (Some(old), Some(new)) => old != new,
+                        // Never read before: go by the version, unless Rocky
+                        // moved the file since and there is none.
+                        _ => match (old.version, file.version) {
+                            (Some(old), Some(new)) => !old.same_content(&new),
+                            _ => false,
+                        },
+                    };
+                    if changed {
+                        delta.changed.push(path.clone());
+                    }
+                }
+            }
+            let content = Content {
+                hash,
+                version: file.version,
+            };
+            match file.kind {
+                NodeKind::Folder => self.index.insert_folder(path.clone()),
+                _ => {
+                    self.index
+                        .insert_file(path.clone(), file.document_type.clone(), content, note)
+                }
             }
         }
-        let mut removed: Vec<_> = entries
-            .keys()
-            .filter(|entry| !self.entries.contains_key(entry))
-            .cloned()
-            .collect();
-        added.sort();
-        changed.sort();
-        removed.sort();
-        let delta = IndexDelta {
-            added,
-            removed,
-            changed,
-        };
+        delta.added.sort();
+        delta.changed.sort();
         Ok((!delta.is_empty()).then_some(delta))
     }
 
-    /// Indexes everything inside `folder`.
-    async fn scan(&mut self, folder: VaultPath) -> Result<()> {
+    /// What storage holds inside `folder` that belongs in the index.
+    async fn listing(&self, folder: VaultPath) -> Result<Vec<Found>> {
+        let mut found = Vec::new();
         let mut folders = vec![folder];
         while let Some(folder) = folders.pop() {
             for entry in self.storage.list(&folder).await? {
@@ -262,55 +273,112 @@ impl<S: Storage> Vault<S> {
                 if self.ignore.is_ignored(&path) {
                     continue;
                 }
-                let document_type = match entry.kind {
-                    EntryKind::File => self.types.document_type(&path).cloned(),
-                    EntryKind::Folder => None,
-                };
-                let kind = match entry.kind {
+                let (kind, document_type) = match entry.kind {
                     EntryKind::Folder => {
                         folders.push(path.clone());
-                        NodeKind::Folder
+                        (NodeKind::Folder, None)
                     }
-                    EntryKind::File if self.types.is_note(&path) => NodeKind::Note,
-                    EntryKind::File => NodeKind::File,
+                    EntryKind::File => (
+                        self.file_kind(&path),
+                        self.types.document_type(&path).cloned(),
+                    ),
                 };
-                if entry.kind == EntryKind::File
-                    && let Some(bytes) = self.storage.read(&path).await?
-                {
-                    if kind == NodeKind::Note {
-                        let text = String::from_utf8_lossy(&bytes);
-                        self.index_aliases(&path, &text);
-                        self.index_parents(&path, &text);
-                        self.index_headings(&path, &text);
-                        self.index_dependencies(&path, &text);
-                    }
-                    self.fingerprints.insert(path.clone(), content_hash(&bytes));
-                }
-                self.entries.insert(path.clone(), kind);
-                if entry.kind == EntryKind::File {
-                    self.file_types.insert(path, document_type);
-                }
+                found.push(Found {
+                    path,
+                    kind,
+                    document_type,
+                    version: entry.version,
+                });
             }
         }
-        Ok(())
+        Ok(found)
+    }
+
+    async fn read_found(&self, file: &Found) -> Result<Read> {
+        if !self.needs_reading(file) {
+            return Ok(Read::NotNeeded);
+        }
+        let bytes = self.storage.read(&file.path).await?;
+        Ok(bytes.map_or(Read::Gone, Read::Bytes))
+    }
+
+    /// Whether the index already has `found` as it is now.
+    fn is_current(&self, found: &Found) -> bool {
+        self.index.kind(&found.path) == Some(found.kind)
+            && (found.kind == NodeKind::Folder
+                || found.version.is_some_and(|version| {
+                    version.settled && self.index.content(&found.path).version == Some(version)
+                }))
+    }
+
+    /// Whether the index needs the bytes of `file`. Notes are read for what
+    /// they say; other files can be large, and are only read where their
+    /// version is not enough to notice a change or their hash is in use.
+    fn needs_reading(&self, file: &Found) -> bool {
+        match file.kind {
+            NodeKind::Folder => false,
+            NodeKind::Note => true,
+            NodeKind::File => {
+                !file.version.is_some_and(|version| version.settled)
+                    || self.index.hash(&file.path).is_some()
+                    || file
+                        .document_type
+                        .as_ref()
+                        .is_some_and(|found| self.search_text.has(found.as_str()))
+            }
+        }
+    }
+
+    fn file_kind(&self, path: &VaultPath) -> NodeKind {
+        if self.types.is_note(path) {
+            NodeKind::Note
+        } else {
+            NodeKind::File
+        }
+    }
+
+    /// Records the file at `path`, which now holds `bytes`, in the index.
+    fn index_file(&mut self, path: &VaultPath, bytes: &[u8]) {
+        let note = self
+            .types
+            .is_note(path)
+            .then(|| NoteIndex::read(path, &String::from_utf8_lossy(bytes), &self.types));
+        self.index.insert_file(
+            path.clone(),
+            self.types.document_type(path).cloned(),
+            Content {
+                hash: Some(content_hash(bytes)),
+                version: None,
+            },
+            note,
+        );
+    }
+
+    /// Records the folders `path` is in.
+    fn index_folders_of(&mut self, path: &VaultPath) {
+        let mut parent = path.parent();
+        while let Some(folder) = parent.filter(|folder| !folder.is_root()) {
+            parent = folder.parent();
+            self.index.insert_folder(folder);
+        }
     }
 
     /// The vault's tree overlay, rooted at the vault root: the physical
     /// folder tree plus the extra note positions declared by `parents`.
     pub fn tree(&self) -> TreeNode {
-        tree::build(&self.entries, &self.clone_edges(), &self.types)
+        tree::build(self.index.entries(), &self.clone_edges(), &self.types)
     }
 
     /// The indexed file's document type: Typst for a Typst note, another
     /// registered note type for a custom lookup, or `None` for a non-note
     /// file, folder or path outside the index (ADR-0027).
     pub fn document_type(&self, path: &VaultPath) -> Option<&DocumentType> {
-        self.file_types.get(path)?.as_ref()
+        self.index.file_types().get(path)?.as_ref()
     }
 
     /// The text of the note at `path`.
     pub async fn read_note(&self, path: &VaultPath) -> Result<String> {
-        match self.entries.get(path) {
+        match self.index.kind(path) {
             Some(NodeKind::Note) => {}
             Some(_) => return Err(Error::NotANote(path.clone())),
             None => return Err(Error::NotFound(path.clone())),
@@ -329,7 +397,7 @@ impl<S: Storage> Vault<S> {
     /// a folder, a path the vault ignores, or one storage no longer holds —
     /// so `.rocky/` and ignored files are never read.
     pub async fn read_file(&self, path: &VaultPath) -> Result<Option<Vec<u8>>> {
-        match self.entries.get(path) {
+        match self.index.kind(path) {
             Some(NodeKind::Note) | Some(NodeKind::File) => {}
             _ => return Ok(None),
         }
@@ -343,7 +411,7 @@ impl<S: Storage> Vault<S> {
     /// missing path, or one the vault ignores (`.rocky/` included). It never
     /// creates files.
     pub async fn write_file(&mut self, path: &VaultPath, bytes: &[u8]) -> Result<()> {
-        match self.entries.get(path) {
+        match self.index.kind(path) {
             Some(NodeKind::Note) => {
                 let text = std::str::from_utf8(bytes)
                     .map_err(|_| Error::Storage(format!("\"{path}\" is not UTF-8 text")))?;
@@ -351,7 +419,7 @@ impl<S: Storage> Vault<S> {
             }
             Some(NodeKind::File) => {
                 self.storage.write(path, bytes).await?;
-                self.fingerprints.insert(path.clone(), content_hash(bytes));
+                self.index_file(path, bytes);
                 Ok(())
             }
             _ => Err(Error::NotFound(path.clone())),
@@ -377,10 +445,7 @@ impl<S: Storage> Vault<S> {
             )));
         }
         self.storage.write(&path, bytes).await?;
-        self.entries.insert(path.clone(), NodeKind::File);
-        self.file_types
-            .insert(path.clone(), self.types.document_type(&path).cloned());
-        self.fingerprints.insert(path.clone(), content_hash(bytes));
+        self.index_file(&path, bytes);
         Ok(path)
     }
 
@@ -406,13 +471,10 @@ impl<S: Storage> Vault<S> {
             .extension_of(document_type)
             .ok_or_else(|| Error::UnknownNoteType(document_type.to_string()))?
             .to_owned();
-        let document_type = document_type.clone();
         let path = self.new_child(folder, name, &extension).await?;
         self.check_unique(name, None)?;
         self.storage.write(&path, b"").await?;
-        self.entries.insert(path.clone(), NodeKind::Note);
-        self.file_types.insert(path.clone(), Some(document_type));
-        self.fingerprints.insert(path.clone(), content_hash(&[]));
+        self.index_file(&path, b"");
         Ok(path)
     }
 
@@ -422,7 +484,7 @@ impl<S: Storage> Vault<S> {
     /// `X/`; a folder note's children go in its folder. Nothing moves when
     /// the child can't be created.
     pub async fn create_child_note(&mut self, parent: &VaultPath, name: &str) -> Result<ChildNote> {
-        let folder = match self.entries.get(parent) {
+        let folder = match self.index.kind(parent) {
             Some(NodeKind::Folder) => parent.clone(),
             Some(NodeKind::Note) if self.is_folder_note(parent) => {
                 parent.parent().unwrap_or(VaultPath::ROOT)
@@ -463,7 +525,7 @@ impl<S: Storage> Vault<S> {
         match self.storage.stat(&folder).await? {
             None => {
                 self.storage.create_folder(&folder).await?;
-                self.entries.insert(folder.clone(), NodeKind::Folder);
+                self.index.insert_folder(folder.clone());
             }
             Some(stat) if stat.kind == EntryKind::Folder && self.is_folder(&folder) => {}
             Some(_) => return Err(Error::AlreadyExists(folder)),
@@ -481,7 +543,7 @@ impl<S: Storage> Vault<S> {
     pub async fn create_folder(&mut self, folder: &VaultPath, name: &str) -> Result<VaultPath> {
         let path = self.new_child(folder, name, "").await?;
         self.storage.create_folder(&path).await?;
-        self.entries.insert(path.clone(), NodeKind::Folder);
+        self.index.insert_folder(path.clone());
         Ok(path)
     }
 
@@ -490,7 +552,7 @@ impl<S: Storage> Vault<S> {
     /// its folder note (ADR-0022) are renamed together.
     pub async fn rename(&mut self, path: &VaultPath, name: &str) -> Result<VaultPath> {
         let moves = self.rename_moves(path, name).await?;
-        let kind = self.entries.get(path).copied();
+        let kind = self.index.kind(path);
         for (from, to) in &moves {
             self.move_entry(from, to).await?;
         }
@@ -512,8 +574,8 @@ impl<S: Storage> Vault<S> {
         path: &VaultPath,
         name: &str,
     ) -> Result<Vec<(VaultPath, VaultPath)>> {
-        let kind = match self.entries.get(path) {
-            Some(kind) => *kind,
+        let kind = match self.index.kind(path) {
+            Some(kind) => kind,
             None => return Err(Error::NotFound(path.clone())),
         };
         if kind == NodeKind::File {
@@ -594,7 +656,7 @@ impl<S: Storage> Vault<S> {
     /// Moving where the entry already is changes nothing.
     pub async fn move_to(&mut self, path: &VaultPath, folder: &VaultPath) -> Result<VaultPath> {
         let moves = self.move_moves(path, folder).await?;
-        let kind = self.entries.get(path).copied();
+        let kind = self.index.kind(path);
         let pair = matches!(kind, Some(NodeKind::Folder)) || self.is_folder_note(path);
         for (from, to) in &moves {
             self.move_entry(from, to).await?;
@@ -621,8 +683,8 @@ impl<S: Storage> Vault<S> {
         if path.is_root() {
             return Err(Error::InvalidPath(path.to_string()));
         }
-        let kind = match self.entries.get(path) {
-            Some(kind) => *kind,
+        let kind = match self.index.kind(path) {
+            Some(kind) => kind,
             None => return Err(Error::NotFound(path.clone())),
         };
         if !self.is_folder(folder) {
@@ -680,43 +742,59 @@ impl<S: Storage> Vault<S> {
             return Ok(Vec::new());
         }
         let after = self.planned_index(moves);
-        let mut sources: Vec<VaultPath> = self
-            .entries
-            .iter()
-            .filter(|(_, kind)| matches!(kind, NodeKind::Note))
-            .map(|(entry, _)| entry.clone())
-            .collect();
-        sources.sort();
         let mut rewrites = Vec::new();
-        for source in sources {
-            let text = self.read_note(&source).await?;
-            for link in self.links_in(&source, &text) {
-                let Resolution::Resolved(old) = self.resolve_link(&source, &link.target).resolution
-                else {
-                    continue;
-                };
-                let source_after = map_through_moves(moves, &source);
-                let old_after = map_through_moves(moves, &old);
-                if matches!(
-                    after.resolve_link(&source_after, &link.target).resolution,
-                    Resolution::Resolved(found) if found == old_after
-                ) {
-                    continue;
-                }
-                let mut new_target = after.link_target_as(&source_after, &old_after, link.syntax);
-                if let Some(fragment) = link.target.split_once('#').map(|(_, f)| f) {
-                    new_target.push('#');
-                    new_target.push_str(fragment);
-                }
-                rewrites.push(LinkRewrite {
-                    note: source_after,
-                    range: link.range,
-                    old_target: link.target,
-                    new_target,
-                });
+        for (source, note) in self.index.notes() {
+            // The index says which notes to read: most have no link the
+            // moves break.
+            if self
+                .broken_links(source, &note.links, moves, &after)
+                .is_empty()
+            {
+                continue;
             }
+            let text = self.read_note(source).await?;
+            let links = self.links_in(source, &text);
+            rewrites.extend(self.broken_links(source, &links, moves, &after));
         }
         Ok(rewrites)
+    }
+
+    /// The rewrites of those of `links`, in the note at `source`, that `moves`
+    /// would break, given the index `after` them.
+    fn broken_links(
+        &self,
+        source: &VaultPath,
+        links: &[Link],
+        moves: &[(VaultPath, VaultPath)],
+        after: &Vault<()>,
+    ) -> Vec<LinkRewrite> {
+        let mut rewrites = Vec::new();
+        let source_after = map_through_moves(moves, source);
+        for link in links {
+            let Resolution::Resolved(old) = self.resolve_link(source, &link.target).resolution
+            else {
+                continue;
+            };
+            let old_after = map_through_moves(moves, &old);
+            if matches!(
+                after.resolve_link(&source_after, &link.target).resolution,
+                Resolution::Resolved(found) if found == old_after
+            ) {
+                continue;
+            }
+            let mut new_target = after.link_target_as(&source_after, &old_after, link.syntax);
+            if let Some(fragment) = link.target.split_once('#').map(|(_, f)| f) {
+                new_target.push('#');
+                new_target.push_str(fragment);
+            }
+            rewrites.push(LinkRewrite {
+                note: source_after.clone(),
+                range: link.range.clone(),
+                old_target: link.target.clone(),
+                new_target,
+            });
+        }
+        rewrites
     }
 
     /// The index as it would be after `moves`: every indexed path remapped
@@ -729,47 +807,10 @@ impl<S: Storage> Vault<S> {
             has_settings: self.has_settings,
             ignore: IgnoreRules::new(&self.settings.ignore),
             types: self.types.clone(),
-            entries: self
-                .entries
-                .iter()
-                .map(|(path, kind)| (map_through_moves(moves, path), *kind))
-                .collect(),
-            file_types: self
-                .file_types
-                .iter()
-                .map(|(path, document_type)| {
-                    (map_through_moves(moves, path), document_type.clone())
-                })
-                .collect(),
-            aliases: self
-                .aliases
-                .iter()
-                .map(|(path, aliases)| (map_through_moves(moves, path), aliases.clone()))
-                .collect(),
-            parents: self
-                .parents
-                .iter()
-                .map(|(path, parents)| (map_through_moves(moves, path), parents.clone()))
-                .collect(),
-            headings: self
-                .headings
-                .iter()
-                .map(|(path, headings)| (map_through_moves(moves, path), headings.clone()))
-                .collect(),
-            dependencies: self
-                .dependencies
-                .iter()
-                .map(|(path, deps)| {
-                    (
-                        map_through_moves(moves, path),
-                        deps.iter()
-                            .map(|dep| map_through_moves(moves, dep))
-                            .collect(),
-                    )
-                })
-                .collect(),
-            fingerprints: BTreeMap::new(),
+            index: self.index.mapped(|path| map_through_moves(moves, path)),
             search_text: SearchText::default(),
+            saved_text: 0,
+            unsaved_text: 0,
         }
     }
 
@@ -829,11 +870,11 @@ impl<S: Storage> Vault<S> {
     /// The folder note of `folder` (`X/X.typ` for folder `X`), when it has
     /// one.
     pub fn folder_note(&self, folder: &VaultPath) -> Option<VaultPath> {
-        if self.entries.get(folder) != Some(&NodeKind::Folder) {
+        if self.index.kind(folder) != Some(NodeKind::Folder) {
             return None;
         }
         tree::folder_note_of(folder, &self.types, |note| {
-            self.entries.get(note) == Some(&NodeKind::Note)
+            self.index.kind(note) == Some(NodeKind::Note)
         })
     }
 
@@ -848,42 +889,20 @@ impl<S: Storage> Vault<S> {
     /// index.
     async fn move_entry(&mut self, from: &VaultPath, to: &VaultPath) -> Result<()> {
         self.storage.rename(from, to).await?;
-        let moved: Vec<_> = self
-            .entries
-            .range(from.clone()..)
-            .take_while(|(entry, _)| entry.as_str().starts_with(from.as_str()))
-            .filter(|(entry, _)| entry.starts_with(from))
-            .map(|(entry, kind)| (entry.clone(), *kind))
-            .collect();
-        for (entry, kind) in moved {
-            self.entries.remove(&entry);
+        for entry in self.index.inside(from) {
             let rest = &entry.as_str()[from.as_str().len()..];
             let moved_to = VaultPath::new(&format!("{to}{rest}"))?;
-            if let Some(document_type) = self.file_types.remove(&entry) {
-                self.file_types.insert(moved_to.clone(), document_type);
-            }
-            if let Some(aliases) = self.aliases.remove(&entry) {
-                self.aliases.insert(moved_to.clone(), aliases);
-            }
-            if let Some(parents) = self.parents.remove(&entry) {
-                self.parents.insert(moved_to.clone(), parents);
-            }
-            if let Some(headings) = self.headings.remove(&entry) {
-                self.headings.insert(moved_to.clone(), headings);
-            }
+            self.index.rename(&entry, moved_to.clone());
             // A moved note's own relative dependencies are textually the same
             // but resolve elsewhere now, so re-resolve them from the new
             // location.
-            self.dependencies.remove(&entry);
-            if kind == NodeKind::Note
+            if self.index.kind(&moved_to) == Some(NodeKind::Note)
                 && let Some(bytes) = self.storage.read(&moved_to).await?
             {
-                self.index_dependencies(&moved_to, &String::from_utf8_lossy(&bytes));
+                let text = String::from_utf8_lossy(&bytes);
+                let dependencies = NoteIndex::read(&moved_to, &text, &self.types).dependencies;
+                self.index.set_dependencies(&moved_to, dependencies);
             }
-            if let Some(fingerprint) = self.fingerprints.remove(&entry) {
-                self.fingerprints.insert(moved_to.clone(), fingerprint);
-            }
-            self.entries.insert(moved_to, kind);
         }
         Ok(())
     }
@@ -896,11 +915,13 @@ impl<S: Storage> Vault<S> {
         if path.is_root() {
             return Err(Error::InvalidPath(path.to_string()));
         }
-        if !self.entries.contains_key(path) {
+        if self.index.kind(path).is_none() {
             return Err(Error::NotFound(path.clone()));
         }
         self.storage.trash(path).await?;
-        self.unindex(path);
+        for entry in self.index.inside(path) {
+            self.index.remove(&entry);
+        }
         Ok(())
     }
 
@@ -924,48 +945,27 @@ impl<S: Storage> Vault<S> {
     pub async fn restore(&mut self, path: &VaultPath) -> Result<VaultPath> {
         let original = trash::restore(&self.storage, path, &self.types).await?;
         if !self.ignore.is_ignored(&original) {
-            let mut parent = original.parent();
-            while let Some(folder) = parent.filter(|folder| !folder.is_root()) {
-                parent = folder.parent();
-                self.entries.insert(folder, NodeKind::Folder);
-            }
+            self.index_folders_of(&original);
             match self.storage.stat(&original).await?.map(|stat| stat.kind) {
                 Some(EntryKind::Folder) => {
-                    self.entries.insert(original.clone(), NodeKind::Folder);
-                    self.scan(original.clone()).await?;
+                    self.index.insert_folder(original.clone());
+                    for found in self.listing(original.clone()).await? {
+                        if found.kind == NodeKind::Folder {
+                            self.index.insert_folder(found.path);
+                        } else if let Some(bytes) = self.storage.read(&found.path).await? {
+                            self.index_file(&found.path, &bytes);
+                        }
+                    }
                 }
                 Some(EntryKind::File) => {
-                    let document_type = self.types.document_type(&original).cloned();
-                    let kind = if self.types.is_note(&original) {
-                        NodeKind::Note
-                    } else {
-                        NodeKind::File
-                    };
-                    self.entries.insert(original.clone(), kind);
-                    self.file_types.insert(original.clone(), document_type);
                     if let Some(bytes) = self.storage.read(&original).await? {
-                        if kind == NodeKind::Note {
-                            self.index_parents(&original, &String::from_utf8_lossy(&bytes));
-                        }
-                        self.fingerprints
-                            .insert(original.clone(), content_hash(&bytes));
+                        self.index_file(&original, &bytes);
                     }
                 }
                 None => {}
             }
         }
         Ok(original)
-    }
-
-    /// Drops `path` and everything inside it from the index.
-    fn unindex(&mut self, path: &VaultPath) {
-        self.entries.retain(|entry, _| !entry.starts_with(path));
-        self.file_types.retain(|entry, _| !entry.starts_with(path));
-        self.fingerprints
-            .retain(|entry, _| !entry.starts_with(path));
-        self.parents.retain(|entry, _| !entry.starts_with(path));
-        self.dependencies
-            .retain(|entry, _| !entry.starts_with(path));
     }
 
     /// The path for a new `name` + `extension` in `folder`, checking that
@@ -994,7 +994,7 @@ impl<S: Storage> Vault<S> {
             return Ok(());
         }
         let key = note_name_key(name);
-        let existing = self.entries.iter().find(|(path, kind)| {
+        let existing = self.index.entries().iter().find(|(path, kind)| {
             **kind == NodeKind::Note && Some(*path) != except && name_key(path, &self.types) == key
         });
         match existing {
@@ -1007,103 +1007,22 @@ impl<S: Storage> Vault<S> {
     }
 
     fn is_folder(&self, path: &VaultPath) -> bool {
-        path.is_root() || self.entries.get(path) == Some(&NodeKind::Folder)
+        path.is_root() || self.index.kind(path) == Some(NodeKind::Folder)
     }
 
     /// Saves `text` as the note at `path`, creating the note (and its
     /// folders) when it does not exist yet.
     pub async fn write_note(&mut self, path: &VaultPath, text: &str) -> Result<()> {
-        let document_type = self.types.document_type(path).cloned();
         if !self.types.is_note(path) || self.ignore.is_ignored(path) {
             return Err(Error::NotANote(path.clone()));
         }
-        if let Some(NodeKind::Folder) = self.entries.get(path) {
+        if let Some(NodeKind::Folder) = self.index.kind(path) {
             return Err(Error::NotANote(path.clone()));
         }
         self.storage.write(path, text.as_bytes()).await?;
-        let mut parent = path.parent();
-        while let Some(folder) = parent.filter(|folder| !folder.is_root()) {
-            parent = folder.parent();
-            self.entries.insert(folder, NodeKind::Folder);
-        }
-        self.entries.insert(path.clone(), NodeKind::Note);
-        self.file_types.insert(path.clone(), document_type);
-        self.fingerprints
-            .insert(path.clone(), content_hash(text.as_bytes()));
-        self.index_aliases(path, text);
-        self.index_parents(path, text);
-        self.index_headings(path, text);
-        self.index_dependencies(path, text);
+        self.index_folders_of(path);
+        self.index_file(path, text.as_bytes());
         Ok(())
-    }
-
-    /// Records the aliases in `text`, the note at `path`.
-    fn index_aliases(&mut self, path: &VaultPath, text: &str) {
-        let header = NoteHeader::parse_as(text, self.header_format(path));
-        let aliases: Vec<String> = header
-            .properties()
-            .aliases()
-            .into_iter()
-            .map(str::to_owned)
-            .collect();
-        if aliases.is_empty() {
-            self.aliases.remove(path);
-        } else {
-            self.aliases.insert(path.clone(), aliases);
-        }
-    }
-
-    /// Records the raw clone parents in `text`, the note at `path`.
-    fn index_parents(&mut self, path: &VaultPath, text: &str) {
-        let parents: Vec<String> = NoteHeader::parse_as(text, self.header_format(path))
-            .properties()
-            .parents()
-            .into_iter()
-            .map(str::to_owned)
-            .collect();
-        if parents.is_empty() {
-            self.parents.remove(path);
-        } else {
-            self.parents.insert(path.clone(), parents);
-        }
-    }
-
-    /// Records the headings in `text`, the note at `path`, so a link's
-    /// `#heading` fragment can be matched against them (issue #63).
-    fn index_headings(&mut self, path: &VaultPath, text: &str) {
-        let headings = if self.is_markdown(path) {
-            extract_markdown_headings(text)
-        } else {
-            extract_headings(text)
-        };
-        if headings.is_empty() {
-            self.headings.remove(path);
-        } else {
-            self.headings.insert(path.clone(), headings);
-        }
-    }
-
-    /// Records the dependencies in `text`, the note at `path`: the files its
-    /// `#import`, `#include` and `image()` calls point at, resolved against
-    /// the vault (ADR-0024, issue #68). Notes without any are left out.
-    fn index_dependencies(&mut self, path: &VaultPath, text: &str) {
-        // Markdown has no imports: its notes never have dependencies
-        // (ADR-0031).
-        if self.is_markdown(path) {
-            self.dependencies.remove(path);
-            return;
-        }
-        let mut deps: Vec<VaultPath> = extract_dependencies(text)
-            .iter()
-            .filter_map(|dep| resolve_dependency(path, dep))
-            .collect();
-        deps.sort();
-        deps.dedup();
-        if deps.is_empty() {
-            self.dependencies.remove(path);
-        } else {
-            self.dependencies.insert(path.clone(), deps);
-        }
     }
 
     /// The notes that import, include or embed `path` directly (ADR-0024,
@@ -1111,9 +1030,10 @@ impl<S: Storage> Vault<S> {
     /// `#include "<path>"` or `image("<path>")` that resolves to `path`,
     /// sorted.
     pub fn used_by(&self, path: &VaultPath) -> Vec<VaultPath> {
-        self.dependencies
+        self.index
+            .notes()
             .iter()
-            .filter(|(_, deps)| deps.iter().any(|dep| dep == path))
+            .filter(|(_, note)| note.dependencies.contains(path))
             .map(|(note, _)| note.clone())
             .collect()
     }
@@ -1123,16 +1043,17 @@ impl<S: Storage> Vault<S> {
     /// invalidates both B and A. Sorted, without duplicates, never `path`
     /// itself, and safe on import cycles.
     pub fn dependents(&self, path: &VaultPath) -> Vec<VaultPath> {
+        let mut users: HashMap<&VaultPath, Vec<&VaultPath>> = HashMap::new();
+        for (note, index) in self.index.notes() {
+            for dependency in &index.dependencies {
+                users.entry(dependency).or_default().push(note);
+            }
+        }
         let mut seen = BTreeSet::new();
-        let mut queue = vec![path.clone()];
+        let mut queue = vec![path];
         while let Some(current) = queue.pop() {
-            for user in self
-                .dependencies
-                .iter()
-                .filter(|(_, deps)| deps.iter().any(|dep| dep == &current))
-                .map(|(note, _)| note.clone())
-            {
-                if seen.insert(user.clone()) {
+            for user in users.get(current).into_iter().flatten() {
+                if seen.insert((*user).clone()) {
                     queue.push(user);
                 }
             }
@@ -1147,10 +1068,25 @@ impl<S: Storage> Vault<S> {
     /// as with the alias index, an entry that outlived its note is never
     /// returned.
     pub fn note_headings(&self, path: &VaultPath) -> Vec<Heading> {
-        if self.entries.get(path) != Some(&NodeKind::Note) {
-            return Vec::new();
-        }
-        self.headings.get(path).cloned().unwrap_or_default()
+        self.index
+            .notes()
+            .get(path)
+            .map(|note| note.headings.clone())
+            .unwrap_or_default()
+    }
+
+    /// Every note with the names it can be found by, sorted by path: what
+    /// quick open and link completion list. It reads no files.
+    pub fn list_notes(&self) -> Vec<NoteSummary> {
+        self.index
+            .notes()
+            .iter()
+            .map(|(path, note)| NoteSummary {
+                path: path.clone(),
+                title: note.title.clone(),
+                aliases: note.aliases.clone(),
+            })
+            .collect()
     }
 
     /// The header of the note at `path`: its properties, and why they could
@@ -1180,7 +1116,7 @@ impl<S: Storage> Vault<S> {
     /// The file stays at its home and no other property or clone changes.
     /// Fails with [`Error::NotFound`] when that position does not exist.
     pub async fn remove_clone(&mut self, path: &VaultPath, parent: &VaultPath) -> Result<()> {
-        if self.entries.get(path) != Some(&NodeKind::Note) {
+        if self.index.kind(path) != Some(NodeKind::Note) {
             return Err(Error::NotFound(path.clone()));
         }
         let text = self.read_note(path).await?;
@@ -1239,31 +1175,25 @@ impl<S: Storage> Vault<S> {
         if query.is_empty() {
             return Ok(Vec::new());
         }
-        let notes: Vec<VaultPath> = self
-            .entries
-            .iter()
-            .filter(|(_, kind)| matches!(kind, NodeKind::Note))
-            .map(|(entry, _)| entry.clone())
-            .collect();
         let mut results = Vec::new();
-        for note in notes {
-            let matches = search_note(&self.read_note(&note).await?, &query);
+        for note in self.index.notes().keys() {
+            let matches = search_note(&self.read_note(note).await?, &query);
             if !matches.is_empty() {
                 results.push(SearchResult {
-                    path: note,
+                    path: note.clone(),
                     matches,
                 });
             }
         }
         // Files whose plugin offered their text (issue #94), among the notes.
-        for (path, document_type) in &self.file_types {
+        for (path, document_type) in self.index.file_types() {
             let Some(document_type) = document_type else {
                 continue;
             };
             let Some(pages) = self
-                .fingerprints
-                .get(path)
-                .and_then(|hash| self.search_text.pages(document_type.as_str(), *hash))
+                .index
+                .hash(path)
+                .and_then(|hash| self.search_text.pages(document_type.as_str(), hash))
             else {
                 continue;
             };
@@ -1283,13 +1213,16 @@ impl<S: Storage> Vault<S> {
     /// extract for search, or whose file changed since (issue #94): what the
     /// plugin has to read next. Empty while the plugin never offers text.
     pub fn pending_text(&self, document_type: &str) -> Vec<VaultPath> {
-        self.file_types
+        self.index
+            .file_types()
             .iter()
             .filter(|(_, found)| found.as_ref().is_some_and(|t| t.as_str() == document_type))
+            // Files are hashed once their type has any text, so one without a
+            // hash has none.
             .filter(|(path, _)| {
-                self.fingerprints
-                    .get(*path)
-                    .is_some_and(|hash| self.search_text.pages(document_type, *hash).is_none())
+                self.index
+                    .hash(path)
+                    .is_none_or(|hash| self.search_text.pages(document_type, hash).is_none())
             })
             .map(|(path, _)| path.clone())
             .collect()
@@ -1301,16 +1234,37 @@ impl<S: Storage> Vault<S> {
     /// an indexed non-note file: notes are searched as they are, and a file
     /// without a document type has no plugin to extract from it.
     pub async fn set_text(&mut self, path: &VaultPath, pages: Vec<String>) -> Result<()> {
-        let document_type = match (self.entries.get(path), self.file_types.get(path)) {
+        let document_type = match (self.index.kind(path), self.index.file_types().get(path)) {
             (Some(NodeKind::File), Some(Some(document_type))) => document_type.clone(),
             _ => return Err(Error::NotFound(path.clone())),
         };
-        let hash = *self
-            .fingerprints
-            .get(path)
-            .ok_or_else(|| Error::NotFound(path.clone()))?;
-        self.search_text.set(document_type.as_str(), hash, pages);
-        self.save_search_text().await
+        let hash = match self.index.hash(path) {
+            Some(hash) => hash,
+            None => {
+                let bytes = self
+                    .storage
+                    .read(path)
+                    .await?
+                    .ok_or_else(|| Error::NotFound(path.clone()))?;
+                let content = Content {
+                    hash: Some(content_hash(&bytes)),
+                    ..self.index.content(path)
+                };
+                self.index.set_content(path.clone(), content);
+                content_hash(&bytes)
+            }
+        };
+        let document_type = document_type.as_str();
+        self.unsaved_text += pages.iter().map(String::len).sum::<usize>();
+        self.search_text.set(document_type, hash, pages);
+        // The text is one file, so saving it for each of a thousand PDFs would
+        // write it a thousand times over. It is saved each time it has grown
+        // by a part, and with the last file; what a crash loses in between is
+        // extracted again.
+        if self.unsaved_text * 4 >= self.saved_text || self.pending_text(document_type).is_empty() {
+            self.save_search_text().await?;
+        }
+        Ok(())
     }
 
     /// Drops everything extracted for `document_type`, as its plugin turns
@@ -1326,17 +1280,20 @@ impl<S: Storage> Vault<S> {
     /// are gone since.
     async fn save_search_text(&mut self) -> Result<()> {
         let live: BTreeSet<(String, String)> = self
-            .file_types
+            .index
+            .file_types()
             .iter()
             .filter_map(|(path, document_type)| {
-                let hash = self.fingerprints.get(path)?;
-                Some((document_type.as_ref()?.to_string(), hash_key(*hash)))
+                let hash = self.index.hash(path)?;
+                Some((document_type.as_ref()?.to_string(), hash_key(hash)))
             })
             .collect();
         self.search_text.retain(|document_type, hash| {
             live.contains(&(document_type.to_owned(), hash.to_owned()))
         });
-        self.search_text.save(&self.storage).await
+        self.saved_text = self.search_text.save(&self.storage).await?;
+        self.unsaved_text = 0;
+        Ok(())
     }
 
     /// The notes that link to the note at `path`, each by its path and sorted
@@ -1347,27 +1304,21 @@ impl<S: Storage> Vault<S> {
     /// to itself is not its own backlink, and only notes link: files never
     /// appear as backlinks.
     pub async fn backlinks(&self, path: &VaultPath) -> Result<Vec<VaultPath>> {
-        let mut sources: Vec<VaultPath> = self
-            .entries
+        Ok(self
+            .index
+            .notes()
             .iter()
-            .filter(|(_, kind)| matches!(kind, NodeKind::Note))
-            .filter(|&(entry, _)| entry != path)
-            .map(|(entry, _)| entry.clone())
-            .collect();
-        sources.sort();
-        let mut backlinks = Vec::new();
-        for source in sources {
-            let links = self.links_in(&source, &self.read_note(&source).await?);
-            if links.iter().any(|link| {
-                matches!(
-                    self.resolve_link(&source, &link.target).resolution,
-                    Resolution::Resolved(found) if found == *path
-                )
-            }) {
-                backlinks.push(source);
-            }
-        }
-        Ok(backlinks)
+            .filter(|(source, _)| *source != path)
+            .filter(|(source, note)| {
+                note.links.iter().any(|link| {
+                    matches!(
+                        self.resolve_link(source, &link.target).resolution,
+                        Resolution::Resolved(found) if found == *path
+                    )
+                })
+            })
+            .map(|(source, _)| source.clone())
+            .collect())
     }
 
     /// The display title of the note at `path`: its `title` property, else
@@ -1428,11 +1379,8 @@ impl<S> Vault<S> {
     /// no edge; cycles are cut when the tree is walked.
     fn clone_edges(&self) -> BTreeMap<VaultPath, Vec<VaultPath>> {
         let mut edges: BTreeMap<VaultPath, Vec<VaultPath>> = BTreeMap::new();
-        for (note, targets) in &self.parents {
-            if self.entries.get(note) != Some(&NodeKind::Note) {
-                continue;
-            }
-            for target in targets {
+        for (note, index) in self.index.notes() {
+            for target in &index.parents {
                 let Some(parent) = self.resolve_parent(note, target) else {
                     continue;
                 };
@@ -1467,28 +1415,24 @@ impl<S> Vault<S> {
         }
 
         let mut candidates = match self.by_name_or_path(target) {
-            Resolution::Resolved(path) if self.entries.get(&path) == Some(&NodeKind::Note) => {
+            Resolution::Resolved(path) if self.index.kind(&path) == Some(NodeKind::Note) => {
                 vec![path]
             }
             Resolution::Ambiguous(paths) => paths
                 .into_iter()
-                .filter(|path| self.entries.get(path) == Some(&NodeKind::Note))
+                .filter(|path| self.index.kind(path) == Some(NodeKind::Note))
                 .collect(),
             _ => Vec::new(),
         };
-        let ends_with = |entry: &str, tail: &str| {
-            entry == tail
-                || entry
-                    .strip_suffix(tail)
-                    .is_some_and(|head| head.ends_with('/'))
-        };
         candidates.extend(
-            self.entries
+            self.index
+                .named(last_segment(target), &self.types)
                 .iter()
-                .filter(|(path, kind)| {
-                    **kind == NodeKind::Folder && ends_with(path.as_str(), target)
+                .filter(|path| {
+                    self.index.kind(path) == Some(NodeKind::Folder)
+                        && ends_with(path.as_str(), target)
                 })
-                .map(|(path, _)| path.clone()),
+                .cloned(),
         );
         candidates.sort();
         candidates.dedup();
@@ -1502,14 +1446,14 @@ impl<S> Vault<S> {
         if path.is_root() {
             return Some(VaultPath::ROOT);
         }
-        let mut candidates = match self.entries.get(path) {
+        let mut candidates = match self.index.kind(path) {
             Some(NodeKind::Folder | NodeKind::Note) => vec![path.clone()],
             _ => Vec::new(),
         };
         if !self.types.is_note(path) {
             for extension in self.types.note_extensions() {
                 if let Ok(note) = VaultPath::new(&format!("{path}{extension}"))
-                    && self.entries.get(&note) == Some(&NodeKind::Note)
+                    && self.index.kind(&note) == Some(NodeKind::Note)
                     && !candidates.contains(&note)
                 {
                     candidates.push(note);
@@ -1553,7 +1497,11 @@ impl<S> Vault<S> {
         };
         let heading = heading.and_then(|fragment| match &resolution {
             Resolution::Resolved(note) => {
-                let headings: &[Heading] = self.headings.get(note).map_or(&[], Vec::as_slice);
+                let headings: &[Heading] = self
+                    .index
+                    .notes()
+                    .get(note)
+                    .map_or(&[], |note| &note.headings);
                 if self.is_markdown(note) {
                     match_markdown_heading(headings, fragment).cloned()
                 } else {
@@ -1571,10 +1519,7 @@ impl<S> Vault<S> {
     /// The note or file at `path`, or notes at `path` plus a registered
     /// note extension.
     fn exact(&self, path: &VaultPath) -> Resolution {
-        let is_file = matches!(
-            self.entries.get(path),
-            Some(NodeKind::Note | NodeKind::File)
-        );
+        let is_file = matches!(self.index.kind(path), Some(NodeKind::Note | NodeKind::File));
         if is_file {
             return Resolution::Resolved(path.clone());
         }
@@ -1585,7 +1530,7 @@ impl<S> Vault<S> {
             .types
             .note_extensions()
             .filter_map(|extension| VaultPath::new(&format!("{path}{extension}")).ok())
-            .filter(|note| self.entries.get(note) == Some(&NodeKind::Note))
+            .filter(|note| self.index.kind(note) == Some(NodeKind::Note))
             .collect();
         candidates.dedup();
         match candidates.len() {
@@ -1599,38 +1544,25 @@ impl<S> Vault<S> {
     /// note extension) at a folder boundary, and, for a bare name, every
     /// note with it as an alias.
     fn by_name_or_path(&self, path: &str) -> Resolution {
-        let ends_with = |entry: &str, tail: &str| {
-            entry == tail
-                || entry
-                    .strip_suffix(tail)
-                    .is_some_and(|head| head.ends_with('/'))
-        };
         let mut candidates: Vec<VaultPath> = self
-            .entries
+            .index
+            .named(last_segment(path), &self.types)
             .iter()
-            .filter(|(entry, kind)| match kind {
-                NodeKind::Folder => false,
-                NodeKind::Note => {
+            .filter(|entry| match self.index.kind(entry) {
+                None | Some(NodeKind::Folder) => false,
+                Some(NodeKind::Note) => {
                     let stem = self
                         .types
                         .note_stem(entry.as_str())
                         .unwrap_or(entry.as_str());
                     ends_with(stem, path) || ends_with(entry.as_str(), path)
                 }
-                NodeKind::File => ends_with(entry.as_str(), path),
+                Some(NodeKind::File) => ends_with(entry.as_str(), path),
             })
-            .map(|(entry, _)| entry.clone())
+            .cloned()
             .collect();
         if !path.contains('/') {
-            candidates.extend(
-                self.aliases
-                    .iter()
-                    .filter(|(entry, aliases)| {
-                        self.entries.get(*entry) == Some(&NodeKind::Note)
-                            && aliases.iter().any(|alias| alias == path)
-                    })
-                    .map(|(entry, _)| entry.clone()),
-            );
+            candidates.extend_from_slice(self.index.with_alias(path, &self.types));
         }
         candidates.sort();
         candidates.dedup();
@@ -1733,6 +1665,103 @@ impl<S> Vault<S> {
     }
 }
 
+/// Whether the path `entry` is `tail` or ends with it at a folder boundary.
+fn ends_with(entry: &str, tail: &str) -> bool {
+    entry
+        .strip_suffix(tail)
+        .is_some_and(|head| head.is_empty() || head.ends_with('/'))
+}
+
+fn last_segment(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or_default()
+}
+
+/// One file or folder a sweep found in storage.
+struct Found {
+    path: VaultPath,
+    kind: NodeKind,
+    document_type: Option<DocumentType>,
+    version: Option<FileVersion>,
+}
+
+/// What a sweep learned about a file or folder the index is behind on.
+struct Update<'a> {
+    file: &'a Found,
+    /// The hash of the file's bytes, when they were read.
+    hash: Option<u64>,
+    note: Option<NoteIndex>,
+}
+
+/// What reading a file a sweep found came to.
+enum Read {
+    Bytes(Vec<u8>),
+    /// The index can do without its bytes.
+    NotNeeded,
+    /// Deleted since it was listed.
+    Gone,
+}
+
+/// Files asked of storage at once. A browser answers many reads together far
+/// sooner than one after the other; a folder on the device takes them in turn.
+const READS: usize = 64;
+
+/// Files whose bytes are in memory at once while the index is built.
+const BATCH: usize = 1024;
+
+fn batches<'a>(files: impl Iterator<Item = &'a Found>) -> Vec<Vec<&'a Found>> {
+    let files: Vec<_> = files.collect();
+    files.chunks(BATCH).map(<[_]>::to_vec).collect()
+}
+
+/// Reads what the index keeps from each file's bytes.
+fn read_files<'a>(
+    files: Vec<(&'a Found, Option<Vec<u8>>)>,
+    types: &DocumentTypes,
+) -> Vec<Update<'a>> {
+    let read = |(file, bytes): &(&'a Found, Option<Vec<u8>>)| Update {
+        file,
+        hash: bytes.as_deref().map(content_hash),
+        note: bytes
+            .as_deref()
+            .filter(|_| file.kind == NodeKind::Note)
+            .map(|bytes| NoteIndex::read(&file.path, &String::from_utf8_lossy(bytes), types)),
+    };
+    // Parsing is most of the work and each note stands alone, so it is spread
+    // over the cores where there are threads (ADR-0016).
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        /// Files that are worth a thread.
+        const SHARE: usize = 32;
+        let threads = std::thread::available_parallelism()
+            .map_or(1, usize::from)
+            .min(files.len() / SHARE);
+        if threads > 1 {
+            let share = files.len().div_ceil(threads);
+            return std::thread::scope(|scope| {
+                let workers: Vec<_> = files
+                    .chunks(share)
+                    .map(|files| scope.spawn(move || files.iter().map(read).collect::<Vec<_>>()))
+                    .collect();
+                workers
+                    .into_iter()
+                    .flat_map(|worker| match worker.join() {
+                        Ok(updates) => updates,
+                        Err(panic) => std::panic::resume_unwind(panic),
+                    })
+                    .collect()
+            });
+        }
+    }
+    files.iter().map(read).collect()
+}
+
+/// How long the watcher waits after a sweep that took `sweep`: a second, or
+/// longer when sweeps are slow, so that watching a huge vault or a slow disk
+/// never keeps the vault busy.
+pub fn sweep_pause(sweep: Duration) -> Duration {
+    (sweep * 10).clamp(Duration::from_secs(1), Duration::from_secs(30))
+}
+
 /// Whether the vault's settings turn the Markdown plugin on (ADR-0031).
 fn markdown_enabled(settings: &Settings) -> bool {
     settings.enabled_plugins.iter().any(|id| id == "markdown")
@@ -1823,6 +1852,15 @@ fn check_name(name: &str) -> Result<()> {
     }
 }
 
+/// A note and the names it can be found by ([`Vault::list_notes`]).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct NoteSummary {
+    pub path: VaultPath,
+    /// Its `title` property; `None` when it has none.
+    pub title: Option<String>,
+    pub aliases: Vec<String>,
+}
+
 /// What an index sweep found changed outside Rocky, as index deltas: paths,
 /// never file bytes. The watcher hands these through the client, and the UI
 /// refreshes its tree and open notes from them.
@@ -1844,8 +1882,8 @@ impl IndexDelta {
     }
 }
 
-/// A note's content hash: FNV-1a over its bytes, so an external edit is seen
-/// even when the note's size does not change.
+/// A file's content hash: FNV-1a over its bytes. Keys the text in
+/// `.rocky/search-text.json`, so it must stay the same.
 fn content_hash(bytes: &[u8]) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325u64;
     for byte in bytes {

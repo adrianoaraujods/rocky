@@ -31,6 +31,7 @@ import {
   useRef,
   useState,
 } from "react"
+import { flushSync } from "react-dom"
 
 import { isInternetShortcut } from "./internet-shortcut.ts"
 import {
@@ -40,6 +41,7 @@ import {
   treeRows,
   typeAhead,
 } from "./tree-rows.ts"
+import { ROW_REM, useRowWindow } from "./use-row-window.ts"
 import { type TreeDrop, useTreeDrag } from "./use-tree-drag.ts"
 import {
   displayName,
@@ -144,6 +146,12 @@ export function TreeView(props: TreeViewProps) {
 
   const typed = useRef({ text: "", at: 0 })
   function focusRow(id: string) {
+    if (!byId.has(id)) {
+      // Scrolled away, so it is not drawn: the current row always is.
+      const index = rows.findIndex((row) => row.id === id)
+      if (index === -1) return
+      flushSync(() => setCurrentAt({ id, index }))
+    }
     byId.get(id)?.focus()
   }
 
@@ -235,6 +243,27 @@ export function TreeView(props: TreeViewProps) {
         draft.action !== "rename" &&
         row.node.kind === "folder" &&
         draft.folder === row.node.path
+  const list = useRef<HTMLUListElement>(null)
+  const drawn = useRowWindow(list, rows.length)
+  // Rows that stay while they are scrolled away: the tab stop, a row with a
+  // name field, and the one being dragged, whose drag would end with it.
+  const isKept = (row: TreeRow) =>
+    row === current ||
+    (dragging !== undefined && row.node.path === dragging) ||
+    (draft !== undefined &&
+      (draft.action === "rename" ? draft.row === row.id : createsIn(row)))
+  const lines: (TreeRow | { gap: number; before: string })[] = []
+  let gap = 0
+  rows.forEach((row, index) => {
+    if ((index < drawn.from || index >= drawn.to) && !isKept(row)) {
+      gap++
+      return
+    }
+    if (gap > 0) lines.push({ gap, before: row.id })
+    gap = 0
+    lines.push(row)
+  })
+  if (gap > 0) lines.push({ gap, before: "" })
   const createsAtRoot =
     (draft?.action === "note" || draft?.action === "folder") &&
     draft.folder === root
@@ -251,6 +280,7 @@ export function TreeView(props: TreeViewProps) {
       className="group/tree data-drop:bg-primary/5 data-drop:ring-primary/60 relative flex grow flex-col rounded-md pb-10 data-drop:ring-2 data-drop:ring-inset"
     >
       <ul
+        ref={list}
         role="tree"
         aria-label="Files"
         className="flex flex-col"
@@ -272,36 +302,45 @@ export function TreeView(props: TreeViewProps) {
         }}
       >
         {createsAtRoot && draft && <li role="none">{field(draft, 1)}</li>}
-        {rows.map((row) => (
-          <Fragment key={row.id}>
-            {draft?.action === "rename" && draft.row === row.id ? (
-              <li
-                role="treeitem"
-                aria-label={displayName(row.node)}
-                aria-level={row.level}
-                aria-selected={false}
-              >
-                {field(draft, row.level)}
-              </li>
-            ) : (
-              <Row
-                row={row}
-                name={displayName(row.node)}
-                current={row === current}
-                active={isActive(row)}
-                dragged={dragging !== undefined && dragging === row.node.path}
-                drop={dropStateOf(row, drop, root)}
-                noteTypes={props.noteTypes}
-                canRoot={props.onRootChange !== undefined}
-                elements={byId}
-                actions={actions}
-              />
-            )}
-            {draft && createsIn(row) && (
-              <li role="none">{field(draft, row.level + 1)}</li>
-            )}
-          </Fragment>
-        ))}
+        {lines.map((row) =>
+          "gap" in row ? (
+            <li
+              key={`gap before ${row.before}`}
+              role="none"
+              style={{ "--gap": `${row.gap * ROW_REM}rem` } as CSSProperties}
+              className="h-(--gap) shrink-0"
+            />
+          ) : (
+            <Fragment key={row.id}>
+              {draft?.action === "rename" && draft.row === row.id ? (
+                <li
+                  role="treeitem"
+                  aria-label={displayName(row.node)}
+                  aria-level={row.level}
+                  aria-selected={false}
+                >
+                  {field(draft, row.level)}
+                </li>
+              ) : (
+                <Row
+                  row={row}
+                  name={displayName(row.node)}
+                  current={row === current}
+                  active={isActive(row)}
+                  dragged={dragging !== undefined && dragging === row.node.path}
+                  drop={dropStateOf(row, drop, root)}
+                  noteTypes={props.noteTypes}
+                  canRoot={props.onRootChange !== undefined}
+                  elements={byId}
+                  actions={actions}
+                />
+              )}
+              {draft && createsIn(row) && (
+                <li role="none">{field(draft, row.level + 1)}</li>
+              )}
+            </Fragment>
+          ),
+        )}
       </ul>
       {rows.length === 0 && !draft && props.empty}
       {drop && <DropHint drop={drop} />}

@@ -116,7 +116,7 @@ async function openedClient(): Promise<{
   client: ReturnType<typeof createWorkerClient>
   restore: () => void
 }> {
-  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] })
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
   const [app, worker] = portPair()
   serveVault(worker, options)
   const client = createWorkerClient(app)

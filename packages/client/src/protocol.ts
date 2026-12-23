@@ -10,6 +10,7 @@ import type {
   LinkResolution,
   LinkRewrite,
   NoteProperties,
+  NoteSummary,
   PluginFolder,
   Property,
   SearchResult,
@@ -78,6 +79,7 @@ export type Calls = {
   }
   linkTarget: { args: [from: string, path: string]; result: string }
   noteHeadings: { args: [path: string]; result: Heading[] }
+  listNotes: { args: []; result: NoteSummary[] }
   search: { args: [query: string]; result: SearchResult[] }
   pendingText: { args: [documentType: string]; result: string[] }
   setText: { args: [path: string, pages: string[]]; result: undefined }

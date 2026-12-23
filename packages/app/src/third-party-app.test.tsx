@@ -131,6 +131,7 @@ function fakeClient(start: Partial<WorkspaceSettings>) {
     moveTo: unused,
     createChildNote: unused,
     readProperties: unused,
+    listNotes: unused,
     writeProperties: unused,
     trash: unused,
     removeClone: unused,

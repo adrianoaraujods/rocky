@@ -4809,6 +4809,7 @@ dependencies = [
 name = "rocky-core"
 version = "0.0.0"
 dependencies = [
+ "futures-util",
  "glob",
  "pollster",
  "serde",

@@ -134,7 +134,7 @@ const options: ServeOptions = {
 describe("the link-rewrite API over the Worker transport", () => {
   it("brings a rename's rewrites back, and applying them rewrites the link", async () => {
     // The watcher's sweep (issue #60) must not fire during the test.
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] })
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
     const [app, worker] = portPair()
     serveVault(worker, options)
     const client = createWorkerClient(app)
@@ -160,7 +160,7 @@ describe("the link-rewrite API over the Worker transport", () => {
   })
 
   it("brings a move's rewrites back, and applying them rewrites the link", async () => {
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] })
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
     const [app, worker] = portPair()
     serveVault(worker, options)
     const client = createWorkerClient(app)

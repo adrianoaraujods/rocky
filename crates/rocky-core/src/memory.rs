@@ -103,6 +103,7 @@ impl Storage for MemoryStorage {
             .map(|folder| DirEntry {
                 name: folder.name().to_owned(),
                 kind: EntryKind::Folder,
+                version: None,
             });
         let files = inner
             .files
@@ -111,6 +112,7 @@ impl Storage for MemoryStorage {
             .map(|file| DirEntry {
                 name: file.name().to_owned(),
                 kind: EntryKind::File,
+                version: None,
             });
         Ok(folders.chain(files).collect())
     }

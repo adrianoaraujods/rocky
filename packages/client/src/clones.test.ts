@@ -80,7 +80,7 @@ afterEach(() => {
 
 describe("clone removal across transports", () => {
   it("passes the note and exact clone parent over the Worker port", async () => {
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] })
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
     const [app, worker] = portPair()
     serveVault(worker, options)
     const client = createWorkerClient(app)

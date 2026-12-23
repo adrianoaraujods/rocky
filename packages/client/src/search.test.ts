@@ -89,7 +89,7 @@ afterEach(() => {
 
 describe("full-text search across transports", () => {
   it("returns matching notes and context over the Worker port", async () => {
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] })
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
     const [app, worker] = portPair()
     serveVault(worker, options)
     const client = createWorkerClient(app)

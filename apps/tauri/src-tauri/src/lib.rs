@@ -81,6 +81,7 @@ pub fn run() {
             vault::resolve_link,
             vault::link_target,
             vault::note_headings,
+            vault::list_notes,
             vault::search,
             vault::pending_text,
             vault::set_text,

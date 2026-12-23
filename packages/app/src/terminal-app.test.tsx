@@ -91,6 +91,7 @@ function fakeClient(initial: WorkspaceSettings = settings) {
     moveTo: unused,
     createChildNote: unused,
     readProperties: unused,
+    listNotes: unused,
     writeProperties: unused,
     trash: unused,
     removeClone: unused,

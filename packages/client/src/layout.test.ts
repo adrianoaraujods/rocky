@@ -83,7 +83,7 @@ afterEach(() => {
 
 describe("the saved layout across transports", () => {
   it("reads and writes the layout over the Worker port", async () => {
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] })
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
     const [app, worker] = portPair()
     serveVault(worker, options)
     const client = createWorkerClient(app)

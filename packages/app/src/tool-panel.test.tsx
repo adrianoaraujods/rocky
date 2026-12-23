@@ -19,13 +19,14 @@ import { BacklinksPanel } from "./backlinks-panel.tsx"
 import { BookmarksPanel } from "./bookmarks-panel.tsx"
 import { SearchPanel, type SearchPanelProps } from "./search-panel.tsx"
 import { TocPanel } from "./toc-panel.tsx"
-import { noteLabel, ToolPanel, ToolRow } from "./tool-panel.tsx"
+import { noteLabels, ToolPanel, ToolRow } from "./tool-panel.tsx"
 
 afterEach(cleanup)
 
 const clientWith = (calls: Partial<Client>) => calls as Client
 const button = (name: string | RegExp) => screen.getByRole("button", { name })
 const nothing = () => {}
+const files = () => screen.getAllByRole("button", { name: /^N\d/ }).length
 
 const hit = (path: string, ...contexts: string[]): SearchResult => ({
   path,
@@ -84,7 +85,7 @@ describe("a tool's rows", () => {
 
   it("keep a note's extension when two would read the same", () => {
     const paths = ["A/Ideas.typ", "A/Ideas.md", "B/Ideas.typ"]
-    expect(paths.map((path) => noteLabel(path, paths))).toEqual([
+    expect(paths.map(noteLabels(paths))).toEqual([
       "Ideas.typ",
       "Ideas.md",
       "Ideas",
@@ -93,6 +94,21 @@ describe("a tool's rows", () => {
 })
 
 describe("the search tool", () => {
+  it("lists many files a part at a time", async () => {
+    const hits = Array.from({ length: 250 }, (_, n) => hit(`N${n}.typ`, "word"))
+    render(
+      <Search client={clientWith({ search: async () => hits })} query="word" />,
+    )
+    fireEvent.click(
+      await screen.findByRole("button", { name: /150 other files/ }),
+    )
+    expect(files()).toBe(200)
+    fireEvent.click(screen.getByRole("button", { name: /50 other files/ }))
+    expect(files()).toBe(250)
+    expect(screen.queryByRole("button", { name: /other file/ })).toBeNull()
+    expect(screen.getByText("250 lines in 250 files")).toBeTruthy()
+  })
+
   it("marks the match and says how much was found", async () => {
     const client = clientWith({
       search: async () => [

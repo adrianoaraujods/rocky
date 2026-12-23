@@ -57,6 +57,7 @@ function fakeClient(): Client & { exports: number } {
     readLayout: unused,
     writeLayout: unused,
     readProperties: unused,
+    listNotes: unused,
     writeProperties: unused,
     trash: unused,
     removeClone: unused,

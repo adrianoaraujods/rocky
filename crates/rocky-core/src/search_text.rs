@@ -37,18 +37,24 @@ impl SearchText {
             .unwrap_or_default())
     }
 
-    /// Saves the text, or removes the file once nothing is left.
-    pub(crate) async fn save<S: Storage>(&self, storage: &S) -> Result<()> {
+    /// Saves the text, or removes the file once nothing is left. Returns the
+    /// size of what was written.
+    pub(crate) async fn save<S: Storage>(&self, storage: &S) -> Result<usize> {
         let path = VaultPath::new(SEARCH_TEXT_PATH)?;
         if self.types.is_empty() {
             if storage.stat(&path).await?.is_some() {
                 storage.delete(&path).await?;
             }
-            return Ok(());
+            return Ok(0);
         }
-        storage
-            .write(&path, &serde_json::to_vec(self).unwrap_or_default())
-            .await
+        let bytes = serde_json::to_vec(self).unwrap_or_default();
+        storage.write(&path, &bytes).await?;
+        Ok(bytes.len())
+    }
+
+    /// Whether any text is kept for `document_type`.
+    pub(crate) fn has(&self, document_type: &str) -> bool {
+        self.types.contains_key(document_type)
     }
 
     pub(crate) fn pages(&self, document_type: &str, hash: u64) -> Option<&[String]> {

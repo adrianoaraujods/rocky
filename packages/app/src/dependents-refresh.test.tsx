@@ -142,6 +142,7 @@ function fakeClient(): {
     moveTo: unused,
     createChildNote: unused,
     readProperties: unused,
+    listNotes: unused,
     writeProperties: unused,
     trash: unused,
     removeClone: unused,
@@ -285,5 +286,34 @@ describe("refreshing dependents after a save", () => {
     )
     expect(engine.invalidated).toEqual([["/logo.png"]])
     expect(dependentReads).toEqual(["logo.png"])
+  })
+  it("renders the open notes once when a great many files change", async () => {
+    const { client, dependentReads, changed } = fakeClient()
+    const engine = fakeEngine()
+    const user = userEvent.setup()
+    render(
+      <App
+        initialTheme="light"
+        client={client}
+        engine={engine}
+        pickVault={picks()}
+      />,
+    )
+    await user.click(screen.getByRole("button", { name: "Open folder…" }))
+    expect(await screen.findByRole("heading", { name: "Notes" })).toBeTruthy()
+    await user.click(screen.getByRole("button", { name: "Work" }))
+    await waitFor(() =>
+      expect(compileCount(engine, "Work.typ")).toBeGreaterThan(0),
+    )
+    const workBefore = compileCount(engine, "Work.typ")
+
+    const added = Array.from({ length: 1000 }, (_, index) => `${index}.png`)
+    await changed({ added, removed: [], changed: [] })
+
+    await waitFor(() =>
+      expect(compileCount(engine, "Work.typ")).toBe(workBefore + 1),
+    )
+    expect(engine.invalidated).toEqual([added.map((path) => `/${path}`)])
+    expect(dependentReads).toEqual([])
   })
 })

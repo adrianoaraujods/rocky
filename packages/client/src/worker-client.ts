@@ -81,6 +81,7 @@ export function createWorkerClient(port: Port): Client {
     resolveLink: (from, target) => call("resolveLink", from, target),
     linkTarget: (from, path) => call("linkTarget", from, path),
     noteHeadings: (path) => call("noteHeadings", path),
+    listNotes: () => call("listNotes"),
     search: (query) => call("search", query),
     pendingText: (documentType) => call("pendingText", documentType),
     setText: (path, pages) => call("setText", path, pages),

@@ -218,6 +218,13 @@ export interface Client {
   noteHeadings(path: string): Promise<Heading[]>
 
   /**
+   * Every note with its title and aliases, sorted by path. It answers from
+   * the vault index, so it is quick in a vault of any size: use it, not
+   * `readNote` on each note, to list notes.
+   */
+  listNotes(): Promise<NoteSummary[]>
+
+  /**
    * Searches every note's content for `query`, case-insensitively (issue
    * #71). Matching notes are sorted by path and carry each matching line as
    * context. Other files are not searched; an empty query matches nothing.
@@ -395,8 +402,8 @@ export type TreeNode = {
    */
   folderNote?: string
   /**
-   * The other notes with this note's name (ignoring case), so links to that
-   * name are ambiguous; absent when the name is unique.
+   * Other notes with this note's name (ignoring case), at most 10, so links to
+   * that name are ambiguous; absent when the name is unique.
    */
   sameName?: string[]
   /** Folders first, then files, each by name ignoring case. */
@@ -544,6 +551,14 @@ export type LinkResolution =
   | { status: "resolved"; path: string; heading: Heading | null }
   | { status: "missing"; heading: Heading | null }
   | { status: "ambiguous"; candidates: string[]; heading: Heading | null }
+
+/** A note and the names it can be found by. */
+export type NoteSummary = {
+  path: string
+  /** Its `title` property; null when it has none. */
+  title: string | null
+  aliases: string[]
+}
 
 /** A note whose content matches a full-text search (issue #71). */
 export type SearchResult = {

@@ -75,6 +75,37 @@ pub trait Storage {
 pub struct DirEntry {
     pub name: String,
     pub kind: EntryKind,
+    /// Which version of the file this is, when the backend can tell without
+    /// reading it. The index reads a file without one on every sweep.
+    pub version: Option<FileVersion>,
+}
+
+/// What tells one version of a file from the next without reading it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FileVersion {
+    /// Size in bytes.
+    pub size: u64,
+    /// Last modification, in the backend's own unit.
+    pub modified: u64,
+    /// When anything about the file last changed (Unix's `ctime`), which a
+    /// tool that sets the modification time cannot set. 0 when not known.
+    pub changed: u64,
+    /// Whether the file has been left alone for longer than the backend's
+    /// clock takes to tick. Until then, another write could give it the same
+    /// version, so the index goes by the file's content instead.
+    pub settled: bool,
+}
+
+impl FileVersion {
+    /// How long ago, in milliseconds, a file must have changed for its version
+    /// to be settled: the coarsest clock in use is FAT's, of two seconds.
+    pub const SETTLED_AFTER_MS: u64 = 2_500;
+
+    /// Whether the content is the same as far as `other` can tell. Renaming a
+    /// file, for one, changes `changed` and leaves the content alone.
+    pub(crate) fn same_content(&self, other: &Self) -> bool {
+        self.size == other.size && self.modified == other.modified
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

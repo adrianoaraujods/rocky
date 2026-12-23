@@ -15,8 +15,8 @@ use axum::routing::{get, post};
 use axum::{Router, middleware};
 use base64::Engine as _;
 use rocky_core::{
-    ChildNote, FolderStorage, Heading, PluginFolder, ResolvedLink, SearchResult, Settings, Snippet,
-    TrashEntry, TreeNode, Vault, VaultPath,
+    ChildNote, FolderStorage, Heading, NoteSummary, PluginFolder, ResolvedLink, SearchResult,
+    Settings, Snippet, TrashEntry, TreeNode, Vault, VaultPath,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -125,6 +125,7 @@ pub fn router(state: State) -> Router {
         .route("/vault/resolveLink", post(resolve_link))
         .route("/vault/linkTarget", post(link_target))
         .route("/vault/noteHeadings", post(note_headings))
+        .route("/vault/listNotes", post(list_notes))
         .route("/vault/search", post(search))
         .route("/vault/pendingText", post(pending_text))
         .route("/vault/setText", post(set_text))
@@ -414,6 +415,11 @@ async fn clear_text(
     let mut vault = state.vault.lock().await;
     vault.clear_text(&args.document_type).await?;
     Ok(Json(()))
+}
+
+/// Every note with its title and aliases, sorted by path, from the index.
+async fn list_notes(Extract(state): Extract<State>) -> Result<Vec<NoteSummary>> {
+    Ok(Json(state.vault.lock().await.list_notes()))
 }
 
 /// The notes that link to the note at `path`, sorted by path (issue #65).

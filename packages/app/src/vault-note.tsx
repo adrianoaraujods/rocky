@@ -1,5 +1,5 @@
 import type { EditorView } from "@codemirror/view"
-import type { Client, TreeNode } from "@rocky/client"
+import type { Client } from "@rocky/client"
 import type {
   LinkDropHost,
   LinkPickerController,
@@ -83,8 +83,8 @@ export function VaultNote({
     async (target) => {
       const hash = target.indexOf("#")
       if (hash === -1) {
-        const names = new Set<string>()
-        collectNoteNames(await client.tree(), names)
+        const notes = await client.listNotes()
+        const names = new Set(notes.map(({ path }) => noteNameOf(path)))
         return [...names].map((label) => ({ label }))
       }
       // A `#` starts the heading's fragment: resolve the note named before it
@@ -140,12 +140,4 @@ export function VaultNote({
       onView={onView}
     />
   )
-}
-
-/** Gathers every note's name in the vault tree, folder notes included, so the
- * completions inside link destinations can offer them (issue #63). */
-function collectNoteNames(node: TreeNode, names: Set<string>): void {
-  if (node.kind === "note" && node.path) names.add(noteNameOf(node.path))
-  if (node.folderNote) names.add(noteNameOf(node.folderNote))
-  for (const child of node.children) collectNoteNames(child, names)
 }

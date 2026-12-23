@@ -91,6 +91,7 @@ export function createTauriClient(invoke: Invoke = tauriInvoke): Client {
     resolveLink: (from, target) => call("resolve_link", { from, target }),
     linkTarget: (from, path) => call("link_target", { from, path }),
     noteHeadings: (path) => call("note_headings", { path }),
+    listNotes: () => call("list_notes"),
     search: (query) => call("search", { query }),
     pendingText: (documentType) => call("pending_text", { documentType }),
     setText: (path, pages) => call("set_text", { path, pages }),

@@ -8,10 +8,11 @@
 use std::ops::Range;
 
 use typst_syntax::ast::{self, AstNode};
-use typst_syntax::{LinkedNode, Source, SyntaxKind};
+use typst_syntax::{LinkedNode, SyntaxKind};
 
 use crate::VaultPath;
 use crate::headings::Heading;
+use crate::source::walk;
 
 /// How a link is written in a note: a Typst `#link("…")` string, a Markdown
 /// link `[text](…)` or a wikilink `[[…]]` (ADR-0031).
@@ -38,26 +39,18 @@ pub struct Link {
 /// `link` whose destination is a string without a URL scheme, in markup or
 /// in code. Links in comments and raw text are not links.
 pub fn extract_links(text: &str) -> Vec<Link> {
-    // A detached source numbers its spans, so a node can be found by span.
-    let source = Source::detached(text);
     let mut links = Vec::new();
-    let mut stack = vec![LinkedNode::new(source.root())];
-    while let Some(node) = stack.pop() {
-        if node.kind() == SyntaxKind::FuncCall
-            && let Some(link) = link_call(&node)
-        {
-            links.push(link);
+    walk(text, |node| {
+        if node.kind() == SyntaxKind::FuncCall {
+            links.extend(link_call(node));
         }
-        let mut children: Vec<_> = node.children().collect();
-        children.reverse();
-        stack.extend(children);
-    }
+    });
     links
 }
 
 /// The link a call to `link` makes, when its destination is a vault link:
 /// a string without a URL scheme.
-fn link_call(node: &LinkedNode) -> Option<Link> {
+pub(crate) fn link_call(node: &LinkedNode) -> Option<Link> {
     let call = node.cast::<ast::FuncCall>()?;
     let ast::Expr::Ident(callee) = call.callee() else {
         return None;

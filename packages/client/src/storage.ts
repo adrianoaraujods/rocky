@@ -13,13 +13,33 @@ export interface StorageBackend {
   createFolder(path: string): Promise<void>
   /** Removes the file or folder (with its contents); nothing there is fine. */
   delete(path: string): Promise<void>
-  /** What the folder directly contains, or null when there is no folder. */
+  /**
+   * What the folder directly contains, or null when there is no folder. A
+   * file's `version` spares the watcher from reading it on every sweep.
+   */
   list(path: string): Promise<StorageEntry[] | null>
   /** What is at `path`, or null when nothing is. */
   stat(path: string): Promise<StorageStat | null>
 }
 
-export type StorageEntry = { name: string; kind: "file" | "folder" }
+export type StorageEntry = {
+  name: string
+  kind: "file" | "folder"
+  /** Which version of the file this is, when known without reading it. */
+  version?: {
+    size: number
+    /** Milliseconds since the Unix epoch. */
+    modified: number
+    /** Whether it has been left alone long enough for a new write to show. */
+    settled: boolean
+  }
+}
+
+/**
+ * How long ago a file must have changed for its version to be settled, as
+ * `FileVersion::SETTLED_AFTER_MS` in rocky-core.
+ */
+const SETTLED_AFTER_MS = 2500
 
 export type StorageStat = {
   kind: "file" | "folder"
@@ -125,13 +145,18 @@ export function directoryStorage(
     async list(path) {
       const dir = await folder(segments(path))
       if (!dir) return null
-      const entries: StorageEntry[] = []
+      const entries: Promise<StorageEntry>[] = []
       for await (const [name, handle] of dir.entries())
-        entries.push({
-          name,
-          kind: handle.kind === "directory" ? "folder" : "file",
-        })
-      return entries
+        entries.push(
+          handle.kind === "directory"
+            ? Promise.resolve({ name, kind: "folder" })
+            : versionOf(handle as FileSystemFileHandle).then((version) => ({
+                name,
+                kind: "file",
+                ...(version && { version }),
+              })),
+        )
+      return Promise.all(entries)
     },
 
     async stat(path) {
@@ -150,6 +175,22 @@ export function directoryStorage(
       const file = await handle.getFile()
       return { kind: "file", size: file.size, modified: file.lastModified }
     },
+  }
+}
+
+/** The file's version; without one, the vault goes by its content. */
+async function versionOf(
+  handle: FileSystemFileHandle,
+): Promise<StorageEntry["version"]> {
+  try {
+    const { size, lastModified } = await handle.getFile()
+    return {
+      size,
+      modified: lastModified,
+      settled: Date.now() - lastModified > SETTLED_AFTER_MS,
+    }
+  } catch {
+    return undefined
   }
 }
 

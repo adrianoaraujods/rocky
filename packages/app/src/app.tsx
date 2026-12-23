@@ -261,6 +261,8 @@ function typingElsewhere(): boolean {
 
 /** How long a layout change waits for another before it is written. */
 const LAYOUT_SAVE_DELAY_MS = 300
+/** Files changed at once from which every open note renders again. */
+const MANY_CHANGES = 50
 /** How long closing the window waits for pending edits to be written. */
 const LEAVE_TIMEOUT_MS = 3000
 
@@ -338,7 +340,6 @@ export function App({
   // their shortcuts work from the editor as well as from the app chrome.
   const [quickOpen, setQuickOpen] = useState<{
     notes?: QuickOpenNote[]
-    loading?: boolean
   }>()
   const [shortcut, setShortcut] = useState<{
     url: string
@@ -878,17 +879,30 @@ export function App({
     } else views.current.delete(path)
   }, [])
 
-  // A save landed (issue #68, ADR-0024): the engine forgets the note's cached
-  // file, and every open note that uses it re-renders. Failures are logged,
-  // not shown — the save itself already landed.
+  // Files changed (issue #68, ADR-0024): the engine forgets its cached copies,
+  // and every open note that uses one re-renders. Failures are logged, not
+  // shown — a save itself already landed.
   const refreshDependents = useCallback(
-    async (path: string) => {
+    async (paths: readonly string[]) => {
       try {
         const current = clientRef.current
-        if (!engine || !current) return
-        await engine.invalidate(["/" + path])
-        const deps = await current.dependents(path)
-        for (const p of openDependents(deps, views.current.keys())) {
+        if (!engine || !current || paths.length === 0) return
+        await engine.invalidate(paths.map((path) => "/" + path))
+        // After a sync or a checkout, rendering the few open notes again is
+        // quicker than asking about each of thousands of files.
+        const shown = [...views.current.keys()]
+        const stale =
+          paths.length > MANY_CHANGES
+            ? shown
+            : openDependents(
+                (
+                  await Promise.all(
+                    paths.map((path) => current.dependents(path)),
+                  )
+                ).flat(),
+                shown,
+              )
+        for (const p of stale) {
           views.current.get(p)?.dispatch({ effects: recompileEffect.of(null) })
         }
       } catch (cause) {
@@ -908,7 +922,7 @@ export function App({
     (path: string) => {
       dispatch({ type: "reloadPluginFile", path })
       setContentRevision((revision) => revision + 1)
-      return refreshDependents(path)
+      return refreshDependents([path])
     },
     [dispatch, refreshDependents],
   )
@@ -919,7 +933,7 @@ export function App({
     (path: string, text: string, source: boolean) => {
       if (source) dispatch({ type: "updateNoteText", path, text })
       setContentRevision((revision) => revision + 1)
-      return refreshDependents(path)
+      return refreshDependents([path])
     },
     [dispatch, refreshDependents],
   )
@@ -952,9 +966,11 @@ export function App({
       setContentRevision((revision) => revision + 1)
       // A dependency need not be open itself: invalidate it and recompile every
       // open note that uses it. This includes images and other non-note files.
-      for (const path of [...delta.added, ...delta.changed, ...delta.removed]) {
-        void refreshDependents(path)
-      }
+      void refreshDependents([
+        ...delta.added,
+        ...delta.changed,
+        ...delta.removed,
+      ])
       if (
         [...delta.added, ...delta.changed].some((path) =>
           path.toLowerCase().endsWith(".pdf"),
@@ -999,9 +1015,7 @@ export function App({
     setCandidates(undefined)
     setNotice(undefined)
     setQuickOpen({})
-    void loadQuickOpenNotes(client, (notes) =>
-      setQuickOpen((current) => (current ? { notes, loading: true } : current)),
-    ).then(
+    void loadQuickOpenNotes(client).then(
       (notes) => setQuickOpen((current) => (current ? { notes } : current)),
       (cause: unknown) => {
         setQuickOpen(undefined)
@@ -2536,7 +2550,6 @@ export function App({
           {quickOpen && (
             <QuickOpenDialog
               notes={quickOpen.notes}
-              loading={quickOpen.loading}
               onOpenChange={(next) => !next && setQuickOpen(undefined)}
               onPick={(path) => {
                 setQuickOpen(undefined)

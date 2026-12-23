@@ -203,6 +203,34 @@ function drag(name: string) {
   }
 }
 
+describe("A tree of thousands of rows", () => {
+  const many = Array.from(
+    { length: 2000 },
+    (_, index) => `Note ${String(index).padStart(4, "0")}.typ`,
+  )
+
+  it("draws the rows in sight and says how many there are", async () => {
+    await show(memoryVault(many))
+
+    expect(names().length).toBeLessThan(200)
+    expect(item("Note 0000").getAttribute("aria-setsize")).toBe("2000")
+  })
+
+  it("goes to a row that is not drawn, and keeps it as others scroll", async () => {
+    const { user } = await show(memoryVault(many))
+    act(() => item("Note 0000").focus())
+
+    await user.keyboard("{End}")
+    expect(focused()).toBe("Note 1999")
+    await user.keyboard("{ArrowUp}")
+    expect(focused()).toBe("Note 1998")
+    await user.keyboard("{Home}")
+    expect(focused()).toBe("Note 0000")
+    fireEvent.scroll(document)
+    expect(focused()).toBe("Note 0000")
+  })
+})
+
 describe("The file tree's structure", () => {
   it("is a tree with levels, open states and one tab stop", async () => {
     await show(memoryVault(files))

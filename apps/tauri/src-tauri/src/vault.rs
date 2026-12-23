@@ -8,11 +8,11 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rocky_core::{
-    ChildNote, FolderStorage, Heading, NodeKind, PluginFolder, ResolvedLink, SearchResult,
-    Settings, Snippet, TrashEntry, TreeNode, Vault, VaultPath,
+    ChildNote, FolderStorage, Heading, NodeKind, NoteSummary, PluginFolder, ResolvedLink,
+    SearchResult, Settings, Snippet, TrashEntry, TreeNode, Vault, VaultPath, sweep_pause,
 };
 use serde::{Deserialize, Serialize};
 use tauri::Emitter as _;
@@ -39,12 +39,8 @@ impl OpenVault {
     }
 }
 
-/// How often the watcher sweeps the vault's folder for external changes
-/// (issue #60).
-const WATCH_SECS: u64 = 1;
-
-/// Spawns the watcher's sweep for this open: every [`WATCH_SECS`], it
-/// reconciles the index with the folder (`Vault::rescan`) and emits
+/// Spawns the watcher's sweep for this open (issue #60): every second, or
+/// less often when sweeps are slow ([`sweep_pause`]), it reconciles the index with the folder (`Vault::rescan`) and emits
 /// `vault-changed` with what changed outside Rocky, as index deltas —
 /// paths, never file bytes. Every open bumps the generation, so a sweep
 /// for a vault that was replaced or closed stops itself, and tasks never
@@ -52,8 +48,9 @@ const WATCH_SECS: u64 = 1;
 fn spawn_watcher(app: tauri::AppHandle, open: OpenVault) {
     let generation = open.1.fetch_add(1, Ordering::SeqCst) + 1;
     tauri::async_runtime::spawn(async move {
+        let mut pause = sweep_pause(Duration::ZERO);
         loop {
-            tokio::time::sleep(Duration::from_secs(WATCH_SECS)).await;
+            tokio::time::sleep(pause).await;
             if open.1.load(Ordering::SeqCst) != generation {
                 break;
             }
@@ -61,8 +58,11 @@ fn spawn_watcher(app: tauri::AppHandle, open: OpenVault) {
             let Some(vault) = vault.as_mut() else {
                 continue;
             };
+            let started = Instant::now();
+            let swept = vault.rescan().await;
+            pause = sweep_pause(started.elapsed());
             // Busy or a storage hiccup: the next sweep reconciles.
-            if let Ok(Some(delta)) = vault.rescan().await {
+            if let Ok(Some(delta)) = swept {
                 // A window that is gone takes this sweep with it.
                 if app.emit("vault-changed", &delta).is_err() {
                     break;
@@ -426,6 +426,12 @@ pub async fn clear_text(open: tauri::State<'_, OpenVault>, document_type: String
     let mut vault = open.0.lock().await;
     let vault = vault.as_mut().ok_or_else(no_vault)?;
     Ok(vault.clear_text(&document_type).await?)
+}
+
+/// Every note with its title and aliases, sorted by path, from the index.
+#[tauri::command]
+pub async fn list_notes(open: tauri::State<'_, OpenVault>) -> Result<Vec<NoteSummary>> {
+    Ok(opened(&*open.0.lock().await)?.list_notes())
 }
 
 /// The notes that link to the note at `path`, sorted by path (issue #65):

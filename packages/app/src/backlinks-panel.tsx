@@ -11,7 +11,7 @@ import { noteNameOf } from "./layout.ts"
 import {
   FileLabel,
   folderOf,
-  noteLabel,
+  noteLabels,
   ToolError,
   ToolMessage,
   ToolPanel,
@@ -127,6 +127,7 @@ function Notes({
   onOpen: (path: string) => void
 }) {
   const id = useId()
+  const label = noteLabels(paths)
   return (
     <div className="min-w-0">
       <div className="text-muted-foreground flex items-baseline gap-2 px-2 py-1 text-xs">
@@ -144,10 +145,7 @@ function Notes({
           {paths.map((entry) => (
             <li key={entry}>
               <ToolRow title={entry} onClick={() => onOpen(entry)}>
-                <FileLabel
-                  name={noteLabel(entry, paths)}
-                  folder={folderOf(entry)}
-                />
+                <FileLabel name={label(entry)} folder={folderOf(entry)} />
               </ToolRow>
             </li>
           ))}
