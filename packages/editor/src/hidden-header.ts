@@ -9,7 +9,7 @@ import {
   EditorSelection,
   EditorState,
   type Extension,
-  type Transaction,
+  Transaction,
 } from "@codemirror/state"
 import { EditorView } from "@codemirror/view"
 
@@ -63,17 +63,22 @@ export function guardHiddenHeader({
     )
   }
 
-  /** A line pasted above the caret's, which is still the header's own. */
-  function isLineAboveBody(transaction: Transaction): boolean {
-    if (!transaction.isUserEvent("input.paste")) return false
-    const { startState } = transaction
-    if (!endsWithHeader(startState)) return false
-    const line = startState.doc.lineAt(startState.doc.length).from
-    let above = true
+  /**
+   * Text dropped on the header, or a line pasted above the caret's while that
+   * one is still the header's own: it starts the body instead.
+   */
+  function landsInHeader(transaction: Transaction): boolean {
+    if (
+      !transaction.isUserEvent("input.paste") &&
+      !transaction.isUserEvent("input.drop")
+    )
+      return false
+    const start = bodyStart(transaction.startState)
+    let lands = true
     transaction.changes.iterChanges((from, to) => {
-      if (from !== line || to !== line) above = false
+      if (from !== to || from >= start) lands = false
     })
-    return above
+    return lands
   }
 
   /** Backspace at the start of the body, for one, must not join the two. */
@@ -84,7 +89,7 @@ export function guardHiddenHeader({
     // The caret's line is the header's own until the body has one.
     if (transaction.isUserEvent("input.copyline"))
       return !endsWithHeader(startState)
-    if (isLineAboveBody(transaction)) return true
+    if (landsInHeader(transaction)) return true
     let touched = false
     transaction.changes.iterChangedRanges((from) => {
       if (from < start) touched = true
@@ -100,23 +105,25 @@ export function guardHiddenHeader({
     const start = bodyStart(startState)
     if (start === 0 || !isTyped(transaction)) return transaction
     // The first text after a header that ends the file goes on a new line.
+    const lineBreak: ChangeSpec[] = []
     if (endsWithHeader(startState)) {
       const insert = startState.doc.line(1).text.endsWith("\r") ? "\r\n" : "\n"
-      const lineBreak: ChangeSpec = { from: start, insert }
-      if (!isLineAboveBody(transaction))
-        return [{ changes: lineBreak }, transaction]
-      const changes: ChangeSpec[] = [lineBreak]
-      transaction.changes.iterChanges((_from, _to, _start, _end, inserted) => {
-        changes.push({ from: start, insert: inserted })
+      lineBreak.push({ from: start, insert })
+    }
+    if (landsInHeader(transaction)) {
+      const added = [...lineBreak]
+      transaction.changes.iterChanges((_from, _to, _start, _end, insert) => {
+        added.push({ from: start, insert })
       })
-      const added = startState.changes(changes)
+      const changes = startState.changes(added)
       return {
-        changes: added,
-        selection: { anchor: added.newLength },
+        changes,
+        selection: { anchor: changes.mapPos(start, 1) },
         scrollIntoView: true,
-        userEvent: "input.paste",
+        userEvent: transaction.annotation(Transaction.userEvent),
       }
     }
+    if (lineBreak.length > 0) return [{ changes: lineBreak }, transaction]
     // Deleting a line takes the line break before it, which the first line of
     // the body has to leave: it takes the one after it instead.
     if (transaction.isUserEvent("delete.line")) {

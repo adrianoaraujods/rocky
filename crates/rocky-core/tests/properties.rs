@@ -426,6 +426,42 @@ notes: |
         assert_eq!(written, note.replace("title: A", "title: B"));
     }
 
+    /// JavaScript lists an object's number-like keys first, in order.
+    #[test]
+    fn a_nested_mapping_in_another_order_is_not_rewritten() {
+        let note = "---\ntitle: A\nyears:\n  2025: 4 # best\n  2024: 5\n---\n";
+        let written = Properties::from_entries([
+            ("title".into(), text("B")),
+            (
+                "years".into(),
+                Value::Map(vec![
+                    ("2024".into(), Value::Integer(5)),
+                    ("2025".into(), Value::Integer(4)),
+                ]),
+            ),
+        ])
+        .write_as(note, HeaderFormat::Markdown)
+        .unwrap();
+        assert_eq!(written, note.replace("title: A", "title: B"));
+    }
+
+    #[test]
+    fn a_list_with_an_empty_item_can_be_edited() {
+        let yaml = "# mine\ntags:\n-\nx: 1\n";
+        check(
+            yaml,
+            |p| p.set("tags", list(&["a"])),
+            "# mine\ntags:\n- a\nx: 1\n",
+        );
+        check(
+            yaml,
+            |p| {
+                p.remove("tags");
+            },
+            "# mine\nx: 1\n",
+        );
+    }
+
     #[test]
     fn a_header_that_cannot_be_edited_in_place_is_rewritten_or_refused_never_cut() {
         // Nothing but its layout is lost.

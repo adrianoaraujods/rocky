@@ -223,6 +223,22 @@ describe("edits next to the hidden header", () => {
     expect(view.state.selection.main.head).toBe(text().length)
   })
 
+  it("put what is dropped on the header at the start of the body", async () => {
+    for (const [doc, dropped] of [
+      [`${HEADER}Body`, `${HEADER}linkBody`],
+      [HEADER.trimEnd(), `${HEADER}link`],
+    ]) {
+      const view = editor(doc)
+      await settle()
+      view.dispatch({
+        changes: { from: 0, insert: "link" },
+        userEvent: "input.drop",
+      })
+      expect(view.state.doc.toString()).toBe(dropped)
+      expect(view.state.selection.main.head).toBe(HEADER.length + 4)
+    }
+  })
+
   it("never leave the caret in it: undo, and leaving source mode", async () => {
     const view = editor(`${HEADER}Body`, "source")
     await settle()

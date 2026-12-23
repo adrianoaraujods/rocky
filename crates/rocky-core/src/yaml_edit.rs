@@ -49,7 +49,8 @@ pub(crate) fn edit(yaml: &str, old: &Properties, new: &Properties, eol: &str) ->
 }
 
 /// Whether two values are one to the panel, which holds numbers as
-/// JavaScript does: `4.0` is 4, and large numbers are rounded.
+/// JavaScript does: `4.0` is 4, large numbers are rounded, and a
+/// mapping's number-like keys come first.
 fn same(a: &Value, b: &Value) -> bool {
     #[allow(clippy::cast_precision_loss)]
     fn number(value: &Value) -> Option<f64> {
@@ -66,8 +67,7 @@ fn same(a: &Value, b: &Value) -> bool {
         (Value::Map(a), Value::Map(b)) => {
             a.len() == b.len()
                 && a.iter()
-                    .zip(b)
-                    .all(|((a_key, a), (b_key, b))| a_key == b_key && same(a, b))
+                    .all(|(key, a)| b.iter().any(|(name, b)| name == key && same(a, b)))
         }
         _ => a == b || number(a).is_some_and(|a| number(b) == Some(a)),
     }
@@ -185,8 +185,11 @@ impl Layout {
             let after = yaml.get(key.end..)?;
             let colon = yaml.len() - after.trim_start().strip_prefix(':')?.len();
             let mut value = node(yaml, events)?;
-            if value.range.is_empty() {
-                value.range = colon..colon;
+            match value.kind {
+                Kind::Scalar if value.range.is_empty() => value.range = colon..colon,
+                // The parser starts an unindented list after its first dash.
+                Kind::List { flow: false, .. } => value.range.start = colon,
+                _ => {}
             }
             self.entries.push(Entry { line, colon, value });
         }
