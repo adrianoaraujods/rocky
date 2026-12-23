@@ -6,6 +6,13 @@
  * is not listed below, and the plugin says so. Pure, so reading and writing
  * files is tested without a browser.
  */
+import {
+  type CsvFormat,
+  type CsvRows,
+  DEFAULT_CSV_FORMAT,
+  readField,
+  writeField,
+} from "./csv.ts"
 
 export type CellValue = string | number | boolean
 
@@ -27,6 +34,12 @@ export type Cell = {
   /** A formula, with its leading `=`. */
   f?: string
   s?: CellStyle
+  /**
+   * The field as a `.csv` file has it, where writing `v` would not give the
+   * same (`1.50`, `"Tea"`, a row's empty last field). It is written back as it
+   * is for as long as it still stands for `v`.
+   */
+  source?: string
 }
 
 /** A merged range, zero-based and inclusive. */
@@ -74,40 +87,78 @@ export function usedSize(sheet: Sheet): { rows: number; columns: number } {
 
 const NUMBER = /^-?(0|[1-9]\d*)(\.\d+)?$/
 
+/** Digits a number surely keeps; a longer one (an ID) would come back changed. */
+const SAFE_DIGITS = 15
+
 /**
- * A workbook of one sheet from CSV rows. A field that is a plain number
- * becomes a number (`007` and `1,5` stay text), so formulas can use it.
+ * The value of a CSV field. A plain number becomes one, so formulas can use
+ * it; `007`, `1,5`, `1e5` and numbers too long to be exact stay text.
  */
+function valueOfField(field: string): CellValue | undefined {
+  if (field === "") return undefined
+  if (!NUMBER.test(field)) return field
+  const digits = field.replace(/^-?[0.]*|\./g, "").length
+  const number = Number(field)
+  const exact = digits <= SAFE_DIGITS || String(number) === field
+  return exact && !Object.is(number, -0) ? number : field
+}
+
+/** Whether the CSV field `source` still stands for the value `v`. */
+export function isSourceOf(source: string, v: CellValue | undefined): boolean {
+  return (valueOfField(readField(source)) ?? "") === (v ?? "")
+}
+
+/** A workbook of one sheet from CSV rows. */
 export function workbookFromRows(
-  rows: readonly (readonly string[])[],
+  rows: CsvRows,
+  format: Pick<CsvFormat, "separator"> = DEFAULT_CSV_FORMAT,
 ): Workbook {
   const cells: Sheet["cells"] = {}
   rows.forEach((row, rowIndex) => {
-    row.forEach((field, column) => {
-      if (field === "") return
-      const value = NUMBER.test(field) ? Number(field) : field
-      ;(cells[rowIndex] ??= {})[column] = { v: value }
+    row.forEach((source, column) => {
+      const v = valueOfField(readField(source))
+      const keep =
+        writeField(textOf(v), format) !== source ||
+        // An empty field at the end of a row would not be seen to be there.
+        (source === "" && column === row.length - 1)
+      if (v === undefined && !keep) return
+      ;(cells[rowIndex] ??= {})[column] = {
+        ...(v === undefined ? {} : { v }),
+        ...(keep ? { source } : {}),
+      }
     })
   })
   return { sheets: [{ name: "Sheet1", cells, columnWidths: {}, merges: [] }] }
 }
 
-function text(value: CellValue | undefined): string {
+function textOf(value: CellValue | undefined): string {
   if (value === undefined) return ""
   if (typeof value === "boolean") return value ? "TRUE" : "FALSE"
   return String(value)
 }
 
-/** The first sheet as CSV rows: the values, as shown after a formula runs. */
-export function rowsFromWorkbook(workbook: Workbook): string[][] {
+/**
+ * The first sheet as CSV rows: the values, as shown after a formula runs. The
+ * rows of a file whose rows differ in length are only as long as they need to
+ * be; otherwise all are as long as the longest.
+ */
+export function rowsFromWorkbook(
+  workbook: Workbook,
+  format: Pick<CsvFormat, "separator" | "rectangular"> = DEFAULT_CSV_FORMAT,
+): CsvRows {
   const sheet = workbook.sheets[0]
   if (!sheet) return []
   const { rows, columns } = usedSize(sheet)
-  const result: string[][] = []
+  const result: CsvRows = []
   for (let row = 0; row < rows; row++) {
+    const cells = sheet.cells[row] ?? {}
+    const width = format.rectangular
+      ? columns
+      : Math.max(0, ...Object.keys(cells).map((column) => Number(column) + 1))
     const fields: string[] = []
-    for (let column = 0; column < columns; column++) {
-      fields.push(text(sheet.cells[row]?.[column]?.v))
+    for (let column = 0; column < width; column++) {
+      const cell = cells[column]
+      fields.push(cell?.source ?? writeField(textOf(cell?.v), format))
     }
     result.push(fields)
   }

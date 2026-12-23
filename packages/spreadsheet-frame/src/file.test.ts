@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest"
 
 import { type Vault, kindOf, openWorkbook, saveWorkbook } from "./file.ts"
+import { fromUniver, toUniver } from "./univer-data.ts"
+import type { Sheet } from "./workbook.ts"
 
 function fakeVault(files: Record<string, string | Uint8Array>) {
   const written: Record<string, string | Uint8Array> = {}
@@ -25,6 +27,43 @@ function fakeVault(files: Record<string, string | Uint8Array>) {
   }
   return { vault, written }
 }
+
+/** `text` after `edit` in the editor: read, shown in Univer, and saved. */
+async function editCsv(text: string, edit: (cells: Sheet["cells"]) => void) {
+  const { vault, written } = fakeVault({ "a.csv": text })
+  const { workbook, format } = await openWorkbook(vault, "a.csv", "csv")
+  const shown = fromUniver(toUniver(workbook, "a.csv"))
+  edit(shown.sheets[0]?.cells ?? {})
+  const saved = fromUniver(toUniver(shown, "a.csv"))
+  await saveWorkbook(vault, "a.csv", "csv", saved, format)
+  return written["a.csv"]
+}
+
+describe("editing one cell of a .csv", () => {
+  it.each([
+    ["numbers", "id,x\n12345678901234567890,1.50\n007,1e5\n-0,+3\n"],
+    ["quotes", 'id,x\n"Tea","1.50"\n"","say ""hi"""\n5" pipe,"a" b\n'],
+    ["semicolons, CRLF and no final break", "id;x\r\n1,50;a\r\n2,5;b,c"],
+    ["tabs", "id\tx\n1.0\ta;b\n"],
+    ["empty last rows and columns", "id,x,\n1,2,\n,,\n"],
+    ["rows of different lengths", "id\n\na,b,c\n1.50\n2,,\n"],
+  ])("changes nothing else: %s", async (_name, text) => {
+    expect(await editCsv(text, () => {})).toBe(text)
+    const edited = await editCsv(text, (cells) => {
+      cells[0] = { ...cells[0], 0: { ...cells[0]?.[0], v: "edited" } }
+    })
+    expect(edited).toBe(text.replace(/^id/, "edited"))
+  })
+
+  it("writes an edited field anew, and keeps the fields that move", async () => {
+    const saved = await editCsv("a;1.50\n\"b\";2.50\n", (cells) => {
+      cells[2] = cells[1] ?? {}
+      cells[1] = { 0: { v: "new; row" } }
+      cells[0] = { ...cells[0], 1: { ...cells[0]?.[1], v: 3 } }
+    })
+    expect(saved).toBe('a;3\n"new; row";\n"b";2.50\n')
+  })
+})
 
 describe("spreadsheet files", () => {
   it("knows .xlsx and .csv by extension, in any case", () => {

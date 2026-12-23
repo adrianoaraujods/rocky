@@ -12,7 +12,14 @@ import type {
 } from "@univerjs/presets"
 
 import { moveFormula } from "./formula.ts"
-import type { Cell, CellStyle, CellValue, Sheet, Workbook } from "./workbook.ts"
+import {
+  type Cell,
+  type CellStyle,
+  type CellValue,
+  type Sheet,
+  type Workbook,
+  isSourceOf,
+} from "./workbook.ts"
 
 /** `CellValueType`: the kind of a cell's value. */
 const STRING = 1
@@ -50,6 +57,8 @@ function cellToUniver(cell: Cell): ICellData {
   }
   if (cell.f) data.f = cell.f
   if (cell.s) data.s = styleToUniver(cell.s)
+  // Univer moves this along with the cell when rows are added or sorted.
+  if (cell.source !== undefined) data.custom = { source: cell.source }
   return data
 }
 
@@ -203,13 +212,20 @@ function cellFromUniver(
 ): Cell | undefined {
   const value = valueOf(cell)
   const style = styleFromUniver(cell.s, styles)
-  if (value === undefined && !formula && !style) return undefined
+  const written: unknown = cell.custom?.source
+  const source =
+    typeof written === "string" && !formula && isSourceOf(written, value)
+      ? written
+      : undefined
+  if (value === undefined && !formula && !style && source === undefined)
+    return undefined
   return {
     ...(value === undefined ? {} : { v: value }),
     ...(formula
       ? { f: formula.startsWith("=") ? formula : `=${formula}` }
       : {}),
     ...(style ? { s: style } : {}),
+    ...(source === undefined ? {} : { source }),
   }
 }
 
