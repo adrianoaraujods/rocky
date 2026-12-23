@@ -180,3 +180,32 @@ test("a callout's title shows its markup, and boxes nest", async ({ page }) => {
     "true",
   )
 })
+
+test("the cursor stays out of a folded callout with Windows line breaks", async ({
+  page,
+}) => {
+  const source = "Top\r\n\r\n> [!tip]- Shut\r\n> body\r\n\r\nEnd\r\n"
+  const editor = await openNote(page, source)
+  const callout = editor.locator('[data-callout="tip"]')
+  const box = await callout.locator(".cm-line").boundingBox()
+  if (!box) throw new Error("The callout is not shown")
+
+  // A click beside the title is on the title, and so is the End key.
+  await page.mouse.click(box.x + box.width - 20, box.y + box.height / 2)
+  await expect(callout).toContainText("[!tip]- Shut")
+  await page.keyboard.type("1")
+  await page.keyboard.press("End")
+  await page.keyboard.type("2")
+  await expect(editor.getByText("body")).toHaveCount(0)
+  // Right goes on after the callout, and left comes back.
+  await page.keyboard.press("ArrowRight")
+  await page.keyboard.press("ArrowLeft")
+  await page.keyboard.type("3")
+  await expect(editor.getByText("body")).toHaveCount(0)
+  const typed = source.replace("Shut", "Shut123")
+  await expect.poll(() => readBrowserVault(page, "Home.md")).toBe(typed)
+
+  // Enter starts a line of the body, which shows it.
+  await page.keyboard.press("Enter")
+  await expect(editor.getByText("body")).toBeVisible()
+})
