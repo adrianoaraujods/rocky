@@ -9,6 +9,8 @@ use crate::dependencies::resolve_dependency;
 use crate::headings::Heading;
 use crate::links::Link;
 use crate::markdown::{extract_markdown_headings, extract_markdown_links};
+use crate::properties::header_span;
+use crate::property_links::parent_links;
 use crate::source::read_source;
 use crate::storage::FileVersion;
 use crate::tree::NodeKind;
@@ -22,10 +24,10 @@ pub(crate) struct NoteIndex {
     pub title: Option<String>,
     /// The `aliases` property: names links resolve to besides the note name.
     pub aliases: Vec<String>,
-    /// The raw `parents` targets. They resolve against the current index
+    /// The `parents` targets. They resolve against the current index
     /// whenever the tree is built, so moves and newly-created parents cannot
     /// leave a resolved clone edge stale (issue #69).
-    pub parents: Vec<String>,
+    pub parents: Vec<Link>,
     /// What a link's `#heading` fragment is matched against (issue #63).
     pub headings: Vec<Heading>,
     /// The files its `#import`, `#include` and `image()` calls point at,
@@ -72,12 +74,20 @@ impl NoteIndex {
         Self {
             title: properties.title().map(str::to_owned),
             aliases: owned(properties.aliases()),
-            parents: owned(properties.parents()),
+            parents: header_span(text, format)
+                .map(|span| parent_links(text, span.yaml, properties))
+                .unwrap_or_default(),
             headings,
             dependencies,
             links,
             text: Some(text.into()),
         }
+    }
+
+    /// Everything in it that follows a rename or move: its links and its
+    /// `parents`.
+    pub fn targets(&self) -> impl Iterator<Item = &Link> {
+        self.links.iter().chain(&self.parents)
     }
 
     /// The bytes of text it holds.

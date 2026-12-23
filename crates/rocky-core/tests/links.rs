@@ -409,8 +409,35 @@ async_test! {
         // A file is linked by its own name.
         assert_eq!(
             vault.link_target(&path("Home.typ"), &path("docs/report.pdf")),
-            "docs/report.pdf"
+            "report.pdf"
         );
+        // So is a note in a folder.
+        assert_eq!(
+            vault.link_target(&path("Home.typ"), &path("Work/Plans.typ")),
+            "Plans"
+        );
+    }
+
+    async fn a_new_link_to_a_nested_note_is_its_name_in_every_syntax() {
+        let files = [
+            ("Home.md", ""),
+            ("Home.typ", ""),
+            ("Work/Deep/Plan.md", ""),
+            ("Work/Deep/Paper.typ", ""),
+            ("Work/a:b.md", ""),
+        ];
+        for (style, plan, paper) in [("wikilink", "Plan", "Paper.typ"), ("markdown", "Plan.md", "Paper.typ")] {
+            let settings = format!(r#"{{ "enabledPlugins": ["markdown"], "markdown.links": "{style}" }}"#);
+            let settings = [(".rocky/settings.json", settings.as_str())];
+            let vault = Vault::open(storage(&[&files[..], &settings].concat())).await.unwrap();
+            let target = |from: &str, to: &str| vault.link_target(&path(from), &path(to));
+            assert_eq!(target("Home.md", "Work/Deep/Plan.md"), plan);
+            assert_eq!(target("Home.md", "Work/Deep/Paper.typ"), paper);
+            assert_eq!(target("Home.typ", "Work/Deep/Plan.md"), "Plan");
+            assert_eq!(target("Home.typ", "Work/Deep/Paper.typ"), "Paper");
+            // `a:b` alone reads as a link out of the vault.
+            assert_eq!(target("Home.typ", "Work/a:b.md"), "Work/a:b");
+        }
     }
 
     async fn a_new_link_is_never_ambiguous() {
@@ -423,7 +450,7 @@ async_test! {
         .await;
 
         let target = |to: &str| vault.link_target(&path("Home.typ"), &path(to));
-        assert_eq!(target("Work/Plans.typ"), "Work/Plans");
+        assert_eq!(target("Work/Plans.typ"), "Plans");
         assert_eq!(target("Hints.typ"), "Hints");
         assert_eq!(target("Work/Ideas.typ"), "Work/Ideas");
         // No end of the path is unique: it is named from the vault root.
