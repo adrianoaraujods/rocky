@@ -216,11 +216,11 @@ for (const [name, extension, head, eols] of [
   ["Typst", "typ", "/*---\nstatus: draft\n---*/", ["\n"]],
 ] as const) {
   for (const eol of eols) {
+    const lines = (text: string) => text.replaceAll("\n", eol)
     test(`${name}: empty first lines are deleted and a whole line is pasted beside the header (${JSON.stringify(eol)})`, async ({
       page,
     }) => {
       const path = `Home.${extension}`
-      const lines = (text: string) => text.replaceAll("\n", eol)
       await page.goto("/")
       await seedBrowserVault(page, {
         ".rocky/settings.json": ON,
