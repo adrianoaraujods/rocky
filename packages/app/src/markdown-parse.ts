@@ -8,14 +8,28 @@ import remarkGfm from "remark-gfm"
 import remarkMath from "remark-math"
 import { remarkObsidianMd } from "remark-obsidian-md/syntax"
 import remarkParse from "remark-parse"
-import { unified } from "unified"
+import { type Processor, unified } from "unified"
+
+import { longHighlights, placeInHighlight } from "./markdown-highlights.ts"
+
+function useLongHighlights(this: Processor) {
+  const data = this.data() as { micromarkExtensions?: unknown[] }
+  data.micromarkExtensions = [
+    ...(data.micromarkExtensions ?? []),
+    longHighlights,
+  ]
+}
 
 const processor = unified()
   .use(remarkParse)
   .use(remarkGfm)
   .use(remarkMath)
   .use(remarkObsidianMd)
+  .use(useLongHighlights)
   .freeze()
+
+/** Everything a backslash takes the meaning from. */
+const ESCAPE = /\\[!-/:-@[-`{-~]/g
 
 type Table = Extract<Construct["node"], { type: "table" }>
 type TableRow = Table["children"][number]
@@ -96,6 +110,58 @@ function withBlockComments(text: string, constructs: Construct[]): Construct[] {
   ]
 }
 
+export type Footnote = {
+  /** Its place among the note's footnotes, by where each is first named. */
+  number: number
+  /** What it says, as Markdown; none when nothing defines it. */
+  source: string | undefined
+}
+
+const footnotes = new WeakMap<Construct["node"], Footnote>()
+
+/** The footnote a construct of a parsed note names or defines. */
+export function footnoteOf(node: Construct["node"]): Footnote | undefined {
+  return footnotes.get(node)
+}
+
+function numberFootnotes(text: string, constructs: readonly Construct[]) {
+  const definitions = new Map<string, string>()
+  for (const { node, from, to } of constructs)
+    if (
+      node.type === "footnoteDefinition" &&
+      !definitions.has(node.identifier)
+    ) {
+      const source = text.slice(from, to).replace(/^\[\^[^\]]*\]:[ \t]*/, "")
+      // The lines after the first are indented to be part of it.
+      definitions.set(
+        node.identifier,
+        source.replace(/(\r?\n)(?: {4}|\t)/g, "$1"),
+      )
+    }
+  let count = 0
+  const named = new Map<string, Footnote>()
+  for (const { node } of constructs) {
+    if (node.type === "obsidianFootnote")
+      footnotes.set(node, { number: ++count, source: node.value })
+    else if (node.type === "footnoteReference") {
+      const known = named.get(node.identifier) ?? {
+        number: ++count,
+        source: definitions.get(node.identifier),
+      }
+      named.set(node.identifier, known)
+      footnotes.set(node, known)
+    }
+  }
+  for (const { node } of constructs) {
+    const known =
+      node.type === "footnoteDefinition" && named.get(node.identifier)
+    if (known) footnotes.set(node, known)
+  }
+}
+
+type Place = ReturnType<typeof placeInHighlight>
+const asWritten: Place = ({ offset = 0 }) => offset
+
 /**
  * Every construct of a note, in the order they start. `codemirror-obsidian-md`
  * 0.3.0 has the same pipeline, but drops tables, code, maths and footnotes.
@@ -103,27 +169,38 @@ function withBlockComments(text: string, constructs: Construct[]): Construct[] {
 function parseConstructs(text: string): Construct[] {
   // Frontmatter would read as a rule and a heading.
   const offset = frontmatterLength(text)
+  const body = text.slice(offset)
   const constructs: Construct[] = []
-  const walk = (node: Construct["node"]) => {
-    const from = node.position?.start.offset
-    const to = node.position?.end.offset
-    if (from !== undefined && to !== undefined)
-      constructs.push({
-        type: node.type,
-        from: from + offset,
-        to: to + offset,
-        node,
-      })
+  const walk = (node: Construct["node"], place: Place) => {
+    if (node.position) {
+      const from = place(node.position.start) + offset
+      const to = place(node.position.end) + offset
+      constructs.push({ type: node.type, from, to, node })
+      if (node.type === "text")
+        for (const { index } of text.slice(from, to).matchAll(ESCAPE))
+          constructs.push({
+            type: "escape",
+            from: from + index,
+            to: from + index + 2,
+            node,
+          })
+    }
     // A table draws its own cells.
     if (node.type === "table" || !("children" in node)) return
-    for (const child of node.children ?? []) walk(child)
+    const inside =
+      node.type === "obsidianHighlight" && node.value?.includes("\n")
+        ? placeInHighlight(body, node)
+        : place
+    for (const child of node.children ?? []) walk(child, inside)
   }
   try {
-    for (const node of processor.parse(text.slice(offset)).children) walk(node)
+    for (const node of processor.parse(body).children) walk(node, asWritten)
   } catch {
     return []
   }
-  return resolveReferences(withBlockComments(text, constructs))
+  const all = resolveReferences(withBlockComments(text, constructs))
+  numberFootnotes(text, all)
+  return all
 }
 
 export const parseMarkdownPreview: NoteParser = blockIdParser(parseConstructs)
