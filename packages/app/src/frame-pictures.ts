@@ -28,36 +28,55 @@ export function framePictures(
   pageFiles: () => Promise<FramePageFiles>,
 ): (text: string) => Promise<FramePicture> {
   const kept = new Map<string, Promise<FramePicture>>()
-  const requests = new Map<string, Request>()
+  // One is drawn at a time, so that a slow one is known, and fails alone.
+  const queue: Request[] = []
+  let drawing: { id: string; request: Request } | undefined
   let next = 0
   let frame: HTMLIFrameElement | undefined
   let serving = false
   let timer: ReturnType<typeof setTimeout> | undefined
 
-  const send = (requestId: string, { text }: Request) =>
-    frame?.contentWindow?.postMessage(
-      { rocky: FRAME_PROTOCOL, event: "picture.export", requestId, text },
-      "*",
-    )
-
-  const close = (cause?: unknown) => {
+  const close = () => {
     clearTimeout(timer)
     window.removeEventListener("message", onMessage)
     frame?.remove()
     frame = undefined
     serving = false
-    for (const { reject } of requests.values())
-      reject(
-        cause instanceof Error
-          ? cause
-          : new Error("The page that draws it did not answer."),
-      )
-    requests.clear()
   }
 
-  const wait = () => {
+  const giveUp = (cause: Error) => {
+    const failed = drawing?.request ?? queue.shift()
+    drawing = undefined
+    close()
+    failed?.reject(cause)
+    draw()
+  }
+
+  /** Has the next one drawn, in a page that is opened when there is none. */
+  function draw() {
+    if (drawing) return
     clearTimeout(timer)
-    timer = setTimeout(close, requests.size > 0 ? TIMEOUT_MS : IDLE_MS)
+    if (queue.length === 0) {
+      timer = setTimeout(close, IDLE_MS)
+      return
+    }
+    timer = setTimeout(
+      () => giveUp(new Error("The page that draws it did not answer.")),
+      TIMEOUT_MS,
+    )
+    if (!frame) void open().catch(giveUp)
+    const request = serving ? queue.shift() : undefined
+    if (!request) return
+    drawing = { id: String(++next), request }
+    frame?.contentWindow?.postMessage(
+      {
+        rocky: FRAME_PROTOCOL,
+        event: "picture.export",
+        requestId: drawing.id,
+        text: request.text,
+      },
+      "*",
+    )
   }
 
   function onMessage({ source, data }: MessageEvent) {
@@ -75,16 +94,18 @@ export function framePictures(
       )
     else if (data.event === "picture.exports") {
       serving = true
-      for (const [id, request] of requests) send(id, request)
-    } else if (data.event === "picture.exported") {
-      const request = requests.get(data.requestId)
-      if (!request) return
-      requests.delete(data.requestId)
+      draw()
+    } else if (
+      data.event === "picture.exported" &&
+      drawing?.id === data.requestId
+    ) {
+      const request = drawing?.request
+      drawing = undefined
       const { light, dark, error } = data
       if (typeof light === "string" && typeof dark === "string")
-        request.resolve({ light, dark })
-      else request.reject(new Error(String(error)))
-      wait()
+        request?.resolve({ light, dark })
+      else request?.reject(new Error(String(error)))
+      draw()
     }
   }
 
@@ -113,12 +134,8 @@ export function framePictures(
     const known = kept.get(text)
     if (known) return known
     const picture = new Promise<FramePicture>((resolve, reject) => {
-      const id = String(++next)
-      const request = { text, resolve, reject }
-      requests.set(id, request)
-      if (serving) send(id, request)
-      else if (!frame) open().catch(close)
-      wait()
+      queue.push({ text, resolve, reject })
+      draw()
     })
     kept.set(text, picture)
     // A failure may pass.

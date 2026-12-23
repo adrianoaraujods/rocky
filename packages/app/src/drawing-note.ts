@@ -10,7 +10,7 @@ import { imageMimeType } from "./image-tab.tsx"
 
 /** Whether a note is a drawing of Obsidian's Excalidraw plugin. */
 export function isDrawingNote(text: string): boolean {
-  return /^---\r?\n(?:(?!---).*\r?\n)*?excalidraw-plugin:/.test(text)
+  return /^\uFEFF?---\r?\n(?:(?!---).*\r?\n)*?excalidraw-plugin:/.test(text)
 }
 
 type SceneElement = { fileId?: string | null; width?: number; height?: number }
@@ -23,7 +23,7 @@ type Scene = {
 /** The drawing in a note; throws when it has none that can be read. */
 function readScene(text: string): Scene {
   const block =
-    /^## Drawing\r?\n(?:.*\r?\n)*?```(compressed-json|json)\r?\n([\s\S]*?)\r?\n```/m.exec(
+    /^##? Drawing\r?\n(?:.*\r?\n)*?```(compressed-json|json)\r?\n([\s\S]*?)\r?\n```/m.exec(
       text,
     )
   let scene: unknown
@@ -49,7 +49,7 @@ function readScene(text: string): Scene {
 /** What the images of a drawing show, by their id in it. */
 function embeddedFiles(text: string): Map<string, string> {
   const section =
-    /^## Embedded Files\r?\n([\s\S]*?)(?=^%%|^#{1,2} |(?![\s\S]))/m.exec(text)
+    /^##? Embedded files\r?\n([\s\S]*?)(?=^%%|^#{1,2} |(?![\s\S]))/im.exec(text)
   const found = new Map<string, string>()
   // A formula goes on until the next id.
   for (const [, id = "", source = ""] of (section?.[1] ?? "").matchAll(
@@ -128,7 +128,8 @@ export async function drawingFile(
       const target = await client.resolveLink(path, link).catch(() => null)
       if (target?.status !== "resolved") return
       const type = imageMimeType(target.path)
-      const bytes = type && (await client.readFile(target.path))
+      const bytes =
+        type && (await client.readFile(target.path).catch(() => null))
       if (bytes) add(id, `data:${type};base64,${base64(bytes)}`)
     }),
   )

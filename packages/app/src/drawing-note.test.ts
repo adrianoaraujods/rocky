@@ -95,6 +95,20 @@ describe("the notes of Obsidian's Excalidraw plugin", () => {
     },
   )
 
+  it("may have the headings of older versions, and an image that fails", async () => {
+    const old = note(["```json", JSON.stringify(scene), "```"].join("\n"))
+      .replace("## Drawing", "# Drawing")
+      .replace("## Embedded Files", "# Embedded files")
+    const readFile = vi
+      .fn<Client["readFile"]>()
+      .mockRejectedValue(new Error("no"))
+    const file = JSON.parse(
+      await drawingFile(old, "D.md", { ...client, readFile }, document),
+    )
+    expect(Object.keys(file.files)).toEqual([FORMULA])
+    expect(isDrawingNote(`\uFEFF${old}`)).toBe(true)
+  })
+
   it("say so when the drawing cannot be read", async () => {
     const read = vi.fn<Client["readFile"]>()
     for (const block of [

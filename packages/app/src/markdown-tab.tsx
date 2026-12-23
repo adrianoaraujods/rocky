@@ -83,8 +83,11 @@ export type MarkdownTabProps = {
   doubleBracket?: boolean
   /** Shows the notes that are drawings, and draws them in other notes. */
   drawings?: Drawings
-  /** Reports the editor's view as it takes focus, and `null` as it goes. */
-  onView?: (view: EditorView | null, path: string) => void
+  /**
+   * Reports the editor's view as it takes focus, and `null` as it goes, or is
+   * `covered` by a drawing.
+   */
+  onView?: (view: EditorView | null, path: string, covered?: boolean) => void
 }
 
 /**
@@ -197,6 +200,18 @@ export function MarkdownTab({
     [client, file.path, buildPreview],
   )
 
+  // The drawings in the note follow the plugin that shows them.
+  const drawn = drawings !== undefined
+  const drawnBefore = useRef(drawn)
+  useEffect(() => {
+    if (drawnBefore.current === drawn) return
+    drawnBefore.current = drawn
+    const editor = view.current
+    if (!editor || sourceRef.current) return
+    editor.dispatch({ effects: preview.current.reconfigure(buildPreview()) })
+    reparse(editor)
+  }, [drawn, buildPreview])
+
   const [read, setRead] = useState<NoteProperties>()
   // Frontmatter of only comments is left to the text: the panel shows none.
   const [readable, setReadable] = useState(false)
@@ -276,7 +291,7 @@ export function MarkdownTab({
   // Commands write in the text only while it shows.
   const hidden = covered !== undefined
   useEffect(() => {
-    if (hidden) onViewRef.current?.(null, file.path)
+    if (hidden) onViewRef.current?.(null, file.path, true)
     else if (view.current) onViewRef.current?.(view.current, file.path)
   }, [hidden, file.path])
 

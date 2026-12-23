@@ -285,7 +285,15 @@ test("a drawing Obsidian keeps in a note is shown, there and where it is embedde
   await page.keyboard.press("Control+a")
   await page.keyboard.press("Delete")
 
+  // A command for the text does nothing, now or once the text shows.
+  await page.getByRole("tab", { name: "Sketch.md" }).click()
+  await page.keyboard.press("Control+p")
+  await page.getByRole("button", { name: /Insert link/ }).click()
+
   await page.getByRole("button", { name: "Source", exact: true }).click()
+  await expect(
+    page.getByRole("dialog", { name: "Link to a file" }),
+  ).toHaveCount(0)
   await expect(page.locator(".cm-content:visible")).toContainText(
     "excalidraw-plugin: parsed",
   )

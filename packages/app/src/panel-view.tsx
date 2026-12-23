@@ -130,7 +130,7 @@ export type PanelViewProps = {
   /** Shows the Markdown notes that are drawings. */
   drawings?: Drawings
   /** Reports the note's editor view and its path as it opens and closes. */
-  onView?: (view: EditorView | null, path: string) => void
+  onView?: (view: EditorView | null, path: string, covered?: boolean) => void
   /** Called with the note's path after a save landed (issue #68). */
   onSaved?: (path: string) => void
   /**

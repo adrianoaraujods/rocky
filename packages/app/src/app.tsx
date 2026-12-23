@@ -925,6 +925,9 @@ export function App({
     path: string
     act: (view: EditorView) => void
   }>(undefined)
+  // Notes whose editor is there but out of sight, behind their drawing: what
+  // is asked of them is not kept for when it shows.
+  const coveredNotes = useRef(new Set<string>())
   const focusedTabId = focusedTab?.id
   useEffect(
     () => () => {
@@ -941,7 +944,9 @@ export function App({
     }, JUMP_AGAIN_MS)
   }, [])
   const reportView = useCallback(
-    (view: EditorView | null, path: string) => {
+    (view: EditorView | null, path: string, covered = false) => {
+      if (covered) coveredNotes.current.add(path)
+      else coveredNotes.current.delete(path)
       if (view) {
         views.current.set(path, view)
         const pending = pendingJump.current
@@ -1098,7 +1103,7 @@ export function App({
   function withFocusedView(act: (view: EditorView) => void) {
     const view = focusedView()
     if (view) act(view)
-    else if (showsNote)
+    else if (showsNote && !coveredNotes.current.has(focusedPath))
       awaitingEditor.current = {
         tabId: focusedTabId,
         path: focusedPath || SAMPLE_PATH,
