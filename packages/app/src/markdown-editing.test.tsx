@@ -124,6 +124,68 @@ describe.each([
     note.type("out")
     expect(note.text()).toBe(lines(after))
   })
+
+  // Text right under a quote's own is still in the quote, so a blank line goes
+  // between them.
+  it.each([
+    ["a quote", "> one\n> |", "> one\n\nout"],
+    ["a quote without the space", ">one\n>|", ">one\n\nout"],
+    ["a quote with text after", "> one\n> |\n\nend", "> one\n\nout\n\nend"],
+    ["the middle of a quote", "> one\n> |\n> two", "> one\n\nout\n> two"],
+    ["the only line of a quote", "> |", "out"],
+    [
+      "a callout",
+      "> [!note] Title\n> one\n> |",
+      "> [!note] Title\n> one\n\nout",
+    ],
+    ["a callout's title", "> [!note]+ Title\n> |", "> [!note]+ Title\n\nout"],
+    ["a quote with a blank line", "> one\n>\n> |", "> one\n\nout"],
+    [
+      "a nested quote, one level",
+      "> one\n> > two\n> > |",
+      "> one\n> > two\n>\n> out",
+    ],
+    ["a nested quote without spaces", ">> two\n>> |", ">> two\n>\n>out"],
+    [
+      "a nested callout, one level",
+      "> [!note] A\n> > [!tip] B\n> > |",
+      "> [!note] A\n> > [!tip] B\n>\n> out",
+    ],
+    ["a quote in a list", "- > one\n  > |", "- > one\n\n  out"],
+    ["a quote that starts an item", "- one\n- > |", "- one\n- out"],
+    ["a quote under a list of its own", "> - one\n>\n> |", "> - one\n\nout"],
+  ])(
+    "leaves the quote from an empty line: %s",
+    async (_what, before, after) => {
+      const note = await openNote(lines(before))
+      note.enter()
+      note.type("out")
+      expect(note.text()).toBe(lines(after))
+    },
+  )
+
+  it("leaves a list, then its quote, one level at a time", async () => {
+    const note = await openNote(lines("> > - one\n> > - |"))
+    for (const after of [
+      "> > - one\n> > ",
+      "> > - one\n>\n> ",
+      "> > - one\n\n",
+    ]) {
+      note.enter()
+      expect(note.text()).toBe(lines(after))
+    }
+  })
+
+  it.each([
+    ["with text", "> one|", "> one\n> x"],
+    ["in code", "> ```\n> |\n> ```", "> ```\n> \nx\n> ```"],
+    ["before its mark", "> one\n|> ", "> one\n\nx> "],
+  ])("does not leave a quote from a line %s", async (_what, before, after) => {
+    const note = await openNote(lines(before))
+    note.enter()
+    note.type("x")
+    expect(note.text()).toBe(lines(after))
+  })
 })
 
 it("pasted text gets the note's line endings", async () => {
