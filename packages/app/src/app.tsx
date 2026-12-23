@@ -104,6 +104,7 @@ import { BUILT_IN_FRAME_PAGES, type FramePages } from "./built-in-frames.ts"
 import { PluginFrame } from "./plugin-frame.tsx"
 import { buildRegistry, sidebarCommandEdges } from "./registry.ts"
 import { SearchPanel } from "./search-panel.tsx"
+import { holdInView } from "./scroll-anchor.ts"
 import { type MatchPlace, matchIn } from "./search-results.ts"
 import {
   loadQuickOpenNotes,
@@ -237,8 +238,13 @@ function withoutTrashed(
   return { notes, at: notes.length ? Math.max(at, 0) : -1 }
 }
 
-/** Goes to a place in the note an editor holds. */
-type Jump = (view: EditorView) => void
+/** A place to go to in the note at `path`, once an editor holds it. */
+type Jump = {
+  path: string
+  visit: (view: EditorView) => void
+  /** The editor it went to already; one that replaces it goes there too. */
+  view?: EditorView
+}
 
 /** Puts the editor's cursor at a heading and scrolls it into view. */
 function scrollToHeading(view: EditorView, offset: number) {
@@ -255,11 +261,10 @@ function scrollToHeading(view: EditorView, offset: number) {
 /** Selects a search match and scrolls it into view. */
 function showMatch(view: EditorView, place: MatchPlace) {
   const { from, to } = matchIn(view.state.doc, place)
-  view.dispatch({
-    selection: { anchor: from, head: to },
-    effects: EditorView.scrollIntoView(from, { y: "center" }),
-  })
+  view.dispatch({ selection: { anchor: from, head: to } })
   view.focus()
+  // The selection a hidden properties header refused is at the text's start.
+  holdInView(view, view.state.selection.main.from)
 }
 
 /**
@@ -274,6 +279,10 @@ function typingElsewhere(): boolean {
   )
 }
 
+/** How long a jump waits for its note's editor to open. */
+const JUMP_WAIT_MS = 10_000
+/** How long a jump that was made waits for a newer editor to replace it. */
+const JUMP_AGAIN_MS = 1000
 /** How long a layout change waits for another before it is written. */
 const LAYOUT_SAVE_DELAY_MS = 300
 /** Files changed at once from which every open note renders again. */
@@ -877,9 +886,7 @@ export function App({
   // A heading link or a search result can open a note whose editor has not
   // mounted yet. Keep where to go in it until that editor reports its view
   // (issue #63).
-  const pendingJump = useRef<{ path: string; jump: Jump } | undefined>(
-    undefined,
-  )
+  const pendingJump = useRef<Jump>(undefined)
   // A note just made in the file tree, whose editor takes the focus once it
   // is there.
   const createdNote = useRef<string>(undefined)
@@ -887,9 +894,10 @@ export function App({
     if (view) {
       views.current.set(path, view)
       const pending = pendingJump.current
-      if (pending?.path === path) {
-        pendingJump.current = undefined
-        pending.jump(view)
+      // Markdown notes report the same view again with every edit.
+      if (pending?.path === path && pending.view !== view) {
+        pending.view = view
+        pending.visit(view)
       }
       if (createdNote.current === path) {
         createdNote.current = undefined
@@ -1458,22 +1466,34 @@ export function App({
   }
 
   /** Opens the note at `path` and goes to a place in it, when given one. */
-  async function openAt(path: string, jump?: Jump | null, beside = false) {
-    const pending = jump ? { path, jump } : undefined
-    pendingJump.current = pending
+  async function openAt(
+    path: string,
+    visit?: Jump["visit"] | null,
+    beside = false,
+  ) {
+    // Nothing opens while an edit cannot be saved, so nothing may wait for it.
+    if (!(await settleSaves())) return
+    const jump: Jump | undefined = visit ? { path, visit } : undefined
+    pendingJump.current = jump
+    const drop = () => {
+      if (pendingJump.current === jump) pendingJump.current = undefined
+    }
     try {
       await openPath(path, beside)
     } catch (cause) {
-      pendingJump.current = undefined
+      drop()
       throw cause
     }
+    if (!jump || pendingJump.current !== jump) return
     // An already-open editor does not report its view again, so jump now; a
-    // newly opened one jumps in `reportView` once it has mounted.
+    // newly opened one jumps in `reportView` once it has mounted. So does one
+    // about to replace the open one, as the note is read again.
     const view = views.current.get(path)
-    if (view && pending && pendingJump.current === pending) {
-      pendingJump.current = undefined
-      pending.jump(view)
+    if (view && jump.view !== view) {
+      jump.view = view
+      jump.visit(view)
     }
+    setTimeout(drop, jump.view ? JUMP_AGAIN_MS : JUMP_WAIT_MS)
   }
 
   /**
@@ -1946,7 +1966,10 @@ export function App({
             revision={contentRevision}
             currentPath={focusedPath}
             onOpen={(path, place) =>
-              void openAt(path, place && ((view) => showMatch(view, place)))
+              void openAt(
+                path,
+                place && ((view) => showMatch(view, place)),
+              ).catch((cause: unknown) => setNotice(String(cause)))
             }
           />
         )

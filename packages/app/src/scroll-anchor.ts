@@ -1,4 +1,4 @@
-import type { EditorView } from "@codemirror/view"
+import { EditorView } from "@codemirror/view"
 
 /** The place in the text at the top of what a scroller shows. */
 export type ScrollAnchor = { pos: number }
@@ -50,6 +50,11 @@ export function holdScrollAnchor(
   scroller: HTMLElement,
   anchor: ScrollAnchor,
 ): () => void {
+  return hold(scroller, () => restore(view, scroller, anchor))
+}
+
+/** Runs `keep` each frame for a moment, or until the user does anything. */
+function hold(scroller: HTMLElement, keep: () => void): () => void {
   const end = performance.now() + SETTLE_MS
   let frame = 0
   const release = () => {
@@ -57,7 +62,7 @@ export function holdScrollAnchor(
     for (const type of INPUTS) scroller.removeEventListener(type, release, true)
   }
   const step = () => {
-    restore(view, scroller, anchor)
+    keep()
     if (performance.now() < end) frame = requestAnimationFrame(step)
     else release()
   }
@@ -66,6 +71,30 @@ export function holdScrollAnchor(
   }
   step()
   return release
+}
+
+const held = new WeakMap<EditorView, () => void>()
+
+/**
+ * Scrolls the text at `pos` to the middle, and there again whenever what loads
+ * above it (embeds, images, rendered frames) pushes it out of sight.
+ */
+export function holdInView(view: EditorView, pos: number): void {
+  held.get(view)?.()
+  const show = () =>
+    view.dispatch({ effects: EditorView.scrollIntoView(pos, { y: "center" }) })
+  show()
+  const scroller = view.dom.closest<HTMLElement>("[data-note-scroller]")
+  if (!scroller) return
+  held.set(
+    view,
+    hold(scroller, () => {
+      if (!view.dom.isConnected || pos > view.state.doc.length) return
+      const place = view.coordsAtPos(pos)
+      const { top, bottom } = scroller.getBoundingClientRect()
+      if (!place || place.top < top || place.bottom > bottom) show()
+    }),
+  )
 }
 
 const INPUTS = ["wheel", "pointerdown", "touchstart", "keydown"] as const

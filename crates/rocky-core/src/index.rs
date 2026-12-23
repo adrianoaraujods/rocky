@@ -181,6 +181,21 @@ impl Index {
         self.text_size + bytes <= self.text_budget
     }
 
+    /// Drops the text kept of the note at `path`, before it is replaced.
+    pub fn drop_text(&mut self, path: &VaultPath) {
+        if let Some(note) = self.notes.get_mut(path) {
+            self.text_size -= note.text_size();
+            note.text = None;
+        }
+    }
+
+    /// Whether the text of the note at `path`, of `size` bytes, is not kept
+    /// though it would fit by now.
+    pub fn could_keep_text(&self, path: &VaultPath, size: u64) -> bool {
+        self.notes.get(path).is_some_and(|note| note.text.is_none())
+            && usize::try_from(size).is_ok_and(|size| self.has_room_for_text(size))
+    }
+
     /// Keeps at most `bytes` of note text from now on, starting with none.
     pub fn set_text_budget(&mut self, bytes: usize) {
         for note in self.notes.values_mut() {

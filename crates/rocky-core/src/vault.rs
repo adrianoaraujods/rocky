@@ -302,10 +302,14 @@ impl<S: Storage> Vault<S> {
         }
         for mut update in read_files(read, &self.types) {
             // Not kept until the end only to be dropped there.
+            // It takes the place of the text kept now.
+            let replaced = self.index.notes().get(&update.file.path);
+            sweep.replaced_size += replaced.map_or(0, NoteIndex::text_size);
             if let Some(note) = &mut update.note {
+                let more = sweep.text_size + note.text_size();
                 if !self
                     .index
-                    .has_room_for_text(sweep.text_size + note.text_size())
+                    .has_room_for_text(more.saturating_sub(sweep.replaced_size))
                 {
                     note.text = None;
                 }
@@ -327,12 +331,20 @@ impl<S: Storage> Vault<S> {
                 && std::iter::successors(Some(path.clone()), VaultPath::parent)
                     .any(|path| edited.contains(&path))
         };
+        // Writing a file brings back the folders it is in.
+        let holds_edits: BTreeSet<VaultPath> = edited
+            .iter()
+            .filter(|path| self.index.kind(path).is_some())
+            .flat_map(|path| std::iter::successors(path.parent(), VaultPath::parent))
+            .collect();
         let mut delta = IndexDelta {
             removed: self
                 .index
                 .entries()
                 .keys()
-                .filter(|entry| !sweep.seen.contains(entry) && !newer(entry))
+                .filter(|entry| {
+                    !sweep.seen.contains(entry) && !newer(entry) && !holds_edits.contains(entry)
+                })
                 .cloned()
                 .collect(),
             ..IndexDelta::default()
@@ -340,10 +352,14 @@ impl<S: Storage> Vault<S> {
         for path in &delta.removed {
             self.index.remove(path);
         }
-        for Update { file, hash, note } in sweep.updates {
-            if newer(&file.path) {
-                continue;
-            }
+        let mut updates = sweep.updates;
+        // What was deleted since it was listed is no longer seen.
+        updates
+            .retain(|update| sweep.seen.contains(&update.file.path) && !newer(&update.file.path));
+        for update in &updates {
+            self.index.drop_text(&update.file.path);
+        }
+        for Update { file, hash, note } in updates {
             let path = &file.path;
             let old = self.index.content(path);
             match self.index.kind(path) {
@@ -393,7 +409,9 @@ impl<S: Storage> Vault<S> {
         self.index.kind(&found.path) == Some(found.kind)
             && (found.kind == NodeKind::Folder
                 || found.version.is_some_and(|version| {
-                    version.settled && self.index.content(&found.path).version == Some(version)
+                    version.settled
+                        && self.index.content(&found.path).version == Some(version)
+                        && !self.index.could_keep_text(&found.path, version.size)
                 }))
     }
 
@@ -1320,7 +1338,7 @@ impl<S: Storage> Vault<S> {
     }
 
     /// Keeps at most `bytes` of note text in memory for search, dropping what
-    /// is kept now; notes are kept again as they are saved or read. A search
+    /// is kept now; the next sweep keeps what fits. A search
     /// reads the notes that do not fit from storage, which is much slower.
     pub fn set_text_budget(&mut self, bytes: usize) {
         self.index.set_text_budget(bytes);
@@ -1818,8 +1836,9 @@ struct Sweep {
     /// What the index is behind on, still to be read.
     behind: Vec<Found>,
     updates: Vec<Update>,
-    /// The size of the note text in `updates`.
+    /// The size of the note text in `updates`, and of what it replaces.
     text_size: usize,
+    replaced_size: usize,
 }
 
 impl Default for Sweep {
@@ -1830,6 +1849,7 @@ impl Default for Sweep {
             behind: Vec::new(),
             updates: Vec::new(),
             text_size: 0,
+            replaced_size: 0,
         }
     }
 }

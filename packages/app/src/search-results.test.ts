@@ -84,14 +84,18 @@ describe("excerpt", () => {
 
 describe("matchIn", () => {
   const doc = Text.of(["A mile", "İ two MILES", "nothing", "last"])
-  const found = (line: number, query: string) => {
-    const { from, to } = matchIn(doc, { line, query })
+  const found = (number: number, query: string) => {
+    const { from, to } = matchIn(doc, { line: number, query })
     return doc.sliceString(from, to)
   }
 
   it("finds the match on its line, whatever its case", () => {
     expect(found(1, "mile")).toBe("mile")
     expect(found(2, "mile")).toBe("MILE")
+  })
+
+  it("marks a word that ends in a capital sigma", () => {
+    expect(parts("η ΟΔΟΣ", "ΟΔΟΣ")).toEqual(["η ", ["ΟΔΟΣ"]])
   })
 
   it("goes to the nearest match when the note changed since", () => {

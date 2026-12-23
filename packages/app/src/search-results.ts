@@ -101,7 +101,7 @@ export function excerpt(line: string, query: string): Segment[] {
 /** Where `line` holds `query`, whatever the case. */
 function matchRanges(line: string, query: string): [number, number][] {
   const { folded, origin } = fold(line)
-  const needle = query.trim().toLowerCase()
+  const needle = foldText(query.trim())
   const ranges: [number, number][] = []
   if (!needle) return ranges
   let at = folded.indexOf(needle)
@@ -137,6 +137,11 @@ export function matchIn(
   return { from, to: from }
 }
 
+/** `text` in lower case, a sigma that ends a word like any other. */
+function foldText(text: string): string {
+  return text.toLowerCase().replaceAll("ς", "σ")
+}
+
 /**
  * `text` in lower case, and where each of its units came from: some letters
  * change length (`İ`).
@@ -146,7 +151,7 @@ function fold(text: string): { folded: string; origin: number[] } {
   const origin: number[] = []
   let at = 0
   for (const letter of text) {
-    const lower = letter.toLowerCase()
+    const lower = foldText(letter)
     for (let unit = 0; unit < lower.length; unit++) origin.push(at)
     folded += lower
     at += letter.length

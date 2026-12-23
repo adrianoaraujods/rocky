@@ -117,4 +117,12 @@ for (const { type, extension } of [
     await open("Long")
     await expect(match).toBeInViewport()
     await expect.poll(selected).toBe("Órgão")
+
+    // And edited since it was opened.
+    await page.keyboard.press("ControlOrMeta+Home")
+    await page.keyboard.type("Edited. ")
+    await expect(match).not.toBeInViewport()
+    await open("Long")
+    await expect(match).toBeInViewport()
+    await expect.poll(selected).toBe("Órgão")
   })

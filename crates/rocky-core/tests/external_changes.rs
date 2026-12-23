@@ -263,4 +263,45 @@ async_test! {
             assert_eq!(vault.search("After").await.unwrap().len(), 2);
         }
     }
+
+    // A note saved while another program deletes its folder brings the folder
+    // back, so neither is reported as gone.
+    async fn a_folder_brought_back_by_a_save_during_a_sweep_stays() {
+        let storage = storage(&[("Folder/Open.typ", "= Open"), ("Folder/Gone.typ", "")]);
+        let mut vault = Vault::open(storage.clone()).await.unwrap();
+        storage.delete(&path("Folder")).await.unwrap();
+
+        // The root is listed, without the folder.
+        assert_eq!(vault.sweep_step().await.unwrap(), SweepStep::More);
+        vault.write_note(&path("Folder/Open.typ"), "= Saved").await.unwrap();
+        let delta = loop {
+            if let SweepStep::Done(delta) = vault.sweep_step().await.unwrap() {
+                break delta;
+            }
+        };
+
+        assert_eq!(
+            delta,
+            Some(IndexDelta {
+                removed: vec![path("Folder/Gone.typ")],
+                ..Default::default()
+            })
+        );
+        assert_eq!(vault.rescan().await.unwrap(), None);
+    }
+
+    async fn a_folder_that_comes_and_goes_during_a_sweep_is_not_added() {
+        let storage = storage(&[("Notes.typ", "")]);
+        let mut vault = Vault::open(storage.clone()).await.unwrap();
+        storage.create_folder(&path("Passing")).await.unwrap();
+
+        assert_eq!(vault.sweep_step().await.unwrap(), SweepStep::More);
+        storage.delete(&path("Passing")).await.unwrap();
+        loop {
+            if let SweepStep::Done(delta) = vault.sweep_step().await.unwrap() {
+                assert_eq!(delta, None);
+                break;
+            }
+        }
+    }
 }
