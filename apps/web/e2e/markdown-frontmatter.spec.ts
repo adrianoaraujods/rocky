@@ -101,7 +101,7 @@ test("a property edit and typing in the body leave each other alone in a CRLF no
   const title = panel.getByRole("textbox", { name: "title" })
   await title.fill("Renamed")
   await title.press("Enter")
-  const renamed = crlf("---\ntitle: Renamed\ntags:\n- one\n---\nbody\n")
+  const renamed = crlf(HEADER.replace("Home page", "Renamed") + "body\n")
   await expect.poll(saved).toBe(renamed)
   await expect(content).not.toContainText("Renamed")
 
@@ -169,4 +169,44 @@ test("frontmatter changed outside Rocky stays hidden and shows in the panel", as
 
   await seedBrowserVault(page, { "Home.md": "---\nstatus: [\n---\nother\n" })
   await expect(content).toContainText("status: [")
+})
+
+test("the first click into the body shows the syntax it lands on", async ({
+  page,
+}) => {
+  const { content } = await openHome(
+    page,
+    `${HEADER}first\n\nsome **bold** text\n`,
+  )
+  await expect(content).toContainText("some bold text")
+  await content.getByText("bold", { exact: true }).click()
+  await expect(content).toContainText("some **bold** text")
+})
+
+test("a property edit keeps the comments and the layout of the rest", async ({
+  page,
+}) => {
+  const text = `---
+# About
+title: "Home page" # shown in the tree
+tags:
+  - one # first
+  - two
+status: 'draft'
+---
+body
+`
+  const { panel, saved } = await openHome(page, text)
+  const tags = panel.getByRole("textbox", { name: "tags" })
+  await tags.fill("one, two, three")
+  await tags.press("Enter")
+  await expect.poll(saved).toBe(text.replace("- two\n", "- two\n  - three\n"))
+  await panel.getByRole("button", { name: "Remove title" }).click()
+  await expect
+    .poll(saved)
+    .toBe(
+      text
+        .replace('title: "Home page" ', "")
+        .replace("- two\n", "- two\n  - three\n"),
+    )
 })
