@@ -57,6 +57,7 @@
 
 /* The button is as high as the line, whatever the size of its text. */
 .rocky-callout-fold {
+  position: relative;
   margin-block: -0.125rem;
   margin-inline-start: 0.25rem;
   vertical-align: middle;
@@ -127,9 +128,12 @@
 @media (pointer: coarse) {
   :is(.rocky-callout-fold, .rocky-code-copy)::after {
     position: absolute;
+    top: 50%;
+    left: 50%;
     width: 2.75rem;
     height: 2.75rem;
     content: "";
+    transform: translate(-50%, -50%);
   }
 }
 
