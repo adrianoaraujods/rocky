@@ -83,6 +83,8 @@ function suggestedName(tree: TreeNode, draft: Draft): string | undefined {
 type PendingRewrite = {
   /** The rewrites the operation would make, previewed in the dialog. */
   rewrites: LinkRewrite[]
+  /** Asks for them again: a note may have been saved since. */
+  plan: () => Promise<LinkRewrite[]>
   /** Does the rename or move, resolving to the path it lands at. */
   run: () => Promise<string>
   /** The path the entry has now, before the operation. */
@@ -102,10 +104,10 @@ export function useVaultSidebar({
   onOpenInternetShortcut,
   onOpenPluginFile,
   onBeforeRename,
-  onRenamed,
-  onBecameFolderNote,
   onBeforeMove,
+  whileMoving = (run) => run(),
   onMoved,
+  onRewritten,
   onBeforeTrash,
   onTrashed,
   actionsRef,
@@ -209,10 +211,6 @@ export function useVaultSidebar({
     setSelected(follow)
     setFollowed(follow)
   }
-  function renamed(from: string, to: string) {
-    followMove(from, to)
-    onRenamed?.(from, to)
-  }
   function moved(from: string, to: string) {
     followMove(from, to)
     onMoved?.(from, to)
@@ -251,7 +249,8 @@ export function useVaultSidebar({
     // one, and closes its tabs: they belong to the vault going away.
     onVaultOpening?.(true)
     try {
-      await onOpenNote(undefined)
+      // One that cannot be saved keeps the whole vault open.
+      if ((await onOpenNote(undefined)) === false) return
       setVault(undefined)
       setVaultSettings(undefined)
       setDraft(undefined)
@@ -392,21 +391,27 @@ export function useVaultSidebar({
     const action = pending
     setPending(undefined)
     if (!action) return
-    let landed: string | undefined
+    const done: { landed?: string } = {}
     try {
-      landed = await action.run()
-      if (updateLinks) await client.applyLinkRewrites(action.rewrites)
+      await whileMoving(async () => {
+        const rewrites = updateLinks ? await action.plan() : []
+        done.landed = await action.run()
+        if (rewrites.length === 0) return
+        // Some notes may be updated even if not all can be.
+        onRewritten?.(rewrites.map(({ note }) => note))
+        await client.applyLinkRewrites(rewrites)
+      })
       setError(undefined)
     } catch (cause) {
       const name = displayNameOf(action.from)
       setError(
-        landed === undefined
+        done.landed === undefined
           ? `${name} could not be updated: ${String(cause)}`
           : `Links to ${name} could not all be updated: ${String(cause)}`,
       )
     }
     await refreshTree()
-    if (landed !== undefined) entryMoved(action.from, landed)
+    if (done.landed !== undefined) entryMoved(action.from, done.landed)
   }
 
   /** Removes a clone position, or sends a home note, file or folder to trash. */
@@ -445,6 +450,7 @@ export function useVaultSidebar({
       if (rewrites.length > 0) {
         setPending({
           rewrites,
+          plan: () => client.moveRewrites(path, folder),
           from: path,
           run: async () => {
             const to = await client.moveTo(path, folder)
@@ -454,8 +460,11 @@ export function useVaultSidebar({
         })
         return
       }
-      landed = await client.moveTo(path, folder)
-      if (landed !== path) moved(path, landed)
+      landed = await whileMoving(async () => {
+        const to = await client.moveTo(path, folder)
+        if (to !== path) moved(path, to)
+        return to
+      })
       setError(undefined)
     } catch (cause) {
       const name = path.slice(path.lastIndexOf("/") + 1)
@@ -632,14 +641,15 @@ export function useVaultSidebar({
       case "child": {
         // The parent may move (`X.typ` to `X/X.typ`): save its edits first.
         await onBeforeRename?.()
-        const { path, parent } = await client.createChildNote(
-          asked.parent,
-          name,
-        )
-        if (parent !== asked.parent) {
-          renamed(asked.parent, parent)
-          onBecameFolderNote?.(parent)
-        }
+        const path = await whileMoving(async () => {
+          const child = await client.createChildNote(asked.parent, name)
+          if (child.parent !== asked.parent) {
+            moved(asked.parent, child.parent)
+            // Its own `parents` may be written anew for its new place.
+            onRewritten?.([child.parent])
+          }
+          return child.path
+        })
         // The parent's row may now be its folder's, which starts closed.
         toggleRow(parentFolder(path), true)
         onNoteCreated?.(path)
@@ -653,21 +663,22 @@ export function useVaultSidebar({
         // Issue #67: preview the link rewrites the rename would make. When
         // there are some, the dialog waits for the user's choice; closing it
         // aborts the rename.
+        const run = async () => {
+          const to = await client.rename(from, name)
+          if (to !== from) moved(from, to)
+          return to
+        }
         const rewrites = await client.renameRewrites(from, name)
         if (rewrites.length > 0) {
           setPending({
             rewrites,
+            plan: () => client.renameRewrites(from, name),
             from,
-            run: async () => {
-              const to = await client.rename(from, name)
-              if (to !== from) renamed(from, to)
-              return to
-            },
+            run,
           })
           break
         }
-        const to = await client.rename(from, name)
-        if (to !== from) renamed(from, to)
+        const to = await whileMoving(run)
         made = { from, to }
         break
       }

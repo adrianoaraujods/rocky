@@ -7,21 +7,25 @@ import type {
   RockyLinks,
 } from "@rocky/editor"
 import type { Engine } from "@rocky/engine"
-import { type RefObject, useCallback, useEffect } from "react"
+import { type RefObject, useCallback, useEffect, useRef } from "react"
 
 import { noteNameOf } from "./layout.ts"
 import { NoteEditor } from "./note-editor.tsx"
 import type { Theme } from "./theme.ts"
-import { useAutosave } from "./use-autosave.ts"
+import { mergeFileText, takeFileText } from "./text-change.ts"
+import { type OpenEditor, useAutosave, useOpenEditor } from "./use-autosave.ts"
 import type { OpenedNote } from "./vault-sidebar.tsx"
 
 export type VaultNoteProps = {
   client: Client
   engine: Engine
+  /** The note, with the text it opens with. */
   note: OpenedNote
+  /** Changes when `note` has a text the open editor should take. */
+  revision?: number
   theme: Theme
-  /** Receives a function that saves pending edits now. */
-  saveRef?: RefObject<(() => Promise<void>) | undefined>
+  /** Receives what the app can ask of the open editor. */
+  saveRef?: RefObject<OpenEditor | undefined>
   /**
    * Follows a vault link clicked in a frame of the note. `beside` is true
    * when the click held Ctrl (Cmd on macOS), asking for a panel beside this
@@ -44,8 +48,10 @@ export type VaultNoteProps = {
   styleKey?: string
   /** Reports the note's editor view as it opens and closes. */
   onView?: (view: EditorView | null, path: string) => void
-  /** Called with the note's path after a save landed (issue #68). */
-  onSaved?: (path: string) => void
+  /** Called with the note's path and text after a save landed (issue #68). */
+  onSaved?: (path: string, text: string) => void
+  /** Called with what is still to be saved as the note leaves the screen. */
+  onLeave?: (path: string, text: string) => void
 }
 
 /**
@@ -56,6 +62,7 @@ export function VaultNote({
   client,
   engine,
   note,
+  revision = 0,
   theme,
   saveRef,
   onFollowLink,
@@ -66,6 +73,7 @@ export function VaultNote({
   styleKey,
   onView,
   onSaved,
+  onLeave,
 }: VaultNoteProps) {
   const links: RockyLinks = {
     resolve: async (target) =>
@@ -106,19 +114,47 @@ export function VaultNote({
     },
     [client, note.path],
   )
-  const writeNote = useCallback(
-    (text: string) => client.writeNote(note.path, text),
-    [client, note.path],
+  const save = useAutosave({
+    path: note.path,
+    write: (path, text) => client.writeNote(path, text),
+    onSaved,
+    onLeave,
+  })
+  const { opened, rebased, fileText } = save
+  const view = useRef<EditorView | null>(null)
+  const reportView = useCallback(
+    (next: EditorView | null, path: string) => {
+      view.current = next
+      onView?.(next, path)
+    },
+    [onView],
   )
-  const save = useAutosave(writeNote, () => onSaved?.(note.path))
-  const { flush } = save
+
+  // Without an editor yet, it opens with the text the note then has.
+  const text = useRef(note.text)
   useEffect(() => {
-    if (!saveRef) return
-    saveRef.current = flush
-    return () => {
-      if (saveRef.current === flush) saveRef.current = undefined
-    }
-  }, [saveRef, flush])
+    text.current = note.text
+  }, [note.text])
+  const taken = useRef<string>(undefined)
+  useEffect(() => {
+    const next = `${revision} ${note.path}`
+    if (taken.current === next) return
+    taken.current = next
+    // The text may be the one this editor read or saved itself.
+    if (fileText() === text.current) return
+    opened(text.current)
+    if (view.current) takeFileText(view.current, text.current)
+  }, [note.path, revision, fileText, opened])
+  const takeRewrite = useCallback(
+    (next: string) => {
+      const before = fileText()
+      if (view.current && before !== undefined)
+        rebased(next, mergeFileText(view.current, before, next))
+      else opened(next)
+    },
+    [fileText, opened, rebased],
+  )
+  useOpenEditor(saveRef, note.name, save, takeRewrite)
 
   return (
     <NoteEditor
@@ -137,7 +173,7 @@ export function VaultNote({
       linkDropHost={linkDropHost}
       doubleBracket={doubleBracket}
       styleKey={styleKey}
-      onView={onView}
+      onView={reportView}
     />
   )
 }

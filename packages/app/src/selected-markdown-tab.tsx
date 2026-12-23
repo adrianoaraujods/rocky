@@ -4,6 +4,7 @@ import { useMemo, type RefObject } from "react"
 import type { OpenedPluginFile } from "./layout.ts"
 import { MarkdownTab } from "./markdown-tab.tsx"
 import { writeSelectedText } from "./selected-text.ts"
+import type { OpenEditor } from "./use-autosave.ts"
 
 /** A Markdown document backed only by the selected file handle. */
 export function SelectedMarkdownTab({
@@ -16,7 +17,7 @@ export function SelectedMarkdownTab({
   client: Client
   selected: SelectedFilesHost
   file: OpenedPluginFile
-  saveRef?: RefObject<(() => Promise<void>) | undefined>
+  saveRef?: RefObject<OpenEditor | undefined>
   onOpenWebLink?: (url: string, system: boolean) => boolean
 }) {
   const isolated = useMemo(

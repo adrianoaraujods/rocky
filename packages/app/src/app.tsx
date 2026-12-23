@@ -43,6 +43,7 @@ import {
 
 import { BacklinksPanel } from "./backlinks-panel.tsx"
 import { CodeTab } from "./code-tab.tsx"
+import { FileFrame, type OpenFrame } from "./file-frame.tsx"
 import { ImageTab } from "./image-tab.tsx"
 import { PdfTab } from "./pdf-tab.tsx"
 import { CommandDialog, type CommandDialogEntry } from "./command-dialog.tsx"
@@ -67,6 +68,7 @@ import {
   SIDEBAR_EDGES,
   tabSidebarEdge,
   tabTitle,
+  tabView,
   toolTabId,
 } from "./layout.ts"
 import {
@@ -136,7 +138,9 @@ import { cornerPanel, tilesAcross, topPanels, zoneTiling } from "./tiling.ts"
 import type { TerminalController } from "./terminal-controller.ts"
 import { WebPageTab } from "./web-page-tab.tsx"
 import { type VaultFileReader } from "./vault-files.ts"
+import { editableText } from "./vault-text.ts"
 import { PhoneBar, TabSheet } from "./phone-bar.tsx"
+import type { OpenEditor } from "./use-autosave.ts"
 import { useAppHeight } from "./use-app-height.ts"
 import { useMediaQuery } from "./use-media-query.ts"
 import { useOpenPath } from "./use-open-path.ts"
@@ -300,6 +304,8 @@ const MANY_CHANGES = 50
 /** How long closing the window waits for pending edits to be written. */
 const LEAVE_TIMEOUT_MS = 3000
 
+const nothing = () => {}
+
 /** The Rocky app shell, shared by every entry point (web, Tauri). */
 export function App({
   initialTheme = systemTheme(),
@@ -426,13 +432,34 @@ export function App({
   const windowBody = useRef<HTMLDivElement>(null)
   // The tab a drop has just moved, until the layout shows it in its place.
   const dropped = useRef<Tab | undefined>(undefined)
-  // Each panel's open note hands its save-now function through its own slot.
+  // Each panel's open text editor hands itself over through its own slot.
   const [saveSlots] = useState(
-    () => new Map<string, { current: (() => Promise<void>) | undefined }>(),
+    () => new Map<string, { current: OpenEditor | undefined }>(),
   )
   // Each mounted sandboxed frame that saves on request hands its flush here,
   // by tab id (see `PluginFrameProps.registerFlush`).
   const frameFlushers = useRef(new Map<string, () => Promise<void>>())
+  // The same frames that show a vault file, by tab id too.
+  const openFrames = useRef(new Map<string, OpenFrame>())
+  const registerFrame = useCallback(
+    (tabId: string, frame: OpenFrame | undefined) => {
+      if (frame) {
+        openFrames.current.set(tabId, frame)
+        frameFlushers.current.set(tabId, frame.flush)
+      } else {
+        openFrames.current.delete(tabId)
+        frameFlushers.current.delete(tabId)
+      }
+    },
+    [],
+  )
+  // Files of the vault are moving, or their links are being updated: what
+  // saves or replaces a tab waits for it. It lists what was done so far.
+  const moving = useRef<{
+    done: Promise<void>
+    renames: { from: string; to: string }[]
+    rewritten: Set<string>
+  }>(undefined)
   const sidebarActions = useRef<SidebarActions | undefined>(undefined)
   const nextTheme = theme === "dark" ? "light" : "dark"
 
@@ -1013,12 +1040,21 @@ export function App({
   // A note saved from its tab: its raw-source tab shows the file, so it reads
   // the new text; dependents re-render.
   const noteSaved = useCallback(
-    (path: string) => {
+    (path: string, text: string) => {
+      dispatch({ type: "noteTextSaved", path, text })
       dispatch({ type: "reloadPluginFile", path })
       setContentRevision((revision) => revision + 1)
       return refreshDependents([path])
     },
     [dispatch, refreshDependents],
+  )
+
+  // A note leaves the screen with edits on their way to its file: what shows it
+  // next, perhaps before they are there, starts with them.
+  const noteLeft = useCallback(
+    (path: string, text: string) =>
+      dispatch({ type: "noteTextSaved", path, text }),
+    [dispatch],
   )
 
   // A code or text file saved from its tab. A Typst note saved from its raw
@@ -1208,9 +1244,7 @@ export function App({
   }, [registry.keybindings])
 
   /** The save slot of `panelId`, made on first use. */
-  function saveSlot(panelId: string): {
-    current: (() => Promise<void>) | undefined
-  } {
+  function saveSlot(panelId: string): { current: OpenEditor | undefined } {
     let slot = saveSlots.get(panelId)
     if (!slot) {
       slot = { current: undefined }
@@ -1219,13 +1253,98 @@ export function App({
     return slot
   }
 
+  function openEditors(): OpenEditor[] {
+    return [...saveSlots.values()].flatMap(({ current }) => current ?? [])
+  }
+
+  /**
+   * Runs `run`, which moves files of the vault or updates the links in them,
+   * with every open tab's saves held back: one made meanwhile would go to the
+   * old path, or put the old links back. The tabs then follow their files and
+   * take the new links, with their unsaved edits kept.
+   */
+  async function whileMoving<T>(run: () => Promise<T>): Promise<T> {
+    while (moving.current) await moving.current.done
+    let finish: () => void = nothing
+    const move = {
+      done: new Promise<void>((resolve) => {
+        finish = resolve
+      }),
+      renames: [],
+      rewritten: new Set<string>(),
+    }
+    moving.current = move
+    const tabs = [...openEditors(), ...openFrames.current.values()]
+    try {
+      await Promise.all(tabs.map((tab) => tab.hold()))
+      return await run()
+    } finally {
+      try {
+        await followMove(move)
+      } finally {
+        for (const tab of tabs) tab.release()
+        moving.current = undefined
+        finish()
+      }
+    }
+  }
+
+  /** Has the open tabs follow the renames and take the links of a move. */
+  async function followMove({
+    renames,
+    rewritten,
+  }: NonNullable<typeof moving.current>) {
+    if (!client) return
+    const now = (path: string) =>
+      renames.reduce(
+        (at, { from, to }) => mapRenamedPath(at, from, to)?.path ?? at,
+        path,
+      )
+    const editors = openEditors()
+    const shown = new Set([
+      ...editors.map((editor) => now(editor.path())),
+      ...layoutPanels(layoutRef.current).flatMap((panel) =>
+        panel.tabs.flatMap((tab) =>
+          tab.content.type === "note" ? [now(tab.content.note.path)] : [],
+        ),
+      ),
+    ])
+    const texts = new Map<string, string>()
+    await Promise.all(
+      [...rewritten]
+        .filter((path) => shown.has(path))
+        .map(async (path) => {
+          try {
+            texts.set(path, await client.readNote(path))
+          } catch (cause) {
+            setNotice(`${path} could not be read again: ${String(cause)}`)
+          }
+        }),
+    )
+    for (const editor of editors) {
+      editor.moveTo(now(editor.path()))
+      const text = texts.get(editor.path())
+      if (text !== undefined) editor.takeRewrite(text)
+    }
+    for (const frame of openFrames.current.values())
+      frame.moveTo(now(frame.path()))
+    for (const { from, to } of renames) followRename(from, to)
+    for (const [path, text] of texts)
+      dispatch({ type: "noteTextSaved", path, text })
+    if (rewritten.size > 0) {
+      setContentRevision((revision) => revision + 1)
+      void refreshDependents([...rewritten])
+    }
+  }
+
   /**
    * Saves every panel's pending edits now, in panel order, and has the frames
    * that save on request do the same: all of them, or only the one the focused
    * panel shows (the one a new tab replaces on screen).
    */
   async function flushSaves(frames: "all" | "focused" = "all") {
-    for (const slot of saveSlots.values()) await slot.current?.()
+    while (moving.current) await moving.current.done
+    for (const slot of saveSlots.values()) await slot.current?.flush()
     if (frames === "all") {
       await flushFrames()
       return
@@ -1239,13 +1358,23 @@ export function App({
 
   /**
    * `flushSaves`, for what moves on to something else once it is done: false,
-   * with the reason shown, when a frame could not save and must stay put.
+   * with the reason shown, when a frame could not save and must stay put. With
+   * "all", for closing every tab, neither may a text that could not be saved.
    */
   async function settleSaves(
     frames: "all" | "focused" = "focused",
   ): Promise<boolean> {
     try {
       await flushSaves(frames)
+      if (frames === "all") {
+        const failures = openEditors().flatMap((editor) => {
+          const error = editor.saveError()
+          return error === undefined
+            ? []
+            : [`${editor.name} could not be saved: ${error}`]
+        })
+        if (failures.length > 0) throw new Error(failures.join("\n"))
+      }
       return true
     } catch (cause) {
       setNotice(cause instanceof Error ? cause.message : String(cause))
@@ -1346,6 +1475,10 @@ export function App({
    * nothing. A frame that cannot save keeps its tab, and the reason is shown.
    */
   function layoutDispatch(action: LayoutAction) {
+    if (moving.current) {
+      void moving.current.done.then(() => layoutDispatch(action))
+      return
+    }
     const leaving = framesLeavingFor(action)
     if (leaving.length === 0) {
       dispatch(action)
@@ -1361,13 +1494,17 @@ export function App({
   /**
    * Opens `next` as a tab in the focused panel, or closes them all
    * (undefined). With `beside`, the tab opens in a fresh panel beside the
-   * focused one (#66).
+   * focused one (#66). False when an edit that cannot be saved kept it from
+   * doing so.
    */
-  async function open(next: OpenedNote | undefined, beside = false) {
+  async function open(
+    next: OpenedNote | undefined,
+    beside = false,
+  ): Promise<boolean> {
     if (next) closeCover()
     setCandidates(undefined)
     setNotice(undefined)
-    if (!(await settleSaves(next ? "focused" : "all"))) return
+    if (!(await settleSaves(next ? "focused" : "all"))) return false
     if (!next) {
       // The closing vault keeps the layout it was left with; the next one
       // starts from the default until its own is restored.
@@ -1380,13 +1517,14 @@ export function App({
       setSnippets([])
       setTrail({ notes: [], at: -1 })
       setLayoutState(initialLayout(buildRegistry(plugins, undefined).tools))
-      return
+      return true
     }
     setTrail((current) => {
       const kept = current.notes.slice(0, current.at + 1)
       return { notes: [...kept, next], at: kept.length }
     })
     dispatch({ type: "openNote", note: next, beside })
+    return true
   }
 
   /** Opens a file through its enabled plugin's document-type contribution. */
@@ -2014,13 +2152,12 @@ export function App({
               void openPluginFile(file, pluginId, documentType)
             }
             onBeforeRename={async () => flushSaves()}
-            onRenamed={(from, to) => followRename(from, to)}
-            onBecameFolderNote={(path) => {
-              dispatch({ type: "reloadPluginFile", path })
-              rereadNote(path).catch(() => {})
-            }}
             onBeforeMove={async () => flushSaves()}
-            onMoved={(from, to) => followRename(from, to)}
+            whileMoving={whileMoving}
+            onMoved={(from, to) => moving.current?.renames.push({ from, to })}
+            onRewritten={(paths) => {
+              for (const path of paths) moving.current?.rewritten.add(path)
+            }}
             onBeforeTrash={async () => flushSaves()}
             onTrashed={(path) => {
               setTrail((current) => withoutTrashed(current, path))
@@ -2193,7 +2330,7 @@ export function App({
           file={file}
           saveRef={saveSlot(panelId)}
           read={async (id) =>
-            new TextDecoder().decode(await selectedFiles.read(id))
+            editableText(await selectedFiles.read(id), file.name)
           }
           write={(id, text) => writeSelectedText(selectedFiles, id, text)}
         />
@@ -2206,16 +2343,18 @@ export function App({
     )?.view
     if (!plugin || view !== FRAME_VIEW) return null
     return (
-      <PluginFrame
-        key={tab.id}
+      <FileFrame
+        key={tabView(tab)}
+        tabId={tab.id}
+        path={file.path}
+        revision={tab.content.revision}
+        register={registerFrame}
         plugin={plugin}
         client={client}
-        context={{ kind: "file", path: file.path }}
         theme={theme}
         pageFiles={framePages[plugin.id]}
         openExternal={openExternal}
         onVaultWrite={(path) => dispatch({ type: "reloadPluginFile", path })}
-        registerFlush={registerFrameFlush(tab.id)}
         onOpenLink={
           pluginId === "excalidraw"
             ? (link) =>
@@ -2447,6 +2586,7 @@ export function App({
         styleKey={snippetStyleKey}
         onView={reportView}
         onSaved={noteSaved}
+        onLeave={noteLeft}
         onFileSaved={fileSaved}
       />
     )

@@ -29,6 +29,7 @@ import { tabHint } from "./tab-label.ts"
 import { activeTabElementId, panelContentId, TabStrip } from "./tab-strip.tsx"
 import { TabToolbar } from "./tab-toolbar.tsx"
 import type { Theme } from "./theme.ts"
+import type { OpenEditor } from "./use-autosave.ts"
 import { VaultNote } from "./vault-note.tsx"
 import { readVaultText } from "./vault-text.ts"
 import { windowDrag } from "./window-frame.tsx"
@@ -83,8 +84,8 @@ export type PanelViewProps = {
   engine?: Engine
   client?: Client
   theme: Theme
-  /** Receives the open note's save-now function (see `VaultNote`). */
-  saveSlot: RefObject<(() => Promise<void>) | undefined>
+  /** Receives what the app can ask of the open text editor. */
+  saveSlot: RefObject<OpenEditor | undefined>
   /** Room kept free in the tab strip, for the window's controls. */
   endInset?: number
   /** Whether the panel's top row, past its tabs, moves the window. */
@@ -132,8 +133,10 @@ export type PanelViewProps = {
   drawings?: Drawings
   /** Reports the note's editor view and its path as it opens and closes. */
   onView?: (view: EditorView | null, path: string, covered?: boolean) => void
-  /** Called with the note's path after a save landed (issue #68). */
-  onSaved?: (path: string) => void
+  /** Called with the note's path and text after a save landed (issue #68). */
+  onSaved?: (path: string, text: string) => void
+  /** Called with what is still to be saved as a note leaves the screen. */
+  onLeave?: (path: string, text: string) => void
   /**
    * Called after a code or text file's save landed. `source` is true for a
    * Typst note's raw source, whose other tabs then take the new text.
@@ -190,6 +193,7 @@ export function PanelView({
   drawings,
   onView,
   onSaved,
+  onLeave,
   onFileSaved,
 }: PanelViewProps) {
   const active = panel.tabs.find((tab) => tab.id === panel.activeTabId)
@@ -282,6 +286,7 @@ export function PanelView({
                 client={client}
                 engine={engine}
                 note={active.content.note}
+                revision={active.content.revision}
                 theme={theme}
                 saveRef={saveSlot}
                 onFollowLink={onFollowLink}
@@ -292,6 +297,7 @@ export function PanelView({
                 styleKey={styleKey}
                 onView={onView}
                 onSaved={onSaved}
+                onLeave={onLeave}
               />
             ) : null
           ) : active?.content.type === "plugin-file" ? (

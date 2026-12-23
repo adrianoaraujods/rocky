@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import type { Engine } from "@rocky/engine"
 import type { SelectedFilesHost } from "@rocky/client"
 import { expect, it, vi } from "vitest"
+import type { OpenEditor } from "./use-autosave.ts"
 import { isSelectedTypst, SelectedTypstTab } from "./selected-typst-tab.tsx"
 
 vi.mock("./note-editor.tsx", () => ({
@@ -38,9 +39,7 @@ it("reads and saves the selected handle", async () => {
     ),
     write: vi.fn<SelectedFilesHost["write"]>(async () => {}),
   }
-  const saveRef: { current: (() => Promise<void>) | undefined } = {
-    current: undefined,
-  }
+  const saveRef: { current: OpenEditor | undefined } = { current: undefined }
   render(
     <SelectedTypstTab
       selected={selected}
@@ -53,7 +52,7 @@ it("reads and saves the selected handle", async () => {
   const editor = await screen.findByLabelText("editor")
   expect((editor as HTMLTextAreaElement).value).toBe("before")
   fireEvent.change(editor, { target: { value: "after" } })
-  await saveRef.current?.()
+  await saveRef.current?.flush()
   await waitFor(() =>
     expect(selected.write).toHaveBeenCalledWith(
       "handle",

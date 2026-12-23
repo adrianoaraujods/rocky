@@ -7,7 +7,9 @@ import {
   layoutPanels,
   SAMPLE_TAB_ID,
   tabTitle,
+  tabView,
   type LayoutState,
+  type Tab,
   type ToolDefault,
 } from "./layout.ts"
 import { TOOLS } from "./test-tools.ts"
@@ -22,6 +24,15 @@ function note(path: string, text = ""): OpenedNote {
     path,
     name: (path.split("/").pop() ?? path).replace(/\.typ$/, ""),
     text,
+  }
+}
+
+function drawing(path: string) {
+  return {
+    type: "openPluginFile" as const,
+    pluginId: "excalidraw",
+    documentType: "excalidraw",
+    file: { path, name: path },
   }
 }
 
@@ -441,6 +452,87 @@ describe("layout state", () => {
     ])
     expect(activeTab(state)).toBe("Jobs/Plan.typ")
     expect(noteAt(state, 1).name).toBe("Plan")
+    expect(noteAt(state, 1).path).toBe("Jobs/Plan.typ")
+  })
+
+  it("renamePath takes along the tools and terminals of a folder, and leaves files outside the vault", () => {
+    let state = layout(initialLayout(), {
+      type: "openPluginFile",
+      pluginId: "code",
+      documentType: "code",
+      file: { path: "Work/a.rs", name: "a.rs", outside: true },
+    })
+    const outside = state.main.panels[0].tabs[0]
+    state = layout(state, {
+      type: "openTerminal",
+      cwd: "Work/2024",
+      tabId: "t",
+    })
+    const files: Tab = {
+      id: "files",
+      content: {
+        type: "tool",
+        toolId: "files",
+        permanent: false,
+        root: "Work",
+      },
+    }
+    state.main.panels[0].tabs.push(files)
+
+    state = layout(state, { type: "renamePath", from: "Work", to: "Jobs" })
+
+    expect(state.main.panels[0].tabs).toEqual([
+      outside,
+      { id: "t", content: { type: "terminal", cwd: "Jobs/2024" } },
+      { ...files, content: { ...files.content, root: "Jobs" } },
+    ])
+  })
+
+  it("a renamed file keeps its view, which a new file of its old name does not get", () => {
+    const views = () => state.main.panels[0].tabs.map(tabView)
+    let state = layout(initialLayout(), drawing("a.excalidraw"))
+    state = layout(state, {
+      type: "renamePath",
+      from: "a.excalidraw",
+      to: "b.excalidraw",
+    })
+    expect(views()).toEqual(["a.excalidraw"])
+    state = layout(state, drawing("a.excalidraw"))
+    expect(views()).toEqual(["a.excalidraw", "a.excalidraw#2"])
+    state = layout(state, drawing("b.excalidraw"))
+    expect(views()).toEqual(["a.excalidraw", "a.excalidraw#2"])
+    // The page of one type of file does not go on with another.
+    state = layout(state, {
+      type: "renamePath",
+      from: "b.excalidraw",
+      to: "b.csv",
+    })
+    expect(views()).toEqual(["b.csv", "a.excalidraw#2"])
+  })
+
+  it("tells an open editor of a text only when it is not the tab's own", () => {
+    const revision = () => {
+      const { content } = state.main.panels[0].tabs[0]
+      return content.type === "note" ? (content.revision ?? 0) : -1
+    }
+    let state = open(initialLayout(), note("Ideas.typ", "old"))
+    state = layout(state, {
+      type: "noteTextSaved",
+      path: "Ideas.typ",
+      text: "typed",
+    })
+    expect(noteAt(state, 0).text).toBe("typed")
+    state = open(state, note("Ideas.typ", "typed"))
+    expect(revision()).toBe(0)
+    state = open(state, note("Ideas.typ", "other"))
+    expect(revision()).toBe(1)
+    state = layout(state, {
+      type: "updateNoteText",
+      path: "Ideas.typ",
+      text: "again",
+    })
+    expect(revision()).toBe(2)
+    expect(noteAt(state, 0).text).toBe("again")
   })
 
   it("closeAllTabs empties the main zone to one panel", () => {
