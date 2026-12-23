@@ -23,8 +23,14 @@ export type FrameContext =
  * The script every frame gets before the plugin's own: `window.rocky`, the
  * plugin's side of the message API (`frame-api.ts`). Plain script text, since
  * it runs inside the frame, not in the app.
+ *
+ * Calls go through a port of the page's own, handed to the app with `ready`.
+ * The port dies with the page, and no script of the plugin's can get at it, so
+ * a page that takes this one's place in the frame has no way to call.
  */
 const BRIDGE = `(() => {
+  const { port1: port, port2 } = new MessageChannel()
+  const send = port.postMessage.bind(port)
   const pending = new Map()
   const handlers = { init: [], theme: [] }
   const last = {}
@@ -33,11 +39,10 @@ const BRIDGE = `(() => {
     new Promise((resolve, reject) => {
       const id = ++next
       pending.set(id, { resolve, reject })
-      parent.postMessage({ rocky: ${FRAME_PROTOCOL}, id, method, params }, "*")
+      send({ rocky: ${FRAME_PROTOCOL}, id, method, params })
     })
-  addEventListener("message", (event) => {
-    const message = event.data
-    if (event.source !== parent || !message || message.rocky !== ${FRAME_PROTOCOL}) return
+  const receive = (message) => {
+    if (!message || message.rocky !== ${FRAME_PROTOCOL}) return
     if (message.event) {
       last[message.event] = message
       for (const handler of handlers[message.event] || []) handler(message)
@@ -51,6 +56,15 @@ const BRIDGE = `(() => {
       error.code = message.error.code
       waiting.reject(error)
     } else waiting.resolve(message.result)
+  }
+  port.onmessage = (event) => receive(event.data)
+  addEventListener("message", (event) => {
+    if (event.source === parent) receive(event.data)
+  })
+  // The app hears from this page itself that it is the one that loaded.
+  addEventListener("load", () => send({ rocky: ${FRAME_PROTOCOL}, event: "loaded" }), {
+    capture: true,
+    once: true,
   })
   window.rocky = {
     protocol: ${FRAME_PROTOCOL},
@@ -71,7 +85,39 @@ const BRIDGE = `(() => {
       if (last[event]) handler(last[event])
     },
   }
-  parent.postMessage({ rocky: ${FRAME_PROTOCOL}, event: "ready" }, "*")
+  parent.postMessage({ rocky: ${FRAME_PROTOCOL}, event: "ready" }, "*", [port2])
+})()`
+
+/**
+ * Takes away what a Content-Security-Policy leaves a plugin to reach other
+ * computers with: WebRTC, and frames inside its own, whose pages would have
+ * WebRTC again. It runs before the plugin's scripts. A frame inside goes before
+ * its page starts; this is a hurdle rather than a wall (ADR-0029).
+ */
+const SHUT_IN = `(() => {
+  for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection", "mozRTCPeerConnection"])
+    delete window[name]
+  const inner = "iframe, frame, object, embed, fencedframe"
+  const { apply } = Reflect
+  const { remove } = Element.prototype
+  const { forEach } = NodeList.prototype
+  const { attachShadow } = Element.prototype
+  const { observe } = MutationObserver.prototype
+  const watch = (root, find) => {
+    const clear = () =>
+      apply(forEach, apply(find, root, [inner]), [(element) => apply(remove, element, [])])
+    const observer = new MutationObserver(clear)
+    apply(observe, observer, [root, { childList: true, subtree: true }])
+  }
+  watch(document, Document.prototype.querySelectorAll)
+  Element.prototype.attachShadow = function (options) {
+    const root = apply(attachShadow, this, [options])
+    watch(root, DocumentFragment.prototype.querySelectorAll)
+    return root
+  }
+  // These make shadow roots that nothing else sees.
+  delete Element.prototype.setHTMLUnsafe
+  delete ShadowRoot.prototype.setHTMLUnsafe
 })()`
 
 /** The folder of `entry` ("" at the plugin's root). */
@@ -107,8 +153,10 @@ export async function buildFrameDocument(options: {
   permissions: readonly string[]
   /** The text of a file in the plugin's folder, or null. */
   read: (path: string) => Promise<string | null>
+  /** Ships with Rocky, which vouches for its scripts. */
+  builtIn?: boolean
 }): Promise<string> {
-  const { entry, permissions, read } = options
+  const { entry, permissions, read, builtIn = false } = options
   const base = folderOf(entry)
   const source = await read(entry)
   if (source === null) {
@@ -136,7 +184,7 @@ export async function buildFrameDocument(options: {
     link.replaceWith(style)
   }
   const bridge = doc.createElement("script")
-  bridge.textContent = BRIDGE
+  bridge.textContent = builtIn ? BRIDGE : `${SHUT_IN};${BRIDGE}`
   const policy = doc.createElement("meta")
   policy.setAttribute("http-equiv", "Content-Security-Policy")
   policy.setAttribute("content", frameCsp(permissions))
@@ -150,6 +198,12 @@ export async function buildFrameDocument(options: {
  * never keep its tab open for good.
  */
 export const FRAME_FLUSH_TIMEOUT_MS = 2000
+
+/**
+ * How long after a frame has loaded the plugin's own page may take to say that
+ * it is the one. It said so before the frame did, so only the message is late.
+ */
+export const FRAME_LOADED_TIMEOUT_MS = 2000
 
 /**
  * What a frame can promise about the work it still holds. A page that keeps
@@ -233,7 +287,9 @@ export type PluginFrameProps = {
  * A `sandboxed-ui` plugin's page in a frame (ADR-0029). The frame has its own
  * origin (`sandbox` without `allow-same-origin`), so it cannot reach the app's
  * page, its storage or Tauri's IPC; its only way out is `postMessage`, and
- * each call is checked against the manifest's permissions.
+ * each call is checked against the manifest's permissions. Calls count only
+ * through the port of the page Rocky built. Once another page is in the frame,
+ * whatever it is, the frame is removed and the user is told.
  */
 export function PluginFrame({
   plugin,
@@ -264,6 +320,12 @@ export function PluginFrame({
   // Which page the frame has finished loading: a large plugin takes a moment
   // to start, and the app's own loading state covers it until then.
   const [loadedPage, setLoadedPage] = useState<string>()
+  // The page that was closed because another one took its place.
+  const [closedPage, setClosedPage] = useState<string>()
+  // The current page's `frameLoaded`, for the frame's load event.
+  const onFrameLoad = useRef<() => void>(undefined)
+  // The app's end of the page's port.
+  const sendToPage = useRef<(message: unknown) => void>(undefined)
   // Counts the tries at building the page; a new one builds it again.
   const [attempt, setAttempt] = useState(0)
   // What a message handler reads without being re-created on every render.
@@ -338,6 +400,7 @@ export function PluginFrame({
           entry,
           permissions: permissionsKey ? permissionsKey.split("\0") : [],
           read,
+          builtIn: source !== undefined,
         }),
       )
       .then(
@@ -373,8 +436,58 @@ export function PluginFrame({
         else window.open(url, "_blank", "noopener,noreferrer")
       },
     }
-    const reply = (message: unknown) =>
-      frame.current?.contentWindow?.postMessage(message, "*")
+    const requests = flushing.current
+    let port: MessagePort | undefined
+    let confirmed = false
+    let over = false
+    let loads = 0
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const disconnect = () => {
+      over = true
+      clearTimeout(timer)
+      port?.close()
+      sendToPage.current = undefined
+      window.removeEventListener("message", onMessage)
+    }
+    /** Another page is in the frame: nothing is heard from it, and it goes. */
+    const cutOff = () => {
+      if (over) return
+      disconnect()
+      flushable.current = false
+      for (const request of requests.values()) request.settle()
+      setClosedPage(pageKey)
+    }
+    onFrameLoad.current = () => {
+      if (++loads > 1) return cutOff()
+      setLoadedPage(pageKey)
+      // A page that left before it had loaded gives the frame one load only,
+      // and it is another page's.
+      if (!confirmed) timer = setTimeout(cutOff, FRAME_LOADED_TIMEOUT_MS)
+    }
+    /** What the page Rocky built says through its port. */
+    const onPortMessage = ({ data }: MessageEvent) => {
+      if (over) return
+      if (data?.rocky === FRAME_PROTOCOL && data.event === "loaded") {
+        confirmed = true
+        clearTimeout(timer)
+        return
+      }
+      const request = parseFrameRequest(data)
+      if (!request) return
+      const reply = (message: unknown) => port?.postMessage(message)
+      handleFrameCall(request.method, request.params, host).then(
+        (result) => reply({ rocky: FRAME_PROTOCOL, id: request.id, result }),
+        (cause: unknown) =>
+          reply({
+            rocky: FRAME_PROTOCOL,
+            id: request.id,
+            error: {
+              code: cause instanceof FrameCallError ? cause.code : "failed",
+              message: cause instanceof Error ? cause.message : String(cause),
+            },
+          }),
+      )
+    }
     const onMessage = (event: MessageEvent) => {
       // Only the plugin's own frame is heard: the sandboxed frame's origin is
       // opaque, so the window it came from is the one thing to check.
@@ -388,6 +501,20 @@ export function PluginFrame({
         (data as { rocky?: unknown }).rocky === FRAME_PROTOCOL
           ? (data as Record<string, unknown>)
           : undefined
+      if (announced?.event === "ready") {
+        // The bridge says it once, ahead of every script of the plugin's.
+        if (port || !event.ports[0]) return cutOff()
+        port = event.ports[0]
+        port.onmessage = onPortMessage
+        sendToPage.current = (message) => port?.postMessage(message)
+        sendToPage.current({
+          rocky: FRAME_PROTOCOL,
+          event: "init",
+          context: live.current.context,
+          theme: live.current.theme,
+        })
+        return
+      }
       if (announced?.event === FLUSHABLE_EVENT) {
         flushable.current = true
         return
@@ -415,44 +542,19 @@ export function PluginFrame({
           new FocusEvent("focusin", { bubbles: true }),
         )
         open(link)
-        return
       }
-      if (announced?.event === "ready") {
-        // A new page announces itself again, if it saves on request.
-        flushable.current = false
-        reply({
-          rocky: FRAME_PROTOCOL,
-          event: "init",
-          context: live.current.context,
-          theme: live.current.theme,
-        })
-        return
-      }
-      const request = parseFrameRequest(data)
-      if (!request) return
-      handleFrameCall(request.method, request.params, host).then(
-        (result) => reply({ rocky: FRAME_PROTOCOL, id: request.id, result }),
-        (cause: unknown) =>
-          reply({
-            rocky: FRAME_PROTOCOL,
-            id: request.id,
-            error: {
-              code: cause instanceof FrameCallError ? cause.code : "failed",
-              message: cause instanceof Error ? cause.message : String(cause),
-            },
-          }),
-      )
     }
     window.addEventListener("message", onMessage)
-    return () => window.removeEventListener("message", onMessage)
-  }, [permissionsKey])
+    return () => {
+      disconnect()
+      // The next page announces itself again, if it saves on request.
+      flushable.current = false
+    }
+  }, [permissionsKey, pageKey])
 
   // The page is told when the theme changes.
   useEffect(() => {
-    frame.current?.contentWindow?.postMessage(
-      { rocky: FRAME_PROTOCOL, event: "theme", theme },
-      "*",
-    )
+    sendToPage.current?.({ rocky: FRAME_PROTOCOL, event: "theme", theme })
   }, [theme])
 
   const page = built?.key === pageKey ? built : undefined
@@ -467,16 +569,28 @@ export function PluginFrame({
       />
     )
   }
+  if (page && closedPage === pageKey) {
+    return (
+      <TabError
+        title={`${plugin.name} was closed`}
+        detail="The plugin tried to replace its own page with another one, which is a way to send your notes to someone else. Rocky removed the page and cut it off from your vault."
+        onRetry={() => {
+          setAttempt((count) => count + 1)
+        }}
+      />
+    )
+  }
   return (
     <div className="bg-background relative size-full">
       {page && (
         <iframe
+          key={pageKey}
           ref={frame}
           title={plugin.name}
           sandbox="allow-scripts"
           referrerPolicy="no-referrer"
           srcDoc={page.html}
-          onLoad={() => setLoadedPage(pageKey)}
+          onLoad={() => onFrameLoad.current?.()}
           className="block size-full border-0 bg-transparent"
         />
       )}

@@ -47,7 +47,7 @@ A package that adds document types, tools, commands, keybindings or settings, de
 _Avoid_: Extension, add-on
 
 **Plugin frame**:
-The page of a `sandboxed-ui` plugin, shown in an iframe on its own origin (`sandbox="allow-scripts"`, no access to the app's page or to Tauri). It talks to Rocky only through a message API (`window.rocky` inside the frame) that checks every call against the plugin's manifest permissions, and its Content-Security-Policy allows network access only to the `network:` hosts it declares (ADR-0029).
+The page of a `sandboxed-ui` plugin, shown in an iframe on its own origin (`sandbox="allow-scripts"`, no access to the app's page or to Tauri). It talks to Rocky only through a message API (`window.rocky` inside the frame) that checks every call against the plugin's manifest permissions, and its Content-Security-Policy allows network access only to the `network:` hosts it declares. It never shows another page: one that takes the plugin's place is removed and can't use the message API (ADR-0029).
 _Avoid_: Frame on its own (a frame is the rendered output of a note block), widget, webview
 
 **Tab**:

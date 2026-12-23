@@ -34,6 +34,25 @@ Large libraries that Rocky doesn't control run as `sandboxed-ui` even when they 
 
 A frame protects the app from what a plugin can **reach**, not from a plugin that **hangs**. WebKitGTK and WKWebView run frames on the app's main thread, so a frame stuck in a loop still freezes the window there. Only Chromium (WebView2) puts other-origin frames in their own process.
 
+### Keeping a plugin's page in its frame
+
+`network:<hosts>` means something only if a plugin without it can send nothing out. The frame's own Content-Security-Policy stops what its page fetches, but not the page leaving for another address with a note in it. So:
+
+- **No other page loads in a frame.** The app's page carries `frame-src 'none'; object-src 'none'` as a `<meta>` in `apps/web/index.html` (also what the server serves) and `apps/tauri/index.html` (desktop and Android). Rocky builds every frame's page itself (`srcdoc`), which `frame-src` does not cover, so its own frames are unaffected; web page tabs on desktop are webviews, not frames. The browser then refuses the request before it is made, whichever permissions the plugin has. `csp` in the Tauri config stays `null`: Tauri adds script and style rules to a policy set there. A frame inherits the app page's policy, so a rule added to it also binds plugins, including those with a `network:` permission.
+- **The bridge belongs to one page.** Calls go through a `MessagePort` that the page Rocky built hands over before any script of the plugin's runs. Rocky takes the first port only, and the port dies with its page, so a page that follows can't call the vault.
+- **A second page closes the frame.** When the frame loads again, or what loaded is not the page Rocky built, Rocky removes the frame, drops the port and says so in the tab, with a button to open the plugin again. This includes a plugin that reloads itself, and a link to `#part`, which in a frame without an address leads to the app's own. Where the browser refuses the move and keeps the plugin's page (Firefox), nothing is closed.
+- **WebRTC and inner frames are taken away** from the vault's plugins, since no policy that browsers apply covers WebRTC. A script ahead of the plugin's removes its constructors and any frame the plugin adds, whose page would have them again.
+
+The sandbox (`allow-scripts` alone) and the frame's policy already stop popups, forms, downloads, links to other windows, moving the app's page, beacons, sockets, workers, images, fonts, styles, media and prefetching. `apps/web/e2e/plugin-network.spec.ts` tries each against a local server, in Chromium and Firefox.
+
+What stays open:
+
+- **WebRTC, to a plugin that works at it.** The script above is a hurdle in the plugin's own page, not a wall: a shadow root written in the page's HTML, for one, can hold an inner frame it does not see.
+- **`preconnect` and `dns-prefetch` hints.** No policy covers them. A browser may look up or connect to a host whose name holds a few bytes of a note. The tests' browsers follow neither hint, so this is not tested.
+- **`open-external`.** An address opened in the browser can carry anything. A plugin with this permission can send data out, though the user sees the page open.
+- **`network:<hosts>`** limits where a plugin sends data, not what it sends.
+- **`vault:write`.** What a plugin writes in a note goes wherever the note goes, such as a synced folder. It can't write in `.rocky/`, so it can't give itself permissions.
+
 ## Considered Options
 
 - **Every built-in in a frame, like third-party plugins:** looks like it isolates crashes, but on WebKit a frame shares the main thread, so it doesn't. It would cost a message bridge for focus, keys, theming and links, and a copy of CodeMirror in each frame.

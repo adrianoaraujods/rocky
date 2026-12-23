@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -10,6 +11,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import {
   buildFrameDocument,
   FRAME_FLUSH_TIMEOUT_MS,
+  FRAME_LOADED_TIMEOUT_MS,
   type FrameLink,
   PluginFrame,
 } from "./plugin-frame.tsx"
@@ -163,13 +165,38 @@ async function mounted(
   return frame as HTMLIFrameElement
 }
 
-function send(frame: HTMLIFrameElement, data: unknown, source?: Window | null) {
+function send(
+  frame: HTMLIFrameElement,
+  data: unknown,
+  source?: Window | null,
+  ports: MessagePort[] = [],
+) {
   window.dispatchEvent(
     new MessageEvent("message", {
       data,
       source: source === undefined ? frame.contentWindow : source,
+      ports,
     }),
   )
+}
+
+/** The page's end of the bridge, as `BRIDGE` sets it up when it starts. */
+function connect(frame: HTMLIFrameElement) {
+  const heard = vi.fn<(message: unknown) => void>()
+  // Not a real port: jsdom has none, and Node's would hand over byte arrays
+  // that are not jsdom's.
+  const port: Pick<MessagePort, "onmessage" | "postMessage" | "close"> = {
+    onmessage: null,
+    postMessage: heard,
+    close: () => {},
+  }
+  send(frame, { rocky: 1, event: "ready" }, undefined, [port as MessagePort])
+  const call = (data: unknown) =>
+    port.onmessage?.call(
+      port as MessagePort,
+      new MessageEvent("message", { data }),
+    )
+  return { heard, call }
 }
 
 describe("the frame (a plugin of the sandboxed-ui tier)", () => {
@@ -188,9 +215,9 @@ describe("the frame (a plugin of the sandboxed-ui tier)", () => {
   it("answers a call the manifest permits, to the frame that made it", async () => {
     const fake = client({ "Notes/a.txt": "hello" })
     const frame = await mounted(plugin(["vault:read"]), fake)
-    const post = vi.spyOn(frame.contentWindow as Window, "postMessage")
+    const page = connect(frame)
 
-    send(frame, {
+    page.call({
       rocky: 1,
       id: 7,
       method: "vault.read",
@@ -198,19 +225,20 @@ describe("the frame (a plugin of the sandboxed-ui tier)", () => {
     })
 
     await waitFor(() =>
-      expect(post).toHaveBeenCalledWith(
-        { rocky: 1, id: 7, result: "hello" },
-        "*",
-      ),
+      expect(page.heard).toHaveBeenCalledWith({
+        rocky: 1,
+        id: 7,
+        result: "hello",
+      }),
     )
   })
 
   it("refuses a call the manifest does not permit", async () => {
     const fake = client({ "Notes/a.txt": "hello" })
     const frame = await mounted(plugin(["vault:write"]), fake)
-    const post = vi.spyOn(frame.contentWindow as Window, "postMessage")
+    const page = connect(frame)
 
-    send(frame, {
+    page.call({
       rocky: 1,
       id: 8,
       method: "vault.read",
@@ -218,17 +246,14 @@ describe("the frame (a plugin of the sandboxed-ui tier)", () => {
     })
 
     await waitFor(() =>
-      expect(post).toHaveBeenCalledWith(
-        {
-          rocky: 1,
-          id: 8,
-          error: {
-            code: "permission-denied",
-            message: expect.stringContaining("vault:read"),
-          },
+      expect(page.heard).toHaveBeenCalledWith({
+        rocky: 1,
+        id: 8,
+        error: {
+          code: "permission-denied",
+          message: expect.stringContaining("vault:read"),
         },
-        "*",
-      ),
+      }),
     )
   })
 
@@ -236,8 +261,9 @@ describe("the frame (a plugin of the sandboxed-ui tier)", () => {
     const fake = client()
     const onVaultWrite = vi.fn<(path: string) => void>()
     const frame = await mounted(plugin(["vault:write"]), fake, { onVaultWrite })
+    const page = connect(frame)
 
-    send(frame, {
+    page.call({
       rocky: 1,
       id: 1,
       method: "vault.write",
@@ -252,8 +278,9 @@ describe("the frame (a plugin of the sandboxed-ui tier)", () => {
     const fake = client()
     const onVaultWrite = vi.fn<(path: string) => void>()
     const frame = await mounted(plugin(["vault:write"]), fake, { onVaultWrite })
+    const page = connect(frame)
 
-    send(frame, {
+    page.call({
       rocky: 1,
       id: 1,
       method: "vault.writeBytes",
@@ -273,11 +300,13 @@ describe("the frame (a plugin of the sandboxed-ui tier)", () => {
 
   it("ignores messages from anything but its own frame", async () => {
     const fake = client({ "a.txt": "secret" })
+    const read = vi.spyOn(fake.client, "readFile")
     const frame = await mounted(plugin(["vault:read"]), fake)
     const post = vi.spyOn(frame.contentWindow as Window, "postMessage")
     const otherPost = vi.spyOn(window, "postMessage")
 
-    for (const source of [window, null]) {
+    // Not even its own frame can call but through the page's port.
+    for (const source of [window, null, undefined]) {
       send(
         frame,
         { rocky: 1, id: 2, method: "vault.read", params: { path: "a.txt" } },
@@ -288,6 +317,7 @@ describe("the frame (a plugin of the sandboxed-ui tier)", () => {
     await new Promise((resolve) => setTimeout(resolve, 20))
 
     expect(post).not.toHaveBeenCalled()
+    expect(read).not.toHaveBeenCalled()
     expect(otherPost).not.toHaveBeenCalled()
   })
 
@@ -296,20 +326,16 @@ describe("the frame (a plugin of the sandboxed-ui tier)", () => {
       context: { kind: "file", path: "Draw/a.board" },
       theme: "dark",
     })
-    const post = vi.spyOn(frame.contentWindow as Window, "postMessage")
 
-    send(frame, { rocky: 1, event: "ready" })
+    const page = connect(frame)
 
     await waitFor(() =>
-      expect(post).toHaveBeenCalledWith(
-        {
-          rocky: 1,
-          event: "init",
-          context: { kind: "file", path: "Draw/a.board" },
-          theme: "dark",
-        },
-        "*",
-      ),
+      expect(page.heard).toHaveBeenCalledWith({
+        rocky: 1,
+        event: "init",
+        context: { kind: "file", path: "Draw/a.board" },
+        theme: "dark",
+      }),
     )
   })
 
@@ -377,7 +403,7 @@ describe("flushing the frame before it goes away", () => {
       },
     })
     const post = vi.spyOn(frame.contentWindow as Window, "postMessage")
-    send(frame, { rocky: 1, event: "ready" })
+    connect(frame)
     if (announce) send(frame, { rocky: 1, event: "drawing.flushable" })
     return {
       frame,
@@ -429,6 +455,7 @@ describe("flushing the frame before it goes away", () => {
       },
     })
     const post = vi.spyOn(frame.contentWindow as Window, "postMessage")
+    const page = connect(frame)
     send(frame, { rocky: 1, event: "drawing.flushable" })
     let done = false
     const flushing = (flush as Flush)().then(() => {
@@ -436,7 +463,7 @@ describe("flushing the frame before it goes away", () => {
     })
 
     // The page's final save arrives after the request.
-    send(frame, {
+    page.call({
       rocky: 1,
       id: 3,
       method: "vault.write",
@@ -444,9 +471,8 @@ describe("flushing the frame before it goes away", () => {
     })
     await waitFor(() => expect(fake.written).toEqual([["a.board", "last"]]))
     await waitFor(() =>
-      expect(post).toHaveBeenCalledWith(
+      expect(page.heard).toHaveBeenCalledWith(
         expect.objectContaining({ rocky: 1, id: 3 }),
-        "*",
       ),
     )
     send(frame, { rocky: 1, event: "drawing.flushed", requestId: "other" })
@@ -531,6 +557,66 @@ describe("flushing the frame before it goes away", () => {
   })
 })
 
+describe("when another page takes the place of the plugin's", () => {
+  const closed = async () =>
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "Board was closed",
+    )
+  const call = { rocky: 1, id: 1, method: "vault.read", params: { path: "a" } }
+
+  it.each<[string, (frame: HTMLIFrameElement) => void]>([
+    ["loads", (frame) => fireEvent.load(frame)],
+    ["says it is ready", connect],
+  ])(
+    "removes the frame and its bridge once a second one %s",
+    async (_, arrive) => {
+      const fake = client({ a: "secret" })
+      const read = vi.spyOn(fake.client, "readFile")
+      const frame = await mounted(plugin(["vault:read"]), fake)
+      const page = connect(frame)
+      page.call({ rocky: 1, event: "loaded" })
+      fireEvent.load(frame)
+      page.call(call)
+      await waitFor(() => expect(read).toHaveBeenCalledOnce())
+
+      arrive(frame)
+      await closed()
+      expect(screen.queryByTitle("Board")).toBeNull()
+      page.call(call)
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(read).toHaveBeenCalledOnce()
+
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }))
+      expect(await screen.findByTitle("Board")).toBeTruthy()
+    },
+  )
+
+  it("removes it when the plugin's own page never loaded", async () => {
+    const frame = await mounted(plugin())
+    connect(frame)
+    vi.useFakeTimers()
+    fireEvent.load(frame)
+    await act(() => vi.advanceTimersByTimeAsync(FRAME_LOADED_TIMEOUT_MS))
+    expect(screen.getByRole("alert").textContent).toContain("Board was closed")
+  })
+
+  it("stops waiting for the edits of a page that is gone", async () => {
+    let flush = async () => {}
+    const frame = await mounted(plugin(), client(), {
+      registerFlush: (registered) => {
+        if (registered) flush = registered
+      },
+    })
+    connect(frame)
+    send(frame, { rocky: 1, event: "drawing.flushable" })
+    const flushing = flush()
+    fireEvent.load(frame)
+    fireEvent.load(frame)
+    await flushing
+    await closed()
+  })
+})
+
 describe("while a frame's page is not there", () => {
   it("covers a page that is still starting, until it has loaded", async () => {
     const frame = await mounted(plugin())
@@ -564,6 +650,7 @@ describe("while a frame's page is not there", () => {
 
 const press = async (onOpenLink?: (link: FrameLink) => void) => {
   const frame = await mounted(plugin(), client(), { onOpenLink })
+  connect(frame)
   vi.spyOn(frame, "getBoundingClientRect").mockReturnValue(
     new DOMRect(100, 50, 400, 300),
   )
