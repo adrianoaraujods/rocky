@@ -1,6 +1,7 @@
 import type { Client } from "@rocky/client"
 import { useEffect, useMemo, useState } from "react"
 
+import { type LinkPlace, openDrawingLink } from "./drawing-link.ts"
 import { drawingFile } from "./drawing-note.ts"
 import type { FramePicture } from "./frame-pictures.ts"
 import { type FramePageFiles, PluginFrame } from "./plugin-frame.tsx"
@@ -30,12 +31,21 @@ export function DrawingView({
   client,
   path,
   text,
+  onFollowLink,
+  onOpenWebLink,
 }: {
   drawings: Drawings
   client: Pick<Client, "readFile" | "resolveLink">
   path: string
   /** The note's text. */
   text: string
+  onFollowLink: (
+    target: string,
+    place: LinkPlace,
+    beside: boolean,
+    from: string,
+  ) => void
+  onOpenWebLink?: (url: string, system: boolean) => boolean
 }) {
   const [read, setRead] = useState<{ file?: string; error?: string }>({})
   useEffect(() => {
@@ -70,6 +80,13 @@ export function DrawingView({
       context={{ kind: "file", path, readOnly: true }}
       theme={drawings.theme}
       pageFiles={drawings.pageFiles}
+      onOpenLink={(link) =>
+        openDrawingLink(link, {
+          follow: (target, place, beside) =>
+            onFollowLink(target, place, beside, path),
+          openWeb: onOpenWebLink,
+        })
+      }
     />
   )
 }

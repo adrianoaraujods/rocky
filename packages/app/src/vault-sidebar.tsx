@@ -120,6 +120,11 @@ export type VaultSidebarProps = {
   /** A note or folder was renamed from `from` to `to`. */
   onRenamed?: (from: string, to: string) => void
   /**
+   * The note at `path` moved to have children, which can rewrite its
+   * `parents`: a tab showing it has to read it again.
+   */
+  onBecameFolderNote?: (path: string) => void
+  /**
    * Runs before a note, file or folder is moved into another folder, so
    * the open note's unsaved edits reach its old path first.
    */

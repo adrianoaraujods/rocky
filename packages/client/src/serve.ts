@@ -93,6 +93,7 @@ const LEAVES_FILES: ReadonlySet<Method> = new Set<Method>([
   "listNotes",
   "search",
   "pendingText",
+  "contentHash",
   "setText",
   "clearText",
   "backlinks",
@@ -264,6 +265,8 @@ export function serveVault(port: Port, options: ServeOptions): void {
         return open().search(...request.args)
       case "pendingText":
         return open().pendingText(...request.args)
+      case "contentHash":
+        return (await open().contentHash(...request.args)) ?? null
       case "setText":
         return open().setText(...request.args)
       case "clearText":

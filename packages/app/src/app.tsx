@@ -1,5 +1,6 @@
 import { isSelectedTypst, SelectedTypstTab } from "./selected-typst-tab.tsx"
 import { SelectedMarkdownTab } from "./selected-markdown-tab.tsx"
+import { writeSelectedText } from "./selected-text.ts"
 import { selectedFrameClient } from "./selected-frame-client.ts"
 import { BookmarksPanel } from "./bookmarks-panel.tsx"
 import { EditorView } from "@codemirror/view"
@@ -46,6 +47,7 @@ import { ImageTab } from "./image-tab.tsx"
 import { PdfTab } from "./pdf-tab.tsx"
 import { CommandDialog, type CommandDialogEntry } from "./command-dialog.tsx"
 import { openDependents } from "./dependents.ts"
+import { type LinkPlace, openDrawingLink } from "./drawing-link.ts"
 import { framePictures } from "./frame-pictures.ts"
 import { TocPanel } from "./toc-panel.tsx"
 import {
@@ -1049,6 +1051,15 @@ export function App({
     }
   }
 
+  /** Has the tab of the note at `path`, if any, take its text as it is now. */
+  const rereadNote = useCallback(
+    async (path: string) => {
+      const text = await client?.readNote(path)
+      if (text !== undefined) dispatch({ type: "updateNoteText", path, text })
+    },
+    [client, dispatch],
+  )
+
   // The watcher's sweep (issue #60): an open note that changed outside
   // Rocky takes the new text; a note that was deleted closes, as trashed
   // ones do. The tree refreshes itself in `VaultSidebar`.
@@ -1079,18 +1090,15 @@ export function App({
           ),
         )
         if (!isOpen) continue
-        void client.readNote(path).then(
-          (text) => dispatch({ type: "updateNoteText", path, text }),
-          // The note is gone after all: close it rather than show stale text.
-          () => dispatch({ type: "closePath", path }),
-        )
+        // The note is gone after all: close it rather than show stale text.
+        rereadNote(path).catch(() => dispatch({ type: "closePath", path }))
       }
       for (const path of delta.removed) {
         dispatch({ type: "closePath", path })
         setTrail((current) => withoutTrashed(current, path))
       }
     })
-  }, [client, dispatch, refreshDependents, syncPdfText])
+  }, [client, dispatch, refreshDependents, rereadNote, syncPdfText])
 
   /**
    * The editor of the note shown in the focused panel. Every panel's editor
@@ -1598,7 +1606,7 @@ export function App({
   async function followLink(
     panelId: string,
     target: string,
-    chip: Element,
+    chip: LinkPlace,
     beside: boolean,
     sourcePath?: string,
   ) {
@@ -1624,6 +1632,10 @@ export function App({
     }
     const box = chip.getBoundingClientRect()
     setCandidates({ paths: link.candidates, x: box.left, y: box.bottom })
+  }
+
+  function follow(...link: Parameters<typeof followLink>) {
+    followLink(...link).catch((cause: unknown) => setNotice(String(cause)))
   }
 
   /** Follows a rename of `from` to `to` through the history and the tabs. */
@@ -2003,6 +2015,10 @@ export function App({
             }
             onBeforeRename={async () => flushSaves()}
             onRenamed={(from, to) => followRename(from, to)}
+            onBecameFolderNote={(path) => {
+              dispatch({ type: "reloadPluginFile", path })
+              rereadNote(path).catch(() => {})
+            }}
             onBeforeMove={async () => flushSaves()}
             onMoved={(from, to) => followRename(from, to)}
             onBeforeTrash={async () => flushSaves()}
@@ -2158,6 +2174,16 @@ export function App({
             pageFiles={framePages[plugin.id]}
             openExternal={openExternal}
             registerFlush={registerFrameFlush(tab.id)}
+            // A file on its own has no vault to look for notes in.
+            onOpenLink={
+              pluginId === "excalidraw"
+                ? (link) =>
+                    openDrawingLink(link, {
+                      follow: () => {},
+                      openWeb: openWebLink,
+                    })
+                : undefined
+            }
           />
         )
       }
@@ -2169,9 +2195,7 @@ export function App({
           read={async (id) =>
             new TextDecoder().decode(await selectedFiles.read(id))
           }
-          write={(id, text) =>
-            selectedFiles.write(id, new TextEncoder().encode(text))
-          }
+          write={(id, text) => writeSelectedText(selectedFiles, id, text)}
         />
       )
     }
@@ -2192,6 +2216,16 @@ export function App({
         openExternal={openExternal}
         onVaultWrite={(path) => dispatch({ type: "reloadPluginFile", path })}
         registerFlush={registerFrameFlush(tab.id)}
+        onOpenLink={
+          pluginId === "excalidraw"
+            ? (link) =>
+                openDrawingLink(link, {
+                  follow: (target, place, beside) =>
+                    follow(panelId, target, place, beside, file.path),
+                  openWeb: openWebLink,
+                })
+            : undefined
+        }
       />
     )
   }
@@ -2395,9 +2429,7 @@ export function App({
         onActivate={activateTab}
         onOpenWebLink={openWebLink}
         onFollowLink={(target, chip, beside, sourcePath) =>
-          void followLink(panel.id, target, chip, beside, sourcePath).catch(
-            (cause: unknown) => setNotice(String(cause)),
-          )
+          follow(panel.id, target, chip, beside, sourcePath)
         }
         onNewNote={() => runCommand("new-note")}
         onSwitchVault={() => runCommand("switch-vault")}

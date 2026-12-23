@@ -11,7 +11,10 @@ import type { PdfLoader } from "./pdf-document.ts"
 /** The document type id of PDFs, as the vault index tags them. */
 export const PDF_DOCUMENT_TYPE = "pdf"
 
-type IndexClient = Pick<Client, "pendingText" | "setText" | "readFile">
+type IndexClient = Pick<
+  Client,
+  "pendingText" | "contentHash" | "setText" | "readFile"
+>
 
 /**
  * Extracts the text of every PDF the index still waits for, one at a time
@@ -31,11 +34,14 @@ export async function indexPdfText({
 }): Promise<void> {
   for (const path of await client.pendingText(PDF_DOCUMENT_TYPE)) {
     if (cancelled()) return
+    // Asked before the file is read: if it changes from here on, the text is
+    // not kept as that of its new content, and the change starts another run.
+    const hash = await client.contentHash(path)
     const bytes = await client.readFile(path)
-    if (!bytes || cancelled()) continue
+    if (hash === null || !bytes || cancelled()) continue
     const pages = await extractPages(bytes, load)
     if (cancelled()) return
-    await client.setText(path, pages)
+    await client.setText(path, pages, hash)
   }
 }
 

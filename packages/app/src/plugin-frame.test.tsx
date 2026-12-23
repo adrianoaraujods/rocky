@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import {
   buildFrameDocument,
   FRAME_FLUSH_TIMEOUT_MS,
+  type FrameLink,
   PluginFrame,
 } from "./plugin-frame.tsx"
 import { type PluginManifest, validatePluginManifest } from "./plugins.ts"
@@ -558,5 +559,37 @@ describe("while a frame's page is not there", () => {
     broken = false
     fireEvent.click(screen.getByRole("button", { name: "Try again" }))
     expect(await screen.findByTitle("Board")).toBeTruthy()
+  })
+})
+
+const press = async (onOpenLink?: (link: FrameLink) => void) => {
+  const frame = await mounted(plugin(), client(), { onOpenLink })
+  vi.spyOn(frame, "getBoundingClientRect").mockReturnValue(
+    new DOMRect(100, 50, 400, 300),
+  )
+  return (data: unknown) => send(frame, data)
+}
+
+describe("a link pressed in a frame's page", () => {
+  const message = { rocky: 1, event: "link.open", link: "[[A]]", x: 5, y: 7 }
+
+  it("is handed to the host, with its place on the app's page", async () => {
+    const opened = vi.fn<(link: FrameLink) => void>()
+    const say = await press(opened)
+    say({ ...message, beside: true })
+    expect(opened).toHaveBeenCalledOnce()
+    const [link] = opened.mock.calls[0] ?? []
+    expect(link).toMatchObject({ link: "[[A]]", beside: true, system: false })
+    expect(link?.place.getBoundingClientRect()).toMatchObject({
+      left: 105,
+      bottom: 57,
+    })
+    say({ ...message, link: 3 })
+    expect(opened).toHaveBeenCalledOnce()
+  })
+
+  it("does nothing without a host that opens links", async () => {
+    const say = await press()
+    expect(() => say(message)).not.toThrow()
   })
 })

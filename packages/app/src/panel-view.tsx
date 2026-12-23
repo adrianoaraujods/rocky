@@ -11,6 +11,7 @@ import { ImageTab } from "./image-tab.tsx"
 import type { PdfLoader } from "./pdf-document.ts"
 import { PdfTab } from "./pdf-tab.tsx"
 import { MarkdownTab } from "./markdown-tab.tsx"
+import type { LinkPlace } from "./drawing-link.ts"
 import type { Drawings } from "./drawing-view.tsx"
 import {
   type LayoutAction,
@@ -103,7 +104,7 @@ export type PanelViewProps = {
    */
   onFollowLink: (
     target: string,
-    chip: Element,
+    chip: LinkPlace,
     beside: boolean,
     sourcePath?: string,
   ) => void

@@ -44,6 +44,14 @@
   font-weight: 400;
 }
 
+.rocky-markdown-preview kbd {
+  padding: 0.1em 0.35em;
+  border: 1px solid var(--border);
+  border-radius: 0.3em;
+  background: var(--muted);
+  font-size: 0.85em;
+}
+
 .rocky-callout-fold,
 .rocky-code-copy {
   display: inline-grid;

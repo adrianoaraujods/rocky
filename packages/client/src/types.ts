@@ -14,16 +14,22 @@ export interface Client {
   /** The open vault's folder tree, rooted at the vault root. */
   tree(): Promise<TreeNode>
 
-  /** The text of the note at `path` (vault-relative, `/`-separated). */
+  /**
+   * The text of the note at `path` (vault-relative, `/`-separated), without
+   * the UTF-8 byte order mark its file may start with.
+   */
   readNote(path: string): Promise<string>
 
-  /** Saves `text` as the note at `path`, creating it when needed. */
+  /**
+   * Saves `text` as the note at `path`, creating it when needed. A byte order
+   * mark the file has stays, and none is ever added.
+   */
   writeNote(path: string, text: string): Promise<void>
 
   /**
    * Saves `text` as the existing file at `path` (issue #92): code and other
    * text files, which `writeNote` refuses. A note goes through the same
-   * path as `writeNote`. Fails with `NotFound` for a folder, an ignored
+   * path as `writeNote`, and a byte order mark stays as it does there. Fails with `NotFound` for a folder, an ignored
    * path or a path the vault does not hold; it never creates files.
    */
   writeFile(path: string, text: string): Promise<void>
@@ -38,7 +44,7 @@ export interface Client {
   createFile(folder: string, name: string, text: string): Promise<string>
 
   /**
-   * Saves `bytes` as the existing file at `path`, as `writeFile` does text:
+   * Saves `bytes`, exactly, as the existing file at `path`, as `writeFile` does text:
    * for a plugin's binary files, such as a spreadsheet's `.xlsx`. Fails with
    * `NotFound` for a path that is not an indexed file, and for a note whose
    * bytes are not UTF-8; it never creates files.
@@ -240,13 +246,21 @@ export interface Client {
   pendingText(documentType: string): Promise<string[]>
 
   /**
+   * What tells the content the file at `path` has now from any other, for
+   * `setText`. Null for a path that is not an indexed file.
+   */
+  contentHash(path: string): Promise<string | null>
+
+  /**
    * Keeps `pages` (one entry per page, lines separated by `\n`) as the
    * searchable text of the file at `path` (issue #94). Search then finds the
    * file by it until the file changes. Fails with `NotFound` for a path that
    * is not an indexed file of a plugin's document type: notes are searched as
-   * they are.
+   * they are. `hash` is the file's `contentHash` from before it was read to
+   * extract the text: when the file changed since, the text is dropped and the
+   * file stays pending, and `watchVault` reports the change.
    */
-  setText(path: string, pages: string[]): Promise<void>
+  setText(path: string, pages: string[], hash: string): Promise<void>
 
   /**
    * Drops everything extracted for `documentType`, as its plugin turns the

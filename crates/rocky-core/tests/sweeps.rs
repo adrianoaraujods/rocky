@@ -104,6 +104,21 @@ fn changed(paths: &[&str]) -> Option<IndexDelta> {
 }
 
 async_test! {
+    // Until a type's first text is kept, its files are not read by a sweep, so
+    // the index does not know what the text would be of.
+    async fn text_extracted_from_a_file_changed_since_waits_for_the_sweep() {
+        let storage = Versioned::new(&[("Paper.pdf", "one")]);
+        let mut vault = Vault::open(storage.clone()).await.unwrap();
+        let hash = vault.content_hash(&path("Paper.pdf")).await.unwrap().unwrap();
+        storage.write(&path("Paper.pdf"), b"two").await.unwrap();
+
+        vault.set_text(&path("Paper.pdf"), vec!["old words".into()], &hash).await.unwrap();
+
+        assert!(vault.search("old words").await.unwrap().is_empty());
+        assert_eq!(vault.rescan().await.unwrap(), changed(&["Paper.pdf"]));
+        assert_eq!(vault.pending_text("pdf"), [path("Paper.pdf")]);
+    }
+
     async fn opening_reads_the_notes_and_no_other_files() {
         let storage = Versioned::new(&[("Ideas.typ", "= Ideas"), ("Film.mp4", "huge")]);
         let _vault = Vault::open(storage.clone()).await.unwrap();
@@ -235,7 +250,8 @@ async_test! {
         let storage = Versioned::new(&files);
         let mut vault = Vault::open(storage.clone()).await.unwrap();
         for file in vault.pending_text("pdf") {
-            vault.set_text(&file, vec![format!("words of {file}")]).await.unwrap();
+            let hash = vault.content_hash(&file).await.unwrap().unwrap();
+            vault.set_text(&file, vec![format!("words of {file}")], &hash).await.unwrap();
         }
 
         let reopened = Vault::open(storage).await.unwrap();

@@ -21,6 +21,15 @@ async fn open_vault(files: &[(&str, &str)]) -> (Vault<MemoryStorage>, MemoryStor
     (Vault::open(storage.clone()).await.unwrap(), storage)
 }
 
+/// Keeps `text` as what a plugin extracted from the file as it is now.
+async fn extract(vault: &mut Vault<MemoryStorage>, file: &str, text: &[&str]) {
+    let hash = vault.content_hash(&path(file)).await.unwrap().unwrap();
+    vault
+        .set_text(&path(file), pages(text), &hash)
+        .await
+        .unwrap();
+}
+
 async_test! {
     async fn a_file_waits_for_its_text_until_a_plugin_provides_it() {
         let (mut vault, _) = open_vault(&[("Paper.pdf", "%PDF one"), ("Ideas.typ", "x"), ("a.png", "p")]).await;
@@ -28,10 +37,7 @@ async_test! {
         assert_eq!(vault.pending_text("pdf"), vec![path("Paper.pdf")]);
         assert!(vault.search("quantum").await.unwrap().is_empty());
 
-        vault
-            .set_text(&path("Paper.pdf"), pages(&["Intro\nabout cats", "A quantum leap\nends here"]))
-            .await
-            .unwrap();
+        extract(&mut vault, "Paper.pdf", &["Intro\nabout cats", "A quantum leap\nends here"]).await;
 
         assert!(vault.pending_text("pdf").is_empty());
         let found = vault.search("QUANTUM").await.unwrap();
@@ -50,7 +56,7 @@ async_test! {
             ("Mid.typ", "no match"),
         ])
         .await;
-        vault.set_text(&path("Alpha.pdf"), pages(&["the lemma"])).await.unwrap();
+        extract(&mut vault, "Alpha.pdf", &["the lemma"]).await;
 
         let found = vault.search("lemma").await.unwrap();
 
@@ -61,7 +67,7 @@ async_test! {
 
     async fn editing_the_file_makes_its_text_stale_until_extracted_again() {
         let (mut vault, _) = open_vault(&[("Paper.pdf", "%PDF one")]).await;
-        vault.set_text(&path("Paper.pdf"), pages(&["old words"])).await.unwrap();
+        extract(&mut vault, "Paper.pdf", &["old words"]).await;
 
         vault.write_file(&path("Paper.pdf"), b"%PDF two").await.unwrap();
 
@@ -69,9 +75,26 @@ async_test! {
         assert!(vault.search("old words").await.unwrap().is_empty());
     }
 
+    // The file changes while its text is extracted, and the sweep has seen it.
+    async fn text_of_the_content_before_a_change_is_not_kept_for_the_new_one() {
+        let (mut vault, storage) = open_vault(&[("Paper.pdf", "%PDF one")]).await;
+        let hash = vault.content_hash(&path("Paper.pdf")).await.unwrap().unwrap();
+        storage.write(&path("Paper.pdf"), b"%PDF two").await.unwrap();
+        vault.rescan().await.unwrap();
+
+        vault.set_text(&path("Paper.pdf"), pages(&["old words"]), &hash).await.unwrap();
+
+        assert!(vault.search("old words").await.unwrap().is_empty());
+        assert_eq!(vault.pending_text("pdf"), vec![path("Paper.pdf")]);
+        extract(&mut vault, "Paper.pdf", &["new words"]).await;
+        assert_eq!(vault.search("new words").await.unwrap().len(), 1);
+        assert!(vault.pending_text("pdf").is_empty());
+        assert_eq!(vault.content_hash(&path("Gone.pdf")).await.unwrap(), None);
+    }
+
     async fn text_follows_a_moved_file_and_a_deleted_file_drops_out() {
         let (mut vault, _) = open_vault(&[("Paper.pdf", "%PDF one"), ("Work/Plan.typ", "")]).await;
-        vault.set_text(&path("Paper.pdf"), pages(&["findable"])).await.unwrap();
+        extract(&mut vault, "Paper.pdf", &["findable"]).await;
 
         let moved = vault.move_to(&path("Paper.pdf"), &path("Work")).await.unwrap();
 
@@ -84,7 +107,7 @@ async_test! {
 
     async fn clearing_a_document_type_removes_its_text_from_the_index() {
         let (mut vault, storage) = open_vault(&[("Paper.pdf", "%PDF one")]).await;
-        vault.set_text(&path("Paper.pdf"), pages(&["findable"])).await.unwrap();
+        extract(&mut vault, "Paper.pdf", &["findable"]).await;
 
         vault.clear_text("pdf").await.unwrap();
 
@@ -100,7 +123,7 @@ async_test! {
 
     async fn the_text_is_kept_in_the_vault_between_openings() {
         let (mut vault, storage) = open_vault(&[("Paper.pdf", "%PDF one")]).await;
-        vault.set_text(&path("Paper.pdf"), pages(&["findable"])).await.unwrap();
+        extract(&mut vault, "Paper.pdf", &["findable"]).await;
 
         let reopened = Vault::open(storage.clone()).await.unwrap();
 
@@ -113,7 +136,7 @@ async_test! {
 
         for target in ["Ideas.typ", "Work", "Missing.pdf", ".rocky/settings.json"] {
             assert!(matches!(
-                vault.set_text(&path(target), pages(&["t"])).await,
+                vault.set_text(&path(target), pages(&["t"]), "").await,
                 Err(Error::NotFound(_))
             ), "{target}");
         }

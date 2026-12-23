@@ -200,9 +200,7 @@ pub async fn write_file(
 ) -> Result<()> {
     let mut vault = open.0.lock().await;
     let vault = vault.as_mut().ok_or_else(no_vault)?;
-    Ok(vault
-        .write_file(&VaultPath::new(&path)?, text.as_bytes())
-        .await?)
+    Ok(vault.write_text(&VaultPath::new(&path)?, &text).await?)
 }
 
 /// Saves `bytes` (base64: Tauri's raw request bodies do not reach Android) as
@@ -425,16 +423,33 @@ pub async fn pending_text(
     Ok(opened(&vault)?.pending_text(&document_type))
 }
 
-/// Keeps `pages` as the searchable text of the file at `path` (issue #94).
+/// What tells the content the file at `path` has now from any other, for
+/// `set_text`.
+#[tauri::command]
+pub async fn content_hash(
+    open: tauri::State<'_, OpenVault>,
+    path: String,
+) -> Result<Option<String>> {
+    let vault = open.0.lock().await;
+    Ok(opened(&vault)?
+        .content_hash(&VaultPath::new(&path)?)
+        .await?)
+}
+
+/// Keeps `pages` as the searchable text of the file at `path` (issue #94),
+/// extracted from the content with `hash`.
 #[tauri::command]
 pub async fn set_text(
     open: tauri::State<'_, OpenVault>,
     path: String,
     pages: Vec<String>,
+    hash: String,
 ) -> Result<()> {
     let mut vault = open.0.lock().await;
     let vault = vault.as_mut().ok_or_else(no_vault)?;
-    Ok(vault.set_text(&VaultPath::new(&path)?, pages).await?)
+    Ok(vault
+        .set_text(&VaultPath::new(&path)?, pages, &hash)
+        .await?)
 }
 
 /// Drops everything extracted for `document_type` (issue #94).

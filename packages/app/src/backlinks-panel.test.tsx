@@ -99,6 +99,7 @@ function fakeClient(): Client {
     },
     search: unused,
     pendingText: async () => [],
+    contentHash: async () => "hash",
     setText: async () => undefined,
     clearText: async () => undefined,
     async backlinks(path) {

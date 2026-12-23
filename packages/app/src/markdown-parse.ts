@@ -10,21 +10,22 @@ import { remarkObsidianMd } from "remark-obsidian-md/syntax"
 import remarkParse from "remark-parse"
 import { type Processor, unified } from "unified"
 
+import { FORMATTING, formattingOf } from "./markdown-html.ts"
 import { longHighlights, placeInHighlight } from "./markdown-highlights.ts"
-import { displayMaths, readingMathsOf } from "./markdown-maths.ts"
+import { obsidianMaths, readingMathsOf } from "./markdown-maths.ts"
 
 /** Adds what Rocky reads itself to the library's syntax. */
-function useSyntax(this: Processor, syntax: object) {
+function useSyntax(this: Processor, ...syntaxes: object[]) {
   const data = this.data() as { micromarkExtensions?: unknown[] }
-  data.micromarkExtensions = [...(data.micromarkExtensions ?? []), syntax]
+  data.micromarkExtensions = [...(data.micromarkExtensions ?? []), ...syntaxes]
 }
 
 const processor = unified()
   .use(remarkParse)
   .use(remarkGfm)
-  .use(remarkMath)
+  .use(remarkMath, { singleDollarTextMath: false })
   .use(remarkObsidianMd)
-  .use(useSyntax, { ...displayMaths, ...longHighlights })
+  .use(useSyntax, obsidianMaths, longHighlights)
   .freeze()
 
 function parse(text: string) {
@@ -228,6 +229,9 @@ function numberFootnotes(text: string, constructs: readonly Construct[]) {
   }
 }
 
+/** What has blocks in it, whose HTML is not part of a text. */
+const HOLDS_BLOCKS = new Set(["blockquote", "footnoteDefinition", "listItem"])
+
 type Place = ReturnType<typeof placeInHighlight>
 const asWritten: Place = ({ offset = 0 }) => offset
 
@@ -260,7 +264,19 @@ function parseConstructs(text: string): Construct[] {
       node.type === "obsidianHighlight" && node.value?.includes("\n")
         ? placeInHighlight(body, node)
         : place
-    for (const child of node.children ?? []) walk(child, inside)
+    const children: Construct["node"][] = node.children ?? []
+    const formatting = formattingOf(HOLDS_BLOCKS.has(node.type) ? [] : children)
+    for (const [index, child] of children.entries()) {
+      const last = children[formatting.get(index)?.end ?? -1]
+      if (child.position && last?.position)
+        constructs.push({
+          type: FORMATTING,
+          from: inside(child.position.start) + offset,
+          to: inside(last.position.end) + offset,
+          node: child,
+        })
+      walk(child, inside)
+    }
   }
   try {
     for (const node of parse(body).children) walk(node, asWritten)

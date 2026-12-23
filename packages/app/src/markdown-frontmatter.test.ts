@@ -219,22 +219,14 @@ describe("panelShows", () => {
     header: { from: 0, to: 9 },
     error: null,
   }
-  it("is false for what only the text holds", () => {
-    expect(panelShows({ ...read, header: null }, "Body")).toBe(true)
-    expect(panelShows(read, "---\n---\nBody")).toBe(true)
-    expect(panelShows(read, "---\r\n\r\n...\r\n")).toBe(true)
-    expect(panelShows(read, "---\n# a comment\n---\nBody")).toBe(false)
-    expect(
-      panelShows(
-        { ...read, error: { message: "bad", from: 0, to: 1 } },
-        "---\na: [\n---\n",
-      ),
-    ).toBe(false)
-    expect(
-      panelShows(
-        { ...read, properties: [{ key: "a", value: 1 }] },
-        "---\na: 1\n---\n",
-      ),
-    ).toBe(true)
+  it("is false only for what cannot be read", () => {
+    const error = { message: "bad", from: 0, to: 1 }
+    const properties = [{ key: "a", value: 1 }]
+    expect(panelShows({ ...read, header: null })).toBe(true)
+    // Nothing in it, or only comments.
+    expect(panelShows(read)).toBe(true)
+    expect(panelShows({ ...read, properties })).toBe(true)
+    expect(panelShows({ ...read, properties, error })).toBe(true)
+    expect(panelShows({ ...read, error })).toBe(false)
   })
 })

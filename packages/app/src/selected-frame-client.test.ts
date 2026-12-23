@@ -33,6 +33,8 @@ it("limits a selected frame to its handle for reads and writes", async () => {
   await expect(
     client.writeFileBytes("other", new Uint8Array()),
   ).rejects.toThrow("File is outside this document")
-  expect(read).toHaveBeenCalledTimes(1)
+  // Once to read, and once to see whether the text it replaces has a byte order
+  // mark.
+  expect(read).toHaveBeenCalledTimes(2)
   expect(write).toHaveBeenCalledTimes(2)
 })

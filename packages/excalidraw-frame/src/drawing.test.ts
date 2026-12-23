@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { createSaver, parseDrawing } from "./drawing.ts"
+import { createSaver, linkIn, parseDrawing } from "./drawing.ts"
 
 describe("parseDrawing", () => {
   it("reads nothing from an empty file, a new drawing", () => {
@@ -29,6 +29,21 @@ describe("parseDrawing", () => {
     expect(() => parseDrawing("not json")).toThrow(/not JSON/)
     expect(() => parseDrawing('{"hello": 1}')).toThrow(/not an Excalidraw/)
     expect(() => parseDrawing("[]")).toThrow(/not an Excalidraw/)
+  })
+})
+
+describe("linkIn", () => {
+  it("is the link as the file has it", () => {
+    const scene = {
+      elements: [
+        { id: "a", link: "[[A]]" },
+        { id: "b", link: null },
+      ],
+    }
+    expect(linkIn(scene, "a")).toBe("[[A]]")
+    expect(linkIn(scene, "b")).toBeUndefined()
+    expect(linkIn(scene, "c")).toBeUndefined()
+    expect(linkIn(undefined, "a")).toBeUndefined()
   })
 })
 

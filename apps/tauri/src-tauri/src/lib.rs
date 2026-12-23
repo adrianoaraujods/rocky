@@ -84,6 +84,7 @@ pub fn run() {
             vault::list_notes,
             vault::search,
             vault::pending_text,
+            vault::content_hash,
             vault::set_text,
             vault::clear_text,
             vault::backlinks,

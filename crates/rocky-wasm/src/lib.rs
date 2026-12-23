@@ -537,10 +537,7 @@ impl Vault {
         future_to_promise(async move {
             let path = VaultPath::new(&path).map_err(to_js)?;
             let mut vault = inner.try_borrow_mut().map_err(|_| busy())?;
-            vault
-                .write_file(&path, text.as_bytes())
-                .await
-                .map_err(to_js)?;
+            vault.write_text(&path, &text).await.map_err(to_js)?;
             Ok(JsValue::UNDEFINED)
         })
     }
@@ -803,15 +800,28 @@ impl Vault {
         serde_wasm_bindgen::to_value(&vault.pending_text(&document_type)).map_err(JsValue::from)
     }
 
+    /// What tells the content the file at `path` has now from any other, for
+    /// `setText`; undefined when there is no such file.
+    #[wasm_bindgen(js_name = contentHash, unchecked_return_type = "Promise<string | undefined>")]
+    pub fn content_hash(&self, path: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let path = VaultPath::new(&path).map_err(to_js)?;
+            let vault = inner.try_borrow().map_err(|_| busy())?;
+            let hash = vault.content_hash(&path).await.map_err(to_js)?;
+            Ok(hash.map_or(JsValue::UNDEFINED, JsValue::from))
+        })
+    }
+
     /// Keeps `pages` as the searchable text of the file at `path` (issue
-    /// #94), one entry per page.
+    /// #94), one entry per page, extracted from the content with `hash`.
     #[wasm_bindgen(js_name = setText, unchecked_return_type = "Promise<void>")]
-    pub fn set_text(&self, path: String, pages: Vec<String>) -> Promise {
+    pub fn set_text(&self, path: String, pages: Vec<String>, hash: String) -> Promise {
         let inner = Rc::clone(&self.inner);
         future_to_promise(async move {
             let path = VaultPath::new(&path).map_err(to_js)?;
             let mut vault = inner.try_borrow_mut().map_err(|_| busy())?;
-            vault.set_text(&path, pages).await.map_err(to_js)?;
+            vault.set_text(&path, pages, &hash).await.map_err(to_js)?;
             Ok(JsValue::UNDEFINED)
         })
     }
