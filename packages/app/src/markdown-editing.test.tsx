@@ -68,6 +68,30 @@ describe.each([
     ["the middle of an item", "- on|e\n- two", "- on\n- xe\n- two"],
     ["a number", "1. one\n2. two|\n3. three", "1. one\n2. two\n3. x\n4. three"],
     ["a task", "- [x] one|", "- [x] one\n- [ ] x"],
+    ["a numbered task", "1. [ ] one|", "1. [ ] one\n2. [ ] x"],
+    [
+      "a done numbered task, and numbers those after it",
+      "1) [x] one|\n2) [ ] two",
+      "1) [x] one\n2) [ ] x\n3) [ ] two",
+    ],
+    ["the middle of a numbered task", "1. [ ] on|e", "1. [ ] on\n2. [ ] xe"],
+    ["a quoted numbered task", "> 1. [ ] one|", "> 1. [ ] one\n> 2. [ ] x"],
+    [
+      "a numbered task in a task",
+      "- [ ] one\n  1. [ ] two|",
+      "- [ ] one\n  1. [ ] two\n  2. [ ] x",
+    ],
+    [
+      "numbered tasks with blank lines",
+      "1. [ ] one\n\n2. [ ] two|",
+      "1. [ ] one\n\n2. [ ] two\n\n3. [ ] x",
+    ],
+    [
+      "a line under a numbered task",
+      "1. [ ] one\n   two|",
+      "1. [ ] one\n   two\n   x",
+    ],
+    ["the start of a numbered task's box", "1. |[ ] one", "1.\n2. x[ ] one"],
     ["a nested item", "- one\n  - two|", "- one\n  - two\n  - x"],
     ["a tab-indented item", "- one\n\t- two|", "- one\n\t- two\n\t- x"],
     [
@@ -111,6 +135,54 @@ describe.each([
       "a nested task, one level",
       "- [ ] one\n  - [ ] |",
       "- [ ] one\n- [ ] out",
+    ],
+    ["a numbered task", "1. [ ] one\n2. [ ] |", "1. [ ] one\nout"],
+    ["the only numbered task", "1. [ ] |", "out"],
+    [
+      "a numbered task between others",
+      "1. [ ] one\n2. [ ] |\n3. [ ] two",
+      "1. [ ] one\nout\n2. [ ] two",
+    ],
+    [
+      "a numbered task in a numbered task, one level",
+      "1. [x] one\n   1. [ ] |",
+      "1. [x] one\n2. [ ] out",
+    ],
+    [
+      "a task in a numbered task, one level",
+      "1. [ ] one\n   - [ ] |",
+      "1. [ ] one\n2. [ ] out",
+    ],
+    [
+      "a numbered task in a number, one level",
+      "1. one\n   1. [ ] |",
+      "1. one\n2. out",
+    ],
+    [
+      "a quoted numbered task, not the quote",
+      "> 1. [ ] one\n> 2. [ ] |",
+      "> 1. [ ] one\n> out",
+    ],
+    ["a numbered task right under text", "Steps:\n1. [ ] |", "Steps:\nout"],
+    [
+      "the first numbered task in a task, one level",
+      "- [ ] one\n  1. [ ] |",
+      "- [ ] one\n- [ ] out",
+    ],
+    [
+      "the first numbered task in a numbered one, one level",
+      "1. [ ] one\n   1. [ ] |",
+      "1. [ ] one\n2. [ ] out",
+    ],
+    [
+      "a numbered task under a quote's text",
+      "> one\n> 1. [ ] |",
+      "> one\n> out",
+    ],
+    [
+      "a bullet in a numbered task, one level",
+      "1. [ ] one\n   - two\n   - |",
+      "1. [ ] one\n   - two\n2. [ ] out",
     ],
     ["a quoted item, not the quote", "> - one\n> - |", "> - one\n> out"],
     [
