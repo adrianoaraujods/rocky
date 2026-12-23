@@ -396,6 +396,8 @@ export function App({
     opening: symbol
     list?: QuickOpenList
   }>()
+  // The vault that quick open has listed in full: its notes have been read.
+  const listedVault = useRef<VaultRef>(undefined)
   const [shortcut, setShortcut] = useState<{
     url: string
     folders?: CommandDialogEntry[]
@@ -1128,20 +1130,23 @@ export function App({
     setNotice(undefined)
     const opening = Symbol("quick open")
     setQuickOpen({ opening })
-    loadQuickOpenNotes(client, (list) =>
+    const show = (list: QuickOpenList) => {
+      if (list.titles === "read") listedVault.current = openVaultRef
       setQuickOpen((current) =>
         current?.opening === opening ? { opening, list } : current,
-      ),
-    ).catch((cause: unknown) => {
+      )
+    }
+    const namesFirst = listedVault.current !== openVaultRef
+    loadQuickOpenNotes(client, show, namesFirst).catch((cause: unknown) => {
       setQuickOpen((current) => {
         if (current?.opening !== opening) return current
         // Listed by name and path, the notes can still be opened.
-        const list = current.list && { ...current.list, loading: false }
-        return list && { opening, list }
+        const { list } = current
+        return list && { opening, list: { ...list, titles: "failed" } }
       })
       setNotice(`The vault's notes could not be read: ${String(cause)}`)
     })
-  }, [client, setPicker])
+  }, [client, openVaultRef, setPicker])
 
   const showCommands = useCallback(() => {
     extraToolCommand.current = false
@@ -1978,6 +1983,7 @@ export function App({
                 await restoreVaultLayout(ref, vaultSettings)
               }
               setOpenVaultRef(ref)
+              listedVault.current = undefined
             }}
             activePath={openFilePath}
             root={tab.content.root ?? ""}

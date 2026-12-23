@@ -16,35 +16,37 @@ export type QuickOpenNote = {
 /** The notes quick open lists. */
 export type QuickOpenList = {
   notes: QuickOpenNote[]
-  /** Whether their titles and aliases are still to come. */
-  loading: boolean
+  /** Until they are read, the notes are known by name and path only. */
+  titles: "loading" | "read" | "failed"
 }
 
 /**
- * Gives `show` the vault's notes, with every name each can be found by. While
- * the notes of a vault just opened are still being read, it is given them by
- * name and path first, from the tree.
+ * Gives `show` the vault's notes, with every name each can be found by. With
+ * `namesFirst`, for a vault whose notes may still be being read, it is given
+ * them by name and path as soon as the tree says them.
  */
 export async function loadQuickOpenNotes(
   client: Pick<Client, "listNotes" | "tree">,
   show: (list: QuickOpenList) => void,
+  namesFirst: boolean,
 ): Promise<void> {
   let settled = false
-  // Asked for first: calls are answered in order, so the tree is only ahead of
-  // the notes when they have to wait.
+  // Asked for first: the web answers calls in order, so there the tree is only
+  // ahead of the notes when they have to wait.
   const listing = client.listNotes()
-  client.tree().then(
-    (tree) => {
-      if (!settled) show({ notes: notesOf(tree), loading: true })
-    },
-    // The notes say what is wrong, if anything is.
-    () => {},
-  )
+  if (namesFirst)
+    client.tree().then(
+      (tree) => {
+        if (!settled) show({ notes: notesOf(tree), titles: "loading" })
+      },
+      // The notes say what is wrong, if anything is.
+      () => {},
+    )
   try {
     const notes = await listing
     show({
       notes: notes.map((note) => ({ ...note, name: noteNameOf(note.path) })),
-      loading: false,
+      titles: "read",
     })
   } finally {
     settled = true
@@ -85,10 +87,14 @@ export function QuickOpenDialog({
       title="Quick open"
       inputLabel="Filter notes"
       entries={entries}
-      loading={list?.loading ?? true}
+      loading={!list || list.titles === "loading"}
       loadingMessage={list ? "Loading titles and aliases…" : "Loading notes…"}
       emptyMessage="No notes match"
-      emptyHint="Notes are found by name, title, alias or path."
+      emptyHint={
+        list?.titles === "failed"
+          ? "Titles and aliases could not be read: notes are found by name or path."
+          : "Notes are found by name, title, alias or path."
+      }
       onOpenChange={onOpenChange}
       onPick={(entry) => onPick(entry.id)}
     />

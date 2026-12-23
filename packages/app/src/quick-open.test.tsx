@@ -45,7 +45,7 @@ const summaries: NoteSummary[] = [
 ]
 
 const named = {
-  loading: true,
+  titles: "loading" as const,
   notes: [
     { path: "Ideas.typ", name: "Ideas", title: null, aliases: [] },
     { path: "Work/Work.typ", name: "Work", title: null, aliases: [] },
@@ -53,7 +53,7 @@ const named = {
   ],
 }
 const titled = {
-  loading: false,
+  titles: "read" as const,
   notes: summaries.map((note, i) => ({ ...note, name: named.notes[i].name })),
 }
 
@@ -68,15 +68,17 @@ function deferred<T>() {
 }
 
 /** A client that answers when the test says so. */
-function slowClient() {
+function slowClient(namesFirst = true) {
   const notes = deferred<NoteSummary[]>()
   const files = deferred<TreeNode>()
+  const asked = vi.fn<Client["tree"]>(() => files.promise)
   const show = vi.fn<(list: QuickOpenList) => void>()
   const loaded = loadQuickOpenNotes(
-    { listNotes: () => notes.promise, tree: () => files.promise },
+    { listNotes: () => notes.promise, tree: asked },
     show,
+    namesFirst,
   )
-  return { notes, files, show, loaded }
+  return { notes, files, tree: asked, show, loaded }
 }
 
 describe("loadQuickOpenNotes", () => {
@@ -100,6 +102,14 @@ describe("loadQuickOpenNotes", () => {
     await files.promise
     await Promise.resolve()
     expect(show.mock.calls).toEqual([[titled]])
+  })
+
+  it("leaves the tree alone when the notes have been read", async () => {
+    const { notes, show, loaded, tree: asked } = slowClient(false)
+    notes.resolve(summaries)
+    await loaded
+    expect(show.mock.calls).toEqual([[titled]])
+    expect(asked).not.toHaveBeenCalled()
   })
 
   it("fails when the notes cannot be read, whatever the tree says", async () => {
@@ -191,12 +201,16 @@ async function openVault() {
 
 describe("Ctrl+O", () => {
   it("still lists the notes by name when they cannot be read", async () => {
-    const { listings } = await openVault()
+    const { user, listings } = await openVault()
     expect(screen.getByText("Loading titles and aliases…")).toBeTruthy()
     listings[0].reject(new Error("offline"))
     await screen.findByText(/could not be read: Error: offline/)
     expect(screen.getByRole("button", { name: /Zoo\.md/ })).toBeTruthy()
     expect(screen.queryByText("Loading titles and aliases…")).toBeNull()
+    await user.keyboard("brainstorm")
+    expect(
+      screen.getByText(/Titles and aliases could not be read/),
+    ).toBeTruthy()
   })
 
   it("does not come back when the notes are read after it was closed", async () => {
