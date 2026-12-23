@@ -171,6 +171,23 @@ mod properties {
     }
 
     #[test]
+    fn writing_properties_keeps_a_crlf_note_crlf() {
+        let mut properties = Properties::default();
+        properties.set("title", Value::String("Hi".into()));
+
+        for text in ["---\r\ntitle: A\r\n---\r\n# Body\r\n", "# Body\r\n"] {
+            assert_eq!(
+                properties.write_as(text, HeaderFormat::Markdown).unwrap(),
+                "---\r\ntitle: Hi\r\n---\r\n# Body\r\n"
+            );
+        }
+        assert_eq!(
+            properties.write_to("= Body\r\n").unwrap(),
+            "/*---\r\ntitle: Hi\r\n---*/\r\n= Body\r\n"
+        );
+    }
+
+    #[test]
     fn writing_into_never_closed_frontmatter_is_refused() {
         let mut properties = Properties::default();
         properties.set("title", Value::String("Hi".into()));
