@@ -10,6 +10,8 @@ import {
   openWorkbook,
   saveWorkbook,
 } from "./file.ts"
+import { announceFlushable, handleFlushMessage } from "./flush-message.ts"
+import { waitForUserToFocus } from "./focus.ts"
 import { createSaver } from "./saver.ts"
 import { fromUniver, toUniver } from "./univer-data.ts"
 import { type Workbook, workbookKey } from "./workbook.ts"
@@ -50,7 +52,11 @@ function describe(cause: unknown): string {
 }
 
 async function start(path: string, kind: FileKind, dark: boolean) {
-  const { workbook, isNew } = await openWorkbook(window.rocky.vault, path, kind)
+  const { workbook, isNew, format } = await openWorkbook(
+    window.rocky.vault,
+    path,
+    kind,
+  )
   const name = path.slice(path.lastIndexOf("/") + 1)
 
   const banner = document.createElement("div")
@@ -75,7 +81,8 @@ async function start(path: string, kind: FileKind, dark: boolean) {
   }
   const saver = createSaver<Workbook>({
     key: workbookKey,
-    write: (document) => saveWorkbook(window.rocky.vault, path, kind, document),
+    write: (document) =>
+      saveWorkbook(window.rocky.vault, path, kind, document, format),
     onError(error) {
       banner.querySelector("[data-notice=alert]")?.remove()
       if (error) {
@@ -91,20 +98,12 @@ async function start(path: string, kind: FileKind, dark: boolean) {
     delayMs: SAVE_DELAY_MS,
   })
   // The workbook as loaded is what is on disk; only a change from it saves.
-  const loaded = snapshot()
-  if (loaded) saver.change(loaded)
+  const loaded = snapshot() ?? workbook
+  saver.change(isNew ? { sheets: [] } : loaded)
   // A file made empty by Rocky gets its first valid content at once.
   if (isNew) {
-    saveWorkbook(window.rocky.vault, path, kind, workbook).catch(
-      (cause: unknown) =>
-        banner.prepend(
-          notice(
-            `The file could not be saved: ${describe(cause)}`,
-            "alert",
-            false,
-          ),
-        ),
-    )
+    saver.change(loaded)
+    void saver.flush().catch(() => {})
   }
 
   // Reading the workbook out of the editor is not free, so it waits for the
@@ -122,10 +121,20 @@ async function start(path: string, kind: FileKind, dark: boolean) {
     if (pending !== undefined) clearTimeout(pending)
     pending = setTimeout(read, SNAPSHOT_DELAY_MS)
   })
-  const flush = () => {
+  const save = () => {
     if (pending !== undefined) read()
-    void saver.flush()
+    return saver.flush()
   }
+  // The frame is about to go away: what is still being typed in a cell counts.
+  const saveAll = async () => {
+    await univerAPI.getActiveWorkbook()?.endEditingAsync(true)
+    await save()
+  }
+  window.addEventListener("message", (event) =>
+    handleFlushMessage(event, window.parent, saveAll),
+  )
+  announceFlushable(window.parent)
+  const flush = () => void save().catch(() => {})
   window.addEventListener("pagehide", flush)
   window.addEventListener("blur", flush)
   document.addEventListener("visibilitychange", () => {
@@ -136,6 +145,8 @@ async function start(path: string, kind: FileKind, dark: boolean) {
     document.documentElement.dataset.theme = theme
   })
 }
+
+waitForUserToFocus(window)
 
 window.rocky.on("init", ({ context, theme }) => {
   document.documentElement.dataset.theme = theme

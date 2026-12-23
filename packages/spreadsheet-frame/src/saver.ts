@@ -2,7 +2,7 @@
 export type Saver<T> = {
   /** The document as the editor reports it; saved once the changes stop. */
   change(document: T): void
-  /** Saves now what is waiting, if anything. */
+  /** Saves now what is waiting, if anything; rejects when it cannot. */
   flush(): Promise<void>
 }
 
@@ -11,7 +11,8 @@ export type Saver<T> = {
  * first document seen is the file as loaded, and a document is written only
  * when its `key` differs from the last one saved, after `delayMs` without
  * another change. Writes run one after another, so an older document never
- * lands on a newer one; a failed write is tried again with the next change.
+ * lands on a newer one; a failed write is tried again with the next change or
+ * flush.
  */
 export function createSaver<T>(options: {
   /** What makes two documents the same (their JSON, say). */
@@ -25,24 +26,37 @@ export function createSaver<T>(options: {
   let saved: string | undefined
   let waiting: { document: T; key: string } | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
-  let chain: Promise<void> = Promise.resolve()
+  let inFlight: Promise<void> | undefined
 
-  const save = (): Promise<void> => {
-    if (timer !== undefined) clearTimeout(timer)
-    timer = undefined
-    const next = waiting
-    waiting = undefined
-    if (next === undefined || next.key === saved) return chain
-    chain = chain.then(async () => {
+  const run = async () => {
+    while (waiting !== undefined) {
+      const next = waiting
+      waiting = undefined
+      if (next.key === saved) continue
       try {
         await write(next.document)
         saved = next.key
         onError?.(undefined)
       } catch (cause) {
-        onError?.(cause instanceof Error ? cause : new Error(String(cause)))
+        // A newer change supersedes the one that failed; otherwise it stays.
+        waiting ??= next
+        const error = cause instanceof Error ? cause : new Error(String(cause))
+        onError?.(error)
+        throw error
       }
+    }
+  }
+
+  const save = (): Promise<void> => {
+    if (timer !== undefined) clearTimeout(timer)
+    timer = undefined
+    if (inFlight) {
+      return inFlight.then(() => (waiting === undefined ? undefined : save()))
+    }
+    inFlight = run().finally(() => {
+      inFlight = undefined
     })
-    return chain
+    return inFlight
   }
 
   return {
@@ -54,7 +68,7 @@ export function createSaver<T>(options: {
       }
       waiting = { document, key: documentKey }
       if (timer !== undefined) clearTimeout(timer)
-      timer = setTimeout(() => void save(), delayMs)
+      timer = setTimeout(() => void save().catch(() => {}), delayMs)
     },
     flush: save,
   }

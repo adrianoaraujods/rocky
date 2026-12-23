@@ -1,9 +1,12 @@
+import { inflateRawSync } from "node:zlib"
+
 import type { Page } from "@playwright/test"
 
 import {
   expandTree,
   openBrowserVault,
   readBrowserVault,
+  readBrowserVaultBytes,
   seedBrowserVault,
   sidebar,
 } from "./browser-vault.ts"
@@ -27,6 +30,55 @@ function policyViolations(page: Page): string[] {
 
 const frame = (page: Page) =>
   page.frameLocator('iframe[title="Spreadsheet (Univer)"]')
+
+/** Presses in the middle of a cell, by zero-based row and column. */
+async function pressCell(page: Page, row: number, column: number) {
+  const at = await cellAt(page, row, column)
+  await page.mouse.click(at.x, at.y)
+}
+
+/** Where a cell of a new sheet is: its headers and cells have fixed sizes. */
+async function cellAt(page: Page, row: number, column: number) {
+  const canvas = frame(page).locator("[id^=univer-sheet-main-canvas]")
+  await canvas.waitFor()
+  const box = await canvas.boundingBox()
+  if (!box) throw new Error("the sheet has no canvas")
+  const [x, y] = [box.x + 46 + column * 88, box.y + 20 + row * 24]
+  return { x: x + 44, y: y + 12, right: x + 88, bottom: y + 24 }
+}
+
+const file = (page: Page, name: string) =>
+  sidebar(page).getByRole("button", { name, exact: true })
+
+/** The formulas in the first sheet of an .xlsx file (a zip archive), by cell. */
+async function formulasIn(page: Page, path: string) {
+  const bytes = await readBrowserVaultBytes(page, path)
+  if (!bytes || bytes.length === 0) return {}
+  const zip = Buffer.from(bytes)
+  // The archive's list of files, from its end record on.
+  let entry = zip.readUInt32LE(zip.lastIndexOf("PK\x05\x06") + 16)
+  while (zip.toString("latin1", entry, entry + 4) === "PK\x01\x02") {
+    const [nameLength, extra, comment] = [28, 30, 32].map((offset) =>
+      zip.readUInt16LE(entry + offset),
+    ) as [number, number, number]
+    const name = zip.toString("utf8", entry + 46, entry + 46 + nameLength)
+    if (name === "xl/worksheets/sheet1.xml") {
+      const local = zip.readUInt32LE(entry + 42)
+      const start =
+        local + 30 + zip.readUInt16LE(local + 26) + zip.readUInt16LE(local + 28)
+      const xml = inflateRawSync(
+        zip.subarray(start, start + zip.readUInt32LE(entry + 20)),
+      ).toString()
+      return Object.fromEntries(
+        [...xml.matchAll(/<c r="(\w+)"[^>]*><f>([^<]*)<\/f>/g)].map(
+          ([, cell, formula]) => [cell, formula],
+        ),
+      )
+    }
+    entry += 46 + nameLength + extra + comment
+  }
+  throw new Error("the workbook has no first sheet")
+}
 
 /** Types `text` into the cell under the sheet's top-left area, and commits it. */
 async function typeIntoACell(page: Page, text: string) {
@@ -105,6 +157,169 @@ test("an .xlsx file opens with a warning that features may be lost and is saved 
     .poll(async () => (await readBrowserVault(page, "Budget.xlsx"))?.length)
     .not.toBe(before)
   expect(violations).toEqual([])
+})
+
+test("an edit changes nothing else in a .csv file", async ({ page }) => {
+  const rest =
+    '\uFEFF"id";price;note\r\n12345678901234567890;1.50;"Tea"\r\n007;1e5;1,50'
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    ".rocky/settings.json": ON,
+    "Data.csv": rest,
+  })
+  await openBrowserVault(page)
+  await file(page, "Data.csv").click()
+
+  await pressCell(page, 0, 1)
+  await page.keyboard.type("cost")
+  await page.keyboard.press("Enter")
+  await expect
+    .poll(() => readBrowserVault(page, "Data.csv"))
+    .toBe(rest.replace("price", "cost"))
+})
+
+test("closing or leaving a spreadsheet right after an edit keeps the edit", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    ".rocky/settings.json": ON,
+    "Data.csv": "a,b\n1,2\n",
+    "Other.csv": "x\n",
+  })
+  await openBrowserVault(page)
+  await file(page, "Data.csv").click()
+
+  await pressCell(page, 0, 0)
+  await page.keyboard.type("closed")
+  await page.keyboard.press("Enter")
+  // Well inside the frame's delays: the host has the frame save first.
+  await page.getByRole("button", { name: "Close Data.csv" }).click()
+  await expect(page.getByRole("tab", { name: "Data.csv" })).toHaveCount(0)
+  expect(await readBrowserVault(page, "Data.csv")).toBe("closed,b\n1,2\n")
+
+  // The cell is still being typed in.
+  await file(page, "Data.csv").click()
+  await pressCell(page, 1, 1)
+  await page.keyboard.type("left")
+  await file(page, "Other.csv").click()
+  await expect(
+    page.getByRole("tab", { name: "Other.csv", selected: true }),
+  ).toBeVisible()
+  await expect
+    .poll(() => readBrowserVault(page, "Data.csv"))
+    .toBe("closed,b\n1,left\n")
+})
+
+test("a spreadsheet that cannot be saved stays open and says so", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    ".rocky/settings.json": ON,
+    "Data.csv": "a,b\n",
+  })
+  await openBrowserVault(page)
+  await file(page, "Data.csv").click()
+  await pressCell(page, 0, 0)
+  await frame(page)
+    .locator("body")
+    .evaluate(() => {
+      const { vault } = (window as unknown as { rocky: { vault: object } })
+        .rocky
+      const write = () => Promise.reject(new Error("disk full"))
+      Object.assign(vault, { write })
+    })
+  await page.keyboard.type("kept")
+  await page.keyboard.press("Enter")
+  await page.getByRole("button", { name: "Close Data.csv" }).click()
+
+  await expect(frame(page).getByRole("alert")).toContainText("disk full")
+  await expect(
+    page.getByText(/Data.csv could not be saved: disk full/),
+  ).toBeVisible()
+  await expect(page.getByRole("tab", { name: "Data.csv" })).toBeVisible()
+})
+
+test("a formula filled down is kept as a formula, also once its first cell is edited", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    ".rocky/settings.json": ON,
+    "Budget.xlsx": "",
+  })
+  await openBrowserVault(page)
+  await file(page, "Budget.xlsx").click()
+
+  await pressCell(page, 0, 0)
+  for (const text of ["1", "2", "3", "4"]) {
+    await page.keyboard.type(text)
+    await page.keyboard.press("Enter")
+  }
+  await pressCell(page, 0, 1)
+  await page.keyboard.type("=A1*2+$A$1")
+  await page.keyboard.press("Enter")
+  await pressCell(page, 0, 1)
+  // The handle in the cell's corner.
+  const from = await cellAt(page, 0, 1)
+  const to = await cellAt(page, 3, 1)
+  await page.mouse.move(from.right, from.bottom)
+  await page.mouse.down()
+  await page.mouse.move(to.x, to.y - 10, { steps: 5 })
+  await page.mouse.move(to.x, to.y, { steps: 5 })
+  await page.mouse.up()
+
+  await expect
+    .poll(() => formulasIn(page, "Budget.xlsx"))
+    .toEqual({
+      B1: "A1*2+$A$1",
+      B2: "A2*2+$A$1",
+      B3: "A3*2+$A$1",
+      B4: "A4*2+$A$1",
+    })
+
+  // The cell that holds the text for all of them is edited, and then the next
+  // one, which took that over, is cleared.
+  await pressCell(page, 0, 1)
+  await page.keyboard.type("9")
+  await page.keyboard.press("Enter")
+  await expect
+    .poll(() => formulasIn(page, "Budget.xlsx"))
+    .toEqual({ B2: "A2*2+$A$1", B3: "A3*2+$A$1", B4: "A4*2+$A$1" })
+  await pressCell(page, 1, 1)
+  await page.keyboard.press("Delete")
+  await expect
+    .poll(() => formulasIn(page, "Budget.xlsx"))
+    .toEqual({ B3: "A3*2+$A$1", B4: "A4*2+$A$1" })
+})
+
+test("a spreadsheet that opens leaves the focus where the user is typing", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    ".rocky/settings.json": ON,
+    "Data.csv": "a,b\n1,2\n",
+  })
+  await openBrowserVault(page)
+  await file(page, "Data.csv").click()
+  await page.keyboard.press("Control+p")
+  const filter = page.getByLabel("Filter commands")
+  await expect(filter).toBeFocused()
+
+  await expect(frame(page).locator("canvas").first()).toBeVisible()
+  // Univer's cell editor, which it focuses once it has started.
+  const editor = frame(page).locator("[contenteditable=true]").first()
+  await expect(editor).toBeAttached()
+  await page.keyboard.type("spread")
+  await expect(filter).toBeFocused()
+  await expect(filter).toHaveValue("spread")
+  await page.keyboard.press("Escape")
+
+  // Once the user goes to the sheet, it has the focus.
+  await typeIntoACell(page, "777")
+  await expect.poll(() => readBrowserVault(page, "Data.csv")).toContain("777")
 })
 
 test("the New spreadsheet command makes a workbook in the folder of the open file", async ({

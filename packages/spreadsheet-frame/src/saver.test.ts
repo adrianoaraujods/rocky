@@ -103,4 +103,68 @@ describe("the saver", () => {
     await vi.advanceTimersByTimeAsync(0)
     expect(order).toEqual(["one", "two"])
   })
+
+  it("fails a flush that cannot save, and keeps the document for the next one", async () => {
+    const write = vi
+      .fn<(doc: Doc) => Promise<void>>()
+      .mockRejectedValueOnce(new Error("disk full"))
+      .mockResolvedValue(undefined)
+    const errors: (string | undefined)[] = []
+    const saver = createSaver({
+      key,
+      write,
+      delayMs: 300,
+      onError: (error) => errors.push(error?.message),
+    })
+    saver.change({ text: "loaded" })
+    saver.change({ text: "one" })
+    await expect(saver.flush()).rejects.toThrow("disk full")
+    await saver.flush()
+    expect(write).toHaveBeenCalledTimes(2)
+    expect(write).toHaveBeenLastCalledWith({ text: "one" })
+    expect(errors).toEqual(["disk full", undefined])
+  })
+
+  it("flush waits for the save under way and what came after it", async () => {
+    const finish: (() => void)[] = []
+    const write = vi.fn<(doc: Doc) => Promise<void>>(
+      () => new Promise<void>((resolve) => finish.push(resolve)),
+    )
+    const saver = createSaver({ key, write, delayMs: 300 })
+    saver.change({ text: "loaded" })
+    saver.change({ text: "one" })
+    void saver.flush()
+    saver.change({ text: "two" })
+    let done = false
+    const second = saver.flush().then(() => {
+      done = true
+    })
+    finish[0]?.()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(done).toBe(false)
+    finish[1]?.()
+    await second
+    expect(write.mock.calls.map(([doc]) => doc.text)).toEqual(["one", "two"])
+  })
+
+  it("writes a document changed back while the change was being saved", async () => {
+    let finish: (() => void) | undefined
+    const write = vi.fn<(doc: Doc) => Promise<void>>(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve
+        }),
+    )
+    const saver = createSaver({ key, write, delayMs: 300 })
+    saver.change({ text: "loaded" })
+    saver.change({ text: "one" })
+    void saver.flush()
+    saver.change({ text: "loaded" })
+    const flushed = saver.flush()
+    finish?.()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(write).toHaveBeenLastCalledWith({ text: "loaded" })
+    finish?.()
+    await flushed
+  })
 })

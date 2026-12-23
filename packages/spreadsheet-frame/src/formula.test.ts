@@ -10,12 +10,8 @@ describe("a formula filled into another cell", () => {
   })
 
   it("moves whole columns and rows", () => {
-    expect(moveFormula("=SUM(A:A)+SUM($B:C)", 3, 1)).toBe(
-      "=SUM(B:B)+SUM($B:D)",
-    )
-    expect(moveFormula("=SUM(1:1)+SUM($2:3)", 1, 5)).toBe(
-      "=SUM(2:2)+SUM($2:4)",
-    )
+    expect(moveFormula("=SUM(A:A)+SUM($B:C)", 3, 1)).toBe("=SUM(B:B)+SUM($B:D)")
+    expect(moveFormula("=SUM(1:1)+SUM($2:3)", 1, 5)).toBe("=SUM(2:2)+SUM($2:4)")
   })
 
   it("moves references into other sheets, not the sheets' names", () => {

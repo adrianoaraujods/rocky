@@ -62,9 +62,7 @@ function formulaOf(cell: ExcelJS.Cell): string | undefined {
 }
 
 /** A cell's value as a plain value, or nothing. */
-function valueOf(
-  value: ExcelJS.CellValue,
-): CellValue | undefined {
+function valueOf(value: ExcelJS.CellValue): CellValue | undefined {
   if (value === null || value === undefined) return undefined
   if (value instanceof Date) {
     return (value.getTime() - EXCEL_EPOCH) / DAY_MS

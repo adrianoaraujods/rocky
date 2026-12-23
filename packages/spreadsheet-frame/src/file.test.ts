@@ -56,7 +56,7 @@ describe("editing one cell of a .csv", () => {
   })
 
   it("writes an edited field anew, and keeps the fields that move", async () => {
-    const saved = await editCsv("a;1.50\n\"b\";2.50\n", (cells) => {
+    const saved = await editCsv('a;1.50\n"b";2.50\n', (cells) => {
       cells[2] = cells[1] ?? {}
       cells[1] = { 0: { v: "new; row" } }
       cells[0] = { ...cells[0], 1: { ...cells[0]?.[1], v: 3 } }
