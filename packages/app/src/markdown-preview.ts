@@ -27,6 +27,7 @@ import { render as renderMath } from "katex"
 import { parseWikiLink } from "remark-obsidian-md/syntax"
 
 import { imageMimeType } from "./image-tab.tsx"
+import { withLineFeeds } from "./lone-cr.ts"
 import { markdownBoxes } from "./markdown-boxes.ts"
 import { markdownQuotes, quoteProvider } from "./markdown-callouts.ts"
 import { codeProvider, markdownCode, ruleProvider } from "./markdown-code.ts"
@@ -228,7 +229,7 @@ class VaultWidget extends WidgetType {
           const body = doc.createElement("span")
           body.className = "rocky-embedded-note"
           container.append(body)
-          const source = embeddedSource(text, result)
+          const source = embeddedSource(withLineFeeds(text), result)
           nested = new EditorView({
             parent: body,
             state: EditorState.create({

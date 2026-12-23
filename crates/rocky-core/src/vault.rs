@@ -10,9 +10,7 @@ use crate::index::{Content, Index, NoteIndex};
 use crate::links::{
     Link, LinkSyntax, Resolution, ResolvedLink, Target, extract_links, join_relative,
 };
-use crate::markdown::{
-    extract_markdown_links, match_markdown_heading, percent_decode, percent_encode,
-};
+use crate::markdown::{extract_markdown_links, match_markdown_heading, percent_encode};
 use crate::search::{SearchResult, search_note, search_pages};
 use crate::search_text::{SearchText, hash_key};
 use crate::settings::{LinkTargetStyle, MarkdownLinks, settings_path};
@@ -752,9 +750,12 @@ impl<S: Storage> Vault<S> {
             {
                 continue;
             }
-            let text = self.read_note(source).await?;
-            let links = self.links_in(source, &text);
-            rewrites.extend(self.broken_links(source, &links, moves, &after));
+            // A note that cannot be read does not stop the rename: applying
+            // its rewrites reports it.
+            let read = self.read_note(source).await;
+            let links = read.map(|text| self.links_in(source, &text));
+            let links = links.as_ref().unwrap_or(&note.links);
+            rewrites.extend(self.broken_links(source, links, moves, &after));
         }
         Ok(rewrites)
     }
@@ -771,18 +772,26 @@ impl<S: Storage> Vault<S> {
         let mut rewrites = Vec::new();
         let source_after = map_through_moves(moves, source);
         for link in links {
-            let Resolution::Resolved(old) = self.resolve_link(source, &link.target).resolution
-            else {
+            let Resolution::Resolved(old) = self.resolve_target(source, &link.target) else {
                 continue;
             };
             let old_after = map_through_moves(moves, &old);
             if matches!(
-                after.resolve_link(&source_after, &link.target).resolution,
+                after.resolve_target(&source_after, &link.target),
                 Resolution::Resolved(found) if found == old_after
-            ) {
+            ) && !self.loses_name(&link.target, &old, &old_after)
+            {
                 continue;
             }
-            let mut new_target = after.link_target_as(&source_after, &old_after, link.syntax);
+            // A bare name stays one while the new name is enough.
+            let is_bare = !Target::parse(&link.target).path.contains('/');
+            let name = (is_bare && self.settings.link_target == LinkTargetStyle::Shortest)
+                .then(|| {
+                    after.target_from(&old_after, old_after.segments().count() - 1, link.syntax)
+                })
+                .flatten();
+            let mut new_target = name
+                .unwrap_or_else(|| after.link_target_as(&source_after, &old_after, link.syntax));
             if let Some(fragment) = link.target.split_once('#').map(|(_, f)| f) {
                 new_target.push('#');
                 new_target.push_str(fragment);
@@ -795,6 +804,28 @@ impl<S: Storage> Vault<S> {
             });
         }
         rewrites
+    }
+
+    /// Whether `target` is the name of `old` and not of `new`, its path after
+    /// a move: it may still work, as an alias or in another case, but a note
+    /// that gets the old name would take the link over.
+    fn loses_name(&self, target: &str, old: &VaultPath, new: &VaultPath) -> bool {
+        if old == new {
+            return false;
+        }
+        let mut name = Target::parse(target).path;
+        while let Some(rest) = ["/", "./", "../"].iter().find_map(|p| name.strip_prefix(p)) {
+            name = rest;
+        }
+        let names = |path: &VaultPath| {
+            let path = path.as_str();
+            ends_with(path, name)
+                || self
+                    .types
+                    .note_stem(path)
+                    .is_some_and(|stem| ends_with(stem, name))
+        };
+        !name.is_empty() && names(old) && !names(new)
     }
 
     /// The index as it would be after `moves`: every indexed path remapped
@@ -815,56 +846,126 @@ impl<S: Storage> Vault<S> {
     }
 
     /// Applies link rewrites (issue #67): each note's links are rewritten in
-    /// place, from the last range to the first, and written back with
-    /// [`Vault::write_note`], so the index follows. A rewrite whose note no
-    /// longer carries its old target at that range — edited outside Rocky in
-    /// the meantime — is skipped, stale.
+    /// place and written back with [`Vault::write_note`], so the index
+    /// follows. Only the targets change, and a note is written only when it
+    /// then reads as it should: every rewritten link points at its new target
+    /// and every other link is as it was.
+    ///
+    /// Links that still have the old target afterwards are reported with
+    /// [`Error::LinksNotUpdated`], once every other link is updated: their
+    /// note could not be read or written, the link moved in it meanwhile, or
+    /// its syntax cannot hold the new name (`[[a [b]]]`). One edited away
+    /// meanwhile is skipped.
     pub async fn apply_link_rewrites(&mut self, rewrites: &[LinkRewrite]) -> Result<()> {
-        let mut by_note: BTreeMap<VaultPath, Vec<&LinkRewrite>> = BTreeMap::new();
+        let mut by_note: BTreeMap<&VaultPath, Vec<&LinkRewrite>> = BTreeMap::new();
         for rewrite in rewrites {
-            by_note
-                .entry(rewrite.note.clone())
-                .or_default()
-                .push(rewrite);
+            by_note.entry(&rewrite.note).or_default().push(rewrite);
         }
+        let (mut links, mut notes, mut cause) = (0, Vec::new(), None);
         for (note, rewrites) in by_note {
-            let mut text = self.read_note(&note).await?;
-            let mut sorted: Vec<&LinkRewrite> = rewrites;
-            sorted.sort_by_key(|rewrite| rewrite.range.start);
-            sorted.dedup_by(|a, b| {
-                a.range == b.range && a.old_target == b.old_target && a.new_target == b.new_target
-            });
-            for rewrite in sorted.into_iter().rev() {
-                let Some(found) = text.get(rewrite.range.clone()) else {
-                    continue;
-                };
-                // How the target is written depends on the link: a Typst
-                // string, a Markdown destination or a wikilink (ADR-0031).
-                let syntax = self.written_syntax(&note, &text, rewrite.range.start);
-                let (old, new) = match syntax {
-                    LinkSyntax::Typst => (
-                        escape_target(&rewrite.old_target),
-                        escape_target(&rewrite.new_target),
-                    ),
-                    LinkSyntax::Markdown => (
-                        rewrite.old_target.clone(),
-                        percent_encode(&rewrite.new_target),
-                    ),
-                    LinkSyntax::Wikilink => {
-                        (rewrite.old_target.clone(), rewrite.new_target.clone())
-                    }
-                };
-                let current = match syntax {
-                    LinkSyntax::Markdown => percent_decode(found),
-                    _ => found.to_owned(),
-                };
-                if current == old {
-                    text.replace_range(rewrite.range.clone(), &new);
+            let left = match self.rewrite_note(note, &rewrites).await {
+                Ok(left) => left,
+                Err(error) => {
+                    cause.get_or_insert_with(|| error.to_string());
+                    rewrites.len()
                 }
+            };
+            if left > 0 {
+                links += left;
+                notes.push(note.clone());
             }
-            self.write_note(&note, &text).await?;
+        }
+        if links > 0 {
+            return Err(Error::LinksNotUpdated {
+                links,
+                notes,
+                cause,
+            });
         }
         Ok(())
+    }
+
+    /// Applies `rewrites` to the note at `path`, and returns how many of its
+    /// links still have an old target.
+    async fn rewrite_note(&mut self, path: &VaultPath, rewrites: &[&LinkRewrite]) -> Result<usize> {
+        let mut text = self.read_note(path).await?;
+        let mut links = self.links_in(path, &text);
+        // Links by reference share one target, and so one rewrite. The last
+        // goes first, so the ranges before it stay right.
+        let current: BTreeMap<usize, &LinkRewrite> = rewrites
+            .iter()
+            .filter(|rewrite| {
+                links
+                    .iter()
+                    .any(|link| link.range == rewrite.range && link.target == rewrite.old_target)
+            })
+            .map(|rewrite| (rewrite.range.start, *rewrite))
+            .collect();
+        let current: Vec<&LinkRewrite> = current.into_values().rev().collect();
+        // The links whose rewrite is done, by their place among the links,
+        // which stays the same.
+        let mut done = vec![false; links.len()];
+        // All at once, or, when that does not read back, those that do.
+        let mut tries = vec![current.as_slice()];
+        if self.rewritten(path, &text, &links, &current).is_none() {
+            tries = current.chunks(1).collect();
+        }
+        for rewrites in tries {
+            let Some(rewritten) = self.rewritten(path, &text, &links, rewrites) else {
+                continue;
+            };
+            for (done, link) in done.iter_mut().zip(&links) {
+                *done |= rewrites.iter().any(|rewrite| rewrite.range == link.range);
+            }
+            (text, links) = rewritten;
+        }
+        if done.contains(&true) {
+            self.write_note(path, &text).await?;
+        }
+        Ok(links
+            .iter()
+            .zip(done)
+            .filter(|(link, done)| {
+                !done
+                    && rewrites.iter().any(|rewrite| {
+                        rewrite.old_target == link.target && rewrite.new_target != link.target
+                    })
+            })
+            .count())
+    }
+
+    /// `text`, whose links are `links`, after `rewrites`, which are ordered
+    /// from the last to the first, and its links then. `None` when some link
+    /// would not read as it should.
+    fn rewritten(
+        &self,
+        path: &VaultPath,
+        text: &str,
+        links: &[Link],
+        rewrites: &[&LinkRewrite],
+    ) -> Option<(String, Vec<Link>)> {
+        let mut text = text.to_owned();
+        for rewrite in rewrites {
+            let link = links.iter().find(|link| link.range == rewrite.range)?;
+            let new = match link.syntax {
+                LinkSyntax::Typst => escape_target(&rewrite.new_target),
+                LinkSyntax::Markdown => percent_encode(&rewrite.new_target),
+                LinkSyntax::Wikilink => rewrite.new_target.clone(),
+                LinkSyntax::Property(quote) => quote.escape(&rewrite.new_target),
+            };
+            text.replace_range(rewrite.range.clone(), &new);
+        }
+        let after = self.links_in(path, &text);
+        let as_expected = after.len() == links.len()
+            && links.iter().zip(&after).all(|(before, after)| {
+                let rewrite = rewrites
+                    .iter()
+                    .find(|rewrite| rewrite.range == before.range);
+                after.syntax == before.syntax
+                    && after.target
+                        == *rewrite.map_or(&before.target, |rewrite| &rewrite.new_target)
+            });
+        as_expected.then_some((text, after))
     }
 
     /// The folder note of `folder` (`X/X.typ` for folder `X`), when it has
@@ -1312,7 +1413,7 @@ impl<S: Storage> Vault<S> {
             .filter(|(source, note)| {
                 note.links.iter().any(|link| {
                     matches!(
-                        self.resolve_link(source, &link.target).resolution,
+                        self.resolve_target(source, &link.target),
                         Resolution::Resolved(found) if found == *path
                     )
                 })
@@ -1335,25 +1436,14 @@ impl<S: Storage> Vault<S> {
 /// "after" index [`Vault::rewrites_for`] builds to preview a rename's or
 /// move's effect on links (issue #67).
 impl<S> Vault<S> {
-    /// How the link whose target starts at byte `at` of `text`, in the note at
-    /// `path`, is written.
-    fn written_syntax(&self, path: &VaultPath, text: &str, at: usize) -> LinkSyntax {
-        if !self.is_markdown(path) {
-            LinkSyntax::Typst
-        } else if text[..at].ends_with("[[") {
-            LinkSyntax::Wikilink
-        } else {
-            LinkSyntax::Markdown
-        }
-    }
-
     /// Whether the note at `path` is a Markdown note (ADR-0031).
     fn is_markdown(&self, path: &VaultPath) -> bool {
         self.types.document_type(path) == Some(&DocumentType::markdown())
     }
 
     /// The vault links in `text`, the note at `path`: Typst `#link` calls in a
-    /// Typst note, Markdown links and wikilinks in a Markdown note.
+    /// Typst note; Markdown links and wikilinks, those in properties too, in a
+    /// Markdown note.
     fn links_in(&self, path: &VaultPath, text: &str) -> Vec<Link> {
         if self.is_markdown(path) {
             extract_markdown_links(text)
@@ -1424,16 +1514,24 @@ impl<S> Vault<S> {
                 .collect(),
             _ => Vec::new(),
         };
-        candidates.extend(
-            self.index
-                .named(last_segment(target), &self.types)
-                .iter()
-                .filter(|path| {
-                    self.index.kind(path) == Some(NodeKind::Folder)
-                        && ends_with(path.as_str(), target)
-                })
-                .cloned(),
-        );
+        let folders: Vec<VaultPath> = self
+            .index
+            .named(last_segment(target), &self.types)
+            .iter()
+            .filter(|path| {
+                self.index.kind(path) == Some(NodeKind::Folder) && ends_with(path.as_str(), target)
+            })
+            .cloned()
+            .collect();
+        // A folder with this very name wins over a note with it in another
+        // case, or as an alias.
+        if !folders.is_empty() {
+            candidates.retain(|note| {
+                let stem = self.types.note_stem(note.as_str());
+                ends_with(note.as_str(), target) || stem.is_some_and(|s| ends_with(s, target))
+            });
+        }
+        candidates.extend(folders);
         candidates.sort();
         candidates.dedup();
         (candidates.len() == 1).then(|| candidates.remove(0))
@@ -1467,52 +1565,74 @@ impl<S> Vault<S> {
     /// (ADR-0021, ADR-0030). The target is the destination string, in one of
     /// four forms:
     ///
-    /// - a bare note name (`Ideas`), matching note names and aliases, and
-    ///   the names of other files (`report.pdf`);
+    /// - a bare note name (`Ideas`), matching note names and the names of
+    ///   other files (`report.pdf`), and an alias when nothing has the name;
     /// - the shortest unique path (`Work/Ideas`), matching the end of a
     ///   path at a folder boundary, with or without `.typ`;
     /// - a vault-root path (`/Work/Ideas.typ`);
     /// - a path relative to `from`'s folder (`../Work/Ideas.typ`).
     ///
     /// A target that matches several notes or files is ambiguous, never
-    /// resolved silently. An optional `#heading` follows the target; a
-    /// heading alone (`#intro`) points into `from` itself. Matching is
-    /// exact, case included: the fragment matches a heading's label first
-    /// and its text second (issue #63), and the [`ResolvedLink`] carries
-    /// the heading it matched, or none when the fragment matches nothing.
+    /// resolved silently. A name in another case matches when none has the
+    /// case written. An optional `#heading` follows the target; a heading
+    /// alone (`#intro`) points into `from` itself. In a Typst note the
+    /// fragment matches a heading's label first and its text second (issue
+    /// #63), both exactly; see [`match_markdown_heading`] for a Markdown note.
+    /// The [`ResolvedLink`] carries the heading it matched, or none when the
+    /// fragment matches nothing.
     pub fn resolve_link(&self, from: &VaultPath, target: &str) -> ResolvedLink {
+        let resolution = self.resolve_target(from, target);
+        let heading = Target::parse(target)
+            .heading
+            .and_then(|fragment| match &resolution {
+                Resolution::Resolved(note) => {
+                    let headings: &[Heading] = self
+                        .index
+                        .notes()
+                        .get(note)
+                        .map_or(&[], |note| &note.headings);
+                    if self.is_markdown(note) {
+                        match_markdown_heading(headings, fragment).cloned()
+                    } else {
+                        match_heading(headings, fragment).cloned()
+                    }
+                }
+                _ => None,
+            });
+        ResolvedLink {
+            resolution,
+            heading,
+        }
+    }
+
+    /// What [`resolve_link`](Self::resolve_link) finds, without looking for
+    /// the heading.
+    fn resolve_target(&self, from: &VaultPath, target: &str) -> Resolution {
         let Target { path, heading } = Target::parse(target);
-        let resolution = if path.is_empty() {
+        if path.is_empty() {
             match heading {
                 Some(_) => Resolution::Resolved(from.clone()),
                 None => Resolution::Missing,
             }
         } else if path.starts_with("./") || path.starts_with("../") {
             let folder = from.parent().unwrap_or(VaultPath::ROOT);
-            join_relative(&folder, path).map_or(Resolution::Missing, |path| self.exact(&path))
+            join_relative(&folder, path).map_or(Resolution::Missing, |path| self.at_path(&path))
         } else if path.starts_with('/') {
-            VaultPath::new(path).map_or(Resolution::Missing, |path| self.exact(&path))
+            VaultPath::new(path).map_or(Resolution::Missing, |path| self.at_path(&path))
         } else {
             self.by_name_or_path(path)
-        };
-        let heading = heading.and_then(|fragment| match &resolution {
-            Resolution::Resolved(note) => {
-                let headings: &[Heading] = self
-                    .index
-                    .notes()
-                    .get(note)
-                    .map_or(&[], |note| &note.headings);
-                if self.is_markdown(note) {
-                    match_markdown_heading(headings, fragment).cloned()
-                } else {
-                    match_heading(headings, fragment).cloned()
-                }
+        }
+    }
+
+    /// The note or file at `path`, with or without its note extension; in
+    /// another case when there is none in the case written.
+    fn at_path(&self, path: &VaultPath) -> Resolution {
+        match self.exact(path) {
+            Resolution::Missing => {
+                let path = path.as_str().to_lowercase();
+                resolution(self.files_named(&path, |entry| entry.to_lowercase() == path))
             }
-            _ => None,
-        });
-        ResolvedLink {
-            resolution,
-            heading,
+            found => found,
         }
     }
 
@@ -1533,44 +1653,55 @@ impl<S> Vault<S> {
             .filter(|note| self.index.kind(note) == Some(NodeKind::Note))
             .collect();
         candidates.dedup();
-        match candidates.len() {
-            0 => Resolution::Missing,
-            1 => Resolution::Resolved(candidates.remove(0)),
-            _ => Resolution::Ambiguous(candidates),
-        }
+        resolution(candidates)
     }
 
-    /// Every note or file whose path ends with `path` (with or without its
-    /// note extension) at a folder boundary, and, for a bare name, every
-    /// note with it as an alias.
+    /// The notes and files whose path ends with `path` (with or without its
+    /// note extension) at a folder boundary. A name in the case written wins
+    /// over one in another case, and any name over an alias: the notes with a
+    /// bare name as an alias are looked at last.
     fn by_name_or_path(&self, path: &str) -> Resolution {
-        let mut candidates: Vec<VaultPath> = self
-            .index
+        let named = self.files_named(path, |entry| ends_with(entry, path));
+        if !named.is_empty() {
+            return resolution(named);
+        }
+        let folded = path.to_lowercase();
+        let named = self.files_named(path, |entry| ends_with(&entry.to_lowercase(), &folded));
+        if !named.is_empty() || path.contains('/') {
+            return resolution(named);
+        }
+        let aliased = self.index.with_alias(path, &self.types);
+        let exact: Vec<VaultPath> = aliased
+            .iter()
+            .filter(|note| {
+                let note = self.index.notes().get(note);
+                note.is_some_and(|note| note.aliases.iter().any(|alias| alias == path))
+            })
+            .cloned()
+            .collect();
+        resolution(if exact.is_empty() {
+            aliased.to_vec()
+        } else {
+            exact
+        })
+    }
+
+    /// The notes and files with the name `path` ends in, in any case, whose
+    /// path `matches`, with or without its note extension.
+    fn files_named(&self, path: &str, matches: impl Fn(&str) -> bool) -> Vec<VaultPath> {
+        self.index
             .named(last_segment(path), &self.types)
             .iter()
             .filter(|entry| match self.index.kind(entry) {
                 None | Some(NodeKind::Folder) => false,
                 Some(NodeKind::Note) => {
-                    let stem = self
-                        .types
-                        .note_stem(entry.as_str())
-                        .unwrap_or(entry.as_str());
-                    ends_with(stem, path) || ends_with(entry.as_str(), path)
+                    self.types.note_stem(entry.as_str()).is_some_and(&matches)
+                        || matches(entry.as_str())
                 }
-                Some(NodeKind::File) => ends_with(entry.as_str(), path),
+                Some(NodeKind::File) => matches(entry.as_str()),
             })
             .cloned()
-            .collect();
-        if !path.contains('/') {
-            candidates.extend_from_slice(self.index.with_alias(path, &self.types));
-        }
-        candidates.sort();
-        candidates.dedup();
-        match candidates.len() {
-            0 => Resolution::Missing,
-            1 => Resolution::Resolved(candidates.remove(0)),
-            _ => Resolution::Ambiguous(candidates),
-        }
+            .collect()
     }
 
     /// The target a new link to `path`, written in the note at `from`, should
@@ -1606,8 +1737,8 @@ impl<S> Vault<S> {
             LinkTargetStyle::Relative => relative_target(from, path),
         };
         match syntax {
-            LinkSyntax::Wikilink => self.without_md(from, path, target),
-            _ => target,
+            LinkSyntax::Wikilink | LinkSyntax::Property(_) => self.without_md(from, path, target),
+            LinkSyntax::Typst | LinkSyntax::Markdown => target,
         }
     }
 
@@ -1618,7 +1749,7 @@ impl<S> Vault<S> {
             Some(bare)
                 if self.is_markdown(path)
                     && matches!(
-                        self.resolve_link(from, bare).resolution,
+                        self.resolve_target(from, bare),
                         Resolution::Resolved(found) if found == *path
                     ) =>
             {
@@ -1634,34 +1765,55 @@ impl<S> Vault<S> {
     /// Markdown link or a wikilink to a note that is not Markdown, which keep
     /// it (ADR-0031).
     fn shortest_target(&self, path: &VaultPath, syntax: LinkSyntax) -> String {
+        let depth = path.segments().count();
+        for start in 0..depth {
+            if let Some(target) = self.target_from(path, start, syntax) {
+                return target;
+            }
+        }
+        // Another path ends with this whole one, as `Work/Ideas.typ` does
+        // with `Ideas.typ`: only the path from the vault root is its own.
+        format!("/{path}")
+    }
+
+    /// The end of `path` from its segment `start` on, as `syntax` writes it,
+    /// when it resolves to exactly this file.
+    fn target_from(&self, path: &VaultPath, start: usize, syntax: LinkSyntax) -> Option<String> {
         let keeps_extension = match syntax {
             LinkSyntax::Typst => false,
             LinkSyntax::Markdown => true,
-            LinkSyntax::Wikilink => !self.is_markdown(path),
+            LinkSyntax::Wikilink | LinkSyntax::Property(_) => !self.is_markdown(path),
         };
         let segments: Vec<&str> = path.segments().collect();
-        for start in 0..segments.len() {
-            let suffix = segments[start..].join("/");
-            let bare = self.types.note_stem(&suffix).unwrap_or(suffix.as_str());
-            // The bare name first (a note's shortest form), then the suffix
-            // as it is on disk (a file's name).
-            let candidates: &[&str] = if keeps_extension {
-                &[suffix.as_str()]
-            } else {
-                &[bare, suffix.as_str()]
-            };
-            for candidate in candidates {
-                if matches!(
+        let suffix = segments[start..].join("/");
+        let bare = self.types.note_stem(&suffix).unwrap_or(suffix.as_str());
+        // The bare name first (a note's shortest form), then the suffix as it
+        // is on disk (a file's name).
+        let candidates: &[&str] = if keeps_extension {
+            &[suffix.as_str()]
+        } else {
+            &[bare, suffix.as_str()]
+        };
+        candidates
+            .iter()
+            .find(|candidate| {
+                matches!(
                     self.by_name_or_path(candidate),
                     Resolution::Resolved(found) if found == *path
-                ) {
-                    return (*candidate).to_owned();
-                }
-            }
-        }
-        // The file's own name always resolves to itself; this is never
-        // reached, but a target is better than a panic.
-        path.as_str().to_owned()
+                )
+            })
+            .map(|candidate| (*candidate).to_owned())
+    }
+}
+
+/// What a link that matches `candidates` resolves to.
+fn resolution(mut candidates: Vec<VaultPath>) -> Resolution {
+    candidates.sort();
+    candidates.dedup();
+    match candidates.len() {
+        0 => Resolution::Missing,
+        1 => Resolution::Resolved(candidates.remove(0)),
+        _ => Resolution::Ambiguous(candidates),
     }
 }
 

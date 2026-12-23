@@ -5,25 +5,29 @@
 //!
 //! Links are Markdown links (`[text](Ideas.md)`, with `%20` or `<…>` for
 //! spaces; images count) and wikilinks (`[[Ideas#Heading|text]]`, embeds
-//! `![[…]]` included). Frontmatter, fenced code, inline code and Obsidian
-//! `%%comments%%` hold none. Headings are ATX and setext, with an optional
-//! Pandoc `{#id}` attribute.
+//! `![[…]]` included), also in the values of properties. Fenced code, inline
+//! code and Obsidian `%%comments%%` hold none. Headings are ATX and setext, with an optional
+//! Pandoc `{#id}` attribute. A line ends at `\n`, `\r\n` or a lone `\r`.
 
+use std::borrow::Cow;
 use std::ops::Range;
 
 use crate::headings::Heading;
 use crate::links::{Link, LinkSyntax, has_url_scheme};
-use crate::properties::{HeaderFormat, NoteHeader};
+use crate::properties::{HeaderFormat, HeaderSpan, header_span};
+use crate::property_links::property_links;
 
 /// Every vault link in a Markdown note's `text`, in source order. A link's
 /// `range` covers its target as written: a Markdown link's destination (inside
 /// `<…>` when it has them) or a wikilink's target, before any `|alias`. Its
 /// `target` is that text with `%XX` escapes decoded for Markdown links.
 pub fn extract_markdown_links(text: &str) -> Vec<Link> {
-    let bytes = text.as_bytes();
-    let mut links = Vec::new();
-    let mut dead: Vec<Range<usize>> = Vec::new();
+    let header = header_span(text, HeaderFormat::Markdown);
+    let mut links = header.map_or_else(Vec::new, |header| property_links(text, header.yaml));
+    let text = &*with_line_feeds(text);
     let mut i = body_start(text);
+    let bytes = text.as_bytes();
+    let mut dead = Dead::default();
     let mut definitions = std::collections::HashMap::new();
     let mut definition_lines = Vec::new();
     let code_lines = indented_code_lines(text, i);
@@ -79,20 +83,23 @@ pub fn extract_markdown_links(text: &str) -> Vec<Link> {
                     .map_or(bytes.len(), |n| pos + n + 4);
             }
             b'$' => pos = inline_math_end(text, pos).unwrap_or(pos + 1),
+            b'^' if bytes[pos..].starts_with(b"^[[[") => pos += 2,
             // Lines inside a link's text are paragraph text, never definitions.
-            b'[' if bytes.get(pos + 1) == Some(&b'[') => {
-                pos = wikilink(text, pos).map_or(pos + 2, |(_, end)| end);
-            }
             b'[' => {
-                pos = markdown_link(text, pos).map_or(pos + 1, |(_, dest, _)| dest.start);
+                pos = match wikilink(text, pos) {
+                    Some((_, end)) => end,
+                    None => markdown_link(text, pos).map_or(pos + 1, |(_, dest, _)| dest.start),
+                };
             }
             _ => pos += 1,
         }
     }
-    dead.extend(definition_lines);
+    for lines in definition_lines {
+        dead.add(lines);
+    }
     while i < bytes.len() {
-        if let Some(range) = dead.iter().find(|range| range.contains(&i)) {
-            i = range.end;
+        if let Some(end) = dead.end_at(i) {
+            i = end;
             continue;
         }
         if i == 0 || bytes[i - 1] == b'\n' {
@@ -121,19 +128,18 @@ pub fn extract_markdown_links(text: &str) -> Vec<Link> {
             }
             b'$' => i = inline_math_end(text, i).unwrap_or(i + 1),
             b'!' if bytes.get(i + 1) == Some(&b'[') => i += 1,
-            b'[' if bytes.get(i + 1) == Some(&b'[') => match wikilink(text, i) {
-                Some((link, end)) => {
-                    links.push(link);
-                    i = end;
-                }
-                None => i += 2,
-            },
+            // The first bracket is the inline footnote's: `^[[[Ideas]]]`.
+            b'^' if bytes[i..].starts_with(b"^[[[") => i += 2,
+            b'[' if let Some((link, end)) = wikilink(text, i) => {
+                links.push(link);
+                i = end;
+            }
             b'[' => match markdown_link(text, i) {
                 Some((link, dest, end)) => {
                     if let Some(link) = link {
                         links.push(link);
                     }
-                    dead.push(dest.start..end);
+                    dead.add(dest.start..end);
                     i += 1;
                 }
                 None => {
@@ -167,6 +173,50 @@ pub fn extract_markdown_links(text: &str) -> Vec<Link> {
         }
     }
     links
+}
+
+/// The parts of a note that its links are not looked for in: definitions and
+/// the destinations of links already found.
+#[derive(Default)]
+struct Dead {
+    ranges: Vec<Range<usize>>,
+    /// Where the first range that has not ended yet starts.
+    next: Option<usize>,
+}
+
+impl Dead {
+    fn add(&mut self, range: Range<usize>) {
+        self.next = Some(self.next.map_or(range.start, |next| next.min(range.start)));
+        self.ranges.push(range);
+    }
+
+    /// The end of the range `at` is in. `at` never goes back.
+    fn end_at(&mut self, at: usize) -> Option<usize> {
+        if self.next.is_none_or(|next| at < next) {
+            return None;
+        }
+        self.ranges.retain(|range| at < range.end);
+        self.next = self.ranges.iter().map(|range| range.start).min();
+        let found = self.ranges.iter().find(|range| range.contains(&at))?;
+        Some(found.end)
+    }
+}
+
+/// `text` with each `\r` that ends a line on its own as a `\n`: they are both
+/// one byte, so every offset stays the same.
+pub(crate) fn with_line_feeds(text: &str) -> Cow<'_, str> {
+    let mut parts = text.split('\r');
+    let first = parts.next().unwrap_or_default();
+    if parts.clone().all(|part| part.starts_with('\n')) {
+        return Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len());
+    out.push_str(first);
+    for part in parts {
+        out.push(if part.starts_with('\n') { '\r' } else { '\n' });
+        out.push_str(part);
+    }
+    Cow::Owned(out)
 }
 
 /// The start offsets of the lines of indented code blocks at or after `start`.
@@ -306,12 +356,11 @@ fn normalize_label(label: &str) -> String {
 
 /// Where the note's body starts: after its frontmatter, when it has some.
 fn body_start(text: &str) -> usize {
-    match NoteHeader::parse_as(text, HeaderFormat::Markdown).range() {
-        Some(range) => text[range.end..]
+    header_span(text, HeaderFormat::Markdown).map_or(0, |HeaderSpan { whole, .. }| {
+        text[whole.end..]
             .find('\n')
-            .map_or(text.len(), |at| range.end + at + 1),
-        None => 0,
-    }
+            .map_or(text.len(), |at| whole.end + at + 1)
+    })
 }
 
 /// The length of the run of `byte` starting at `at`.
@@ -371,13 +420,14 @@ fn fence_end(text: &str, start: usize) -> Option<usize> {
     Some(text.len())
 }
 
-/// The wikilink opening at `at` (`[[`), and the index after it.
+/// The wikilink opening at `at`, when `[[` is there, and the index after it.
 fn wikilink(text: &str, at: usize) -> Option<(Link, usize)> {
+    let rest = text[at..].strip_prefix("[[")?;
     let inner_start = at + 2;
-    let rest = &text[inner_start..];
     let close = rest.find("]]")?;
     let inner = &rest[..close];
-    if inner.contains('\n') {
+    // A `[[` inside opens a link of its own.
+    if inner.contains('\n') || inner.contains("[[") {
         return None;
     }
     // The target ends at the first `|`; in a table cell the pipe is escaped.
@@ -540,7 +590,9 @@ pub(crate) fn percent_encode(target: &str) -> String {
 /// `label` and is not part of its text.
 pub fn extract_markdown_headings(text: &str) -> Vec<Heading> {
     let mut headings = Vec::new();
+    let text = &*with_line_feeds(text);
     let mut offset = body_start(text);
+    let mut units = Utf16::default();
     let mut previous: Option<(usize, &str)> = None;
     while offset < text.len() {
         if let Some(end) = fence_end(text, offset) {
@@ -553,10 +605,10 @@ pub fn extract_markdown_headings(text: &str) -> Vec<Heading> {
             .map_or(text.len(), |at| offset + at);
         let line = text[offset..end].trim_end_matches('\r');
         if let Some(title) = atx_title(line) {
-            headings.push(heading(text, offset, title));
+            headings.push(heading(title, units.offset(text, offset)));
             previous = None;
         } else if let Some((start, title)) = previous.filter(|_| is_setext_underline(line)) {
-            headings.push(heading(text, start, title));
+            headings.push(heading(title, units.offset(text, start)));
             previous = None;
         } else if line.trim().is_empty() {
             previous = None;
@@ -600,13 +652,31 @@ fn is_setext_underline(line: &str) -> bool {
     !line.is_empty() && (line.bytes().all(|b| b == b'=') || line.bytes().all(|b| b == b'-'))
 }
 
-/// A heading starting at byte `start` with `title`, split into its text and
-/// optional `{#id}` label.
-fn heading(text: &str, start: usize, title: &str) -> Heading {
-    let (text_part, label) = split_attribute(title);
+/// UTF-16 offsets of places in a text, asked for in order: each is counted
+/// from the last, so a note of many headings is measured once.
+#[derive(Default)]
+struct Utf16 {
+    byte: usize,
+    units: usize,
+}
+
+impl Utf16 {
+    fn offset(&mut self, text: &str, at: usize) -> usize {
+        self.units += text[self.byte..at].encode_utf16().count();
+        self.byte = at;
+        self.units
+    }
+}
+
+/// The heading `title` at `offset`, split into its text and optional `{#id}`
+/// label.
+fn heading(title: &str, offset: usize) -> Heading {
+    let (written, label) = split_attribute(title);
+    let text = plain_text(written);
     Heading {
-        text: plain_text(text_part),
-        offset: text[..start].encode_utf16().count(),
+        written: (text != written).then(|| written.to_owned()),
+        text,
+        offset,
         label,
     }
 }
@@ -697,15 +767,44 @@ pub(crate) fn github_slugs(headings: &[Heading]) -> Vec<String> {
         .collect()
 }
 
+/// A heading's text as Obsidian compares it: in lower case, with a run of
+/// spaces and of the punctuation its links leave out as one space.
+fn loose_heading(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let words = text
+        .split(|ch: char| ch.is_whitespace() || "!\"#$%&()*+,.:;<=>?@^`{|}~/[]\\".contains(ch))
+        .filter(|word| !word.is_empty());
+    for word in words {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(&word.to_lowercase());
+    }
+    out
+}
+
 /// The heading `fragment` points at in a Markdown note (ADR-0031): a
-/// Pandoc `{#id}` first, then the heading's text, then its GitHub slug. A
-/// nested `H1#H2` fragment names its last heading.
+/// Pandoc `{#id}` first, then the heading's text, then the text as Obsidian
+/// compares it, without case and punctuation, then its GitHub slug. A nested
+/// `H1#H2` fragment names its last heading.
 pub fn match_markdown_heading<'a>(headings: &'a [Heading], fragment: &str) -> Option<&'a Heading> {
     let fragment = fragment.rsplit('#').next().unwrap_or(fragment);
     headings
         .iter()
         .find(|heading| heading.label.as_deref() == Some(fragment))
         .or_else(|| headings.iter().find(|heading| heading.text == fragment))
+        .or_else(|| {
+            // `^id` names a block, not a heading.
+            let wanted = loose_heading(fragment);
+            if wanted.is_empty() || fragment.starts_with('^') {
+                return None;
+            }
+            headings.iter().find(|heading| {
+                let written = heading.written.as_deref();
+                loose_heading(&heading.text) == wanted
+                    || written.is_some_and(|written| loose_heading(written) == wanted)
+            })
+        })
         .or_else(|| {
             let slugs = github_slugs(headings);
             slugs

@@ -19,6 +19,7 @@ fn heading_at(text: &str, label: Option<&str>, offset: usize) -> Heading {
         text: text.to_owned(),
         offset,
         label: label.map(str::to_owned),
+        written: None,
     }
 }
 
@@ -174,8 +175,38 @@ async_test! {
 
         assert_eq!(
             resolve(&vault, "Plans.typ", "Ideas"),
-            ambiguous(&["Brainstorm.typ", "Home/Ideas.typ", "Work/Ideas.typ"])
+            ambiguous(&["Home/Ideas.typ", "Work/Ideas.typ"])
         );
+    }
+
+    async fn a_notes_own_name_wins_over_another_notes_alias() {
+        let vault = vault(&[
+            ("Places/Rome.typ", ""),
+            ("Italy.typ", "/*---\naliases: [Rome, Boot]\n---*/\n"),
+            ("Shoes.typ", "/*---\naliases: [Boot]\n---*/\n"),
+        ])
+        .await;
+
+        assert_eq!(resolve(&vault, "Italy.typ", "Rome"), resolved("Places/Rome.typ"));
+        // Two notes with one alias, and no note with the name.
+        assert_eq!(resolve(&vault, "Rome.typ", "Boot"), ambiguous(&["Italy.typ", "Shoes.typ"]));
+    }
+
+    async fn case_only_matters_to_tell_names_apart() {
+        let vault = vault(&[
+            ("Places/Rome.typ", "/*---\naliases: [Eternal City]\n---*/\n"),
+            ("A/Élan.typ", ""),
+            ("B/élan.typ", ""),
+            ("Home.typ", "/*---\naliases: [rome]\n---*/\n"),
+        ])
+        .await;
+
+        for target in ["rome", "ROME.TYP", "places/rome", "/places/rome.typ", "./places/Rome", "eternal city"] {
+            assert_eq!(resolve(&vault, "Home.typ", target), resolved("Places/Rome.typ"), "{target:?}");
+        }
+        assert_eq!(resolve(&vault, "Home.typ", "Élan"), resolved("A/Élan.typ"));
+        assert_eq!(resolve(&vault, "Home.typ", "élan"), resolved("B/élan.typ"));
+        assert_eq!(resolve(&vault, "Home.typ", "ÉLAN"), ambiguous(&["A/Élan.typ", "B/élan.typ"]));
     }
 
     async fn the_shortest_unique_path_tells_notes_with_one_name_apart() {
@@ -382,22 +413,22 @@ async_test! {
         );
     }
 
-    async fn an_alias_can_make_a_bare_name_ambiguous() {
+    async fn a_new_link_is_never_ambiguous() {
         let vault = vault(&[
             ("Hints.typ", "/*---\naliases: [Plans]\n---*/\n"),
             ("Work/Plans.typ", ""),
+            ("Ideas.typ", ""),
+            ("Work/Ideas.typ", ""),
         ])
         .await;
 
-        // "Plans" matches the note named Plans and the note aliased Plans.
-        assert_eq!(
-            vault.link_target(&path("Home.typ"), &path("Work/Plans.typ")),
-            "Work/Plans"
-        );
-        assert_eq!(
-            vault.link_target(&path("Home.typ"), &path("Hints.typ")),
-            "Hints"
-        );
+        let target = |to: &str| vault.link_target(&path("Home.typ"), &path(to));
+        assert_eq!(target("Work/Plans.typ"), "Work/Plans");
+        assert_eq!(target("Hints.typ"), "Hints");
+        assert_eq!(target("Work/Ideas.typ"), "Work/Ideas");
+        // No end of the path is unique: it is named from the vault root.
+        assert_eq!(target("Ideas.typ"), "/Ideas.typ");
+        assert_eq!(resolve(&vault, "Work/Ideas.typ", "/Ideas.typ"), resolved("Ideas.typ"));
     }
 
     async fn link_targets_can_be_vault_root_or_relative() {
