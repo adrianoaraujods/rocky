@@ -125,7 +125,7 @@ async_test! {
         let mut vault = Vault::open(storage.clone()).await.unwrap();
 
         let renamed = vault.rename(&path("Ideas.typ"), "Thoughts").await.unwrap();
-        assert_eq!(paths(&vault, "needle").await, [renamed.clone()]);
+        assert_eq!(paths(&vault, "needle").await, std::slice::from_ref(&renamed));
         vault.trash(&renamed).await.unwrap();
         assert!(paths(&vault, "needle").await.is_empty());
 
