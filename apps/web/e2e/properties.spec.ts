@@ -140,32 +140,33 @@ test("editing a property moves nothing, and a name already used is refused besid
   await expect(rating).toHaveValue("5")
 })
 
+const commented = (status: string) =>
+  `/*---\n# About\nstatus: ${status} # why\n---*/`
+
 test("a property edit keeps the comments, and the keyboard leaves the header whole", async ({
   page,
 }) => {
-  const header = (status: string) =>
-    `/*---\n# About\nstatus: ${status} # why\n---*/`
   await page.goto("/")
-  await seedBrowserVault(page, { "Tips.typ": `${header("draft")}\nFirst\n` })
+  await seedBrowserVault(page, { "Tips.typ": `${commented("draft")}\nFirst\n` })
   const note = await openNote(page, "Tips")
   const saved = () => readBrowserVault(page, "Tips.typ")
   const status = note.getByRole("textbox", { name: "status" })
   await status.fill("done")
   await status.press("Enter")
-  await expect.poll(saved).toBe(`${header("done")}\nFirst\n`)
+  await expect.poll(saved).toBe(`${commented("done")}\nFirst\n`)
 
   const content = note.locator(".cm-content")
   await content.click()
   await page.keyboard.press("Control+Home")
   await page.keyboard.press("Backspace")
   await page.keyboard.type("The ")
-  await expect.poll(saved).toBe(`${header("done")}\nThe First\n`)
+  await expect.poll(saved).toBe(`${commented("done")}\nThe First\n`)
   await page.keyboard.press("Control+a")
   await page.keyboard.press("Control+x")
   await page.keyboard.press("Backspace")
-  await expect.poll(saved).toBe(`${header("done")}\n`)
+  await expect.poll(saved).toBe(`${commented("done")}\n`)
   await page.keyboard.press("Control+v")
-  await expect.poll(saved).toBe(`${header("done")}\nThe First\n`)
+  await expect.poll(saved).toBe(`${commented("done")}\nThe First\n`)
 })
 
 test("a note of only properties has a line to write on", async ({ page }) => {
