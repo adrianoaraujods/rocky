@@ -181,11 +181,12 @@ describe("the search tool", () => {
     await screen.findByRole("button", { name: /^A / })
 
     await user.keyboard("{ArrowDown}{ArrowDown}{Enter}")
-    expect(onOpen).toHaveBeenLastCalledWith("B.typ")
+    const first = { line: 1, query: "x" }
+    expect(onOpen).toHaveBeenLastCalledWith("B.typ", first)
     await user.keyboard("{ArrowUp}{ArrowUp}")
     expect(document.activeElement).toBe(input())
     await user.keyboard("{Enter}")
-    expect(onOpen).toHaveBeenLastCalledWith("A.typ")
+    expect(onOpen).toHaveBeenLastCalledWith("A.typ", first)
   })
 
   it("opens the first result once it arrives when Enter came first", async () => {
@@ -194,7 +195,70 @@ describe("the search tool", () => {
     const client = clientWith({ search: async () => [hit("A.typ", "x")] })
     render(<Search client={client} onOpen={onOpen} />)
     await user.type(input(), "x{Enter}")
-    await waitFor(() => expect(onOpen).toHaveBeenCalledExactlyOnceWith("A.typ"))
+    await waitFor(() =>
+      expect(onOpen).toHaveBeenCalledExactlyOnceWith("A.typ", {
+        line: 1,
+        query: "x",
+      }),
+    )
+  })
+
+  it("opens a file at the line that was clicked, else at its first match", async () => {
+    const user = userEvent.setup()
+    const onOpen = vi.fn<(path: string) => void>()
+    const client = clientWith({
+      search: async () => [
+        {
+          path: "A.typ",
+          matches: [
+            { line: 3, context: "one word" },
+            { line: 8, context: "another word" },
+          ],
+        },
+      ],
+    })
+    render(<Search client={client} query="word" onOpen={onOpen} />)
+    await user.click(await screen.findByText("Line 8"))
+    expect(onOpen).toHaveBeenLastCalledWith("A.typ", { line: 8, query: "word" })
+    await user.click(screen.getByText("A"))
+    expect(onOpen).toHaveBeenLastCalledWith("A.typ", { line: 3, query: "word" })
+  })
+
+  it("runs one search at a time, and skips those typed past", async () => {
+    vi.useFakeTimers()
+    try {
+      const searches: { query: string; answer: (r: SearchResult[]) => void }[] =
+        []
+      const client = clientWith({
+        search: (query) => {
+          const { promise, resolve } = deferred<SearchResult[]>()
+          searches.push({ query, answer: resolve })
+          return promise
+        },
+      })
+      render(<Search client={client} />)
+      const type = async (query: string) => {
+        fireEvent.change(input(), { target: { value: query } })
+        await act(() => vi.advanceTimersByTimeAsync(200))
+      }
+      for (const query of ["w", "wo", "wor", "word"]) await type(query)
+      expect(searches.map(({ query }) => query)).toEqual(["w"])
+
+      await act(async () => searches[0].answer([hit("Old.typ", "w")]))
+      expect(searches.map(({ query }) => query)).toEqual(["w", "word"])
+      expect(screen.queryByRole("button", { name: /Old/ })).toBeNull()
+      await act(async () => searches[1].answer([hit("New.typ", "word")]))
+      expect(button(/New/)).toBeTruthy()
+
+      // A query that was cleared while it waited is never searched.
+      await type("a")
+      await type("ab")
+      await type("")
+      await act(async () => searches[2].answer([]))
+      expect(searches).toHaveLength(3)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it("shows a file's first lines and the rest on request", async () => {
