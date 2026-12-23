@@ -53,8 +53,12 @@ impl fmt::Display for Error {
             ),
             Self::UnknownNoteType(id) => write!(f, "\"{id}\" is not a note type this vault has on"),
             Self::LinksNotUpdated { links, notes } => {
-                let these = if *links == 1 { "link" } else { "links" };
-                write!(f, "{links} {these} still have the old name, in ")?;
+                let these = if *links == 1 {
+                    "link still points"
+                } else {
+                    "links still point"
+                };
+                write!(f, "{links} {these} at the old name or place, in ")?;
                 for (at, note) in notes.iter().take(NOTES_SHOWN).enumerate() {
                     let separator = if at == 0 { "" } else { ", " };
                     write!(f, "{separator}\"{note}\"")?;

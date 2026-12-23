@@ -34,6 +34,7 @@ const CODES: ReadonlySet<string> = new Set<ClientErrorCode>([
   "AlreadyExists",
   "DuplicateName",
   "UnknownNoteType",
+  "LinksNotUpdated",
 ])
 
 /** Whether a Rocky server served this page (it marks its `index.html`). */

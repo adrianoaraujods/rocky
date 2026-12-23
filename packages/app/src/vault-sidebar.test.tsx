@@ -829,6 +829,28 @@ describe("Renaming previews the link rewrites (issue #67)", () => {
     expect(calls.applied).toEqual([])
   })
 
+  it("says which links could not be updated, with the rename done", async () => {
+    const calls = { renamed: [] as string[], applied: [] as LinkRewrite[][] }
+    const user = userEvent.setup()
+    const client = linkFakeClient(calls, rewrites)
+    client.applyLinkRewrites = async () => {
+      throw new Error("1 link still points at the old name, in Home.typ")
+    }
+    render(<App client={client} pickVault={picks()} />)
+    await openVault(user)
+    await renameIdeas(user)
+    await screen.findByRole("dialog", { name: "Update links?" })
+
+    await user.click(screen.getByRole("button", { name: "Update links" }))
+
+    expect(
+      await screen.findByText(
+        /Links to Ideas could not all be updated:.* in Home\.typ/,
+      ),
+    ).toBeTruthy()
+    expect(calls.renamed).toEqual(["Ideas.typ"])
+  })
+
   it("renames and applies the rewrites on Update links", async () => {
     const calls = { renamed: [] as string[], applied: [] as LinkRewrite[][] }
     const user = userEvent.setup()

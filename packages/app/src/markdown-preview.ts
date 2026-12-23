@@ -34,6 +34,7 @@ import remarkParse from "remark-parse"
 import { unified } from "unified"
 
 import { imageMimeType } from "./image-tab.tsx"
+import { withLineFeeds } from "./lone-cr.ts"
 import { markdownTables, type TableMenuRequest } from "./markdown-table.ts"
 import { readVaultText } from "./vault-text.ts"
 
@@ -376,7 +377,7 @@ class VaultWidget extends WidgetType {
           const body = doc.createElement("span")
           body.className = "rocky-embedded-note"
           container.append(body)
-          const source = embeddedSource(text, result)
+          const source = embeddedSource(withLineFeeds(text), result)
           nested = new EditorView({
             parent: body,
             state: EditorState.create({
