@@ -229,7 +229,7 @@ test("frontmatter left with only comments stays hidden, and takes properties", a
   await page.getByRole("button", { name: "Close Home.md" }).click()
   await sidebar(page).getByRole("button", { name: "Home", exact: true }).click()
   await expect(content).toHaveText("body")
-  await panel.getByRole("textbox", { name: "Add property" }).fill("status")
+  await panel.getByRole("textbox", { name: "New property name" }).fill("status")
   await page.keyboard.press("Enter")
   await expect
     .poll(saved)

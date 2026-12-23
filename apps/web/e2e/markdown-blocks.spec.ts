@@ -472,3 +472,34 @@ test("a note without a diagram does not load Mermaid", async ({ page }) => {
   await expect(editor.locator(".tok-keyword")).toHaveText("let")
   expect(scripts.filter((url) => /mermaid/i.test(url))).toEqual([])
 })
+
+test("numbered tasks, prices, formatting tags and leaving a quote", async ({
+  page,
+}) => {
+  const text =
+    "Start\n\n1. [ ] one\n2. [x] two\n\nFrom $5 to $6, $x$ <kbd>K</kbd> <a href=x>y</a>\n\n<div>z</div>\n$$\nw\n$$\n\n> quote\n"
+  const editor = await openNote(page, text)
+  const content = editor.locator(".cm-content").first()
+  await expect(content).toContainText("From $5 to $6")
+  await expect(content.locator(".katex")).toHaveCount(2)
+  await expect(content.locator("kbd")).toHaveText("K")
+  await expect(content).toContainText("<a href=x>y</a>")
+
+  const boxes = content.getByRole("checkbox")
+  await expect(boxes).toHaveCount(2)
+  await boxes.first().click()
+  await expect(boxes.first()).toBeChecked()
+  await expect(content).toContainText("1. one")
+  const checked = text.replace("[ ]", "[x]")
+  await expect.poll(() => readBrowserVault(page, "Home.md")).toBe(checked)
+
+  await content.getByText("quote").click()
+  await page.keyboard.press("End")
+  await page.keyboard.press("Enter")
+  await page.keyboard.press("Enter")
+  await page.keyboard.type("out")
+  await expect
+    .poll(() => readBrowserVault(page, "Home.md"))
+    .toBe(checked.replace("> quote\n", "> quote\n\nout\n"))
+  await expect(content.locator(".rocky-quote")).toHaveText("quote")
+})

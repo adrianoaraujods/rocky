@@ -36,6 +36,18 @@ export function parseDrawing(text: string): SceneData | undefined {
   return { elements, appState, files }
 }
 
+/** The link the element `id` has in a drawing's file. */
+export function linkIn(
+  scene: SceneData | undefined,
+  id: string,
+): string | undefined {
+  const element = scene?.elements?.find(
+    (one) => (one as { id?: unknown }).id === id,
+  )
+  const link = (element as { link?: unknown } | undefined)?.link
+  return typeof link === "string" ? link : undefined
+}
+
 /** Saves a drawing a little after the last change, never the same text twice. */
 export type Saver = {
   /** The drawing as Excalidraw reports it; saved once the changes stop. */

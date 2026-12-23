@@ -2,6 +2,7 @@ import { Excalidraw, serializeAsJSON } from "@excalidraw/excalidraw"
 import "@excalidraw/excalidraw/index.css"
 import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types"
 import {
+  type ComponentProps,
   StrictMode,
   useEffect,
   useLayoutEffect,
@@ -10,13 +11,17 @@ import {
 } from "react"
 import { createRoot } from "react-dom/client"
 
-import { createSaver, parseDrawing, type SceneData } from "./drawing.ts"
+import { createSaver, linkIn, parseDrawing, type SceneData } from "./drawing.ts"
 import { servePictures } from "./export.ts"
 import { announceFlushable, handleFlushMessage } from "./flush-message.ts"
 import "./frame.css"
 
 /** How long after the last change a drawing is saved. */
 const SAVE_DELAY_MS = 400
+
+type LinkEvent = Parameters<
+  NonNullable<ComponentProps<typeof Excalidraw>["onLinkOpen"]>
+>[1]
 
 type Opened =
   | { status: "loading" }
@@ -30,6 +35,23 @@ type Opened =
 
 function describe(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause)
+}
+
+/** Asks the host to open the link of an element: the frame can open nothing. */
+function openLink(link: string, { nativeEvent }: LinkEvent["detail"]) {
+  const { clientX, clientY, ctrlKey, metaKey, shiftKey } = nativeEvent
+  window.parent.postMessage(
+    {
+      rocky: 1,
+      event: "link.open",
+      link,
+      beside: ctrlKey || metaKey,
+      system: shiftKey,
+      x: clientX,
+      y: clientY,
+    },
+    "*",
+  )
 }
 
 /** Zooms out until the whole drawing is in view, once it is there. */
@@ -101,6 +123,12 @@ function Drawing({
         initialData={initialData as any}
         theme={theme}
         viewModeEnabled={readOnly || undefined}
+        onLinkOpen={(element, event) => {
+          event.preventDefault()
+          // Excalidraw rewrites the links it loads; the file has them whole.
+          const written = readOnly && linkIn(scene, element.id)
+          openLink(written || (element.link ?? ""), event.detail)
+        }}
         excalidrawAPI={readOnly ? showAll : undefined}
         onChange={
           readOnly

@@ -15,6 +15,15 @@ export function encodeMarkdownDestination(target: string): string {
   )
 }
 
+/** The target a Markdown link's destination stands for: `My Note.md`. */
+export function decodeMarkdownDestination(destination: string): string {
+  try {
+    return decodeURIComponent(destination)
+  } catch {
+    return destination
+  }
+}
+
 export type NoteLinkRequest = {
   /** The note the link goes in. */
   from: string

@@ -162,6 +162,39 @@ const FLUSHABLE_EVENT = "drawing.flushable"
 const FLUSH_EVENT = "drawing.flush"
 const FLUSHED_EVENT = "drawing.flushed"
 
+/**
+ * A page that shows links of its own to notes or the web announces the one the
+ * user pressed. Only a host that passes `onOpenLink` hears of it.
+ */
+const LINK_EVENT = "link.open"
+
+/** A link pressed in a frame, exactly as the page has it: nothing is checked. */
+export type FrameLink = {
+  link: string
+  /** Held with Ctrl or Cmd. */
+  beside: boolean
+  /** Held with Shift. */
+  system: boolean
+  /** Where it was pressed, on the app's page. */
+  place: Pick<Element, "getBoundingClientRect">
+}
+
+function readFrameLink(
+  data: Record<string, unknown>,
+  frame: Element,
+): FrameLink | undefined {
+  const { link, beside, system, x, y } = data
+  if (typeof link !== "string") return undefined
+  const { left, top } = frame.getBoundingClientRect()
+  const at = new DOMRect(left + (Number(x) || 0), top + (Number(y) || 0))
+  return {
+    link,
+    beside: beside === true,
+    system: system === true,
+    place: { getBoundingClientRect: () => at },
+  }
+}
+
 /** The files of a built-in plugin's page, by path inside its folder. */
 export type FramePageFiles = Readonly<Record<string, string>>
 
@@ -192,6 +225,8 @@ export type PluginFrameProps = {
    * through, stay in place until the caller removes this component.
    */
   registerFlush?: (flush: (() => Promise<void>) | undefined) => void
+  /** Opens a link the user pressed in the page, once it is found safe. */
+  onOpenLink?: (link: FrameLink) => void
 }
 
 /**
@@ -209,6 +244,7 @@ export function PluginFrame({
   openExternal,
   onVaultWrite,
   registerFlush,
+  onOpenLink,
 }: PluginFrameProps) {
   const frame = useRef<HTMLIFrameElement>(null)
   // Whether the page announced that it saves on request, and the requests
@@ -239,6 +275,7 @@ export function PluginFrame({
     openExternal,
     onVaultWrite,
     registerFlush,
+    onOpenLink,
   })
   useEffect(() => {
     live.current = {
@@ -249,6 +286,7 @@ export function PluginFrame({
       openExternal,
       onVaultWrite,
       registerFlush,
+      onOpenLink,
     }
   })
 
@@ -348,7 +386,7 @@ export function PluginFrame({
         typeof data === "object" &&
         data !== null &&
         (data as { rocky?: unknown }).rocky === FRAME_PROTOCOL
-          ? (data as { event?: unknown; requestId?: unknown; error?: unknown })
+          ? (data as Record<string, unknown>)
           : undefined
       if (announced?.event === FLUSHABLE_EVENT) {
         flushable.current = true
@@ -365,6 +403,18 @@ export function PluginFrame({
                 ? announced.error
                 : "The page did not say why.",
           )
+        return
+      }
+      if (announced?.event === LINK_EVENT) {
+        const link = readFrameLink(announced, frame.current)
+        const open = live.current.onOpenLink
+        if (!link || !open) return
+        // A press in the frame gives the app no focus event of its own, so its
+        // panel does not know it is the one in use, where the link opens.
+        frame.current.dispatchEvent(
+          new FocusEvent("focusin", { bubbles: true }),
+        )
+        open(link)
         return
       }
       if (announced?.event === "ready") {

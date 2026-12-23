@@ -29,8 +29,10 @@ import { parseWikiLink } from "remark-obsidian-md/syntax"
 
 import { markdownLanguage } from "./code-languages.ts"
 import { isDrawingNote } from "./drawing-note.ts"
+import type { LinkPlace } from "./drawing-link.ts"
 import type { FramePicture } from "./frame-pictures.ts"
 import { imageMimeType } from "./image-tab.tsx"
+import { decodeMarkdownDestination } from "./link-text.ts"
 import { markdownBoxes } from "./markdown-boxes.ts"
 import { markdownQuotes, quoteProvider } from "./markdown-callouts.ts"
 import { codeProvider, markdownCode, ruleProvider } from "./markdown-code.ts"
@@ -55,7 +57,7 @@ import { readVaultText } from "./vault-text.ts"
 
 export type MarkdownPreviewHost = {
   client: Pick<Client, "readFile" | "resolveLink">
-  follow(target: string, chip: Element, beside: boolean, from: string): void
+  follow(target: string, chip: LinkPlace, beside: boolean, from: string): void
   openWeb(url: string, system: boolean): boolean
   /** Draws the drawing in a note; none when nothing here shows drawings. */
   drawing?(text: string, path: string): Promise<FramePicture> | undefined
@@ -77,14 +79,6 @@ const previewFocus = StateField.define({
     )
   },
 })
-
-function markdownTarget(url: string): string {
-  try {
-    return decodeURIComponent(url)
-  } catch {
-    return url
-  }
-}
 
 function linkLabel(node: Construct["node"]): string {
   if (node.type === "html" && isFormatting(node.value)) return ""
@@ -406,7 +400,7 @@ function vaultWidget(
     (node.type === "link" || node.type === "image"
       ? hasUrlScheme(node.url)
         ? node.url
-        : markdownTarget(node.url)
+        : decodeMarkdownDestination(node.url)
       : "")
   if (!target) return undefined
   // A picture from the web is a link: opening a note loads nothing from it.

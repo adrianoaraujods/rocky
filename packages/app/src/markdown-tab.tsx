@@ -350,6 +350,8 @@ export function MarkdownTab({
               client={client}
               path={file.path}
               text={covered}
+              onFollowLink={onFollowLink}
+              onOpenWebLink={onOpenWebLink}
             />
           )
         }
