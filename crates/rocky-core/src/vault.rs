@@ -1676,30 +1676,56 @@ impl<S: Storage> Vault<S> {
             .collect()
     }
 
+    /// What tells the content the file at `path` has now from any other, for
+    /// [`Vault::set_text`]. `None` for a path that is not in the index or that
+    /// storage no longer holds.
+    pub async fn content_hash(&self, path: &VaultPath) -> Result<Option<String>> {
+        let bytes = self.read_file(path).await?;
+        Ok(bytes.map(|bytes| hash_key(content_hash(&bytes))))
+    }
+
     /// Keeps `pages` — the text of the file at `path`, one entry per page — in
     /// the index, so search finds the file by it (issue #94). The text stays
-    /// valid while the file's content does. `NotFound` for a path that is not
+    /// valid while the file's content does.
+    ///
+    /// `hash` is the file's [`Vault::content_hash`] from before it was read to
+    /// extract the text, which can take a while. When the index knows the file
+    /// with another content, or it has another by now, the text is dropped and
+    /// the file stays among [`Vault::pending_text`]: the sweep that finds the
+    /// change reports it. `NotFound` for a path that is not
     /// an indexed non-note file: notes are searched as they are, and a file
     /// without a document type has no plugin to extract from it.
-    pub async fn set_text(&mut self, path: &VaultPath, pages: Vec<String>) -> Result<()> {
+    pub async fn set_text(
+        &mut self,
+        path: &VaultPath,
+        pages: Vec<String>,
+        hash: &str,
+    ) -> Result<()> {
         let document_type = match (self.index.kind(path), self.index.file_types().get(path)) {
             (Some(NodeKind::File), Some(Some(document_type))) => document_type.clone(),
             _ => return Err(Error::NotFound(path.clone())),
         };
+        let extracted_from = hash;
+        let is_same = |hash: u64| hash_key(hash) == extracted_from;
         let hash = match self.index.hash(path) {
-            Some(hash) => hash,
+            Some(hash) if is_same(hash) => hash,
+            Some(_) => return Ok(()),
             None => {
                 let bytes = self
                     .storage
                     .read(path)
                     .await?
                     .ok_or_else(|| Error::NotFound(path.clone()))?;
+                let hash = content_hash(&bytes);
+                if !is_same(hash) {
+                    return Ok(());
+                }
                 let content = Content {
-                    hash: Some(content_hash(&bytes)),
+                    hash: Some(hash),
                     ..self.index.content(path)
                 };
                 self.index.set_content(path.clone(), content);
-                content_hash(&bytes)
+                hash
             }
         };
         let document_type = document_type.as_str();

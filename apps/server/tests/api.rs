@@ -312,10 +312,14 @@ async fn file_text_a_plugin_extracts_is_kept_and_found_by_search() {
     let pending = server
         .call("pendingText", json!({ "documentType": "pdf" }))
         .await;
+    let hash = server
+        .call("contentHash", json!({ "path": "Papers/One.pdf" }))
+        .await
+        .json();
     let set = server
         .call(
             "setText",
-            json!({ "path": "Papers/One.pdf", "pages": ["intro", "a quantum leap"] }),
+            json!({ "path": "Papers/One.pdf", "pages": ["intro", "a quantum leap"], "hash": hash }),
         )
         .await;
     let found = server.call("search", json!({ "query": "quantum" })).await;
@@ -323,7 +327,10 @@ async fn file_text_a_plugin_extracts_is_kept_and_found_by_search() {
         .call("pendingText", json!({ "documentType": "pdf" }))
         .await;
     let missing = server
-        .call("setText", json!({ "path": "Nope.pdf", "pages": [] }))
+        .call(
+            "setText",
+            json!({ "path": "Nope.pdf", "pages": [], "hash": "" }),
+        )
         .await;
     let cleared = server
         .call("clearText", json!({ "documentType": "pdf" }))

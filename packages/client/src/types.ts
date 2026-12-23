@@ -246,13 +246,21 @@ export interface Client {
   pendingText(documentType: string): Promise<string[]>
 
   /**
+   * What tells the content the file at `path` has now from any other, for
+   * `setText`. Null for a path that is not an indexed file.
+   */
+  contentHash(path: string): Promise<string | null>
+
+  /**
    * Keeps `pages` (one entry per page, lines separated by `\n`) as the
    * searchable text of the file at `path` (issue #94). Search then finds the
    * file by it until the file changes. Fails with `NotFound` for a path that
    * is not an indexed file of a plugin's document type: notes are searched as
-   * they are.
+   * they are. `hash` is the file's `contentHash` from before it was read to
+   * extract the text: when the file changed since, the text is dropped and the
+   * file stays pending, and `watchVault` reports the change.
    */
-  setText(path: string, pages: string[]): Promise<void>
+  setText(path: string, pages: string[], hash: string): Promise<void>
 
   /**
    * Drops everything extracted for `documentType`, as its plugin turns the

@@ -129,6 +129,7 @@ pub fn router(state: State) -> Router {
         .route("/vault/listNotes", post(list_notes))
         .route("/vault/search", post(search))
         .route("/vault/pendingText", post(pending_text))
+        .route("/vault/contentHash", post(content_hash))
         .route("/vault/setText", post(set_text))
         .route("/vault/clearText", post(clear_text))
         .route("/vault/backlinks", post(backlinks))
@@ -393,17 +394,31 @@ async fn pending_text(
     Ok(Json(vault.pending_text(&args.document_type)))
 }
 
+/// What tells the content the file at `path` has now from any other, for
+/// `setText`.
+async fn content_hash(
+    Extract(state): Extract<State>,
+    Json(args): Json<PathArgs>,
+) -> Result<Option<String>> {
+    let vault = state.vault.lock().await;
+    Ok(Json(
+        vault.content_hash(&VaultPath::new(&args.path)?).await?,
+    ))
+}
+
 #[derive(Deserialize)]
 struct SetText {
     path: String,
     pages: Vec<String>,
+    hash: String,
 }
 
-/// Keeps `pages` as the searchable text of the file at `path` (issue #94).
+/// Keeps `pages` as the searchable text of the file at `path` (issue #94),
+/// extracted from the content with `hash`.
 async fn set_text(Extract(state): Extract<State>, Json(args): Json<SetText>) -> Result<()> {
     let mut vault = state.vault.lock().await;
     vault
-        .set_text(&VaultPath::new(&args.path)?, args.pages)
+        .set_text(&VaultPath::new(&args.path)?, args.pages, &args.hash)
         .await?;
     Ok(Json(()))
 }

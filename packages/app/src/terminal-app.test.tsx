@@ -78,6 +78,7 @@ function fakeClient(initial: WorkspaceSettings = settings) {
     },
     pendingText: async () => [],
     clearText: async () => undefined,
+    contentHash: async () => "hash",
     setText: async () => undefined,
     dependents: async () => [],
     writeNote: unused,

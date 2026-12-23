@@ -82,7 +82,11 @@ export type Calls = {
   listNotes: { args: []; result: NoteSummary[] }
   search: { args: [query: string]; result: SearchResult[] }
   pendingText: { args: [documentType: string]; result: string[] }
-  setText: { args: [path: string, pages: string[]]; result: undefined }
+  contentHash: { args: [path: string]; result: string | null }
+  setText: {
+    args: [path: string, pages: string[], hash: string]
+    result: undefined
+  }
   clearText: { args: [documentType: string]; result: undefined }
   backlinks: { args: [path: string]; result: string[] }
   usedBy: { args: [path: string]; result: string[] }

@@ -136,6 +136,7 @@ function fakeClient(
     async pendingText() {
       return spies.pending
     },
+    contentHash: async () => "hash",
     async setText(path, pages) {
       spies.texts.push([path, pages])
     },
