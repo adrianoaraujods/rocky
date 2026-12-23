@@ -35,7 +35,8 @@ pub struct ChildNote {
 
 /// A link rewrite a rename or move would make (issue #67): the link in the
 /// note at `note` — at its path AFTER the operation — whose target text at
-/// `range` changes from `old_target` to `new_target`.
+/// `range` changes from `old_target` to `new_target`. An entry of the note's
+/// `parents` (ADR-0025) counts as one.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct LinkRewrite {
     /// The note holding the link, at its path after the operation.
