@@ -4,9 +4,11 @@ import "./note-editor.css"
 import { EditorView } from "@codemirror/view"
 import type { Client, NoteProperties, Property } from "@rocky/client"
 import {
+  fileText,
   hostDiagnosticsEffect,
   type LinkDropHost,
   type LinkPickerController,
+  lineEndings,
   linkDrop,
   livePreview,
   pasteUrlLink,
@@ -257,6 +259,7 @@ export function NoteEditor({
       parent,
       doc: text,
       extensions: [
+        lineEndings(text),
         livePreview({
           engine,
           path,
@@ -271,9 +274,8 @@ export function NoteEditor({
         EditorView.contentAttributes.of({ "aria-label": `${title} source` }),
         EditorView.updateListener.of((update) => {
           if (!update.docChanged) return
-          const edited = update.state.doc.toString()
-          changed.current?.(edited)
-          readProperties.current(edited)
+          changed.current?.(fileText(update.state))
+          readProperties.current(update.state.doc.toString())
         }),
       ],
       dispatchTransactions(transactions, target) {
@@ -286,7 +288,7 @@ export function NoteEditor({
     view.current = editor
     linkPicker?.setDoubleBracket(editor, bracketed.current)
     reported.current?.(editor, path)
-    readProperties.current(text)
+    readProperties.current(editor.state.doc.toString())
     return () => {
       view.current = null
       reported.current?.(null, path)

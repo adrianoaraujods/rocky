@@ -24,6 +24,8 @@ import {
   linkPickerController,
   openLinkPicker,
   recompileEffect,
+  toDocPosition,
+  toFileOffset,
 } from "@rocky/editor"
 import type { Engine } from "@rocky/engine"
 import { Button } from "@rocky/ui/components/button"
@@ -236,8 +238,12 @@ function withoutTrashed(
   return { notes, at: notes.length ? Math.max(at, 0) : -1 }
 }
 
-/** Puts the editor's cursor at a heading and scrolls it into view. */
-function scrollToHeading(view: EditorView, offset: number) {
+/**
+ * Puts the editor's cursor at a heading, given its place in the file's text,
+ * and scrolls it into view.
+ */
+function scrollToHeading(view: EditorView, fileOffset: number) {
+  const offset = toDocPosition(view.state, fileOffset)
   // The heading may sit below the fold, in a rendered frame or in source;
   // CodeMirror scrolls to whichever the position resolves to. Focusing opens
   // the frame under the cursor, showing its source at the same height.
@@ -1981,9 +1987,10 @@ export function App({
             path={focusedPath}
             active={active}
             revision={contentRevision}
-            getCaret={() =>
-              views.current.get(focusedPath)?.state.selection.main.head
-            }
+            getCaret={() => {
+              const state = views.current.get(focusedPath)?.state
+              return state && toFileOffset(state, state.selection.main.head)
+            }}
             onJump={(offset) => {
               const view = focusedView()
               if (view) scrollToHeading(view, offset)

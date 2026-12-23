@@ -50,6 +50,42 @@ describe("CodeTab", () => {
     )
   })
 
+  it.each([
+    ["CRLF", "a\r\nb\r\n", "a\r\nb\r\nc\r\nd"],
+    ["LF", "a\nb\n", "a\nb\nc\nd"],
+    ["mixed", "a\r\nb\nc\r\n", "a\r\nb\nc\r\nc\r\nd"],
+  ])("keeps the line endings of a %s file", async (_name, text, after) => {
+    const write = vi.fn<Write>().mockResolvedValue(undefined)
+    const { container } = render(
+      <CodeTab file={file} read={async () => text} write={write} />,
+    )
+    await waitFor(() => viewOf(container))
+
+    typeAtEnd(viewOf(container), "c\nd")
+
+    await waitFor(() => expect(write).toHaveBeenCalledWith(file.path, after))
+  })
+
+  it("does not take a CRLF file read again for a changed one", async () => {
+    const onText = vi.fn<(text: string) => void>()
+    const tab = (revision: number) => (
+      <CodeTab
+        file={file}
+        read={async () => "a\r\nb\r\n"}
+        write={vi.fn<Write>()}
+        revision={revision}
+        onText={onText}
+      />
+    )
+    const { container, rerender } = render(tab(0))
+    await waitFor(() => viewOf(container))
+    viewOf(container).dispatch({ selection: { anchor: 2 } })
+    rerender(tab(1))
+    await act(async () => {})
+    expect(viewOf(container).state.selection.main.head).toBe(2)
+    expect(onText).toHaveBeenCalledTimes(1)
+  })
+
   it("opens plain text without a language", async () => {
     const { container } = render(
       <CodeTab

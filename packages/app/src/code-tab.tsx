@@ -18,6 +18,7 @@ import {
   Compartment,
   EditorState,
   type Extension,
+  Text,
 } from "@codemirror/state"
 import {
   drawSelection,
@@ -28,6 +29,7 @@ import {
   lineNumbers,
 } from "@codemirror/view"
 import { classHighlighter } from "@lezer/highlight"
+import { fileText, lineEndings, replaceFileText } from "@rocky/editor"
 import {
   type ReactNode,
   type RefObject,
@@ -119,7 +121,8 @@ export type CodeTabProps = {
   viewRef?: RefObject<EditorView | null>
   /**
    * Called with the whole text when the editor first shows it, after every
-   * edit, and when it is replaced from outside.
+   * edit, and when it is replaced from outside. It is the editor's document,
+   * whose line breaks are all `\n`.
    */
   onText?: (text: string) => void
   /** Extra extensions for the editor, such as the link picker's keys. */
@@ -223,7 +226,9 @@ export function CodeTab({
       (text) => {
         if (!current || !host.current) return
         setOpened({ path: file.path, attempt, ready: true })
+        const doc = Text.of(text.split(/\r\n?|\n/))
         const extensions: Extension[] = [
+          lineEndings(text),
           prose ? [] : codeLayout,
           history(),
           drawSelection(),
@@ -235,22 +240,21 @@ export function CodeTab({
           language.current.of([]),
           editorTheme,
           ...(extraRef.current ?? []),
-          documentExtensionsRef.current?.(text) ?? [],
+          documentExtensionsRef.current?.(doc.toString()) ?? [],
           EditorView.updateListener.of((update) => {
             if (!update.docChanged) return
-            const doc = update.state.doc.toString()
             if (!update.transactions.some((tr) => tr.annotation(external))) {
-              editRef.current(doc)
+              editRef.current(fileText(update.state))
             }
-            onTextRef.current?.(doc)
+            onTextRef.current?.(update.state.doc.toString())
           }),
         ]
         created = new EditorView({
           parent: host.current,
-          state: EditorState.create({ doc: text, extensions }),
+          state: EditorState.create({ doc, extensions }),
         })
         view.current = created
-        onTextRef.current?.(text)
+        onTextRef.current?.(doc.toString())
         const description = LanguageDescription.matchFilename(
           languages,
           file.name,
@@ -298,10 +302,10 @@ export function CodeTab({
         const editor = view.current
         if (!current || !editor) return
         setOpened((now) => now && { ...now, error: undefined })
-        if (editor.state.doc.toString() === text) return
+        if (fileText(editor.state) === text) return
         discard()
         editor.dispatch({
-          changes: { from: 0, to: editor.state.doc.length, insert: text },
+          ...replaceFileText(editor.state, text),
           annotations: external.of(true),
         })
       },
