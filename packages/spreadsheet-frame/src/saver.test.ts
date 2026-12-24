@@ -82,6 +82,23 @@ describe("the saver", () => {
     expect(errors.at(-1)).toBeUndefined()
   })
 
+  it("tells of an edit from when it is made until it is saved", async () => {
+    const write = vi
+      .fn<(doc: Doc) => Promise<void>>()
+      .mockRejectedValueOnce(new Error("disk full"))
+      .mockResolvedValue(undefined)
+    const onUnsaved = vi.fn<(unsaved: boolean) => void>()
+    const saver = createSaver({ key, write, delayMs: 100, onUnsaved })
+    saver.change({ text: "loaded" })
+    expect(onUnsaved).not.toHaveBeenCalled()
+    saver.change({ text: "one" })
+    expect(onUnsaved).toHaveBeenLastCalledWith(true)
+    await vi.advanceTimersByTimeAsync(100)
+    expect(onUnsaved).not.toHaveBeenCalledWith(false)
+    await saver.flush()
+    expect(onUnsaved).toHaveBeenLastCalledWith(false)
+  })
+
   it("never lets an older save land after a newer one", async () => {
     const order: string[] = []
     let finish: (() => void) | undefined

@@ -10,11 +10,16 @@ async function setup() {
         : undefined,
   )
   const resized = new Set<() => void>()
+  const closing = new Set<Parameters<TauriWindow["onCloseRequested"]>[0]>()
   const state = { maximized: false }
   const window: TauriWindow = {
     minimize: vi.fn<() => Promise<void>>(async () => {}),
     toggleMaximize: vi.fn<() => Promise<void>>(async () => {}),
-    close: vi.fn<() => Promise<void>>(async () => {}),
+    destroy: vi.fn<() => Promise<void>>(async () => {}),
+    async onCloseRequested(handler) {
+      closing.add(handler)
+      return () => void closing.delete(handler)
+    },
     isMaximized: async () => state.maximized,
     async onResized(handler: () => void) {
       resized.add(handler)
@@ -22,7 +27,7 @@ async function setup() {
     },
   }
   const host = await createTauriWindow(invoke as never, window)
-  return { host, invoke, state, resized }
+  return { host, window, invoke, state, resized, closing }
 }
 
 describe("createTauriWindow", () => {
@@ -41,6 +46,21 @@ describe("createTauriWindow", () => {
     invoke.mockRejectedValueOnce("read-only")
     await expect(host.chooseFrame("native")).rejects.toBe("read-only")
     expect(host.nextFrame).toBe("hidden")
+  })
+
+  it("stays open when asked to close, until the app closes it", async () => {
+    const { host, window, closing } = await setup()
+    const onAsk = vi.fn<() => void>()
+    const stop = host.watchClose(onAsk)
+    const preventDefault = vi.fn<() => void>()
+    for (const ask of closing) ask({ preventDefault })
+    expect(preventDefault).toHaveBeenCalledOnce()
+    expect(onAsk).toHaveBeenCalledOnce()
+    expect(window.destroy).not.toHaveBeenCalled()
+    await host.close()
+    expect(window.destroy).toHaveBeenCalledOnce()
+    stop()
+    await vi.waitFor(() => expect(closing.size).toBe(0))
   })
 
   it("tells when the window is maximised, until it is no longer watched", async () => {

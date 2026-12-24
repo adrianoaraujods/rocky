@@ -27,7 +27,14 @@ export interface WindowHost {
   restart(): Promise<void>
   minimize(): Promise<void>
   toggleMaximize(): Promise<void>
+  /** Closes it at once: `watchClose` is not asked. */
   close(): Promise<void>
+  /**
+   * Has `onAsk` decide about closing the window when anything else asks for
+   * it: the desktop's own button or shortcut, or its menu. It stays open until
+   * `close`.
+   */
+  watchClose(onAsk: () => void): () => void
   /** Reports whether the window is maximised, now and as it changes. */
   watchMaximized(onChange: (maximized: boolean) => void): () => void
 }
@@ -36,7 +43,10 @@ export interface WindowHost {
 export type TauriWindow = {
   minimize(): Promise<void>
   toggleMaximize(): Promise<void>
-  close(): Promise<void>
+  destroy(): Promise<void>
+  onCloseRequested(
+    handler: (event: { preventDefault(): void }) => void,
+  ): Promise<() => void>
   isMaximized(): Promise<boolean>
   onResized(handler: () => void): Promise<() => void>
 }
@@ -61,7 +71,14 @@ export async function createTauriWindow(
     restart: () => invoke("plugin:process|restart"),
     minimize: () => window.minimize(),
     toggleMaximize: () => window.toggleMaximize(),
-    close: () => window.close(),
+    close: () => window.destroy(),
+    watchClose(onAsk) {
+      const listening = window.onCloseRequested((event) => {
+        event.preventDefault()
+        onAsk()
+      })
+      return () => void listening.then((stop) => stop())
+    },
     watchMaximized(onChange) {
       let watching = true
       const look = () =>

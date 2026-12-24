@@ -121,29 +121,29 @@ export type VaultSidebarProps = {
     documentType: string,
   ) => void
   /**
-   * Runs before a note or folder is renamed, so the open note's unsaved
-   * edits reach its old path first.
+   * Runs before the note, file or folder at `path` is renamed, so what is open
+   * from there saves its edits to the old path first. Fails when it cannot.
    */
-  onBeforeRename?: () => Promise<void>
+  onBeforeRename?: (path: string) => Promise<void>
   /**
-   * Runs before a note, file or folder is moved into another folder, so
-   * the open note's unsaved edits reach its old path first.
+   * Runs before what is at `path` is moved into another folder, for the same
+   * reason.
    */
-  onBeforeMove?: () => Promise<void>
+  onBeforeMove?: (path: string) => Promise<void>
   /**
-   * Runs what renames or moves files or updates the links in them, which
+   * Runs what renames or moves `path` or updates the links to it, which
    * `onMoved` and `onRewritten` tell of meanwhile, and has the open tabs follow.
    */
-  whileMoving?: <T>(run: () => Promise<T>) => Promise<T>
+  whileMoving?: <T>(path: string, run: () => Promise<T>) => Promise<T>
   /** A note, file or folder was renamed or moved from `from` to `to`. */
   onMoved?: (from: string, to: string) => void
   /** Rocky changed the notes at `paths`: their links, or their `parents`. */
   onRewritten?: (paths: readonly string[]) => void
   /**
-   * Runs before a note, file or folder is deleted, so the open note's
-   * unsaved edits reach it before it goes to the trash.
+   * Runs before what is at `path` is deleted, so what is open from there saves
+   * its edits before they go to the trash with it.
    */
-  onBeforeTrash?: () => Promise<void>
+  onBeforeTrash?: (path: string) => Promise<void>
   /** The note, file or folder at `path` went to the trash. */
   onTrashed?: (path: string) => void
   /** Receives the sidebar's actions while a vault is open (see
