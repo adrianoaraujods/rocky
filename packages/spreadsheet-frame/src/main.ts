@@ -22,8 +22,11 @@ import "./frame.css"
 const SNAPSHOT_DELAY_MS = 300
 const SAVE_DELAY_MS = 300
 
-/** How long a frame about to go away waits for formulas; the host waits 2 s in all. */
-const CALCULATION_TIMEOUT_MS = 1000
+/**
+ * How long a frame about to go away waits for formulas before it saves without
+ * their results. The host keeps the frame until it has saved.
+ */
+const CALCULATION_TIMEOUT_MS = 10_000
 
 /** `CommandType.MUTATION`: a command that changes the workbook. */
 const MUTATION = 2
@@ -129,17 +132,21 @@ async function start(path: string, kind: FileKind, dark: boolean) {
     if (pending !== undefined) read()
     return saver.flush()
   }
-  // The frame is about to go away: what is still being typed in a cell counts.
+  // The frame is about to go away: what is still being typed in a cell counts,
+  // and so does what is typed while a large workbook is being written.
   const saveAll = async () => {
-    await univerAPI.getActiveWorkbook()?.endEditingAsync(true)
-    // A formula just typed has no result yet.
-    if (pending !== undefined) {
-      await univerAPI
-        .getFormula()
-        .onCalculationResultApplied(CALCULATION_TIMEOUT_MS)
-        .catch(() => {})
-    }
-    await save()
+    const current = univerAPI.getActiveWorkbook()
+    do {
+      await current?.endEditingAsync(true)
+      // A formula just typed has no result yet.
+      if (pending !== undefined) {
+        await univerAPI
+          .getFormula()
+          .onCalculationResultApplied(CALCULATION_TIMEOUT_MS)
+          .catch(() => {})
+      }
+      await save()
+    } while (pending !== undefined || current?.isCellEditing())
   }
   window.addEventListener("message", (event) =>
     handleFlushMessage(event, window.parent, saveAll),

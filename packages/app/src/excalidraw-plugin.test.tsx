@@ -355,7 +355,9 @@ describe("closing a drawing", () => {
   it("keeps the vault open while a page is still saving", async () => {
     const { user, frame } = await openDrawing()
     await user.keyboard("{Control>}p{/Control}")
-    await user.click(await screen.findByRole("button", { name: /Switch vault/ }))
+    await user.click(
+      await screen.findByRole("button", { name: /Switch vault/ }),
+    )
     expect(await stillSaving()).toBeTruthy()
     expect(frame.isConnected).toBe(true)
   })
