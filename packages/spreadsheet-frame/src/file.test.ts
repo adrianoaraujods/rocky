@@ -1,3 +1,4 @@
+import ExcelJS from "exceljs"
 import { describe, expect, it } from "vitest"
 
 import { type Vault, kindOf, openWorkbook, saveWorkbook } from "./file.ts"
@@ -45,6 +46,10 @@ describe("editing one cell of a .csv", () => {
     ["quotes", 'id,x\n"Tea","1.50"\n"","say ""hi"""\n5" pipe,"a" b\n'],
     ["semicolons, CRLF and no final break", "id;x\r\n1,50;a\r\n2,5;b,c"],
     ["tabs", "id\tx\n1.0\ta;b\n"],
+    [
+      "booleans, errors, dates and signs",
+      'id,x\nTRUE,false\n"TRUE",True\n#N/A,"#N/A"\n2024-01-31,10:30\n12%,$5\n=1+1, y\n',
+    ],
     ["empty last rows and columns", "id,x,\n1,2,\n,,\n"],
     ["mixed line breaks", "id,x\r\n1,2\n3,4\r\n5,6"],
     ["rows of different lengths", "id\n\na,b,c\n1.50\n2,,\n"],
@@ -70,6 +75,98 @@ describe("editing one cell of a .csv", () => {
       cells[0] = { ...cells[0], 1: { ...cells[0]?.[1], v: 3 } }
     })
     expect(saved).toBe('a;3\n"new; row";\n"b";2.50\n')
+  })
+})
+
+/** The first sheet of the .xlsx `fill` makes, once Rocky has opened and saved it. */
+async function resaveXlsx(fill: (sheet: ExcelJS.Worksheet) => void) {
+  const source = new ExcelJS.Workbook()
+  fill(source.addWorksheet("S"))
+  const { vault, written } = fakeVault({
+    "a.xlsx": new Uint8Array(await source.xlsx.writeBuffer()),
+  })
+  const { workbook } = await openWorkbook(vault, "a.xlsx", "xlsx")
+  const saved = fromUniver(toUniver(workbook, "a.xlsx"))
+  await saveWorkbook(vault, "a.xlsx", "xlsx", saved)
+  const result = new ExcelJS.Workbook()
+  await result.xlsx.load(written["a.xlsx"] as unknown as ArrayBuffer)
+  return result.getWorksheet("S") as ExcelJS.Worksheet
+}
+
+describe("saving an .xlsx", () => {
+  it.each<[string, ExcelJS.CellValue, string?]>([
+    ["TRUE", true],
+    ["FALSE", false],
+    ["an error", { error: "#N/A" }],
+    ["text that reads like an error", "#N/A"],
+    ["text that reads like a boolean", "TRUE"],
+    ["text that reads like a number", "007"],
+    ["text that reads like a formula", "=1+1"],
+    ["a number too long for Excel, as text", "12345678901234567890"],
+    ["a date", new Date(Date.UTC(2024, 0, 31)), "yyyy-mm-dd"],
+    [
+      "a date with a time",
+      new Date(Date.UTC(2024, 0, 31, 13, 45)),
+      "d/m/yy h:mm",
+    ],
+    ["a duration", new Date(Date.UTC(1899, 11, 31, 12)), "[h]:mm"],
+    ["a percentage", 0.255, "0.0%"],
+    ["an amount of money", 1234.5, '"$"#,##0.00'],
+    ["text in a text cell", "12", "@"],
+    ["the longest text", "x".repeat(32_767)],
+    ["line breaks and spaces", " one\n\ntwo \n"],
+    ["a link", { text: "Site", hyperlink: "https://example.com/?a=1&b=2" }],
+    [
+      "a link with a number for text",
+      { text: "42", hyperlink: "mailto:a@example.com" },
+    ],
+    ["a formula with text", { formula: '"0"&"12"', result: "012" }],
+    ["a formula with TRUE", { formula: "1=1", result: true } as never],
+    [
+      "a formula with an error",
+      { formula: "NA()", result: { error: "#N/A" } } as never,
+    ],
+    [
+      "a formula with a date",
+      { formula: "TODAY()", result: new Date(Date.UTC(2024, 0, 31)) },
+      "yyyy-mm-dd",
+    ],
+  ])("keeps %s", async (_name, value, numFmt) => {
+    const sheet = await resaveXlsx((source) => {
+      source.getCell("A1").value = value
+      if (numFmt) source.getCell("A1").numFmt = numFmt
+    })
+    expect(sheet.getCell("A1").value).toEqual(value)
+    expect(sheet.getCell("A1").numFmt).toBe(numFmt)
+  })
+
+  it("keeps the result of a formula that is FALSE or 0", async () => {
+    const sheet = await resaveXlsx((source) => {
+      source.getCell("A1").value = { formula: "1=2", result: false } as never
+      source.getCell("A2").value = { formula: "1-1", result: 0 }
+    })
+    expect(sheet.getCell("A1").result).toBe(false)
+    expect(sheet.getCell("A2").result).toBe(0)
+  })
+
+  it("keeps an empty text that has a link as empty text", async () => {
+    const sheet = await resaveXlsx((source) => {
+      source.getCell("A1").value = {
+        text: "x",
+        hyperlink: "https://example.com",
+      }
+      Object.assign(source.getCell("A1").model, { text: "" })
+    })
+    expect(sheet.getCell("A1").value ?? "").toBe("")
+  })
+
+  it("keeps the text of rich text", async () => {
+    const sheet = await resaveXlsx((source) => {
+      source.getCell("A1").value = {
+        richText: [{ text: "00" }, { text: "7\n", font: { bold: true } }],
+      }
+    })
+    expect(sheet.getCell("A1").value).toBe("007\n")
   })
 })
 
