@@ -236,7 +236,7 @@ test("dates, times, percentages and amounts are saved in a .csv file as they sho
     "10:30",
     "12.345%",
     "$5.50",
-    "=A1+1",
+    "=EDATE(A1,1)",
     "=B3",
     "2/3/2025",
   ]) {
@@ -244,7 +244,7 @@ test("dates, times, percentages and amounts are saved in a .csv file as they sho
     await page.keyboard.press("Enter")
   }
   const saved =
-    "2024-01-31,2025-03-09\n2024-1-5,10:30\n12.5%,12.345%\n01/02/2024,$5.50\n,2024-02-01\n,12.345%\n,2/3/2025\n"
+    "2024-01-31,2025-03-09\n2024-1-5,10:30\n12.5%,12.345%\n01/02/2024,$5.50\n,2024/02/29\n,12.345%\n,2/3/2025\n"
   await expect.poll(() => readBrowserVault(page, "Data.csv")).toBe(saved)
 
   // Opened again, the dates are still dates, and typing another keeps them so.
@@ -254,14 +254,14 @@ test("dates, times, percentages and amounts are saved in a .csv file as they sho
   await page.keyboard.type("2024-02-29")
   await page.keyboard.press("Enter")
   await pressCell(page, 5, 0)
-  await page.keyboard.type("=B1+1")
+  await page.keyboard.type("=MAX(A2:B1)")
   await page.keyboard.press("Enter")
   await expect
     .poll(() => readBrowserVault(page, "Data.csv"))
     .toBe(
       saved
         .replace("2024-01-31", "2024-02-29")
-        .replace("\n,12.3", "\n2025-03-10,12.3"),
+        .replace("\n,12.3", "\n2025-03-09,12.3"),
     )
 })
 

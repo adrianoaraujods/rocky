@@ -113,6 +113,8 @@ describe("saving what a formatted number in a .csv shows", () => {
     ["money the format rounds", 5.125, "$#,##0.00", "$5.125"],
     ["money in another currency", 5, "#,##0€", "5€"],
     ["money, Excel's way", 9.5, "_($* #,##0.00_);_($* (#,##0.00)", "$9.50"],
+    ["no money", 0, "$#,##0;-$#,##0;", "$0"],
+    ["money with a locale, rounded", 5.125, "[$€-809]#,##0.00", "€5.125"],
     ["a rounded number", 1.255, "0.0", "1.255"],
     ["a grouped number", 1234, "#,##0", "1234"],
     ["a date past the calendar", 1e10, "yyyy-mm-dd", "10000000000"],

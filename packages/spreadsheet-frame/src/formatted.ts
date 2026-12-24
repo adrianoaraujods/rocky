@@ -45,22 +45,30 @@ function rounded(value: number): number {
   return Number(value.toPrecision(15))
 }
 
+/** The days in hours and minutes, which may be more than a day has. */
+function durationIn(text: string): number | undefined {
+  const match = /^(\d+):([0-5]\d)(?::([0-5]\d(?:\.\d+)?))?$/.exec(text)
+  if (!match) return undefined
+  const [, hours, minutes, seconds = 0] = match
+  return (
+    (Number(hours) * 3600 + Number(minutes) * 60 + Number(seconds)) /
+    DAY_SECONDS
+  )
+}
+
 /** The number `text` stands for when it is typed in a cell. */
 function numberIn(text: string, kind: Kind): number | undefined {
   if (kind === "currency") {
-    // Univer reads few of the currencies it can show; the digits tell.
+    // Univer reads few of the currencies it can show; the digits tell. Without
+    // any (a format can hide a zero) the text says nothing.
+    if (!/\d/.test(text)) return undefined
     const amount = Number(text.replace(/[^\d.-]/g, ""))
     return /\(.*\)/.test(text) ? -amount : amount
   }
-  const duration = /^(\d+):([0-5]\d)(?::([0-5]\d(?:\.\d+)?))?$/.exec(text)
-  if (kind === "time" && duration) {
-    const [, hours, minutes, seconds = 0] = duration
-    return (
-      (Number(hours) * 3600 + Number(minutes) * 60 + Number(seconds)) /
-      DAY_SECONDS
-    )
-  }
-  return getNumfmtParseValueFilter(text)?.v as number | undefined
+  return (
+    (kind === "time" ? durationIn(text) : undefined) ??
+    (getNumfmtParseValueFilter(text)?.v as number | undefined)
+  )
 }
 
 function standsFor(text: string, value: number, kind: Kind): boolean {
@@ -77,9 +85,10 @@ function inFull(value: number, numberFormat: string, kind: Kind): string[] {
   if (kind === "currency") {
     const decimals = /\.(\d+)$/.exec(String(value))?.[1]?.length ?? 0
     const [positive = ""] = numberFormat.split(";")
-    return [
-      show(value, positive.replace(/0(\.0+)?/, `0.${"0".repeat(decimals)}`)),
-    ]
+    // The last digit, and not one in a locale's code (`[$€-407]`).
+    const digits = /0(\.0+)?(?![^[]*\])(?!.*0(?![^[]*\]))/
+    const places = decimals > 0 ? `.${"0".repeat(decimals)}` : ""
+    return [show(value, positive.replace(digits, `0${places}`))]
   }
   const formats =
     kind === "time" && value >= 0 && value < MAX_DURATION
@@ -106,20 +115,34 @@ export function writeFormatted({
 
 /** Year first: whether `01/02/2024` is in January or February, no one can tell. */
 const DATE = /^\d{4}([-/])\d\d?\1\d\d?( \d\d?:\d\d(:\d\d(\.\d{3})?)?)?$/
-const TIME = /^\d\d?:\d\d(:\d\d(\.\d{3})?)?$/
+const TIME = /^(\d+:\d\d(:\d\d(\.\d{3})?)?|\d\d?:\d\d(:\d\d)? [AP]M)$/
 const PERCENT = /^-?\d+(\.\d+)?%$/
-const MONEY = /^-?[$€£¥]\d[\d,]*(\.\d+)?$/
+const MONEY = /^-?([$€£¥]\d[\d,]*(\.\d+)?|\d+(\.\d+)?[$€£¥])$/
+
+/** What Univer makes of `text`, and of a duration past a day, which it cannot read. */
+function parseTyped(text: string): Partial<Formatted> {
+  const duration = TIME.test(text) ? durationIn(text) : undefined
+  if (duration !== undefined && duration >= 1)
+    return {
+      v: duration,
+      numberFormat: text.split(":").length > 2 ? "[h]:mm:ss" : "[h]:mm",
+    }
+  const read = getNumfmtParseValueFilter(text)
+  return typeof read?.v === "number" && read.z
+    ? { v: read.v, numberFormat: read.z }
+    : {}
+}
 
 function parse(text: string): Formatted | undefined {
   const isAmount = PERCENT.test(text) || MONEY.test(text)
   if (!isAmount && !DATE.test(text) && !TIME.test(text)) return undefined
-  const read = getNumfmtParseValueFilter(text)
-  if (typeof read?.v !== "number" || !read.z) return undefined
+  const read = parseTyped(text)
+  if (read.v === undefined || !read.numberFormat) return undefined
   const decimals = /\.(\d+)/.exec(text)?.[1]?.length ?? 0
   const fraction = decimals > 0 ? `.${"0".repeat(decimals)}` : ""
   const numberFormat = isAmount
-    ? read.z.replace(/0(\.0+)?(%?)$/, `0${fraction}$2`)
-    : read.z + fraction
+    ? read.numberFormat.replace(/0(\.0+)?([^\d.]?)$/, `0${fraction}$2`)
+    : read.numberFormat + fraction
   const v = isAmount ? rounded(read.v) : read.v
   return show(v, numberFormat) === text ? { v, numberFormat } : undefined
 }

@@ -66,7 +66,8 @@ describe("a workbook from CSV rows", () => {
     const [sheet] = workbookFromRows(
       rowsOf([
         ["2024-01-31", "09:30", "12.5%", "$5.50", "2024-01-31 12:00", "7%"],
-        ["01/02/2024", "3/4", "24:30", "007%", "2024-02-30", "$1234"],
+        ["01/02/2024", "3/4", "24:75", "007%", "2024-02-30", "$1234"],
+        ["9:05 PM", "36:00", "5€", "2024/1/31", "2024-01-31 10:30:05.250"],
       ]),
     ).sheets
     expect(sheet?.cells[0]).toEqual({
@@ -84,11 +85,24 @@ describe("a workbook from CSV rows", () => {
     expect(Object.values(sheet?.cells[1] ?? {}).map((cell) => cell.v)).toEqual([
       "01/02/2024",
       "3/4",
-      "24:30",
+      "24:75",
       "007%",
       "2024-02-30",
       "$1234",
     ])
+    expect(sheet?.cells[2]).toEqual({
+      0: {
+        v: expect.closeTo(1265 / 1440, 12) as number,
+        s: { numberFormat: "h:mm AM/PM" },
+      },
+      1: { v: 1.5, s: { numberFormat: "[h]:mm" } },
+      2: { v: 5, s: { numberFormat: "#,##0€" } },
+      3: { v: 45322, s: { numberFormat: "yyyy/m/d" } },
+      4: {
+        v: expect.closeTo(45322 + 37805.25 / 86400, 9) as number,
+        s: { numberFormat: "yyyy-mm-dd hh:mm:ss.000" },
+      },
+    })
   })
 
   it("leaves empty fields out, and measures what is used", () => {
