@@ -1,11 +1,20 @@
 /**
  * Reading and writing `.xlsx` (ExcelJS) as a [`Workbook`](./workbook.ts).
  * Only what the workbook model keeps survives a save; everything else in a
- * file (charts, pivot tables, conditional formats, macros, theme colours, …)
- * is dropped, which the plugin tells the user before they save.
+ * file (charts, pictures, pivot tables, tables, …) is dropped, which the
+ * plugin tells the user before they save.
  */
 import ExcelJS from "exceljs"
 
+import {
+  EXCEL_FONT,
+  type ExcelStyle,
+  argbOf,
+  hexOf,
+  styleFromExcel,
+  styleToExcel,
+  themeColors,
+} from "./excel-style.ts"
 import {
   type LoadedWorkbook,
   type SheetLink,
@@ -17,32 +26,33 @@ import {
   MAX_ROWS,
   columnLetters,
   columnNumber,
+  mapReferences,
   moveFormula,
 } from "./formula.ts"
+import { movePrinted, placesOf, rulesXml } from "./kept.ts"
 import {
   type ArrayRange,
   type Cell,
   type CellStyle,
   type CellValue,
+  type DefaultFont,
+  type KeptBook,
+  type KeptSheet,
   type Link,
   type Merge,
+  type Name,
   type Sheet,
+  type TextRun,
   type Workbook,
   emptyWorkbook,
 } from "./workbook.ts"
 
 const PIXELS_PER_CHARACTER = 7
 
-function fromArgb(value: string | undefined): string | undefined {
-  // ExcelJS gives `AARRGGBB`; theme and indexed colours have none.
-  return value && /^[0-9a-f]{8}$/i.test(value)
-    ? `#${value.slice(2).toLowerCase()}`
-    : undefined
-}
+/** Where ExcelJS has a workbook's themes. */
+const THEMES = "_themes"
 
-function toArgb(hex: string): string {
-  return `FF${hex.slice(1).toUpperCase()}`
-}
+const PIXELS_PER_POINT = 4 / 3
 
 /** `B3` or `B3:C4`. */
 const RANGE = /^[A-Z]+\d+(:[A-Z]+\d+)?$/
@@ -108,25 +118,41 @@ function plainValueOf(cell: ExcelJS.Cell): ExcelJS.CellValue {
   return cell.value
 }
 
-function styleOf(cell: ExcelJS.Cell): CellStyle | undefined {
-  const style: CellStyle = {}
-  if (cell.font?.bold) style.bold = true
-  if (cell.font?.italic) style.italic = true
-  const text = fromArgb(cell.font?.color?.argb)
-  if (text && text !== "#000000") style.color = text
-  const fill = cell.fill
-  if (fill?.type === "pattern" && fill.pattern === "solid") {
-    const background = fromArgb(fill.fgColor?.argb)
-    if (background) style.fill = background
+/** The parts of a text in several fonts. */
+function runsOf(cell: ExcelJS.Cell): TextRun[] | undefined {
+  const { value } = cell
+  return cell.type === ExcelJS.ValueType.RichText &&
+    typeof value === "object" &&
+    value &&
+    "richText" in value
+    ? value.richText
+    : undefined
+}
+
+/** The styles of a workbook's cells, each kept once. */
+function styleReader(theme: readonly string[], font: DefaultFont) {
+  type Shown = { base?: number; s?: CellStyle }
+  const styles: ExcelStyle[] = []
+  const byObject = new Map<object, Shown>()
+  const byText = new Map<string, Shown>()
+  const read = (style: ExcelStyle): Shown => {
+    let shown = byObject.get(style)
+    if (shown) return shown
+    const text = JSON.stringify(style)
+    shown = byText.get(text)
+    if (!shown) {
+      const s = styleFromExcel(style, theme, font)
+      const hasStyle = Object.keys(style).length > 0
+      shown = {
+        ...(hasStyle ? { base: styles.push(style) - 1 } : {}),
+        ...(s ? { s } : {}),
+      }
+      byText.set(text, shown)
+    }
+    byObject.set(style, shown)
+    return shown
   }
-  const align = cell.alignment?.horizontal
-  if (align === "left" || align === "center" || align === "right") {
-    style.align = align
-  }
-  if (cell.numFmt && cell.numFmt !== "General") {
-    style.numberFormat = cell.numFmt
-  }
-  return Object.keys(style).length > 0 ? style : undefined
+  return { styles, read }
 }
 
 function mergeOf(range: string): Merge {
@@ -225,10 +251,84 @@ function linksOf({ cells }: Sheet): SheetLink[] {
   return links
 }
 
+/** What a sheet has that is not in its cells. */
+function readRest(
+  source: ExcelJS.Worksheet,
+  origin: number,
+  { parts, names }: LoadedWorkbook,
+  theme: readonly string[],
+): Partial<Sheet> {
+  const { setHeights, conditions, validations, print } =
+    parts.get(source.id) ?? {}
+  const rows: NonNullable<Sheet["rows"]> = {}
+  const fittedHeights: Record<number, number> = {}
+  for (let row = 0; row < source.rowCount; row++) {
+    const { height, hidden } = source.findRow(row + 1) ?? {}
+    const pixels = height && Math.round(height * PIXELS_PER_POINT)
+    const isSet = setHeights?.has(row + 1)
+    if (hidden || (pixels && isSet))
+      rows[row] = {
+        ...(pixels && isSet ? { height: pixels } : {}),
+        ...(hidden ? { hidden: true } : {}),
+      }
+    if (pixels && !isSet) fittedHeights[row] = pixels
+  }
+  const hiddenColumns = (source.columns ?? []).flatMap((column, index) =>
+    column.hidden ? [index] : [],
+  )
+  const view = source.views?.[0]
+  const { xSplit = 0, ySplit = 0 } =
+    view?.state === "frozen" ? view : { xSplit: 0, ySplit: 0 }
+  const { tabColor, defaultColWidth, defaultRowHeight } =
+    source.properties as Partial<ExcelJS.WorksheetProperties>
+  const shownTab = hexOf(tabColor, theme)
+  const printed = (name: string) =>
+    names.find((each) => each.name === name && each.sheet === origin)?.formula
+  const printArea = printed(PRINT_AREA)
+  const printTitles = printed(PRINT_TITLES)
+  const kept: KeptSheet = {
+    name: source.name,
+    ...(conditions ? { conditions } : {}),
+    ...(validations ? { validations } : {}),
+    ...(printArea ? { printArea } : {}),
+    ...(printTitles ? { printTitles } : {}),
+    ...(print ? { print } : {}),
+    ...(source.pageSetup?.fitToPage ? { fitToPage: true } : {}),
+    ...(tabColor ? { tabColor } : {}),
+    ...(view?.rightToLeft ? { rightToLeft: true } : {}),
+    ...(view?.zoomScale && view.zoomScale !== 100
+      ? { zoom: view.zoomScale }
+      : {}),
+    ...(defaultColWidth ? { defaultColumnWidth: defaultColWidth } : {}),
+    ...(defaultRowHeight && defaultRowHeight !== 15
+      ? { defaultRowHeight }
+      : {}),
+  }
+  return {
+    ...(source.state === "hidden" || source.state === "veryHidden"
+      ? { state: source.state }
+      : {}),
+    ...(Object.keys(rows).length > 0 ? { rows } : {}),
+    ...(Object.keys(fittedHeights).length > 0 ? { fittedHeights } : {}),
+    ...(hiddenColumns.length > 0 ? { hiddenColumns } : {}),
+    ...(xSplit > 0 || ySplit > 0
+      ? { frozen: { rows: ySplit, columns: xSplit } }
+      : {}),
+    ...(view?.showGridLines === false ? { hidesGridlines: true } : {}),
+    ...(shownTab ? { tabColor: shownTab } : {}),
+    kept,
+    origin,
+  }
+}
+
 function readSheet(
   source: ExcelJS.Worksheet,
-  { links }: LoadedWorkbook,
+  origin: number,
+  loaded: LoadedWorkbook,
+  theme: readonly string[],
+  readStyle: ReturnType<typeof styleReader>["read"],
 ): Sheet {
+  const { links, parts } = loaded
   const cells: Sheet["cells"] = {}
   // The array formulas that fill cells of the row being read.
   let arrays: { row: number; column: number; array: ArrayRange }[] = []
@@ -242,7 +342,8 @@ function readSheet(
       const cell = sourceRow.findCell(column + 1)
       if (!cell) continue
       const formula = formulaOf(cell)
-      const style = styleOf(cell)
+      const style = readStyle(cell.style)
+      const runs = runsOf(cell)
       let value = valueOf(plainValueOf(cell))
       const array = formula ? arrayOf(cell) : undefined
       if (array && (array.rows > 1 || array.columns > 1))
@@ -258,12 +359,13 @@ function readSheet(
           value = undefined
         }
       }
-      if (value === undefined && !formula && !style) continue
+      if (value === undefined && !formula && !style.s) continue
       const entry: Cell = {
         ...(value === undefined ? {} : { v: value }),
         ...(formula ? { f: `=${formula}` } : {}),
         ...(array ? { array } : {}),
-        ...(style ? { s: style } : {}),
+        ...style,
+        ...(runs && value !== undefined ? { runs } : {}),
       }
       ;(cells[row] ??= {})[column] = entry
     }
@@ -272,6 +374,11 @@ function readSheet(
     rows: source.rowCount,
     columns: source.columnCount,
   })
+  for (const { ref, texts } of parts.get(source.id)?.notes ?? []) {
+    if (!RANGE.test(ref) || ref.includes(":")) continue
+    const { row, column } = addressOf(ref)
+    ;((cells[row] ??= {})[column] ??= {}).note = texts
+  }
   const columnWidths: Sheet["columnWidths"] = {}
   // `columns` is null for a sheet that defines none.
   ;(source.columns ?? []).forEach((column, index) => {
@@ -282,8 +389,46 @@ function readSheet(
   const merges = (
     (source.model as unknown as { merges?: string[] }).merges ?? []
   ).map(mergeOf)
-  return { name: source.name, cells, columnWidths, merges }
+  return {
+    name: source.name,
+    cells,
+    columnWidths,
+    merges,
+    ...readRest(source, origin, loaded, theme),
+  }
 }
+
+/** The names Excel gives what a sheet prints. */
+const PRINT_AREA = "_xlnm.Print_Area"
+const PRINT_TITLES = "_xlnm.Print_Titles"
+/** Excel's own names; the others are for tables' filters, which are lost. */
+const EXCEL_NAME = /^_xlnm\./i
+
+const TEXT_PROPERTIES = [
+  "title",
+  "subject",
+  "creator",
+  "keywords",
+  "category",
+  "description",
+  "company",
+  "manager",
+] as const
+
+function propertiesOf(source: ExcelJS.Workbook): Record<string, string> {
+  const properties: Record<string, string> = {}
+  for (const name of TEXT_PROPERTIES)
+    if (source[name]) properties[name] = String(source[name])
+  const { created } = source
+  if (created && !Number.isNaN(created.getTime()))
+    properties.created = created.toISOString()
+  return properties
+}
+
+const fontOf = (font: ExcelStyle["font"]): DefaultFont => ({
+  name: font?.name ?? EXCEL_FONT.name,
+  size: font?.size ?? EXCEL_FONT.size,
+})
 
 /** The workbook in an `.xlsx` file; an empty file is a new, empty workbook. */
 export async function readXlsx(bytes: Uint8Array): Promise<Workbook> {
@@ -294,11 +439,27 @@ export async function readXlsx(bytes: Uint8Array): Promise<Workbook> {
   } catch {
     throw new Error("The file is not an .xlsx workbook.")
   }
-  const sheets = source.workbook.worksheets.map((sheet) =>
-    readSheet(sheet, source),
+  const { font, conditionStyles } = source
+  const theme = themeColors(source.theme)
+  const { styles, read } = styleReader(theme, fontOf(font))
+  const sheets = source.workbook.worksheets.map((sheet, index) =>
+    readSheet(sheet, index, source, theme, read),
   )
   if (sheets.length === 0) return emptyWorkbook()
-  return { sheets, ...(source.date1904 ? { date1904: true } : {}) }
+  const names = source.names.filter(({ name }) => !EXCEL_NAME.test(name))
+  const kept: KeptBook = {
+    styles,
+    ...(conditionStyles.length > 0 ? { conditionStyles } : {}),
+    ...(font ? { font } : {}),
+    ...(source.theme ? { theme: source.theme } : {}),
+    properties: propertiesOf(source.workbook),
+  }
+  return {
+    sheets,
+    ...(names.length > 0 ? { names } : {}),
+    kept,
+    ...(source.date1904 ? { date1904: true } : {}),
+  }
 }
 
 /**
@@ -342,7 +503,40 @@ function arrayRanges(
   }
 }
 
-function writeSheet(target: ExcelJS.Worksheet, sheet: Sheet): void {
+/** Whether `runs` are the parts of the text `value`. */
+function isTextOf(
+  runs: readonly TextRun[] | undefined,
+  value: CellValue | undefined,
+): boolean {
+  return runs !== undefined && runs.map(({ text }) => text).join("") === value
+}
+
+type StyleWriter = (cell: Cell) => ExcelStyle | undefined
+
+function styleWriter(
+  styles: readonly ExcelStyle[],
+  theme: readonly string[],
+  font: DefaultFont,
+): StyleWriter {
+  // Cells share a style, which ExcelJS writes faster than equal ones.
+  const written = new Map<string, ExcelStyle>()
+  return ({ s, base }) => {
+    if (!s && base === undefined) return undefined
+    const key = `${base}${JSON.stringify(s)}`
+    let style = written.get(key)
+    if (!style) {
+      style = styleToExcel(s ?? {}, styles[base ?? -1] ?? {}, theme, font)
+      written.set(key, style)
+    }
+    return style
+  }
+}
+
+function writeSheet(
+  target: ExcelJS.Worksheet,
+  sheet: Sheet,
+  styleOf: StyleWriter,
+): void {
   const arrayRange = arrayRanges(sheet)
   for (const [rowKey, rowCells] of Object.entries(sheet.cells)) {
     for (const [columnKey, cell] of Object.entries(rowCells)) {
@@ -369,34 +563,31 @@ function writeSheet(target: ExcelJS.Worksheet, sheet: Sheet): void {
               row + Number(down) + 1,
               column + Number(right) + 1,
             ).value = result as ExcelJS.CellValue
-      } else if (cell.v !== undefined)
+      } else if (isTextOf(cell.runs, cell.v))
+        excelCell.value = { richText: cell.runs } as ExcelJS.CellRichTextValue
+      else if (cell.v !== undefined)
         excelCell.value = cell.v as ExcelJS.CellValue
-      const style = cell.s
-      if (!style) continue
-      if (style.bold || style.italic || style.color) {
-        excelCell.font = {
-          ...(style.bold ? { bold: true } : {}),
-          ...(style.italic ? { italic: true } : {}),
-          ...(style.color ? { color: { argb: toArgb(style.color) } } : {}),
-        }
-      }
-      if (style.fill) {
-        excelCell.fill = {
-          type: "pattern",
-          pattern: "solid",
-          fgColor: { argb: toArgb(style.fill) },
-        }
-      }
-      if (style.align) excelCell.alignment = { horizontal: style.align }
-      if (style.numberFormat) excelCell.numFmt = style.numberFormat
+      const style = styleOf(cell)
+      if (style) excelCell.style = style
+      if (cell.note) excelCell.note = { texts: cell.note } as ExcelJS.Comment
     }
   }
   for (const [column, width] of Object.entries(sheet.columnWidths)) {
     target.getColumn(Number(column) + 1).width =
       (width - 5) / PIXELS_PER_CHARACTER
   }
+  for (const column of sheet.hiddenColumns ?? [])
+    target.getColumn(column + 1).hidden = true
+  for (const [row, { height, hidden }] of Object.entries(sheet.rows ?? {})) {
+    const targetRow = target.getRow(Number(row) + 1)
+    if (height !== undefined) targetRow.height = height / PIXELS_PER_POINT
+    if (hidden) targetRow.hidden = true
+    // ExcelJS writes no row that has no cell.
+    if (targetRow.cellCount === 0) targetRow.getCell(1)
+  }
   for (const merge of sheet.merges) {
-    target.mergeCells(
+    // Its cells have borders of their own.
+    target.mergeCellsWithoutStyle(
       merge.startRow + 1,
       merge.startColumn + 1,
       merge.endRow + 1,
@@ -405,19 +596,122 @@ function writeSheet(target: ExcelJS.Worksheet, sheet: Sheet): void {
   }
 }
 
+/** How a sheet looks as a whole, as ExcelJS makes one. */
+function optionsOf(
+  { kept, frozen, hidesGridlines, tabColor }: Sheet,
+  theme: readonly string[],
+): Partial<ExcelJS.AddWorksheetOptions> {
+  const view = {
+    ...(frozen
+      ? { state: "frozen", xSplit: frozen.columns, ySplit: frozen.rows }
+      : { state: "normal" }),
+    ...(hidesGridlines ? { showGridLines: false } : {}),
+    ...(kept?.rightToLeft ? { rightToLeft: true } : {}),
+    ...(kept?.zoom ? { zoomScale: kept.zoom, zoomScaleNormal: kept.zoom } : {}),
+  } as ExcelJS.WorksheetView
+  const tab =
+    tabColor === hexOf(kept?.tabColor, theme)
+      ? kept?.tabColor
+      : tabColor && argbOf(tabColor)
+  return {
+    views: [view],
+    properties: {
+      ...(tab ? { tabColor: tab } : {}),
+      ...(kept?.defaultColumnWidth
+        ? { defaultColWidth: kept.defaultColumnWidth }
+        : {}),
+      ...(kept?.defaultRowHeight
+        ? { defaultRowHeight: kept.defaultRowHeight }
+        : {}),
+    } as ExcelJS.WorksheetProperties,
+    ...(kept?.fitToPage ? { pageSetup: { fitToPage: true } } : {}),
+  }
+}
+
+/** What Excel takes for a name; it finds a file with another damaged. */
+const NAME = /^[\p{L}_\\][\p{L}\p{N}_.\\?]{0,254}$/u
+
+/** The names that a file with `sheets` can have. */
+function namesFor(sheets: readonly Sheet[], names: readonly Name[]): Name[] {
+  const known = new Map(sheets.map(({ name }) => [name.toLowerCase(), name]))
+  const used = new Set<string>()
+  return names.flatMap((each) => {
+    const key = `${each.sheet ?? ""}!${each.name.toLowerCase()}`
+    if (used.has(key) || !NAME.test(each.name)) return []
+    // One that lost its cells stays, as in Excel: formulas that use it say so.
+    const formula = /#REF!/.test(each.formula)
+      ? "#REF!"
+      : mapReferences(
+          each.formula,
+          (reference) => reference,
+          (name) => known.get(name.toLowerCase()),
+        )
+    if (formula === undefined) return []
+    used.add(key)
+    return [{ ...each, formula }]
+  })
+}
+
+/** The names of what a sheet of the file prints, for where that is now. */
+function printNames(sheets: readonly Sheet[]): Name[] {
+  const places = placesOf(sheets)
+  return sheets.flatMap((sheet, index) => {
+    // A copy of a sheet cannot print a part of the first one.
+    if (sheet.origin === undefined) return []
+    const { printArea, printTitles } = sheet.kept ?? {}
+    return [
+      { name: PRINT_AREA, was: printArea },
+      { name: PRINT_TITLES, was: printTitles },
+    ].flatMap(({ name, was }) => {
+      const formula = was && movePrinted(was, sheet, places)
+      return formula ? [{ name, formula, sheet: index }] : []
+    })
+  })
+}
+
 /** The workbook as an `.xlsx` file. */
 export async function writeXlsx(workbook: Workbook): Promise<Uint8Array> {
   const target = new ExcelJS.Workbook()
+  const { kept } = workbook
   const links = new Map<number, SheetLink[]>()
+  const rules = new Map<number, { rules: string; print?: string }>()
   if (workbook.date1904) target.properties.date1904 = true
-  for (const sheet of workbook.sheets) {
-    // Excel's limit on a sheet's name: 31 characters, none of `\ / ? * [ ]`.
-    const name = sheet.name.replace(/[\\/?*[\]:]/g, " ").slice(0, 31) || "Sheet"
-    const targetSheet = target.addWorksheet(name)
-    writeSheet(targetSheet, sheet)
+  const { created, ...properties } = kept?.properties ?? {}
+  Object.assign(target, properties)
+  if (created) target.created = new Date(created)
+  const theme = themeColors(kept?.theme)
+  // ExcelJS writes the theme it read, though its types do not say so.
+  if (kept?.theme) Object.assign(target, { [THEMES]: { theme1: kept.theme } })
+  const styleOf = styleWriter(kept?.styles ?? [], theme, fontOf(kept?.font))
+  // Excel's limit on a sheet's name: 31 characters, none of `\ / ? * [ ]`.
+  const sheets = workbook.sheets.map((sheet) => ({
+    ...sheet,
+    name: sheet.name.replace(/[\\/?*[\]:]/g, " ").slice(0, 31) || "Sheet",
+  }))
+  const places = placesOf(sheets)
+  // Excel refuses a workbook that shows no sheet.
+  const firstShown = Math.max(
+    sheets.findIndex(({ state }) => !state),
+    0,
+  )
+  sheets.forEach((sheet, index) => {
+    const targetSheet = target.addWorksheet(sheet.name, optionsOf(sheet, theme))
+    if (sheet.state && index !== firstShown) targetSheet.state = sheet.state
+    writeSheet(targetSheet, sheet, styleOf)
     links.set(targetSheet.id, linksOf(sheet))
-  }
-  // Excel refuses a workbook with no sheet.
+    const print = sheet.kept?.print
+    rules.set(targetSheet.id, {
+      rules: rulesXml(sheet, places),
+      ...(print ? { print } : {}),
+    })
+  })
   if (target.worksheets.length === 0) target.addWorksheet("Sheet1")
-  return workbookBytes(target, links)
+  target.views = [{ activeTab: firstShown }] as ExcelJS.WorkbookView[]
+  return workbookBytes(target, {
+    links,
+    names: [...namesFor(sheets, workbook.names ?? []), ...printNames(sheets)],
+    ...(kept?.font ? { font: kept.font } : {}),
+    conditionStyles: kept?.conditionStyles ?? [],
+    sheets: rules,
+  })
 }

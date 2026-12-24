@@ -15,11 +15,15 @@ import { announceFlushable, handleFlushMessage } from "./flush-message.ts"
 import { waitForUserToFocus } from "./focus.ts"
 import { createSaver, saveUntilNothingLeft } from "./saver.ts"
 import {
+  type CellMove,
+  MOVE_CELLS,
   SET_ARRAYS,
   type UniverArrays,
   arraysToUniver,
+  cellMoveOf,
   fromUniver,
   toUniver,
+  withMove,
 } from "./univer-data.ts"
 import type { Workbook } from "./workbook.ts"
 import "./frame.css"
@@ -97,9 +101,10 @@ async function start(path: string, kind: FileKind, dark: boolean) {
   let arrays = arraysToUniver(workbook)
   univerAPI.syncExecuteCommand(SET_ARRAYS, arrays, { onlyLocal: true })
 
+  let moves: CellMove[] = []
   const snapshot = (): Workbook | undefined => {
     const current = univerAPI.getActiveWorkbook()
-    return current ? fromUniver(current.save(), arrays) : undefined
+    return current ? fromUniver(current.save(), arrays, moves) : undefined
   }
   const saver = createSaver<Workbook>({
     key: (document) => fileKey(document, kind, format),
@@ -141,6 +146,11 @@ async function start(path: string, kind: FileKind, dark: boolean) {
   univerAPI.addEvent(univerAPI.Event.CommandExecuted, (command) => {
     if (command.type !== MUTATION) return
     if (command.id === SET_ARRAYS) arrays = command.params as UniverArrays
+    if (command.id === MOVE_CELLS && kind === "xlsx") {
+      const current = univerAPI.getActiveWorkbook()
+      const move = current && cellMoveOf(current.save(), command.params)
+      if (move) moves = withMove(moves, move)
+    }
     if (pending !== undefined) clearTimeout(pending)
     pending = setTimeout(read, SNAPSHOT_DELAY_MS)
   })

@@ -45,18 +45,22 @@ describe("an .xlsx file", () => {
     expect(budget?.cells[0]?.[0]).toEqual({
       v: "Item",
       s: { bold: true, fill: "#ffee00" },
+      base: 0,
     })
     expect(budget?.cells[0]?.[1]).toEqual({
       v: "Price",
       s: { bold: true, align: "right" },
+      base: 1,
     })
     expect(budget?.cells[1]?.[0]).toEqual({
       v: "Tea",
       s: { italic: true, color: "#cc0000" },
+      base: 2,
     })
     expect(budget?.cells[1]?.[1]).toEqual({
       v: 3.5,
       s: { numberFormat: "0.00" },
+      base: 3,
     })
     expect(budget?.cells[2]?.[0]).toEqual({ v: true })
     expect(budget?.cells[2]?.[1]).toMatchObject({ f: "=B2*2" })
@@ -87,8 +91,15 @@ describe("an .xlsx file", () => {
 
     const row = read.sheets[0]?.cells[0]
     // 2024-01-31 is day 45322 since 1899-12-30, and keeps its date format.
-    expect(row?.[0]).toEqual({ v: 45322, s: { numberFormat: "yyyy-mm-dd" } })
-    expect(row?.[1]).toEqual({ v: "Hello world" })
+    expect(row?.[0]).toEqual({
+      v: 45322,
+      s: { numberFormat: "yyyy-mm-dd" },
+      base: 0,
+    })
+    expect(row?.[1]).toEqual({
+      v: "Hello world",
+      runs: [{ text: "Hello " }, { text: "world", font: { bold: true } }],
+    })
     expect(row?.[2]).toEqual({
       v: "Rocky",
       link: { to: "https://example.com" },
@@ -154,6 +165,7 @@ describe("an .xlsx file", () => {
     expect((await readXlsx(bytes)).sheets[0]?.cells[0]?.[0]).toEqual({
       v: "n/a",
       f: '="n/a"',
+      base: 0,
       s: { numberFormat: "yyyy-mm-dd" },
     })
   })
