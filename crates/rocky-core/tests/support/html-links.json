@@ -31,5 +31,15 @@
     "<div>\n| [[Ideas]] | [b][ref] |\n|---|---|\n| [[Plan\\|p]] | x |\n</div>\n\n[ref]: Ref.md",
     ["Ideas", "Ref.md", "Plan"]
   ],
+  ["<!--\n[ref]: <Ideas.md>\n\n[text][ref]\n-->", ["Ideas.md"]],
+  ["<!--\n[ref]: Old.md\n-->\n\n[text][ref]\n\n[ref]: New.md", ["New.md"]],
+  ["- a\n    - <!--\n\n      [[Ideas]]\n      -->", ["Ideas"]],
+  [
+    "<script>\nlist[at](event)\n\nlist[at](event)\n</script>\n[[Ideas]]",
+    ["Ideas"]
+  ],
+  ["text\n> <STYLE media=\"x\">a[b](c)</style>\n\n[[Ideas]]", ["Ideas"]],
+  ["<script>\n[[Ideas]]\n\n[[Plan]]", ["Ideas", "Plan"]],
+  ["<scripts>[[Ideas]]</scripts>", ["Ideas"]],
   ["%%\n<div>[[Hidden]]</div>\n%%\n\n[[After]]", ["After"]]
 ]

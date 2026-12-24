@@ -31,6 +31,9 @@ pub fn extract_markdown_links(text: &str) -> Vec<Link> {
     let bytes = text.as_bytes();
     let mut dead = Dead::default();
     let mut definitions = std::collections::HashMap::new();
+    // Those in an HTML comment never stand in for the note's own.
+    let mut commented = Vec::new();
+    let mut comment_end = 0;
     let mut definition_lines = Vec::new();
     let code_lines = indented_code_lines(text, i);
     let rows = table_rows(text, i);
@@ -39,7 +42,7 @@ pub fn extract_markdown_links(text: &str) -> Vec<Link> {
     let mut pos = i;
     while pos < bytes.len() {
         if (pos == 0 || bytes[pos - 1] == b'\n')
-            && let Some(end) = fence_end(text, pos)
+            && let Some(end) = raw_block_end(text, pos)
         {
             pos = end;
             continue;
@@ -69,7 +72,11 @@ pub fn extract_markdown_links(text: &str) -> Vec<Link> {
                         link.range = start..start + range.len();
                         link
                     });
-                    definitions.entry(normalize_label(label)).or_insert(link);
+                    if pos < comment_end {
+                        commented.push((normalize_label(label), link));
+                    } else {
+                        definitions.entry(normalize_label(label)).or_insert(link);
+                    }
                     definition_lines.push(pos..(end + 1).min(text.len()));
                     pos = (end + 1).min(text.len());
                     continue;
@@ -77,6 +84,10 @@ pub fn extract_markdown_links(text: &str) -> Vec<Link> {
             }
         }
         match bytes[pos] {
+            b'<' if pos >= comment_end && bytes[pos..].starts_with(b"<!--") => {
+                comment_end = text[pos..].find("-->").map_or(text.len(), |n| pos + n);
+                pos += 4;
+            }
             b'\\' => pos = (pos + 2).min(bytes.len()),
             b'`' => pos = skip_code_span(bytes, pos).unwrap_or_else(|| pos + run(bytes, pos, b'`')),
             b'%' if bytes.get(pos + 1) == Some(&b'%') => {
@@ -97,6 +108,9 @@ pub fn extract_markdown_links(text: &str) -> Vec<Link> {
             _ => pos += 1,
         }
     }
+    for (label, link) in commented {
+        definitions.entry(label).or_insert(link);
+    }
     for lines in definition_lines {
         dead.add(lines);
     }
@@ -106,7 +120,7 @@ pub fn extract_markdown_links(text: &str) -> Vec<Link> {
             continue;
         }
         if i == 0 || bytes[i - 1] == b'\n' {
-            if let Some(end) = fence_end(text, i) {
+            if let Some(end) = raw_block_end(text, i) {
                 i = end;
                 continue;
             }
@@ -227,7 +241,7 @@ fn indented_code_lines(text: &str, start: usize) -> HashSet<usize> {
     let (mut after_blank, mut in_list, mut in_code) = (true, false, false);
     let mut pos = start;
     while pos < text.len() {
-        if let Some(end) = fence_end(text, pos) {
+        if let Some(end) = raw_block_end(text, pos) {
             (pos, after_blank, in_code) = (end, true, false);
             continue;
         }
@@ -525,7 +539,7 @@ fn table_rows(text: &str, start: usize) -> HashSet<usize> {
     let mut in_table = false;
     let mut pos = start;
     while pos < text.len() {
-        if let Some(end) = fence_end(text, pos) {
+        if let Some(end) = raw_block_end(text, pos) {
             (pos, in_table) = (end, false);
             continue;
         }
@@ -795,6 +809,39 @@ fn skip_code_span(bytes: &[u8], at: usize) -> Option<usize> {
     None
 }
 
+/// The index after the lines of code that the line starting at `start` opens:
+/// a fenced block, or a `<script>` or `<style>` one.
+fn raw_block_end(text: &str, start: usize) -> Option<usize> {
+    fence_end(text, start).or_else(|| script_end(text, start))
+}
+
+/// When the line starting at `start` opens a block of `<script>` or `<style>`,
+/// the index after its last line, by CommonMark. One that never closes is left
+/// as text, as in the live preview (`isScript` in `markdown-parse.ts`).
+fn script_end(text: &str, start: usize) -> Option<usize> {
+    let starts_with = |text: &str, tag: &str| {
+        text.get(..tag.len())
+            .is_some_and(|name| name.eq_ignore_ascii_case(tag))
+    };
+    let first = strip_block_prefixes(line_at(text, start));
+    let opens = ["<script", "<style"].iter().any(|tag| {
+        starts_with(first, tag) && {
+            let rest = &first[tag.len()..];
+            rest.is_empty() || rest.starts_with(|c: char| c == '>' || c.is_ascii_whitespace())
+        }
+    });
+    if !opens {
+        return None;
+    }
+    let close = text[start..].match_indices("</").find(|(at, _)| {
+        ["</script>", "</style>", "</pre>", "</textarea>"]
+            .iter()
+            .any(|tag| starts_with(&text[start + at..], tag))
+    })?;
+    let close = start + close.0;
+    Some((close + line_at(text, close).len() + 1).min(text.len()))
+}
+
 /// When the line starting at `start` opens a fenced code block, the index
 /// after its closing line (the end of the text when it never closes).
 fn fence_end(text: &str, start: usize) -> Option<usize> {
@@ -1003,7 +1050,7 @@ pub fn extract_markdown_headings(text: &str) -> Vec<Heading> {
     let mut units = Utf16::default();
     let mut previous: Option<(usize, &str)> = None;
     while offset < text.len() {
-        if let Some(end) = fence_end(text, offset) {
+        if let Some(end) = raw_block_end(text, offset) {
             offset = end;
             previous = None;
             continue;

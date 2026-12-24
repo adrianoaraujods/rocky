@@ -33,6 +33,9 @@ function parse(text: string) {
   return processor.parse(text)
 }
 
+/** The size of an image, after the last pipe of what it says. */
+export const IMAGE_SIZE = /(?:^|\|)\d+(?:x\d+)?$/i
+
 /** Everything a backslash takes the meaning from. */
 const ESCAPE = /\\[!-/:-@[-`{-~]/g
 
@@ -230,14 +233,22 @@ function numberFootnotes(text: string, constructs: readonly Construct[]) {
 }
 
 /** Where a tag or a comment starts, but not a link's `<destination>`. */
-const TAG_START = /(\]\(\s*<)|<(?=[a-z/!?])/gi
+const TAG_START = /(\](?:\(|:)\s*<)|<(?=[a-z/!?])/gi
 /** In place of the `<` of a tag, so that what is in the HTML is parsed. */
 const NOT_A_TAG = "\uE000"
+
+/** A comment that starts with a definition, which cannot be right under text. */
+const DEFINITION_FIRST = /^<!--(?=[ \t]*\r?\n {0,3}\[[^\]]+\]:)/
+
+/** Code, whose `list[at](event)` is no link. Unclosed, it may be anything. */
+const isScript = (html: string) =>
+  /^<(?:script|style)(?:[\s>]|$)/i.test(html) &&
+  /<\/(?:script|style|pre|textarea)>/i.test(html)
 
 function restoreTags(node: Construct["node"]) {
   if ("value" in node && typeof node.value === "string")
     node.value = node.value.replaceAll(NOT_A_TAG, "<")
-  if ("alt" in node && node.alt) node.alt = node.alt.replaceAll(NOT_A_TAG, "<")
+  if ("url" in node && node.url) node.url = node.url.replaceAll(NOT_A_TAG, "<")
   if ("children" in node) node.children?.forEach(restoreTags)
 }
 
@@ -249,14 +260,42 @@ function plainLink(node: Construct["node"]): Construct["node"] | null {
       return node
     case "embed":
       return { type: "wikiLink", value: (node.value ?? "").split(/\\?\|/)[0] }
-    case "image":
+    case "image": {
+      const value = (node.alt ?? "").replace(IMAGE_SIZE, "")
       return {
         type: "link",
         url: node.url,
-        children: [{ type: "text", value: node.alt ?? "" }],
+        children: [{ type: "text", value }],
       }
+    }
     default:
       return null
+  }
+}
+
+/** A part of a note without the indentation its list gives its lines. */
+function withoutIndent(text: string, from: number, to: number) {
+  const indent = from - (text.lastIndexOf("\n", from - 1) + 1)
+  const cuts: { at: number; removed: number }[] = []
+  let removed = 0
+  const source = text
+    .slice(from, to)
+    .replace(
+      new RegExp(`(\\n)([ \\t]{1,${Math.max(indent, 1)}})`, "g"),
+      (all, _lineBreak, blank: string, index: number) => {
+        if (indent === 0) return all
+        cuts.push({
+          at: index + 1 - removed,
+          removed: (removed += blank.length),
+        })
+        return "\n"
+      },
+    )
+  return {
+    source,
+    /** Where a place in `source` is in the note. */
+    place: (at: number) =>
+      from + at + (cuts.findLast((cut) => cut.at <= at)?.removed ?? 0),
   }
 }
 
@@ -265,33 +304,37 @@ function plainLink(node: Construct["node"]): Construct["node"] | null {
  * The vault core counts them, and a rename rewrites them (ADR-0035).
  */
 function linksInHtml(text: string, constructs: Construct[]): Construct[] {
-  const inHtml = constructs.filter(
-    ({ type, from, to }) =>
-      type === "html" && text.slice(from, to).includes("["),
+  const definitions = constructs.flatMap((construct) =>
+    construct.node.type === "definition"
+      ? { name: construct.node.identifier, source: sourceOf(text, construct) }
+      : [],
   )
-  if (inHtml.length === 0) return []
-  const definitions = definitionsOf(text, constructs)
-  return inHtml.flatMap(({ from, to }) => {
-    const source = text
-      .slice(from, to)
-      .replace(TAG_START, (all, link?: string) => (link ? all : NOT_A_TAG))
-    const parsed = `${source}\n\n${definitions}`
+  return constructs.flatMap(({ type, from, to }) => {
+    if (type !== "html") return []
+    const html = text.slice(from, to)
+    if (!html.includes("[") || isScript(html)) return []
+    const words = html.toLowerCase().replace(/\s+/g, " ")
+    const named = definitions.filter(({ name }) => words.includes(`[${name}`))
+    if (!/\[\[|\]\(|\]:/.test(html) && named.length === 0) return []
+    const { source, place } = withoutIndent(text, from, to)
+    const parsed = [
+      source
+        .replace(DEFINITION_FIRST, "    ")
+        .replace(TAG_START, (all, link?: string) => (link ? all : NOT_A_TAG)),
+      ...named.map((definition) => definition.source),
+    ].join("\n\n")
     const inside = withBlockComments(parsed, readConstructs(parsed, 0, true))
     return resolveReferences(inside).flatMap((construct) => {
-      const { node } = construct
       // Not an address on its own, as in `href="https://…"`.
-      if (
-        construct.to > source.length ||
-        !/^!?\[/.test(source.slice(construct.from))
-      )
-        return []
-      const link = plainLink(node)
+      const bracketed = /^!?\[/.test(parsed.slice(construct.from))
+      if (construct.to > source.length || !bracketed) return []
+      const link = plainLink(construct.node)
       if (!link) return []
       restoreTags(link)
       return {
         type: link.type,
-        from: from + construct.from,
-        to: from + construct.to,
+        from: place(construct.from),
+        to: place(construct.to),
         node: link,
       }
     })

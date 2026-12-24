@@ -47,6 +47,7 @@ import { mathsKeys, MathWidget, mathsProvider } from "./markdown-maths.ts"
 import {
   definitionsOf,
   footnoteOf,
+  IMAGE_SIZE,
   parseMarkdownPreview,
   parseTableRow,
   partParser,
@@ -83,8 +84,7 @@ const previewFocus = StateField.define({
 function linkLabel(node: Construct["node"]): string {
   if ("value" in node && typeof node.value === "string") return node.value
   // A size after the last pipe is not part of what it says.
-  if ("alt" in node && node.alt)
-    return node.alt.replace(/(?:^|\|)\d+(?:x\d+)?$/i, "")
+  if ("alt" in node && node.alt) return node.alt.replace(IMAGE_SIZE, "")
   if (!("children" in node)) return ""
   const children: Construct["node"][] = node.children ?? []
   const tags = new Set(

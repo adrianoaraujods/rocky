@@ -114,6 +114,21 @@ describe("links in HTML", () => {
     expect(all(view, ".rocky-markdown-embed, strong, mark")).toEqual([])
   })
 
+  it("have the address and the text they are written with", () => {
+    const view = open(
+      "<div>[a](https://x.example/?q=a<b) ![photo|300](Pic.png)</div>\n",
+    )
+    expect(lines(view)[0]).toBe("<div>a photo</div>")
+    expect(all(view, "a")[0]?.getAttribute("href")).toBe(
+      "https://x.example/?q=a<b",
+    )
+  })
+
+  it("are drawn in their place in a list", () => {
+    const view = open("- a\n    - <!--\n\n      x [[Ideas]] y\n      -->\n")
+    expect(lines(view)[3]).toMatch(/^\s*x Ideas y$/)
+  })
+
   it("are kept beside a formatting tag that has one", () => {
     const view = open('a <u title="[[Ideas]]">b</u> c\n')
     expect(lines(view)[0]).toBe("a b c")
