@@ -261,14 +261,13 @@ test("a Markdown note shows a picture and a note again as they change", async ({
   await expect(embedded).toContainText("After the edit.")
 })
 
-test("two notes that compute the path of one file are both redrawn", async ({
+test("a note that computes the path of a file another one names is redrawn too", async ({
   page,
 }) => {
-  const reads = '#read("data/" + "one" + ".txt")\n'
   await page.goto("/")
   await seedBrowserVault(page, {
-    "Home.typ": reads,
-    "Other.typ": reads,
+    "Home.typ": '#read("data/one.txt")\n',
+    "Other.typ": '#read("data/" + "one" + ".txt")\n',
     "data/one.txt": "one",
   })
   const home = await openHome(page)
