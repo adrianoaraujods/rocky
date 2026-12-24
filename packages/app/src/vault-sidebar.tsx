@@ -47,6 +47,9 @@ import { WorkspaceSettingsPanel } from "./workspace-settings.tsx"
 /** A note opened from the vault, with its text as it was read. */
 export type OpenedNote = { path: string; name: string; text: string }
 
+/** A note to open; without a text, it is read as it opens. */
+export type NoteToOpen = Omit<OpenedNote, "text"> & { text?: string }
+
 /** What the sidebar can be asked to do from outside, such as by the
  * empty main zone's shortcuts. */
 export type SidebarActions = {
@@ -103,10 +106,10 @@ export type VaultSidebarProps = {
   offerBrowserVault?: boolean
   /**
    * Opens a note, or closes the open ones (undefined). False when an edit that
-   * cannot be saved keeps them open.
+   * cannot be saved keeps them open. Rejects when the note cannot be read.
    */
   onOpenNote: (
-    note: OpenedNote | undefined,
+    note: NoteToOpen | undefined,
   ) => boolean | void | Promise<boolean | void>
   /** A note was made at `path` and is about to open, to be written in. */
   onNoteCreated?: (path: string) => void

@@ -10,7 +10,7 @@ import {
   parseFrameRequest,
 } from "./frame-api.ts"
 import type { PluginManifest } from "./plugins.ts"
-import { messageOf, TabError, TabLoading } from "./tab-state.tsx"
+import { messageOf, TabError, TabLoading, TabNotice } from "./tab-state.tsx"
 import type { Theme } from "./theme.ts"
 
 /** What a frame was opened for. */
@@ -206,11 +206,21 @@ export async function buildFrameDocument(options: {
 }
 
 /**
- * How long the host waits for a frame to acknowledge a flush request before
- * going on without it. A frame that hangs, or that has stopped listening, must
- * never keep its tab open for good.
+ * How long the host waits for a frame to acknowledge a flush request before it
+ * says that the frame is still saving.
  */
-export const FRAME_FLUSH_TIMEOUT_MS = 2000
+export const FRAME_FLUSH_TIMEOUT_MS = 3000
+
+/** A page did not finish saving in `FRAME_FLUSH_TIMEOUT_MS`. It may yet. */
+export class StillSavingError extends Error {
+  /** Settles as the save does, or once the page is gone or its edits dropped. */
+  readonly saved: Promise<void>
+  constructor(saved: Promise<void>) {
+    super("The page is still saving.")
+    this.name = "StillSavingError"
+    this.saved = saved
+  }
+}
 
 /**
  * How long after a frame has loaded the plugin's own page may take to say that
@@ -285,9 +295,11 @@ export type PluginFrameProps = {
   onVaultWrite?: (path: string) => void
   /**
    * Hands over the frame's flush: it asks the page to save what it still
-   * holds and resolves once the page says it has, or after
-   * `FRAME_FLUSH_TIMEOUT_MS`; it rejects when the page reports a failure. A
-   * frame that does not take part resolves at once. Called with `undefined`
+   * holds and resolves once the page says it has. It rejects when the page
+   * reports a failure, and with a `StillSavingError` when it has not answered
+   * in time; the frame then offers to drop its edits, so that one that hangs
+   * does not keep its tab open for good. A frame that does not take part, or
+   * whose edits were dropped, resolves at once. Called with `undefined`
    * when the frame goes away. The frame, and the vault bridge its save goes
    * through, stay in place until the caller removes this component.
    */
@@ -323,6 +335,8 @@ export function PluginFrame({
   const flushing = useRef(
     new Map<string, { settle: (error?: string) => void }>(),
   )
+  // Whether one of them has been waited for in vain.
+  const [stalled, setStalled] = useState(false)
   // The page built for one plugin entry and permission set (`pageKey`); a
   // result for another key is stale and is not shown.
   const [built, setBuilt] = useState<{
@@ -367,27 +381,36 @@ export function PluginFrame({
 
   useEffect(() => {
     const requests = flushing.current
-    const flush = () =>
-      new Promise<void>((resolve, reject) => {
-        const target = frame.current?.contentWindow
-        if (!flushable.current || !target) {
-          resolve()
-          return
-        }
-        const requestId = `flush-${++nextFlush.current}`
-        const timer = setTimeout(() => settle(), FRAME_FLUSH_TIMEOUT_MS)
-        function settle(error?: string) {
-          clearTimeout(timer)
+    const flush = async () => {
+      const target = frame.current?.contentWindow
+      if (!flushable.current || !target) return
+      const requestId = `flush-${++nextFlush.current}`
+      const saved = new Promise<void>((resolve, reject) => {
+        const settle = (error?: string) => {
           requests.delete(requestId)
+          if (requests.size === 0) setStalled(false)
           if (error === undefined) resolve()
           else reject(new Error(error))
         }
         requests.set(requestId, { settle })
-        target.postMessage(
-          { rocky: FRAME_PROTOCOL, event: FLUSH_EVENT, requestId },
-          "*",
-        )
       })
+      target.postMessage(
+        { rocky: FRAME_PROTOCOL, event: FLUSH_EVENT, requestId },
+        "*",
+      )
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const late = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          setStalled(true)
+          reject(new StillSavingError(saved))
+        }, FRAME_FLUSH_TIMEOUT_MS)
+      })
+      try {
+        await Promise.race([saved, late])
+      } finally {
+        clearTimeout(timer)
+      }
+    }
     live.current.registerFlush?.(flush)
     return () => {
       live.current.registerFlush?.(undefined)
@@ -470,7 +493,12 @@ export function PluginFrame({
       port = undefined
       confirmed = false
       loads = 0
+      forgetPage()
+    }
+    /** The page that was there is gone, and answers nothing more. */
+    const forgetPage = () => {
       flushable.current = false
+      for (const request of requests.values()) request.settle()
     }
     const disconnect = () => {
       over = true
@@ -483,8 +511,7 @@ export function PluginFrame({
     const cutOff = () => {
       if (over) return
       disconnect()
-      flushable.current = false
-      for (const request of requests.values()) request.settle()
+      forgetPage()
       setClosedPage(pageKey)
     }
     onFrameLoad.current = () => {
@@ -582,7 +609,7 @@ export function PluginFrame({
     return () => {
       disconnect()
       // The next page announces itself again, if it saves on request.
-      flushable.current = false
+      forgetPage()
     }
   }, [permissionsKey, pageKey])
 
@@ -590,6 +617,12 @@ export function PluginFrame({
   useEffect(() => {
     sendToPage.current?.({ rocky: FRAME_PROTOCOL, event: "theme", theme })
   }, [theme])
+
+  /**
+   * Drops what the page has yet to hand over: it opens anew, from the file. The
+   * new page has nothing to save, so its tab can close.
+   */
+  const discard = () => setAttempt((count) => count + 1)
 
   const page = built?.key === pageKey ? built : undefined
   if (page && page.html === undefined) {
@@ -615,20 +648,27 @@ export function PluginFrame({
     )
   }
   return (
-    <div className="bg-background relative size-full">
-      {page && (
-        <iframe
-          key={pageKey}
-          ref={frame}
-          title={plugin.name}
-          sandbox="allow-scripts"
-          referrerPolicy="no-referrer"
-          srcDoc={page.html}
-          onLoad={() => onFrameLoad.current?.()}
-          className="block size-full border-0 bg-transparent"
-        />
+    <div className="bg-background flex size-full flex-col">
+      {stalled && (
+        <TabNotice onDiscard={discard}>
+          Still being saved. Your edits are still in this tab.
+        </TabNotice>
       )}
-      {loadedPage !== pageKey && <TabLoading />}
+      <div className="relative min-h-0 flex-1">
+        {page && (
+          <iframe
+            key={pageKey}
+            ref={frame}
+            title={plugin.name}
+            sandbox="allow-scripts"
+            referrerPolicy="no-referrer"
+            srcDoc={page.html}
+            onLoad={() => onFrameLoad.current?.()}
+            className="block size-full border-0 bg-transparent"
+          />
+        )}
+        {loadedPage !== pageKey && <TabLoading />}
+      </div>
     </div>
   )
 }
