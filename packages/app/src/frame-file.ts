@@ -1,5 +1,7 @@
 import type { Client } from "@rocky/client"
 
+import { unanswered } from "./missed-changes.ts"
+
 type Files = Pick<
   Client,
   "readFile" | "writeFile" | "writeFileBytes" | "readPluginFile"
@@ -50,6 +52,8 @@ export function frameFile(opened: string): FrameFile {
   let at = opened
   // The bytes the page last read or saved.
   let known: Uint8Array | undefined
+  // What it may hold too: saves of the page that got no answer.
+  let tried: Uint8Array[] = []
   let current = 0
   let letGo: () => void = nothing
   // One thing at a time, so that `known` is what the file holds.
@@ -80,8 +84,14 @@ export function frameFile(opened: string): FrameFile {
         next(async () => {
           if (count !== current)
             throw new Error("The file was changed outside this tab")
-          await write()
+          try {
+            await write()
+          } catch (cause) {
+            if (unanswered(cause)) tried.push(bytes)
+            throw cause
+          }
           known = bytes
+          tried = []
           onWrite?.(at)
         })
       return {
@@ -116,6 +126,9 @@ export function frameFile(opened: string): FrameFile {
         const bytes = await client.readFile(at)
         if (!bytes || sameText(bytes, known)) return undefined
         known = bytes
+        const own = tried.some((one) => sameText(one, bytes))
+        tried = []
+        if (own) return undefined
         current += 1
         return { count: current, path: at }
       }),

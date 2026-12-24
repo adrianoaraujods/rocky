@@ -166,6 +166,7 @@ async function openVault() {
       return listing.promise
     },
     watchVault: () => () => {},
+    watchConnection: () => () => {},
     recentVaults: async () => [],
     hasSettings: async () => true,
     readLayout: async () => null,
