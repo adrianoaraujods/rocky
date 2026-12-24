@@ -15,7 +15,6 @@ import {
   workbookFromRows,
   workbookKey,
 } from "./workbook.ts"
-import { readXlsx, writeXlsx } from "./xlsx.ts"
 
 export type Vault = {
   read(path: string): Promise<string>
@@ -25,6 +24,9 @@ export type Vault = {
 }
 
 export type FileKind = "xlsx" | "csv"
+
+/** ExcelJS runs when a workbook needs it: a `.csv` file never does. */
+const xlsx = () => import("./xlsx.ts")
 
 /** What kind of spreadsheet `path` is, or nothing for any other file. */
 export function kindOf(path: string): FileKind | undefined {
@@ -57,7 +59,9 @@ export async function openWorkbook(
     return { workbook, isNew: false, format }
   }
   const bytes = await vault.readBytes(path)
-  return { workbook: await readXlsx(bytes), isNew: bytes.length === 0 }
+  if (bytes.length === 0) return { workbook: emptyWorkbook(), isNew: true }
+  const { readXlsx } = await xlsx()
+  return { workbook: await readXlsx(bytes), isNew: false }
 }
 
 /**
@@ -86,5 +90,6 @@ export async function saveWorkbook(
     await vault.write(path, fileKey(workbook, kind, format))
     return
   }
+  const { writeXlsx } = await xlsx()
   await vault.writeBytes(path, await writeXlsx(workbook))
 }
