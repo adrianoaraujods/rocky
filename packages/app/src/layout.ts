@@ -1,4 +1,5 @@
 import { mapRenamedPath, noteNameOf } from "./paths.ts"
+import { mergedText } from "./text-merge.ts"
 import {
   resizeZone,
   type Side,
@@ -49,7 +50,12 @@ export type ExtraToolId = string
 /** A note open in a tab. */
 export interface NoteContent {
   type: "note"
+  /** The note, its text as last read or saved. */
   note: OpenedNote
+  /** Edits its editor left behind, and why they could not be saved, if so. */
+  unsaved?: { text: string; error?: string }
+  /** Bumped when the text is not the tab's own, so its editor takes it. */
+  revision?: number
 }
 
 /** A file opened through a plugin's document-type contribution. */
@@ -117,6 +123,11 @@ export interface Tab {
   /** Stable identity: a note's vault-relative path or a namespaced tool id. */
   id: string
   content: TabContent
+  /**
+   * What names the tab's view while it stays, when that is not `id`: a plugin's
+   * page goes on as it is under a file that was renamed.
+   */
+  view?: string
 }
 
 /** One panel of a zone: a stack of tabs, one showing. */
@@ -208,6 +219,9 @@ export type LayoutAction =
   | { type: "closePath"; path: string }
   | { type: "renamePath"; from: string; to: string }
   | { type: "updateNoteText"; path: string; text: string }
+  | { type: "noteTextSaved"; path: string; text: string }
+  | { type: "noteTextLeft"; path: string; text: string; error?: string }
+  | { type: "noteRewritten"; path: string; text: string }
   | { type: "closePluginTabs"; pluginId: string }
   | { type: "closeAllTabs" }
   | { type: "splitPanel" }
@@ -273,6 +287,14 @@ export function pluginFileTabId(path: string, source = false): string {
 }
 
 const SOURCE_TAB_PREFIX = "source:"
+
+/** The id a tab has once `from` became `to`; its own when that is not its file. */
+export function renamedTabId(id: string, from: string, to: string): string {
+  const source = id.startsWith(SOURCE_TAB_PREFIX)
+  const path = source ? id.slice(SOURCE_TAB_PREFIX.length) : id
+  const renamed = mapRenamedPath(path, from, to)
+  return renamed ? pluginFileTabId(renamed.path, source) : id
+}
 
 /** The stable tab id of a built-in tool instance. */
 export function toolTabId(toolId: ToolId): string {
@@ -564,6 +586,53 @@ function holdsPermanentTool(state: LayoutState, tabId: string): boolean {
   )
 }
 
+/** Changes the tab of the note at `path`, if it has one. */
+function mapNote(
+  state: LayoutState,
+  path: string,
+  change: (content: NoteContent) => NoteContent,
+): LayoutState {
+  return mapPanels(state, (panel) => ({
+    ...panel,
+    tabs: panel.tabs.map((tab) =>
+      tab.id === path && tab.content.type === "note"
+        ? { ...tab, content: change(tab.content) }
+        : tab,
+    ),
+  }))
+}
+
+function extensionOf(path: string): string {
+  return path.slice(path.lastIndexOf(".") + 1).toLowerCase()
+}
+
+/** `content` with `text`, for its editor to take when it is another one. */
+function withNoteText(content: NoteContent, text: string): NoteContent {
+  if (content.note.text === text) return content
+  return {
+    ...content,
+    note: { ...content.note, text },
+    unsaved: undefined,
+    revision: (content.revision ?? 0) + 1,
+  }
+}
+
+/** A new `tab`, told apart from a renamed one whose view has its id. */
+function withOwnView(state: LayoutState, tab: Tab): Tab {
+  const views = new Set(
+    layoutPanels(state).flatMap((panel) => panel.tabs.map(tabView)),
+  )
+  if (!views.has(tab.id)) return tab
+  let count = 2
+  while (views.has(`${tab.id}#${count}`)) count++
+  return { ...tab, view: `${tab.id}#${count}` }
+}
+
+/** What names the view of `tab`, whatever its file is called by now. */
+export function tabView(tab: Tab): string {
+  return tab.view ?? tab.id
+}
+
 /** Opens a file tab, focusing an existing one or adding it to the main zone. */
 function openMainTab(
   state: LayoutState,
@@ -572,17 +641,26 @@ function openMainTab(
 ): LayoutState {
   const holder = tabHolder(state, tab.id)
   if (holder) {
+    // An open editor takes the text only when it is not the one it has.
+    const showing = (open: Tab): Tab => ({
+      ...open,
+      content:
+        open.content.type === "note" && tab.content.type === "note"
+          ? withNoteText(open.content, tab.content.note.text)
+          : tab.content,
+    })
     return {
       ...replacePanel(state, {
         ...holder.panel,
         activeTabId: tab.id,
         tabs: holder.panel.tabs.map((open) =>
-          open.id === tab.id ? tab : open,
+          open.id === tab.id ? showing(open) : open,
         ),
       }),
       focusedPanelId: holder.panel.id,
     }
   }
+  tab = withOwnView(state, tab)
   // Beside: a fresh panel takes the tab, so the focused panel keeps its
   // tabs — the sample among them. At the cap the tab opens in the focused
   // panel instead, as a plain open would.
@@ -784,8 +862,23 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
       // tab, tabs inside a renamed folder (keeping their names), and the
       // folder's own note tab. The active tab follows its rename.
       return mapPanels(state, (panel) => {
-        const tabs = panel.tabs.map((tab) => {
+        const tabs = panel.tabs.map((tab): Tab => {
+          const { content } = tab
+          if (content.type === "tool" && content.root) {
+            const root = mapRenamedPath(content.root, action.from, action.to)
+            return root
+              ? { ...tab, content: { ...content, root: root.path } }
+              : tab
+          }
+          if (content.type === "terminal" && content.cwd) {
+            const cwd = mapRenamedPath(content.cwd, action.from, action.to)
+            return cwd
+              ? { ...tab, content: { ...content, cwd: cwd.path } }
+              : tab
+          }
           if (tab.content.type === "plugin-file") {
+            // A file outside the vault has a handle for its path.
+            if (tab.content.file.outside) return tab
             const renamed = mapRenamedPath(
               tab.content.file.path,
               action.from,
@@ -795,6 +888,11 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
             return {
               ...tab,
               id: pluginFileTabId(renamed.path, tab.content.source),
+              // A page made for one type of file cannot go on with another.
+              view:
+                extensionOf(renamed.path) === extensionOf(tab.content.file.path)
+                  ? tabView(tab)
+                  : undefined,
               content: {
                 ...tab.content,
                 file: {
@@ -811,14 +909,14 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
             ...tab,
             id: renamed.path,
             content: {
-              type: "note" as const,
-              note: renamed.descendant
-                ? tab.content.note
-                : {
-                    ...tab.content.note,
-                    path: renamed.path,
-                    name: noteNameOf(renamed.path),
-                  },
+              ...tab.content,
+              note: {
+                ...tab.content.note,
+                path: renamed.path,
+                name: renamed.descendant
+                  ? tab.content.note.name
+                  : noteNameOf(renamed.path),
+              },
             },
           }
         })
@@ -834,19 +932,38 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
     case "updateNoteText": {
       // The text of a note that changed outside Rocky (issue #60): every
       // tab showing it takes the new text in place, without moving focus.
-      return mapPanels(state, (panel) => ({
-        ...panel,
-        tabs: panel.tabs.map((tab) =>
-          tab.id === action.path && tab.content.type === "note"
-            ? {
-                ...tab,
-                content: {
-                  type: "note",
-                  note: { ...tab.content.note, text: action.text },
-                },
-              }
-            : tab,
-        ),
+      return mapNote(state, action.path, (content) =>
+        withNoteText(content, action.text),
+      )
+    }
+    case "noteTextSaved": {
+      // The editor has the text already; what opens the note next needs it.
+      return mapNote(state, action.path, (content) => ({
+        ...content,
+        note: { ...content.note, text: action.text },
+        unsaved: undefined,
+      }))
+    }
+    case "noteTextLeft": {
+      const { text, error } = action
+      return mapNote(state, action.path, (content) => ({
+        ...content,
+        unsaved: { text, error },
+      }))
+    }
+    case "noteRewritten": {
+      // Rocky changed the note's links; an open editor was told itself.
+      return mapNote(state, action.path, (content) => ({
+        ...content,
+        note: { ...content.note, text: action.text },
+        unsaved: content.unsaved && {
+          ...content.unsaved,
+          text: mergedText(
+            content.note.text,
+            content.unsaved.text,
+            action.text,
+          ),
+        },
       }))
     }
     case "reloadPluginFile": {
@@ -858,6 +975,7 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
         tabs: panel.tabs.map((tab) => {
           if (
             tab.content.type !== "plugin-file" ||
+            tab.content.file.outside ||
             tab.content.file.path !== action.path
           ) {
             return tab

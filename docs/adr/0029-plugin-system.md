@@ -12,7 +12,7 @@ Each tier trusts the plugin more than the last:
 
 - **`data`:** files only, such as templates and snippets. No code.
 - **`declarative`:** contributions written in the manifest that reuse built-in pieces: mapping an extension to an existing view, commands that call built-in commands, keybindings and settings. No code.
-- **`sandboxed-ui`:** HTML and JavaScript in a frame on its own origin, with no access to the app's page or to Tauri. It talks to Rocky only through a message API, and every call is checked against the permissions in its manifest.
+- **`sandboxed-ui`:** HTML and JavaScript in a frame on its own origin, with no access to the app's page or to Tauri. It talks to Rocky only through a message API, and every call is checked against the permissions in its manifest. A page with a vault file open keeps running when that file is renamed or moved: the app sends its reads and saves to the new path. When something else changes the file, the app replaces the page with a new one that reads it again.
 - **`trusted-worker`:** code that runs outside the webview. It is defined here so manifests can name it, but it is not built until a plugin needs it. Rocky's own native features (terminals, the vault core) are compiled into the app and don't need it.
 
 ## Permissions

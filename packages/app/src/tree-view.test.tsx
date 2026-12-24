@@ -736,7 +736,7 @@ describe("New file and New folder", () => {
     const shown: { update?: (next: Partial<VaultSidebarProps>) => void } = {}
     const view = await show(memoryVault(files), {
       activePath: "Work/Clients/Acme.typ",
-      onRenamed: () => shown.update?.({ activePath: "Jobs/Clients/Acme.typ" }),
+      onMoved: () => shown.update?.({ activePath: "Jobs/Clients/Acme.typ" }),
     })
     shown.update = view.update
     await view.user.click(item("Work"))
