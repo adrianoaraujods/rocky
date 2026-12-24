@@ -36,7 +36,7 @@ export function kindOf(path: string): FileKind | undefined {
 
 /** What the user is told about the format they are editing. */
 export const WARNINGS: Record<FileKind, string> = {
-  xlsx: "Saving keeps values, formulas, basic formatting, column widths, merged cells and sheet names. Anything else in an .xlsx file (charts, pivot tables, conditional formatting, data validation, images, macros) is lost when it is saved here. Keep a copy of files that use those.",
+  xlsx: "Saving keeps values, formulas, links, basic formatting, column widths, merged cells and sheet names. Anything else in an .xlsx file (charts, pivot tables, conditional formatting, data validation, images, macros) is lost when it is saved here. Keep a copy of files that use those.",
   csv: "A .csv file holds the values of one sheet. Only the first sheet is saved, formulas are saved as their results and formatting is lost.",
 }
 

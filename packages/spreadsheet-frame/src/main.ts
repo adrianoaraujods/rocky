@@ -18,7 +18,13 @@ import {
 } from "./flush-message.ts"
 import { waitForUserToFocus } from "./focus.ts"
 import { createSaver, saveUntilNothingLeft } from "./saver.ts"
-import { fromUniver, toUniver } from "./univer-data.ts"
+import {
+  SET_ARRAYS,
+  type UniverArrays,
+  arraysToUniver,
+  fromUniver,
+  toUniver,
+} from "./univer-data.ts"
 import type { Workbook } from "./workbook.ts"
 import "./frame.css"
 
@@ -90,10 +96,14 @@ async function start(path: string, kind: FileKind, dark: boolean) {
     presets: [UniverSheetsCorePreset({ container: editor })],
   })
   univerAPI.createWorkbook(toUniver(workbook, name))
+  // Univer works out no formula that has a result, so it is told what the array
+  // formulas filled.
+  let arrays = arraysToUniver(workbook)
+  univerAPI.syncExecuteCommand(SET_ARRAYS, arrays, { onlyLocal: true })
 
   const snapshot = (): Workbook | undefined => {
     const current = univerAPI.getActiveWorkbook()
-    return current ? fromUniver(current.save()) : undefined
+    return current ? fromUniver(current.save(), arrays) : undefined
   }
   // What has yet to reach the file: text being typed in a cell, an edit not
   // read from the editor yet (`pending`), and what the saver holds.
@@ -134,6 +144,7 @@ async function start(path: string, kind: FileKind, dark: boolean) {
   }
   univerAPI.addEvent(univerAPI.Event.CommandExecuted, (command) => {
     if (command.type !== MUTATION) return
+    if (command.id === SET_ARRAYS) arrays = command.params as UniverArrays
     if (pending !== undefined) clearTimeout(pending)
     pending = setTimeout(read, SNAPSHOT_DELAY_MS)
     reportUnsaved()
