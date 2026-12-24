@@ -305,6 +305,39 @@ test("dates, times, percentages and amounts are saved in a .csv file as they sho
     )
 })
 
+test("booleans and errors typed in a new spreadsheet, which has a font of its own, are what they are", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await seedBrowserVault(page, { ".rocky/settings.json": ON })
+  await openBrowserVault(page)
+  await newFile(page, "Spreadsheet")
+  await page.keyboard.press("Enter")
+
+  await pressCell(page, 0, 0)
+  for (const text of ["TRUE", "false", "=A1=TRUE", "#N/A", "Name", "12"]) {
+    await page.keyboard.type(text)
+    await page.keyboard.press("Enter")
+  }
+  const cells = async () =>
+    [
+      ...(await sheetXml(page, "Untitled.xlsx")).matchAll(
+        /<c r="(\w+)"(?: s="\d+")?(?: t="(\w+)")?>(.*?)<\/c>/g,
+      ),
+    ].map(([, cell, type, content]) =>
+      // Text is kept elsewhere, by its number.
+      type === "s" ? [cell, type] : [cell, type, content],
+    )
+  await expect.poll(cells).toEqual([
+    ["A1", "b", "<v>1</v>"],
+    ["A2", "b", "<v>0</v>"],
+    ["A3", "b", "<f>A1=TRUE</f><v>1</v>"],
+    ["A4", "e", "<v>#N/A</v>"],
+    ["A5", "s"],
+    ["A6", undefined, "<v>12</v>"],
+  ])
+})
+
 test("booleans and errors are saved in an .xlsx file as what they are", async ({
   page,
 }) => {
