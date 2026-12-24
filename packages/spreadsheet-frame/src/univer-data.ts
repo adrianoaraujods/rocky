@@ -19,13 +19,18 @@ import {
   type FileRow,
   type Sheet,
   type Workbook,
+  isErrorCode,
   isSourceOf,
 } from "./workbook.ts"
 
-/** `CellValueType`: the kind of a cell's value. */
+/**
+ * `CellValueType`: the kind of a cell's value. An error is a `STRING`, and
+ * text that reads like one (`'#N/A`) a `FORCE_STRING`.
+ */
 const STRING = 1
 const NUMBER = 2
 const BOOLEAN = 3
+const FORCE_STRING = 4
 /** `HorizontalAlign`. */
 const ALIGN = { left: 1, center: 2, right: 3 } as const
 
@@ -45,21 +50,24 @@ function styleToUniver(style: CellStyle): IStyleData {
   } as IStyleData
 }
 
+function valueToUniver(value: CellValue): Pick<ICellData, "v" | "t"> {
+  if (typeof value === "number") return { v: value, t: NUMBER }
+  if (typeof value === "boolean") return { v: value, t: BOOLEAN }
+  if (typeof value === "object") return { v: value.error, t: STRING }
+  return { v: value, t: isErrorCode(value) ? FORCE_STRING : STRING }
+}
+
 function cellToUniver(cell: Cell): ICellData {
-  const data: ICellData = {}
-  if (cell.v !== undefined) {
-    data.v = cell.v
-    data.t =
-      typeof cell.v === "number"
-        ? NUMBER
-        : typeof cell.v === "boolean"
-          ? BOOLEAN
-          : STRING
-  }
+  const data: ICellData = cell.v === undefined ? {} : valueToUniver(cell.v)
   if (cell.f) data.f = cell.f
   if (cell.s) data.s = styleToUniver(cell.s)
   // Univer moves this along with the cell when rows are added or sorted.
-  if (cell.source !== undefined) data.custom = { source: cell.source }
+  const { source, link } = cell
+  if (source !== undefined || link !== undefined)
+    data.custom = {
+      ...(source === undefined ? {} : { source }),
+      ...(link === undefined ? {} : { link }),
+    }
   return data
 }
 
@@ -178,6 +186,15 @@ function richText(cell: ICellData): string | undefined {
 function valueOf(cell: ICellData): CellValue | undefined {
   const value = cell.v
   if (value === null || value === undefined) return richText(cell)
+  // Typed or worked out, a boolean is 1 or 0.
+  if (cell.t === BOOLEAN)
+    return typeof value === "string"
+      ? /^(true|1)$/i.test(value)
+      : Boolean(value)
+  if (cell.t === STRING || cell.t === FORCE_STRING) {
+    const text = String(value)
+    return cell.t === STRING && isErrorCode(text) ? { error: text } : text
+  }
   if (typeof value === "string" && cell.t === NUMBER && value.trim() !== "") {
     const number = Number(value)
     if (!Number.isNaN(number)) return number
@@ -233,6 +250,11 @@ function cellFromUniver(
     typeof written === "string" && !formula && isSourceOf(written, value)
       ? written
       : undefined
+  const target: unknown = cell.custom?.link
+  const link =
+    typeof target === "string" && typeof value === "string" && !formula
+      ? target
+      : undefined
   if (value === undefined && !formula && !style && source === undefined)
     return undefined
   return {
@@ -241,6 +263,7 @@ function cellFromUniver(
       ? { f: formula.startsWith("=") ? formula : `=${formula}` }
       : {}),
     ...(style ? { s: style } : {}),
+    ...(link === undefined ? {} : { link }),
     ...(source === undefined ? {} : { source }),
   }
 }

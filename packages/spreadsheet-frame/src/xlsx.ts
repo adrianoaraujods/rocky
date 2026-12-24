@@ -45,41 +45,50 @@ function addressOf(address: string): { row: number; column: number } {
 }
 
 /**
- * The formula of a cell. One filled over a range is kept once, in the cell
+ * The formula of a cell. ExcelJS has a cell with a formula and a link as the
+ * link alone, with the formula left in its model. One filled over a range is kept once, in the cell
  * `sharedFormula` names. Moved here, because ExcelJS's own `cell.formula`
  * also moves what only looks like a cell (a sheet called `Q1 2024`, a text).
  */
 function formulaOf(cell: ExcelJS.Cell): string | undefined {
-  const value = cell.value
-  if (typeof value !== "object" || value === null) return undefined
-  if ("formula" in value) return value.formula
-  if (!("sharedFormula" in value)) return undefined
-  const first = cell.worksheet.getCell(value.sharedFormula)
-  if (!first.formula) return undefined
+  const { formula, sharedFormula } = cell.model
+  if (formula) return formula
+  if (!sharedFormula) return undefined
+  const first = cell.worksheet.getCell(sharedFormula)
+  const filled = first.model.formula
+  if (!filled) return undefined
   const from = addressOf(first.address)
   const to = addressOf(cell.address)
-  return moveFormula(first.formula, to.row - from.row, to.column - from.column)
+  return moveFormula(filled, to.row - from.row, to.column - from.column)
 }
 
 /** A cell's value as a plain value, or nothing. */
 function valueOf(value: ExcelJS.CellValue): CellValue | undefined {
   if (value === null || value === undefined) return undefined
   if (value instanceof Date) {
-    return (value.getTime() - EXCEL_EPOCH) / DAY_MS
+    // Text or an error in a cell with a date format is an invalid date here.
+    const time = value.getTime()
+    return Number.isNaN(time) ? undefined : (time - EXCEL_EPOCH) / DAY_MS
   }
   if (typeof value !== "object") return value
   if ("richText" in value) {
     return value.richText.map((run) => run.text).join("")
   }
-  if ("error" in value) return value.error
-  if ("formula" in value || "sharedFormula" in value) {
-    return valueOf(value.result as ExcelJS.CellValue)
-  }
+  if ("error" in value) return { error: value.error }
   if ("text" in value) {
     const text = value.text
     return typeof text === "string" ? text : valueOf(text)
   }
   return undefined
+}
+
+/** What a cell holds, a formula's result in place of the formula. */
+function plainValueOf(cell: ExcelJS.Cell): ExcelJS.CellValue {
+  // `cell.value` leaves out a result of 0 or FALSE.
+  if (cell.type === ExcelJS.ValueType.Formula) return cell.result
+  // The rest of a merged range repeats its first cell, and would count again.
+  if (cell.type === ExcelJS.ValueType.Merge) return null
+  return cell.value
 }
 
 function styleOf(cell: ExcelJS.Cell): CellStyle | undefined {
@@ -119,14 +128,17 @@ function readSheet(source: ExcelJS.Worksheet): Sheet {
   const cells: Sheet["cells"] = {}
   source.eachRow({ includeEmpty: false }, (row, rowNumber) => {
     row.eachCell({ includeEmpty: false }, (cell, columnNumber) => {
-      const value = valueOf(cell.value)
       const formula = formulaOf(cell)
+      const value = valueOf(plainValueOf(cell))
+      const link = formula ? undefined : cell.hyperlink
       const style = styleOf(cell)
       if (value === undefined && !formula && !style) return
       const entry: Cell = {
         ...(value === undefined ? {} : { v: value }),
         ...(formula ? { f: `=${formula}` } : {}),
         ...(style ? { s: style } : {}),
+        // ExcelJS writes the text of a link only as text.
+        ...(link && typeof value === "string" ? { link } : {}),
       }
       ;(cells[rowNumber - 1] ??= {})[columnNumber - 1] = entry
     })
@@ -170,7 +182,10 @@ function writeSheet(target: ExcelJS.Worksheet, sheet: Sheet): void {
         Number(columnKey) + 1,
       )
       if (cell.f) excelCell.value = formulaValue(cell)
-      else if (cell.v !== undefined) excelCell.value = cell.v
+      else if (cell.link !== undefined && typeof cell.v === "string")
+        excelCell.value = { text: cell.v, hyperlink: cell.link }
+      else if (cell.v !== undefined)
+        excelCell.value = cell.v as ExcelJS.CellValue
       const style = cell.s
       if (!style) continue
       if (style.bold || style.italic || style.color) {
