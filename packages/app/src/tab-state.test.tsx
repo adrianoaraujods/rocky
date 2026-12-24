@@ -57,15 +57,20 @@ describe("the save state", () => {
 
   it("spells out a failed save and saves again on request", async () => {
     const retry = vi.fn<() => void>()
+    const discard = vi.fn<() => void>()
     render(
       <SaveFailure
         save={{ status: "failed", error: "Error: disk full" }}
         onRetry={retry}
+        onDiscard={discard}
       />,
     )
     expect(screen.getByRole("alert").textContent).toContain("disk full")
     expect(screen.getByRole("alert").textContent).toContain("still in this tab")
     await userEvent.click(screen.getByRole("button", { name: "Try again" }))
     expect(retry).toHaveBeenCalledOnce()
+    expect(discard).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole("button", { name: "Discard" }))
+    expect(discard).toHaveBeenCalledOnce()
   })
 })

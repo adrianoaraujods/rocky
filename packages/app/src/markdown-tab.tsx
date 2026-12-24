@@ -36,6 +36,7 @@ import { PropertiesPanel } from "./properties-panel.tsx"
 import { holdScrollAnchor, readScrollAnchor } from "./scroll-anchor.ts"
 import { ToolbarButton } from "./tab-toolbar.tsx"
 import { smallestChange } from "./text-change.ts"
+import type { OpenEditor } from "./use-autosave.ts"
 import { readVaultText } from "./vault-text.ts"
 import { ViewModeSwitch } from "./view-mode-switch.tsx"
 
@@ -67,7 +68,7 @@ export type MarkdownTabProps = {
   revision?: number
   onFollowLink: MarkdownPreviewHost["follow"]
   onOpenWebLink?: MarkdownPreviewHost["openWeb"]
-  saveRef?: RefObject<(() => Promise<void>) | undefined>
+  saveRef?: RefObject<OpenEditor | undefined>
   onSaved?: (path: string, text: string) => void
   /** The link picker's keys (Ctrl+K), when the app has a picker. */
   linkPicker?: LinkPickerController
@@ -357,7 +358,7 @@ export function MarkdownTab({
         }
         file={file}
         revision={revision}
-        read={(path) => readVaultText(client, path)}
+        read={(path) => readVaultText(client, path, file.name)}
         write={(path, text) => client.writeFile(path, text)}
         saveRef={saveRef}
         onSaved={onSaved}

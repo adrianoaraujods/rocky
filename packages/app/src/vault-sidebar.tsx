@@ -101,8 +101,13 @@ export type VaultSidebarProps = {
   pickVaultLabel?: string
   /** Offers the browser vault next to `pickVault` (see `VaultPicker`). */
   offerBrowserVault?: boolean
-  /** Opens a note, or closes the open one (undefined). */
-  onOpenNote: (note: OpenedNote | undefined) => void | Promise<void>
+  /**
+   * Opens a note, or closes the open ones (undefined). False when an edit that
+   * cannot be saved keeps them open.
+   */
+  onOpenNote: (
+    note: OpenedNote | undefined,
+  ) => boolean | void | Promise<boolean | void>
   /** A note was made at `path` and is about to open, to be written in. */
   onNoteCreated?: (path: string) => void
   onOpenInternetShortcut?: (path: string) => Promise<void>
@@ -117,20 +122,20 @@ export type VaultSidebarProps = {
    * edits reach its old path first.
    */
   onBeforeRename?: () => Promise<void>
-  /** A note or folder was renamed from `from` to `to`. */
-  onRenamed?: (from: string, to: string) => void
-  /**
-   * The note at `path` moved to have children, which can rewrite its
-   * `parents`: a tab showing it has to read it again.
-   */
-  onBecameFolderNote?: (path: string) => void
   /**
    * Runs before a note, file or folder is moved into another folder, so
    * the open note's unsaved edits reach its old path first.
    */
   onBeforeMove?: () => Promise<void>
-  /** A note, file or folder was moved from `from` to `to`. */
+  /**
+   * Runs what renames or moves files or updates the links in them, which
+   * `onMoved` and `onRewritten` tell of meanwhile, and has the open tabs follow.
+   */
+  whileMoving?: <T>(run: () => Promise<T>) => Promise<T>
+  /** A note, file or folder was renamed or moved from `from` to `to`. */
   onMoved?: (from: string, to: string) => void
+  /** Rocky changed the notes at `paths`: their links, or their `parents`. */
+  onRewritten?: (paths: readonly string[]) => void
   /**
    * Runs before a note, file or folder is deleted, so the open note's
    * unsaved edits reach it before it goes to the trash.

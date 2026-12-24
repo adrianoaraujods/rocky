@@ -13,7 +13,7 @@ import {
 import { Decoration, EditorView } from "@codemirror/view"
 import { guardHiddenHeader } from "@rocky/editor"
 
-import { external } from "./code-tab.tsx"
+import { external } from "./text-change.ts"
 
 /** The end of the frontmatter's closing line, as `rocky-core` finds it. */
 function frontmatterEnd(doc: Text): number | null {
