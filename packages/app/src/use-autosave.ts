@@ -7,6 +7,7 @@ import {
   useState,
 } from "react"
 
+import { unanswered } from "./missed-changes.ts"
 import { type ChangeOf, mergedText } from "./text-merge.ts"
 
 /** How long typing pauses before an edit is saved. */
@@ -66,6 +67,12 @@ export type OpenEditor = {
    * takes the change `of` its links or text, and keeps its unsaved edits, its cursor and what can be undone.
    */
   takeRewrite(text: string, of: ChangeOf): void
+  /**
+   * The file holds `text`: a save that seemed to fail did write it. Only what
+   * was edited since is still to be saved. False when it was no save of this
+   * editor's.
+   */
+  saveLanded(text: string): boolean
 }
 
 export type AutosaveOptions = {
@@ -119,6 +126,8 @@ export function useAutosave({
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
   const file = useRef<string | undefined>(undefined)
   const failure = useRef<string | undefined>(undefined)
+  // Texts that the file may have, since the save of them got no answer.
+  const maybeWritten = useRef(new Set<string>())
   const writing = useRef<Promise<void>>(Promise.resolve())
   const writes = useRef(0)
   const lastWritten = useRef<string>(undefined)
@@ -165,6 +174,7 @@ export function useAutosave({
       await written
       file.current = text
       failure.current = undefined
+      maybeWritten.current.clear()
       setState({
         status: pending.current === undefined ? "saved" : "unsaved",
       })
@@ -174,6 +184,7 @@ export function useAutosave({
     } catch (cause) {
       if (revision.current === savingRevision) pending.current = text
       failure.current = String(cause)
+      if (unanswered(cause)) maybeWritten.current.add(text)
       setState({ status: "failed", error: String(cause) })
     } finally {
       writes.current -= 1
@@ -247,6 +258,18 @@ export function useAutosave({
     [opened],
   )
 
+  const saveLanded = useCallback(
+    (text: string) => {
+      const own = maybeWritten.current.has(text)
+      if (pending.current === text) opened(text)
+      else if (own) file.current = text
+      else return false
+      maybeWritten.current.clear()
+      return true
+    },
+    [opened],
+  )
+
   const hold = useCallback(async () => {
     let end: () => void = nothing
     const done = new Promise<void>((resolve) => {
@@ -308,6 +331,7 @@ export function useAutosave({
     hold,
     release,
     moveTo,
+    saveLanded,
     fileText,
     saveError,
     unsaved,
@@ -322,8 +346,17 @@ export function useOpenEditor(
   save: Autosave,
   takeRewrite: OpenEditor["takeRewrite"],
 ) {
-  const { path, flush, saveError, unsaved, settled, hold, release, moveTo } =
-    save
+  const {
+    path,
+    flush,
+    saveError,
+    unsaved,
+    settled,
+    hold,
+    release,
+    moveTo,
+    saveLanded,
+  } = save
   useEffect(() => {
     if (!saveRef) return
     const editor: OpenEditor = {
@@ -336,6 +369,7 @@ export function useOpenEditor(
       hold,
       release,
       moveTo,
+      saveLanded,
       takeRewrite,
     }
     saveRef.current = editor
@@ -353,6 +387,7 @@ export function useOpenEditor(
     hold,
     release,
     moveTo,
+    saveLanded,
     takeRewrite,
   ])
 }

@@ -1,12 +1,13 @@
 import { undo } from "@codemirror/commands"
 import { EditorView } from "@codemirror/view"
-import type {
-  Client,
-  LinkRewrite,
-  SelectedFilesHost,
-  TreeNode,
-  VaultDelta,
-  WindowHost,
+import {
+  type Client,
+  ClientError,
+  type LinkRewrite,
+  type SelectedFilesHost,
+  type TreeNode,
+  type VaultDelta,
+  type WindowHost,
 } from "@rocky/client"
 import type { Engine } from "@rocky/engine"
 import {
@@ -66,6 +67,12 @@ function mapped(path: string, from: string, to: string): string {
   return path.startsWith(`${from}/`) ? to + path.slice(from.length) : path
 }
 
+const PARENTS = /^parents: \[(.*)\]\n/m
+
+/** The folders that the note `text` says it is a clone in. */
+const parentsIn = (text: string) =>
+  PARENTS.exec(text)?.[1].split(", ").filter(Boolean) ?? []
+
 const stem = (path: string) => path.replace(/\.(typ|md)$/, "")
 
 /** A third-party plugin, allowed in a vault with a `Plan.board`. */
@@ -94,6 +101,9 @@ const BOARDS = JSON.stringify({
 /** A vault in memory that renames, moves and updates links as the core does. */
 function memoryVault(files: Record<string, string>) {
   const watchers = new Set<(delta: VaultDelta) => void>()
+  const connections = new Set<(connected: boolean) => void>()
+  // A server that is away answers nothing.
+  let reachable = true
   const failing = new Set<string>()
   /** Runs before the call of that name does its work. */
   const before: Partial<Record<keyof Client, () => void | Promise<void>>> = {}
@@ -155,23 +165,40 @@ function memoryVault(files: Record<string, string>) {
       name: folder.slice(folder.lastIndexOf("/") + 1),
       path: folder,
       kind: "folder",
-      children: [...names].map((name) => {
-        const path = prefix + name
-        return path in files
-          ? {
-              name,
+      children: [
+        ...[...names].map((name): TreeNode => {
+          const path = prefix + name
+          return path in files
+            ? {
+                name,
+                path,
+                kind: isNote(path) ? "note" : "file",
+                children: [],
+              }
+            : tree(path)
+        }),
+        ...Object.keys(files)
+          .filter((path) => parentsIn(files[path]).includes(folder))
+          .map(
+            (path): TreeNode => ({
+              name: path.slice(path.lastIndexOf("/") + 1),
               path,
-              kind: isNote(path) ? "note" : "file",
+              kind: "note",
+              clone: true,
+              cloneParent: folder,
               children: [],
-            }
-          : tree(path)
-      }),
+            }),
+          ),
+      ],
     }
   }
 
   const client: Client = {
     openVault: async () => {},
-    tree: async () => tree(),
+    tree: async () => {
+      await before.tree?.()
+      return tree()
+    },
     readNote: async (path) => {
       await before.readNote?.()
       if (!(path in files)) throw new Error(`${path} is not there`)
@@ -262,7 +289,14 @@ function memoryVault(files: Record<string, string>) {
       for (const at of Object.keys(files))
         if (mapped(at, path, "") !== at) delete files[at]
     },
-    removeClone: unused,
+    async removeClone(path, parent) {
+      await before.removeClone?.()
+      const kept = parentsIn(files[path]).filter((one) => one !== parent)
+      write(
+        path,
+        files[path].replace(PARENTS, `parents: [${kept.join(", ")}]\n`),
+      )
+    },
     resolveLink: async () => ({ status: "missing", heading: null }),
     linkTarget: unused,
     noteHeadings: async () => [],
@@ -278,16 +312,23 @@ function memoryVault(files: Record<string, string>) {
       watchers.add(onDelta)
       return () => watchers.delete(onDelta)
     },
+    watchConnection(onChange) {
+      connections.add(onChange)
+      return () => connections.delete(onChange)
+    },
     dispose() {},
   }
   // Calls run in the order they are made, as in every transport.
   let queue: Promise<unknown> = Promise.resolve()
   for (const [name, call] of Object.entries(client)) {
-    if (name === "watchVault" || name === "dispose") continue
+    if (name.startsWith("watch") || name === "dispose") continue
     const run = call as (...args: unknown[]) => Promise<unknown>
     Object.assign(client, {
       [name]: (...args: unknown[]) => {
-        const result = queue.then(() => run(...args))
+        const result = queue.then(() => {
+          if (!reachable) throw new ClientError("Unreachable", "no answer")
+          return run(...args)
+        })
         queue = result.catch(() => {})
         return result
       },
@@ -299,6 +340,16 @@ function memoryVault(files: Record<string, string>) {
     before,
     failing,
     layout: () => layout,
+    watched: () => watchers.size > 0,
+    async connection(connected: boolean) {
+      reachable = connected
+      await act(async () => {
+        for (const watch of connections) watch(connected)
+        if (!connected) return
+        for (const watch of watchers)
+          watch({ added: [], removed: [], changed: [""] })
+      })
+    },
     /** Another program writes `text` at `path`, and the watcher sees it. */
     async changedOutside(path: string, text: string) {
       files[path] = text
@@ -412,6 +463,14 @@ async function rename(user: User, from: string, to: string) {
   await user.type(field, `${to}{Enter}`)
 }
 
+/** Removes the first of the clones of `name` in the tree. */
+async function unlink(user: User, name: string) {
+  const [first] = tree().getAllByRole("button", {
+    name: `Remove clone ${name}`,
+  })
+  await user.click(first)
+}
+
 async function updateLinks(user: User) {
   await user.click(await screen.findByRole("button", { name: "Update links" }))
 }
@@ -448,6 +507,55 @@ const LINKING = [
     },
   },
 ]
+
+describe.each(LINKING)(
+  "a clone unlinked under an open $kind tab",
+  ({ path, text, open }) => {
+    const cloned = (...parents: string[]) =>
+      `tags: [a]\nparents: [${parents.join(", ")}]\n${text}`
+    const vaultOf = () =>
+      memoryVault({
+        [path]: cloned("Work", "Garden"),
+        "Work/One.typ": "= One\n",
+        "Garden/Two.typ": "= Two\n",
+      })
+    /** Opens the note from its home, the one row it has in a closed tree. */
+    const openHome = async (user: User) => {
+      await user.click(tree().getByRole("button", { name: "Collapse all" }))
+      await open(user)
+      await user.click(tree().getByRole("button", { name: "Expand all" }))
+      return editorWith("See")
+    }
+    it("stays unlinked after the tab's next save", async () => {
+      const vault = vaultOf()
+      const user = await start(vault)
+      const view = await openHome(user)
+
+      await unlink(user, "Home")
+      await waitFor(() =>
+        expect(tree().getAllByText("Clone", { exact: true })).toHaveLength(1),
+      )
+      const left = parentsIn(vault.files[path])
+      expect(left).toHaveLength(1)
+      typeAtEnd(view, "more")
+
+      await waitFor(() => expect(vault.files[path]).toContain("more"))
+      expect(vault.files[path]).toBe(`${cloned(...left)}more`)
+    })
+
+    it("keeps an edit that was not saved yet", async () => {
+      const vault = vaultOf()
+      const user = await start(vault)
+      const view = await openHome(user)
+      vault.before.removeClone = () => typeAtEnd(view, "more")
+
+      await unlink(user, "Home")
+
+      await waitFor(() => expect(vault.files[path]).toContain("more"))
+      expect(parentsIn(vault.files[path])).toHaveLength(1)
+    })
+  },
+)
 
 describe.each(LINKING)(
   "links updated under an open $kind tab",
@@ -2143,4 +2251,209 @@ describe("leaving the page", () => {
     hidden.mockRestore()
     expect(write).toHaveBeenCalledWith("Plan.md", "text\ntyped")
   })
+})
+
+const LINES = "one\n\ntwo\n\nthree\n"
+
+async function openHomeOnServer(files: Record<string, string>) {
+  const vault = memoryVault(files)
+  const user = await start(vault)
+  await vault.connection(true)
+  await openFromTree(user, "Home")
+  const view = await editorWith("two")
+  return { vault, user, view }
+}
+
+const failedSave = () => screen.findByText(/Could not save/)
+
+describe("a server that was away", () => {
+  describe.each(["Home.typ", "Home.md"])("with %s open", (path) => {
+    it("shows what changed meanwhile, and no edit undoes it", async () => {
+      const { vault, view } = await openHomeOnServer({ [path]: LINES })
+      await vault.connection(false)
+      vault.files[path] = "ONE\n\ntwo\n\nthree\n"
+      await vault.connection(true)
+
+      await editorWith("ONE")
+      typeAtEnd(view, "four")
+      await waitFor(() =>
+        expect(vault.files[path]).toBe("ONE\n\ntwo\n\nthree\nfour"),
+      )
+    })
+
+    it("gets the edits made meanwhile, merged into what changed there", async () => {
+      const { vault, view } = await openHomeOnServer({ [path]: LINES })
+      await vault.connection(false)
+      typeAtEnd(view, "four")
+      expect((await failedSave()).textContent).toContain("unreachable")
+      vault.files[path] = "ONE\n\ntwo\n\nthree\n"
+
+      await vault.connection(true)
+
+      // Without another word from the user.
+      await waitFor(() =>
+        expect(vault.files[path]).toBe("ONE\n\ntwo\n\nthree\nfour"),
+      )
+      expect(view.state.doc.toString()).toBe(vault.files[path])
+      await waitFor(() => expect(screen.queryByText(/Could not/)).toBeNull())
+    })
+
+    it("does not get twice what a save without an answer did write", async () => {
+      const { vault, view } = await openHomeOnServer({ [path]: LINES })
+      const call = path.endsWith(".md") ? "writeFile" : "writeNote"
+      vault.before[call] = () => {
+        vault.files[path] = `${LINES}four five`
+        throw new ClientError("Unreachable", "no answer")
+      }
+      typeAtEnd(view, "four five")
+      await failedSave()
+      vault.before[call] = undefined
+      await vault.connection(false)
+      typeAtEnd(view, " six")
+
+      await vault.connection(true)
+
+      await waitFor(() =>
+        expect(vault.files[path]).toBe(`${LINES}four five six`),
+      )
+    })
+
+    it("closes a note that went meanwhile, unless it has edits", async () => {
+      const { vault, user } = await openHomeOnServer({
+        [path]: LINES,
+        "Other.md": "Other two\n",
+      })
+      await vault.connection(false)
+      delete vault.files[path]
+      await vault.connection(true)
+      await waitFor(() =>
+        expect(screen.queryByRole("tab", { name: /^Home/ })).toBeNull(),
+      )
+
+      await openFromTree(user, "Other")
+      const other = await editorWith("Other two")
+      await vault.connection(false)
+      typeAtEnd(other, "kept")
+      delete vault.files["Other.md"]
+      await vault.connection(true)
+      await failedSave()
+      expect(other.state.doc.toString()).toContain("kept")
+      expect(screen.getByRole("tab", { name: /^Other/ })).toBeTruthy()
+    })
+  })
+
+  it("gives a save without an answer to the file's other tab too", async () => {
+    const vault = memoryVault({ "Plan.typ": "text\n" })
+    const user = await start(vault)
+    await vault.connection(true)
+    const { note, source } = await openBoth(user)
+    vault.before.writeNote = () => {
+      vault.files["Plan.typ"] = "text\nfour"
+      throw new ClientError("Unreachable", "no answer")
+    }
+    act(() => typeAtEnd(note, "four"))
+    await failedSave()
+    vault.before.writeNote = undefined
+    await vault.connection(false)
+
+    await vault.connection(true)
+    await waitFor(() => expect(textOf(source)).toBe("text\nfour"))
+    act(() => typeAtEnd(source, " five"))
+    await waitFor(() => expect(vault.files["Plan.typ"]).toBe("text\nfour five"))
+    expect(textOf(note)).toBe("text\nfour five")
+  })
+
+  it("is asked again when the vault could not be read, and saves then", async () => {
+    const { vault, view } = await openHomeOnServer({ "Home.typ": LINES })
+    await vault.connection(false)
+    typeAtEnd(view, "four")
+    await failedSave()
+    vault.files["New.typ"] = "New\n"
+    vault.before.tree = () => {
+      throw new Error("not now")
+    }
+    await vault.connection(true)
+    expect(await screen.findByText(/could not be read again/)).toBeTruthy()
+    vault.before.tree = undefined
+    await waitFor(() => expect(vault.files["Home.typ"]).toBe(`${LINES}four`), {
+      timeout: 10_000,
+    })
+  })
+
+  it("keeps its file when that cannot be read again", async () => {
+    const { vault, view } = await openHomeOnServer({ "Home.typ": LINES })
+    await vault.connection(false)
+    typeAtEnd(view, "four")
+    await failedSave()
+    vault.files["Home.typ"] = "theirs two\n"
+    let unreadable = true
+    vault.before.readNote = () => {
+      if (unreadable) throw new Error("not now")
+    }
+    await vault.connection(true)
+    expect(
+      await screen.findByText(/Could not save.*could not be read again/),
+    ).toBeTruthy()
+    expect(vault.files["Home.typ"]).toBe("theirs two\n")
+
+    unreadable = false
+    await waitFor(
+      () => expect(vault.files["Home.typ"]).toMatch(/theirs[^]*four/),
+      { timeout: 10_000 },
+    )
+  })
+
+  it("has its tree and a note behind another tab read again", async () => {
+    const { vault, user } = await openHomeOnServer({
+      "Home.typ": LINES,
+      "Other.typ": "Other\n",
+    })
+    await openFromTree(user, "Other")
+    await editorWith("Other")
+    await vault.connection(false)
+    vault.files["Home.typ"] = `ONE${LINES}`
+    vault.files["New.typ"] = "New\n"
+    await vault.connection(true)
+
+    expect(await tree().findByRole("button", { name: "New" })).toBeTruthy()
+    await user.click(screen.getByRole("tab", { name: "Home" }))
+    await editorWith("ONE")
+  })
+
+  it("is told of only once it lasts", async () => {
+    const { vault } = await openHomeOnServer({ "Home.typ": LINES })
+    const sign = { name: /^The server is unreachable/ }
+    expect(screen.queryByRole("status", sign)).toBeNull()
+    await vault.connection(false)
+    expect(screen.queryByRole("status", sign)).toBeNull()
+    expect(
+      await screen.findByRole("status", sign, { timeout: 5000 }),
+    ).toBeTruthy()
+    await vault.connection(true)
+    expect(screen.queryByRole("status", sign)).toBeNull()
+  })
+
+  it("is not listened to once its vault is closed", async () => {
+    const { vault, user } = await openHomeOnServer({ "Home.typ": LINES })
+    expect(vault.watched()).toBe(true)
+    await user.click(tree().getByRole("button", { name: "Switch vault" }))
+    await screen.findByRole("button", { name: "Open folder…" })
+    expect(vault.watched()).toBe(false)
+  })
+})
+
+it("takes no shortcuts while it is out of use, behind the sign-in screen", async () => {
+  const vault = memoryVault({ "Home.typ": "= Home\n" })
+  render(
+    <div inert>
+      <App
+        client={vault.client}
+        engine={engine}
+        pickVault={async () => undefined}
+      />
+    </div>,
+  )
+  fireEvent.keyDown(window, { key: "p", ctrlKey: true })
+  await act(async () => {})
+  expect(screen.queryByRole("dialog")).toBeNull()
 })

@@ -4,7 +4,8 @@
  * `POST /api/vault/<method>` (`apps/server/src/api.rs`; keep the two in
  * step). The browser signs in once and its session cookie goes with every
  * call. The server has one vault, which `recentVaults` lists. Its watcher
- * streams index deltas to `watchVault` over `GET /api/vault/events`.
+ * streams index deltas to `watchVault` over `GET /api/vault/events`, a
+ * connection that is opened again when it is lost (`vault-events.ts`).
  */
 import { toBase64 } from "./base64.ts"
 import type { Calls, Method } from "./protocol.ts"
@@ -15,12 +16,21 @@ import {
   type VaultDelta,
   type VaultRef,
 } from "./types.ts"
+import { vaultEvents } from "./vault-events.ts"
 
 export type HttpClientOptions = {
   /** Where the server's API is; `/api` of the page's own origin by default. */
   api?: string
   /** Runs when the server says the browser is not signed in (any more). */
   onSignedOut?: () => void
+}
+
+export type HttpClient = Client & {
+  /**
+   * Opens the connection for the vault's changes anew, and has all that may
+   * have been missed read again: for after signing in.
+   */
+  reconnect(): void
 }
 
 const CODES: ReadonlySet<string> = new Set<ClientErrorCode>([
@@ -125,48 +135,77 @@ const ARGS: { [M in Method]: string[] } = {
   exportVault: [],
 }
 
-export function createHttpClient(options: HttpClientOptions = {}): Client {
+export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
   const api = options.api ?? "/api"
   let disposed = false
   // Calls run one at a time, in the order they were made, as on the other
   // transports: a save is never overtaken by the one after it.
   let queue: Promise<unknown> = Promise.resolve()
   const watchers = new Set<(delta: VaultDelta) => void>()
-  let events: WebSocket | undefined
+  const connectionWatchers = new Set<(connected: boolean) => void>()
+  // The call under way, for as long as its answer can come.
+  let underWay: AbortController | undefined
 
-  function stopWatching(): void {
-    events?.close()
-    events = undefined
-  }
+  const events = vaultEvents({
+    url() {
+      const url = new URL(
+        `${api.replace(/\/$/, "")}/vault/events`,
+        window.location.href,
+      )
+      url.protocol = url.protocol === "https:" ? "wss:" : "ws:"
+      return url
+    },
+    onDelta(delta) {
+      for (const watch of watchers) watch(delta)
+    },
+    onConnection(connected) {
+      for (const watch of connectionWatchers) watch(connected)
+    },
+    onDead: () => underWay?.abort(),
+    // A server that was started again does not know its sessions any more.
+    onRefused() {
+      isSignedIn(api).then(
+        (signedIn) => {
+          if (!signedIn && watchers.size > 0) options.onSignedOut?.()
+        },
+        () => {},
+      )
+    },
+  })
 
-  function startWatching(): void {
-    if (disposed || events || watchers.size === 0) return
-    const url = new URL(
-      `${api.replace(/\/$/, "")}/vault/events`,
-      window.location.href,
-    )
-    url.protocol = url.protocol === "https:" ? "wss:" : "ws:"
-    const socket = new WebSocket(url)
-    events = socket
-    socket.addEventListener("message", (event) => {
-      if (events !== socket || typeof event.data !== "string") return
-      try {
-        const delta = JSON.parse(event.data) as VaultDelta
-        for (const watch of watchers) watch(delta)
-      } catch {
-        // A malformed event is no index delta; ignore it.
-      }
-    })
-    socket.addEventListener("close", () => {
-      if (events === socket) events = undefined
-    })
+  /** The answer to `method`; fails as `Unreachable` when none comes. */
+  async function post(method: string, body: unknown): Promise<Response> {
+    if (disposed) throw new ClientError("Unknown", "The client was disposed")
+    const ending = new AbortController()
+    underWay = ending
+    try {
+      const response = await fetch(`${api}/vault/${method}`, {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+        signal: ending.signal,
+      })
+      // From a proxy in front of a server that is not there.
+      if ([502, 503, 504].includes(response.status))
+        throw new Error(`a proxy answered ${response.status}`)
+      if (response.status === 401) options.onSignedOut?.()
+      // Read here: the connection may still go before the end of it.
+      return new Response(await response.arrayBuffer(), response)
+    } catch (cause) {
+      // One call may fail by itself, such as one a proxy finds too slow.
+      isSignedIn(api).catch(() => events.lost())
+      throw new ClientError(
+        "Unreachable",
+        `The server is unreachable: ${cause}`,
+      )
+    }
   }
 
   async function send<M extends Method>(
     method: M,
     args: Calls[M]["args"],
   ): Promise<Calls[M]["result"]> {
-    if (disposed) throw new ClientError("Unknown", "The client was disposed")
     const body = Object.fromEntries(
       ARGS[method].map((name, index) => {
         const value = args[index]
@@ -174,18 +213,7 @@ export function createHttpClient(options: HttpClientOptions = {}): Client {
         return [name, value instanceof Uint8Array ? toBase64(value) : value]
       }),
     )
-    let response: Response
-    try {
-      response = await fetch(`${api}/vault/${method}`, {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(body),
-      })
-    } catch (cause) {
-      throw new ClientError("Unknown", `The server is unreachable: ${cause}`)
-    }
-    if (response.status === 401) options.onSignedOut?.()
+    const response = await post(method, body)
     if (!response.ok) throw await toClientError(response)
     return (await response.json()) as Calls[M]["result"]
   }
@@ -209,26 +237,18 @@ export function createHttpClient(options: HttpClientOptions = {}): Client {
     method: string,
     args: Record<string, string>,
   ): Promise<Uint8Array | null> {
-    if (disposed) throw new ClientError("Unknown", "The client was disposed")
-    let response: Response
-    try {
-      response = await fetch(`${api}/vault/${method}`, {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(args),
-      })
-    } catch (cause) {
-      throw new ClientError("Unknown", `The server is unreachable: ${cause}`)
-    }
-    if (response.status === 401) options.onSignedOut?.()
+    const response = await post(method, args)
     if (response.status === 404) return null
     if (!response.ok) throw await toClientError(response)
     return new Uint8Array(await response.arrayBuffer())
   }
 
   return {
-    openVault: (vault: VaultRef) => call("openVault", vault),
+    async openVault(vault: VaultRef) {
+      await call("openVault", vault)
+      // What is read from now on is then kept up to date.
+      if (watchers.size > 0) await events.settled()
+    },
     tree: () => call("tree"),
     readNote: (path) => call("readNote", path),
     writeNote: (path, text) => call("writeNote", path, text),
@@ -280,19 +300,27 @@ export function createHttpClient(options: HttpClientOptions = {}): Client {
     watchVault(onDelta) {
       if (disposed) return () => {}
       watchers.add(onDelta)
-      startWatching()
-      let subscribed = true
+      events.start()
       return () => {
-        if (!subscribed) return
-        subscribed = false
         watchers.delete(onDelta)
-        if (watchers.size === 0) stopWatching()
+        // Another may take its place at once.
+        queueMicrotask(() => {
+          if (watchers.size === 0) events.stop()
+        })
       }
     },
+    watchConnection(onChange) {
+      connectionWatchers.add(onChange)
+      return () => {
+        connectionWatchers.delete(onChange)
+      }
+    },
+    reconnect: () => events.reopen(),
     dispose() {
       disposed = true
       watchers.clear()
-      stopWatching()
+      connectionWatchers.clear()
+      events.stop()
     },
   }
 }

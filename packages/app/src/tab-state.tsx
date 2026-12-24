@@ -12,13 +12,19 @@ export function messageOf(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause)
 }
 
-/** Shows `children` only once a load has taken a noticeable time. */
-export function AfterDelay({ children }: { children: ReactNode }) {
+/** Shows `children` only once what they tell of has taken a noticeable time. */
+export function AfterDelay({
+  ms = LOADING_DELAY_MS,
+  children,
+}: {
+  ms?: number
+  children: ReactNode
+}) {
   const [shown, setShown] = useState(false)
   useEffect(() => {
-    const timer = setTimeout(() => setShown(true), LOADING_DELAY_MS)
+    const timer = setTimeout(() => setShown(true), ms)
     return () => clearTimeout(timer)
-  }, [])
+  }, [ms])
   return shown ? children : null
 }
 

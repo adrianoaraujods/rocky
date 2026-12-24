@@ -8,7 +8,14 @@ import {
 } from "./plugin-frame.tsx"
 
 /** A plugin's page with a file open, as the app reaches it. */
-export type OpenFrame = OpenFrameFile & FrameSaves
+export type OpenFrame = OpenFrameFile &
+  FrameSaves & {
+    /**
+     * Opens the page anew if its file is not as it knows it. Fails when the
+     * file cannot be read.
+     */
+    readAgain(): Promise<void>
+  }
 
 /**
  * A vault file in a `sandboxed-ui` plugin's page. The page stays as it is when
@@ -49,9 +56,13 @@ export function FileFrame({
       moveTo,
       flush: async () => saves.current?.flush(),
       unsaved: () => saves.current?.unsaved() ?? false,
+      async readAgain() {
+        const next = await file.changedOutside(client)
+        if (next) setPage(next)
+      },
     })
     return () => register(tabId, undefined)
-  }, [file, register, tabId])
+  }, [file, register, tabId, client])
 
   const seen = useRef(revision)
   useEffect(() => {

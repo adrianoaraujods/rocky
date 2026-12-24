@@ -381,6 +381,7 @@ export function vaultPaths(tree: TreeNode): {
       else if (node.kind === "file") paths.files.add(node.path)
       else paths.folders.add(node.path)
     }
+    if (node.folderNote) paths.notes.add(node.folderNote)
     node.children.forEach(visit)
   }
   visit(tree)

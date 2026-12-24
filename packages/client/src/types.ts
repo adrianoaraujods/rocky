@@ -350,9 +350,19 @@ export interface Client {
    * the vault's storage outside Rocky — notes edited, files added or
    * deleted — as paths, never file bytes. Transports without a watcher
    * leave this undefined. Resolves to a function that unsubscribes; the
-   * subscription otherwise lives until `dispose`.
+   * subscription otherwise lives until `dispose`. The path "" in `changed`
+   * stands for the whole vault: anything in it may have changed, while
+   * `watchConnection` said that nothing could be heard of it.
    */
   watchVault?(onDelta: (delta: VaultDelta) => void): () => void
+
+  /**
+   * Subscribes to whether what `watchVault` reports gets here, for a vault on
+   * a server: false once the connection is lost, or cannot be made, and true
+   * once it is there. It is made again by itself for as long as `watchVault`
+   * has subscribers. Undefined where nothing can be lost.
+   */
+  watchConnection?(onChange: (connected: boolean) => void): () => void
 
   /** Stops the transport; pending and later calls fail. */
   dispose(): void
@@ -657,6 +667,11 @@ export type ClientErrorCode =
   | "PermissionDenied"
   /** The storage behind the vault failed. */
   | "Storage"
+  /**
+   * The server gave no answer. It may have done what it was asked all the
+   * same.
+   */
+  | "Unreachable"
   /** Anything else, such as a disposed client. */
   | "Unknown"
 
