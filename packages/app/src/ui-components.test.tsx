@@ -1,4 +1,9 @@
 /** The shared components of `@rocky/ui`, which has no test runner of its own. */
+import {
+  ContextMenu,
+  ContextMenuItem,
+  DropdownMenu,
+} from "@rocky/ui/components/context-menu"
 import { AppDialog, type AppDialogProps } from "@rocky/ui/components/dialog"
 import { Switch } from "@rocky/ui/components/switch"
 import { Tooltip } from "@rocky/ui/components/tooltip"
@@ -91,6 +96,88 @@ describe("AppDialog", () => {
       expect(document.activeElement).toBe(screen.getByLabelText("Note"))
     },
   )
+})
+
+function MenuHost({
+  kind,
+  onClosing,
+}: {
+  kind: "context" | "dropdown"
+  /** Called once the menu is closing, before it has left the page. */
+  onClosing?: () => void
+}) {
+  const [open, setOpen] = useState(false)
+  const row = useRef<HTMLButtonElement>(null)
+  const menu = {
+    open,
+    onOpenChange: (next: boolean) => {
+      setOpen(next)
+      // React renders the change in a microtask of its own first.
+      if (!next && onClosing) queueMicrotask(onClosing)
+    },
+    children: <ContextMenuItem>Rename</ContextMenuItem>,
+  }
+  return (
+    <>
+      <input aria-label="Note" />
+      {kind === "context" ? (
+        <>
+          <button type="button" ref={row} onClick={() => setOpen(true)}>
+            Open
+          </button>
+          <ContextMenu
+            {...menu}
+            label="Row"
+            anchor={{ x: 0, y: 0 }}
+            finalFocus={() => row.current}
+          />
+        </>
+      ) : (
+        <DropdownMenu
+          {...menu}
+          trigger={<button type="button">Open</button>}
+          finalFocus={() => true}
+        />
+      )}
+    </>
+  )
+}
+
+describe.each(["context", "dropdown"] as const)("a %s menu", (kind) => {
+  async function openAndClose(onClosing?: () => void) {
+    // As for the dialog: a menu stays at least until the next frame.
+    Object.defineProperty(Element.prototype, "getAnimations", {
+      value: () => [],
+      configurable: true,
+    })
+    const user = userEvent.setup()
+    render(<MenuHost kind={kind} onClosing={onClosing} />)
+    await user.click(screen.getByRole("button", { name: "Open" }))
+    const menu = await screen.findByRole("menu")
+    await waitFor(() =>
+      expect(menu.contains(document.activeElement)).toBe(true),
+    )
+    await user.keyboard("{Escape}")
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull())
+    await new Promise((resolve) => setTimeout(resolve))
+  }
+
+  it("gives focus back when it closes", async () => {
+    await openAndClose()
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Open" }),
+    )
+  })
+
+  it("leaves focus where the user took it while closing", async () => {
+    const onClosing = vi.fn<() => void>(() => {
+      expect(screen.getByRole("menu")).toBeTruthy()
+      screen.getByLabelText("Note").focus()
+    })
+    await openAndClose(onClosing)
+    expect(onClosing).toHaveBeenCalledOnce()
+    expect(document.activeElement).toBe(screen.getByLabelText("Note"))
+  })
 })
 
 function SwitchHost({ disabled }: { disabled?: boolean }) {

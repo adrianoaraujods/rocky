@@ -124,6 +124,7 @@ export function framePictures(
       entry: "index.html",
       permissions: [],
       read: async (path) => files[path] ?? null,
+      builtIn: true,
     })
     if (frame !== element) return
     element.srcdoc = html

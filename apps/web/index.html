@@ -6,6 +6,13 @@
       name="viewport"
       content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content"
     />
+    <!-- Rocky's pages hold no other site's page: a plugin's frame, which has
+         no address of its own, cannot go to one either (ADR-0029). The frame
+         inherits this policy, so what plugins need must stay allowed. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="frame-src 'none'; object-src 'none'"
+    />
     <title>Rocky</title>
   </head>
   <body>

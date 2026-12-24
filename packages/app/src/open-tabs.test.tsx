@@ -22,6 +22,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 
 import { App } from "./index.ts"
 import { dragTab, layOutWindow } from "./test-drag.ts"
+import { framePort } from "./test-frame.ts"
 
 // What an open tab may do to the files of a vault that changes under it:
 // links updated by a rename, a folder that moves, a file written by another
@@ -752,43 +753,48 @@ async function page() {
   await waitFor(() => expect(frame.srcdoc).toContain("the drawing page"))
   const win = frame.contentWindow as Window
   const post = vi.spyOn(win, "postMessage")
-  const say = (data: object) =>
+  const say = (data: object, ports?: MessagePort[]) =>
     act(async () => {
       window.dispatchEvent(
         new MessageEvent("message", {
           data: { rocky: 1, ...data },
           source: win,
+          ports,
         }),
       )
     })
+  const port = framePort()
+  const ask = (data: object) => act(async () => port.call(data))
   let id = 0
   const call = async (method: string, params: object) => {
     const request = `call-${++id}`
-    await say({ id: request, method, params })
+    await ask({ rocky: 1, id: request, method, params })
     return waitFor(() => {
-      const answer = post.mock.calls
+      const answer = port.heard.mock.calls
         .map(([message]) => message as { id?: string; error?: unknown })
         .find((message) => message.id === request)
       if (!answer) throw new Error("no answer yet")
       return answer as { result?: unknown; error?: { message: string } }
     })
   }
-  await say({ event: "ready" })
-  return { frame, say, call, post }
+  await say({ event: "ready" }, [port.port])
+  await ask({ rocky: 1, event: "loaded" })
+  return { frame, say, ask, call, post }
 }
 
 describe("a drawing open in a tab", () => {
   it("shows the file again when another program changes it", async () => {
     const vault = memoryVault({ [DRAWING]: "one" })
     const user = await start(vault)
-    const { frame, say, call } = await openDrawing(user)
+    const { frame, ask, call } = await openDrawing(user)
     expect((await call("vault.read", { path: DRAWING })).result).toBe("one")
 
     await vault.changedOutside(DRAWING, "newer")
 
     await waitFor(() => expect(frame.isConnected).toBe(false))
     // What the old page still sends is no longer heard.
-    await say({
+    await ask({
+      rocky: 1,
       id: "late",
       method: "vault.write",
       params: { path: DRAWING, text: "stale" },
@@ -820,10 +826,11 @@ describe("a drawing open in a tab", () => {
   it("goes on in the same page when its folder is renamed", async () => {
     const vault = memoryVault({ [DRAWING]: "one" })
     const user = await start(vault)
-    const { frame, say, call, post } = await openDrawing(user)
+    const { frame, say, ask, call, post } = await openDrawing(user)
     await call("vault.read", { path: DRAWING })
     vault.before.rename = () =>
-      say({
+      ask({
+        rocky: 1,
         id: "meanwhile",
         method: "vault.write",
         params: { path: DRAWING, text: "two" },
