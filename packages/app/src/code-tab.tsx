@@ -53,6 +53,7 @@ import {
   mergeFileText,
   takeFileText,
 } from "./text-change.ts"
+import type { ChangeOf } from "./text-merge.ts"
 import { type OpenEditor, useAutosave, useOpenEditor } from "./use-autosave.ts"
 
 const editorTheme = EditorView.theme({
@@ -194,14 +195,14 @@ export function CodeTab({
   }, [edit])
 
   const takeRewrite = useCallback(
-    (text: string) => {
+    (text: string, of: ChangeOf) => {
       const editor = view.current
       const before = savedText()
       if (before === text) return
       if (editor && before !== undefined)
-        return rebased(text, mergeFileText(editor, before, text))
+        return rebased(text, of, mergeFileText(editor, before, text, of))
       // A file still being read is read again.
-      rebased(text)
+      rebased(text, of)
       setAttempt((count) => count + 1)
     },
     [view, savedText, rebased],

@@ -494,6 +494,8 @@ export function App({
   // saves or replaces a tab waits for it.
   const moving = useRef<VaultMove>(undefined)
   const openings = useRef(new Set<Opening>())
+  // What the tabs about to close, or be covered, wait for, by tab id.
+  const leavings = useRef(new Map<string, Promise<boolean>>())
   const sidebarActions = useRef<SidebarActions | undefined>(undefined)
   const nextTheme = theme === "dark" ? "light" : "dark"
 
@@ -1079,7 +1081,7 @@ export function App({
   const shareSaved = useCallback(
     (path: string, text: string) => {
       for (const { current } of saveSlots.values())
-        if (current?.path() === path) current.takeRewrite(text)
+        if (current?.path() === path) current.takeRewrite(text, "edits")
       for (const opening of openings.current)
         if (opening.path === path) opening.text = text
     },
@@ -1121,7 +1123,7 @@ export function App({
   const fileSaved = useCallback(
     (path: string, text: string, source: boolean) => {
       shareSaved(path, text)
-      if (source) dispatch({ type: "noteRewritten", path, text })
+      if (source) dispatch({ type: "noteRewritten", path, text, of: "edits" })
       setContentRevision((revision) => revision + 1)
       return refreshDependents([path])
     },
@@ -1151,7 +1153,10 @@ export function App({
   const rereadNote = useCallback(
     async (path: string) => {
       const text = await client?.readNote(path)
-      if (text !== undefined) dispatch({ type: "updateNoteText", path, text })
+      if (text === undefined) return
+      for (const opening of openings.current)
+        if (opening.path === path) opening.text = text
+      dispatch({ type: "updateNoteText", path, text })
     },
     [client, dispatch],
   )
@@ -1180,11 +1185,16 @@ export function App({
       for (const path of delta.changed) {
         // Code and text tabs (and a note's raw source) read the file again.
         dispatch({ type: "reloadPluginFile", path })
-        const isOpen = layoutPanels(layoutRef.current).some((panel) =>
-          panel.tabs.some(
-            (tab) => tab.id === path && tab.content.type === "note",
-          ),
-        )
+        const isOpen =
+          layoutPanels(layoutRef.current).some((panel) =>
+            panel.tabs.some(
+              (tab) => tab.id === path && tab.content.type === "note",
+            ),
+          ) ||
+          // A Typst note on its way to a tab.
+          [...openings.current].some(
+            (opening) => opening.path === path && path.endsWith(".typ"),
+          )
         if (!isOpen) continue
         // The note is gone after all: close it rather than show stale text.
         rereadNote(path).catch(() => dispatch({ type: "closePath", path }))
@@ -1390,7 +1400,8 @@ export function App({
     for (const tab of tabs) {
       tab.moveTo(now(tab.path()))
       const text = texts.get(tab.path())
-      if (text !== undefined && "takeRewrite" in tab) tab.takeRewrite(text)
+      if (text !== undefined && "takeRewrite" in tab)
+        tab.takeRewrite(text, "links")
     }
     for (const opening of openings.current) {
       opening.path = now(opening.path)
@@ -1402,7 +1413,7 @@ export function App({
     flushSync(() => {
       for (const { from, to } of renames) followRename(from, to)
       for (const [path, text] of texts)
-        dispatch({ type: "noteRewritten", path, text })
+        dispatch({ type: "noteRewritten", path, text, of: "links" })
     })
     if (rewritten.size > 0) {
       setContentRevision((revision) => revision + 1)
@@ -1607,9 +1618,14 @@ export function App({
       await flushFrames(frames)
       return leave()
     }
-    return settled().catch((cause: unknown) => {
+    const left = settled().catch((cause: unknown) => {
       showKept(cause)
       return false
+    })
+    for (const id of leaving) leavings.current.set(id, left)
+    return left.finally(() => {
+      for (const id of leaving)
+        if (leavings.current.get(id) === left) leavings.current.delete(id)
     })
   }
 
@@ -1631,6 +1647,9 @@ export function App({
     }
     openings.current.add(opening)
     try {
+      // Asked for after what takes its tab away, it comes after that too.
+      const leaving = leavings.current.get(tabId(opening.path))
+      if (leaving) await leaving
       const own = editorsOf([tabId(opening.path)])
       const others = openEditors().filter(
         (editor) =>

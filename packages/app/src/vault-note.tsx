@@ -13,6 +13,7 @@ import { noteNameOf } from "./layout.ts"
 import { NoteEditor } from "./note-editor.tsx"
 import type { Theme } from "./theme.ts"
 import { mergeFileText, takeFileText } from "./text-change.ts"
+import type { ChangeOf } from "./text-merge.ts"
 import {
   type AutosaveOptions,
   type OpenEditor,
@@ -159,13 +160,13 @@ export function VaultNote({
   }, [unsaved, resume])
   useEffect(() => landed(note.text), [note.text, landed])
   const takeRewrite = useCallback(
-    (next: string) => {
+    (next: string, of: ChangeOf) => {
       landed(next)
       const before = fileText()
       if (before === next) return
       if (view.current && before !== undefined)
-        rebased(next, mergeFileText(view.current, before, next))
-      else rebased(next)
+        rebased(next, of, mergeFileText(view.current, before, next, of))
+      else rebased(next, of)
     },
     [fileText, landed, rebased],
   )

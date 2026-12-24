@@ -849,6 +849,78 @@ describe("a file opened again right after typing", () => {
     },
   )
 
+  it("edits on one line of a note and its source are both kept, with the cursor", async () => {
+    const vault = memoryVault({ "Plan.typ": "one text three\n" })
+    const user = await start(vault)
+    const { note, source } = await openBoth(user)
+    act(() =>
+      note.dispatch({
+        changes: { from: 0, to: 3, insert: "FIRST" },
+        userEvent: "input.type",
+      }),
+    )
+    act(() =>
+      source.dispatch({
+        changes: { from: 9, to: 14, insert: "LAST" },
+        selection: { anchor: 6 },
+        userEvent: "input.type",
+      }),
+    )
+    const both = "FIRST text LAST\n"
+    await waitFor(() => expect(vault.files["Plan.typ"]).toBe(both), {
+      timeout: 3000,
+    })
+    await waitFor(() => expect(textOf(note)).toBe(both))
+    expect(textOf(source)).toBe(both)
+    expect(source.state.selection.main.head).toBe("FIRST te".length)
+  })
+
+  it.each(["Plan.typ", "Plan.md"])(
+    "%s, asked for while its tab closes, opens again",
+    async (path) => {
+      const vault = memoryVault({ [path]: "text\n", "Other.typ": "= Other\n" })
+      const user = await start(vault)
+      await openFromTree(user, "Other")
+      await openFromTree(user, "Plan")
+      const view = await editorWith("text")
+      let land: () => void = () => {}
+      const slow = () =>
+        new Promise<void>((resolve) => {
+          land = resolve
+        })
+      vault.before.writeNote = slow
+      vault.before.writeFile = slow
+      act(() => typeAtEnd(view, "typed"))
+      await user.click(screen.getByRole("button", { name: /^Close Plan/ }))
+      await openFromTree(user, "Plan")
+      await act(async () => land())
+      await waitFor(() => expect(vault.files[path]).toBe("text\ntyped"))
+      // What the save lets go on has gone on.
+      await act(() => new Promise((resolve) => setTimeout(resolve, 200)))
+      expect(screen.getByRole("tab", { name: /^Plan/ })).toBeTruthy()
+      expect(textOf(await editorWith("text"))).toBe("text\ntyped")
+    },
+  )
+
+  it("a note another program changes as it opens has the new text", async () => {
+    const vault = memoryVault({ "Plan.typ": "text\n", "Other.md": "other\n" })
+    const user = await start(vault)
+    await openFromTree(user, "Other")
+    const other = await editorWith("other")
+    let land: () => void = () => {}
+    vault.before.writeFile = () =>
+      new Promise<void>((resolve) => {
+        land = resolve
+      })
+    // Plan is read, and then waits for the tab it covers.
+    act(() => typeAtEnd(other, "typed"))
+    await openFromTree(user, "Plan")
+    await screen.findByText("Saving…")
+    await vault.changedOutside("Plan.typ", "newer text\n")
+    await act(async () => land())
+    expect(textOf(await editorWith("text"))).toBe("newer text\n")
+  })
+
   it("an edit made while the other tab's save is under way is kept", async () => {
     const vault = memoryVault({ "Plan.typ": "one\ntext\nthree\n" })
     const user = await start(vault)
