@@ -39,10 +39,15 @@ export type OpenEditor = {
   path(): string
   /** The file's name, for messages. */
   name: string
-  /** Saves pending edits now; a failure is shown in the tab. */
+  /**
+   * Saves pending edits now, and waits for a save under way too; a failure is
+   * shown in the tab.
+   */
   flush: () => Promise<void>
   /** Why the last save failed, while its edits are still only here. */
   saveError(): string | undefined
+  /** Whether it has edits that are not in the file, or not yet. */
+  unsaved(): boolean
   /**
    * Saves nothing until `release`, for the time files move. Resolves once the
    * save under way, if any, is done.
@@ -110,6 +115,8 @@ export function useAutosave({
   const file = useRef<string | undefined>(undefined)
   const failure = useRef<string | undefined>(undefined)
   const writing = useRef<Promise<void>>(Promise.resolve())
+  const writes = useRef(0)
+  const lastWritten = useRef<string>(undefined)
   const held = useRef<{ done: Promise<void>; end: () => void }>(undefined)
   const resumed = useRef<{ on: string | undefined; text: string }>(undefined)
   const moved = useRef<{ from: string; to: string }>(undefined)
@@ -130,6 +137,8 @@ export function useAutosave({
     const to = place()
     const savingRevision = revision.current
     pending.current = undefined
+    writes.current += 1
+    lastWritten.current = text
     setState({ status: "saving" })
     try {
       // The client runs calls in order, so saves land in the order made.
@@ -146,11 +155,15 @@ export function useAutosave({
       if (revision.current === savingRevision) pending.current = text
       failure.current = String(cause)
       setState({ status: "failed", error: String(cause) })
+    } finally {
+      writes.current -= 1
     }
   }, [place])
 
   const flush = useCallback(async () => {
-    if (!held.current) await save()
+    if (held.current) return
+    await save()
+    await writing.current
   }, [save])
 
   const schedule = useCallback(() => {
@@ -233,16 +246,24 @@ export function useAutosave({
     [],
   )
 
+  const unsaved = useCallback(
+    () => pending.current !== undefined || writes.current > 0,
+    [],
+  )
+
   // Closing the owner saves what is left.
   useEffect(
     () => () => {
-      const text = pending.current
+      const text =
+        pending.current ??
+        // Under way: when it fails, nothing else has the text.
+        (writes.current > 0 ? lastWritten.current : undefined)
       if (text === undefined) return
       clearTimeout(timer.current)
-      const saved = held.current ? held.current.done.then(save) : save()
+      const saved = held.current ? held.current.done.then(flush) : flush()
       live.current.onLeave?.(place(), text, saved.then(saveError))
     },
-    [save, place, saveError],
+    [flush, place, saveError],
   )
 
   return {
@@ -259,6 +280,7 @@ export function useAutosave({
     moveTo,
     fileText,
     saveError,
+    unsaved,
   }
 }
 
@@ -269,7 +291,7 @@ export function useOpenEditor(
   save: Autosave,
   takeRewrite: OpenEditor["takeRewrite"],
 ) {
-  const { path, flush, saveError, hold, release, moveTo } = save
+  const { path, flush, saveError, unsaved, hold, release, moveTo } = save
   useEffect(() => {
     if (!saveRef) return
     const editor: OpenEditor = {
@@ -277,6 +299,7 @@ export function useOpenEditor(
       name,
       flush,
       saveError,
+      unsaved,
       hold,
       release,
       moveTo,
@@ -292,6 +315,7 @@ export function useOpenEditor(
     path,
     flush,
     saveError,
+    unsaved,
     hold,
     release,
     moveTo,

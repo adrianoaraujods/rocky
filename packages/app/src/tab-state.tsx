@@ -72,9 +72,11 @@ export function TabError({
 export function TabNotice({
   children,
   onRetry,
+  onDiscard,
 }: {
   children: ReactNode
   onRetry?: () => void
+  onDiscard?: () => void
 }) {
   return (
     <div className="flex shrink-0 items-center gap-2 border-b px-3 py-1.5 text-sm">
@@ -86,21 +88,31 @@ export function TabNotice({
           Try again
         </Button>
       )}
+      {onDiscard && (
+        <Button type="button" variant="ghost" size="xs" onClick={onDiscard}>
+          Discard
+        </Button>
+      )}
     </div>
   )
 }
 
-/** Why the last save failed. The edits are kept, and can be saved again. */
+/**
+ * Why the last save failed. The edits are kept, and keep their tab, until they
+ * are saved or discarded.
+ */
 export function SaveFailure({
   save,
   onRetry,
+  onDiscard,
 }: {
   save: SaveState
   onRetry: () => void
+  onDiscard: () => void
 }) {
   if (save.status !== "failed") return null
   return (
-    <TabNotice onRetry={onRetry}>
+    <TabNotice onRetry={onRetry} onDiscard={onDiscard}>
       {describeSave(save)}. Your edits are still in this tab.
     </TabNotice>
   )

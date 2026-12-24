@@ -303,13 +303,22 @@ const JUMP_AGAIN_MS = 1000
 const LAYOUT_SAVE_DELAY_MS = 300
 /** Files changed at once from which every open note renders again. */
 const MANY_CHANGES = 50
-/** How long closing the window waits for pending edits to be written. */
+/** How long closing the window, or a tab, waits for its edits to be written. */
 const LEAVE_TIMEOUT_MS = 3000
 
 const nothing = () => {}
 
 const notSaved = (name: string, error: string) =>
   `${name} could not be saved: ${error}`
+
+/** Why each of `editors` that has edits not in its file has them. */
+function failuresOf(editors: readonly OpenEditor[]): string[] {
+  return editors.flatMap((editor) => {
+    const error = editor.saveError()
+    if (error !== undefined) return [notSaved(editor.name, error)]
+    return editor.unsaved() ? [`${editor.name} is still being saved.`] : []
+  })
+}
 
 /** Files of the vault on the move, with what was done so far. */
 type VaultMove = {
@@ -786,7 +795,10 @@ export function App({
       // The drop's preview was already in the drawer's place.
       if (narrow && target.drawer) phone.openDrawer(target.drawer, true)
       else phone.close()
-      layoutDispatch(target.action)
+      void Promise.resolve(layoutDispatch(target.action)).then((moved) => {
+        // Kept where it is, so there is nothing to focus.
+        if (!moved && dropped.current === tab) dropped.current = undefined
+      })
     },
   })
   const draggedTabId = tabDrag.drag?.tab.id
@@ -1367,6 +1379,15 @@ export function App({
     }
   }
 
+  /** The editors on screen in the tabs `tabIds`. */
+  function editorsOf(tabIds: readonly string[]): OpenEditor[] {
+    return layoutPanels(layoutRef.current).flatMap(({ id, activeTabId }) =>
+      activeTabId !== undefined && tabIds.includes(activeTabId)
+        ? (saveSlots.get(id)?.current ?? [])
+        : [],
+    )
+  }
+
   /**
    * Saves every panel's pending edits now, in panel order, and has the frames
    * that save on request do the same: all of them, or only the one the focused
@@ -1375,10 +1396,7 @@ export function App({
   async function flushSaves(frames: "all" | "focused" = "all") {
     while (moving.current) await moving.current.done
     for (const slot of saveSlots.values()) await slot.current?.flush()
-    if (frames === "all") {
-      await flushFrames()
-      return
-    }
+    if (frames === "all") return flushFrames()
     const layoutNow = layoutRef.current
     const shown = layoutPanels(layoutNow).find(
       (panel) => panel.id === layoutNow.focusedPanelId,
@@ -1387,9 +1405,39 @@ export function App({
   }
 
   /**
+   * Saves the edits of an editor about to go away, what is typed meanwhile
+   * included, for as long as one may wait for it. None is saved while files
+   * move.
+   */
+  async function flushLeaving(editor: OpenEditor) {
+    const deadline = Date.now() + LEAVE_TIMEOUT_MS
+    const saved = async () => {
+      do await editor.flush()
+      while (
+        Date.now() < deadline &&
+        !moving.current &&
+        editor.unsaved() &&
+        editor.saveError() === undefined
+      )
+    }
+    await Promise.race([
+      saved(),
+      new Promise((resolve) => setTimeout(resolve, LEAVE_TIMEOUT_MS)),
+    ])
+  }
+
+  // The last reason shown for keeping a tab.
+  const keptFor = useRef<string>(undefined)
+  function showKept(cause: unknown) {
+    keptFor.current = cause instanceof Error ? cause.message : String(cause)
+    setNotice(keptFor.current)
+  }
+
+  /**
    * `flushSaves`, for what moves on to something else once it is done: false,
    * with the reason shown, when a frame could not save and must stay put. With
-   * "all", for closing every tab, neither may a text that could not be saved.
+   * "all", for closing every tab, neither may a text that could not be saved;
+   * a single one is `layoutDispatch`'s to keep.
    */
   async function settleSaves(
     frames: "all" | "focused" = "focused",
@@ -1400,10 +1448,7 @@ export function App({
         const last = await Promise.all(lastSaves.current)
         const failures = [
           ...last.flatMap((failure) => failure ?? []),
-          ...openEditors().flatMap((editor) => {
-            const error = editor.saveError()
-            return error === undefined ? [] : [notSaved(editor.name, error)]
-          }),
+          ...failuresOf(openEditors()),
           // Notes behind another tab, left with an edit that did not save.
           ...layoutPanels(layoutRef.current).flatMap((panel) =>
             panel.tabs.flatMap(({ id, content }) =>
@@ -1419,7 +1464,7 @@ export function App({
       }
       return true
     } catch (cause) {
-      setNotice(cause instanceof Error ? cause.message : String(cause))
+      showKept(cause)
       return false
     }
   }
@@ -1458,86 +1503,79 @@ export function App({
     if (failures.length > 0) throw new Error(failures.join("\n"))
   }
 
-  /** The tabs whose frames are about to go away or move under `action`. */
-  function framesLeavingFor(action: LayoutAction): string[] {
-    const flushers = frameFlushers.current
-    if (flushers.size === 0) return []
-    const panels = layoutPanels(layoutRef.current)
-    switch (action.type) {
-      case "closeTab":
-        return flushers.has(action.tabId) ? [action.tabId] : []
-      case "moveTab":
-      case "moveTabToEdge": {
-        // The tab itself, and the one it covers in the panel it joins.
-        const after = layoutPanels(layout(layoutRef.current, action))
-        const covered = panels
-          .filter(
-            ({ id, activeTabId }) =>
-              after.find((panel) => panel.id === id)?.activeTabId !==
-              activeTabId,
-          )
-          .map((panel) => panel.activeTabId)
-        return [...new Set([action.tabId, ...covered])].filter(
-          (tabId) => tabId !== undefined && flushers.has(tabId),
-        ) as string[]
-      }
-      case "activateTab": {
-        // Another tab takes the panel's place, and a frame is only mounted
-        // while its tab shows.
-        const shown = panels.find(
-          (panel) => panel.id === action.panelId,
-        )?.activeTabId
-        return shown !== undefined &&
-          shown !== action.tabId &&
-          flushers.has(shown)
-          ? [shown]
+  /**
+   * The tabs that `action` closes, moves to another panel or covers with
+   * another tab, whose frames and editors go away. A Typst note that moves is
+   * not one, as the layout takes its edits along; nor is a tool that is
+   * covered, which stays mounted.
+   */
+  function tabsLeavingFor(action: LayoutAction): string[] {
+    const after = layoutPanels(layout(layoutRef.current, action))
+    const stays = new Set(
+      after.flatMap((panel) =>
+        panel.tabs.flatMap(({ id, content }) =>
+          content.type === "note" ? [id] : [],
+        ),
+      ),
+    )
+    return layoutPanels(layoutRef.current).flatMap((panel) => {
+      const next = after.find(({ id }) => id === panel.id)
+      return panel.tabs.flatMap(({ id, content }) => {
+        if (!next?.tabs.some((tab) => tab.id === id))
+          return stays.has(id) ? [] : [id]
+        return id === panel.activeTabId &&
+          id !== next.activeTabId &&
+          content.type !== "tool"
+          ? [id]
           : []
-      }
-      case "closePluginTabs":
-        return panels
-          .flatMap((panel) => panel.tabs)
-          .filter(
-            (tab) =>
-              tab.content.type === "plugin-file" &&
-              tab.content.pluginId === action.pluginId &&
-              flushers.has(tab.id),
-          )
-          .map((tab) => tab.id)
-      case "closeAllTabs":
-        return [...flushers.keys()]
-      default:
-        return []
-    }
+      })
+    })
   }
 
   /**
-   * `dispatch` for an action that removes or moves a tab: a frame that saves
-   * on request is asked to save first, and kept (frame, tab and vault bridge)
-   * until it has, so that closing a drawing within its save delay loses
-   * nothing. A frame that cannot save keeps its tab, and the reason is shown.
+   * `dispatch` for an action that may take a tab off the screen: what the tab
+   * has yet to save is saved first, and the tab kept (with its frame and vault
+   * bridge, or its editor) until it is, so that closing one within its save
+   * delay loses nothing. One that cannot save keeps its tab, and the reason is
+   * shown. True once `action` is done, at once when nothing has to be saved;
+   * false when a tab was kept.
    */
-  function layoutDispatch(action: LayoutAction) {
+  function layoutDispatch(action: LayoutAction): true | Promise<boolean> {
     const move = moving.current
     if (move) {
-      void move.done.then(() =>
+      return move.done.then(() =>
         layoutDispatch(
           "tabId" in action && action.tabId !== undefined
             ? { ...action, tabId: tabIdAfter(move, action.tabId) }
             : action,
         ),
       )
-      return
     }
-    const leaving = framesLeavingFor(action)
-    if (leaving.length === 0) {
+    const leaving = tabsLeavingFor(action)
+    const frames = leaving.filter((id) => frameFlushers.current.has(id))
+    const editors = editorsOf(leaving).filter((editor) => editor.unsaved())
+    const leave = (): true => {
+      // The reason a tab was kept before goes away with it.
+      const shown = keptFor.current
+      if (leaving.length > 0)
+        setNotice((now) => (now === shown ? undefined : now))
       dispatch(action)
-      return
+      return true
     }
-    flushFrames(leaving).then(
-      () => dispatch(action),
-      (cause: unknown) =>
-        setNotice(cause instanceof Error ? cause.message : String(cause)),
-    )
+    if (frames.length === 0 && editors.length === 0) return leave()
+    const settled = async () => {
+      await Promise.all(editors.map(flushLeaving))
+      // Files began to move meanwhile, perhaps with edits not saved yet.
+      if (moving.current) return layoutDispatch(action)
+      const failures = failuresOf(editors)
+      if (failures.length > 0) throw new Error(failures.join("\n"))
+      await flushFrames(frames)
+      return leave()
+    }
+    return settled().catch((cause: unknown) => {
+      showKept(cause)
+      return false
+    })
   }
 
   /**
@@ -1553,8 +1591,8 @@ export function App({
     if (next) closeCover()
     setCandidates(undefined)
     setNotice(undefined)
-    if (!(await settleSaves(next ? "focused" : "all"))) return false
     if (!next) {
+      if (!(await settleSaves("all"))) return false
       // The closing vault keeps the layout it was left with; the next one
       // starts from the default until its own is restored.
       await flushLayout()
@@ -1568,27 +1606,30 @@ export function App({
       setLayoutState(initialLayout(buildRegistry(plugins, undefined).tools))
       return true
     }
+    if (!(await layoutDispatch({ type: "openNote", note: next, beside })))
+      return false
     setTrail((current) => {
       const kept = current.notes.slice(0, current.at + 1)
       return { notes: [...kept, next], at: kept.length }
     })
-    dispatch({ type: "openNote", note: next, beside })
     return true
   }
 
-  /** Opens a file through its enabled plugin's document-type contribution. */
+  /**
+   * Opens a file through its enabled plugin's document-type contribution.
+   * False as for `open`.
+   */
   async function openPluginFile(
     file: OpenedPluginFile,
     pluginId: string,
     documentType: string,
     beside = false,
     source = false,
-  ) {
+  ): Promise<boolean> {
     closeCover()
     setCandidates(undefined)
     setNotice(undefined)
-    if (!(await settleSaves())) return
-    dispatch({
+    return layoutDispatch({
       type: "openPluginFile",
       file,
       pluginId,
@@ -1604,7 +1645,7 @@ export function App({
     if (move) await move.done
     const tabId = move ? tabIdAfter(move, asked) : asked
     if (tabId === SAMPLE_TAB_ID) {
-      dispatch({ type: "activateTab", panelId, tabId })
+      layoutDispatch({ type: "activateTab", panelId, tabId })
       return
     }
     if (!client) return
@@ -1618,7 +1659,7 @@ export function App({
     }
     if (!(await settleSaves())) return
     const text = await client.readNote(tabId)
-    dispatch({
+    void layoutDispatch({
       type: "openNote",
       note: { path: tabId, name: noteNameOf(tabId), text },
     })
@@ -1633,14 +1674,12 @@ export function App({
     setCandidates(undefined)
     setNotice(undefined)
     const text = await client.readNote(target.path)
+    const note = { path: target.path, name: target.name, text }
+    if (!(await layoutDispatch({ type: "openNote", note }))) return
     setTrail((current) => {
       const notes = [...current.notes]
       notes[current.at + step] = { ...target, text }
       return { notes, at: current.at + step }
-    })
-    dispatch({
-      type: "openNote",
-      note: { path: target.path, name: target.name, text },
     })
   }
 
@@ -1711,9 +1750,8 @@ export function App({
         return
       }
       if (webPagesOn) {
-        if (!(await settleSaves())) return
         closeCover()
-        dispatch({ type: "openWebPage", url, beside })
+        layoutDispatch({ type: "openWebPage", url, beside })
       } else if (openExternal) {
         await openExternal(url)
       } else {
@@ -1726,16 +1764,20 @@ export function App({
 
   /**
    * Opens the note at vault path `path`, as a link to it was followed.
-   * `beside` opens it in a panel beside the focused one (#66).
+   * `beside` opens it in a panel beside the focused one (#66). False when no
+   * tab here shows it now.
    */
-  async function openPath(path: string, beside = false) {
-    if (!client) return
-    if (isInternetShortcut(path)) return openShortcut(path, beside)
+  async function openPath(path: string, beside = false): Promise<boolean> {
+    if (!client) return false
+    if (isInternetShortcut(path)) {
+      await openShortcut(path, beside)
+      return false
+    }
     const documentType = documentTypeAt(plugins, path, (id) =>
       pluginEnabled(settings?.enabledPlugins, id),
     )
     if (documentType) {
-      await openPluginFile(
+      return openPluginFile(
         {
           path,
           name: path.slice(path.lastIndexOf("/") + 1),
@@ -1744,20 +1786,19 @@ export function App({
         documentType.id,
         beside,
       )
-      return
     }
     if (!path.endsWith(".typ")) {
       if (client.openFile) {
-        if (!(await settleSaves())) return
+        if (!(await settleSaves())) return false
         await client.openFile(path)
       } else {
         setNotice(`${path} is not a note; it cannot be opened here`)
       }
-      return
+      return false
     }
-    if (!(await settleSaves())) return
+    if (!(await settleSaves())) return false
     const name = noteNameOf(path)
-    await open({ path, name, text: await client.readNote(path) }, beside)
+    return open({ path, name, text: await client.readNote(path) }, beside)
   }
 
   /** Opens the note at `path` and goes to a place in it, when given one. */
@@ -1774,7 +1815,7 @@ export function App({
       if (pendingJump.current === jump) pendingJump.current = undefined
     }
     try {
-      await openPath(path, beside)
+      if (!(await openPath(path, beside))) drop()
     } catch (cause) {
       drop()
       throw cause
@@ -1859,9 +1900,14 @@ export function App({
     }
   }
 
-  /** Shows a sidebar tool, expanding the sidebar or drawer when necessary. */
-  function showTool(toolId: ToolId) {
-    dispatch({ type: "activateSidebarTool", toolId })
+  /**
+   * Shows a sidebar tool, expanding the sidebar or drawer when necessary, and
+   * then runs `then`: not when an edit that cannot be saved is in its place.
+   */
+  function showTool(toolId: ToolId, then: () => void = nothing) {
+    const shown = layoutDispatch({ type: "activateSidebarTool", toolId })
+    if (shown === true) then()
+    else void shown.then((done) => done && then())
     const edge = tabSidebarEdge(layoutRef.current, toolTabId(toolId)) ?? "left"
     if (narrow) phone.openDrawer(edge)
     else dispatch({ type: "setSidebarCollapsed", edge, collapsed: false })
@@ -1990,7 +2036,7 @@ export function App({
     }
     if (runs.startsWith(newToolPrefix)) {
       closeCover()
-      dispatch({
+      layoutDispatch({
         type: "openExtraTool",
         toolId: runs.slice(newToolPrefix.length),
       })
@@ -2042,32 +2088,32 @@ export function App({
         showCommands()
         break
       case "new-note":
-        showTool("files")
-        sidebarActions.current?.newNote()
+        showTool("files", () => sidebarActions.current?.newNote())
         break
       case "new-typst-note":
-        showTool("files")
-        sidebarActions.current?.newFile("core/typst")
+        showTool("files", () => sidebarActions.current?.newFile("core/typst"))
         break
       case "new-markdown-note":
-        showTool("files")
-        sidebarActions.current?.newFile("markdown/markdown")
+        showTool("files", () =>
+          sidebarActions.current?.newFile("markdown/markdown"),
+        )
         break
       case "new-folder":
-        showTool("files")
-        sidebarActions.current?.newFolder()
+        showTool("files", () => sidebarActions.current?.newFolder())
         break
       case "new-drawing":
-        showTool("files")
-        sidebarActions.current?.newFile("excalidraw/drawing")
+        showTool("files", () =>
+          sidebarActions.current?.newFile("excalidraw/drawing"),
+        )
         break
       case "new-spreadsheet":
-        showTool("files")
-        sidebarActions.current?.newFile("spreadsheet/spreadsheet")
+        showTool("files", () =>
+          sidebarActions.current?.newFile("spreadsheet/spreadsheet"),
+        )
         break
       case "open-web-page":
         closeCover()
-        dispatch({ type: "openWebPage" })
+        layoutDispatch({ type: "openWebPage" })
         break
       case "save-web-page-shortcut":
         if (currentWebUrl) chooseShortcutFolder(currentWebUrl)
@@ -2090,7 +2136,7 @@ export function App({
       case "new-terminal":
       case "new-terminal-beside":
         closeCover()
-        dispatch({
+        layoutDispatch({
           type: "openTerminal",
           // Made here, not in the reducer: React may run an updater twice,
           // and a tab id names a shell.
@@ -2451,7 +2497,7 @@ export function App({
       return true
     }
     closeCover()
-    dispatch({ type: "openWebPage", url })
+    layoutDispatch({ type: "openWebPage", url })
     return true
   }
 
@@ -2466,7 +2512,7 @@ export function App({
         host={webPages}
         active={active}
         dispatch={dispatch}
-        onNewWindow={(url) => dispatch({ type: "openWebPage", url })}
+        onNewWindow={(url) => layoutDispatch({ type: "openWebPage", url })}
         openExternal={openExternal}
       />
     )
