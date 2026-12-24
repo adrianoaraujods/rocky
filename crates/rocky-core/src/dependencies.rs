@@ -310,44 +310,47 @@ pub(crate) fn module_name_to_keep(
     (old, new): (&str, &str),
     shares: impl Fn(&str) -> bool,
 ) -> Option<String> {
-    if file_stem(old) == file_stem(new) {
+    let is_name = |name: &&str| is_ident(name);
+    let (old, new) = (file_stem(old).filter(is_name)?, file_stem(new));
+    if new == Some(old) {
         return None;
     }
-    let mut old = None;
-    walk(text, |node| {
-        if node.kind() == SyntaxKind::ModuleImport
-            && let Some(import) = node.cast::<ast::ModuleImport>()
-            && let ast::Expr::Str(source) = import.source()
-            && inside_quotes(node, source).as_ref() == Some(range)
-            && import.imports().is_none()
-            && import.new_name().is_none()
-        {
-            old = import.bare_name().ok();
+    let new = new.filter(is_name);
+    let (mut is_bare, mut is_used) = (false, false);
+    walk(text, |node| match node.kind() {
+        SyntaxKind::ModuleImport if node.range().contains(&range.start) => {
+            if let Some(import) = node.cast::<ast::ModuleImport>()
+                && let ast::Expr::Str(source) = import.source()
+                && inside_quotes(node, source).as_ref() == Some(range)
+            {
+                is_bare = import.imports().is_none() && import.new_name().is_none();
+            }
         }
-    });
-    let old = old?;
-    let new = file_stem(new).filter(|new| is_ident(new));
-    let mut is_used = false;
-    walk(text, |node| {
-        let is_name = matches!(node.kind(), SyntaxKind::Ident | SyntaxKind::MathIdent)
-            && match node.parent_kind() {
-                Some(SyntaxKind::FieldAccess | SyntaxKind::MathFieldAccess) => node.index() == 0,
-                Some(SyntaxKind::Named) => node.index() != 0,
-                _ => true,
-            };
-        if is_name {
+        SyntaxKind::Ident | SyntaxKind::MathIdent => {
+            let name = node.leaf_text().as_str();
             // The new name would hide what has it now, before the import too.
-            is_used |= (node.leaf_text() == &old && node.offset() > range.end)
-                || new.is_some_and(|new| node.leaf_text() == new);
+            if (name == old && node.offset() > range.end) || Some(name) == new {
+                is_used |= match node.parent_kind() {
+                    Some(SyntaxKind::FieldAccess | SyntaxKind::MathFieldAccess) => {
+                        node.index() == 0
+                    }
+                    Some(SyntaxKind::Named) => node.index() != 0,
+                    _ => true,
+                };
+            }
         }
+        _ => {}
     });
-    let is_needed = is_used || shares(&old) || new.is_none_or(shares);
+    if !is_bare {
+        return None;
+    }
+    let is_needed = is_used || shares(old) || new.is_none_or(shares);
     if !is_needed {
         return None;
     }
     // A file can have the name of a keyword, which nothing can use and `as`
     // can't take.
-    let can_be_written = parse_code(&old)
+    let can_be_written = parse_code(old)
         .children()
         .next()
         .is_some_and(|name| name.kind() == SyntaxKind::Ident);
