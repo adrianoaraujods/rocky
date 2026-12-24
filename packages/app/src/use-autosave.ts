@@ -7,7 +7,7 @@ import {
   useState,
 } from "react"
 
-import { mergedText } from "./text-merge.ts"
+import { type ChangeOf, mergedText } from "./text-merge.ts"
 
 /** How long typing pauses before an edit is saved. */
 export const SAVE_DELAY_MS = 400
@@ -57,10 +57,10 @@ export type OpenEditor = {
   /** The file is now at `path`: later saves go there. */
   moveTo(path: string): void
   /**
-   * Rocky changed the file itself, to `text`: the editor takes the change and
-   * keeps its unsaved edits, its cursor and what can be undone.
+   * Rocky changed the file, to `text`, itself or from another tab: the editor
+   * takes the change `of` its links or text, and keeps its unsaved edits, its cursor and what can be undone.
    */
-  takeRewrite(text: string): void
+  takeRewrite(text: string, of: ChangeOf): void
 }
 
 export type AutosaveOptions = {
@@ -86,10 +86,10 @@ export type Autosave = SaveState &
     /** The file holds `text` now: pending edits, made on another, are dropped. */
     opened: (text: string) => void
     /**
-     * Rocky changed the file to `text`. The same change is made to pending
-     * edits, or was made already and gave `edited`.
+     * Rocky changed the file to `text`. The same change is made to edits that
+     * are pending or being saved, or was made already and gave `edited`.
      */
-    rebased: (text: string, edited?: string) => void
+    rebased: (text: string, of: ChangeOf, edited?: string) => void
     /** Goes on with `text`, which an owner before this one had yet to save. */
     resume: (text: string) => void
     /** The file holds `text` now, perhaps as that owner did save it. */
@@ -117,6 +117,7 @@ export function useAutosave({
   const writing = useRef<Promise<void>>(Promise.resolve())
   const writes = useRef(0)
   const lastWritten = useRef<string>(undefined)
+  const rebases = useRef(0)
   const held = useRef<{ done: Promise<void>; end: () => void }>(undefined)
   const resumed = useRef<{ on: string | undefined; text: string }>(undefined)
   const moved = useRef<{ from: string; to: string }>(undefined)
@@ -136,6 +137,7 @@ export function useAutosave({
     if (text === undefined) return
     const to = place()
     const savingRevision = revision.current
+    const savingRebases = rebases.current
     pending.current = undefined
     writes.current += 1
     lastWritten.current = text
@@ -150,7 +152,9 @@ export function useAutosave({
       setState({
         status: pending.current === undefined ? "saved" : "unsaved",
       })
-      live.current.onSaved?.(to, text)
+      // One written without a change made meanwhile is only a step: the save
+      // with both comes next.
+      if (rebases.current === savingRebases) live.current.onSaved?.(to, text)
     } catch (cause) {
       if (revision.current === savingRevision) pending.current = text
       failure.current = String(cause)
@@ -191,11 +195,15 @@ export function useAutosave({
   }, [])
 
   const rebased = useCallback(
-    (text: string, edited?: string) => {
+    (text: string, of: ChangeOf, edited?: string) => {
       const before = file.current ?? text
+      rebases.current += 1
       file.current = text
-      if (pending.current !== undefined)
-        edit(edited ?? mergedText(before, pending.current, text))
+      // A save under way writes over the change: one with both follows it.
+      const ours =
+        pending.current ??
+        (writes.current > 0 ? lastWritten.current : undefined)
+      if (ours !== undefined) edit(edited ?? mergedText(before, ours, text, of))
     },
     [edit],
   )

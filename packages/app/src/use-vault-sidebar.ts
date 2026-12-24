@@ -564,8 +564,8 @@ export function useVaultSidebar({
       return
     }
     try {
-      const text = await client.readNote(path)
-      onOpenNote({ path, name: noteName(node.name), text })
+      // Read by what opens it: only that knows of edits still to be saved.
+      await onOpenNote({ path, name: noteName(node.name) })
     } catch (cause) {
       setError(`The note could not be opened: ${String(cause)}`)
     }

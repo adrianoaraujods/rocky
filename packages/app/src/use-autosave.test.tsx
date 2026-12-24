@@ -75,7 +75,7 @@ it("an owner that unmounts while held saves where the file goes", async () => {
   await act(async () => {})
   expect(write).not.toHaveBeenCalled()
   save.moveTo("b.md")
-  save.rebased("[[B]]")
+  save.rebased("[[B]]", "links")
   save.release()
   expect(await onLeave.mock.calls[0][2]).toBeUndefined()
   expect(write).toHaveBeenCalledExactlyOnceWith("b.md", "[[B]] text")
