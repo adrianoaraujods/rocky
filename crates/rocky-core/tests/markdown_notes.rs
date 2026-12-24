@@ -348,6 +348,19 @@ mod links {
         assert!(wrong.is_empty(), "text, links, found: {wrong:#?}");
     }
 
+    /// The preview gives a table as one thing, so these are not shared.
+    #[test]
+    fn a_price_in_a_table_ends_with_its_cell() {
+        for dollars in ["$", "$$"] {
+            let text = format!("a | b\n--|--\n{dollars}5 | [[Ideas]] {dollars}6\n");
+            assert_eq!(targets(&text), ["Ideas"], "{text}");
+        }
+        assert_eq!(
+            targets("|a|\n|-|\n|$x \\| [[Hidden]]$ [[Ideas]]|"),
+            ["Ideas"]
+        );
+    }
+
     #[test]
     fn ordinary_dollars_do_not_suppress_links_but_real_math_still_does() {
         assert_eq!(targets("Price $5; see [[Ideas]]; budget $10"), ["Ideas"]);

@@ -12,7 +12,7 @@ CommonMark plus GitHub's additions (tables, task lists, strikethrough, autolinks
 
 `$$…$$` is display maths wherever the two are, as in Obsidian: alone on their lines, beside the formula, or in the middle of a line. A `$$` that nothing closes is text, so it never takes the rest of the note. Blank lines are allowed only in a formula whose opening `$$` is alone on its line, and only before lines that could be maths: the opening `$$` of a formula being typed would otherwise pair with the next one's. A formula also starts right after a block of HTML, which in CommonMark would go on until a blank line.
 
-`$…$` is maths by the rule of Pandoc and Obsidian, so that `$5 and $6` is text: the opening `$` has no space after it, and the closing one no space before it and no digit after it. The vault core finds links by the same rule, so a link between two prices counts for backlinks and renames; the preview and the core are tested with the same cases (`maths-links.json`).
+`$…$` is maths by the rule of Pandoc and Obsidian, so that `$5 and $6` is text: the opening `$` has no space after it, and the closing one no space before it and no digit after it. The vault core finds links by the same rules, for `$$` too, so a link between two prices, or after a `$$` left open, counts for backlinks and renames; the preview and the core are tested with the same cases (`maths-links.json`).
 
 ## Properties
 

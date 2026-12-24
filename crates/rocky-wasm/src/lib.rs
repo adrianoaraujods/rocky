@@ -55,10 +55,14 @@ export interface TreeNode {
   children: TreeNode[]
 }
 
-/** A note made by `createChildNote`, and where its parent is now. */
+/**
+ * A note made by `createChildNote`, where its parent is now, and the link
+ * rewrites its parent's move calls for (see `applyLinkRewrites`).
+ */
 export interface ChildNote {
   path: string
   parent: string
+  rewrites: LinkRewrite[]
 }
 "#;
 
@@ -312,6 +316,24 @@ impl LinkRewriteDto {
             old_target: self.old_target,
             new_target: self.new_target,
         })
+    }
+}
+
+/// A [`rocky_core::ChildNote`] over the wire.
+#[derive(Serialize)]
+struct ChildNoteDto {
+    path: String,
+    parent: String,
+    rewrites: Vec<LinkRewriteDto>,
+}
+
+impl From<rocky_core::ChildNote> for ChildNoteDto {
+    fn from(child: rocky_core::ChildNote) -> Self {
+        Self {
+            path: child.path.to_string(),
+            parent: child.parent.to_string(),
+            rewrites: child.rewrites.iter().map(LinkRewriteDto::out).collect(),
+        }
     }
 }
 
@@ -641,7 +663,8 @@ impl Vault {
 
     /// Creates an empty note named `name` as a child of `parent`, a folder
     /// or any note (a plain note `X.typ` first becomes `X/X.typ`); resolves
-    /// to the new note and where the parent is now.
+    /// to the new note, where the parent is now and the link rewrites its
+    /// move calls for.
     #[wasm_bindgen(js_name = createChildNote, unchecked_return_type = "Promise<ChildNote>")]
     pub fn create_child_note(&self, parent: String, name: String) -> Promise {
         let inner = Rc::clone(&self.inner);
@@ -652,7 +675,7 @@ impl Vault {
                 .create_child_note(&parent, &name)
                 .await
                 .map_err(to_js)?;
-            serde_wasm_bindgen::to_value(&child).map_err(JsValue::from)
+            serde_wasm_bindgen::to_value(&ChildNoteDto::from(child)).map_err(JsValue::from)
         })
     }
 
