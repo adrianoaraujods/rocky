@@ -6,12 +6,13 @@ use std::time::Duration;
 
 use futures_util::future::join_all;
 
+use crate::dependencies::{path_like, resolve_dependency};
 use crate::headings::{Heading, match_heading};
 use crate::ignore::IgnoreRules;
 use crate::index::{Content, Index, NoteIndex};
 use crate::links::{
     Link, LinkSyntax, Resolution, ResolvedLink, Target, extract_links, has_url_scheme,
-    join_relative,
+    join_relative, relative_target,
 };
 use crate::markdown::{extract_markdown_links, match_markdown_heading, percent_encode};
 use crate::search::{SearchResult, search_note, search_pages};
@@ -42,7 +43,8 @@ pub struct ChildNote {
 /// A link rewrite a rename or move would make (issue #67): the link in the
 /// note at `note` — at its path AFTER the operation — whose target text at
 /// `range` changes from `old_target` to `new_target`. An entry of the note's
-/// `parents` (ADR-0025) counts as one.
+/// `parents` (ADR-0025) counts as one, and so does a path in a Typst note's
+/// `#import`, `image("…")` or the like (ADR-0024).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct LinkRewrite {
     /// The note holding the link, at its path after the operation.
@@ -55,7 +57,8 @@ pub struct LinkRewrite {
     pub old_target: String,
     /// The target that still points at the same note after the operation,
     /// in the workspace's link-target style, carrying the original
-    /// `#heading` fragment when the target had one.
+    /// `#heading` fragment when the target had one. A path in a Typst note
+    /// stays relative or from the vault root, as it was.
     pub new_target: String,
 }
 
@@ -1109,6 +1112,10 @@ impl<S: Storage> Vault<S> {
         let mut rewrites = Vec::new();
         let source_after = map_through_moves(moves, source);
         for link in note.targets() {
+            if link.syntax == LinkSyntax::TypstPath {
+                rewrites.extend(self.broken_path(source, &source_after, link, moves, wanted));
+                continue;
+            }
             let Some(old) = self.follow(source, link) else {
                 continue;
             };
@@ -1142,6 +1149,35 @@ impl<S: Storage> Vault<S> {
             });
         }
         rewrites
+    }
+
+    /// The rewrite of `link`, a file that the Typst note at `source` names by
+    /// path, when `moves` break it. Typst goes by the path alone, so no index
+    /// is needed to tell where it points after them.
+    fn broken_path(
+        &self,
+        source: &VaultPath,
+        source_after: &VaultPath,
+        link: &Link,
+        moves: &[(VaultPath, VaultPath)],
+        wanted: &dyn Fn(&VaultPath, &Link, &VaultPath) -> bool,
+    ) -> Option<LinkRewrite> {
+        let old = resolve_dependency(source, &link.target)?;
+        let old_after = map_through_moves(moves, &old);
+        if (source == source_after && old == old_after)
+            || resolve_dependency(source_after, &link.target).as_ref() == Some(&old_after)
+        {
+            return None;
+        }
+        // The index does not list ignored files, which may well be there.
+        let exists = matches!(self.index.kind(&old), Some(NodeKind::Note | NodeKind::File))
+            || self.ignore.is_ignored(&old);
+        (exists && wanted(source, link, &old)).then(|| LinkRewrite {
+            note: source_after.clone(),
+            range: link.range.clone(),
+            old_target: link.target.clone(),
+            new_target: path_like(&link.target, source_after, &old_after),
+        })
     }
 
     /// Whether `link` has the name of `old` and not of `new`, its path after
@@ -1884,7 +1920,7 @@ impl<S> Vault<S> {
         for rewrite in rewrites {
             let link = note.targets().find(|link| link.range == rewrite.range)?;
             let new = match link.syntax {
-                LinkSyntax::Typst => escape_target(&rewrite.new_target),
+                LinkSyntax::Typst | LinkSyntax::TypstPath => escape_target(&rewrite.new_target),
                 LinkSyntax::Markdown => percent_encode(&rewrite.new_target),
                 LinkSyntax::Wikilink => rewrite.new_target.clone(),
                 LinkSyntax::Property(quote) => quote.escape(&rewrite.new_target),
@@ -1905,6 +1941,7 @@ impl<S> Vault<S> {
         }
         let after = NoteIndex::read(path, &text, &self.types);
         let as_expected = after.links.len() == note.links.len()
+            && after.paths.len() == note.paths.len()
             && after.parents.len() == note.parents.len()
             && note.targets().zip(after.targets()).all(|(before, after)| {
                 let rewrite = rewrites
@@ -2286,7 +2323,10 @@ impl<S> Vault<S> {
         };
         match syntax {
             LinkSyntax::Wikilink | LinkSyntax::Property(_) => self.without_md(from, path, target),
-            LinkSyntax::Typst | LinkSyntax::Markdown | LinkSyntax::Parent(_) => target,
+            LinkSyntax::Typst
+            | LinkSyntax::TypstPath
+            | LinkSyntax::Markdown
+            | LinkSyntax::Parent(_) => target,
         }
     }
 
@@ -2328,7 +2368,7 @@ impl<S> Vault<S> {
     /// when it resolves to exactly this file.
     fn target_from(&self, path: &VaultPath, start: usize, syntax: LinkSyntax) -> Option<String> {
         let keeps_extension = match syntax {
-            LinkSyntax::Typst | LinkSyntax::Parent(_) => false,
+            LinkSyntax::Typst | LinkSyntax::TypstPath | LinkSyntax::Parent(_) => false,
             LinkSyntax::Markdown => true,
             LinkSyntax::Wikilink | LinkSyntax::Property(_) => !self.is_markdown(path),
         };
@@ -2571,31 +2611,6 @@ fn escape_target(target: &str) -> String {
         }
     }
     escaped
-}
-
-/// `path` relative to `from`'s folder, with `./` or `../` segments, as a
-/// link target (`../Work/Ideas.typ`, `./Ideas.typ`).
-fn relative_target(from: &VaultPath, path: &VaultPath) -> String {
-    let parent = from.parent();
-    let here: Vec<&str> = match &parent {
-        Some(folder) => folder.segments().collect(),
-        None => Vec::new(),
-    };
-    let there: Vec<&str> = path.segments().collect();
-    let common = here
-        .iter()
-        .zip(there.iter())
-        .take_while(|(a, b)| a == b)
-        .count();
-    let mut target = String::new();
-    for _ in common..here.len() {
-        target += "../";
-    }
-    if common == here.len() {
-        target += "./";
-    }
-    target += &there[common..].join("/");
-    target
 }
 
 /// Fails with [`Error::InvalidName`] when `name` breaks the note-name rules.
