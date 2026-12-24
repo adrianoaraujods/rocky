@@ -1,4 +1,8 @@
-import { Excalidraw, serializeAsJSON } from "@excalidraw/excalidraw"
+import {
+  Excalidraw,
+  hashElementsVersion,
+  serializeAsJSON,
+} from "@excalidraw/excalidraw"
 import "@excalidraw/excalidraw/index.css"
 import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types"
 import {
@@ -56,6 +60,26 @@ function openLink(link: string, { nativeEvent }: LinkEvent["detail"]) {
     },
     "*",
   )
+}
+
+/**
+ * What is another one once anything that `serializeAsJSON` writes has changed,
+ * told without writing the drawing out.
+ */
+function versionOf(
+  ...[elements, appState, files]: Parameters<
+    NonNullable<ComponentProps<typeof Excalidraw>["onChange"]>
+  >
+): string {
+  const { gridSize, gridStep, gridModeEnabled, viewBackgroundColor } = appState
+  return JSON.stringify([
+    hashElementsVersion(elements),
+    Object.keys(files),
+    gridSize,
+    gridStep,
+    gridModeEnabled,
+    viewBackgroundColor,
+  ])
 }
 
 /** Zooms out until the whole drawing is in view, once it is there. */
@@ -133,8 +157,9 @@ function Drawing({
           readOnly
             ? undefined
             : (elements, appState, files) =>
-                saver.change(() =>
-                  serializeAsJSON(elements, appState, files, "local"),
+                saver.change(
+                  () => serializeAsJSON(elements, appState, files, "local"),
+                  versionOf(elements, appState, files),
                 )
         }
         UIOptions={{
