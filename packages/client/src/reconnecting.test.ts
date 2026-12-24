@@ -170,13 +170,16 @@ it("a call the server does not answer fails, and so does the connection", async 
   expect(connection).toEqual([true, false])
 })
 
-it.each([502, 503, 504])("so does one a proxy answers with %i", async (status) => {
-  watch()
-  last().opens()
-  answer = async () => new Response("Bad gateway", { status })
-  await expect(client.tree()).rejects.toMatchObject({ code: "Unreachable" })
-  expect(connection).toEqual([true, false])
-})
+it.each([502, 503, 504])(
+  "so does one a proxy answers with %i",
+  async (status) => {
+    watch()
+    last().opens()
+    answer = async () => new Response("Bad gateway", { status })
+    await expect(client.tree()).rejects.toMatchObject({ code: "Unreachable" })
+    expect(connection).toEqual([true, false])
+  },
+)
 
 it("a call that a lost network left hanging does not hold up the next", async () => {
   watch()

@@ -227,6 +227,8 @@ export type LayoutAction =
   | { type: "noteTextSaved"; path: string; text: string }
   | { type: "noteTextLeft"; path: string; text: string; error?: string }
   | { type: "noteRewritten"; path: string; text: string; of: ChangeOf }
+  /** The file holds `text`: a save that seemed to fail did write it. */
+  | { type: "noteSaveLanded"; path: string; text: string }
   /** Closes the tabs of a plugin that is off, but for the ids in `except`. */
   | { type: "closePluginTabs"; pluginId: string; except?: readonly string[] }
   | { type: "closeAllTabs" }
@@ -976,6 +978,14 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
             action.of,
           ),
         },
+      }))
+    }
+    case "noteSaveLanded": {
+      return mapNote(state, action.path, (content) => ({
+        ...content,
+        note: { ...content.note, text: action.text },
+        unsaved:
+          content.unsaved?.text === action.text ? undefined : content.unsaved,
       }))
     }
     case "reloadPluginFile": {

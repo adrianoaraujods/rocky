@@ -8,11 +8,16 @@ import {
   SettingsIcon,
   SunIcon,
   Trash2Icon,
+  UnplugIcon,
 } from "lucide-react"
 import type { ReactNode } from "react"
 
+import { AfterDelay } from "./tab-state.tsx"
 import type { Theme } from "./theme.ts"
 import { windowDrag } from "./window-frame.tsx"
+
+/** How long the server is away before the ribbon says so. */
+const DISCONNECTED_DELAY_MS = 2000
 
 /** What the ribbon's lower end offers; without a vault, only the theme. */
 export type RibbonActions = {
@@ -33,6 +38,7 @@ export type RibbonActions = {
 export function Ribbon({
   toggle,
   movesWindow = false,
+  disconnected = false,
   children,
   ...actions
 }: RibbonActions & {
@@ -40,6 +46,8 @@ export function Ribbon({
   toggle?: ReactNode
   /** Whether dragging the ribbon, between its buttons, moves the window. */
   movesWindow?: boolean
+  /** The server that has the vault cannot be reached now. */
+  disconnected?: boolean
   /** The tab strips of the left sidebar's panels. */
   children?: ReactNode
 }) {
@@ -64,10 +72,30 @@ export function Ribbon({
       </div>
       <div className="flex shrink-0 flex-col items-center gap-0.5 py-1.5">
         <TooltipProvider>
+          {disconnected && <DisconnectedSign />}
           <RibbonFooter {...actions} />
         </TooltipProvider>
       </div>
     </section>
+  )
+}
+
+const DISCONNECTED =
+  "The server is unreachable. Your edits are saved once it is back."
+
+/** Shows once it has lasted: most connections are back before anyone looks. */
+function DisconnectedSign() {
+  return (
+    <AfterDelay ms={DISCONNECTED_DELAY_MS}>
+      <Tooltip side="right" content={DISCONNECTED}>
+        <output
+          aria-label={DISCONNECTED}
+          className="text-warning flex size-8 items-center justify-center"
+        >
+          <UnplugIcon aria-hidden className="size-4" />
+        </output>
+      </Tooltip>
+    </AfterDelay>
   )
 }
 

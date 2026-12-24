@@ -2,14 +2,14 @@ import { App, SignIn, type VaultFileReader } from "@rocky/app"
 import type { VaultRef } from "@rocky/client"
 import { createHttpClient, isSignedIn, signIn } from "@rocky/client/http"
 import type { Engine } from "@rocky/engine"
-import { useEffect, useState } from "react"
+import { useCallback, useEffect, useState } from "react"
 
 type Session = "checking" | "signed-out" | "signed-in"
 
 /**
  * The web app served by a Rocky server (`apps/server`): sign in, then the
  * app on the server's vault over the HTTP transport (ADR-0019). The sign-in
- * screen comes back when the session ends.
+ * screen comes back, over the app, when the session ends.
  */
 export function ServerApp({
   engine,
@@ -23,39 +23,51 @@ export function ServerApp({
     createHttpClient({ onSignedOut: () => setSession("signed-out") }),
   )
 
+  // Whether the app was shown: from then on it stays.
+  const [opened, setOpened] = useState(false)
+  const enter = useCallback(() => {
+    setSession("signed-in")
+    setOpened(true)
+  }, [])
+
   useEffect(() => {
     isSignedIn().then(
-      (signedIn) => setSession(signedIn ? "signed-in" : "signed-out"),
+      (signedIn) => (signedIn ? enter() : setSession("signed-out")),
       () => setSession("signed-out"),
     )
-  }, [])
+  }, [enter])
 
   /** The server's one vault. */
   async function serverVault(): Promise<VaultRef | undefined> {
     return (await client.recentVaults())[0]
   }
 
-  switch (session) {
-    case "checking":
-      return null
-    case "signed-out":
-      return (
+  if (session === "checking") return null
+  const signedOut = session === "signed-out"
+  return (
+    <>
+      {opened && (
+        // Kept while signed out: its tabs may have edits not saved yet.
+        <div inert={signedOut} className="contents">
+          <App
+            engine={engine}
+            client={client}
+            pickVault={serverVault}
+            pickVaultLabel="Open server vault"
+            vaultFiles={vaultFiles}
+          />
+        </div>
+      )}
+      {signedOut && (
         <SignIn
+          again={opened}
           onSignIn={async (password) => {
             await signIn(password)
-            setSession("signed-in")
+            enter()
+            client.reconnect()
           }}
         />
-      )
-    case "signed-in":
-      return (
-        <App
-          engine={engine}
-          client={client}
-          pickVault={serverVault}
-          pickVaultLabel="Open server vault"
-          vaultFiles={vaultFiles}
-        />
-      )
-  }
+      )}
+    </>
+  )
 }

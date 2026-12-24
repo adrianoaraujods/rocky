@@ -95,6 +95,7 @@ import {
 } from "./layout-persist.ts"
 import { middleComfort, middleMinimum, minimumCss } from "./layout-size.ts"
 import { measureWindow } from "./measure-window.ts"
+import { missedChanges } from "./missed-changes.ts"
 import { PanelView, panelLabel } from "./panel-view.tsx"
 import { tabDetails } from "./tab-label.ts"
 import { mapRenamedPath } from "./paths.ts"
@@ -150,7 +151,7 @@ import { cornerPanel, tilesAcross, topPanels, zoneTiling } from "./tiling.ts"
 import type { TerminalController } from "./terminal-controller.ts"
 import { WebPageTab } from "./web-page-tab.tsx"
 import { type VaultFileReader } from "./vault-files.ts"
-import { editableText, textWrites } from "./vault-text.ts"
+import { editableText, readVaultText, textWrites } from "./vault-text.ts"
 import { vaultWrites } from "./vault-writes.ts"
 import { PhoneBar, TabSheet } from "./phone-bar.tsx"
 import type { OpenEditor } from "./use-autosave.ts"
@@ -457,9 +458,10 @@ export function App({
   appWindow,
 }: AppProps) {
   const [writes] = useState(vaultWrites)
+  const [missed] = useState(missedChanges)
   const client = useMemo(
-    () => vaultClient && writes.through(vaultClient),
-    [writes, vaultClient],
+    () => vaultClient && writes.through(missed.through(vaultClient)),
+    [writes, missed, vaultClient],
   )
   // The vault for the pages of plugins.
   const [frameWrites] = useState(textWrites)
@@ -582,6 +584,8 @@ export function App({
   const [openVaultRef, setOpenVaultRef] = useState<VaultRef>()
   const [vaultOpening, setVaultOpening] = useState(false)
   const vaultOpeningRef = useRef(false)
+  // The server the vault is on cannot be reached now.
+  const [disconnected, setDisconnected] = useState(false)
   // Kept here, not in the file tree: restoring a layout mounts the tree anew,
   // and the offer must be known before the vault shows, not asked for again
   // once it is in use.
@@ -1313,9 +1317,17 @@ export function App({
   // The watcher's sweep (issue #60): an open note that changed outside
   // Rocky takes the new text; a note that was deleted closes, as trashed
   // ones do. The tree refreshes itself in `VaultSidebar`.
+  const watching = openVaultRef !== undefined || vaultOpening
+  const catchUpRef = useRef<() => Promise<void>>(async () => {})
   useEffect(() => {
-    if (!client?.watchVault) return
+    // From before the vault is read, so that no change after that is missed.
+    if (!client?.watchVault || !watching) return
     return client.watchVault((delta) => {
+      // What comes while the tabs are read again is read along with them.
+      if (delta.changed.includes("") || missed.any()) {
+        void catchUpRef.current()
+        return
+      }
       setContentRevision((revision) => revision + 1)
       // A dependency need not be open itself: invalidate it and recompile every
       // open note that uses it. This includes images and other non-note files.
@@ -1353,7 +1365,37 @@ export function App({
         setTrail((current) => withoutTrashed(current, path))
       }
     })
-  }, [client, dispatch, refreshDependents, rereadNote, syncPdfText])
+  }, [
+    client,
+    watching,
+    missed,
+    dispatch,
+    refreshDependents,
+    rereadNote,
+    syncPdfText,
+  ])
+
+  // A server that goes away: what a tab saves then could undo what changed
+  // meanwhile, so nothing is saved until `catchUp`.
+  const connected = useRef(true)
+  useEffect(() => {
+    if (!client?.watchConnection || !watching) return
+    let was = false
+    const stop = client.watchConnection((now) => {
+      connected.current = now
+      // One that was never there, as behind a proxy that lets no such
+      // connection through, must not keep anything from being saved.
+      if (was && !now) missed.away()
+      was ||= now
+      setDisconnected(!now)
+    })
+    return () => {
+      stop()
+      connected.current = true
+      missed.caughtUp()
+      setDisconnected(false)
+    }
+  }, [client, watching, missed])
 
   /**
    * The editor of the note shown in the focused panel. Every panel's editor
@@ -1489,12 +1531,13 @@ export function App({
   }
 
   /**
-   * The editors and pages that renaming, moving or deleting `path` may change
-   * something for: those with a file there, and every open note, since the links
+   * The editors and pages that renaming, moving or deleting `path` ("" for the
+   * whole vault) may change something for: those with a file there, and every open note, since the links
    * in it may be updated. No other file of the vault is touched.
    */
   function affectedBy(path: string) {
-    const there = (at: string) => mapRenamedPath(at, path, path) !== null
+    const there = (at: string) =>
+      path === "" || mapRenamedPath(at, path, path) !== null
     const editors = [...shownTabs().values()].flatMap(({ tab, editor }) => {
       if (!editor) return []
       const { content } = tab
@@ -1579,7 +1622,12 @@ export function App({
         .filter((path) => shown.has(path))
         .map(async (path) => {
           try {
-            texts.set(path, await client.readNote(path))
+            texts.set(
+              path,
+              /\.(typ|md)$/.test(path)
+                ? await client.readNote(path)
+                : await readVaultText(client, path),
+            )
           } catch (cause) {
             setNotice(`${path} could not be read again: ${String(cause)}`)
           }
@@ -1589,8 +1637,9 @@ export function App({
     for (const tab of tabs) {
       tab.moveTo(now(tab.path()))
       const text = texts.get(tab.path())
-      if (text !== undefined && "takeRewrite" in tab)
-        tab.takeRewrite(text, changeOf(tab.path()))
+      if (text === undefined || !("takeRewrite" in tab)) continue
+      if (missed.ownSave(tab.path(), text)) tab.saveLanded(text)
+      else tab.takeRewrite(text, changeOf(tab.path()))
     }
     moveOpenings(openings.current, now, texts)
     // What opens a tab anew reads its file: the edits go there before that.
@@ -1608,10 +1657,110 @@ export function App({
         })),
       )
       for (const [path, text] of texts)
-        dispatch({ type: "noteRewritten", path, text, of: changeOf(path) })
+        dispatch(
+          missed.ownSave(path, text)
+            ? { type: "noteSaveLanded", path, text }
+            : { type: "noteRewritten", path, text, of: changeOf(path) },
+        )
     })
     if (rewritten.size > 0) setContentRevision((revision) => revision + 1)
   }
+
+  /**
+   * Reads all that shows again, after a time in which changes were missed. The
+   * edits not saved yet are merged into what their files hold now. One whose
+   * file is gone closes, unless it has such edits.
+   */
+  async function readAgain() {
+    if (!client) return
+    const visited = trail.notes.map(({ path }) => path)
+    const gone: string[] = []
+    const others = new Set<string>()
+    await whileMoving("", async () => {
+      const { notes, files } = vaultPaths(await client.tree())
+      const there = (path: string) => notes.has(path) || files.has(path)
+      const editors = openEditors()
+      const pages = [...openFrames.current.values()]
+      const unsaved = new Set(
+        [...editors, ...pages]
+          .filter((tab) => tab.unsaved())
+          .map((tab) => tab.path()),
+      )
+      const texts = new Set([...openings.current].map(({ path }) => path))
+      for (const { tabs } of layoutPanels(layoutRef.current))
+        for (const { id, content } of tabs) {
+          if (id === SAMPLE_TAB_ID) continue
+          if (content.type === "note") {
+            texts.add(content.note.path)
+            if (content.unsaved) unsaved.add(content.note.path)
+          } else if (content.type === "plugin-file" && !content.file.outside)
+            others.add(content.file.path)
+        }
+      for (const editor of editors)
+        if (others.delete(editor.path())) texts.add(editor.path())
+      for (const path of [...texts, ...others, ...visited])
+        if (!there(path) && !unsaved.has(path)) gone.push(path)
+      for (const path of texts)
+        if (there(path)) moving.current?.rewritten.set(path, "edits")
+    })
+    // Pictures and pages read their files themselves.
+    flushSync(() => {
+      for (const path of others) dispatch({ type: "reloadPluginFile", path })
+      for (const path of gone) {
+        dispatch({ type: "closePath", path })
+        setTrail((current) => withoutTrashed(current, path))
+      }
+      setContentRevision((revision) => revision + 1)
+    })
+    // A page that has now read its file again saves no older copy over it.
+    await Promise.all(
+      [...openFrames.current.values()].map(async (page) => {
+        await page.hold()
+        page.release()
+      }),
+    )
+    syncPdfText(settingsRef.current)
+    await engine?.invalidate(["/"])
+    for (const view of views.current.values())
+      view.dispatch({ effects: recompileEffect.of(null) })
+  }
+
+  /** Reads what was missed, and then saves the edits that had to wait. */
+  const catchingUp = useRef<{ again: boolean }>(undefined)
+  async function catchUp() {
+    if (catchingUp.current) {
+      catchingUp.current.again = true
+      return
+    }
+    const run = { again: true }
+    catchingUp.current = run
+    let failure: unknown
+    while (run.again) {
+      run.again = false
+      failure = undefined
+      try {
+        await readAgain()
+      } catch (cause) {
+        failure = cause
+      }
+    }
+    catchingUp.current = undefined
+    // Lost again: it is all read once more when the server is back.
+    if (!connected.current) return
+    if (failure !== undefined) {
+      setNotice(`The vault could not be read again: ${messageOf(failure)}`)
+      return
+    }
+    missed.caughtUp()
+    for (const editor of openEditors())
+      if (editor.unsaved()) void editor.flush()
+    // A page tells of its own failures.
+    for (const page of openFrames.current.values())
+      if (page.unsaved()) page.flush().catch(() => {})
+  }
+  useEffect(() => {
+    catchUpRef.current = catchUp
+  })
 
   /** The editors on screen in the tabs `tabIds`. */
   function editorsOf(tabIds: readonly string[]): OpenEditor[] {
@@ -3103,6 +3252,7 @@ export function App({
             )
       }
       movesWindow={controlsInRow}
+      disconnected={disconnected}
       theme={theme}
       onToggleTheme={toggleTheme}
       {...(openVaultRef && {

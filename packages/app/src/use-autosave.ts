@@ -66,6 +66,11 @@ export type OpenEditor = {
    * takes the change `of` its links or text, and keeps its unsaved edits, its cursor and what can be undone.
    */
   takeRewrite(text: string, of: ChangeOf): void
+  /**
+   * The file holds `text`: a save that seemed to fail did write it. Only what
+   * was edited since is still to be saved.
+   */
+  saveLanded(text: string): void
 }
 
 export type AutosaveOptions = {
@@ -247,6 +252,14 @@ export function useAutosave({
     [opened],
   )
 
+  const saveLanded = useCallback(
+    (text: string) => {
+      if (pending.current === text) opened(text)
+      else file.current = text
+    },
+    [opened],
+  )
+
   const hold = useCallback(async () => {
     let end: () => void = nothing
     const done = new Promise<void>((resolve) => {
@@ -308,6 +321,7 @@ export function useAutosave({
     hold,
     release,
     moveTo,
+    saveLanded,
     fileText,
     saveError,
     unsaved,
@@ -322,8 +336,17 @@ export function useOpenEditor(
   save: Autosave,
   takeRewrite: OpenEditor["takeRewrite"],
 ) {
-  const { path, flush, saveError, unsaved, settled, hold, release, moveTo } =
-    save
+  const {
+    path,
+    flush,
+    saveError,
+    unsaved,
+    settled,
+    hold,
+    release,
+    moveTo,
+    saveLanded,
+  } = save
   useEffect(() => {
     if (!saveRef) return
     const editor: OpenEditor = {
@@ -336,6 +359,7 @@ export function useOpenEditor(
       hold,
       release,
       moveTo,
+      saveLanded,
       takeRewrite,
     }
     saveRef.current = editor
@@ -353,6 +377,7 @@ export function useOpenEditor(
     hold,
     release,
     moveTo,
+    saveLanded,
     takeRewrite,
   ])
 }
