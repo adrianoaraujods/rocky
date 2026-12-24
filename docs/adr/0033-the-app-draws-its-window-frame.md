@@ -23,4 +23,5 @@ The choice belongs to the device, not to a vault: it is in `window.json` in the 
 
 - The shells' contract grows by `WindowHost` (`@rocky/client/window`). Without one (the web, Android) there are no controls and no setting.
 - `packages/app` marks what moves the window with `data-tauri-drag-region`, an attribute that only Tauri's own script reads. Resizing from the edges is Tauri's too: its outer 5px belong to the window, not to what is drawn there.
-- Closing or restarting with Rocky's own buttons first saves pending edits. The desktop's close button does not wait for them, as before.
+- Closing the window keeps to the rule for closing a tab, whether Rocky's own button, the desktop's or a shortcut asks for it: pending edits are saved first. When some cannot be, or are not after 3 seconds, Rocky names them and asks whether to close anyway. So does restarting. Quitting in a way that closes no window (the macOS menu, the end of the session) does not ask.
+- In a browser, the page has the browser ask before it is left with unsaved edits. When the page is hidden, as when a phone's app goes to the background, pending edits are saved at once.

@@ -432,6 +432,11 @@ test("the browser asks before it leaves a cell being typed in", async ({
   await file(page, "Data.csv").click()
   await pressCell(page, 0, 0)
   await page.keyboard.type("typed")
+  // The sheet has drawn the text, and what it told the app has arrived.
+  await frame(page)
+    .locator("body")
+    .evaluate(() => new Promise((done) => requestAnimationFrame(done)))
+  await page.evaluate(() => new Promise((done) => setTimeout(done)))
   const asked = page.waitForEvent("dialog")
   await page.close({ runBeforeUnload: true })
   const dialog = await asked
