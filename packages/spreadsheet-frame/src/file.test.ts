@@ -149,6 +149,17 @@ describe("saving an .xlsx", () => {
     expect(sheet.getCell("A2").result).toBe(0)
   })
 
+  it("keeps an empty text that has a link as empty text", async () => {
+    const sheet = await resaveXlsx((source) => {
+      source.getCell("A1").value = {
+        text: "x",
+        hyperlink: "https://example.com",
+      }
+      Object.assign(source.getCell("A1").model, { text: "" })
+    })
+    expect(sheet.getCell("A1").value ?? "").toBe("")
+  })
+
   it("keeps the text of rich text", async () => {
     const sheet = await resaveXlsx((source) => {
       source.getCell("A1").value = {

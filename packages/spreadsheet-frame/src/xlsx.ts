@@ -137,8 +137,8 @@ function readSheet(source: ExcelJS.Worksheet): Sheet {
         ...(value === undefined ? {} : { v: value }),
         ...(formula ? { f: `=${formula}` } : {}),
         ...(style ? { s: style } : {}),
-        // ExcelJS writes the text of a link only as text.
-        ...(link && typeof value === "string" ? { link } : {}),
+        // ExcelJS writes a link only on text, and never on an empty one.
+        ...(link && value && typeof value === "string" ? { link } : {}),
       }
       ;(cells[rowNumber - 1] ??= {})[columnNumber - 1] = entry
     })
@@ -182,7 +182,7 @@ function writeSheet(target: ExcelJS.Worksheet, sheet: Sheet): void {
         Number(columnKey) + 1,
       )
       if (cell.f) excelCell.value = formulaValue(cell)
-      else if (cell.link !== undefined && typeof cell.v === "string")
+      else if (cell.link && cell.v && typeof cell.v === "string")
         excelCell.value = { text: cell.v, hyperlink: cell.link }
       else if (cell.v !== undefined)
         excelCell.value = cell.v as ExcelJS.CellValue

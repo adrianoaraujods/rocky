@@ -66,7 +66,7 @@ function cellToUniver(cell: Cell): ICellData {
   if (source !== undefined || link !== undefined)
     data.custom = {
       ...(source === undefined ? {} : { source }),
-      ...(link === undefined ? {} : { link }),
+      ...(link === undefined ? {} : { link, linkText: cell.v }),
     }
   return data
 }
@@ -238,6 +238,28 @@ function formulasOf(
   }
 }
 
+/** Whether `text` is the address `link` itself, as written for people. */
+function isAddress(text: unknown, link: string): boolean {
+  const bare = (address: string) =>
+    address.replace(/^(https?:\/\/|mailto:)/i, "").replace(/\/$/, "")
+  return typeof text === "string" && bare(text) === bare(link)
+}
+
+/**
+ * Where a cell of text links to. Another text keeps the link, but an address
+ * typed over the one linked to would still lead to the old one.
+ */
+function linkOf(
+  { custom }: ICellData,
+  value: CellValue | undefined,
+): string | undefined {
+  const link: unknown = custom?.link
+  if (typeof link !== "string" || typeof value !== "string") return undefined
+  const isKept =
+    value === custom?.linkText || !isAddress(custom?.linkText, link)
+  return isKept ? link : undefined
+}
+
 function cellFromUniver(
   cell: ICellData,
   formula: string | undefined,
@@ -250,11 +272,7 @@ function cellFromUniver(
     typeof written === "string" && !formula && isSourceOf(written, value)
       ? written
       : undefined
-  const target: unknown = cell.custom?.link
-  const link =
-    typeof target === "string" && typeof value === "string" && !formula
-      ? target
-      : undefined
+  const link = formula ? undefined : linkOf(cell, value)
   if (value === undefined && !formula && !style && source === undefined)
     return undefined
   return {

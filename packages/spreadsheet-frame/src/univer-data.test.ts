@@ -171,4 +171,24 @@ describe("Univer snapshots", () => {
     })
     expect(fromUniver(data)).toEqual(errors)
   })
+
+  it("keeps the link of a cell whose text is edited, unless the text was the address", () => {
+    const link = "https://example.com/"
+    const cells = {
+      0: { 0: { v: "Site", link }, 1: { v: "https://example.com", link } },
+    }
+    const linked = {
+      sheets: [{ name: "S", cells, columnWidths: {}, merges: [] }],
+    }
+    const data = toUniver(linked, "S")
+    expect(fromUniver(data)).toEqual(linked)
+    const row = data.sheets["sheet-1"]?.cellData?.[0]
+    if (!row?.[0] || !row[1]) throw new Error("no cells")
+    row[0].v = "Our site"
+    row[1].v = "https://example.org"
+    expect(fromUniver(data).sheets[0]?.cells[0]).toEqual({
+      0: { v: "Our site", link },
+      1: { v: "https://example.org" },
+    })
+  })
 })
