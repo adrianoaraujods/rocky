@@ -48,6 +48,20 @@ describe("a workbook from CSV rows", () => {
     })
   })
 
+  it("reads TRUE and FALSE as booleans, in any case, and errors as errors", () => {
+    const [sheet] = workbookFromRows(
+      rowsOf([["TRUE", "false", '"TRUE"', "TRUE!", "#N/A", "#hash"]]),
+    ).sheets
+    expect(sheet?.cells[0]).toEqual({
+      0: { v: true },
+      1: { v: false, source: "false" },
+      2: { v: true, source: '"TRUE"' },
+      3: { v: "TRUE!" },
+      4: { v: { error: "#N/A" } },
+      5: { v: "#hash" },
+    })
+  })
+
   it("leaves empty fields out, and measures what is used", () => {
     const [sheet] = workbookFromRows(rowsOf([["a", "", "c"], []])).sheets
     expect(sheet?.cells[0]).toEqual({ 0: { v: "a" }, 2: { v: "c" } })
@@ -75,7 +89,7 @@ describe("CSV rows from a workbook", () => {
           name: "A",
           cells: {
             0: { 0: { v: "x" }, 2: { v: true } },
-            2: { 1: { v: 6, f: "=A1*2" } },
+            2: { 1: { v: 6, f: "=A1*2" }, 2: { v: { error: "#N/A" } } },
           },
           columnWidths: {},
           merges: [],
@@ -91,7 +105,7 @@ describe("CSV rows from a workbook", () => {
     expect(rows.map((row) => row.fields)).toEqual([
       ["x", "", "TRUE"],
       ["", "", ""],
-      ["", "6", ""],
+      ["", "6", "#N/A"],
     ])
   })
 })
