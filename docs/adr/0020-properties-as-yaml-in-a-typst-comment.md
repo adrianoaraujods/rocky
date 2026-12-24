@@ -2,6 +2,8 @@
 status: accepted
 ---
 
+> [ADR-0037](0037-wikilinks-in-typst-note-properties.md) lets property values hold wikilinks, for now.
+
 # Properties are YAML inside a leading Typst comment
 
 A note's properties are a YAML header at the very top of the `.typ` file, wrapped in a Typst block comment:

@@ -1,0 +1,28 @@
+---
+status: accepted
+---
+
+# Drawings are notes, kept in `.excalidraw` files with their properties inside
+
+Rocky makes and edits drawings in one format, `.excalidraw`. The user wants drawings to have properties and links like any note, and does not want two formats for one thing.
+
+## Decision
+
+- **`.excalidraw` is a note document type** (ADR-0027). A drawing has a note name in the shared name space, tags, aliases, parents and backlinks, and its links follow a rename.
+- **Its properties are a `properties` entry at the top of the file's JSON**, with the same keys and meaning as ADR-0020. The Properties item of Excalidraw's own menu opens them.
+- **One link for each element**, kept in Excalidraw's own `link` field. A text element is linked as a whole: Excalidraw can't style part of a text, and its field opens in other apps too.
+- **A formula is a picture that carries its source**, so other apps show it and Rocky can edit it. The source is LaTeX, as in Markdown notes, and its language is recorded with it: the user wants Typst in drawings and Markdown notes later, in a spec of its own.
+- **Obsidian's Markdown drawings stay view-only** (ADR-0036). A command converts one to `.excalidraw`: properties carried over, formulas still editable, links to it updated, the original in the trash. Rocky never writes that format.
+- **Rocky keeps its own code on the official Excalidraw package.** Pieces of Obsidian's Excalidraw plugin may be reused with credit, as its licence file is AGPL like Rocky's.
+
+## Considered Options
+
+- **Obsidian's `.md` format:** properties come free, but the note repeats each text, link and image of the drawing for Obsidian's index, which every save would have to keep right, and it is pages of base64 as a Markdown note.
+- **Properties in a file beside the drawing:** safe from other apps, but the two get separated when moved or copied outside Rocky.
+- **Port the Obsidian plugin:** its view alone is about 8,300 lines tied to Obsidian's API.
+
+## Consequences
+
+- Excalidraw's format has no place for `properties`, so an app that saves the file is expected to drop it. The drawing is kept. The user accepted this.
+- Rocky must put `properties` back on every save: Excalidraw's own serializer leaves it out.
+- `Plan.excalidraw` and `Plan.md` now have the same note name, so existing vaults may get new ambiguity warnings.

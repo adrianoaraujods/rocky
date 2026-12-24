@@ -2,6 +2,8 @@
 status: accepted
 ---
 
+> [ADR-0038](0038-drawings-are-notes-in-excalidraw-files.md) adds converting such a note to an `.excalidraw` file, which this ADR had ruled out, and makes `.excalidraw` files notes.
+
 # Drawings that Obsidian keeps in Markdown notes are shown, not edited
 
 Obsidian's Excalidraw plugin saves a drawing as a Markdown note: `excalidraw-plugin` in its frontmatter, the elements' text and links, and the drawing itself, compressed, in a code block. As a Markdown note it is pages of base64. Rocky's drawing plugin opens `.excalidraw` files, which hold the same scene.

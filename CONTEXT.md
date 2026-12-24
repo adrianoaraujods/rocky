@@ -22,6 +22,10 @@ _Avoid_: Title (a title is display text), slug
 The one physical location of a note's file inside the vault. Every note has exactly one home (the vault root is a legal one); clone positions are extra. Moving the file re-homes the note; deleting the home deletes the file.
 _Avoid_: Canonical position, original location, first clone
 
+**Drawing**:
+An Excalidraw drawing, kept as an `.excalidraw` file. It is a note: it has a note name, properties and links. A Markdown note that Obsidian's Excalidraw plugin wrote is an Obsidian drawing, which Rocky shows and can convert to a drawing, but never writes ([ADR-0038](docs/adr/0038-drawings-are-notes-in-excalidraw-files.md)).
+_Avoid_: Sketch, canvas, whiteboard
+
 **Clone**:
 A note that appears in more than one place in the tree: its home plus zero or more clone positions. A clone is not a copy: one identity, one file. Clone positions exist only in the tree overlay; a note declares them in its `parents` property, whose entries follow a rename or move as links do. Any note can be a parent, not only folders and folder notes. A folder and its folder note are one parent, whichever of the two an entry names.
 _Avoid_: Symlink, copy, duplicate
@@ -53,6 +57,10 @@ _Avoid_: Frame on its own (a frame is the rendered output of a note block), widg
 **Tab**:
 One open item in a panel: a file (in the vault), a web page, a terminal or a tool. A tab never holds an app screen; settings and the Trash are dialogs.
 _Avoid_: Document
+
+**Temporary tab**:
+A tab whose file has not been edited since it opened: the next file opened in its panel takes its place. Its title is in italics. Editing the file or double-clicking the tab keeps it, for good. Only tabs of files can be temporary.
+_Avoid_: Preview tab (a preview is a rendered note), unpinned tab
 
 **Web page**:
 A page from the web open in a tab, reached from an `https://` link or a `.url` file in the vault. Always written in full, because a page alone is a Typst or PDF page.
@@ -146,27 +154,31 @@ A plain string listed in a note's `tags` property.
 _Avoid_: Category, label
 
 **Link target**:
-Where a link points: any link destination without a URL scheme (ADR-0030). Four forms: a note name, found anywhere in the vault, with or without its extension (`Ideas`, `My Note`), where a name wins over an alias and case only tells two names apart; a shortest unique path when the name alone is ambiguous (`Work/Ideas`); a vault-root path with a leading slash (`/Work/Ideas.typ`); or a path relative to the linking note, starting with `./` or `../` (`../Work/Ideas.typ`). A heading may follow after `#`. In Typst notes it matches a heading's label first (`#intro`), then its text (`#Introduction`); in Markdown notes a `{#id}` first, then the text, then the text without case and punctuation, as in Obsidian, then the GitHub slug. Which form new links get is a workspace setting, defaulting to the shortest form, as in Obsidian.
+Where a link points: any link destination without a URL scheme (ADR-0030). Four forms: a note name, found anywhere in the vault, with or without its extension (`Ideas`, `My Note`), where a name wins over an alias and case only tells two names apart; a shortest unique path when the name alone is ambiguous (`Work/Ideas`); a vault-root path with a leading slash (`/Work/Ideas.typ`); or a path relative to the linking note, starting with `./` or `../` (`../Work/Ideas.typ`). A heading may follow after `#`. In Typst notes it matches a heading's label first (`#intro`), then its text (`#Introduction`); in Markdown notes a `{#id}` first, then the text, then the text without case and punctuation, as in Obsidian, then the GitHub slug. Which form new links get is a workspace setting, defaulting to the shortest form, as in Obsidian. In a spreadsheet, what follows `#` is a sheet range instead.
+
+**Sheet range**:
+The part of a spreadsheet that a link target names after `#`, written as in Excel: a sheet and its cells (`Costs.xlsx#Budget!A1:C3`), a whole sheet (`#Budget`), or cells of the first sheet (`#A1:C3`). Without one, the target is the first sheet.
+_Avoid_: Selection, area, table
 
 **Note link**:
 A link to a note. In a Typst note it is a real Typst link, `#link("Ideas")`, so it survives export and plain Typst compiles. In a Markdown note it is a Markdown link (`[text](Ideas.md)`) or a wikilink (`[[Ideas]]`). A link whose target matches more than one note is shown as ambiguous, never resolved silently.
 _Avoid_: `rocky:` link (the scheme was dropped)
 
 **Wikilink**:
-`[[Ideas]]`, Obsidian's link syntax. Stored as a note link in Markdown notes; in Typst notes only a typing shortcut that opens the link picker, never stored.
+`[[Ideas]]`, Obsidian's link syntax. Stored as a note link in Markdown notes; in the body of a Typst note only a typing shortcut that opens the link picker, never stored. The properties of any note can hold it, Typst notes too; that is provisional ([ADR-0037](docs/adr/0037-wikilinks-in-typst-note-properties.md)).
 
 **Path link**:
 A link to any file in the vault that is not a note (a PDF, an image), using the path forms of a link target.
 
 **Embed**:
-Another note or file shown inside a note: in a Typst note, Typst's own `#include` or `#image` with a vault-root or relative path; in a Markdown note, `![[…]]`. Embeds across the two formats come later.
+Another note or file shown inside a note: in a Typst note, Typst's own `#include` or `#image` with a vault-root or relative path; in a Markdown note, `![[…]]`. An embedded spreadsheet or drawing is only looked at there. Embeds across the two formats come later.
 _Avoid_: Transclusion
 
 **Trash**:
 Where deleted files go: the operating system's trash where one exists, otherwise `.rocky/trash/` in the vault. Rocky never destroys files.
 
 **Folder note**:
-A note that belongs to a folder and shares its name, stored inside it: `Projects/Projects.typ`. Opening the folder in the tree opens this note.
+A note that belongs to a folder and shares its name, stored inside it: `Projects/Projects.typ`. In the tree, the folder's name is underlined and opens this note; the rest of its row opens and closes the folder.
 _Avoid_: Index note, main file
 
 ## Architecture
