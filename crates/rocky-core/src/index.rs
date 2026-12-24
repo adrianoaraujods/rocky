@@ -35,6 +35,9 @@ pub(crate) struct NoteIndex {
     pub dependencies: Vec<VaultPath>,
     /// Its links into the vault, in source order.
     pub links: Vec<Link>,
+    /// The files a Typst note names by path, as written: those in
+    /// `dependencies` and the data it reads. They follow a rename or move.
+    pub paths: Vec<Link>,
     /// The note's whole text, for full-text search. `None` for a note that
     /// did not fit in the index's text budget: a search reads it instead.
     pub text: Option<Box<str>>,
@@ -52,12 +55,13 @@ impl NoteIndex {
         let header = NoteHeader::parse_as(text, format);
         let properties = header.properties();
         let owned = |texts: Vec<&str>| texts.into_iter().map(str::to_owned).collect();
-        let (headings, links, dependencies) = if markdown {
+        let (headings, links, paths, dependencies) = if markdown {
             // Markdown has no imports: its notes never have dependencies
             // (ADR-0031).
             (
                 extract_markdown_headings(text),
                 extract_markdown_links(text),
+                Vec::new(),
                 Vec::new(),
             )
         } else {
@@ -69,7 +73,7 @@ impl NoteIndex {
                 .collect();
             dependencies.sort();
             dependencies.dedup();
-            (read.headings, read.links, dependencies)
+            (read.headings, read.links, read.paths, dependencies)
         };
         Self {
             title: properties.title().map(str::to_owned),
@@ -80,14 +84,15 @@ impl NoteIndex {
             headings,
             dependencies,
             links,
+            paths,
             text: Some(text.into()),
         }
     }
 
-    /// Everything in it that follows a rename or move: its links and its
-    /// `parents`.
+    /// Everything in it that follows a rename or move: its links, the
+    /// files it names by path and its `parents`.
     pub fn targets(&self) -> impl Iterator<Item = &Link> {
-        self.links.iter().chain(&self.parents)
+        self.links.iter().chain(&self.paths).chain(&self.parents)
     }
 
     /// The bytes of text it holds.
