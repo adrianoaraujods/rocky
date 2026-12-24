@@ -137,6 +137,7 @@ function memoryVault(files: Record<string, string>) {
     openVault: async () => {},
     tree: async () => tree(),
     readNote: async (path) => {
+      await before.readNote?.()
       if (!(path in files)) throw new Error(`${path} is not there`)
       return files[path]
     },
@@ -1076,6 +1077,40 @@ describe("an edit that cannot be saved", () => {
     await waitFor(() => expect(vault.files["Plan.typ"]).toBe("text\ntyped"))
   })
 
+  it("is not lost to a save that hangs", async () => {
+    const vault = memoryVault({ "Plan.md": "text\n" })
+    const user = await start(vault)
+    await openFromTree(user, "Plan")
+    const view = await editorWith("text")
+    vault.before.writeFile = () => new Promise(() => {})
+    act(() => typeAtEnd(view, "typed"))
+    await user.click(screen.getByRole("button", { name: /^Close Plan/ }))
+    expect(
+      await screen.findByText(/^Plan.* is still being saved/, undefined, {
+        timeout: 5000,
+      }),
+    ).toBeTruthy()
+    expect(view.dom.isConnected).toBe(true)
+  })
+
+  it("is kept when typed while the next note is being read", async () => {
+    const vault = memoryVault({
+      "Plan.md": "text\n",
+      "Other.typ": "= Other\n",
+    })
+    const user = await start(vault)
+    await openFromTree(user, "Other")
+    await openFromTree(user, "Plan")
+    const view = await editorWith("text")
+    vault.before.readNote = () => {
+      vault.failing.add("Plan.md")
+      act(() => typeAtEnd(view, "typed"))
+    }
+    await user.click(screen.getByRole("tab", { name: "Other" }))
+    expect(await refused()).toBeTruthy()
+    expect(view.dom.isConnected).toBe(true)
+  })
+
   it("in a Markdown note keeps it in its panel", async () => {
     const vault = memoryVault({
       "Plan.md": "text\n",
@@ -1093,6 +1128,10 @@ describe("an edit that cannot be saved", () => {
     })
     expect(await screen.findByText(/Plan.* could not be saved/)).toBeTruthy()
     expect(view.dom.isConnected).toBe(true)
+    // The keyboard stays in the text, too.
+    act(() => view.focus())
+    await user.click(view.contentDOM)
+    expect(view.dom.contains(document.activeElement)).toBe(true)
   })
 
   it("leaves the other panels free", async () => {
