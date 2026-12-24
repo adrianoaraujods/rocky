@@ -57,13 +57,17 @@ mod native {
     }
 
     fn make(root: &Path, notes: usize, image: &[u8]) {
+        fs::write(root.join("lib.typ"), "#let helper(body) = body\n").expect("write a note");
         for note in 0..notes {
             let mut text =
                 format!("/*---\ntitle: Title of {note}\naliases: [alias-{note}]\ntags: [bench]\n");
             if note % 50 == 7 {
                 let _ = writeln!(text, "parents: [Note {}]", note / 2);
             }
-            text.push_str("---*/\n");
+            text.push_str("---*/\n#import \"../../lib.typ\": helper\n");
+            if note % 2 == 0 {
+                let _ = writeln!(text, "#image(\"Note {note}.typ.png\")\n");
+            }
             for section in 0..5 {
                 let _ = writeln!(text, "= Section {section} <s{section}>\n");
                 for _ in 0..4 {
@@ -141,5 +145,23 @@ mod native {
             block_on(vault.create_child_note(&middle, "Child")).unwrap()
         });
         println!("    which moves {} links", child.rewrites.len());
+
+        let area = VaultPath::new("Area 0").unwrap();
+        let into = VaultPath::new("Area 1").unwrap();
+        let lib = VaultPath::new("lib.typ").unwrap();
+        let moved = time("move preview, a shared module", 1, || {
+            block_on(vault.move_rewrites(&lib, &into)).unwrap()
+        });
+        println!("    which moves {} links", moved.len());
+        let moved = time("move preview, 1,000 notes", 1, || {
+            block_on(vault.move_rewrites(&area, &into)).unwrap()
+        });
+        println!("    which moves {} links", moved.len());
+        time("move 1,000 notes", 1, || {
+            block_on(vault.move_to(&area, &into)).unwrap()
+        });
+        time("update those links", 1, || {
+            block_on(vault.apply_link_rewrites(&moved)).unwrap()
+        });
     }
 }
