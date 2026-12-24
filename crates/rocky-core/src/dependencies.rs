@@ -5,13 +5,30 @@
 //! links. The vault is the Typst project root: an import starting with `/` is
 //! vault-root, anything else is relative to the importing note's folder.
 //! Package imports (`@preview/...`) are not vault files and are skipped.
+//! The functions that read data (`csv("<path>")`) name files the same way:
+//! they are no dependencies, but all these paths follow a rename or move.
 
 use typst_syntax::ast;
 use typst_syntax::{LinkedNode, SyntaxKind};
 
 use crate::VaultPath;
-use crate::links::join_relative;
+use crate::links::{Link, LinkSyntax, inside_quotes, join_relative, relative_target};
 use crate::source::walk;
+
+/// The functions whose first argument names files, besides `#import` and
+/// `#include`.
+const PATH_FUNCTIONS: [&str; 10] = [
+    "image",
+    "read",
+    "csv",
+    "json",
+    "yaml",
+    "toml",
+    "xml",
+    "cbor",
+    "bibliography",
+    "plugin",
+];
 
 /// Every dependency path in a note's `text`, in source order: the string of
 /// each `#import "<path>"`, `#include "<path>"` and `image("<path>")` call,
@@ -19,48 +36,88 @@ use crate::source::walk;
 /// skipped, and so are links in comments and raw text.
 pub fn extract_dependencies(text: &str) -> Vec<String> {
     let mut dependencies = Vec::new();
-    walk(text, |node| dependencies.extend(dependency_at(node)));
+    walk(text, |node| {
+        if let Some(call) = path_call(node).filter(|call| call.is_dependency) {
+            dependencies.extend(call.paths.into_iter().map(|path| path.target));
+        }
+    });
     dependencies
 }
 
-/// The dependency path `node` names, when it is one of those calls.
-pub(crate) fn dependency_at(node: &LinkedNode) -> Option<String> {
-    let found = match node.kind() {
-        SyntaxKind::ModuleImport => node
-            .cast::<ast::ModuleImport>()
-            .and_then(|import| string_source(&import.source())),
-        SyntaxKind::ModuleInclude => node
-            .cast::<ast::ModuleInclude>()
-            .and_then(|include| string_source(&include.source())),
-        SyntaxKind::FuncCall => image_call(node),
-        _ => None,
-    };
-    found.filter(|path| !path.starts_with('@'))
+/// An import, include or call to one of [`PATH_FUNCTIONS`], and the files it
+/// names in string literals. A computed path is not among them.
+pub(crate) struct PathCall {
+    pub paths: Vec<Link>,
+    /// Whether the note depends on the files (ADR-0024): it imports, includes
+    /// or embeds them, rather than reading them as data.
+    pub is_dependency: bool,
 }
 
-/// The string an import or include source points at, when it is a literal
-/// string rather than an expression.
-fn string_source(expr: &ast::Expr) -> Option<String> {
-    match expr {
-        ast::Expr::Str(string) => Some(string.get().as_str().to_owned()),
-        _ => None,
-    }
-}
-
-/// The path a call to `image` embeds, when its first positional argument is
-/// a string literal.
-fn image_call(node: &LinkedNode) -> Option<String> {
-    let call = node.cast::<ast::FuncCall>()?;
-    let ast::Expr::Ident(callee) = call.callee() else {
-        return None;
+/// The call `node` is, when it is one that names files.
+pub(crate) fn path_call(node: &LinkedNode) -> Option<PathCall> {
+    let (source, function) = match node.kind() {
+        SyntaxKind::ModuleImport => (node.cast::<ast::ModuleImport>()?.source(), None),
+        SyntaxKind::ModuleInclude => (node.cast::<ast::ModuleInclude>()?.source(), None),
+        SyntaxKind::FuncCall => {
+            let call = node.cast::<ast::FuncCall>()?;
+            let function = path_function(call.callee())?;
+            let source = call.args().items().find_map(|arg| match arg {
+                ast::Arg::Pos(source) => Some(source),
+                _ => None,
+            })?;
+            (source, Some(function))
+        }
+        _ => return None,
     };
-    if callee.as_str() != "image" {
-        return None;
+    let mut strings = Vec::new();
+    match without_parentheses(source) {
+        ast::Expr::Str(string) => strings.push(string),
+        ast::Expr::Array(sources) if function == Some("bibliography") => {
+            strings.extend(sources.items().filter_map(|item| match item {
+                ast::ArrayItem::Pos(ast::Expr::Str(string)) => Some(string),
+                _ => None,
+            }));
+        }
+        _ => {}
     }
-    call.args().items().find_map(|arg| match arg {
-        ast::Arg::Pos(ast::Expr::Str(path)) => Some(path.get().as_str().to_owned()),
-        _ => None,
+    let paths = strings
+        .into_iter()
+        // A package is not a file in the vault.
+        .filter(|string| function.is_some() || !string.get().starts_with('@'))
+        .filter_map(|string| {
+            Some(Link {
+                target: string.get().to_string(),
+                range: inside_quotes(node, string)?,
+                syntax: LinkSyntax::TypstPath,
+            })
+        })
+        .collect();
+    Some(PathCall {
+        paths,
+        is_dependency: function.is_none_or(|function| function == "image"),
     })
+}
+
+/// Which of [`PATH_FUNCTIONS`] `callee` is, by its name or as `std.image`.
+fn path_function(callee: ast::Expr) -> Option<&'static str> {
+    let name = match callee {
+        ast::Expr::Ident(name) => name,
+        ast::Expr::FieldAccess(access) => match access.target() {
+            ast::Expr::Ident(module) if module.as_str() == "std" => access.field(),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    PATH_FUNCTIONS
+        .into_iter()
+        .find(|function| *function == name.as_str())
+}
+
+fn without_parentheses(mut expr: ast::Expr) -> ast::Expr {
+    while let ast::Expr::Parenthesized(inner) = expr {
+        expr = inner.expr();
+    }
+    expr
 }
 
 /// The vault path a dependency path points at from the note at `from`: a
@@ -71,6 +128,20 @@ pub fn resolve_dependency(from: &VaultPath, path: &str) -> Option<VaultPath> {
     match path.strip_prefix('/') {
         Some(rooted) => VaultPath::new(rooted).ok(),
         None => join_relative(&from.parent().unwrap_or(VaultPath::ROOT), path),
+    }
+}
+
+/// The path that points at `path` from the note at `from`, written as `old`
+/// is: from the vault root, or relative, with or without a `./` in front.
+pub(crate) fn path_like(old: &str, from: &VaultPath, path: &VaultPath) -> String {
+    if old.starts_with('/') {
+        return format!("/{path}");
+    }
+    let target = relative_target(from, path);
+    match target.strip_prefix("./") {
+        // An import that starts with `@` is one of a package.
+        Some(bare) if !old.starts_with("./") && !bare.starts_with('@') => bare.to_owned(),
+        _ => target,
     }
 }
 

@@ -18,7 +18,9 @@ use crate::source::walk;
 /// How a link is written in a note: a Typst `#link("…")` string, a Markdown
 /// link `[text](…)`, a wikilink `[[…]]`, a wikilink in a property of a Markdown
 /// note (ADR-0031), or a plain name or path in any note's `parents` property,
-/// which places the note in the tree (ADR-0025) and is not a backlink.
+/// which places the note in the tree (ADR-0025) and is not a backlink. A path in
+/// a Typst note's `#import`, `#include`, `image("…")` or the like (ADR-0024) is
+/// no link either, but follows a rename or move as they do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LinkSyntax {
     Typst,
@@ -26,6 +28,7 @@ pub enum LinkSyntax {
     Wikilink,
     Property(YamlQuote),
     Parent(YamlQuote),
+    TypstPath,
 }
 
 /// A link into the vault in a note's source.
@@ -75,14 +78,18 @@ pub(crate) fn link_call(node: &LinkedNode) -> Option<Link> {
     if has_url_scheme(&target) {
         return None;
     }
-    // The whole literal inside the quotes: a rename rewrites replace it.
-    let literal = node.find(dest.span())?.range();
-    let range = literal.start + 1..literal.end.saturating_sub(1).max(literal.start + 1);
     Some(Link {
         target: target.to_string(),
-        range,
+        range: inside_quotes(node, dest)?,
         syntax: LinkSyntax::Typst,
     })
+}
+
+/// Where `string`, somewhere in `node`, is in the note: the whole literal
+/// inside the quotes, which a rename replaces.
+pub(crate) fn inside_quotes(node: &LinkedNode, string: ast::Str) -> Option<Range<usize>> {
+    let literal = node.find(string.span())?.range();
+    Some(literal.start + 1..literal.end.saturating_sub(1).max(literal.start + 1))
 }
 
 /// Whether `dest` begins with a URL scheme — a letter, then letters, digits,
@@ -166,6 +173,31 @@ pub(crate) fn join_relative(folder: &VaultPath, path: &str) -> Option<VaultPath>
         }
     }
     VaultPath::new(&segments.join("/")).ok()
+}
+
+/// `path` relative to `from`'s folder, with `./` or `../` segments, as a
+/// link target (`../Work/Ideas.typ`, `./Ideas.typ`).
+pub(crate) fn relative_target(from: &VaultPath, path: &VaultPath) -> String {
+    let parent = from.parent();
+    let here: Vec<&str> = match &parent {
+        Some(folder) => folder.segments().collect(),
+        None => Vec::new(),
+    };
+    let there: Vec<&str> = path.segments().collect();
+    let common = here
+        .iter()
+        .zip(there.iter())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let mut target = String::new();
+    for _ in common..here.len() {
+        target += "../";
+    }
+    if common == here.len() {
+        target += "./";
+    }
+    target += &there[common..].join("/");
+    target
 }
 
 /// Serialized as `@rocky/client`'s `LinkResolution`:
