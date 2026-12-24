@@ -182,12 +182,16 @@ function fakeClient(saved: string | null = null): {
 function fakeEngine(): Engine & {
   compiles: NoteInput[]
   invalidated: string[][]
+  /** The notes the engine says asked for a file. */
+  readers: string[]
 } {
   const compiles: NoteInput[] = []
   const invalidated: string[][] = []
+  const readers: string[] = []
   return {
     compiles,
     invalidated,
+    readers,
     async compile(input) {
       compiles.push(input)
       return { frames: [], defs: null, diagnostics: [] }
@@ -198,6 +202,7 @@ function fakeEngine(): Engine & {
     configure: async () => {},
     async invalidate(paths) {
       invalidated.push(paths)
+      return readers
     },
     dispose() {},
   }
@@ -293,6 +298,36 @@ describe("refreshing dependents after a save", () => {
     expect(engine.invalidated).toEqual([["/logo.png"]])
     expect(dependentReads).toEqual(["logo.png"])
   })
+
+  it("refreshes the open notes when one of them computes the path of a file that changed", async () => {
+    const { client, changed } = fakeClient(threePanels())
+    const engine = fakeEngine()
+    render(
+      <App
+        initialTheme="light"
+        client={client}
+        engine={engine}
+        pickVault={picks()}
+      />,
+    )
+    await click(screen.getByText("Open folder…"))
+    await waitFor(() => {
+      expect(compileCount(engine, "Work.typ")).toBeGreaterThan(0)
+      expect(compileCount(engine, "Ideas.typ")).toBeGreaterThan(0)
+    })
+    const before = engine.compiles.length
+
+    // Work names the picture, so only it is refreshed.
+    engine.readers.push("Work.typ")
+    await changed({ added: [], removed: [], changed: ["logo.png"] })
+    await waitFor(() => expect(engine.compiles.length).toBe(before + 1))
+
+    // Ideas read it too, but the index does not know.
+    engine.readers.push("Ideas.typ")
+    await changed({ added: [], removed: [], changed: ["logo.png"] })
+    await waitFor(() => expect(engine.compiles.length).toBe(before + 4))
+  })
+
   it("renders the open notes once when a great many files change", async () => {
     const { client, dependentReads, changed } = fakeClient()
     const engine = fakeEngine()

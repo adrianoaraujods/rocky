@@ -1,16 +1,11 @@
-import type {
-  Calls,
-  Method,
-  Port,
-  ProvidedFile,
-  Request,
-  Response,
-} from "./protocol.ts"
+import type { Calls, Method, Port, Request, Response } from "./protocol.ts"
+import { isAtOrIn } from "./paths.ts"
 import type {
   CompileResult,
   Engine,
   EngineConfig,
   EngineOptions,
+  FileContents,
   FileRequest,
 } from "./types.ts"
 
@@ -48,6 +43,10 @@ export function createEngine(
   /** How many engines crashed. */
   let crashes = 0
   let port = open()
+  /** The notes that asked for each vault file. */
+  const readers = new Map<string, Set<string>>()
+  /** For each batch of files the host is reading, the paths changed since. */
+  const reading = new Set<Set<string>>()
 
   function open(): Port {
     const opened = connect()
@@ -96,15 +95,46 @@ export function createEngine(
     })
   }
 
-  async function provide(requests: FileRequest[]): Promise<void> {
-    const readFile = options.readFile
-    const files: ProvidedFile[] = await Promise.all(
-      requests.map(async (request) => ({
-        request,
-        bytes: readFile ? await readFile(request) : null,
-      })),
+  /** Remembers that `note` asked for the vault files among `requests`. */
+  function remember(note: string, requests: FileRequest[]): void {
+    for (const request of requests) {
+      const file = vaultPath(request)
+      if (file === undefined) continue
+      const notes = readers.get(file) ?? new Set()
+      readers.set(file, notes.add(note))
+    }
+  }
+
+  async function provide(note: string, requests: FileRequest[]): Promise<void> {
+    const { readFile } = options
+    const files = new Map<FileRequest, FileContents>()
+    const changed = new Set<string>()
+    reading.add(changed)
+    try {
+      // A file that changed while it was read may have been read as it was. The
+      // engine forgot it before it got there, so nothing would replace it.
+      let unread = requests
+      while (unread.length > 0) {
+        changed.clear()
+        await Promise.all(
+          unread.map(async (request) =>
+            files.set(request, readFile ? await readFile(request) : null),
+          ),
+        )
+        unread = unread.filter((request) => {
+          const file = vaultPath(request)
+          return file !== undefined && isAtOrIn(file, changed)
+        })
+      }
+    } finally {
+      reading.delete(changed)
+    }
+    // Again, for those forgotten meanwhile: the engine now has them.
+    remember(note, requests)
+    await call(
+      "provide",
+      [...files].map(([request, bytes]) => ({ request, bytes })),
     )
-    await call("provide", files)
   }
 
   return {
@@ -120,6 +150,7 @@ export function createEngine(
       // compile. Ask the host once per compile call, then give up on it. An
       // engine that replaced a crashed one has no files, so it may ask again.
       const asked = new Set<string>()
+      remember(path, result.requests)
       for (
         let round = 0;
         options.readFile && round < MAX_REQUEST_ROUNDS;
@@ -132,8 +163,9 @@ export function createEngine(
           return true
         })
         if (fresh.length === 0) break
-        await provide(fresh)
+        await provide(path, fresh)
         result = await call("compile", args)
+        remember(path, result.requests)
       }
       const { frames, defs, diagnostics }: CompileResult = result
       return { frames, defs, diagnostics }
@@ -148,7 +180,18 @@ export function createEngine(
       await call("configure", changes)
     },
 
-    invalidate: (paths) => call("invalidate", paths),
+    async invalidate(paths) {
+      const changed = new Set(paths)
+      for (const batch of reading) for (const path of paths) batch.add(path)
+      const notes = new Set<string>()
+      for (const [file, asked] of readers) {
+        if (!isAtOrIn(file, changed)) continue
+        readers.delete(file)
+        for (const note of asked) notes.add(note)
+      }
+      await call("invalidate", paths)
+      return [...notes]
+    },
 
     dispose() {
       if (disposed) return
@@ -159,6 +202,13 @@ export function createEngine(
       close()
     },
   }
+}
+
+/** The path of the vault file `request` is for, if it is for one. */
+function vaultPath(request: FileRequest): string | undefined {
+  return request.kind === "source" || request.kind === "file"
+    ? request.path
+    : undefined
 }
 
 function requestKey(request: FileRequest): string {

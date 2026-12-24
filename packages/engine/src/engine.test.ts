@@ -299,6 +299,13 @@ describe("file requests", () => {
   })
 })
 
+/** A note that computes the paths of the files it reads. */
+const reading = (path: string, ...names: string[]) => ({
+  path,
+  text: names.map((name) => `#csv("/data/" + "${name}").len()`).join("\n"),
+  width: 600,
+})
+
 describe("invalidate", () => {
   const importing = {
     path: "notes/uses-lib.typ",
@@ -343,6 +350,88 @@ describe("invalidate", () => {
     // With the cached copy gone and the host answering null, the compile
     // fails on the missing import rather than rendering stale content.
     expect(result.diagnostics.map((d) => d.severity)).toContain("error")
+  })
+
+  it("answers with the notes that asked for a file", async () => {
+    const files: Record<string, string> = {
+      "/data/a.csv": "a,b\n",
+      "/data/deep/b.csv": "c,d\n",
+    }
+    const rocky = engine({
+      readFile: async (request) =>
+        request.kind === "file" && files[request.path]
+          ? new TextEncoder().encode(files[request.path])
+          : null,
+    })
+    await rocky.compile(reading("one.typ", "a.csv", "missing.csv"))
+    await rocky.compile(reading("two.typ", "deep/b.csv"))
+
+    expect(await rocky.invalidate(["/data/deep"])).toEqual(["two.typ"])
+    expect(await rocky.invalidate(["/data/missing.csv"])).toEqual(["one.typ"])
+    expect(await rocky.invalidate(["/dat", "/data/other.csv"])).toEqual([])
+
+    await rocky.compile(reading("two.typ"))
+    expect(await rocky.invalidate(["/data"])).toEqual(["one.typ"])
+    expect(await rocky.invalidate(["/data"])).toEqual([])
+  })
+
+  it("forgets a note that was open in a folder", async () => {
+    const rocky = engine({ readFile: async () => null })
+    const embeds = { path: "b.typ", text: '#include "in/a.typ"\n', width: 600 }
+    await rocky.compile({ path: "in/a.typ", text: "First", width: 600 })
+    expect((await rocky.compile(embeds)).diagnostics).toEqual([])
+
+    await rocky.invalidate(["/in"])
+    const { diagnostics } = await rocky.compile(embeds)
+    expect(diagnostics.map((d) => d.severity)).toContain("error")
+  })
+
+  it("forgets the files in a folder", async () => {
+    const asked: string[] = []
+    const rocky = engine({
+      readFile: async (request) => {
+        if (request.kind === "source") asked.push(request.path)
+        return new TextEncoder().encode("#let greet(name) = [Hello, #name!]\n")
+      },
+    })
+    await rocky.compile(importing)
+    await rocky.invalidate(["/templates"])
+    await rocky.compile(importing)
+    expect(asked).toEqual(["/templates/lib.typ", "/templates/lib.typ"])
+  })
+
+  it("reads a file again that changed while the host read it, and it alone", async () => {
+    let saved = "First"
+    const asked: string[] = []
+    let whileReading: (() => Promise<unknown>) | undefined
+    const rocky = engine({
+      readFile: async (request) => {
+        if (request.kind === "source") asked.push(request.path)
+        const read = new TextEncoder().encode(saved)
+        const change = whileReading
+        whileReading = undefined
+        await change?.()
+        return read
+      },
+    })
+    const embeds = { path: "b.typ", text: '#include "a.typ"\n', width: 600 }
+    const first = await rocky.compile(embeds)
+    await rocky.invalidate(["/a.typ"])
+
+    whileReading = () => {
+      saved = "Second, longer"
+      return rocky.invalidate(["/a.typ"])
+    }
+    const second = await rocky.compile(embeds)
+    expect(second.diagnostics).toEqual([])
+    expect(second.frames).not.toEqual(first.frames)
+    expect(asked).toEqual(["/a.typ", "/a.typ", "/a.typ"])
+    // The engine has it now and will not ask, but the note did.
+    expect(await rocky.invalidate(["/a.typ"])).toEqual(["b.typ"])
+
+    whileReading = () => rocky.invalidate(["/other.typ"])
+    await rocky.compile(embeds)
+    expect(asked).toHaveLength(4)
   })
 
   // Every save invalidates the saved note, which is usually still open.

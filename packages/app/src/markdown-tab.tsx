@@ -1,7 +1,12 @@
 import { indentUnit } from "@codemirror/language"
 import { Compartment, Prec } from "@codemirror/state"
 import { EditorView } from "@codemirror/view"
-import type { Client, NoteProperties, Property } from "@rocky/client"
+import type {
+  Client,
+  NoteProperties,
+  Property,
+  VaultDelta,
+} from "@rocky/client"
 import type { LinkPickerController } from "@rocky/editor"
 import { obsidianMd, reparse } from "codemirror-obsidian-md/editor"
 import { TableIcon } from "lucide-react"
@@ -38,6 +43,7 @@ import { ToolbarButton } from "./tab-toolbar.tsx"
 import { smallestChange } from "./text-change.ts"
 import type { OpenEditor } from "./use-autosave.ts"
 import { readVaultText } from "./vault-text.ts"
+import type { VaultWrites } from "./vault-writes.ts"
 import { ViewModeSwitch } from "./view-mode-switch.tsx"
 
 /** Markdown notes have the modes their one editor can show. */
@@ -75,6 +81,8 @@ export type MarkdownTabProps = {
   doubleBracket?: boolean
   /** Shows the notes that are drawings, and draws them in other notes. */
   drawings?: Drawings
+  /** What Rocky does to the files of the vault, some of which the note shows. */
+  writes?: Pick<VaultWrites, "subscribe">
   /**
    * Reports the editor's view as it takes focus, and `null` as it goes, or is
    * `covered` by a drawing.
@@ -97,6 +105,7 @@ export function MarkdownTab({
   linkPicker,
   doubleBracket,
   drawings,
+  writes,
   onView,
 }: MarkdownTabProps) {
   const view = useRef<EditorView | null>(null)
@@ -122,11 +131,26 @@ export function MarkdownTab({
   useEffect(() => {
     cellLinks.current = { linkPicker, doubleBracket }
   }, [linkPicker, doubleBracket])
+  // The files the note shows, and what reads them for it.
+  const [filesShown] = useState(() => new Set<string>())
+  const shownFiles = useMemo(
+    () => ({
+      readFile: (path: string) => {
+        filesShown.add(path)
+        return client.readFile(path)
+      },
+      resolveLink: (from: string, target: string) =>
+        client.resolveLink(from, target),
+    }),
+    [client, filesShown],
+  )
+  // Goes up when a picture in the drawing the note is may have changed.
+  const [drawingRevision, setDrawingRevision] = useState(0)
   const buildPreview = useCallback(
     () => [
       markdownPreview(
         {
-          client,
+          client: shownFiles,
           follow: (...args) => actions.current.onFollowLink(...args),
           openWeb: (...args) =>
             actions.current.onOpenWebLink?.(...args) ?? false,
@@ -134,7 +158,7 @@ export function MarkdownTab({
             const shown = actions.current.drawings
             return (
               shown &&
-              drawingFile(text, path, client, document).then(shown.picture)
+              drawingFile(text, path, shownFiles, document).then(shown.picture)
             )
           },
           openTableMenu: setTableMenu,
@@ -149,7 +173,7 @@ export function MarkdownTab({
       ),
       hideFrontmatter,
     ],
-    [client, file.path],
+    [shownFiles, file.path],
   )
 
   const releaseScroll = useRef<(() => void) | undefined>(undefined)
@@ -174,23 +198,34 @@ export function MarkdownTab({
       place && anchor ? holdScrollAnchor(editor, place, anchor) : undefined
   }
 
-  useEffect(
-    () =>
-      client.watchVault?.((delta) => {
+  useEffect(() => {
+    /** Shows the files again, when `isShown` for one that changed. */
+    const follow =
+      (isShown: (path: string) => boolean) =>
+      ({ added, changed, removed }: VaultDelta) => {
+        const others = changed.filter((path) => path !== file.path)
+        // A path may now lead to another file, or to one at last.
+        const moved = added.length > 0 || removed.length > 0
+        if (moved || others.some((path) => filesShown.has(path)))
+          setDrawingRevision((current) => current + 1)
+        if (!moved && !others.some(isShown)) return
         const editor = view.current
         if (!editor || sourceRef.current) return
-        const otherFileChanged = delta.changed.some(
-          (path) => path !== file.path,
-        )
-        if (otherFileChanged || delta.added.length || delta.removed.length) {
-          editor.dispatch({
-            effects: preview.current.reconfigure(buildPreview()),
-          })
-          reparse(editor)
-        }
-      }),
-    [client, file.path, buildPreview],
-  )
+        editor.dispatch({
+          effects: preview.current.reconfigure(buildPreview()),
+        })
+        reparse(editor)
+      }
+    const stops = [
+      client.watchVault?.(follow(() => true)),
+      // Rocky saves as the user types elsewhere, mostly in files that this note
+      // does not show.
+      writes?.subscribe(follow((path) => filesShown.has(path))),
+    ]
+    return () => {
+      for (const stop of stops) stop?.()
+    }
+  }, [client, writes, file.path, filesShown, buildPreview])
 
   // The drawings in the note follow the plugin that shows them.
   const drawn = drawings !== undefined
@@ -348,9 +383,10 @@ export function MarkdownTab({
           covered !== undefined && (
             <DrawingView
               drawings={drawings}
-              client={client}
+              client={shownFiles}
               path={file.path}
               text={covered}
+              revision={drawingRevision}
               onFollowLink={onFollowLink}
               onOpenWebLink={onOpenWebLink}
             />

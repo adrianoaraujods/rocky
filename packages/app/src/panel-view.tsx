@@ -32,6 +32,7 @@ import type { Theme } from "./theme.ts"
 import type { AutosaveOptions, OpenEditor } from "./use-autosave.ts"
 import { VaultNote } from "./vault-note.tsx"
 import { readVaultText } from "./vault-text.ts"
+import type { VaultWrites } from "./vault-writes.ts"
 import { windowDrag } from "./window-frame.tsx"
 
 /** The view a file tab shows: its document type's, as its plugin declared. */
@@ -131,6 +132,8 @@ export type PanelViewProps = {
   styleKey?: string
   /** Shows the Markdown notes that are drawings. */
   drawings?: Drawings
+  /** What Rocky does to the files of the vault. */
+  writes?: VaultWrites
   /** Reports the note's editor view and its path as it opens and closes. */
   onView?: (view: EditorView | null, path: string, covered?: boolean) => void
   /** Called with the note's path and text after a save landed (issue #68). */
@@ -193,6 +196,7 @@ export function PanelView({
   drawings,
   onView,
   onSaved,
+  writes,
   onLeave,
   onFileSaved,
 }: PanelViewProps) {
@@ -329,6 +333,7 @@ export function PanelView({
                 linkPicker={linkPicker}
                 doubleBracket={doubleBracket}
                 drawings={drawings}
+                writes={writes}
                 onView={onView}
                 onSaved={(path, text) => onFileSaved?.(path, text, false)}
               />

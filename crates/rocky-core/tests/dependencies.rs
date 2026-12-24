@@ -68,6 +68,36 @@ async_test! {
         assert!(vault.dependents(&path("Unrelated.typ")).is_empty());
     }
 
+    async fn a_file_a_note_reads_has_dependents_there_or_not() {
+        let vault = vault(&[
+            ("Home.typ", "#import \"lib/table.typ\": table\n"),
+            ("lib/table.typ", "#let table = csv(\"/data/table.csv\")\n"),
+            ("Other.typ", "#json(\"data/other.json\")\n"),
+            ("data/other.json", "{}"),
+        ])
+        .await;
+        assert_eq!(strings(&vault.used_by(&path("data/table.csv"))), ["lib/table.typ"]);
+        assert_eq!(
+            strings(&vault.dependents(&path("data/table.csv"))),
+            ["Home.typ", "lib/table.typ"]
+        );
+        assert_eq!(strings(&vault.dependents(&path("data/other.json"))), ["Other.typ"]);
+    }
+
+    async fn the_dependents_of_a_folder_are_those_of_everything_in_it() {
+        let vault = vault(&[
+            ("Home.typ", "#include \"parts/deep/a.typ\"\n"),
+            ("Other.typ", "#csv(\"parts/missing.csv\")\n"),
+            ("Unrelated.typ", "#csv(\"parts.csv\")\n"),
+            ("parts/deep/a.typ", "= A\n"),
+        ])
+        .await;
+        assert_eq!(
+            strings(&vault.dependents(&path("parts"))),
+            ["Home.typ", "Other.typ"]
+        );
+    }
+
     async fn dependents_terminate_on_cycles_and_never_include_the_path() {
         let vault = vault(&[
             ("A.typ", "#import \"B.typ\"\n"),
