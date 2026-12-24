@@ -22,6 +22,15 @@ function movedWith(path: string): string {
   return isFolderNote ? path.slice(0, path.lastIndexOf("/")) : path
 }
 
+/** The write itself landed, whatever `listener` makes of it. */
+function notify(listener: (delta: VaultDelta) => void, delta: VaultDelta) {
+  try {
+    listener(delta)
+  } catch (cause) {
+    console.warn(`A change to the vault could not be shown: ${String(cause)}`)
+  }
+}
+
 export function vaultWrites(): VaultWrites {
   const listeners = new Set<(delta: VaultDelta) => void>()
   let holds = 0
@@ -30,7 +39,7 @@ export function vaultWrites(): VaultWrites {
   function tell(change: Partial<VaultDelta>) {
     const delta = { added: [], changed: [], removed: [], ...change }
     if (holds > 0) held.push(delta)
-    else for (const listener of listeners) listener(delta)
+    else for (const listener of listeners) notify(listener, delta)
   }
 
   function moved(from: string, to: string) {
@@ -98,6 +107,10 @@ export function vaultWrites(): VaultWrites {
           const to = await client.moveTo(path, folder)
           moved(path, to)
           return to
+        },
+        async removeClone(path, parent) {
+          await client.removeClone(path, parent)
+          tell({ changed: [path] })
         },
         async trash(path) {
           await client.trash(path)

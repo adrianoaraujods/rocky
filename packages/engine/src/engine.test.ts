@@ -400,11 +400,13 @@ describe("invalidate", () => {
     expect(asked).toEqual(["/templates/lib.typ", "/templates/lib.typ"])
   })
 
-  it("does not keep a file that changed while the host read it", async () => {
+  it("reads a file again that changed while the host read it, and it alone", async () => {
     let saved = "First"
+    const asked: string[] = []
     let whileReading: (() => Promise<unknown>) | undefined
     const rocky = engine({
-      readFile: async () => {
+      readFile: async (request) => {
+        if (request.kind === "source") asked.push(request.path)
         const read = new TextEncoder().encode(saved)
         const change = whileReading
         whileReading = undefined
@@ -423,6 +425,13 @@ describe("invalidate", () => {
     const second = await rocky.compile(embeds)
     expect(second.diagnostics).toEqual([])
     expect(second.frames).not.toEqual(first.frames)
+    expect(asked).toEqual(["/a.typ", "/a.typ", "/a.typ"])
+    // The engine has it now and will not ask, but the note did.
+    expect(await rocky.invalidate(["/a.typ"])).toEqual(["b.typ"])
+
+    whileReading = () => rocky.invalidate(["/other.typ"])
+    await rocky.compile(embeds)
+    expect(asked).toHaveLength(4)
   })
 
   // Every save invalidates the saved note, which is usually still open.

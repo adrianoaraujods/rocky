@@ -1,5 +1,5 @@
 import type { Client, VaultDelta } from "@rocky/client"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { vaultWrites } from "./vault-writes.ts"
 
@@ -80,5 +80,17 @@ describe("vaultWrites", () => {
     expect(told).toEqual([
       { added: ["data/a.csv"], changed: ["Home.typ"], removed: ["a.csv"] },
     ])
+  })
+
+  it("does not fail a write that could not be shown", async () => {
+    const warn = vi.spyOn(console, "warn").mockReturnValue()
+    const { client, told, writes } = setup({ removeClone: async () => {} })
+    writes.subscribe(() => {
+      throw new Error("broken view")
+    })
+    await client.removeClone("A.typ", "Work")
+    expect(told).toEqual([delta({ changed: ["A.typ"] })])
+    expect(warn).toHaveBeenCalledOnce()
+    warn.mockRestore()
   })
 })

@@ -1,17 +1,11 @@
-import type {
-  Calls,
-  Method,
-  Port,
-  ProvidedFile,
-  Request,
-  Response,
-} from "./protocol.ts"
+import type { Calls, Method, Port, Request, Response } from "./protocol.ts"
 import { isAtOrIn } from "./paths.ts"
 import type {
   CompileResult,
   Engine,
   EngineConfig,
   EngineOptions,
+  FileContents,
   FileRequest,
 } from "./types.ts"
 
@@ -51,8 +45,8 @@ export function createEngine(
   let port = open()
   /** The notes that asked for each vault file. */
   const readers = new Map<string, Set<string>>()
-  /** How often files were forgotten. */
-  let invalidations = 0
+  /** For each batch of files the host is reading, the paths changed since. */
+  const reading = new Set<Set<string>>()
 
   function open(): Port {
     const opened = connect()
@@ -101,25 +95,46 @@ export function createEngine(
     })
   }
 
-  async function provide(requests: FileRequest[]): Promise<void> {
-    const { readFile } = options
-    const read = async (request: FileRequest): Promise<ProvidedFile> => ({
-      request,
-      bytes: readFile ? await readFile(request) : null,
-    })
-    let before = invalidations
-    let files = await Promise.all(requests.map(read))
-    // A file that changed while it was read may have been read as it was. The
-    // engine forgot it before it got there, so nothing would replace it.
-    while (before !== invalidations) {
-      before = invalidations
-      files = await Promise.all(
-        files.map((file) =>
-          vaultPath(file.request) ? read(file.request) : file,
-        ),
-      )
+  /** Remembers that `note` asked for the vault files among `requests`. */
+  function remember(note: string, requests: FileRequest[]): void {
+    for (const request of requests) {
+      const file = vaultPath(request)
+      if (file === undefined) continue
+      const notes = readers.get(file) ?? new Set()
+      readers.set(file, notes.add(note))
     }
-    await call("provide", files)
+  }
+
+  async function provide(note: string, requests: FileRequest[]): Promise<void> {
+    const { readFile } = options
+    const files = new Map<FileRequest, FileContents>()
+    const changed = new Set<string>()
+    reading.add(changed)
+    try {
+      // A file that changed while it was read may have been read as it was. The
+      // engine forgot it before it got there, so nothing would replace it.
+      let unread = requests
+      while (unread.length > 0) {
+        changed.clear()
+        await Promise.all(
+          unread.map(async (request) =>
+            files.set(request, readFile ? await readFile(request) : null),
+          ),
+        )
+        unread = unread.filter((request) => {
+          const file = vaultPath(request)
+          return file !== undefined && isAtOrIn(file, changed)
+        })
+      }
+    } finally {
+      reading.delete(changed)
+    }
+    // Again, for those forgotten meanwhile: the engine now has them.
+    remember(note, requests)
+    await call(
+      "provide",
+      [...files].map(([request, bytes]) => ({ request, bytes })),
+    )
   }
 
   return {
@@ -135,15 +150,7 @@ export function createEngine(
       // compile. Ask the host once per compile call, then give up on it. An
       // engine that replaced a crashed one has no files, so it may ask again.
       const asked = new Set<string>()
-      const remember = () => {
-        for (const request of result.requests) {
-          const file = vaultPath(request)
-          if (file === undefined) continue
-          const notes = readers.get(file) ?? new Set()
-          readers.set(file, notes.add(path))
-        }
-      }
-      remember()
+      remember(path, result.requests)
       for (
         let round = 0;
         options.readFile && round < MAX_REQUEST_ROUNDS;
@@ -156,9 +163,9 @@ export function createEngine(
           return true
         })
         if (fresh.length === 0) break
-        await provide(fresh)
+        await provide(path, fresh)
         result = await call("compile", args)
-        remember()
+        remember(path, result.requests)
       }
       const { frames, defs, diagnostics }: CompileResult = result
       return { frames, defs, diagnostics }
@@ -174,8 +181,8 @@ export function createEngine(
     },
 
     async invalidate(paths) {
-      invalidations++
       const changed = new Set(paths)
+      for (const batch of reading) for (const path of paths) batch.add(path)
       const notes = new Set<string>()
       for (const [file, asked] of readers) {
         if (!isAtOrIn(file, changed)) continue

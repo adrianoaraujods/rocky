@@ -307,11 +307,12 @@ test("a drawing Obsidian keeps in a note is shown, there and where it is embedde
   expect(violations).toEqual([])
 })
 
+const picture = (color: string) =>
+  `<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="${color}"/></svg>`
+
 test("a drawing in a note shows a picture of the vault again as it changes", async ({
   page,
 }) => {
-  const picture = (color: string) =>
-    `<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="${color}"/></svg>`
   await page.goto("/")
   await seedBrowserVault(page, {
     ".rocky/settings.json": JSON.stringify({
