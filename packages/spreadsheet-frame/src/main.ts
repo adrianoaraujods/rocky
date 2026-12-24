@@ -13,7 +13,7 @@ import {
 } from "./file.ts"
 import { announceFlushable, handleFlushMessage } from "./flush-message.ts"
 import { waitForUserToFocus } from "./focus.ts"
-import { createSaver } from "./saver.ts"
+import { createSaver, saveUntilNothingLeft } from "./saver.ts"
 import { fromUniver, toUniver } from "./univer-data.ts"
 import type { Workbook } from "./workbook.ts"
 import "./frame.css"
@@ -22,8 +22,16 @@ import "./frame.css"
 const SNAPSHOT_DELAY_MS = 300
 const SAVE_DELAY_MS = 300
 
-/** How long a frame about to go away waits for formulas; the host waits 2 s in all. */
+/**
+ * How long a frame about to go away waits for formulas before it saves without
+ * their results: a window that closes waits 3 s in all. It then waits longer
+ * for them, to save again; a tab stays until that is done.
+ */
 const CALCULATION_TIMEOUT_MS = 1000
+const LATE_CALCULATION_TIMEOUT_MS = 10_000
+
+/** How long the host waits before it leaves the frame to the user again. */
+const HOST_WAIT_MS = 3000
 
 /** `CommandType.MUTATION`: a command that changes the workbook. */
 const MUTATION = 2
@@ -130,16 +138,32 @@ async function start(path: string, kind: FileKind, dark: boolean) {
     return saver.flush()
   }
   // The frame is about to go away: what is still being typed in a cell counts.
-  const saveAll = async () => {
-    await univerAPI.getActiveWorkbook()?.endEditingAsync(true)
-    // A formula just typed has no result yet.
-    if (pending !== undefined) {
-      await univerAPI
+  const saveAll = () => {
+    const asked = performance.now()
+    const current = univerAPI.getActiveWorkbook()
+    const calculated = (timeout: number) =>
+      univerAPI
         .getFormula()
-        .onCalculationResultApplied(CALCULATION_TIMEOUT_MS)
-        .catch(() => {})
-    }
-    await save()
+        .onCalculationResultApplied(timeout)
+        .then(
+          () => true,
+          () => false,
+        )
+    return saveUntilNothingLeft({
+      async save() {
+        await current?.endEditingAsync(true)
+        // A formula just typed has no result yet.
+        const complete =
+          pending === undefined || (await calculated(CALCULATION_TIMEOUT_MS))
+        await save()
+        if (!complete) await calculated(LATE_CALCULATION_TIMEOUT_MS)
+      },
+      // Once the user has the sheet back, a cell being typed in is left alone:
+      // what comes now is saved as any edit is.
+      isEdited: () =>
+        performance.now() - asked < HOST_WAIT_MS &&
+        (pending !== undefined || current?.isCellEditing() === true),
+    })
   }
   window.addEventListener("message", (event) =>
     handleFlushMessage(event, window.parent, saveAll),

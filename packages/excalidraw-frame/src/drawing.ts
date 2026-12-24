@@ -50,8 +50,12 @@ export function linkIn(
 
 /** Saves a drawing a little after the last change, never the same text twice. */
 export type Saver = {
-  /** The drawing as Excalidraw reports it; saved once the changes stop. */
-  change(text: string): void
+  /**
+   * The drawing changed; it is saved once the changes stop. `read` gives its
+   * text, and is only called then: writing out a large drawing takes a while,
+   * and a stroke is dozens of changes.
+   */
+  change(read: () => string): void
   /** Saves now what is waiting, if anything. */
   flush(): Promise<void>
 }
@@ -70,22 +74,23 @@ export function createSaver(options: {
 }): Saver {
   const { write, onError, delayMs } = options
   let saved: string | undefined
-  let waiting: string | undefined
+  let waiting: (() => string) | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
   let inFlight: Promise<void> | undefined
 
   const run = async () => {
     while (waiting !== undefined) {
-      const text = waiting
+      const read = waiting
       waiting = undefined
-      if (text === saved) continue
       try {
+        const text = read()
+        if (text === saved) continue
         await write(text)
         saved = text
         onError?.(undefined)
       } catch (cause) {
         // A newer edit supersedes the failed snapshot; otherwise retain it.
-        waiting ??= text
+        waiting ??= read
         const error = cause instanceof Error ? cause : new Error(String(cause))
         onError?.(error)
         throw error
@@ -105,12 +110,12 @@ export function createSaver(options: {
   }
 
   return {
-    change(text) {
+    change(read) {
       if (saved === undefined) {
-        saved = text
+        saved = read()
         return
       }
-      waiting = text
+      waiting = read
       if (timer !== undefined) clearTimeout(timer)
       timer = setTimeout(() => void save().catch(() => {}), delayMs)
     },
