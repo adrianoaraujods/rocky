@@ -122,9 +122,10 @@ test("a JSON file edited in its text tab redraws the note that reads it", async 
 
   await splitPanel(page)
   await openFile(page, "Data.json")
-  await page
-    .locator("[data-code-editor] .cm-content")
-    .fill('{ "name": "Second" }\n')
+  // With keys: text filled in at once can come before the editor has seen that
+  // the old text is selected, and then both stay.
+  await page.locator("[data-code-editor] .cm-content").press("ControlOrMeta+a")
+  await page.keyboard.insertText('{ "name": "Second" }\n')
 
   await expect.poll(() => frames(home).innerHTML()).not.toBe(before)
 })
