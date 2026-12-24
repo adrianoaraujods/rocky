@@ -111,7 +111,7 @@ How a note is shown in its tab: live preview, source, side-by-side (source next 
 _Avoid_: View (a view is what a tab shows), split (a split divides panels, not a note)
 
 **Dependency**:
-A note that another note imports or includes with Typst's `#import` or `#include`. Editing a dependency re-renders the notes that use it, and a note shows which notes use it.
+A note that another note imports or includes with Typst's `#import` or `#include`. Editing a dependency re-renders the notes that use it, and a note shows which notes use it. The paths follow a rename or move as links do (ADR-0024).
 _Avoid_: Embed (an embed is an `#include` shown in place; a dependency is the relationship), transclusion
 
 **Snippet**:

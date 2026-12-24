@@ -1,9 +1,9 @@
 //! Reads everything the index wants from a Typst note in one parse: its links,
-//! headings and dependencies. Parsing is most of what opening a vault costs.
+//! headings, and the files it names by path. Parsing is most of what opening a vault costs.
 
 use typst_syntax::{LinkedNode, Source, SyntaxKind};
 
-use crate::dependencies::dependency_at;
+use crate::dependencies::PathReader;
 use crate::headings::{Heading, HeadingReader};
 use crate::links::{Link, link_call};
 
@@ -12,20 +12,26 @@ use crate::links::{Link, link_call};
 pub(crate) struct NoteSource {
     pub links: Vec<Link>,
     pub headings: Vec<Heading>,
-    /// Paths as written: see [`crate::resolve_dependency`].
+    /// The files it names by path, in `#import`, `#include`, `image("…")` and
+    /// the functions that read data.
+    pub paths: Vec<Link>,
+    /// Those it imports, includes or embeds, as written: see
+    /// [`crate::resolve_dependency`].
     pub dependencies: Vec<String>,
 }
 
 pub(crate) fn read_source(text: &str) -> NoteSource {
     let mut read = NoteSource::default();
+    let mut paths = PathReader::default();
     let mut headings = HeadingReader::new(text);
     walk(text, |node| {
         if node.kind() == SyntaxKind::FuncCall {
             read.links.extend(link_call(node));
         }
         read.headings.extend(headings.heading_at(node));
-        read.dependencies.extend(dependency_at(node));
+        paths.visit(node);
     });
+    (read.paths, read.dependencies) = paths.finish();
     read
 }
 
