@@ -13,3 +13,8 @@ Rocky has **no user-defined prelude** that is silently prepended to every note. 
 - **A vault prelude** (e.g. `.rocky/prelude.typ` prepended to every note): convenient, but every note then compiles only inside Rocky, and plain Typst fails on the definitions it can't see. That quietly breaks archived ADR-0001's "files stay usable without Rocky", note by note.
 - **Only some `.typ` files are notes** (a templates folder or a marker property): avoids empty-looking library notes, but adds a second identity rule to explain and maintain.
 - **Ignore imports** (let Typst resolve them but not track them): imported changes would leave stale frames in the notes that use them.
+
+## Consequences
+
+- **Paths follow a rename or move**, of the note or of the file, with the same preview as links ("Update links?"): the string in `#import`, `#include`, `image`, `read`, `csv`, `json`, `yaml`, `toml`, `xml`, `cbor`, `bibliography` and `plugin`. A path stays relative or from the vault root, as it was written, because Typst reads it and the link-target setting does not apply. Packages (`@preview/…`), computed paths, comments and raw text are left alone, and so is a path to a file that does not exist.
+- Only the string changes. `#import "lib.typ"` without `as` or a list of names calls the module after its file, so once the file is renamed, `lib.x` in the note no longer compiles.
