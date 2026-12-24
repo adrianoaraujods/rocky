@@ -117,6 +117,7 @@ async function start(path: string, kind: FileKind, dark: boolean) {
   univerAPI.createWorkbook(toUniver(workbook, name))
   // There only once there is a workbook.
   univer
+    // oxlint-disable-next-line no-underscore-dangle -- Univer's own way in.
     .__getInjector()
     .get(SheetInterceptorService)
     .writeCellInterceptor.intercept(AFTER_CELL_EDIT, {
