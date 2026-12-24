@@ -332,8 +332,8 @@ type NotSaved = {
 type KeptTab = {
   tabId: string
   problem: NotSaved
-  /** Its plugin is off, so nothing else would have it stay. */
-  pluginOff?: boolean
+  /** The plugin whose turning off it outlived: once saved, it closes. */
+  outlived?: string
   /** Its note is behind another tab, which keeps the edits. */
   covered?: boolean
 }
@@ -374,11 +374,11 @@ function frameProblem(name: string, cause: unknown): NotSaved {
   }
 }
 
-/** What to tell of a tab that stays. */
-function keptText({ problem: { reason }, pluginOff }: KeptTab): string {
-  if (!pluginOff) return reason
+/** What to tell of a tab that stays, although its plugin is off with `off`. */
+function keptText({ problem: { reason } }: KeptTab, off = false): string {
+  if (!off) return reason
   const sentence = reason.endsWith(".") ? reason : `${reason}.`
-  return `${sentence} Its plugin was turned off, but the tab stays open to keep your edits.`
+  return `${sentence} Its plugin was turned off: the tab closes once your edits are saved or discarded.`
 }
 
 /** `work`, or `late` when it takes longer than one may wait for it. */
@@ -526,10 +526,18 @@ export function App({
   const [notice, setNotice] = useState<string>()
   // The tabs that could not go, as they could not be saved: told of until each
   // is saved, dropped or gone, whatever happens in the others.
-  const [keptTabs, setKept] = useState<readonly KeptTab[]>([])
+  const [keptTabs, setKeptTabs] = useState<readonly KeptTab[]>([])
+  const keptNow = useRef(keptTabs)
+  const setKept = useCallback(
+    (change: (tabs: readonly KeptTab[]) => readonly KeptTab[]) => {
+      keptNow.current = change(keptNow.current)
+      setKeptTabs(keptNow.current)
+    },
+    [],
+  )
   // What closing the window would lose, while the user is asked about it.
   const [closing, setClosing] = useState<{
-    reasons: string[]
+    reasons: { tabId: string; text: string }[]
     close: () => Promise<void>
   }>()
   // Third-party plugins the vault no longer allows, for their pages that have
@@ -647,6 +655,15 @@ export function App({
       controllers.clear()
     }
   }, [])
+
+  /** Whether the plugin `id` may run in this vault. */
+  const pluginOn = (id: string) =>
+    pluginEnabled(settings?.enabledPlugins, id) &&
+    plugins.some((plugin) => plugin.id === id)
+  const pluginOnRef = useRef(pluginOn)
+  useEffect(() => {
+    pluginOnRef.current = pluginOn
+  })
 
   const dispatch = useCallback((action: LayoutAction) => {
     setLayoutState((current) => layout(current, action))
@@ -1594,7 +1611,8 @@ export function App({
       ...frames.map(([tabId]) => tabId),
       ...tools,
     ])
-    if (stuck.length > 0) throw new Error(stuck.map(keptText).join("\n"))
+    if (stuck.length > 0)
+      throw new Error(stuck.map((tab) => keptText(tab)).join("\n"))
   }
 
   /**
@@ -1637,13 +1655,16 @@ export function App({
     ])
     const watch = async (problem: NotSaved) => {
       const next = await problem.next
+      const tab = keptNow.current.find((one) => one.problem === problem)
+      if (!tab) return
       setKept((tabs) =>
-        tabs.flatMap((tab) => {
-          if (tab.problem !== problem) return [tab]
-          return next ? [{ ...tab, problem: next }] : []
-        }),
+        tabs.flatMap((one) =>
+          one !== tab ? [one] : next ? [{ ...tab, problem: next }] : [],
+        ),
       )
-      if (next) await watch(next)
+      if (next) return watch(next)
+      if (tab.outlived !== undefined && !pluginOnRef.current(tab.outlived))
+        await layoutDispatch({ type: "closeTab", tabId: tab.tabId })
     }
     for (const { problem } of stuck) void watch(problem)
   }
@@ -1674,17 +1695,21 @@ export function App({
     const [frames, last] = await Promise.all([
       flushFrames([...frameSaves.current.keys()]),
       Promise.all(
-        [...lastSaves.current].map(({ path, saved }) =>
-          inTime(
-            saved.then((error) => error && notSaved(noteNameOf(path), error)),
-            stillSaving(noteNameOf(path)),
-          ).then((reason) => ({ path, reason })),
-        ),
+        [...lastSaves.current].map(async ({ path, saved }) => {
+          const name = noteNameOf(path)
+          const outcome = saved.then((error): NotSaved | undefined =>
+            error === undefined
+              ? undefined
+              : { reason: notSaved(name, error), next: never },
+          )
+          const late = { reason: stillSaving(name), next: outcome }
+          return { path, problem: await inTime(outcome, late) }
+        }),
       ),
       ...openEditors().map(flushLeaving),
     ])
     const covered = new Map(
-      last.flatMap(({ path, reason }) => (reason ? [[path, reason]] : [])),
+      last.flatMap(({ path, problem }) => (problem ? [[path, problem]] : [])),
     )
     // Notes behind another tab, left with an edit that did not save.
     for (const panel of layoutPanels(layoutRef.current))
@@ -1694,15 +1719,18 @@ export function App({
           content.unsaved?.error !== undefined &&
           id !== panel.activeTabId
         )
-          covered.set(id, notSaved(content.note.name, content.unsaved.error))
+          covered.set(id, {
+            reason: notSaved(content.note.name, content.unsaved.error),
+            next: never,
+          })
     const editors = stuckEditors(shownTabs().keys())
     for (const { tabId } of editors) covered.delete(tabId)
     return [
       ...editors,
       ...frames,
-      ...[...covered].map(([tabId, reason]) => ({
+      ...[...covered].map(([tabId, problem]) => ({
         tabId,
-        problem: { reason, next: never },
+        problem,
         covered: true,
       })),
     ]
@@ -1829,7 +1857,11 @@ export function App({
         if (moving.current) return layoutDispatch(action)
       }
       if (stuck.length === 0) return leave()
-      keep(stuck.map((tab) => ({ ...tab, pluginOff: turnedOff })))
+      keep(
+        asked.type === "closePluginTabs"
+          ? stuck.map((tab) => ({ ...tab, outlived: asked.pluginId }))
+          : stuck,
+      )
       if (turnedOff)
         dispatch({ ...asked, except: stuck.map(({ tabId }) => tabId) })
       return false
@@ -1967,7 +1999,7 @@ export function App({
       setOpenVaultRef(undefined)
       setSettings(undefined)
       setSnippets([])
-      setKept([])
+      setKept(() => [])
       setDisallowed([])
       setTrail({ notes: [], at: -1 })
       setLayoutState(initialLayout(buildRegistry(plugins, undefined).tools))
@@ -2560,13 +2592,25 @@ export function App({
     closingNow.current = true
     try {
       const layoutSaved = flushLayout()
-      const stuck = await saveAll()
+      let stuck = await saveAll()
+      await inTime(layoutSaved, undefined)
+      // What was edited meanwhile, in a tab that was done sooner. A page that
+      // goes on saying it has edits, though it saved each time, is not heard.
+      for (let more = 0; more < 3; more++) {
+        if (stuck.length > 0 || !anyUnsaved()) break
+        stuck = await saveAll()
+      }
       if (stuck.length > 0) {
         keep(stuck)
-        setClosing({ reasons: stuck.map(keptText), close })
+        const texts = stuck.map((tab) => keptText(tab))
+        const reasons = stuck.map(({ tabId }, at) => {
+          const text = texts[at]
+          const alike = texts.filter((one) => one === text).length > 1
+          return { tabId, text: alike ? `${text} (${tabId})` : text }
+        })
+        setClosing({ reasons, close })
         return
       }
-      await inTime(layoutSaved, undefined)
       await close()
     } finally {
       closingNow.current = false
@@ -2966,7 +3010,7 @@ export function App({
           ({ id, content }) =>
             id === tabId &&
             content.type === "note" &&
-            content.unsaved?.error !== undefined,
+            content.unsaved !== undefined,
         ),
       ),
   )
@@ -3322,7 +3366,12 @@ export function App({
                 <output className="text-muted-foreground mx-auto max-w-3xl shrink-0 px-6 text-sm">
                   {notice && <p>{notice}</p>}
                   {keptShown.map((tab) => (
-                    <p key={tab.tabId}>{keptText(tab)}</p>
+                    <p key={tab.tabId}>
+                      {keptText(
+                        tab,
+                        tab.outlived !== undefined && !pluginOn(tab.outlived),
+                      )}
+                    </p>
                   ))}
                 </output>
               )}

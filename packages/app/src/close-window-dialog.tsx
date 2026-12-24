@@ -9,7 +9,7 @@ export function CloseWindowDialog({
   onClose,
 }: {
   /** Why each tab with such edits has them; the dialog is closed without. */
-  reasons: readonly string[] | undefined
+  reasons: readonly { tabId: string; text: string }[] | undefined
   onKeepOpen: () => void
   onClose: () => void
 }) {
@@ -23,8 +23,8 @@ export function CloseWindowDialog({
     >
       <p>These edits are lost if Rocky closes now:</p>
       <ul className="max-h-40 list-disc overflow-y-auto pl-5 wrap-anywhere">
-        {reasons?.map((reason) => (
-          <li key={reason}>{reason}</li>
+        {reasons?.map(({ tabId, text }) => (
+          <li key={tabId}>{text}</li>
         ))}
       </ul>
       <div className="flex justify-end gap-2">

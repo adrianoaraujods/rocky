@@ -1638,13 +1638,29 @@ describe("a plugin turned off", () => {
     expect(frame.isConnected).toBe(true)
     expect(screen.getByRole("tab", { name: SKETCH })).toBeTruthy()
     expect(
-      screen.getByText(/disk full\. Its plugin was turned off, but/),
+      screen.getByText(/disk full\. Its plugin was turned off: the tab closes/),
     ).toBeTruthy()
 
-    await closeTab(user, SKETCH)
+    // Once it is saved, nothing has it stay.
+    await user.click(screen.getByRole("button", { name: "Try again" }))
+    await answer()
+    // It is asked again as it closes.
     await answer()
     await waitFor(() => expect(frame.isConnected).toBe(false))
+    expect(screen.queryByRole("tab", { name: SKETCH })).toBeNull()
     expect(screen.queryByText(/disk full/)).toBeNull()
+  })
+
+  it("closes a tab that cannot be saved once its edits are discarded", async () => {
+    const user = await start(memoryVault({ "Plan.board": "one" }))
+    const { answer } = await drawingPage(user, "Plan.board", /Boards/)
+    await turnOff(user, /third-party/)
+    await answer("disk full")
+    await user.click(await screen.findByRole("button", { name: "Discard" }))
+    await waitFor(() =>
+      expect(screen.queryByRole("tab", { name: "Plan.board" })).toBeNull(),
+    )
+    expect(screen.queryByTitle(/Boards/)).toBeNull()
   })
 })
 
@@ -1733,6 +1749,35 @@ describe("closing the window", () => {
     expect(host.close).not.toHaveBeenCalled()
     await answer()
     await waitFor(() => expect(host.close).toHaveBeenCalledOnce())
+  })
+
+  it("saves what is edited while another tab is being saved", async () => {
+    const vault = memoryVault({ [SKETCH]: "one", "Plan.md": "text\n" })
+    const { host } = shellWindow()
+    const user = await start(vault, undefined, host)
+    await openFromTree(user, SKETCH)
+    await openFromTree(user, "Plan")
+    dragTab(screen.getByRole("tab", { name: "Plan.md" }), {
+      panel: screen.getByRole("region", { name: "Panel 1" }),
+      at: "right",
+    })
+    await screen.findByRole("region", { name: "Panel 2" })
+    const drawing = await page()
+    await drawing.say({ event: "drawing.flushable" })
+    const view = await editorWith("text")
+    await closeWindow(user)
+    const { requestId } = await waitFor(() => {
+      const request = drawing.post.mock.calls
+        .map(([message]) => message as { event?: string; requestId?: string })
+        .find(({ event }) => event === "drawing.flush")
+      if (!request) throw new Error("not asked yet")
+      return request
+    })
+    act(() => typeAtEnd(view, "typed"))
+    await drawing.say({ event: "drawing.flushed", requestId })
+    // The drawing is asked again too, and has nothing more.
+    await waitFor(() => expect(vault.files["Plan.md"]).toBe("text\ntyped"))
+    expect(host.close).not.toHaveBeenCalled()
   })
 
   it("asks first when a drawing is still being saved", async () => {
