@@ -32,6 +32,8 @@ const EVERYTHING = { added: [], removed: [], changed: [""] }
 
 let page: EventTarget & { visibilityState: string }
 let signedIn: boolean
+/** Whether the server answers at all. */
+let reachable: boolean
 let client: HttpClient
 let deltas: VaultDelta[]
 let connection: boolean[]
@@ -50,6 +52,7 @@ beforeEach(() => {
   vi.useFakeTimers()
   FakeSocket.all = []
   signedIn = true
+  reachable = true
   signedOut = 0
   deltas = []
   connection = []
@@ -63,11 +66,12 @@ beforeEach(() => {
       location: { href: "https://notes.example/" },
     }),
   )
-  vi.stubGlobal("fetch", async (url: string, init: RequestInit) =>
-    url.endsWith("/session")
-      ? Response.json({ signedIn })
-      : answer(url, init.signal as AbortSignal),
-  )
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    if (!url.endsWith("/session"))
+      return answer(url, init.signal as AbortSignal)
+    if (!reachable) throw new TypeError("Failed to fetch")
+    return Response.json({ signedIn })
+  })
   client = createHttpClient({ onSignedOut: () => signedOut++ })
   client.watchConnection?.((connected) => connection.push(connected))
 })
@@ -161,23 +165,26 @@ it("keeps one that beats, and replaces one that went silent", async () => {
 it("a call the server does not answer fails, and so does the connection", async () => {
   watch()
   last().opens()
+  reachable = false
   answer = async () => {
     throw new TypeError("Failed to fetch")
   }
   await expect(client.writeNote("A.typ", "text")).rejects.toMatchObject({
     code: "Unreachable",
   })
+  await vi.advanceTimersByTimeAsync(0)
   expect(connection).toEqual([true, false])
 })
 
 it.each([502, 503, 504])(
-  "so does one a proxy answers with %i",
+  "a call that a proxy answers with %i fails alone, when others get there",
   async (status) => {
     watch()
     last().opens()
     answer = async () => new Response("Bad gateway", { status })
     await expect(client.tree()).rejects.toMatchObject({ code: "Unreachable" })
-    expect(connection).toEqual([true, false])
+    await vi.advanceTimersByTimeAsync(0)
+    expect(connection).toEqual([true])
   },
 )
 
@@ -243,4 +250,13 @@ it("a vault is open once its changes are followed", async () => {
   last().opens()
   await vi.advanceTimersByTimeAsync(0)
   expect(done).toHaveBeenCalled()
+})
+
+it("says that anything may have changed when it is there only after the vault is", async () => {
+  watch()
+  const opened = client.openVault({ kind: "server", name: "Notes" })
+  await vi.advanceTimersByTimeAsync(3000)
+  await opened
+  last().opens()
+  expect(deltas).toEqual([EVERYTHING])
 })

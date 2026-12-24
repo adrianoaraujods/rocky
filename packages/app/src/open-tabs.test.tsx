@@ -195,7 +195,10 @@ function memoryVault(files: Record<string, string>) {
 
   const client: Client = {
     openVault: async () => {},
-    tree: async () => tree(),
+    tree: async () => {
+      await before.tree?.()
+      return tree()
+    },
     readNote: async (path) => {
       await before.readNote?.()
       if (!(path in files)) throw new Error(`${path} is not there`)
@@ -2236,6 +2239,67 @@ describe("a server that was away", () => {
       expect(other.state.doc.toString()).toContain("kept")
       expect(screen.getByRole("tab", { name: /^Other/ })).toBeTruthy()
     })
+  })
+
+  it("gives a save without an answer to the file's other tab too", async () => {
+    const vault = memoryVault({ "Plan.typ": "text\n" })
+    const user = await start(vault)
+    await vault.connection(true)
+    const { note, source } = await openBoth(user)
+    vault.before.writeNote = () => {
+      vault.files["Plan.typ"] = "text\nfour"
+      throw new ClientError("Unreachable", "no answer")
+    }
+    act(() => typeAtEnd(note, "four"))
+    await failedSave()
+    vault.before.writeNote = undefined
+    await vault.connection(false)
+
+    await vault.connection(true)
+    await waitFor(() => expect(textOf(source)).toBe("text\nfour"))
+    act(() => typeAtEnd(source, " five"))
+    await waitFor(() => expect(vault.files["Plan.typ"]).toBe("text\nfour five"))
+    expect(textOf(note)).toBe("text\nfour five")
+  })
+
+  it("is asked again when the vault could not be read, and saves then", async () => {
+    const { vault, view } = await openHomeOnServer({ "Home.typ": LINES })
+    await vault.connection(false)
+    typeAtEnd(view, "four")
+    await failedSave()
+    vault.files["New.typ"] = "New\n"
+    vault.before.tree = () => {
+      throw new Error("not now")
+    }
+    await vault.connection(true)
+    expect(await screen.findByText(/could not be read again/)).toBeTruthy()
+    vault.before.tree = undefined
+    await waitFor(() => expect(vault.files["Home.typ"]).toBe(`${LINES}four`), {
+      timeout: 10_000,
+    })
+  })
+
+  it("keeps its file when that cannot be read again", async () => {
+    const { vault, view } = await openHomeOnServer({ "Home.typ": LINES })
+    await vault.connection(false)
+    typeAtEnd(view, "four")
+    await failedSave()
+    vault.files["Home.typ"] = "theirs two\n"
+    let unreadable = true
+    vault.before.readNote = () => {
+      if (unreadable) throw new Error("not now")
+    }
+    await vault.connection(true)
+    expect(
+      await screen.findByText(/Could not save.*could not be read again/),
+    ).toBeTruthy()
+    expect(vault.files["Home.typ"]).toBe("theirs two\n")
+
+    unreadable = false
+    await waitFor(
+      () => expect(vault.files["Home.typ"]).toMatch(/theirs[^]*four/),
+      { timeout: 10_000 },
+    )
   })
 
   it("has its tree and a note behind another tab read again", async () => {

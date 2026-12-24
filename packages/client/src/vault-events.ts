@@ -28,7 +28,7 @@ export type VaultEvents = {
   stop(): void
   /** Opens it anew at once, as after signing in. */
   reopen(): void
-  /** A call did not reach the server, so this did not stay either. */
+  /** The server does not answer, so this did not stay either. */
   lost(): void
   /**
    * Done once the first try has ended, well or not: from then on, no change is
@@ -191,10 +191,13 @@ export function vaultEvents({
     lost() {
       if (current?.openedAt !== undefined) drop(current)
     },
-    settled: () =>
-      Promise.race([
-        settling,
-        new Promise<void>((resolve) => setTimeout(resolve, SETTLE_MS)),
-      ]),
+    async settled() {
+      const late = new Promise<void>((resolve) =>
+        setTimeout(resolve, SETTLE_MS),
+      )
+      await Promise.race([settling, late])
+      // What changes until it is there goes unheard.
+      if (wanted && current?.openedAt === undefined) missed = true
+    },
   }
 }

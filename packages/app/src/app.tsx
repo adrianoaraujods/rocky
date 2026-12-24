@@ -394,12 +394,17 @@ function inTime<T>(work: Promise<T>, late: T): Promise<T> {
   return Promise.race([work, limit]).finally(() => clearTimeout(timer))
 }
 
+/** The wait before reading again what could not be; it grows with each try. */
+const CATCH_UP_WAIT_MS = 2000
+
 /** Files of the vault on the move, with what was done so far. */
 type VaultMove = {
   done: Promise<void>
   renames: { from: string; to: string }[]
   /** The notes that were written in, and what in them. */
   rewritten: Map<string, ChangeOf>
+  /** Those of them that could not be read again. */
+  unread: Set<string>
 }
 
 /**
@@ -1378,6 +1383,8 @@ export function App({
   // A server that goes away: what a tab saves then could undo what changed
   // meanwhile, so nothing is saved until `catchUp`.
   const connected = useRef(true)
+  // When what could not be read again is tried once more.
+  const nextTry = useRef<{ tries: number; timer?: number }>({ tries: 0 })
   useEffect(() => {
     if (!client?.watchConnection || !watching) return
     let was = false
@@ -1392,6 +1399,8 @@ export function App({
     return () => {
       stop()
       connected.current = true
+      window.clearTimeout(nextTry.current.timer)
+      nextTry.current = { tries: 0 }
       missed.caughtUp()
       setDisconnected(false)
     }
@@ -1571,6 +1580,7 @@ export function App({
       }),
       renames: [],
       rewritten: new Map<string, ChangeOf>(),
+      unread: new Set<string>(),
     }
     moving.current = move
     // What shows the files looks at them again once the tabs have followed.
@@ -1594,7 +1604,7 @@ export function App({
 
   /** Has the open tabs follow the renames and take the links of a move. */
   async function followMove(
-    { renames, rewritten }: VaultMove,
+    { renames, rewritten, unread }: VaultMove,
     held: readonly (OpenEditor | OpenFrame)[],
   ) {
     if (!client) return
@@ -1631,6 +1641,7 @@ export function App({
                 : await readVaultText(client, path),
             )
           } catch (cause) {
+            unread.add(path)
             setNotice(`${path} could not be read again: ${String(cause)}`)
           }
         }),
@@ -1640,8 +1651,9 @@ export function App({
       tab.moveTo(now(tab.path()))
       const text = texts.get(tab.path())
       if (text === undefined || !("takeRewrite" in tab)) continue
-      if (missed.ownSave(tab.path(), text)) tab.saveLanded(text)
-      else tab.takeRewrite(text, changeOf(tab.path()))
+      // Another tab with the file may be the one that saved it.
+      const own = missed.ownSave(tab.path(), text) && tab.saveLanded(text)
+      if (!own) tab.takeRewrite(text, changeOf(tab.path()))
     }
     moveOpenings(openings.current, now, texts)
     // What opens a tab anew reads its file: the edits go there before that.
@@ -1671,60 +1683,86 @@ export function App({
   /**
    * Reads all that shows again, after a time in which changes were missed. The
    * edits not saved yet are merged into what their files hold now. One whose
-   * file is gone closes, unless it has such edits.
+   * file is gone closes, unless it has such edits. Gives the files that could
+   * not be read.
    */
-  async function readAgain() {
-    if (!client) return
+  async function readAgain(): Promise<Set<string>> {
+    let unread = new Set<string>()
+    if (!client) return unread
     const visited = trail.notes.map(({ path }) => path)
-    const gone: string[] = []
+    const gone = new Set<string>()
     const others = new Set<string>()
+    const pages = [...openFrames.current.values()]
     await whileMoving("", async () => {
       const { notes, files } = vaultPaths(await client.tree())
+      // The trees read theirs as they heard of it, which may have failed.
+      if (nextTry.current.tries > 0)
+        sidebarActions.current?.refreshTree().catch(() => {})
       const there = (path: string) => notes.has(path) || files.has(path)
-      const editors = openEditors()
-      const pages = [...openFrames.current.values()]
-      const unsaved = new Set(
-        [...editors, ...pages]
-          .filter((tab) => tab.unsaved())
-          .map((tab) => tab.path()),
-      )
       const texts = new Set([...openings.current].map(({ path }) => path))
       for (const { tabs } of layoutPanels(layoutRef.current))
         for (const { id, content } of tabs) {
           if (id === SAMPLE_TAB_ID) continue
-          if (content.type === "note") {
-            texts.add(content.note.path)
-            if (content.unsaved) unsaved.add(content.note.path)
-          } else if (content.type === "plugin-file" && !content.file.outside)
+          if (content.type === "note") texts.add(content.note.path)
+          else if (content.type === "plugin-file" && !content.file.outside)
             others.add(content.file.path)
         }
-      for (const editor of editors)
+      for (const editor of openEditors())
         if (others.delete(editor.path())) texts.add(editor.path())
       for (const path of [...texts, ...others, ...visited])
-        if (!there(path) && !unsaved.has(path)) gone.push(path)
+        if (!there(path)) gone.add(path)
+      if (!moving.current) return
+      unread = moving.current.unread
       for (const path of texts)
-        if (there(path)) moving.current?.rewritten.set(path, "edits")
+        if (there(path)) moving.current.rewritten.set(path, "edits")
     })
-    // Pictures and pages read their files themselves.
+    // One that a page shows is compared with what the page has.
+    await Promise.all(
+      pages.map(async (page) => {
+        others.delete(page.path())
+        await page.readAgain().catch(() => unread.add(page.path()))
+      }),
+    )
+    // Asked only now: one may have been edited meanwhile.
+    const unsaved = unsavedPaths()
     flushSync(() => {
+      // Pictures read their files themselves.
       for (const path of others) dispatch({ type: "reloadPluginFile", path })
       for (const path of gone) {
+        if (unsaved.has(path)) continue
         dispatch({ type: "closePath", path })
         setTrail((current) => withoutTrashed(current, path))
       }
       setContentRevision((revision) => revision + 1)
     })
-    // A page that has now read its file again saves no older copy over it.
-    await Promise.all(
-      [...openFrames.current.values()].map(async (page) => {
-        await page.hold()
-        page.release()
-      }),
-    )
     syncPdfText(settingsRef.current)
-    await engine?.invalidate(["/"])
-    for (const view of views.current.values())
-      view.dispatch({ effects: recompileEffect.of(null) })
+    void renderAgain()
+    return unread
+  }
+
+  /** The files with edits not saved yet, on screen or behind another tab. */
+  function unsavedPaths(): Set<string> {
+    return new Set([
+      ...[...openEditors(), ...openFrames.current.values()]
+        .filter((tab) => tab.unsaved())
+        .map((tab) => tab.path()),
+      ...layoutPanels(layoutRef.current).flatMap(({ tabs }) =>
+        tabs.flatMap(({ content }) =>
+          content.type === "note" && content.unsaved ? [content.note.path] : [],
+        ),
+      ),
+    ])
+  }
+
+  /** Renders every open note anew, whatever it uses. */
+  async function renderAgain() {
+    try {
+      await engine?.invalidate(["/"])
+      for (const view of views.current.values())
+        view.dispatch({ effects: recompileEffect.of(null) })
+    } catch (cause) {
+      console.warn(`The notes could not be rendered again: ${String(cause)}`)
+    }
   }
 
   /** Reads what was missed, and then saves the edits that had to wait. */
@@ -1734,26 +1772,34 @@ export function App({
       catchingUp.current.again = true
       return
     }
+    window.clearTimeout(nextTry.current.timer)
     const run = { again: true }
     catchingUp.current = run
+    let unread: ReadonlySet<string> = new Set()
     let failure: unknown
     while (run.again) {
       run.again = false
       failure = undefined
       try {
-        await readAgain()
+        unread = await readAgain()
       } catch (cause) {
         failure = cause
       }
     }
     catchingUp.current = undefined
-    // Lost again: it is all read once more when the server is back.
+    // Lost again, or closed: it is all read once more when the server is back.
     if (!connected.current) return
-    if (failure !== undefined) {
+    if (failure !== undefined)
       setNotice(`The vault could not be read again: ${messageOf(failure)}`)
-      return
-    }
-    missed.caughtUp()
+    // A file that can never be read is not asked for without end.
+    const { tries } = nextTry.current
+    if (failure !== undefined || (unread.size > 0 && tries < 5)) {
+      const wait = Math.min(CATCH_UP_WAIT_MS * 2 ** tries, 30_000)
+      const timer = window.setTimeout(() => void catchUpRef.current(), wait)
+      nextTry.current = { tries: tries + 1, timer }
+    } else nextTry.current = { tries: 0 }
+    if (failure !== undefined) return
+    missed.caughtUp(unread)
     for (const editor of openEditors())
       if (editor.unsaved()) void editor.flush()
     // A page tells of its own failures.

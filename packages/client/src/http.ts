@@ -193,7 +193,8 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
       // Read here: the connection may still go before the end of it.
       return new Response(await response.arrayBuffer(), response)
     } catch (cause) {
-      events.lost()
+      // One call may fail by itself, such as one a proxy finds too slow.
+      isSignedIn(api).catch(() => events.lost())
       throw new ClientError(
         "Unreachable",
         `The server is unreachable: ${cause}`,

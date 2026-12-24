@@ -385,7 +385,10 @@ export function useVaultSidebar({
   // show up.
   useEffect(() => {
     if (!vault || !client.watchVault) return
-    return client.watchVault(() => void refreshTree())
+    return client.watchVault(() => {
+      // One that fails leaves the tree as it is, for the next.
+      refreshTree().catch(() => {})
+    })
   }, [client, vault, refreshTree])
 
   /** Runs the pending rename or move (issue #67), rewriting links when the
