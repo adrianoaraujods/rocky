@@ -114,4 +114,81 @@ describe("Univer snapshots", () => {
     expect(cells?.[2]?.[2]).toEqual({ v: 3, f: "=B3*$C$1" })
     expect(cells?.[3]?.[1]).toEqual({ v: 4 })
   })
+
+  it("reads booleans, errors and text as Univer has them once typed or worked out", () => {
+    const data = toUniver(
+      { sheets: [{ name: "S", cells: {}, columnWidths: {}, merges: [] }] },
+      "S",
+    )
+    const sheet = data.sheets["sheet-1"]
+    if (!sheet) throw new Error("no sheet")
+    // Univer keeps a boolean as 1 or 0, and an error as text of type 1.
+    sheet.cellData = {
+      0: {
+        0: { v: 1, t: 3 },
+        1: { v: 0, t: 3 },
+        2: { v: 1, t: 3, f: "=1=1" },
+        3: { v: "TRUE", t: 3 },
+        4: { v: "false", t: 3 },
+        5: { v: 1, t: 2 },
+      },
+      1: {
+        0: { v: "#N/A", t: 1 },
+        1: { v: "#DIV/0!", t: 1, f: "=1/0" },
+        // Text on purpose: typed after an apostrophe, or a formula's result.
+        2: { v: "#N/A", t: 4 },
+        3: { v: "TRUE", t: 1 },
+        4: { v: 12, t: 1 },
+      },
+    }
+    const cells = fromUniver(data).sheets[0]?.cells
+    expect(cells?.[0]).toEqual({
+      0: { v: true },
+      1: { v: false },
+      2: { v: true, f: "=1=1" },
+      3: { v: true },
+      4: { v: false },
+      5: { v: 1 },
+    })
+    expect(cells?.[1]).toEqual({
+      0: { v: { error: "#N/A" } },
+      1: { v: { error: "#DIV/0!" }, f: "=1/0" },
+      2: { v: "#N/A" },
+      3: { v: "TRUE" },
+      4: { v: "12" },
+    })
+  })
+
+  it("tells Univer an error from text that reads like one", () => {
+    const cells = { 0: { 0: { v: { error: "#N/A" } }, 1: { v: "#N/A" } } }
+    const errors = {
+      sheets: [{ name: "S", cells, columnWidths: {}, merges: [] }],
+    }
+    const data = toUniver(errors, "S")
+    expect(data.sheets["sheet-1"]?.cellData?.[0]).toEqual({
+      0: { v: "#N/A", t: 1 },
+      1: { v: "#N/A", t: 4 },
+    })
+    expect(fromUniver(data)).toEqual(errors)
+  })
+
+  it("keeps the link of a cell whose text is edited, unless the text was the address", () => {
+    const link = "https://example.com/"
+    const cells = {
+      0: { 0: { v: "Site", link }, 1: { v: "https://example.com", link } },
+    }
+    const linked = {
+      sheets: [{ name: "S", cells, columnWidths: {}, merges: [] }],
+    }
+    const data = toUniver(linked, "S")
+    expect(fromUniver(data)).toEqual(linked)
+    const row = data.sheets["sheet-1"]?.cellData?.[0]
+    if (!row?.[0] || !row[1]) throw new Error("no cells")
+    row[0].v = "Our site"
+    row[1].v = "https://example.org"
+    expect(fromUniver(data).sheets[0]?.cells[0]).toEqual({
+      0: { v: "Our site", link },
+      1: { v: "https://example.org" },
+    })
+  })
 })
