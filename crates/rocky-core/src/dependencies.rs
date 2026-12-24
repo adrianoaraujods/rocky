@@ -16,7 +16,7 @@ use crate::links::{Link, LinkSyntax, inside_quotes, join_relative, relative_targ
 use crate::source::walk;
 
 /// The functions whose first argument names files, besides `#import` and
-/// `#include`.
+/// `#include`. An image's `icc` and a bibliography's `style` can name one too.
 const PATH_FUNCTIONS: [&str; 10] = [
     "image",
     "read",
@@ -35,82 +35,166 @@ const PATH_FUNCTIONS: [&str; 10] = [
 /// in markup or in code. Package imports (paths starting with `@`) are
 /// skipped, and so are links in comments and raw text.
 pub fn extract_dependencies(text: &str) -> Vec<String> {
-    let mut dependencies = Vec::new();
-    walk(text, |node| {
-        if let Some(call) = path_call(node).filter(|call| call.is_dependency) {
-            dependencies.extend(call.paths.into_iter().map(|path| path.target));
-        }
-    });
-    dependencies
+    let mut paths = PathReader::default();
+    walk(text, |node| paths.visit(node));
+    paths.finish().1
 }
 
-/// An import, include or call to one of [`PATH_FUNCTIONS`], and the files it
-/// names in string literals. A computed path is not among them.
-pub(crate) struct PathCall {
-    pub paths: Vec<Link>,
-    /// Whether the note depends on the files (ADR-0024): it imports, includes
-    /// or embeds them, rather than reading them as data.
-    pub is_dependency: bool,
+/// Reads the files a note names by path from the nodes of its syntax tree.
+#[derive(Debug, Default)]
+pub(crate) struct PathReader {
+    /// Each path, with the function it is given to when that is called by its
+    /// name alone, which the note may have given to another one.
+    paths: Vec<(Link, Option<&'static str>)>,
+    dependencies: Vec<String>,
+    /// Which of [`PATH_FUNCTIONS`] are functions of the note's own.
+    redefined: Vec<&'static str>,
 }
 
-/// The call `node` is, when it is one that names files.
-pub(crate) fn path_call(node: &LinkedNode) -> Option<PathCall> {
-    let (source, function) = match node.kind() {
-        SyntaxKind::ModuleImport => (node.cast::<ast::ModuleImport>()?.source(), None),
-        SyntaxKind::ModuleInclude => (node.cast::<ast::ModuleInclude>()?.source(), None),
-        SyntaxKind::FuncCall => {
-            let call = node.cast::<ast::FuncCall>()?;
-            let function = path_function(call.callee())?;
-            let source = call.args().items().find_map(|arg| match arg {
-                ast::Arg::Pos(source) => Some(source),
-                _ => None,
-            })?;
-            (source, Some(function))
+impl PathReader {
+    pub fn visit(&mut self, node: &LinkedNode) {
+        match node.kind() {
+            SyntaxKind::ModuleImport => {
+                let Some(import) = node.cast::<ast::ModuleImport>() else {
+                    return;
+                };
+                if let Some(ast::Imports::Items(items)) = import.imports() {
+                    let names = items.iter().map(|item| item.bound_name());
+                    self.redefined.extend(names.filter_map(path_function));
+                }
+                self.read_module(node, import.source());
+            }
+            SyntaxKind::ModuleInclude => {
+                if let Some(include) = node.cast::<ast::ModuleInclude>() {
+                    self.read_module(node, include.source());
+                }
+            }
+            SyntaxKind::LetBinding => {
+                // `#let image = image.with(…)` is still Typst's function.
+                let binding = node.cast::<ast::LetBinding>();
+                self.redefined.extend(binding.and_then(redefined_by));
+            }
+            SyntaxKind::FuncCall => {
+                if let Some(call) = node.cast::<ast::FuncCall>() {
+                    self.read_call(node, call.callee(), call.args());
+                }
+            }
+            SyntaxKind::SetRule => {
+                if let Some(rule) = node.cast::<ast::SetRule>() {
+                    self.read_call(node, rule.target(), rule.args());
+                }
+            }
+            _ => {}
         }
-        _ => return None,
-    };
-    let mut strings = Vec::new();
-    match without_parentheses(source) {
-        ast::Expr::Str(string) => strings.push(string),
-        ast::Expr::Array(sources) if function == Some("bibliography") => {
-            strings.extend(sources.items().filter_map(|item| match item {
-                ast::ArrayItem::Pos(ast::Expr::Str(string)) => Some(string),
-                _ => None,
-            }));
-        }
-        _ => {}
     }
-    let paths = strings
-        .into_iter()
-        // A package is not a file in the vault.
-        .filter(|string| function.is_some() || !string.get().starts_with('@'))
-        .filter_map(|string| {
-            Some(Link {
-                target: string.get().to_string(),
-                range: inside_quotes(node, string)?,
+
+    /// Every path, and those of them that the note depends on (ADR-0024): it
+    /// imports, includes or embeds the file, rather than reading data from it.
+    pub fn finish(self) -> (Vec<Link>, Vec<String>) {
+        let is_typsts =
+            |function: &Option<&str>| function.is_none_or(|name| !self.redefined.contains(&name));
+        let paths = self.paths.into_iter();
+        let paths = paths.filter(|(_, function)| is_typsts(function));
+        (paths.map(|(path, _)| path).collect(), self.dependencies)
+    }
+
+    fn read_module(&mut self, node: &LinkedNode, source: ast::Expr) {
+        if let ast::Expr::Str(path) = without_parentheses(source)
+            // A package is not a file in the vault.
+            && !path.get().starts_with('@')
+        {
+            self.dependencies.push(path.get().to_string());
+            self.add(node, path, None);
+        }
+    }
+
+    fn read_call(&mut self, node: &LinkedNode, callee: ast::Expr, args: ast::Args) {
+        let (function, called_as) = match callee {
+            ast::Expr::Ident(name) => {
+                let function = path_function(name);
+                (function, function)
+            }
+            ast::Expr::FieldAccess(access) => match access.target() {
+                ast::Expr::Ident(module) if module.as_str() == "std" => {
+                    (path_function(access.field()), None)
+                }
+                _ => return,
+            },
+            _ => return,
+        };
+        let Some(function) = function else {
+            return;
+        };
+        let mut is_first = true;
+        for arg in args.items() {
+            match arg {
+                ast::Arg::Pos(source) if std::mem::take(&mut is_first) => {
+                    match without_parentheses(source) {
+                        ast::Expr::Str(path) => {
+                            if function == "image" {
+                                self.dependencies.push(path.get().to_string());
+                            }
+                            self.add(node, path, called_as);
+                        }
+                        ast::Expr::Array(sources) if function == "bibliography" => {
+                            for source in sources.items() {
+                                if let ast::ArrayItem::Pos(ast::Expr::Str(path)) = source {
+                                    self.add(node, path, called_as);
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                ast::Arg::Named(named) => {
+                    let ast::Expr::Str(path) = named.expr() else {
+                        continue;
+                    };
+                    let is_path = match (function, named.name().as_str()) {
+                        ("image", "icc") => true,
+                        // Without an extension it is one of Typst's styles.
+                        ("bibliography", "style") => path.get().contains('.'),
+                        _ => false,
+                    };
+                    if is_path {
+                        self.add(node, path, called_as);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Adds `path`, a string somewhere in `node`.
+    fn add(&mut self, node: &LinkedNode, path: ast::Str, called_as: Option<&'static str>) {
+        if let Some(range) = inside_quotes(node, path) {
+            let link = Link {
+                target: path.get().to_string(),
+                range,
                 syntax: LinkSyntax::TypstPath,
-            })
-        })
-        .collect();
-    Some(PathCall {
-        paths,
-        is_dependency: function.is_none_or(|function| function == "image"),
-    })
+            };
+            self.paths.push((link, called_as));
+        }
+    }
 }
 
-/// Which of [`PATH_FUNCTIONS`] `callee` is, by its name or as `std.image`.
-fn path_function(callee: ast::Expr) -> Option<&'static str> {
-    let name = match callee {
-        ast::Expr::Ident(name) => name,
-        ast::Expr::FieldAccess(access) => match access.target() {
-            ast::Expr::Ident(module) if module.as_str() == "std" => access.field(),
-            _ => return None,
-        },
-        _ => return None,
-    };
+/// Which of [`PATH_FUNCTIONS`] has this `name`.
+fn path_function(name: ast::Ident) -> Option<&'static str> {
     PATH_FUNCTIONS
         .into_iter()
         .find(|function| *function == name.as_str())
+}
+
+/// Which of [`PATH_FUNCTIONS`] `binding` gives the name of to a new function.
+fn redefined_by(binding: ast::LetBinding) -> Option<&'static str> {
+    match binding.kind() {
+        ast::LetBindingKind::Closure(name) => path_function(name),
+        ast::LetBindingKind::Normal(ast::Pattern::Normal(ast::Expr::Ident(name))) => {
+            let is_new = matches!(binding.init(), Some(ast::Expr::Closure(_)));
+            path_function(name).filter(|_| is_new)
+        }
+        ast::LetBindingKind::Normal(_) => None,
+    }
 }
 
 fn without_parentheses(mut expr: ast::Expr) -> ast::Expr {
@@ -126,7 +210,7 @@ fn without_parentheses(mut expr: ast::Expr) -> ast::Expr {
 /// out of the vault.
 pub fn resolve_dependency(from: &VaultPath, path: &str) -> Option<VaultPath> {
     match path.strip_prefix('/') {
-        Some(rooted) => VaultPath::new(rooted).ok(),
+        Some(rooted) => join_relative(&VaultPath::ROOT, rooted),
         None => join_relative(&from.parent().unwrap_or(VaultPath::ROOT), path),
     }
 }
@@ -185,6 +269,14 @@ mod tests {
         assert_eq!(
             resolve_dependency(&path("notes/a.typ"), "/templates/base.typ"),
             Some(path("templates/base.typ"))
+        );
+    }
+
+    #[test]
+    fn a_rooted_path_can_have_dots() {
+        assert_eq!(
+            resolve_dependency(&path("notes/a.typ"), "/lib/.././base.typ"),
+            Some(path("base.typ"))
         );
     }
 

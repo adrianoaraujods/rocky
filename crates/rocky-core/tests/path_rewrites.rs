@@ -170,8 +170,8 @@ async_test! {
             format!(
                 "#read(\"{folder}f\") #csv(\"{folder}f\") #json(\"{folder}f\") #yaml(\"{folder}f\") \
                  #toml(\"{folder}f\") #xml(\"{folder}f\") #cbor(\"{folder}f\") #plugin(\"{folder}f\") \
-                 #bibliography(\"{folder}f\") #bibliography((\"{folder}f\", \"{folder}g\"), style: \"f\") \
-                 #image(width: 1cm, \"{folder}f\") #std.image(\"{folder}f\") $#image(\"{folder}f\")$ \
+                 #bibliography(\"{folder}f\") #bibliography((\"{folder}f\", \"{folder}g\"), style: \"{folder}s.csl\") \
+                 #set bibliography(style: \"{folder}s.csl\"); #image(width: 1cm, icc: \"{folder}f\", \"{folder}f\") #std.image(\"{folder}f\") $#image(\"{folder}f\")$ \
                  #{{ import (\"{folder}g\"): a }}"
             )
         };
@@ -179,10 +179,11 @@ async_test! {
             ("Note.typ", &calls("")),
             ("f", ""),
             ("g", ""),
+            ("s.csl", ""),
             ("Sub/x.typ", ""),
         ])
         .await;
-        assert_eq!(move_to(&mut vault, "Note.typ", "Sub").await, 15);
+        assert_eq!(move_to(&mut vault, "Note.typ", "Sub").await, 18);
         assert_eq!(read(&vault, "Sub/Note.typ").await, calls("../"));
     }
 
@@ -190,7 +191,8 @@ async_test! {
         let text = "#import \"@preview/f:0.1.0\": x\n// #include \"f\"\n/* #image(\"f\") */\n\
                     ```typ\n#image(\"f\")\n```\n`#read(\"f\")`\n#image(\"/f\")\n#image(\"\" + \"f\")\n\
                     #let p = \"f\"\n#image(p)\n#text(\"f\")\n#csv(\"g\", delimiter: \"f\")\n\
-                    #data.read(\"f\")\n#image(\"missing.png\")\n\"f\"\n";
+                    #data.read(\"f\")\n#image(\"missing.png\")\n\"f\"\n\
+                    #set bibliography(style: \"f\")\n";
         let mut vault = vault(&[
             ("Note.typ", text),
             ("f", ""),
@@ -200,6 +202,25 @@ async_test! {
         .await;
         assert_eq!(move_to(&mut vault, "Note.typ", "Sub").await, 0);
         assert_eq!(read(&vault, "Sub/Note.typ").await, text);
+    }
+
+    async fn a_function_of_the_notes_own_is_not_typsts() {
+        let text = |folder: &str| {
+            format!(
+                "#let read(name) = [I read #name]\n#let csv = name => name\n#import \"/l.typ\": json, a as xml\n\
+                 #read(\"f\") #csv(\"f\") #json(\"f\") #xml(\"f\") #std.read(\"{folder}f\")\n\
+                 #let image = image.with(width: 1cm)\n#image(\"{folder}f\")\n"
+            )
+        };
+        let mut vault = vault(&[
+            ("Note.typ", &text("")),
+            ("l.typ", ""),
+            ("f", ""),
+            ("Sub/x.typ", ""),
+        ])
+        .await;
+        assert_eq!(move_to(&mut vault, "Note.typ", "Sub").await, 2);
+        assert_eq!(read(&vault, "Sub/Note.typ").await, text("../"));
     }
 
     // The index does not list it, but it is there.
