@@ -13,7 +13,11 @@ import { createRoot } from "react-dom/client"
 
 import { createSaver, linkIn, parseDrawing, type SceneData } from "./drawing.ts"
 import { servePictures } from "./export.ts"
-import { announceFlushable, handleFlushMessage } from "./flush-message.ts"
+import {
+  announceFlushable,
+  handleFlushMessage,
+  savesReporter,
+} from "./flush-message.ts"
 import "./frame.css"
 
 /** How long after the last change a drawing is saved. */
@@ -75,16 +79,15 @@ function Drawing({
   readOnly: boolean
   theme: RockyTheme
 }) {
-  const [saveError, setSaveError] = useState<string>()
-  const saver = useMemo(
-    () =>
-      createSaver({
-        write: (text) => window.rocky.vault.write(path, text),
-        onError: (error) => setSaveError(error?.message),
-        delayMs: SAVE_DELAY_MS,
-      }),
-    [path],
-  )
+  const saver = useMemo(() => {
+    const report = savesReporter(window.parent)
+    return createSaver({
+      write: (text) => window.rocky.vault.write(path, text),
+      onError: (error) => report({ error: error?.message }),
+      onUnsaved: (unsaved) => report({ unsaved }),
+      delayMs: SAVE_DELAY_MS,
+    })
+  }, [path])
   // A drawing waiting for its delay is saved when the frame is hidden or left.
   useEffect(() => {
     const flush = () => void saver.flush().catch(() => {})
@@ -113,11 +116,6 @@ function Drawing({
   )
   return (
     <div data-drawing="">
-      {saveError && (
-        <p role="alert" data-notice="">
-          The drawing could not be saved: {saveError}
-        </p>
-      )}
       <Excalidraw
         // oxlint-disable-next-line typescript/no-explicit-any
         initialData={initialData as any}

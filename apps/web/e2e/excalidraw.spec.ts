@@ -188,6 +188,46 @@ test("a drawing closed right after an edit keeps the edit", async ({
   expect(violations).toEqual([])
 })
 
+test("a drawing that cannot be saved says so until its edits are undone, or saved", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    ".rocky/settings.json": ON,
+    "Plan.excalidraw": EMPTY,
+  })
+  await openBrowserVault(page)
+  await sidebar(page)
+    .getByRole("button", { name: "Plan.excalidraw", exact: true })
+    .click()
+  await expect(frameOf(page).locator("canvas.interactive")).toBeVisible()
+  await frameOf(page)
+    .locator("body")
+    .evaluate(() => {
+      const { vault } = (
+        window as unknown as { rocky: { vault: Record<string, unknown> } }
+      ).rocky
+      const { write } = vault
+      vault.write = () => Promise.reject(new Error("disk full"))
+      Object.assign(window, { letWrite: () => (vault.write = write) })
+    })
+
+  await drawRectangle(page)
+  const strip = page.getByRole("alert")
+  await expect(strip).toContainText("Could not save: disk full")
+  await page.keyboard.press("Control+z")
+  await expect(strip).toHaveCount(0)
+
+  await page.keyboard.press("Control+Shift+z")
+  await expect(strip).toContainText("Could not save: disk full")
+  await frameOf(page)
+    .locator("body")
+    .evaluate(() => (window as unknown as { letWrite: () => void }).letWrite())
+  await page.getByRole("button", { name: "Try again" }).click()
+  await expect(strip).toHaveCount(0)
+  expect(await readBrowserVault(page, "Plan.excalidraw")).toContain("rectangle")
+})
+
 test("an existing drawing is shown, and the New drawing command makes another in its folder", async ({
   page,
 }) => {

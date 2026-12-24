@@ -108,7 +108,7 @@ export function useVaultSidebar({
   onOpenPluginFile,
   onBeforeRename,
   onBeforeMove,
-  whileMoving = (run) => run(),
+  whileMoving = (_, run) => run(),
   onMoved,
   onRewritten,
   onBeforeTrash,
@@ -396,7 +396,7 @@ export function useVaultSidebar({
     if (!action) return
     const done: { landed?: string } = {}
     try {
-      await whileMoving(async () => {
+      await whileMoving(action.from, async () => {
         const rewrites = updateLinks ? await action.plan() : []
         done.landed = await action.run()
         if (rewrites.length === 0) return
@@ -431,7 +431,7 @@ export function useVaultSidebar({
       return
     }
     try {
-      await onBeforeTrash?.()
+      await onBeforeTrash?.(node.path)
       await client.trash(node.path)
       onTrashed?.(node.path)
       setError(undefined)
@@ -445,7 +445,7 @@ export function useVaultSidebar({
   async function moveNode(path: string, folder: string) {
     let landed: string | undefined
     try {
-      await onBeforeMove?.()
+      await onBeforeMove?.(path)
       // Issue #67: preview the link rewrites the move would make. When
       // there are some, the dialog waits for the user's choice; closing it
       // aborts the move.
@@ -463,7 +463,7 @@ export function useVaultSidebar({
         })
         return
       }
-      landed = await whileMoving(async () => {
+      landed = await whileMoving(path, async () => {
         const to = await client.moveTo(path, folder)
         if (to !== path) moved(path, to)
         return to
@@ -643,8 +643,8 @@ export function useVaultSidebar({
         break
       case "child": {
         // The parent may move (`X.typ` to `X/X.typ`): save its edits first.
-        await onBeforeRename?.()
-        const path = await whileMoving(async () => {
+        await onBeforeRename?.(asked.parent)
+        const path = await whileMoving(asked.parent, async () => {
           const child = await client.createChildNote(asked.parent, name)
           const { parent, rewrites } = child
           if (parent === asked.parent) return child.path
@@ -667,8 +667,8 @@ export function useVaultSidebar({
         break
       }
       case "rename": {
-        await onBeforeRename?.()
         const from = asked.node.path
+        await onBeforeRename?.(from)
         // Issue #67: preview the link rewrites the rename would make. When
         // there are some, the dialog waits for the user's choice; closing it
         // aborts the rename.
@@ -696,7 +696,7 @@ export function useVaultSidebar({
           })
           break
         }
-        const to = await whileMoving(run)
+        const to = await whileMoving(from, run)
         made = { from, to }
         break
       }

@@ -49,6 +49,11 @@ export type OpenEditor = {
   /** Whether it has edits that are not in the file, or not yet. */
   unsaved(): boolean
   /**
+   * Done when the next save has ended, well or not, or its edits are dropped;
+   * false once the editor is gone.
+   */
+  settled(): Promise<boolean>
+  /**
    * Saves nothing until `release`, for the time files move. Resolves once the
    * save under way, if any, is done.
    */
@@ -118,6 +123,7 @@ export function useAutosave({
   const writes = useRef(0)
   const lastWritten = useRef<string>(undefined)
   const rebases = useRef(0)
+  const settling = useRef(new Set<(here: boolean) => void>())
   const held = useRef<{ done: Promise<void>; end: () => void }>(undefined)
   const resumed = useRef<{ on: string | undefined; text: string }>(undefined)
   const moved = useRef<{ from: string; to: string }>(undefined)
@@ -129,6 +135,16 @@ export function useAutosave({
   const place = useCallback(
     () => (moved.current?.from === path ? moved.current.to : path),
     [path],
+  )
+
+  const settle = useCallback((here: boolean) => {
+    const waiting = [...settling.current]
+    settling.current.clear()
+    for (const done of waiting) done(here)
+  }, [])
+  const settled = useCallback(
+    () => new Promise<boolean>((done) => settling.current.add(done)),
+    [],
   )
 
   const save = useCallback(async () => {
@@ -161,8 +177,9 @@ export function useAutosave({
       setState({ status: "failed", error: String(cause) })
     } finally {
       writes.current -= 1
+      settle(true)
     }
-  }, [place])
+  }, [place, settle])
 
   const flush = useCallback(async () => {
     if (held.current) return
@@ -185,14 +202,18 @@ export function useAutosave({
     [schedule],
   )
 
-  const opened = useCallback((text: string) => {
-    revision.current += 1
-    clearTimeout(timer.current)
-    pending.current = undefined
-    failure.current = undefined
-    file.current = text
-    setState({ status: "idle" })
-  }, [])
+  const opened = useCallback(
+    (text: string) => {
+      revision.current += 1
+      clearTimeout(timer.current)
+      pending.current = undefined
+      failure.current = undefined
+      file.current = text
+      setState({ status: "idle" })
+      settle(true)
+    },
+    [settle],
+  )
 
   const rebased = useCallback(
     (text: string, of: ChangeOf, edited?: string) => {
@@ -262,6 +283,7 @@ export function useAutosave({
   // Closing the owner saves what is left.
   useEffect(
     () => () => {
+      settle(false)
       const text =
         pending.current ??
         // Under way: when it fails, nothing else has the text.
@@ -271,7 +293,7 @@ export function useAutosave({
       const saved = held.current ? held.current.done.then(flush) : flush()
       live.current.onLeave?.(place(), text, saved.then(saveError))
     },
-    [flush, place, saveError],
+    [flush, place, saveError, settle],
   )
 
   return {
@@ -289,6 +311,7 @@ export function useAutosave({
     fileText,
     saveError,
     unsaved,
+    settled,
   }
 }
 
@@ -299,7 +322,8 @@ export function useOpenEditor(
   save: Autosave,
   takeRewrite: OpenEditor["takeRewrite"],
 ) {
-  const { path, flush, saveError, unsaved, hold, release, moveTo } = save
+  const { path, flush, saveError, unsaved, settled, hold, release, moveTo } =
+    save
   useEffect(() => {
     if (!saveRef) return
     const editor: OpenEditor = {
@@ -308,6 +332,7 @@ export function useOpenEditor(
       flush,
       saveError,
       unsaved,
+      settled,
       hold,
       release,
       moveTo,
@@ -324,6 +349,7 @@ export function useOpenEditor(
     flush,
     saveError,
     unsaved,
+    settled,
     hold,
     release,
     moveTo,

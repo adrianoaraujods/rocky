@@ -227,7 +227,8 @@ export type LayoutAction =
   | { type: "noteTextSaved"; path: string; text: string }
   | { type: "noteTextLeft"; path: string; text: string; error?: string }
   | { type: "noteRewritten"; path: string; text: string; of: ChangeOf }
-  | { type: "closePluginTabs"; pluginId: string }
+  /** Closes the tabs of a plugin that is off, but for the ids in `except`. */
+  | { type: "closePluginTabs"; pluginId: string; except?: readonly string[] }
   | { type: "closeAllTabs" }
   | { type: "splitPanel" }
   | { type: "reorderTab"; panelId: string; tabId: string; toIndex: number }
@@ -1009,7 +1010,8 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
           const tabs = panel.tabs.filter(
             (tab) =>
               tab.content.type !== "plugin-file" ||
-              tab.content.pluginId !== action.pluginId,
+              tab.content.pluginId !== action.pluginId ||
+              action.except?.includes(tab.id),
           )
           if (tabs.length === panel.tabs.length) return panel
           const activeTabId = tabs.some((tab) => tab.id === panel.activeTabId)

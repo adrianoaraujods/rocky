@@ -41,3 +41,27 @@ export function handleFlushMessage(
 export function announceFlushable(parent: Window): void {
   parent.postMessage({ rocky: 1, event: "drawing.flushable" }, "*")
 }
+
+/** What a page tells its host about the edits it holds. */
+export type Saves = {
+  /** Whether it holds edits that are not in its file. */
+  unsaved: boolean
+  /** Why the last save failed, while its edits are still only there. */
+  error?: string
+}
+
+/** Tells the host of the page's saves, when what it knew is no longer so. */
+export function savesReporter(
+  parent: Window,
+): (change: Partial<Saves>) => void {
+  let known: Saves = { unsaved: false }
+  return (change) => {
+    const { unsaved, error } = { ...known, ...change }
+    if (unsaved === known.unsaved && error === known.error) return
+    known = { unsaved, error }
+    parent.postMessage(
+      { rocky: 1, event: "drawing.saves", unsaved, error },
+      "*",
+    )
+  }
+}

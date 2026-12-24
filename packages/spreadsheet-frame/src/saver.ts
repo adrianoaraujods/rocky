@@ -20,9 +20,11 @@ export function createSaver<T>(options: {
   write: (document: T) => Promise<void>
   /** Told when a save fails, or succeeds again. */
   onError?: (error: Error | undefined) => void
+  /** Told whether something waits to be saved, or is being saved. */
+  onUnsaved?: (unsaved: boolean) => void
   delayMs: number
 }): Saver<T> {
-  const { key, write, onError, delayMs } = options
+  const { key, write, onError, onUnsaved, delayMs } = options
   let saved: string | undefined
   let waiting: { document: T; key: string } | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -59,6 +61,7 @@ export function createSaver<T>(options: {
     }
     inFlight = run().finally(() => {
       inFlight = undefined
+      if (waiting === undefined) onUnsaved?.(false)
     })
     return inFlight
   }
@@ -71,6 +74,7 @@ export function createSaver<T>(options: {
         return
       }
       waiting = { document, key: documentKey }
+      onUnsaved?.(true)
       if (timer !== undefined) clearTimeout(timer)
       timer = setTimeout(() => void save().catch(() => {}), delayMs)
     },

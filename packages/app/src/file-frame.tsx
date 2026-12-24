@@ -1,10 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 
 import { type FramePage, frameFile, type OpenFrameFile } from "./frame-file.ts"
-import { PluginFrame, type PluginFrameProps } from "./plugin-frame.tsx"
+import {
+  type FrameSaves,
+  PluginFrame,
+  type PluginFrameProps,
+} from "./plugin-frame.tsx"
 
 /** A plugin's page with a file open, as the app reaches it. */
-export type OpenFrame = OpenFrameFile & { flush: () => Promise<void> }
+export type OpenFrame = OpenFrameFile & FrameSaves
 
 /**
  * A vault file in a `sandboxed-ui` plugin's page. The page stays as it is when
@@ -19,7 +23,7 @@ export function FileFrame({
   onVaultWrite,
   register,
   ...frame
-}: Omit<PluginFrameProps, "context" | "registerFlush"> & {
+}: Omit<PluginFrameProps, "context" | "registerSaves"> & {
   tabId: string
   path: string
   /** Changes when the file may have changed, by the page's own saves too. */
@@ -29,7 +33,7 @@ export function FileFrame({
 }) {
   const [file] = useState(() => frameFile(path))
   const [page, setPage] = useState<FramePage>({ count: 0, path })
-  const flush = useRef<(() => Promise<void>) | undefined>(undefined)
+  const saves = useRef<FrameSaves>(undefined)
 
   const files = useMemo(
     () => file.forPage(page, client, onVaultWrite),
@@ -43,7 +47,8 @@ export function FileFrame({
       hold,
       release,
       moveTo,
-      flush: async () => flush.current?.(),
+      flush: async () => saves.current?.flush(),
+      unsaved: () => saves.current?.unsaved() ?? false,
     })
     return () => register(tabId, undefined)
   }, [file, register, tabId])
@@ -65,8 +70,8 @@ export function FileFrame({
       key={page.count}
       client={files}
       context={{ kind: "file", path: page.path }}
-      registerFlush={(next) => {
-        flush.current = next
+      registerSaves={(next) => {
+        saves.current = next
       }}
     />
   )
