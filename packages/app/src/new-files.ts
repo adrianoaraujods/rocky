@@ -18,7 +18,7 @@ export type NewFileType = {
   note: boolean
   /** A new file gets the first, unless its name has another one of them. */
   extensions: readonly string[]
-  /** What a new file holds. */
+  /** What a new file with the first extension holds; any other starts empty. */
   text: string
   icon?: string
 }
@@ -108,6 +108,12 @@ export function fileNameOf(type: NewFileType, name: string): string {
     name.toLowerCase().endsWith(extension),
   )
   return has ? name : `${name}${type.extensions[0] ?? ""}`
+}
+
+/** What a new file called `file` holds. */
+export function textOf(type: NewFileType, file: string): string {
+  const [extension = ""] = type.extensions
+  return file.toLowerCase().endsWith(extension) ? type.text : ""
 }
 
 /** "Untitled 2" after "Untitled". */
