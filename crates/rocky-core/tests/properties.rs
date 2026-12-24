@@ -302,9 +302,9 @@ notes: |
             &format!("{YAML}status: draft\n"),
         );
         check(
-            "# only this\n",
+            "#only this\n",
             |p| p.set("a", text("b")),
-            "# only this\na: b\n",
+            "#only this\na: b\n",
         );
         check("", |p| p.set("a", text("b")), "a: b\n");
         check(
@@ -334,11 +334,27 @@ notes: |
             "# mine\n# why\n# b\nx: 1\n",
         );
         check(
-            "a: 1 # keep\n",
+            "a: 1 #keep\n",
             |p| {
                 p.remove("a");
             },
-            "# keep\n",
+            "#keep\n",
+        );
+    }
+
+    /// In Markdown they could be a heading between two rules (`markdown_notes.rs`).
+    #[test]
+    fn a_typst_header_of_comments_alone_needs_no_mark() {
+        let left = write("a: 1 # keep\n", FORMATS[0], "\n", |p| {
+            p.remove("a");
+        })
+        .unwrap();
+        assert_eq!(left, "/*---\n# keep\n---*/\nBody\n");
+        let mut one = Properties::default();
+        one.set("a", text("b"));
+        assert_eq!(
+            one.write_to(&left).unwrap(),
+            "/*---\n# keep\na: b\n---*/\nBody\n"
         );
     }
 

@@ -2,11 +2,14 @@
  * The HTML and the numbered tasks of a Markdown note in live preview, on a
  * real CodeMirror view.
  */
+import htmlLinks from "../../../crates/rocky-core/tests/support/html-links.json"
 import { EditorState } from "@codemirror/state"
 import { EditorView } from "@codemirror/view"
+import { hasUrlScheme } from "@rocky/editor"
 import { obsidianMd } from "codemirror-obsidian-md/editor"
 import { afterEach, describe, expect, it } from "vitest"
 
+import { decodeMarkdownDestination } from "./link-text.ts"
 import { parseMarkdownPreview } from "./markdown-parse.ts"
 import { markdownPreview } from "./markdown-preview.ts"
 
@@ -58,6 +61,84 @@ const lines = (view: EditorView) =>
 const all = (view: EditorView, selector: string) => [
   ...view.contentDOM.querySelectorAll(selector),
 ]
+
+describe("links in HTML", () => {
+  /** The vault core reads the same cases, for backlinks and renames. */
+  it.each(htmlLinks as [string, string[]][])(
+    "in %j are the ones the vault core finds",
+    (text, expected) => {
+      const links = parseMarkdownPreview(text)
+        .flatMap(({ from, node }) => {
+          if (node.type === "wikiLink" || node.type === "embed")
+            return { from, target: node.value?.split(/\\?\|/)[0] }
+          return node.type === "link" || node.type === "image"
+            ? { from, target: decodeMarkdownDestination(node.url) }
+            : []
+        })
+        .toSorted((a, b) => a.from - b.from)
+      const targets = links.map(({ target = "" }) => target)
+      // The core leaves links to the web out.
+      expect(targets.filter((one) => !hasUrlScheme(one))).toEqual(expected)
+    },
+  )
+
+  it("are drawn in its source, and shown as written at the cursor", async () => {
+    const view = open(
+      "a\n\n<div>\n[[Ideas|b]] [c <b>d</b>](Plan.md)\n</div>\n\n<!-- [[E]] -->\n",
+    )
+    expect(lines(view).slice(2, 7)).toEqual([
+      "<div>",
+      "b c <b>d</b>",
+      "</div>",
+      "",
+      "<!-- E -->",
+    ])
+    expect(all(view, "a").map((one) => one.getAttribute("href"))).toEqual([
+      "Ideas",
+      "Plan.md",
+      "E",
+    ])
+    view.focus()
+    await wait()
+    view.dispatch({
+      selection: { anchor: view.state.doc.toString().indexOf("Ideas") },
+    })
+    expect(lines(view)[3]).toBe("[[Ideas|b]] c <b>d</b>")
+  })
+
+  it("never draw a picture, a note or another part of the HTML", () => {
+    const view = open(
+      "<div>\n![[Pic.png|300]] ![](Pic.png) **a** ==b==\n</div>\n",
+    )
+    expect(lines(view)[1]).toBe("Pic.png Pic.png **a** ==b==")
+    expect(all(view, ".rocky-markdown-embed, strong, mark")).toEqual([])
+  })
+
+  it("have the address and the text they are written with", () => {
+    const view = open(
+      "<div>[a](https://x.example/?q=a<b) ![photo|300](Pic.png)</div>\n",
+    )
+    expect(lines(view)[0]).toBe("<div>a photo</div>")
+    expect(all(view, "a")[0]?.getAttribute("href")).toBe(
+      "https://x.example/?q=a<b",
+    )
+  })
+
+  it("keep the tags in the text of a picture in a link", () => {
+    const view = open("<div>[![a <b>x</b>](Pic.png)](Plan.md)</div>\n")
+    expect(lines(view)[0]).toBe("<div>a <b>x</b></div>")
+  })
+
+  it("are drawn in their place in a list", () => {
+    const view = open("- a\n    - <!--\n\n      x [[Ideas]] y\n      -->\n")
+    expect(lines(view)[3]).toMatch(/^\s*x Ideas y$/)
+  })
+
+  it("are kept beside a formatting tag that has one", () => {
+    const view = open('a <u title="[[Ideas]]">b</u> c\n')
+    expect(lines(view)[0]).toBe("a b c")
+  })
+})
 
 describe("inline HTML", () => {
   it.each("kbd sub sup u mark small b strong i em s del".split(" "))(

@@ -170,6 +170,74 @@ mod properties {
         assert_eq!(removed, "# Body\n");
     }
 
+    /// The live preview reads the same cases (`frontmatter.test.ts`).
+    #[test]
+    fn headings_between_two_rules_are_not_frontmatter() {
+        let cases: Vec<(String, usize)> =
+            serde_json::from_str(include_str!("support/frontmatter.json")).unwrap();
+        for (text, length) in cases {
+            let header = NoteHeader::parse_as(&text, HeaderFormat::Markdown);
+            let end = header.range().map_or(0, |range| {
+                let rest = &text[range.end..];
+                range.end + rest.find('\n').map_or(rest.len(), |at| at + 1)
+            });
+            assert_eq!(end, length, "{text:?}");
+            // Only what is never closed is an error.
+            assert_eq!(header.error().is_some(), text.ends_with("Title\nBody\n"));
+        }
+    }
+
+    #[test]
+    fn properties_go_above_headings_between_two_rules_and_leave_them_when_removed() {
+        for eol in ["\n", "\r\n", "\r"] {
+            let text = "---\n# Title\n---\nBody\n".replace('\n', eol);
+            let mut properties = Properties::default();
+            let write = |properties: &Properties, text: &str| {
+                properties.write_as(text, HeaderFormat::Markdown).unwrap()
+            };
+            assert_eq!(write(&properties, &text), text);
+            properties.set("a", Value::Integer(1));
+            let added = write(&properties, &text);
+            assert!(added.starts_with("---"), "{added:?}");
+            assert!(added.ends_with(&text), "{added:?}");
+            assert_eq!(write(&Properties::default(), &added), text);
+        }
+    }
+
+    #[test]
+    fn comments_left_by_the_last_property_stay_frontmatter() {
+        for eol in ["\n", "\r\n"] {
+            let lines = |text: &str| text.replace('\n', eol);
+            let write = |properties: &Properties, text: &str| {
+                properties.write_as(text, HeaderFormat::Markdown).unwrap()
+            };
+            let none = Properties::default();
+            let left = write(
+                &none,
+                &lines("---\n# About\ntitle: A # shown\n---\n# Body\n"),
+            );
+            assert_eq!(left, lines("---\n# About\n# shown\n{}\n---\n# Body\n"));
+            let header = NoteHeader::parse_as(&left, HeaderFormat::Markdown);
+            assert!(header.range().is_some());
+            assert!(header.error().is_none());
+            assert_eq!(write(&none, &left), left);
+
+            let mut one = Properties::default();
+            one.set("a", Value::Integer(1));
+            assert_eq!(
+                write(&one, &left),
+                lines("---\n# About\n# shown\na: 1\n---\n# Body\n")
+            );
+        }
+        // Nothing here could be a heading.
+        assert_eq!(
+            Properties::default()
+                .write_as("---\n#about\na: 1\n---\n", HeaderFormat::Markdown)
+                .unwrap(),
+            "---\n#about\n---\n"
+        );
+    }
+
     #[test]
     fn writing_properties_keeps_a_crlf_note_crlf() {
         let mut properties = Properties::default();
@@ -346,6 +414,26 @@ mod links {
             .filter(|(_, links, found)| *links != found)
             .collect();
         assert!(wrong.is_empty(), "text, links, found: {wrong:#?}");
+    }
+
+    /// The live preview reads the same cases (`markdown-html.test.ts`).
+    #[test]
+    fn links_in_html_are_the_ones_the_preview_shows() {
+        let cases: Vec<(String, Vec<String>)> =
+            serde_json::from_str(include_str!("support/html-links.json")).unwrap();
+        for (text, links) in cases {
+            assert_eq!(targets(&text), links, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_heading_between_two_rules_holds_links_and_is_a_heading() {
+        let text = "---\n# About [[Ideas]]\n---\n";
+        assert_eq!(targets(text), ["Ideas"]);
+        assert_eq!(
+            rocky_core::extract_markdown_headings(text)[0].text,
+            "About Ideas"
+        );
     }
 
     /// The preview gives a table as one thing, so these are not shared.
@@ -691,7 +779,7 @@ mod headings {
 
     #[test]
     fn code_frontmatter_and_non_headings_are_skipped() {
-        let text = "---\n# not a heading\n---\n```\n# nor this\n```\n#hashtag\n    # indented code\n# Real\n";
+        let text = "---\n# not a heading\ntitle: A\n---\n```\n# nor this\n```\n#hashtag\n    # indented code\n# Real\n";
         assert_eq!(texts(text), [("Real".into(), None)]);
     }
 
@@ -1087,6 +1175,14 @@ mod rewrites {
                 "[a](Plans.md) [b](Plans.md#Big%20Plan) [c](<Plans.md>) [[Plans]] [[Plans#Big Plan|text]] ![[Plans]] `[[Ideas]]`"
             );
             assert_eq!(text(&vault, "Typst.typ").await, "#link(\"Plans#Big Plan\")[t]");
+        }
+
+        async fn links_in_html_and_in_a_heading_between_two_rules_follow_a_rename() {
+            let original = "---\n# On [[Ideas]]\n---\n<div>\n[[Ideas]] [a](Ideas.md)\n</div>\n\n<!-- [[Ideas|b]] -->\n";
+            let mut vault = Vault::open(with_plugin(&[("Ideas.md", ""), ("Mark.md", original)]))
+                .await.unwrap();
+            rename(&mut vault, "Ideas.md", "Plans").await;
+            assert_eq!(text(&vault, "Mark.md").await, original.replace("Ideas", "Plans"));
         }
 
         async fn reference_definitions_rewrite_once_and_preserve_surrounding_text() {
