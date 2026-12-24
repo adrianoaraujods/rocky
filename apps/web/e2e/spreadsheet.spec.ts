@@ -4,6 +4,7 @@ import type { Page } from "@playwright/test"
 
 import {
   expandTree,
+  newFile,
   openBrowserVault,
   readBrowserVault,
   readBrowserVaultBytes,
@@ -577,6 +578,20 @@ test("the New spreadsheet command makes a workbook in the folder of the open fil
       async () => (await readBrowserVault(page, "Work/Untitled.xlsx")) ?? "",
     )
     .toMatch(/^PK/)
+})
+
+test("a new spreadsheet is a whole workbook even when the sheet cannot start", async ({
+  page,
+}) => {
+  await page.route(/\/assets\/frame-[^/]*\.js$/, (route) => route.abort())
+  await page.goto("/")
+  await seedBrowserVault(page, { ".rocky/settings.json": ON })
+  await openBrowserVault(page)
+  await newFile(page, "Spreadsheet")
+  await page.keyboard.press("Enter")
+
+  await expect(page.getByRole("alert")).toContainText(/could not be shown/)
+  expect(await sheetXml(page, "Untitled.xlsx")).toContain("<sheetData/>")
 })
 
 test("the plugin is off until the vault turns it on", async ({ page }) => {

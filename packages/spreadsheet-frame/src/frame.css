@@ -22,7 +22,8 @@ body {
 
 /*
  * While the file is read, and until Univer shows an outline of the sheet. The
- * app says the same until the page has started; a quick load says nothing.
+ * app says the same until the page has started. `--loading-delay` is how long
+ * to wait with it: a quick load says nothing.
  */
 #root:empty::before,
 [data-editor]:empty::before {
@@ -33,7 +34,7 @@ body {
   place-items: center;
   font-size: 0.875rem;
   color: #808080;
-  animation: appear 0s 200ms backwards;
+  animation: appear 0s var(--loading-delay, 0s) backwards;
 }
 
 @keyframes appear {
