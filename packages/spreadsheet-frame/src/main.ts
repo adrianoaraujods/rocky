@@ -1,5 +1,9 @@
 import "@univerjs/preset-sheets-core/lib/index.css"
-import { UniverSheetsCorePreset } from "@univerjs/preset-sheets-core"
+import {
+  AFTER_CELL_EDIT,
+  SheetInterceptorService,
+  UniverSheetsCorePreset,
+} from "@univerjs/preset-sheets-core"
 import sheetsCoreEnUS from "@univerjs/preset-sheets-core/locales/en-US"
 import { LocaleType, createUniver, mergeLocales } from "@univerjs/presets"
 
@@ -18,6 +22,7 @@ import {
 } from "./flush-message.ts"
 import { waitForUserToFocus } from "./focus.ts"
 import { createSaver, saveUntilNothingLeft } from "./saver.ts"
+import { withPlainText } from "./typed-text.ts"
 import {
   type CellMove,
   MOVE_CELLS,
@@ -102,7 +107,7 @@ async function start(path: string, kind: FileKind, dark: boolean) {
   sayLoading(editor)
   root.replaceChildren(banner, editor)
 
-  const { univerAPI } = createUniver({
+  const { univer, univerAPI } = createUniver({
     locale: LocaleType.EN_US,
     locales: { [LocaleType.EN_US]: mergeLocales(sheetsCoreEnUS) },
     darkMode: dark,
@@ -110,6 +115,16 @@ async function start(path: string, kind: FileKind, dark: boolean) {
     presets: [UniverSheetsCorePreset({ container: editor })],
   })
   univerAPI.createWorkbook(toUniver(workbook, name))
+  // There only once there is a workbook.
+  univer
+    // oxlint-disable-next-line no-underscore-dangle -- Univer's own way in.
+    .__getInjector()
+    .get(SheetInterceptorService)
+    .writeCellInterceptor.intercept(AFTER_CELL_EDIT, {
+      // Before Univer looks for numbers and dates in the text.
+      priority: 1000,
+      handler: (cell, _location, next) => next(cell && withPlainText(cell)),
+    })
   // Univer works out no formula that has a result, so it is told what the array
   // formulas filled.
   let arrays = arraysToUniver(workbook)
