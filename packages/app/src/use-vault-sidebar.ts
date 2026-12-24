@@ -31,6 +31,8 @@ export type Draft = {
   suggested?: string
   /** What asked for it, focused again on Escape when it is not the focus. */
   opener?: HTMLElement | null
+  /** Tells its field from the one of an earlier draft of the same kind. */
+  opening?: number
 } & (
   | { action: "folder"; folder: string }
   /** A note in `folder`; of `type`, or the vault's default (issue #98). */
@@ -139,6 +141,7 @@ export function useVaultSidebar({
   )
   const [error, setError] = useState<string>()
   const [draft, setOpenDraft] = useState<Draft>()
+  const openings = useRef(0)
   // The open rows; the rest of the tree is closed, as all of it starts.
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set())
   // The entry the tree goes to after it was made, renamed or moved.
@@ -180,9 +183,15 @@ export function useVaultSidebar({
   /** Opens a name field, and the rows it is in; undefined closes it. */
   const setDraft = useCallback(
     (next: Draft | undefined) => {
-      setOpenDraft(
+      const opening = ++openings.current
+      setOpenDraft((current) =>
         next && shownTree
-          ? { ...next, suggested: suggestedName(shownTree, next) }
+          ? {
+              ...next,
+              suggested: suggestedName(shownTree, next),
+              // Asked for again while it is open: the same field.
+              opening: current?.opening ?? opening,
+            }
           : undefined,
       )
       if (next?.action === "child") toggleRow(next.row, true)
