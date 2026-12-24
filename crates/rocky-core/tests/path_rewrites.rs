@@ -100,7 +100,7 @@ async_test! {
         move_to(&mut vault, "data.csv", "Other").await;
         assert_eq!(
             read(&vault, "Home.typ").await,
-            "#import \"lib/core x.typ\"\n#image(\"Other/a.png\")\n#csv(\"Other/data.csv\")"
+            "#import \"lib/core x.typ\" as base\n#image(\"Other/a.png\")\n#csv(\"Other/data.csv\")"
         );
         assert_eq!(
             read(&vault, "Work/Note.typ").await,
@@ -221,6 +221,100 @@ async_test! {
         .await;
         assert_eq!(move_to(&mut vault, "Note.typ", "Sub").await, 2);
         assert_eq!(read(&vault, "Sub/Note.typ").await, text("../"));
+    }
+
+    // Typst 0.15's other ways to name a file: the `path` type, a file attached
+    // to the PDF, and the themes and syntaxes of raw text.
+    async fn path_values_attachments_themes_and_syntaxes_follow() {
+        let calls = |folder: &str| {
+            format!(
+                "#let logo = path(\"{folder}f\")\n#image(path(\"{folder}f\"))\n#std.path(\"{folder}f\")\n\
+                 #pdf.attach(\"{folder}f\", description: \"f\")\n#std.pdf.attach(\"{folder}f\")\n\
+                 #raw(\"f\", lang: \"f\", theme: \"{folder}f\", syntaxes: \"{folder}f\")\n\
+                 #set raw(theme: path(\"{folder}f\"), syntaxes: (\"{folder}f\", \"{folder}g\"))\n\
+                 #set raw(theme: none)\n#data.attach(\"f\")\n#pdf.other(\"f\")\n"
+            )
+        };
+        let mut vault = vault(&[
+            ("Note.typ", &calls("")),
+            ("f", ""),
+            ("g", ""),
+            ("Sub/x.typ", ""),
+        ])
+        .await;
+        // The note may show what a path names, as it does an image.
+        assert_eq!(vault.used_by(&path("f")), [path("Note.typ")]);
+        assert_eq!(move_to(&mut vault, "Note.typ", "Sub").await, 10);
+        assert_eq!(read(&vault, "Sub/Note.typ").await, calls("../"));
+    }
+
+    // `#import "lib.typ"` calls the module after its file.
+    async fn an_import_keeps_the_name_the_note_uses() {
+        for (name, before, after) in [
+            // The note uses the old name.
+            ("tools", "#import \"lib.typ\"\n#lib.x", "#import \"tools.typ\" as lib\n#lib.x"),
+            ("tools", "#{ import \"lib.typ\"; lib.x }", "#{ import \"tools.typ\" as lib; lib.x }"),
+            ("tools", "#import \"lib.typ\"\n$lib.x$", "#import \"tools.typ\" as lib\n$lib.x$"),
+            ("my tools", "#import \"lib.typ\"\n#lib.x", "#import \"my tools.typ\" as lib\n#lib.x"),
+            // It does not.
+            ("tools", "#import \"lib.typ\"\nlib", "#import \"tools.typ\"\nlib"),
+            (
+                "tools",
+                "#let lib = 1\n#lib\n#import \"lib.typ\"\n#data.lib #f(lib: 1) #(lib: 1)",
+                "#let lib = 1\n#lib\n#import \"tools.typ\"\n#data.lib #f(lib: 1) #(lib: 1)",
+            ),
+            // The new name can't be one, or is something else's.
+            ("my tools", "#import \"lib.typ\"", "#import \"my tools.typ\" as lib"),
+            ("text", "#import \"lib.typ\"\n#text[a]", "#import \"text.typ\" as lib\n#text[a]"),
+            (
+                "tools",
+                "#let tools = 1\n#import \"lib.typ\"",
+                "#let tools = 1\n#import \"tools.typ\" as lib",
+            ),
+            // The import gives its own names.
+            (
+                "my tools",
+                "#import \"lib.typ\": x\n#import \"lib.typ\": *\n#import \"lib.typ\" as l\n#include \"lib.typ\"\n#lib",
+                "#import \"my tools.typ\": x\n#import \"my tools.typ\": *\n#import \"my tools.typ\" as l\n#include \"my tools.typ\"\n#lib",
+            ),
+        ] {
+            let mut vault = vault(&[("Note.typ", before), ("lib.typ", "#let x = 1")]).await;
+            rename(&mut vault, "lib.typ", name).await;
+            assert_eq!(read(&vault, "Note.typ").await, after);
+        }
+    }
+
+    async fn an_import_moved_without_a_new_name_needs_no_as() {
+        let mut vault = vault(&[
+            ("Note.typ", "#import \"lib.typ\"\n#lib.x"),
+            ("lib.typ", ""),
+            ("Sub/x.typ", ""),
+        ])
+        .await;
+        move_to(&mut vault, "lib.typ", "Sub").await;
+        assert_eq!(read(&vault, "Note.typ").await, "#import \"Sub/lib.typ\"\n#lib.x");
+    }
+
+    // A file that got a name no import can call it by gets a good one again.
+    async fn an_import_that_had_no_name_gets_the_files() {
+        let mut vault = vault(&[("Note.typ", "#import \"my lib.typ\""), ("my lib.typ", "")]).await;
+        rename(&mut vault, "my lib.typ", "lib").await;
+        assert_eq!(read(&vault, "Note.typ").await, "#import \"lib.typ\"");
+    }
+
+    // What a note imports is also its own to give to others.
+    async fn an_import_keeps_a_name_that_another_note_takes_from_it() {
+        let mut vault = vault(&[
+            ("Base.typ", "#import \"lib.typ\""),
+            ("Between.typ", "#import \"Base.typ\": *"),
+            ("Home.typ", "#import \"Between.typ\": lib\n#lib.x"),
+            ("Alone.typ", "#import \"lib.typ\""),
+            ("lib.typ", ""),
+        ])
+        .await;
+        rename(&mut vault, "lib.typ", "tools").await;
+        assert_eq!(read(&vault, "Base.typ").await, "#import \"tools.typ\" as lib");
+        assert_eq!(read(&vault, "Alone.typ").await, "#import \"tools.typ\"");
     }
 
     // The index does not list it, but it is there.
