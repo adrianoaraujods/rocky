@@ -45,7 +45,12 @@ describe("Univer snapshots", () => {
       s: { bl: 1, bg: { rgb: "#ffee00" } },
     })
     expect(sheet?.cellData?.[1]?.[0]).toEqual({ v: true, t: 3 })
-    expect(sheet?.cellData?.[1]?.[1]).toEqual({ v: 7, t: 2, f: "=B1*2" })
+    expect(sheet?.cellData?.[1]?.[1]).toEqual({
+      v: 7,
+      t: 2,
+      f: "=B1*2",
+      custom: { formula: "=B1*2" },
+    })
     expect(sheet?.columnData?.[0]).toEqual({ w: 140 })
     expect(sheet?.mergeData).toEqual([
       { startRow: 3, endRow: 3, startColumn: 0, endColumn: 2 },
