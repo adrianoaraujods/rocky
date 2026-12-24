@@ -1,4 +1,5 @@
 import { Decoration } from "@codemirror/view"
+import { hasUrlScheme } from "@rocky/editor"
 import type { ConstructProvider } from "codemirror-obsidian-md/editor"
 
 // The HTML that live preview draws (ADR-0035): a few inline tags that only
@@ -38,6 +39,94 @@ function closingOf(html: string) {
   const [source = "", name = ""] = CLOSING.exec(html) ?? []
   const tag = NAMES.get(name.toLowerCase())
   return tag && { tag, length: source.length }
+}
+
+/** Whether `html` is a tag that formats text, whose source is not shown. */
+export function isFormatting(html: string): boolean {
+  return Boolean(openingOf(html) ?? closingOf(html))
+}
+
+const VALUE = /"[^"]*"|'[^']*'|[^\s"'=<>`]+/.source
+const TAG = new RegExp(
+  `<[a-z][a-z\\d-]*(?:\\s+[a-z_:][\\w:.-]*(?:\\s*=\\s*(?:${VALUE}))?)*\\s*/?>`,
+  "gi",
+)
+const ATTRIBUTE = new RegExp(
+  `(\\s)([a-z_:][\\w:.-]*)(?:(\\s*=\\s*)(${VALUE}))?`,
+  "gi",
+)
+
+const ENTITIES: Record<string, string> = {
+  "&quot;": '"',
+  "&apos;": "'",
+  "&#39;": "'",
+  "&lt;": "<",
+  "&gt;": ">",
+  "&amp;": "&",
+}
+
+/**
+ * The target of an address in HTML, when it is the path of a file from the
+ * note, by the rule of `address_target` in the vault core: one for the web, a
+ * part of the page or a name without an extension is none.
+ */
+function addressTarget(written: string): string | undefined {
+  const address = written.replace(
+    /&(?:quot|apos|#39|lt|gt|amp);/g,
+    (entity) => ENTITIES[entity] ?? entity,
+  )
+  const path = address.split("#", 1)[0] ?? ""
+  const name = path.slice(path.lastIndexOf("/") + 1)
+  const dot = name.lastIndexOf(".")
+  if (
+    dot < 0 ||
+    dot === name.length - 1 ||
+    /^\.*$/.test(name.slice(0, dot)) ||
+    /^\/|[?\n\\]/.test(path) ||
+    address.trim() !== address ||
+    hasUrlScheme(address)
+  )
+    return undefined
+  // A page finds a file by its path alone, never by its name.
+  return /^\.\.?\//.test(address) ? address : `./${address}`
+}
+
+const HAS_BLANK_LINE = /\n[ \t]*\r?\n/
+
+/**
+ * `html` with each tag on one line, so that a `>` at the start of one never
+ * reads as a quote. Every offset stays the same.
+ */
+export function withWholeTags(html: string): string {
+  return html.replace(TAG, (tag) =>
+    HAS_BLANK_LINE.test(tag) ? tag : tag.replace(/[\r\n]/g, " "),
+  )
+}
+
+/** The paths of files in the `href` and `src` of the tags in `html`. */
+export function addressesIn(
+  html: string,
+): { from: number; to: number; url: string }[] {
+  const found: { from: number; to: number; url: string }[] = []
+  for (const { 0: tag, index } of html.matchAll(TAG)) {
+    if (HAS_BLANK_LINE.test(tag)) continue
+    for (const attribute of tag.matchAll(ATTRIBUTE)) {
+      const [, blank = "", name = "", equals, value] = attribute
+      if (!equals || !value || !/^(?:href|src)$/i.test(name)) continue
+      const quoted = /^["']/.test(value) ? 1 : 0
+      const written = value.slice(quoted, value.length - quoted)
+      const url = addressTarget(written)
+      const from =
+        index +
+        attribute.index +
+        blank.length +
+        name.length +
+        equals.length +
+        quoted
+      if (url) found.push({ from, to: from + written.length, url })
+    }
+  }
+  return found
 }
 
 type Node = { type: string; value?: string }

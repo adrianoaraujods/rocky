@@ -7,6 +7,7 @@ import {
 
 import {
   expandTree,
+  newFile,
   openBrowserVault,
   readBrowserVault,
   readBrowserVaultBytes,
@@ -707,7 +708,16 @@ test("a formula filled down is kept as a formula, also once its first cell is ed
   // The handle in the cell's corner.
   const from = await cellAt(page, 0, 1)
   const to = await cellAt(page, 3, 1)
-  await page.mouse.move(from.right, from.bottom)
+  // It can be dragged once the pointer shows so, a moment after the press.
+  await expect
+    .poll(async () => {
+      await page.mouse.move(from.x, from.y)
+      await page.mouse.move(from.right, from.bottom)
+      return frame(page)
+        .locator("[id^=univer-sheet-main-canvas]")
+        .evaluate((canvas) => getComputedStyle(canvas).cursor)
+    })
+    .toBe("crosshair")
   await page.mouse.down()
   await page.mouse.move(to.x, to.y - 10, { steps: 5 })
   await page.mouse.move(to.x, to.y, { steps: 5 })
@@ -794,6 +804,23 @@ test("the New spreadsheet command makes a workbook in the folder of the open fil
       async () => (await readBrowserVault(page, "Work/Untitled.xlsx")) ?? "",
     )
     .toMatch(/^PK/)
+})
+
+test("a new spreadsheet is a whole workbook even when the sheet cannot start", async ({
+  page,
+}) => {
+  await page.route(/\/assets\/frame-[^/]*\.js$/, (route) => route.abort())
+  await page.goto("/")
+  await seedBrowserVault(page, { ".rocky/settings.json": ON })
+  await openBrowserVault(page)
+  await newFile(page, "Spreadsheet")
+  await page.keyboard.press("Enter")
+
+  await expect(page.getByRole("alert")).toContainText(/could not be shown/)
+  // A zip archive whose parts are not compressed.
+  const text = await readBrowserVault(page, "Untitled.xlsx")
+  expect(text).toMatch(/^PK/)
+  expect(text).toContain("<sheetData/>")
 })
 
 test("the plugin is off until the vault turns it on", async ({ page }) => {

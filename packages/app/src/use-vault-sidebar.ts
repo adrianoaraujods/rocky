@@ -18,6 +18,7 @@ import {
   type NewFileType,
   newFileTypes,
   nextFreeName,
+  textOf,
 } from "./new-files.ts"
 import { movedIds, parentFolder } from "./tree-rows.ts"
 import { applyProfile, type Profile } from "./profiles.ts"
@@ -639,9 +640,13 @@ export function useVaultSidebar({
         break
       }
       case "file": {
-        const { id, pluginId, text } = asked.type
+        const { id, pluginId } = asked.type
         const file = fileNameOf(asked.type, name)
-        const path = await client.createFile(asked.folder, file, text)
+        const path = await client.createFile(
+          asked.folder,
+          file,
+          textOf(asked.type, file),
+        )
         onOpenPluginFile?.({ path, name: file }, pluginId, id)
         made = { to: path }
         break

@@ -131,7 +131,7 @@
           "required": ["text"],
           "properties": {
             "text": {
-              "description": "What a new file holds. It gets the type's first extension.",
+              "description": "What a new file holds. It gets the type's first extension; one that the user names with another extension starts empty.",
               "type": "string"
             },
             "icon": {

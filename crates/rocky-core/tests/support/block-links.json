@@ -1,0 +1,26 @@
+[
+  ["a %%b\n[[Shown]]", ["Shown"]],
+  ["a %%[[Hidden]]\n[[Shown]]", ["Shown"]],
+  ["%%[[Hidden]]%% [[Shown]] %%[[Hidden]]%%", ["Shown"]],
+  ["a\n%%[[Hidden]]%% [[Shown]]", ["Shown"]],
+  ["%%\n[[Hidden]]\n\n```\n%% [[Shown]]\n\n[[After]]", ["Shown", "After"]],
+  ["%%\n[[Hidden]]\n%%\n[a]: Ideas.md\n\n[a]", ["Ideas.md"]],
+  ["%%\n<div>\n%%\n\n%%\n[[Hidden]]\n%%\n[[Shown]]", ["Shown"]],
+  ["[a]: Ideas.md\n%%\n[[Hidden]]\n%%\n[a]", ["Ideas.md"]],
+  ["%%\n[[Hidden]]\n\n[[Hidden]]", []],
+  ["`a\n\n[[Shown]] `", ["Shown"]],
+  ["`a\n> [[Shown]] `", ["Shown"]],
+  ["# `a\n[[Shown]] `", ["Shown"]],
+  ["> ```\n> [[Hidden]]\n\n[[Shown]]", ["Shown"]],
+  ["> ```\n[[Shown]]", ["Shown"]],
+  [
+    "- ```\n  [[Hidden]]\n  ```\n  [[Shown]]\n- ```\n[[After]]",
+    ["Shown", "After"]
+  ],
+  [">     [[Hidden]]\n> a\n>     [[Shown]]", ["Shown"]],
+  ["- a\n\n      [[Hidden]]\n\n  [[Shown]]", ["Shown"]],
+  ["# a\n    [[Hidden]]", []],
+  ["a\n===\n    [[Hidden]]", []],
+  ["a\n    [[Shown]]\n2. [[Too]]", ["Shown", "Too"]],
+  ["[^1]: a\n\n    [[Shown]]\n\n        [[Hidden]]", ["Shown"]]
+]

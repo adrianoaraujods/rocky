@@ -134,6 +134,42 @@ describe("links in HTML", () => {
     expect(lines(view)[3]).toMatch(/^\s*x Ideas y$/)
   })
 
+  it("in the address of a tag are drawn as written", () => {
+    const view = open(
+      `a <a href="My%20Note.md">b</a> <img src='pictures/a.png'>\n\n<div>\n<a href=../Plan.md#A>c</a> <a href="https://x.example/a.md">\n</div>\n`,
+    )
+    expect(lines(view)[0]).toBe(
+      `a <a href="My%20Note.md">b</a> <img src='pictures/a.png'>`,
+    )
+    expect(lines(view)[3]).toBe(
+      '<a href=../Plan.md#A>c</a> <a href="https://x.example/a.md">',
+    )
+    expect(
+      all(view, "a").map((one) => [one.textContent, one.getAttribute("href")]),
+    ).toEqual([
+      ["My%20Note.md", "./My Note.md"],
+      ["pictures/a.png", "./pictures/a.png"],
+      ["../Plan.md#A", "../Plan.md#A"],
+    ])
+    expect(all(view, "img[src]")).toEqual([])
+  })
+
+  it("are drawn in the cells of a table", () => {
+    const view = open(
+      '| <!-- [[Ideas\\|b]] ![[Pic.png]] --> x | <span title="[t][ref]">y</span> |\n|---|---|\n| <img src="a.png"> | <u title="[[Plan]]">z</u> |\n\n[ref]: Ref.md\n',
+    )
+    expect(all(view, "th, td").map((one) => one.textContent)).toEqual([
+      "<!-- b Pic.png --> x",
+      '<span title="t">y</span>',
+      '<img src="a.png">',
+      "z",
+    ])
+    expect(
+      all(view, "th a, td a").map((one) => one.getAttribute("href")),
+    ).toEqual(["Ideas", "Pic.png", "Ref.md", "./a.png"])
+    expect(all(view, ".rocky-markdown-embed, th img, td img")).toEqual([])
+  })
+
   it("are kept beside a formatting tag that has one", () => {
     const view = open('a <u title="[[Ideas]]">b</u> c\n')
     expect(lines(view)[0]).toBe("a b c")
