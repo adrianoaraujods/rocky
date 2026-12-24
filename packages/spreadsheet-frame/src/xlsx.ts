@@ -24,7 +24,7 @@ import {
   type Cell,
   type CellStyle,
   type CellValue,
-  type Extent,
+  type Link,
   type Merge,
   type Sheet,
   type Workbook,
@@ -57,16 +57,16 @@ function addressOf(address: string): { row: number; column: number } {
   }
 }
 
-/** The range of `extent` cells from a cell on, as far as a sheet goes. */
-function rangeFrom(row: number, column: number, extent: Extent): string {
-  const from = `${columnLetters(column + 1)}${row + 1}`
-  const endRow = Math.min(row + extent.rows, MAX_ROWS)
-  const endColumn = Math.min(column + extent.columns, MAX_COLUMNS)
-  const to = `${columnLetters(endColumn)}${endRow}`
+const addressAt = (row: number, column: number) =>
+  `${columnLetters(column + 1)}${row + 1}`
+
+function rangeAt(range: Merge): string {
+  const from = addressAt(range.startRow, range.startColumn)
+  const to = addressAt(range.endRow, range.endColumn)
   return from === to ? from : `${from}:${to}`
 }
 
-const extentOf = (range: Merge): Extent => ({
+const sizeOf = (range: Merge) => ({
   rows: range.endRow - range.startRow + 1,
   columns: range.endColumn - range.startColumn + 1,
 })
@@ -150,24 +150,79 @@ function arrayOf(cell: ExcelJS.Cell): ArrayRange | undefined {
   // It starts at the formula's cell.
   if (!ref || !RANGE.test(ref)) return single
   return ref.split(":")[0] === cell.address
-    ? { ...extentOf(mergeOf(ref)), values: {} }
+    ? { ...sizeOf(mergeOf(ref)), values: {} }
     : single
 }
 
-function readLinks(cells: Sheet["cells"], links: readonly SheetLink[]): void {
-  for (const { ref, to, tip } of links) {
-    const range = ref.replaceAll("$", "").toUpperCase()
-    if (!RANGE.test(range)) continue
-    const at = mergeOf(range)
-    const extent = extentOf(at)
-    const row = (cells[at.startRow] ??= {})
-    const cell = (row[at.startColumn] ??= {})
-    cell.link = {
+/** A link on more cells than this is read for the used part of the sheet only. */
+const MAX_LINKED_CELLS = 10_000
+
+/** Gives every cell of a link's range the link, so that each moves with its own. */
+function readLinks(
+  cells: Sheet["cells"],
+  links: readonly SheetLink[],
+  used: { rows: number; columns: number },
+): void {
+  links.forEach(({ ref, to, tip }, index) => {
+    const address = ref.replaceAll("$", "").toUpperCase()
+    if (!RANGE.test(address)) return
+    const at = mergeOf(address)
+    const { rows, columns } = sizeOf(at)
+    if (rows * columns > MAX_LINKED_CELLS) {
+      at.endRow = Math.min(at.endRow, Math.max(at.startRow, used.rows - 1))
+      at.endColumn = Math.min(
+        at.endColumn,
+        Math.max(at.startColumn, used.columns - 1),
+      )
+    }
+    const link: Link = {
       to,
       ...(tip ? { tip } : {}),
-      ...(extent.rows > 1 || extent.columns > 1 ? { extent } : {}),
+      ...(rows > 1 || columns > 1 ? { range: index + 1 } : {}),
     }
+    for (let row = at.startRow; row <= at.endRow; row++) {
+      const linked = (cells[row] ??= {})
+      for (let column = at.startColumn; column <= at.endColumn; column++)
+        (linked[column] ??= {}).link = link
+    }
+  })
+}
+
+/** The links of a sheet, those that cells share as few ranges as they make. */
+function linksOf({ cells }: Sheet): SheetLink[] {
+  const links: SheetLink[] = []
+  const done = new Set<string>()
+  const isShared = (link: Link, row: number, column: number) => {
+    const other = cells[row]?.[column]?.link
+    return (
+      other !== undefined &&
+      link.range !== undefined &&
+      other.range === link.range &&
+      other.to === link.to &&
+      !done.has(addressAt(row, column))
+    )
   }
+  for (const [rowKey, rowCells] of Object.entries(cells))
+    for (const [columnKey, { link }] of Object.entries(rowCells)) {
+      const [startRow, startColumn] = [Number(rowKey), Number(columnKey)]
+      if (!link || done.has(addressAt(startRow, startColumn))) continue
+      let endColumn = startColumn
+      while (isShared(link, startRow, endColumn + 1)) endColumn++
+      const isWhole = (row: number) => {
+        for (let column = startColumn; column <= endColumn; column++)
+          if (!isShared(link, row, column)) return false
+        return true
+      }
+      let endRow = startRow
+      while (isWhole(endRow + 1)) endRow++
+      if (link.range !== undefined)
+        for (let row = startRow; row <= endRow; row++)
+          for (let column = startColumn; column <= endColumn; column++)
+            done.add(addressAt(row, column))
+      const ref = rangeAt({ startRow, startColumn, endRow, endColumn })
+      links.push({ ref, to: link.to, ...(link.tip ? { tip: link.tip } : {}) })
+    }
+  return links
 }
 
 function readSheet(
@@ -213,7 +268,10 @@ function readSheet(
       ;(cells[row] ??= {})[column] = entry
     }
   }
-  readLinks(cells, links.get(source.id) ?? [])
+  readLinks(cells, links.get(source.id) ?? [], {
+    rows: source.rowCount,
+    columns: source.columnCount,
+  })
   const columnWidths: Sheet["columnWidths"] = {}
   // `columns` is null for a sheet that defines none.
   ;(source.columns ?? []).forEach((column, index) => {
@@ -280,22 +338,15 @@ function arrayRanges(
     }
     if (isTaken || isFilled()) return { rows: 1, columns: 1, values: {} }
     if (array.rows > 1 || array.columns > 1) taken.push(range)
-    return { ...extentOf(range), values: array.values }
+    return { ...sizeOf(range), values: array.values }
   }
 }
 
-/** Fills `target`, and gives the links to write with it. */
-function writeSheet(target: ExcelJS.Worksheet, sheet: Sheet): SheetLink[] {
-  const links: SheetLink[] = []
+function writeSheet(target: ExcelJS.Worksheet, sheet: Sheet): void {
   const arrayRange = arrayRanges(sheet)
   for (const [rowKey, rowCells] of Object.entries(sheet.cells)) {
     for (const [columnKey, cell] of Object.entries(rowCells)) {
       const [row, column] = [Number(rowKey), Number(columnKey)]
-      if (cell.link) {
-        const { to, tip, extent = { rows: 1, columns: 1 } } = cell.link
-        const ref = rangeFrom(row, column, extent)
-        links.push({ ref, to, ...(tip ? { tip } : {}) })
-      }
       const excelCell = target.getCell(row + 1, column + 1)
       if (cell.f) {
         const array = cell.array && arrayRange(row, column, cell.array)
@@ -304,7 +355,12 @@ function writeSheet(target: ExcelJS.Worksheet, sheet: Sheet): SheetLink[] {
           result: cell.v,
           ...(array && {
             shareType: "array",
-            ref: rangeFrom(row, column, array),
+            ref: rangeAt({
+              startRow: row,
+              startColumn: column,
+              endRow: row + array.rows - 1,
+              endColumn: column + array.columns - 1,
+            }),
           }),
         } as ExcelJS.CellFormulaValue
         for (const [down, results] of Object.entries(array?.values ?? {}))
@@ -347,7 +403,6 @@ function writeSheet(target: ExcelJS.Worksheet, sheet: Sheet): SheetLink[] {
       merge.endColumn + 1,
     )
   }
-  return links
 }
 
 /** The workbook as an `.xlsx` file. */
@@ -359,7 +414,8 @@ export async function writeXlsx(workbook: Workbook): Promise<Uint8Array> {
     // Excel's limit on a sheet's name: 31 characters, none of `\ / ? * [ ]`.
     const name = sheet.name.replace(/[\\/?*[\]:]/g, " ").slice(0, 31) || "Sheet"
     const targetSheet = target.addWorksheet(name)
-    links.set(targetSheet.id, writeSheet(targetSheet, sheet))
+    writeSheet(targetSheet, sheet)
+    links.set(targetSheet.id, linksOf(sheet))
   }
   // Excel refuses a workbook with no sheet.
   if (target.worksheets.length === 0) target.addWorksheet("Sheet1")

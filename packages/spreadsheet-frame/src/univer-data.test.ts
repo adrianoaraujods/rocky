@@ -166,7 +166,7 @@ describe("Univer snapshots", () => {
     }
     const data = toUniver(errors, "S")
     expect(data.sheets["sheet-1"]?.cellData?.[0]).toEqual({
-      0: { v: "#N/A", t: 1 },
+      0: { v: "#N/A", t: 1, custom: { error: "#N/A" } },
       1: { v: "#N/A", t: 4 },
     })
     expect(fromUniver(data)).toEqual(errors)

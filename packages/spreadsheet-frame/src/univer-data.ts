@@ -12,10 +12,11 @@ import type {
   LocaleType,
 } from "@univerjs/presets"
 
-import { moveFormula } from "./formula.ts"
+import { formulaShape, moveFormula } from "./formula.ts"
 import {
   type ArrayRange,
   type Cell,
+  type CellError,
   type CellStyle,
   type CellValue,
   type FileRow,
@@ -99,15 +100,12 @@ function cellToUniver(cell: Cell): ICellData {
   if (cell.s) data.s = styleToUniver(cell.s)
   // Univer moves this along with the cell when rows are added or sorted.
   const { source, link, array } = cell
-  const error =
-    !cell.f && typeof cell.v === "object" && isText(cell.s)
-      ? cell.v.error
-      : undefined
+  const error = !cell.f && typeof cell.v === "object" ? cell.v.error : undefined
   if ([source, link, array, error].some((each) => each !== undefined))
     data.custom = {
       ...(source === undefined ? {} : { source }),
       ...(link && { link, linkText: cell.f ?? cell.v }),
-      ...(array && { array }),
+      ...(array && { array, arrayFormula: cell.f, arrayResult: cell.v }),
       ...(error && { error }),
     }
   return data
@@ -138,8 +136,8 @@ export function toUniver(workbook: Workbook, name: string): IWorkbookData {
     for (const [row, cells] of Object.entries(sheet.cells)) {
       for (const [column, cell] of Object.entries(cells)) {
         ;(cellData[Number(row)] ??= {})[Number(column)] = cellToUniver(cell)
-        rows = Math.max(rows, Number(row) + 1)
-        columns = Math.max(columns, Number(column) + 1)
+        rows = Math.max(rows, Number(row) + (cell.array?.rows ?? 1))
+        columns = Math.max(columns, Number(column) + (cell.array?.columns ?? 1))
       }
     }
     for (const merge of sheet.merges) {
@@ -354,43 +352,69 @@ type SheetArrays = {
   data: Matrix<ICellData> | undefined
 }
 
+const NOT_AVAILABLE: CellError = { error: "#N/A" }
+
 /**
- * The range the array formula in a cell fills: as large as in the file, with
- * the results Univer has worked out since for as much of it as it filled.
+ * The range an array formula fills, `result` being that of its own cell. It is
+ * as large as in the file, or as Univer filled if that is more; one that the
+ * user has written anew is as large as Univer filled.
  */
 function arrayOf(
   { custom }: ICellData,
-  row: number,
-  column: number,
+  { row, column }: { row: number; column: number },
+  formula: string,
+  result: CellValue | undefined,
   { ranges, data }: SheetArrays,
 ): ArrayRange | undefined {
   const array = custom?.array as ArrayRange | undefined
+  if (!array) return undefined
+  const isEdited =
+    formulaShape(formula) !== formulaShape(String(custom?.arrayFormula))
   const range = ranges?.[row]?.[column]
-  if (!array || !range) return array
+  // Univer has no range for a single result, nor for a cell just moved.
+  if (!range && !isEdited && isSameValue(result, custom?.arrayResult))
+    return array
   const filled = {
-    rows: range.endRow - row + 1,
-    columns: range.endColumn - column + 1,
+    rows: range ? range.endRow - row + 1 : 1,
+    columns: range ? range.endColumn - column + 1 : 1,
   }
+  const rows = isEdited ? filled.rows : Math.max(array.rows, filled.rows)
+  const columns = isEdited
+    ? filled.columns
+    : Math.max(array.columns, filled.columns)
   const values: ArrayRange["values"] = {}
-  for (let down = 0; down < array.rows; down++)
-    for (let right = 0; right < array.columns; right++) {
+  for (let down = 0; down < rows; down++)
+    for (let right = 0; right < columns; right++) {
       if (down === 0 && right === 0) continue
-      const isFilled = down < filled.rows && right < filled.columns
-      const result = data?.[row + down]?.[column + right]
-      const value = isFilled
-        ? result && valueOf(result)
-        : array.values[down]?.[right]
-      if (value !== undefined && value !== null)
-        (values[down] ??= {})[right] = value
+      // As Excel fills a range: one row or column is repeated over all of it,
+      // and other results leave the rest without a value.
+      const fromRow = filled.rows === 1 ? 0 : down
+      const fromColumn = filled.columns === 1 ? 0 : right
+      let value: CellValue | undefined
+      if (fromRow === 0 && fromColumn === 0) value = result
+      else if (fromRow >= filled.rows || fromColumn >= filled.columns)
+        value = NOT_AVAILABLE
+      else {
+        const cell = data?.[row + fromRow]?.[column + fromColumn]
+        value = cell ? valueOf(cell) : undefined
+      }
+      if (value !== undefined) (values[down] ??= {})[right] = value
     }
-  return { rows: array.rows, columns: array.columns, values }
+  return { rows, columns, values }
+}
+
+function isSameValue(a: unknown, b: unknown): boolean {
+  return JSON.stringify(a) === JSON.stringify(b)
 }
 
 function cellFromUniver(
   cell: ICellData,
   formula: string | undefined,
   styles: IWorkbookData["styles"],
-  array: ArrayRange | undefined,
+  arrayWith: (
+    formula: string,
+    result: CellValue | undefined,
+  ) => ArrayRange | undefined,
 ): Cell | undefined {
   const style = styleFromUniver(cell.s, styles)
   const value = valueOf(cell, !formula && isText(style))
@@ -405,13 +429,14 @@ function cellFromUniver(
       ? written
       : undefined
   const f = formula?.replace(/^=?/, "=")
+  const array = f ? arrayWith(f, value) : undefined
   const link = linkOf(cell, f ?? value)
   if (value === undefined && !f && !style && !link && source === undefined)
     return undefined
   return {
     ...(value === undefined ? {} : { v: value }),
     ...(f ? { f } : {}),
-    ...(f && array ? { array } : {}),
+    ...(array ? { array } : {}),
     ...(style ? { s: style } : {}),
     ...(link === undefined ? {} : { link }),
     ...(source === undefined ? {} : { source }),
@@ -430,7 +455,8 @@ function sheetFromUniver(
       data,
       formulaAt(row, column, data),
       styles,
-      arrayOf(data, row, column, arrays),
+      (formula, result) =>
+        arrayOf(data, { row, column }, formula, result, arrays),
     )
     if (cell) (cells[row] ??= {})[column] = cell
   })

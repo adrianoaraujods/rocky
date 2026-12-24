@@ -392,6 +392,33 @@ describe("links in an .xlsx", () => {
     ])
   })
 
+  it("keeps the rest of a range's link when a cell of it goes or a row comes in", async () => {
+    const attributes = 'ref="A1:B4" location="S!A1"'
+    expect(
+      await resaveLinks([{ attributes }], ({ cells }) => {
+        delete cells[0]?.[0]
+      }),
+    ).toEqual([
+      { ref: "B1:B4", location: "S!A1" },
+      { ref: "A2:A4", location: "S!A1" },
+    ])
+    expect(
+      await resaveLinks([{ attributes }], ({ cells }) => {
+        cells[4] = cells[3] ?? {}
+        cells[3] = {}
+      }),
+    ).toEqual([
+      { ref: "A1:B3", location: "S!A1" },
+      { ref: "A5:B5", location: "S!A1" },
+    ])
+  })
+
+  it("reads a link of whole columns where the sheet is used", async () => {
+    expect(
+      await resaveLinks([{ attributes: 'ref="A1:XFD1048576" location="x"' }]),
+    ).toEqual([{ ref: "A1:C3", location: "x" }])
+  })
+
   it("opens a file whose link has no address", async () => {
     expect(await resaveLinks([{ attributes: 'ref="A1" r:id="rId9"' }])).toEqual(
       [],
@@ -471,7 +498,9 @@ describe("array formulas in an .xlsx", () => {
     expect(cells.D3).toBe("")
   })
 
-  it("takes the results Univer worked out since", () => {
+  /** `{=A1:A3*2}` in A1:A3, once Univer has `formula`, `v` and a range of `filled`. */
+  function recalculated(formula: string, v: number, filled: number[]) {
+    const values = { 1: { 0: 4 }, 2: { 0: 6 } }
     const workbook: Workbook = {
       sheets: [
         {
@@ -479,9 +508,9 @@ describe("array formulas in an .xlsx", () => {
           cells: {
             0: {
               0: {
-                v: 1,
-                f: "=X",
-                array: { rows: 3, columns: 1, values: { 1: { 0: 2 } } },
+                v: 2,
+                f: "=B1:B3*2",
+                array: { rows: 3, columns: 1, values },
               },
             },
           },
@@ -490,24 +519,70 @@ describe("array formulas in an .xlsx", () => {
         },
       ],
     }
-    const arrays = {
+    const data = toUniver(workbook, "S")
+    const cell = data.sheets["sheet-1"]?.cellData?.[0]?.[0]
+    if (!cell) throw new Error("no cell")
+    Object.assign(cell, { f: formula, v })
+    const range = {
+      startRow: 0,
+      endRow: filled.length - 1,
+      startColumn: 0,
+      endColumn: 0,
+    }
+    const read = fromUniver(data, {
       arrayFormulaRange: {
-        workbook: {
-          "sheet-1": {
-            0: { 0: { startRow: 0, endRow: 1, startColumn: 0, endColumn: 0 } },
-          },
-        },
+        workbook: { "sheet-1": filled.length > 1 ? { 0: { 0: range } } : {} },
       },
       arrayFormulaCellData: {
-        workbook: { "sheet-1": { 1: { 0: { v: "#N/A", t: 1 } } } },
+        workbook: {
+          "sheet-1": Object.fromEntries(
+            filled.map((value, row) => [row, { 0: { v: value, t: 2 } }]),
+          ),
+        },
       },
-    }
-    const read = fromUniver(toUniver(workbook, "S"), arrays)
-    expect(read.sheets[0]?.cells[0]?.[0]?.array?.values).toEqual({
-      1: { 0: { error: "#N/A" } },
     })
-    // Results are no edit.
+    return { workbook, read, array: read.sheets[0]?.cells[0]?.[0]?.array }
+  }
+  const column = (...values: unknown[]) => ({
+    rows: values.length + 1,
+    columns: 1,
+    values: Object.fromEntries(
+      values.map((value, index) => [index + 1, { 0: value }]),
+    ),
+  })
+  const error = { error: "#N/A" }
+
+  it.each<[string, string, number, number[], unknown]>([
+    ["the same range", "=B1:B3*2", 1, [1, 2, 3], column(2, 3)],
+    ["a larger one", "=B1:B4*2", 1, [1, 2, 3, 4], column(2, 3, 4)],
+    ["a smaller one", "=B1:B2*2", 1, [1, 2], column(2, error)],
+    ["a single result", "=B1*2", 9, [], column(9, 9)],
+    ["no new result yet", "=C1:C3*2", 2, [], column(4, 6)],
+    ["another formula's range", "=B1:B2*3", 1, [1, 2], column(2)],
+    ["another formula's single result", "=SUM(B1:B3)", 2, [], column()],
+  ])(
+    "takes the results Univer has since: %s",
+    (_name, formula, v, filled, expected) => {
+      expect(recalculated(formula, v, filled).array).toEqual(expected)
+    },
+  )
+
+  it("takes new results alone for no edit", () => {
+    const { workbook, read } = recalculated("=B1:B3*2", 1, [1, 2, 3])
     expect(fileKey(read, "xlsx")).toBe(fileKey(workbook, "xlsx"))
+  })
+
+  it("has room in the sheet for all of a range", () => {
+    const cell = { f: "=X", array: { rows: 500, columns: 40, values: {} } }
+    const sheet = {
+      name: "S",
+      cells: { 0: { 0: cell } },
+      columnWidths: {},
+      merges: [],
+    }
+    const shown = toUniver({ sheets: [sheet] }, "S").sheets["sheet-1"]
+    expect(shown?.rowCount).toBeGreaterThanOrEqual(500)
+    expect(shown?.columnCount).toBeGreaterThanOrEqual(40)
   })
 })
 
@@ -571,7 +646,7 @@ describe("formats of empty cells in an .xlsx", () => {
 })
 
 describe("cells formatted as text", () => {
-  it("tells #N/A typed there from an error the file had there", () => {
+  it("tells #N/A typed there from an error the file had", () => {
     const s = { numberFormat: "@" }
     const error = { v: { error: "#N/A" }, s }
     const cells = { 0: { 0: error, 1: { ...error, f: "=NA()" } } }

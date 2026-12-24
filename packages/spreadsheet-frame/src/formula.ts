@@ -115,3 +115,27 @@ export function moveFormula(
     return `${moveCell(from, rows, columns)}:${end}`
   })
 }
+
+/**
+ * `formula` without what it refers to: the same for as long as only its cells
+ * move, or their sheets are renamed.
+ */
+export function formulaShape(formula: string): string {
+  return formula
+    .replace(TOKENS, (token, offset: number) => {
+      if (token.startsWith('"')) return token
+      if (token.startsWith("'") || token === REF_ERROR) return "_"
+      if (token.endsWith("!")) return "_!"
+      const isFunction = formula.charAt(offset + token.length) === "("
+      const isReference = token
+        .split(":")
+        .every((part) => [CELL, COLUMN, ROW].some((each) => each.test(part)))
+      // `2` alone is a number, and `X` a name.
+      return !isFunction &&
+        isReference &&
+        (token.includes(":") || CELL.test(token))
+        ? "_"
+        : token.toUpperCase()
+    })
+    .replace(/\s+/g, "")
+}

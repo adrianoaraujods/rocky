@@ -32,23 +32,22 @@ export type CellStyle = {
   numberFormat?: string
 }
 
-/** A size in cells, from the cell that has it to the right and down. */
-export type Extent = { rows: number; columns: number }
-
 /** Where a cell leads to. */
 export type Link = {
   /** An address (`https:`, `mailto:`, a file), or `#` and a place in the workbook. */
   to: string
   tip?: string
-  /** The cells that share the link, from this one on, where it is not alone. */
-  extent?: Extent
+  /** The same number for the cells that share one link of the sheet. */
+  range?: number
 }
 
 /**
  * The range an array formula (`{=A1:A3*2}`) fills, and its last results in
  * it: by row, then column, both from the formula's cell. Its own is `v`.
  */
-export type ArrayRange = Extent & {
+export type ArrayRange = {
+  rows: number
+  columns: number
   values: Record<number, Record<number, CellValue>>
 }
 
