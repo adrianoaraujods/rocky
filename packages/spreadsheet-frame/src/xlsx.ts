@@ -16,6 +16,7 @@ import {
   themeColors,
   withFont,
 } from "./excel-style.ts"
+import { escapeText } from "./exceljs-fixes.ts"
 import {
   type LoadedWorkbook,
   type SheetAdditions,
@@ -570,7 +571,7 @@ function writeSheet(
         const array = cell.array && arrayRange(row, column, cell.array)
         excelCell.value = {
           formula: cell.f.replace(/^=/, ""),
-          result: cell.v,
+          result: typeof cell.v === "string" ? escapeText(cell.v) : cell.v,
           ...(array && {
             shareType: "array",
             ref: rangeAt({
