@@ -4,27 +4,41 @@ import { ChangeSet, Text } from "@codemirror/state"
 export type Change = { from: number; to: number; insert: string }
 
 /**
- * `ours`, made from `base`, with what made `base` into `theirs` too. Where
- * both changed the same link, `ours` stays.
+ * What changed a text: a rename, which updated the links in it, or edits, where
+ * a line may have some of both sides.
  */
-export function mergedText(base: string, ours: string, theirs: string): string {
+export type ChangeOf = "links" | "edits"
+
+/**
+ * `ours`, made from `base`, with what made `base` into `theirs` too. Where
+ * both changed the same link, or the same word for "edits", `ours` stays.
+ */
+export function mergedText(
+  base: string,
+  ours: string,
+  theirs: string,
+  of: ChangeOf,
+): string {
   // Only `\n` parts lines here, so that every other line break is kept.
-  return rebasedChanges(base, ours, theirs)
+  return rebasedChanges(base, ours, theirs, of)
     .apply(Text.of(ours.split("\n")))
     .toString()
 }
 
 /**
  * What turns `base` into `theirs`, as changes to `ours`, another text made
- * from `base`. Where both changed the same link, `ours` stays.
+ * from `base`. Where both changed the same link, or the same word for "edits",
+ * `ours` stays.
  */
 export function rebasedChanges(
   base: string,
   ours: string,
   theirs: string,
+  of: ChangeOf,
 ): ChangeSet {
   const own = changesBetween(base, ours)
-  const free = wholeTargets(base, changesBetween(base, theirs)).filter(
+  const changes = changesBetween(base, theirs)
+  const free = (of === "links" ? wholeTargets(base, changes) : changes).filter(
     (change) =>
       own.every(({ from, to }) => change.to <= from || change.from >= to),
   )

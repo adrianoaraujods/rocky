@@ -205,6 +205,14 @@ describe("layout state", () => {
     state = layout(state, { type: "reloadPluginFile", path: "Ideas.typ" })
     expect(revisions()).toEqual([1, 1])
     expect(activeTab(state)).toBe("source:Ideas.typ")
+    // Opening a file that is open is no reason to read it again.
+    const again = layout(state, {
+      type: "openPluginFile",
+      pluginId: "code",
+      documentType: "code",
+      file: { path: "main.rs", name: "main.rs" },
+    })
+    expect(again.main.panels[0].tabs[0].content).toMatchObject({ revision: 1 })
     // A path nothing shows changes nothing.
     expect(layout(state, { type: "reloadPluginFile", path: "x.rs" })).toBe(
       state,

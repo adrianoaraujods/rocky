@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest"
 
-import { mergedText as merge } from "./text-merge.ts"
+import { mergedText } from "./text-merge.ts"
+
+const merge = (base: string, ours: string, theirs: string) =>
+  mergedText(base, ours, theirs, "links")
 
 describe("a change to a file under edits not saved yet", () => {
   const base = "Intro\nSee [[Ideas]] and [[Ideas#One]], twice\nEnd\n"
@@ -51,6 +54,19 @@ describe("a change to a file under edits not saved yet", () => {
       expect(merge(before, ours, moved)).toBe(merged)
     },
   )
+
+  it.each([
+    [
+      "other words of a line",
+      "one two three",
+      "one two THREE",
+      "ONE two THREE",
+    ],
+    ["the same word", "one two", "One two", "One two"],
+  ])("of edits is taken with edits of %s", (_name, before, ours, merged) => {
+    const saved = before.replace("one", "ONE")
+    expect(mergedText(before, ours, saved, "edits")).toBe(merged)
+  })
 
   it("takes added and removed lines", () => {
     expect(merge("a\nb\nc\n", "a\nb\nc\nmine\n", "a\nnew\nc\n")).toBe(

@@ -13,6 +13,7 @@ import {
   readField,
   writeField,
 } from "./csv.ts"
+import { isWrittenAsShown, readFormatted, writeFormatted } from "./formatted.ts"
 
 /** An error a formula gives, or a cell holds (`#N/A`); no text. */
 export type CellError = { error: string }
@@ -40,9 +41,9 @@ export type Cell = {
   /** The address a cell of text links to (`https:`, `mailto:`, a file). */
   link?: string
   /**
-   * The field as a `.csv` file has it, where writing `v` would not give the
+   * The field as a `.csv` file has it, where writing the cell would not give the
    * same (`1.50`, `true`, `"Tea"`). It is written back as it is for as long as it
-   * still stands for `v`.
+   * still stands for the cell.
    */
   source?: string
 }
@@ -122,10 +123,20 @@ const NUMBER = /^-?(0|[1-9]\d*)(\.\d+)?$/
 const SAFE_DIGITS = 15
 
 /**
- * The value of a CSV field. A plain number becomes one, so formulas can use
- * it, and so does a boolean or an error; `007`, `1,5`, `1e5` and numbers too
- * long to be exact stay text.
+ * What a CSV field puts in a cell. A plain number becomes one, so formulas can
+ * use it, and so does a date, a boolean or an error; `007`, `1,5`, `1e5` and
+ * numbers too long to be exact stay text.
  */
+function cellOfField(field: string): Pick<Cell, "v" | "s"> {
+  const formatted = readFormatted(field)
+  if (formatted) {
+    const { v, numberFormat } = formatted
+    return { v, s: { numberFormat } }
+  }
+  const v = valueOfField(field)
+  return v === undefined ? {} : { v }
+}
+
 function valueOfField(field: string): CellValue | undefined {
   if (field === "") return undefined
   if (/^(true|false)$/i.test(field)) return field.toLowerCase() === "true"
@@ -137,10 +148,14 @@ function valueOfField(field: string): CellValue | undefined {
   return exact && !Object.is(number, -0) ? number : field
 }
 
-/** Whether the CSV field `source` still stands for the value `v`. */
-export function isSourceOf(source: string, v: CellValue | undefined): boolean {
-  const written = valueOfField(readField(source))
-  return typeof written === typeof v && textOf(written) === textOf(v)
+/** Whether the CSV field `source` still stands for `cell`. */
+export function isSourceOf(source: string, { v, s }: Cell): boolean {
+  const written = cellOfField(readField(source))
+  if (typeof written.v !== typeof v || plainText(written.v) !== plainText(v))
+    return false
+  if (typeof v !== "number") return true
+  const [before, now] = [written.s?.numberFormat, s?.numberFormat]
+  return before === now || (!isWrittenAsShown(before) && !isWrittenAsShown(now))
 }
 
 /** A workbook of one sheet from CSV rows. */
@@ -155,11 +170,11 @@ export function workbookFromRows(
     fileRows[row] = { width: fields.length, ...(end ? { end } : {}) }
     fields.forEach((source, column) => {
       fileColumns[column] = column
-      const v = valueOfField(readField(source))
-      const keep = writeField(textOf(v), format) !== source
-      if (v === undefined && !keep) return
+      const cell = cellOfField(readField(source))
+      const keep = writeField(textOf(cell), format) !== source
+      if (cell.v === undefined && !keep) return
       ;(cells[row] ??= {})[column] = {
-        ...(v === undefined ? {} : { v }),
+        ...cell,
         ...(keep ? { source } : {}),
       }
     })
@@ -175,11 +190,20 @@ export function workbookFromRows(
   return { sheets: [sheet] }
 }
 
-function textOf(value: CellValue | undefined): string {
+function plainText(value: CellValue | undefined): string {
   if (value === undefined) return ""
   if (typeof value === "boolean") return value ? "TRUE" : "FALSE"
   if (typeof value === "object") return value.error
   return String(value)
+}
+
+/** The text a `.csv` file has for a cell. */
+function textOf({ v, s }: Cell): string {
+  const shown =
+    typeof v === "number" && s?.numberFormat
+      ? writeFormatted({ v, numberFormat: s.numberFormat })
+      : undefined
+  return shown ?? plainText(v)
 }
 
 /**
@@ -228,7 +252,7 @@ export function rowsFromWorkbook(
     const fields: string[] = []
     for (let column = 0; column < width; column++) {
       const cell = cells[row]?.[column]
-      fields.push(cell?.source ?? writeField(textOf(cell?.v), format))
+      fields.push(cell?.source ?? writeField(textOf(cell ?? {}), format))
     }
     result.push({ fields, ...(end ? { end } : {}) })
   }
