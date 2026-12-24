@@ -75,7 +75,7 @@ describe("links in HTML", () => {
             ? { from, target: decodeMarkdownDestination(node.url) }
             : []
         })
-        .sort((a, b) => a.from - b.from)
+        .toSorted((a, b) => a.from - b.from)
       const targets = links.map(({ target = "" }) => target)
       // The core leaves links to the web out.
       expect(targets.filter((one) => !hasUrlScheme(one))).toEqual(expected)
@@ -122,6 +122,11 @@ describe("links in HTML", () => {
     expect(all(view, "a")[0]?.getAttribute("href")).toBe(
       "https://x.example/?q=a<b",
     )
+  })
+
+  it("keep the tags in the text of a picture in a link", () => {
+    const view = open("<div>[![a <b>x</b>](Pic.png)](Plan.md)</div>\n")
+    expect(lines(view)[0]).toBe("<div>a <b>x</b></div>")
   })
 
   it("are drawn in their place in a list", () => {

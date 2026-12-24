@@ -233,21 +233,25 @@ function numberFootnotes(text: string, constructs: readonly Construct[]) {
 }
 
 /** Where a tag or a comment starts, but not a link's `<destination>`. */
-const TAG_START = /(\](?:\(|:)\s*<)|<(?=[a-z/!?])/gi
+const TAG_START = /(\]\(\s*<|^ {0,3}\[[^\]\n]+\]:[ \t]*<)|<(?=[a-z/!?])/gim
 /** In place of the `<` of a tag, so that what is in the HTML is parsed. */
 const NOT_A_TAG = "\uE000"
 
 /** A comment that starts with a definition, which cannot be right under text. */
 const DEFINITION_FIRST = /^<!--(?=[ \t]*\r?\n {0,3}\[[^\]]+\]:)/
 
-/** Code, whose `list[at](event)` is no link. Unclosed, it may be anything. */
-const isScript = (html: string) =>
-  /^<(?:script|style)(?:[\s>]|$)/i.test(html) &&
-  /<\/(?:script|style|pre|textarea)>/i.test(html)
+/** A definition, which the parser takes for text right under some. */
+const DEFINITION =
+  /^ {0,3}\[[^\]\n]+\]:[ \t]*(?:<[^>\n]*>|\S+)[ \t]*(?:["'(].*)?$/
+
+/** A name of a definition, or a text with some, to compare as the parser does. */
+const folded = (text: string) =>
+  text.toLowerCase().toUpperCase().replace(/\s+/g, " ")
 
 function restoreTags(node: Construct["node"]) {
   if ("value" in node && typeof node.value === "string")
     node.value = node.value.replaceAll(NOT_A_TAG, "<")
+  if ("alt" in node && node.alt) node.alt = node.alt.replaceAll(NOT_A_TAG, "<")
   if ("url" in node && node.url) node.url = node.url.replaceAll(NOT_A_TAG, "<")
   if ("children" in node) node.children?.forEach(restoreTags)
 }
@@ -306,15 +310,18 @@ function withoutIndent(text: string, from: number, to: number) {
 function linksInHtml(text: string, constructs: Construct[]): Construct[] {
   const definitions = constructs.flatMap((construct) =>
     construct.node.type === "definition"
-      ? { name: construct.node.identifier, source: sourceOf(text, construct) }
+      ? {
+          name: folded(construct.node.identifier),
+          source: sourceOf(text, construct),
+        }
       : [],
   )
   return constructs.flatMap(({ type, from, to }) => {
     if (type !== "html") return []
     const html = text.slice(from, to)
-    if (!html.includes("[") || isScript(html)) return []
-    const words = html.toLowerCase().replace(/\s+/g, " ")
-    const named = definitions.filter(({ name }) => words.includes(`[${name}`))
+    if (!html.includes("[")) return []
+    const words = folded(html)
+    const named = definitions.filter(({ name }) => words.includes(name))
     if (!/\[\[|\]\(|\]:/.test(html) && named.length === 0) return []
     const { source, place } = withoutIndent(text, from, to)
     const parsed = [
@@ -324,10 +331,19 @@ function linksInHtml(text: string, constructs: Construct[]): Construct[] {
       ...named.map((definition) => definition.source),
     ].join("\n\n")
     const inside = withBlockComments(parsed, readConstructs(parsed, 0, true))
-    return resolveReferences(inside).flatMap((construct) => {
+    // The first definition wins, and the note's own goes before the HTML's.
+    const own = inside.filter(({ from: at }) => at > source.length)
+    return resolveReferences([...own, ...inside]).flatMap((construct) => {
+      if (construct.to > source.length) return []
       // Not an address on its own, as in `href="https://…"`.
-      const bracketed = /^!?\[/.test(parsed.slice(construct.from))
-      if (construct.to > source.length || !bracketed) return []
+      if (!/^!?\[/.test(source.slice(construct.from, construct.to))) return []
+      const lineStart = source.lastIndexOf("\n", construct.from - 1) + 1
+      const [line = ""] = source.slice(lineStart).split(/\r?\n/, 1)
+      if (
+        !source.slice(lineStart, construct.from).trim() &&
+        DEFINITION.test(line)
+      )
+        return []
       const link = plainLink(construct.node)
       if (!link) return []
       restoreTags(link)

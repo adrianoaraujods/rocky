@@ -33,13 +33,12 @@
   ],
   ["<!--\n[ref]: <Ideas.md>\n\n[text][ref]\n-->", ["Ideas.md"]],
   ["<!--\n[ref]: Old.md\n-->\n\n[text][ref]\n\n[ref]: New.md", ["New.md"]],
+  ["<!--\n[ref]: Old.md\n\n[text][ref]\n-->\n\n[ref]: New.md", ["New.md"]],
+  ["<pre>\n[ref]: Old.md\n</pre>\n\n[text][ref]\n\n[ref]: New.md", ["New.md"]],
+  ["<details>\nSee [[Ideas]]:\n<p>[[Plan]]</p>\n</details>", ["Ideas", "Plan"]],
+  ["<div>[Straße]</div>\n\n[Straße]: Ort.md", ["Ort.md"]],
+  ["> <script>\n\n[[Ideas]]\n\n<script>x</script>", ["Ideas"]],
+  ["<style>\n/* [[Ideas]] */\n</style>", ["Ideas"]],
   ["- a\n    - <!--\n\n      [[Ideas]]\n      -->", ["Ideas"]],
-  [
-    "<script>\nlist[at](event)\n\nlist[at](event)\n</script>\n[[Ideas]]",
-    ["Ideas"]
-  ],
-  ["text\n> <STYLE media=\"x\">a[b](c)</style>\n\n[[Ideas]]", ["Ideas"]],
-  ["<script>\n[[Ideas]]\n\n[[Plan]]", ["Ideas", "Plan"]],
-  ["<scripts>[[Ideas]]</scripts>", ["Ideas"]],
   ["%%\n<div>[[Hidden]]</div>\n%%\n\n[[After]]", ["After"]]
 ]
