@@ -24,12 +24,9 @@ import {
   type ViewUpdate,
   WidgetType,
 } from "@codemirror/view"
-import {
-  type Construct,
-  constructsField,
-  frontmatterLength,
-} from "codemirror-obsidian-md/editor"
+import { type Construct, constructsField } from "codemirror-obsidian-md/editor"
 
+import { frontmatterLength } from "./frontmatter.ts"
 import { formattingOf } from "./markdown-html.ts"
 import {
   type Align,

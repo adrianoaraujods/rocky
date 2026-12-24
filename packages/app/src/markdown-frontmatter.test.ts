@@ -97,6 +97,7 @@ describe("frontmatter in live preview", () => {
     ],
     ["blank lines inside", NOTE.replace("Ideas\n", "Ideas\n\n")],
     ["nothing in it", NOTE.replace("title: Ideas\n", "")],
+    ["left with comments", NOTE.replace("title: Ideas", "# My title\n{}")],
   ])("is hidden and kept whole: %s", async (_name, doc) => {
     const { view, text, shown } = editor(doc)
     const start = doc.indexOf("First")
@@ -156,6 +157,17 @@ describe("frontmatter in live preview", () => {
       "title: no",
     )
     expect(editor("---\ntitle: open\n").shown()).toContain("title: open")
+  })
+
+  it("is not a heading between two rules, which can be reached and edited", async () => {
+    const doc = "---\n# Ideas\n---\nBody\n"
+    const { view, text, shown } = editor(doc)
+    expect(shown()).toBe("IdeasBody")
+    await focus(view)
+    view.dispatch({ selection: { anchor: doc.indexOf("Ideas") } })
+    type(view, "My ")
+    expect(text()).toBe(doc.replace("Ideas", "My Ideas"))
+    expect(shown()).toContain("# My Ideas")
   })
 
   it("is shown while the panel cannot read it, and hidden once it can and the caret has left", async () => {

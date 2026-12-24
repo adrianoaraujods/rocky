@@ -5,8 +5,9 @@
 //!
 //! Links are Markdown links (`[text](Ideas.md)`, with `%20` or `<…>` for
 //! spaces; images count) and wikilinks (`[[Ideas#Heading|text]]`, embeds
-//! `![[…]]` included), also in the values of properties. Fenced code, inline
-//! code and Obsidian `%%comments%%` hold none. Headings are ATX and setext, with an optional
+//! `![[…]]` included), also in the values of properties and in HTML, comments
+//! too (ADR-0035). Fenced code, inline code and Obsidian `%%comments%%` hold
+//! none. Headings are ATX and setext, with an optional
 //! Pandoc `{#id}` attribute. A line ends at `\n`, `\r\n` or a lone `\r`.
 
 use std::borrow::Cow;
@@ -30,6 +31,9 @@ pub fn extract_markdown_links(text: &str) -> Vec<Link> {
     let bytes = text.as_bytes();
     let mut dead = Dead::default();
     let mut definitions = std::collections::HashMap::new();
+    // Those in HTML never stand in for the note's own.
+    let mut in_html = Vec::new();
+    let mut html_end = 0;
     let mut definition_lines = Vec::new();
     let code_lines = indented_code_lines(text, i);
     let rows = table_rows(text, i);
@@ -52,6 +56,9 @@ pub fn extract_markdown_links(text: &str) -> Vec<Link> {
                 continue;
             }
             let trimmed = strip_block_prefixes(line);
+            if pos >= html_end && starts_html_block(trimmed) {
+                html_end = paragraph_end(text, pos);
+            }
             if trimmed.starts_with('[')
                 && let Some(close) = closing_bracket(trimmed, 0)
                 && let Some(destination) = trimmed[close + 1..].strip_prefix(':')
@@ -68,7 +75,11 @@ pub fn extract_markdown_links(text: &str) -> Vec<Link> {
                         link.range = start..start + range.len();
                         link
                     });
-                    definitions.entry(normalize_label(label)).or_insert(link);
+                    if pos < html_end {
+                        in_html.push((normalize_label(label), link));
+                    } else {
+                        definitions.entry(normalize_label(label)).or_insert(link);
+                    }
                     definition_lines.push(pos..(end + 1).min(text.len()));
                     pos = (end + 1).min(text.len());
                     continue;
@@ -76,6 +87,11 @@ pub fn extract_markdown_links(text: &str) -> Vec<Link> {
             }
         }
         match bytes[pos] {
+            b'<' if html_end < text.len() && bytes[pos..].starts_with(b"<!--") => {
+                let end = text[pos..].find("-->").map_or(text.len(), |n| pos + n);
+                html_end = html_end.max(end);
+                pos += 4;
+            }
             b'\\' => pos = (pos + 2).min(bytes.len()),
             b'`' => pos = skip_code_span(bytes, pos).unwrap_or_else(|| pos + run(bytes, pos, b'`')),
             b'%' if bytes.get(pos + 1) == Some(&b'%') => {
@@ -95,6 +111,9 @@ pub fn extract_markdown_links(text: &str) -> Vec<Link> {
             }
             _ => pos += 1,
         }
+    }
+    for (label, link) in in_html {
+        definitions.entry(label).or_insert(link);
     }
     for lines in definition_lines {
         dead.add(lines);
@@ -730,6 +749,14 @@ fn starts_html_block(line: &str) -> bool {
     HTML_BLOCKS.iter().any(|tag| tag.eq_ignore_ascii_case(name))
 }
 
+/// Where the first blank line after `at` starts, or the end of the text.
+fn paragraph_end(text: &str, mut at: usize) -> usize {
+    while at < text.len() && !line_at(text, at).trim().is_empty() {
+        at += line_at(text, at).len() + 1;
+    }
+    at.min(text.len())
+}
+
 fn closing_bracket(text: &str, open: usize) -> Option<usize> {
     let bytes = text.as_bytes();
     let mut i = open + 1;
@@ -1029,7 +1056,7 @@ pub fn extract_markdown_headings(text: &str) -> Vec<Heading> {
 
 /// The title of an ATX heading line: up to three spaces of indent, one to six
 /// `#`, a space, the title, and optional closing `#`s.
-fn atx_title(line: &str) -> Option<&str> {
+pub(crate) fn atx_title(line: &str) -> Option<&str> {
     let trimmed = line.trim_start_matches(' ');
     if line.len() - trimmed.len() > 3 {
         return None;
