@@ -179,7 +179,6 @@ export function VaultSidebar(props: VaultSidebarProps) {
     offerBrowserVault,
     root = "",
     onRootChange,
-    plugins = BUILT_IN_PLUGINS,
   } = props
   const {
     setError,
@@ -213,8 +212,11 @@ export function VaultSidebar(props: VaultSidebarProps) {
   } = useVaultSidebar(props)
   // What the rows and the place of the tree come from. All at once: the entry
   // to go to is in the tree that came with it.
-  const { vault, settings, error, draft, treeState, opened, target } =
-    useHeldWhilePressed(current)
+  const { vault, settings, error, draft, treeState, opened, target, plugins } =
+    useHeldWhilePressed({
+      ...current,
+      plugins: props.plugins ?? BUILT_IN_PLUGINS,
+    })
 
   const fileTypes = newFileTypes(plugins, settings)
   const contributedType = (node: TreeNode) => {

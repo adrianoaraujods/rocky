@@ -949,6 +949,21 @@ describe("A press on the tree", () => {
   })
 })
 
+describe("Asking again for a new folder", () => {
+  it("starts over with an empty field that has the focus", async () => {
+    const { user } = await show(memoryVault(files))
+    const button = screen.getByRole("button", { name: "New folder" })
+    await user.click(button)
+    await user.keyboard("abc")
+    await user.click(button)
+    const reopened = await screen.findByRole<HTMLInputElement>("textbox", {
+      name: "Folder name",
+    })
+    expect(reopened.value).toBe("")
+    expect(document.activeElement).toBe(reopened)
+  })
+})
+
 describe("A tree with nothing to show", () => {
   it("says the vault is empty and offers a note", async () => {
     const { user } = await show(memoryVault([]))

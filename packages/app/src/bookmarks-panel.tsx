@@ -33,8 +33,8 @@ export function BookmarksPanel({
   onOpen: (path: string) => void
 }) {
   const [found, setPaths] = useState<string[]>()
-  const paths = useHeldWhilePressed(found)
-  const [error, setError] = useState<string>()
+  const [problem, setError] = useState<string>()
+  const { paths, error } = useHeldWhilePressed({ paths: found, error: problem })
 
   useEffect(() => {
     let generation = 0

@@ -23,10 +23,11 @@ export function TrashView({ client, onRestored }: TrashViewProps) {
   const [restoring, setRestoring] = useState<ReadonlySet<string>>(new Set())
   const queue = useRef(Promise.resolve())
   const [done, setRestored] = useState<string>()
-  const { trash, error, restored } = useHeldWhilePressed({
+  const { trash, error, restored, busy } = useHeldWhilePressed({
     trash: read,
     error: problem,
     restored: done,
+    busy: restoring,
   })
   const root = useRef<HTMLDivElement>(null)
 
@@ -45,7 +46,8 @@ export function TrashView({ client, onRestored }: TrashViewProps) {
   function restore(path: string) {
     // What an earlier one in the queue reports stays until a fresh start.
     if (restoring.size === 0) {
-      setError(undefined)
+      // One that came in under this very press was not seen yet.
+      setError((current) => (current === error ? undefined : current))
       setRestored(undefined)
     }
     setRestoring((current) => new Set(current).add(path))
@@ -126,7 +128,7 @@ export function TrashView({ client, onRestored }: TrashViewProps) {
                     variant="outline"
                     size="sm"
                     aria-label={`Restore ${entry.original}`}
-                    disabled={restoring.has(entry.path)}
+                    disabled={busy.has(entry.path)}
                     onClick={() => restore(entry.path)}
                   >
                     <RotateCcwIcon />

@@ -1,10 +1,14 @@
 import { useState, useSyncExternalStore } from "react"
 
-/** How long after a finger lifts its click may still come, as its own event. */
+/** How long after a finger or pen lifts its click may still come, as its own
+ * event. */
 const TAP_CLICK_MS = 100
 
 let pressed = false
 let release: ReturnType<typeof setTimeout> | undefined
+const taps = ({ pointerType }: PointerEvent) =>
+  pointerType === "touch" || pointerType === "pen"
+
 const listeners = new Set<() => void>()
 
 function setPressed(next: boolean) {
@@ -20,11 +24,11 @@ function onDown(event: PointerEvent) {
 function onUp(event: PointerEvent) {
   // The click comes next and ends the press, unless there is none.
   clearTimeout(release)
-  release = setTimeout(end, event.pointerType === "touch" ? TAP_CLICK_MS : 0)
+  release = setTimeout(end, taps(event) ? TAP_CLICK_MS : 0)
 }
 function onMove(event: PointerEvent) {
   // The release went elsewhere: to the system, say, which moved the window.
-  if (pressed && event.buttons === 0 && event.pointerType !== "touch") end()
+  if (pressed && event.buttons === 0 && !taps(event)) end()
 }
 function end() {
   setPressed(false)

@@ -111,4 +111,25 @@ describe("TrashView", () => {
     expect(await screen.findByText("Restored B.typ")).toBeTruthy()
     expect(asked).toEqual([".rocky/trash/A.typ", ".rocky/trash/B.typ"])
   })
+
+  it("tells of a problem that came in under a press", async () => {
+    let failFirst!: (cause: Error) => void
+    const { user } = setup(["A.typ", "B.typ"], (path) =>
+      path.endsWith("A.typ")
+        ? new Promise((_, reject) => {
+            failFirst = reject
+          })
+        : Promise.resolve("B.typ"),
+    )
+    await user.click(
+      await screen.findByRole("button", { name: "Restore A.typ" }),
+    )
+    const second = screen.getByRole("button", { name: "Restore B.typ" })
+    await user.pointer({ keys: "[MouseLeft>]", target: second })
+    await act(async () => failFirst(new Error("A.typ already exists")))
+    await user.pointer({ keys: "[/MouseLeft]", target: second })
+
+    expect(await screen.findByText("Restored B.typ")).toBeTruthy()
+    expect(screen.getByRole("alert").textContent).toBe("A.typ already exists")
+  })
 })

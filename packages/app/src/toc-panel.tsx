@@ -56,6 +56,7 @@ export function TocPanel({
   onJump,
 }: TocPanelProps) {
   const [read, setRead] = useState<Read>()
+  const held = useHeldWhilePressed(read)
   const [caret, setCaret] = useState<number>()
   const list = useRef<HTMLUListElement>(null)
 
@@ -90,7 +91,7 @@ export function TocPanel({
   }, [client, active, path, revision])
 
   // Another note's headings are never shown as this one's.
-  const own = useHeldWhilePressed(read?.path === path ? read : undefined)
+  const own = held?.path === path ? held : undefined
   const headings = own && "headings" in own ? own.headings : undefined
 
   // The editor moves the page's selection with its caret.
