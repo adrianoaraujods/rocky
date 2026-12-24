@@ -40,6 +40,11 @@ export function SelectedTypstTab({
   }>()
   // Counts the tries at reading the file; a new one reads it again.
   const [attempt, setAttempt] = useState(0)
+  const save = useAutosave({
+    path: file.path,
+    write: (id, value) => writeSelectedText(selected, id, value),
+  })
+  const { opened: fileOpened } = save
   useEffect(() => {
     let current = true
     selected
@@ -47,6 +52,7 @@ export function SelectedTypstTab({
       .then((bytes) => {
         if (!current) return
         const text = editableText(bytes, file.name)
+        fileOpened(text)
         setOpened({ path: file.path, attempt, text })
       })
       .catch((cause: unknown) => {
@@ -56,11 +62,7 @@ export function SelectedTypstTab({
     return () => {
       current = false
     }
-  }, [selected, file.path, file.name, attempt])
-  const save = useAutosave({
-    path: file.path,
-    write: (id, value) => writeSelectedText(selected, id, value),
-  })
+  }, [selected, file.path, file.name, attempt, fileOpened])
   useOpenEditor(saveRef, file.name, save, untouched)
   const { text, error } =
     opened?.path === file.path && opened.attempt === attempt ? opened : {}

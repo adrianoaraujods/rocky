@@ -46,9 +46,9 @@ import {
   ToolbarLocation,
   ToolbarSaveStatus,
 } from "./tab-toolbar.tsx"
-import { external, smallestChange } from "./text-change.ts"
+import { discardEdits, external, smallestChange } from "./text-change.ts"
 import type { Theme } from "./theme.ts"
-import type { SaveState } from "./use-autosave.ts"
+import type { Autosave, SaveState } from "./use-autosave.ts"
 import { ViewModeSwitch } from "./view-mode-switch.tsx"
 import type { ViewMode } from "./view-mode.ts"
 
@@ -72,7 +72,9 @@ export type NoteEditorProps = {
   /** Called with the whole text after every edit. */
   onChange?: (text: string) => void
   /** The note's autosave, shown in the toolbar; none for the sample note. */
-  save?: SaveState & { flush: () => Promise<void> }
+  save?: SaveState & Pick<Autosave, "flush" | "fileText" | "opened">
+  /** Edits that did not save were dropped; the file holds `text`. */
+  onDiscard?: (text: string) => void
   /** The file the note is in, named in the toolbar. */
   file?: OpenedPluginFile
   /**
@@ -133,6 +135,7 @@ export function NoteEditor({
   theme,
   onChange,
   save,
+  onDiscard,
   file,
   properties,
   links,
@@ -374,7 +377,16 @@ export function NoteEditor({
         {save && <ToolbarSaveStatus save={save} />}
         <ViewModeSwitch mode={mode} onChange={changeMode} />
       </TabToolbar>
-      {save && <SaveFailure save={save} onRetry={() => void save.flush()} />}
+      {save && (
+        <SaveFailure
+          save={save}
+          onRetry={() => void save.flush()}
+          onDiscard={() => {
+            const kept = discardEdits(view.current, save)
+            if (kept !== undefined) onDiscard?.(kept)
+          }}
+        />
+      )}
       {error && (
         <TabNotice>
           The note could not be rendered: {error}. Its text is safe; switch to
