@@ -1688,8 +1688,10 @@ export function App({
           const panel = layoutPanels(layoutRef.current).find(({ tabs }) =>
             tabs.some((tab) => tab.id === tabId),
           )
-          return panel && (opening.text === undefined || editing(tabId))
-            ? { type: "activateTab", panelId: panel.id, tabId }
+          // Never opened without its text, which the next save would lose: a tab
+          // that was closed meanwhile stays closed.
+          return opening.text === undefined || editing(tabId)
+            ? { type: "activateTab", panelId: panel?.id ?? "", tabId }
             : { type: "openNote", note: note(), beside }
         })
         return shown ? note() : undefined
