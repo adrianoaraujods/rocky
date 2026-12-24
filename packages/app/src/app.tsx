@@ -67,6 +67,7 @@ import {
   noteNameOf,
   SAMPLE_TAB_ID,
   SIDEBAR_EDGES,
+  pluginFileTabId,
   renamedTabId,
   tabSidebarEdge,
   tabTitle,
@@ -157,7 +158,7 @@ import {
 } from "./window-frame.tsx"
 import { ZoneView } from "./zone-view.tsx"
 import { type OpenedNote, VaultSidebar } from "./vault-sidebar.tsx"
-import type { SidebarActions } from "./vault-sidebar.tsx"
+import type { NoteToOpen, SidebarActions } from "./vault-sidebar.tsx"
 
 export type AppProps = {
   /** Theme to start in. Defaults to the OS preference. */
@@ -327,6 +328,37 @@ type VaultMove = {
   rewritten: Set<string>
 }
 
+/**
+ * A file on its way to a tab. It follows its file as the open tabs do, so that
+ * the tab does not start from what the file was as it was asked for.
+ */
+type Opening = {
+  path: string
+  /** The text of a Typst note, once known. */
+  text?: string
+}
+
+/** The file at `path` holds `text` now: those of `openings` for it take it. */
+function updateOpenings(
+  openings: ReadonlySet<Opening>,
+  path: string,
+  text: string,
+) {
+  for (const opening of openings) if (opening.path === path) opening.text = text
+}
+
+/** Has `openings` follow a move to where `now` says, with the `texts` it gave. */
+function moveOpenings(
+  openings: ReadonlySet<Opening>,
+  now: (path: string) => string,
+  texts: ReadonlyMap<string, string>,
+) {
+  for (const opening of openings) {
+    opening.path = now(opening.path)
+    opening.text = texts.get(opening.path) ?? opening.text
+  }
+}
+
 /** The id the tab `tabId` has once `move` is done. */
 function tabIdAfter({ renames }: VaultMove, tabId: string): string {
   return renames.reduce((id, { from, to }) => renamedTabId(id, from, to), tabId)
@@ -482,6 +514,9 @@ export function App({
   // Files of the vault are moving, or their links are being updated: what
   // saves or replaces a tab waits for it.
   const moving = useRef<VaultMove>(undefined)
+  const openings = useRef(new Set<Opening>())
+  // What the tabs about to close, or be covered, wait for, by tab id.
+  const leavings = useRef(new Map<string, Promise<boolean>>())
   const sidebarActions = useRef<SidebarActions | undefined>(undefined)
   const nextTheme = theme === "dark" ? "light" : "dark"
 
@@ -1062,16 +1097,28 @@ export function App({
   // it again.
   const [contentRevision, setContentRevision] = useState(0)
 
-  // A note saved from its tab: its raw-source tab shows the file, so it reads
-  // the new text; dependents re-render.
+  // A tab saved `text`: another one with the same file takes the change, and
+  // keeps the edits it has yet to save.
+  const shareSaved = useCallback(
+    (path: string, text: string) => {
+      for (const { current } of saveSlots.values())
+        if (current?.path() === path) current.takeRewrite(text, "edits")
+      updateOpenings(openings.current, path, text)
+    },
+    [saveSlots],
+  )
+
+  // A note saved from its tab: what else shows the file has the new text, and
+  // dependents re-render.
   const noteSaved = useCallback(
     (path: string, text: string) => {
+      shareSaved(path, text)
       dispatch({ type: "noteTextSaved", path, text })
       dispatch({ type: "reloadPluginFile", path })
       setContentRevision((revision) => revision + 1)
       return refreshDependents([path])
     },
-    [dispatch, refreshDependents],
+    [dispatch, refreshDependents, shareSaved],
   )
 
   // A note leaves the screen with edits on their way to its file: what shows it
@@ -1092,14 +1139,15 @@ export function App({
   )
 
   // A code or text file saved from its tab. A Typst note saved from its raw
-  // source gives its other tabs the new text in place.
+  // source gives its other tab the new text in place.
   const fileSaved = useCallback(
     (path: string, text: string, source: boolean) => {
-      if (source) dispatch({ type: "updateNoteText", path, text })
+      shareSaved(path, text)
+      if (source) dispatch({ type: "noteRewritten", path, text, of: "edits" })
       setContentRevision((revision) => revision + 1)
       return refreshDependents([path])
     },
-    [dispatch, refreshDependents],
+    [dispatch, refreshDependents, shareSaved],
   )
 
   /** The user picked a file in the link picker: build the link and insert it.
@@ -1125,7 +1173,9 @@ export function App({
   const rereadNote = useCallback(
     async (path: string) => {
       const text = await client?.readNote(path)
-      if (text !== undefined) dispatch({ type: "updateNoteText", path, text })
+      if (text === undefined) return
+      updateOpenings(openings.current, path, text)
+      dispatch({ type: "updateNoteText", path, text })
     },
     [client, dispatch],
   )
@@ -1154,11 +1204,16 @@ export function App({
       for (const path of delta.changed) {
         // Code and text tabs (and a note's raw source) read the file again.
         dispatch({ type: "reloadPluginFile", path })
-        const isOpen = layoutPanels(layoutRef.current).some((panel) =>
-          panel.tabs.some(
-            (tab) => tab.id === path && tab.content.type === "note",
-          ),
-        )
+        const isOpen =
+          layoutPanels(layoutRef.current).some((panel) =>
+            panel.tabs.some(
+              (tab) => tab.id === path && tab.content.type === "note",
+            ),
+          ) ||
+          // A Typst note on its way to a tab.
+          [...openings.current].some(
+            (opening) => opening.path === path && path.endsWith(".typ"),
+          )
         if (!isOpen) continue
         // The note is gone after all: close it rather than show stale text.
         rereadNote(path).catch(() => dispatch({ type: "closePath", path }))
@@ -1342,6 +1397,7 @@ export function App({
     ])
     const shown = new Set([
       ...[...tabs].map((tab) => now(tab.path())),
+      ...[...openings.current].map(({ path }) => now(path)),
       ...layoutPanels(layoutRef.current).flatMap((panel) =>
         panel.tabs.flatMap((tab) =>
           tab.content.type === "note" ? [now(tab.content.note.path)] : [],
@@ -1363,15 +1419,17 @@ export function App({
     for (const tab of tabs) {
       tab.moveTo(now(tab.path()))
       const text = texts.get(tab.path())
-      if (text !== undefined && "takeRewrite" in tab) tab.takeRewrite(text)
+      if (text !== undefined && "takeRewrite" in tab)
+        tab.takeRewrite(text, "links")
     }
+    moveOpenings(openings.current, now, texts)
     // What opens a tab anew reads its file: the edits go there before that.
     for (const tab of held) tab.release()
     // At once: nothing may be typed or closed between the old tabs and the new.
     flushSync(() => {
       for (const { from, to } of renames) followRename(from, to)
       for (const [path, text] of texts)
-        dispatch({ type: "noteRewritten", path, text })
+        dispatch({ type: "noteRewritten", path, text, of: "links" })
     })
     if (rewritten.size > 0) {
       setContentRevision((revision) => revision + 1)
@@ -1410,11 +1468,11 @@ export function App({
    * move.
    */
   async function flushLeaving(editor: OpenEditor) {
-    const deadline = Date.now() + LEAVE_TIMEOUT_MS
+    const limit = new AbortController()
     const saved = async () => {
       do await editor.flush()
       while (
-        Date.now() < deadline &&
+        !limit.signal.aborted &&
         !moving.current &&
         editor.unsaved() &&
         editor.saveError() === undefined
@@ -1422,7 +1480,12 @@ export function App({
     }
     await Promise.race([
       saved(),
-      new Promise((resolve) => setTimeout(resolve, LEAVE_TIMEOUT_MS)),
+      new Promise<void>((resolve) => {
+        setTimeout(() => {
+          limit.abort()
+          resolve()
+        }, LEAVE_TIMEOUT_MS)
+      }),
     ])
   }
 
@@ -1538,9 +1601,13 @@ export function App({
    * bridge, or its editor) until it is, so that closing one within its save
    * delay loses nothing. One that cannot save keeps its tab, and the reason is
    * shown. True once `action` is done, at once when nothing has to be saved;
-   * false when a tab was kept.
+   * false when a tab was kept. An action that depends on what is saved
+   * meanwhile is given as a function, asked again as it is done.
    */
-  function layoutDispatch(action: LayoutAction): true | Promise<boolean> {
+  function layoutDispatch(
+    action: LayoutAction | (() => LayoutAction),
+  ): true | Promise<boolean> {
+    const actionNow = () => (typeof action === "function" ? action() : action)
     const move = moving.current
     if (move) {
       return move.done.then(() =>
@@ -1551,7 +1618,7 @@ export function App({
         ),
       )
     }
-    const leaving = tabsLeavingFor(action)
+    const leaving = tabsLeavingFor(actionNow())
     const frames = leaving.filter((id) => frameFlushers.current.has(id))
     const editors = editorsOf(leaving).filter((editor) => editor.unsaved())
     const leave = (): true => {
@@ -1559,7 +1626,7 @@ export function App({
       const shown = keptFor.current
       if (leaving.length > 0)
         setNotice((now) => (now === shown ? undefined : now))
-      dispatch(action)
+      dispatch(actionNow())
       return true
     }
     if (frames.length === 0 && editors.length === 0) return leave()
@@ -1572,10 +1639,108 @@ export function App({
       await flushFrames(frames)
       return leave()
     }
-    return settled().catch((cause: unknown) => {
+    const left = settled().catch((cause: unknown) => {
       showKept(cause)
       return false
     })
+    for (const id of leaving) leavings.current.set(id, left)
+    return left.finally(() => {
+      for (const id of leaving)
+        if (leavings.current.get(id) === left) leavings.current.delete(id)
+    })
+  }
+
+  /**
+   * Runs `show`, which opens the file at `path` in the tab `tabId(path)`, with
+   * that file followed as it is moved or saved meanwhile. The edits another tab
+   * has yet to save in it are saved first.
+   */
+  async function whileOpening<T>(
+    file: Opening,
+    tabId: (path: string) => string,
+    show: (opening: Opening) => T | Promise<T>,
+  ): Promise<T> {
+    const move = moving.current
+    if (move) await move.done
+    const opening = {
+      ...file,
+      path: move ? tabIdAfter(move, file.path) : file.path,
+    }
+    openings.current.add(opening)
+    try {
+      // Asked for after what takes its tab away, it comes after that too.
+      const leaving = leavings.current.get(tabId(opening.path))
+      if (leaving) await leaving
+      const own = editorsOf([tabId(opening.path)])
+      const others = openEditors().filter(
+        (editor) =>
+          editor.path() === opening.path &&
+          !own.includes(editor) &&
+          editor.unsaved(),
+      )
+      if (others.length > 0) await Promise.all(others.map(flushLeaving))
+      return await show(opening)
+    } finally {
+      openings.current.delete(opening)
+    }
+  }
+
+  /** The text of the note `opening`, wherever it is by the time it is read. */
+  async function readOpening(opening: Opening) {
+    if (!client) return
+    while (opening.text === undefined) {
+      const { path } = opening
+      try {
+        const text = await client.readNote(path)
+        // A save or a move that ended meanwhile gave a newer one.
+        if (path === opening.path) opening.text ??= text
+      } catch (cause) {
+        await moving.current?.done
+        if (path === opening.path) throw cause
+      }
+    }
+  }
+
+  /** Whether the tab `tabId` is on screen with edits not in its file yet. */
+  function editing(tabId: string): boolean {
+    return editorsOf([tabId]).some((editor) => editor.unsaved())
+  }
+
+  /**
+   * Shows a note in its tab, or in a new one, with the newest text there is;
+   * `ready` runs once that is known. Undefined when an edit that cannot be
+   * saved kept it from showing; throws when the note cannot be read.
+   */
+  function showNote(
+    { path: asked, name, text }: NoteToOpen,
+    { beside = false, ready = nothing } = {},
+  ): Promise<OpenedNote | undefined> {
+    return whileOpening(
+      { path: asked, text },
+      (path) => path,
+      async (opening) => {
+        // An editor with edits of its own has the newest text already.
+        if (!editing(opening.path)) await readOpening(opening)
+        ready()
+        const note = (): OpenedNote => ({
+          path: opening.path,
+          name: opening.path === asked ? name : noteNameOf(opening.path),
+          text: opening.text ?? "",
+        })
+        const shown = await layoutDispatch(() => {
+          const { path: tabId } = opening
+          const panel = layoutPanels(layoutRef.current).find(({ tabs }) =>
+            tabs.some((tab) => tab.id === tabId),
+          )
+          // Never opened without its text, which the next save would lose: a tab
+          // that was closed meanwhile stays closed.
+          return opening.text === undefined || editing(tabId)
+            ? { type: "activateTab", panelId: panel?.id ?? "", tabId }
+            : { type: "openNote", note: note(), beside }
+        })
+        return shown ? note() : undefined
+      },
+    )
   }
 
   /**
@@ -1585,13 +1750,16 @@ export function App({
    * doing so.
    */
   async function open(
-    next: OpenedNote | undefined,
+    next: NoteToOpen | undefined,
     beside = false,
   ): Promise<boolean> {
-    if (next) closeCover()
-    setCandidates(undefined)
-    setNotice(undefined)
+    const ready = () => {
+      if (next) closeCover()
+      setCandidates(undefined)
+      setNotice(undefined)
+    }
     if (!next) {
+      ready()
       if (!(await settleSaves("all"))) return false
       // The closing vault keeps the layout it was left with; the next one
       // starts from the default until its own is restored.
@@ -1606,11 +1774,11 @@ export function App({
       setLayoutState(initialLayout(buildRegistry(plugins, undefined).tools))
       return true
     }
-    if (!(await layoutDispatch({ type: "openNote", note: next, beside })))
-      return false
+    const shown = await showNote(next, { beside, ready })
+    if (!shown) return false
     setTrail((current) => {
       const kept = current.notes.slice(0, current.at + 1)
-      return { notes: [...kept, next], at: kept.length }
+      return { notes: [...kept, shown], at: kept.length }
     })
     return true
   }
@@ -1629,14 +1797,25 @@ export function App({
     closeCover()
     setCandidates(undefined)
     setNotice(undefined)
-    return layoutDispatch({
+    const action = (shown: OpenedPluginFile): LayoutAction => ({
       type: "openPluginFile",
-      file,
+      file: shown,
       pluginId,
       documentType,
       beside,
       source,
     })
+    if (file.outside) return layoutDispatch(action(file))
+    return whileOpening(
+      { path: file.path },
+      (path) => pluginFileTabId(path, source),
+      (opening) =>
+        layoutDispatch(() => {
+          const { path } = opening
+          const name = path.slice(path.lastIndexOf("/") + 1)
+          return action(path === file.path ? file : { path, name })
+        }),
+    )
   }
 
   /** Shows `tabId` in the panel, re-reading its note so its text is current. */
@@ -1658,11 +1837,7 @@ export function App({
       return
     }
     if (!(await settleSaves())) return
-    const text = await client.readNote(tabId)
-    void layoutDispatch({
-      type: "openNote",
-      note: { path: tabId, name: noteNameOf(tabId), text },
-    })
+    await showNote({ path: tabId, name: noteNameOf(tabId) })
   }
 
   /** Goes `step` entries through the history, re-reading the note. */
@@ -1673,12 +1848,11 @@ export function App({
     if (!(await settleSaves())) return
     setCandidates(undefined)
     setNotice(undefined)
-    const text = await client.readNote(target.path)
-    const note = { path: target.path, name: target.name, text }
-    if (!(await layoutDispatch({ type: "openNote", note }))) return
+    const note = await showNote({ path: target.path, name: target.name })
+    if (!note) return
     setTrail((current) => {
       const notes = [...current.notes]
-      notes[current.at + step] = { ...target, text }
+      notes[current.at + step] = note
       return { notes, at: current.at + step }
     })
   }
@@ -1798,7 +1972,7 @@ export function App({
     }
     if (!(await settleSaves())) return false
     const name = noteNameOf(path)
-    return open({ path, name, text: await client.readNote(path) }, beside)
+    return open({ path, name }, beside)
   }
 
   /** Opens the note at `path` and goes to a place in it, when given one. */

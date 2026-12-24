@@ -1,5 +1,5 @@
 import { mapRenamedPath, noteNameOf } from "./paths.ts"
-import { mergedText } from "./text-merge.ts"
+import { type ChangeOf, mergedText } from "./text-merge.ts"
 import {
   resizeZone,
   type Side,
@@ -221,7 +221,7 @@ export type LayoutAction =
   | { type: "updateNoteText"; path: string; text: string }
   | { type: "noteTextSaved"; path: string; text: string }
   | { type: "noteTextLeft"; path: string; text: string; error?: string }
-  | { type: "noteRewritten"; path: string; text: string }
+  | { type: "noteRewritten"; path: string; text: string; of: ChangeOf }
   | { type: "closePluginTabs"; pluginId: string }
   | { type: "closeAllTabs" }
   | { type: "splitPanel" }
@@ -647,7 +647,11 @@ function openMainTab(
       content:
         open.content.type === "note" && tab.content.type === "note"
           ? withNoteText(open.content, tab.content.note.text)
-          : tab.content,
+          : open.content.type === "plugin-file" &&
+              tab.content.type === "plugin-file"
+            ? // Not a reason to read the file again.
+              { ...tab.content, revision: open.content.revision }
+            : tab.content,
     })
     return {
       ...replacePanel(state, {
@@ -952,7 +956,8 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
       }))
     }
     case "noteRewritten": {
-      // Rocky changed the note's links; an open editor was told itself.
+      // Rocky changed the note's links, or another tab saved its edits; an open
+      // editor was told itself.
       return mapNote(state, action.path, (content) => ({
         ...content,
         note: { ...content.note, text: action.text },
@@ -962,6 +967,7 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
             content.note.text,
             content.unsaved.text,
             action.text,
+            action.of,
           ),
         },
       }))

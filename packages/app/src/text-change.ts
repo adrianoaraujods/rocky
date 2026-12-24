@@ -4,7 +4,7 @@ import type { EditorView } from "@codemirror/view"
 import { documentText, fileText, resetLineEndings } from "@rocky/editor"
 
 import type { Autosave } from "./use-autosave.ts"
-import { type Change, rebasedChanges } from "./text-merge.ts"
+import { type Change, type ChangeOf, rebasedChanges } from "./text-merge.ts"
 
 /** Marks a change the editor takes from the file, rather than an edit to save. */
 export const external = Annotation.define<boolean>()
@@ -74,12 +74,14 @@ export function mergeFileText(
   editor: EditorView,
   base: string,
   text: string,
+  of: ChangeOf,
 ): string {
   editor.dispatch({
     changes: rebasedChanges(
       documentText(base),
       editor.state.doc.toString(),
       documentText(text),
+      of,
     ),
     annotations: [external.of(true), Transaction.addToHistory.of(false)],
   })
