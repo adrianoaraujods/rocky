@@ -77,3 +77,16 @@ export function createSaver<T>(options: {
     flush: save,
   }
 }
+
+/**
+ * Saves for a page about to go away: a large workbook takes long enough to
+ * write that more may be typed meanwhile, which is then saved too.
+ */
+export async function saveUntilNothingLeft(sheet: {
+  save: () => Promise<void>
+  /** Whether there is an edit that `save` has not seen. */
+  isEdited: () => boolean
+}): Promise<void> {
+  do await sheet.save()
+  while (sheet.isEdited())
+}

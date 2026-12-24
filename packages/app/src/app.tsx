@@ -111,7 +111,8 @@ import {
 import { loadWithPdfjs, type PdfLoader } from "./pdf-document.ts"
 import { indexPdfText, PDF_DOCUMENT_TYPE } from "./pdf-text-index.ts"
 import { BUILT_IN_FRAME_PAGES, type FramePages } from "./built-in-frames.ts"
-import { PluginFrame } from "./plugin-frame.tsx"
+import { PluginFrame, StillSavingError } from "./plugin-frame.tsx"
+import { messageOf } from "./tab-state.tsx"
 import { buildRegistry, sidebarCommandEdges } from "./registry.ts"
 import { SearchPanel } from "./search-panel.tsx"
 import { holdInView, releaseScroll } from "./scroll-anchor.ts"
@@ -309,6 +310,8 @@ const LEAVE_TIMEOUT_MS = 3000
 
 const nothing = () => {}
 
+const stillSaving = (name: string) => `${name} is still being saved.`
+
 const notSaved = (name: string, error: string) =>
   `${name} could not be saved: ${error}`
 
@@ -317,7 +320,7 @@ function failuresOf(editors: readonly OpenEditor[]): string[] {
   return editors.flatMap((editor) => {
     const error = editor.saveError()
     if (error !== undefined) return [notSaved(editor.name, error)]
-    return editor.unsaved() ? [`${editor.name} is still being saved.`] : []
+    return editor.unsaved() ? [stillSaving(editor.name)] : []
   })
 }
 
@@ -1542,8 +1545,9 @@ export function App({
 
   /**
    * Has the frames of `tabIds` (every mounted one by default) save what they
-   * hold, and waits for them. A frame that cannot save fails the lot, naming
-   * its tab; its frame stays mounted so that its page still holds the edit.
+   * hold, and waits for them. A frame that cannot save, or has not in time,
+   * fails the lot, naming its tab; its frame stays mounted so that its page
+   * still holds the edit.
    */
   async function flushFrames(tabIds?: readonly string[]) {
     const ids = tabIds ?? [...frameFlushers.current.keys()]
@@ -1557,8 +1561,26 @@ export function App({
             .flatMap((panel) => panel.tabs)
             .find((candidate) => candidate.id === tabId)
           const title = tab ? tabTitle(tab, registry.tools) : tabId
-          failures.push(
-            `${title} could not be saved: ${cause instanceof Error ? cause.message : String(cause)}`,
+          const failed = (why: unknown) => notSaved(title, messageOf(why))
+          if (!(cause instanceof StillSavingError)) {
+            failures.push(failed(cause))
+            return
+          }
+          const waiting = stillSaving(title)
+          failures.push(waiting)
+          // Once it is saved, or not, the notice no longer says it is going on.
+          const replace = (by: string[]) => {
+            const update = (shown?: string) =>
+              shown
+                ?.split("\n")
+                .flatMap((line) => (line === waiting ? by : line))
+                .join("\n") || undefined
+            keptFor.current = update(keptFor.current)
+            setNotice(update)
+          }
+          cause.saved.then(
+            () => replace([]),
+            (why: unknown) => replace([failed(why)]),
           )
         }
       }),

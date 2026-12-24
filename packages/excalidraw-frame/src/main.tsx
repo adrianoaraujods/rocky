@@ -135,7 +135,7 @@ function Drawing({
           readOnly
             ? undefined
             : (elements, appState, files) =>
-                saver.change(
+                saver.change(() =>
                   serializeAsJSON(elements, appState, files, "local"),
                 )
         }

@@ -55,6 +55,27 @@ function failWrites() {
   })
 }
 
+/** Runs in a spreadsheet's page: makes its saves wait for `letWritesGo`. */
+function holdWrites() {
+  const page = window as unknown as {
+    letGo: () => void
+    rocky: { vault: { write: (path: string, text: string) => Promise<void> } }
+  }
+  const { vault } = page.rocky
+  const { write } = vault
+  const released = new Promise<void>((resolve) => {
+    page.letGo = resolve
+  })
+  Object.assign(vault, {
+    write: (path: string, text: string) =>
+      released.then(() => write(path, text)),
+  })
+}
+
+function letWritesGo() {
+  ;(window as unknown as { letGo: () => void }).letGo()
+}
+
 const file = (page: Page, name: string) =>
   sidebar(page).getByRole("button", { name, exact: true })
 
@@ -389,6 +410,61 @@ test("a spreadsheet that cannot be saved stays open and says so", async ({
     page.getByText(/Data.csv could not be saved: disk full/),
   ).toBeVisible()
   await expect(page.getByRole("tab", { name: "Data.csv" })).toBeVisible()
+})
+
+test("a spreadsheet that takes long to save stays open until it has", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    ".rocky/settings.json": ON,
+    "Data.csv": "a,b\n",
+  })
+  await openBrowserVault(page)
+  await file(page, "Data.csv").click()
+  await pressCell(page, 0, 0)
+  await frame(page).locator("body").evaluate(holdWrites)
+  await page.keyboard.type("kept")
+  await page.keyboard.press("Enter")
+  const close = page.getByRole("button", { name: "Close Data.csv" })
+  const saving = page.getByText("Data.csv is still being saved.")
+  await close.click()
+  await expect(saving).toBeVisible()
+  expect(await readBrowserVault(page, "Data.csv")).toBe("a,b\n")
+
+  // What is typed while the save goes on is saved too, before the tab goes.
+  await pressCell(page, 0, 1)
+  await page.keyboard.type("too")
+  await close.click()
+  await frame(page).locator("body").evaluate(letWritesGo)
+  await expect(saving).toHaveCount(0)
+  await expect(page.getByRole("tab", { name: "Data.csv" })).toHaveCount(0)
+  expect(await readBrowserVault(page, "Data.csv")).toBe("kept,too\n")
+})
+
+test("a spreadsheet whose save hangs can be closed once its edits are discarded", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    ".rocky/settings.json": ON,
+    "Data.csv": "a,b\n",
+  })
+  await openBrowserVault(page)
+  await file(page, "Data.csv").click()
+  await pressCell(page, 0, 0)
+  await frame(page).locator("body").evaluate(holdWrites)
+  await page.keyboard.type("lost")
+  await page.keyboard.press("Enter")
+  await page.getByRole("button", { name: "Close Data.csv" }).click()
+  await page.getByRole("button", { name: "Discard" }).click()
+
+  // The sheet is back as the file has it, and saves again.
+  await pressCell(page, 0, 1)
+  await page.keyboard.type("new")
+  await page.getByRole("button", { name: "Close Data.csv" }).click()
+  await expect(page.getByRole("tab", { name: "Data.csv" })).toHaveCount(0)
+  expect(await readBrowserVault(page, "Data.csv")).toBe("a,new\n")
 })
 
 test("a formula filled down is kept as a formula, also once its first cell is edited", async ({

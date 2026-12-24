@@ -14,6 +14,7 @@ import {
   FRAME_LOADED_TIMEOUT_MS,
   type FrameLink,
   PluginFrame,
+  StillSavingError,
 } from "./plugin-frame.tsx"
 import { type PluginManifest, validatePluginManifest } from "./plugins.ts"
 import { framePort } from "./test-frame.ts"
@@ -513,19 +514,74 @@ describe("flushing the frame before it goes away", () => {
     await expect(flushing).rejects.toThrow("disk full")
   })
 
-  it("goes on after a timeout when the page never answers", async () => {
+  /** A flush the page did not answer in time, with its reason. */
+  async function stalled() {
     const page = await flushable()
     vi.useFakeTimers()
-    const flushing = page.flush()
-    let done = false
-    void flushing.then(() => {
-      done = true
+    let cause: unknown
+    const flushing = page.flush().catch((error: unknown) => {
+      cause = error
     })
-    await vi.advanceTimersByTimeAsync(FRAME_FLUSH_TIMEOUT_MS - 1)
-    expect(done).toBe(false)
-    await vi.advanceTimersByTimeAsync(1)
+    await act(() => vi.advanceTimersByTimeAsync(FRAME_FLUSH_TIMEOUT_MS - 1))
+    expect(cause).toBeUndefined()
+    await act(() => vi.advanceTimersByTimeAsync(1))
     await flushing
-    expect(done).toBe(true)
+    vi.useRealTimers()
+    expect(cause).toBeInstanceOf(StillSavingError)
+    return { ...page, saved: (cause as StillSavingError).saved }
+  }
+
+  it("fails, and says so in the tab, when the page has not saved in time", async () => {
+    const { frame, saved, requestId } = await stalled()
+    expect(screen.getByRole("alert").textContent).toMatch(/Still being saved/)
+    // The frame is where it was, or its page would load again.
+    expect(frame.isConnected).toBe(true)
+
+    act(() =>
+      send(frame, {
+        rocky: 1,
+        event: "drawing.flushed",
+        requestId: requestId(),
+      }),
+    )
+    await saved
+    expect(screen.queryByRole("alert")).toBeNull()
+  })
+
+  it("tells of a save that fails after its time", async () => {
+    const { frame, saved, requestId } = await stalled()
+    act(() =>
+      send(frame, {
+        rocky: 1,
+        event: "drawing.flushed",
+        requestId: requestId(),
+        error: "disk full",
+      }),
+    )
+    await expect(saved).rejects.toThrow("disk full")
+  })
+
+  it("no longer waits for a page that another one replaced", async () => {
+    const { frame, saved } = await stalled()
+    const { parentElement } = frame
+    // Elsewhere on the app's page, where the browser loads it anew.
+    act(() => {
+      parentElement?.append(frame)
+      fireEvent.load(frame)
+    })
+    await saved
+    expect(screen.queryByText(/Still being saved/)).toBeNull()
+  })
+
+  it("lets the edits of a page that hangs be dropped", async () => {
+    const { frame, saved, flush } = await stalled()
+    fireEvent.click(screen.getByRole("button", { name: "Discard" }))
+    await saved
+    await waitFor(() => expect(frame.isConnected).toBe(false))
+    expect(await screen.findByTitle("Board")).toBeTruthy()
+    expect(screen.queryByText(/Still being saved/)).toBeNull()
+    // The new page has nothing to save yet.
+    await flush()
   })
 
   it("does not ask or wait for a page that never said it saves on request", async () => {

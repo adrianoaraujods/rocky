@@ -282,20 +282,24 @@ async function openDrawing() {
     window.dispatchEvent(new MessageEvent("message", { data, source: win }))
   say({ rocky: 1, event: "ready" })
   say({ rocky: 1, event: "drawing.flushable" })
+  const requestIds = () =>
+    post.mock.calls
+      .map(([message]) => message as { event?: string; requestId: string })
+      .filter(({ event }) => event === "drawing.flush")
+      .map((message) => message.requestId)
   const requestId = async () => {
-    await waitFor(() =>
-      expect(post).toHaveBeenCalledWith(
-        expect.objectContaining({ event: "drawing.flush" }),
-        "*",
-      ),
-    )
-    const request = post.mock.calls.find(
-      ([message]) => (message as { event?: string }).event === "drawing.flush",
-    )?.[0] as { requestId: string }
-    return request.requestId
+    await waitFor(() => expect(requestIds()).not.toHaveLength(0))
+    return requestIds()[0] as string
   }
-  return { user, frame, say, requestId }
+  return { user, frame, say, requestId, requestIds }
 }
+
+const close = () =>
+  screen.getByRole("button", { name: "Close Plan.excalidraw" })
+const stillSaving = () =>
+  screen.findByText("Plan.excalidraw is still being saved.", undefined, {
+    timeout: FRAME_FLUSH_TIMEOUT_MS + 1500,
+  })
 
 describe("closing a drawing", () => {
   it("keeps the frame and its tab until the page has saved", async () => {
@@ -317,20 +321,58 @@ describe("closing a drawing", () => {
     expect(frame.isConnected).toBe(false)
   })
 
-  it("closes anyway when the page never answers", async () => {
-    const { user } = await openDrawing()
+  it("keeps a page that is still saving, and closes it once it has saved", async () => {
+    const { user, frame, say, requestIds } = await openDrawing()
+    await user.click(close())
+    expect(await stillSaving()).toBeTruthy()
+    expect(frame.isConnected).toBe(true)
 
-    await user.click(
-      screen.getByRole("button", { name: "Close Plan.excalidraw" }),
+    const [first] = requestIds()
+    say({ rocky: 1, event: "drawing.flushed", requestId: first })
+    await waitFor(() =>
+      expect(screen.queryByText(/still being saved/i)).toBeNull(),
     )
-    expect(screen.getByRole("tab", { name: "Plan.excalidraw" })).toBeTruthy()
+    expect(frame.isConnected).toBe(true)
 
-    await waitFor(
-      () =>
-        expect(
-          screen.queryByRole("tab", { name: "Plan.excalidraw" }),
-        ).toBeNull(),
-      { timeout: FRAME_FLUSH_TIMEOUT_MS + 1500 },
+    await user.click(close())
+    await waitFor(() => expect(requestIds()).toHaveLength(2))
+    say({ rocky: 1, event: "drawing.flushed", requestId: requestIds()[1] })
+    await waitFor(() => expect(frame.isConnected).toBe(false))
+  })
+
+  it("says why when the save fails in the end", async () => {
+    const { user, frame, say, requestIds } = await openDrawing()
+    await user.click(close())
+    await stillSaving()
+    const [requestId] = requestIds()
+    say({ rocky: 1, event: "drawing.flushed", requestId, error: "disk full" })
+    expect(
+      await screen.findByText("Plan.excalidraw could not be saved: disk full"),
+    ).toBeTruthy()
+    expect(frame.isConnected).toBe(true)
+  })
+
+  it("keeps the vault open while a page is still saving", async () => {
+    const { user, frame } = await openDrawing()
+    await user.keyboard("{Control>}p{/Control}")
+    await user.click(
+      await screen.findByRole("button", { name: /Switch vault/ }),
+    )
+    expect(await stillSaving()).toBeTruthy()
+    expect(frame.isConnected).toBe(true)
+  })
+
+  it("closes a page that hangs once its edits are discarded", async () => {
+    const { user } = await openDrawing()
+    await user.click(close())
+    await stillSaving()
+    await user.click(screen.getByRole("button", { name: "Discard" }))
+    await waitFor(() =>
+      expect(screen.queryByText(/still being saved/i)).toBeNull(),
+    )
+    await user.click(close())
+    await waitFor(() =>
+      expect(screen.queryByRole("tab", { name: "Plan.excalidraw" })).toBeNull(),
     )
   })
 
