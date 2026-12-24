@@ -57,8 +57,8 @@ export type OpenEditor = {
   /** The file is now at `path`: later saves go there. */
   moveTo(path: string): void
   /**
-   * Rocky changed the file itself, to `text`: the editor takes the change and
-   * keeps its unsaved edits, its cursor and what can be undone.
+   * Rocky changed the file, to `text`, itself or from another tab: the editor
+   * takes the change and keeps its unsaved edits, its cursor and what can be undone.
    */
   takeRewrite(text: string): void
 }
@@ -86,8 +86,8 @@ export type Autosave = SaveState &
     /** The file holds `text` now: pending edits, made on another, are dropped. */
     opened: (text: string) => void
     /**
-     * Rocky changed the file to `text`. The same change is made to pending
-     * edits, or was made already and gave `edited`.
+     * Rocky changed the file to `text`. The same change is made to edits that
+     * are pending or being saved, or was made already and gave `edited`.
      */
     rebased: (text: string, edited?: string) => void
     /** Goes on with `text`, which an owner before this one had yet to save. */
@@ -194,8 +194,11 @@ export function useAutosave({
     (text: string, edited?: string) => {
       const before = file.current ?? text
       file.current = text
-      if (pending.current !== undefined)
-        edit(edited ?? mergedText(before, pending.current, text))
+      // A save under way writes over the change: one with both follows it.
+      const ours =
+        pending.current ??
+        (writes.current > 0 ? lastWritten.current : undefined)
+      if (ours !== undefined) edit(edited ?? mergedText(before, ours, text))
     },
     [edit],
   )

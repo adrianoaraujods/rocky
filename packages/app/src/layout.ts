@@ -647,7 +647,11 @@ function openMainTab(
       content:
         open.content.type === "note" && tab.content.type === "note"
           ? withNoteText(open.content, tab.content.note.text)
-          : tab.content,
+          : open.content.type === "plugin-file" &&
+              tab.content.type === "plugin-file"
+            ? // Not a reason to read the file again.
+              { ...tab.content, revision: open.content.revision }
+            : tab.content,
     })
     return {
       ...replacePanel(state, {

@@ -160,12 +160,14 @@ export function VaultNote({
   useEffect(() => landed(note.text), [note.text, landed])
   const takeRewrite = useCallback(
     (next: string) => {
+      landed(next)
       const before = fileText()
+      if (before === next) return
       if (view.current && before !== undefined)
         rebased(next, mergeFileText(view.current, before, next))
       else rebased(next)
     },
-    [fileText, rebased],
+    [fileText, landed, rebased],
   )
   useOpenEditor(saveRef, note.name, save, takeRewrite)
 
