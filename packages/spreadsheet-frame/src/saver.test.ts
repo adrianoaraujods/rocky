@@ -195,16 +195,11 @@ describe("saving before the page goes away", () => {
   it("saves again what is typed during the save", async () => {
     const typed = ["one", "two"]
     const saved: string[] = []
-    let cell: string | undefined = typed.shift()
     await saveUntilNothingLeft({
-      async finishEdit() {
-        saved.push(cell ?? "")
-        cell = undefined
-      },
       async save() {
-        cell = typed.shift()
+        saved.push(typed.shift() ?? "")
       },
-      isEdited: () => cell !== undefined,
+      isEdited: () => typed.length > 0,
     })
     expect(saved).toEqual(["one", "two"])
   })
@@ -214,7 +209,6 @@ describe("saving before the page goes away", () => {
       throw new Error("disk full")
     })
     const saving = saveUntilNothingLeft({
-      finishEdit: async () => {},
       save,
       isEdited: () => true,
     })

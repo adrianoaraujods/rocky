@@ -1506,14 +1506,18 @@ export function App({
           const waiting = stillSaving(title)
           failures.push(waiting)
           // Once it is saved, or not, the notice no longer says it is going on.
-          const replace = (by?: string) =>
-            setNotice((now) => (now === waiting ? by : now))
+          const replace = (by: string[]) => {
+            const update = (shown?: string) =>
+              shown
+                ?.split("\n")
+                .flatMap((line) => (line === waiting ? by : line))
+                .join("\n") || undefined
+            keptFor.current = update(keptFor.current)
+            setNotice(update)
+          }
           cause.saved.then(
-            () => replace(),
-            (why: unknown) => {
-              if (keptFor.current === waiting) keptFor.current = failed(why)
-              replace(failed(why))
-            },
+            () => replace([]),
+            (why: unknown) => replace([failed(why)]),
           )
         }
       }),

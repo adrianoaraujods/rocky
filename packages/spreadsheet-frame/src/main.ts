@@ -24,9 +24,14 @@ const SAVE_DELAY_MS = 300
 
 /**
  * How long a frame about to go away waits for formulas before it saves without
- * their results. The host keeps the frame until it has saved.
+ * their results: a window that closes waits 3 s in all. It then waits longer
+ * for them, to save again; a tab stays until that is done.
  */
-const CALCULATION_TIMEOUT_MS = 10_000
+const CALCULATION_TIMEOUT_MS = 1000
+const LATE_CALCULATION_TIMEOUT_MS = 10_000
+
+/** How long the host waits before it leaves the frame to the user again. */
+const HOST_WAIT_MS = 3000
 
 /** `CommandType.MUTATION`: a command that changes the workbook. */
 const MUTATION = 2
@@ -134,21 +139,30 @@ async function start(path: string, kind: FileKind, dark: boolean) {
   }
   // The frame is about to go away: what is still being typed in a cell counts.
   const saveAll = () => {
+    const asked = performance.now()
     const current = univerAPI.getActiveWorkbook()
+    const calculated = (timeout: number) =>
+      univerAPI
+        .getFormula()
+        .onCalculationResultApplied(timeout)
+        .then(
+          () => true,
+          () => false,
+        )
     return saveUntilNothingLeft({
-      async finishEdit() {
+      async save() {
         await current?.endEditingAsync(true)
         // A formula just typed has no result yet.
-        if (pending !== undefined) {
-          await univerAPI
-            .getFormula()
-            .onCalculationResultApplied(CALCULATION_TIMEOUT_MS)
-            .catch(() => {})
-        }
+        const complete =
+          pending === undefined || (await calculated(CALCULATION_TIMEOUT_MS))
+        await save()
+        if (!complete) await calculated(LATE_CALCULATION_TIMEOUT_MS)
       },
-      save,
+      // Once the user has the sheet back, a cell being typed in is left alone:
+      // what comes now is saved as any edit is.
       isEdited: () =>
-        pending !== undefined || current?.isCellEditing() === true,
+        performance.now() - asked < HOST_WAIT_MS &&
+        (pending !== undefined || current?.isCellEditing() === true),
     })
   }
   window.addEventListener("message", (event) =>

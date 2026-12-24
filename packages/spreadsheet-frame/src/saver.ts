@@ -83,14 +83,10 @@ export function createSaver<T>(options: {
  * write that more may be typed meanwhile, which is then saved too.
  */
 export async function saveUntilNothingLeft(sheet: {
-  /** Ends the edit of a cell, and waits for what follows from it. */
-  finishEdit: () => Promise<void>
   save: () => Promise<void>
   /** Whether there is an edit that `save` has not seen. */
   isEdited: () => boolean
 }): Promise<void> {
-  do {
-    await sheet.finishEdit()
-    await sheet.save()
-  } while (sheet.isEdited())
+  do await sheet.save()
+  while (sheet.isEdited())
 }

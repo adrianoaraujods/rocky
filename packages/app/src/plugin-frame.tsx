@@ -493,7 +493,12 @@ export function PluginFrame({
       port = undefined
       confirmed = false
       loads = 0
+      forgetPage()
+    }
+    /** The page that was there is gone, and answers nothing more. */
+    const forgetPage = () => {
       flushable.current = false
+      for (const request of requests.values()) request.settle()
     }
     const disconnect = () => {
       over = true
@@ -506,8 +511,7 @@ export function PluginFrame({
     const cutOff = () => {
       if (over) return
       disconnect()
-      flushable.current = false
-      for (const request of requests.values()) request.settle()
+      forgetPage()
       setClosedPage(pageKey)
     }
     onFrameLoad.current = () => {
@@ -605,7 +609,7 @@ export function PluginFrame({
     return () => {
       disconnect()
       // The next page announces itself again, if it saves on request.
-      flushable.current = false
+      forgetPage()
     }
   }, [permissionsKey, pageKey])
 
@@ -615,14 +619,10 @@ export function PluginFrame({
   }, [theme])
 
   /**
-   * Drops what the page has yet to save: it opens anew, from what is saved.
-   * The new page has nothing to save, so its tab can close.
+   * Drops what the page has yet to hand over: it opens anew, from the file. The
+   * new page has nothing to save, so its tab can close.
    */
-  function discard() {
-    flushable.current = false
-    for (const request of flushing.current.values()) request.settle()
-    setAttempt((count) => count + 1)
-  }
+  const discard = () => setAttempt((count) => count + 1)
 
   const page = built?.key === pageKey ? built : undefined
   if (page && page.html === undefined) {

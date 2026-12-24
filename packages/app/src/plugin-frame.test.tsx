@@ -561,6 +561,18 @@ describe("flushing the frame before it goes away", () => {
     await expect(saved).rejects.toThrow("disk full")
   })
 
+  it("no longer waits for a page that another one replaced", async () => {
+    const { frame, saved } = await stalled()
+    const { parentElement } = frame
+    // Elsewhere on the app's page, where the browser loads it anew.
+    act(() => {
+      parentElement?.append(frame)
+      fireEvent.load(frame)
+    })
+    await saved
+    expect(screen.queryByText(/Still being saved/)).toBeNull()
+  })
+
   it("lets the edits of a page that hangs be dropped", async () => {
     const { frame, saved, flush } = await stalled()
     fireEvent.click(screen.getByRole("button", { name: "Discard" }))
