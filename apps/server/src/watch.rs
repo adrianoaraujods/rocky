@@ -8,10 +8,16 @@ use axum::extract::State as Extract;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::response::Response;
 use rocky_core::{IndexDelta, SweepStep, sweep_pause};
-use tokio::sync::broadcast::{self, error::RecvError};
+use tokio::sync::broadcast::{self, Receiver, error::RecvError};
 
 use crate::SharedVault;
 use crate::api::State;
+
+/// How often a browser hears that the connection is there. It cannot tell by
+/// itself that one was lost to a sleep or a network that went away, and proxies
+/// close one that is silent for a minute. `packages/client/src/vault-events.ts`
+/// waits a little longer than two of these; keep the two in step.
+const BEAT: Duration = Duration::from_secs(20);
 
 /// Starts the vault watcher. The returned sender feeds every WebSocket.
 pub fn spawn(vault: SharedVault) -> broadcast::Sender<IndexDelta> {
@@ -51,13 +57,21 @@ pub fn spawn(vault: SharedVault) -> broadcast::Sender<IndexDelta> {
 /// Upgrades `GET /api/vault/events`. The API's sign-in middleware runs first,
 /// so the browser's session cookie protects this route like every vault call.
 pub async fn events(Extract(state): Extract<State>, upgrade: WebSocketUpgrade) -> Response {
-    upgrade.on_upgrade(|socket| stream(socket, state))
+    // Before the browser hears that it is connected, and reads the vault: what
+    // changes from then on reaches it.
+    let changes = state.changes.subscribe();
+    upgrade.on_upgrade(|socket| stream(socket, changes))
 }
 
-async fn stream(mut socket: WebSocket, state: State) {
-    let mut changes = state.changes.subscribe();
+async fn stream(mut socket: WebSocket, mut changes: Receiver<IndexDelta>) {
+    let mut beats = tokio::time::interval(BEAT);
     loop {
         tokio::select! {
+            _ = beats.tick() => {
+                if socket.send(Message::Text("beat".into())).await.is_err() {
+                    break;
+                }
+            }
             delta = changes.recv() => {
                 match delta {
                     Ok(delta) => {
@@ -68,8 +82,8 @@ async fn stream(mut socket: WebSocket, state: State) {
                             break;
                         }
                     }
-                    Err(RecvError::Lagged(_)) => continue,
-                    Err(RecvError::Closed) => break,
+                    // It missed some: once connected again, it reads all anew.
+                    Err(RecvError::Lagged(_) | RecvError::Closed) => break,
                 }
             }
             message = socket.recv() => {
