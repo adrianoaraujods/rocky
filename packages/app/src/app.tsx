@@ -141,6 +141,7 @@ import type { TerminalController } from "./terminal-controller.ts"
 import { WebPageTab } from "./web-page-tab.tsx"
 import { type VaultFileReader } from "./vault-files.ts"
 import { editableText } from "./vault-text.ts"
+import { vaultWrites } from "./vault-writes.ts"
 import { PhoneBar, TabSheet } from "./phone-bar.tsx"
 import type { OpenEditor } from "./use-autosave.ts"
 import { useAppHeight } from "./use-app-height.ts"
@@ -336,7 +337,7 @@ function tabIdAfter({ renames }: VaultMove, tabId: string): string {
 export function App({
   initialTheme = systemTheme(),
   engine,
-  client,
+  client: vaultClient,
   pickVault,
   selectedFiles,
   pickVaultLabel,
@@ -351,6 +352,11 @@ export function App({
   webPages,
   appWindow,
 }: AppProps) {
+  const [writes] = useState(vaultWrites)
+  const client = useMemo(
+    () => vaultClient && writes.through(vaultClient),
+    [writes, vaultClient],
+  )
   const { theme, toggleTheme } = useTheme(initialTheme)
   // The open vault's settings: the `[[` picker habit reaches the editor
   // through them (VaultSidebar reports them as they are read or changed).
@@ -1026,29 +1032,29 @@ export function App({
   )
 
   // Files changed (issue #68, ADR-0024): the engine forgets its cached copies,
-  // and every open note that uses one re-renders. Failures are logged, not
-  // shown — a save itself already landed.
+  // and every open note that uses one re-renders. A folder stands for what is in
+  // it. Failures are logged, not shown — a save itself already landed.
   const refreshDependents = useCallback(
     async (paths: readonly string[]) => {
       try {
         const current = clientRef.current
         if (!engine || !current || paths.length === 0) return
-        await engine.invalidate(paths.map((path) => "/" + path))
+        const readers = await engine.invalidate(paths.map((path) => "/" + path))
         // After a sync or a checkout, rendering the few open notes again is
         // quicker than asking about each of thousands of files.
-        const shown = [...views.current.keys()]
-        const stale =
-          paths.length > MANY_CHANGES
-            ? shown
-            : openDependents(
-                (
-                  await Promise.all(
-                    paths.map((path) => current.dependents(path)),
-                  )
-                ).flat(),
-                shown,
-              )
-        for (const p of stale) {
+        const shown = () => [...views.current.keys()]
+        const stale = async () => {
+          if (paths.length > MANY_CHANGES) return shown()
+          const dependents = (
+            await Promise.all(paths.map((path) => current.dependents(path)))
+          ).flat()
+          // A note that read the file without naming it computes its path. So
+          // may others, which the engine had the file for already.
+          return readers.every((note) => dependents.includes(note))
+            ? openDependents(dependents, shown())
+            : shown()
+        }
+        for (const p of await stale()) {
           views.current.get(p)?.dispatch({ effects: recompileEffect.of(null) })
         }
       } catch (cause) {
@@ -1057,21 +1063,28 @@ export function App({
     },
     [engine],
   )
+  useEffect(
+    () =>
+      writes.subscribe(
+        ({ added, changed, removed }) =>
+          void refreshDependents([...added, ...changed, ...removed]),
+      ),
+    [writes, refreshDependents],
+  )
 
   // Goes up when the vault's content changes, so the tools that list it read
   // it again.
   const [contentRevision, setContentRevision] = useState(0)
 
   // A note saved from its tab: its raw-source tab shows the file, so it reads
-  // the new text; dependents re-render.
+  // the new text.
   const noteSaved = useCallback(
     (path: string, text: string) => {
       dispatch({ type: "noteTextSaved", path, text })
       dispatch({ type: "reloadPluginFile", path })
       setContentRevision((revision) => revision + 1)
-      return refreshDependents([path])
     },
-    [dispatch, refreshDependents],
+    [dispatch],
   )
 
   // A note leaves the screen with edits on their way to its file: what shows it
@@ -1097,9 +1110,8 @@ export function App({
     (path: string, text: string, source: boolean) => {
       if (source) dispatch({ type: "updateNoteText", path, text })
       setContentRevision((revision) => revision + 1)
-      return refreshDependents([path])
     },
-    [dispatch, refreshDependents],
+    [dispatch],
   )
 
   /** The user picked a file in the link picker: build the link and insert it.
@@ -1308,6 +1320,8 @@ export function App({
       rewritten: new Set<string>(),
     }
     moving.current = move
+    // What shows the files looks at them again once the tabs have followed.
+    writes.hold()
     const tabs = [...openEditors(), ...openFrames.current.values()]
     try {
       await Promise.all(tabs.map((tab) => tab.hold()))
@@ -1318,6 +1332,7 @@ export function App({
       } finally {
         for (const tab of tabs) tab.release()
         moving.current = undefined
+        writes.release()
         finish()
       }
     }
@@ -1373,10 +1388,7 @@ export function App({
       for (const [path, text] of texts)
         dispatch({ type: "noteRewritten", path, text })
     })
-    if (rewritten.size > 0) {
-      setContentRevision((revision) => revision + 1)
-      void refreshDependents([...rewritten])
-    }
+    if (rewritten.size > 0) setContentRevision((revision) => revision + 1)
   }
 
   /** The editors on screen in the tabs `tabIds`. */
@@ -2647,6 +2659,7 @@ export function App({
         }
         tools={registry.tools}
         drawings={drawings}
+        writes={writes}
         tabDetails={sameNameDetails}
         focused={panel.id === layoutState.focusedPanelId}
         engine={engine}

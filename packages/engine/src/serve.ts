@@ -5,6 +5,7 @@
  */
 import type * as Wasm from "../wasm/rocky_engine.js"
 import type { Calls, Port, ProvidedFile, Request } from "./protocol.ts"
+import { isAtOrIn } from "./paths.ts"
 import { type EngineTheme, themeColorOrder } from "./theme.ts"
 import type {
   CompileResult,
@@ -30,6 +31,8 @@ class EngineHost {
   private readonly module: EngineModule
   private readonly state: Wasm.TypstState
   private readonly notes = new Map<string, { id: Wasm.FileId; width: number }>()
+  /** The vault files the host provided. */
+  private readonly provided = new Set<string>()
   /** Font families the host was already asked for, found or not. */
   private readonly askedFonts = new Set<string>()
 
@@ -148,8 +151,8 @@ class EngineHost {
   }
 
   /**
-   * Forgets the cached source or file at each vault-root path, so the next
-   * compile asks the host for it again. `provide` inserted both kinds with
+   * Forgets the cached source or file at each vault-root path, or in the
+   * folder there, so the next compile asks the host for it again. `provide` inserted both kinds with
    * `createFileId`, so removal keys on the same id; `removeFile` drops
    * sources and binary files alike and bumps the source revisions.
    *
@@ -157,12 +160,21 @@ class EngineHost {
    * it too. Its entry goes with it, and the note's next call starts afresh.
    */
   invalidate(paths: string[]): void {
-    for (const path of paths) {
-      this.state.removeFile(this.state.createFileId(path))
-      const removed = path.replace(/^\//, "")
-      for (const note of this.notes.keys())
-        if (noteFile(note) === removed) this.notes.delete(note)
+    const changed = new Set(paths)
+    const forgotten = new Set(paths)
+    for (const path of this.provided)
+      if (isAtOrIn(path, changed)) {
+        forgotten.add(path)
+        this.provided.delete(path)
+      }
+    for (const note of this.notes.keys()) {
+      const file = `/${noteFile(note)}`
+      if (!isAtOrIn(file, changed)) continue
+      forgotten.add(file)
+      this.notes.delete(note)
     }
+    for (const path of forgotten)
+      this.state.removeFile(this.state.createFileId(path))
   }
 
   /**
@@ -189,6 +201,7 @@ class EngineHost {
       if (!bytes) continue
       if (Array.isArray(bytes))
         throw new Error("Only font requests take several files")
+      if (request.kind !== "package") this.provided.add(request.path)
       switch (request.kind) {
         case "source":
           this.state.insertSource(
