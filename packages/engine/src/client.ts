@@ -1,5 +1,5 @@
 import type { Calls, Method, Port, Request, Response } from "./protocol.ts"
-import { isAtOrIn } from "./paths.ts"
+import { isAtOrIn, noteFile, VAULT_ROOT } from "./paths.ts"
 import type {
   CompileResult,
   Engine,
@@ -43,8 +43,10 @@ export function createEngine(
   /** How many engines crashed. */
   let crashes = 0
   let port = open()
-  /** The notes that asked for each vault file. */
-  const readers = new Map<string, Set<string>>()
+  /** The vault files each note reads, those that are missing too. */
+  const reads = new Map<string, Set<string>>()
+  /** How many times the whole vault was forgotten. */
+  let vaults = 0
   /** For each batch of files the host is reading, the paths changed since. */
   const reading = new Set<Set<string>>()
 
@@ -95,14 +97,14 @@ export function createEngine(
     })
   }
 
-  /** Remembers that `note` asked for the vault files among `requests`. */
-  function remember(note: string, requests: FileRequest[]): void {
-    for (const request of requests) {
-      const file = vaultPath(request)
-      if (file === undefined) continue
-      const notes = readers.get(file) ?? new Set()
-      readers.set(file, notes.add(note))
-    }
+  /** Compiles a note once, and remembers the files it read. */
+  async function compileOnce(args: Calls["compile"]["args"]) {
+    const result = await call("compile", args)
+    const files = new Set(result.files)
+    // Its own file is not one it depends on.
+    files.delete(noteFile(args.path))
+    reads.set(args.path, files)
+    return result
   }
 
   async function provide(note: string, requests: FileRequest[]): Promise<void> {
@@ -130,7 +132,12 @@ export function createEngine(
       reading.delete(changed)
     }
     // Again, for those forgotten meanwhile: the engine now has them.
-    remember(note, requests)
+    const read = reads.get(note) ?? new Set()
+    reads.set(note, read)
+    for (const request of requests) {
+      const file = vaultPath(request)
+      if (file !== undefined) read.add(file)
+    }
     await call(
       "provide",
       [...files].map(([request, bytes]) => ({ request, bytes })),
@@ -145,12 +152,12 @@ export function createEngine(
         width,
         knownFrames: knownFrames ? [...knownFrames] : [],
       }
-      let result = await call("compile", args)
+      const vault = vaults
+      let result = await compileOnce(args)
       // A file the host could not provide is asked for again by the next
       // compile. Ask the host once per compile call, then give up on it. An
       // engine that replaced a crashed one has no files, so it may ask again.
       const asked = new Set<string>()
-      remember(path, result.requests)
       for (
         let round = 0;
         options.readFile && round < MAX_REQUEST_ROUNDS;
@@ -164,8 +171,10 @@ export function createEngine(
         })
         if (fresh.length === 0) break
         await provide(path, fresh)
-        result = await call("compile", args)
-        remember(path, result.requests)
+        // The note is of a vault that is no longer open: the engine must not
+        // get its text again.
+        if (vault !== vaults) break
+        result = await compileOnce(args)
       }
       const { frames, defs, diagnostics }: CompileResult = result
       return { frames, defs, diagnostics }
@@ -182,15 +191,17 @@ export function createEngine(
 
     async invalidate(paths) {
       const changed = new Set(paths)
+      if (changed.has(VAULT_ROOT)) vaults++
       for (const batch of reading) for (const path of paths) batch.add(path)
-      const notes = new Set<string>()
-      for (const [file, asked] of readers) {
-        if (!isAtOrIn(file, changed)) continue
-        readers.delete(file)
-        for (const note of asked) notes.add(note)
-      }
+      // Once it is done, the compiles that came before it are too.
       await call("invalidate", paths)
-      return [...notes]
+      const notes: string[] = []
+      for (const [note, files] of reads) {
+        const forgotten = [...files].filter((file) => isAtOrIn(file, changed))
+        for (const file of forgotten) files.delete(file)
+        if (forgotten.length > 0) notes.push(note)
+      }
+      return notes
     },
 
     dispose() {

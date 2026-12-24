@@ -5,7 +5,7 @@
  */
 import type * as Wasm from "../wasm/rocky_engine.js"
 import type { Calls, Port, ProvidedFile, Request } from "./protocol.ts"
-import { isAtOrIn } from "./paths.ts"
+import { isAtOrIn, noteFile, VAULT_ROOT } from "./paths.ts"
 import { type EngineTheme, themeColorOrder } from "./theme.ts"
 import type {
   CompileResult,
@@ -93,6 +93,7 @@ class EngineHost {
         ...result.requests.map(toFileRequest),
         ...this.fontRequests(result.diagnostics),
       ],
+      files: result.files,
     }
   }
 
@@ -152,7 +153,8 @@ class EngineHost {
 
   /**
    * Forgets the cached source or file at each vault-root path, or in the
-   * folder there, so the next compile asks the host for it again. `provide` inserted both kinds with
+   * folder there (`/` for the whole vault), so the next compile asks the host
+   * for it again. `provide` inserted both kinds with
    * `createFileId`, so removal keys on the same id; `removeFile` drops
    * sources and binary files alike and bumps the source revisions.
    *
@@ -162,13 +164,14 @@ class EngineHost {
   invalidate(paths: string[]): void {
     const changed = new Set(paths)
     const forgotten = new Set(paths)
+    forgotten.delete(VAULT_ROOT)
     for (const path of this.provided)
       if (isAtOrIn(path, changed)) {
         forgotten.add(path)
         this.provided.delete(path)
       }
     for (const note of this.notes.keys()) {
-      const file = `/${noteFile(note)}`
+      const file = noteFile(note)
       if (!isAtOrIn(file, changed)) continue
       forgotten.add(file)
       this.notes.delete(note)
@@ -256,11 +259,6 @@ class EngineHost {
       ...(colors as ConstructorParameters<typeof Wasm.ThemeColors>),
     )
   }
-}
-
-/** The vault path `createSourceId` gives a note: always a `.typ` file. */
-function noteFile(path: string): string {
-  return path.replace(/^\//, "").replace(/(?<=[^/])\.[^./]*$/, "") + ".typ"
 }
 
 const UNKNOWN_FONT = /^unknown font family: (.+)$/

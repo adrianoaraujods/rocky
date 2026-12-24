@@ -24,9 +24,12 @@ export function imageMimeType(path: string): string | undefined {
 export function ImageTab({
   file,
   readFile,
+  revision = 0,
 }: {
   file: OpenedPluginFile
   readFile: (path: string) => Promise<Uint8Array | null>
+  /** Changes when the file did: it is read again, and shown once it is there. */
+  revision?: number
 }) {
   const [result, setResult] = useState<{
     path: string
@@ -42,7 +45,6 @@ export function ImageTab({
 
   useEffect(() => {
     let current = true
-    let objectUrl: string | undefined
     void readFile(file.path).then(
       (bytes) => {
         if (!current) return
@@ -57,8 +59,7 @@ export function ImageTab({
         const blob = new Blob([new Uint8Array(bytes)], {
           type: imageMimeType(file.path) ?? "application/octet-stream",
         })
-        objectUrl = URL.createObjectURL(blob)
-        setResult({ path: file.path, attempt, url: objectUrl })
+        setResult({ path: file.path, attempt, url: URL.createObjectURL(blob) })
       },
       (cause: unknown) => {
         if (current)
@@ -67,9 +68,15 @@ export function ImageTab({
     )
     return () => {
       current = false
-      if (objectUrl) URL.revokeObjectURL(objectUrl)
     }
-  }, [file.path, file.name, readFile, attempt])
+    // A new revision means the file changed, so it is read again.
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies
+  }, [file.path, file.name, readFile, attempt, revision])
+
+  const url = result?.url
+  useEffect(() => {
+    if (url) return () => URL.revokeObjectURL(url)
+  }, [url])
 
   // A result from the previously-open file must not flash while this file's
   // bytes load; keying the result by path resets the view without an extra

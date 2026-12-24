@@ -310,12 +310,17 @@ export function PanelView({
               renderPluginFile?.(active)
             ) : pluginFileView(active.content, documentView) === "image" &&
               client ? (
-              <ImageTab file={active.content.file} readFile={client.readFile} />
+              <ImageTab
+                file={active.content.file}
+                revision={active.content.revision}
+                readFile={client.readFile}
+              />
             ) : pluginFileView(active.content, documentView) === "pdf" &&
               client ? (
               <PdfTab
                 key={active.id}
                 file={active.content.file}
+                revision={active.content.revision}
                 readFile={client.readFile}
                 load={pdfLoader}
               />

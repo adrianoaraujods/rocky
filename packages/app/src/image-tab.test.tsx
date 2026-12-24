@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react"
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, expect, it, vi } from "vitest"
 
 import { ImageTab } from "./image-tab.tsx"
@@ -52,4 +52,30 @@ it("says so when the file is not a picture the browser can show, and tries again
   expect(await screen.findByRole("img", { name: "bad.png" })).toBeTruthy()
   expect(screen.queryByRole("alert")).toBeNull()
   expect(readFile).toHaveBeenCalledTimes(2)
+})
+
+it("shows the picture again when its file changed, the old one until then", async () => {
+  let made = 0
+  URL.createObjectURL = vi
+    .fn<typeof URL.createObjectURL>()
+    .mockImplementation(() => `blob:${++made}`)
+  URL.revokeObjectURL = vi.fn<typeof URL.revokeObjectURL>()
+  const answers: ((bytes: Uint8Array) => void)[] = []
+  const readFile = () =>
+    new Promise<Uint8Array>((resolve) => {
+      answers.push(resolve)
+    })
+  const file = { path: "photo.png", name: "photo.png" }
+  const shown = () => screen.getByRole("img").getAttribute("src")
+  const view = render(<ImageTab file={file} readFile={readFile} />)
+  await act(async () => answers[0]?.(new Uint8Array([1])))
+  expect(shown()).toBe("blob:1")
+
+  view.rerender(<ImageTab file={file} readFile={readFile} revision={1} />)
+  expect(shown()).toBe("blob:1")
+  expect(URL.revokeObjectURL).not.toHaveBeenCalled()
+
+  await act(async () => answers[1]?.(new Uint8Array([2])))
+  expect(shown()).toBe("blob:2")
+  expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:1")
 })

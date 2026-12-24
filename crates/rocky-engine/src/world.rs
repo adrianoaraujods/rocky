@@ -44,6 +44,8 @@ pub struct TypstWorld {
     pub requested_files: DashSet<VirtualPath>,
     /// Packages requested by Typst but not yet loaded.
     pub requested_packages: DashSet<PackageSpec>,
+    /// Vault files Typst read or looked for, loaded or not.
+    read_files: DashSet<VirtualPath>,
 }
 
 impl Default for TypstWorld {
@@ -62,6 +64,7 @@ impl Default for TypstWorld {
             requested_sources: DashSet::default(),
             requested_files: DashSet::default(),
             requested_packages: DashSet::default(),
+            read_files: DashSet::default(),
         }
     }
 }
@@ -181,6 +184,26 @@ impl TypstWorld {
 
         requests
     }
+
+    /// Drains the vault files the compiler read or looked for since the last
+    /// call. Nothing is missed when a result comes from the memo cache: that
+    /// asks for the files it was made from, to see that they are the same.
+    #[must_use]
+    pub fn take_read_files(&self) -> Vec<PathBuf> {
+        let mut files = Vec::new();
+        self.read_files.retain(|file| {
+            files.push(PathBuf::from(file.get_with_slash()));
+            false
+        });
+
+        files
+    }
+
+    fn record_read(&self, id: FileId) {
+        if matches!(id.root(), VirtualRoot::Project) {
+            self.read_files.insert(id.vpath().clone());
+        }
+    }
 }
 
 impl World for TypstWorld {
@@ -197,6 +220,7 @@ impl World for TypstWorld {
     }
 
     fn source(&self, id: FileId) -> FileResult<Source> {
+        self.record_read(id);
         if let Some(source) = self.get_source(id) {
             Ok(source.clone())
         } else {
@@ -210,6 +234,7 @@ impl World for TypstWorld {
     }
 
     fn file(&self, id: FileId) -> FileResult<Bytes> {
+        self.record_read(id);
         if let Some(file) = self.get_file(id) {
             Ok(file.bytes())
         } else {
