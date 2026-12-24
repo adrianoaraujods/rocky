@@ -276,6 +276,24 @@ test("a plugin that loads its page again is closed, and the user is told", async
   ).toContainText("the%20secret")
 })
 
+test("a plugin's page that Rocky moves on its own page goes on working", async ({
+  page,
+}) => {
+  await openWithPlugin(page, afterReading(""))
+  const said = page.frameLocator('iframe[title="Leaky"]').locator("#said")
+  await expect(said).toContainText("the%20secret")
+  // As when panels change places: the browser loads the frame anew.
+  await frameOf(page).evaluate((frame) => {
+    frame.dataset.moved = ""
+    frame.parentElement?.append(frame)
+  })
+  // Past the time a page has to say that it is the plugin's own.
+  await page.waitForTimeout(2500)
+  await expect(said).toContainText("the%20secret")
+  await expect(page.locator("iframe[data-moved]")).toBeVisible()
+  await expect(closed(page)).toHaveCount(0)
+})
+
 // The app's page refuses another page in a frame by itself. Should a browser
 // let one through, it still gets nothing: these run without that refusal.
 for (const early of [false, true]) {

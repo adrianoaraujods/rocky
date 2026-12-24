@@ -16,6 +16,7 @@ import {
   PluginFrame,
 } from "./plugin-frame.tsx"
 import { type PluginManifest, validatePluginManifest } from "./plugins.ts"
+import { framePort } from "./test-frame.ts"
 
 afterEach(() => {
   cleanup()
@@ -182,26 +183,8 @@ function send(
 
 /** The page's end of the bridge, as `BRIDGE` sets it up when it starts. */
 function connect(frame: HTMLIFrameElement) {
-  const heard = vi.fn<(message: unknown) => void>()
-  // Not a real port: jsdom has none, and Node's would hand over byte arrays
-  // that are not jsdom's.
-  let listener: ((event: MessageEvent) => void) | undefined
-  const port = {
-    addEventListener: (
-      _type: "message",
-      added: (event: MessageEvent) => void,
-    ) => {
-      listener = added
-    },
-    start: () => {},
-    postMessage: heard,
-    close: () => {},
-  }
-  send(frame, { rocky: 1, event: "ready" }, undefined, [
-    port as unknown as MessagePort,
-  ])
-  const call = (data: unknown) =>
-    listener?.(new MessageEvent("message", { data }))
+  const { port, heard, call } = framePort()
+  send(frame, { rocky: 1, event: "ready" }, undefined, [port])
   return { heard, call }
 }
 

@@ -455,6 +455,23 @@ export function PluginFrame({
     let over = false
     let loads = 0
     let timer: ReturnType<typeof setTimeout> | undefined
+    let shown: Window | null | undefined
+    /**
+     * Begins again when the app itself put the frame elsewhere on its page:
+     * browsers then load Rocky's page anew, in a new window. A page that
+     * leaves or reloads keeps the window it has.
+     */
+    const followWindow = () => {
+      const now = frame.current?.contentWindow
+      if (now === shown) return
+      shown = now
+      clearTimeout(timer)
+      port?.close()
+      port = undefined
+      confirmed = false
+      loads = 0
+      flushable.current = false
+    }
     const disconnect = () => {
       over = true
       clearTimeout(timer)
@@ -471,6 +488,7 @@ export function PluginFrame({
       setClosedPage(pageKey)
     }
     onFrameLoad.current = () => {
+      followWindow()
       if (++loads > 1) return cutOff()
       setLoadedPage(pageKey)
       // A page that left before it had loaded gives the frame one load only,
@@ -507,6 +525,7 @@ export function PluginFrame({
       if (!frame.current || event.source !== frame.current.contentWindow) {
         return
       }
+      followWindow()
       const data: unknown = event.data
       const announced =
         typeof data === "object" &&
