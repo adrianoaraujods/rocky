@@ -9,7 +9,7 @@ export const MAX_COLUMNS = 16_384
 const REF_ERROR = "#REF!"
 
 /** What can hold a reference, or must be skipped whole because it looks like one. */
-const TOKENS = new RegExp(
+export const TOKENS = new RegExp(
   [
     `"(?:[^"]|"")*"`, // text
     `'(?:[^']|'')*'`, // a sheet's name

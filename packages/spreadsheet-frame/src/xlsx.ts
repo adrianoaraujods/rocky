@@ -32,6 +32,7 @@ import {
   mapReferences,
   moveFormula,
 } from "./formula.ts"
+import { fromFileNames, toFileNames } from "./function-names.ts"
 import { movePrinted, placesOf, rulesXml } from "./kept.ts"
 import {
   type ArrayRange,
@@ -365,7 +366,7 @@ function readSheet(
     for (let column = 0; column < sourceRow.cellCount; column++) {
       const cell = sourceRow.findCell(column + 1)
       if (!cell) continue
-      const formula = formulaOf(cell)
+      const formula = fromFileNames(formulaOf(cell) ?? "")
       const style = readStyle(cell.style)
       const runs = runsOf(cell)
       let value = valueOf(plainValueOf(cell))
@@ -470,7 +471,9 @@ export async function readXlsx(bytes: Uint8Array): Promise<Workbook> {
     readSheet(sheet, index, source, theme, read),
   )
   if (sheets.length === 0) return emptyWorkbook()
-  const names = source.names.filter(({ name }) => !EXCEL_NAME.test(name))
+  const names = source.names
+    .filter(({ name }) => !EXCEL_NAME.test(name))
+    .map((each) => ({ ...each, formula: fromFileNames(each.formula) }))
   const kept: KeptBook = {
     styles,
     ...(conditionStyles.length > 0 ? { conditionStyles } : {}),
@@ -570,7 +573,7 @@ function writeSheet(
       if (cell.f) {
         const array = cell.array && arrayRange(row, column, cell.array)
         excelCell.value = {
-          formula: cell.f.replace(/^=/, ""),
+          formula: toFileNames(cell.f.replace(/^=/, "")),
           result: typeof cell.v === "string" ? escapeText(cell.v) : cell.v,
           ...(array && {
             shareType: "array",
@@ -681,7 +684,7 @@ function namesFor(sheets: readonly Sheet[], names: readonly Name[]): Name[] {
         )
     if (formula === undefined) return []
     used.add(key)
-    return [{ ...each, formula }]
+    return [{ ...each, formula: toFileNames(formula) }]
   })
 }
 
@@ -702,6 +705,61 @@ function printNames(sheets: readonly Sheet[]): Name[] {
   })
 }
 
+/**
+ * The sheets and names of a workbook, its sheets called as a file allows: in
+ * 31 characters, none of `\ / ? * [ ]`, and no two alike.
+ */
+function withFileNames(workbook: Workbook): {
+  sheets: Sheet[]
+  names: readonly Name[]
+} {
+  const taken = new Set<string>()
+  const inFile = new Map<string, string>()
+  const sheets = workbook.sheets.map((sheet) => {
+    const wanted = sheet.name.replace(/[\\/?*[\]:]/g, " ") || "Sheet"
+    let name = wanted.slice(0, 31)
+    for (let count = 2; taken.has(name.toLowerCase()); count++) {
+      const end = ` (${count})`
+      name = wanted.slice(0, 31 - end.length) + end
+    }
+    taken.add(name.toLowerCase())
+    if (name !== sheet.name) inFile.set(sheet.name.toLowerCase(), name)
+    return { ...sheet, name }
+  })
+  const names = workbook.names ?? []
+  if (inFile.size === 0) return { sheets, names }
+  // As Univer does when a sheet is renamed.
+  const renamed = (formula: string) =>
+    mapReferences(
+      formula,
+      (reference) => reference,
+      (name) => inFile.get(name.toLowerCase()) ?? name,
+    ) ?? formula
+  return {
+    sheets: sheets.map((sheet) => ({
+      ...sheet,
+      cells: mapCells(sheet.cells, (cell) =>
+        cell.f ? { ...cell, f: `=${renamed(cell.f.replace(/^=/, ""))}` } : cell,
+      ),
+    })),
+    names: names.map((each) => ({ ...each, formula: renamed(each.formula) })),
+  }
+}
+
+function mapCells(
+  cells: Sheet["cells"],
+  map: (cell: Cell) => Cell,
+): Sheet["cells"] {
+  return Object.fromEntries(
+    Object.entries(cells).map(([row, ofRow]) => [
+      row,
+      Object.fromEntries(
+        Object.entries(ofRow).map(([column, cell]) => [column, map(cell)]),
+      ),
+    ]),
+  )
+}
+
 /** The workbook as an `.xlsx` file. */
 export async function writeXlsx(workbook: Workbook): Promise<Uint8Array> {
   const target = new ExcelJS.Workbook()
@@ -716,11 +774,7 @@ export async function writeXlsx(workbook: Workbook): Promise<Uint8Array> {
   // ExcelJS writes the theme it read, though its types do not say so.
   if (kept?.theme) Object.assign(target, { [THEMES]: { theme1: kept.theme } })
   const styleOf = styleWriter(kept?.styles ?? [], theme, fontOf(kept?.font))
-  // Excel's limit on a sheet's name: 31 characters, none of `\ / ? * [ ]`.
-  const sheets = workbook.sheets.map((sheet) => ({
-    ...sheet,
-    name: sheet.name.replace(/[\\/?*[\]:]/g, " ").slice(0, 31) || "Sheet",
-  }))
+  const { sheets, names } = withFileNames(workbook)
   const places = placesOf(sheets)
   // Excel refuses a workbook that shows no sheet.
   const firstShown = Math.max(
@@ -743,7 +797,7 @@ export async function writeXlsx(workbook: Workbook): Promise<Uint8Array> {
   target.views = [{ activeTab: firstShown }] as ExcelJS.WorkbookView[]
   return workbookBytes(target, {
     links,
-    names: [...namesFor(sheets, workbook.names ?? []), ...printNames(sheets)],
+    names: [...namesFor(sheets, names), ...printNames(sheets)],
     ...(kept?.font ? { font: kept.font } : {}),
     conditionStyles: kept?.conditionStyles ?? [],
     sheets: rules,
