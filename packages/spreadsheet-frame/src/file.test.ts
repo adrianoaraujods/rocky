@@ -235,13 +235,15 @@ describe("saving an .xlsx", () => {
     })
   })
 
-  it("keeps the text of rich text", async () => {
+  it("keeps rich text", async () => {
     const sheet = await resaveXlsx((source) => {
       source.getCell("A1").value = {
         richText: [{ text: "00" }, { text: "7\n", font: { bold: true } }],
       }
     })
-    expect(sheet.getCell("A1").value).toBe("007\n")
+    expect(sheet.getCell("A1").value).toEqual({
+      richText: [{ text: "00" }, { text: "7\n", font: { bold: true } }],
+    })
   })
 })
 
@@ -521,6 +523,7 @@ describe("array formulas in an .xlsx", () => {
     expect(shown.sheets[0]?.cells[1]?.[3]).toBeUndefined()
     expect(shown.sheets[0]?.cells[2]?.[3]).toEqual({
       s: { numberFormat: "0.0" },
+      base: 0,
     })
   })
 
