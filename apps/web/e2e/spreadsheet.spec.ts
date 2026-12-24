@@ -351,8 +351,8 @@ test("the New spreadsheet command makes a workbook in the folder of the open fil
     .getByRole("button", { name: "Data.csv", exact: true })
     .click()
 
-  // The sheet need not have started: when it does, the name field keeps the
-  // focus.
+  // The sheet need not have started. That it leaves the focus alone when it
+  // does is the test above.
   await page.getByRole("tab", { name: "Data.csv", exact: true }).focus()
   await page.keyboard.press("Control+p")
   await page.getByRole("button", { name: /New spreadsheet/ }).click()
