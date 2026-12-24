@@ -418,21 +418,29 @@ describe("invalidate", () => {
     const rocky = engine({
       readFile: async () => new TextEncoder().encode(saved),
     })
-    const embeds = {
-      path: "b.typ",
-      text: '#include "in/a.typ"\n\n#include "open.typ"\n',
-      width: 600,
-    }
+    // One the engine asked for, and one that was open.
     await rocky.compile({ path: "open.typ", text: saved, width: 600 })
-    const first = await rocky.compile(embeds)
+    const drawn = () =>
+      Promise.all(
+        ["in/a.typ", "open.typ"].map(async (path) => {
+          const { frames, diagnostics } = await rocky.compile({
+            path: `uses/${path}`,
+            text: `#include "/${path}"\n`,
+            width: 600,
+          })
+          expect(diagnostics).toEqual([])
+          return frames[0]?.hash
+        }),
+      )
+    const [asked, open] = await drawn()
 
     saved = "Second, longer"
     await rocky.invalidate(["/"])
-    const second = await rocky.compile(embeds)
-    expect(second.diagnostics).toEqual([])
-    expect(second.frames).toHaveLength(2)
-    for (const [index, frame] of second.frames.entries())
-      expect(frame.hash).not.toBe(first.frames[index]?.hash)
+    const [askedNow, openNow] = await drawn()
+    expect(askedNow).toBeDefined()
+    expect(askedNow).not.toBe(asked)
+    expect(openNow).toBeDefined()
+    expect(openNow).not.toBe(open)
   })
 
   it("does not bring back a note that waited for a file as the vault was forgotten", async () => {

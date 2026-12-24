@@ -1238,6 +1238,9 @@ it("a note behind another tab has what a plugin wrote in it", async () => {
   expect(textOf(await editorWith("text"))).toBe("newer text\n")
 })
 
+const shownPhoto = () =>
+  screen.getByRole("img", { name: "photo.png" }).getAttribute("src")
+
 it("an open picture is shown again when its file changes", async () => {
   let made = 0
   URL.createObjectURL = () => `blob:${++made}`
@@ -1245,25 +1248,22 @@ it("an open picture is shown again when its file changes", async () => {
   const vault = memoryVault({ "photo.png": "one" })
   const user = await start(vault)
   await openFromTree(user, "photo.png")
-  const shown = () =>
-    screen.getByRole("img", { name: "photo.png" }).getAttribute("src")
-  await waitFor(() => expect(shown()).toBe("blob:1"))
+  await waitFor(() => expect(shownPhoto()).toBe("blob:1"))
 
   await vault.changedOutside("photo.png", "two")
-  await waitFor(() => expect(shown()).toBe("blob:2"))
+  await waitFor(() => expect(shownPhoto()).toBe("blob:2"))
 
   const tool = await page(/Board/, "the board's page")
   await tool.call("vault.write", { path: "photo.png", text: "three" })
-  await waitFor(() => expect(shown()).toBe("blob:3"))
+  await waitFor(() => expect(shownPhoto()).toBe("blob:3"))
 })
 
 describe("switching vaults", () => {
   it("shows nothing the search found in the vault before", async () => {
     const vault = memoryVault({ "Plan.typ": "text\n" })
-    const found = (path: string) => [
-      { path, matches: [{ line: 1, context: "text" }] },
+    vault.client.search = async () => [
+      { path: "First.typ", matches: [{ line: 1, context: "text" }] },
     ]
-    vault.client.search = async () => found("First.typ")
     const user = await start(vault)
     const search = async () => {
       await user.click(screen.getByRole("tab", { name: "Search" }))
@@ -1274,7 +1274,9 @@ describe("switching vaults", () => {
 
     await user.click(screen.getByRole("tab", { name: "Files" }))
     await user.click(tree().getByRole("button", { name: "Switch vault" }))
-    await user.click(await screen.findByRole("button", { name: "Open folder…" }))
+    await user.click(
+      await screen.findByRole("button", { name: "Open folder…" }),
+    )
     expect(await screen.findByRole("heading", { name: "Notes" })).toBeTruthy()
     vault.client.search = () => new Promise(nothing)
     await search()

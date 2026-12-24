@@ -54,6 +54,8 @@ it("says so when the file is not a picture the browser can show, and tries again
   expect(readFile).toHaveBeenCalledTimes(2)
 })
 
+const shown = () => screen.getByRole("img").getAttribute("src")
+
 it("shows the picture again when its file changed, the old one until then", async () => {
   let made = 0
   URL.createObjectURL = vi
@@ -66,7 +68,6 @@ it("shows the picture again when its file changed, the old one until then", asyn
       answers.push(resolve)
     })
   const file = { path: "photo.png", name: "photo.png" }
-  const shown = () => screen.getByRole("img").getAttribute("src")
   const view = render(<ImageTab file={file} readFile={readFile} />)
   await act(async () => answers[0]?.(new Uint8Array([1])))
   expect(shown()).toBe("blob:1")

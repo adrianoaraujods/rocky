@@ -142,7 +142,7 @@ import { cornerPanel, tilesAcross, topPanels, zoneTiling } from "./tiling.ts"
 import type { TerminalController } from "./terminal-controller.ts"
 import { WebPageTab } from "./web-page-tab.tsx"
 import { type VaultFileReader } from "./vault-files.ts"
-import { editableText } from "./vault-text.ts"
+import { editableText, textWrites } from "./vault-text.ts"
 import { vaultWrites } from "./vault-writes.ts"
 import { PhoneBar, TabSheet } from "./phone-bar.tsx"
 import type { OpenEditor } from "./use-autosave.ts"
@@ -391,6 +391,12 @@ export function App({
   const client = useMemo(
     () => vaultClient && writes.through(vaultClient),
     [writes, vaultClient],
+  )
+  // The vault for the pages of plugins.
+  const [frameWrites] = useState(textWrites)
+  const frameClient = useMemo(
+    () => client && frameWrites.through(client),
+    [frameWrites, client],
   )
   const { theme, toggleTheme } = useTheme(initialTheme)
   // The open vault's settings: the `[[` picker habit reaches the editor
@@ -1078,19 +1084,18 @@ export function App({
         const current = clientRef.current
         if (!engine || !current || paths.length === 0) return
         const readers = await engine.invalidate(paths.map((path) => "/" + path))
-        // After a sync or a checkout, rendering the few open notes again is
-        // quicker than asking about each of thousands of files.
         const shown = () => [...views.current.keys()]
         const stale = async () => {
-          if (paths.length > MANY_CHANGES) return shown()
-          const dependents = (
-            await Promise.all(paths.map((path) => current.dependents(path)))
-          ).flat()
-          // A note that read the file without naming it computes its path. So
-          // may others, which the engine had the file for already.
-          return readers.every((note) => dependents.includes(note))
-            ? openDependents(dependents, shown())
-            : shown()
+          // After a sync or a checkout, rendering the few open notes again is
+          // quicker than asking about each of thousands of files. "" is all of
+          // them: another vault was opened.
+          if (paths.length > MANY_CHANGES || paths.includes("")) return shown()
+          const dependents = await Promise.all(
+            paths.map((path) => current.dependents(path)),
+          )
+          // The index knows the paths that a note names, and the engine those
+          // it computes too.
+          return openDependents([...dependents.flat(), ...readers], shown())
         }
         for (const p of await stale()) {
           views.current.get(p)?.dispatch({ effects: recompileEffect.of(null) })
@@ -1162,6 +1167,18 @@ export function App({
       setContentRevision((revision) => revision + 1)
     },
     [dispatch, shareSaved],
+  )
+
+  // What a plugin's page writes in a text file reaches the tabs with that file,
+  // as what another tab saves does.
+  useEffect(
+    () =>
+      frameWrites.subscribe((path, text) => {
+        shareSaved(path, text)
+        dispatch({ type: "noteRewritten", path, text, of: "edits" })
+        setContentRevision((revision) => revision + 1)
+      }),
+    [frameWrites, dispatch, shareSaved],
   )
 
   /** The user picked a file in the link picker: build the link and insert it.
@@ -2398,7 +2415,7 @@ export function App({
 
   /** One tool's content. PanelView keeps inactive tools mounted and hidden. */
   function renderTool(tab: Tab, active: boolean) {
-    if (!client || tab.content.type !== "tool") return null
+    if (!client || !frameClient || tab.content.type !== "tool") return null
     // The tool's plugin picked the built-in view that shows it; a tool whose
     // plugin is off has no instance to render (ADR-0029).
     const { toolId } = tab.content
@@ -2483,7 +2500,7 @@ export function App({
           <PluginFrame
             key={tab.id}
             plugin={plugin}
-            client={client}
+            client={frameClient}
             context={{ kind: "tool", toolId: tool.id }}
             theme={theme}
             pageFiles={framePages[plugin.id]}
@@ -2641,7 +2658,7 @@ export function App({
         />
       )
     }
-    if (!client) return null
+    if (!frameClient) return null
     const plugin = plugins.find((candidate) => candidate.id === pluginId)
     const view = plugin?.contributes.documentTypes.find(
       (candidate) => candidate.id === documentType,
@@ -2655,7 +2672,7 @@ export function App({
         revision={tab.content.revision}
         register={registerFrame}
         plugin={plugin}
-        client={client}
+        client={frameClient}
         theme={theme}
         pageFiles={framePages[plugin.id]}
         openExternal={openExternal}

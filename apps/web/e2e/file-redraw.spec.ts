@@ -260,3 +260,106 @@ test("a Markdown note shows a picture and a note again as they change", async ({
     .fill("After the edit.\n")
   await expect(embedded).toContainText("After the edit.")
 })
+
+test("two notes that compute the path of one file are both redrawn", async ({
+  page,
+}) => {
+  const reads = '#read("data/" + "one" + ".txt")\n'
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    "Home.typ": reads,
+    "Other.typ": reads,
+    "data/one.txt": "one",
+  })
+  const home = await openHome(page)
+  await splitPanel(page)
+  // The engine has the file by now.
+  await openFile(page, "Other")
+  const other = note(page, "Other")
+  await expect(frames(other)).toHaveCount(1)
+  const before = await frames(other).innerHTML()
+
+  await seedBrowserVault(page, { "data/one.txt": "one, two" })
+  await expect.poll(() => frames(home).innerHTML()).not.toBe(before)
+  await expect.poll(() => frames(other).innerHTML()).not.toBe(before)
+})
+
+test("an open picture is shown again when another program changes it", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    ...enabled("image"),
+    "logo.svg": square("red"),
+  })
+  await openBrowserVault(page)
+  await openFile(page, "logo.svg")
+  const picture = page.getByRole("img", { name: "logo.svg" })
+  await expect(picture).toBeVisible()
+  await expect(page.getByText("12 × 12")).toBeVisible()
+
+  await seedBrowserVault(page, {
+    "logo.svg": square("blue").replaceAll("12", "24"),
+  })
+  await expect(page.getByText("24 × 24")).toBeVisible()
+  await expect(picture).toBeVisible()
+})
+
+test("what a plugin's tool writes in an open note joins the edits made in it", async ({
+  page,
+}) => {
+  const id = "stamper"
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    ".rocky/settings.json": JSON.stringify({
+      enabledPlugins: ["markdown", id],
+      allowThirdPartyPlugins: true,
+    }),
+    [`.rocky/plugins/${id}/rocky-plugin.json`]: JSON.stringify({
+      id,
+      name: "Stamper",
+      version: "1.0.0",
+      apiVersion: 1,
+      platforms: ["desktop", "web", "android"],
+      tier: "sandboxed-ui",
+      permissions: ["vault:write"],
+      contributes: {
+        documentTypes: [],
+        tools: [{ id, name: "Stamper", defaultEdge: "right", view: "frame" }],
+      },
+    }),
+    [`.rocky/plugins/${id}/index.html`]: `<button>Stamp</button><script>
+      document.querySelector("button").addEventListener("click", () => {
+        for (const path of ["Home.typ", "Plan.md"])
+          rocky.vault.write(path, "Stamped.\\n\\nLast line.\\n")
+      })
+    </script>`,
+    "Home.typ": "First line.\n\nLast line.\n",
+    "Plan.md": "First line.\n\nLast line.\n",
+  })
+  await openHome(page, 2)
+  await splitPanel(page)
+  await openFile(page, "Plan")
+  const plan = page
+    .getByRole("tabpanel", { name: "Plan.md" })
+    .locator(".cm-content")
+  await plan.click()
+  await page.keyboard.press("ControlOrMeta+End")
+  const stamp = page
+    .frameLocator('iframe[title="Stamper"]')
+    .getByRole("button", { name: "Stamp" })
+  await expect(stamp).toBeVisible()
+  await page.keyboard.type("Typed.")
+  await stamp.click()
+
+  const both = "Stamped.\n\nLast line.\nTyped."
+  await expect.poll(() => readBrowserVault(page, "Plan.md")).toBe(both)
+  await expect(plan).toContainText("Stamped.")
+
+  // The Typst note has it too, so its next save keeps it.
+  const source = page.getByRole("textbox", { name: "Home source" })
+  await source.focus()
+  await page.keyboard.press("ControlOrMeta+End")
+  await page.keyboard.type("Typed.")
+  await expect.poll(() => readBrowserVault(page, "Home.typ")).toBe(both)
+})

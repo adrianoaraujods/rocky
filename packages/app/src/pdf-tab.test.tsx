@@ -66,12 +66,8 @@ describe("PdfTab", () => {
     await user.click(screen.getByRole("button", { name: "Next page" }))
     await screen.findByText("Text of page 3")
 
-    let finish: (document: PdfDocument) => void = () => {}
-    load.mockReturnValue(
-      new Promise((resolve) => {
-        finish = resolve
-      }),
-    )
+    const loading: ((document: PdfDocument) => void)[] = []
+    load.mockReturnValue(new Promise((resolve) => loading.push(resolve)))
     const props = { file, readFile, load }
     rerender(<PdfTab {...props} revision={1} />)
     await waitFor(() => expect(load).toHaveBeenCalledTimes(2))
@@ -80,7 +76,7 @@ describe("PdfTab", () => {
     expect(destroy).not.toHaveBeenCalled()
 
     const shorter = fakeDocument(2)
-    await act(async () => finish(shorter.document))
+    await act(async () => loading[0]?.(shorter.document))
     expect(await screen.findByText("Text of page 2")).toBeTruthy()
     expect(screen.getByText("of 2")).toBeTruthy()
     expect(shorter.drawn.map(({ page }) => page)).toEqual([2])

@@ -82,6 +82,27 @@ test("a PDF opens in a PDF tab with paging, zoom and selectable text, parsed in 
     .toBeGreaterThan(before * 1.2)
 })
 
+test("an open PDF is shown again when another program changes it", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await seedBrowserVault(page, { "paper.pdf": PAPER })
+  await openBrowserVault(page)
+  await sidebar(page)
+    .getByRole("button", { name: "paper.pdf", exact: true })
+    .click()
+  const text = page.locator("[data-pdf-page] .textLayer")
+  await expect(text).toContainText("Rocky reads page one")
+  await page.getByRole("button", { name: "Next page" }).click()
+  await expect(text).toContainText("Rocky reads page two")
+
+  await seedBrowserVault(page, {
+    "paper.pdf": pdfWithPages(["One", "Written again", "Three"]),
+  })
+  await expect(text).toContainText("Written again")
+  await expect(page.getByText("of 3", { exact: true })).toBeVisible()
+})
+
 test("a PDF opens when the plugin is on and stays out of the tree when it is off", async ({
   page,
 }) => {
