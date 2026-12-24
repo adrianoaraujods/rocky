@@ -19,6 +19,7 @@ import {
   type SidebarEdge,
   type Tab,
   type ToolDefault,
+  SAMPLE_PATH,
   SAMPLE_TAB_ID,
   SAMPLE_TAB_TITLE,
   tabTitle,
@@ -274,7 +275,7 @@ export function PanelView({
                 <NoteEditor
                   engine={engine}
                   title={SAMPLE_TAB_TITLE}
-                  path="Welcome.typ"
+                  path={SAMPLE_PATH}
                   text={sampleNote}
                   theme={theme}
                   linkPicker={linkPicker}

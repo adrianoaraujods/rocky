@@ -363,3 +363,18 @@ test("what a plugin's tool writes in an open note joins the edits made in it", a
   await page.keyboard.type("Typed.")
   await expect.poll(() => readBrowserVault(page, "Home.typ")).toBe(both)
 })
+
+test("a note that uses the vault's Welcome.typ does not get the welcome page", async ({
+  page,
+}) => {
+  await page.goto("/")
+  // The page the app starts with is drawn before the vault opens.
+  await expect(
+    page.getByRole("figure", { name: "Rendered Typst" }),
+  ).not.toHaveCount(0, { timeout: 60_000 })
+  await seedBrowserVault(page, {
+    "Home.typ": '#import "Welcome.typ": word\n#word\n',
+    "Welcome.typ": "#let word = [Hello]\n",
+  })
+  await openHome(page)
+})

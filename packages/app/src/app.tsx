@@ -65,6 +65,7 @@ import {
   newTerminalTabId,
   notePathOf,
   noteNameOf,
+  SAMPLE_PATH,
   SAMPLE_TAB_ID,
   SIDEBAR_EDGES,
   pluginFileTabId,
@@ -1084,12 +1085,13 @@ export function App({
         const current = clientRef.current
         if (!engine || !current || paths.length === 0) return
         const readers = await engine.invalidate(paths.map((path) => "/" + path))
+        // Another vault was opened, and none of its notes show yet.
+        if (paths.includes("")) return
         const shown = () => [...views.current.keys()]
         const stale = async () => {
           // After a sync or a checkout, rendering the few open notes again is
-          // quicker than asking about each of thousands of files. "" is all of
-          // them: another vault was opened.
-          if (paths.length > MANY_CHANGES || paths.includes("")) return shown()
+          // quicker than asking about each of thousands of files.
+          if (paths.length > MANY_CHANGES) return shown()
           const dependents = await Promise.all(
             paths.map((path) => current.dependents(path)),
           )
@@ -3218,9 +3220,6 @@ export function App({
     </NoteHistoryContext>
   )
 }
-
-/** The path the sample note reports for its editor; it is no vault file. */
-const SAMPLE_PATH = "Welcome.typ"
 
 /** Commands that open a name field in the file tree. */
 const NAME_FIELD_COMMANDS = new Set([
