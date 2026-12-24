@@ -23,6 +23,13 @@ export type ExcelColor = Partial<ExcelJS.Color> & {
   tint?: number
 }
 
+/**
+ * Whether text of this colour has none of its own. Beside black, that is what
+ * Univer gives text it styles, and text whose colour is reset.
+ */
+export const isPlainColor = (color: string): boolean =>
+  color === "#000000" || color === "#1b1c1f"
+
 /** The font of a cell without a style, when a file does not say. */
 export const EXCEL_FONT: DefaultFont = { name: "Calibri", size: 11 }
 
@@ -136,7 +143,7 @@ export function styleFromExcel(
   if (font?.underline && font.underline !== "none") style.underline = true
   if (font?.strike) style.strike = true
   const text = hexOf(font?.color, theme)
-  if (text && text !== "#000000") style.color = text
+  if (text && !isPlainColor(text)) style.color = text
   if (font?.name && font.name !== usual.name) style.font = font.name
   if (font?.size && font.size !== usual.size) style.size = font.size
   if (fill?.type === "pattern" && fill.pattern === "solid") {

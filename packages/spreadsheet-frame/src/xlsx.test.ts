@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest"
 
 import { readXlsx, writeXlsx } from "./xlsx.ts"
 import type { Workbook } from "./workbook.ts"
+import { unzip } from "./zip-fixture.ts"
 
 /** The cells B1 to B3 of the first sheet. */
 const filled = (workbook: Workbook) =>
@@ -168,6 +169,17 @@ describe("an .xlsx file", () => {
       base: 0,
       s: { numberFormat: "yyyy-mm-dd" },
     })
+  })
+
+  it("writes newer functions as Excel knows them, and reads them as typed", async () => {
+    const f = '=TEXTJOIN("-",TRUE,A1:A2)'
+    const sheet = { name: "S", columnWidths: {}, merges: [] }
+    const bytes = await writeXlsx({
+      sheets: [{ ...sheet, cells: { 0: { 1: { v: "1-2", f } } } }],
+    })
+    const files = await unzip(bytes)
+    expect(files["xl/worksheets/sheet1.xml"]).toContain("_xlfn.TEXTJOIN(")
+    expect((await readXlsx(bytes)).sheets[0]?.cells[0]?.[1]?.f).toBe(f)
   })
 
   it("reads a file with no sheets as an empty sheet, and refuses what is not a workbook", async () => {
