@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { moveFormula } from "./formula.ts"
+import { formulaShape, moveFormula } from "./formula.ts"
 
 describe("a formula filled into another cell", () => {
   it("moves its relative references and keeps the absolute ones", () => {
@@ -35,5 +35,24 @@ describe("a formula filled into another cell", () => {
   it("has no reference left where the move goes off the sheet", () => {
     expect(moveFormula("=A1+B2", -1, 0)).toBe("=#REF!+B1")
     expect(moveFormula("=SUM(A:B)", 0, -1)).toBe("=SUM(#REF!)")
+  })
+})
+
+describe("the shape of a formula", () => {
+  it.each([
+    ["A1:A3*2", "$B7:B9 * 2"],
+    ["SUM(A:A,2:3)", "sum(#REF!,4:5)"],
+    ["'My sheet'!A1+1", "Other!A1+1"],
+  ])("is the same for %s and %s", (one, other) => {
+    expect(formulaShape(one)).toBe(formulaShape(other))
+  })
+
+  it.each([
+    ["A1:A3*2", "A1:A3*3"],
+    ["LOG10(A1)", "LOG(A1)"],
+    ['A1&"B1"', 'A1&"B2"'],
+    ["A1+Total", "A1+Rate"],
+  ])("differs for %s and %s", (one, other) => {
+    expect(formulaShape(one)).not.toBe(formulaShape(other))
   })
 })
