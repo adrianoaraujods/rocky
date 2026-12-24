@@ -232,19 +232,21 @@ async_test! {
                  #pdf.attach(\"{folder}f\", description: \"f\")\n#std.pdf.attach(\"{folder}f\")\n\
                  #raw(\"f\", lang: \"f\", theme: \"{folder}f\", syntaxes: \"{folder}f\")\n\
                  #set raw(theme: path(\"{folder}f\"), syntaxes: (\"{folder}f\", \"{folder}g\"))\n\
-                 #set raw(theme: none)\n#data.attach(\"f\")\n#pdf.other(\"f\")\n"
+                 #cite(<f>, style: \"{folder}s.csl\")\n#set cite(style: \"{folder}s.csl\")\n#set cite(style: \"f\")\n\
+                 #pdf.attach(\"f\", bytes(\"a\"))\n#set raw(theme: none)\n#data.attach(\"f\")\n#pdf.other(\"f\")\n"
             )
         };
         let mut vault = vault(&[
             ("Note.typ", &calls("")),
             ("f", ""),
             ("g", ""),
+            ("s.csl", ""),
             ("Sub/x.typ", ""),
         ])
         .await;
         // The note may show what a path names, as it does an image.
         assert_eq!(vault.used_by(&path("f")), [path("Note.typ")]);
-        assert_eq!(move_to(&mut vault, "Note.typ", "Sub").await, 10);
+        assert_eq!(move_to(&mut vault, "Note.typ", "Sub").await, 12);
         assert_eq!(read(&vault, "Sub/Note.typ").await, calls("../"));
     }
 
@@ -260,8 +262,8 @@ async_test! {
             ("tools", "#import \"lib.typ\"\nlib", "#import \"tools.typ\"\nlib"),
             (
                 "tools",
-                "#let lib = 1\n#lib\n#import \"lib.typ\"\n#data.lib #f(lib: 1) #(lib: 1)",
-                "#let lib = 1\n#lib\n#import \"tools.typ\"\n#data.lib #f(lib: 1) #(lib: 1)",
+                "#let lib = 1\n#lib\n#import \"lib.typ\"\n#data.lib $data.lib$ #f(lib: 1) #(lib: 1)",
+                "#let lib = 1\n#lib\n#import \"tools.typ\"\n#data.lib $data.lib$ #f(lib: 1) #(lib: 1)",
             ),
             // The new name can't be one, or is something else's.
             ("my tools", "#import \"lib.typ\"", "#import \"my tools.typ\" as lib"),
@@ -315,6 +317,35 @@ async_test! {
         rename(&mut vault, "lib.typ", "tools").await;
         assert_eq!(read(&vault, "Base.typ").await, "#import \"tools.typ\" as lib");
         assert_eq!(read(&vault, "Alone.typ").await, "#import \"tools.typ\"");
+    }
+
+    async fn a_pdf_or_path_of_the_notes_own_is_not_typsts() {
+        for binding in [
+            "#import \"/pdf.typ\"",
+            "#import \"/l.typ\" as pdf",
+            "#import \"/l.typ\": a as pdf",
+            "#let pdf = (:)",
+        ] {
+            let text = format!(
+                "{binding}\n#pdf.attach(\"f\")\n#let path(name) = emph(name)\n#path(\"f\")"
+            );
+            let mut vault = vault(&[
+                ("Note.typ", &text),
+                ("f", ""),
+                ("pdf.typ", ""),
+                ("l.typ", ""),
+                ("Sub/x.typ", ""),
+            ])
+            .await;
+            assert!(vault.used_by(&path("f")).is_empty());
+            assert_eq!(move_to(&mut vault, "Note.typ", "Sub").await, 0, "{binding}");
+        }
+    }
+
+    async fn a_module_named_after_a_keyword_can_still_be_imported() {
+        let mut vault = vault(&[("Note.typ", "#import \"none.typ\""), ("none.typ", "")]).await;
+        rename(&mut vault, "none.typ", "my tools").await;
+        assert_eq!(read(&vault, "Note.typ").await, "#import \"my tools.typ\" as none_");
     }
 
     // The index does not list it, but it is there.

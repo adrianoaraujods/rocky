@@ -21,8 +21,8 @@ use crate::source::walk;
 
 /// The functions whose first argument names files, besides `#import` and
 /// `#include`. An image's `icc` and a bibliography's `style` can name one too;
-/// of `raw`, only the `theme` and `syntaxes` do.
-const PATH_FUNCTIONS: [&str; 12] = [
+/// of `raw`, only the `theme` and `syntaxes` do, and of `cite` the `style`.
+const PATH_FUNCTIONS: [&str; 13] = [
     "image",
     "read",
     "csv",
@@ -35,6 +35,7 @@ const PATH_FUNCTIONS: [&str; 12] = [
     "plugin",
     "path",
     "raw",
+    "cite",
 ];
 
 /// Every dependency path in a note's `text`, in source order: the string of
@@ -53,8 +54,9 @@ pub(crate) struct PathReader {
     /// Each path, with the function it is given to when that is called by its
     /// name alone, which the note may have given to another one.
     paths: Vec<(Link, Option<&'static str>)>,
-    dependencies: Vec<String>,
-    /// Which of [`PATH_FUNCTIONS`] are functions of the note's own.
+    dependencies: Vec<(String, Option<&'static str>)>,
+    /// Which of [`PATH_FUNCTIONS`] are functions of the note's own, and `pdf`
+    /// when it is.
     redefined: Vec<&'static str>,
 }
 
@@ -67,7 +69,17 @@ impl PathReader {
                 };
                 if let Some(ast::Imports::Items(items)) = import.imports() {
                     let names = items.iter().map(|item| item.bound_name());
-                    self.redefined.extend(names.filter_map(path_function));
+                    for name in names {
+                        self.redefined.extend(path_function(name));
+                        self.bind(name.as_str());
+                    }
+                }
+                match import.new_name() {
+                    Some(name) => self.bind(name.as_str()),
+                    None if import.imports().is_none() => {
+                        self.bind(import.bare_name().as_deref().unwrap_or_default());
+                    }
+                    None => {}
                 }
                 self.read_module(node, import.source());
             }
@@ -78,8 +90,12 @@ impl PathReader {
             }
             SyntaxKind::LetBinding => {
                 // `#let image = image.with(…)` is still Typst's function.
-                let binding = node.cast::<ast::LetBinding>();
-                self.redefined.extend(binding.and_then(redefined_by));
+                if let Some(binding) = node.cast::<ast::LetBinding>() {
+                    self.redefined.extend(redefined_by(binding));
+                    for name in binding.kind().bindings() {
+                        self.bind(name.as_str());
+                    }
+                }
             }
             SyntaxKind::FuncCall => {
                 if let Some(call) = node.cast::<ast::FuncCall>() {
@@ -102,7 +118,19 @@ impl PathReader {
             |function: &Option<&str>| function.is_none_or(|name| !self.redefined.contains(&name));
         let paths = self.paths.into_iter();
         let paths = paths.filter(|(_, function)| is_typsts(function));
-        (paths.map(|(path, _)| path).collect(), self.dependencies)
+        let dependencies = self.dependencies.into_iter();
+        let dependencies = dependencies.filter(|(_, function)| is_typsts(function));
+        (
+            paths.map(|(path, _)| path).collect(),
+            dependencies.map(|(path, _)| path).collect(),
+        )
+    }
+
+    /// Notes that the note calls something of its own `name`.
+    fn bind(&mut self, name: &str) {
+        if name == "pdf" {
+            self.redefined.push("pdf");
+        }
     }
 
     fn read_module(&mut self, node: &LinkedNode, source: ast::Expr) {
@@ -110,7 +138,7 @@ impl PathReader {
             // A package is not a file in the vault.
             && !path.get().starts_with('@')
         {
-            self.dependencies.push(path.get().to_string());
+            self.dependencies.push((path.get().to_string(), None));
             self.add(node, path, None);
         }
     }
@@ -119,12 +147,17 @@ impl PathReader {
         let Some((function, called_as)) = called_function(callee) else {
             return;
         };
+        let is_positional = |arg: &ast::Arg| matches!(arg, ast::Arg::Pos(_));
+        if function == "pdf.attach" && args.items().filter(is_positional).count() > 1 {
+            // It gets the data too: the path is only what the file is called.
+            return;
+        }
         let mut is_first = true;
         for arg in args.items() {
             let paths = match arg {
                 ast::Arg::Pos(source) if std::mem::take(&mut is_first) => match function {
-                    // Its text.
-                    "raw" => continue,
+                    // The text, and what is cited.
+                    "raw" | "cite" => continue,
                     "bibliography" => strings(source),
                     _ => string(source).into_iter().collect(),
                 },
@@ -134,7 +167,7 @@ impl PathReader {
                     }
                     ("raw", "syntaxes") => strings(named.expr()),
                     // Without an extension it is one of Typst's styles.
-                    ("bibliography", "style") => string(named.expr())
+                    ("bibliography" | "cite", "style") => string(named.expr())
                         .into_iter()
                         .filter(|style| style.get().contains('.'))
                         .collect(),
@@ -143,9 +176,16 @@ impl PathReader {
                 _ => continue,
             };
             for path in paths {
-                // What a `path` is for can't be told: it may well be shown.
-                if matches!((function, arg), ("image" | "path", ast::Arg::Pos(_))) {
-                    self.dependencies.push(path.get().to_string());
+                match (function, arg) {
+                    // A note's own `image` most likely shows the file as well.
+                    ("image", ast::Arg::Pos(_)) => {
+                        self.dependencies.push((path.get().to_string(), None));
+                    }
+                    // What it is for can't be told: it may well be shown.
+                    ("path", _) => {
+                        self.dependencies.push((path.get().to_string(), called_as));
+                    }
+                    _ => {}
                 }
                 self.add(node, path, called_as);
             }
@@ -166,7 +206,7 @@ impl PathReader {
 }
 
 /// Which of [`PATH_FUNCTIONS`] `callee` is, and the name it goes by when that
-/// is its own alone. `pdf.attach` is one too.
+/// can be another's in the note. `pdf.attach` is one too.
 fn called_function(callee: ast::Expr) -> Option<(&'static str, Option<&'static str>)> {
     let access = match callee {
         ast::Expr::Ident(name) => return path_function(name).map(|name| (name, Some(name))),
@@ -175,14 +215,15 @@ fn called_function(callee: ast::Expr) -> Option<(&'static str, Option<&'static s
     };
     let is =
         |expr: ast::Expr, name: &str| matches!(expr, ast::Expr::Ident(it) if it.as_str() == name);
-    let is_pdf = match access.target() {
+    let pdf = match access.target() {
         ast::Expr::FieldAccess(module) => {
-            is(module.target(), "std") && module.field().as_str() == "pdf"
+            (is(module.target(), "std") && module.field().as_str() == "pdf").then_some(None)
         }
         target if is(target, "std") => return Some((path_function(access.field())?, None)),
-        target => is(target, "pdf"),
+        target => is(target, "pdf").then_some(Some("pdf")),
     };
-    (is_pdf && access.field().as_str() == "attach").then_some(("pdf.attach", None))
+    let called_as = pdf.filter(|_| access.field().as_str() == "attach")?;
+    Some(("pdf.attach", called_as))
 }
 
 /// The string `expr` is.
@@ -290,7 +331,7 @@ pub(crate) fn module_name_to_keep(
     walk(text, |node| {
         let is_name = matches!(node.kind(), SyntaxKind::Ident | SyntaxKind::MathIdent)
             && match node.parent_kind() {
-                Some(SyntaxKind::FieldAccess) => node.index() == 0,
+                Some(SyntaxKind::FieldAccess | SyntaxKind::MathFieldAccess) => node.index() == 0,
                 Some(SyntaxKind::Named) => node.index() != 0,
                 _ => true,
             };
@@ -301,12 +342,20 @@ pub(crate) fn module_name_to_keep(
         }
     });
     let is_needed = is_used || shares(&old) || new.is_none_or(shares);
-    // A file can have the name of a keyword, which `as` can't take.
+    if !is_needed {
+        return None;
+    }
+    // A file can have the name of a keyword, which nothing can use and `as`
+    // can't take.
     let can_be_written = parse_code(&old)
         .children()
         .next()
         .is_some_and(|name| name.kind() == SyntaxKind::Ident);
-    (is_needed && can_be_written).then(|| old.to_string())
+    if can_be_written {
+        Some(old.to_string())
+    } else {
+        new.is_none().then(|| format!("{old}_"))
+    }
 }
 
 /// The name of the file at `path` without its extension, as Typst has it.
