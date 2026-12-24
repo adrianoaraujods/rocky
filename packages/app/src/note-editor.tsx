@@ -46,7 +46,7 @@ import {
   ToolbarLocation,
   ToolbarSaveStatus,
 } from "./tab-toolbar.tsx"
-import { smallestChange } from "./text-change.ts"
+import { external, smallestChange } from "./text-change.ts"
 import type { Theme } from "./theme.ts"
 import type { SaveState } from "./use-autosave.ts"
 import { ViewModeSwitch } from "./view-mode-switch.tsx"
@@ -249,17 +249,21 @@ export function NoteEditor({
     }
   }, [engine, theme, styleKey, noteClassKey])
 
-  // The editor owns the text once it opens; a new `text` opens a new editor
-  // (saving edits comes with vaults, M1). Its edits reach the side-by-side
-  // preview.
+  // The editor owns the text once it opens; whoever has it take another does so
+  // through its view. Its edits reach the side-by-side preview.
+  const opensWith = useRef(text)
+  useEffect(() => {
+    opensWith.current = text
+  }, [text])
   useEffect(() => {
     const parent = host.current
     if (!parent || !configured) return
+    const opening = opensWith.current
     const editor = new EditorView({
       parent,
-      doc: text,
+      doc: opening,
       extensions: [
-        lineEndings(text),
+        lineEndings(opening),
         livePreview({
           engine,
           path,
@@ -274,7 +278,8 @@ export function NoteEditor({
         EditorView.contentAttributes.of({ "aria-label": `${title} source` }),
         EditorView.updateListener.of((update) => {
           if (!update.docChanged) return
-          changed.current?.(fileText(update.state))
+          if (!update.transactions.some((tr) => tr.annotation(external)))
+            changed.current?.(fileText(update.state))
           readProperties.current(update.state.doc.toString())
         }),
       ],
@@ -298,7 +303,6 @@ export function NoteEditor({
     configured,
     engine,
     path,
-    text,
     title,
     linkHost,
     rockySource,

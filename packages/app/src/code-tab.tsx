@@ -12,13 +12,7 @@ import {
   LanguageDescription,
   syntaxHighlighting,
 } from "@codemirror/language"
-import {
-  Annotation,
-  Compartment,
-  EditorState,
-  type Extension,
-  Transaction,
-} from "@codemirror/state"
+import { Compartment, EditorState, type Extension } from "@codemirror/state"
 import {
   drawSelection,
   EditorView,
@@ -28,12 +22,7 @@ import {
   lineNumbers,
 } from "@codemirror/view"
 import { classHighlighter } from "@lezer/highlight"
-import {
-  documentText,
-  fileText,
-  lineEndings,
-  resetLineEndings,
-} from "@rocky/editor"
+import { documentText, fileText, lineEndings } from "@rocky/editor"
 import {
   type ReactNode,
   type RefObject,
@@ -58,11 +47,8 @@ import {
   ToolbarLocation,
   ToolbarSaveStatus,
 } from "./tab-toolbar.tsx"
-import { smallestChange } from "./text-change.ts"
-import { useAutosave } from "./use-autosave.ts"
-
-/** Marks a replacement of the text that did not come from the user. */
-export const external = Annotation.define<boolean>()
+import { external, mergeFileText, takeFileText } from "./text-change.ts"
+import { type OpenEditor, useAutosave, useOpenEditor } from "./use-autosave.ts"
 
 const editorTheme = EditorView.theme({
   "&": {
@@ -119,8 +105,8 @@ export type CodeTabProps = {
    * another tab's save): the text is read again and replaces the editor's.
    */
   revision?: number
-  /** Receives a function that saves pending edits now. */
-  saveRef?: RefObject<(() => Promise<void>) | undefined>
+  /** Receives what the app can ask of the open editor. */
+  saveRef?: RefObject<OpenEditor | undefined>
   /** Called with the path and text after a save landed. */
   onSaved?: (path: string, text: string) => void
   /** Receives the editor's view while it exists (`null` otherwise). */
@@ -182,49 +168,39 @@ export function CodeTab({
   const [opened, setOpened] = useState<Opened>()
   // Counts the tries at reading the file; a new one reads it again.
   const [attempt, setAttempt] = useState(0)
-  const lastWritten = useRef("")
 
   // Read at edit time, so the editor is never rebuilt for a new callback.
   const readRef = useRef(read)
-  const writeRef = useRef(write)
   const onTextRef = useRef(onText)
   const extraRef = useRef(extra)
   const documentExtensionsRef = useRef(documentExtensions)
   useEffect(() => {
     readRef.current = read
-    writeRef.current = write
     onTextRef.current = onText
     extraRef.current = extra
     documentExtensionsRef.current = documentExtensions
-  }, [read, write, onText, extra, documentExtensions])
+  }, [read, onText, extra, documentExtensions])
 
-  const writeText = useCallback(
-    (text: string) => {
-      lastWritten.current = text
-      return writeRef.current(file.path, text)
-    },
-    [file.path],
-  )
-  const save = useAutosave(
-    writeText,
-    useCallback(
-      () => onSaved?.(file.path, lastWritten.current),
-      [onSaved, file.path],
-    ),
-  )
-  const { edit, flush, discard } = save
+  const save = useAutosave({ path: file.path, write, onSaved })
+  const { edit, flush, opened: fileOpened, rebased, fileText: savedText } = save
   const editRef = useRef(edit)
   useEffect(() => {
     editRef.current = edit
   }, [edit])
 
-  useEffect(() => {
-    if (!saveRef) return
-    saveRef.current = flush
-    return () => {
-      if (saveRef.current === flush) saveRef.current = undefined
-    }
-  }, [saveRef, flush])
+  const takeRewrite = useCallback(
+    (text: string) => {
+      const editor = view.current
+      const before = savedText()
+      if (editor && before !== undefined)
+        return rebased(text, mergeFileText(editor, before, text))
+      // A file still being read is read again.
+      rebased(text)
+      setAttempt((count) => count + 1)
+    },
+    [view, savedText, rebased],
+  )
+  useOpenEditor(saveRef, file.name, save, takeRewrite)
 
   // The editor for this file: built once its text is read, and rebuilt for
   // another file.
@@ -235,6 +211,7 @@ export function CodeTab({
       (text) => {
         if (!current || !host.current) return
         setOpened({ path: file.path, attempt, ready: true })
+        fileOpened(text)
         const doc = documentText(text)
         const extensions: Extension[] = [
           lineEndings(text),
@@ -297,7 +274,7 @@ export function CodeTab({
       created?.destroy()
       view.current = null
     }
-  }, [file.path, file.name, view, prose, attempt])
+  }, [file.path, file.name, view, prose, attempt, fileOpened])
 
   // A change from outside: take the new text in place, dropping edits made
   // on the old one.
@@ -311,19 +288,10 @@ export function CodeTab({
         const editor = view.current
         if (!current || !editor) return
         setOpened((now) => now && { ...now, error: undefined })
-        if (fileText(editor.state) === text) return
-        const before = editor.state.doc.toString()
-        discard()
-        editor.dispatch({
-          changes: smallestChange(before, documentText(text)),
-          effects: resetLineEndings(text),
-          annotations: [
-            external.of(true),
-            // Undoing only other line endings would show nothing, and save
-            // them with the next edit.
-            Transaction.addToHistory.of(before !== documentText(text)),
-          ],
-        })
+        // The file is as this tab read or saved it.
+        if (savedText() === text) return
+        fileOpened(text)
+        takeFileText(editor, text)
       },
       (cause: unknown) => {
         // The text already open stays, with the reason above it.
@@ -334,7 +302,7 @@ export function CodeTab({
     return () => {
       current = false
     }
-  }, [revision, file.path, discard, view])
+  }, [revision, file.path, fileOpened, savedText, view])
 
   // What happened to a file open before this one says nothing about it.
   const shown =
