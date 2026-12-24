@@ -79,10 +79,10 @@ function letWritesGo() {
 const file = (page: Page, name: string) =>
   sidebar(page).getByRole("button", { name, exact: true })
 
-/** The formulas in the first sheet of an .xlsx file (a zip archive), by cell. */
-async function formulasIn(page: Page, path: string) {
+/** The first sheet of an .xlsx file (a zip archive), as the XML in it. */
+async function sheetXml(page: Page, path: string) {
   const bytes = await readBrowserVaultBytes(page, path)
-  if (!bytes || bytes.length === 0) return {}
+  if (!bytes || bytes.length === 0) return ""
   const zip = Buffer.from(bytes)
   // The archive's list of files, from its end record on.
   let entry = zip.readUInt32LE(zip.lastIndexOf("PK\x05\x06") + 16)
@@ -95,18 +95,23 @@ async function formulasIn(page: Page, path: string) {
       const local = zip.readUInt32LE(entry + 42)
       const start =
         local + 30 + zip.readUInt16LE(local + 26) + zip.readUInt16LE(local + 28)
-      const xml = inflateRawSync(
+      return inflateRawSync(
         zip.subarray(start, start + zip.readUInt32LE(entry + 20)),
       ).toString()
-      return Object.fromEntries(
-        [...xml.matchAll(/<c r="(\w+)"[^>]*><f>([^<]*)<\/f>/g)].map(
-          ([, cell, formula]) => [cell, formula],
-        ),
-      )
     }
     entry += 46 + nameLength + extra + comment
   }
   throw new Error("the workbook has no first sheet")
+}
+
+/** The formulas in the first sheet of an .xlsx file, by cell. */
+async function formulasIn(page: Page, path: string) {
+  const xml = await sheetXml(page, path)
+  return Object.fromEntries(
+    [...xml.matchAll(/<c r="(\w+)"[^>]*><f>([^<]*)<\/f>/g)].map(
+      ([, cell, formula]) => [cell, formula],
+    ),
+  )
 }
 
 /** Types `text` into the cell under the sheet's top-left area, and commits it. */
@@ -212,6 +217,62 @@ test("an edit changes nothing else in a .csv file", async ({ page }) => {
   await expect
     .poll(() => readBrowserVault(page, "Data.csv"))
     .toBe(rest.replace("price;note", "cost;"))
+})
+
+test("TRUE and FALSE stay booleans in a .csv file, typed, read or worked out", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    ".rocky/settings.json": ON,
+    "Data.csv": "true,x\nFALSE,\n,\n,\n",
+  })
+  await openBrowserVault(page)
+  await file(page, "Data.csv").click()
+
+  await pressCell(page, 0, 1)
+  for (const text of ["TRUE", "false", "=A1=TRUE", "=NOT(B1)"]) {
+    await page.keyboard.type(text)
+    await page.keyboard.press("Enter")
+  }
+  await expect
+    .poll(() => readBrowserVault(page, "Data.csv"))
+    .toBe("true,TRUE\nFALSE,FALSE\n,TRUE\n,FALSE\n")
+})
+
+test("booleans and errors are saved in an .xlsx file as what they are", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    ".rocky/settings.json": ON,
+    "Budget.xlsx": "",
+  })
+  await openBrowserVault(page)
+  await file(page, "Budget.xlsx").click()
+
+  await pressCell(page, 0, 0)
+  for (const text of ["TRUE", "false", "=A1=A2", "=NA()", "#N/A", "'#N/A"]) {
+    await page.keyboard.type(text)
+    await page.keyboard.press("Enter")
+  }
+  const cells = async () =>
+    [
+      ...(await sheetXml(page, "Budget.xlsx")).matchAll(
+        /<c r="(\w+)"[^>]*? t="(\w+)">(.*?)<\/c>/g,
+      ),
+    ].map(([, cell, type, content]) =>
+      // Text is kept elsewhere, by its number.
+      type === "s" ? [cell, type] : [cell, type, content],
+    )
+  await expect.poll(cells).toEqual([
+    ["A1", "b", "<v>1</v>"],
+    ["A2", "b", "<v>0</v>"],
+    ["A3", "b", "<f>A1=A2</f><v>0</v>"],
+    ["A4", "e", "<f>NA()</f><v>#N/A</v>"],
+    ["A5", "e", "<v>#N/A</v>"],
+    ["A6", "s"],
+  ])
 })
 
 test("closing or leaving a spreadsheet right after an edit keeps the edit", async ({

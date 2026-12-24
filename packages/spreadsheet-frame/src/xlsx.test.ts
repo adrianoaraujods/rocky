@@ -89,8 +89,8 @@ describe("an .xlsx file", () => {
     // 2024-01-31 is day 45322 since 1899-12-30, and keeps its date format.
     expect(row?.[0]).toEqual({ v: 45322, s: { numberFormat: "yyyy-mm-dd" } })
     expect(row?.[1]).toEqual({ v: "Hello world" })
-    expect(row?.[2]).toEqual({ v: "Rocky" })
-    expect(row?.[3]).toEqual({ v: "#DIV/0!" })
+    expect(row?.[2]).toEqual({ v: "Rocky", link: "https://example.com" })
+    expect(row?.[3]).toEqual({ v: { error: "#DIV/0!" } })
     expect(row?.[4]).toEqual({ v: 3, f: "=SUM(1,2)" })
   })
 
@@ -112,6 +112,46 @@ describe("an .xlsx file", () => {
     ]
     expect(filled(read)).toEqual(expected)
     expect(filled(await readXlsx(await writeXlsx(read)))).toEqual(expected)
+  })
+
+  it("reads the formula of a cell that is also a link", async () => {
+    const source = new ExcelJS.Workbook()
+    const sheet = source.addWorksheet("S")
+    // ExcelJS writes no such cell: A1 is made to put its link on B1.
+    sheet.getCell("A1").value = { text: "x", hyperlink: "https://example.com" }
+    Object.assign(sheet.getCell("A1").model, { address: "B1" })
+    sheet.getCell("B1").value = { formula: "1+1", result: 2 }
+    const bytes = new Uint8Array(await source.xlsx.writeBuffer())
+
+    expect((await readXlsx(bytes)).sheets[0]?.cells[0]).toEqual({
+      1: { v: 2, f: "=1+1" },
+    })
+  })
+
+  it("reads the value of a merged range once, so a sum counts it once", async () => {
+    const source = new ExcelJS.Workbook()
+    const sheet = source.addWorksheet("S")
+    sheet.getCell("A1").value = 5
+    sheet.mergeCells("A1:B2")
+    const bytes = new Uint8Array(await source.xlsx.writeBuffer())
+
+    const [read] = (await readXlsx(bytes)).sheets
+    expect(read?.cells).toEqual({ 0: { 0: { v: 5 } } })
+    expect(read?.merges).toHaveLength(1)
+  })
+
+  it("reads a formula in a date cell whose result is no date", async () => {
+    const source = new ExcelJS.Workbook()
+    const cell = source.addWorksheet("S").getCell("A1")
+    cell.value = { formula: '"n/a"', result: "n/a" }
+    cell.numFmt = "yyyy-mm-dd"
+    const bytes = new Uint8Array(await source.xlsx.writeBuffer())
+
+    // ExcelJS makes an invalid date of it; Univer works the result out again.
+    expect((await readXlsx(bytes)).sheets[0]?.cells[0]?.[0]).toEqual({
+      f: '="n/a"',
+      s: { numberFormat: "yyyy-mm-dd" },
+    })
   })
 
   it("reads a file with no sheets as an empty sheet, and refuses what is not a workbook", async () => {

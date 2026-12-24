@@ -14,7 +14,10 @@ import {
   writeField,
 } from "./csv.ts"
 
-export type CellValue = string | number | boolean
+/** An error a formula gives, or a cell holds (`#N/A`); no text. */
+export type CellError = { error: string }
+
+export type CellValue = string | number | boolean | CellError
 
 export type CellStyle = {
   bold?: boolean
@@ -34,9 +37,11 @@ export type Cell = {
   /** A formula, with its leading `=`. */
   f?: string
   s?: CellStyle
+  /** The address a cell of text links to (`https:`, `mailto:`, a file). */
+  link?: string
   /**
    * The field as a `.csv` file has it, where writing `v` would not give the
-   * same (`1.50`, `"Tea"`). It is written back as it is for as long as it
+   * same (`1.50`, `true`, `"Tea"`). It is written back as it is for as long as it
    * still stands for `v`.
    */
   source?: string
@@ -95,6 +100,22 @@ export function usedSize(sheet: Sheet): { rows: number; columns: number } {
   return { rows, columns }
 }
 
+/** The errors an `.xlsx` file can hold; Univer has more of its own. */
+const ERRORS = new Set([
+  "#NULL!",
+  "#DIV/0!",
+  "#VALUE!",
+  "#REF!",
+  "#NAME?",
+  "#NUM!",
+  "#N/A",
+  "#GETTING_DATA",
+])
+
+export function isErrorCode(text: string): boolean {
+  return ERRORS.has(text)
+}
+
 const NUMBER = /^-?(0|[1-9]\d*)(\.\d+)?$/
 
 /** Digits a number surely keeps; a longer one (an ID) would come back changed. */
@@ -102,10 +123,13 @@ const SAFE_DIGITS = 15
 
 /**
  * The value of a CSV field. A plain number becomes one, so formulas can use
- * it; `007`, `1,5`, `1e5` and numbers too long to be exact stay text.
+ * it, and so does a boolean or an error; `007`, `1,5`, `1e5` and numbers too
+ * long to be exact stay text.
  */
 function valueOfField(field: string): CellValue | undefined {
   if (field === "") return undefined
+  if (/^(true|false)$/i.test(field)) return field.toLowerCase() === "true"
+  if (isErrorCode(field)) return { error: field }
   if (!NUMBER.test(field)) return field
   const digits = field.replace(/^-?[0.]*|\./g, "").length
   const number = Number(field)
@@ -115,7 +139,8 @@ function valueOfField(field: string): CellValue | undefined {
 
 /** Whether the CSV field `source` still stands for the value `v`. */
 export function isSourceOf(source: string, v: CellValue | undefined): boolean {
-  return (valueOfField(readField(source)) ?? "") === (v ?? "")
+  const written = valueOfField(readField(source))
+  return typeof written === typeof v && textOf(written) === textOf(v)
 }
 
 /** A workbook of one sheet from CSV rows. */
@@ -153,6 +178,7 @@ export function workbookFromRows(
 function textOf(value: CellValue | undefined): string {
   if (value === undefined) return ""
   if (typeof value === "boolean") return value ? "TRUE" : "FALSE"
+  if (typeof value === "object") return value.error
   return String(value)
 }
 
