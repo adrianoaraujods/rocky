@@ -138,6 +138,8 @@ impl TypstState {
         include_tooltips: Option<bool>,
         known_frames: Option<Vec<u32>>,
     ) -> Result<Ts<CompilePagedResult>, JsError> {
+        // What completion or hover read is not this compile's.
+        let _ = self.world.take_read_files();
         let known: Option<HashSet<u32, FxBuildHasher>> =
             known_frames.map(|frames| frames.into_iter().collect());
         let result = svg::render_svgs_by_items_with_known(
@@ -157,6 +159,7 @@ impl TypstState {
             equation_ranges: result.equation_ranges,
             diagnostics: result.diagnostics,
             requests: self.world.take_requests(),
+            files: self.world.take_read_files(),
         }
         .into_ts()?)
     }

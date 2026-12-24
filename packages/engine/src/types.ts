@@ -185,11 +185,11 @@ export type Engine = {
    * `FileRequest`, such as `/folder/x.typ`), so the next compile asks the
    * host for them again. Call it when a file a note imports or reads has
    * changed (issue #68), appeared or gone. A folder stands for everything in
-   * it.
+   * it, and `/` for the whole vault, when another one is opened.
    *
-   * Resolves to the notes whose compiles asked for any of them since they were
-   * last forgotten. That includes files no path in the note's text names, but
-   * not every note: one compiled while the engine had the file never asked.
+   * Resolves to the notes whose last compile read any of them, or looked for
+   * it, since they were last forgotten: also a file no path in the note's text
+   * names.
    */
   invalidate(paths: string[]): Promise<string[]>
   /** Stops the worker. Pending calls reject. */

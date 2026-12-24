@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use serde::{Deserialize, Serialize};
 use tsify::Tsify;
 
@@ -22,6 +24,9 @@ pub struct CompilePagedResult {
     pub equation_ranges: Vec<[usize; 2]>,
     pub diagnostics: Vec<TypstDiagnostic>,
     pub requests: Vec<TypstRequest>,
+    /// Every vault file the compile read or looked for, the ones in `requests`
+    /// too, and files of the engine's own.
+    pub files: Vec<PathBuf>,
 }
 
 #[derive(Tsify, Serialize, Deserialize)]

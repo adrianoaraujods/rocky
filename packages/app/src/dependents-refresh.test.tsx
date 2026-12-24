@@ -266,7 +266,7 @@ describe("refreshing dependents after a save", () => {
     await waitFor(() => {
       expect(compileCount(engine, "Work.typ")).toBe(workBefore + 1)
     })
-    expect(engine.invalidated).toEqual([["/Plan.typ"]])
+    expect(engine.invalidated).toEqual([["/"], ["/Plan.typ"]])
     expect(dependentReads).toEqual(["Plan.typ"])
     expect(compileCount(engine, "Ideas.typ")).toBe(ideasBefore)
   })
@@ -295,11 +295,11 @@ describe("refreshing dependents after a save", () => {
     await waitFor(() =>
       expect(compileCount(engine, "Work.typ")).toBe(workBefore + 1),
     )
-    expect(engine.invalidated).toEqual([["/logo.png"]])
+    expect(engine.invalidated).toEqual([["/"], ["/logo.png"]])
     expect(dependentReads).toEqual(["logo.png"])
   })
 
-  it("refreshes the open notes when one of them computes the path of a file that changed", async () => {
+  it("refreshes an open note that computes the path of a file that changed, and no other", async () => {
     const { client, changed } = fakeClient(threePanels())
     const engine = fakeEngine()
     render(
@@ -322,10 +322,10 @@ describe("refreshing dependents after a save", () => {
     await changed({ added: [], removed: [], changed: ["logo.png"] })
     await waitFor(() => expect(engine.compiles.length).toBe(before + 1))
 
-    // Ideas read it too, but the index does not know.
+    // Ideas read it too, but the index does not know. Plan did not.
     engine.readers.push("Ideas.typ")
     await changed({ added: [], removed: [], changed: ["logo.png"] })
-    await waitFor(() => expect(engine.compiles.length).toBe(before + 4))
+    await waitFor(() => expect(engine.compiles.length).toBe(before + 3))
   })
 
   it("renders the open notes once when a great many files change", async () => {
@@ -352,7 +352,7 @@ describe("refreshing dependents after a save", () => {
     await waitFor(() =>
       expect(compileCount(engine, "Work.typ")).toBe(workBefore + 1),
     )
-    expect(engine.invalidated).toEqual([added.map((path) => `/${path}`)])
+    expect(engine.invalidated).toEqual([["/"], added.map((path) => `/${path}`)])
     expect(dependentReads).toEqual([])
   })
 })

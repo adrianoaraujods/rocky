@@ -385,7 +385,7 @@ mod links {
 
     #[test]
     fn nested_brackets_in_reference_text_resolve_through_the_outer_label() {
-        let text = "[outer [inner] text][ref] [x [y]][]\n\n[ref]: Right.md\n[x [y]]: Wrong.md\n[inner]: Wrong2.md\n";
+        let text = "[outer [inner] text][ref] [x [y]][]\n\n[ref]: Right.md\n[x [y]]: Wrong.md\n\n[inner]: Wrong2.md\n";
         // `[inner]` is itself a shortcut reference, so Wrong2.md is a link too; the
         // outer `[x [y]][]` has no valid label and `[x [y]]: …` defines nothing.
         assert_eq!(
@@ -424,6 +424,47 @@ mod links {
         for (text, links) in cases {
             assert_eq!(targets(&text), links, "{text:?}");
         }
+    }
+
+    /// The live preview reads the same cases (`markdown-blocks.test.ts`).
+    #[test]
+    fn links_in_blocks_are_the_ones_the_preview_shows() {
+        let cases: Vec<(String, Vec<String>)> =
+            serde_json::from_str(include_str!("support/block-links.json")).unwrap();
+        for (text, links) in cases {
+            assert_eq!(targets(&text), links, "{text:?}");
+            assert_eq!(targets(&text.replace('\n', "\r\n")), links, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn the_range_of_a_link_in_nested_blocks_is_where_it_is_written() {
+        let text = "> - <div title=\"[[é]]\">\r\n>   [a][ref] <a\r\n>   href='My%20Note.md#A'>\r\n>   </div>\r\n>\r\n>   [ref]: Ref.md\r\n";
+        assert_eq!(
+            read(text),
+            [
+                ("é".into(), "é".into(), LinkSyntax::Wikilink),
+                ("Ref.md".into(), "Ref.md".into(), LinkSyntax::Markdown),
+                (
+                    "./My Note.md#A".into(),
+                    "My%20Note.md#A".into(),
+                    LinkSyntax::Html
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn links_in_the_html_of_a_table_are_read() {
+        let text = "| <!-- [[Ideas]] --> | <img src=\"a.png\" alt=\"[[Alt\\|b]]\"> |\n|---|---|\n| <a href=B.md>c</a> | `<a href=C.md>` |";
+        assert_eq!(targets(text), ["Ideas", "./a.png", "Alt", "./B.md"]);
+    }
+
+    /// The preview shows it cut in two, but a rename still follows it.
+    #[test]
+    fn a_wikilink_that_the_bar_of_its_text_cuts_in_a_table_is_read() {
+        let text = "| a | b |\n|---|---|\n| [[Ideas|c]] | $5 | [[Plan]] | 6$ |";
+        assert_eq!(targets(text), ["Ideas", "Plan"]);
     }
 
     #[test]
@@ -754,6 +795,21 @@ mod links {
 
 mod headings {
     use rocky_core::{extract_markdown_headings, extract_markdown_links, match_markdown_heading};
+
+    #[test]
+    fn a_fence_ends_with_the_html_or_the_quote_it_is_in() {
+        for text in [
+            "<div>\n```\n# Hidden\n</div>\n\n# Shown\n",
+            "> ```\n> x\n\n# Shown\n",
+            "- ```\n  # Hidden\n  ```\n\n# Shown\n",
+            "<details><summary>a</summary>\n```\n# Hidden\n```\n</details>\n\n# Shown\n",
+            "%%\n```\n# Hidden\n```\n%%\n# Shown\n",
+            "a\n$$\n# Hidden\n$$\n# Shown\n",
+            "%%\n# Hidden\n%% a\r\n# Shown\n",
+        ] {
+            assert_eq!(texts(text), [("Shown".to_owned(), None)], "{text:?}");
+        }
+    }
 
     fn texts(text: &str) -> Vec<(String, Option<String>)> {
         extract_markdown_headings(text)
@@ -1183,6 +1239,67 @@ mod rewrites {
                 .await.unwrap();
             rename(&mut vault, "Ideas.md", "Plans").await;
             assert_eq!(text(&vault, "Mark.md").await, original.replace("Ideas", "Plans"));
+        }
+
+        async fn addresses_in_html_follow_a_rename_as_they_are_written() {
+            let original = concat!(
+                "<a href=\"Ideas.md#Big%20Plan\">a</a> <a href='./Ideas.md'>b</a> <a href=Ideas.md>c</a>\n\n",
+                "<img src=\"My Files/a%2Bb.md\"> <img src=\"My%20Files/a+b.md\">\n\n",
+                "<img src=\"Caf%C3%A9/a.md\"> <img src=\"Café/a.md\">\n\n",
+                "<a href=\"https://x.example/Ideas.md\">d</a> <img src=\"data:Ideas.md\"> <a href=\"/Ideas.md\">e</a> Ideas.md\n",
+            );
+            let mut vault = Vault::open(with_plugin(&[
+                ("Work/Ideas.md", "# Big Plan\n"),
+                ("Work/My Files/a+b.md", ""),
+                ("Work/Café/a.md", ""),
+                ("Work/Mark.md", original),
+            ]))
+            .await
+            .unwrap();
+            assert_eq!(vault.backlinks(&path("Work/Ideas.md")).await.unwrap().len(), 1);
+
+            rename(&mut vault, "Work/Ideas.md", "Ana's 100% idea").await;
+            rename(&mut vault, "Work/My Files/a+b.md", "c & d").await;
+            rename(&mut vault, "Work/Café/a.md", "é").await;
+
+            let expected = concat!(
+                "<a href=\"Ana's%20100%25%20idea.md#Big%20Plan\">a</a> <a href='./Ana%27s%20100%25%20idea.md'>b</a> <a href=Ana%27s%20100%25%20idea.md>c</a>\n\n",
+                "<img src=\"My Files/c %26 d.md\"> <img src=\"My%20Files/c%20%26%20d.md\">\n\n",
+                "<img src=\"Caf%C3%A9/%C3%A9.md\"> <img src=\"Café/é.md\">\n\n",
+                "<a href=\"https://x.example/Ideas.md\">d</a> <img src=\"data:Ideas.md\"> <a href=\"/Ideas.md\">e</a> Ideas.md\n",
+            );
+            assert_eq!(text(&vault, "Work/Mark.md").await, expected);
+        }
+
+        async fn addresses_in_html_are_paths_from_the_note_that_follow_its_moves() {
+            let original = "<img src=\"pictures/a.png\"> <a href=\"../Top.md\">t</a> <a href=\"Top.md\">none</a>";
+            let mut vault = Vault::open(with_plugin(&[
+                ("Work/pictures/a.png", ""),
+                ("Top.md", ""),
+                ("Work/Mark.md", original),
+            ]))
+            .await
+            .unwrap();
+            let (from, to) = (path("Work/Mark.md"), VaultPath::ROOT);
+            let rewrites = vault.move_rewrites(&from, &to).await.unwrap();
+            vault.move_to(&from, &to).await.unwrap();
+            vault.apply_link_rewrites(&rewrites).await.unwrap();
+
+            assert_eq!(
+                text(&vault, "Mark.md").await,
+                "<img src=\"Work/pictures/a.png\"> <a href=\"Top.md\">t</a> <a href=\"Top.md\">none</a>"
+            );
+        }
+
+        async fn links_after_a_fence_left_open_in_html_follow_a_rename() {
+            let original = "<div>\n```\n[[Ideas]]\n</div>\n\n[[Ideas]]\n";
+            let mut vault = Vault::open(with_plugin(&[("Ideas.md", ""), ("Mark.md", original)]))
+                .await.unwrap();
+            rename(&mut vault, "Ideas.md", "Plans").await;
+            assert_eq!(
+                text(&vault, "Mark.md").await,
+                "<div>\n```\n[[Ideas]]\n</div>\n\n[[Plans]]\n"
+            );
         }
 
         async fn reference_definitions_rewrite_once_and_preserve_surrounding_text() {

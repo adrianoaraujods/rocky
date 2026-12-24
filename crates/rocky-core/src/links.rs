@@ -20,12 +20,15 @@ use crate::source::walk;
 /// note (ADR-0031), or a plain name or path in any note's `parents` property,
 /// which places the note in the tree (ADR-0025) and is not a backlink. A path in
 /// a Typst note's `#import`, `#include`, `image("…")` or the like (ADR-0024) is
-/// no link either, but follows a rename or move as they do.
+/// no link either, but follows a rename or move as they do. `Html` is the
+/// `href` or `src` of a tag in a Markdown note (ADR-0035), always a path from
+/// the note.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LinkSyntax {
     Typst,
     Markdown,
     Wikilink,
+    Html,
     Property(YamlQuote),
     Parent(YamlQuote),
     TypstPath,
