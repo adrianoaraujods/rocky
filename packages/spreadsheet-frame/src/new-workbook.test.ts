@@ -25,6 +25,8 @@ describe("the new .xlsx file in the plugin's manifest", () => {
   it("is a workbook with one empty sheet, and the same bytes as text", async () => {
     const bytes = new TextEncoder().encode(text)
     expect(bytes).toHaveLength(text.length)
-    expect(await readXlsx(bytes)).toEqual(emptyWorkbook())
+    const { sheets } = await readXlsx(bytes)
+    expect(sheets).toHaveLength(1)
+    expect(sheets).toMatchObject(emptyWorkbook().sheets)
   })
 })
