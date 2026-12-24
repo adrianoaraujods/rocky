@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { createSaver } from "./saver.ts"
+import { createSaver, saveUntilNothingLeft } from "./saver.ts"
 
 beforeEach(() => {
   vi.useFakeTimers()
@@ -188,5 +188,37 @@ describe("the saver", () => {
     fail?.()
     await vi.advanceTimersByTimeAsync(0)
     expect(write).toHaveBeenLastCalledWith({ text: "two" })
+  })
+})
+
+describe("saving before the page goes away", () => {
+  it("saves again what is typed during the save", async () => {
+    const typed = ["one", "two"]
+    const saved: string[] = []
+    let cell: string | undefined = typed.shift()
+    await saveUntilNothingLeft({
+      async finishEdit() {
+        saved.push(cell ?? "")
+        cell = undefined
+      },
+      async save() {
+        cell = typed.shift()
+      },
+      isEdited: () => cell !== undefined,
+    })
+    expect(saved).toEqual(["one", "two"])
+  })
+
+  it("stops at a save that fails", async () => {
+    const save = vi.fn<() => Promise<void>>(async () => {
+      throw new Error("disk full")
+    })
+    const saving = saveUntilNothingLeft({
+      finishEdit: async () => {},
+      save,
+      isEdited: () => true,
+    })
+    await expect(saving).rejects.toThrow("disk full")
+    expect(save).toHaveBeenCalledOnce()
   })
 })

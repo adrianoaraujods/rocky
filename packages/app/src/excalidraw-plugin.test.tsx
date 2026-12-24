@@ -294,6 +294,13 @@ async function openDrawing() {
   return { user, frame, say, requestId, requestIds }
 }
 
+const close = () =>
+  screen.getByRole("button", { name: "Close Plan.excalidraw" })
+const stillSaving = () =>
+  screen.findByText("Plan.excalidraw is still being saved.", undefined, {
+    timeout: FRAME_FLUSH_TIMEOUT_MS + 1500,
+  })
+
 describe("closing a drawing", () => {
   it("keeps the frame and its tab until the page has saved", async () => {
     const { user, frame, say, requestId } = await openDrawing()
@@ -313,13 +320,6 @@ describe("closing a drawing", () => {
     )
     expect(frame.isConnected).toBe(false)
   })
-
-  const close = () =>
-    screen.getByRole("button", { name: "Close Plan.excalidraw" })
-  const stillSaving = () =>
-    screen.findByText("Plan.excalidraw is still being saved.", undefined, {
-      timeout: FRAME_FLUSH_TIMEOUT_MS + 1500,
-    })
 
   it("keeps a page that is still saving, and closes it once it has saved", async () => {
     const { user, frame, say, requestIds } = await openDrawing()

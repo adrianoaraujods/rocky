@@ -13,7 +13,7 @@ import {
 } from "./file.ts"
 import { announceFlushable, handleFlushMessage } from "./flush-message.ts"
 import { waitForUserToFocus } from "./focus.ts"
-import { createSaver } from "./saver.ts"
+import { createSaver, saveUntilNothingLeft } from "./saver.ts"
 import { fromUniver, toUniver } from "./univer-data.ts"
 import type { Workbook } from "./workbook.ts"
 import "./frame.css"
@@ -132,21 +132,24 @@ async function start(path: string, kind: FileKind, dark: boolean) {
     if (pending !== undefined) read()
     return saver.flush()
   }
-  // The frame is about to go away: what is still being typed in a cell counts,
-  // and so does what is typed while a large workbook is being written.
-  const saveAll = async () => {
+  // The frame is about to go away: what is still being typed in a cell counts.
+  const saveAll = () => {
     const current = univerAPI.getActiveWorkbook()
-    do {
-      await current?.endEditingAsync(true)
-      // A formula just typed has no result yet.
-      if (pending !== undefined) {
-        await univerAPI
-          .getFormula()
-          .onCalculationResultApplied(CALCULATION_TIMEOUT_MS)
-          .catch(() => {})
-      }
-      await save()
-    } while (pending !== undefined || current?.isCellEditing())
+    return saveUntilNothingLeft({
+      async finishEdit() {
+        await current?.endEditingAsync(true)
+        // A formula just typed has no result yet.
+        if (pending !== undefined) {
+          await univerAPI
+            .getFormula()
+            .onCalculationResultApplied(CALCULATION_TIMEOUT_MS)
+            .catch(() => {})
+        }
+      },
+      save,
+      isEdited: () =>
+        pending !== undefined || current?.isCellEditing() === true,
+    })
   }
   window.addEventListener("message", (event) =>
     handleFlushMessage(event, window.parent, saveAll),
