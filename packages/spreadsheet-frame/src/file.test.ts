@@ -50,6 +50,10 @@ describe("editing one cell of a .csv", () => {
       "booleans, errors, dates and signs",
       'id,x\nTRUE,false\n"TRUE",True\n#N/A,"#N/A"\n2024-01-31,10:30\n12%,$5\n=1+1, y\n',
     ],
+    [
+      "dates, times and amounts, also ones that are none",
+      "id,x\n2024-01-31,2024-1-5\n2024-02-30,01/02/2024\n09:05,9:05:07\n24:30,2:1\n12.5%,007%\n-$5.50,$1234\n2024-01-31 10:30,2024-01-31T10:30\n3/4,1-2\n",
+    ],
     ["empty last rows and columns", "id,x,\n1,2,\n,,\n"],
     ["mixed line breaks", "id,x\r\n1,2\n3,4\r\n5,6"],
     ["rows of different lengths", "id\n\na,b,c\n1.50\n2,,\n"],
@@ -75,6 +79,65 @@ describe("editing one cell of a .csv", () => {
       cells[0] = { ...cells[0], 1: { ...cells[0]?.[1], v: 3 } }
     })
     expect(saved).toBe('a;3\n"new; row";\n"b";2.50\n')
+  })
+})
+
+describe("saving what a formatted number in a .csv shows", () => {
+  // The values and formats Univer gives what is typed, or a formula works out.
+  const day = 45_322 // 2024-01-31
+  const second = 1 / 86_400
+  it.each<[string, number, string, string]>([
+    ["an ISO date", day, "yyyy-mm-dd", "2024-01-31"],
+    ["a date typed the American way", day, "m/d/yyyy", "1/31/2024"],
+    ["a date in words", day, "mmm d, yyyy", '"Jan 31, 2024"'],
+    ["a date read back as another one", 45_293, "dd/mm/yyyy", "2024-01-02"],
+    ["a day without its year", day, "m/d", "2024-01-31"],
+    ["a date and time", day + 0.4375, "yyyy-mm-dd hh:mm", "2024-01-31 10:30"],
+    [
+      "seconds the format hides",
+      day + 0.4375 + 5 * second,
+      "yyyy-mm-dd",
+      "2024-01-31 10:30:05",
+    ],
+    ["a time", 0.4375, "hh:mm", "10:30"],
+    ["a time in the afternoon", 0.875, "h:mm AM/PM", "9:00 PM"],
+    ["a lap time", 83.456 * second, "h:mm:ss", "0:01:23.456"],
+    ["a duration of more than a day", 1.5, "[h]:mm", "36:00"],
+    ["a duration the format cuts", 1.5, "hh:mm", "36:00:00"],
+    ["a percentage", 0.12, "0%", "12%"],
+    ["a percentage with decimals", 0.125, "0.00%", "12.50%"],
+    ["a percentage the format rounds", 0.12345, "0.00%", "12.345%"],
+    ["a third", 1 / 3, "0%", "33.3333333333333%"],
+    ["money", -5.5, "$#,##0.00", "-$5.50"],
+    ["thousands of money", 1234, "$#,##0", '"$1,234"'],
+    ["money the format rounds", 5.125, "$#,##0.00", "$5.125"],
+    ["money in another currency", 5, "#,##0€", "5€"],
+    ["money, Excel's way", 9.5, "_($* #,##0.00_);_($* (#,##0.00)", "$9.50"],
+    ["a rounded number", 1.255, "0.0", "1.255"],
+    ["a grouped number", 1234, "#,##0", "1234"],
+    ["a date past the calendar", 1e10, "yyyy-mm-dd", "10000000000"],
+  ])("%s", async (_name, v, numberFormat, expected) => {
+    for (const f of [undefined, "=B1"]) {
+      const saved = await editCsv("id,x\n", (cells) => {
+        cells[0] = {
+          ...cells[0],
+          1: { v, s: { numberFormat }, ...(f && { f }) },
+        }
+      })
+      expect(saved).toBe(`id,${expected}\n`)
+      // Untouched, it comes back as it is.
+      expect(await editCsv(saved as string, () => {})).toBe(saved)
+    }
+  })
+
+  it("follows a format that is taken off or put on", async () => {
+    const saved = await editCsv("2024-01-31,0.5,1.50\n", (cells) => {
+      const row = cells[0] ?? {}
+      if (row[0]) delete row[0].s
+      if (row[1]) row[1].s = { numberFormat: "0%" }
+      if (row[2]) row[2].s = { bold: true, numberFormat: "0.0" }
+    })
+    expect(saved).toBe("45322,50%,1.50\n")
   })
 })
 

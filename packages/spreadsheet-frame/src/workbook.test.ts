@@ -62,6 +62,35 @@ describe("a workbook from CSV rows", () => {
     })
   })
 
+  it("reads ISO dates, times, percentages and amounts as formatted numbers, when they show the same", () => {
+    const [sheet] = workbookFromRows(
+      rowsOf([
+        ["2024-01-31", "09:30", "12.5%", "$5.50", "2024-01-31 12:00", "7%"],
+        ["01/02/2024", "3/4", "24:30", "007%", "2024-02-30", "$1234"],
+      ]),
+    ).sheets
+    expect(sheet?.cells[0]).toEqual({
+      0: { v: 45322, s: { numberFormat: "yyyy-mm-dd" } },
+      1: {
+        v: expect.closeTo(9.5 / 24, 12) as number,
+        s: { numberFormat: "hh:mm" },
+      },
+      2: { v: 0.125, s: { numberFormat: "0.0%" } },
+      3: { v: 5.5, s: { numberFormat: "$#,##0.00" } },
+      4: { v: 45322.5, s: { numberFormat: "yyyy-mm-dd hh:mm" } },
+      5: { v: 0.07, s: { numberFormat: "0%" } },
+    })
+    // Which is the day and which the month, or a text: it is not for Rocky to say.
+    expect(Object.values(sheet?.cells[1] ?? {}).map((cell) => cell.v)).toEqual([
+      "01/02/2024",
+      "3/4",
+      "24:30",
+      "007%",
+      "2024-02-30",
+      "$1234",
+    ])
+  })
+
   it("leaves empty fields out, and measures what is used", () => {
     const [sheet] = workbookFromRows(rowsOf([["a", "", "c"], []])).sheets
     expect(sheet?.cells[0]).toEqual({ 0: { v: "a" }, 2: { v: "c" } })
