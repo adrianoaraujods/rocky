@@ -38,8 +38,6 @@ export function SignIn({ onSignIn, again = false }: SignInProps) {
         // Over the app's dialogs too.
         again && "fixed inset-0 z-60 overflow-auto",
       )}
-      // The app behind it has shortcuts of its own.
-      onKeyDown={again ? (event) => event.stopPropagation() : undefined}
     >
       <form
         aria-labelledby="sign-in-title"

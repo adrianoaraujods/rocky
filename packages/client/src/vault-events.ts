@@ -55,6 +55,8 @@ type Connection = {
   openedAt?: number
 }
 
+const nothing = () => {}
+
 export function vaultEvents({
   url,
   onDelta,
@@ -70,7 +72,7 @@ export function vaultEvents({
   let missed = false
   let retry: ReturnType<typeof setTimeout> | undefined
   let checks: ReturnType<typeof setInterval> | undefined
-  let settle: () => void = () => {}
+  let settle = nothing
   let settling: Promise<void> = Promise.resolve()
 
   function tell(next: boolean) {

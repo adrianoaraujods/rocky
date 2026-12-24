@@ -1480,6 +1480,8 @@ export function App({
     function onKeyDown(event: KeyboardEvent) {
       if (vaultOpeningRef.current) return
       if (!(event.ctrlKey || event.metaKey)) return
+      // Behind the sign-in screen, the app is out of use.
+      if (windowBody.current?.closest("[inert]")) return
       // A shell in a terminal owns Ctrl+P, Ctrl+B and the rest; only the
       // Shift combinations (which shells don't use) reach the app.
       if (
@@ -1502,7 +1504,7 @@ export function App({
     }
     window.addEventListener("keydown", onKeyDown)
     return () => window.removeEventListener("keydown", onKeyDown)
-  }, [registry.keybindings])
+  }, [registry.keybindings, windowBody])
 
   /** The save slot of `panelId`, made on first use. */
   function saveSlot(panelId: string): { current: OpenEditor | undefined } {

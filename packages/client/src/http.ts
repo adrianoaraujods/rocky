@@ -176,15 +176,15 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
   /** The answer to `method`; fails as `Unreachable` when none comes. */
   async function post(method: string, body: unknown): Promise<Response> {
     if (disposed) throw new ClientError("Unknown", "The client was disposed")
-    const call = new AbortController()
-    underWay = call
+    const ending = new AbortController()
+    underWay = ending
     try {
       const response = await fetch(`${api}/vault/${method}`, {
         method: "POST",
         credentials: "same-origin",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(body),
-        signal: call.signal,
+        signal: ending.signal,
       })
       // From a proxy in front of a server that is not there.
       if ([502, 503, 504].includes(response.status))

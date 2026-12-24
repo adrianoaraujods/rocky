@@ -188,14 +188,12 @@ it("a call that a lost network left hanging does not hold up the next", async ()
     new Promise((_resolve, reject) => {
       signal.addEventListener("abort", () => reject(signal.reason))
     })
-  const written = expect(
-    client.writeNote("A.typ", "text"),
-  ).rejects.toMatchObject({ code: "Unreachable" })
+  const written = client.writeNote("A.typ", "text").catch((cause) => cause)
   await vi.advanceTimersByTimeAsync(0)
   answer = async () => Response.json("= A")
   window.dispatchEvent(new Event("online"))
 
-  await written
+  expect(await written).toMatchObject({ code: "Unreachable" })
   await expect(client.readNote("A.typ")).resolves.toBe("= A")
 })
 
@@ -238,7 +236,7 @@ it("closes once nobody watches, and stays closed", async () => {
 
 it("a vault is open once its changes are followed", async () => {
   watch()
-  const done = vi.fn()
+  const done = vi.fn<() => void>()
   void client.openVault({ kind: "server", name: "Notes" }).then(done)
   await vi.advanceTimersByTimeAsync(100)
   expect(done).not.toHaveBeenCalled()

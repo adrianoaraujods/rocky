@@ -2,7 +2,10 @@
 
 `rocky-server` serves one vault and the web app from the same process. It uses
 Rocky's fallback trash (`.rocky/trash/` in the vault) and sends external file
-changes to signed-in browsers over WebSocket.
+changes to signed-in browsers over WebSocket. A browser that loses the server
+connects again by itself, reads what it missed and saves the edits made
+meanwhile. Sessions are kept in memory, so after a restart it asks for the
+password first; the open tabs stay.
 
 ## Run
 

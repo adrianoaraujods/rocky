@@ -143,6 +143,31 @@ test("a server that starts again gets the edits made meanwhile, and shows its ow
   ).toBeVisible()
 })
 
+test("one can sign in again whatever was open", async ({ page, server }) => {
+  server.write("Home.md", "one\n\ntwo\n")
+  await server.start()
+  await openHome(page, server)
+  await page.getByRole("button", { name: "Workspace settings" }).click()
+  await expect(
+    page.getByRole("dialog", { name: "Workspace settings" }),
+  ).toBeVisible()
+
+  await server.stop()
+  await server.start()
+  await expect(
+    page.getByRole("heading", { name: "Sign in again" }),
+  ).toBeVisible({ timeout: 40_000 })
+  // By hand: nothing may take the keyboard away from the field.
+  await page.getByLabel("Password").click()
+  await page.keyboard.type(password)
+  await page.keyboard.press("Enter")
+
+  await expect(page.getByLabel("Password")).toHaveCount(0)
+  await expect(
+    page.getByRole("dialog", { name: "Workspace settings" }),
+  ).toBeVisible()
+})
+
 test("what another device saved while this one was offline is not undone", async ({
   page,
   context,

@@ -2149,23 +2149,23 @@ describe("leaving the page", () => {
   })
 })
 
+const LINES = "one\n\ntwo\n\nthree\n"
+
+async function openHomeOnServer(files: Record<string, string>) {
+  const vault = memoryVault(files)
+  const user = await start(vault)
+  await vault.connection(true)
+  await openFromTree(user, "Home")
+  const view = await editorWith("two")
+  return { vault, user, view }
+}
+
+const failedSave = () => screen.findByText(/Could not save/)
+
 describe("a server that was away", () => {
-  const LINES = "one\n\ntwo\n\nthree\n"
-
-  async function openHome(files: Record<string, string>) {
-    const vault = memoryVault(files)
-    const user = await start(vault)
-    await vault.connection(true)
-    await openFromTree(user, "Home")
-    const view = await editorWith("two")
-    return { vault, user, view }
-  }
-
-  const failed = () => screen.findByText(/Could not save/)
-
   describe.each(["Home.typ", "Home.md"])("with %s open", (path) => {
     it("shows what changed meanwhile, and no edit undoes it", async () => {
-      const { vault, view } = await openHome({ [path]: LINES })
+      const { vault, view } = await openHomeOnServer({ [path]: LINES })
       await vault.connection(false)
       vault.files[path] = "ONE\n\ntwo\n\nthree\n"
       await vault.connection(true)
@@ -2178,10 +2178,10 @@ describe("a server that was away", () => {
     })
 
     it("gets the edits made meanwhile, merged into what changed there", async () => {
-      const { vault, view } = await openHome({ [path]: LINES })
+      const { vault, view } = await openHomeOnServer({ [path]: LINES })
       await vault.connection(false)
       typeAtEnd(view, "four")
-      expect((await failed()).textContent).toContain("unreachable")
+      expect((await failedSave()).textContent).toContain("unreachable")
       vault.files[path] = "ONE\n\ntwo\n\nthree\n"
 
       await vault.connection(true)
@@ -2195,14 +2195,14 @@ describe("a server that was away", () => {
     })
 
     it("does not get twice what a save without an answer did write", async () => {
-      const { vault, view } = await openHome({ [path]: LINES })
+      const { vault, view } = await openHomeOnServer({ [path]: LINES })
       const call = path.endsWith(".md") ? "writeFile" : "writeNote"
       vault.before[call] = () => {
         vault.files[path] = `${LINES}four five`
         throw new ClientError("Unreachable", "no answer")
       }
       typeAtEnd(view, "four five")
-      await failed()
+      await failedSave()
       vault.before[call] = undefined
       await vault.connection(false)
       typeAtEnd(view, " six")
@@ -2215,7 +2215,7 @@ describe("a server that was away", () => {
     })
 
     it("closes a note that went meanwhile, unless it has edits", async () => {
-      const { vault, user } = await openHome({
+      const { vault, user } = await openHomeOnServer({
         [path]: LINES,
         "Other.md": "Other two\n",
       })
@@ -2232,14 +2232,14 @@ describe("a server that was away", () => {
       typeAtEnd(other, "kept")
       delete vault.files["Other.md"]
       await vault.connection(true)
-      await failed()
+      await failedSave()
       expect(other.state.doc.toString()).toContain("kept")
       expect(screen.getByRole("tab", { name: /^Other/ })).toBeTruthy()
     })
   })
 
   it("has its tree and a note behind another tab read again", async () => {
-    const { vault, user } = await openHome({
+    const { vault, user } = await openHomeOnServer({
       "Home.typ": LINES,
       "Other.typ": "Other\n",
     })
@@ -2256,7 +2256,7 @@ describe("a server that was away", () => {
   })
 
   it("is told of only once it lasts", async () => {
-    const { vault } = await openHome({ "Home.typ": LINES })
+    const { vault } = await openHomeOnServer({ "Home.typ": LINES })
     const sign = { name: /^The server is unreachable/ }
     expect(screen.queryByRole("status", sign)).toBeNull()
     await vault.connection(false)
@@ -2269,10 +2269,26 @@ describe("a server that was away", () => {
   })
 
   it("is not listened to once its vault is closed", async () => {
-    const { vault, user } = await openHome({ "Home.typ": LINES })
+    const { vault, user } = await openHomeOnServer({ "Home.typ": LINES })
     expect(vault.watched()).toBe(true)
     await user.click(tree().getByRole("button", { name: "Switch vault" }))
     await screen.findByRole("button", { name: "Open folder…" })
     expect(vault.watched()).toBe(false)
   })
+})
+
+it("takes no shortcuts while it is out of use, behind the sign-in screen", async () => {
+  const vault = memoryVault({ "Home.typ": "= Home\n" })
+  render(
+    <div inert>
+      <App
+        client={vault.client}
+        engine={engine}
+        pickVault={async () => undefined}
+      />
+    </div>,
+  )
+  fireEvent.keyDown(window, { key: "p", ctrlKey: true })
+  await act(async () => {})
+  expect(screen.queryByRole("dialog")).toBeNull()
 })
