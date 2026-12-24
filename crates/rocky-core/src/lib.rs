@@ -36,6 +36,7 @@ mod index;
 mod layout;
 mod links;
 mod markdown;
+mod markdown_blocks;
 mod memory;
 mod name;
 mod path;

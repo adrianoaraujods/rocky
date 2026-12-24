@@ -14,7 +14,7 @@ use crate::links::{
     Link, LinkSyntax, Resolution, ResolvedLink, Target, extract_links, has_url_scheme,
     join_relative, relative_target,
 };
-use crate::markdown::{extract_markdown_links, match_markdown_heading, percent_encode};
+use crate::markdown::{address, extract_markdown_links, match_markdown_heading, percent_encode};
 use crate::search::{SearchResult, search_note, search_pages};
 use crate::search_text::{SearchText, hash_key};
 use crate::settings::{LinkTargetStyle, MarkdownLinks, settings_path};
@@ -1933,6 +1933,11 @@ impl<S> Vault<S> {
                 LinkSyntax::Typst | LinkSyntax::TypstPath => escape_target(&rewrite.new_target),
                 LinkSyntax::Markdown => percent_encode(&rewrite.new_target),
                 LinkSyntax::Wikilink => rewrite.new_target.clone(),
+                LinkSyntax::Html => {
+                    let quote = written[..rewrite.range.start].chars().next_back();
+                    let quote = quote.filter(|quote| matches!(quote, '"' | '\''));
+                    address(&rewrite.new_target, &written[rewrite.range.clone()], quote)
+                }
                 LinkSyntax::Property(quote) => quote.escape(&rewrite.new_target),
                 LinkSyntax::Parent(quote) => {
                     let target = &rewrite.new_target;
@@ -2373,6 +2378,8 @@ impl<S> Vault<S> {
     /// `Paper.typ`); a wikilink leaves out `.md` and keeps any other.
     fn link_target_as(&self, from: &VaultPath, path: &VaultPath, syntax: LinkSyntax) -> String {
         let target = match self.settings.link_target {
+            // A page finds a file by its path alone.
+            _ if syntax == LinkSyntax::Html => relative_target(from, path),
             LinkTargetStyle::Shortest => self.shortest_target(path, syntax),
             LinkTargetStyle::VaultRoot => format!("/{}", path),
             LinkTargetStyle::Relative => relative_target(from, path),
@@ -2382,6 +2389,7 @@ impl<S> Vault<S> {
             LinkSyntax::Typst
             | LinkSyntax::TypstPath
             | LinkSyntax::Markdown
+            | LinkSyntax::Html
             | LinkSyntax::Parent(_) => target,
         }
     }
@@ -2425,7 +2433,7 @@ impl<S> Vault<S> {
     fn target_from(&self, path: &VaultPath, start: usize, syntax: LinkSyntax) -> Option<String> {
         let keeps_extension = match syntax {
             LinkSyntax::Typst | LinkSyntax::TypstPath | LinkSyntax::Parent(_) => false,
-            LinkSyntax::Markdown => true,
+            LinkSyntax::Markdown | LinkSyntax::Html => true,
             LinkSyntax::Wikilink | LinkSyntax::Property(_) => !self.is_markdown(path),
         };
         let segments: Vec<&str> = path.segments().collect();
