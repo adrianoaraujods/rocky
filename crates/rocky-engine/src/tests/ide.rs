@@ -376,3 +376,23 @@ fn jump_maps_repaired_positions_to_raw() {
         other => panic!("jump did not map to a raw file position: {other:?}"),
     }
 }
+
+/// A compile names the files it read, also when the memo cache answers it.
+#[test]
+fn a_compile_names_the_files_it_read() {
+    let mut state = harness::state();
+    let id = harness::page(&mut state, "read_files");
+    let file = state.create_file_id("data/a.txt");
+    state.insert_file(&file, b"one".to_vec());
+    let source = "#read(\"/data/\" + \"a.txt\")\n";
+
+    for _ in 0..2 {
+        let _ = state.world.take_read_files();
+        let _ = harness::compile_svg(&mut state, &id, source);
+        let files = state.world.take_read_files();
+        assert!(
+            files.iter().any(|file| file.ends_with("data/a.txt")),
+            "{files:?}"
+        );
+    }
+}

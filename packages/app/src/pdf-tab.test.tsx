@@ -58,6 +58,31 @@ function open(pageCount = 3) {
 }
 
 describe("PdfTab", () => {
+  it("shows the document again when its file changed, on the same page if it is still there", async () => {
+    const user = userEvent.setup()
+    const { readFile, load, destroy, rerender } = open(3)
+    await screen.findByText("Text of page 1")
+    await user.click(screen.getByRole("button", { name: "Next page" }))
+    await user.click(screen.getByRole("button", { name: "Next page" }))
+    await screen.findByText("Text of page 3")
+
+    const loading: ((document: PdfDocument) => void)[] = []
+    load.mockReturnValue(new Promise((resolve) => loading.push(resolve)))
+    const props = { file, readFile, load }
+    rerender(<PdfTab {...props} revision={1} />)
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(2))
+    // The old one shows until the new one is there.
+    expect(screen.getByText("Text of page 3")).toBeTruthy()
+    expect(destroy).not.toHaveBeenCalled()
+
+    const shorter = fakeDocument(2)
+    await act(async () => loading[0]?.(shorter.document))
+    expect(await screen.findByText("Text of page 2")).toBeTruthy()
+    expect(screen.getByText("of 2")).toBeTruthy()
+    expect(shorter.drawn.map(({ page }) => page)).toEqual([2])
+    expect(destroy).toHaveBeenCalledTimes(1)
+  })
+
   it("reads the file, opens it and shows the first page and its page count", async () => {
     const { readFile, load, bytes, drawn } = open()
 

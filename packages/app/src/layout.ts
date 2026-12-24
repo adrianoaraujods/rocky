@@ -21,6 +21,11 @@ export { folderNote, noteNameOf } from "./paths.ts"
 
 /** The tab showing the sample note, replaced by the first note opened. */
 export const SAMPLE_TAB_ID = "sample"
+/**
+ * Where the engine has the sample note: in a folder no note of a vault is in,
+ * as it stays there while a vault opens.
+ */
+export const SAMPLE_PATH = ".rocky/Welcome.typ"
 
 /** The title of the sample tab the layout starts with. */
 export const SAMPLE_TAB_TITLE = "Welcome to Rocky"
