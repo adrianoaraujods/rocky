@@ -203,12 +203,12 @@ export function MarkdownTab({
     const follow =
       (isShown: (path: string) => boolean) =>
       ({ added, changed, removed }: VaultDelta) => {
-        const isStale =
-          added.length > 0 ||
-          removed.length > 0 ||
-          changed.some((path) => path !== file.path && isShown(path))
-        if (!isStale) return
-        setDrawingRevision((current) => current + 1)
+        const others = changed.filter((path) => path !== file.path)
+        // A path may now lead to another file, or to one at last.
+        const moved = added.length > 0 || removed.length > 0
+        if (moved || others.some((path) => filesShown.has(path)))
+          setDrawingRevision((current) => current + 1)
+        if (!moved && !others.some(isShown)) return
         const editor = view.current
         if (!editor || sourceRef.current) return
         editor.dispatch({

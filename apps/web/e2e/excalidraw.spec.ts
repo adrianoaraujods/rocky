@@ -307,6 +307,46 @@ test("a drawing Obsidian keeps in a note is shown, there and where it is embedde
   expect(violations).toEqual([])
 })
 
+test("a drawing in a note shows a picture of the vault again as it changes", async ({
+  page,
+}) => {
+  const picture = (color: string) =>
+    `<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="${color}"/></svg>`
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    ".rocky/settings.json": JSON.stringify({
+      enabledPlugins: ["image", "markdown", "excalidraw"],
+    }),
+    "Sketch.md": DRAWING_NOTE.replace("$$x^2$$", "[[picture.svg]]"),
+    "picture.svg": picture("#ff0000"),
+  })
+  await openBrowserVault(page)
+  await sidebar(page)
+    .getByRole("button", { name: "Sketch", exact: true })
+    .click()
+
+  const canvas = frameOf(page).locator("canvas.static")
+  /** How many of the drawing's pixels are plain red, and plain blue. */
+  const pixels = () =>
+    canvas.evaluate((element) => {
+      const { width, height } = element as HTMLCanvasElement
+      const { data } = (element as HTMLCanvasElement)
+        .getContext("2d")!
+        .getImageData(0, 0, width, height)
+      const found = { red: false, blue: false }
+      for (let at = 0; at < data.length; at += 4) {
+        if (data[at + 1]! > 9) continue
+        if (data[at]! > 245 && data[at + 2]! < 9) found.red = true
+        if (data[at]! < 9 && data[at + 2]! > 245) found.blue = true
+      }
+      return found
+    })
+  await expect.poll(pixels).toEqual({ red: true, blue: false })
+
+  await seedBrowserVault(page, { "picture.svg": picture("#0000ff") })
+  await expect.poll(pixels).toEqual({ red: false, blue: true })
+})
+
 test("with the plugin off, a drawing in a note is its text, and a link where it is embedded", async ({
   page,
 }) => {
