@@ -234,6 +234,33 @@ test("closing or leaving a spreadsheet right after an edit keeps the edit", asyn
   expect(await readBrowserVault(page, "Other.csv")).toBe("42\n")
 })
 
+test("a spreadsheet opened anew, because its file changed, still saves as it closes", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    ".rocky/settings.json": ON,
+    "Data.csv": "a;1.50\n",
+  })
+  await openBrowserVault(page)
+  await file(page, "Data.csv").click()
+  await cellAt(page, 0, 0)
+  const opened = await page.locator("iframe").elementHandle()
+  await seedBrowserVault(page, { "Data.csv": "b;2.50\nc;3.50\n" })
+  // The watcher takes a few seconds to look at the vault again.
+  await expect
+    .poll(() => opened?.evaluate((element) => element.isConnected), {
+      timeout: 30_000,
+    })
+    .toBe(false)
+
+  await pressCell(page, 0, 0)
+  await page.keyboard.type("last")
+  await page.getByRole("button", { name: "Close Data.csv" }).click()
+  await expect(page.getByRole("tab", { name: "Data.csv" })).toHaveCount(0)
+  expect(await readBrowserVault(page, "Data.csv")).toBe("last;2.50\nc;3.50\n")
+})
+
 test("a spreadsheet that cannot be saved stays open and says so", async ({
   page,
 }) => {
