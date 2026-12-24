@@ -10,7 +10,14 @@ import remarkParse from "remark-parse"
 import { type Processor, unified } from "unified"
 
 import { frontmatterLength } from "./frontmatter.ts"
-import { FORMATTING, formattingOf } from "./markdown-html.ts"
+import { lineComments } from "./markdown-comments.ts"
+import {
+  addressesIn,
+  FORMATTING,
+  formattingOf,
+  isFormatting,
+  withWholeTags,
+} from "./markdown-html.ts"
 import { longHighlights, placeInHighlight } from "./markdown-highlights.ts"
 import { obsidianMaths, readingMathsOf } from "./markdown-maths.ts"
 
@@ -25,7 +32,7 @@ const processor = unified()
   .use(remarkGfm)
   .use(remarkMath, { singleDollarTextMath: false })
   .use(remarkObsidianMd)
-  .use(useSyntax, obsidianMaths, longHighlights)
+  .use(useSyntax, obsidianMaths, longHighlights, lineComments)
   .freeze()
 
 function parse(text: string) {
@@ -45,7 +52,9 @@ type TableRow = Table["children"][number]
 /** Parses one table's source, for a cell edited since the note's last parse. */
 export function parseTableRow(source: string): TableRow | undefined {
   const [table] = parse(source).children
-  return table?.type === "table" ? table.children[0] : undefined
+  if (table?.type !== "table") return undefined
+  linkCells(source, 0, table, htmlReader(source, []))
+  return table.children[0]
 }
 
 /** The definitions of a note, for the links in its tables. */
@@ -87,35 +96,6 @@ function resolveReferences(constructs: Construct[]): Construct[] {
       node: { type: "link", url, children: node.children },
     }
   })
-}
-
-/**
- * A `%%…%%` that starts a line can span blocks, which the parse leaves as they
- * are: it becomes one comment, without the constructs inside it.
- */
-function withBlockComments(text: string, constructs: Construct[]): Construct[] {
-  const comments: Construct[] = []
-  let end = 0
-  for (const { type, from } of constructs) {
-    if (type !== "paragraph" || from < end || !text.startsWith("%%", from))
-      continue
-    if (from > 0 && text[from - 1] !== "\n") continue
-    const close = text.indexOf("%%", from + 2)
-    end = close < 0 ? text.length : close + 2
-    comments.push({
-      type: "obsidianComment",
-      from,
-      to: end,
-      node: { type: "text", value: text.slice(from, end) },
-    })
-  }
-  if (comments.length === 0) return constructs
-  return [
-    ...constructs.filter(
-      ({ from }) => !comments.some((c) => from >= c.from && from < c.to),
-    ),
-    ...comments,
-  ]
 }
 
 export type Footnote = {
@@ -236,6 +216,8 @@ function numberFootnotes(text: string, constructs: readonly Construct[]) {
 const TAG_START = /(\]\(\s*<|^ {0,3}\[[^\]\n]+\]:[ \t]*<)|<(?=[a-z/!?])/gim
 /** In place of the `<` of a tag, so that what is in the HTML is parsed. */
 const NOT_A_TAG = "\uE000"
+/** In place of a comment before some text: a character of a word. */
+const HIDDEN = "\uE001"
 
 /** A comment that starts with a definition, which cannot be right under text. */
 const DEFINITION_FIRST = /^<!--(?=[ \t]*\r?\n {0,3}\[[^\]]+\]:)/
@@ -277,20 +259,26 @@ function plainLink(node: Construct["node"]): Construct["node"] | null {
   }
 }
 
-/** A part of a note without the indentation its list gives its lines. */
-function withoutIndent(text: string, from: number, to: number) {
-  const indent = from - (text.lastIndexOf("\n", from - 1) + 1)
+/** A part of a note without what its quote and list give each of its lines. */
+function withoutPrefixes(text: string, from: number, to: number) {
+  const lead = text.slice(text.lastIndexOf("\n", from - 1) + 1, from)
+  const inner = lead.slice(lead.lastIndexOf(">") + 1)
+  const quotes = lead.split(">").length - 1
+  // A space after a quote mark is part of it.
+  const indent = Math.max(inner.length - (quotes ? 1 : 0), 0)
   const cuts: { at: number; removed: number }[] = []
   let removed = 0
   const source = text
     .slice(from, to)
     .replace(
-      new RegExp(`(\\n)([ \\t]{1,${Math.max(indent, 1)}})`, "g"),
-      (all, _lineBreak, blank: string, index: number) => {
-        if (indent === 0) return all
+      new RegExp(
+        `\\n((?:[ \\t]*>[ \\t]?){0,${quotes}}[ \\t]{0,${indent}})`,
+        "g",
+      ),
+      (_all, prefix: string, index: number) => {
         cuts.push({
           at: index + 1 - removed,
-          removed: (removed += blank.length),
+          removed: (removed += prefix.length),
         })
         return "\n"
       },
@@ -303,11 +291,26 @@ function withoutIndent(text: string, from: number, to: number) {
   }
 }
 
+/** What an address in HTML is not looked for in. */
+const HOLDS_NO_TAGS = new Set([
+  "code",
+  "inlineCode",
+  "math",
+  "inlineMath",
+  "obsidianComment",
+  "wikiLink",
+  "embed",
+])
+
+/** A link in some HTML, with its place in the note. */
+type HtmlLink = { from: number; to: number; node: Construct["node"] }
+type HtmlReader = (html: { from: number; to: number }) => HtmlLink[]
+
 /**
- * The links in a note's HTML, comments too, which the parser takes as it is.
- * The vault core counts them, and a rename rewrites them (ADR-0035).
+ * Reads the links in a note's HTML, comments too, which the parser takes as it
+ * is. The vault core counts them, and a rename rewrites them (ADR-0035).
  */
-function linksInHtml(text: string, constructs: Construct[]): Construct[] {
+function htmlReader(text: string, constructs: Construct[]): HtmlReader {
   const definitions = constructs.flatMap((construct) =>
     construct.node.type === "definition"
       ? {
@@ -316,25 +319,28 @@ function linksInHtml(text: string, constructs: Construct[]): Construct[] {
         }
       : [],
   )
-  return constructs.flatMap(({ type, from, to }) => {
-    if (type !== "html") return []
+  return ({ from, to }) => {
     const html = text.slice(from, to)
-    if (!html.includes("[")) return []
+    if (!/\[|(?:href|src)\s*=/i.test(html)) return []
     const words = folded(html)
     const named = definitions.filter(({ name }) => words.includes(name))
-    if (!/\[\[|\]\(|\]:/.test(html) && named.length === 0) return []
-    const { source, place } = withoutIndent(text, from, to)
-    const parsed = [
-      source
-        .replace(DEFINITION_FIRST, "    ")
-        .replace(TAG_START, (all, link?: string) => (link ? all : NOT_A_TAG)),
-      ...named.map((definition) => definition.source),
-    ].join("\n\n")
-    const inside = withBlockComments(parsed, readConstructs(parsed, 0, true))
+    if (!/\[\[|\]\(|\]:|(?:href|src)\s*=/i.test(html) && named.length === 0)
+      return []
+    const { source, place } = withoutPrefixes(text, from, to)
     // The first definition wins, and the note's own goes before the HTML's.
-    const own = inside.filter(({ from: at }) => at > source.length)
-    return resolveReferences([...own, ...inside]).flatMap((construct) => {
-      if (construct.to > source.length) return []
+    const own = named.map((one) => `${one.source}\n\n`).join("")
+    const parsed =
+      own +
+      withWholeTags(source)
+        .replace(DEFINITION_FIRST, "    ")
+        .replace(TAG_START, (all, link?: string) => (link ? all : NOT_A_TAG))
+    const inside = readBlocks(parsed, 0, true).constructs.map((one) => ({
+      ...one,
+      from: one.from - own.length,
+      to: one.to - own.length,
+    }))
+    const links = resolveReferences(inside).flatMap((construct) => {
+      if (construct.from < 0) return []
       // Not an address on its own, as in `href="https://…"`.
       if (!/^!?\[/.test(source.slice(construct.from, construct.to))) return []
       const lineStart = source.lastIndexOf("\n", construct.from - 1) + 1
@@ -344,17 +350,82 @@ function linksInHtml(text: string, constructs: Construct[]): Construct[] {
         DEFINITION.test(line)
       )
         return []
-      const link = plainLink(construct.node)
-      if (!link) return []
-      restoreTags(link)
-      return {
-        type: link.type,
-        from: place(construct.from),
-        to: place(construct.to),
-        node: link,
-      }
+      const node = plainLink(construct.node)
+      if (!node) return []
+      restoreTags(node)
+      // It counts from the start of what was parsed.
+      delete node.position
+      return { from: construct.from, to: construct.to, node }
     })
+    const addresses = addressesIn(source).filter(
+      (address) =>
+        !inside.some(
+          (one) =>
+            HOLDS_NO_TAGS.has(one.type) &&
+            one.from <= address.from &&
+            one.to >= address.to,
+        ),
+    )
+    return [
+      ...links,
+      ...addresses.map(({ from: start, to: end, url }) => ({
+        from: start,
+        to: end,
+        node: {
+          type: "link" as const,
+          url,
+          children: [
+            { type: "text" as const, value: source.slice(start, end) },
+          ],
+        },
+      })),
+    ]
+      .map((link) => ({ ...link, from: place(link.from), to: place(link.to) }))
+      .toSorted((a, b) => a.from - b.from)
+  }
+}
+
+/** The links in the HTML of a note's text. */
+function linksInHtml(constructs: Construct[], read: HtmlReader): Construct[] {
+  return constructs
+    .filter(({ type }) => type === "html")
+    .flatMap(read)
+    .map((link) => ({ type: link.node.type, ...link }))
+}
+
+/**
+ * Puts the links in the HTML of a table's cells between the rest of its source,
+ * as a table draws what it is given. A tag that formats text is not shown.
+ */
+function linkCells(
+  text: string,
+  offset: number,
+  node: Construct["node"],
+  read: HtmlReader,
+) {
+  if (!("children" in node) || !node.children) return
+  const children: Construct["node"][] = node.children
+  const linked = children.flatMap((child) => {
+    linkCells(text, offset, child, read)
+    if (child.type !== "html" || !child.position || isFormatting(child.value))
+      return child
+    let at = (child.position.start.offset ?? 0) + offset
+    const end = (child.position.end.offset ?? 0) + offset
+    const parts: Construct["node"][] = []
+    const source = (to: number) => {
+      if (to > at) parts.push({ type: "html", value: text.slice(at, to) })
+    }
+    for (const { from, to, node: link } of read({ from: at, to: end })) {
+      if (from < at) continue
+      source(from)
+      parts.push(link)
+      at = to
+    }
+    if (parts.length === 0) return child
+    source(end)
+    return parts
   })
+  children.splice(0, children.length, ...linked)
 }
 
 /** What has blocks in it, whose HTML is not part of a text. */
@@ -410,6 +481,52 @@ function readConstructs(
 }
 
 /**
+ * The constructs of `text`, and `text` without its comments of several lines. A
+ * `%%…%%` that starts a line can go over blocks of any kind, which the parser
+ * would read, so they are blanked out for it. The text after one is a paragraph.
+ */
+function readBlocks(text: string, offset: number, inTables = false) {
+  const comments: Construct[] = []
+  for (let source = text; ; ) {
+    const constructs = readConstructs(source, offset, inTables)
+    let end = 0
+    let next = ""
+    for (const { node, from: start } of constructs) {
+      if (node.type !== "paragraph" && node.type !== "heading") continue
+      // The definitions right above a heading count as part of it.
+      const first = node.children[0]?.position?.start.offset
+      const from = first === undefined ? start : first + offset
+      if (from < end || !source.startsWith("%%", from)) continue
+      if (from > 0 && source[from - 1] !== "\n") continue
+      const close = source.indexOf("%%", from + 2)
+      const lineEnd = source.indexOf("\n", from)
+      if (close >= 0 && (lineEnd < 0 || close < lineEnd)) continue
+      const to = close < 0 ? source.length : close + 2
+      const alone = /^[ \t\r]*(?:\n|$)/.test(source.slice(to))
+      next += source.slice(end, from) + (alone ? " " : HIDDEN).repeat(to - from)
+      end = to
+      const value = source.slice(from, to)
+      comments.push({
+        type: "obsidianComment",
+        from,
+        to,
+        node: { type: "text", value },
+      })
+      // What it starts may go on after it, such as a fence left open, and what
+      // is after it reads as something else then.
+      if (
+        constructs.some(
+          (one) => one.from < to && one.from >= from && one.to > to,
+        )
+      )
+        break
+    }
+    if (end === 0) return { constructs: [...constructs, ...comments], source }
+    source = next + source.slice(end)
+  }
+}
+
+/**
  * Every construct of a note, in the order they start. `codemirror-obsidian-md`
  * 0.3.0 has the same pipeline, but drops tables, code, maths and footnotes.
  */
@@ -417,12 +534,17 @@ function parseConstructs(text: string): Construct[] {
   let constructs: Construct[]
   try {
     // Frontmatter would read as a rule and a heading.
-    constructs = readConstructs(text, frontmatterLength(text))
-    constructs.push(...linksInHtml(text, constructs))
+    const offset = frontmatterLength(text)
+    const read = readBlocks(text, offset)
+    constructs = read.constructs
+    const inHtml = htmlReader(read.source, constructs)
+    for (const { node } of constructs)
+      if (node.type === "table") linkCells(text, offset, node, inHtml)
+    constructs.push(...linksInHtml(constructs, inHtml))
   } catch {
     return []
   }
-  const all = resolveReferences(withBlockComments(text, constructs))
+  const all = resolveReferences(constructs)
   numberFootnotes(text, all)
   return all
 }

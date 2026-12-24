@@ -64,6 +64,32 @@ test("a rename follows links in properties and footnotes, and says which it coul
   )
 })
 
+test("the address of a tag in HTML opens its note and follows a rename", async ({
+  page,
+}) => {
+  const text =
+    '<div>\n```\n</div>\n\n<a href="Rome.md">there</a> <a href="https://x.example/Rome.md">web</a>\n\n| a |\n|---|\n| <!-- [[Rome]] --> |\n'
+  await open(page, { "Rome.md": "# Rome\n", "Trip.md": text })
+  const tree = sidebar(page)
+
+  await tree.getByRole("button", { name: "Trip", exact: true }).click()
+  const note = page.getByRole("tabpanel")
+  await expect(note.locator("td a")).toHaveText("Rome")
+  const address = note.getByRole("link", { name: "./Rome.md", exact: true })
+  await expect(address).toHaveAttribute("data-link-state", "resolved")
+
+  await rename(page, "Rome", "Roma")
+  await expect
+    .poll(() => readBrowserVault(page, "Trip.md"))
+    .toBe(
+      text.replace('"Rome.md"', '"Roma.md"').replace("[[Rome]]", "[[Roma]]"),
+    )
+  await note.getByRole("link", { name: "./Roma.md", exact: true }).click()
+  await expect(
+    page.getByRole("tab", { name: "Roma.md", exact: true, selected: true }),
+  ).toBeVisible()
+})
+
 test("a carriage return alone breaks a line, is found by a heading link, and stays on disk", async ({
   page,
 }) => {
