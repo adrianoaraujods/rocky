@@ -9,7 +9,7 @@ import {
 } from "./csv.ts"
 
 const texts = (input: string) =>
-  parseCsv(input).rows.map((row) => row.map(readField))
+  parseCsv(input).rows.map((row) => row.fields.map(readField))
 
 describe("parseCsv", () => {
   it("reads rows of fields", () => {
@@ -35,7 +35,7 @@ describe("parseCsv", () => {
   })
 
   it("closes a quote the file leaves open", () => {
-    expect(parseCsv('a,"b\nc').rows).toEqual([["a", '"b\nc"']])
+    expect(parseCsv('a,"b\nc').rows).toEqual([{ fields: ["a", '"b\nc"'] }])
   })
 
   it("keeps empty fields and a last row without a line break", () => {
@@ -56,10 +56,21 @@ describe("parseCsv", () => {
       ["1,5", "2", "3"],
     ])
     expect(parseCsv("1,5;2,5\n3,1;4,2\n").format.separator).toBe(";")
+    expect(parseCsv("Doe, Jo;1\nRoe, Al;2\n").format.separator).toBe(";")
     expect(parseCsv("a\tb\n1,5\t2\n").format.separator).toBe("\t")
-    expect(parseCsv("a,b;c,d\n").format.separator).toBe(",")
-    expect(parseCsv('"a;b",c\n"d;e",f\n').format.separator).toBe(",")
-    expect(parseCsv("just one column\n").format.separator).toBe(",")
+  })
+
+  it.each([
+    "a,b;c,d\n",
+    "id,a;b;c\n1,x\n",
+    "1,a;b\n2,c;d\n",
+    '"a;b",c\n"d;e",f\n',
+    '"1","Doe; Jo"\n"2","Roe; Al"\n',
+    'x,"say ""a;b"""\ny,"c;d"\n',
+    "just one column\n",
+    "1,2\n3,4\n",
+  ])("takes the comma for the separator of %j", (text) => {
+    expect(parseCsv(text).format.separator).toBe(",")
   })
 
   it("tells the line breaks, the final one and uneven rows", () => {
@@ -89,6 +100,7 @@ describe("serializeCsv", () => {
       "a;b\r\n1,5;\r\n",
       'a\tb\n"q"\t""',
       "title\n\na,b\n1\n",
+      "a\r\nb\nc\r\nd",
       "\n",
       "",
     ]) {

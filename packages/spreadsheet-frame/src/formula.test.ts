@@ -21,6 +21,9 @@ describe("a formula filled into another cell", () => {
     expect(moveFormula("='It''s A1'!B2+SUM(Q1:Q4!A1)", 1, 0)).toBe(
       "='It''s A1'!B3+SUM(Q1:Q4!A2)",
     )
+    expect(moveFormula("=SUM(Q1!A1:Q1!B2)+SUM('Q 1'!A1:'Q 1'!B2)", 1, 0)).toBe(
+      "=SUM(Q1!A2:Q1!B3)+SUM('Q 1'!A2:'Q 1'!B3)",
+    )
   })
 
   it("leaves text, functions, numbers, names and table columns alone", () => {

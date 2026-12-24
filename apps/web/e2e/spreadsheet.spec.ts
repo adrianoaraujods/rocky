@@ -47,6 +47,14 @@ async function cellAt(page: Page, row: number, column: number) {
   return { x: x + 44, y: y + 12, right: x + 88, bottom: y + 24 }
 }
 
+/** Runs in a spreadsheet's page: makes its saves fail. */
+function failWrites() {
+  const { rocky } = window as unknown as { rocky: { vault: object } }
+  Object.assign(rocky.vault, {
+    write: () => Promise.reject(new Error("disk full")),
+  })
+}
+
 const file = (page: Page, name: string) =>
   sidebar(page).getByRole("button", { name, exact: true })
 
@@ -176,6 +184,13 @@ test("an edit changes nothing else in a .csv file", async ({ page }) => {
   await expect
     .poll(() => readBrowserVault(page, "Data.csv"))
     .toBe(rest.replace("price", "cost"))
+
+  // A cleared cell leaves its field.
+  await pressCell(page, 0, 2)
+  await page.keyboard.press("Delete")
+  await expect
+    .poll(() => readBrowserVault(page, "Data.csv"))
+    .toBe(rest.replace("price;note", "cost;"))
 })
 
 test("closing or leaving a spreadsheet right after an edit keeps the edit", async ({
@@ -209,6 +224,14 @@ test("closing or leaving a spreadsheet right after an edit keeps the edit", asyn
   await expect
     .poll(() => readBrowserVault(page, "Data.csv"))
     .toBe("closed,b\n1,left\n")
+
+  // A .csv file holds results, which Univer works out a moment later.
+  await pressCell(page, 0, 0)
+  await page.keyboard.type("=6*7")
+  await page.keyboard.press("Enter")
+  await page.getByRole("button", { name: "Close Other.csv" }).click()
+  await expect(page.getByRole("tab", { name: "Other.csv" })).toHaveCount(0)
+  expect(await readBrowserVault(page, "Other.csv")).toBe("42\n")
 })
 
 test("a spreadsheet that cannot be saved stays open and says so", async ({
@@ -222,14 +245,7 @@ test("a spreadsheet that cannot be saved stays open and says so", async ({
   await openBrowserVault(page)
   await file(page, "Data.csv").click()
   await pressCell(page, 0, 0)
-  await frame(page)
-    .locator("body")
-    .evaluate(() => {
-      const { vault } = (window as unknown as { rocky: { vault: object } })
-        .rocky
-      const write = () => Promise.reject(new Error("disk full"))
-      Object.assign(vault, { write })
-    })
+  await frame(page).locator("body").evaluate(failWrites)
   await page.keyboard.type("kept")
   await page.keyboard.press("Enter")
   await page.getByRole("button", { name: "Close Data.csv" }).click()
@@ -308,10 +324,9 @@ test("a spreadsheet that opens leaves the focus where the user is typing", async
   const filter = page.getByLabel("Filter commands")
   await expect(filter).toBeFocused()
 
-  await expect(frame(page).locator("canvas").first()).toBeVisible()
   // Univer's cell editor, which it focuses once it has started.
   const editor = frame(page).locator("[contenteditable=true]").first()
-  await expect(editor).toBeAttached()
+  await editor.waitFor({ state: "attached" })
   await page.keyboard.type("spread")
   await expect(filter).toBeFocused()
   await expect(filter).toHaveValue("spread")

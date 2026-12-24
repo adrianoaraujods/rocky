@@ -4,6 +4,10 @@ import { describe, expect, it } from "vitest"
 import { readXlsx, writeXlsx } from "./xlsx.ts"
 import type { Workbook } from "./workbook.ts"
 
+/** The cells B1 to B3 of the first sheet. */
+const filled = (workbook: Workbook) =>
+  [0, 1, 2].map((row) => workbook.sheets[0]?.cells[row]?.[1])
+
 describe("an .xlsx file", () => {
   it("round-trips values, formulas, styles, widths and merges", async () => {
     const workbook: Workbook = {
@@ -101,15 +105,13 @@ describe("an .xlsx file", () => {
 
     const read = await readXlsx(bytes)
 
-    const formulas = (workbook: Workbook) =>
-      [0, 1, 2].map((row) => workbook.sheets[0]?.cells[row]?.[1])
     const expected = [
       { v: 4, f: "=A1*2+$A$1+'Q1 2024'!A1" },
       { v: 7, f: "=A2*2+$A$1+'Q1 2024'!A2" },
       { v: 10, f: "=A3*2+$A$1+'Q1 2024'!A3" },
     ]
-    expect(formulas(read)).toEqual(expected)
-    expect(formulas(await readXlsx(await writeXlsx(read)))).toEqual(expected)
+    expect(filled(read)).toEqual(expected)
+    expect(filled(await readXlsx(await writeXlsx(read)))).toEqual(expected)
   })
 
   it("reads a file with no sheets as an empty sheet, and refuses what is not a workbook", async () => {

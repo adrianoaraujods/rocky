@@ -167,4 +167,26 @@ describe("the saver", () => {
     finish?.()
     await flushed
   })
+
+  it("saves a newer document although the one before it could not be", async () => {
+    let fail: (() => void) | undefined
+    const write = vi
+      .fn<(doc: Doc) => Promise<void>>()
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((_resolve, reject) => {
+            fail = () => reject(new Error("busy"))
+          }),
+      )
+      .mockResolvedValue(undefined)
+    const saver = createSaver({ key, write, delayMs: 300 })
+    saver.change({ text: "loaded" })
+    saver.change({ text: "one" })
+    await vi.advanceTimersByTimeAsync(300)
+    saver.change({ text: "two" })
+    await vi.advanceTimersByTimeAsync(300)
+    fail?.()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(write).toHaveBeenLastCalledWith({ text: "two" })
+  })
 })

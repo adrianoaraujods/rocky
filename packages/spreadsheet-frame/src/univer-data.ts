@@ -16,6 +16,7 @@ import {
   type Cell,
   type CellStyle,
   type CellValue,
+  type FileRow,
   type Sheet,
   type Workbook,
   isSourceOf,
@@ -62,6 +63,18 @@ function cellToUniver(cell: Cell): ICellData {
   return data
 }
 
+function mapValues<T, U>(
+  values: Record<number, T> | undefined,
+  map: (value: T, index: number) => U,
+): Record<number, U> {
+  return Object.fromEntries(
+    Object.entries(values ?? {}).map(([index, value]) => [
+      index,
+      map(value, Number(index)),
+    ]),
+  )
+}
+
 /** The snapshot Univer opens, for a workbook named `name`. */
 export function toUniver(workbook: Workbook, name: string): IWorkbookData {
   const sheets: Record<string, Partial<IWorksheetData>> = {}
@@ -90,12 +103,15 @@ export function toUniver(workbook: Workbook, name: string): IWorkbookData {
       columnCount: Math.max(columns + 5, MIN_COLUMNS),
       defaultColumnWidth: DEFAULT_COLUMN_WIDTH,
       cellData,
-      columnData: Object.fromEntries(
-        Object.entries(sheet.columnWidths).map(([column, width]) => [
-          column,
-          { w: width },
-        ]),
-      ),
+      // Univer moves what is `custom` along with its row or column.
+      columnData: {
+        ...mapValues(sheet.fileColumns, (origin) => ({ custom: { origin } })),
+        ...mapValues(sheet.columnWidths, (w, column) => {
+          const origin = sheet.fileColumns?.[column]
+          return { w, ...(origin === undefined ? {} : { custom: { origin } }) }
+        }),
+      },
+      rowData: mapValues(sheet.fileRows, (row) => ({ custom: { ...row } })),
       mergeData: sheet.merges.map((merge) => ({ ...merge })),
     }
   })
@@ -240,8 +256,16 @@ function sheetFromUniver(
     if (cell) (cells[row] ??= {})[column] = cell
   })
   const columnWidths: Sheet["columnWidths"] = {}
+  const fileColumns: Record<number, number> = {}
   for (const [column, data] of Object.entries(sheet.columnData ?? {})) {
     if (typeof data?.w === "number") columnWidths[Number(column)] = data.w
+    const origin: unknown = data?.custom?.origin
+    if (typeof origin === "number") fileColumns[Number(column)] = origin
+  }
+  const fileRows: Record<number, FileRow> = {}
+  for (const [row, data] of Object.entries(sheet.rowData ?? {})) {
+    if (typeof data?.custom?.width === "number")
+      fileRows[Number(row)] = { ...data.custom } as FileRow
   }
   return {
     name: sheet.name ?? "Sheet",
@@ -255,6 +279,7 @@ function sheetFromUniver(
         endColumn,
       }),
     ),
+    ...(Object.keys(fileRows).length > 0 ? { fileRows, fileColumns } : {}),
   }
 }
 

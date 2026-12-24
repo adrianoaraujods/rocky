@@ -94,7 +94,14 @@ export function moveFormula(
 ): string {
   if (rows === 0 && columns === 0) return formula
   return formula.replace(TOKENS, (token, offset: number) => {
-    if (/^["'#[]/.test(token) || token.endsWith("!")) return token
+    if (/^["'#[]/.test(token)) return token
+    if (token.endsWith("!")) {
+      // `Data!A1:Data!B2`: what comes before the colon is a cell of a sheet.
+      const colon = token.indexOf(":")
+      return colon > 0 && formula.charAt(offset - 1) === "!"
+        ? moveCell(token.slice(0, colon), rows, columns) + token.slice(colon)
+        : token
+    }
     // A function's name (`LOG10(`) is not a cell.
     const isFunction = formula.charAt(offset + token.length) === "("
     const [from = "", to] = token.split(":")

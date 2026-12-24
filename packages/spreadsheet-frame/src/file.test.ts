@@ -46,6 +46,7 @@ describe("editing one cell of a .csv", () => {
     ["semicolons, CRLF and no final break", "id;x\r\n1,50;a\r\n2,5;b,c"],
     ["tabs", "id\tx\n1.0\ta;b\n"],
     ["empty last rows and columns", "id,x,\n1,2,\n,,\n"],
+    ["mixed line breaks", "id,x\r\n1,2\n3,4\r\n5,6"],
     ["rows of different lengths", "id\n\na,b,c\n1.50\n2,,\n"],
   ])("changes nothing else: %s", async (_name, text) => {
     expect(await editCsv(text, () => {})).toBe(text)
@@ -53,6 +54,13 @@ describe("editing one cell of a .csv", () => {
       cells[0] = { ...cells[0], 0: { ...cells[0]?.[0], v: "edited" } }
     })
     expect(edited).toBe(text.replace(/^id/, "edited"))
+  })
+
+  it("keeps the field of a cell that is cleared", async () => {
+    const saved = await editCsv("t\na,b,c\n1,2,3\n", (cells) => {
+      delete cells[2]?.[2]
+    })
+    expect(saved).toBe("t\na,b,c\n1,2,\n")
   })
 
   it("writes an edited field anew, and keeps the fields that move", async () => {

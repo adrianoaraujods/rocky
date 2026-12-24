@@ -6,6 +6,7 @@ import { LocaleType, createUniver, mergeLocales } from "@univerjs/presets"
 import {
   type FileKind,
   WARNINGS,
+  fileKey,
   kindOf,
   openWorkbook,
   saveWorkbook,
@@ -14,12 +15,15 @@ import { announceFlushable, handleFlushMessage } from "./flush-message.ts"
 import { waitForUserToFocus } from "./focus.ts"
 import { createSaver } from "./saver.ts"
 import { fromUniver, toUniver } from "./univer-data.ts"
-import { type Workbook, workbookKey } from "./workbook.ts"
+import type { Workbook } from "./workbook.ts"
 import "./frame.css"
 
 /** How long after the last edit a workbook is read from the editor, and again before it is written. */
 const SNAPSHOT_DELAY_MS = 300
 const SAVE_DELAY_MS = 300
+
+/** How long a frame about to go away waits for formulas; the host waits 2 s in all. */
+const CALCULATION_TIMEOUT_MS = 1000
 
 /** `CommandType.MUTATION`: a command that changes the workbook. */
 const MUTATION = 2
@@ -80,7 +84,7 @@ async function start(path: string, kind: FileKind, dark: boolean) {
     return current ? fromUniver(current.save()) : undefined
   }
   const saver = createSaver<Workbook>({
-    key: workbookKey,
+    key: (document) => fileKey(document, kind, format),
     write: (document) =>
       saveWorkbook(window.rocky.vault, path, kind, document, format),
     onError(error) {
@@ -128,6 +132,13 @@ async function start(path: string, kind: FileKind, dark: boolean) {
   // The frame is about to go away: what is still being typed in a cell counts.
   const saveAll = async () => {
     await univerAPI.getActiveWorkbook()?.endEditingAsync(true)
+    // A formula just typed has no result yet.
+    if (pending !== undefined) {
+      await univerAPI
+        .getFormula()
+        .onCalculationResultApplied(CALCULATION_TIMEOUT_MS)
+        .catch(() => {})
+    }
     await save()
   }
   window.addEventListener("message", (event) =>

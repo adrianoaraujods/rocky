@@ -32,16 +32,20 @@ export function createSaver<T>(options: {
     while (waiting !== undefined) {
       const next = waiting
       waiting = undefined
-      if (next.key === saved) continue
+      if (next.key === saved) {
+        onError?.(undefined)
+        continue
+      }
       try {
         await write(next.document)
         saved = next.key
         onError?.(undefined)
       } catch (cause) {
-        // A newer change supersedes the one that failed; otherwise it stays.
-        waiting ??= next
         const error = cause instanceof Error ? cause : new Error(String(cause))
         onError?.(error)
+        // A newer change supersedes the one that failed; otherwise it stays.
+        if (waiting !== undefined) continue
+        waiting = next
         throw error
       }
     }

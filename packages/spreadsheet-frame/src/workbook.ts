@@ -8,7 +8,7 @@
  */
 import {
   type CsvFormat,
-  type CsvRows,
+  type CsvRow,
   DEFAULT_CSV_FORMAT,
   readField,
   writeField,
@@ -36,8 +36,8 @@ export type Cell = {
   s?: CellStyle
   /**
    * The field as a `.csv` file has it, where writing `v` would not give the
-   * same (`1.50`, `"Tea"`, a row's empty last field). It is written back as it
-   * is for as long as it still stands for `v`.
+   * same (`1.50`, `"Tea"`). It is written back as it is for as long as it
+   * still stands for `v`.
    */
   source?: string
 }
@@ -57,6 +57,16 @@ export type Sheet = {
   /** Column widths in pixels, by column, where they are not the default. */
   columnWidths: Record<number, number>
   merges: Merge[]
+  /** The rows of a `.csv` file as it had them, by where they are now. */
+  fileRows?: Record<number, FileRow>
+  /** Where the columns of a `.csv` file were in it, by where they are now. */
+  fileColumns?: Record<number, number>
+}
+
+/** What a `.csv` file has for a row besides the fields' text. */
+export type FileRow = Pick<CsvRow, "end"> & {
+  /** How many fields the row has; the last ones may be empty. */
+  width: number
 }
 
 export type Workbook = { sheets: Sheet[] }
@@ -110,25 +120,34 @@ export function isSourceOf(source: string, v: CellValue | undefined): boolean {
 
 /** A workbook of one sheet from CSV rows. */
 export function workbookFromRows(
-  rows: CsvRows,
+  rows: readonly CsvRow[],
   format: Pick<CsvFormat, "separator"> = DEFAULT_CSV_FORMAT,
 ): Workbook {
   const cells: Sheet["cells"] = {}
-  rows.forEach((row, rowIndex) => {
-    row.forEach((source, column) => {
+  const fileRows: Record<number, FileRow> = {}
+  const fileColumns: Record<number, number> = {}
+  rows.forEach(({ fields, end }, row) => {
+    fileRows[row] = { width: fields.length, ...(end ? { end } : {}) }
+    fields.forEach((source, column) => {
+      fileColumns[column] = column
       const v = valueOfField(readField(source))
-      const keep =
-        writeField(textOf(v), format) !== source ||
-        // An empty field at the end of a row would not be seen to be there.
-        (source === "" && column === row.length - 1)
+      const keep = writeField(textOf(v), format) !== source
       if (v === undefined && !keep) return
-      ;(cells[rowIndex] ??= {})[column] = {
+      ;(cells[row] ??= {})[column] = {
         ...(v === undefined ? {} : { v }),
         ...(keep ? { source } : {}),
       }
     })
   })
-  return { sheets: [{ name: "Sheet1", cells, columnWidths: {}, merges: [] }] }
+  const sheet: Sheet = {
+    name: "Sheet1",
+    cells,
+    columnWidths: {},
+    merges: [],
+    fileRows,
+    fileColumns,
+  }
+  return { sheets: [sheet] }
 }
 
 function textOf(value: CellValue | undefined): string {
@@ -138,29 +157,54 @@ function textOf(value: CellValue | undefined): string {
 }
 
 /**
- * The first sheet as CSV rows: the values, as shown after a formula runs. The
- * rows of a file whose rows differ in length are only as long as they need to
- * be; otherwise all are as long as the longest.
+ * The first sheet as CSV rows: the values, as shown after a formula runs. A
+ * row keeps the fields it had in the file even when they are cleared, less
+ * those of removed columns. The rows of a file whose rows differ in length are
+ * only as long as they need to be; otherwise all are as long as the longest.
  */
 export function rowsFromWorkbook(
   workbook: Workbook,
   format: Pick<CsvFormat, "separator" | "rectangular"> = DEFAULT_CSV_FORMAT,
-): CsvRows {
+): CsvRow[] {
   const sheet = workbook.sheets[0]
   if (!sheet) return []
-  const { rows, columns } = usedSize(sheet)
-  const result: CsvRows = []
-  for (let row = 0; row < rows; row++) {
-    const cells = sheet.cells[row] ?? {}
-    const width = format.rectangular
-      ? columns
-      : Math.max(0, ...Object.keys(cells).map((column) => Number(column) + 1))
+  const { cells, fileRows = {}, fileColumns = {} } = sheet
+  const used = usedSize(sheet)
+  const rowCount = Object.keys(fileRows).reduce(
+    (count, row) => Math.max(count, Number(row) + 1),
+    used.rows,
+  )
+  // The columns a row of each width still has, at most.
+  const widths = new Map<number, number>()
+  const keptWidth = (width: number) => {
+    let kept = widths.get(width)
+    if (kept === undefined) {
+      kept = 0
+      for (const [column, origin] of Object.entries(fileColumns))
+        if (origin < width) kept = Math.max(kept, Number(column) + 1)
+      widths.set(width, kept)
+    }
+    return kept
+  }
+  const widthOf = (row: number) =>
+    Object.keys(cells[row] ?? {}).reduce(
+      (width, column) => Math.max(width, Number(column) + 1),
+      keptWidth(fileRows[row]?.width ?? 0),
+    )
+  let longest = used.columns
+  if (format.rectangular)
+    for (let row = 0; row < rowCount; row++)
+      longest = Math.max(longest, widthOf(row))
+  const result: CsvRow[] = []
+  for (let row = 0; row < rowCount; row++) {
+    const width = format.rectangular ? longest : widthOf(row)
+    const end = fileRows[row]?.end
     const fields: string[] = []
     for (let column = 0; column < width; column++) {
-      const cell = cells[column]
+      const cell = cells[row]?.[column]
       fields.push(cell?.source ?? writeField(textOf(cell?.v), format))
     }
-    result.push(fields)
+    result.push({ fields, ...(end ? { end } : {}) })
   }
   return result
 }

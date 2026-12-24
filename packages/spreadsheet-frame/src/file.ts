@@ -13,6 +13,7 @@ import {
   emptyWorkbook,
   rowsFromWorkbook,
   workbookFromRows,
+  workbookKey,
 } from "./workbook.ts"
 import { readXlsx, writeXlsx } from "./xlsx.ts"
 
@@ -59,6 +60,20 @@ export async function openWorkbook(
   return { workbook: await readXlsx(bytes), isNew: bytes.length === 0 }
 }
 
+/**
+ * What makes two workbooks the same file. A `.csv` holds what is shown, so a
+ * formula's new result changes it.
+ */
+export function fileKey(
+  workbook: Workbook,
+  kind: FileKind,
+  format: CsvFormat = DEFAULT_CSV_FORMAT,
+): string {
+  return kind === "csv"
+    ? serializeCsv(rowsFromWorkbook(workbook, format), format)
+    : workbookKey(workbook)
+}
+
 /** Saves `workbook` as the file at `path`, a `.csv` in the `format` it had. */
 export async function saveWorkbook(
   vault: Vault,
@@ -68,10 +83,7 @@ export async function saveWorkbook(
   format: CsvFormat = DEFAULT_CSV_FORMAT,
 ): Promise<void> {
   if (kind === "csv") {
-    await vault.write(
-      path,
-      serializeCsv(rowsFromWorkbook(workbook, format), format),
-    )
+    await vault.write(path, fileKey(workbook, kind, format))
     return
   }
   await vault.writeBytes(path, await writeXlsx(workbook))
