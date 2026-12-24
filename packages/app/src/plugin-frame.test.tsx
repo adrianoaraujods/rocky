@@ -340,11 +340,13 @@ describe("the frame (a plugin of the sandboxed-ui tier)", () => {
       }),
     })
 
-    // The page is sent its script once it is there, ahead of anything else.
+    // The page is sent its script once the app knows that it has loaded.
     expect(frame.srcdoc).not.toContain("window.builtIn")
     const page = connect(frame)
-    await waitFor(() => expect(page.heard).toHaveBeenCalledTimes(2))
-    expect(page.heard).toHaveBeenNthCalledWith(1, {
+    expect(page.heard).toHaveBeenCalledTimes(1)
+    page.call({ rocky: 1, event: "loaded" })
+    expect(page.heard).toHaveBeenCalledTimes(2)
+    expect(page.heard).toHaveBeenLastCalledWith({
       rocky: 1,
       event: "scripts",
       scripts: ["window.builtIn = 1"],

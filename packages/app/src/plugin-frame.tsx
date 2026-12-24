@@ -51,11 +51,6 @@ const BRIDGE = `(() => {
       send({ rocky: ${FRAME_PROTOCOL}, id, method, params })
     })
   // The scripts of a plugin that ships with Rocky.
-  const runWhenParsed = (scripts) => {
-    if (document.readyState === "loading") {
-      document.addEventListener("DOMContentLoaded", () => run(scripts))
-    } else run(scripts)
-  }
   const run = (scripts) => {
     for (const text of scripts) {
       const script = document.createElement("script")
@@ -67,7 +62,7 @@ const BRIDGE = `(() => {
   }
   const receive = (message) => {
     if (!message || message.rocky !== ${FRAME_PROTOCOL}) return
-    if (message.event === "scripts") return runWhenParsed(message.scripts)
+    if (message.event === "scripts") return run(message.scripts)
     if (message.event) {
       last[message.event] = message
       for (const handler of handlers[message.event] || []) handler(message)
@@ -378,7 +373,7 @@ export function PluginFrame({
   const [closedPage, setClosedPage] = useState<string>()
   // What the frame's load event does, set along with the current page's bridge.
   const onFrameLoad = useRef<() => void>(undefined)
-  // The scripts the page is sent when it announces itself (`pageFiles` only).
+  // The scripts the page is sent once it has loaded (`pageFiles` only).
   const pageScripts = useRef<string[]>([])
   // The app's end of the page's port.
   const sendToPage = useRef<(message: unknown) => void>(undefined)
@@ -564,6 +559,12 @@ export function PluginFrame({
       if (data?.rocky === FRAME_PROTOCOL && data.event === "loaded") {
         confirmed = true
         clearTimeout(timer)
+        // Not before: where frames share the app's thread, a script that takes
+        // long to start would keep the app from hearing that this is the page.
+        if (pageScripts.current.length > 0) {
+          const scripts = pageScripts.current
+          reply({ rocky: FRAME_PROTOCOL, event: "scripts", scripts })
+        }
         return
       }
       if (data?.rocky === FRAME_PROTOCOL && data.event === "started") {
@@ -607,10 +608,6 @@ export function PluginFrame({
         port.addEventListener("message", onPortMessage)
         port.start()
         sendToPage.current = reply
-        if (pageScripts.current.length > 0) {
-          const scripts = pageScripts.current
-          reply({ rocky: FRAME_PROTOCOL, event: "scripts", scripts })
-        }
         reply({
           rocky: FRAME_PROTOCOL,
           event: "init",
