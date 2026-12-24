@@ -173,7 +173,7 @@ describe("Univer snapshots", () => {
   })
 
   it("keeps the link of a cell whose text is edited, unless the text was the address", () => {
-    const link = "https://example.com/"
+    const link = { to: "https://example.com/" }
     const cells = {
       0: { 0: { v: "Site", link }, 1: { v: "https://example.com", link } },
     }

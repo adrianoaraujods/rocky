@@ -1,9 +1,16 @@
 import ExcelJS from "exceljs"
 import { describe, expect, it } from "vitest"
 
-import { type Vault, kindOf, openWorkbook, saveWorkbook } from "./file.ts"
-import { fromUniver, toUniver } from "./univer-data.ts"
-import type { Sheet } from "./workbook.ts"
+import {
+  type Vault,
+  fileKey,
+  kindOf,
+  openWorkbook,
+  saveWorkbook,
+} from "./file.ts"
+import { arraysToUniver, fromUniver, toUniver } from "./univer-data.ts"
+import type { Sheet, Workbook } from "./workbook.ts"
+import { unzip, zip } from "./zip-fixture.ts"
 
 function fakeVault(files: Record<string, string | Uint8Array>) {
   const written: Record<string, string | Uint8Array> = {}
@@ -214,7 +221,7 @@ describe("saving an .xlsx", () => {
     expect(sheet.getCell("A2").result).toBe(0)
   })
 
-  it("keeps an empty text that has a link as empty text", async () => {
+  it("keeps an empty text that has a link as empty text, with the link", async () => {
     const sheet = await resaveXlsx((source) => {
       source.getCell("A1").value = {
         text: "x",
@@ -222,7 +229,10 @@ describe("saving an .xlsx", () => {
       }
       Object.assign(source.getCell("A1").model, { text: "" })
     })
-    expect(sheet.getCell("A1").value ?? "").toBe("")
+    expect(sheet.getCell("A1").value).toEqual({
+      text: "",
+      hyperlink: "https://example.com",
+    })
   })
 
   it("keeps the text of rich text", async () => {
@@ -232,6 +242,350 @@ describe("saving an .xlsx", () => {
       }
     })
     expect(sheet.getCell("A1").value).toBe("007\n")
+  })
+})
+
+const SHEET = "xl/worksheets/sheet1.xml"
+const RELS = "xl/worksheets/_rels/sheet1.xml.rels"
+const HYPERLINK =
+  "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink"
+
+/**
+ * The files in an .xlsx after Rocky has opened it, made `edit` in the editor
+ * and saved it. It has what `fill` puts in it, with its files changed by `change`.
+ */
+async function editXlsx(
+  fill: (sheet: ExcelJS.Worksheet) => void,
+  change: (files: Record<string, string>) => void,
+  edit: (sheet: Sheet) => void = () => {},
+) {
+  const source = new ExcelJS.Workbook()
+  fill(source.addWorksheet("S"))
+  const files = await unzip(new Uint8Array(await source.xlsx.writeBuffer()))
+  change(files)
+  const { vault, written } = fakeVault({ "a.xlsx": zip(files) })
+  const { workbook } = await openWorkbook(vault, "a.xlsx", "xlsx")
+  const shown = fromUniver(toUniver(workbook, "a.xlsx"))
+  for (const sheet of shown.sheets.slice(0, 1)) edit(sheet)
+  const saved = fromUniver(toUniver(shown, "a.xlsx"), arraysToUniver(shown))
+  await saveWorkbook(vault, "a.xlsx", "xlsx", saved)
+  return { files: await unzip(written["a.xlsx"] as Uint8Array), shown }
+}
+
+/** The cells in a sheet's XML: attributes and content, by address. */
+const cellsIn = (xml = "") =>
+  Object.fromEntries(
+    [...xml.matchAll(/<c r="(\w+)"([^>]*?)(?:\/>|>(.*?)<\/c>)/g)].map(
+      ([, address, , content = ""]) => [address, content],
+    ),
+  )
+
+/** The attributes of the elements called `name`. */
+const attributesIn = (xml: string | undefined, name: string) =>
+  [...(xml ?? "").matchAll(new RegExp(`<${name} ([^>]*?)/>`, "g"))].map(
+    ([, attributes = ""]) =>
+      Object.fromEntries(
+        [...attributes.matchAll(/([\w:]+)="([^"]*)"/g)].map(
+          ([, key, value]) => [key, value],
+        ),
+      ),
+  )
+
+describe("links in an .xlsx", () => {
+  /** What is saved of links, given as the element's attributes and target. */
+  async function resaveLinks(
+    links: { attributes: string; target?: string }[],
+    edit?: (sheet: Sheet) => void,
+  ) {
+    const { files } = await editXlsx(
+      (sheet) => {
+        sheet.getCell("A1").value = "Site"
+        sheet.getCell("A2").value = 5
+        sheet.getCell("A3").value = { formula: "A2*2", result: 10 }
+        sheet.getCell("C1").value = true
+      },
+      (parts) => {
+        const elements = links.map(
+          ({ attributes, target }, index) =>
+            `<hyperlink ${attributes}${target ? ` r:id="rId${index + 1}"` : ""}/>`,
+        )
+        parts[SHEET] = (parts[SHEET] ?? "").replace(
+          "<pageMargins",
+          `<hyperlinks>${elements.join("")}</hyperlinks><pageMargins`,
+        )
+        const rels = links.map(({ target }, index) =>
+          target
+            ? `<Relationship Id="rId${index + 1}" Type="${HYPERLINK}" Target="${target}" TargetMode="External"/>`
+            : "",
+        )
+        parts[RELS] =
+          `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${rels.join("")}</Relationships>`
+      },
+      edit,
+    )
+    const targets = new Map(
+      attributesIn(files[RELS], "Relationship").map((rel) => [
+        rel.Id,
+        rel.Target,
+      ]),
+    )
+    return attributesIn(files[SHEET], "hyperlink").map(
+      ({ "r:id": id, ...rest }) => ({
+        ...rest,
+        ...(id ? { target: targets.get(id) } : {}),
+      }),
+    )
+  }
+
+  it.each([
+    [
+      "a place in a page",
+      { ref: "A1", location: "top" },
+      "https://example.com/a?b=1&amp;c=2",
+    ],
+    [
+      "a place in another workbook",
+      { ref: "A1", location: "'My sheet'!B2" },
+      "../Other%20book.xlsx",
+    ],
+    ["a place in this workbook", { ref: "A1", location: "'My &amp; S'!A1:B9" }],
+    ["a named place", { ref: "A2", location: "Total" }],
+    [
+      "a tooltip",
+      { ref: "A1", tooltip: "&lt;See&gt; &quot;this&quot;" },
+      "https://example.com",
+    ],
+    ["a number", { ref: "A2" }, "https://example.com"],
+    ["a formula", { ref: "A3", tooltip: "Tip" }, "https://example.com"],
+    ["a boolean", { ref: "C1" }, "mailto:a@example.com"],
+    ["an empty cell", { ref: "D9" }, "https://example.com"],
+    ["a range", { ref: "A1:C4", location: "S!A1" }],
+    ["an address ending in a hash", { ref: "A1" }, "https://example.com/#"],
+  ])("keeps the link of %s", async (_name, attributes, target?: string) => {
+    const written = Object.entries(attributes)
+      .map(([key, value]) => `${key}="${value}"`)
+      .join(" ")
+    expect(
+      await resaveLinks([
+        { attributes: written, ...(target === undefined ? {} : { target }) },
+      ]),
+    ).toEqual([{ ...attributes, ...(target === undefined ? {} : { target }) }])
+  })
+
+  it("keeps them apart, and with cells that move or change", async () => {
+    const saved = await resaveLinks(
+      [
+        { attributes: 'ref="A1" location="x"', target: "https://a.example" },
+        { attributes: 'ref="A2" location="S!A1"' },
+        { attributes: 'ref="A3"', target: "https://b.example" },
+      ],
+      ({ cells }) => {
+        cells[4] = cells[2] ?? {}
+        delete cells[2]
+        cells[1] = { 0: { ...cells[1]?.[0], v: 6 } }
+      },
+    )
+    expect(saved).toEqual([
+      { ref: "A1", location: "x", target: "https://a.example" },
+      { ref: "A2", location: "S!A1" },
+      { ref: "A5", target: "https://b.example" },
+    ])
+  })
+
+  it("opens a file whose link has no address", async () => {
+    expect(await resaveLinks([{ attributes: 'ref="A1" r:id="rId9"' }])).toEqual(
+      [],
+    )
+  })
+})
+
+describe("array formulas in an .xlsx", () => {
+  const fill = (sheet: ExcelJS.Worksheet) => {
+    for (const [index, value] of [1, 2, 3].entries())
+      sheet.getCell(index + 1, 1).value = value
+    sheet.getCell("C1").value = {
+      formula: "SUM(A1:A3*A1:A3)",
+      result: 14,
+      shareType: "array",
+      ref: "C1",
+    } as ExcelJS.CellFormulaValue
+    sheet.getCell("D1").value = {
+      formula: "A1:A3*2",
+      result: 2,
+      shareType: "array",
+      ref: "D1:D3",
+    } as ExcelJS.CellFormulaValue
+    sheet.getCell("D2").value = 4
+    sheet.getCell("D3").value = 6
+    sheet.getCell("D3").numFmt = "0.0"
+  }
+
+  it("keeps them, with their ranges and results", async () => {
+    const { files, shown } = await editXlsx(
+      fill,
+      () => {},
+      ({ cells }) => {
+        cells[8] = { 0: { v: "edited" } }
+      },
+    )
+    expect(cellsIn(files[SHEET])).toMatchObject({
+      C1: '<f t="array" ref="C1">SUM(A1:A3*A1:A3)</f><v>14</v>',
+      D1: '<f t="array" ref="D1:D3">A1:A3*2</f><v>2</v>',
+      D2: "<v>4</v>",
+      D3: "<v>6</v>",
+    })
+    // Values of their own there would keep Univer from filling the range.
+    expect(shown.sheets[0]?.cells[1]?.[3]).toBeUndefined()
+    expect(shown.sheets[0]?.cells[2]?.[3]).toEqual({
+      s: { numberFormat: "0.0" },
+    })
+  })
+
+  it("moves them with their cell", async () => {
+    const { files } = await editXlsx(
+      fill,
+      () => {},
+      ({ cells }) => {
+        cells[5] = { 1: cells[0]?.[3] ?? {} }
+        delete cells[0]?.[3]
+      },
+    )
+    expect(cellsIn(files[SHEET])).toMatchObject({
+      B6: '<f t="array" ref="B6:B8">A1:A3*2</f><v>2</v>',
+      B7: "<v>4</v>",
+      B8: "<v>6</v>",
+    })
+  })
+
+  it("keeps what is typed in the range of one", async () => {
+    const { files } = await editXlsx(
+      fill,
+      () => {},
+      ({ cells }) => {
+        cells[1] = { ...cells[1], 3: { v: "mine" } }
+      },
+    )
+    const cells = cellsIn(files[SHEET])
+    expect(cells.D1).toBe('<f t="array" ref="D1">A1:A3*2</f><v>2</v>')
+    expect(cells.D2).toMatch(/^<v>\d+<\/v>$/)
+    expect(cells.D3).toBe("")
+  })
+
+  it("takes the results Univer worked out since", () => {
+    const workbook: Workbook = {
+      sheets: [
+        {
+          name: "S",
+          cells: {
+            0: {
+              0: {
+                v: 1,
+                f: "=X",
+                array: { rows: 3, columns: 1, values: { 1: { 0: 2 } } },
+              },
+            },
+          },
+          columnWidths: {},
+          merges: [],
+        },
+      ],
+    }
+    const arrays = {
+      arrayFormulaRange: {
+        workbook: {
+          "sheet-1": {
+            0: { 0: { startRow: 0, endRow: 1, startColumn: 0, endColumn: 0 } },
+          },
+        },
+      },
+      arrayFormulaCellData: {
+        workbook: { "sheet-1": { 1: { 0: { v: "#N/A", t: 1 } } } },
+      },
+    }
+    const read = fromUniver(toUniver(workbook, "S"), arrays)
+    expect(read.sheets[0]?.cells[0]?.[0]?.array?.values).toEqual({
+      1: { 0: { error: "#N/A" } },
+    })
+    // Results are no edit.
+    expect(fileKey(read, "xlsx")).toBe(fileKey(workbook, "xlsx"))
+  })
+})
+
+describe("an .xlsx that counts days from 1904", () => {
+  it.each(["1", "true"])("stays one, with its numbers (%s)", async (flag) => {
+    const { files, shown } = await editXlsx(
+      (sheet) => {
+        sheet.getCell("A1").value = 43_860.5
+        sheet.getCell("A1").numFmt = "yyyy-mm-dd"
+        sheet.getCell("A2").value = 1.5
+        sheet.getCell("A2").numFmt = "[h]:mm"
+        sheet.getCell("A3").value = { formula: "A1+1", result: 43_861.5 }
+        sheet.getCell("A3").numFmt = "d/m/yy"
+      },
+      (parts) => {
+        const book = parts["xl/workbook.xml"] ?? ""
+        parts["xl/workbook.xml"] = book.replace(
+          "<workbookPr ",
+          `<workbookPr date1904="${flag}" `,
+        )
+      },
+    )
+    expect(cellsIn(files[SHEET])).toEqual({
+      A1: "<v>43860.5</v>",
+      A2: "<v>1.5</v>",
+      A3: "<f>A1+1</f><v>43861.5</v>",
+    })
+    expect(files["xl/workbook.xml"]).toContain('date1904="1"')
+    // Univer shows and works out dates by it.
+    expect(toUniver(shown, "S").dateSystem).toBe("date1904")
+  })
+})
+
+describe("numbers in an .xlsx", () => {
+  it("keeps every digit of a date and its time", async () => {
+    const { files } = await editXlsx(
+      (sheet) => {
+        sheet.getCell("A1").value = 45322.12345678912
+        sheet.getCell("A1").numFmt = "yyyy-mm-dd"
+      },
+      () => {},
+    )
+    expect(cellsIn(files[SHEET]).A1).toBe("<v>45322.12345678912</v>")
+  })
+})
+
+describe("formats of empty cells in an .xlsx", () => {
+  it("keeps them", async () => {
+    const { files } = await editXlsx(
+      (sheet) => {
+        sheet.getCell("B2").numFmt = "@"
+        sheet.getCell("D9").numFmt = "0.0"
+      },
+      () => {},
+    )
+    expect(files[SHEET]?.match(/<c r="\w+" s="\d+"\/>/g)).toEqual([
+      '<c r="B2" s="1"/>',
+      '<c r="D9" s="2"/>',
+    ])
+  })
+})
+
+describe("cells formatted as text", () => {
+  it("tells #N/A typed there from an error the file had there", () => {
+    const s = { numberFormat: "@" }
+    const error = { v: { error: "#N/A" }, s }
+    const cells = { 0: { 0: error, 1: { ...error, f: "=NA()" } } }
+    const sheet = { name: "S", cells, columnWidths: {}, merges: [] }
+    const data = toUniver({ sheets: [sheet] }, "S")
+    const row = data.sheets["sheet-1"]?.cellData?.[0] ?? {}
+    // As Univer has it once typed.
+    row[2] = { v: "#N/A", t: 1, s: { n: { pattern: "@" } } }
+    row[3] = { v: "#N/A", t: 1 }
+    expect(fromUniver(data).sheets[0]?.cells[0]).toEqual({
+      ...cells[0],
+      2: { v: "#N/A", s },
+      3: { v: { error: "#N/A" } },
+    })
   })
 })
 

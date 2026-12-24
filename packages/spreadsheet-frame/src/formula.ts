@@ -4,8 +4,8 @@
  * was written for; Rocky keeps every cell's own.
  */
 
-const MAX_ROWS = 1_048_576
-const MAX_COLUMNS = 16_384
+export const MAX_ROWS = 1_048_576
+export const MAX_COLUMNS = 16_384
 const REF_ERROR = "#REF!"
 
 /** What can hold a reference, or must be skipped whole because it looks like one. */
@@ -24,14 +24,14 @@ const CELL = /^(\$?)([A-Z]{1,3})(\$?)([1-9]\d*)$/i
 const COLUMN = /^(\$?)([A-Z]{1,3})$/i
 const ROW = /^(\$?)([1-9]\d*)$/
 
-function columnNumber(letters: string): number {
+export function columnNumber(letters: string): number {
   let column = 0
   for (const letter of letters.toUpperCase())
     column = column * 26 + letter.charCodeAt(0) - 64
   return column
 }
 
-function columnLetters(column: number): string {
+export function columnLetters(column: number): string {
   let letters = ""
   for (let rest = column; rest > 0; rest = Math.floor((rest - 1) / 26))
     letters = String.fromCharCode(65 + ((rest - 1) % 26)) + letters

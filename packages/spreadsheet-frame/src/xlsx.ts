@@ -6,20 +6,30 @@
  */
 import ExcelJS from "exceljs"
 
-import { moveFormula } from "./formula.ts"
 import {
+  type LoadedWorkbook,
+  type SheetLink,
+  loadWorkbook,
+  workbookBytes,
+} from "./exceljs-parts.ts"
+import {
+  MAX_COLUMNS,
+  MAX_ROWS,
+  columnLetters,
+  columnNumber,
+  moveFormula,
+} from "./formula.ts"
+import {
+  type ArrayRange,
   type Cell,
   type CellStyle,
   type CellValue,
+  type Extent,
   type Merge,
   type Sheet,
   type Workbook,
   emptyWorkbook,
 } from "./workbook.ts"
-
-/** Excel's day 0, so day 1 is 1900-01-01 (with its leap-year bug past 1900-03-01). */
-const EXCEL_EPOCH = Date.UTC(1899, 11, 30)
-const DAY_MS = 86_400_000
 
 const PIXELS_PER_CHARACTER = 7
 
@@ -34,19 +44,35 @@ function toArgb(hex: string): string {
   return `FF${hex.slice(1).toUpperCase()}`
 }
 
+/** `B3` or `B3:C4`. */
+const RANGE = /^[A-Z]+\d+(:[A-Z]+\d+)?$/
+
 /** `B3` as zero-based row and column. */
 function addressOf(address: string): { row: number; column: number } {
   const match = /^([A-Z]+)(\d+)$/.exec(address)
   if (!match) throw new Error(`Not a cell address: ${address}`)
-  let column = 0
-  for (const letter of match[1] ?? "")
-    column = column * 26 + letter.charCodeAt(0) - 64
-  return { row: Number(match[2]) - 1, column: column - 1 }
+  return {
+    row: Number(match[2]) - 1,
+    column: columnNumber(match[1] ?? "") - 1,
+  }
 }
 
+/** The range of `extent` cells from a cell on, as far as a sheet goes. */
+function rangeFrom(row: number, column: number, extent: Extent): string {
+  const from = `${columnLetters(column + 1)}${row + 1}`
+  const endRow = Math.min(row + extent.rows, MAX_ROWS)
+  const endColumn = Math.min(column + extent.columns, MAX_COLUMNS)
+  const to = `${columnLetters(endColumn)}${endRow}`
+  return from === to ? from : `${from}:${to}`
+}
+
+const extentOf = (range: Merge): Extent => ({
+  rows: range.endRow - range.startRow + 1,
+  columns: range.endColumn - range.startColumn + 1,
+})
+
 /**
- * The formula of a cell. ExcelJS has a cell with a formula and a link as the
- * link alone, with the formula left in its model. One filled over a range is kept once, in the cell
+ * The formula of a cell. One filled over a range is kept once, in the cell
  * `sharedFormula` names. Moved here, because ExcelJS's own `cell.formula`
  * also moves what only looks like a cell (a sheet called `Q1 2024`, a text).
  */
@@ -65,20 +91,11 @@ function formulaOf(cell: ExcelJS.Cell): string | undefined {
 /** A cell's value as a plain value, or nothing. */
 function valueOf(value: ExcelJS.CellValue): CellValue | undefined {
   if (value === null || value === undefined) return undefined
-  if (value instanceof Date) {
-    // Text or an error in a cell with a date format is an invalid date here.
-    const time = value.getTime()
-    return Number.isNaN(time) ? undefined : (time - EXCEL_EPOCH) / DAY_MS
-  }
   if (typeof value !== "object") return value
   if ("richText" in value) {
     return value.richText.map((run) => run.text).join("")
   }
   if ("error" in value) return { error: value.error }
-  if ("text" in value) {
-    const text = value.text
-    return typeof text === "string" ? text : valueOf(text)
-  }
   return undefined
 }
 
@@ -124,25 +141,79 @@ function mergeOf(range: string): Merge {
   }
 }
 
-function readSheet(source: ExcelJS.Worksheet): Sheet {
+/** The range the array formula in a cell fills, or nothing for another formula. */
+function arrayOf(cell: ExcelJS.Cell): ArrayRange | undefined {
+  // ExcelJS's types leave these two out.
+  const { shareType, ref } = cell.model as { shareType?: string; ref?: string }
+  if (shareType !== "array") return undefined
+  const single = { rows: 1, columns: 1, values: {} }
+  // It starts at the formula's cell.
+  if (!ref || !RANGE.test(ref)) return single
+  return ref.split(":")[0] === cell.address
+    ? { ...extentOf(mergeOf(ref)), values: {} }
+    : single
+}
+
+function readLinks(cells: Sheet["cells"], links: readonly SheetLink[]): void {
+  for (const { ref, to, tip } of links) {
+    const range = ref.replaceAll("$", "").toUpperCase()
+    if (!RANGE.test(range)) continue
+    const at = mergeOf(range)
+    const extent = extentOf(at)
+    const row = (cells[at.startRow] ??= {})
+    const cell = (row[at.startColumn] ??= {})
+    cell.link = {
+      to,
+      ...(tip ? { tip } : {}),
+      ...(extent.rows > 1 || extent.columns > 1 ? { extent } : {}),
+    }
+  }
+}
+
+function readSheet(
+  source: ExcelJS.Worksheet,
+  { links }: LoadedWorkbook,
+): Sheet {
   const cells: Sheet["cells"] = {}
-  source.eachRow({ includeEmpty: false }, (row, rowNumber) => {
-    row.eachCell({ includeEmpty: false }, (cell, columnNumber) => {
+  // The array formulas that fill cells of the row being read.
+  let arrays: { row: number; column: number; array: ArrayRange }[] = []
+  // ExcelJS's `eachCell` leaves out empty cells that have a format, or makes the
+  // ones a file does not have.
+  for (let row = 0; row < source.rowCount; row++) {
+    const sourceRow = source.findRow(row + 1)
+    if (!sourceRow) continue
+    arrays = arrays.filter((from) => row < from.row + from.array.rows)
+    for (let column = 0; column < sourceRow.cellCount; column++) {
+      const cell = sourceRow.findCell(column + 1)
+      if (!cell) continue
       const formula = formulaOf(cell)
-      const value = valueOf(plainValueOf(cell))
-      const link = formula ? undefined : cell.hyperlink
       const style = styleOf(cell)
-      if (value === undefined && !formula && !style) return
+      let value = valueOf(plainValueOf(cell))
+      const array = formula ? arrayOf(cell) : undefined
+      if (array && (array.rows > 1 || array.columns > 1))
+        arrays.push({ row, column, array })
+      else if (!formula && value !== undefined) {
+        const from = arrays.find(
+          (each) =>
+            column >= each.column && column < each.column + each.array.columns,
+        )
+        if (from) {
+          const values = (from.array.values[row - from.row] ??= {})
+          values[column - from.column] = value
+          value = undefined
+        }
+      }
+      if (value === undefined && !formula && !style) continue
       const entry: Cell = {
         ...(value === undefined ? {} : { v: value }),
         ...(formula ? { f: `=${formula}` } : {}),
+        ...(array ? { array } : {}),
         ...(style ? { s: style } : {}),
-        // ExcelJS writes a link only on text, and never on an empty one.
-        ...(link && value && typeof value === "string" ? { link } : {}),
       }
-      ;(cells[rowNumber - 1] ??= {})[columnNumber - 1] = entry
-    })
-  })
+      ;(cells[row] ??= {})[column] = entry
+    }
+  }
+  readLinks(cells, links.get(source.id) ?? [])
   const columnWidths: Sheet["columnWidths"] = {}
   // `columns` is null for a sheet that defines none.
   ;(source.columns ?? []).forEach((column, index) => {
@@ -159,32 +230,90 @@ function readSheet(source: ExcelJS.Worksheet): Sheet {
 /** The workbook in an `.xlsx` file; an empty file is a new, empty workbook. */
 export async function readXlsx(bytes: Uint8Array): Promise<Workbook> {
   if (bytes.length === 0) return emptyWorkbook()
-  const source = new ExcelJS.Workbook()
+  let source: LoadedWorkbook
   try {
-    await source.xlsx.load(bytes as unknown as ArrayBuffer)
+    source = await loadWorkbook(bytes)
   } catch {
     throw new Error("The file is not an .xlsx workbook.")
   }
-  const sheets = source.worksheets.map(readSheet)
-  return sheets.length > 0 ? { sheets } : emptyWorkbook()
+  const sheets = source.workbook.worksheets.map((sheet) =>
+    readSheet(sheet, source),
+  )
+  if (sheets.length === 0) return emptyWorkbook()
+  return { sheets, ...(source.date1904 ? { date1904: true } : {}) }
 }
 
-function formulaValue(cell: Cell): ExcelJS.CellValue {
-  const formula = (cell.f ?? "").replace(/^=/, "")
-  return { formula, result: cell.v } as ExcelJS.CellFormulaValue
+/**
+ * Tells how much of its range an array formula in `sheet` can have. One must
+ * not reach into another, a merged range, or a cell with something of its own:
+ * then it fills its own cell alone.
+ */
+function arrayRanges(
+  sheet: Sheet,
+): (row: number, column: number, array: ArrayRange) => ArrayRange {
+  const taken = sheet.merges.map((merge) => ({ ...merge }))
+  return (startRow, startColumn, array) => {
+    const range = {
+      startRow,
+      startColumn,
+      endRow: Math.min(startRow + array.rows, MAX_ROWS) - 1,
+      endColumn: Math.min(startColumn + array.columns, MAX_COLUMNS) - 1,
+    }
+    const isTaken = taken.some(
+      (other) =>
+        other.startRow <= range.endRow &&
+        other.endRow >= startRow &&
+        other.startColumn <= range.endColumn &&
+        other.endColumn >= startColumn,
+    )
+    const isFilled = () => {
+      for (let row = startRow; row <= range.endRow; row++) {
+        const cells = sheet.cells[row]
+        if (!cells) continue
+        for (let column = startColumn; column <= range.endColumn; column++) {
+          const cell = cells[column]
+          if (row === startRow && column === startColumn) continue
+          if (cell?.f || cell?.v !== undefined) return true
+        }
+      }
+      return false
+    }
+    if (isTaken || isFilled()) return { rows: 1, columns: 1, values: {} }
+    if (array.rows > 1 || array.columns > 1) taken.push(range)
+    return { ...extentOf(range), values: array.values }
+  }
 }
 
-function writeSheet(target: ExcelJS.Worksheet, sheet: Sheet): void {
-  for (const [rowKey, row] of Object.entries(sheet.cells)) {
-    for (const [columnKey, cell] of Object.entries(row)) {
-      const excelCell = target.getCell(
-        Number(rowKey) + 1,
-        Number(columnKey) + 1,
-      )
-      if (cell.f) excelCell.value = formulaValue(cell)
-      else if (cell.link && cell.v && typeof cell.v === "string")
-        excelCell.value = { text: cell.v, hyperlink: cell.link }
-      else if (cell.v !== undefined)
+/** Fills `target`, and gives the links to write with it. */
+function writeSheet(target: ExcelJS.Worksheet, sheet: Sheet): SheetLink[] {
+  const links: SheetLink[] = []
+  const arrayRange = arrayRanges(sheet)
+  for (const [rowKey, rowCells] of Object.entries(sheet.cells)) {
+    for (const [columnKey, cell] of Object.entries(rowCells)) {
+      const [row, column] = [Number(rowKey), Number(columnKey)]
+      if (cell.link) {
+        const { to, tip, extent = { rows: 1, columns: 1 } } = cell.link
+        const ref = rangeFrom(row, column, extent)
+        links.push({ ref, to, ...(tip ? { tip } : {}) })
+      }
+      const excelCell = target.getCell(row + 1, column + 1)
+      if (cell.f) {
+        const array = cell.array && arrayRange(row, column, cell.array)
+        excelCell.value = {
+          formula: cell.f.replace(/^=/, ""),
+          result: cell.v,
+          ...(array && {
+            shareType: "array",
+            ref: rangeFrom(row, column, array),
+          }),
+        } as ExcelJS.CellFormulaValue
+        for (const [down, results] of Object.entries(array?.values ?? {}))
+          for (const [right, result] of Object.entries(results))
+            target.getCell(
+              row + Number(down) + 1,
+              column + Number(right) + 1,
+            ).value = result as ExcelJS.CellValue
+      } else if (cell.v !== undefined)
         excelCell.value = cell.v as ExcelJS.CellValue
       const style = cell.s
       if (!style) continue
@@ -218,17 +347,21 @@ function writeSheet(target: ExcelJS.Worksheet, sheet: Sheet): void {
       merge.endColumn + 1,
     )
   }
+  return links
 }
 
 /** The workbook as an `.xlsx` file. */
 export async function writeXlsx(workbook: Workbook): Promise<Uint8Array> {
   const target = new ExcelJS.Workbook()
+  const links = new Map<number, SheetLink[]>()
+  if (workbook.date1904) target.properties.date1904 = true
   for (const sheet of workbook.sheets) {
     // Excel's limit on a sheet's name: 31 characters, none of `\ / ? * [ ]`.
     const name = sheet.name.replace(/[\\/?*[\]:]/g, " ").slice(0, 31) || "Sheet"
-    writeSheet(target.addWorksheet(name), sheet)
+    const targetSheet = target.addWorksheet(name)
+    links.set(targetSheet.id, writeSheet(targetSheet, sheet))
   }
   // Excel refuses a workbook with no sheet.
   if (target.worksheets.length === 0) target.addWorksheet("Sheet1")
-  return new Uint8Array(await target.xlsx.writeBuffer())
+  return workbookBytes(target, links)
 }
