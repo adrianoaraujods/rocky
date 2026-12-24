@@ -33,6 +33,7 @@ import type { InstalledPlugin } from "./third-party-plugins.ts"
 import { treeRows } from "./tree-rows.ts"
 import { TreeView } from "./tree-view.tsx"
 import { TrashView } from "./trash-view.tsx"
+import { useHeldWhilePressed } from "./use-pressed.ts"
 import {
   displayNameOf,
   folderAt,
@@ -181,11 +182,7 @@ export function VaultSidebar(props: VaultSidebarProps) {
     plugins = BUILT_IN_PLUGINS,
   } = props
   const {
-    vault,
-    settings,
-    error,
     setError,
-    draft,
     setDraft,
     newIn,
     setSelected,
@@ -196,12 +193,9 @@ export function VaultSidebar(props: VaultSidebarProps) {
     dialogFocus,
     offerProfile,
     chooseProfile,
-    treeState,
     retryTree,
-    opened,
     setOpened,
     toggleRow,
-    target,
     pending,
     setPending,
     closeVault,
@@ -215,7 +209,12 @@ export function VaultSidebar(props: VaultSidebarProps) {
     openNote,
     openFile,
     submit,
+    ...current
   } = useVaultSidebar(props)
+  // What the rows and the place of the tree come from. All at once: the entry
+  // to go to is in the tree that came with it.
+  const { vault, settings, error, draft, treeState, opened, target } =
+    useHeldWhilePressed(current)
 
   const fileTypes = newFileTypes(plugins, settings)
   const contributedType = (node: TreeNode) => {

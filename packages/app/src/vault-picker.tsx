@@ -3,6 +3,8 @@ import { Button } from "@rocky/ui/components/button"
 import { FolderOpenIcon } from "lucide-react"
 import { useEffect, useState } from "react"
 
+import { useHeldWhilePressed } from "./use-pressed.ts"
+
 /** The browser vault the web app opens (one per browser). */
 const BROWSER_VAULT: VaultRef = { kind: "browser", name: "My vault" }
 
@@ -31,7 +33,8 @@ export function VaultPicker({
   onError,
 }: VaultPickerProps) {
   // Undefined until read, so the first-run text doesn't flash for others.
-  const [recent, setRecent] = useState<VaultRef[]>()
+  const [read, setRecent] = useState<VaultRef[]>()
+  const recent = useHeldWhilePressed(read)
 
   useEffect(() => {
     let current = true

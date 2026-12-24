@@ -914,6 +914,41 @@ describe("Dragging in the tree", () => {
   })
 })
 
+describe("A press on the tree", () => {
+  it("holds the rows in place while a file is deleted", async () => {
+    const setup = memoryVault(files)
+    let finish!: () => void
+    const { opened, user } = await show(setup, {
+      onBeforeTrash: () =>
+        new Promise((resolve) => {
+          finish = resolve
+        }),
+    })
+    await user.click(screen.getByRole("button", { name: "Delete Ideas" }))
+    const before = names()
+    await user.pointer({ keys: "[MouseLeft>]", target: item("Plain") })
+    await act(async () => finish())
+    expect(names()).toEqual(before)
+
+    await user.pointer({ keys: "[/MouseLeft]", target: item("Plain") })
+    expect(opened).toEqual(["Plain.typ"])
+    await waitFor(() => expect(names()).not.toContain("Ideas"))
+  })
+
+  it("holds the rows in place while it closes a name field", async () => {
+    const { opened, user } = await show(memoryVault(files))
+    await user.click(screen.getByRole("button", { name: "New folder" }))
+    const label = { name: "Folder name" }
+    await user.pointer({ keys: "[MouseLeft>]", target: item("Plain") })
+    // It is above the row, which would move up without it.
+    expect(screen.queryByRole("textbox", label)).not.toBeNull()
+
+    await user.pointer({ keys: "[/MouseLeft]", target: item("Plain") })
+    expect(opened).toEqual(["Plain.typ"])
+    await waitFor(() => expect(screen.queryByRole("textbox", label)).toBeNull())
+  })
+})
+
 describe("A tree with nothing to show", () => {
   it("says the vault is empty and offers a note", async () => {
     const { user } = await show(memoryVault([]))

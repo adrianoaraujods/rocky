@@ -1,5 +1,5 @@
 import type { Client, Trash } from "@rocky/client"
-import { cleanup, render, screen } from "@testing-library/react"
+import { act, cleanup, render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
@@ -84,5 +84,31 @@ describe("TrashView", () => {
     expect(onRestored).toHaveBeenCalledWith("B.typ")
     // The first one's problem is still there to read.
     expect(screen.getByRole("alert").textContent).toBe("A.typ already exists")
+  })
+
+  it("keeps its files in place under a press, so the press counts", async () => {
+    const asked: string[] = []
+    let finishFirst!: () => void
+    const { user } = setup(["A.typ", "B.typ"], async (path) => {
+      asked.push(path)
+      if (path.endsWith("A.typ"))
+        await new Promise<void>((resolve) => {
+          finishFirst = resolve
+        })
+      return path.slice(".rocky/trash/".length)
+    })
+    await user.click(
+      await screen.findByRole("button", { name: "Restore A.typ" }),
+    )
+    const second = screen.getByRole("button", { name: "Restore B.typ" })
+    await user.pointer({ keys: "[MouseLeft>]", target: second })
+    await act(async () => finishFirst())
+
+    // The line above the list would push the button from under the pointer.
+    expect(screen.queryByText("Restored A.typ")).toBeNull()
+
+    await user.pointer({ keys: "[/MouseLeft]", target: second })
+    expect(await screen.findByText("Restored B.typ")).toBeTruthy()
+    expect(asked).toEqual([".rocky/trash/A.typ", ".rocky/trash/B.typ"])
   })
 })

@@ -3,6 +3,8 @@ import { Button } from "@rocky/ui/components/button"
 import { FileIcon, FileTextIcon, FolderIcon, RotateCcwIcon } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 
+import { useHeldWhilePressed } from "./use-pressed.ts"
+
 export type TrashViewProps = {
   client: Client
   /** A trash entry was restored to `path`. */
@@ -15,18 +17,23 @@ export type TrashViewProps = {
  * provides its heading and close button.
  */
 export function TrashView({ client, onRestored }: TrashViewProps) {
-  const [trash, setTrash] = useState<Trash>()
-  const [error, setError] = useState<string>()
+  const [read, setTrash] = useState<Trash>()
+  const [problem, setError] = useState<string>()
   // The entries being restored or waiting their turn.
   const [restoring, setRestoring] = useState<ReadonlySet<string>>(new Set())
   const queue = useRef(Promise.resolve())
-  const [restored, setRestored] = useState<string>()
+  const [done, setRestored] = useState<string>()
+  const { trash, error, restored } = useHeldWhilePressed({
+    trash: read,
+    error: problem,
+    restored: done,
+  })
   const root = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     let current = true
     client.trashed().then(
-      (read) => current && setTrash(read),
+      (entries) => current && setTrash(entries),
       (cause) => current && setError(`The trash could not be read: ${cause}`),
     )
     return () => {

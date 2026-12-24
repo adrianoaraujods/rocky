@@ -17,6 +17,7 @@ import {
   ToolRow,
   ToolWaiting,
 } from "./tool-panel.tsx"
+import { useHeldWhilePressed } from "./use-pressed.ts"
 
 export type TocPanelProps = {
   client: Client
@@ -89,7 +90,7 @@ export function TocPanel({
   }, [client, active, path, revision])
 
   // Another note's headings are never shown as this one's.
-  const own = read?.path === path ? read : undefined
+  const own = useHeldWhilePressed(read?.path === path ? read : undefined)
   const headings = own && "headings" in own ? own.headings : undefined
 
   // The editor moves the page's selection with its caret.
