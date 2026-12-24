@@ -1,6 +1,6 @@
 /**
  * What the spreadsheet plugin keeps of a workbook: sheets of cells with a
- * value, a formula and a few styles, column widths and merged ranges. The
+ * value, a formula, a link and a few styles, column widths and merged ranges. The
  * `.xlsx` format holds far more (charts, pivot tables, conditional formats,
  * data validation, macros, theme colours); a workbook saved here loses what
  * is not listed below, and the plugin says so. Pure, so reading and writing
@@ -32,14 +32,34 @@ export type CellStyle = {
   numberFormat?: string
 }
 
+/** Where a cell leads to. */
+export type Link = {
+  /** An address (`https:`, `mailto:`, a file), or `#` and a place in the workbook. */
+  to: string
+  tip?: string
+  /** The same number for the cells that share one link of the sheet. */
+  range?: number
+}
+
+/**
+ * The range an array formula (`{=A1:A3*2}`) fills, and its last results in
+ * it: by row, then column, both from the formula's cell. Its own is `v`.
+ */
+export type ArrayRange = {
+  rows: number
+  columns: number
+  values: Record<number, Record<number, CellValue>>
+}
+
 export type Cell = {
   /** The value; for a formula, the last result. */
   v?: CellValue
   /** A formula, with its leading `=`. */
   f?: string
+  /** Set for an array formula. The other cells it fills have no value of their own. */
+  array?: ArrayRange
   s?: CellStyle
-  /** The address a cell of text links to (`https:`, `mailto:`, a file). */
-  link?: string
+  link?: Link
   /**
    * The field as a `.csv` file has it, where writing the cell would not give the
    * same (`1.50`, `true`, `"Tea"`). It is written back as it is for as long as it
@@ -75,7 +95,11 @@ export type FileRow = Pick<CsvRow, "end"> & {
   width: number
 }
 
-export type Workbook = { sheets: Sheet[] }
+export type Workbook = {
+  sheets: Sheet[]
+  /** Dates are numbers of days since 1904-01-01, not 1899-12-30. */
+  date1904?: true
+}
 
 /** A workbook with one empty sheet: a new, empty file. */
 export function emptyWorkbook(): Workbook {
@@ -273,7 +297,8 @@ export function workbookKey(workbook: Workbook): string {
     ) {
       return value
     }
-    const { v: _result, ...rest } = value as Cell
-    return rest
+    const { v: _result, array, ...rest } = value as Cell
+    if (!array) return rest
+    return { ...rest, array: { rows: array.rows, columns: array.columns } }
   })
 }

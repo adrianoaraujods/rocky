@@ -166,14 +166,14 @@ describe("Univer snapshots", () => {
     }
     const data = toUniver(errors, "S")
     expect(data.sheets["sheet-1"]?.cellData?.[0]).toEqual({
-      0: { v: "#N/A", t: 1 },
+      0: { v: "#N/A", t: 1, custom: { error: "#N/A" } },
       1: { v: "#N/A", t: 4 },
     })
     expect(fromUniver(data)).toEqual(errors)
   })
 
   it("keeps the link of a cell whose text is edited, unless the text was the address", () => {
-    const link = "https://example.com/"
+    const link = { to: "https://example.com/" }
     const cells = {
       0: { 0: { v: "Site", link }, 1: { v: "https://example.com", link } },
     }
