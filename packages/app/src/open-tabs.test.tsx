@@ -23,6 +23,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 
 import { App } from "./index.ts"
 import { FRAME_FLUSH_TIMEOUT_MS } from "./plugin-frame.tsx"
+import { BUILT_IN_PLUGINS, validatePluginManifest } from "./plugins.ts"
 import { dragTab, layOutWindow } from "./test-drag.ts"
 import { framePort } from "./test-frame.ts"
 
@@ -97,7 +98,14 @@ function memoryVault(files: Record<string, string>) {
   /** Runs before the call of that name does its work. */
   const before: Partial<Record<keyof Client, () => void | Promise<void>>> = {}
   let layout: string | null = null
-  let enabledPlugins = ["image", "code", "markdown", "excalidraw", "boards"]
+  let enabledPlugins = [
+    "image",
+    "code",
+    "markdown",
+    "excalidraw",
+    "boards",
+    "board",
+  ]
   let allowThirdPartyPlugins = "Plan.board" in files
 
   const renamedTo = (path: string, name: string) => {
@@ -316,7 +324,27 @@ const framePages = {
   excalidraw: async () => ({
     "index.html": "<html><body><p>the drawing page</p></body></html>",
   }),
+  board: async () => ({
+    "index.html": "<html><body><p>the board's page</p></body></html>",
+  }),
 }
+
+/** A plugin with a tool of its own, whose page may write in the vault. */
+const board = validatePluginManifest({
+  id: "board",
+  name: "Board",
+  version: "1.0.0",
+  apiVersion: 1,
+  platforms: ["desktop", "web", "android"],
+  tier: "sandboxed-ui",
+  permissions: ["vault:write"],
+  contributes: {
+    documentTypes: [],
+    tools: [
+      { id: "board", name: "Board", defaultEdge: "right", view: "frame" },
+    ],
+  },
+})
 
 type Vault = ReturnType<typeof memoryVault>
 type User = ReturnType<typeof userEvent.setup>
@@ -333,6 +361,7 @@ async function start(
       engine={engine}
       pickVault={async () => ({ kind: "folder", path: "/home/me/Notes" })}
       framePages={framePages}
+      plugins={[...BUILT_IN_PLUGINS, board]}
       selectedFiles={selectedFiles}
       appWindow={appWindow}
     />,
@@ -1047,9 +1076,9 @@ async function openDrawing(user: User) {
   return page()
 }
 
-async function page(title = /Excalidraw/) {
+async function page(title = /Excalidraw/, text = "the drawing page") {
   const frame = (await screen.findByTitle(title)) as HTMLIFrameElement
-  await waitFor(() => expect(frame.srcdoc).toContain("the drawing page"))
+  await waitFor(() => expect(frame.srcdoc).toContain(text))
   const win = frame.contentWindow as Window
   const post = vi.spyOn(win, "postMessage")
   const say = (data: object, ports?: MessagePort[]) =>
@@ -1160,7 +1189,143 @@ describe("a drawing open in a tab", () => {
   })
 })
 
+describe.each(["Plan.typ", "Plan.md", "plan.rs"])(
+  "%s, open in a tab and written by a plugin's tool",
+  (path) => {
+    const WRITES: [string, (text: string) => [string, object]][] = [
+      ["text", (text) => ["vault.write", { path, text }]],
+      [
+        "bytes",
+        // A copy, as the encoder's may be of another realm here.
+        (text) => [
+          "vault.writeBytes",
+          { path, bytes: new Uint8Array(encode(text)) },
+        ],
+      ],
+    ]
+
+    async function openBeside() {
+      const vault = memoryVault({ [path]: "one\ntext\n" })
+      const user = await start(vault)
+      await openFromTree(user, path.endsWith(".rs") ? path : "Plan")
+      const view = await editorWith("text")
+      return { vault, view, tool: await page(/Board/, "the board's page") }
+    }
+
+    it.each(WRITES)("takes the %s, and keeps them", async (_kind, write) => {
+      const { vault, view, tool } = await openBeside()
+
+      await tool.call(...write("plugin's\ntext\n"))
+      await waitFor(() => expect(textOf(view)).toBe("plugin's\ntext\n"))
+      expect(view.dom.isConnected).toBe(true)
+
+      act(() => typeAtEnd(view, "typed"))
+      await waitFor(() =>
+        expect(vault.files[path]).toBe("plugin's\ntext\ntyped"),
+      )
+    })
+
+    it.each(WRITES)(
+      "merges the %s with the edits not saved yet",
+      async (_kind, write) => {
+        const { vault, view, tool } = await openBeside()
+        act(() => typeAtEnd(view, "typed"))
+        await tool.call(...write("plugin's\ntext\n"))
+
+        const both = "plugin's\ntext\ntyped"
+        await waitFor(() => expect(textOf(view)).toBe(both))
+        await waitFor(() => expect(vault.files[path]).toBe(both), {
+          timeout: 3000,
+        })
+        expect(textOf(view)).toBe(both)
+      },
+    )
+
+    it("keeps an edit saved while the plugin writes", async () => {
+      const { vault, view, tool } = await openBeside()
+      let land = nothing
+      vault.before.writeFile = () =>
+        new Promise<void>((resolve) => {
+          vault.before.writeFile = undefined
+          land = resolve
+        })
+      const written = tool.call("vault.write", {
+        path,
+        text: "plugin's\ntext\n",
+      })
+      act(() => typeAtEnd(view, "typed"))
+      // Its save goes after the plugin's, and would put the old line back.
+      await screen.findByText("Saving…")
+      await act(async () => land())
+      await written
+
+      const both = "plugin's\ntext\ntyped"
+      await waitFor(() => expect(textOf(view)).toBe(both))
+      await waitFor(() => expect(vault.files[path]).toBe(both), {
+        timeout: 3000,
+      })
+    })
+  },
+)
+
+it("a note behind another tab has what a plugin wrote in it", async () => {
+  const vault = memoryVault({ "Plan.typ": "text\n", "Other.typ": "other\n" })
+  const user = await start(vault)
+  await openFromTree(user, "Plan")
+  await editorWith("text")
+  await openFromTree(user, "Other")
+  await editorWith("other")
+  const tool = await page(/Board/, "the board's page")
+  await tool.call("vault.write", { path: "Plan.typ", text: "newer text\n" })
+  await user.click(screen.getByRole("tab", { name: "Plan" }))
+  expect(textOf(await editorWith("text"))).toBe("newer text\n")
+})
+
+const shownPhoto = () =>
+  screen.getByRole("img", { name: "photo.png" }).getAttribute("src")
+
+it("an open picture is shown again when its file changes", async () => {
+  let made = 0
+  URL.createObjectURL = () => `blob:${++made}`
+  URL.revokeObjectURL = () => {}
+  const vault = memoryVault({ "photo.png": "one" })
+  const user = await start(vault)
+  await openFromTree(user, "photo.png")
+  await waitFor(() => expect(shownPhoto()).toBe("blob:1"))
+
+  await vault.changedOutside("photo.png", "two")
+  await waitFor(() => expect(shownPhoto()).toBe("blob:2"))
+
+  const tool = await page(/Board/, "the board's page")
+  await tool.call("vault.write", { path: "photo.png", text: "three" })
+  await waitFor(() => expect(shownPhoto()).toBe("blob:3"))
+})
+
 describe("switching vaults", () => {
+  it("shows nothing the search found in the vault before", async () => {
+    const vault = memoryVault({ "Plan.typ": "text\n" })
+    vault.client.search = async () => [
+      { path: "First.typ", matches: [{ line: 1, context: "text" }] },
+    ]
+    const user = await start(vault)
+    const search = async () => {
+      await user.click(screen.getByRole("tab", { name: "Search" }))
+      await user.type(await screen.findByRole("searchbox"), "text")
+    }
+    await search()
+    expect(await screen.findByText("First")).toBeTruthy()
+
+    await user.click(screen.getByRole("tab", { name: "Files" }))
+    await user.click(tree().getByRole("button", { name: "Switch vault" }))
+    await user.click(
+      await screen.findByRole("button", { name: "Open folder…" }),
+    )
+    expect(await screen.findByRole("heading", { name: "Notes" })).toBeTruthy()
+    vault.client.search = () => new Promise(nothing)
+    await search()
+    expect(screen.queryByText("First")).toBeNull()
+  })
+
   it("keeps the vault open when a drawing cannot be saved", async () => {
     const vault = memoryVault({ [DRAWING]: "one" })
     const user = await start(vault)

@@ -82,6 +82,12 @@ describe("vaultWrites", () => {
     ])
   })
 
+  it("tells of every file as another vault is opened", async () => {
+    const { client, told } = setup({ openVault: async () => {} })
+    await client.openVault({ kind: "browser", name: "Other" })
+    expect(told).toEqual([delta({ removed: [""] })])
+  })
+
   it("does not fail a write that could not be shown", async () => {
     const warn = vi.spyOn(console, "warn").mockReturnValue()
     const { client, told, writes } = setup({ removeClone: async () => {} })
