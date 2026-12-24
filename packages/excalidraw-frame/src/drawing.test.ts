@@ -116,6 +116,43 @@ describe("createSaver", () => {
     expect(errors.at(-1)).toBeUndefined()
   })
 
+  it("has no failure left once the change is undone", async () => {
+    const write = vi
+      .fn<(text: string) => Promise<void>>()
+      .mockRejectedValue(new Error("disk full"))
+    const errors: (Error | undefined)[] = []
+    const saver = createSaver({
+      write,
+      delayMs: 100,
+      onError: (error) => errors.push(error),
+    })
+    saver.change(() => "loaded")
+    saver.change(() => "one")
+    await vi.advanceTimersByTimeAsync(100)
+    expect(errors.at(-1)?.message).toBe("disk full")
+    saver.change(() => "loaded")
+    await vi.advanceTimersByTimeAsync(100)
+    expect(errors.at(-1)).toBeUndefined()
+    expect(write).toHaveBeenCalledOnce()
+  })
+
+  it("tells of an edit from when it is made until it is saved", async () => {
+    const write = vi
+      .fn<(text: string) => Promise<void>>()
+      .mockRejectedValueOnce(new Error("disk full"))
+      .mockResolvedValue(undefined)
+    const onUnsaved = vi.fn<(unsaved: boolean) => void>()
+    const saver = createSaver({ write, delayMs: 100, onUnsaved })
+    saver.change(() => "loaded")
+    expect(onUnsaved).not.toHaveBeenCalled()
+    saver.change(() => "one")
+    expect(onUnsaved).toHaveBeenLastCalledWith(true)
+    await vi.advanceTimersByTimeAsync(100)
+    expect(onUnsaved).not.toHaveBeenCalledWith(false)
+    await saver.flush()
+    expect(onUnsaved).toHaveBeenLastCalledWith(false)
+  })
+
   it("never lets an older save land after a newer one", async () => {
     const order: string[] = []
     let finish: (() => void) | undefined

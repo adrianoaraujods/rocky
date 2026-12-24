@@ -29,6 +29,7 @@ function fakeWindow(frame: WindowFrame) {
     minimize: vi.fn<WindowHost["minimize"]>(async () => {}),
     toggleMaximize: vi.fn<WindowHost["toggleMaximize"]>(async () => {}),
     close: vi.fn<WindowHost["close"]>(async () => {}),
+    watchClose: () => () => {},
     watchMaximized(onChange) {
       watchers.add(onChange)
       onChange(false)

@@ -6,6 +6,7 @@ import type {
   SelectedFilesHost,
   TreeNode,
   VaultDelta,
+  WindowHost,
 } from "@rocky/client"
 import type { Engine } from "@rocky/engine"
 import {
@@ -21,6 +22,7 @@ import userEvent from "@testing-library/user-event"
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 
 import { App } from "./index.ts"
+import { FRAME_FLUSH_TIMEOUT_MS } from "./plugin-frame.tsx"
 import { dragTab, layOutWindow } from "./test-drag.ts"
 import { framePort } from "./test-frame.ts"
 
@@ -65,6 +67,29 @@ function mapped(path: string, from: string, to: string): string {
 
 const stem = (path: string) => path.replace(/\.(typ|md)$/, "")
 
+/** A third-party plugin, allowed in a vault with a `Plan.board`. */
+const BOARDS = JSON.stringify({
+  id: "boards",
+  name: "Boards",
+  version: "1.0.0",
+  apiVersion: 1,
+  platforms: ["desktop", "web", "android"],
+  tier: "sandboxed-ui",
+  entry: "index.html",
+  permissions: ["vault:read", "vault:write"],
+  contributes: {
+    documentTypes: [
+      {
+        id: "board",
+        name: "Board",
+        extensions: [".board"],
+        note: false,
+        view: "frame",
+      },
+    ],
+  },
+})
+
 /** A vault in memory that renames, moves and updates links as the core does. */
 function memoryVault(files: Record<string, string>) {
   const watchers = new Set<(delta: VaultDelta) => void>()
@@ -72,6 +97,8 @@ function memoryVault(files: Record<string, string>) {
   /** Runs before the call of that name does its work. */
   const before: Partial<Record<keyof Client, () => void | Promise<void>>> = {}
   let layout: string | null = null
+  let enabledPlugins = ["image", "code", "markdown", "excalidraw", "boards"]
+  let allowThirdPartyPlugins = "Plan.board" in files
 
   const renamedTo = (path: string, name: string) => {
     const folder = path.slice(0, path.lastIndexOf("/") + 1)
@@ -194,13 +221,17 @@ function memoryVault(files: Record<string, string>) {
       linkTarget: "shortest",
       doubleBracket: false,
       snippets: [],
-      enabledPlugins: ["image", "code", "markdown", "excalidraw"],
-      allowThirdPartyPlugins: false,
+      enabledPlugins,
+      allowThirdPartyPlugins,
     }),
-    writeSettings: async () => {},
+    writeSettings: async (settings) => {
+      allowThirdPartyPlugins = settings.allowThirdPartyPlugins ?? false
+      enabledPlugins = settings.enabledPlugins ?? enabledPlugins
+    },
     listSnippets: async () => [],
-    listPlugins: async () => [],
-    readPluginFile: async () => null,
+    listPlugins: async () =>
+      allowThirdPartyPlugins ? [{ id: "boards", manifest: BOARDS }] : [],
+    readPluginFile: async () => "<p>the drawing page</p>",
     readLayout: async () => layout,
     writeLayout: async (text) => {
       layout = text
@@ -219,7 +250,10 @@ function memoryVault(files: Record<string, string>) {
       return { path: child, parent, rewrites }
     },
     listNotes: async () => [],
-    trash: unused,
+    async trash(path) {
+      for (const at of Object.keys(files))
+        if (mapped(at, path, "") !== at) delete files[at]
+    },
     removeClone: unused,
     resolveLink: async () => ({ status: "missing", heading: null }),
     linkTarget: unused,
@@ -290,6 +324,7 @@ type User = ReturnType<typeof userEvent.setup>
 async function start(
   vault: Vault,
   selectedFiles?: SelectedFilesHost,
+  appWindow?: WindowHost,
 ): Promise<User> {
   const user = userEvent.setup()
   render(
@@ -299,6 +334,7 @@ async function start(
       pickVault={async () => ({ kind: "folder", path: "/home/me/Notes" })}
       framePages={framePages}
       selectedFiles={selectedFiles}
+      appWindow={appWindow}
     />,
   )
   await user.click(screen.getByRole("button", { name: "Open folder…" }))
@@ -1011,8 +1047,8 @@ async function openDrawing(user: User) {
   return page()
 }
 
-async function page() {
-  const frame = (await screen.findByTitle(/Excalidraw/)) as HTMLIFrameElement
+async function page(title = /Excalidraw/) {
+  const frame = (await screen.findByTitle(title)) as HTMLIFrameElement
   await waitFor(() => expect(frame.srcdoc).toContain("the drawing page"))
   const win = frame.contentWindow as Window
   const post = vi.spyOn(win, "postMessage")
@@ -1478,4 +1514,322 @@ describe("a file opened from outside the vault", () => {
       expect(write).not.toHaveBeenCalled()
     },
   )
+})
+
+/** Opens the drawing `name` and speaks for its page, which saves on request. */
+async function drawingPage(user: User, name: string, title?: RegExp) {
+  await openFromTree(user, name)
+  const drawing = await page(title)
+  await drawing.say({ event: "drawing.flushable" })
+  const requests = () =>
+    drawing.post.mock.calls
+      .map(([message]) => message as { event?: string; requestId?: string })
+      .filter(({ event }) => event === "drawing.flush")
+  let answered = 0
+  /** Answers the next request to save, once there is one. */
+  const answer = async (error?: string) => {
+    await waitFor(() => expect(requests().length).toBeGreaterThan(answered))
+    const { requestId } = requests()[answered++]
+    await drawing.say({ event: "drawing.flushed", requestId, error })
+  }
+  return { ...drawing, answer, requests }
+}
+
+const closeTab = (user: User, name: string) =>
+  user.click(screen.getByRole("button", { name: `Close ${name}` }))
+
+const SKETCH = "Sketch.excalidraw"
+const NOT_SAVED = `${SKETCH} could not be saved: disk full`
+
+describe("a drawing that could not be saved", () => {
+  it("can be tried again, and its notice goes once it is saved", async () => {
+    const user = await start(memoryVault({ [SKETCH]: "one" }))
+    const { answer, frame } = await drawingPage(user, SKETCH)
+    await closeTab(user, SKETCH)
+    await answer("disk full")
+    expect(await screen.findByText(NOT_SAVED)).toBeTruthy()
+
+    await user.click(screen.getByRole("button", { name: "Try again" }))
+    await answer()
+    await waitFor(() => expect(screen.queryByText(/disk full/)).toBeNull())
+    expect(screen.queryByRole("button", { name: "Discard" })).toBeNull()
+    expect(frame.isConnected).toBe(true)
+  })
+
+  it("can be closed once its edits are discarded", async () => {
+    const user = await start(memoryVault({ [SKETCH]: "one" }))
+    const { answer } = await drawingPage(user, SKETCH)
+    await closeTab(user, SKETCH)
+    await answer("disk full")
+    await screen.findByText(NOT_SAVED)
+    await user.click(screen.getByRole("button", { name: "Discard" }))
+    await waitFor(() => expect(screen.queryByText(/disk full/)).toBeNull())
+    await closeTab(user, SKETCH)
+    await waitFor(() =>
+      expect(screen.queryByRole("tab", { name: SKETCH })).toBeNull(),
+    )
+  })
+
+  it("is still told of after another panel's tab saves and closes", async () => {
+    const vault = memoryVault({
+      [SKETCH]: "one",
+      "Plan.md": "text\n",
+      "Other.md": "other\n",
+    })
+    const user = await start(vault)
+    await openFromTree(user, "Plan")
+    await openFromTree(user, "Other")
+    dragTab(screen.getByRole("tab", { name: "Other.md" }), {
+      panel: screen.getByRole("region", { name: "Panel 1" }),
+      at: "right",
+    })
+    const { answer } = await drawingPage(user, SKETCH)
+    await closeTab(user, SKETCH)
+    await answer("disk full")
+    await screen.findByText(NOT_SAVED)
+
+    const plan = await editorWith("text")
+    act(() => typeAtEnd(plan, "typed"))
+    await closeTab(user, "Plan.md")
+    await waitFor(() => expect(plan.dom.isConnected).toBe(false))
+    expect(vault.files["Plan.md"]).toBe("text\ntyped")
+    expect(screen.getByText(NOT_SAVED)).toBeTruthy()
+  })
+})
+
+async function turnOff(user: User, plugin: RegExp) {
+  await command(user, /Workspace settings/)
+  const dialog = within(
+    await screen.findByRole("dialog", { name: "Workspace settings" }),
+  )
+  await user.click(await dialog.findByRole("tab", { name: "Plugins" }))
+  await user.click(await dialog.findByRole("switch", { name: plugin }))
+  await user.keyboard("{Escape}")
+}
+
+describe("a plugin turned off", () => {
+  it("saves its tabs also when the vault stops allowing it", async () => {
+    const user = await start(memoryVault({ "Plan.board": "one" }))
+    const { answer, frame } = await drawingPage(user, "Plan.board", /Boards/)
+    await turnOff(user, /third-party/)
+    expect(frame.isConnected).toBe(true)
+    await answer()
+    await waitFor(() => expect(frame.isConnected).toBe(false))
+  })
+
+  it("keeps only the tab that cannot be saved, and says so", async () => {
+    const user = await start(
+      memoryVault({ [SKETCH]: "one", "Behind.excalidraw": "two" }),
+    )
+    await openFromTree(user, "Behind.excalidraw")
+    const behind = await screen.findByTitle(/Excalidraw/)
+    await openFromTree(user, SKETCH)
+    await waitFor(() => expect(behind.isConnected).toBe(false))
+    const { answer, frame } = await drawingPage(user, SKETCH)
+
+    await turnOff(user, /Excalidraw/)
+    await answer("disk full")
+
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("tab", { name: "Behind.excalidraw" }),
+      ).toBeNull(),
+    )
+    expect(frame.isConnected).toBe(true)
+    expect(screen.getByRole("tab", { name: SKETCH })).toBeTruthy()
+    expect(
+      screen.getByText(/disk full\. Its plugin was turned off, but/),
+    ).toBeTruthy()
+
+    await closeTab(user, SKETCH)
+    await answer()
+    await waitFor(() => expect(frame.isConnected).toBe(false))
+    expect(screen.queryByText(/disk full/)).toBeNull()
+  })
+})
+
+const drawingAndNote = () => ({ [DRAWING]: "one", "Jobs/Plan.md": "text\n" })
+
+describe("while a drawing is still being saved", () => {
+  it("other files can be renamed and deleted", async () => {
+    const vault = memoryVault(drawingAndNote())
+    const user = await start(vault)
+    const { requests } = await drawingPage(user, SKETCH)
+    await rename(user, "Plan", "Ideas")
+    await waitFor(() =>
+      expect(vault.files).toEqual({
+        [DRAWING]: "one",
+        "Jobs/Ideas.md": "text\n",
+      }),
+    )
+    await user.click(tree().getByRole("button", { name: "Delete Ideas" }))
+    await waitFor(() => expect(vault.files).toEqual({ [DRAWING]: "one" }))
+    expect(requests()).toEqual([])
+  })
+
+  it("its own folder waits for it, and is renamed once it is saved", async () => {
+    const vault = memoryVault(drawingAndNote())
+    const user = await start(vault)
+    const { answer, call } = await drawingPage(user, SKETCH)
+    await rename(user, "Work", "Art")
+    await call("vault.write", { path: DRAWING, text: "two" })
+    expect(vault.files[DRAWING]).toBe("two")
+    await answer()
+    await waitFor(() =>
+      expect(vault.files["Art/Sketch.excalidraw"]).toBe("two"),
+    )
+    expect(vault.files[DRAWING]).toBeUndefined()
+  })
+
+  it("its own folder stays when it cannot be saved", async () => {
+    const vault = memoryVault(drawingAndNote())
+    const user = await start(vault)
+    const { answer } = await drawingPage(user, SKETCH)
+    await rename(user, "Work", "Art")
+    await answer("disk full")
+    expect(await screen.findByText(/Sketch.*disk full/)).toBeTruthy()
+    expect(vault.files[DRAWING]).toBe("one")
+  })
+})
+
+function shellWindow() {
+  let asked: (() => void) | undefined
+  const host = {
+    frame: "hidden",
+    nextFrame: "hidden",
+    chooseFrame: async () => {},
+    restart: vi.fn<WindowHost["restart"]>(async () => {}),
+    minimize: async () => {},
+    toggleMaximize: async () => {},
+    close: vi.fn<WindowHost["close"]>(async () => {}),
+    watchMaximized: () => () => {},
+    watchClose(onAsk) {
+      asked = onAsk
+      return () => {}
+    },
+  } satisfies WindowHost
+  /** The desktop asks the window to close, as Alt+F4 does. */
+  const askToClose = () => act(async () => asked?.())
+  return { host, askToClose }
+}
+
+const dialog = () =>
+  screen.findByRole(
+    "dialog",
+    { name: "Close without saving?" },
+    {
+      timeout: FRAME_FLUSH_TIMEOUT_MS + 2000,
+    },
+  )
+const closeWindow = (user: User) =>
+  user.click(screen.getByRole("button", { name: "Close" }))
+
+describe("closing the window", () => {
+  it("waits for a drawing, and closes once it is saved", async () => {
+    const { host } = shellWindow()
+    const user = await start(memoryVault({ [SKETCH]: "one" }), undefined, host)
+    const { answer } = await drawingPage(user, SKETCH)
+    await closeWindow(user)
+    expect(host.close).not.toHaveBeenCalled()
+    await answer()
+    await waitFor(() => expect(host.close).toHaveBeenCalledOnce())
+  })
+
+  it("asks first when a drawing is still being saved", async () => {
+    const { host } = shellWindow()
+    const user = await start(memoryVault({ [SKETCH]: "one" }), undefined, host)
+    const { frame } = await drawingPage(user, SKETCH)
+    await closeWindow(user)
+    const asking = within(await dialog())
+    expect(asking.getByText(`${SKETCH} is still being saved.`)).toBeTruthy()
+    expect(host.close).not.toHaveBeenCalled()
+
+    await user.click(asking.getByRole("button", { name: "Keep open" }))
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+    expect(host.close).not.toHaveBeenCalled()
+    expect(frame.isConnected).toBe(true)
+  })
+
+  it.each(["Plan.typ", "Plan.md"])(
+    "asks first when %s cannot be saved, however it is closed",
+    async (path) => {
+      const vault = memoryVault({ [path]: "text\n" })
+      const { host, askToClose } = shellWindow()
+      const user = await start(vault, undefined, host)
+      await openFromTree(user, "Plan")
+      const view = await editorWith("text")
+      vault.failing.add(path)
+      act(() => typeAtEnd(view, "typed"))
+      await askToClose()
+      const asking = within(await dialog())
+      expect(asking.getByText(/^Plan.* could not be saved: /)).toBeTruthy()
+      expect(host.close).not.toHaveBeenCalled()
+      await user.click(asking.getByRole("button", { name: "Close anyway" }))
+      await waitFor(() => expect(host.close).toHaveBeenCalledOnce())
+    },
+  )
+
+  it("does not wait for ever for a text whose save hangs", async () => {
+    const vault = memoryVault({ "Plan.md": "text\n" })
+    const { host } = shellWindow()
+    const user = await start(vault, undefined, host)
+    await openFromTree(user, "Plan")
+    const view = await editorWith("text")
+    vault.before.writeFile = () => new Promise(() => {})
+    act(() => typeAtEnd(view, "typed"))
+    await closeWindow(user)
+    expect(
+      within(await dialog()).getByText("Plan.md is still being saved."),
+    ).toBeTruthy()
+  })
+})
+
+const leavePage = () => {
+  const event = new Event("beforeunload", { cancelable: true })
+  act(() => void window.dispatchEvent(event))
+  return event.defaultPrevented
+}
+
+describe("leaving the page", () => {
+  it("asks first while a text is not saved yet, and saves it", async () => {
+    const vault = memoryVault({ "Plan.md": "text\n" })
+    const user = await start(vault)
+    await openFromTree(user, "Plan")
+    const view = await editorWith("text")
+    expect(leavePage()).toBe(false)
+    act(() => typeAtEnd(view, "typed"))
+    expect(leavePage()).toBe(true)
+    await waitFor(() => expect(vault.files["Plan.md"]).toBe("text\ntyped"))
+    await waitFor(() => expect(leavePage()).toBe(false))
+  })
+
+  it("asks first while a drawing has something to save", async () => {
+    const user = await start(memoryVault({ [SKETCH]: "one" }))
+    const { say, answer } = await drawingPage(user, SKETCH)
+    expect(leavePage()).toBe(false)
+    await say({ event: "drawing.saves", unsaved: true })
+    expect(leavePage()).toBe(true)
+    // It is asked to save at once, in case the user stays.
+    await answer()
+    expect(leavePage()).toBe(true)
+    await answer()
+    await say({ event: "drawing.saves", unsaved: false })
+    expect(leavePage()).toBe(false)
+  })
+
+  it("saves at once when the app goes to the background", async () => {
+    const vault = memoryVault({ "Plan.md": "text\n" })
+    const user = await start(vault)
+    await openFromTree(user, "Plan")
+    const view = await editorWith("text")
+    const write = vi.spyOn(vault.client, "writeFile")
+    act(() => typeAtEnd(view, "typed"))
+    expect(write).not.toHaveBeenCalled()
+    const hidden = vi
+      .spyOn(document, "visibilityState", "get")
+      .mockReturnValue("hidden")
+    act(() => void document.dispatchEvent(new Event("visibilitychange")))
+    hidden.mockRestore()
+    expect(write).toHaveBeenCalledWith("Plan.md", "text\ntyped")
+  })
 })

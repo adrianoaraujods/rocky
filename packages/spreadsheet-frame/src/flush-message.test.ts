@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from "vitest"
-import { announceFlushable, handleFlushMessage } from "./flush-message.ts"
+import {
+  announceFlushable,
+  handleFlushMessage,
+  savesReporter,
+} from "./flush-message.ts"
 
 describe("host flush requests", () => {
   it("validates the sender and correlates acknowledgments after completion", async () => {
@@ -66,5 +70,20 @@ describe("announcing flush support", () => {
       { rocky: 1, event: "drawing.flushable" },
       "*",
     )
+  })
+})
+
+describe("the page's saves", () => {
+  it("are told to the host as they change", () => {
+    const postMessage = vi.fn<Window["postMessage"]>()
+    const report = savesReporter({ postMessage } as unknown as Window)
+    report({ unsaved: false })
+    report({ unsaved: true })
+    report({ unsaved: true })
+    report({ error: "disk full" })
+    expect(postMessage.mock.calls.map(([message]) => message)).toEqual([
+      { rocky: 1, event: "drawing.saves", unsaved: true },
+      { rocky: 1, event: "drawing.saves", unsaved: true, error: "disk full" },
+    ])
   })
 })

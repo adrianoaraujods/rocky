@@ -388,8 +388,8 @@ describe("flushing the frame before it goes away", () => {
   async function flushable(announce = true) {
     let flush: Flush | undefined
     const frame = await mounted(plugin(["vault:write"]), client(), {
-      registerFlush: (registered) => {
-        flush = registered
+      registerSaves: (registered) => {
+        flush = registered?.flush
       },
     })
     const post = vi.spyOn(frame.contentWindow as Window, "postMessage")
@@ -440,8 +440,8 @@ describe("flushing the frame before it goes away", () => {
     const fake = client()
     let flush: Flush | undefined
     const frame = await mounted(plugin(["vault:write"]), fake, {
-      registerFlush: (registered) => {
-        flush = registered
+      registerSaves: (registered) => {
+        flush = registered?.flush
       },
     })
     const post = vi.spyOn(frame.contentWindow as Window, "postMessage")
@@ -573,6 +573,20 @@ describe("flushing the frame before it goes away", () => {
     expect(screen.queryByText(/Still being saved/)).toBeNull()
   })
 
+  it("shows why a save of the page's own failed, until one does not", async () => {
+    const { frame } = await flushable()
+    const saves = (state: object) =>
+      act(() => send(frame, { rocky: 1, event: "drawing.saves", ...state }))
+    saves({ unsaved: true })
+    expect(screen.queryByRole("alert")).toBeNull()
+    saves({ unsaved: true, error: "disk full" })
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Could not save: disk full. Your edits are still in this tab.",
+    )
+    saves({ unsaved: false })
+    expect(screen.queryByRole("alert")).toBeNull()
+  })
+
   it("lets the edits of a page that hangs be dropped", async () => {
     const { frame, saved, flush } = await stalled()
     fireEvent.click(screen.getByRole("button", { name: "Discard" }))
@@ -650,8 +664,8 @@ describe("when another page takes the place of the plugin's", () => {
   it("stops waiting for the edits of a page that is gone", async () => {
     let flush: (() => Promise<void>) | undefined
     const frame = await mounted(plugin(), client(), {
-      registerFlush: (registered) => {
-        flush ??= registered
+      registerSaves: (registered) => {
+        flush ??= registered?.flush
       },
     })
     connect(frame)
