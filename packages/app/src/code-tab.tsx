@@ -47,7 +47,12 @@ import {
   ToolbarLocation,
   ToolbarSaveStatus,
 } from "./tab-toolbar.tsx"
-import { external, mergeFileText, takeFileText } from "./text-change.ts"
+import {
+  discardEdits,
+  external,
+  mergeFileText,
+  takeFileText,
+} from "./text-change.ts"
 import { type OpenEditor, useAutosave, useOpenEditor } from "./use-autosave.ts"
 
 const editorTheme = EditorView.theme({
@@ -317,7 +322,11 @@ export function CodeTab({
         <ToolbarSaveStatus save={save} />
         {controls}
       </TabToolbar>
-      <SaveFailure save={save} onRetry={() => void flush()} />
+      <SaveFailure
+        save={save}
+        onRetry={() => void flush()}
+        onDiscard={() => discardEdits(view.current, save)}
+      />
       {shown?.ready && shown.error && <TabNotice>{shown.error}</TabNotice>}
       <div className="relative flex min-h-0 flex-1 flex-col">
         {failed && (

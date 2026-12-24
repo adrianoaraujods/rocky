@@ -667,13 +667,11 @@ describe("a tab that moves or closes with its edits not saved", () => {
     act(() => typeAtEnd(first, "typed"))
     await screen.findByText(/disk full/)
 
-    await user.click(screen.getByRole("tab", { name: "Other" }))
-    await editorWith("= Other")
-    await user.click(tree().getByRole("button", { name: "Switch vault" }))
-    expect(
-      await screen.findByText(/Plan could not be saved: .*disk full/),
-    ).toBeTruthy()
-    await user.click(screen.getByRole("tab", { name: "Plan" }))
+    dragTab(screen.getByRole("tab", { name: "Plan" }), {
+      panel: screen.getByRole("region", { name: "Panel 1" }),
+      at: "right",
+    })
+    await waitFor(() => expect(first.dom.isConnected).toBe(false))
     const view = await editorWith("text")
     expect(view.state.doc.toString()).toBe("text\ntyped")
     const retry = await screen.findByRole("button", { name: "Try again" })
@@ -903,6 +901,248 @@ describe("switching vaults", () => {
         await screen.findByRole("button", { name: "Open folder…" }),
       ).toBeTruthy()
       expect(vault.files[path]).toBe("text\ntyped")
+    },
+  )
+})
+
+const outsideHost = (name: string, disk: { text: string; full: boolean }) =>
+  ({
+    pick: async () => ({ id: "handle-1", name }),
+    open: async () => {},
+    read: async () => encode(disk.text),
+    write: async (_id, contents) => {
+      if (disk.full) throw new Error("disk full")
+      disk.text =
+        typeof contents === "string"
+          ? contents
+          : new TextDecoder().decode(contents)
+    },
+  }) satisfies SelectedFilesHost
+
+const refused = () => screen.findByText(/lan.* could not be saved: /)
+
+describe.each(["Plan.typ", "Plan.md", "plan.rs"])(
+  "an edit of %s that cannot be saved",
+  (path) => {
+    const name = path.endsWith(".rs") ? path : "Plan"
+    async function failedEdit() {
+      const vault = memoryVault({
+        [path]: "text\n",
+        "Other.typ": "= Other\n",
+        "Third.typ": "= Third\n",
+      })
+      const user = await start(vault)
+      await openFromTree(user, "Other")
+      await editorWith("= Other")
+      await openFromTree(user, name)
+      const view = await editorWith("text")
+      vault.failing.add(path)
+      act(() => typeAtEnd(view, "typed"))
+      return { vault, user, view }
+    }
+
+    it.each<[string, (user: User) => Promise<void>, () => unknown]>([
+      [
+        "another tab is asked for",
+        (user) => user.click(screen.getByRole("tab", { name: "Other" })),
+        () => editorWith("= Other"),
+      ],
+      [
+        "another file is opened",
+        (user) => openFromTree(user, "Third"),
+        () => editorWith("= Third"),
+      ],
+      [
+        "its tab is closed",
+        (user) =>
+          user.click(screen.getByRole("button", { name: /^Close [Pp]lan/ })),
+        () =>
+          waitFor(() =>
+            expect(screen.queryByRole("tab", { name: /^[Pp]lan/ })).toBeNull(),
+          ),
+      ],
+    ])("stays on screen when %s", async (_, leave, done) => {
+      const { vault, user, view } = await failedEdit()
+
+      await leave(user)
+
+      expect(await refused()).toBeTruthy()
+      expect(view.dom.isConnected).toBe(true)
+      expect(view.state.doc.toString()).toBe("text\ntyped")
+      expect(vault.files[path]).toBe("text\n")
+
+      vault.failing.clear()
+      await leave(user)
+      await done()
+      expect(vault.files[path]).toBe("text\ntyped")
+      expect(screen.queryByText(/could not be saved/)).toBeNull()
+    })
+
+    it("stays when its save was still under way", async () => {
+      const { vault, user, view } = await failedEdit()
+      let land: (() => void) | undefined
+      const wait = () =>
+        new Promise<void>((resolve) => {
+          land = resolve
+        })
+      vault.before.writeNote = wait
+      vault.before.writeFile = wait
+      await screen.findByText("Saving…")
+
+      await user.click(screen.getByRole("button", { name: /^Close [Pp]lan/ }))
+      vault.before.writeNote = undefined
+      vault.before.writeFile = undefined
+      await act(async () => land?.())
+
+      expect(await refused()).toBeTruthy()
+      expect(view.dom.isConnected).toBe(true)
+    })
+
+    it("can be discarded, and taken back", async () => {
+      const { vault, user, view } = await failedEdit()
+      await user.click(await screen.findByRole("button", { name: "Discard" }))
+      expect(view.state.doc.toString()).toBe("text\n")
+      expect(screen.queryByText(/disk full/)).toBeNull()
+
+      vault.failing.clear()
+      act(() => void undo(view))
+      await waitFor(() => expect(vault.files[path]).toBe("text\ntyped"))
+
+      vault.failing.add(path)
+      act(() => typeAtEnd(view, "!"))
+      await user.click(await screen.findByRole("button", { name: "Discard" }))
+      await user.click(screen.getByRole("button", { name: /^Close [Pp]lan/ }))
+      await waitFor(() => expect(view.dom.isConnected).toBe(false))
+      expect(vault.files[path]).toBe("text\ntyped")
+    })
+  },
+)
+
+describe("an edit that cannot be saved", () => {
+  it("does not come back once discarded in its next panel", async () => {
+    const vault = memoryVault({
+      "Plan.typ": "text\n",
+      "Other.typ": "= Other\n",
+    })
+    const user = await start(vault)
+    await openFromTree(user, "Other")
+    await openFromTree(user, "Plan")
+    const first = await editorWith("text")
+    vault.failing.add("Plan.typ")
+    act(() => typeAtEnd(first, "typed"))
+    dragTab(screen.getByRole("tab", { name: "Plan" }), {
+      panel: screen.getByRole("region", { name: "Panel 1" }),
+      at: "right",
+    })
+    await waitFor(() => expect(first.dom.isConnected).toBe(false))
+    await user.click(await screen.findByRole("button", { name: "Discard" }))
+    const second = await editorWith("text")
+    dragTab(screen.getByRole("tab", { name: "Plan" }), {
+      panel: screen.getByRole("region", { name: "Panel 1" }),
+      at: "bottom",
+    })
+    await waitFor(() => expect(second.dom.isConnected).toBe(false))
+    const third = await editorWith("text")
+    expect(third.state.doc.toString()).toBe("text\n")
+  })
+
+  it("goes with a Typst note that moves while it is being saved", async () => {
+    const vault = memoryVault({
+      "Plan.typ": "text\n",
+      "Other.typ": "= Other\n",
+    })
+    const user = await start(vault)
+    await openFromTree(user, "Other")
+    await openFromTree(user, "Plan")
+    const first = await editorWith("text")
+    vault.failing.add("Plan.typ")
+    let land: (() => void) | undefined
+    vault.before.writeNote = () =>
+      new Promise<void>((resolve) => {
+        land = resolve
+      })
+    act(() => typeAtEnd(first, "typed"))
+    await screen.findByText("Saving…")
+    dragTab(screen.getByRole("tab", { name: "Plan" }), {
+      panel: screen.getByRole("region", { name: "Panel 1" }),
+      at: "right",
+    })
+    await waitFor(() => expect(first.dom.isConnected).toBe(false))
+    vault.before.writeNote = undefined
+    await act(async () => land?.())
+    const view = await editorWith("text")
+    expect(view.state.doc.toString()).toBe("text\ntyped")
+    vault.failing.clear()
+    await waitFor(() => expect(vault.files["Plan.typ"]).toBe("text\ntyped"))
+  })
+
+  it("in a Markdown note keeps it in its panel", async () => {
+    const vault = memoryVault({
+      "Plan.md": "text\n",
+      "Other.typ": "= Other\n",
+    })
+    const user = await start(vault)
+    await openFromTree(user, "Other")
+    await openFromTree(user, "Plan")
+    const view = await editorWith("text")
+    vault.failing.add("Plan.md")
+    act(() => typeAtEnd(view, "typed"))
+    dragTab(screen.getByRole("tab", { name: /^Plan/ }), {
+      panel: screen.getByRole("region", { name: "Panel 1" }),
+      at: "right",
+    })
+    expect(await screen.findByText(/Plan.* could not be saved/)).toBeTruthy()
+    expect(view.dom.isConnected).toBe(true)
+  })
+
+  it("leaves the other panels free", async () => {
+    const vault = memoryVault({
+      "Plan.md": "text\n",
+      "Other.typ": "= Other\n",
+      "Third.typ": "= Third\n",
+    })
+    const user = await start(vault)
+    await openFromTree(user, "Plan")
+    const view = await editorWith("text")
+    await openFromTree(user, "Other")
+    dragTab(screen.getByRole("tab", { name: "Other" }), {
+      panel: screen.getByRole("region", { name: "Panel 1" }),
+      at: "right",
+    })
+    await screen.findByRole("region", { name: "Panel 2" })
+    const plan = await editorWith("text")
+    expect(view.dom.isConnected).toBe(false)
+    vault.failing.add("Plan.md")
+    act(() => typeAtEnd(plan, "typed"))
+    await screen.findByText(/disk full/)
+    await openFromTree(user, "Third")
+    await editorWith("= Third")
+    expect(plan.dom.isConnected).toBe(true)
+  })
+
+  it.each(["list.txt", "note.md", "note.typ"])(
+    "keeps %s, from outside the vault, open",
+    async (name) => {
+      const disk = { text: "text\n", full: true }
+      const user = await start(
+        memoryVault({ "Ideas.typ": "= Ideas\n" }),
+        outsideHost(name, disk),
+      )
+      await command(user, /Open file/)
+      const view = await editorWith("text")
+      act(() => typeAtEnd(view, "typed"))
+      await openFromTree(user, "Ideas")
+      expect(
+        await screen.findByText(/(list|note).* could not be saved: /),
+      ).toBeTruthy()
+      expect(view.dom.isConnected).toBe(true)
+      await user.click(screen.getByRole("button", { name: "Discard" }))
+      expect(view.state.doc.toString()).toBe("text\n")
+      act(() => void undo(view))
+      disk.full = false
+      await openFromTree(user, "Ideas")
+      await editorWith("= Ideas")
+      expect(disk.text).toBe("text\ntyped")
     },
   )
 })

@@ -178,6 +178,8 @@ export function VaultNote({
       theme={theme}
       onChange={save.edit}
       save={save}
+      // What opens the note next must not bring them back.
+      onDiscard={(kept) => onSaved?.(note.path, kept)}
       file={note}
       properties={client}
       links={links}

@@ -1,7 +1,9 @@
+import { isolateHistory } from "@codemirror/commands"
 import { Annotation, Transaction } from "@codemirror/state"
 import type { EditorView } from "@codemirror/view"
 import { documentText, fileText, resetLineEndings } from "@rocky/editor"
 
+import type { Autosave } from "./use-autosave.ts"
 import { type Change, rebasedChanges } from "./text-merge.ts"
 
 /** Marks a change the editor takes from the file, rather than an edit to save. */
@@ -26,7 +28,11 @@ export function smallestChange(before: string, after: string): Change {
 }
 
 /** Has `editor` show `text`, the file as another program or tab left it. */
-export function takeFileText(editor: EditorView, text: string) {
+export function takeFileText(
+  editor: EditorView,
+  text: string,
+  ...annotations: Annotation<unknown>[]
+) {
   if (fileText(editor.state) === text) return
   const before = editor.state.doc.toString()
   const after = documentText(text)
@@ -38,8 +44,25 @@ export function takeFileText(editor: EditorView, text: string) {
       // Undoing only other line endings would show nothing, and save them with
       // the next edit.
       Transaction.addToHistory.of(before !== after),
+      ...annotations,
     ],
   })
+}
+
+/**
+ * Drops the edits that `save` could not write: `editor` shows the file's text
+ * again. Undo brings them back. Returns that text.
+ */
+export function discardEdits(
+  editor: EditorView | null,
+  { fileText: saved, opened }: Pick<Autosave, "fileText" | "opened">,
+): string | undefined {
+  const text = saved()
+  if (!editor || text === undefined) return undefined
+  opened(text)
+  // Apart from what was typed just before, which one undo would take too.
+  takeFileText(editor, text, isolateHistory.of("full"))
+  return text
 }
 
 /**
