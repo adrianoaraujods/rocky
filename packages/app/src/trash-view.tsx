@@ -3,6 +3,8 @@ import { Button } from "@rocky/ui/components/button"
 import { FileIcon, FileTextIcon, FolderIcon, RotateCcwIcon } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 
+import { useHeldWhilePressed } from "./use-pressed.ts"
+
 export type TrashViewProps = {
   client: Client
   /** A trash entry was restored to `path`. */
@@ -15,18 +17,24 @@ export type TrashViewProps = {
  * provides its heading and close button.
  */
 export function TrashView({ client, onRestored }: TrashViewProps) {
-  const [trash, setTrash] = useState<Trash>()
-  const [error, setError] = useState<string>()
+  const [read, setTrash] = useState<Trash>()
+  const [problem, setError] = useState<string>()
   // The entries being restored or waiting their turn.
   const [restoring, setRestoring] = useState<ReadonlySet<string>>(new Set())
   const queue = useRef(Promise.resolve())
-  const [restored, setRestored] = useState<string>()
+  const [done, setRestored] = useState<string>()
+  const { trash, error, restored, busy } = useHeldWhilePressed({
+    trash: read,
+    error: problem,
+    restored: done,
+    busy: restoring,
+  })
   const root = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     let current = true
     client.trashed().then(
-      (read) => current && setTrash(read),
+      (entries) => current && setTrash(entries),
       (cause) => current && setError(`The trash could not be read: ${cause}`),
     )
     return () => {
@@ -38,7 +46,8 @@ export function TrashView({ client, onRestored }: TrashViewProps) {
   function restore(path: string) {
     // What an earlier one in the queue reports stays until a fresh start.
     if (restoring.size === 0) {
-      setError(undefined)
+      // One that came in under this very press was not seen yet.
+      setError((current) => (current === error ? undefined : current))
       setRestored(undefined)
     }
     setRestoring((current) => new Set(current).add(path))
@@ -119,7 +128,7 @@ export function TrashView({ client, onRestored }: TrashViewProps) {
                     variant="outline"
                     size="sm"
                     aria-label={`Restore ${entry.original}`}
-                    disabled={restoring.has(entry.path)}
+                    disabled={busy.has(entry.path)}
                     onClick={() => restore(entry.path)}
                   >
                     <RotateCcwIcon />

@@ -12,6 +12,7 @@ import {
   ToolRow,
   ToolWaiting,
 } from "./tool-panel.tsx"
+import { useHeldWhilePressed } from "./use-pressed.ts"
 
 /** By name, as they are listed, then by folder. */
 function byName(a: string, b: string): number {
@@ -31,8 +32,9 @@ export function BookmarksPanel({
   vault: VaultRef | undefined
   onOpen: (path: string) => void
 }) {
-  const [paths, setPaths] = useState<string[]>()
-  const [error, setError] = useState<string>()
+  const [found, setPaths] = useState<string[]>()
+  const [problem, setError] = useState<string>()
+  const { paths, error } = useHeldWhilePressed({ paths: found, error: problem })
 
   useEffect(() => {
     let generation = 0
@@ -42,14 +44,14 @@ export function BookmarksPanel({
       void client.tree().then(
         (tree) => {
           if (request !== generation) return
-          const found = new Set<string>()
+          const shortcuts = new Set<string>()
           function walk(node: TreeNode) {
             if (node.kind === "file" && isInternetShortcut(node.path))
-              found.add(node.path)
+              shortcuts.add(node.path)
             node.children.forEach(walk)
           }
           walk(tree)
-          setPaths([...found].toSorted(byName))
+          setPaths([...shortcuts].toSorted(byName))
           setError(undefined)
         },
         (cause: unknown) => {

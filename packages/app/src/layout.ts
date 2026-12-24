@@ -220,15 +220,24 @@ export type LayoutAction =
   | { type: "closeWebPages" }
   | { type: "activateTab"; panelId: string; tabId: string }
   | { type: "focusPanel"; panelId: string }
-  | { type: "closeTab"; tabId: string }
+  /** Not a tool's permanent instance, unless its plugin, `pluginOff`, is off. */
+  | { type: "closeTab"; tabId: string; pluginOff?: string }
   | { type: "closePath"; path: string }
   | { type: "renamePath"; from: string; to: string }
   | { type: "updateNoteText"; path: string; text: string }
   | { type: "noteTextSaved"; path: string; text: string }
   | { type: "noteTextLeft"; path: string; text: string; error?: string }
   | { type: "noteRewritten"; path: string; text: string; of: ChangeOf }
-  /** Closes the tabs of a plugin that is off, but for the ids in `except`. */
-  | { type: "closePluginTabs"; pluginId: string; except?: readonly string[] }
+  /**
+   * Closes the tabs of a plugin that is off, and those of `tools`, the tools
+   * that went with it, but for the ids in `except`.
+   */
+  | {
+      type: "closePluginTabs"
+      pluginId: string
+      tools?: readonly ToolId[]
+      except?: readonly string[]
+    }
   | { type: "closeAllTabs" }
   | { type: "splitPanel" }
   | { type: "reorderTab"; panelId: string; tabId: string; toIndex: number }
@@ -282,7 +291,11 @@ export type LayoutAction =
    * gets its permanent instance on its default edge, and a tool that is gone
    * (its plugin was turned off) loses every instance.
    */
-  | { type: "syncTools"; tools: readonly ToolDefault[] }
+  | {
+      type: "syncTools"
+      tools: readonly ToolDefault[]
+      except?: readonly string[]
+    }
   | { type: "openExtraTool"; toolId: ExtraToolId }
   | { type: "setToolQuery"; tabId: string; query: string }
   | { type: "setToolRoot"; tabId: string; root: string }
@@ -835,7 +848,11 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
       return { ...state, focusedPanelId: action.panelId }
     }
     case "closeTab": {
-      if (holdsPermanentTool(state, action.tabId)) return state
+      if (
+        action.pluginOff === undefined &&
+        holdsPermanentTool(state, action.tabId)
+      )
+        return state
       return pruneEmpty(
         mapPanels(state, (panel) => {
           const index = panel.tabs.findIndex((tab) => tab.id === action.tabId)
@@ -1009,9 +1026,11 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
         mapPanels(state, (panel) => {
           const tabs = panel.tabs.filter(
             (tab) =>
-              tab.content.type !== "plugin-file" ||
-              tab.content.pluginId !== action.pluginId ||
-              action.except?.includes(tab.id),
+              action.except?.includes(tab.id) ||
+              (tab.content.type === "tool"
+                ? !action.tools?.includes(tab.content.toolId)
+                : tab.content.type !== "plugin-file" ||
+                  tab.content.pluginId !== action.pluginId),
           )
           if (tabs.length === panel.tabs.length) return panel
           const activeTabId = tabs.some((tab) => tab.id === panel.activeTabId)
@@ -1203,7 +1222,7 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
       return replacePanel(state, { ...holder.panel, activeTabId: tabId })
     }
     case "syncTools":
-      return syncTools(state, action.tools)
+      return syncTools(state, action.tools, action.except)
     case "openExtraTool":
       return openExtraTool(state, action.toolId)
     case "setToolQuery":
@@ -1236,25 +1255,23 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
 /**
  * Gives every tool its permanent instance on its default edge (a tool that
  * already has one keeps it where it is) and removes every instance of a tool
- * not in `tools`, with the sidebars and panels that leaves empty.
+ * not in `tools`, with the sidebars and panels that leaves empty. The tabs in
+ * `except` stay.
  */
 function syncTools(
   state: LayoutState,
   tools: readonly ToolDefault[],
+  except: readonly string[] = [],
 ): LayoutState {
   const known = new Set(tools.map((tool) => tool.id))
   let next = state
-  const stale = layoutPanels(state).some((panel) =>
-    panel.tabs.some(
-      (tab) => tab.content.type === "tool" && !known.has(tab.content.toolId),
-    ),
-  )
+  const stays = ({ id, content }: Tab) =>
+    content.type !== "tool" || known.has(content.toolId) || except.includes(id)
+  const stale = layoutPanels(state).some((panel) => !panel.tabs.every(stays))
   if (stale) {
     next = pruneEmpty(
       mapPanels(state, (panel) => {
-        const tabs = panel.tabs.filter(
-          (tab) => tab.content.type !== "tool" || known.has(tab.content.toolId),
-        )
+        const tabs = panel.tabs.filter(stays)
         if (tabs.length === panel.tabs.length) return panel
         const activeTabId = tabs.some((tab) => tab.id === panel.activeTabId)
           ? panel.activeTabId

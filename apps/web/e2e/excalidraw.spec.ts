@@ -153,6 +153,60 @@ test("a drawing file opens in Excalidraw in a frame and the drawing is saved to 
   expect(violations).toEqual([])
 })
 
+test("a drawing only scrolled, zoomed or selected in has nothing to save", async ({
+  page,
+}) => {
+  // What the drawing tells the app of its edits.
+  await page.addInitScript(() => {
+    if (window !== window.top) return
+    const told: unknown[] = []
+    Object.assign(window, { told })
+    window.addEventListener("message", ({ data }) => {
+      if (data?.event === "drawing.saves") told.push(data.unsaved)
+    })
+  })
+  const told = () =>
+    page.evaluate(() => (window as unknown as { told: unknown[] }).told)
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    ".rocky/settings.json": ON,
+    "Plan.excalidraw": JSON.stringify({
+      ...JSON.parse(EMPTY),
+      elements: [{ ...RECTANGLE, backgroundColor: "#ffc9c9" }],
+    }),
+  })
+  await openBrowserVault(page)
+  await sidebar(page)
+    .getByRole("button", { name: "Plan.excalidraw", exact: true })
+    .click()
+  const canvas = frameOf(page).locator("canvas.interactive")
+  await expect(canvas).toBeVisible()
+  const box = await canvas.boundingBox()
+  if (!box) throw new Error("the canvas has no box")
+
+  // The drawing opens with its one element in the middle.
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+  await expect(
+    frameOf(page).getByRole("button", { name: "Delete" }),
+  ).toBeVisible()
+  await page.mouse.wheel(0, 60)
+  await page.keyboard.down("Control")
+  await page.mouse.wheel(0, 60)
+  await page.keyboard.up("Control")
+  await expect(frameOf(page).locator(".reset-zoom-button")).not.toHaveText(
+    "100%",
+  )
+  expect(await told()).toEqual([])
+
+  // An edit is still told of, and saved.
+  await page.keyboard.press("Delete")
+  await expect.poll(told).toEqual([true, false])
+  expect(
+    JSON.parse((await readBrowserVault(page, "Plan.excalidraw")) ?? "{}")
+      .elements,
+  ).toEqual([])
+})
+
 test("a drawing closed right after an edit keeps the edit", async ({
   page,
 }) => {

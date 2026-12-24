@@ -26,6 +26,7 @@ import {
   ToolRow,
   ToolWaiting,
 } from "./tool-panel.tsx"
+import { useHeldWhilePressed } from "./use-pressed.ts"
 
 export type SearchPanelProps = {
   client: Client
@@ -123,7 +124,9 @@ export function SearchPanel({
     // oxlint-disable-next-line react/exhaustive-effect-dependencies
   }, [client, trimmed, active, revision])
 
-  const view = useMemo(() => searchView(trimmed, answer), [trimmed, answer])
+  const view = useHeldWhilePressed(
+    useMemo(() => searchView(trimmed, answer), [trimmed, answer]),
+  )
   const found = view.state === "results" ? view.results : NONE
   const label = useMemo(
     () => noteLabels(found.map(({ path }) => path)),
