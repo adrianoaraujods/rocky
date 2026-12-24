@@ -97,9 +97,19 @@ export function createEngine(
     })
   }
 
-  /** Compiles a note once, and remembers the files it read. */
-  async function compileOnce(args: Calls["compile"]["args"]) {
-    const result = await call("compile", args)
+  /**
+   * Compiles a note once, and remembers the files it read. One of a `vault`
+   * that is no longer open leaves nothing: the open one may have a note at the
+   * same path.
+   */
+  async function compileOnce(args: Calls["compile"]["args"], vault: number) {
+    const compiling = call("compile", args)
+    if (vault !== vaults) {
+      // At once, so that no other call finds its text in the engine.
+      call("invalidate", [noteFile(args.path)]).catch(() => {})
+      return compiling
+    }
+    const result = await compiling
     const files = new Set(result.files)
     // Its own file is not one it depends on.
     files.delete(noteFile(args.path))
@@ -153,7 +163,7 @@ export function createEngine(
         knownFrames: knownFrames ? [...knownFrames] : [],
       }
       const vault = vaults
-      let result = await compileOnce(args)
+      let result = await compileOnce(args, vault)
       // A file the host could not provide is asked for again by the next
       // compile. Ask the host once per compile call, then give up on it. An
       // engine that replaced a crashed one has no files, so it may ask again.
@@ -171,10 +181,7 @@ export function createEngine(
         })
         if (fresh.length === 0) break
         await provide(path, fresh)
-        // The note is of a vault that is no longer open: the engine must not
-        // get its text again.
-        if (vault !== vaults) break
-        result = await compileOnce(args)
+        result = await compileOnce(args, vault)
       }
       const { frames, defs, diagnostics }: CompileResult = result
       return { frames, defs, diagnostics }
@@ -200,6 +207,7 @@ export function createEngine(
         const forgotten = [...files].filter((file) => isAtOrIn(file, changed))
         for (const file of forgotten) files.delete(file)
         if (forgotten.length > 0) notes.push(note)
+        if (files.size === 0) reads.delete(note)
       }
       return notes
     },

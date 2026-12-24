@@ -125,12 +125,16 @@ export function ImageTab({
                 )
               }
               onError={() =>
-                setResult({
-                  path: file.path,
-                  attempt,
-                  error:
-                    "The file is damaged, or it is not an image this system can show.",
-                })
+                setResult((now) =>
+                  now && now.url === displayed.url
+                    ? {
+                        path: file.path,
+                        attempt,
+                        error:
+                          "The file is damaged, or it is not an image this system can show.",
+                      }
+                    : now,
+                )
               }
             />
           </div>

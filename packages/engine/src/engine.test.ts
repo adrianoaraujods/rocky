@@ -456,7 +456,9 @@ describe("invalidate", () => {
       },
     })
     forget = () => rocky.invalidate(["/"])
-    await rocky.compile(reading("old.typ", "a.csv"))
+    const old = await rocky.compile(reading("old.typ", "a.csv"))
+    // Whoever asked for it still gets it whole.
+    expect(old.diagnostics).toEqual([])
 
     const embeds = { path: "b.typ", text: '#include "old.typ"\n', width: 600 }
     const included = await rocky.compile(embeds)

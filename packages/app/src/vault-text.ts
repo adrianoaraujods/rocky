@@ -40,7 +40,13 @@ export type TextWrites = {
 export function textWrites(): TextWrites {
   const listeners = new Set<(path: string, text: string) => void>()
   const tell = (path: string, text: string) => {
-    for (const listener of listeners) listener(path, text)
+    for (const listener of listeners)
+      try {
+        listener(path, text)
+      } catch (cause) {
+        // The write itself landed.
+        console.warn(`A change to ${path} could not be shown: ${String(cause)}`)
+      }
   }
   return {
     subscribe(listener) {
