@@ -278,7 +278,7 @@ export function TreeView(props: TreeViewProps) {
 
   const field = (made: Draft, level: number) => (
     <NameField
-      key={`${made.action}:${"type" in made ? (made.type?.key ?? "") : ""}`}
+      key={`${made.opening}:${made.action}:${"type" in made ? (made.type?.key ?? "") : ""}`}
       label={fieldLabel(made)}
       initial={
         made.action === "rename"

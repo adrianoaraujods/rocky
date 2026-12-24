@@ -18,6 +18,7 @@ import {
   ToolRow,
   ToolWaiting,
 } from "./tool-panel.tsx"
+import { useHeldWhilePressed } from "./use-pressed.ts"
 
 export type BacklinksPanelProps = {
   client: Client
@@ -51,6 +52,7 @@ export function BacklinksPanel({
   onOpen,
 }: BacklinksPanelProps) {
   const [read, setRead] = useState<Read>()
+  const held = useHeldWhilePressed(read)
 
   useEffect(() => {
     if (!active || !path) return
@@ -75,7 +77,7 @@ export function BacklinksPanel({
   }, [client, active, path, revision])
 
   // Another note's links are never shown as this one's.
-  const own = read?.path === path ? read : undefined
+  const own = held?.path === path ? held : undefined
 
   return (
     <ToolPanel

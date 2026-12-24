@@ -204,7 +204,19 @@ test("a drag near the bottom scrolls to the folders below", async ({
   await page.mouse.move(box.x + 60, 480, { steps: 4 })
   await page.mouse.move(box.x + 62, 492)
   await expect(last).toBeInViewport({ ratio: 1, timeout: 15_000 })
+  // The pointer is still at the edge, so the tree goes on scrolling to its
+  // end: until then, the folder is no longer where it was measured.
+  await expect
+    .poll(() =>
+      sidebar(page).evaluate(
+        (tree) => tree.scrollHeight - tree.clientHeight - tree.scrollTop,
+      ),
+    )
+    .toBeLessThan(1)
   await dragOver(page, "Folder 49")
+  await expect(sidebar(page).getByRole("status")).toHaveText(
+    "Move Folder 10 to Folder 49",
+  )
   await page.mouse.up()
 
   await expect
