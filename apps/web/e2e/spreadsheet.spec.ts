@@ -326,9 +326,9 @@ test("a spreadsheet that takes long to save stays open until it has", async ({
   expect(await readBrowserVault(page, "Data.csv")).toBe("a,b\n")
 
   // What is typed while the save goes on is saved too, before the tab goes.
+  await close.click()
   await pressCell(page, 0, 1)
   await page.keyboard.type("too")
-  await close.click()
   await frame(page).locator("body").evaluate(letWritesGo)
   await expect(saving).toHaveCount(0)
   await expect(page.getByRole("tab", { name: "Data.csv" })).toHaveCount(0)
