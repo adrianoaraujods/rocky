@@ -50,6 +50,12 @@ async fn move_to(vault: &mut Vault<MemoryStorage>, from: &str, to: &str) -> rock
     vault.apply_link_rewrites(&rewrites).await
 }
 
+/// Gives the note at `parent` a child and updates the links, as the app does.
+async fn add_child(vault: &mut Vault<MemoryStorage>, parent: &str, name: &str) {
+    let child = vault.create_child_note(&path(parent), name).await.unwrap();
+    vault.apply_link_rewrites(&child.rewrites).await.unwrap();
+}
+
 /// How many notes the tree shows as clones under `parent`.
 fn clones_under(vault: &Vault<MemoryStorage>, parent: &str) -> usize {
     fn count(node: &TreeNode, parent: &VaultPath) -> usize {
@@ -459,5 +465,100 @@ async_test! {
         assert_eq!(rewrites, []);
         vault.rename(&path("Hub/Main.typ"), "Hub").await.unwrap();
         assert_eq!(clones_under(&vault, "Hub/Hub.typ"), 1);
+    }
+
+    // A plain note that gets its first child moves into a folder of its own
+    // (ADR-0025): the links by its path, and its own by theirs, follow.
+    async fn links_by_path_follow_a_note_that_gets_its_first_child() {
+        let mut vault = markdown_vault(&[
+            ("Work/Hub.md", "[[Hub]] [[#Top]] [n](Near.md) ![[Near]] ![p](pics/p.png) [u](../Up.md) [[Work/Near]]\n# Top"),
+            ("Work/Near.md", "[h](Hub.md) [t](Hub.md#Top) [[./Hub|x]]"),
+            ("Work/pics/p.png", ""),
+            ("Up.md", "[[Work/Hub]] ![[Work/Hub#Top]] [[Hub]] [h](Work/Hub.md) [r](/Work/Hub.md)"),
+            ("Paper.typ", "#link(\"/Work/Hub.md\")[a] #link(\"Work/Hub\")[b] #link(\"Hub\")[c]"),
+            ("Props.md", "---\nabout: \"[[Work/Hub]]\"\n---\n"),
+        ])
+        .await;
+
+        add_child(&mut vault, "Work/Hub.md", "Kid").await;
+
+        assert_eq!(
+            read(&vault, "Work/Hub/Hub.md").await,
+            "[[Hub]] [[#Top]] [n](Near.md) ![[Near]] ![p](pics/p.png) [u](Up.md) [[Work/Near]]\n# Top"
+        );
+        assert_eq!(read(&vault, "Work/Near.md").await, "[h](Hub.md) [t](Hub.md#Top) [[Hub|x]]");
+        assert_eq!(
+            read(&vault, "Up.md").await,
+            "[[Hub]] ![[Hub#Top]] [[Hub]] [h](Hub.md) [r](Hub.md)"
+        );
+        assert_eq!(
+            read(&vault, "Paper.typ").await,
+            "#link(\"Hub\")[a] #link(\"Hub\")[b] #link(\"Hub\")[c]"
+        );
+        assert_eq!(read(&vault, "Props.md").await, "---\nabout: \"[[Hub]]\"\n---\n");
+        assert_eq!(vault.backlinks(&path("Work/Hub/Hub.md")).await.unwrap().len(), 4);
+    }
+
+    async fn links_by_path_follow_a_typst_note_that_gets_its_first_child() {
+        let mut vault = vault(&[
+            (".rocky/settings.json", r#"{ "linkTarget": "relative" }"#),
+            ("Hub.typ", &home_link("./Near.typ")),
+            ("Near.typ", &home_link("./Hub.typ")),
+        ])
+        .await;
+
+        add_child(&mut vault, "Hub.typ", "Kid").await;
+
+        assert_eq!(read(&vault, "Hub/Hub.typ").await, home_link("../Near.typ"));
+        assert_eq!(read(&vault, "Near.typ").await, home_link("./Hub/Hub.typ"));
+    }
+
+    // Its `parents` are updated with the move, which shifts its links.
+    async fn a_note_with_parents_and_links_that_gets_a_child_keeps_both() {
+        let mut vault = markdown_vault(&[
+            ("Hub.md", "---\nsee: \"[[./Near]]\"\nparents: [./Near]\n---\n[n](./Near.md) [[Near]]"),
+            ("Near.md", ""),
+        ])
+        .await;
+
+        add_child(&mut vault, "Hub.md", "Kid").await;
+
+        assert_eq!(
+            read(&vault, "Hub/Hub.md").await,
+            "---\nsee: \"[[Near]]\"\nparents: [Near]\n---\n[n](Near.md) [[Near]]"
+        );
+        assert_eq!(clones_under(&vault, "Near.md"), 1);
+    }
+
+    // The new child may have the name of a note the moved one links to.
+    async fn a_moved_notes_links_are_not_taken_by_its_first_child() {
+        let mut vault = markdown_vault(&[
+            ("Hub.md", "---\nparents: [./Near]\n---\n[n](./Near.md) [[Near]]"),
+            ("Near.md", ""),
+            ("Other.md", "[[Near]]"),
+        ])
+        .await;
+
+        add_child(&mut vault, "Hub.md", "Near").await;
+
+        assert_eq!(
+            read(&vault, "Hub/Hub.md").await,
+            "---\nparents: [Near.md]\n---\n[n](Near.md) [[Near.md]]"
+        );
+        assert_eq!(clones_under(&vault, "Near.md"), 1);
+        // As with any new note, a name two notes have is the user's to tell apart.
+        assert_eq!(read(&vault, "Other.md").await, "[[Near]]");
+    }
+
+    async fn a_child_that_moves_nothing_rewrites_nothing() {
+        let mut vault = markdown_vault(&[
+            ("Hub/Hub.md", "[n](../Near.md)"),
+            ("Near.md", "[h](Hub/Hub.md)"),
+        ])
+        .await;
+        for (parent, name) in [("Hub/Hub.md", "A"), ("Hub", "B"), ("", "C")] {
+            let child = vault.create_child_note(&path(parent), name).await.unwrap();
+            assert!(child.rewrites.is_empty(), "{parent}");
+        }
     }
 }

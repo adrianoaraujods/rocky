@@ -11,9 +11,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use rocky_core::{
-    ChildNote, FolderStorage, Heading, NodeKind, NoteSummary, PluginFolder, ResolvedLink,
-    SearchResult, Settings, Snippet, SweepStep, TrashEntry, TreeNode, Vault, VaultPath,
-    sweep_pause,
+    FolderStorage, Heading, NodeKind, NoteSummary, PluginFolder, ResolvedLink, SearchResult,
+    Settings, Snippet, SweepStep, TrashEntry, TreeNode, Vault, VaultPath, sweep_pause,
 };
 use serde::{Deserialize, Serialize};
 use tauri::Emitter as _;
@@ -587,6 +586,24 @@ impl TryFrom<RewriteDto> for rocky_core::LinkRewrite {
     }
 }
 
+/// A [`rocky_core::ChildNote`] over the wire.
+#[derive(Serialize)]
+pub struct ChildNoteDto {
+    path: String,
+    parent: String,
+    rewrites: Vec<RewriteDto>,
+}
+
+impl From<rocky_core::ChildNote> for ChildNoteDto {
+    fn from(child: rocky_core::ChildNote) -> Self {
+        Self {
+            path: child.path.to_string(),
+            parent: child.parent.to_string(),
+            rewrites: child.rewrites.iter().map(RewriteDto::from).collect(),
+        }
+    }
+}
+
 /// The link rewrites renaming the note at `path` to `name` would make
 /// (issue #67): planned, not applied — see `apply_link_rewrites`.
 #[tauri::command]
@@ -637,18 +654,19 @@ pub async fn apply_link_rewrites(
 
 /// Creates an empty note named `name` as a child of `parent`, a folder or
 /// any note (a plain note `X.typ` first becomes `X/X.typ`); resolves to the
-/// new note and where the parent is now.
+/// new note, where the parent is now and the link rewrites its move calls for.
 #[tauri::command]
 pub async fn create_child_note(
     open: tauri::State<'_, OpenVault>,
     parent: String,
     name: String,
-) -> Result<ChildNote> {
+) -> Result<ChildNoteDto> {
     let mut vault = open.0.lock().await;
     let vault = vault.as_mut().ok_or_else(no_vault)?;
     Ok(vault
         .create_child_note(&VaultPath::new(&parent)?, &name)
-        .await?)
+        .await?
+        .into())
 }
 
 /// The open vault's workspace settings.

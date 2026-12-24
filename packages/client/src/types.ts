@@ -452,6 +452,11 @@ export type ChildNote = {
   path: string
   /** Where its parent is now (`X/X.typ` when it was the plain `X.typ`). */
   parent: string
+  /**
+   * The links to the parent, and its own, that its move breaks: planned, not
+   * applied — `applyLinkRewrites` applies them. Empty when it stays.
+   */
+  rewrites: LinkRewrite[]
 }
 
 /**

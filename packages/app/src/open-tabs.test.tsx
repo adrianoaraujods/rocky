@@ -11,6 +11,7 @@ import type { Engine } from "@rocky/engine"
 import {
   act,
   cleanup,
+  fireEvent,
   render,
   screen,
   waitFor,
@@ -25,6 +26,9 @@ import { dragTab, layOutWindow } from "./test-drag.ts"
 // What an open tab may do to the files of a vault that changes under it:
 // links updated by a rename, a folder that moves, a file written by another
 // program, a vault that closes.
+
+// Whole flows through the app take a while on a busy machine.
+vi.setConfig({ testTimeout: 30_000 })
 
 beforeAll(() => layOutWindow())
 afterEach(cleanup)
@@ -204,7 +208,14 @@ function memoryVault(files: Record<string, string>) {
     createNote: unused,
     createFile: unused,
     createFolder: unused,
-    createChildNote: unused,
+    async createChildNote(path, name) {
+      const parent = `${stem(path)}/${path}`
+      const rewrites = plan(path, parent)
+      move(path, parent)
+      const child = `${stem(path)}/${name}.typ`
+      files[child] = ""
+      return { path: child, parent, rewrites }
+    },
     listNotes: async () => [],
     trash: unused,
     removeClone: unused,
@@ -509,6 +520,69 @@ describe("links updated under tabs that are not in use", () => {
     await user.click(screen.getByRole("button", { name: "Close Other" }))
     const view = await editorWith("= Home")
     expect(view.state.doc.toString()).toBe("= Home\ntyped")
+  })
+})
+
+async function makeChild(user: User) {
+  fireEvent.contextMenu(tree().getByRole("treeitem", { name: "Ideas" }))
+  await user.click(
+    await screen.findByRole("menuitem", { name: "New note inside" }),
+  )
+  await user.type(await tree().findByRole("textbox"), "One{Enter}")
+}
+
+describe("a note's first child, which moves the note", () => {
+  const HOME = 'To #link("Ideas")\n'
+  it("updates links in open tabs, which keep them and their edits", async () => {
+    const vault = memoryVault({
+      "Home.typ": HOME,
+      "Index.md": "See [[Ideas]]\n",
+      "Ideas.typ": 'Back to #link("Ideas")\n',
+    })
+    const user = await start(vault)
+    await openFromTree(user, "Ideas")
+    await editorWith("Back")
+    await openFromTree(user, "Home")
+    await editorWith("To ")
+    await user.click(screen.getByRole("button", { name: "Split panel" }))
+    await openFromTree(user, "Index")
+    const index = await editorWith("See")
+    vault.before.applyLinkRewrites = async () => {
+      act(() => typeAtEnd(index, "typed"))
+      await new Promise((resolve) => setTimeout(resolve, 600))
+    }
+
+    await makeChild(user)
+
+    const linked = "See [[Ideas/Ideas]]\ntyped"
+    await waitFor(() => expect(vault.files["Index.md"]).toBe(linked), {
+      timeout: 3000,
+    })
+    const home = await editorWith("To ")
+    act(() => typeAtEnd(home, "more"))
+    await waitFor(() =>
+      expect(vault.files["Home.typ"]).toBe('To #link("Ideas/Ideas")\nmore'),
+    )
+    await user.click(screen.getByRole("tab", { name: "Ideas" }))
+    const parent = await editorWith("Back")
+    act(() => typeAtEnd(parent, "more"))
+    await waitFor(() =>
+      expect(vault.files["Ideas/Ideas.typ"]).toBe(
+        'Back to #link("Ideas/Ideas")\nmore',
+      ),
+    )
+    expect(vault.files["Ideas.typ"]).toBeUndefined()
+  })
+
+  it("is made even when a link cannot be updated", async () => {
+    const vault = memoryVault({ "Home.typ": HOME, "Ideas.typ": "= Ideas\n" })
+    const user = await start(vault)
+    vault.before.applyLinkRewrites = () => {
+      throw new Error("Home.typ is locked")
+    }
+    await makeChild(user)
+    expect(await screen.findByText(/Home\.typ is locked/)).toBeTruthy()
+    expect(await screen.findByRole("tab", { name: "One" })).toBeTruthy()
   })
 })
 
