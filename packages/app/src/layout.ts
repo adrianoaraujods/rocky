@@ -220,8 +220,8 @@ export type LayoutAction =
   | { type: "closeWebPages" }
   | { type: "activateTab"; panelId: string; tabId: string }
   | { type: "focusPanel"; panelId: string }
-  /** Not a tool's permanent instance, unless its plugin is off. */
-  | { type: "closeTab"; tabId: string; pluginOff?: boolean }
+  /** Not a tool's permanent instance, unless its plugin, `pluginOff`, is off. */
+  | { type: "closeTab"; tabId: string; pluginOff?: string }
   | { type: "closePath"; path: string }
   | { type: "renamePath"; from: string; to: string }
   | { type: "updateNoteText"; path: string; text: string }
@@ -848,7 +848,10 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
       return { ...state, focusedPanelId: action.panelId }
     }
     case "closeTab": {
-      if (!action.pluginOff && holdsPermanentTool(state, action.tabId))
+      if (
+        action.pluginOff === undefined &&
+        holdsPermanentTool(state, action.tabId)
+      )
         return state
       return pruneEmpty(
         mapPanels(state, (panel) => {

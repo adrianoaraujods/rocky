@@ -560,21 +560,17 @@ export function App({
   // Third-party plugins the vault no longer allows, for their pages that have
   // yet to save.
   const [disallowed, setDisallowed] = useState<readonly PluginManifest[]>([])
-  // The tools that tabs may show: a page of one whose plugin is off is there
-  // until it has saved, with no new instances.
+  // The tools whose plugin was turned off while they were on, for their pages
+  // that have yet to save. They get no new instances.
+  const [toolsLeft, setToolsLeft] = useState<readonly RegisteredTool[]>([])
   const shownTools = useMemo(
     () => [
       ...registry.tools,
-      ...[...plugins, ...disallowed].flatMap(({ id: pluginId, contributes }) =>
-        (contributes.tools ?? []).flatMap(({ extra: _, ...tool }) =>
-          tool.view === FRAME_VIEW &&
-          !registry.tools.some(({ id }) => id === tool.id)
-            ? [{ ...tool, pluginId }]
-            : [],
-        ),
+      ...toolsLeft.filter(
+        (tool) => !registry.tools.some(({ id }) => id === tool.id),
       ),
     ],
-    [registry.tools, plugins, disallowed],
+    [registry.tools, toolsLeft],
   )
   // Quick open and the command palette (issue #70) are app-level dialogs:
   // their shortcuts work from the editor as well as from the app chrome.
@@ -705,17 +701,39 @@ export function App({
     setLayoutState((current) => layout(current, action))
   }, [])
 
+  // The layout as it stands, readable from the watcher's callback without
+  // re-subscribing on every state change.
+  const layoutRef = useRef(layoutState)
+  useEffect(() => {
+    layoutRef.current = layoutState
+  }, [layoutState])
+
   /**
    * Gives the layout the tools `tools`. A page in a frame may have yet to save:
-   * `closePluginTabs` takes those that are off.
+   * `closePluginTabs` takes those that are off. One whose tool none of `known`
+   * has, as its plugin is gone, goes at once.
    */
   const syncTools = useCallback(
-    (tools: readonly RegisteredTool[]) =>
-      dispatch({
-        type: "syncTools",
-        tools,
-        except: [...frameSaves.current.keys()],
-      }),
+    (
+      tools: readonly RegisteredTool[],
+      known: readonly PluginManifest[],
+    ): void => {
+      const ids = new Set(
+        known.flatMap(({ contributes }) =>
+          (contributes.tools ?? []).map(({ id }) => id),
+        ),
+      )
+      const except = layoutPanels(layoutRef.current).flatMap(({ tabs }) =>
+        tabs.flatMap(({ id, content }) =>
+          content.type === "tool" &&
+          ids.has(content.toolId) &&
+          frameSaves.current.has(id)
+            ? [id]
+            : [],
+        ),
+      )
+      dispatch({ type: "syncTools", tools, except })
+    },
     [dispatch],
   )
 
@@ -742,7 +760,16 @@ export function App({
     allowedNow.current = (id) =>
       pluginEnabled(changed.enabledPlugins, id) && (allowed || !foreign.has(id))
     const { tools } = buildRegistry(current, changed.enabledPlugins)
-    syncTools(tools)
+    const gone = registry.tools.flatMap((tool) =>
+      tools.some(({ id }) => id === tool.id)
+        ? []
+        : [{ ...tool, extra: undefined }],
+    )
+    setToolsLeft((before) => [
+      ...gone,
+      ...before.filter(({ id }) => !gone.some((tool) => tool.id === id)),
+    ])
+    syncTools(tools, [...plugins, ...disallowed])
     for (const plugin of plugins) {
       if (
         !pluginEnabled(changed.enabledPlugins, plugin.id) ||
@@ -819,6 +846,7 @@ export function App({
         ].filter((plugin) => pluginAvailability(plugin, platform).ok)
         syncTools(
           buildRegistry(known, settingsRef.current?.enabledPlugins).tools,
+          known,
         )
       },
       (cause: unknown) => {
@@ -956,13 +984,6 @@ export function App({
       setLayoutState(restored)
     }
   }
-
-  // The layout as it stands, readable from the watcher's callback without
-  // re-subscribing on every state change.
-  const layoutRef = useRef(layoutState)
-  useEffect(() => {
-    layoutRef.current = layoutState
-  }, [layoutState])
 
   const tabDrag = useTabDrag({
     state: layoutState,
@@ -1739,7 +1760,7 @@ export function App({
         await layoutDispatch({
           type: "closeTab",
           tabId: tab.tabId,
-          pluginOff: true,
+          pluginOff: tab.outlived,
         })
     }
     for (const { problem } of stuck) void watch(problem)
@@ -1887,6 +1908,17 @@ export function App({
     })
   }
 
+  /** Whether `action` closes what a plugin had that is on again by now. */
+  function onAgain(action: LayoutAction): boolean {
+    const off =
+      action.type === "closePluginTabs"
+        ? action.pluginId
+        : action.type === "closeTab"
+          ? action.pluginOff
+          : undefined
+    return off !== undefined && allowedNow.current(off)
+  }
+
   /**
    * `dispatch` for an action that may take a tab off the screen: what the tab
    * has yet to save is saved first, and the tab kept (with its frame and vault
@@ -1920,8 +1952,6 @@ export function App({
       dispatch(actionNow())
       return true
     }
-    const onAgain = (asked: LayoutAction) =>
-      asked.type === "closePluginTabs" && allowedNow.current(asked.pluginId)
     if (onAgain(actionNow())) return true
     if (frames.length === 0 && editors.length === 0) return leave()
     const settled = async () => {
@@ -2081,6 +2111,7 @@ export function App({
       setSnippets([])
       setKept(() => [])
       setDisallowed([])
+      setToolsLeft([])
       setTrail({ notes: [], at: -1 })
       setLayoutState(initialLayout(buildRegistry(plugins, undefined).tools))
       return true

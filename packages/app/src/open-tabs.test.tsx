@@ -353,6 +353,7 @@ async function start(
   vault: Vault,
   selectedFiles?: SelectedFilesHost,
   appWindow?: WindowHost,
+  toolPlugins = [board],
 ): Promise<User> {
   const user = userEvent.setup()
   render(
@@ -361,7 +362,7 @@ async function start(
       engine={engine}
       pickVault={async () => ({ kind: "folder", path: "/home/me/Notes" })}
       framePages={framePages}
-      plugins={[...BUILT_IN_PLUGINS, board]}
+      plugins={[...BUILT_IN_PLUGINS, ...toolPlugins]}
       selectedFiles={selectedFiles}
       appWindow={appWindow}
     />,
@@ -1882,6 +1883,39 @@ describe("a plugin turned off", () => {
     await waitFor(() =>
       expect(screen.queryByRole("tab", { name: "Board" })).toBeNull(),
     )
+  })
+
+  it("keeps its tool when it is on again as that closes", async () => {
+    const user = await start(memoryVault({}))
+    const { answer, frame, requests } = await toolPage()
+    await turnOff(user, /^Board$/)
+    // Asked as the setting changes, and as it has been saved.
+    await answer("disk full")
+    await answer("disk full")
+    await user.click(await screen.findByRole("button", { name: "Try again" }))
+    await answer()
+    // Saved, it is asked again as it closes.
+    await waitFor(() => expect(requests()).toHaveLength(4))
+    await turnOff(user, /^Board$/)
+    await answer()
+    await act(async () => {})
+    expect(frame.isConnected).toBe(true)
+    expect(screen.getByRole("tab", { name: "Board" })).toBeTruthy()
+  })
+
+  it("does not give its tool's tab to another plugin that is off", async () => {
+    const twin = { ...board, id: "twin", name: "Twin" }
+    const user = await start(memoryVault({}), undefined, undefined, [
+      twin,
+      board,
+    ])
+    const { answer, frame } = await toolPage()
+    await turnOff(user, /^Board$/)
+    expect(frame.isConnected).toBe(true)
+    expect(screen.queryByTitle("Twin")).toBeNull()
+    await answer()
+    await waitFor(() => expect(frame.isConnected).toBe(false))
+    expect(screen.queryByTitle("Twin")).toBeNull()
   })
 
   it("keeps its tool when it is on again before that has saved", async () => {
