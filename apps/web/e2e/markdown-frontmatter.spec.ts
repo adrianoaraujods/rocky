@@ -220,7 +220,7 @@ test("frontmatter left with only comments stays hidden, and takes properties", a
   )
   await expect(content).toHaveText("body")
   await panel.getByRole("button", { name: "Remove title" }).click()
-  const comments = "---\n# About\n# shown\n---\nbody\n"
+  const comments = "---\n# About\n# shown\n{}\n---\nbody\n"
   await expect.poll(saved).toBe(comments)
   await expect(panel).toBeVisible()
   await expect(content).toHaveText("body")
@@ -236,6 +236,23 @@ test("frontmatter left with only comments stays hidden, and takes properties", a
     .toMatch(/^---\n# About\n# shown\nstatus:.*\n---\nbody\n$/)
   await page.getByRole("button", { name: "Source", exact: true }).click()
   await expect(content).toContainText("# About")
+})
+
+test("a heading between two rules is shown and edited", async ({ page }) => {
+  const text = "---\n# Welcome\n---\nbody\n"
+  await page.goto("/")
+  await seedBrowserVault(page, { ".rocky/settings.json": ON, "Home.md": text })
+  await openBrowserVault(page)
+  await sidebar(page).getByRole("button", { name: "Home", exact: true }).click()
+  const content = page.locator("[data-code-editor] .cm-content")
+  await expect(content).toContainText("Welcome")
+  await expect(content).not.toContainText("#")
+  await content.getByText("Welcome").click()
+  await page.keyboard.press("End")
+  await page.keyboard.type(" home")
+  await expect
+    .poll(() => readBrowserVault(page, "Home.md"))
+    .toBe(text.replace("Welcome", "Welcome home"))
 })
 
 for (const [name, extension, head, eols] of [

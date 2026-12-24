@@ -19,7 +19,6 @@ import {
   type Construct,
   type ConstructProvider,
   constructProviders,
-  frontmatterLength,
   inlineProviders,
   markdownProvider,
   type NoteParser,
@@ -31,6 +30,7 @@ import { markdownLanguage } from "./code-languages.ts"
 import { isDrawingNote } from "./drawing-note.ts"
 import type { LinkPlace } from "./drawing-link.ts"
 import type { FramePicture } from "./frame-pictures.ts"
+import { frontmatterLength } from "./frontmatter.ts"
 import { imageMimeType } from "./image-tab.tsx"
 import { decodeMarkdownDestination } from "./link-text.ts"
 import { markdownBoxes } from "./markdown-boxes.ts"
@@ -47,6 +47,7 @@ import { mathsKeys, MathWidget, mathsProvider } from "./markdown-maths.ts"
 import {
   definitionsOf,
   footnoteOf,
+  IMAGE_SIZE,
   parseMarkdownPreview,
   parseTableRow,
   partParser,
@@ -83,8 +84,7 @@ const previewFocus = StateField.define({
 function linkLabel(node: Construct["node"]): string {
   if ("value" in node && typeof node.value === "string") return node.value
   // A size after the last pipe is not part of what it says.
-  if ("alt" in node && node.alt)
-    return node.alt.replace(/(?:^|\|)\d+(?:x\d+)?$/i, "")
+  if ("alt" in node && node.alt) return node.alt.replace(IMAGE_SIZE, "")
   if (!("children" in node)) return ""
   const children: Construct["node"][] = node.children ?? []
   const tags = new Set(
