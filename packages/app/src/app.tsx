@@ -121,7 +121,11 @@ import {
   StillSavingError,
 } from "./plugin-frame.tsx"
 import { messageOf } from "./tab-state.tsx"
-import { buildRegistry, sidebarCommandEdges } from "./registry.ts"
+import {
+  buildRegistry,
+  type RegisteredTool,
+  sidebarCommandEdges,
+} from "./registry.ts"
 import { SearchPanel } from "./search-panel.tsx"
 import { holdInView, releaseScroll } from "./scroll-anchor.ts"
 import { type MatchPlace, matchIn } from "./search-results.ts"
@@ -565,6 +569,18 @@ export function App({
   // Third-party plugins the vault no longer allows, for their pages that have
   // yet to save.
   const [disallowed, setDisallowed] = useState<readonly PluginManifest[]>([])
+  // The tools whose plugin was turned off while they were on, for their pages
+  // that have yet to save. They get no new instances.
+  const [toolsLeft, setToolsLeft] = useState<readonly RegisteredTool[]>([])
+  const shownTools = useMemo(
+    () => [
+      ...registry.tools,
+      ...toolsLeft.filter(
+        (tool) => !registry.tools.some(({ id }) => id === tool.id),
+      ),
+    ],
+    [registry.tools, toolsLeft],
+  )
   // Quick open and the command palette (issue #70) are app-level dialogs:
   // their shortcuts work from the editor as well as from the app chrome.
   const [quickOpen, setQuickOpen] = useState<{
@@ -689,14 +705,53 @@ export function App({
     pluginOnRef.current = pluginOn
   })
 
+  // The same by the settings last applied, which may not be rendered yet.
+  const allowedNow = useRef<(id: string) => boolean>(() => false)
+
   const dispatch = useCallback((action: LayoutAction) => {
     setLayoutState((current) => layout(current, action))
   }, [])
 
+  // The layout as it stands, readable from the watcher's callback without
+  // re-subscribing on every state change.
+  const layoutRef = useRef(layoutState)
+  useEffect(() => {
+    layoutRef.current = layoutState
+  }, [layoutState])
+
+  /**
+   * Gives the layout the tools `tools`. A page in a frame may have yet to save:
+   * `closePluginTabs` takes those that are off. One whose tool none of `known`
+   * has, as its plugin is gone, goes at once.
+   */
+  const syncTools = useCallback(
+    (
+      tools: readonly RegisteredTool[],
+      known: readonly PluginManifest[],
+    ): void => {
+      const ids = new Set(
+        known.flatMap(({ contributes }) =>
+          (contributes.tools ?? []).map(({ id }) => id),
+        ),
+      )
+      const except = layoutPanels(layoutRef.current).flatMap(({ tabs }) =>
+        tabs.flatMap(({ id, content }) =>
+          content.type === "tool" &&
+          ids.has(content.toolId) &&
+          frameSaves.current.has(id)
+            ? [id]
+            : [],
+        ),
+      )
+      dispatch({ type: "syncTools", tools, except })
+    },
+    [dispatch],
+  )
+
   /**
    * Applies vault settings: a plugin just turned on gets its tools on their
    * default edges, one just turned off loses its tools and views (ADR-0029),
-   * but for those that hold edits that cannot be saved.
+   * once their pages have saved, but for those that cannot.
    */
   function settingsChanged(changed: WorkspaceSettings) {
     setSettings(changed)
@@ -712,16 +767,32 @@ export function App({
         ...plugins.filter((plugin) => thirdParty.has(plugin.id)),
         ...before,
       ])
-    dispatch({
-      type: "syncTools",
-      tools: buildRegistry(current, changed.enabledPlugins).tools,
-    })
+    const foreign = new Set([...thirdParty, ...disallowed.map(({ id }) => id)])
+    allowedNow.current = (id) =>
+      pluginEnabled(changed.enabledPlugins, id) && (allowed || !foreign.has(id))
+    const { tools } = buildRegistry(current, changed.enabledPlugins)
+    const gone = registry.tools.flatMap((tool) =>
+      tools.some(({ id }) => id === tool.id)
+        ? []
+        : [{ ...tool, extra: undefined }],
+    )
+    setToolsLeft((before) => [
+      ...gone,
+      ...before.filter(({ id }) => !gone.some((tool) => tool.id === id)),
+    ])
+    syncTools(tools, [...plugins, ...disallowed])
     for (const plugin of plugins) {
       if (
         !pluginEnabled(changed.enabledPlugins, plugin.id) ||
         !current.includes(plugin)
       ) {
-        layoutDispatch({ type: "closePluginTabs", pluginId: plugin.id })
+        layoutDispatch({
+          type: "closePluginTabs",
+          pluginId: plugin.id,
+          tools: (plugin.contributes.tools ?? [])
+            .map(({ id }) => id)
+            .filter((id) => !tools.some((tool) => tool.id === id)),
+        })
         if (plugin.id === TERMINAL_PLUGIN_ID)
           dispatch({ type: "closeTerminals" })
         if (plugin.id === WEB_PAGE_PLUGIN_ID)
@@ -784,11 +855,10 @@ export function App({
           ...builtInPlugins,
           ...read.flatMap((plugin) => plugin.manifest ?? []),
         ].filter((plugin) => pluginAvailability(plugin, platform).ok)
-        dispatch({
-          type: "syncTools",
-          tools: buildRegistry(known, settingsRef.current?.enabledPlugins)
-            .tools,
-        })
+        syncTools(
+          buildRegistry(known, settingsRef.current?.enabledPlugins).tools,
+          known,
+        )
       },
       (cause: unknown) => {
         if (!current) return
@@ -800,7 +870,7 @@ export function App({
       // What was read belongs to this vault and this leave only.
       setInstalled([])
     }
-  }, [client, allowThirdParty, builtInPlugins, platform, dispatch])
+  }, [client, allowThirdParty, builtInPlugins, platform, syncTools])
 
   // The layout is kept per vault in `.rocky/layout.json` (issue #87, ADR-0028).
   // `layoutBaseline` is the text last read from or written to the open vault's
@@ -926,16 +996,9 @@ export function App({
     }
   }
 
-  // The layout as it stands, readable from the watcher's callback without
-  // re-subscribing on every state change.
-  const layoutRef = useRef(layoutState)
-  useEffect(() => {
-    layoutRef.current = layoutState
-  }, [layoutState])
-
   const tabDrag = useTabDrag({
     state: layoutState,
-    tools: registry.tools,
+    tools: shownTools,
     measure: () =>
       windowBody.current
         ? measureWindow(
@@ -1894,7 +1957,11 @@ export function App({
       )
       if (next) return watch(next)
       if (tab.outlived !== undefined && !pluginOnRef.current(tab.outlived))
-        await layoutDispatch({ type: "closeTab", tabId: tab.tabId })
+        await layoutDispatch({
+          type: "closeTab",
+          tabId: tab.tabId,
+          pluginOff: tab.outlived,
+        })
     }
     for (const { problem } of stuck) void watch(problem)
   }
@@ -1989,7 +2056,7 @@ export function App({
           const tab = layoutPanels(layoutRef.current)
             .flatMap((panel) => panel.tabs)
             .find((candidate) => candidate.id === tabId)
-          const title = tab ? tabTitle(tab, registry.tools) : tabId
+          const title = tab ? tabTitle(tab, shownTools) : tabId
           stuck.push({ tabId, problem: frameProblem(title, cause) })
         }
       }),
@@ -2041,6 +2108,17 @@ export function App({
     })
   }
 
+  /** Whether `action` closes what a plugin had that is on again by now. */
+  function onAgain(action: LayoutAction): boolean {
+    const off =
+      action.type === "closePluginTabs"
+        ? action.pluginId
+        : action.type === "closeTab"
+          ? action.pluginOff
+          : undefined
+    return off !== undefined && allowedNow.current(off)
+  }
+
   /**
    * `dispatch` for an action that may take a tab off the screen: what the tab
    * has yet to save is saved first, and the tab kept (with its frame and vault
@@ -2048,8 +2126,8 @@ export function App({
    * delay loses nothing. One that cannot save keeps its tab, and the reason is
    * shown; a plugin turned off closes its other tabs all the same. True once
    * `action` is done, at once when nothing has to be saved; false when a tab was
-   * kept. An action that depends on what is saved
-   * meanwhile is given as a function, asked again as it is done.
+   * kept, or its plugin was turned on again. An action that depends on what is
+   * saved meanwhile is given as a function, asked again as it is done.
    */
   function layoutDispatch(
     action: LayoutAction | (() => LayoutAction),
@@ -2074,6 +2152,7 @@ export function App({
       dispatch(actionNow())
       return true
     }
+    if (onAgain(actionNow())) return true
     if (frames.length === 0 && editors.length === 0) return leave()
     const settled = async () => {
       const asked = actionNow()
@@ -2086,6 +2165,7 @@ export function App({
         stuck.push(...(await flushFrames(frames)))
         if (moving.current) return layoutDispatch(action)
       }
+      if (onAgain(actionNow())) return false
       if (stuck.length === 0) return leave()
       keep(
         asked.type === "closePluginTabs"
@@ -2231,6 +2311,7 @@ export function App({
       setSnippets([])
       setKept(() => [])
       setDisallowed([])
+      setToolsLeft([])
       setTrail({ notes: [], at: -1 })
       setLayoutState(initialLayout(buildRegistry(plugins, undefined).tools))
       return true
@@ -2889,10 +2970,9 @@ export function App({
   /** One tool's content. PanelView keeps inactive tools mounted and hidden. */
   function renderTool(tab: Tab, active: boolean) {
     if (!client || !frameClient || tab.content.type !== "tool") return null
-    // The tool's plugin picked the built-in view that shows it; a tool whose
-    // plugin is off has no instance to render (ADR-0029).
+    // The tool's plugin picked the built-in view that shows it (ADR-0029).
     const { toolId } = tab.content
-    const tool = registry.tools.find((candidate) => candidate.id === toolId)
+    const tool = shownTools.find((candidate) => candidate.id === toolId)
     if (!tool) return null
     switch (tool.view) {
       case "files":
@@ -2965,7 +3045,7 @@ export function App({
           />
         )
       case FRAME_VIEW: {
-        const plugin = plugins.find(
+        const plugin = [...plugins, ...disallowed].find(
           (candidate) => candidate.id === tool.pluginId,
         )
         if (!plugin) return null
@@ -3219,7 +3299,7 @@ export function App({
 
   const sameNameDetails = tabDetails(
     layoutPanels(layoutState).flatMap((panel) => panel.tabs),
-    registry.tools,
+    shownTools,
   )
   /** The keybind a command has now, as shown: `Ctrl+O`. */
   const keybindOf = (id: string) =>
@@ -3316,7 +3396,7 @@ export function App({
           panel={panel}
           edge="left"
           label={index === 0 ? "Tools" : `Tabs of ${panelLabel(index, "left")}`}
-          tools={registry.tools}
+          tools={shownTools}
           details={sameNameDetails}
           focused={panel.id === layoutState.focusedPanelId}
           collapsed={!narrow && leftSidebar.collapsed}
@@ -3358,7 +3438,7 @@ export function App({
               (candidate) => candidate.id === documentType,
             )?.view
         }
-        tools={registry.tools}
+        tools={shownTools}
         drawings={drawings}
         writes={writes}
         tabDetails={sameNameDetails}
@@ -3408,7 +3488,7 @@ export function App({
     (tab) => tab.id === focusedPanel.activeTabId,
   )
   const windowTitle = windowTab
-    ? `${tabTitle(windowTab, registry.tools)} - Rocky`
+    ? `${tabTitle(windowTab, shownTools)} - Rocky`
     : "Rocky"
 
   const mainColumns = narrow
@@ -3541,7 +3621,7 @@ export function App({
                   drawer={phone.drawer}
                   panels={layoutState.main.panels}
                   shownPanelId={phone.shownPanelId}
-                  tools={registry.tools}
+                  tools={shownTools}
                   switcherOpen={phone.switcherOpen}
                   actions={
                     <>
@@ -3695,7 +3775,7 @@ export function App({
             open={phone.switcherOpen}
             panels={layoutState.main.panels}
             shownPanelId={phone.shownPanelId}
-            tools={registry.tools}
+            tools={shownTools}
             onPick={(panelId, tabId) => {
               closeCover()
               void activateTab(panelId, tabId)
@@ -3717,7 +3797,7 @@ export function App({
         <TabDragOverlay
           drag={tabDrag.drag}
           handle={tabDrag}
-          tools={registry.tools}
+          tools={shownTools}
         />
       )}
     </NoteHistoryContext>

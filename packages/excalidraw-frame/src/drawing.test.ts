@@ -175,6 +175,60 @@ describe("createSaver", () => {
     expect(order).toEqual(["one", "two"])
   })
 
+  it("saves a newer edit although the one before it could not be", async () => {
+    let fail: (() => void) | undefined
+    const write = vi
+      .fn<(text: string) => Promise<void>>()
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((_resolve, reject) => {
+            fail = () => reject(new Error("busy"))
+          }),
+      )
+      .mockResolvedValue(undefined)
+    const onUnsaved = vi.fn<(unsaved: boolean) => void>()
+    const saver = createSaver({ write, delayMs: 100, onUnsaved })
+    saver.change(() => "loaded")
+    saver.change(() => "one")
+    await vi.advanceTimersByTimeAsync(100)
+    saver.change(() => "two")
+    // Its delay ends while the first save is still under way.
+    await vi.advanceTimersByTimeAsync(100)
+    fail?.()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(write).toHaveBeenLastCalledWith("two")
+    expect(onUnsaved).toHaveBeenLastCalledWith(false)
+  })
+
+  it("has nothing to save after a scroll or a selection", async () => {
+    const write = vi.fn<(text: string) => Promise<void>>(async () => {})
+    const onUnsaved = vi.fn<(unsaved: boolean) => void>()
+    const saver = createSaver({ write, delayMs: 100, onUnsaved })
+    saver.change(() => "loaded", "v1")
+    saver.change(() => "loaded", "v1")
+    expect(onUnsaved).not.toHaveBeenCalled()
+    saver.change(() => "one", "v2")
+    await vi.advanceTimersByTimeAsync(100)
+    expect(write).toHaveBeenCalledExactlyOnceWith("one")
+    onUnsaved.mockClear()
+    saver.change(() => "one", "v2")
+    expect(onUnsaved).not.toHaveBeenCalled()
+  })
+
+  it("tries a failed save again after a scroll or a selection", async () => {
+    const write = vi
+      .fn<(text: string) => Promise<void>>()
+      .mockRejectedValueOnce(new Error("disk full"))
+      .mockResolvedValue(undefined)
+    const saver = createSaver({ write, delayMs: 100 })
+    saver.change(() => "loaded", "v1")
+    saver.change(() => "one", "v2")
+    await vi.advanceTimersByTimeAsync(100)
+    saver.change(() => "one", "v2")
+    await vi.advanceTimersByTimeAsync(100)
+    expect(write).toHaveBeenCalledTimes(2)
+  })
+
   it("writes the drawing out once for a run of changes", async () => {
     const write = vi.fn<(text: string) => Promise<void>>(async () => {})
     const saver = createSaver({ write, delayMs: 100 })
