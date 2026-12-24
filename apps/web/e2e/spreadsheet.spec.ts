@@ -401,6 +401,20 @@ test("an edit keeps the array formulas, links and dates of an .xlsx file, and ne
   expect(await sheetXml(page, "Budget.xlsx")).toContain(
     '<hyperlink ref="A3" location="S!A1" tooltip="Up"/>',
   )
+
+  // Written anew, it is as large as its new results.
+  await pressCell(page, 0, 1)
+  await page.keyboard.type("=A1:A2*3")
+  await page.keyboard.press("Enter")
+  await expect.poll(cells).toEqual({
+    ...rest,
+    A1: "<v>1</v>",
+    A2: "<v>10</v>",
+    A3: "<v>3</v>",
+    B1: '<f t="array" ref="B1:B2">A1:A2*3</f><v>3</v>',
+    B2: "<v>30</v>",
+    C1: `${formulas.C1}<v>110</v>`,
+  })
 })
 
 test("#N/A typed in a cell formatted as text is saved as text", async ({

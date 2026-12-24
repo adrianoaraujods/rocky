@@ -291,52 +291,52 @@ const attributesIn = (xml: string | undefined, name: string) =>
       ),
   )
 
-describe("links in an .xlsx", () => {
-  /** What is saved of links, given as the element's attributes and target. */
-  async function resaveLinks(
-    links: { attributes: string; target?: string }[],
-    edit?: (sheet: Sheet) => void,
-  ) {
-    const { files } = await editXlsx(
-      (sheet) => {
-        sheet.getCell("A1").value = "Site"
-        sheet.getCell("A2").value = 5
-        sheet.getCell("A3").value = { formula: "A2*2", result: 10 }
-        sheet.getCell("C1").value = true
-      },
-      (parts) => {
-        const elements = links.map(
-          ({ attributes, target }, index) =>
-            `<hyperlink ${attributes}${target ? ` r:id="rId${index + 1}"` : ""}/>`,
-        )
-        parts[SHEET] = (parts[SHEET] ?? "").replace(
-          "<pageMargins",
-          `<hyperlinks>${elements.join("")}</hyperlinks><pageMargins`,
-        )
-        const rels = links.map(({ target }, index) =>
-          target
-            ? `<Relationship Id="rId${index + 1}" Type="${HYPERLINK}" Target="${target}" TargetMode="External"/>`
-            : "",
-        )
-        parts[RELS] =
-          `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${rels.join("")}</Relationships>`
-      },
-      edit,
-    )
-    const targets = new Map(
-      attributesIn(files[RELS], "Relationship").map((rel) => [
-        rel.Id,
-        rel.Target,
-      ]),
-    )
-    return attributesIn(files[SHEET], "hyperlink").map(
-      ({ "r:id": id, ...rest }) => ({
-        ...rest,
-        ...(id ? { target: targets.get(id) } : {}),
-      }),
-    )
-  }
+/** What is saved of links, given as the element's attributes and target. */
+async function resaveLinks(
+  links: { attributes: string; target?: string }[],
+  edit?: (sheet: Sheet) => void,
+) {
+  const { files } = await editXlsx(
+    (sheet) => {
+      sheet.getCell("A1").value = "Site"
+      sheet.getCell("A2").value = 5
+      sheet.getCell("A3").value = { formula: "A2*2", result: 10 }
+      sheet.getCell("C1").value = true
+    },
+    (parts) => {
+      const elements = links.map(
+        ({ attributes, target }, index) =>
+          `<hyperlink ${attributes}${target ? ` r:id="rId${index + 1}"` : ""}/>`,
+      )
+      parts[SHEET] = (parts[SHEET] ?? "").replace(
+        "<pageMargins",
+        `<hyperlinks>${elements.join("")}</hyperlinks><pageMargins`,
+      )
+      const rels = links.map(({ target }, index) =>
+        target
+          ? `<Relationship Id="rId${index + 1}" Type="${HYPERLINK}" Target="${target}" TargetMode="External"/>`
+          : "",
+      )
+      parts[RELS] =
+        `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${rels.join("")}</Relationships>`
+    },
+    edit,
+  )
+  const targets = new Map(
+    attributesIn(files[RELS], "Relationship").map((rel) => [
+      rel.Id,
+      rel.Target,
+    ]),
+  )
+  return attributesIn(files[SHEET], "hyperlink").map(
+    ({ "r:id": id, ...rest }) => ({
+      ...rest,
+      ...(id ? { target: targets.get(id) } : {}),
+    }),
+  )
+}
 
+describe("links in an .xlsx", () => {
   it.each([
     [
       "a place in a page",
@@ -426,30 +426,86 @@ describe("links in an .xlsx", () => {
   })
 })
 
-describe("array formulas in an .xlsx", () => {
-  const fill = (sheet: ExcelJS.Worksheet) => {
-    for (const [index, value] of [1, 2, 3].entries())
-      sheet.getCell(index + 1, 1).value = value
-    sheet.getCell("C1").value = {
-      formula: "SUM(A1:A3*A1:A3)",
-      result: 14,
-      shareType: "array",
-      ref: "C1",
-    } as ExcelJS.CellFormulaValue
-    sheet.getCell("D1").value = {
-      formula: "A1:A3*2",
-      result: 2,
-      shareType: "array",
-      ref: "D1:D3",
-    } as ExcelJS.CellFormulaValue
-    sheet.getCell("D2").value = 4
-    sheet.getCell("D3").value = 6
-    sheet.getCell("D3").numFmt = "0.0"
-  }
+/** Has array formulas in C1 and D1:D3. */
+const fillArrays = (sheet: ExcelJS.Worksheet) => {
+  for (const [index, value] of [1, 2, 3].entries())
+    sheet.getCell(index + 1, 1).value = value
+  sheet.getCell("C1").value = {
+    formula: "SUM(A1:A3*A1:A3)",
+    result: 14,
+    shareType: "array",
+    ref: "C1",
+  } as ExcelJS.CellFormulaValue
+  sheet.getCell("D1").value = {
+    formula: "A1:A3*2",
+    result: 2,
+    shareType: "array",
+    ref: "D1:D3",
+  } as ExcelJS.CellFormulaValue
+  sheet.getCell("D2").value = 4
+  sheet.getCell("D3").value = 6
+  sheet.getCell("D3").numFmt = "0.0"
+}
 
+/** `{=A1:A3*2}` in A1:A3, once Univer has `formula`, `v` and a range of `filled`. */
+function recalculated(formula: string, v: number, filled: number[]) {
+  const values = { 1: { 0: 4 }, 2: { 0: 6 } }
+  const workbook: Workbook = {
+    sheets: [
+      {
+        name: "S",
+        cells: {
+          0: {
+            0: {
+              v: 2,
+              f: "=B1:B3*2",
+              array: { rows: 3, columns: 1, values },
+            },
+          },
+        },
+        columnWidths: {},
+        merges: [],
+      },
+    ],
+  }
+  const data = toUniver(workbook, "S")
+  const cell = data.sheets["sheet-1"]?.cellData?.[0]?.[0]
+  if (!cell) throw new Error("no cell")
+  Object.assign(cell, { f: formula, v })
+  const range = {
+    startRow: 0,
+    endRow: filled.length - 1,
+    startColumn: 0,
+    endColumn: 0,
+  }
+  const read = fromUniver(data, {
+    arrayFormulaRange: {
+      workbook: { "sheet-1": filled.length > 1 ? { 0: { 0: range } } : {} },
+    },
+    arrayFormulaCellData: {
+      workbook: {
+        "sheet-1": Object.fromEntries(
+          filled.map((value, row) => [row, { 0: { v: value, t: 2 } }]),
+        ),
+      },
+    },
+  })
+  return { workbook, read, array: read.sheets[0]?.cells[0]?.[0]?.array }
+}
+
+/** A range of one column, with `values` below the formula's. */
+const columnOf = (...values: unknown[]) => ({
+  rows: values.length + 1,
+  columns: 1,
+  values: Object.fromEntries(
+    values.map((value, index) => [index + 1, { 0: value }]),
+  ),
+})
+
+describe("array formulas in an .xlsx", () => {
   it("keeps them, with their ranges and results", async () => {
     const { files, shown } = await editXlsx(
-      fill,
+      fillArrays,
       () => {},
       ({ cells }) => {
         cells[8] = { 0: { v: "edited" } }
@@ -470,7 +526,7 @@ describe("array formulas in an .xlsx", () => {
 
   it("moves them with their cell", async () => {
     const { files } = await editXlsx(
-      fill,
+      fillArrays,
       () => {},
       ({ cells }) => {
         cells[5] = { 1: cells[0]?.[3] ?? {} }
@@ -486,7 +542,7 @@ describe("array formulas in an .xlsx", () => {
 
   it("keeps what is typed in the range of one", async () => {
     const { files } = await editXlsx(
-      fill,
+      fillArrays,
       () => {},
       ({ cells }) => {
         cells[1] = { ...cells[1], 3: { v: "mine" } }
@@ -498,68 +554,16 @@ describe("array formulas in an .xlsx", () => {
     expect(cells.D3).toBe("")
   })
 
-  /** `{=A1:A3*2}` in A1:A3, once Univer has `formula`, `v` and a range of `filled`. */
-  function recalculated(formula: string, v: number, filled: number[]) {
-    const values = { 1: { 0: 4 }, 2: { 0: 6 } }
-    const workbook: Workbook = {
-      sheets: [
-        {
-          name: "S",
-          cells: {
-            0: {
-              0: {
-                v: 2,
-                f: "=B1:B3*2",
-                array: { rows: 3, columns: 1, values },
-              },
-            },
-          },
-          columnWidths: {},
-          merges: [],
-        },
-      ],
-    }
-    const data = toUniver(workbook, "S")
-    const cell = data.sheets["sheet-1"]?.cellData?.[0]?.[0]
-    if (!cell) throw new Error("no cell")
-    Object.assign(cell, { f: formula, v })
-    const range = {
-      startRow: 0,
-      endRow: filled.length - 1,
-      startColumn: 0,
-      endColumn: 0,
-    }
-    const read = fromUniver(data, {
-      arrayFormulaRange: {
-        workbook: { "sheet-1": filled.length > 1 ? { 0: { 0: range } } : {} },
-      },
-      arrayFormulaCellData: {
-        workbook: {
-          "sheet-1": Object.fromEntries(
-            filled.map((value, row) => [row, { 0: { v: value, t: 2 } }]),
-          ),
-        },
-      },
-    })
-    return { workbook, read, array: read.sheets[0]?.cells[0]?.[0]?.array }
-  }
-  const column = (...values: unknown[]) => ({
-    rows: values.length + 1,
-    columns: 1,
-    values: Object.fromEntries(
-      values.map((value, index) => [index + 1, { 0: value }]),
-    ),
-  })
   const error = { error: "#N/A" }
 
   it.each<[string, string, number, number[], unknown]>([
-    ["the same range", "=B1:B3*2", 1, [1, 2, 3], column(2, 3)],
-    ["a larger one", "=B1:B4*2", 1, [1, 2, 3, 4], column(2, 3, 4)],
-    ["a smaller one", "=B1:B2*2", 1, [1, 2], column(2, error)],
-    ["a single result", "=B1*2", 9, [], column(9, 9)],
-    ["no new result yet", "=C1:C3*2", 2, [], column(4, 6)],
-    ["another formula's range", "=B1:B2*3", 1, [1, 2], column(2)],
-    ["another formula's single result", "=SUM(B1:B3)", 2, [], column()],
+    ["the same range", "=B1:B3*2", 1, [1, 2, 3], columnOf(2, 3)],
+    ["a larger one", "=B1:B4*2", 1, [1, 2, 3, 4], columnOf(2, 3, 4)],
+    ["a smaller one", "=B1:B2*2", 1, [1, 2], columnOf(2, error)],
+    ["a single result", "=B1*2", 9, [], columnOf(9, 9)],
+    ["no new result yet", "=C1:C3*2", 2, [], columnOf(4, 6)],
+    ["another formula's range", "=B1:B2*3", 1, [1, 2], columnOf(2)],
+    ["another formula's single result", "=SUM(B1:B3)", 2, [], columnOf()],
   ])(
     "takes the results Univer has since: %s",
     (_name, formula, v, filled, expected) => {
