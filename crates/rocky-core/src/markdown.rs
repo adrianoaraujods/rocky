@@ -5,8 +5,9 @@
 //!
 //! Links are Markdown links (`[text](Ideas.md)`, with `%20` or `<…>` for
 //! spaces; images count) and wikilinks (`[[Ideas#Heading|text]]`, embeds
-//! `![[…]]` included), also in the values of properties. Fenced code, inline
-//! code and Obsidian `%%comments%%` hold none. Headings are ATX and setext, with an optional
+//! `![[…]]` included), also in the values of properties and in HTML, comments
+//! too (ADR-0035). Fenced code, inline code and Obsidian `%%comments%%` hold
+//! none. Headings are ATX and setext, with an optional
 //! Pandoc `{#id}` attribute. A line ends at `\n`, `\r\n` or a lone `\r`.
 
 use std::borrow::Cow;
@@ -1029,7 +1030,7 @@ pub fn extract_markdown_headings(text: &str) -> Vec<Heading> {
 
 /// The title of an ATX heading line: up to three spaces of indent, one to six
 /// `#`, a space, the title, and optional closing `#`s.
-fn atx_title(line: &str) -> Option<&str> {
+pub(crate) fn atx_title(line: &str) -> Option<&str> {
     let trimmed = line.trim_start_matches(' ');
     if line.len() - trimmed.len() > 3 {
         return None;

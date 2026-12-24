@@ -19,7 +19,6 @@ import {
   type Construct,
   type ConstructProvider,
   constructProviders,
-  frontmatterLength,
   inlineProviders,
   markdownProvider,
   type NoteParser,
@@ -31,6 +30,7 @@ import { markdownLanguage } from "./code-languages.ts"
 import { isDrawingNote } from "./drawing-note.ts"
 import type { LinkPlace } from "./drawing-link.ts"
 import type { FramePicture } from "./frame-pictures.ts"
+import { frontmatterLength } from "./frontmatter.ts"
 import { imageMimeType } from "./image-tab.tsx"
 import { decodeMarkdownDestination } from "./link-text.ts"
 import { markdownBoxes } from "./markdown-boxes.ts"

@@ -17,6 +17,7 @@ status: accepted
 - **Highlights may go over several lines** (`markdown-highlights.ts`), as in Obsidian. This is an addition to the parser until `remark-obsidian-md` has it.
 - **An embed shows only what it names.** `![[Note#heading]]` and `![[Note#^block]]` that name nothing say so, instead of showing the whole note. A picture from the web is a link, since opening a note should not fetch anything.
 - **Of HTML, only inline tags that format text are drawn** (`markdown-html.ts`): `b`, `strong`, `i`, `em`, `u`, `s`, `del`, `mark`, `small`, `sub`, `sup`, `kbd`, and `<br>`. The tag is looked up in that list and made by Rocky, and its attributes are dropped: no HTML of a note reaches the page. Any other HTML stays visible as its source.
+- **Links in HTML are links**, in blocks, attributes and `<!-- comments -->` too: they count for backlinks, follow a rename, and live preview draws them in the HTML's source. In CommonMark and Obsidian the inside of an HTML block is not Markdown, so there `[[Ideas]]` is only text. But someone who writes it means the note, and a link that a rename passes over is broken without a word, while one rewritten in a comment does no harm. Code, maths and `%%comments%%` in HTML hold no links, as elsewhere. An embed there is drawn as a link, so that nothing commented out is shown. Addresses in attributes (`href="Ideas.md"`) are not read. The vault core and live preview are tested with the same cases (`html-links.json`).
 - **A numbered task has a checkbox after its number**, `1. [ ]` as well as `- [ ]`.
 - **Code is highlighted by the languages the code editor already has**, each loaded when a note first needs it.
 
@@ -26,6 +27,7 @@ status: accepted
 
 - **Wait for the library:** ADR-0031's rule. These blocks depend on Rocky's styles, menus and languages, as tables (ADR-0034) do.
 - **Draw all of a note's HTML through a sanitiser**, as Obsidian does: a note can come from anywhere, and what a sanitiser lets through (styles, pictures, forms) can still imitate the app or fetch from the web.
+- **Leave links in HTML blocks out of backlinks and renames**, as CommonMark reads them: core and preview would agree too, but renaming a note would silently break them.
 - **Write the fold back to the file as `+` or `-`:** it would survive closing the note, but reading a note would change it.
 - **Mermaid in the app's page, in parts:** a flowchart would load less than the whole 3.6 MB, but a note's text would run through it beside the vault.
 

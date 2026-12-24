@@ -1,7 +1,6 @@
 import {
   blockIdParser,
   type Construct,
-  frontmatterLength,
   type NoteParser,
 } from "codemirror-obsidian-md/editor"
 import remarkGfm from "remark-gfm"
@@ -10,6 +9,7 @@ import { remarkObsidianMd } from "remark-obsidian-md/syntax"
 import remarkParse from "remark-parse"
 import { type Processor, unified } from "unified"
 
+import { frontmatterLength } from "./frontmatter.ts"
 import { FORMATTING, formattingOf } from "./markdown-html.ts"
 import { longHighlights, placeInHighlight } from "./markdown-highlights.ts"
 import { obsidianMaths, readingMathsOf } from "./markdown-maths.ts"
@@ -229,19 +229,87 @@ function numberFootnotes(text: string, constructs: readonly Construct[]) {
   }
 }
 
+/** Where a tag or a comment starts, but not a link's `<destination>`. */
+const TAG_START = /(\]\(\s*<)|<(?=[a-z/!?])/gi
+/** In place of the `<` of a tag, so that what is in the HTML is parsed. */
+const NOT_A_TAG = "\uE000"
+
+function restoreTags(node: Construct["node"]) {
+  if ("value" in node && typeof node.value === "string")
+    node.value = node.value.replaceAll(NOT_A_TAG, "<")
+  if ("alt" in node && node.alt) node.alt = node.alt.replaceAll(NOT_A_TAG, "<")
+  if ("children" in node) node.children?.forEach(restoreTags)
+}
+
+/** A link in HTML as a plain one: what it names is not shown there. */
+function plainLink(node: Construct["node"]): Construct["node"] | null {
+  switch (node.type) {
+    case "wikiLink":
+    case "link":
+      return node
+    case "embed":
+      return { type: "wikiLink", value: (node.value ?? "").split(/\\?\|/)[0] }
+    case "image":
+      return {
+        type: "link",
+        url: node.url,
+        children: [{ type: "text", value: node.alt ?? "" }],
+      }
+    default:
+      return null
+  }
+}
+
+/**
+ * The links in a note's HTML, comments too, which the parser takes as it is.
+ * The vault core counts them, and a rename rewrites them (ADR-0035).
+ */
+function linksInHtml(text: string, constructs: Construct[]): Construct[] {
+  const inHtml = constructs.filter(
+    ({ type, from, to }) =>
+      type === "html" && text.slice(from, to).includes("["),
+  )
+  if (inHtml.length === 0) return []
+  const definitions = definitionsOf(text, constructs)
+  return inHtml.flatMap(({ from, to }) => {
+    const source = text
+      .slice(from, to)
+      .replace(TAG_START, (all, link?: string) => (link ? all : NOT_A_TAG))
+    const parsed = `${source}\n\n${definitions}`
+    const inside = withBlockComments(parsed, readConstructs(parsed, 0, true))
+    return resolveReferences(inside).flatMap((construct) => {
+      const { node } = construct
+      // Not an address on its own, as in `href="https://…"`.
+      if (
+        construct.to > source.length ||
+        !/^!?\[/.test(source.slice(construct.from))
+      )
+        return []
+      const link = plainLink(node)
+      if (!link) return []
+      restoreTags(link)
+      return {
+        type: link.type,
+        from: from + construct.from,
+        to: from + construct.to,
+        node: link,
+      }
+    })
+  })
+}
+
 /** What has blocks in it, whose HTML is not part of a text. */
 const HOLDS_BLOCKS = new Set(["blockquote", "footnoteDefinition", "listItem"])
 
 type Place = ReturnType<typeof placeInHighlight>
 const asWritten: Place = ({ offset = 0 }) => offset
 
-/**
- * Every construct of a note, in the order they start. `codemirror-obsidian-md`
- * 0.3.0 has the same pipeline, but drops tables, code, maths and footnotes.
- */
-function parseConstructs(text: string): Construct[] {
-  // Frontmatter would read as a rule and a heading.
-  const offset = frontmatterLength(text)
+/** The constructs of `text` from `offset` on, those in table cells if asked. */
+function readConstructs(
+  text: string,
+  offset: number,
+  inTables = false,
+): Construct[] {
   const body = text.slice(offset)
   const constructs: Construct[] = []
   const walk = (node: Construct["node"], place: Place) => {
@@ -259,7 +327,7 @@ function parseConstructs(text: string): Construct[] {
           })
     }
     // A table draws its own cells.
-    if (node.type === "table" || !("children" in node)) return
+    if (!("children" in node) || (node.type === "table" && !inTables)) return
     const inside =
       node.type === "obsidianHighlight" && node.value?.includes("\n")
         ? placeInHighlight(body, node)
@@ -278,8 +346,20 @@ function parseConstructs(text: string): Construct[] {
       walk(child, inside)
     }
   }
+  for (const node of parse(body).children) walk(node, asWritten)
+  return constructs
+}
+
+/**
+ * Every construct of a note, in the order they start. `codemirror-obsidian-md`
+ * 0.3.0 has the same pipeline, but drops tables, code, maths and footnotes.
+ */
+function parseConstructs(text: string): Construct[] {
+  let constructs: Construct[]
   try {
-    for (const node of parse(body).children) walk(node, asWritten)
+    // Frontmatter would read as a rule and a heading.
+    constructs = readConstructs(text, frontmatterLength(text))
+    constructs.push(...linksInHtml(text, constructs))
   } catch {
     return []
   }

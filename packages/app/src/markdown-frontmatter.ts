@@ -13,15 +13,19 @@ import {
 import { Decoration, EditorView } from "@codemirror/view"
 import { guardHiddenHeader } from "@rocky/editor"
 
+import { areHeadings } from "./frontmatter.ts"
 import { external } from "./text-change.ts"
 
 /** The end of the frontmatter's closing line, as `rocky-core` finds it. */
 function frontmatterEnd(doc: Text): number | null {
   if (doc.line(1).text.trimEnd() !== "---") return null
+  const lines: string[] = []
   for (let number = 2; number <= doc.lines; number++) {
     const line = doc.line(number)
     const text = line.text.trimEnd()
-    if (text === "---" || text === "...") return line.to
+    if (text === "---" || text === "...")
+      return areHeadings(lines) ? null : line.to
+    lines.push(text)
   }
   return null
 }

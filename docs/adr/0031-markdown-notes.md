@@ -18,7 +18,11 @@ CommonMark plus GitHub's additions (tables, task lists, strikethrough, autolinks
 
 YAML frontmatter between `---` lines, starting on the very first line, with ADR-0020's schema and reserved keys (`title`, `aliases`, `parents`, `cssclasses`, `tags`). The panel's edits keep the rest of the YAML as ADR-0020 says. Tags come only from `tags:`. Inline `#tags` in the body are text.
 
-Live preview shows frontmatter only in the properties panel: its text is hidden, and the caret, selections and edits stay out of it. Source mode shows the text. Frontmatter that holds only comments, as when the last property beside them is removed, is hidden too: the panel is empty, ready for a property, and the comments stay in the file. So a note that starts with a rule, a `# heading` and another rule has its heading in the frontmatter, as in Obsidian. Frontmatter whose YAML does not parse stays visible in live preview, to be fixed there, and is hidden once it can be read and the caret has left it. A reserved key of the wrong kind (`title: 2024`) is shown read-only in the panel with the problem, and is fixed in source mode.
+Live preview shows frontmatter only in the properties panel: its text is hidden, and the caret, selections and edits stay out of it. Source mode shows the text. Frontmatter whose YAML does not parse stays visible in live preview, to be fixed there, and is hidden once it can be read and the caret has left it. A reserved key of the wrong kind (`title: 2024`) is shown read-only in the panel with the problem, and is fixed in source mode.
+
+A note may also start with a rule, a `# heading` and another rule, which is the same text as frontmatter with only a comment. Hiding a heading is worse than showing a comment, so **lines between the two `---` that hold nothing but comments, one of which Markdown reads as a heading (`# ` to `###### ` and some text), are the note's body**: shown and edited as headings, in the outline, with their links counted, and with new properties written above them. The vault core and live preview share the rule and its cases (`frontmatter.json`). Obsidian takes such text for frontmatter.
+
+When the last property beside such comments is removed, Rocky writes `{}`, YAML for no properties, under them. So they stay frontmatter, hidden, also when the note is opened again or by another tool, and the panel is empty, ready for a property. The `{}` goes when a property is added. Comments that can't be headings (`#draft`) need no `{}`.
 
 ## Links
 
@@ -45,6 +49,7 @@ The Markdown note plugin is off by default, and the "developing with agents" pro
 - **`[text](rocky:Ideas)`:** what spec #76 first proposed. No other Markdown tool understands it (ADR-0030).
 - **Wikilinks only as a typing shortcut, as in Typst notes:** consistent with Typst notes, but an Obsidian vault's links would not resolve.
 - **Render Markdown through Typst (`cmarker`):** one rendering engine, but slower, and GitHub's additions and Obsidian's syntax would have to be ported. Kept for cross-format embeds.
+- **Remember which note's comments were left by the panel** instead of writing `{}`: it would hold only on one device, and a heading typed later in their place would be hidden.
 - **A new Markdown editor:** `codemirror-obsidian-md` already exists, uses the same CodeMirror 6 stack and is maintained by the same author.
 
 ## Consequences

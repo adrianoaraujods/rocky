@@ -4,13 +4,14 @@
 //! between `---` lines instead. `title`, `aliases`, `parents`, `cssclasses`
 //! and `tags` are reserved properties; every other key is an attribute.
 
+use std::borrow::Cow;
 use std::fmt;
 use std::ops::Range;
 
 use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde::ser::{Serialize, SerializeMap, SerializeSeq, Serializer};
 
-use crate::markdown::with_line_feeds;
+use crate::markdown::{atx_title, with_line_feeds};
 use crate::{Error, Result, yaml_edit};
 
 /// The keys Rocky gives meaning to. Every other key is an attribute.
@@ -173,7 +174,9 @@ impl Properties {
     /// changed is written: every other entry keeps its text and its place,
     /// new properties go last, and comments are never lost (one beside a
     /// removed property stays, on its own line). The rest of the text is kept
-    /// byte for byte.
+    /// byte for byte. Markdown frontmatter left with only comments that would
+    /// read as headings gets a `{}`, YAML for no properties, which goes once
+    /// there is one.
     ///
     /// Fails with [`Error::InvalidProperties`] when the note's header cannot
     /// be read or is never closed, when it cannot be edited without losing
@@ -188,7 +191,7 @@ impl Properties {
     /// Typst notes refuse them.
     pub fn write_as(&self, text: &str, format: HeaderFormat) -> Result<String> {
         let Some(span) = header_span(text, format) else {
-            if has_open_line(text, format) {
+            if unclosed_line_end(text, format).is_some() {
                 return Err(Error::InvalidProperties(format.never_closed()));
             }
             if self.is_empty() {
@@ -199,7 +202,12 @@ impl Properties {
             let (open, close) = (format.open(), format.close());
             return Ok(format!("{open}{eol}{yaml}{close}{eol}{text}"));
         };
-        let yaml = self.edit_yaml(&text[span.yaml.clone()], format, line_break(text))?;
+        let eol = line_break(text);
+        let old = without_empty_mapping(&text[span.yaml.clone()]);
+        let mut yaml = self.edit_yaml(&old, format, eol)?;
+        if format == HeaderFormat::Markdown && is_headings(&yaml) {
+            yaml = format!("{yaml}{EMPTY_MAPPING}{eol}");
+        }
         if yaml.trim().is_empty() && self.is_empty() {
             // The line break after the closing line goes with the header.
             let rest = &text[span.whole.end..];
@@ -286,7 +294,7 @@ impl NoteHeader {
     /// [`parse`](Self::parse) for a note of any [`HeaderFormat`].
     pub fn parse_as(text: &str, format: HeaderFormat) -> Self {
         let Some(span) = header_span(text, format) else {
-            return match open_line_end(text, format) {
+            return match unclosed_line_end(text, format) {
                 Some(end) => Self {
                     error: Some(PropertiesError {
                         message: format.never_closed(),
@@ -404,13 +412,55 @@ fn open_line_end(text: &str, format: HeaderFormat) -> Option<usize> {
     (text[..end].trim_end() == format.open()).then_some(end)
 }
 
-fn has_open_line(text: &str, format: HeaderFormat) -> bool {
-    open_line_end(text, format).is_some()
+/// End of the first line when it opens a header that no line closes.
+fn unclosed_line_end(text: &str, format: HeaderFormat) -> Option<usize> {
+    open_line_end(text, format).filter(|_| closed_span(text, format).is_none())
 }
 
-/// Where the header and its YAML are: a first line `/*---` and the first
-/// later line that is `---*/` (trailing whitespace allowed on both).
+/// YAML for no properties. In Markdown frontmatter it tells comments from
+/// headings (see [`is_headings`]).
+const EMPTY_MAPPING: &str = "{}";
+
+/// `yaml` without the [`EMPTY_MAPPING`] line beside its comments, which a
+/// property cannot follow.
+fn without_empty_mapping(yaml: &str) -> Cow<'_, str> {
+    let is_mark = |line: &str| line.trim() == EMPTY_MAPPING;
+    if yaml.lines().any(is_mark) && yaml.lines().all(|line| is_mark(line) || is_comment(line)) {
+        let lines = yaml.split_inclusive('\n');
+        Cow::Owned(lines.filter(|line| !is_mark(line)).collect())
+    } else {
+        Cow::Borrowed(yaml)
+    }
+}
+
+/// Whether a line of YAML says nothing: a comment, or blank.
+fn is_comment(line: &str) -> bool {
+    let line = line.trim();
+    line.is_empty() || line.starts_with('#')
+}
+
+/// Whether the lines between two `---` hold nothing but comments, one of which
+/// Markdown reads as a heading. They are then the note's own text between two
+/// rules, not frontmatter (ADR-0031): the live preview hides frontmatter, by
+/// the same rule (`frontmatterLength` in `frontmatter.ts`).
+fn is_headings(yaml: &str) -> bool {
+    let yaml = with_line_feeds(yaml);
+    yaml.lines().all(is_comment)
+        && yaml
+            .lines()
+            .filter_map(atx_title)
+            .any(|title| !title.chars().all(|c| c == '#' || c.is_whitespace()))
+}
+
+/// Where a note's header and its YAML are, when it has one.
 pub(crate) fn header_span(text: &str, format: HeaderFormat) -> Option<HeaderSpan> {
+    closed_span(text, format)
+        .filter(|span| format == HeaderFormat::Typst || !is_headings(&text[span.yaml.clone()]))
+}
+
+/// A first line `/*---` and the first later line that is `---*/` (trailing
+/// whitespace allowed on both), and what is between them.
+fn closed_span(text: &str, format: HeaderFormat) -> Option<HeaderSpan> {
     open_line_end(text, format)?;
     // A lone `\r` ends a line too; the offsets stay the same.
     let text = &*with_line_feeds(text);
