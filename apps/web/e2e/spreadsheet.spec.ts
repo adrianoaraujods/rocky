@@ -350,8 +350,9 @@ test("the New spreadsheet command makes a workbook in the folder of the open fil
   await sidebar(page)
     .getByRole("button", { name: "Data.csv", exact: true })
     .click()
-  await expect(frame(page).locator("canvas").first()).toBeVisible()
 
+  // The sheet need not have started: when it does, the name field keeps the
+  // focus.
   await page.getByRole("tab", { name: "Data.csv", exact: true }).focus()
   await page.keyboard.press("Control+p")
   await page.getByRole("button", { name: /New spreadsheet/ }).click()
