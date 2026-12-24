@@ -93,8 +93,8 @@ async function sheetXml(page: Page, path: string) {
 
 const SHEET = "xl/worksheets/sheet1.xml"
 
-/** An .xlsx file with one sheet, whose elements are `content`. */
-function xlsxWith(content: string, date1904 = false): number[] {
+/** An .xlsx file with one sheet, whose elements are `content`, and `names`. */
+function xlsxWith(content: string, date1904 = false, names = ""): number[] {
   const types = "application/vnd.openxmlformats-officedocument.spreadsheetml"
   const main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
   const rels =
@@ -110,7 +110,7 @@ function xlsxWith(content: string, date1904 = false): number[] {
     ...zip({
       "[Content_Types].xml": `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/xl/workbook.xml" ContentType="${types}.sheet.main+xml"/><Override PartName="/${SHEET}" ContentType="${types}.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="${types}.styles+xml"/></Types>`,
       "_rels/.rels": relations([["officeDocument", "xl/workbook.xml"]]),
-      "xl/workbook.xml": `<workbook xmlns="${main}" xmlns:r="${rels}"><workbookPr${date1904 ? ' date1904="1"' : ""}/><sheets><sheet name="S" sheetId="1" r:id="rId1"/></sheets></workbook>`,
+      "xl/workbook.xml": `<workbook xmlns="${main}" xmlns:r="${rels}"><workbookPr${date1904 ? ' date1904="1"' : ""}/><sheets><sheet name="S" sheetId="1" r:id="rId1"/></sheets>${names && `<definedNames>${names}</definedNames>`}</workbook>`,
       "xl/_rels/workbook.xml.rels": relations([
         ["worksheet", "worksheets/sheet1.xml"],
         ["styles", "styles.xml"],
@@ -415,6 +415,61 @@ test("an edit keeps the array formulas, links and dates of an .xlsx file, and ne
     B2: "<v>30</v>",
     C1: `${formulas.C1}<v>110</v>`,
   })
+})
+
+test("an .xlsx file keeps its names, hidden rows and columns, and rules where their cells are", async ({
+  page,
+}) => {
+  await page.goto("/")
+  const rule = (cells: string) =>
+    `<conditionalFormatting sqref="${cells}"><cfRule type="cellIs" priority="1" operator="greaterThan"><formula>2</formula></cfRule></conditionalFormatting>`
+  await seedBrowserVault(page, {
+    ".rocky/settings.json": ON,
+    "Budget.xlsx": xlsxWith(
+      `<cols><col min="2" max="2" width="9" hidden="1" customWidth="1"/></cols><sheetData>
+        <row r="1"><c r="A1"><v>1</v></c><c r="C1"><f>SUM(Total)</f><v>10</v></c></row>
+        <row r="2" hidden="1"><c r="A2"><v>2</v></c><c r="B2"><v>99</v></c></row>
+        <row r="3"><c r="A3"><v>3</v></c></row>
+        <row r="4"><c r="A4"><v>4</v></c></row>
+      </sheetData>${rule("A1:A4")}`,
+      false,
+      `<definedName name="Total">S!$A$1:$A$4</definedName>`,
+    ),
+  })
+  await openBrowserVault(page)
+  await file(page, "Budget.xlsx").click()
+  const sheet = () => sheetXml(page, "Budget.xlsx")
+
+  // The second row that shows is the third.
+  await pressCell(page, 1, 0)
+  await page.keyboard.type("30")
+  await page.keyboard.press("Enter")
+  await expect
+    .poll(sheet)
+    .toMatch(/<c r="C1"[^>]*><f>SUM\(Total\)<\/f><v>37<\/v>/)
+  const saved = await sheet()
+  expect(saved).toMatch(/<c r="A3"[^>]*><v>30<\/v>/)
+  expect(saved).toMatch(/<row r="2"[^>]* hidden="1"/)
+  expect(saved).toMatch(/<col min="2" max="2"[^>]* hidden="1"/)
+  expect(saved).toContain(rule("A1:A4"))
+
+  // A4 dragged to the third column that shows, by its border.
+  await pressCell(page, 2, 0)
+  const from = await cellAt(page, 2, 0)
+  const to = await cellAt(page, 4, 2)
+  await page.mouse.move(from.x, from.bottom)
+  await page.mouse.down()
+  await page.mouse.move(to.x, to.y, { steps: 8 })
+  await page.mouse.up()
+  await expect.poll(sheet).toContain(rule("A1:A3"))
+  await page.keyboard.press("ControlOrMeta+z")
+  await expect.poll(sheet).toContain(rule("A1:A4"))
+
+  // An array formula typed here is one in the file.
+  await pressCell(page, 5, 2)
+  await page.keyboard.type("=A3:A4*2")
+  await page.keyboard.press("Enter")
+  await expect.poll(sheet).toContain('<f t="array" ref="D7:D8">A3:A4*2</f>')
 })
 
 test("#N/A typed in a cell formatted as text is saved as text", async ({

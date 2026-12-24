@@ -270,6 +270,15 @@ describe("hidden parts of an .xlsx", () => {
     expect(read?.rows).toEqual({ 2: { hidden: true }, 5: { hidden: true } })
   })
 
+  it("stay hidden when they have no size, or are all but the used rows", async () => {
+    const sheet = `<sheetFormatPr defaultRowHeight="15" zeroHeight="1"/><cols><col min="2" max="2" width="0" customWidth="1"/><col min="3" max="3" style="0"/></cols><sheetData><row r="1" ht="0" customHeight="1"><c r="A1"><v>1</v></c></row></sheetData>`
+    const { files } = await save(fileWith({ sheets: { S: sheet } }))
+    const [read] = (await readXlsx(zip(files))).sheets
+    expect(read?.rows).toEqual({ 0: { hidden: true } })
+    expect(read?.hiddenColumns).toEqual([1])
+    expect(files[SHEET]).toMatch(/<sheetFormatPr [^>]*zeroHeight="1"/)
+  })
+
   it("open on a sheet that shows", async () => {
     const { files } = await save(file, (data) => {
       data.sheetOrder.reverse()

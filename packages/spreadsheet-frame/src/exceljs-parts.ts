@@ -15,7 +15,7 @@ import {
   endOfCells,
   takeKept,
 } from "./kept.ts"
-import type { KeptBook, Name, TextRun } from "./workbook.ts"
+import type { KeptBook, KeptSheet, Name, TextRun } from "./workbook.ts"
 
 /** A `<hyperlink>` of a sheet. */
 export type SheetLink = {
@@ -340,11 +340,15 @@ function namesXml(names: readonly Name[]): string {
     : ""
 }
 
+/** The elements of a sheet's rules, and what is kept of how it looks and prints. */
+export type SheetAdditions = Pick<KeptSheet, "print" | "hidesOtherRows"> & {
+  rules: string
+}
+
 /** What a file gets that ExcelJS does not write, by the ids of its sheets. */
 export type WrittenParts = Pick<LoadedWorkbook, "links" | "names" | "font"> & {
   conditionStyles?: readonly object[]
-  /** The elements of a sheet's rules, and of how to print it. */
-  sheets: ReadonlyMap<number, { rules: string; print?: string }>
+  sheets: ReadonlyMap<number, SheetAdditions>
 }
 
 /** The file of `workbook`, whose cells hold no links, with `parts`. */
@@ -376,7 +380,7 @@ export async function workbookBytes(
   steps.addWorksheets = (zip, model) => {
     for (const sheet of model.worksheets) {
       const ofSheet = links.get(sheet.id) ?? []
-      const { rules = "", print } = sheets.get(sheet.id) ?? {}
+      const { rules, print, hidesOtherRows } = sheets.get(sheet.id) ?? {}
       const ofLinks =
         ofSheet.length > 0 ? linksXml(ofSheet, sheet.rels) : undefined
       // Has ExcelJS write the element, in its place among the others.
@@ -398,9 +402,12 @@ export async function workbookBytes(
         if (rules)
           after = after.replace(
             /^<[^>]*>(<mergeCells.*?<\/mergeCells>)?/,
-            (before) => before + rules,
+            (cells) => cells + rules,
           )
-        return xml.slice(0, end) + after
+        let before = xml.slice(0, end)
+        if (hidesOtherRows)
+          before = before.replace("<sheetFormatPr", '$& zeroHeight="1"')
+        return before + after
       })
     }
     return addWorksheets(zip, model)

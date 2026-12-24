@@ -189,6 +189,8 @@ export type KeptSheet = {
   /** The elements that say how to print. */
   print?: string
   fitToPage?: true
+  /** Whether the rows that the file says nothing about are hidden. */
+  hidesOtherRows?: true
   tabColor?: ExcelColor
   rightToLeft?: true
   zoom?: number

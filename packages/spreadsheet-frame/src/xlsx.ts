@@ -17,6 +17,7 @@ import {
 } from "./excel-style.ts"
 import {
   type LoadedWorkbook,
+  type SheetAdditions,
   type SheetLink,
   loadWorkbook,
   workbookBytes,
@@ -258,12 +259,20 @@ function readRest(
   { parts, names }: LoadedWorkbook,
   theme: readonly string[],
 ): Partial<Sheet> {
-  const { setHeights, conditions, validations, print } =
-    parts.get(source.id) ?? {}
+  const {
+    setHeights,
+    flatRows,
+    conditions,
+    validations,
+    print,
+    hidesOtherRows,
+  } = parts.get(source.id) ?? {}
   const rows: NonNullable<Sheet["rows"]> = {}
   const fittedHeights: Record<number, number> = {}
   for (let row = 0; row < source.rowCount; row++) {
-    const { height, hidden } = source.findRow(row + 1) ?? {}
+    const sourceRow = source.findRow(row + 1)
+    const height = sourceRow?.height
+    const hidden = sourceRow?.hidden || flatRows?.has(row + 1)
     const pixels = height && Math.round(height * PIXELS_PER_POINT)
     const isSet = setHeights?.has(row + 1)
     if (hidden || (pixels && isSet))
@@ -293,6 +302,7 @@ function readRest(
     ...(printArea ? { printArea } : {}),
     ...(printTitles ? { printTitles } : {}),
     ...(print ? { print } : {}),
+    ...(hidesOtherRows ? { hidesOtherRows } : {}),
     ...(source.pageSetup?.fitToPage ? { fitToPage: true } : {}),
     ...(tabColor ? { tabColor } : {}),
     ...(view?.rightToLeft ? { rightToLeft: true } : {}),
@@ -674,7 +684,7 @@ export async function writeXlsx(workbook: Workbook): Promise<Uint8Array> {
   const target = new ExcelJS.Workbook()
   const { kept } = workbook
   const links = new Map<number, SheetLink[]>()
-  const rules = new Map<number, { rules: string; print?: string }>()
+  const rules = new Map<number, SheetAdditions>()
   if (workbook.date1904) target.properties.date1904 = true
   const { created, ...properties } = kept?.properties ?? {}
   Object.assign(target, properties)
@@ -699,10 +709,11 @@ export async function writeXlsx(workbook: Workbook): Promise<Uint8Array> {
     if (sheet.state && index !== firstShown) targetSheet.state = sheet.state
     writeSheet(targetSheet, sheet, styleOf)
     links.set(targetSheet.id, linksOf(sheet))
-    const print = sheet.kept?.print
+    const { print, hidesOtherRows } = sheet.kept ?? {}
     rules.set(targetSheet.id, {
       rules: rulesXml(sheet, places),
       ...(print ? { print } : {}),
+      ...(hidesOtherRows ? { hidesOtherRows } : {}),
     })
   })
   if (target.worksheets.length === 0) target.addWorksheet("Sheet1")

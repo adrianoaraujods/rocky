@@ -99,9 +99,14 @@ function asValidation(xml: string): string | undefined {
 /** The elements that say how to print, in the order a sheet has them. */
 const PRINT = ["printOptions", "pageMargins", "pageSetup", "headerFooter"]
 
-type SheetXml = Pick<KeptSheet, "conditions" | "validations" | "print"> & {
+type SheetXml = Pick<
+  KeptSheet,
+  "conditions" | "validations" | "print" | "hidesOtherRows"
+> & {
   /** The rows whose height was set by hand, counted from 1. */
   setHeights: ReadonlySet<number>
+  /** The rows that are hidden by having no height. */
+  flatRows: ReadonlySet<number>
   /** The sheet without what was taken. */
   rest: string
 }
@@ -118,8 +123,19 @@ export function takeKept(xml: string): SheetXml {
   for (const [tag] of xml.matchAll(/<row\s[^>]*\scustomHeight=[^>]*>/g))
     if (/^(1|true)$/.test(attributeOf(tag, "customHeight") ?? ""))
       setHeights.add(Number(attributeOf(tag, "r")))
+  const flatRows = new Set<number>()
+  for (const [tag] of xml.matchAll(/<row\s[^>]*\sht="0(?:\.0*)?"[^>]*>/g))
+    flatRows.add(Number(attributeOf(tag, "r")))
   const end = endOfCells(xml)
-  if (end < 0) return { setHeights, rest: xml }
+  if (end < 0) return { setHeights, flatRows, rest: xml }
+  // To ExcelJS, a column with no width is one that does not say its width.
+  const cells = xml
+    .slice(0, end)
+    .replace(/<col\s[^>]*>/g, (tag) =>
+      Number(attributeOf(tag, "width") ?? 1) === 0
+        ? tag.replace(/\shidden="[^"]*"/, "").replace("<col", '<col hidden="1"')
+        : tag,
+    )
   const after = xml.slice(end)
   const conditions = elementsIn(after, "conditionalFormatting")
     .map(plain)
@@ -141,8 +157,12 @@ export function takeKept(xml: string): SheetXml {
     ...(conditions.length > 0 ? { conditions } : {}),
     ...(validations.length > 0 ? { validations } : {}),
     ...(print ? { print } : {}),
+    ...(/<sheetFormatPr\s[^>]*\bzeroHeight="(1|true)"/.test(cells)
+      ? { hidesOtherRows: true }
+      : {}),
     setHeights,
-    rest: xml.slice(0, end) + rest,
+    flatRows,
+    rest: cells + rest,
   }
 }
 

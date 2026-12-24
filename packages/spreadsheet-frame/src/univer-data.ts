@@ -628,6 +628,8 @@ function typedArray(
   formula: string,
   range: Merge | null | undefined,
 ): ArrayRange | undefined {
+  // As it was, which is quick to tell of the many a file can have.
+  if (custom.formula === formula) return undefined
   const isFilled =
     range &&
     (range.endRow > range.startRow || range.endColumn > range.startColumn)
