@@ -77,6 +77,9 @@ function suggestedName(tree: TreeNode, draft: Draft): string | undefined {
   }
 }
 
+const linksNotUpdated = (path: string, cause: unknown) =>
+  `Links to ${displayNameOf(path)} could not all be updated: ${String(cause)}`
+
 /** A rename or move whose links would break (issue #67): the rewrites were
  * fetched before the operation and are previewed in a dialog, which waits
  * for the user's choice before the operation runs. */
@@ -402,7 +405,7 @@ export function useVaultSidebar({
       setError(
         landed === undefined
           ? `${name} could not be updated: ${String(cause)}`
-          : `Links to ${name} could not all be updated: ${String(cause)}`,
+          : linksNotUpdated(action.from, cause),
       )
     }
     await refreshTree()
@@ -632,12 +635,18 @@ export function useVaultSidebar({
       case "child": {
         // The parent may move (`X.typ` to `X/X.typ`): save its edits first.
         await onBeforeRename?.()
-        const { path, parent } = await client.createChildNote(
+        const { path, parent, rewrites } = await client.createChildNote(
           asked.parent,
           name,
         )
         if (parent !== asked.parent) {
           renamed(asked.parent, parent)
+          try {
+            if (rewrites.length > 0) await client.applyLinkRewrites(rewrites)
+          } catch (cause) {
+            // The child is made all the same.
+            setError(linksNotUpdated(asked.parent, cause))
+          }
           onBecameFolderNote?.(parent)
         }
         // The parent's row may now be its folder's, which starts closed.

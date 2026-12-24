@@ -68,7 +68,10 @@ test("a child of a plain note turns it into a folder note", async ({
   page,
 }) => {
   await page.goto("/")
-  await seedBrowserVault(page, { "Ideas.typ": "= Ideas\n" })
+  await seedBrowserVault(page, {
+    "Ideas.typ": "= Ideas\n",
+    "Home.typ": '#link("/Ideas.typ")[Ideas]\n',
+  })
   await openBrowserVault(page)
   const tree = sidebar(page)
 
@@ -98,6 +101,11 @@ test("a child of a plain note turns it into a folder note", async ({
   expect(await readBrowserVault(page, "Ideas.typ")).toBeNull()
   expect(await readBrowserVault(page, "Ideas/Ideas.typ")).toContain(
     "Typed before the move.",
+  )
+
+  // A link by its old path follows it.
+  expect(await readBrowserVault(page, "Home.typ")).toBe(
+    '#link("Ideas")[Ideas]\n',
   )
 
   // Ideas is now a folder whose note opens from it, with Garden inside.

@@ -7,9 +7,9 @@
 //! (ADR-0029), so no plugin code runs outside the webview for this.
 
 use std::collections::HashMap;
-use std::io::{Read as _, Write as _};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 
 use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
@@ -28,11 +28,20 @@ pub struct Spawn {
     pub rows: u16,
 }
 
-/// A running pseudo-terminal. Dropping it ends the program.
+/// A running pseudo-terminal. Dropping it ends the program, and the threads
+/// that read and write it: neither waits for a program that goes on.
 pub struct Pty {
     master: Box<dyn MasterPty + Send>,
-    writer: Box<dyn std::io::Write + Send>,
+    /// What the user typed or pasted, for the writer thread. A program that
+    /// does not read its input fills the terminal, and the next write waits
+    /// for it, so writes have a thread of their own.
+    input: Sender<Vec<u8>>,
     killer: Box<dyn ChildKiller + Send + Sync>,
+    /// Closing it ends the waits of both threads.
+    _open: ready::Open,
+    /// Lives as long as the threads do.
+    #[cfg(test)]
+    alive: std::sync::Weak<()>,
 }
 
 impl Pty {
@@ -61,40 +70,69 @@ impl Pty {
         // The program holds the slave side; ours must close so the reader
         // sees the end when it exits.
         drop(pair.slave);
+        let (open, wait) = ready::waits(pair.master.as_ref())?;
         let mut reader = pair
             .master
             .try_clone_reader()
             .map_err(|error| error.to_string())?;
-        let writer = pair
+        let mut writer = pair
             .master
             .take_writer()
             .map_err(|error| error.to_string())?;
         let killer = child.clone_killer();
+        let (input, pending) = channel::<Vec<u8>>();
+        #[cfg(test)]
+        let (reading, alive) = {
+            let threads = Arc::new(());
+            let alive = Arc::downgrade(&threads);
+            (threads, alive)
+        };
+        #[cfg(test)]
+        let writing = reading.clone();
+        let write_wait = wait.try_clone()?;
         std::thread::spawn(move || {
+            #[cfg(test)]
+            let _writing = writing;
+            while let Ok(data) = pending.recv() {
+                if write_wait.write_all(&mut writer, &data).is_err() {
+                    break;
+                }
+            }
+        });
+        std::thread::spawn(move || {
+            #[cfg(test)]
+            let reading = reading;
             let mut buffer = [0_u8; 8192];
             // A read error is how the end of a pseudo-terminal shows on
             // Linux (EIO), so both end the loop.
-            while let Ok(read) = reader.read(&mut buffer) {
+            while let Ok(read) = wait.read(&mut reader, &mut buffer) {
                 if read == 0 {
                     break;
                 }
                 on_data(&buffer[..read]);
             }
+            // The terminal hangs up once nothing here holds it.
+            drop((reader, wait));
+            #[cfg(test)]
+            drop(reading);
             on_exit(child.wait().ok().map(|status| status.exit_code()));
         });
         Ok(Self {
             master: pair.master,
-            writer,
+            input,
             killer,
+            _open: open,
+            #[cfg(test)]
+            alive,
         })
     }
 
-    /// Sends keystrokes (or pasted text) to the program.
-    pub fn write(&mut self, data: &[u8]) -> Result<(), String> {
-        self.writer
-            .write_all(data)
-            .and_then(|()| self.writer.flush())
-            .map_err(|error| error.to_string())
+    /// Sends keystrokes (or pasted text) to the program, after what was sent
+    /// before. Never waits for the program to read them.
+    pub fn write(&self, data: &[u8]) -> Result<(), String> {
+        self.input
+            .send(data.to_vec())
+            .map_err(|_| "the terminal takes no more input".to_owned())
     }
 
     /// Tells the program the terminal is now `cols` by `rows` characters.
@@ -114,6 +152,135 @@ impl Pty {
 impl Drop for Pty {
     fn drop(&mut self) {
         self.kill();
+    }
+}
+
+/// Reads and writes of a pseudo-terminal that end when it is closed, whatever
+/// its program does.
+#[cfg(unix)]
+mod ready {
+    use std::io::{Error, ErrorKind, Read, Result, Write};
+
+    use filedescriptor::{
+        AsRawSocketDescriptor as _, FileDescriptor, POLLIN, POLLOUT, Pipe, poll, pollfd,
+    };
+    use portable_pty::MasterPty;
+
+    /// The end of a pipe nothing is written to: closing it wakes the other.
+    pub type Open = FileDescriptor;
+
+    pub struct Wait {
+        pty: FileDescriptor,
+        closed: FileDescriptor,
+    }
+
+    /// Makes `master`, and so its reader and writer, answer at once instead of
+    /// waiting; [`Wait`] waits for them, until [`Open`] is dropped.
+    pub fn waits(master: &(dyn MasterPty + Send)) -> std::result::Result<(Open, Wait), String> {
+        let fd = master
+            .as_raw_fd()
+            .ok_or_else(|| "the terminal has no descriptor".to_owned())?;
+        let waits = || {
+            let mut pty = FileDescriptor::dup(&fd)?;
+            pty.set_non_blocking(true)?;
+            let pipe = Pipe::new()?;
+            let closed = pipe.read;
+            Ok::<_, filedescriptor::Error>((pipe.write, Wait { pty, closed }))
+        };
+        waits().map_err(|error| error.to_string())
+    }
+
+    impl Wait {
+        pub fn try_clone(&self) -> std::result::Result<Self, String> {
+            let clone = || {
+                Ok::<_, filedescriptor::Error>(Self {
+                    pty: self.pty.try_clone()?,
+                    closed: self.closed.try_clone()?,
+                })
+            };
+            clone().map_err(|error| error.to_string())
+        }
+
+        /// Waits until the terminal can be read or written, by `events`.
+        /// Fails once it is closed.
+        fn until(&self, events: i16) -> Result<()> {
+            let on = |fd: &FileDescriptor, events| pollfd {
+                fd: fd.as_socket_descriptor(),
+                events,
+                revents: 0,
+            };
+            loop {
+                let mut fds = [on(&self.closed, POLLIN), on(&self.pty, events)];
+                match poll(&mut fds, None) {
+                    Ok(_) if fds[0].revents != 0 => return Err(ErrorKind::BrokenPipe.into()),
+                    Ok(_) if fds[1].revents != 0 => return Ok(()),
+                    Ok(_) => {}
+                    // On macOS it is an `Io` one.
+                    Err(filedescriptor::Error::Poll(error) | filedescriptor::Error::Io(error))
+                        if error.kind() == ErrorKind::Interrupted => {}
+                    Err(error) => return Err(Error::other(error)),
+                }
+            }
+        }
+
+        pub fn read(&self, from: &mut dyn Read, buffer: &mut [u8]) -> Result<usize> {
+            loop {
+                self.until(POLLIN)?;
+                match from.read(buffer) {
+                    Err(error) if is_not_ready(&error) => {}
+                    read => return read,
+                }
+            }
+        }
+
+        pub fn write_all(&self, to: &mut dyn Write, mut data: &[u8]) -> Result<()> {
+            while !data.is_empty() {
+                self.until(POLLOUT)?;
+                match to.write(data) {
+                    Ok(0) => return Err(ErrorKind::WriteZero.into()),
+                    Ok(written) => data = &data[written..],
+                    Err(error) if is_not_ready(&error) => {}
+                    Err(error) => return Err(error),
+                }
+            }
+            Ok(())
+        }
+    }
+
+    fn is_not_ready(error: &Error) -> bool {
+        matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted)
+    }
+}
+
+/// On Windows closing the pseudo-console breaks its pipes, which ends a read
+/// or write that waits.
+#[cfg(not(unix))]
+mod ready {
+    use std::io::{Read, Result, Write};
+
+    use portable_pty::MasterPty;
+
+    pub struct Open;
+
+    pub struct Wait;
+
+    pub fn waits(_: &(dyn MasterPty + Send)) -> std::result::Result<(Open, Wait), String> {
+        Ok((Open, Wait))
+    }
+
+    impl Wait {
+        pub fn try_clone(&self) -> std::result::Result<Self, String> {
+            Ok(Self)
+        }
+
+        pub fn read(&self, from: &mut dyn Read, buffer: &mut [u8]) -> Result<usize> {
+            from.read(buffer)
+        }
+
+        pub fn write_all(&self, to: &mut dyn Write, data: &[u8]) -> Result<()> {
+            to.write_all(data)?;
+            to.flush()
+        }
     }
 }
 
@@ -199,9 +366,9 @@ impl Terminals {
         Ok(id)
     }
 
-    /// Sends text to terminal `id`.
+    /// Sends text to terminal `id`, without waiting for its program.
     pub fn write(&self, id: u64, data: &str) -> Result<(), String> {
-        match self.lock().get_mut(&id) {
+        match self.lock().get(&id) {
             Some(pty) => pty.write(data.as_bytes()),
             None => Err(format!("terminal {id} is closed")),
         }
@@ -387,7 +554,7 @@ mod tests {
     #[test]
     fn typed_text_reaches_the_program() {
         let folder = tempfile::tempdir().expect("temp dir");
-        let (mut pty, rx) = start(&sh(r#"read line; echo "got:$line""#, folder.path()));
+        let (pty, rx) = start(&sh(r#"read line; echo "got:$line""#, folder.path()));
         pty.write(b"hello\n").expect("writes");
         output_until(&rx, "got:hello");
     }
@@ -397,7 +564,6 @@ mod tests {
         let folder = tempfile::tempdir().expect("temp dir");
         let (pty, rx) = start(&sh("read x; stty size", folder.path()));
         pty.resize(100, 30).expect("resizes");
-        let mut pty = pty;
         pty.write(b"\n").expect("writes");
         output_until(&rx, "30 100");
     }
@@ -495,6 +661,120 @@ mod tests {
         assert!(!b_out.contains("echo:one"));
         terminals.close_all();
         assert_eq!(terminals.count(), 0);
+    }
+
+    /// More than any pseudo-terminal holds.
+    const LARGE_PASTE: usize = 1 << 20;
+
+    /// `f`, which must not wait for the program.
+    fn at_once<T: Send + 'static>(what: &str, f: impl FnOnce() -> T + Send + 'static) -> T {
+        let (tx, rx) = channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(f());
+        });
+        rx.recv_timeout(Duration::from_secs(5))
+            .unwrap_or_else(|_| panic!("{what} waited for the program"))
+    }
+
+    /// Opens a terminal whose program says `ready` and never reads.
+    #[cfg(unix)]
+    fn open_stuck(terminals: &Terminals, script: &str, folder: &Path) -> (u64, Receiver<Event>) {
+        let (tx, rx) = channel();
+        let data = tx.clone();
+        let id = terminals
+            .open(
+                &sh(script, folder),
+                move |bytes| {
+                    let _ = data.send(Event::Data(bytes.to_vec()));
+                },
+                move |code| {
+                    let _ = tx.send(Event::Exit(code));
+                },
+            )
+            .expect("opens");
+        output_until(&rx, "ready");
+        (id, rx)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_large_paste_into_a_program_that_does_not_read_holds_nothing_up() {
+        let folder = tempfile::tempdir().expect("temp dir");
+        let terminals = Terminals::default();
+        let script = "stty raw -echo; echo ready; exec sleep 60";
+        let (stuck, stuck_rx) = open_stuck(&terminals, script, folder.path());
+        let (tx, rx) = channel();
+        let other = terminals
+            .open(
+                &sh(r#"read line; echo "got:$line""#, folder.path()),
+                move |bytes| {
+                    let _ = tx.send(Event::Data(bytes.to_vec()));
+                },
+                |_| {},
+            )
+            .expect("opens");
+
+        let all = terminals.clone();
+        at_once("a paste", move || {
+            all.write(stuck, &"x".repeat(LARGE_PASTE))
+        })
+        .expect("writes");
+        let all = terminals.clone();
+        at_once("another terminal", move || all.write(other, "hello\n")).expect("writes");
+        output_until(&rx, "got:hello");
+        let all = terminals.clone();
+        at_once("resizing", move || all.resize(stuck, 100, 30)).expect("resizes");
+        let all = terminals.clone();
+        at_once("closing", move || all.close(stuck));
+        assert_ne!(exit_of(&stuck_rx), Some(0));
+        assert_eq!(terminals.count(), 0);
+    }
+
+    #[test]
+    fn a_large_paste_arrives_whole_and_in_order() {
+        let folder = tempfile::tempdir().expect("temp dir");
+        let lines: Vec<String> = (0..60_000).map(|n| format!("line {n}\n")).collect();
+        let text = lines.concat();
+        // The program starts to read late.
+        let script = format!(
+            "stty raw -echo; echo ready; sleep 1; head -c {} > got; echo done",
+            text.len()
+        );
+        let (pty, rx) = start(&sh(&script, folder.path()));
+        output_until(&rx, "ready");
+        for piece in text.as_bytes().chunks(50_000) {
+            pty.write(piece).expect("writes");
+        }
+        output_until(&rx, "done");
+        let got = std::fs::read_to_string(folder.path().join("got")).expect("the file");
+        assert!(got == text, "{} of {} bytes", got.len(), text.len());
+    }
+
+    /// The threads that read and write a closed terminal end even when its
+    /// program goes on.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn closing_a_stuck_terminal_ends_its_threads() {
+        let folder = tempfile::tempdir().expect("temp dir");
+        let terminals = Terminals::default();
+        let script = "trap '' HUP; stty raw -echo; echo ready; exec sleep 5";
+        let (stuck, rx) = open_stuck(&terminals, script, folder.path());
+        let gone = terminals.lock().get(&stuck).expect("open").alive.clone();
+        terminals
+            .write(stuck, &"x".repeat(LARGE_PASTE))
+            .expect("writes");
+        // Time for the writer to fill the terminal.
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(gone.upgrade().is_some());
+
+        terminals.close(stuck);
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while gone.upgrade().is_some() {
+            assert!(Instant::now() < deadline, "a thread is still there");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        drop(rx);
     }
 
     #[test]
