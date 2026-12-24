@@ -53,9 +53,10 @@ export type Saver = {
   /**
    * The drawing changed; it is saved once the changes stop. `read` gives its
    * text, and is only called then: writing out a large drawing takes a while,
-   * and a stroke is dozens of changes.
+   * and a stroke is dozens of changes. With the `version` it had before, the
+   * drawing is as it was, and there is nothing to save.
    */
-  change(read: () => string): void
+  change(read: () => string, version?: string): void
   /** Saves now what is waiting, if anything. */
   flush(): Promise<void>
 }
@@ -64,7 +65,8 @@ export type Saver = {
  * Excalidraw reports a change when it mounts and for things that are not
  * edits (a selection, a scroll). The first text seen is the file as loaded,
  * and only text that differs from the last one saved is written, after
- * `delayMs` without another change.
+ * `delayMs` without another change. A failed write is tried again with the
+ * next change or flush, or at once with an edit made meanwhile.
  */
 export function createSaver(options: {
   write: (text: string) => Promise<void>
@@ -76,6 +78,7 @@ export function createSaver(options: {
 }): Saver {
   const { write, onError, onUnsaved, delayMs } = options
   let saved: string | undefined
+  let seen: string | undefined
   let waiting: (() => string) | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
   let inFlight: Promise<void> | undefined
@@ -94,10 +97,11 @@ export function createSaver(options: {
         saved = text
         onError?.(undefined)
       } catch (cause) {
-        // A newer edit supersedes the failed snapshot; otherwise retain it.
-        waiting ??= read
         const error = cause instanceof Error ? cause : new Error(String(cause))
         onError?.(error)
+        // A newer edit supersedes the one that failed; otherwise it stays.
+        if (waiting !== undefined) continue
+        waiting = read
         throw error
       }
     }
@@ -116,11 +120,15 @@ export function createSaver(options: {
   }
 
   return {
-    change(read) {
+    change(read, version) {
+      const same = version !== undefined && version === seen
+      seen = version
       if (saved === undefined) {
         saved = read()
         return
       }
+      // What failed to save waits still, and is tried again.
+      if (same && waiting === undefined) return
       waiting = read
       onUnsaved?.(true)
       if (timer !== undefined) clearTimeout(timer)

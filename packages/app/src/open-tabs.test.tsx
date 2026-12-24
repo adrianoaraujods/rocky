@@ -1684,7 +1684,14 @@ describe("a file opened from outside the vault", () => {
 /** Opens the drawing `name` and speaks for its page, which saves on request. */
 async function drawingPage(user: User, name: string, title?: RegExp) {
   await openFromTree(user, name)
-  const drawing = await page(title)
+  return savingPage(await page(title))
+}
+
+/** Speaks for the page of the tool Board, which saves on request. */
+const toolPage = async () =>
+  savingPage(await page(/^Board$/, "the board's page"))
+
+async function savingPage(drawing: Awaited<ReturnType<typeof page>>) {
   await drawing.say({ event: "drawing.flushable" })
   const requests = () =>
     drawing.post.mock.calls
@@ -1826,6 +1833,66 @@ describe("a plugin turned off", () => {
       expect(screen.queryByRole("tab", { name: "Plan.board" })).toBeNull(),
     )
     expect(screen.queryByTitle(/Boards/)).toBeNull()
+  })
+
+  it("has its tool save first, which then goes", async () => {
+    const vault = memoryVault({ "Plan.md": "text\n" })
+    const user = await start(vault)
+    const { answer, call, frame } = await toolPage()
+    await turnOff(user, /^Board$/)
+    expect(frame.isConnected).toBe(true)
+    expect(screen.getByRole("tab", { name: "Board" })).toBeTruthy()
+    await call("vault.write", { path: "Plan.md", text: "from the tool" })
+    expect(vault.files["Plan.md"]).toBe("from the tool")
+    await answer()
+    await waitFor(() => expect(frame.isConnected).toBe(false))
+    expect(screen.queryByRole("tab", { name: "Board" })).toBeNull()
+  })
+
+  it("keeps a tool that cannot save, until it is saved", async () => {
+    const user = await start(memoryVault({}))
+    const { answer, frame } = await toolPage()
+    await turnOff(user, /^Board$/)
+    await answer("disk full")
+    expect(
+      await screen.findByText(
+        /^Board could not be saved: disk full\. Its plugin was turned off/,
+      ),
+    ).toBeTruthy()
+    expect(frame.isConnected).toBe(true)
+    // Another plugin turned off leaves it alone.
+    await turnOff(user, /Excalidraw/)
+    await answer("disk full")
+    expect(frame.isConnected).toBe(true)
+
+    await user.click(screen.getByRole("button", { name: "Try again" }))
+    await answer()
+    await answer()
+    await waitFor(() => expect(frame.isConnected).toBe(false))
+    expect(screen.queryByRole("tab", { name: "Board" })).toBeNull()
+    expect(screen.queryByText(/disk full/)).toBeNull()
+  })
+
+  it("closes a tool that cannot be saved once its edits are discarded", async () => {
+    const user = await start(memoryVault({}))
+    const { answer } = await toolPage()
+    await turnOff(user, /^Board$/)
+    await answer("disk full")
+    await user.click(await screen.findByRole("button", { name: "Discard" }))
+    await waitFor(() =>
+      expect(screen.queryByRole("tab", { name: "Board" })).toBeNull(),
+    )
+  })
+
+  it("keeps its tool when it is on again before that has saved", async () => {
+    const user = await start(memoryVault({}))
+    const { answer, frame } = await toolPage()
+    await turnOff(user, /^Board$/)
+    await turnOff(user, /^Board$/)
+    await answer()
+    await act(async () => {})
+    expect(frame.isConnected).toBe(true)
+    expect(screen.getByRole("tab", { name: "Board" })).toBeTruthy()
   })
 })
 
