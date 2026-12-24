@@ -238,11 +238,14 @@ function formulasOf(
   }
 }
 
-/** Whether `text` is the address `link` itself, as written for people. */
+/** An address as written for people. */
+function bareAddress(address: string): string {
+  return address.replace(/^(https?:\/\/|mailto:)/i, "").replace(/\/$/, "")
+}
+
+/** Whether `text` is the address `link` itself. */
 function isAddress(text: unknown, link: string): boolean {
-  const bare = (address: string) =>
-    address.replace(/^(https?:\/\/|mailto:)/i, "").replace(/\/$/, "")
-  return typeof text === "string" && bare(text) === bare(link)
+  return typeof text === "string" && bareAddress(text) === bareAddress(link)
 }
 
 /**
