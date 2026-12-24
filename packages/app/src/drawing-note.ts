@@ -109,20 +109,12 @@ export async function drawingFile(
   const named = embeddedFiles(text)
   const files: Record<string, unknown> = { ...scene.files }
   const used = new Map(scene.elements.map((one) => [one.fileId, one]))
-  const add = (id: string, dataURL: string) => {
-    files[id] = {
-      id,
-      dataURL,
-      mimeType: /^data:([^;,]*)/.exec(dataURL)?.[1],
-      created: 0,
-    }
-  }
-  await Promise.all(
+  const images = await Promise.all(
     [...named].map(async ([id, source]) => {
       const shape = used.get(id)
       if (!shape) return
       const tex = /^\$\$([\s\S]*)\$\$$/.exec(source)?.[1]
-      if (tex !== undefined) return add(id, formulaImage(tex, shape, doc))
+      if (tex !== undefined) return formulaImage(tex, shape, doc)
       const link = /^!?\[\[([^\]|#]+)/.exec(source)?.[1]
       if (link === undefined) return
       const target = await client.resolveLink(path, link).catch(() => null)
@@ -130,8 +122,20 @@ export async function drawingFile(
       const type = imageMimeType(target.path)
       const bytes =
         type && (await client.readFile(target.path).catch(() => null))
-      if (bytes) add(id, `data:${type};base64,${base64(bytes)}`)
+      if (bytes) return `data:${type};base64,${base64(bytes)}`
     }),
   )
+  // In the note's order, not the order they were read in: the same drawing is
+  // the same text.
+  for (const [index, id] of [...named.keys()].entries()) {
+    const dataURL = images[index]
+    if (!dataURL) continue
+    files[id] = {
+      id,
+      dataURL,
+      mimeType: /^data:([^;,]*)/.exec(dataURL)?.[1],
+      created: 0,
+    }
+  }
   return JSON.stringify({ ...scene, files })
 }

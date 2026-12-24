@@ -589,11 +589,44 @@ test("a spreadsheet that cannot be saved stays open and says so", async ({
   await page.keyboard.press("Enter")
   await page.getByRole("button", { name: "Close Data.csv" }).click()
 
-  await expect(frame(page).getByRole("alert")).toContainText("disk full")
-  await expect(
-    page.getByText(/Data.csv could not be saved: disk full/),
-  ).toBeVisible()
+  const strip = page.getByRole("alert")
+  await expect(strip).toContainText("Could not save: disk full")
+  const told = page.getByText(/Data.csv could not be saved: disk full/)
+  await expect(told).toBeVisible()
   await expect(page.getByRole("tab", { name: "Data.csv" })).toBeVisible()
+
+  await page.getByRole("button", { name: "Discard" }).click()
+  await expect(told).toHaveCount(0)
+  await cellAt(page, 0, 0)
+  await expect(strip).toHaveCount(0)
+  await page.getByRole("button", { name: "Close Data.csv" }).click()
+  await expect(page.getByRole("tab", { name: "Data.csv" })).toHaveCount(0)
+  expect(await readBrowserVault(page, "Data.csv")).toBe("a,b\n")
+})
+
+test("the browser asks before it leaves a cell being typed in", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    ".rocky/settings.json": ON,
+    "Data.csv": "a,b\n",
+  })
+  await openBrowserVault(page)
+  await file(page, "Data.csv").click()
+  await pressCell(page, 0, 0)
+  await page.keyboard.type("typed")
+  // The sheet has drawn the text, and what it told the app has arrived.
+  await frame(page)
+    .locator("body")
+    .evaluate(() => new Promise((done) => requestAnimationFrame(done)))
+  await page.evaluate(() => new Promise((done) => setTimeout(done)))
+  const asked = page.waitForEvent("dialog")
+  await page.close({ runBeforeUnload: true })
+  const dialog = await asked
+  expect(dialog.type()).toBe("beforeunload")
+  await dialog.dismiss()
+  await expect.poll(() => readBrowserVault(page, "Data.csv")).toBe("typed,b\n")
 })
 
 test("a spreadsheet that takes long to save stays open until it has", async ({

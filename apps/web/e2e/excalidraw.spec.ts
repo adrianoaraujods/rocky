@@ -188,6 +188,46 @@ test("a drawing closed right after an edit keeps the edit", async ({
   expect(violations).toEqual([])
 })
 
+test("a drawing that cannot be saved says so until its edits are undone, or saved", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    ".rocky/settings.json": ON,
+    "Plan.excalidraw": EMPTY,
+  })
+  await openBrowserVault(page)
+  await sidebar(page)
+    .getByRole("button", { name: "Plan.excalidraw", exact: true })
+    .click()
+  await expect(frameOf(page).locator("canvas.interactive")).toBeVisible()
+  await frameOf(page)
+    .locator("body")
+    .evaluate(() => {
+      const { vault } = (
+        window as unknown as { rocky: { vault: Record<string, unknown> } }
+      ).rocky
+      const { write } = vault
+      vault.write = () => Promise.reject(new Error("disk full"))
+      Object.assign(window, { letWrite: () => (vault.write = write) })
+    })
+
+  await drawRectangle(page)
+  const strip = page.getByRole("alert")
+  await expect(strip).toContainText("Could not save: disk full")
+  await page.keyboard.press("Control+z")
+  await expect(strip).toHaveCount(0)
+
+  await page.keyboard.press("Control+Shift+z")
+  await expect(strip).toContainText("Could not save: disk full")
+  await frameOf(page)
+    .locator("body")
+    .evaluate(() => (window as unknown as { letWrite: () => void }).letWrite())
+  await page.getByRole("button", { name: "Try again" }).click()
+  await expect(strip).toHaveCount(0)
+  expect(await readBrowserVault(page, "Plan.excalidraw")).toContain("rectangle")
+})
+
 test("an existing drawing is shown, and the New drawing command makes another in its folder", async ({
   page,
 }) => {
@@ -305,6 +345,47 @@ test("a drawing Obsidian keeps in a note is shown, there and where it is embedde
   expect(await readBrowserVault(page, "Sketch.md")).toBe(DRAWING_NOTE)
   expect(await readBrowserVault(page, "Uses.md")).toBe(uses)
   expect(violations).toEqual([])
+})
+
+const picture = (color: string) =>
+  `<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="${color}"/></svg>`
+
+test("a drawing in a note shows a picture of the vault again as it changes", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    ".rocky/settings.json": JSON.stringify({
+      enabledPlugins: ["image", "markdown", "excalidraw"],
+    }),
+    "Sketch.md": DRAWING_NOTE.replace("$$x^2$$", "[[picture.svg]]"),
+    "picture.svg": picture("#ff0000"),
+  })
+  await openBrowserVault(page)
+  await sidebar(page)
+    .getByRole("button", { name: "Sketch", exact: true })
+    .click()
+
+  const canvas = frameOf(page).locator("canvas.static")
+  /** How many of the drawing's pixels are plain red, and plain blue. */
+  const pixels = () =>
+    canvas.evaluate((element) => {
+      const { width, height } = element as HTMLCanvasElement
+      const { data } = (element as HTMLCanvasElement)
+        .getContext("2d")!
+        .getImageData(0, 0, width, height)
+      const found = { red: false, blue: false }
+      for (let at = 0; at < data.length; at += 4) {
+        if (data[at + 1]! > 9) continue
+        if (data[at]! > 245 && data[at + 2]! < 9) found.red = true
+        if (data[at]! < 9 && data[at + 2]! > 245) found.blue = true
+      }
+      return found
+    })
+  await expect.poll(pixels).toEqual({ red: true, blue: false })
+
+  await seedBrowserVault(page, { "picture.svg": picture("#0000ff") })
+  await expect.poll(pixels).toEqual({ red: false, blue: true })
 })
 
 test("with the plugin off, a drawing in a note is its text, and a link where it is embedded", async ({
