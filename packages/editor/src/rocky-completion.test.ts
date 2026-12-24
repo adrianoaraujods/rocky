@@ -63,7 +63,7 @@ function fakeEngine(): Engine {
     complete: () => Promise.resolve(null),
     hover: () => Promise.resolve(null),
     configure: () => Promise.resolve(),
-    invalidate: () => Promise.resolve(),
+    invalidate: () => Promise.resolve([]),
     dispose() {},
   }
 }

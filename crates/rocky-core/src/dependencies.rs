@@ -1,13 +1,13 @@
 //! Dependencies (ADR-0024): notes compose with Typst imports, and Rocky
-//! tracks them. Every `#import "<path>"`, `#include "<path>"` and
-//! `image("<path>")` call in a note's source is an edge to the file it names,
-//! read statically with `typst-syntax` like [`crate::extract_links`] reads
-//! links. The vault is the Typst project root: an import starting with `/` is
-//! vault-root, anything else is relative to the importing note's folder.
+//! tracks them. Every `#import "<path>"`, `#include "<path>"` and call of a
+//! function that reads a file (`image("<path>")`, `csv("<path>")`) in a note's
+//! source is an edge to the file it names, read statically with `typst-syntax`
+//! like [`crate::extract_links`] reads links. The vault is the Typst project
+//! root: an import starting with `/` is vault-root, anything else is relative to
+//! the importing note's folder.
 //! Package imports (`@preview/...`) are not vault files and are skipped.
-//! A `path("<path>")` counts too, as it may be given to one of these. The
-//! functions that read data (`csv("<path>")`) name files the same way: they
-//! are no dependencies, but all these paths follow a rename or move.
+//! A `path("<path>")` counts too, as it may be given to one of these. All
+//! these paths follow a rename or move.
 
 use std::ops::Range;
 use std::path::Path;
@@ -39,9 +39,9 @@ const PATH_FUNCTIONS: [&str; 13] = [
 ];
 
 /// Every dependency path in a note's `text`, in source order: the string of
-/// each `#import "<path>"`, `#include "<path>"`, `image("<path>")` and
-/// `path("<path>")` call, in markup or in code. Package imports (paths starting with `@`) are
-/// skipped, and so are links in comments and raw text.
+/// each `#import "<path>"`, `#include "<path>"` and call of a function that
+/// reads or names a file, in markup or in code. Package imports (paths starting
+/// with `@`) are skipped, and so are links in comments and raw text.
 pub fn extract_dependencies(text: &str) -> Vec<String> {
     let mut paths = PathReader::default();
     walk(text, |node| paths.visit(node));
@@ -111,8 +111,9 @@ impl PathReader {
         }
     }
 
-    /// Every path, and those of them that the note depends on (ADR-0024): it
-    /// imports, includes or embeds the file, rather than reading data from it.
+    /// Every path that follows a rename or move, and every one the note depends
+    /// on (ADR-0024). The latter has most of those given to a function of the
+    /// note's own too: `#let image(path) = std.image(path)` still reads the file.
     pub fn finish(self) -> (Vec<Link>, Vec<String>) {
         let is_typsts =
             |function: &Option<&str>| function.is_none_or(|name| !self.redefined.contains(&name));
@@ -176,17 +177,10 @@ impl PathReader {
                 _ => continue,
             };
             for path in paths {
-                match (function, arg) {
-                    // A note's own `image` most likely shows the file as well.
-                    ("image", ast::Arg::Pos(_)) => {
-                        self.dependencies.push((path.get().to_string(), None));
-                    }
-                    // What it is for can't be told: it may well be shown.
-                    ("path", _) => {
-                        self.dependencies.push((path.get().to_string(), called_as));
-                    }
-                    _ => {}
-                }
+                // A note's own `image` or `csv` most likely reads the file as
+                // well. Its own `path` or `pdf` can be about anything.
+                let unless_own = called_as.filter(|name| matches!(*name, "path" | "pdf"));
+                self.dependencies.push((path.get().to_string(), unless_own));
                 self.add(node, path, called_as);
             }
         }
@@ -381,6 +375,29 @@ mod tests {
             extract_dependencies(text),
             ["/templates/base.typ", "shared.typ", "assets/logo.png"]
         );
+    }
+
+    #[test]
+    fn the_files_a_note_reads_are_dependencies() {
+        let text = concat!(
+            "#csv(\"a.csv\") #json(\"/b.json\").x #std.read(\"c.txt\") #yaml(\"d.yaml\")\n",
+            "#toml(\"e.toml\") #xml(\"f.xml\") #cbor(\"g.cbor\") #plugin(\"h.wasm\")\n",
+            "#set image(icc: \"i.icc\")\n",
+            "#bibliography((\"j.bib\", \"k.yml\"), style: \"l.csl\")\n",
+        );
+        assert_eq!(
+            extract_dependencies(text),
+            [
+                "a.csv", "/b.json", "c.txt", "d.yaml", "e.toml", "f.xml", "g.cbor", "h.wasm",
+                "i.icc", "j.bib", "k.yml", "l.csl"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_function_of_the_note_s_own_still_reads_the_file() {
+        let text = "#let csv(path) = std.csv(path)\n#csv(\"a.csv\")\n";
+        assert_eq!(extract_dependencies(text), ["a.csv"]);
     }
 
     #[test]

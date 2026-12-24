@@ -31,6 +31,7 @@ export function DrawingView({
   client,
   path,
   text,
+  revision,
   onFollowLink,
   onOpenWebLink,
 }: {
@@ -39,6 +40,8 @@ export function DrawingView({
   path: string
   /** The note's text. */
   text: string
+  /** Changes when a file the drawing shows may have changed. */
+  revision?: number
   onFollowLink: (
     target: string,
     place: LinkPlace,
@@ -57,7 +60,9 @@ export function DrawingView({
     return () => {
       current = false
     }
-  }, [client, path, text])
+    // A new revision means a file it shows changed, so it is made again.
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies
+  }, [client, path, text, revision])
   const { file, error } = read
   const frameClient = useMemo(
     () => ({

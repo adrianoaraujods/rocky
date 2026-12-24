@@ -238,8 +238,7 @@ export function NoteEditor({
         if (!current) return
         setConfigError(undefined)
         if (!view.current || !recompile) return setConfigured(true)
-        for (const editor of [view.current, preview.current])
-          editor?.dispatch({ effects: recompileEffect.of(null) })
+        view.current.dispatch({ effects: recompileEffect.of(null) })
       })
       .catch((cause: unknown) => {
         if (!current) return
@@ -253,7 +252,8 @@ export function NoteEditor({
   }, [engine, theme, styleKey, noteClassKey])
 
   // The editor owns the text once it opens; whoever has it take another does so
-  // through its view. Its edits reach the side-by-side preview.
+  // through its view. Its edits reach the side-by-side preview, and so does
+  // what has it compile again.
   const opensWith = useRef(text)
   useEffect(() => {
     opensWith.current = text
@@ -288,9 +288,11 @@ export function NoteEditor({
       ],
       dispatchTransactions(transactions, target) {
         target.update(transactions)
-        for (const transaction of transactions)
-          if (transaction.docChanged)
-            preview.current?.dispatch({ changes: transaction.changes })
+        for (const { changes, docChanged, effects } of transactions) {
+          const recompiles = effects.filter((e) => e.is(recompileEffect))
+          if (docChanged || recompiles.length > 0)
+            preview.current?.dispatch({ changes, effects: recompiles })
+        }
       },
     })
     view.current = editor

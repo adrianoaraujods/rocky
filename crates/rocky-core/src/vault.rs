@@ -1527,10 +1527,10 @@ impl<S: Storage> Vault<S> {
         Ok(())
     }
 
-    /// The notes that import, include or embed `path` directly (ADR-0024,
-    /// issue #68): every note whose source has an `#import "<path>"`,
-    /// `#include "<path>"` or `image("<path>")` that resolves to `path`,
-    /// sorted.
+    /// The notes that import, include or read `path` directly (ADR-0024, issue
+    /// #68): every note whose source has an `#import "<path>"`,
+    /// `#include "<path>"` or a call such as `image("<path>")` or
+    /// `csv("<path>")` that resolves to `path`, sorted.
     pub fn used_by(&self, path: &VaultPath) -> Vec<VaultPath> {
         self.index
             .notes()
@@ -1542,8 +1542,10 @@ impl<S: Storage> Vault<S> {
 
     /// Every note that depends on `path` directly or transitively (for
     /// re-rendering after an edit): with A importing B importing C, editing C
-    /// invalidates both B and A. Sorted, without duplicates, never `path`
-    /// itself, and safe on import cycles.
+    /// invalidates both B and A. A folder stands for everything in it, whether
+    /// or not it is there: what depends on it does when it goes or comes back.
+    /// Sorted, without duplicates, never `path` itself, and safe on import
+    /// cycles.
     pub fn dependents(&self, path: &VaultPath) -> Vec<VaultPath> {
         let mut users: HashMap<&VaultPath, Vec<&VaultPath>> = HashMap::new();
         for (note, index) in self.index.notes() {
@@ -1552,7 +1554,11 @@ impl<S: Storage> Vault<S> {
             }
         }
         let mut seen = BTreeSet::new();
-        let mut queue = vec![path];
+        let mut queue: Vec<&VaultPath> = users
+            .keys()
+            .copied()
+            .filter(|dependency| dependency.starts_with(path))
+            .collect();
         while let Some(current) = queue.pop() {
             for user in users.get(current).into_iter().flatten() {
                 if seen.insert((*user).clone()) {

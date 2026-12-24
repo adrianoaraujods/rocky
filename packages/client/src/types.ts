@@ -278,18 +278,18 @@ export interface Client {
   backlinks(path: string): Promise<string[]>
 
   /**
-   * The notes that import, include or embed `path` directly (ADR-0024,
-   * issue #68), sorted by path: every note whose `#import`, `#include` or
-   * `image()` call resolves to `path`. Empty when none do, and for
-   * anything that is not in the index.
+   * The notes that import, include or read `path` directly (ADR-0024, issue
+   * #68), sorted by path: every note whose `#import`, `#include` or call such
+   * as `image()` or `csv()` resolves to `path`. Empty when none do.
    */
   usedBy(path: string): Promise<string[]>
 
   /**
    * Every note that depends on `path` directly or transitively (issue
    * #68), sorted: with A importing B importing C, editing C invalidates
-   * both B and A. Without duplicates, never `path` itself, and safe on
-   * import cycles.
+   * both B and A. A folder stands for everything in it, and neither has to
+   * be there. Without duplicates, never `path` itself, and safe on import
+   * cycles.
    */
   dependents(path: string): Promise<string[]>
 
