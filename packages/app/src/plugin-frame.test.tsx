@@ -340,8 +340,32 @@ describe("the frame (a plugin of the sandboxed-ui tier)", () => {
       }),
     })
 
-    expect(frame.srcdoc).toContain("window.builtIn = 1")
+    // The page is sent its script once it is there, ahead of anything else.
+    expect(frame.srcdoc).not.toContain("window.builtIn")
+    const page = connect(frame)
+    await waitFor(() => expect(page.heard).toHaveBeenCalledTimes(2))
+    expect(page.heard).toHaveBeenNthCalledWith(1, {
+      rocky: 1,
+      event: "scripts",
+      scripts: ["window.builtIn = 1"],
+    })
     expect(readFromVault).not.toHaveBeenCalled()
+  })
+
+  it("says that a built-in plugin's page is loading until it has started", async () => {
+    const frame = await mounted(plugin(), client(), {
+      pageFiles: async () => ({
+        "index.html": '<script src="app.js"></script>',
+        "app.js": "window.builtIn = 1",
+      }),
+    })
+    const page = connect(frame)
+    fireEvent.load(frame)
+    page.call({ rocky: 1, event: "loaded" })
+    expect((await screen.findByRole("status")).textContent).toBe("Loading…")
+
+    page.call({ rocky: 1, event: "started" })
+    await waitFor(() => expect(screen.queryByRole("status")).toBeNull())
   })
 
   it("says why a built-in plugin's page could not be loaded", async () => {

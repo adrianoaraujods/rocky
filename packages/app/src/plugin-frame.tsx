@@ -50,8 +50,24 @@ const BRIDGE = `(() => {
       pending.set(id, { resolve, reject })
       send({ rocky: ${FRAME_PROTOCOL}, id, method, params })
     })
+  // The scripts of a plugin that ships with Rocky.
+  const runWhenParsed = (scripts) => {
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", () => run(scripts))
+    } else run(scripts)
+  }
+  const run = (scripts) => {
+    for (const text of scripts) {
+      const script = document.createElement("script")
+      script.textContent = text
+      document.body.append(script)
+      script.remove()
+    }
+    send({ rocky: ${FRAME_PROTOCOL}, event: "started" })
+  }
   const receive = (message) => {
     if (!message || message.rocky !== ${FRAME_PROTOCOL}) return
+    if (message.event === "scripts") return runWhenParsed(message.scripts)
     if (message.event) {
       last[message.event] = message
       for (const handler of handlers[message.event] || []) handler(message)
@@ -168,8 +184,14 @@ export async function buildFrameDocument(options: {
   read: (path: string) => Promise<string | null>
   /** Ships with Rocky, which vouches for its scripts. */
   builtIn?: boolean
+  /**
+   * Takes the scripts the entry page names, for a page that is sent them once
+   * it is there. Browsers take several times as long over a page with
+   * megabytes of script in it.
+   */
+  takeScript?: (text: string) => void
 }): Promise<string> {
-  const { entry, permissions, read, builtIn = false } = options
+  const { entry, permissions, read, builtIn = false, takeScript } = options
   const base = folderOf(entry)
   const source = await read(entry)
   if (source === null) {
@@ -186,6 +208,11 @@ export async function buildFrameDocument(options: {
   for (const script of doc.querySelectorAll("script[src]")) {
     const text = await readLocal(script.getAttribute("src") ?? "")
     if (text === undefined) continue
+    if (takeScript) {
+      takeScript(text)
+      script.remove()
+      continue
+    }
     script.removeAttribute("src")
     script.textContent = text.replaceAll("</script", "<\\/script")
   }
@@ -344,13 +371,15 @@ export function PluginFrame({
     html?: string
     error?: string
   }>()
-  // Which page the frame has finished loading: a large plugin takes a moment
-  // to start, and the app's own loading state covers it until then.
+  // Which page the frame has loaded and started: a large plugin takes a moment
+  // to do so, and the app's own loading state covers it until then.
   const [loadedPage, setLoadedPage] = useState<string>()
   // The page that was closed because another one took its place.
   const [closedPage, setClosedPage] = useState<string>()
   // What the frame's load event does, set along with the current page's bridge.
   const onFrameLoad = useRef<() => void>(undefined)
+  // The scripts the page is sent when it announces itself (`pageFiles` only).
+  const pageScripts = useRef<string[]>([])
   // The app's end of the page's port.
   const sendToPage = useRef<(message: unknown) => void>(undefined)
   // Counts the tries at building the page; a new one builds it again.
@@ -425,6 +454,7 @@ export function PluginFrame({
   useEffect(() => {
     let current = true
     const source = live.current.pageFiles
+    const scripts: string[] = []
     const reader = source
       ? source().then((files) => async (path: string) => files[path] ?? null)
       : Promise.resolve((path: string) =>
@@ -437,10 +467,15 @@ export function PluginFrame({
           permissions: permissionsKey ? permissionsKey.split("\0") : [],
           read,
           builtIn: source !== undefined,
+          takeScript: source && ((text) => scripts.push(text)),
         }),
       )
       .then(
-        (html) => current && setBuilt({ key: pageKey, html }),
+        (html) => {
+          if (!current) return
+          pageScripts.current = scripts
+          setBuilt({ key: pageKey, html })
+        },
         (cause: unknown) =>
           current &&
           setBuilt({
@@ -517,7 +552,7 @@ export function PluginFrame({
     onFrameLoad.current = () => {
       followWindow()
       if (++loads > 1) return cutOff()
-      setLoadedPage(pageKey)
+      if (pageScripts.current.length === 0) setLoadedPage(pageKey)
       // A page that left before it had loaded gives the frame one load only,
       // and it is another page's.
       if (!confirmed) timer = setTimeout(cutOff, FRAME_LOADED_TIMEOUT_MS)
@@ -529,6 +564,10 @@ export function PluginFrame({
       if (data?.rocky === FRAME_PROTOCOL && data.event === "loaded") {
         confirmed = true
         clearTimeout(timer)
+        return
+      }
+      if (data?.rocky === FRAME_PROTOCOL && data.event === "started") {
+        setLoadedPage(pageKey)
         return
       }
       const request = parseFrameRequest(data)
@@ -568,6 +607,10 @@ export function PluginFrame({
         port.addEventListener("message", onPortMessage)
         port.start()
         sendToPage.current = reply
+        if (pageScripts.current.length > 0) {
+          const scripts = pageScripts.current
+          reply({ rocky: FRAME_PROTOCOL, event: "scripts", scripts })
+        }
         reply({
           rocky: FRAME_PROTOCOL,
           event: "init",
