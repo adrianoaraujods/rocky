@@ -69,6 +69,15 @@ function notice(text: string, role: "alert" | "status", dismissible: boolean) {
   return element
 }
 
+/** How long a page may load before it says so, as in the app's own tabs. */
+const LOADING_DELAY_MS = 200
+
+/** Has `element` say that it is loading while it is empty (`frame.css`). */
+function sayLoading(element: HTMLElement) {
+  const left = Math.max(0, LOADING_DELAY_MS - performance.now())
+  element.style.setProperty("--loading-delay", `${left}ms`)
+}
+
 function fail(message: string) {
   root.replaceChildren(notice(message, "alert", false))
 }
@@ -90,6 +99,7 @@ async function start(path: string, kind: FileKind, dark: boolean) {
   banner.append(notice(WARNINGS[kind], "status", true))
   const editor = document.createElement("div")
   editor.dataset.editor = ""
+  sayLoading(editor)
   root.replaceChildren(banner, editor)
 
   const { univerAPI } = createUniver({
@@ -215,6 +225,7 @@ async function start(path: string, kind: FileKind, dark: boolean) {
   })
 }
 
+sayLoading(root)
 waitForUserToFocus(window)
 
 window.rocky.on("init", ({ context, theme }) => {
