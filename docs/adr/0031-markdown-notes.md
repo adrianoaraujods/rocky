@@ -33,6 +33,7 @@ When the last property beside such comments is removed, Rocky writes `{}`, YAML 
 - Both syntaxes resolve through Rocky's resolver, plugged into `remark-obsidian-md`'s pluggable resolver. A note's own name wins over another note's alias. A name that several notes have is ambiguous, not Obsidian's nearest-the-root pick.
 - `#heading` matches a Pandoc-style `{#id}` first, then the heading's text, then the text as Obsidian compares it (without case and punctuation, and with the markup as it is written), then its GitHub slug.
 - `![[…]]` embeds images, other files and other Markdown notes. Embedding a Typst note in a Markdown note, or the reverse, is later work.
+- **In HTML**, wikilinks, Markdown links and the paths in `href` and `src` are links too (ADR-0035).
 
 ## Editing and preview
 
