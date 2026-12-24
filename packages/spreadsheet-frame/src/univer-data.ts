@@ -272,7 +272,12 @@ function cellFromUniver(
   const style = styleFromUniver(cell.s, styles)
   const written: unknown = cell.custom?.source
   const source =
-    typeof written === "string" && !formula && isSourceOf(written, value)
+    typeof written === "string" &&
+    !formula &&
+    isSourceOf(written, {
+      ...(value === undefined ? {} : { v: value }),
+      ...(style ? { s: style } : {}),
+    })
       ? written
       : undefined
   const link = formula ? undefined : linkOf(cell, value)
