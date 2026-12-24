@@ -3,6 +3,7 @@ import type { Page } from "@playwright/test"
 import {
   dismissProfileDialog,
   openBrowserVault,
+  seedBrowserVault,
   sidebar,
 } from "./browser-vault.ts"
 import { expect, test } from "./fixtures.ts"
@@ -107,6 +108,49 @@ test.describe("in Chromium", () => {
     ({ browserName }) => browserName !== "chromium",
     "File System Access is Chromium-only",
   )
+
+  test("a vault opened after another shows its own files, not those of the same names in the other", async ({
+    page,
+  }) => {
+    const home = '#read("part.txt")\n\n#import "Part.typ": word\n#word\n'
+    await pickFolderWithoutDialog(page, "Notes")
+    await page.goto("/")
+    await seedBrowserVault(page, {
+      "Home.typ": home,
+      "part.txt": "one",
+      "Part.typ": "#let word = [one]",
+    })
+    await seedFolder(page, "Notes", {
+      "Home.typ": home,
+      "part.txt": "two, longer",
+      "Part.typ": "#let word = [two, longer]",
+    })
+    /** Opens Home, and gives its frames as they are drawn. */
+    const drawn = async () => {
+      await sidebar(page)
+        .getByRole("button", { name: "Home", exact: true })
+        .click()
+      const note = page.getByRole("article", { name: "Home", exact: true })
+      const frames = note.getByRole("figure", { name: "Rendered Typst" })
+      await expect(frames).toHaveCount(2, { timeout: 60_000 })
+      await expect(note.locator(".cm-lint-marker-error")).toHaveCount(0)
+      return frames.evaluateAll((all) => all.map(({ innerHTML }) => innerHTML))
+    }
+
+    await openBrowserVault(page)
+    const first = await drawn()
+    await sidebar(page).getByRole("button", { name: "Switch vault" }).click()
+    await page.getByRole("button", { name: "Open folder…" }).click()
+    await expect(
+      page.getByRole("dialog", { name: "Choose a profile" }),
+    ).toBeVisible()
+    await dismissProfileDialog(page)
+    await expect(page.getByRole("heading", { name: "Notes" })).toBeVisible()
+    const second = await drawn()
+
+    expect(second[0]).not.toBe(first[0])
+    expect(second[1]).not.toBe(first[1])
+  })
 
   test("pick a folder as a vault, edit its real files, and reopen it from recent vaults", async ({
     page,

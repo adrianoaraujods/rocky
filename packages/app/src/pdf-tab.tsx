@@ -73,10 +73,13 @@ type Loaded = {
 export function PdfTab({
   file,
   readFile,
+  revision = 0,
   load = loadWithPdfjs,
 }: {
   file: OpenedPluginFile
   readFile: (path: string) => Promise<Uint8Array | null>
+  /** Changes when the file did: it is read again, and shown once it is there. */
+  revision?: number
   load?: PdfLoader
 }) {
   const [loaded, setLoaded] = useState<Loaded>()
@@ -93,7 +96,6 @@ export function PdfTab({
 
   useEffect(() => {
     let current = true
-    let opened: PdfDocument | undefined
     void (async () => {
       try {
         const bytes = await readFile(file.path)
@@ -112,8 +114,9 @@ export function PdfTab({
           void document.destroy()
           return
         }
-        opened = document
         setLoaded({ path: file.path, attempt, document })
+        // A file that changed may have fewer pages.
+        setPage((now) => clampPage(now, document.pageCount))
       } catch (cause) {
         if (current) {
           setLoaded({ path: file.path, attempt, error: messageOf(cause) })
@@ -122,9 +125,13 @@ export function PdfTab({
     })()
     return () => {
       current = false
-      void opened?.destroy()
     }
-  }, [file.path, file.name, readFile, load, attempt])
+    // A new revision means the file changed, so it is read again.
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies
+  }, [file.path, file.name, readFile, load, attempt, revision])
+
+  const opened = loaded?.document
+  useEffect(() => () => void opened?.destroy(), [opened])
 
   // A result for the previously-open file must not flash while this one loads.
   const displayed =

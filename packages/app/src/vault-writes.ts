@@ -3,7 +3,7 @@ import type { Client, VaultDelta } from "@rocky/client"
 /**
  * What Rocky itself did to the vault's files. `watchVault` only reports what
  * other programs did, so what shows files listens to both. A folder in a delta
- * stands for everything in it.
+ * stands for everything in it, and "" for the whole vault: another was opened.
  */
 export type VaultWrites = {
   /** Calls `listener` after each write; the result stops it. */
@@ -70,6 +70,11 @@ export function vaultWrites(): VaultWrites {
     },
     through(client) {
       const writes: Partial<Client> = {
+        async openVault(vault) {
+          await client.openVault(vault)
+          // What has files by their path has those of the vault before.
+          tell({ removed: [""] })
+        },
         async writeNote(path, text) {
           await client.writeNote(path, text)
           tell({ changed: [path] })

@@ -29,7 +29,11 @@ export type Calls = {
       width: number
       knownFrames: number[]
     }
-    result: CompileResult & { requests: FileRequest[] }
+    result: CompileResult & {
+      requests: FileRequest[]
+      /** The vault files the compile read or looked for. */
+      files: string[]
+    }
   }
   highlight: { args: NoteText; result: Highlight[] }
   complete: {

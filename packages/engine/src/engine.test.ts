@@ -375,6 +375,99 @@ describe("invalidate", () => {
     expect(await rocky.invalidate(["/data"])).toEqual([])
   })
 
+  it("answers with every note that read a file, whoever had the engine load it", async () => {
+    const rocky = engine({
+      readFile: async () => new TextEncoder().encode("a,b\n"),
+    })
+    await rocky.compile(reading("one.typ", "a.csv"))
+    await rocky.compile(reading("two.typ", "a.csv"))
+    // Nothing is left to typeset the second time.
+    await rocky.compile(reading("two.typ", "a.csv"))
+    expect(await rocky.invalidate(["/data/a.csv"])).toEqual([
+      "one.typ",
+      "two.typ",
+    ])
+  })
+
+  it("answers with a note that read another open one", async () => {
+    const rocky = engine()
+    await rocky.compile({ path: "part.typ", text: "First", width: 600 })
+    await rocky.compile({
+      path: "whole.typ",
+      text: '#include "pa" + "rt.typ"\n',
+      width: 600,
+    })
+    expect(await rocky.invalidate(["/part.typ"])).toEqual(["whole.typ"])
+  })
+
+  it("answers with a note that was reading a file as it changed", async () => {
+    const rocky = engine({
+      readFile: async () => new TextEncoder().encode("a,b\n"),
+    })
+    await rocky.compile(reading("one.typ", "a.csv"))
+    const compiling = rocky.compile(reading("two.typ", "a.csv"))
+    expect(await rocky.invalidate(["/data/a.csv"])).toEqual([
+      "one.typ",
+      "two.typ",
+    ])
+    await compiling
+  })
+
+  it("forgets every file and note of the vault", async () => {
+    let saved = "First"
+    const rocky = engine({
+      readFile: async () => new TextEncoder().encode(saved),
+    })
+    // One the engine asked for, and one that was open.
+    await rocky.compile({ path: "open.typ", text: saved, width: 600 })
+    const drawn = () =>
+      Promise.all(
+        ["in/a.typ", "open.typ"].map(async (path) => {
+          const { frames, diagnostics } = await rocky.compile({
+            path: `uses/${path}`,
+            text: `#include "/${path}"\n`,
+            width: 600,
+          })
+          expect(diagnostics).toEqual([])
+          return frames[0]?.hash
+        }),
+      )
+    const [asked, open] = await drawn()
+
+    saved = "Second, longer"
+    await rocky.invalidate(["/"])
+    const [askedNow, openNow] = await drawn()
+    expect(askedNow).toBeDefined()
+    expect(askedNow).not.toBe(asked)
+    expect(openNow).toBeDefined()
+    expect(openNow).not.toBe(open)
+  })
+
+  it("does not bring back a note that waited for a file as the vault was forgotten", async () => {
+    let forget: (() => Promise<unknown>) | undefined
+    const rocky = engine({
+      readFile: async (request) => {
+        const change = forget
+        forget = undefined
+        await change?.()
+        return "path" in request && request.path === "/old.typ"
+          ? new TextEncoder().encode("The other vault's")
+          : new TextEncoder().encode("a,b\n")
+      },
+    })
+    forget = () => rocky.invalidate(["/"])
+    const old = await rocky.compile(reading("old.typ", "a.csv"))
+    // Whoever asked for it still gets it whole.
+    expect(old.diagnostics).toEqual([])
+
+    const embeds = { path: "b.typ", text: '#include "old.typ"\n', width: 600 }
+    const included = await rocky.compile(embeds)
+    const expected = await engine({
+      readFile: async () => new TextEncoder().encode("The other vault's"),
+    }).compile(embeds)
+    expect(included.frames).toEqual(expected.frames)
+  })
+
   it("forgets a note that was open in a folder", async () => {
     const rocky = engine({ readFile: async () => null })
     const embeds = { path: "b.typ", text: '#include "in/a.typ"\n', width: 600 }
