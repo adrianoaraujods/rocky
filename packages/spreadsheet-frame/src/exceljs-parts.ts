@@ -105,6 +105,7 @@ type Zip = { append(data: string, options: { name: string }): void }
 type Step = (zip: Zip, model: BookModel) => Promise<void>
 
 const PROCESS_SHEET = "_processWorksheetEntry"
+const PROCESS_COMMENTS = "_processCommentEntry"
 
 /** The steps of ExcelJS's `XLSX` class that are changed here. */
 type Steps = {
@@ -115,6 +116,10 @@ type Steps = {
     stream: AsyncIterable<unknown>,
     model: BookModel,
     sheetNo: string,
+    ...rest: unknown[]
+  ): Promise<void>
+  [PROCESS_COMMENTS](
+    stream: AsyncIterable<unknown>,
     ...rest: unknown[]
   ): Promise<void>
   reconcile(model: BookModel, options: unknown): void
@@ -253,6 +258,16 @@ export async function loadWorkbook(bytes: Uint8Array): Promise<LoadedWorkbook> {
     const taken = takeKept(await textOf(stream))
     await processWorksheet(streamOf(taken.rest), model, sheetNo, ...rest)
     kept.set(sheetNo, { ...taken, rest: "" })
+  }
+  const processComments = steps[PROCESS_COMMENTS].bind(steps)
+  steps[PROCESS_COMMENTS] = async (stream, ...rest) => {
+    const xml = await textOf(stream)
+    // ExcelJS reads only text that is in runs.
+    const inRuns = xml.replace(
+      /<text>\s*(<t[\s>][^]*?<\/t>)/g,
+      "<text><r>$1</r>",
+    )
+    await processComments(streamOf(inRuns), ...rest)
   }
   const reconcile = steps.reconcile.bind(steps)
   steps.reconcile = (model, options) => {

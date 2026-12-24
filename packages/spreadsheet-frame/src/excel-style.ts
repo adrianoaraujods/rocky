@@ -12,6 +12,7 @@ import {
   type Borders,
   type CellStyle,
   type DefaultFont,
+  type TextRun,
 } from "./workbook.ts"
 
 export type ExcelStyle = Partial<ExcelJS.Style>
@@ -171,34 +172,70 @@ function withChanges<T extends object>(
   ) as T
 }
 
-/** The style for a file: `base`, the one it had, with what is no longer as shown. */
+/** What of a style is about its font. */
+const FONT_KEYS = [
+  "bold",
+  "italic",
+  "underline",
+  "strike",
+  "color",
+  "size",
+  "font",
+] as const
+
+export type FontChanges = Partial<Record<keyof ExcelJS.Font, unknown>>
+
+/** What `style` changes in a font that is shown as `before`; nothing if it does not. */
+function changesOf(
+  style: CellStyle,
+  before: CellStyle,
+  usual: DefaultFont,
+): FontChanges | undefined {
+  const keys = FONT_KEYS.filter((key) => style[key] !== before[key])
+  if (keys.length === 0) return undefined
+  const font: FontChanges = {}
+  for (const key of keys) {
+    if (key === "color") font.color = style.color && argbOf(style.color)
+    else if (key === "size") font.size = style.size ?? usual.size
+    else if (key === "font")
+      Object.assign(font, {
+        name: style.font ?? usual.name,
+        // What the other font was, and how the theme calls it.
+        family: undefined,
+        charset: undefined,
+        scheme: undefined,
+      })
+    else font[key] = style[key]
+  }
+  return font
+}
+
+/** `runs` with a change to all of their cell's text. */
+export function withFont(
+  runs: readonly TextRun[],
+  changes: FontChanges | undefined,
+): TextRun[] {
+  return changes
+    ? runs.map((run) => ({ ...run, font: withChanges(run.font, changes) }))
+    : [...runs]
+}
+
+/**
+ * The style for a file: `base`, the one it had, with what is no longer as
+ * shown, and what of that is about the font.
+ */
 export function styleToExcel(
   style: CellStyle,
   base: ExcelStyle,
   theme: readonly string[],
   usual: DefaultFont,
-): ExcelStyle {
+): { style: ExcelStyle; font?: FontChanges } {
   const before = styleFromExcel(base, theme, usual) ?? {}
-  const isChanged = (...keys: (keyof CellStyle)[]) =>
-    keys.some((key) => !isSame(style[key], before[key]))
+  const isChanged = (key: keyof CellStyle) => !isSame(style[key], before[key])
   const result: ExcelStyle = { ...base }
 
-  const font: Partial<Record<keyof ExcelJS.Font, unknown>> = {}
-  if (isChanged("bold")) font.bold = style.bold
-  if (isChanged("italic")) font.italic = style.italic
-  if (isChanged("underline")) font.underline = style.underline
-  if (isChanged("strike")) font.strike = style.strike
-  if (isChanged("color")) font.color = style.color && argbOf(style.color)
-  if (isChanged("size")) font.size = style.size ?? usual.size
-  if (isChanged("font"))
-    Object.assign(font, {
-      name: style.font ?? usual.name,
-      // What the other font was, and how the theme calls it.
-      family: undefined,
-      charset: undefined,
-      scheme: undefined,
-    })
-  if (Object.keys(font).length > 0)
+  const font = changesOf(style, before, usual)
+  if (font)
     result.font = withChanges<Partial<ExcelJS.Font>>(base.font ?? usual, font)
 
   if (isChanged("fill")) {
@@ -232,5 +269,5 @@ export function styleToExcel(
     if (style.numberFormat) result.numFmt = style.numberFormat
     else delete result.numFmt
   }
-  return result
+  return { style: result, ...(font ? { font } : {}) }
 }

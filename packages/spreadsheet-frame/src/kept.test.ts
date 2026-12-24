@@ -152,6 +152,7 @@ describe("names in an .xlsx", () => {
     `<definedName name="Local" localSheetId="1" hidden="1">Other!$A$1</definedName>`,
     `<definedName name="Grows">OFFSET('My data'!$A$1,0,0,COUNTA('My data'!$A:$A),1)</definedName>`,
     `<definedName name="Until">'My data'!$A$1:INDEX('My data'!$A:$A,3)</definedName>`,
+    `<definedName name="Missing">IF('My data'!$A$1&gt;0,1,#N/A)</definedName>`,
     `<definedName name="Text">&quot;a&lt;b&quot;</definedName>`,
   ]
 
@@ -277,6 +278,31 @@ describe("hidden parts of an .xlsx", () => {
     expect(read?.rows).toEqual({ 0: { hidden: true } })
     expect(read?.hiddenColumns).toEqual([1])
     expect(files[SHEET]).toMatch(/<sheetFormatPr [^>]*zeroHeight="1"/)
+  })
+
+  it("leave the blank rows that show between rows hidden by default", async () => {
+    const sheet = `<sheetFormatPr defaultRowHeight="15" zeroHeight="1"/><sheetData><row r="1"><c r="A1"><v>1</v></c></row><row r="2"/><row r="4"><c r="A4"><v>1</v></c></row><row r="5"/></sheetData>`
+    const rowsAfter = async (edit?: Parameters<typeof save>[1]) => {
+      const { files } = await save(fileWith({ sheets: { S: sheet } }), edit)
+      return [...(files[SHEET] ?? "").matchAll(/<row r="(\d+)"([^>]*)>/g)].map(
+        ([, row, rest]) => (rest?.includes("hidden") ? `-${row}` : row),
+      )
+    }
+    expect(await rowsAfter()).toEqual(["1", "2", "-3", "4", "5"])
+    expect(
+      await rowsAfter((data) => {
+        expect(data.sheets["sheet-1"]?.rowData?.[2]?.hd).toBe(1)
+        shiftRows(data, "sheet-1", 1, 1)
+      }),
+    ).toEqual(["1", "2", "3", "-4", "5", "6"])
+  })
+
+  it("do not end up past the last column", async () => {
+    const { files } = await save(file, (data) =>
+      shiftColumns(data, "sheet-1", 0, 1),
+    )
+    expect(files[SHEET]).toContain('max="16384"')
+    expect(files[SHEET]).not.toContain("16385")
   })
 
   it("open on a sheet that shows", async () => {
@@ -638,6 +664,48 @@ describe("the styles of an .xlsx", () => {
     })
   })
 
+  it("are kept on empty cells, also those the editor cannot show", async () => {
+    const hatched = `<fill><patternFill patternType="lightUp"/></fill>`
+    const { files } = await save(
+      fileWith({
+        sheets: {
+          S: `<sheetData><row r="1"><c r="A1" s="1"/></row></sheetData>`,
+        },
+        files: {
+          "xl/styles.xml": STYLES.replace(FILLS[2] ?? "", hatched)
+            .replace(
+              'fontId="1" fillId="2" borderId="1" applyAlignment="1"',
+              'fontId="0" fillId="2" borderId="0"',
+            )
+            .replace(ALIGNMENT, ""),
+        },
+      }),
+    )
+    expect(files[SHEET]).toMatch(/<c r="A1" s="1"\/>/)
+    expect(files["xl/styles.xml"]).toContain('patternType="lightUp"')
+  })
+
+  it("change the parts of a rich text only in what the user changes", async () => {
+    const rich = fileWith({
+      sheets: {
+        S: `<sheetData><row r="1"><c r="A1" t="inlineStr"><is><r><rPr><b/><color rgb="FF00FF00"/></rPr><t>a</t></r><r><t>b</t></r></is></c></row></sheetData>`,
+      },
+      files: { "xl/sharedStrings.xml": `${HEAD}<sst xmlns="${MAIN}"/>` },
+    })
+    const { files, workbook } = await save(rich, (data) => {
+      Object.assign(cellOf(data, 0) ?? {}, { s: { cl: { rgb: "#ff0000" } } })
+    })
+    expect(workbook.sheets[0]?.cells[0]?.[0]?.runs).toHaveLength(2)
+    const [read] = (await readXlsx(zip(files))).sheets
+    expect(read?.cells[0]?.[0]?.runs).toEqual([
+      { text: "a", font: { bold: true, color: { argb: "FFFF0000" } } },
+      {
+        text: "b",
+        font: expect.objectContaining({ color: { argb: "FFFF0000" } }),
+      },
+    ])
+  })
+
   it("change only in what the user changes", async () => {
     const { files } = await save(file, (data) => {
       const cell = cellOf(data, 0)
@@ -688,7 +756,7 @@ describe("comments in an .xlsx", () => {
     files: {
       "xl/worksheets/_rels/sheet1.xml.rels": `${HEAD}<Relationships xmlns="${PACKAGE}"><Relationship Id="rId1" Type="${OFFICE}/vmlDrawing" Target="../drawings/vmlDrawing1.vml"/><Relationship Id="rId2" Type="${OFFICE}/comments" Target="../comments1.xml"/></Relationships>`,
       "xl/drawings/vmlDrawing1.vml": VML,
-      "xl/comments1.xml": `${HEAD}<comments xmlns="${MAIN}"><authors><author>Ann</author></authors><commentList><comment ref="A1" authorId="0"><text><r><rPr><b/></rPr><t>Ann:</t></r><r><t xml:space="preserve"> check</t></r></text></comment><comment ref="F20" authorId="0"><text><r><t>empty cell</t></r></text></comment></commentList></comments>`,
+      "xl/comments1.xml": `${HEAD}<comments xmlns="${MAIN}"><authors><author>Ann</author></authors><commentList><comment ref="A1" authorId="0"><text><r><rPr><b/></rPr><t>Ann:</t></r><r><t xml:space="preserve"> check</t></r></text></comment><comment ref="F20" authorId="0"><text><r><t>empty cell</t></r></text></comment><comment ref="B2" authorId="0"><text><t>not in runs</t></text></comment></commentList></comments>`,
     },
   })
 
@@ -696,11 +764,16 @@ describe("comments in an .xlsx", () => {
     const { files } = await save(file)
     expect(commentsIn(files)).toEqual([
       ["A1", "Ann: check"],
+      ["B2", "not in runs"],
       ["F20", "empty cell"],
     ])
     expect(files[SHEET]).toContain("<legacyDrawing")
     const moved = await save(file, (data) => shiftRows(data, "sheet-1", 0, 1))
-    expect(commentsIn(moved.files).map(([ref]) => ref)).toEqual(["A2", "F21"])
+    expect(commentsIn(moved.files).map(([ref]) => ref)).toEqual([
+      "A2",
+      "B3",
+      "F21",
+    ])
   })
 })
 

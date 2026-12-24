@@ -85,6 +85,7 @@ describe("mapReferences", () => {
     ["'S x'!A1+B1", "'S x'!A2+B2"],
     ['"A1,B2"', '"A1,B2"'],
     ["LOG10(A1)&Total", "LOG10(A2)&Total"],
+    ["IFERROR(A1,#N/A)", "IFERROR(A2,#N/A)"],
     ["S!A1:INDEX(S!A:A,2)", "S!A2:INDEX(S!A:A,2)"],
     ["Old!A1:Old!B2", "'It''s new'!A2:'It''s new'!B3"],
   ])("maps %s", (formula, expected) => {

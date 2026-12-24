@@ -727,6 +727,7 @@ function cellFromUniver(
     !style &&
     !link &&
     !note &&
+    base === undefined &&
     source === undefined
   )
     return undefined

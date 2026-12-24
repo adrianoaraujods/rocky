@@ -417,12 +417,14 @@ test("an edit keeps the array formulas, links and dates of an .xlsx file, and ne
   })
 })
 
+/** A conditional format on `cells`. */
+const rule = (cells: string) =>
+  `<conditionalFormatting sqref="${cells}"><cfRule type="cellIs" priority="1" operator="greaterThan"><formula>2</formula></cfRule></conditionalFormatting>`
+
 test("an .xlsx file keeps its names, hidden rows and columns, and rules where their cells are", async ({
   page,
 }) => {
   await page.goto("/")
-  const rule = (cells: string) =>
-    `<conditionalFormatting sqref="${cells}"><cfRule type="cellIs" priority="1" operator="greaterThan"><formula>2</formula></cfRule></conditionalFormatting>`
   await seedBrowserVault(page, {
     ".rocky/settings.json": ON,
     "Budget.xlsx": xlsxWith(

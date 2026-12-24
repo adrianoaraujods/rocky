@@ -235,7 +235,8 @@ export function mapReferences(
   }
   const written = formula.replace(TOKENS, (token, offset: number) => {
     if (token.startsWith('"')) return token
-    if (/^[#[]/.test(token)) return unknown(token)
+    if (token.startsWith("[") || token === REF_ERROR) return unknown(token)
+    if (token.startsWith("#")) return token
     const next = formula.charAt(offset + token.length)
     if (token.startsWith("'"))
       return next === "!"

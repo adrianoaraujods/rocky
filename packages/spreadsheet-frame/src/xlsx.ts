@@ -14,6 +14,7 @@ import {
   styleFromExcel,
   styleToExcel,
   themeColors,
+  withFont,
 } from "./excel-style.ts"
 import {
   type LoadedWorkbook,
@@ -49,6 +50,9 @@ import {
 } from "./workbook.ts"
 
 const PIXELS_PER_CHARACTER = 7
+
+/** The height of a row with text in Excel's usual font, in pixels. */
+const DEFAULT_ROW_HEIGHT = 20
 
 /** Where ExcelJS has a workbook's themes. */
 const THEMES = "_themes"
@@ -275,9 +279,18 @@ function readRest(
     const hidden = sourceRow?.hidden || flatRows?.has(row + 1)
     const pixels = height && Math.round(height * PIXELS_PER_POINT)
     const isSet = setHeights?.has(row + 1)
-    if (hidden || (pixels && isSet))
+    // Among rows hidden by default, those listed show, and need something to
+    // be listed for when they are blank.
+    const isOther = hidesOtherRows && !sourceRow
+    const isBlank = hidesOtherRows && sourceRow?.cellCount === 0
+    if (isOther) rows[row] = { hidden: true }
+    else if (hidden || (pixels && isSet) || isBlank)
       rows[row] = {
-        ...(pixels && isSet ? { height: pixels } : {}),
+        ...(pixels && isSet
+          ? { height: pixels }
+          : isBlank && !hidden
+            ? { height: pixels || DEFAULT_ROW_HEIGHT }
+            : {}),
         ...(hidden ? { hidden: true } : {}),
       }
     if (pixels && !isSet) fittedHeights[row] = pixels
@@ -369,7 +382,7 @@ function readSheet(
           value = undefined
         }
       }
-      if (value === undefined && !formula && !style.s) continue
+      if (value === undefined && !formula && style.base === undefined) continue
       const entry: Cell = {
         ...(value === undefined ? {} : { v: value }),
         ...(formula ? { f: `=${formula}` } : {}),
@@ -515,13 +528,13 @@ function arrayRanges(
 
 /** Whether `runs` are the parts of the text `value`. */
 function isTextOf(
-  runs: readonly TextRun[] | undefined,
+  runs: readonly TextRun[],
   value: CellValue | undefined,
 ): boolean {
-  return runs !== undefined && runs.map(({ text }) => text).join("") === value
+  return runs.map(({ text }) => text).join("") === value
 }
 
-type StyleWriter = (cell: Cell) => ExcelStyle | undefined
+type StyleWriter = (cell: Cell) => ReturnType<typeof styleToExcel> | undefined
 
 function styleWriter(
   styles: readonly ExcelStyle[],
@@ -529,7 +542,7 @@ function styleWriter(
   font: DefaultFont,
 ): StyleWriter {
   // Cells share a style, which ExcelJS writes faster than equal ones.
-  const written = new Map<string, ExcelStyle>()
+  const written = new Map<string, ReturnType<typeof styleToExcel>>()
   return ({ s, base }) => {
     if (!s && base === undefined) return undefined
     const key = `${base}${JSON.stringify(s)}`
@@ -552,6 +565,7 @@ function writeSheet(
     for (const [columnKey, cell] of Object.entries(rowCells)) {
       const [row, column] = [Number(rowKey), Number(columnKey)]
       const excelCell = target.getCell(row + 1, column + 1)
+      const style = styleOf(cell)
       if (cell.f) {
         const array = cell.array && arrayRange(row, column, cell.array)
         excelCell.value = {
@@ -573,28 +587,36 @@ function writeSheet(
               row + Number(down) + 1,
               column + Number(right) + 1,
             ).value = result as ExcelJS.CellValue
-      } else if (isTextOf(cell.runs, cell.v))
-        excelCell.value = { richText: cell.runs } as ExcelJS.CellRichTextValue
+      } else if (cell.runs && isTextOf(cell.runs, cell.v))
+        excelCell.value = {
+          richText: withFont(cell.runs, style?.font),
+        } as ExcelJS.CellRichTextValue
       else if (cell.v !== undefined)
         excelCell.value = cell.v as ExcelJS.CellValue
-      const style = styleOf(cell)
-      if (style) excelCell.style = style
+      if (style) excelCell.style = style.style
       if (cell.note) excelCell.note = { texts: cell.note } as ExcelJS.Comment
     }
   }
+  // What was hidden to the end is past it once a column comes in before.
   for (const [column, width] of Object.entries(sheet.columnWidths)) {
+    if (Number(column) >= MAX_COLUMNS) continue
     target.getColumn(Number(column) + 1).width =
       (width - 5) / PIXELS_PER_CHARACTER
   }
   for (const column of sheet.hiddenColumns ?? [])
-    target.getColumn(column + 1).hidden = true
+    if (column < MAX_COLUMNS) target.getColumn(column + 1).hidden = true
   for (const [row, { height, hidden }] of Object.entries(sheet.rows ?? {})) {
+    if (Number(row) >= MAX_ROWS) continue
     const targetRow = target.getRow(Number(row) + 1)
     if (height !== undefined) targetRow.height = height / PIXELS_PER_POINT
     if (hidden) targetRow.hidden = true
     // ExcelJS writes no row that has no cell.
     if (targetRow.cellCount === 0) targetRow.getCell(1)
   }
+  // A row that the file does not have would be hidden.
+  if (sheet.kept?.hidesOtherRows)
+    for (let row = 1; row <= target.rowCount; row++)
+      if (target.getRow(row).cellCount === 0) target.getCell(row, 1)
   for (const merge of sheet.merges) {
     // Its cells have borders of their own.
     target.mergeCellsWithoutStyle(
