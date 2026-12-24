@@ -25,12 +25,12 @@ describe("links in the blocks of a note", () => {
   )
 })
 
-describe("comments", () => {
-  const comments = (text: string) =>
-    parseMarkdownPreview(text)
-      .filter(({ type }) => type === "obsidianComment")
-      .map(({ from, to }) => text.slice(from, to))
+const comments = (text: string) =>
+  parseMarkdownPreview(text)
+    .filter(({ type }) => type === "obsidianComment")
+    .map(({ from, to }) => text.slice(from, to))
 
+describe("comments", () => {
   it("end where they close, at the start of a line too", () => {
     expect(comments("%%a%% b %%c%%\n%%d%% e")).toEqual([
       "%%a%%",

@@ -267,7 +267,7 @@ impl Parser<'_> {
                 && (line.len() == hashes || line[hashes..].starts_with([' ', '\t']))
             {
                 self.leave(depth);
-                self.add(LeafKind::Line, vec![next + hashes..end]);
+                self.add(LeafKind::Line, only(next + hashes..end));
                 return after;
             }
             if let Some((mark, size)) = fence(line) {
@@ -281,7 +281,7 @@ impl Parser<'_> {
                 self.leave(depth);
                 self.open = Open::Html {
                     end: closer,
-                    lines: vec![cursor.at..end],
+                    lines: only(cursor.at..end),
                 };
                 if contains_end(line, closer) {
                     self.close();
@@ -365,7 +365,7 @@ impl Parser<'_> {
                 }
             }
             self.leave(depth);
-            self.open = Open::Paragraph(vec![from..to]);
+            self.open = Open::Paragraph(only(from..to));
             return self.next_line(from);
         }
     }
@@ -399,10 +399,15 @@ impl Parser<'_> {
             if is_cut {
                 cut = Some(from);
             } else {
-                self.add(LeafKind::Line, vec![start + from..start + cell.end]);
+                self.add(LeafKind::Line, only(start + from..start + cell.end));
             }
         }
     }
+}
+
+/// The lines of a block that has one so far.
+fn only(line: Range<usize>) -> Vec<Range<usize>> {
+    std::iter::once(line).collect()
 }
 
 /// Goes over what the line at `start` repeats of the `containers` it is in,
