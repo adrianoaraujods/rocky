@@ -2,12 +2,18 @@
  * The files the plugin edits, read and written through `window.rocky`. Pure
  * apart from the `vault` it is given, so it is tested with a fake one.
  */
-import { parseCsv, serializeCsv } from "./csv.ts"
+import {
+  type CsvFormat,
+  DEFAULT_CSV_FORMAT,
+  parseCsv,
+  serializeCsv,
+} from "./csv.ts"
 import {
   type Workbook,
   emptyWorkbook,
   rowsFromWorkbook,
   workbookFromRows,
+  workbookKey,
 } from "./workbook.ts"
 import { readXlsx, writeXlsx } from "./xlsx.ts"
 
@@ -37,31 +43,47 @@ export const WARNINGS: Record<FileKind, string> = {
 /**
  * The workbook in the file at `path`. An empty file is a new workbook
  * (`isNew`): a valid `.xlsx` is never empty, so the page writes one into it.
+ * `format` is how a `.csv` file is written, for `saveWorkbook` to keep.
  */
 export async function openWorkbook(
   vault: Vault,
   path: string,
   kind: FileKind,
-): Promise<{ workbook: Workbook; isNew: boolean }> {
+): Promise<{ workbook: Workbook; isNew: boolean; format?: CsvFormat }> {
   if (kind === "csv") {
-    const rows = parseCsv(await vault.read(path))
-    return rows.length > 0
-      ? { workbook: workbookFromRows(rows), isNew: false }
-      : { workbook: emptyWorkbook(), isNew: false }
+    const { rows, format } = parseCsv(await vault.read(path))
+    const workbook =
+      rows.length > 0 ? workbookFromRows(rows, format) : emptyWorkbook()
+    return { workbook, isNew: false, format }
   }
   const bytes = await vault.readBytes(path)
   return { workbook: await readXlsx(bytes), isNew: bytes.length === 0 }
 }
 
-/** Saves `workbook` as the file at `path`. */
+/**
+ * What makes two workbooks the same file. A `.csv` holds what is shown, so a
+ * formula's new result changes it.
+ */
+export function fileKey(
+  workbook: Workbook,
+  kind: FileKind,
+  format: CsvFormat = DEFAULT_CSV_FORMAT,
+): string {
+  return kind === "csv"
+    ? serializeCsv(rowsFromWorkbook(workbook, format), format)
+    : workbookKey(workbook)
+}
+
+/** Saves `workbook` as the file at `path`, a `.csv` in the `format` it had. */
 export async function saveWorkbook(
   vault: Vault,
   path: string,
   kind: FileKind,
   workbook: Workbook,
+  format: CsvFormat = DEFAULT_CSV_FORMAT,
 ): Promise<void> {
   if (kind === "csv") {
-    await vault.write(path, serializeCsv(rowsFromWorkbook(workbook)))
+    await vault.write(path, fileKey(workbook, kind, format))
     return
   }
   await vault.writeBytes(path, await writeXlsx(workbook))

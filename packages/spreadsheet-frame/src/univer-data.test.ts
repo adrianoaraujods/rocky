@@ -92,4 +92,26 @@ describe("Univer snapshots", () => {
     // Black text is the default: not a style worth keeping.
     expect(read?.cells[0]?.[3]).toBeUndefined()
   })
+
+  it("gives each cell of a filled-down formula its own", () => {
+    const data = toUniver(
+      { sheets: [{ name: "S", cells: {}, columnWidths: {}, merges: [] }] },
+      "S",
+    )
+    const sheet = data.sheets["sheet-1"]
+    if (!sheet) throw new Error("no sheet")
+    sheet.cellData = {
+      0: { 1: { v: 1, t: 2, f: "=A1*$C$1", si: "x" } },
+      1: { 1: { v: 2, t: 2, si: "x" } },
+      // Filled further to the right.
+      2: { 2: { v: 3, t: 2, si: "x" } },
+      // Nothing in the sheet has this one's text: its value is all there is.
+      3: { 1: { v: 4, t: 2, si: "gone" } },
+    }
+    const cells = fromUniver(data).sheets[0]?.cells
+    expect(cells?.[0]?.[1]).toEqual({ v: 1, f: "=A1*$C$1" })
+    expect(cells?.[1]?.[1]).toEqual({ v: 2, f: "=A2*$C$1" })
+    expect(cells?.[2]?.[2]).toEqual({ v: 3, f: "=B3*$C$1" })
+    expect(cells?.[3]?.[1]).toEqual({ v: 4 })
+  })
 })

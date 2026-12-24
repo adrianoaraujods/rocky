@@ -6,18 +6,24 @@ import { LocaleType, createUniver, mergeLocales } from "@univerjs/presets"
 import {
   type FileKind,
   WARNINGS,
+  fileKey,
   kindOf,
   openWorkbook,
   saveWorkbook,
 } from "./file.ts"
+import { announceFlushable, handleFlushMessage } from "./flush-message.ts"
+import { waitForUserToFocus } from "./focus.ts"
 import { createSaver } from "./saver.ts"
 import { fromUniver, toUniver } from "./univer-data.ts"
-import { type Workbook, workbookKey } from "./workbook.ts"
+import type { Workbook } from "./workbook.ts"
 import "./frame.css"
 
 /** How long after the last edit a workbook is read from the editor, and again before it is written. */
 const SNAPSHOT_DELAY_MS = 300
 const SAVE_DELAY_MS = 300
+
+/** How long a frame about to go away waits for formulas; the host waits 2 s in all. */
+const CALCULATION_TIMEOUT_MS = 1000
 
 /** `CommandType.MUTATION`: a command that changes the workbook. */
 const MUTATION = 2
@@ -50,7 +56,11 @@ function describe(cause: unknown): string {
 }
 
 async function start(path: string, kind: FileKind, dark: boolean) {
-  const { workbook, isNew } = await openWorkbook(window.rocky.vault, path, kind)
+  const { workbook, isNew, format } = await openWorkbook(
+    window.rocky.vault,
+    path,
+    kind,
+  )
   const name = path.slice(path.lastIndexOf("/") + 1)
 
   const banner = document.createElement("div")
@@ -74,8 +84,9 @@ async function start(path: string, kind: FileKind, dark: boolean) {
     return current ? fromUniver(current.save()) : undefined
   }
   const saver = createSaver<Workbook>({
-    key: workbookKey,
-    write: (document) => saveWorkbook(window.rocky.vault, path, kind, document),
+    key: (document) => fileKey(document, kind, format),
+    write: (document) =>
+      saveWorkbook(window.rocky.vault, path, kind, document, format),
     onError(error) {
       banner.querySelector("[data-notice=alert]")?.remove()
       if (error) {
@@ -91,20 +102,12 @@ async function start(path: string, kind: FileKind, dark: boolean) {
     delayMs: SAVE_DELAY_MS,
   })
   // The workbook as loaded is what is on disk; only a change from it saves.
-  const loaded = snapshot()
-  if (loaded) saver.change(loaded)
+  const loaded = snapshot() ?? workbook
+  saver.change(isNew ? { sheets: [] } : loaded)
   // A file made empty by Rocky gets its first valid content at once.
   if (isNew) {
-    saveWorkbook(window.rocky.vault, path, kind, workbook).catch(
-      (cause: unknown) =>
-        banner.prepend(
-          notice(
-            `The file could not be saved: ${describe(cause)}`,
-            "alert",
-            false,
-          ),
-        ),
-    )
+    saver.change(loaded)
+    void saver.flush().catch(() => {})
   }
 
   // Reading the workbook out of the editor is not free, so it waits for the
@@ -122,10 +125,27 @@ async function start(path: string, kind: FileKind, dark: boolean) {
     if (pending !== undefined) clearTimeout(pending)
     pending = setTimeout(read, SNAPSHOT_DELAY_MS)
   })
-  const flush = () => {
+  const save = () => {
     if (pending !== undefined) read()
-    void saver.flush()
+    return saver.flush()
   }
+  // The frame is about to go away: what is still being typed in a cell counts.
+  const saveAll = async () => {
+    await univerAPI.getActiveWorkbook()?.endEditingAsync(true)
+    // A formula just typed has no result yet.
+    if (pending !== undefined) {
+      await univerAPI
+        .getFormula()
+        .onCalculationResultApplied(CALCULATION_TIMEOUT_MS)
+        .catch(() => {})
+    }
+    await save()
+  }
+  window.addEventListener("message", (event) =>
+    handleFlushMessage(event, window.parent, saveAll),
+  )
+  announceFlushable(window.parent)
+  const flush = () => void save().catch(() => {})
   window.addEventListener("pagehide", flush)
   window.addEventListener("blur", flush)
   document.addEventListener("visibilitychange", () => {
@@ -136,6 +156,8 @@ async function start(path: string, kind: FileKind, dark: boolean) {
     document.documentElement.dataset.theme = theme
   })
 }
+
+waitForUserToFocus(window)
 
 window.rocky.on("init", ({ context, theme }) => {
   document.documentElement.dataset.theme = theme

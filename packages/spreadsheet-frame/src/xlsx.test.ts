@@ -4,6 +4,10 @@ import { describe, expect, it } from "vitest"
 import { readXlsx, writeXlsx } from "./xlsx.ts"
 import type { Workbook } from "./workbook.ts"
 
+/** The cells B1 to B3 of the first sheet. */
+const filled = (workbook: Workbook) =>
+  [0, 1, 2].map((row) => workbook.sheets[0]?.cells[row]?.[1])
+
 describe("an .xlsx file", () => {
   it("round-trips values, formulas, styles, widths and merges", async () => {
     const workbook: Workbook = {
@@ -88,6 +92,26 @@ describe("an .xlsx file", () => {
     expect(row?.[2]).toEqual({ v: "Rocky" })
     expect(row?.[3]).toEqual({ v: "#DIV/0!" })
     expect(row?.[4]).toEqual({ v: 3, f: "=SUM(1,2)" })
+  })
+
+  it("reads each cell of a filled-down formula as its own, and saves it so", async () => {
+    const source = new ExcelJS.Workbook()
+    const sheet = source.addWorksheet("Q1 2024")
+    sheet.getCell("A1").value = 1
+    sheet.getCell("A2").value = 2
+    sheet.getCell("A3").value = 3
+    sheet.fillFormula("B1:B3", "A1*2+$A$1+'Q1 2024'!A1", [4, 7, 10])
+    const bytes = new Uint8Array(await source.xlsx.writeBuffer())
+
+    const read = await readXlsx(bytes)
+
+    const expected = [
+      { v: 4, f: "=A1*2+$A$1+'Q1 2024'!A1" },
+      { v: 7, f: "=A2*2+$A$1+'Q1 2024'!A2" },
+      { v: 10, f: "=A3*2+$A$1+'Q1 2024'!A3" },
+    ]
+    expect(filled(read)).toEqual(expected)
+    expect(filled(await readXlsx(await writeXlsx(read)))).toEqual(expected)
   })
 
   it("reads a file with no sheets as an empty sheet, and refuses what is not a workbook", async () => {

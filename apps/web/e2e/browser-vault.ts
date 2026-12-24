@@ -79,14 +79,24 @@ export async function readBrowserVault(
   page: Page,
   path: string,
 ): Promise<string | null> {
+  const bytes = await readBrowserVaultBytes(page, path)
+  // With the byte order mark, which a decoder leaves out by default.
+  return bytes && new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes)
+}
+
+/** The bytes of a file in the vault the app opened, or null when there is none. */
+export async function readBrowserVaultBytes(
+  page: Page,
+  path: string,
+): Promise<Uint8Array | null> {
   if (serverVault) {
     try {
-      return readFileSync(join(serverVault, path), "utf8")
+      return readFileSync(join(serverVault, path))
     } catch {
       return null
     }
   }
-  return page.evaluate(async (wanted) => {
+  const bytes = await page.evaluate(async (wanted) => {
     const opfs = await navigator.storage.getDirectory()
     let folder = await opfs.getDirectoryHandle("vaults")
     folder = await folder.getDirectoryHandle("My vault")
@@ -95,13 +105,12 @@ export async function readBrowserVault(
     try {
       for (const part of parts) folder = await folder.getDirectoryHandle(part)
       const file = await folder.getFileHandle(name)
-      const bytes = await (await file.getFile()).arrayBuffer()
-      // With the byte order mark, which `Blob.text` leaves out.
-      return new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes)
+      return [...new Uint8Array(await (await file.getFile()).arrayBuffer())]
     } catch {
       return null
     }
   }, path)
+  return bytes && Uint8Array.from(bytes)
 }
 
 export function sidebar(page: Page): Locator {
