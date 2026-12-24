@@ -16,7 +16,7 @@ import {
   themeColors,
   withFont,
 } from "./excel-style.ts"
-import { escapeText } from "./exceljs-fixes.ts"
+import { escapeText, unescapeText } from "./exceljs-fixes.ts"
 import {
   type LoadedWorkbook,
   type SheetAdditions,
@@ -31,6 +31,7 @@ import {
   columnNumber,
   mapReferences,
   moveFormula,
+  renameSheets,
 } from "./formula.ts"
 import { fromFileNames, toFileNames } from "./function-names.ts"
 import { movePrinted, placesOf, rulesXml } from "./kept.ts"
@@ -119,19 +120,23 @@ function valueOf(value: ExcelJS.CellValue): CellValue | undefined {
 /** What a cell holds, a formula's result in place of the formula. */
 function plainValueOf(cell: ExcelJS.Cell): ExcelJS.CellValue {
   // `cell.value` leaves out a result of 0 or FALSE.
-  if (cell.type === ExcelJS.ValueType.Formula) return cell.result
+  if (cell.type === ExcelJS.ValueType.Formula)
+    return typeof cell.result === "string"
+      ? unescapeText(cell.result)
+      : cell.result
   // The rest of a merged range repeats its first cell, and would count again.
   if (cell.type === ExcelJS.ValueType.Merge) return null
   return cell.value
 }
 
-/** The parts of a text in several fonts. */
+/** The parts of a text in several fonts; nothing when none has one. */
 function runsOf(cell: ExcelJS.Cell): TextRun[] | undefined {
   const { value } = cell
   return cell.type === ExcelJS.ValueType.RichText &&
     typeof value === "object" &&
     value &&
-    "richText" in value
+    "richText" in value &&
+    value.richText.some(({ font }) => font)
     ? value.richText
     : undefined
 }
@@ -730,17 +735,19 @@ function withFileNames(workbook: Workbook): {
   if (inFile.size === 0) return { sheets, names }
   // As Univer does when a sheet is renamed.
   const renamed = (formula: string) =>
-    mapReferences(
-      formula,
-      (reference) => reference,
-      (name) => inFile.get(name.toLowerCase()) ?? name,
-    ) ?? formula
+    renameSheets(formula, (name) => inFile.get(name.toLowerCase()) ?? name)
   return {
     sheets: sheets.map((sheet) => ({
       ...sheet,
-      cells: mapCells(sheet.cells, (cell) =>
-        cell.f ? { ...cell, f: `=${renamed(cell.f.replace(/^=/, ""))}` } : cell,
-      ),
+      cells: mapCells(sheet.cells, ({ f, link, ...cell }) => ({
+        ...cell,
+        ...(f ? { f: `=${renamed(f.replace(/^=/, ""))}` } : {}),
+        ...(link && {
+          link: link.to.startsWith("#")
+            ? { ...link, to: `#${renamed(link.to.slice(1))}` }
+            : link,
+        }),
+      })),
     })),
     names: names.map((each) => ({ ...each, formula: renamed(each.formula) })),
   }

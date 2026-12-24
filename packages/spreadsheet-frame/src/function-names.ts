@@ -3,7 +3,7 @@
  * prefix there, without which Excel does not know it (`#NAME?`), and so have
  * the names that `LET` and `LAMBDA` give to values. The editor shows neither.
  */
-import { TOKENS } from "./formula.ts"
+import { WORDS } from "./formula.ts"
 
 const NEWER = new Set(
   `
@@ -39,8 +39,6 @@ const HAS_NEWER = new RegExp(
   "i",
 )
 const PREFIX = /^_xl(?:fn\.(?:_xlws\.)?|ws\.|pm\.)/i
-
-const PARTS = new RegExp(`${TOKENS.source}|[(),;{}]`, "giu")
 
 type Call = {
   name: string
@@ -80,7 +78,7 @@ function givenNames(parts: readonly string[]): ReadonlySet<number> {
 /** `formula` as a file has it. */
 export function toFileNames(formula: string): string {
   if (!HAS_NEWER.test(formula)) return formula
-  const matches = [...formula.matchAll(PARTS)]
+  const matches = [...formula.matchAll(WORDS)]
   const given = givenNames(matches.map(([part]) => part))
   let at = 0
   let result = ""
@@ -100,6 +98,6 @@ export function toFileNames(formula: string): string {
 /** `formula` of a file as it is typed, if it can be written back from that. */
 export function fromFileNames(formula: string): string {
   if (!/_xl/i.test(formula)) return formula
-  const typed = formula.replace(TOKENS, (token) => token.replace(PREFIX, ""))
+  const typed = formula.replace(WORDS, (token) => token.replace(PREFIX, ""))
   return toFileNames(typed) === formula ? typed : formula
 }

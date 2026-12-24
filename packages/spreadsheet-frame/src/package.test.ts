@@ -84,7 +84,26 @@ describe("an .xlsx whose parts another program named", () => {
     const parts = {
       "xl/_rels/workbook.xml.rels": relations(["worksheet", "gone.xml"]),
     }
-    await expect(readXlsx(fileWith(ONE, parts))).rejects.toThrow()
+    await expect(readXlsx(fileWith(ONE, parts))).rejects.toThrow(/\.xlsx/)
+    const none = { "xl/_rels/workbook.xml.rels": relations() }
+    await expect(readXlsx(fileWith(ONE, none))).rejects.toThrow(/\.xlsx/)
+  })
+
+  it("has links that do not say they are not parts", async () => {
+    const workbook = await readXlsx(
+      fileWith(
+        `${ONE}<hyperlinks><hyperlink ref="A1" r:id="rId1"/></hyperlinks>`,
+        {
+          "xl/worksheets/_rels/sheet1.xml.rels": relations([
+            "hyperlink",
+            "https://example.com/a",
+          ]),
+        },
+      ),
+    )
+    expect(workbook.sheets[0]?.cells[0]?.[0]?.link?.to).toBe(
+      "https://example.com/a",
+    )
   })
 
   it("opens with tables and drawings, which are not kept", async () => {
@@ -125,12 +144,13 @@ describe("the XML of an .xlsx", () => {
   it("may leave out where rows and cells are", async () => {
     const workbook = await readXlsx(
       fileWith(
-        `<sheetData><row><c><v>1</v></c><c/><c><v>3</v></c></row><row r="4"><c r="B4"><v>5</v></c><c><v>6</v></c></row></sheetData>`,
+        `<sheetData><row><c><v>1</v></c><c/><c><v>3</v></c></row><row r="4"><c r="B4"><v>5</v></c><c><v>6</v></c></row><row/><row><c><v>7</v></c></row></sheetData>`,
       ),
     )
     expect(workbook.sheets[0]?.cells).toMatchObject({
       0: { 0: { v: 1 }, 2: { v: 3 } },
       3: { 1: { v: 5 }, 2: { v: 6 } },
+      5: { 0: { v: 7 } },
     })
   })
 
@@ -156,6 +176,20 @@ describe("the XML of an .xlsx", () => {
     expect(again).toContain("_x005F_x000D_")
   })
 
+  it("names them in results and in text of a cell too", async () => {
+    const cells = [
+      '<c r="A1" t="str"><f>CHAR(1)</f><v>_x0001_&amp;amp;</v></c>',
+      '<c r="B1" t="str"><v>_x0001_&amp;amp;</v></c>',
+      '<c r="C1" t="inlineStr"><is><t>_xFFFF__x005F_x0001_</t></is></c>',
+    ]
+    const workbook = await readXlsx(
+      fileWith(`<sheetData><row r="1">${cells.join("")}</row></sheetData>`),
+    )
+    const values = [["\u0001&amp;", "\u0001&amp;", "\uffff_x0001_"]]
+    expect(valuesOf(workbook)).toEqual(values)
+    expect(valuesOf(await readXlsx(await writeXlsx(workbook)))).toEqual(values)
+  })
+
   it("has the view of a sheet in words, as LibreOffice writes it", async () => {
     const workbook = await readXlsx(
       fileWith(
@@ -178,7 +212,7 @@ describe("the styles of another program's .xlsx", () => {
   it("are read as they are", async () => {
     const row = (await readXlsx(file)).sheets[0]?.cells[0]
     expect(row?.[0]?.s).toEqual({ size: 10.5, numberFormat: String.raw`0\h` })
-    expect(row?.[1]?.s?.numberFormat).toMatch(/^_\("\$"\* #,##0\.00_\)/)
+    expect(row?.[1]?.s?.numberFormat).toMatch(/^_\(\\\$\* #,##0\.00_\)/)
   })
 
   it("are kept", async () => {
@@ -187,6 +221,24 @@ describe("the styles of another program's .xlsx", () => {
     expect(styles).toContain('<sz val="10.5"/>')
     expect(styles).toMatch(/<protection locked="0"/)
     expect(styles).toMatch(/numFmtId="44"/)
+  })
+
+  it("keep the dollars of a format that says so", async () => {
+    // Without the code, Excel shows format 44 with the computer's currency.
+    const code = `_("$"* #,##0.00_);_("$"* \\(#,##0.00\\);_("$"* "-"??_);_(@_)`
+    const inFile = `formatCode="${code.replaceAll('"', "&quot;")}"`
+    const styles = STYLES.replace(
+      "</numFmts>",
+      // As a function, for its `$&` is no pattern.
+      () => `<numFmt numFmtId="44" ${inFile}/></numFmts>`,
+    )
+    const workbook = await readXlsx(
+      fileWith(
+        `<sheetData><row r="1"><c r="A1" s="2"><v>1</v></c></row></sheetData>`,
+        { "xl/styles.xml": styles },
+      ),
+    )
+    expect((await saved(workbook))["xl/styles.xml"]).toContain(inFile)
   })
 })
 
@@ -202,31 +254,40 @@ describe("the names of sheets", () => {
         {
           ...sheet,
           name: "Sum",
-          cells: { 0: { 0: { v: 3, f: `='${name}'!A1+'${copy}'!A1` } } },
+          cells: {
+            0: {
+              0: { v: 3, f: `='${name}'!A1+'${copy}'!A1` },
+              1: { v: 4, f: `='${copy}'!A1+SUM(Costs[Price])` },
+              2: { v: "go", link: { to: `#'${copy}'!A1` } },
+            },
+          },
         },
       ],
     })
     const read = await readXlsx(bytes)
     const second = "A sheet with a name of 31 c (2)"
     expect(read.sheets.map((each) => each.name)).toEqual([name, second, "Sum"])
-    expect(read.sheets[2]?.cells[0]?.[0]?.f).toBe(
-      `='${name}'!A1+'${second}'!A1`,
-    )
+    expect(read.sheets[2]?.cells[0]).toMatchObject({
+      0: { f: `='${name}'!A1+'${second}'!A1` },
+      1: { f: `='${second}'!A1+SUM(Costs[Price])` },
+      2: { link: { to: `#'${second}'!A1` } },
+    })
   })
 })
 
-describe("text typed in a new workbook", () => {
-  const typed = async (color?: string) => {
-    const data: IWorkbookData = toUniver(await readXlsx(fileWith(ONE)), "a")
-    const sheet = data.sheets["sheet-1"]
-    Object.assign(sheet ?? {}, {
-      cellData: {
-        0: { 0: { v: "x", t: 1, s: { bl: 1, cl: { rgb: color } } } },
-      },
-    })
-    return { sheet, workbook: fromUniver(data) }
-  }
+/** Text typed in a new workbook, in a colour the editor gives it. */
+const typed = async (color?: string) => {
+  const data: IWorkbookData = toUniver(await readXlsx(fileWith(ONE)), "a")
+  const sheet = data.sheets["sheet-1"]
+  Object.assign(sheet ?? {}, {
+    cellData: {
+      0: { 0: { v: "x", t: 1, s: { bl: 1, cl: { rgb: color } } } },
+    },
+  })
+  return { sheet, workbook: fromUniver(data) }
+}
 
+describe("text typed in a new workbook", () => {
   it("has a font from the start, or the editor adds a colour", async () => {
     const { sheet } = await typed()
     expect(sheet?.defaultStyle).toEqual({ ff: "Calibri", fs: 11 })

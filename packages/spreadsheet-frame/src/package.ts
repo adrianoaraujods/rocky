@@ -170,10 +170,12 @@ async function relationsOf(
   return elementsIn(plainXml(xml ?? ""), "Relationship").map((element) => {
     const get = (name: string) => attributeOf(element, name) ?? ""
     const target = get("Target")
+    const kind = get("Type").replace(/^.*\//, "")
+    const isPart = get("TargetMode") !== "External" && kind !== "hyperlink"
     return {
       id: get("Id"),
-      kind: get("Type").replace(/^.*\//, ""),
-      target: get("TargetMode") === "External" ? target : pathOf(target, path),
+      kind,
+      target: isPart ? pathOf(target, path) : target,
     }
   })
 }
@@ -209,7 +211,7 @@ function numberOfDate(text: string, date1904: boolean): number | undefined {
 
 /** Cells that ExcelJS reads wrong, or not at all. */
 const ODD_CELLS =
-  /<(?:row|c)(?![^>]*\sr=")[\s/>]|<c\s[^>]*\bt="d"|<v>(?:true|false)<|&amp;(?:lt|gt|amp|apos|quot);/
+  /<(?:row|c)(?![^>]*\sr=")[\s/>]|<c\s[^>]*\bt="d"|<v>(?:true|false)<|&amp;(?:lt|gt|amp|apos|quot);|_x[0-9a-f]{4}_/i
 
 /**
  * A sheet's cells, each with its place, which a file may leave out, and with
@@ -220,7 +222,7 @@ function plainCells(xml: string, date1904: boolean): string {
   let row = 0
   let column = 0
   return xml.replace(
-    /<row(\s[^>]*|)>|<c(\s(?:[^>]*[^/>])?|)(?:\/>|>([^]*?)<\/c>)/g,
+    /<row(\s[^>]*|\/|)>|<c(\s(?:[^>]*[^/>])?|)(?:\/>|>([^]*?)<\/c>)/g,
     (all, ofRow: string | undefined, ofCell = "", content = "") => {
       if (ofRow !== undefined) {
         const at = attributeOf(all, "r")
@@ -233,6 +235,17 @@ function plainCells(xml: string, date1904: boolean): string {
       const place = at ? "" : ` r="${columnLetters(column)}${row}"`
       const type = attributeOf(all, "t")
       let attributes: string = ofCell
+      const escaped = /<([vt])(?:\s[^>]*)?>([^<]*_x[^<]*)<\/\1>/.exec(content)
+      // ExcelJS reads such text as it is, unless it is in runs. That of a
+      // formula is left to who reads its result.
+      if (
+        escaped &&
+        /^(str|inlineStr)$/.test(type ?? "") &&
+        !/<[fr][\s>/]/.test(content)
+      ) {
+        attributes = attributes.replace(/\st="str"/, ' t="inlineStr"')
+        return `<c${place}${attributes}><is><r><t>${escaped[2]}</t></r></is></c>`
+      }
       const value = content.replace(
         /<v>([^<]*)<\/v>/,
         (was: string, text: string) => {
@@ -253,19 +266,6 @@ function plainCells(xml: string, date1904: boolean): string {
   )
 }
 
-/** A character that XML can only name, as Excel writes it: `_x000D_`. */
-const plainText = (xml: string) =>
-  /_x[0-9a-f]{4}_/i.test(xml)
-    ? xml.replace(/<(t|v)(\s[^>]*)?>[^<]*<\/\1>/g, (element) =>
-        element.replace(/_x([0-9a-f]{4})_/gi, (code, hex: string) => {
-          const number = Number.parseInt(hex, 16)
-          return number >= 32 || [9, 10, 13].includes(number)
-            ? `&#${number};`
-            : code
-        }),
-      )
-    : xml
-
 /** The XML of a sheet, without what refers to parts that are left out. */
 function plainSheet(xml: string, date1904: boolean): string {
   const start = Math.max(xml.search(/<sheetData[\s/>]/), 0)
@@ -281,7 +281,7 @@ function plainSheet(xml: string, date1904: boolean): string {
     (text, name) => text.replace(elementPattern(name), ""),
     xml.slice(end),
   )
-  return head + plainText(plainCells(xml.slice(start, end), date1904)) + after
+  return head + plainCells(xml.slice(start, end), date1904) + after
 }
 
 /** A theme that can do without the pictures it may refer to. */
@@ -305,13 +305,14 @@ const propertiesIn = (xml: string | undefined) =>
     .map(([, name, text]) => `<${name}>${text}</${name}>`)
     .join("")
 
+const partOf = (relations: readonly Relation[], kind: string) =>
+  relations.find((relation) => relation.kind === kind)?.target
+
 /** Reads the package in `bytes`; throws when there is no workbook in it. */
 export async function readPackage(bytes: Uint8Array): Promise<SheetPackage> {
   const source = await openPackage(bytes)
   const { read } = source
   const ofPackage = await relationsOf(source, "")
-  const partOf = (relations: readonly Relation[], kind: string) =>
-    relations.find((relation) => relation.kind === kind)?.target
   const bookPath = partOf(ofPackage, "officeDocument") ?? "xl/workbook.xml"
   const bookFile = await read(bookPath)
   if (bookFile === undefined) throw new Error("The file has no workbook.")
@@ -323,10 +324,12 @@ export async function readPackage(bytes: Uint8Array): Promise<SheetPackage> {
   const ofBook = await relationsOf(source, bookPath)
   const written: Written[] = []
   const named = elementsIn(book, "sheet").map((tag) => attributeOf(tag, "r:id"))
+  // Opened without one, the file would lose it with the next edit.
+  if (named.some((name) => !ofBook.some(({ id }) => id === name)))
+    throw new Error("The file does not say where a sheet is.")
   for (const { id, kind, target } of ofBook) {
     if (kind !== "worksheet" || !named.includes(id)) continue
     const xml = await read(target)
-    // Opened without it, the file would lose it with the next edit.
     if (xml === undefined) throw new Error(`The file has no ${target}.`)
     const number = `${sheets.size + 1}`
     const path = `worksheets/sheet${number}.xml`

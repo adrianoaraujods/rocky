@@ -21,6 +21,10 @@ describe("functions that came after the .xlsx format", () => {
       "MAP(A1:A3,LAMBDA(n,n*2))+n",
       "_xlfn.MAP(A1:A3,_xlfn.LAMBDA(_xlpm.n,_xlpm.n*2))+n",
     ],
+    [
+      "SUM(A1:XLOOKUP(D1,B1:B9,A1:A9))",
+      "SUM(A1:_xlfn.XLOOKUP(D1,B1:B9,A1:A9))",
+    ],
   ])("%s is written as %s", (typed, inFile) => {
     expect(toFileNames(typed)).toBe(inFile)
     expect(fromFileNames(inFile).toLowerCase()).toBe(typed.toLowerCase())

@@ -29,17 +29,22 @@ type Model = {
   sharedStrings: { sharedStringXform: { map: { t: Xform } } }
 }
 
-/** Number formats that files name without saying what they are, but ExcelJS does not know. */
+/**
+ * Number formats that files name without saying what they are, but ExcelJS
+ * does not know. Excel shows them with the computer's own currency and order
+ * of dates. They are not written the way files say formats, so that one a file
+ * does say (`"$"`) is not taken for one of these.
+ */
 const FORMATS: Record<number, string> = {
-  5: String.raw`"$"#,##0_);\("$"#,##0\)`,
-  6: String.raw`"$"#,##0_);[Red]\("$"#,##0\)`,
-  7: String.raw`"$"#,##0.00_);\("$"#,##0.00\)`,
-  8: String.raw`"$"#,##0.00_);[Red]\("$"#,##0.00\)`,
-  22: "m/d/yy h:mm",
+  5: String.raw`\$#,##0_);\(\$#,##0\)`,
+  6: String.raw`\$#,##0_);[Red]\(\$#,##0\)`,
+  7: String.raw`\$#,##0.00_);\(\$#,##0.00\)`,
+  8: String.raw`\$#,##0.00_);[Red]\(\$#,##0.00\)`,
+  22: 'm/d/yy" "h:mm',
   41: String.raw`_(* #,##0_);_(* \(#,##0\);_(* "-"_);_(@_)`,
-  42: String.raw`_("$"* #,##0_);_("$"* \(#,##0\);_("$"* "-"_);_(@_)`,
+  42: String.raw`_(\$* #,##0_);_(\$* \(#,##0\);_(\$* "-"_);_(@_)`,
   43: String.raw`_(* #,##0.00_);_(* \(#,##0.00\);_(* "-"??_);_(@_)`,
-  44: String.raw`_("$"* #,##0.00_);_("$"* \(#,##0.00\);_("$"* "-"??_);_(@_)`,
+  44: String.raw`_(\$* #,##0.00_);_(\$* \(#,##0.00\);_(\$* "-"??_);_(@_)`,
 }
 const FORMAT_IDS = new Map(
   Object.entries(FORMATS).map(([id, code]) => [code, Number(id)]),
@@ -61,6 +66,12 @@ export function escapeText(text: string): string {
   )
 }
 
+/** The text that `escapeText` gives, or Excel. */
+export const unescapeText = (text: string): string =>
+  text.replace(/_x([0-9a-f]{4})_/gi, (_code, hex: string) =>
+    String.fromCharCode(Number.parseInt(hex, 16)),
+  )
+
 const isOff = (value: string | undefined) => value === "0" || value === "false"
 
 const prototypeOf = <T extends object>(object: T): T =>
@@ -81,13 +92,20 @@ export function fixExcelJS(): void {
   const { font, numFmt, style } = model.styles.map
 
   // `<b val="0"/>` is not bold.
-  prototypeOf(font.map.b.xform).parseOpen = function ({ attributes }) {
-    this.model = !isOff(attributes[this.attr])
+  const boolean = prototypeOf(font.map.b.xform)
+  const openBoolean = boolean.parseOpen
+  boolean.parseOpen = function (node) {
+    const isOpen = openBoolean.call(this, node)
+    if (this.model && isOff(node.attributes[this.attr])) this.model = false
+    return isOpen
   }
   // A font's size can be 10.5.
-  prototypeOf(font.map.sz.xform).parseOpen = function ({ attributes }) {
-    this.model = Number(attributes[this.attr])
-    return true
+  const integer = prototypeOf(font.map.sz.xform)
+  const openInteger = integer.parseOpen
+  integer.parseOpen = function (node) {
+    const isOpen = openInteger.call(this, node)
+    if (isOpen && this.attr) this.model = Number(node.attributes[this.attr])
+    return isOpen
   }
   // It read only `0` and `1`.
   prototypeOf(style.map.protection).parseOpen = function ({ attributes }) {

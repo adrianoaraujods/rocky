@@ -8,18 +8,19 @@ export const MAX_ROWS = 1_048_576
 export const MAX_COLUMNS = 16_384
 const REF_ERROR = "#REF!"
 
-/** What can hold a reference, or must be skipped whole because it looks like one. */
-export const TOKENS = new RegExp(
-  [
-    `"(?:[^"]|"")*"`, // text
-    `'(?:[^']|'')*'`, // a sheet's name
-    String.raw`#[A-Z/0]+[!?]?`, // an error, not a cell
-    String.raw`\[(?:[^[\]]|\[[^[\]]*\])*\]`, // a table's column, a workbook
-    // Names, functions, numbers, cells; sheets joined by a colon keep their `!`.
-    String.raw`[\p{L}\p{N}_.$\\?]+(?::[\p{L}\p{N}_.$\\?]+)?!?`,
-  ].join("|"),
-  "giu",
-)
+/** What must be skipped whole because it can look like a reference. */
+const SKIPPED = [
+  `"(?:[^"]|"")*"`, // text
+  `'(?:[^']|'')*'`, // a sheet's name
+  String.raw`#[A-Z/0]+[!?]?`, // an error, not a cell
+  String.raw`\[(?:[^[\]]|\[[^[\]]*\])*\]`, // a table's column, a workbook
+].join("|")
+/** Names, functions, numbers, cells. */
+const WORD = String.raw`[\p{L}\p{N}_.$\\?]+`
+/** What can hold a reference; sheets joined by a colon keep their `!`. */
+const TOKENS = new RegExp(`${SKIPPED}|${WORD}(?::${WORD})?!?`, "giu")
+/** The words of a formula, what is skipped, and what is around arguments. */
+export const WORDS = new RegExp(`${SKIPPED}|${WORD}!?|[(),;{}]`, "giu")
 const CELL = /^(\$?)([A-Z]{1,3})(\$?)([1-9]\d*)$/i
 const COLUMN = /^(\$?)([A-Z]{1,3})$/i
 const ROW = /^(\$?)([1-9]\d*)$/
@@ -198,9 +199,30 @@ export function quoteSheet(name: string): string {
  */
 export function mapReferences(
   formula: string,
-  moveTo: (reference: Reference) => Reference | undefined,
-  sheetNow: (name: string) => string | undefined,
+  moveTo: MoveTo,
+  sheetNow: SheetNow,
 ): string | undefined {
+  const { written, isKnown } = replaceReferences(formula, moveTo, sheetNow)
+  return isKnown ? written : undefined
+}
+
+/** `formula` with other names of sheets, whatever else is in it. */
+export function renameSheets(
+  formula: string,
+  sheetNow: (name: string) => string,
+): string {
+  return replaceReferences(formula, (reference) => reference, sheetNow).written
+}
+
+type MoveTo = (reference: Reference) => Reference | undefined
+type SheetNow = (name: string) => string | undefined
+
+/** What it cannot replace stays as it is, and is then not known. */
+function replaceReferences(
+  formula: string,
+  moveTo: MoveTo,
+  sheetNow: SheetNow,
+): { written: string; isKnown: boolean } {
   let sheet: string | undefined
   let isKnown = true
   const unknown = (token: string) => {
@@ -253,7 +275,7 @@ export function mapReferences(
     // `A1:INDEX(…)`
     return to === undefined ? token : `${toRange(from, from)}:${to}`
   })
-  return isKnown ? written : undefined
+  return { written, isKnown }
 }
 
 const OPERATOR = /[-+*/^&=<>]/
