@@ -111,7 +111,13 @@ import {
 import { loadWithPdfjs, type PdfLoader } from "./pdf-document.ts"
 import { indexPdfText, PDF_DOCUMENT_TYPE } from "./pdf-text-index.ts"
 import { BUILT_IN_FRAME_PAGES, type FramePages } from "./built-in-frames.ts"
-import { PluginFrame, StillSavingError } from "./plugin-frame.tsx"
+import { CloseWindowDialog } from "./close-window-dialog.tsx"
+import {
+  type FrameSaves,
+  FrameSaveError,
+  PluginFrame,
+  StillSavingError,
+} from "./plugin-frame.tsx"
 import { messageOf } from "./tab-state.tsx"
 import { buildRegistry, sidebarCommandEdges } from "./registry.ts"
 import { SearchPanel } from "./search-panel.tsx"
@@ -143,6 +149,7 @@ import type { TerminalController } from "./terminal-controller.ts"
 import { WebPageTab } from "./web-page-tab.tsx"
 import { type VaultFileReader } from "./vault-files.ts"
 import { editableText } from "./vault-text.ts"
+import { vaultWrites } from "./vault-writes.ts"
 import { PhoneBar, TabSheet } from "./phone-bar.tsx"
 import type { OpenEditor } from "./use-autosave.ts"
 import { useAppHeight } from "./use-app-height.ts"
@@ -305,7 +312,7 @@ const JUMP_AGAIN_MS = 1000
 const LAYOUT_SAVE_DELAY_MS = 300
 /** Files changed at once from which every open note renders again. */
 const MANY_CHANGES = 50
-/** How long closing the window, or a tab, waits for its edits to be written. */
+/** How long closing the window, or a tab, waits before it says it cannot. */
 const LEAVE_TIMEOUT_MS = 3000
 
 const nothing = () => {}
@@ -315,13 +322,73 @@ const stillSaving = (name: string) => `${name} is still being saved.`
 const notSaved = (name: string, error: string) =>
   `${name} could not be saved: ${error}`
 
-/** Why each of `editors` that has edits not in its file has them. */
-function failuresOf(editors: readonly OpenEditor[]): string[] {
-  return editors.flatMap((editor) => {
-    const error = editor.saveError()
-    if (error !== undefined) return [notSaved(editor.name, error)]
-    return editor.unsaved() ? [stillSaving(editor.name)] : []
+/** Why what a tab holds is not in its file. */
+type NotSaved = {
+  reason: string
+  /** What becomes of it: nothing once it is saved, dropped, or gone. */
+  next: Promise<NotSaved | undefined>
+}
+
+/** A tab that stays because of what it holds. */
+type KeptTab = {
+  tabId: string
+  problem: NotSaved
+  /** The plugin whose turning off it outlived: once saved, it closes. */
+  outlived?: string
+  /** Its note is behind another tab, which keeps the edits. */
+  covered?: boolean
+}
+
+const never = new Promise<undefined>(() => {})
+
+/** Why `editor` has edits that are not in its file, if it has. */
+function editorProblem(editor: OpenEditor): NotSaved | undefined {
+  const error = editor.saveError()
+  if (error === undefined && !editor.unsaved()) return undefined
+  return {
+    reason:
+      error === undefined
+        ? stillSaving(editor.name)
+        : notSaved(editor.name, error),
+    next: editor
+      .settled()
+      .then((here) => (here ? editorProblem(editor) : undefined)),
+  }
+}
+
+/** Why the page in the tab `name` did not save: `cause`, from its flush. */
+function frameProblem(name: string, cause: unknown): NotSaved {
+  if (cause instanceof StillSavingError)
+    return {
+      reason: stillSaving(name),
+      next: cause.saved.then(
+        () => undefined,
+        (why: unknown) => frameProblem(name, why),
+      ),
+    }
+  return {
+    reason: notSaved(name, messageOf(cause)),
+    next:
+      cause instanceof FrameSaveError
+        ? cause.saved.then(() => undefined)
+        : never,
+  }
+}
+
+/** What to tell of a tab that stays, although its plugin is off with `off`. */
+function keptText({ problem: { reason } }: KeptTab, off = false): string {
+  if (!off) return reason
+  const sentence = reason.endsWith(".") ? reason : `${reason}.`
+  return `${sentence} Its plugin was turned off: the tab closes once your edits are saved or discarded.`
+}
+
+/** `work`, or `late` when it takes longer than one may wait for it. */
+function inTime<T>(work: Promise<T>, late: T): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const limit = new Promise<T>((resolve) => {
+    timer = setTimeout(() => resolve(late), LEAVE_TIMEOUT_MS)
   })
+  return Promise.race([work, limit]).finally(() => clearTimeout(timer))
 }
 
 /** Files of the vault on the move, with what was done so far. */
@@ -371,7 +438,7 @@ function tabIdAfter({ renames }: VaultMove, tabId: string): string {
 export function App({
   initialTheme = systemTheme(),
   engine,
-  client,
+  client: vaultClient,
   pickVault,
   selectedFiles,
   pickVaultLabel,
@@ -386,6 +453,11 @@ export function App({
   webPages,
   appWindow,
 }: AppProps) {
+  const [writes] = useState(vaultWrites)
+  const client = useMemo(
+    () => vaultClient && writes.through(vaultClient),
+    [writes, vaultClient],
+  )
   const { theme, toggleTheme } = useTheme(initialTheme)
   // The open vault's settings: the `[[` picker habit reaches the editor
   // through them (VaultSidebar reports them as they are read or changed).
@@ -458,6 +530,25 @@ export function App({
     y: number
   }>()
   const [notice, setNotice] = useState<string>()
+  // The tabs that could not go, as they could not be saved: told of until each
+  // is saved, dropped or gone, whatever happens in the others.
+  const [keptTabs, setKeptTabs] = useState<readonly KeptTab[]>([])
+  const keptNow = useRef(keptTabs)
+  const setKept = useCallback(
+    (change: (tabs: readonly KeptTab[]) => readonly KeptTab[]) => {
+      keptNow.current = change(keptNow.current)
+      setKeptTabs(keptNow.current)
+    },
+    [],
+  )
+  // What closing the window would lose, while the user is asked about it.
+  const [closing, setClosing] = useState<{
+    reasons: { tabId: string; text: string }[]
+    close: () => Promise<void>
+  }>()
+  // Third-party plugins the vault no longer allows, for their pages that have
+  // yet to save.
+  const [disallowed, setDisallowed] = useState<readonly PluginManifest[]>([])
   // Quick open and the command palette (issue #70) are app-level dialogs:
   // their shortcuts work from the editor as well as from the app chrome.
   const [quickOpen, setQuickOpen] = useState<{
@@ -497,19 +588,19 @@ export function App({
   const [saveSlots] = useState(
     () => new Map<string, { current: OpenEditor | undefined }>(),
   )
-  // Each mounted sandboxed frame that saves on request hands its flush here,
-  // by tab id (see `PluginFrameProps.registerFlush`).
-  const frameFlushers = useRef(new Map<string, () => Promise<void>>())
+  // Each mounted sandboxed frame hands its saves here, by tab id (see
+  // `PluginFrameProps.registerSaves`).
+  const frameSaves = useRef(new Map<string, FrameSaves>())
   // The same frames that show a vault file, by tab id too.
   const openFrames = useRef(new Map<string, OpenFrame>())
   const registerFrame = useCallback(
     (tabId: string, frame: OpenFrame | undefined) => {
       if (frame) {
         openFrames.current.set(tabId, frame)
-        frameFlushers.current.set(tabId, frame.flush)
+        frameSaves.current.set(tabId, frame)
       } else {
         openFrames.current.delete(tabId)
-        frameFlushers.current.delete(tabId)
+        frameSaves.current.delete(tabId)
       }
     },
     [],
@@ -571,13 +662,23 @@ export function App({
     }
   }, [])
 
+  /** Whether the plugin `id` may run in this vault. */
+  const pluginOn = (id: string) =>
+    pluginEnabled(settings?.enabledPlugins, id) &&
+    plugins.some((plugin) => plugin.id === id)
+  const pluginOnRef = useRef(pluginOn)
+  useEffect(() => {
+    pluginOnRef.current = pluginOn
+  })
+
   const dispatch = useCallback((action: LayoutAction) => {
     setLayoutState((current) => layout(current, action))
   }, [])
 
   /**
    * Applies vault settings: a plugin just turned on gets its tools on their
-   * default edges, one just turned off loses its tools and views (ADR-0029).
+   * default edges, one just turned off loses its tools and views (ADR-0029),
+   * but for those that hold edits that cannot be saved.
    */
   function settingsChanged(changed: WorkspaceSettings) {
     setSettings(changed)
@@ -588,6 +689,11 @@ export function App({
     const current = allowed
       ? plugins
       : plugins.filter((plugin) => !thirdParty.has(plugin.id))
+    if (!allowed)
+      setDisallowed((before) => [
+        ...plugins.filter((plugin) => thirdParty.has(plugin.id)),
+        ...before,
+      ])
     dispatch({
       type: "syncTools",
       tools: buildRegistry(current, changed.enabledPlugins).tools,
@@ -713,13 +819,6 @@ export function App({
     const timer = setTimeout(() => void flushLayout(), LAYOUT_SAVE_DELAY_MS)
     return () => clearTimeout(timer)
   }, [layoutState, flushLayout])
-
-  // A page about to go away saves what its debounce was still holding.
-  useEffect(() => {
-    const flush = () => void flushLayout()
-    window.addEventListener("pagehide", flush)
-    return () => window.removeEventListener("pagehide", flush)
-  }, [flushLayout])
 
   /**
    * Replaces the layout with the one the vault just opened was left with:
@@ -1064,29 +1163,29 @@ export function App({
   )
 
   // Files changed (issue #68, ADR-0024): the engine forgets its cached copies,
-  // and every open note that uses one re-renders. Failures are logged, not
-  // shown — a save itself already landed.
+  // and every open note that uses one re-renders. A folder stands for what is in
+  // it. Failures are logged, not shown — a save itself already landed.
   const refreshDependents = useCallback(
     async (paths: readonly string[]) => {
       try {
         const current = clientRef.current
         if (!engine || !current || paths.length === 0) return
-        await engine.invalidate(paths.map((path) => "/" + path))
+        const readers = await engine.invalidate(paths.map((path) => "/" + path))
         // After a sync or a checkout, rendering the few open notes again is
         // quicker than asking about each of thousands of files.
-        const shown = [...views.current.keys()]
-        const stale =
-          paths.length > MANY_CHANGES
-            ? shown
-            : openDependents(
-                (
-                  await Promise.all(
-                    paths.map((path) => current.dependents(path)),
-                  )
-                ).flat(),
-                shown,
-              )
-        for (const p of stale) {
+        const shown = () => [...views.current.keys()]
+        const stale = async () => {
+          if (paths.length > MANY_CHANGES) return shown()
+          const dependents = (
+            await Promise.all(paths.map((path) => current.dependents(path)))
+          ).flat()
+          // A note that read the file without naming it computes its path. So
+          // may others, which the engine had the file for already.
+          return readers.every((note) => dependents.includes(note))
+            ? openDependents(dependents, shown())
+            : shown()
+        }
+        for (const p of await stale()) {
           views.current.get(p)?.dispatch({ effects: recompileEffect.of(null) })
         }
       } catch (cause) {
@@ -1094,6 +1193,14 @@ export function App({
       }
     },
     [engine],
+  )
+  useEffect(
+    () =>
+      writes.subscribe(
+        ({ added, changed, removed }) =>
+          void refreshDependents([...added, ...changed, ...removed]),
+      ),
+    [writes, refreshDependents],
   )
 
   // Goes up when the vault's content changes, so the tools that list it read
@@ -1111,32 +1218,32 @@ export function App({
     [saveSlots],
   )
 
-  // A note saved from its tab: what else shows the file has the new text, and
-  // dependents re-render.
+  // A note saved from its tab: what else shows the file has the new text.
   const noteSaved = useCallback(
     (path: string, text: string) => {
       shareSaved(path, text)
       dispatch({ type: "noteTextSaved", path, text })
       dispatch({ type: "reloadPluginFile", path })
       setContentRevision((revision) => revision + 1)
-      return refreshDependents([path])
     },
-    [dispatch, refreshDependents, shareSaved],
+    [dispatch, shareSaved],
   )
 
   // A note leaves the screen with edits on their way to its file: what shows it
   // next, perhaps before they are there, starts with them.
-  const lastSaves = useRef(new Set<Promise<string | undefined>>())
+  const lastSaves = useRef(
+    new Set<{ path: string; saved: Promise<string | undefined> }>(),
+  )
   const noteLeft = useCallback(
     (path: string, text: string, saved: Promise<string | undefined>) => {
       dispatch({ type: "noteTextLeft", path, text })
-      const last = saved.then((error) => {
-        lastSaves.current.delete(last)
-        if (error === undefined) return undefined
-        dispatch({ type: "noteTextLeft", path, text, error })
-        return notSaved(noteNameOf(path), error)
-      })
+      const last = { path, saved }
       lastSaves.current.add(last)
+      void saved.then((error) => {
+        lastSaves.current.delete(last)
+        if (error !== undefined)
+          dispatch({ type: "noteTextLeft", path, text, error })
+      })
     },
     [dispatch],
   )
@@ -1148,9 +1255,8 @@ export function App({
       shareSaved(path, text)
       if (source) dispatch({ type: "noteRewritten", path, text, of: "edits" })
       setContentRevision((revision) => revision + 1)
-      return refreshDependents([path])
     },
-    [dispatch, refreshDependents, shareSaved],
+    [dispatch, shareSaved],
   )
 
   /** The user picked a file in the link picker: build the link and insert it.
@@ -1349,13 +1455,48 @@ export function App({
     return [...saveSlots.values()].flatMap(({ current }) => current ?? [])
   }
 
+  /** What each tab on screen shows, by tab id. */
+  function shownTabs(): Map<string, { tab: Tab; editor?: OpenEditor }> {
+    return new Map(
+      layoutPanels(layoutRef.current).flatMap(({ id, tabs, activeTabId }) => {
+        const tab = tabs.find((one) => one.id === activeTabId)
+        return tab
+          ? [[tab.id, { tab, editor: saveSlots.get(id)?.current }] as const]
+          : []
+      }),
+    )
+  }
+
   /**
-   * Runs `run`, which moves files of the vault or updates the links in them,
-   * with every open tab's saves held back: one made meanwhile would go to the
-   * old path, or put the old links back. The tabs then follow their files and
-   * take the new links, with their unsaved edits kept.
+   * The editors and pages that renaming, moving or deleting `path` may change
+   * something for: those with a file there, and every open note, since the links
+   * in it may be updated. No other file of the vault is touched.
    */
-  async function whileMoving<T>(run: () => Promise<T>): Promise<T> {
+  function affectedBy(path: string) {
+    const there = (at: string) => mapRenamedPath(at, path, path) !== null
+    const editors = [...shownTabs().values()].flatMap(({ tab, editor }) => {
+      if (!editor) return []
+      const { content } = tab
+      if (content.type === "plugin-file" && content.file.outside) return []
+      const at = editor.path()
+      return /\.(typ|md)$/.test(at) || there(at) ? [editor] : []
+    })
+    const frames = [...openFrames.current].filter(([, frame]) =>
+      there(frame.path()),
+    )
+    return { editors, frames }
+  }
+
+  /**
+   * Runs `run`, which moves what is at `path` or updates the links to it. The
+   * saves of the open tabs that this affects are held back: one made meanwhile
+   * would go to the old path, or put the old links back. The tabs then follow
+   * their files and take the new links, with their unsaved edits kept.
+   */
+  async function whileMoving<T>(
+    path: string,
+    run: () => Promise<T>,
+  ): Promise<T> {
     while (moving.current) await moving.current.done
     let finish: () => void = nothing
     const move = {
@@ -1366,7 +1507,10 @@ export function App({
       rewritten: new Set<string>(),
     }
     moving.current = move
-    const tabs = [...openEditors(), ...openFrames.current.values()]
+    // What shows the files looks at them again once the tabs have followed.
+    writes.hold()
+    const { editors, frames } = affectedBy(path)
+    const tabs = [...editors, ...frames.map(([, frame]) => frame)]
     try {
       await Promise.all(tabs.map((tab) => tab.hold()))
       return await run()
@@ -1376,6 +1520,7 @@ export function App({
       } finally {
         for (const tab of tabs) tab.release()
         moving.current = undefined
+        writes.release()
         finish()
       }
     }
@@ -1431,38 +1576,54 @@ export function App({
     // At once: nothing may be typed or closed between the old tabs and the new.
     flushSync(() => {
       for (const { from, to } of renames) followRename(from, to)
+      setKept((stuck) =>
+        stuck.map((tab) => ({
+          ...tab,
+          tabId: renames.reduce(
+            (id, { from, to }) => renamedTabId(id, from, to),
+            tab.tabId,
+          ),
+        })),
+      )
       for (const [path, text] of texts)
         dispatch({ type: "noteRewritten", path, text, of: "links" })
     })
-    if (rewritten.size > 0) {
-      setContentRevision((revision) => revision + 1)
-      void refreshDependents([...rewritten])
-    }
+    if (rewritten.size > 0) setContentRevision((revision) => revision + 1)
   }
 
   /** The editors on screen in the tabs `tabIds`. */
   function editorsOf(tabIds: readonly string[]): OpenEditor[] {
-    return layoutPanels(layoutRef.current).flatMap(({ id, activeTabId }) =>
-      activeTabId !== undefined && tabIds.includes(activeTabId)
-        ? (saveSlots.get(id)?.current ?? [])
-        : [],
-    )
+    const shown = shownTabs()
+    return tabIds.flatMap((id) => shown.get(id)?.editor ?? [])
+  }
+
+  /** Saves every panel's pending edits now, in panel order. */
+  async function flushEditors() {
+    while (moving.current) await moving.current.done
+    for (const slot of saveSlots.values()) await slot.current?.flush()
   }
 
   /**
-   * Saves every panel's pending edits now, in panel order, and has the frames
-   * that save on request do the same: all of them, or only the one the focused
-   * panel shows (the one a new tab replaces on screen).
+   * Has what is at `path` saved, before it is renamed, moved or deleted, and
+   * the notes that may link to it. Fails when a page there cannot save, or not
+   * yet; pages with other files are neither asked nor waited for. A tool's page
+   * may write to any file, so those are.
    */
-  async function flushSaves(frames: "all" | "focused" = "all") {
+  async function flushFor(path: string) {
     while (moving.current) await moving.current.done
-    for (const slot of saveSlots.values()) await slot.current?.flush()
-    if (frames === "all") return flushFrames()
-    const layoutNow = layoutRef.current
-    const shown = layoutPanels(layoutNow).find(
-      (panel) => panel.id === layoutNow.focusedPanelId,
-    )?.activeTabId
-    if (shown !== undefined) await flushFrames([shown])
+    const { editors, frames } = affectedBy(path)
+    for (const editor of editors) await editor.flush()
+    const tools = layoutPanels(layoutRef.current).flatMap((panel) =>
+      panel.tabs.flatMap(({ id, content }) =>
+        content.type === "tool" ? [id] : [],
+      ),
+    )
+    const stuck = await flushFrames([
+      ...frames.map(([tabId]) => tabId),
+      ...tools,
+    ])
+    if (stuck.length > 0)
+      throw new Error(stuck.map((tab) => keptText(tab)).join("\n"))
   }
 
   /**
@@ -1481,111 +1642,155 @@ export function App({
         editor.saveError() === undefined
       )
     }
-    await Promise.race([
-      saved(),
-      new Promise<void>((resolve) => {
-        setTimeout(() => {
-          limit.abort()
-          resolve()
-        }, LEAVE_TIMEOUT_MS)
-      }),
+    await inTime(saved(), undefined)
+    limit.abort()
+  }
+
+  /** Why each of the tabs `tabIds` whose editor has edits left has them. */
+  function stuckEditors(tabIds: Iterable<string>): KeptTab[] {
+    const shown = shownTabs()
+    return [...tabIds].flatMap((tabId) => {
+      const editor = shown.get(tabId)?.editor
+      const problem = editor && editorProblem(editor)
+      return problem ? [{ tabId, problem }] : []
+    })
+  }
+
+  /** Tells of the tabs `stuck`, for as long as each has something to save. */
+  function keep(stuck: readonly KeptTab[]) {
+    if (stuck.length === 0) return
+    const ids = new Set(stuck.map(({ tabId }) => tabId))
+    setKept((tabs) => [
+      ...tabs.filter(({ tabId }) => !ids.has(tabId)),
+      ...stuck,
     ])
-  }
-
-  // The last reason shown for keeping a tab.
-  const keptFor = useRef<string>(undefined)
-  function showKept(cause: unknown) {
-    keptFor.current = cause instanceof Error ? cause.message : String(cause)
-    setNotice(keptFor.current)
+    const watch = async (problem: NotSaved) => {
+      const next = await problem.next
+      const tab = keptNow.current.find((one) => one.problem === problem)
+      if (!tab) return
+      setKept((tabs) =>
+        tabs.flatMap((one) =>
+          one !== tab ? [one] : next ? [{ ...tab, problem: next }] : [],
+        ),
+      )
+      if (next) return watch(next)
+      if (tab.outlived !== undefined && !pluginOnRef.current(tab.outlived))
+        await layoutDispatch({ type: "closeTab", tabId: tab.tabId })
+    }
+    for (const { problem } of stuck) void watch(problem)
   }
 
   /**
-   * `flushSaves`, for what moves on to something else once it is done: false,
-   * with the reason shown, when a frame could not save and must stay put. With
-   * "all", for closing every tab, neither may a text that could not be saved;
-   * a single one is `layoutDispatch`'s to keep.
+   * Saves the edits on screen for what moves on to something else once it is
+   * done: false, with the reason shown, when the page the focused panel shows
+   * (the one a new tab replaces) could not save and must stay put. A text that
+   * could not is `layoutDispatch`'s to keep.
    */
-  async function settleSaves(
-    frames: "all" | "focused" = "focused",
-  ): Promise<boolean> {
-    try {
-      await flushSaves(frames)
-      if (frames === "all") {
-        const last = await Promise.all(lastSaves.current)
-        const failures = [
-          ...last.flatMap((failure) => failure ?? []),
-          ...failuresOf(openEditors()),
-          // Notes behind another tab, left with an edit that did not save.
-          ...layoutPanels(layoutRef.current).flatMap((panel) =>
-            panel.tabs.flatMap(({ id, content }) =>
-              content.type === "note" &&
-              content.unsaved?.error !== undefined &&
-              id !== panel.activeTabId
-                ? [notSaved(content.note.name, content.unsaved.error)]
-                : [],
-            ),
-          ),
-        ]
-        if (failures.length > 0) throw new Error(failures.join("\n"))
-      }
-      return true
-    } catch (cause) {
-      showKept(cause)
-      return false
-    }
+  async function settleSaves(): Promise<boolean> {
+    await flushEditors()
+    const layoutNow = layoutRef.current
+    const shown = layoutPanels(layoutNow).find(
+      (panel) => panel.id === layoutNow.focusedPanelId,
+    )?.activeTabId
+    const stuck = shown === undefined ? [] : await flushFrames([shown])
+    keep(stuck)
+    return stuck.length === 0
   }
 
-  /** The `registerFlush` of the frame in tab `tabId`. */
-  function registerFrameFlush(tabId: string) {
-    return (flush: (() => Promise<void>) | undefined) => {
-      if (flush) frameFlushers.current.set(tabId, flush)
-      else frameFlushers.current.delete(tabId)
+  /**
+   * Saves what every tab holds, before all of them go. Gives those that could
+   * not be, or not in the time a tab that closes has.
+   */
+  async function saveAll(): Promise<KeptTab[]> {
+    if (moving.current) await inTime(moving.current.done, undefined)
+    const [frames, last] = await Promise.all([
+      flushFrames([...frameSaves.current.keys()]),
+      Promise.all(
+        [...lastSaves.current].map(async ({ path, saved }) => {
+          const name = noteNameOf(path)
+          const outcome = saved.then((error): NotSaved | undefined =>
+            error === undefined
+              ? undefined
+              : { reason: notSaved(name, error), next: never },
+          )
+          const late = { reason: stillSaving(name), next: outcome }
+          return { path, problem: await inTime(outcome, late) }
+        }),
+      ),
+      ...openEditors().map(flushLeaving),
+    ])
+    const covered = new Map(
+      last.flatMap(({ path, problem }) => (problem ? [[path, problem]] : [])),
+    )
+    // Notes behind another tab, left with an edit that did not save.
+    for (const panel of layoutPanels(layoutRef.current))
+      for (const { id, content } of panel.tabs)
+        if (
+          content.type === "note" &&
+          content.unsaved?.error !== undefined &&
+          id !== panel.activeTabId
+        )
+          covered.set(id, {
+            reason: notSaved(content.note.name, content.unsaved.error),
+            next: never,
+          })
+    const editors = stuckEditors(shownTabs().keys())
+    for (const { tabId } of editors) covered.delete(tabId)
+    return [
+      ...editors,
+      ...frames,
+      ...[...covered].map(([tabId, problem]) => ({
+        tabId,
+        problem,
+        covered: true,
+      })),
+    ]
+  }
+
+  /** The `registerSaves` of the frame in tab `tabId`. */
+  function registerFrameSaves(tabId: string) {
+    return (saves: FrameSaves | undefined) => {
+      if (saves) frameSaves.current.set(tabId, saves)
+      else frameSaves.current.delete(tabId)
     }
   }
 
   /**
-   * Has the frames of `tabIds` (every mounted one by default) save what they
-   * hold, and waits for them. A frame that cannot save, or has not in time,
-   * fails the lot, naming its tab; its frame stays mounted so that its page
-   * still holds the edit.
+   * Has the frames of `tabIds` save what they hold, and waits for them. Gives
+   * those that could not save, or not in time; their frames stay mounted, so
+   * that their pages still hold the edits.
    */
-  async function flushFrames(tabIds?: readonly string[]) {
-    const ids = tabIds ?? [...frameFlushers.current.keys()]
-    const failures: string[] = []
+  async function flushFrames(tabIds: readonly string[]): Promise<KeptTab[]> {
+    const stuck: KeptTab[] = []
     await Promise.all(
-      ids.map(async (tabId) => {
+      tabIds.map(async (tabId) => {
         try {
-          await frameFlushers.current.get(tabId)?.()
+          await frameSaves.current.get(tabId)?.flush()
         } catch (cause) {
           const tab = layoutPanels(layoutRef.current)
             .flatMap((panel) => panel.tabs)
             .find((candidate) => candidate.id === tabId)
           const title = tab ? tabTitle(tab, registry.tools) : tabId
-          const failed = (why: unknown) => notSaved(title, messageOf(why))
-          if (!(cause instanceof StillSavingError)) {
-            failures.push(failed(cause))
-            return
-          }
-          const waiting = stillSaving(title)
-          failures.push(waiting)
-          // Once it is saved, or not, the notice no longer says it is going on.
-          const replace = (by: string[]) => {
-            const update = (shown?: string) =>
-              shown
-                ?.split("\n")
-                .flatMap((line) => (line === waiting ? by : line))
-                .join("\n") || undefined
-            keptFor.current = update(keptFor.current)
-            setNotice(update)
-          }
-          cause.saved.then(
-            () => replace([]),
-            (why: unknown) => replace([failed(why)]),
-          )
+          stuck.push({ tabId, problem: frameProblem(title, cause) })
         }
       }),
     )
-    if (failures.length > 0) throw new Error(failures.join("\n"))
+    return stuck
+  }
+
+  /** Whether anything is known not to be in its file yet. */
+  function anyUnsaved(): boolean {
+    return (
+      lastSaves.current.size > 0 ||
+      openEditors().some((editor) => editor.unsaved()) ||
+      [...frameSaves.current.values()].some((frame) => frame.unsaved()) ||
+      layoutPanels(layoutRef.current).some((panel) =>
+        panel.tabs.some(
+          ({ content }) =>
+            content.type === "note" && content.unsaved?.error !== undefined,
+        ),
+      )
+    )
   }
 
   /**
@@ -1622,8 +1827,9 @@ export function App({
    * has yet to save is saved first, and the tab kept (with its frame and vault
    * bridge, or its editor) until it is, so that closing one within its save
    * delay loses nothing. One that cannot save keeps its tab, and the reason is
-   * shown. True once `action` is done, at once when nothing has to be saved;
-   * false when a tab was kept. An action that depends on what is saved
+   * shown; a plugin turned off closes its other tabs all the same. True once
+   * `action` is done, at once when nothing has to be saved; false when a tab was
+   * kept. An action that depends on what is saved
    * meanwhile is given as a function, asked again as it is done.
    */
   function layoutDispatch(
@@ -1641,28 +1847,38 @@ export function App({
       )
     }
     const leaving = tabsLeavingFor(actionNow())
-    const frames = leaving.filter((id) => frameFlushers.current.has(id))
+    const frames = leaving.filter((id) => frameSaves.current.has(id))
     const editors = editorsOf(leaving).filter((editor) => editor.unsaved())
     const leave = (): true => {
       // The reason a tab was kept before goes away with it.
-      const shown = keptFor.current
-      if (leaving.length > 0)
-        setNotice((now) => (now === shown ? undefined : now))
+      setKept((tabs) => tabs.filter(({ tabId }) => !leaving.includes(tabId)))
       dispatch(actionNow())
       return true
     }
     if (frames.length === 0 && editors.length === 0) return leave()
     const settled = async () => {
+      const asked = actionNow()
+      const turnedOff = asked.type === "closePluginTabs"
       await Promise.all(editors.map(flushLeaving))
       // Files began to move meanwhile, perhaps with edits not saved yet.
       if (moving.current) return layoutDispatch(action)
-      const failures = failuresOf(editors)
-      if (failures.length > 0) throw new Error(failures.join("\n"))
-      await flushFrames(frames)
-      return leave()
+      const stuck = stuckEditors(leaving)
+      if (stuck.length === 0 || turnedOff) {
+        stuck.push(...(await flushFrames(frames)))
+        if (moving.current) return layoutDispatch(action)
+      }
+      if (stuck.length === 0) return leave()
+      keep(
+        asked.type === "closePluginTabs"
+          ? stuck.map((tab) => ({ ...tab, outlived: asked.pluginId }))
+          : stuck,
+      )
+      if (turnedOff)
+        dispatch({ ...asked, except: stuck.map(({ tabId }) => tabId) })
+      return false
     }
     const left = settled().catch((cause: unknown) => {
-      showKept(cause)
+      setNotice(messageOf(cause))
       return false
     })
     for (const id of leaving) leavings.current.set(id, left)
@@ -1782,7 +1998,9 @@ export function App({
     }
     if (!next) {
       ready()
-      if (!(await settleSaves("all"))) return false
+      const stuck = await saveAll()
+      keep(stuck)
+      if (stuck.length > 0) return false
       // The closing vault keeps the layout it was left with; the next one
       // starts from the default until its own is restored.
       await flushLayout()
@@ -1792,6 +2010,8 @@ export function App({
       setOpenVaultRef(undefined)
       setSettings(undefined)
       setSnippets([])
+      setKept(() => [])
+      setDisallowed([])
       setTrail({ notes: [], at: -1 })
       setLayoutState(initialLayout(buildRegistry(plugins, undefined).tools))
       return true
@@ -2375,15 +2595,77 @@ export function App({
     .map((snippet) => `${snippet.name}\0${snippet.css}`)
     .join("\0")
 
-  // Closing by the app's own buttons writes what autosave still holds. A save
-  // that fails, or hangs, does not keep the window open.
-  const leave = async (how: () => Promise<void>) => {
-    await Promise.race([
-      Promise.allSettled([flushSaves(), flushLayout()]),
-      new Promise((resolve) => setTimeout(resolve, LEAVE_TIMEOUT_MS)),
-    ])
-    await how()
+  // Closing the window keeps to the rule for closing a tab: what cannot be
+  // saved, or not yet, keeps it open, unless the user would rather lose it.
+  const closingNow = useRef(false)
+  const leave = async (close: () => Promise<void>) => {
+    if (closingNow.current) return
+    closingNow.current = true
+    try {
+      const layoutSaved = flushLayout()
+      let stuck = await saveAll()
+      await inTime(layoutSaved, undefined)
+      // What was edited meanwhile, in a tab that was done sooner. A page that
+      // goes on saying it has edits, though it saved each time, is not heard.
+      for (let more = 0; more < 3; more++) {
+        if (stuck.length > 0 || !anyUnsaved()) break
+        stuck = await saveAll()
+      }
+      if (stuck.length > 0) {
+        keep(stuck)
+        const texts = stuck.map((tab) => keptText(tab))
+        const reasons = stuck.map(({ tabId }, at) => {
+          const text = texts[at]
+          const alike = texts.filter((one) => one === text).length > 1
+          return { tabId, text: alike ? `${text} (${tabId})` : text }
+        })
+        setClosing({ reasons, close })
+        return
+      }
+      await close()
+    } finally {
+      closingNow.current = false
+    }
   }
+
+  const closeWindow = () => void leave(async () => appWindow?.close())
+  const closeWindowRef = useRef<() => void>(nothing)
+  const anyUnsavedRef = useRef<() => boolean>(() => false)
+  useEffect(() => {
+    closeWindowRef.current = closeWindow
+    anyUnsavedRef.current = anyUnsaved
+  })
+  useEffect(
+    () => appWindow?.watchClose(() => closeWindowRef.current()),
+    [appWindow, closeWindowRef],
+  )
+  useEffect(() => {
+    const save = () => {
+      for (const { current } of saveSlots.values()) void current?.flush()
+      void flushLayout()
+    }
+    // The browser asks the user, in words of its own.
+    const ask = (event: BeforeUnloadEvent) => {
+      if (!anyUnsavedRef.current()) return
+      event.preventDefault()
+      save()
+      for (const frame of frameSaves.current.values())
+        frame.flush().catch(() => {})
+    }
+    // A phone may end an app in the background without another word. The pages
+    // in frames see to theirs.
+    const hidden = () => {
+      if (document.visibilityState === "hidden") save()
+    }
+    window.addEventListener("beforeunload", ask)
+    window.addEventListener("pagehide", save)
+    document.addEventListener("visibilitychange", hidden)
+    return () => {
+      window.removeEventListener("beforeunload", ask)
+      window.removeEventListener("pagehide", save)
+      document.removeEventListener("visibilitychange", hidden)
+    }
+  }, [flushLayout, saveSlots, anyUnsavedRef])
 
   /** One tool's content. PanelView keeps inactive tools mounted and hidden. */
   function renderTool(tab: Tab, active: boolean) {
@@ -2445,14 +2727,14 @@ export function App({
             onOpenPluginFile={(file, pluginId, documentType) =>
               void openPluginFile(file, pluginId, documentType)
             }
-            onBeforeRename={async () => flushSaves()}
-            onBeforeMove={async () => flushSaves()}
+            onBeforeRename={flushFor}
+            onBeforeMove={flushFor}
             whileMoving={whileMoving}
             onMoved={(from, to) => moving.current?.renames.push({ from, to })}
             onRewritten={(paths) => {
               for (const path of paths) moving.current?.rewritten.add(path)
             }}
-            onBeforeTrash={async () => flushSaves()}
+            onBeforeTrash={flushFor}
             onTrashed={(path) => {
               setTrail((current) => withoutTrashed(current, path))
               dispatch({ type: "closePath", path })
@@ -2480,7 +2762,7 @@ export function App({
             onVaultWrite={(path) =>
               dispatch({ type: "reloadPluginFile", path })
             }
-            registerFlush={registerFrameFlush(tab.id)}
+            registerSaves={registerFrameSaves(tab.id)}
           />
         )
       }
@@ -2604,7 +2886,7 @@ export function App({
             theme={theme}
             pageFiles={framePages[plugin.id]}
             openExternal={openExternal}
-            registerFlush={registerFrameFlush(tab.id)}
+            registerSaves={registerFrameSaves(tab.id)}
             // A file on its own has no vault to look for notes in.
             onOpenLink={
               pluginId === "excalidraw"
@@ -2631,7 +2913,9 @@ export function App({
       )
     }
     if (!client) return null
-    const plugin = plugins.find((candidate) => candidate.id === pluginId)
+    const plugin = [...plugins, ...disallowed].find(
+      (candidate) => candidate.id === pluginId,
+    )
     const view = plugin?.contributes.documentTypes.find(
       (candidate) => candidate.id === documentType,
     )?.view
@@ -2728,8 +3012,21 @@ export function App({
       (command) => sidebarCommandEdges.get(command.id) === edge,
     )?.shortcut
 
+  // A note left behind another tab tells of its edits itself, once shown.
+  const keptShown = keptTabs.filter(
+    ({ tabId, covered }) =>
+      !covered ||
+      layoutPanels(layoutState).some((panel) =>
+        panel.tabs.some(
+          ({ id, content }) =>
+            id === tabId &&
+            content.type === "note" &&
+            content.unsaved !== undefined,
+        ),
+      ),
+  )
+
   const ownFrame = appWindow && appWindow.frame !== "native"
-  const closeWindow = () => void leave(async () => appWindow?.close())
   // A window as narrow as a phone has no row of tabs to hold the controls.
   const titleBar = ownFrame && (appWindow.frame === "rocky" || narrow)
   const controlsInRow = ownFrame && !titleBar
@@ -2843,6 +3140,7 @@ export function App({
         }
         tools={registry.tools}
         drawings={drawings}
+        writes={writes}
         tabDetails={sameNameDetails}
         focused={panel.id === layoutState.focusedPanelId}
         engine={engine}
@@ -3076,9 +3374,17 @@ export function App({
               >
                 {(panel, index) => renderPanel(panel, index)}
               </ZoneView>
-              {notice && (
+              {(notice || keptShown.length > 0) && (
                 <output className="text-muted-foreground mx-auto max-w-3xl shrink-0 px-6 text-sm">
-                  {notice}
+                  {notice && <p>{notice}</p>}
+                  {keptShown.map((tab) => (
+                    <p key={tab.tabId}>
+                      {keptText(
+                        tab,
+                        tab.outlived !== undefined && !pluginOn(tab.outlived),
+                      )}
+                    </p>
+                  ))}
                 </output>
               )}
             </main>
@@ -3179,6 +3485,14 @@ export function App({
           />
         )}
       </div>
+      <CloseWindowDialog
+        reasons={closing?.reasons}
+        onKeepOpen={() => setClosing(undefined)}
+        onClose={() => {
+          setClosing(undefined)
+          void closing?.close()
+        }}
+      />
       {tabDrag.drag && (
         <TabDragOverlay
           drag={tabDrag.drag}

@@ -4,8 +4,8 @@
  * was written for; Rocky keeps every cell's own.
  */
 
-const MAX_ROWS = 1_048_576
-const MAX_COLUMNS = 16_384
+export const MAX_ROWS = 1_048_576
+export const MAX_COLUMNS = 16_384
 const REF_ERROR = "#REF!"
 
 /** What can hold a reference, or must be skipped whole because it looks like one. */
@@ -24,14 +24,14 @@ const CELL = /^(\$?)([A-Z]{1,3})(\$?)([1-9]\d*)$/i
 const COLUMN = /^(\$?)([A-Z]{1,3})$/i
 const ROW = /^(\$?)([1-9]\d*)$/
 
-function columnNumber(letters: string): number {
+export function columnNumber(letters: string): number {
   let column = 0
   for (const letter of letters.toUpperCase())
     column = column * 26 + letter.charCodeAt(0) - 64
   return column
 }
 
-function columnLetters(column: number): string {
+export function columnLetters(column: number): string {
   let letters = ""
   for (let rest = column; rest > 0; rest = Math.floor((rest - 1) / 26))
     letters = String.fromCharCode(65 + ((rest - 1) % 26)) + letters
@@ -114,4 +114,182 @@ export function moveFormula(
     const end = isFunction ? to : moveCell(to, rows, columns)
     return `${moveCell(from, rows, columns)}:${end}`
   })
+}
+
+/**
+ * `formula` without what it refers to: the same for as long as only its cells
+ * move, or their sheets are renamed.
+ */
+export function formulaShape(formula: string): string {
+  return formula
+    .replace(TOKENS, (token, offset: number) => {
+      if (token.startsWith('"')) return token
+      if (token.startsWith("'") || token === REF_ERROR) return "_"
+      if (token.endsWith("!")) return "_!"
+      const isFunction = formula.charAt(offset + token.length) === "("
+      const isReference = token
+        .split(":")
+        .every((part) => [CELL, COLUMN, ROW].some((each) => each.test(part)))
+      // `2` alone is a number, and `X` a name.
+      return !isFunction &&
+        isReference &&
+        (token.includes(":") || CELL.test(token))
+        ? "_"
+        : token.toUpperCase()
+    })
+    .replace(/\s+/g, "")
+}
+
+/** A line a reference names, counted from 1 as it does; `$` makes it fixed. */
+export type ReferenceLine = { line: number; isFixed: boolean }
+
+/** A cell or range in a formula: whole rows have no columns, and the other way round. */
+export type Reference = {
+  /** The sheet it names, if any. */
+  sheet?: string
+  rows?: [ReferenceLine, ReferenceLine]
+  columns?: [ReferenceLine, ReferenceLine]
+}
+
+type End = { row?: ReferenceLine; column?: ReferenceLine }
+
+const lineOf = (fixed: string | undefined, line: number): ReferenceLine => ({
+  line,
+  isFixed: fixed === "$",
+})
+
+/** One end of a range; a whole row or column only as part of one. */
+function endOf(text: string, isRange: boolean): End | undefined {
+  const cell = CELL.exec(text)
+  if (cell && columnNumber(cell[2] ?? "") <= MAX_COLUMNS)
+    return {
+      row: lineOf(cell[3], Number(cell[4])),
+      column: lineOf(cell[1], columnNumber(cell[2] ?? "")),
+    }
+  const column = isRange ? COLUMN.exec(text) : undefined
+  if (column)
+    return { column: lineOf(column[1], columnNumber(column[2] ?? "")) }
+  const row = isRange ? ROW.exec(text) : undefined
+  return row ? { row: lineOf(row[1], Number(row[2])) } : undefined
+}
+
+function writeReference({ rows, columns }: Reference): string {
+  const ends = [0, 1].map((end) => {
+    const [row, column] = [rows?.[end], columns?.[end]]
+    return [
+      column && (column.isFixed ? "$" : "") + columnLetters(column.line),
+      row && (row.isFixed ? "$" : "") + row.line,
+    ].join("")
+  })
+  return ends[0] === ends[1] && rows && columns
+    ? (ends[0] ?? "")
+    : ends.join(":")
+}
+
+/** A sheet's name as a formula has it. */
+export function quoteSheet(name: string): string {
+  return `'${name.replaceAll("'", "''")}'`
+}
+
+/**
+ * `formula` with other references, and other names of sheets. Nothing when
+ * one of them has nothing in its place, or is of a kind not known here (one
+ * to a table, to another workbook, or across sheets).
+ */
+export function mapReferences(
+  formula: string,
+  moveTo: (reference: Reference) => Reference | undefined,
+  sheetNow: (name: string) => string | undefined,
+): string | undefined {
+  let sheet: string | undefined
+  let isKnown = true
+  const unknown = (token: string) => {
+    isKnown = false
+    return token
+  }
+  const toSheet = (name: string, isQuoted: boolean, token: string) => {
+    sheet = name
+    const now = /[:[\]]/.test(name) ? undefined : sheetNow(name)
+    if (now === undefined) return unknown(token)
+    if (now === name) return token
+    return quoteSheet(now) + (isQuoted ? "" : "!")
+  }
+  const toRange = (token: string, from: string, to?: string) => {
+    const ofSheet = sheet
+    sheet = undefined
+    const isRange = to !== undefined
+    const [start, end] = [endOf(from, isRange), endOf(to ?? from, isRange)]
+    if (!start && !end) return token
+    if (!start || !end || !start.row !== !end.row) return unknown(token)
+    const now = moveTo({
+      ...(ofSheet === undefined ? {} : { sheet: ofSheet }),
+      ...(start.row && end.row ? { rows: [start.row, end.row] } : {}),
+      ...(start.column && end.column
+        ? { columns: [start.column, end.column] }
+        : {}),
+    })
+    if (!now) return unknown(token)
+    const text = writeReference(now)
+    // `A1:A1` stays a range.
+    return isRange && !text.includes(":") ? `${text}:${text}` : text
+  }
+  const written = formula.replace(TOKENS, (token, offset: number) => {
+    if (token.startsWith('"')) return token
+    if (token.startsWith("[") || token === REF_ERROR) return unknown(token)
+    if (token.startsWith("#")) return token
+    const next = formula.charAt(offset + token.length)
+    if (token.startsWith("'"))
+      return next === "!"
+        ? toSheet(token.slice(1, -1).replaceAll("''", "'"), true, token)
+        : unknown(token)
+    const [from = "", to] = token.split(":")
+    if (token.endsWith("!")) {
+      // `Data!A1:Data!B2`: what comes before the colon is a cell of a sheet.
+      if (to === undefined || formula.charAt(offset - 1) !== "!")
+        return toSheet(token.slice(0, -1), false, token)
+      return `${toRange(from, from)}:${toSheet(to.slice(0, -1), false, to)}`
+    }
+    if (next !== "(") return toRange(token, from, to)
+    // `A1:INDEX(…)`
+    return to === undefined ? token : `${toRange(from, from)}:${to}`
+  })
+  return isKnown ? written : undefined
+}
+
+const OPERATOR = /[-+*/^&=<>]/
+
+/** Functions of one value: of a range, they give one for each cell of it. */
+const OF_ONE_VALUE =
+  /^(ABS|CEILING|CODE|DAY|DATEVALUE|EXACT|FIND|FLOOR|HOUR|IF|INT|ISBLANK|ISERR|ISERROR|ISEVEN|ISLOGICAL|ISNA|ISNUMBER|ISODD|ISTEXT|LEFT|LEN|LOWER|MID|MINUTE|MOD|MONTH|NOT|PROPER|REPLACE|RIGHT|ROUND|ROUNDDOWN|ROUNDUP|SEARCH|SECOND|SIGN|SQRT|SUBSTITUTE|TEXT|TRIM|UPPER|VALUE|WEEKDAY|YEAR)$/i
+
+/**
+ * Whether `formula` works out something for each cell of a range
+ * (`=SUM(A1:A3*B1:B3)`, `=MAX(LEN(A1:A9))`). Excel takes it for an array
+ * formula only when the file says so.
+ */
+export function isForEachCell(formula: string): boolean {
+  const text = formula.replace(/^=/, "")
+  let called = ""
+  let end = 0
+  let start: number | undefined
+  for (const { 0: token, index } of text.matchAll(TOKENS)) {
+    start ??= index
+    const next = text.slice(index + token.length).trimStart()
+    // The sheet of the reference that follows.
+    if (token.endsWith("!") || (token.startsWith("'") && next.startsWith("!")))
+      continue
+    const isRange = token
+      .split(":")
+      .every((part, _index, { length }) => length === 2 && endOf(part, true))
+    if (isRange && !next.startsWith("(")) {
+      const before = text.slice(end, start).trimEnd()
+      if (OPERATOR.test(before.slice(-1)) || OPERATOR.test(next.charAt(0)))
+        return true
+      if (before.endsWith("(") && OF_ONE_VALUE.test(called)) return true
+    }
+    called = next.startsWith("(") ? token : ""
+    end = index + token.length
+    start = undefined
+  }
+  return false
 }

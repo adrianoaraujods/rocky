@@ -45,18 +45,22 @@ describe("an .xlsx file", () => {
     expect(budget?.cells[0]?.[0]).toEqual({
       v: "Item",
       s: { bold: true, fill: "#ffee00" },
+      base: 0,
     })
     expect(budget?.cells[0]?.[1]).toEqual({
       v: "Price",
       s: { bold: true, align: "right" },
+      base: 1,
     })
     expect(budget?.cells[1]?.[0]).toEqual({
       v: "Tea",
       s: { italic: true, color: "#cc0000" },
+      base: 2,
     })
     expect(budget?.cells[1]?.[1]).toEqual({
       v: 3.5,
       s: { numberFormat: "0.00" },
+      base: 3,
     })
     expect(budget?.cells[2]?.[0]).toEqual({ v: true })
     expect(budget?.cells[2]?.[1]).toMatchObject({ f: "=B2*2" })
@@ -87,9 +91,19 @@ describe("an .xlsx file", () => {
 
     const row = read.sheets[0]?.cells[0]
     // 2024-01-31 is day 45322 since 1899-12-30, and keeps its date format.
-    expect(row?.[0]).toEqual({ v: 45322, s: { numberFormat: "yyyy-mm-dd" } })
-    expect(row?.[1]).toEqual({ v: "Hello world" })
-    expect(row?.[2]).toEqual({ v: "Rocky", link: "https://example.com" })
+    expect(row?.[0]).toEqual({
+      v: 45322,
+      s: { numberFormat: "yyyy-mm-dd" },
+      base: 0,
+    })
+    expect(row?.[1]).toEqual({
+      v: "Hello world",
+      runs: [{ text: "Hello " }, { text: "world", font: { bold: true } }],
+    })
+    expect(row?.[2]).toEqual({
+      v: "Rocky",
+      link: { to: "https://example.com" },
+    })
     expect(row?.[3]).toEqual({ v: { error: "#DIV/0!" } })
     expect(row?.[4]).toEqual({ v: 3, f: "=SUM(1,2)" })
   })
@@ -114,7 +128,7 @@ describe("an .xlsx file", () => {
     expect(filled(await readXlsx(await writeXlsx(read)))).toEqual(expected)
   })
 
-  it("reads the formula of a cell that is also a link", async () => {
+  it("reads the formula and the link of a cell that has both", async () => {
     const source = new ExcelJS.Workbook()
     const sheet = source.addWorksheet("S")
     // ExcelJS writes no such cell: A1 is made to put its link on B1.
@@ -124,7 +138,7 @@ describe("an .xlsx file", () => {
     const bytes = new Uint8Array(await source.xlsx.writeBuffer())
 
     expect((await readXlsx(bytes)).sheets[0]?.cells[0]).toEqual({
-      1: { v: 2, f: "=1+1" },
+      1: { v: 2, f: "=1+1", link: { to: "https://example.com" } },
     })
   })
 
@@ -147,9 +161,11 @@ describe("an .xlsx file", () => {
     cell.numFmt = "yyyy-mm-dd"
     const bytes = new Uint8Array(await source.xlsx.writeBuffer())
 
-    // ExcelJS makes an invalid date of it; Univer works the result out again.
+    // ExcelJS makes an invalid date of it.
     expect((await readXlsx(bytes)).sheets[0]?.cells[0]?.[0]).toEqual({
+      v: "n/a",
       f: '="n/a"',
+      base: 0,
       s: { numberFormat: "yyyy-mm-dd" },
     })
   })

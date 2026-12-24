@@ -1,5 +1,5 @@
 import type { Client } from "@rocky/client"
-import { useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 
 import {
   FRAME_PROTOCOL,
@@ -10,7 +10,13 @@ import {
   parseFrameRequest,
 } from "./frame-api.ts"
 import type { PluginManifest } from "./plugins.ts"
-import { messageOf, TabError, TabLoading, TabNotice } from "./tab-state.tsx"
+import {
+  messageOf,
+  SaveFailure,
+  TabError,
+  TabLoading,
+  TabNotice,
+} from "./tab-state.tsx"
 import type { Theme } from "./theme.ts"
 
 /** What a frame was opened for. */
@@ -233,15 +239,43 @@ export async function buildFrameDocument(options: {
  */
 export const FRAME_FLUSH_TIMEOUT_MS = 3000
 
+/** A page could not save, for the reason in the message. */
+export class FrameSaveError extends Error {
+  /** Done once the page has saved, or it is gone or its edits dropped. */
+  readonly saved: Promise<void>
+  constructor(message: string, saved: Promise<void>) {
+    super(message)
+    this.name = "FrameSaveError"
+    this.saved = saved
+  }
+}
+
 /** A page did not finish saving in `FRAME_FLUSH_TIMEOUT_MS`. It may yet. */
 export class StillSavingError extends Error {
-  /** Settles as the save does, or once the page is gone or its edits dropped. */
+  /**
+   * Done as the save is, or once the page is gone or its edits dropped; fails
+   * with a `FrameSaveError` when the save does.
+   */
   readonly saved: Promise<void>
   constructor(saved: Promise<void>) {
     super("The page is still saving.")
     this.name = "StillSavingError"
     this.saved = saved
+    // Whoever was told of the delay need not wait for its end.
+    saved.catch(() => {})
   }
+}
+
+/** How the app reaches the edits a page has yet to save. */
+export type FrameSaves = {
+  /**
+   * Has the page save what it still holds; done once the page says it has. It
+   * fails with a `FrameSaveError` when the page reports a failure, and with a
+   * `StillSavingError` when it has not answered in time.
+   */
+  flush: () => Promise<void>
+  /** Whether the page is known to have edits that are not in its file. */
+  unsaved: () => boolean
 }
 
 /**
@@ -256,10 +290,14 @@ export const FRAME_LOADED_TIMEOUT_MS = 2000
  * `drawing.flush` requests; the host then asks it to save before the frame is
  * removed and waits for `drawing.flushed` (with `error` when saving failed).
  * A page that never announces is never asked or waited for.
+ *
+ * With `drawing.saves` a page says whether it holds edits that are not in its
+ * file (`unsaved`), and why the last save failed (`error`), as either changes.
  */
 const FLUSHABLE_EVENT = "drawing.flushable"
 const FLUSH_EVENT = "drawing.flush"
 const FLUSHED_EVENT = "drawing.flushed"
+const SAVES_EVENT = "drawing.saves"
 
 /**
  * A page that shows links of its own to notes or the web announces the one the
@@ -294,6 +332,12 @@ function readFrameLink(
   }
 }
 
+/** Why the page could not save, when that is what `data` tells. */
+function readSaveError({ error }: Record<string, unknown>): string | undefined {
+  if (error === undefined) return undefined
+  return typeof error === "string" ? error : "The page did not say why."
+}
+
 /** The files of a built-in plugin's page, by path inside its folder. */
 export type FramePageFiles = Readonly<Record<string, string>>
 
@@ -316,16 +360,14 @@ export type PluginFrameProps = {
   /** The frame wrote the vault file at `path`. */
   onVaultWrite?: (path: string) => void
   /**
-   * Hands over the frame's flush: it asks the page to save what it still
-   * holds and resolves once the page says it has. It rejects when the page
-   * reports a failure, and with a `StillSavingError` when it has not answered
-   * in time; the frame then offers to drop its edits, so that one that hangs
-   * does not keep its tab open for good. A frame that does not take part, or
-   * whose edits were dropped, resolves at once. Called with `undefined`
-   * when the frame goes away. The frame, and the vault bridge its save goes
-   * through, stay in place until the caller removes this component.
+   * Hands over the frame's saves. When one fails, or takes too long, the frame
+   * offers to drop its edits, so that a page that cannot save does not keep its
+   * tab open for good. The flush of a frame that does not take part, or whose
+   * edits were dropped, is done at once. Called with `undefined` when the frame
+   * goes away. The frame, and the vault bridge its save goes through, stay in
+   * place until the caller removes this component.
    */
-  registerFlush?: (flush: (() => Promise<void>) | undefined) => void
+  registerSaves?: (saves: FrameSaves | undefined) => void
   /** Opens a link the user pressed in the page, once it is found safe. */
   onOpenLink?: (link: FrameLink) => void
 }
@@ -346,7 +388,7 @@ export function PluginFrame({
   pageFiles,
   openExternal,
   onVaultWrite,
-  registerFlush,
+  registerSaves,
   onOpenLink,
 }: PluginFrameProps) {
   const frame = useRef<HTMLIFrameElement>(null)
@@ -359,6 +401,12 @@ export function PluginFrame({
   )
   // Whether one of them has been waited for in vain.
   const [stalled, setStalled] = useState(false)
+  // Why the page could not save, while its edits are still only there.
+  const [failure, setFailure] = useState<string>()
+  const failing = useRef(false)
+  // Whether the page says that it holds edits.
+  const holding = useRef(false)
+  const awaitingSave = useRef(new Set<() => void>())
   // The page built for one plugin entry and permission set (`pageKey`); a
   // result for another key is stale and is not shown.
   const [built, setBuilt] = useState<{
@@ -387,7 +435,7 @@ export function PluginFrame({
     pageFiles,
     openExternal,
     onVaultWrite,
-    registerFlush,
+    registerSaves,
     onOpenLink,
   })
   useEffect(() => {
@@ -398,14 +446,29 @@ export function PluginFrame({
       pageFiles,
       openExternal,
       onVaultWrite,
-      registerFlush,
+      registerSaves,
       onOpenLink,
     }
   })
 
+  /** What failed to save is saved, or gone. */
+  const recovered = useCallback(() => {
+    failing.current = false
+    setFailure(undefined)
+    const waiting = [...awaitingSave.current]
+    awaitingSave.current.clear()
+    for (const done of waiting) done()
+  }, [])
+
+  const failed = useCallback((error: string) => {
+    failing.current = true
+    setFailure(error)
+  }, [])
+
+  const flush = useRef<() => Promise<void>>(async () => {})
   useEffect(() => {
     const requests = flushing.current
-    const flush = async () => {
+    flush.current = async () => {
       const target = frame.current?.contentWindow
       if (!flushable.current || !target) return
       const requestId = `flush-${++nextFlush.current}`
@@ -413,8 +476,17 @@ export function PluginFrame({
         const settle = (error?: string) => {
           requests.delete(requestId)
           if (requests.size === 0) setStalled(false)
-          if (error === undefined) resolve()
-          else reject(new Error(error))
+          if (error === undefined) {
+            resolve()
+            return
+          }
+          failed(error)
+          reject(
+            new FrameSaveError(
+              error,
+              new Promise((done) => awaitingSave.current.add(done)),
+            ),
+          )
         }
         requests.set(requestId, { settle })
       })
@@ -435,13 +507,17 @@ export function PluginFrame({
         clearTimeout(timer)
       }
     }
-    live.current.registerFlush?.(flush)
+    live.current.registerSaves?.({
+      flush: () => flush.current(),
+      unsaved: () => holding.current || failing.current || requests.size > 0,
+    })
     return () => {
-      live.current.registerFlush?.(undefined)
+      live.current.registerSaves?.(undefined)
       // Nothing is left to answer: whoever waits goes on.
       for (const request of requests.values()) request.settle()
+      recovered()
     }
-  }, [])
+  }, [recovered, failed])
 
   const { id, entry = "index.html", permissions } = plugin
   const permissionsKey = permissions.join("\0")
@@ -528,7 +604,9 @@ export function PluginFrame({
     /** The page that was there is gone, and answers nothing more. */
     const forgetPage = () => {
       flushable.current = false
+      holding.current = false
       for (const request of requests.values()) request.settle()
+      recovered()
     }
     const disconnect = () => {
       over = true
@@ -622,15 +700,17 @@ export function PluginFrame({
       }
       if (announced?.event === FLUSHED_EVENT) {
         if (typeof announced.requestId !== "string") return
-        flushing.current
-          .get(announced.requestId)
-          ?.settle(
-            announced.error === undefined
-              ? undefined
-              : typeof announced.error === "string"
-                ? announced.error
-                : "The page did not say why.",
-          )
+        const request = flushing.current.get(announced.requestId)
+        if (!request) return
+        request.settle(readSaveError(announced))
+        if (announced.error === undefined) recovered()
+        return
+      }
+      if (announced?.event === SAVES_EVENT) {
+        holding.current = announced.unsaved === true
+        const error = readSaveError(announced)
+        if (error === undefined) recovered()
+        else failed(error)
         return
       }
       if (announced?.event === LINK_EVENT) {
@@ -651,7 +731,7 @@ export function PluginFrame({
       // The next page announces itself again, if it saves on request.
       forgetPage()
     }
-  }, [permissionsKey, pageKey])
+  }, [permissionsKey, pageKey, recovered, failed])
 
   // The page is told when the theme changes.
   useEffect(() => {
@@ -689,10 +769,19 @@ export function PluginFrame({
   }
   return (
     <div className="bg-background flex size-full flex-col">
-      {stalled && (
+      {stalled ? (
         <TabNotice onDiscard={discard}>
           Still being saved. Your edits are still in this tab.
         </TabNotice>
+      ) : (
+        failure !== undefined && (
+          <SaveFailure
+            save={{ status: "failed", error: failure }}
+            // What comes of it is shown here.
+            onRetry={() => void flush.current().catch(() => {})}
+            onDiscard={discard}
+          />
+        )
       )}
       <div className="relative min-h-0 flex-1">
         {page && (

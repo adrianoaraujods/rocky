@@ -11,10 +11,24 @@ import {
   openWorkbook,
   saveWorkbook,
 } from "./file.ts"
-import { announceFlushable, handleFlushMessage } from "./flush-message.ts"
+import {
+  announceFlushable,
+  handleFlushMessage,
+  savesReporter,
+} from "./flush-message.ts"
 import { waitForUserToFocus } from "./focus.ts"
 import { createSaver, saveUntilNothingLeft } from "./saver.ts"
-import { fromUniver, toUniver } from "./univer-data.ts"
+import {
+  type CellMove,
+  MOVE_CELLS,
+  SET_ARRAYS,
+  type UniverArrays,
+  arraysToUniver,
+  cellMoveOf,
+  fromUniver,
+  toUniver,
+  withMove,
+} from "./univer-data.ts"
 import type { Workbook } from "./workbook.ts"
 import "./frame.css"
 
@@ -24,8 +38,8 @@ const SAVE_DELAY_MS = 300
 
 /**
  * How long a frame about to go away waits for formulas before it saves without
- * their results: a window that closes waits 3 s in all. It then waits longer
- * for them, to save again; a tab stays until that is done.
+ * their results, so that the edit itself is safe early. It then waits longer for
+ * them, to save again; its tab, or the window, stays until that is done.
  */
 const CALCULATION_TIMEOUT_MS = 1000
 const LATE_CALCULATION_TIMEOUT_MS = 10_000
@@ -96,26 +110,32 @@ async function start(path: string, kind: FileKind, dark: boolean) {
     presets: [UniverSheetsCorePreset({ container: editor })],
   })
   univerAPI.createWorkbook(toUniver(workbook, name))
+  // Univer works out no formula that has a result, so it is told what the array
+  // formulas filled.
+  let arrays = arraysToUniver(workbook)
+  univerAPI.syncExecuteCommand(SET_ARRAYS, arrays, { onlyLocal: true })
 
+  let moves: CellMove[] = []
   const snapshot = (): Workbook | undefined => {
     const current = univerAPI.getActiveWorkbook()
-    return current ? fromUniver(current.save()) : undefined
+    return current ? fromUniver(current.save(), arrays, moves) : undefined
   }
+  // What has yet to reach the file: text being typed in a cell, an edit not
+  // read from the editor yet (`pending`), and what the saver holds.
+  const report = savesReporter(window.parent)
+  let typing = false
+  let pending: ReturnType<typeof setTimeout> | undefined
+  let saving = false
+  const reportUnsaved = () =>
+    report({ unsaved: typing || pending !== undefined || saving })
   const saver = createSaver<Workbook>({
     key: (document) => fileKey(document, kind, format),
     write: (document) =>
       saveWorkbook(window.rocky.vault, path, kind, document, format),
-    onError(error) {
-      banner.querySelector("[data-notice=alert]")?.remove()
-      if (error) {
-        banner.prepend(
-          notice(
-            `The file could not be saved: ${error.message}`,
-            "alert",
-            false,
-          ),
-        )
-      }
+    onError: (error) => report({ error: error?.message }),
+    onUnsaved(unsaved) {
+      saving = unsaved
+      reportUnsaved()
     },
     delayMs: SAVE_DELAY_MS,
   })
@@ -131,7 +151,6 @@ async function start(path: string, kind: FileKind, dark: boolean) {
   // Reading the workbook out of the editor is not free, so it waits for the
   // edits to pause; commands that are not edits (selecting, scrolling) never
   // ask for it.
-  let pending: ReturnType<typeof setTimeout> | undefined
   const read = () => {
     if (pending !== undefined) clearTimeout(pending)
     pending = undefined
@@ -140,8 +159,23 @@ async function start(path: string, kind: FileKind, dark: boolean) {
   }
   univerAPI.addEvent(univerAPI.Event.CommandExecuted, (command) => {
     if (command.type !== MUTATION) return
+    if (command.id === SET_ARRAYS) arrays = command.params as UniverArrays
+    if (command.id === MOVE_CELLS && kind === "xlsx") {
+      const current = univerAPI.getActiveWorkbook()
+      const move = current && cellMoveOf(current.save(), command.params)
+      if (move) moves = withMove(moves, move)
+    }
     if (pending !== undefined) clearTimeout(pending)
     pending = setTimeout(read, SNAPSHOT_DELAY_MS)
+    reportUnsaved()
+  })
+  univerAPI.addEvent(univerAPI.Event.SheetEditChanging, () => {
+    typing = true
+    reportUnsaved()
+  })
+  univerAPI.addEvent(univerAPI.Event.SheetEditEnded, () => {
+    typing = false
+    reportUnsaved()
   })
   const save = () => {
     if (pending !== undefined) read()

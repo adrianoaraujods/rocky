@@ -1,6 +1,9 @@
-import { inflateRawSync } from "node:zlib"
-
 import type { Page } from "@playwright/test"
+
+import {
+  unzip,
+  zip,
+} from "../../../packages/spreadsheet-frame/src/zip-fixture.ts"
 
 import {
   expandTree,
@@ -84,25 +87,40 @@ const file = (page: Page, name: string) =>
 async function sheetXml(page: Page, path: string) {
   const bytes = await readBrowserVaultBytes(page, path)
   if (!bytes || bytes.length === 0) return ""
-  const zip = Buffer.from(bytes)
-  // The archive's list of files, from its end record on.
-  let entry = zip.readUInt32LE(zip.lastIndexOf("PK\x05\x06") + 16)
-  while (zip.toString("latin1", entry, entry + 4) === "PK\x01\x02") {
-    const [nameLength, extra, comment] = [28, 30, 32].map((offset) =>
-      zip.readUInt16LE(entry + offset),
-    ) as [number, number, number]
-    const name = zip.toString("utf8", entry + 46, entry + 46 + nameLength)
-    if (name === "xl/worksheets/sheet1.xml") {
-      const local = zip.readUInt32LE(entry + 42)
-      const start =
-        local + 30 + zip.readUInt16LE(local + 26) + zip.readUInt16LE(local + 28)
-      return inflateRawSync(
-        zip.subarray(start, start + zip.readUInt32LE(entry + 20)),
-      ).toString()
-    }
-    entry += 46 + nameLength + extra + comment
-  }
-  throw new Error("the workbook has no first sheet")
+  const xml = (await unzip(bytes))[SHEET]
+  if (xml === undefined) throw new Error("the workbook has no first sheet")
+  return xml
+}
+
+const SHEET = "xl/worksheets/sheet1.xml"
+
+/** An .xlsx file with one sheet, whose elements are `content`, and `names`. */
+function xlsxWith(content: string, date1904 = false, names = ""): number[] {
+  const types = "application/vnd.openxmlformats-officedocument.spreadsheetml"
+  const main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+  const rels =
+    "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+  const relations = (list: [type: string, target: string][]) =>
+    `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${list
+      .map(
+        ([type, target], index) =>
+          `<Relationship Id="rId${index + 1}" Type="${rels}/${type}" Target="${target}"/>`,
+      )
+      .join("")}</Relationships>`
+  return [
+    ...zip({
+      "[Content_Types].xml": `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/xl/workbook.xml" ContentType="${types}.sheet.main+xml"/><Override PartName="/${SHEET}" ContentType="${types}.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="${types}.styles+xml"/></Types>`,
+      "_rels/.rels": relations([["officeDocument", "xl/workbook.xml"]]),
+      "xl/workbook.xml": `<workbook xmlns="${main}" xmlns:r="${rels}"><workbookPr${date1904 ? ' date1904="1"' : ""}/><sheets><sheet name="S" sheetId="1" r:id="rId1"/></sheets>${names && `<definedNames>${names}</definedNames>`}</workbook>`,
+      "xl/_rels/workbook.xml.rels": relations([
+        ["worksheet", "worksheets/sheet1.xml"],
+        ["styles", "styles.xml"],
+      ]),
+      // Cells of style 1 are dates, 2 durations and 3 text.
+      "xl/styles.xml": `<styleSheet xmlns="${main}"><fonts count="1"><font/></fonts><fills count="1"><fill><patternFill patternType="none"/></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="4"><xf/><xf numFmtId="14" applyNumberFormat="1"/><xf numFmtId="46" applyNumberFormat="1"/><xf numFmtId="49" applyNumberFormat="1"/></cellXfs></styleSheet>`,
+      [SHEET]: `<worksheet xmlns="${main}" xmlns:r="${rels}">${content}</worksheet>`,
+    }),
+  ]
 }
 
 /** The formulas in the first sheet of an .xlsx file, by cell. */
@@ -322,6 +340,172 @@ test("booleans and errors are saved in an .xlsx file as what they are", async ({
   ])
 })
 
+test("an edit keeps the array formulas, links and dates of an .xlsx file, and new results fill their range", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    ".rocky/settings.json": ON,
+    "Budget.xlsx": xlsxWith(
+      `<sheetData>
+        <row r="1"><c r="A1"><v>1</v></c><c r="B1"><f t="array" ref="B1:B3">A1:A3*2</f><v>2</v></c><c r="C1"><f t="array" ref="C1">SUM(A1:A3*A1:A3)</f><v>14</v></c></row>
+        <row r="2"><c r="A2"><v>2</v></c><c r="B2"><v>4</v></c><c r="C2" s="1"><v>43860</v></c></row>
+        <row r="3"><c r="A3"><v>3</v></c><c r="B3"><v>6</v></c><c r="C3" s="2"><v>1.5</v></c></row>
+      </sheetData><hyperlinks><hyperlink ref="A3" location="S!A1" tooltip="Up"/></hyperlinks>`,
+      true,
+    ),
+  })
+  await openBrowserVault(page)
+  await file(page, "Budget.xlsx").click()
+
+  const cells = async () =>
+    Object.fromEntries(
+      [
+        ...(await sheetXml(page, "Budget.xlsx")).matchAll(
+          /<c r="([A-C]\d)"[^>]*>(.*?)<\/c>/g,
+        ),
+      ].map(([, cell, content]) => [cell, content]),
+    )
+  const rest = { C2: "<v>43860</v>", C3: "<v>1.5</v>" }
+  const formulas = {
+    B1: '<f t="array" ref="B1:B3">A1:A3*2</f>',
+    C1: '<f t="array" ref="C1">SUM(A1:A3*A1:A3)</f>',
+  }
+  await pressCell(page, 0, 4)
+  await page.keyboard.type("new")
+  await page.keyboard.press("Enter")
+  await expect.poll(() => sheetXml(page, "Budget.xlsx")).toContain('r="E1"')
+  expect(await cells()).toEqual({
+    ...rest,
+    A1: "<v>1</v>",
+    A2: "<v>2</v>",
+    A3: "<v>3</v>",
+    B1: `${formulas.B1}<v>2</v>`,
+    B2: "<v>4</v>",
+    B3: "<v>6</v>",
+    C1: `${formulas.C1}<v>14</v>`,
+  })
+
+  await pressCell(page, 1, 0)
+  await page.keyboard.type("10")
+  await page.keyboard.press("Enter")
+  await expect.poll(cells).toEqual({
+    ...rest,
+    A1: "<v>1</v>",
+    A2: "<v>10</v>",
+    A3: "<v>3</v>",
+    B1: `${formulas.B1}<v>2</v>`,
+    B2: "<v>20</v>",
+    B3: "<v>6</v>",
+    C1: `${formulas.C1}<v>110</v>`,
+  })
+  expect(await sheetXml(page, "Budget.xlsx")).toContain(
+    '<hyperlink ref="A3" location="S!A1" tooltip="Up"/>',
+  )
+
+  // Written anew, it is as large as its new results.
+  await pressCell(page, 0, 1)
+  await page.keyboard.type("=A1:A2*3")
+  await page.keyboard.press("Enter")
+  await expect.poll(cells).toEqual({
+    ...rest,
+    A1: "<v>1</v>",
+    A2: "<v>10</v>",
+    A3: "<v>3</v>",
+    B1: '<f t="array" ref="B1:B2">A1:A2*3</f><v>3</v>',
+    B2: "<v>30</v>",
+    C1: `${formulas.C1}<v>110</v>`,
+  })
+})
+
+/** A conditional format on `cells`. */
+const rule = (cells: string) =>
+  `<conditionalFormatting sqref="${cells}"><cfRule type="cellIs" priority="1" operator="greaterThan"><formula>2</formula></cfRule></conditionalFormatting>`
+
+test("an .xlsx file keeps its names, hidden rows and columns, and rules where their cells are", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    ".rocky/settings.json": ON,
+    "Budget.xlsx": xlsxWith(
+      `<cols><col min="2" max="2" width="9" hidden="1" customWidth="1"/></cols><sheetData>
+        <row r="1"><c r="A1"><v>1</v></c><c r="C1"><f>SUM(Total)</f><v>10</v></c></row>
+        <row r="2" hidden="1"><c r="A2"><v>2</v></c><c r="B2"><v>99</v></c></row>
+        <row r="3"><c r="A3"><v>3</v></c></row>
+        <row r="4"><c r="A4"><v>4</v></c></row>
+      </sheetData>${rule("A1:A4")}`,
+      false,
+      `<definedName name="Total">S!$A$1:$A$4</definedName>`,
+    ),
+  })
+  await openBrowserVault(page)
+  await file(page, "Budget.xlsx").click()
+  const sheet = () => sheetXml(page, "Budget.xlsx")
+
+  // The second row that shows is the third.
+  await pressCell(page, 1, 0)
+  await page.keyboard.type("30")
+  await page.keyboard.press("Enter")
+  await expect
+    .poll(sheet)
+    .toMatch(/<c r="C1"[^>]*><f>SUM\(Total\)<\/f><v>37<\/v>/)
+  const saved = await sheet()
+  expect(saved).toMatch(/<c r="A3"[^>]*><v>30<\/v>/)
+  expect(saved).toMatch(/<row r="2"[^>]* hidden="1"/)
+  expect(saved).toMatch(/<col min="2" max="2"[^>]* hidden="1"/)
+  expect(saved).toContain(rule("A1:A4"))
+
+  // A4 dragged to the third column that shows, by its border.
+  await pressCell(page, 2, 0)
+  const from = await cellAt(page, 2, 0)
+  const to = await cellAt(page, 4, 2)
+  await page.mouse.move(from.x, from.bottom)
+  await page.mouse.down()
+  await page.mouse.move(to.x, to.y, { steps: 8 })
+  await page.mouse.up()
+  await expect.poll(sheet).toContain(rule("A1:A3"))
+  await page.keyboard.press("ControlOrMeta+z")
+  await expect.poll(sheet).toContain(rule("A1:A4"))
+
+  // An array formula typed here is one in the file.
+  await pressCell(page, 5, 2)
+  await page.keyboard.type("=A3:A4*2")
+  await page.keyboard.press("Enter")
+  await expect.poll(sheet).toContain('<f t="array" ref="D7:D8">A3:A4*2</f>')
+})
+
+test("#N/A typed in a cell formatted as text is saved as text", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    ".rocky/settings.json": ON,
+    "Budget.xlsx": xlsxWith(
+      `<sheetData><row r="1"><c r="A1" s="3"/><c r="B1" s="3" t="e"><v>#N/A</v></c></row><row r="2"><c r="A2" s="3"/></row></sheetData>`,
+    ),
+  })
+  await openBrowserVault(page)
+  await file(page, "Budget.xlsx").click()
+
+  await pressCell(page, 0, 0)
+  for (const text of ["#N/A", "007"]) {
+    await page.keyboard.type(text)
+    await page.keyboard.press("Enter")
+  }
+  await expect
+    .poll(async () =>
+      Object.fromEntries(
+        [
+          ...(await sheetXml(page, "Budget.xlsx")).matchAll(
+            /<c r="(\w+)"[^>]*? t="(\w+)">/g,
+          ),
+        ].map(([, cell, type]) => [cell, type]),
+      ),
+    )
+    .toEqual({ A1: "s", A2: "s", B1: "e" })
+})
+
 test("closing or leaving a spreadsheet right after an edit keeps the edit", async ({
   page,
 }) => {
@@ -406,11 +590,44 @@ test("a spreadsheet that cannot be saved stays open and says so", async ({
   await page.keyboard.press("Enter")
   await page.getByRole("button", { name: "Close Data.csv" }).click()
 
-  await expect(frame(page).getByRole("alert")).toContainText("disk full")
-  await expect(
-    page.getByText(/Data.csv could not be saved: disk full/),
-  ).toBeVisible()
+  const strip = page.getByRole("alert")
+  await expect(strip).toContainText("Could not save: disk full")
+  const told = page.getByText(/Data.csv could not be saved: disk full/)
+  await expect(told).toBeVisible()
   await expect(page.getByRole("tab", { name: "Data.csv" })).toBeVisible()
+
+  await page.getByRole("button", { name: "Discard" }).click()
+  await expect(told).toHaveCount(0)
+  await cellAt(page, 0, 0)
+  await expect(strip).toHaveCount(0)
+  await page.getByRole("button", { name: "Close Data.csv" }).click()
+  await expect(page.getByRole("tab", { name: "Data.csv" })).toHaveCount(0)
+  expect(await readBrowserVault(page, "Data.csv")).toBe("a,b\n")
+})
+
+test("the browser asks before it leaves a cell being typed in", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    ".rocky/settings.json": ON,
+    "Data.csv": "a,b\n",
+  })
+  await openBrowserVault(page)
+  await file(page, "Data.csv").click()
+  await pressCell(page, 0, 0)
+  await page.keyboard.type("typed")
+  // The sheet has drawn the text, and what it told the app has arrived.
+  await frame(page)
+    .locator("body")
+    .evaluate(() => new Promise((done) => requestAnimationFrame(done)))
+  await page.evaluate(() => new Promise((done) => setTimeout(done)))
+  const asked = page.waitForEvent("dialog")
+  await page.close({ runBeforeUnload: true })
+  const dialog = await asked
+  expect(dialog.type()).toBe("beforeunload")
+  await dialog.dismiss()
+  await expect.poll(() => readBrowserVault(page, "Data.csv")).toBe("typed,b\n")
 })
 
 test("a spreadsheet that takes long to save stays open until it has", async ({

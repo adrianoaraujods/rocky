@@ -45,7 +45,12 @@ describe("Univer snapshots", () => {
       s: { bl: 1, bg: { rgb: "#ffee00" } },
     })
     expect(sheet?.cellData?.[1]?.[0]).toEqual({ v: true, t: 3 })
-    expect(sheet?.cellData?.[1]?.[1]).toEqual({ v: 7, t: 2, f: "=B1*2" })
+    expect(sheet?.cellData?.[1]?.[1]).toEqual({
+      v: 7,
+      t: 2,
+      f: "=B1*2",
+      custom: { formula: "=B1*2" },
+    })
     expect(sheet?.columnData?.[0]).toEqual({ w: 140 })
     expect(sheet?.mergeData).toEqual([
       { startRow: 3, endRow: 3, startColumn: 0, endColumn: 2 },
@@ -166,14 +171,14 @@ describe("Univer snapshots", () => {
     }
     const data = toUniver(errors, "S")
     expect(data.sheets["sheet-1"]?.cellData?.[0]).toEqual({
-      0: { v: "#N/A", t: 1 },
+      0: { v: "#N/A", t: 1, custom: { error: "#N/A" } },
       1: { v: "#N/A", t: 4 },
     })
     expect(fromUniver(data)).toEqual(errors)
   })
 
   it("keeps the link of a cell whose text is edited, unless the text was the address", () => {
-    const link = "https://example.com/"
+    const link = { to: "https://example.com/" }
     const cells = {
       0: { 0: { v: "Site", link }, 1: { v: "https://example.com", link } },
     }

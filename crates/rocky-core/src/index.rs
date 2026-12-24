@@ -30,13 +30,13 @@ pub(crate) struct NoteIndex {
     pub parents: Vec<Link>,
     /// What a link's `#heading` fragment is matched against (issue #63).
     pub headings: Vec<Heading>,
-    /// The files its `#import`, `#include` and `image()` calls point at,
-    /// resolved against the vault, sorted (ADR-0024, issue #68).
+    /// The files it imports, includes or reads (`image()`, `csv()`…), resolved
+    /// against the vault, sorted (ADR-0024, issue #68).
     pub dependencies: Vec<VaultPath>,
     /// Its links into the vault, in source order.
     pub links: Vec<Link>,
-    /// The files a Typst note names by path, as written: those in
-    /// `dependencies` and the data it reads. They follow a rename or move.
+    /// The files a Typst note names by path, as written. They follow a rename
+    /// or move.
     pub paths: Vec<Link>,
     /// The note's whole text, for full-text search. `None` for a note that
     /// did not fit in the index's text budget: a search reads it instead.

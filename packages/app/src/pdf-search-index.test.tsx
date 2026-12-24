@@ -186,7 +186,7 @@ function fakeEngine(): Engine {
     complete: async () => null,
     hover: async () => null,
     configure: async () => {},
-    invalidate: async () => {},
+    invalidate: async () => [],
     dispose() {},
   }
 }

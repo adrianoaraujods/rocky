@@ -1,10 +1,9 @@
 /**
- * What the spreadsheet plugin keeps of a workbook: sheets of cells with a
- * value, a formula and a few styles, column widths and merged ranges. The
- * `.xlsx` format holds far more (charts, pivot tables, conditional formats,
- * data validation, macros, theme colours); a workbook saved here loses what
- * is not listed below, and the plugin says so. Pure, so reading and writing
- * files is tested without a browser.
+ * What the spreadsheet plugin keeps of a workbook: what the sheet shows, and
+ * the parts of an `.xlsx` that it does not show but writes back (`kept`). The
+ * format holds more (charts, pictures, pivot tables, tables); a workbook saved
+ * here loses what is not listed below, and the plugin says so. Pure, so
+ * reading and writing files is tested without a browser.
  */
 import {
   type CsvFormat,
@@ -13,23 +12,82 @@ import {
   readField,
   writeField,
 } from "./csv.ts"
+import type { ExcelColor, ExcelStyle } from "./excel-style.ts"
 import { isWrittenAsShown, readFormatted, writeFormatted } from "./formatted.ts"
+import type { Lines } from "./lines.ts"
 
 /** An error a formula gives, or a cell holds (`#N/A`); no text. */
 export type CellError = { error: string }
 
 export type CellValue = string | number | boolean | CellError
 
+/** The lines a border can have, by the number Univer has for each. */
+export const BORDER_STYLES = [
+  "none",
+  "thin",
+  "hair",
+  "dotted",
+  "dashed",
+  "dashDot",
+  "dashDotDot",
+  "double",
+  "medium",
+  "mediumDashed",
+  "mediumDashDot",
+  "mediumDashDotDot",
+  "slantDashDot",
+  "thick",
+] as const
+export type BorderStyle = (typeof BORDER_STYLES)[number]
+
+export type Borders = Partial<
+  Record<
+    "top" | "right" | "bottom" | "left",
+    { style: BorderStyle; color: string }
+  >
+>
+
+/** The font a workbook's cells have when they do not say. */
+export type DefaultFont = { name: string; size: number }
+
 export type CellStyle = {
   bold?: boolean
   italic?: boolean
+  underline?: boolean
+  strike?: boolean
+  /** The font and its size in points, where they are not the workbook's. */
+  font?: string
+  size?: number
   /** Text colour, `#rrggbb`. */
   color?: string
   /** Background colour, `#rrggbb`. */
   fill?: string
   align?: "left" | "center" | "right"
+  /** Where it is not at the bottom. */
+  verticalAlign?: "top" | "middle"
+  wrap?: boolean
+  borders?: Borders
   /** Excel's number format code (`0.00`, `yyyy-mm-dd`, …). */
   numberFormat?: string
+}
+
+/** Where a cell leads to. */
+export type Link = {
+  /** An address (`https:`, `mailto:`, a file), or `#` and a place in the workbook. */
+  to: string
+  tip?: string
+  /** The same number for the cells that share one link of the sheet. */
+  range?: number
+}
+
+/**
+ * The range an array formula (`{=A1:A3*2}`) fills, and its last results in
+ * it: by row, then column, both from the formula's cell. Its own is `v`.
+ */
+export type ArrayRange = {
+  rows: number
+  columns: number
+  values: Record<number, Record<number, CellValue>>
 }
 
 export type Cell = {
@@ -37,9 +95,16 @@ export type Cell = {
   v?: CellValue
   /** A formula, with its leading `=`. */
   f?: string
+  /** Set for an array formula. The other cells it fills have no value of their own. */
+  array?: ArrayRange
   s?: CellStyle
-  /** The address a cell of text links to (`https:`, `mailto:`, a file). */
-  link?: string
+  /** The style the file had, by its place in `KeptBook.styles`. */
+  base?: number
+  link?: Link
+  /** The parts of a text in several fonts. Kept while they are the text. */
+  runs?: TextRun[]
+  /** A comment on the cell. It is not shown. */
+  note?: TextRun[]
   /**
    * The field as a `.csv` file has it, where writing the cell would not give the
    * same (`1.50`, `true`, `"Tea"`). It is written back as it is for as long as it
@@ -48,7 +113,10 @@ export type Cell = {
   source?: string
 }
 
-/** A merged range, zero-based and inclusive. */
+/** A piece of text in its own font (one of ExcelJS). */
+export type TextRun = { text: string; font?: object }
+
+/** A range, zero-based and inclusive. */
 export type Merge = {
   startRow: number
   endRow: number
@@ -63,6 +131,25 @@ export type Sheet = {
   /** Column widths in pixels, by column, where they are not the default. */
   columnWidths: Record<number, number>
   merges: Merge[]
+  /** Why the sheet does not show; `veryHidden` ones only a macro can show. */
+  state?: "hidden" | "veryHidden"
+  /** Where rows are hidden, or have a height (in pixels) that was set. */
+  rows?: Record<number, { height?: number; hidden?: true }>
+  /** The heights Excel fitted rows to, to show them so. They are not saved. */
+  fittedHeights?: Record<number, number>
+  hiddenColumns?: number[]
+  /** How many rows and columns at the start stay in view. */
+  frozen?: { rows: number; columns: number }
+  hidesGridlines?: true
+  /** `#rrggbb` */
+  tabColor?: string
+  kept?: KeptSheet
+  /** Where the rows and columns of the file are now, if any are elsewhere. */
+  lines?: Lines
+  /** The cells of the file that were moved, or that others were moved over. */
+  moved?: Merge[]
+  /** The sheet of the file this is, by its place there. A copy of one has none. */
+  origin?: number
   /** The rows of a `.csv` file as it had them, by where they are now. */
   fileRows?: Record<number, FileRow>
   /** Where the columns of a `.csv` file were in it, by where they are now. */
@@ -75,7 +162,64 @@ export type FileRow = Pick<CsvRow, "end"> & {
   width: number
 }
 
-export type Workbook = { sheets: Sheet[] }
+/** A name for a range, a value or a formula. */
+export type Name = {
+  name: string
+  /** What it stands for, without a leading `=`. */
+  formula: string
+  /** The place of the only sheet it is for. */
+  sheet?: number
+  hidden?: true
+  comment?: string
+}
+
+/**
+ * What a file has for a sheet that the editor does not show. What refers to
+ * cells does so as in the file; `Sheet.lines` and `moved` tell where they are.
+ */
+export type KeptSheet = {
+  /** The name it had. */
+  name: string
+  /** `<conditionalFormatting>` and `<dataValidation>` elements. */
+  conditions?: string[]
+  validations?: string[]
+  /** What to print, and the rows and columns on every page. */
+  printArea?: string
+  printTitles?: string
+  /** The elements that say how to print. */
+  print?: string
+  fitToPage?: true
+  /** Whether the rows that the file says nothing about are hidden. */
+  hidesOtherRows?: true
+  tabColor?: ExcelColor
+  rightToLeft?: true
+  zoom?: number
+  /** In characters. */
+  defaultColumnWidth?: number
+  /** In points. */
+  defaultRowHeight?: number
+}
+
+/** What a file has for the whole workbook that the editor does not show. */
+export type KeptBook = {
+  styles: ExcelStyle[]
+  /** The styles of conditional formats, which name them by place. */
+  conditionStyles?: object[]
+  /** The font of cells without a style. */
+  font?: ExcelStyle["font"]
+  /** The theme's file: its colours and fonts. */
+  theme?: string
+  /** Title, author and the like; a date as text. */
+  properties?: Record<string, string>
+}
+
+export type Workbook = {
+  sheets: Sheet[]
+  names?: Name[]
+  kept?: KeptBook
+  /** Dates are numbers of days since 1904-01-01, not 1899-12-30. */
+  date1904?: true
+}
 
 /** A workbook with one empty sheet: a new, empty file. */
 export function emptyWorkbook(): Workbook {
@@ -273,7 +417,8 @@ export function workbookKey(workbook: Workbook): string {
     ) {
       return value
     }
-    const { v: _result, ...rest } = value as Cell
-    return rest
+    const { v: _result, array, ...rest } = value as Cell
+    if (!array) return rest
+    return { ...rest, array: { rows: array.rows, columns: array.columns } }
   })
 }

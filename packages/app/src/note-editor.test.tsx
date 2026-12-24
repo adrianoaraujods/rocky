@@ -16,7 +16,7 @@ it("still opens the text when the renderer cannot start, and says so", async () 
     configure: async () => {
       throw new Error("worker lost")
     },
-    invalidate: async () => {},
+    invalidate: async () => [],
     dispose() {},
   }
   render(
@@ -49,7 +49,7 @@ it("drops the render error once the note renders again", async () => {
     complete: async () => null,
     hover: async () => null,
     configure: async () => {},
-    invalidate: async () => {},
+    invalidate: async () => [],
     dispose() {},
   }
   const note = (theme: "light" | "dark") => (
@@ -79,7 +79,7 @@ it("hands back the text with the file's own line endings", async () => {
     complete: async () => null,
     hover: async () => null,
     configure: async () => {},
-    invalidate: async () => {},
+    invalidate: async () => [],
     dispose() {},
   }
   const onChange = vi.fn<(text: string) => void>()
