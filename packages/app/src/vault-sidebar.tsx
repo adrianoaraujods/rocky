@@ -30,6 +30,7 @@ import { NewFileButton, placeOf } from "./new-file-menu.tsx"
 import { newFileTypes } from "./new-files.ts"
 import { ProfilePicker } from "./profile-picker.tsx"
 import type { InstalledPlugin } from "./third-party-plugins.ts"
+import type { ChangeOf } from "./text-merge.ts"
 import { treeRows } from "./tree-rows.ts"
 import { TreeView } from "./tree-view.tsx"
 import { TrashView } from "./trash-view.tsx"
@@ -131,14 +132,17 @@ export type VaultSidebarProps = {
    */
   onBeforeMove?: (path: string) => Promise<void>
   /**
-   * Runs what renames or moves `path` or updates the links to it, which
+   * Runs what renames, moves or changes `path` or updates the links to it, which
    * `onMoved` and `onRewritten` tell of meanwhile, and has the open tabs follow.
    */
   whileMoving?: <T>(path: string, run: () => Promise<T>) => Promise<T>
   /** A note, file or folder was renamed or moved from `from` to `to`. */
   onMoved?: (from: string, to: string) => void
-  /** Rocky changed the notes at `paths`: their links, or their `parents`. */
-  onRewritten?: (paths: readonly string[]) => void
+  /**
+   * Rocky changed the notes at `paths`: their links, as a rule, or their
+   * `parents`, for a clone unlinked.
+   */
+  onRewritten?: (paths: readonly string[], of?: ChangeOf) => void
   /**
    * Runs before what is at `path` is deleted, so what is open from there saves
    * its edits before they go to the trash with it.

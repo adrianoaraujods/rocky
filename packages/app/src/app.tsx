@@ -129,6 +129,7 @@ import {
   QuickOpenDialog,
   type QuickOpenList,
 } from "./quick-open.tsx"
+import type { ChangeOf } from "./text-merge.ts"
 import { systemTheme, type Theme, useTheme } from "./theme.ts"
 import {
   type InstalledPlugin,
@@ -396,7 +397,8 @@ function inTime<T>(work: Promise<T>, late: T): Promise<T> {
 type VaultMove = {
   done: Promise<void>
   renames: { from: string; to: string }[]
-  rewritten: Set<string>
+  /** The notes that were written in, and what in them. */
+  rewritten: Map<string, ChangeOf>
 }
 
 /**
@@ -1507,9 +1509,9 @@ export function App({
   }
 
   /**
-   * Runs `run`, which moves what is at `path` or updates the links to it. The
-   * saves of the open tabs that this affects are held back: one made meanwhile
-   * would go to the old path, or put the old links back. The tabs then follow
+   * Runs `run`, which moves or changes what is at `path`, or the links to it.
+   * The saves of the open tabs that this affects are held back: one made
+   * meanwhile would go to the old path, or put the old text back. The tabs then follow
    * their files and take the new links, with their unsaved edits kept.
    */
   async function whileMoving<T>(
@@ -1523,7 +1525,7 @@ export function App({
         finish = resolve
       }),
       renames: [],
-      rewritten: new Set<string>(),
+      rewritten: new Map<string, ChangeOf>(),
     }
     moving.current = move
     // What shows the files looks at them again once the tabs have followed.
@@ -1573,7 +1575,7 @@ export function App({
     ])
     const texts = new Map<string, string>()
     await Promise.all(
-      [...rewritten]
+      [...rewritten.keys()]
         .filter((path) => shown.has(path))
         .map(async (path) => {
           try {
@@ -1583,11 +1585,12 @@ export function App({
           }
         }),
     )
+    const changeOf = (path: string) => rewritten.get(path) ?? "links"
     for (const tab of tabs) {
       tab.moveTo(now(tab.path()))
       const text = texts.get(tab.path())
       if (text !== undefined && "takeRewrite" in tab)
-        tab.takeRewrite(text, "links")
+        tab.takeRewrite(text, changeOf(tab.path()))
     }
     moveOpenings(openings.current, now, texts)
     // What opens a tab anew reads its file: the edits go there before that.
@@ -1605,7 +1608,7 @@ export function App({
         })),
       )
       for (const [path, text] of texts)
-        dispatch({ type: "noteRewritten", path, text, of: "links" })
+        dispatch({ type: "noteRewritten", path, text, of: changeOf(path) })
     })
     if (rewritten.size > 0) setContentRevision((revision) => revision + 1)
   }
@@ -2750,8 +2753,8 @@ export function App({
             onBeforeMove={flushFor}
             whileMoving={whileMoving}
             onMoved={(from, to) => moving.current?.renames.push({ from, to })}
-            onRewritten={(paths) => {
-              for (const path of paths) moving.current?.rewritten.add(path)
+            onRewritten={(paths, of = "links") => {
+              for (const path of paths) moving.current?.rewritten.set(path, of)
             }}
             onBeforeTrash={flushFor}
             onTrashed={(path) => {

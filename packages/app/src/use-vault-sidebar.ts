@@ -420,9 +420,13 @@ export function useVaultSidebar({
   /** Removes a clone position, or sends a home note, file or folder to trash. */
   async function trash(node: TreeNode) {
     if (node.clone) {
+      const { path, cloneParent } = node
       try {
-        if (!node.cloneParent) throw new Error("the clone's parent is unknown")
-        await client.removeClone(node.path, node.cloneParent)
+        if (!cloneParent) throw new Error("the clone's parent is unknown")
+        await whileMoving(path, async () => {
+          await client.removeClone(path, cloneParent)
+          onRewritten?.([path], "edits")
+        })
         setError(undefined)
       } catch (cause) {
         setError(`${displayName(node)} could not be unlinked: ${String(cause)}`)

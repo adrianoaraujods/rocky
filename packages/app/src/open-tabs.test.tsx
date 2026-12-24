@@ -66,6 +66,12 @@ function mapped(path: string, from: string, to: string): string {
   return path.startsWith(`${from}/`) ? to + path.slice(from.length) : path
 }
 
+const PARENTS = /^parents: \[(.*)\]\n/m
+
+/** The folders that the note `text` says it is a clone in. */
+const parentsIn = (text: string) =>
+  PARENTS.exec(text)?.[1].split(", ").filter(Boolean) ?? []
+
 const stem = (path: string) => path.replace(/\.(typ|md)$/, "")
 
 /** A third-party plugin, allowed in a vault with a `Plan.board`. */
@@ -155,17 +161,29 @@ function memoryVault(files: Record<string, string>) {
       name: folder.slice(folder.lastIndexOf("/") + 1),
       path: folder,
       kind: "folder",
-      children: [...names].map((name) => {
-        const path = prefix + name
-        return path in files
-          ? {
-              name,
-              path,
-              kind: isNote(path) ? "note" : "file",
-              children: [],
-            }
-          : tree(path)
-      }),
+      children: [
+        ...[...names].map((name): TreeNode => {
+          const path = prefix + name
+          return path in files
+            ? {
+                name,
+                path,
+                kind: isNote(path) ? "note" : "file",
+                children: [],
+              }
+            : tree(path)
+        }),
+        ...Object.keys(files)
+          .filter((path) => parentsIn(files[path]).includes(folder))
+          .map((path): TreeNode => ({
+            name: path.slice(path.lastIndexOf("/") + 1),
+            path,
+            kind: "note",
+            clone: true,
+            cloneParent: folder,
+            children: [],
+          })),
+      ],
     }
   }
 
@@ -262,7 +280,14 @@ function memoryVault(files: Record<string, string>) {
       for (const at of Object.keys(files))
         if (mapped(at, path, "") !== at) delete files[at]
     },
-    removeClone: unused,
+    async removeClone(path, parent) {
+      await before.removeClone?.()
+      const kept = parentsIn(files[path]).filter((one) => one !== parent)
+      write(
+        path,
+        files[path].replace(PARENTS, `parents: [${kept.join(", ")}]\n`),
+      )
+    },
     resolveLink: async () => ({ status: "missing", heading: null }),
     linkTarget: unused,
     noteHeadings: async () => [],
@@ -447,6 +472,62 @@ const LINKING = [
     },
   },
 ]
+
+describe.each(LINKING)(
+  "a clone unlinked under an open $kind tab",
+  ({ path, text, open }) => {
+    const cloned = (...parents: string[]) =>
+      `tags: [a]\nparents: [${parents.join(", ")}]\n${text}`
+    const vaultOf = () =>
+      memoryVault({
+        [path]: cloned("Work", "Garden"),
+        "Work/One.typ": "= One\n",
+        "Garden/Two.typ": "= Two\n",
+      })
+    /** Opens the note from its home, the one row it has in a closed tree. */
+    const openHome = async (user: User) => {
+      await user.click(tree().getByRole("button", { name: "Collapse all" }))
+      await open(user)
+      await user.click(tree().getByRole("button", { name: "Expand all" }))
+      return editorWith("See")
+    }
+    const unlink = async (user: User) => {
+      const [work] = tree().getAllByRole("button", {
+        name: "Remove clone Home",
+      })
+      await user.click(work)
+    }
+
+    it("stays unlinked after the tab's next save", async () => {
+      const vault = vaultOf()
+      const user = await start(vault)
+      const view = await openHome(user)
+
+      await unlink(user)
+      await waitFor(() =>
+        expect(tree().getAllByText("Clone", { exact: true })).toHaveLength(1),
+      )
+      const left = parentsIn(vault.files[path])
+      expect(left).toHaveLength(1)
+      typeAtEnd(view, "more")
+
+      await waitFor(() => expect(vault.files[path]).toContain("more"))
+      expect(vault.files[path]).toBe(`${cloned(...left)}more`)
+    })
+
+    it("keeps an edit that was not saved yet", async () => {
+      const vault = vaultOf()
+      const user = await start(vault)
+      const view = await openHome(user)
+      vault.before.removeClone = () => typeAtEnd(view, "more")
+
+      await unlink(user)
+
+      await waitFor(() => expect(vault.files[path]).toContain("more"))
+      expect(parentsIn(vault.files[path])).toHaveLength(1)
+    })
+  },
+)
 
 describe.each(LINKING)(
   "links updated under an open $kind tab",
