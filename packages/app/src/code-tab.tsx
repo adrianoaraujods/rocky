@@ -192,9 +192,11 @@ export function CodeTab({
     (text: string) => {
       const editor = view.current
       const before = savedText()
+      if (editor && before !== undefined)
+        return rebased(text, mergeFileText(editor, before, text))
       // A file still being read is read again.
-      if (!editor || before === undefined) setAttempt((count) => count + 1)
-      else rebased(text, mergeFileText(editor, before, text))
+      rebased(text)
+      setAttempt((count) => count + 1)
     },
     [view, savedText, rebased],
   )

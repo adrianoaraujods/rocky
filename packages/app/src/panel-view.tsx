@@ -29,7 +29,7 @@ import { tabHint } from "./tab-label.ts"
 import { activeTabElementId, panelContentId, TabStrip } from "./tab-strip.tsx"
 import { TabToolbar } from "./tab-toolbar.tsx"
 import type { Theme } from "./theme.ts"
-import type { OpenEditor } from "./use-autosave.ts"
+import type { AutosaveOptions, OpenEditor } from "./use-autosave.ts"
 import { VaultNote } from "./vault-note.tsx"
 import { readVaultText } from "./vault-text.ts"
 import { windowDrag } from "./window-frame.tsx"
@@ -136,7 +136,7 @@ export type PanelViewProps = {
   /** Called with the note's path and text after a save landed (issue #68). */
   onSaved?: (path: string, text: string) => void
   /** Called with what is still to be saved as a note leaves the screen. */
-  onLeave?: (path: string, text: string) => void
+  onLeave?: AutosaveOptions["onLeave"]
   /**
    * Called after a code or text file's save landed. `source` is true for a
    * Typst note's raw source, whose other tabs then take the new text.
@@ -286,6 +286,7 @@ export function PanelView({
                 client={client}
                 engine={engine}
                 note={active.content.note}
+                unsaved={active.content.unsaved?.text}
                 revision={active.content.revision}
                 theme={theme}
                 saveRef={saveSlot}

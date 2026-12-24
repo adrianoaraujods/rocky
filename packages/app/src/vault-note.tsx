@@ -13,14 +13,21 @@ import { noteNameOf } from "./layout.ts"
 import { NoteEditor } from "./note-editor.tsx"
 import type { Theme } from "./theme.ts"
 import { mergeFileText, takeFileText } from "./text-change.ts"
-import { type OpenEditor, useAutosave, useOpenEditor } from "./use-autosave.ts"
+import {
+  type AutosaveOptions,
+  type OpenEditor,
+  useAutosave,
+  useOpenEditor,
+} from "./use-autosave.ts"
 import type { OpenedNote } from "./vault-sidebar.tsx"
 
 export type VaultNoteProps = {
   client: Client
   engine: Engine
-  /** The note, with the text it opens with. */
+  /** The note, its text as last read or saved. */
   note: OpenedNote
+  /** Edits made in an editor of the note before this one, yet to be saved. */
+  unsaved?: string
   /** Changes when `note` has a text the open editor should take. */
   revision?: number
   theme: Theme
@@ -51,7 +58,7 @@ export type VaultNoteProps = {
   /** Called with the note's path and text after a save landed (issue #68). */
   onSaved?: (path: string, text: string) => void
   /** Called with what is still to be saved as the note leaves the screen. */
-  onLeave?: (path: string, text: string) => void
+  onLeave?: AutosaveOptions["onLeave"]
 }
 
 /**
@@ -62,6 +69,7 @@ export function VaultNote({
   client,
   engine,
   note,
+  unsaved,
   revision = 0,
   theme,
   saveRef,
@@ -120,7 +128,7 @@ export function VaultNote({
     onSaved,
     onLeave,
   })
-  const { opened, rebased, fileText } = save
+  const { opened, rebased, resume, landed, fileText } = save
   const view = useRef<EditorView | null>(null)
   const reportView = useCallback(
     (next: EditorView | null, path: string) => {
@@ -145,14 +153,19 @@ export function VaultNote({
     opened(text.current)
     if (view.current) takeFileText(view.current, text.current)
   }, [note.path, revision, fileText, opened])
+  // An editor that is there has text of its own, perhaps with later edits.
+  useEffect(() => {
+    if (unsaved !== undefined && !view.current) resume(unsaved)
+  }, [unsaved, resume])
+  useEffect(() => landed(note.text), [note.text, landed])
   const takeRewrite = useCallback(
     (next: string) => {
       const before = fileText()
       if (view.current && before !== undefined)
         rebased(next, mergeFileText(view.current, before, next))
-      else opened(next)
+      else rebased(next)
     },
-    [fileText, opened, rebased],
+    [fileText, rebased],
   )
   useOpenEditor(saveRef, note.name, save, takeRewrite)
 
@@ -161,7 +174,7 @@ export function VaultNote({
       engine={engine}
       title={note.name}
       path={note.path}
-      text={note.text}
+      text={unsaved ?? note.text}
       theme={theme}
       onChange={save.edit}
       save={save}

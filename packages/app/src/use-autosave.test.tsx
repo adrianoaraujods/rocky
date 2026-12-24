@@ -57,3 +57,26 @@ it("waits, as it is held, for the save under way", async () => {
   await act(async () => held)
   expect(result.current.fileText()).toBe("text")
 })
+
+it("an owner that unmounts while held saves where the file goes", async () => {
+  const write = vi.fn<Write>().mockResolvedValue(undefined)
+  const onLeave =
+    vi.fn<
+      (path: string, text: string, saved: Promise<string | undefined>) => void
+    >()
+  const { result, unmount } = renderHook(() =>
+    useAutosave({ path: "a.md", write, onLeave }),
+  )
+  const { current: save } = result
+  act(() => save.opened("[[A]]"))
+  await act(async () => save.hold())
+  act(() => save.edit("[[A]] text"))
+  unmount()
+  await act(async () => {})
+  expect(write).not.toHaveBeenCalled()
+  save.moveTo("b.md")
+  save.rebased("[[B]]")
+  save.release()
+  expect(await onLeave.mock.calls[0][2]).toBeUndefined()
+  expect(write).toHaveBeenCalledExactlyOnceWith("b.md", "[[B]] text")
+})

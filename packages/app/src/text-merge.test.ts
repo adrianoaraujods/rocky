@@ -1,12 +1,6 @@
-import { Text } from "@codemirror/state"
 import { describe, expect, it } from "vitest"
 
-import { rebasedChanges } from "./text-change.ts"
-
-const merge = (base: string, ours: string, theirs: string) =>
-  rebasedChanges(base, ours, theirs)
-    .apply(Text.of(ours.split("\n")))
-    .toString()
+import { mergedText as merge } from "./text-merge.ts"
 
 describe("a change to a file under edits not saved yet", () => {
   const base = "Intro\nSee [[Ideas]] and [[Ideas#One]], twice\nEnd\n"

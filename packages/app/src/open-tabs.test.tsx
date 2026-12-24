@@ -17,14 +17,16 @@ import {
   within,
 } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 
 import { App } from "./index.ts"
+import { dragTab, layOutWindow } from "./test-drag.ts"
 
 // What an open tab may do to the files of a vault that changes under it:
 // links updated by a rename, a folder that moves, a file written by another
 // program, a vault that closes.
 
+beforeAll(() => layOutWindow())
 afterEach(cleanup)
 
 const textRect = {
@@ -523,7 +525,6 @@ describe("a folder renamed around open files", () => {
       const vault = memoryVault({ [`Work/2024/${path}`]: "text\n" })
       const user = await start(vault)
       await openFromTree(user, name)
-      act(() => {})
       const first = await editorWith("text")
       act(() => typeAtEnd(first, "one"))
       await waitFor(() =>
@@ -574,6 +575,93 @@ describe("a folder renamed around open files", () => {
       await waitFor(() => expect(first.dom.isConnected).toBe(false))
       const view = await editorWith("text")
       expect(view.state.doc.toString()).toBe("text\ntyped")
+    },
+  )
+})
+
+describe("a tab that moves or closes with its edits not saved", () => {
+  it("a Typst note takes an edit that fails to save to its next panel", async () => {
+    const vault = memoryVault({
+      "Plan.typ": "text\n",
+      "Other.typ": "= Other\n",
+    })
+    const user = await start(vault)
+    await openFromTree(user, "Other")
+    await openFromTree(user, "Plan")
+    const first = await editorWith("text")
+    vault.failing.add("Plan.typ")
+    act(() => typeAtEnd(first, "typed"))
+    await screen.findByText(/disk full/)
+
+    await user.click(screen.getByRole("tab", { name: "Other" }))
+    await editorWith("= Other")
+    await user.click(tree().getByRole("button", { name: "Switch vault" }))
+    expect(
+      await screen.findByText(/Plan could not be saved: .*disk full/),
+    ).toBeTruthy()
+    await user.click(screen.getByRole("tab", { name: "Plan" }))
+    const view = await editorWith("text")
+    expect(view.state.doc.toString()).toBe("text\ntyped")
+    const retry = await screen.findByRole("button", { name: "Try again" })
+    vault.failing.clear()
+    await user.click(retry)
+    await waitFor(() => expect(vault.files["Plan.typ"]).toBe("text\ntyped"))
+  })
+
+  it("links updated right after reach it once", async () => {
+    const vault = memoryVault({
+      "Home.typ": '#link("Ideas")',
+      "Ideas.typ": "= Ideas\n",
+      "Other.typ": "= Other\n",
+    })
+    const user = await start(vault)
+    await openFromTree(user, "Other")
+    await openFromTree(user, "Home")
+    const first = await editorWith("#link")
+    act(() => typeAtEnd(first, " typed"))
+    dragTab(screen.getByRole("tab", { name: "Home" }), {
+      panel: screen.getByRole("region", { name: "Panel 1" }),
+      at: "right",
+    })
+    await waitFor(() => expect(first.dom.isConnected).toBe(false))
+    const view = await editorWith("#link")
+
+    await rename(user, "Ideas", "Thoughts")
+    await updateLinks(user)
+
+    const text = '#link("Thoughts") typed'
+    await waitFor(() => expect(view.state.doc.toString()).toBe(text))
+    act(() => typeAtEnd(view, "!"))
+    await waitFor(() => expect(vault.files["Home.typ"]).toBe(`${text}!`))
+  })
+
+  it.each(["Plan.typ", "Plan.md"])(
+    "%s, left as its folder moves, is saved in its new place",
+    async (path) => {
+      const vault = memoryVault({
+        [`Work/${path}`]: "text\n",
+        "Drawings/Sketch.excalidraw": "one",
+      })
+      const user = await start(vault)
+      await openFromTree(user, "Plan")
+      const view = await editorWith("text")
+      vault.before.rename = async () => {
+        act(() => typeAtEnd(view, "typed"))
+        await act(async () =>
+          screen.getByRole("button", { name: /^Close Plan/ }).click(),
+        )
+      }
+      await rename(user, "Work", "Jobs")
+      // It closes under its new name, once its edit is there.
+      await waitFor(() =>
+        expect(screen.queryByRole("tab", { name: "Plan" })).toBeNull(),
+      )
+      await waitFor(() =>
+        expect(vault.files).toEqual({
+          [`Jobs/${path}`]: "text\ntyped",
+          "Drawings/Sketch.excalidraw": "one",
+        }),
+      )
     },
   )
 })

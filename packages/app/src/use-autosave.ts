@@ -7,6 +7,8 @@ import {
   useState,
 } from "react"
 
+import { mergedText } from "./text-merge.ts"
+
 /** How long typing pauses before an edit is saved. */
 export const SAVE_DELAY_MS = 400
 
@@ -28,6 +30,8 @@ export function describeSave(state: SaveState): string {
       return `Could not save: ${state.error}`
   }
 }
+
+const nothing = () => {}
 
 /** What the app asks of the text editor a panel shows, about its file. */
 export type OpenEditor = {
@@ -60,8 +64,15 @@ export type AutosaveOptions = {
   write: (path: string, text: string) => Promise<void>
   /** Called with the path and text once a save landed. */
   onSaved?: (path: string, text: string) => void
-  /** Called with what is saved as the owner unmounts, before it is saved. */
-  onLeave?: (path: string, text: string) => void
+  /**
+   * Called with what is still to be saved as the owner unmounts. `saved` is
+   * done when that was tried, with the reason when it failed.
+   */
+  onLeave?: (
+    path: string,
+    text: string,
+    saved: Promise<string | undefined>,
+  ) => void
 }
 
 export type Autosave = SaveState &
@@ -69,8 +80,15 @@ export type Autosave = SaveState &
     edit: (text: string) => void
     /** The file holds `text` now: pending edits, made on another, are dropped. */
     opened: (text: string) => void
-    /** The file holds `text` now, and pending edits on it make `edited`. */
-    rebased: (text: string, edited: string) => void
+    /**
+     * Rocky changed the file to `text`. The same change is made to pending
+     * edits, or was made already and gave `edited`.
+     */
+    rebased: (text: string, edited?: string) => void
+    /** Goes on with `text`, which an owner before this one had yet to save. */
+    resume: (text: string) => void
+    /** The file holds `text` now, perhaps as that owner did save it. */
+    landed: (text: string) => void
     /** The file's text as last read or saved. */
     fileText: () => string | undefined
   }
@@ -92,7 +110,8 @@ export function useAutosave({
   const file = useRef<string | undefined>(undefined)
   const failure = useRef<string | undefined>(undefined)
   const writing = useRef<Promise<void>>(Promise.resolve())
-  const held = useRef(false)
+  const held = useRef<{ done: Promise<void>; end: () => void }>(undefined)
+  const resumed = useRef<{ on: string | undefined; text: string }>(undefined)
   const moved = useRef<{ from: string; to: string }>(undefined)
   const live = useRef({ write, onSaved, onLeave })
   useLayoutEffect(() => {
@@ -159,20 +178,45 @@ export function useAutosave({
   }, [])
 
   const rebased = useCallback(
-    (text: string, edited: string) => {
+    (text: string, edited?: string) => {
+      const before = file.current ?? text
       file.current = text
-      if (pending.current !== undefined) edit(edited)
+      if (pending.current !== undefined)
+        edit(edited ?? mergedText(before, pending.current, text))
     },
     [edit],
   )
 
+  const resume = useCallback(
+    (text: string) => {
+      resumed.current = { on: file.current, text }
+      edit(text)
+    },
+    [edit],
+  )
+
+  const landed = useCallback(
+    (text: string) => {
+      const from = resumed.current
+      if (from?.text !== text || file.current !== from.on) return
+      if (pending.current === text) opened(text)
+      else file.current = text
+    },
+    [opened],
+  )
+
   const hold = useCallback(async () => {
-    held.current = true
+    let end: () => void = nothing
+    const done = new Promise<void>((resolve) => {
+      end = resolve
+    })
+    held.current = { done, end }
     await writing.current
   }, [])
 
   const release = useCallback(() => {
-    held.current = false
+    held.current?.end()
+    held.current = undefined
     if (pending.current !== undefined) schedule()
   }, [schedule])
 
@@ -192,11 +236,13 @@ export function useAutosave({
   // Closing the owner saves what is left.
   useEffect(
     () => () => {
-      if (pending.current !== undefined)
-        live.current.onLeave?.(place(), pending.current)
-      void save()
+      const text = pending.current
+      if (text === undefined) return
+      clearTimeout(timer.current)
+      const saved = held.current ? held.current.done.then(save) : save()
+      live.current.onLeave?.(place(), text, saved.then(saveError))
     },
-    [save, place],
+    [save, place, saveError],
   )
 
   return {
@@ -206,6 +252,8 @@ export function useAutosave({
     flush,
     opened,
     rebased,
+    resume,
+    landed,
     hold,
     release,
     moveTo,

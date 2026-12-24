@@ -40,6 +40,7 @@ import {
   useRef,
   useState,
 } from "react"
+import { flushSync } from "react-dom"
 
 import { BacklinksPanel } from "./backlinks-panel.tsx"
 import { CodeTab } from "./code-tab.tsx"
@@ -66,6 +67,7 @@ import {
   noteNameOf,
   SAMPLE_TAB_ID,
   SIDEBAR_EDGES,
+  renamedTabId,
   tabSidebarEdge,
   tabTitle,
   tabView,
@@ -306,6 +308,21 @@ const LEAVE_TIMEOUT_MS = 3000
 
 const nothing = () => {}
 
+const notSaved = (name: string, error: string) =>
+  `${name} could not be saved: ${error}`
+
+/** Files of the vault on the move, with what was done so far. */
+type VaultMove = {
+  done: Promise<void>
+  renames: { from: string; to: string }[]
+  rewritten: Set<string>
+}
+
+/** The id the tab `tabId` has once `move` is done. */
+function tabIdAfter({ renames }: VaultMove, tabId: string): string {
+  return renames.reduce((id, { from, to }) => renamedTabId(id, from, to), tabId)
+}
+
 /** The Rocky app shell, shared by every entry point (web, Tauri). */
 export function App({
   initialTheme = systemTheme(),
@@ -454,12 +471,8 @@ export function App({
     [],
   )
   // Files of the vault are moving, or their links are being updated: what
-  // saves or replaces a tab waits for it. It lists what was done so far.
-  const moving = useRef<{
-    done: Promise<void>
-    renames: { from: string; to: string }[]
-    rewritten: Set<string>
-  }>(undefined)
+  // saves or replaces a tab waits for it.
+  const moving = useRef<VaultMove>(undefined)
   const sidebarActions = useRef<SidebarActions | undefined>(undefined)
   const nextTheme = theme === "dark" ? "light" : "dark"
 
@@ -1051,9 +1064,18 @@ export function App({
 
   // A note leaves the screen with edits on their way to its file: what shows it
   // next, perhaps before they are there, starts with them.
+  const lastSaves = useRef(new Set<Promise<string | undefined>>())
   const noteLeft = useCallback(
-    (path: string, text: string) =>
-      dispatch({ type: "noteTextSaved", path, text }),
+    (path: string, text: string, saved: Promise<string | undefined>) => {
+      dispatch({ type: "noteTextLeft", path, text })
+      const last = saved.then((error) => {
+        lastSaves.current.delete(last)
+        if (error === undefined) return undefined
+        dispatch({ type: "noteTextLeft", path, text, error })
+        return notSaved(noteNameOf(path), error)
+      })
+      lastSaves.current.add(last)
+    },
     [dispatch],
   )
 
@@ -1280,7 +1302,7 @@ export function App({
       return await run()
     } finally {
       try {
-        await followMove(move)
+        await followMove(move, tabs)
       } finally {
         for (const tab of tabs) tab.release()
         moving.current = undefined
@@ -1290,19 +1312,24 @@ export function App({
   }
 
   /** Has the open tabs follow the renames and take the links of a move. */
-  async function followMove({
-    renames,
-    rewritten,
-  }: NonNullable<typeof moving.current>) {
+  async function followMove(
+    { renames, rewritten }: VaultMove,
+    held: readonly (OpenEditor | OpenFrame)[],
+  ) {
     if (!client) return
     const now = (path: string) =>
       renames.reduce(
         (at, { from, to }) => mapRenamedPath(at, from, to)?.path ?? at,
         path,
       )
-    const editors = openEditors()
+    // One that left the screen meanwhile still has an edit to save.
+    const tabs = new Set<OpenEditor | OpenFrame>([
+      ...held,
+      ...openEditors(),
+      ...openFrames.current.values(),
+    ])
     const shown = new Set([
-      ...editors.map((editor) => now(editor.path())),
+      ...[...tabs].map((tab) => now(tab.path())),
       ...layoutPanels(layoutRef.current).flatMap((panel) =>
         panel.tabs.flatMap((tab) =>
           tab.content.type === "note" ? [now(tab.content.note.path)] : [],
@@ -1321,16 +1348,19 @@ export function App({
           }
         }),
     )
-    for (const editor of editors) {
-      editor.moveTo(now(editor.path()))
-      const text = texts.get(editor.path())
-      if (text !== undefined) editor.takeRewrite(text)
+    for (const tab of tabs) {
+      tab.moveTo(now(tab.path()))
+      const text = texts.get(tab.path())
+      if (text !== undefined && "takeRewrite" in tab) tab.takeRewrite(text)
     }
-    for (const frame of openFrames.current.values())
-      frame.moveTo(now(frame.path()))
-    for (const { from, to } of renames) followRename(from, to)
-    for (const [path, text] of texts)
-      dispatch({ type: "noteTextSaved", path, text })
+    // What opens a tab anew reads its file: the edits go there before that.
+    for (const tab of held) tab.release()
+    // At once: nothing may be typed or closed between the old tabs and the new.
+    flushSync(() => {
+      for (const { from, to } of renames) followRename(from, to)
+      for (const [path, text] of texts)
+        dispatch({ type: "noteRewritten", path, text })
+    })
     if (rewritten.size > 0) {
       setContentRevision((revision) => revision + 1)
       void refreshDependents([...rewritten])
@@ -1367,12 +1397,24 @@ export function App({
     try {
       await flushSaves(frames)
       if (frames === "all") {
-        const failures = openEditors().flatMap((editor) => {
-          const error = editor.saveError()
-          return error === undefined
-            ? []
-            : [`${editor.name} could not be saved: ${error}`]
-        })
+        const last = await Promise.all(lastSaves.current)
+        const failures = [
+          ...last.flatMap((failure) => failure ?? []),
+          ...openEditors().flatMap((editor) => {
+            const error = editor.saveError()
+            return error === undefined ? [] : [notSaved(editor.name, error)]
+          }),
+          // Notes behind another tab, left with an edit that did not save.
+          ...layoutPanels(layoutRef.current).flatMap((panel) =>
+            panel.tabs.flatMap(({ id, content }) =>
+              content.type === "note" &&
+              content.unsaved?.error !== undefined &&
+              id !== panel.activeTabId
+                ? [notSaved(content.note.name, content.unsaved.error)]
+                : [],
+            ),
+          ),
+        ]
         if (failures.length > 0) throw new Error(failures.join("\n"))
       }
       return true
@@ -1475,8 +1517,15 @@ export function App({
    * nothing. A frame that cannot save keeps its tab, and the reason is shown.
    */
   function layoutDispatch(action: LayoutAction) {
-    if (moving.current) {
-      void moving.current.done.then(() => layoutDispatch(action))
+    const move = moving.current
+    if (move) {
+      void move.done.then(() =>
+        layoutDispatch(
+          "tabId" in action && action.tabId !== undefined
+            ? { ...action, tabId: tabIdAfter(move, action.tabId) }
+            : action,
+        ),
+      )
       return
     }
     const leaving = framesLeavingFor(action)
@@ -1550,7 +1599,10 @@ export function App({
   }
 
   /** Shows `tabId` in the panel, re-reading its note so its text is current. */
-  async function activateTab(panelId: string, tabId: string) {
+  async function activateTab(panelId: string, asked: string) {
+    const move = moving.current
+    if (move) await move.done
+    const tabId = move ? tabIdAfter(move, asked) : asked
     if (tabId === SAMPLE_TAB_ID) {
       dispatch({ type: "activateTab", panelId, tabId })
       return

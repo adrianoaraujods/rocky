@@ -665,7 +665,16 @@ export function useVaultSidebar({
         // aborts the rename.
         const run = async () => {
           const to = await client.rename(from, name)
-          if (to !== from) moved(from, to)
+          if (to === from) return to
+          moved(from, to)
+          // The tabs know that a Typst folder note takes its folder's name; a
+          // Markdown one is that only when the folder has no other.
+          const note = asked.node.folderNote
+          if (note?.endsWith(".md"))
+            moved(
+              `${to}/${note.slice(note.lastIndexOf("/") + 1)}`,
+              `${to}/${to.slice(to.lastIndexOf("/") + 1)}.md`,
+            )
           return to
         }
         const rewrites = await client.renameRewrites(from, name)

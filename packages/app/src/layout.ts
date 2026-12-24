@@ -1,4 +1,5 @@
 import { mapRenamedPath, noteNameOf } from "./paths.ts"
+import { mergedText } from "./text-merge.ts"
 import {
   resizeZone,
   type Side,
@@ -51,6 +52,8 @@ export interface NoteContent {
   type: "note"
   /** The note, its text as last read or saved. */
   note: OpenedNote
+  /** Edits its editor left behind, and why they could not be saved, if so. */
+  unsaved?: { text: string; error?: string }
   /** Bumped when the text is not the tab's own, so its editor takes it. */
   revision?: number
 }
@@ -217,6 +220,8 @@ export type LayoutAction =
   | { type: "renamePath"; from: string; to: string }
   | { type: "updateNoteText"; path: string; text: string }
   | { type: "noteTextSaved"; path: string; text: string }
+  | { type: "noteTextLeft"; path: string; text: string; error?: string }
+  | { type: "noteRewritten"; path: string; text: string }
   | { type: "closePluginTabs"; pluginId: string }
   | { type: "closeAllTabs" }
   | { type: "splitPanel" }
@@ -282,6 +287,14 @@ export function pluginFileTabId(path: string, source = false): string {
 }
 
 const SOURCE_TAB_PREFIX = "source:"
+
+/** The id a tab has once `from` became `to`; its own when that is not its file. */
+export function renamedTabId(id: string, from: string, to: string): string {
+  const source = id.startsWith(SOURCE_TAB_PREFIX)
+  const path = source ? id.slice(SOURCE_TAB_PREFIX.length) : id
+  const renamed = mapRenamedPath(path, from, to)
+  return renamed ? pluginFileTabId(renamed.path, source) : id
+}
 
 /** The stable tab id of a built-in tool instance. */
 export function toolTabId(toolId: ToolId): string {
@@ -573,7 +586,7 @@ function holdsPermanentTool(state: LayoutState, tabId: string): boolean {
   )
 }
 
-/** Opens a file tab, focusing an existing one or adding it to the main zone. */
+/** Changes the tab of the note at `path`, if it has one. */
 function mapNote(
   state: LayoutState,
   path: string,
@@ -599,6 +612,7 @@ function withNoteText(content: NoteContent, text: string): NoteContent {
   return {
     ...content,
     note: { ...content.note, text },
+    unsaved: undefined,
     revision: (content.revision ?? 0) + 1,
   }
 }
@@ -619,6 +633,7 @@ export function tabView(tab: Tab): string {
   return tab.view ?? tab.id
 }
 
+/** Opens a file tab, focusing an existing one or adding it to the main zone. */
 function openMainTab(
   state: LayoutState,
   tab: Tab,
@@ -926,6 +941,29 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
       return mapNote(state, action.path, (content) => ({
         ...content,
         note: { ...content.note, text: action.text },
+        unsaved: undefined,
+      }))
+    }
+    case "noteTextLeft": {
+      const { text, error } = action
+      return mapNote(state, action.path, (content) => ({
+        ...content,
+        unsaved: { text, error },
+      }))
+    }
+    case "noteRewritten": {
+      // Rocky changed the note's links; an open editor was told itself.
+      return mapNote(state, action.path, (content) => ({
+        ...content,
+        note: { ...content.note, text: action.text },
+        unsaved: content.unsaved && {
+          ...content.unsaved,
+          text: mergedText(
+            content.note.text,
+            content.unsaved.text,
+            action.text,
+          ),
+        },
       }))
     }
     case "reloadPluginFile": {
