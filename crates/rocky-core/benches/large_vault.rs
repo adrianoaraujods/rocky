@@ -64,7 +64,7 @@ mod native {
             if note % 50 == 7 {
                 let _ = writeln!(text, "parents: [Note {}]", note / 2);
             }
-            text.push_str("---*/\n#import \"../../lib.typ\": helper\n");
+            text.push_str("---*/\n#import \"../../lib.typ\"\n#lib.helper[x]\n");
             if note % 2 == 0 {
                 let _ = writeln!(text, "#image(\"Note {note}.typ.png\")\n");
             }
@@ -162,6 +162,13 @@ mod native {
         });
         time("update those links", 1, || {
             block_on(vault.apply_link_rewrites(&moved)).unwrap()
+        });
+        let renamed = time("rename preview, a shared module", 1, || {
+            block_on(vault.rename_rewrites(&lib, "tools")).unwrap()
+        });
+        block_on(vault.rename(&lib, "tools")).unwrap();
+        time("update the links to it", 1, || {
+            block_on(vault.apply_link_rewrites(&renamed)).unwrap()
         });
     }
 }
