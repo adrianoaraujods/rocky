@@ -30,7 +30,10 @@ const test = base.extend<{ server: OwnServer }>({
     const vault = join(home, "Notes")
     mkdirSync(join(vault, ".rocky"), { recursive: true })
     // With settings, no profile is offered.
-    writeFileSync(join(vault, ".rocky/settings.json"), "{}")
+    writeFileSync(
+      join(vault, ".rocky/settings.json"),
+      JSON.stringify({ enabledPlugins: ["markdown"] }),
+    )
     const port = sharedPort + 100
     const url = `http://localhost:${port}`
     let running: ChildProcess | undefined
