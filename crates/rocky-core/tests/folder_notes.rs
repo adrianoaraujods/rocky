@@ -191,6 +191,21 @@ async_test! {
         );
     }
 
+    async fn a_child_with_a_blocked_name_leaves_its_plain_parent_where_it_is() {
+        let files = storage(&[
+            (".rocky/settings.json", r#"{ "noteNameCollisions": "block" }"#),
+            ("Ideas.typ", "= Ideas"),
+            ("Garden.typ", ""),
+        ]);
+        let mut vault = Vault::open(files.clone()).await.unwrap();
+
+        let refused = vault.create_child_note(&path("Ideas.typ"), "Garden").await;
+
+        assert!(matches!(refused, Err(Error::DuplicateName { .. })));
+        let reopened = Vault::open(files).await.unwrap();
+        assert_eq!(outline(&reopened.tree()), ["Garden.typ", "Ideas.typ"]);
+    }
+
     async fn a_refused_child_leaves_its_plain_parent_where_it_is() {
         let files = storage(&[
             ("Ideas.typ", "= Ideas"),

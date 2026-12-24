@@ -34,6 +34,9 @@ pub struct ChildNote {
     /// Where the parent is now: it moves to `X/X.typ` when it was a plain
     /// note `X.typ`.
     pub parent: VaultPath,
+    /// The links its parent's move breaks: planned, not applied, as those of
+    /// [`Vault::move_rewrites`]. Empty when the parent stays.
+    pub rewrites: Vec<LinkRewrite>,
 }
 
 /// A link rewrite a rename or move would make (issue #67): the link in the
@@ -55,6 +58,10 @@ pub struct LinkRewrite {
     /// `#heading` fragment when the target had one.
     pub new_target: String,
 }
+
+/// A note's text with its `parents` updated, and the range of each of its
+/// links before and in it.
+type Rehomed = (String, Vec<(Range<usize>, Range<usize>)>);
 
 /// An open vault: its storage backend plus the vault index built from it.
 ///
@@ -548,23 +555,6 @@ impl<S: Storage> Vault<S> {
         }
     }
 
-    /// Records the file at `path`, which now holds `bytes`, in the index.
-    fn index_file(&mut self, path: &VaultPath, bytes: &[u8]) {
-        let note = self
-            .types
-            .is_note(path)
-            .then(|| NoteIndex::read(path, &text_of(bytes), &self.types));
-        self.index.insert_file(
-            path.clone(),
-            self.types.document_type(path).cloned(),
-            Content {
-                hash: Some(content_hash(bytes)),
-                version: None,
-            },
-            note,
-        );
-    }
-
     /// Records the folders `path` is in.
     fn index_folders_of(&mut self, path: &VaultPath) {
         let mut parent = path.parent();
@@ -730,7 +720,8 @@ impl<S: Storage> Vault<S> {
     /// be a folder or any note (ADR-0025). A plain note `X.typ` is turned
     /// into the folder note `X/X.typ` first, so the child is created in
     /// `X/`; a folder note's children go in its folder. Nothing moves when
-    /// the child can't be created.
+    /// the child can't be created. The parent's own `parents` follow its move;
+    /// the links to it and in it are for [`Vault::apply_link_rewrites`].
     pub async fn create_child_note(&mut self, parent: &VaultPath, name: &str) -> Result<ChildNote> {
         let folder = match self.index.kind(parent) {
             Some(NodeKind::Folder) => parent.clone(),
@@ -750,6 +741,7 @@ impl<S: Storage> Vault<S> {
         Ok(ChildNote {
             path,
             parent: parent.clone(),
+            rewrites: Vec::new(),
         })
     }
 
@@ -770,7 +762,18 @@ impl<S: Storage> Vault<S> {
         if path == moved {
             return Err(Error::AlreadyExists(path));
         }
-        let rehomed = self.rehomed(parent, &moved).await?;
+        self.check_unique(name, None)?;
+        let moves = [(parent.clone(), moved.clone())];
+        let mut after = self.planned_index(&moves);
+        // The child can have the name of a note that the parent links to.
+        after.index_file(&path, b"");
+        let rehomed = self.rehomed(parent, &moves, &after).await?;
+        // The `parents` of other notes go on naming the parent by its old path.
+        let mut rewrites = self
+            .rewrites_for(&moves, &after, |source, link, old| {
+                !matches!(link.syntax, LinkSyntax::Parent(_)) && (source == parent || old == parent)
+            })
+            .await?;
         match self.storage.stat(&folder).await? {
             None => {
                 self.storage.create_folder(&folder).await?;
@@ -779,38 +782,58 @@ impl<S: Storage> Vault<S> {
             Some(stat) if stat.kind == EntryKind::Folder && self.is_folder(&folder) => {}
             Some(_) => return Err(Error::AlreadyExists(folder)),
         }
-        self.move_entry(parent, &moved).await?;
-        if let Some(text) = rehomed {
-            self.write_note(&moved, &text).await?;
-        }
+        // First, so that nothing has moved when there is no room for it.
         let path = self.create_note(&folder, name).await?;
+        self.move_entry(parent, &moved).await?;
+        if let Some((text, ranges)) = rehomed {
+            if let Err(error) = self.write_note(&moved, &text).await {
+                self.move_entry(&moved, parent).await?;
+                return Err(error);
+            }
+            for rewrite in rewrites.iter_mut().filter(|rewrite| rewrite.note == moved) {
+                if let Some((_, now)) = ranges.iter().find(|(was, _)| *was == rewrite.range) {
+                    rewrite.range = now.clone();
+                }
+            }
+        }
         Ok(ChildNote {
             path,
             parent: moved,
+            rewrites,
         })
     }
 
-    /// The text of the note at `path` once it is at `moved`, when some of its
+    /// The text of the note at `path` after `moves`, when some of its
     /// `parents` have to be written another way to name the same places from
-    /// there. Fails when they cannot be.
-    async fn rehomed(&self, path: &VaultPath, moved: &VaultPath) -> Result<Option<String>> {
+    /// where it is then, and where each of its links was and is in it. Fails
+    /// when they cannot be.
+    async fn rehomed(
+        &self,
+        path: &VaultPath,
+        moves: &[(VaultPath, VaultPath)],
+        after: &Vault<()>,
+    ) -> Result<Option<Rehomed>> {
         let known = self.index.notes().get(path);
         if known.is_none_or(|note| note.parents.is_empty()) {
             return Ok(None);
         }
-        let moves = [(path.clone(), moved.clone())];
-        let after = self.planned_index(&moves);
         let stored = self.read_stored(path).await?;
         let note = self.note_index(path, &stored);
-        let mut rewrites = self.broken_links(path, &note, &moves, &after);
-        rewrites.retain(|rewrite| note.parents.iter().any(|link| link.range == rewrite.range));
+        let mut rewrites = self.broken_links(path, &note, moves, after, &|_, link, _| {
+            matches!(link.syntax, LinkSyntax::Parent(_))
+        });
         if rewrites.is_empty() {
             return Ok(None);
         }
         rewrites.sort_by_key(|rewrite| std::cmp::Reverse(rewrite.range.start));
         let rewrites: Vec<&LinkRewrite> = rewrites.iter().collect();
-        match after.rewritten(moved, &stored.text, &note, &rewrites) {
-            Some((text, _)) => Ok(Some(text)),
+        let moved = map_through_moves(moves, path);
+        match after.rewritten(&moved, &stored.text, &note, &rewrites) {
+            Some((text, now)) => {
+                let ranges = note.targets().zip(now.targets());
+                let ranges = ranges.map(|(was, now)| (was.range.clone(), now.range.clone()));
+                Ok(Some((text, ranges.collect())))
+            }
             None => Err(Error::InvalidProperties(format!(
                 "\"{path}\" moves into a folder of its own to have children, and its `parents` cannot be updated for that; write them without `./` and `../` in source view"
             ))),
@@ -995,7 +1018,7 @@ impl<S: Storage> Vault<S> {
     /// rename changes nothing or breaks no link.
     pub async fn rename_rewrites(&self, path: &VaultPath, name: &str) -> Result<Vec<LinkRewrite>> {
         let moves = self.rename_moves(path, name).await?;
-        self.rewrites_for(&moves).await
+        self.planned_rewrites(&moves).await
     }
 
     /// The link rewrites [`Vault::move_to`] would make (issue #67): planned,
@@ -1007,27 +1030,44 @@ impl<S: Storage> Vault<S> {
         folder: &VaultPath,
     ) -> Result<Vec<LinkRewrite>> {
         let moves = self.move_moves(path, folder).await?;
-        self.rewrites_for(&moves).await
+        self.planned_rewrites(&moves).await
+    }
+
+    /// Every link rewrite the operation with these moves would make.
+    async fn planned_rewrites(&self, moves: &[(VaultPath, VaultPath)]) -> Result<Vec<LinkRewrite>> {
+        if moves.is_empty() {
+            return Ok(Vec::new());
+        }
+        let after = self.planned_index(moves);
+        self.rewrites_for(moves, &after, |_, _, _| true).await
     }
 
     /// The link rewrites the operation with these moves would make: for
     /// every note's every link that resolves now, the change from its old
     /// target to the target that still points at the same note after the
     /// moves — only when the old target would no longer resolve. The
-    /// "after" index is a storage-less `Vault<()>` built from `self`'s
-    /// index with every key remapped through the moves (issue #67).
-    async fn rewrites_for(&self, moves: &[(VaultPath, VaultPath)]) -> Result<Vec<LinkRewrite>> {
-        if moves.is_empty() {
-            return Ok(Vec::new());
-        }
-        let after = self.planned_index(moves);
+    /// `after` index is a storage-less `Vault<()>` built from `self`'s
+    /// index with every key remapped through the moves (issue #67). `wanted`
+    /// tells which links count, by their note, themselves and what they
+    /// point at now.
+    async fn rewrites_for(
+        &self,
+        moves: &[(VaultPath, VaultPath)],
+        after: &Vault<()>,
+        wanted: impl Fn(&VaultPath, &Link, &VaultPath) -> bool,
+    ) -> Result<Vec<LinkRewrite>> {
         // The index says which notes to read: most have no link the moves
         // break.
         let broken: Vec<(&VaultPath, Vec<LinkRewrite>)> = self
             .index
             .notes()
             .iter()
-            .map(|(source, note)| (source, self.broken_links(source, note, moves, &after)))
+            .map(|(source, note)| {
+                (
+                    source,
+                    self.broken_links(source, note, moves, after, &wanted),
+                )
+            })
             .filter(|(_, broken)| !broken.is_empty())
             .collect();
         let mut rewrites = Vec::new();
@@ -1038,7 +1078,7 @@ impl<S: Storage> Vault<S> {
                 // applying its rewrites reports it.
                 match stored.map(|stored| self.note_index(source, &stored)) {
                     Ok(Cow::Owned(note)) => {
-                        rewrites.extend(self.broken_links(source, &note, moves, &after));
+                        rewrites.extend(self.broken_links(source, &note, moves, after, &wanted));
                     }
                     _ => rewrites.extend_from_slice(broken),
                 }
@@ -1056,14 +1096,15 @@ impl<S: Storage> Vault<S> {
         }
     }
 
-    /// The rewrites of the links and `parents` of `note`, at `source`, that
-    /// `moves` would break, given the index `after` them.
+    /// The rewrites of the `wanted` links and `parents` of `note`, at
+    /// `source`, that `moves` would break, given the index `after` them.
     fn broken_links(
         &self,
         source: &VaultPath,
         note: &NoteIndex,
         moves: &[(VaultPath, VaultPath)],
         after: &Vault<()>,
+        wanted: &dyn Fn(&VaultPath, &Link, &VaultPath) -> bool,
     ) -> Vec<LinkRewrite> {
         let mut rewrites = Vec::new();
         let source_after = map_through_moves(moves, source);
@@ -1071,6 +1112,9 @@ impl<S: Storage> Vault<S> {
             let Some(old) = self.follow(source, link) else {
                 continue;
             };
+            if !wanted(source, link, &old) {
+                continue;
+            }
             let mut old_after = map_through_moves(moves, &old);
             if matches!(link.syntax, LinkSyntax::Parent(_)) {
                 old_after = after.place(old_after);
@@ -1809,6 +1853,23 @@ impl<S: Storage> Vault<S> {
 /// "after" index [`Vault::rewrites_for`] builds to preview a rename's or
 /// move's effect on links (issue #67).
 impl<S> Vault<S> {
+    /// Records the file at `path`, which now holds `bytes`, in the index.
+    fn index_file(&mut self, path: &VaultPath, bytes: &[u8]) {
+        let note = self
+            .types
+            .is_note(path)
+            .then(|| NoteIndex::read(path, &text_of(bytes), &self.types));
+        self.index.insert_file(
+            path.clone(),
+            self.types.document_type(path).cloned(),
+            Content {
+                hash: Some(content_hash(bytes)),
+                version: None,
+            },
+            note,
+        );
+    }
+
     /// `text`, which says `note`, after `rewrites`, which are ordered from the
     /// last to the first, and what it says then. `None` when some link would
     /// not read as it should.

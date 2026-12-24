@@ -15,8 +15,8 @@ use axum::routing::{get, post};
 use axum::{Router, middleware};
 use base64::Engine as _;
 use rocky_core::{
-    ChildNote, FolderStorage, Heading, NoteSummary, PluginFolder, ResolvedLink, SearchResult,
-    Settings, Snippet, TrashEntry, TreeNode, Vault, VaultPath,
+    FolderStorage, Heading, NoteSummary, PluginFolder, ResolvedLink, SearchResult, Settings,
+    Snippet, TrashEntry, TreeNode, Vault, VaultPath,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -107,6 +107,10 @@ pub async fn not_found() -> ApiError {
     ApiError::new(StatusCode::NOT_FOUND, "Unknown", "No such API")
 }
 
+/// The largest body a call may have. Files travel in it whole, spreadsheets
+/// as base64, which adds a third; axum's own limit is 2 MB.
+const MAX_BODY: usize = 64 * 1024 * 1024;
+
 pub fn router(state: State) -> Router {
     Router::new()
         .route("/vault/openVault", post(open_vault))
@@ -115,11 +119,7 @@ pub fn router(state: State) -> Router {
         .route("/vault/readNote", post(read_note))
         .route("/vault/writeNote", post(write_note))
         .route("/vault/writeFile", post(write_file))
-        .route(
-            "/vault/writeFileBytes",
-            // A spreadsheet can outgrow the default 2 MB body (base64 adds a third).
-            post(write_file_bytes).layer(DefaultBodyLimit::max(64 * 1024 * 1024)),
-        )
+        .route("/vault/writeFileBytes", post(write_file_bytes))
         .route("/vault/createFile", post(create_file))
         .route("/vault/createNote", post(create_note))
         .route("/vault/createFolder", post(create_folder))
@@ -157,6 +157,7 @@ pub fn router(state: State) -> Router {
         .route("/vault/readProperties", post(read_properties))
         .route("/vault/writeProperties", post(write_properties))
         .route("/vault/recentVaults", post(recent_vaults))
+        .layer(DefaultBodyLimit::max(MAX_BODY))
         .route_layer(middleware::from_fn(require_sign_in))
         .with_state(state)
 }
@@ -536,6 +537,24 @@ impl TryFrom<RewriteDto> for rocky_core::LinkRewrite {
     }
 }
 
+/// A [`rocky_core::ChildNote`] over the wire.
+#[derive(Serialize)]
+struct ChildNoteDto {
+    path: String,
+    parent: String,
+    rewrites: Vec<RewriteDto>,
+}
+
+impl From<rocky_core::ChildNote> for ChildNoteDto {
+    fn from(child: rocky_core::ChildNote) -> Self {
+        Self {
+            path: child.path.to_string(),
+            parent: child.parent.to_string(),
+            rewrites: child.rewrites.iter().map(RewriteDto::from).collect(),
+        }
+    }
+}
+
 /// The link rewrites renaming the note at `path` to `name` would make
 /// (issue #67): planned, not applied — see `apply_link_rewrites`.
 #[derive(Deserialize)]
@@ -679,13 +698,12 @@ struct CreateChildNote {
 async fn create_child_note(
     Extract(state): Extract<State>,
     Json(args): Json<CreateChildNote>,
-) -> Result<ChildNote> {
+) -> Result<ChildNoteDto> {
     let mut vault = state.vault.lock().await;
-    Ok(Json(
-        vault
-            .create_child_note(&VaultPath::new(&args.parent)?, &args.name)
-            .await?,
-    ))
+    let child = vault
+        .create_child_note(&VaultPath::new(&args.parent)?, &args.name)
+        .await?;
+    Ok(Json(child.into()))
 }
 
 async fn read_settings(Extract(state): Extract<State>) -> Result<Settings> {
