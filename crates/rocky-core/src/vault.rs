@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use futures_util::future::join_all;
 
-use crate::dependencies::{path_like, resolve_dependency};
+use crate::dependencies::{module_name_to_keep, path_like, resolve_dependency};
 use crate::headings::{Heading, match_heading};
 use crate::ignore::IgnoreRules;
 use crate::index::{Content, Index, NoteIndex};
@@ -831,7 +831,7 @@ impl<S: Storage> Vault<S> {
         rewrites.sort_by_key(|rewrite| std::cmp::Reverse(rewrite.range.start));
         let rewrites: Vec<&LinkRewrite> = rewrites.iter().collect();
         let moved = map_through_moves(moves, path);
-        match after.rewritten(&moved, &stored.text, &note, &rewrites) {
+        match after.rewritten(&moved, &stored.text, &note, &rewrites, &Importers::new()) {
             Some((text, now)) => {
                 let ranges = note.targets().zip(now.targets());
                 let ranges = ranges.map(|(was, now)| (was.range.clone(), now.range.clone()));
@@ -1250,12 +1250,13 @@ impl<S: Storage> Vault<S> {
             by_note.entry(&rewrite.note).or_default().push(rewrite);
         }
         let by_note: Vec<_> = by_note.into_iter().collect();
+        let importers = self.importers();
         let (mut links, mut notes, mut cause) = (0, Vec::new(), None);
         for by_note in by_note.chunks(READS) {
             let done = join_all(
                 by_note
                     .iter()
-                    .map(|(note, rewrites)| self.rewrite_note(note, rewrites)),
+                    .map(|(note, rewrites)| self.rewrite_note(note, rewrites, &importers)),
             )
             .await;
             for ((path, rewrites), done) in by_note.iter().zip(done) {
@@ -1304,6 +1305,7 @@ impl<S: Storage> Vault<S> {
         &self,
         path: &VaultPath,
         rewrites: &[&LinkRewrite],
+        importers: &Importers,
     ) -> Result<(usize, Option<(u64, NoteIndex)>)> {
         let stored = self.read_stored(path).await?;
         let mut note = self.note_index(path, &stored);
@@ -1328,7 +1330,7 @@ impl<S: Storage> Vault<S> {
         // All at once, or, when that does not read back, those that do.
         let mut tries = vec![current.as_slice()];
         while let Some(rewrites) = tries.pop() {
-            let Some(rewritten) = self.rewritten(path, &text, &note, rewrites) else {
+            let Some(rewritten) = self.rewritten(path, &text, &note, rewrites, importers) else {
                 if rewrites.len() > 1 {
                     tries.extend(rewrites.chunks(1).rev());
                 }
@@ -1921,7 +1923,9 @@ impl<S> Vault<S> {
         text: &str,
         note: &NoteIndex,
         rewrites: &[&LinkRewrite],
+        importers: &Importers,
     ) -> Option<(String, NoteIndex)> {
+        let written = text;
         let mut text = text.to_owned();
         for rewrite in rewrites {
             let link = note.targets().find(|link| link.range == rewrite.range)?;
@@ -1943,6 +1947,17 @@ impl<S> Vault<S> {
                     quote.escape_value(target)
                 }
             };
+            if link.syntax == LinkSyntax::TypstPath
+                && let Some(name) = module_name_to_keep(
+                    written,
+                    &rewrite.range,
+                    (&rewrite.old_target, &rewrite.new_target),
+                    |name| self.shares_name(path, name, importers),
+                )
+            {
+                // After the closing quote.
+                text.insert_str(rewrite.range.end + 1, &format!(" as {name}"));
+            }
             text.replace_range(rewrite.range.clone(), &new);
         }
         let after = NoteIndex::read(path, &text, &self.types);
@@ -1961,6 +1976,41 @@ impl<S> Vault<S> {
                         == *rewrite.map_or(&before.target, |rewrite| &rewrite.new_target)
             });
         as_expected.then_some((text, after))
+    }
+
+    /// The notes that import, include or embed each file, by the file's name:
+    /// a move leaves some of their paths behind until they are rewritten.
+    fn importers(&self) -> Importers {
+        let mut importers = Importers::new();
+        for (note, index) in self.index.notes() {
+            for file in &index.dependencies {
+                let notes = importers.entry(file.name().to_owned()).or_default();
+                notes.push(note.clone());
+            }
+        }
+        importers
+    }
+
+    /// Whether a note that imports the one at `path`, or imports one that
+    /// does, has `name` in its text: what a note imports is also its own to
+    /// give to others.
+    fn shares_name(&self, path: &VaultPath, name: &str, importers: &Importers) -> bool {
+        let mut seen = BTreeSet::from([path]);
+        let mut queue = vec![path];
+        while let Some(file) = queue.pop() {
+            for note in importers.get(file.name()).into_iter().flatten() {
+                if !seen.insert(note) {
+                    continue;
+                }
+                let text = self.index.notes().get(note).map(|note| &note.text);
+                // One whose text the index has no room for may well have it.
+                if text.is_some_and(|text| text.as_ref().is_none_or(|text| text.contains(name))) {
+                    return true;
+                }
+                queue.push(note);
+            }
+        }
+        false
     }
 
     /// The folder note of `folder` (`X/X.typ` for folder `X`), when it has
@@ -2401,6 +2451,9 @@ impl<S> Vault<S> {
             .map(|candidate| (*candidate).to_owned())
     }
 }
+
+/// See [`Vault::importers`].
+type Importers = HashMap<String, Vec<VaultPath>>;
 
 /// What a link that matches `candidates` resolves to.
 fn resolution(mut candidates: Vec<VaultPath>) -> Resolution {
