@@ -338,6 +338,27 @@ type Opening = {
   text?: string
 }
 
+/** The file at `path` holds `text` now: those of `openings` for it take it. */
+function updateOpenings(
+  openings: ReadonlySet<Opening>,
+  path: string,
+  text: string,
+) {
+  for (const opening of openings) if (opening.path === path) opening.text = text
+}
+
+/** Has `openings` follow a move to where `now` says, with the `texts` it gave. */
+function moveOpenings(
+  openings: ReadonlySet<Opening>,
+  now: (path: string) => string,
+  texts: ReadonlyMap<string, string>,
+) {
+  for (const opening of openings) {
+    opening.path = now(opening.path)
+    opening.text = texts.get(opening.path) ?? opening.text
+  }
+}
+
 /** The id the tab `tabId` has once `move` is done. */
 function tabIdAfter({ renames }: VaultMove, tabId: string): string {
   return renames.reduce((id, { from, to }) => renamedTabId(id, from, to), tabId)
@@ -1082,8 +1103,7 @@ export function App({
     (path: string, text: string) => {
       for (const { current } of saveSlots.values())
         if (current?.path() === path) current.takeRewrite(text, "edits")
-      for (const opening of openings.current)
-        if (opening.path === path) opening.text = text
+      updateOpenings(openings.current, path, text)
     },
     [saveSlots],
   )
@@ -1154,8 +1174,7 @@ export function App({
     async (path: string) => {
       const text = await client?.readNote(path)
       if (text === undefined) return
-      for (const opening of openings.current)
-        if (opening.path === path) opening.text = text
+      updateOpenings(openings.current, path, text)
       dispatch({ type: "updateNoteText", path, text })
     },
     [client, dispatch],
@@ -1403,10 +1422,7 @@ export function App({
       if (text !== undefined && "takeRewrite" in tab)
         tab.takeRewrite(text, "links")
     }
-    for (const opening of openings.current) {
-      opening.path = now(opening.path)
-      opening.text = texts.get(opening.path) ?? opening.text
-    }
+    moveOpenings(openings.current, now, texts)
     // What opens a tab anew reads its file: the edits go there before that.
     for (const tab of held) tab.release()
     // At once: nothing may be typed or closed between the old tabs and the new.
@@ -1452,11 +1468,11 @@ export function App({
    * move.
    */
   async function flushLeaving(editor: OpenEditor) {
-    const deadline = Date.now() + LEAVE_TIMEOUT_MS
+    const limit = new AbortController()
     const saved = async () => {
       do await editor.flush()
       while (
-        Date.now() < deadline &&
+        !limit.signal.aborted &&
         !moving.current &&
         editor.unsaved() &&
         editor.saveError() === undefined
@@ -1464,7 +1480,12 @@ export function App({
     }
     await Promise.race([
       saved(),
-      new Promise((resolve) => setTimeout(resolve, LEAVE_TIMEOUT_MS)),
+      new Promise<void>((resolve) => {
+        setTimeout(() => {
+          limit.abort()
+          resolve()
+        }, LEAVE_TIMEOUT_MS)
+      }),
     ])
   }
 
@@ -1630,14 +1651,14 @@ export function App({
   }
 
   /**
-   * Runs `open`, which opens the file at `path` in the tab `tabId(path)`, with
+   * Runs `show`, which opens the file at `path` in the tab `tabId(path)`, with
    * that file followed as it is moved or saved meanwhile. The edits another tab
    * has yet to save in it are saved first.
    */
   async function whileOpening<T>(
     file: Opening,
     tabId: (path: string) => string,
-    open: (opening: Opening) => T | Promise<T>,
+    show: (opening: Opening) => T | Promise<T>,
   ): Promise<T> {
     const move = moving.current
     if (move) await move.done
@@ -1658,7 +1679,7 @@ export function App({
           editor.unsaved(),
       )
       if (others.length > 0) await Promise.all(others.map(flushLeaving))
-      return await open(opening)
+      return await show(opening)
     } finally {
       openings.current.delete(opening)
     }
@@ -1666,7 +1687,8 @@ export function App({
 
   /** The text of the note `opening`, wherever it is by the time it is read. */
   async function readOpening(opening: Opening) {
-    while (client && opening.text === undefined) {
+    if (!client) return
+    while (opening.text === undefined) {
       const { path } = opening
       try {
         const text = await client.readNote(path)
@@ -1679,6 +1701,11 @@ export function App({
     }
   }
 
+  /** Whether the tab `tabId` is on screen with edits not in its file yet. */
+  function editing(tabId: string): boolean {
+    return editorsOf([tabId]).some((editor) => editor.unsaved())
+  }
+
   /**
    * Shows a note in its tab, or in a new one, with the newest text there is;
    * `ready` runs once that is known. Undefined when an edit that cannot be
@@ -1688,13 +1715,11 @@ export function App({
     { path: asked, name, text }: NoteToOpen,
     { beside = false, ready = nothing } = {},
   ): Promise<OpenedNote | undefined> {
-    // An editor with edits of its own has the newest text already.
-    const editing = (path: string) =>
-      editorsOf([path]).some((editor) => editor.unsaved())
     return whileOpening(
       { path: asked, text },
       (path) => path,
       async (opening) => {
+        // An editor with edits of its own has the newest text already.
         if (!editing(opening.path)) await readOpening(opening)
         ready()
         const note = (): OpenedNote => ({

@@ -740,40 +740,41 @@ describe("a tab that moves or closes with its edits not saved", () => {
   )
 })
 
+const nothing = () => {}
+const textOf = (view: EditorView) => view.state.doc.toString()
+
+async function editorIn(selector: "note" | "source"): Promise<EditorView> {
+  return waitFor(() => {
+    const dom = [...document.querySelectorAll<HTMLElement>(".cm-editor")].find(
+      (each) =>
+        (each.closest("[data-code-editor]") !== null) ===
+        (selector === "source"),
+    )
+    const view = dom && EditorView.findFromDOM(dom)
+    if (!view) throw new Error(`no ${selector} editor`)
+    return view
+  })
+}
+
+const sourceEditor = () => editorIn("source")
+const noteEditor = () => editorIn("note")
+
+/** Opens Plan and, in a panel beside it, its source. */
+async function openBoth(user: User) {
+  await openFromTree(user, "Plan")
+  await editorWith("text")
+  await command(user, /as source/)
+  await sourceEditor()
+  dragTab(screen.getByRole("tab", { name: "Plan.typ" }), {
+    panel: screen.getByRole("region", { name: "Panel 1" }),
+    at: "right",
+  })
+  await screen.findByRole("region", { name: "Panel 2" })
+  const note = await noteEditor()
+  return { note, source: await sourceEditor() }
+}
+
 describe("a file opened again right after typing", () => {
-  /** Opens Plan and, in a panel beside it, its source. */
-  async function openBoth(user: User) {
-    await openFromTree(user, "Plan")
-    await editorWith("text")
-    await command(user, /as source/)
-    await sourceEditor()
-    dragTab(screen.getByRole("tab", { name: "Plan.typ" }), {
-      panel: screen.getByRole("region", { name: "Panel 1" }),
-      at: "right",
-    })
-    await screen.findByRole("region", { name: "Panel 2" })
-    const note = await noteEditor()
-    return { note, source: await sourceEditor() }
-  }
-
-  async function editorIn(selector: string): Promise<EditorView> {
-    return waitFor(() => {
-      const dom = [
-        ...document.querySelectorAll<HTMLElement>(".cm-editor"),
-      ].find(
-        (each) =>
-          (each.closest("[data-code-editor]") !== null) ===
-          (selector === "source"),
-      )
-      const view = dom && EditorView.findFromDOM(dom)
-      if (!view) throw new Error(`no ${selector} editor`)
-      return view
-    })
-  }
-  const sourceEditor = () => editorIn("source")
-  const noteEditor = () => editorIn("note")
-  const textOf = (view: EditorView) => view.state.doc.toString()
-
   it.each(["Plan.typ", "Plan.md", "plan.txt"])(
     "%s keeps what was typed, in its tab and on disk",
     async (path) => {
@@ -883,7 +884,7 @@ describe("a file opened again right after typing", () => {
       await openFromTree(user, "Other")
       await openFromTree(user, "Plan")
       const view = await editorWith("text")
-      let land: () => void = () => {}
+      let land = nothing
       const slow = () =>
         new Promise<void>((resolve) => {
           land = resolve
@@ -907,7 +908,7 @@ describe("a file opened again right after typing", () => {
     const user = await start(vault)
     await openFromTree(user, "Other")
     const other = await editorWith("other")
-    let land: () => void = () => {}
+    let land = nothing
     vault.before.writeFile = () =>
       new Promise<void>((resolve) => {
         land = resolve
@@ -925,7 +926,7 @@ describe("a file opened again right after typing", () => {
     const vault = memoryVault({ "Plan.typ": "one\ntext\nthree\n" })
     const user = await start(vault)
     const { note, source } = await openBoth(user)
-    let land: () => void = () => {}
+    let land = nothing
     vault.before.writeNote = () =>
       new Promise<void>((resolve) => {
         land = resolve
@@ -962,7 +963,7 @@ describe("a file opened again right after typing", () => {
     const other = await editorWith("other")
     // The note opens only once the tab it covers has nothing left to save:
     // here, after its second save, and the source's comes before that one.
-    let land: () => void = () => {}
+    let land = nothing
     vault.before.writeFile = () =>
       new Promise<void>((resolve) => {
         land = resolve
@@ -984,7 +985,7 @@ describe("a file opened again right after typing", () => {
     async (path) => {
       const vault = memoryVault({ [`Work/${path}`]: "text\n" })
       const user = await start(vault)
-      let release: () => void = () => {}
+      let release = nothing
       vault.before.rename = () =>
         new Promise<void>((resolve) => {
           release = resolve
