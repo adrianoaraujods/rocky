@@ -2,7 +2,7 @@
  * The spreadsheet plugin's page, as the files a frame loads (ADR-0029): the
  * built script and stylesheet (`pnpm build` in this package) and the page
  * that names them. The app loads them on demand, when a spreadsheet is
- * opened, because the script is large.
+ * opened, because the script is large, and sends the page its script.
  */
 
 const PAGE = `<!doctype html>

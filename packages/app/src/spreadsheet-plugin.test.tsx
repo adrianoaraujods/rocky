@@ -225,8 +225,12 @@ describe("spreadsheets in the app", () => {
     await user.keyboard("{Enter}")
 
     await waitFor(() => expect(created).toHaveLength(1))
-    // Empty: the page writes a valid workbook into it when it opens.
-    expect(created[0]).toEqual({ folder: "", name: "Untitled.xlsx", text: "" })
+    // A whole workbook (a zip archive), whether its page opens or not.
+    expect(created[0]).toEqual({
+      folder: "",
+      name: "Untitled.xlsx",
+      text: expect.stringMatching(/^PK/),
+    })
     expect(await screen.findByTitle(/Spreadsheet/)).toBeTruthy()
     expect(
       await screen.findByRole("tab", { name: "Untitled.xlsx" }),
