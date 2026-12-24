@@ -1477,10 +1477,10 @@ export function App({
   }
 
   /**
-   * Runs `run`, which moves what is at `path` or updates the links to it, with
-   * the saves of the open tabs that affects held back: one made meanwhile would go to the
-   * old path, or put the old links back. The tabs then follow their files and
-   * take the new links, with their unsaved edits kept.
+   * Runs `run`, which moves what is at `path` or updates the links to it. The
+   * saves of the open tabs that this affects are held back: one made meanwhile
+   * would go to the old path, or put the old links back. The tabs then follow
+   * their files and take the new links, with their unsaved edits kept.
    */
   async function whileMoving<T>(
     path: string,
