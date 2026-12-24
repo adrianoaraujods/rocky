@@ -149,7 +149,7 @@ _Avoid_: Category, label
 Where a link points: any link destination without a URL scheme (ADR-0030). Four forms: a note name, found anywhere in the vault, with or without its extension (`Ideas`, `My Note`), where a name wins over an alias and case only tells two names apart; a shortest unique path when the name alone is ambiguous (`Work/Ideas`); a vault-root path with a leading slash (`/Work/Ideas.typ`); or a path relative to the linking note, starting with `./` or `../` (`../Work/Ideas.typ`). A heading may follow after `#`. In Typst notes it matches a heading's label first (`#intro`), then its text (`#Introduction`); in Markdown notes a `{#id}` first, then the text, then the text without case and punctuation, as in Obsidian, then the GitHub slug. Which form new links get is a workspace setting, defaulting to the shortest form, as in Obsidian.
 
 **Note link**:
-A link to a note. In a Typst note it is a real Typst link, `#link("Ideas")`, so it survives export and plain Typst compiles. In a Markdown note it is a Markdown link (`[text](Ideas.md)`), a wikilink (`[[Ideas]]`) or the path in a tag of HTML (`<a href="Ideas.md">`). A link whose target matches more than one note is shown as ambiguous, never resolved silently.
+A link to a note. In a Typst note it is a real Typst link, `#link("Ideas")`, so it survives export and plain Typst compiles. In a Markdown note it is a Markdown link (`[text](Ideas.md)`) or a wikilink (`[[Ideas]]`). A link whose target matches more than one note is shown as ambiguous, never resolved silently.
 _Avoid_: `rocky:` link (the scheme was dropped)
 
 **Wikilink**:
