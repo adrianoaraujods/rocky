@@ -203,8 +203,8 @@ export type KeptSheet = {
 /** What a file has for the whole workbook that the editor does not show. */
 export type KeptBook = {
   styles: ExcelStyle[]
-  /** The styles of conditional formats, which name them by place. */
-  conditionStyles?: object[]
+  /** The `<dxf>` styles of conditional formats, which name them by place. */
+  conditionStyles?: string[]
   /** The font of cells without a style. */
   font?: ExcelStyle["font"]
   /** The theme's file: its colours and fonts. */

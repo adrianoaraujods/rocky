@@ -7,6 +7,7 @@
  */
 import ExcelJS from "exceljs"
 
+import { fixExcelJS } from "./exceljs-fixes.ts"
 import {
   attributeOf,
   decodeXml,
@@ -15,6 +16,7 @@ import {
   endOfCells,
   takeKept,
 } from "./kept.ts"
+import { readPackage } from "./package.ts"
 import type { KeptBook, KeptSheet, Name, TextRun } from "./workbook.ts"
 
 /** A `<hyperlink>` of a sheet. */
@@ -36,7 +38,8 @@ export type LoadedWorkbook = {
   names: Name[]
   /** The font of a cell without a style. */
   font?: KeptBook["font"]
-  conditionStyles: object[]
+  /** The styles of conditional formats, as `<dxf>` elements. */
+  conditionStyles: string[]
   theme?: string
   /** Whether dates are numbers of days since 1904-01-01. They are left as numbers. */
   date1904: boolean
@@ -78,14 +81,14 @@ type SheetModel = {
 
 type StylesModel = {
   fonts: unknown[]
-  dxfs?: ({ numFmt?: unknown } & Record<string, unknown>)[]
 }
 
 type Styles = {
   model: StylesModel
   map: { font: { toXml(font: unknown): string } }
-  addDxfStyle(style: object): void
   addStyleModel(style: object): number
+  /** The number of a format, which is a new one unless it has one. */
+  [ADD_FORMAT](code: string): number
 }
 
 type BookModel = {
@@ -95,7 +98,6 @@ type BookModel = {
     string,
     { comments: { ref: string; note?: { texts?: TextRun[] } }[] } | undefined
   >
-  vmlDrawings: Record<string, unknown>
   themes?: Record<string, string>
   styles?: Styles
 }
@@ -104,6 +106,7 @@ type Zip = { append(data: string, options: { name: string }): void }
 
 type Step = (zip: Zip, model: BookModel) => Promise<void>
 
+const ADD_FORMAT = "_addNumFmtStr"
 const PROCESS_SHEET = "_processWorksheetEntry"
 const PROCESS_COMMENTS = "_processCommentEntry"
 
@@ -145,8 +148,6 @@ async function* streamOf(text: string): AsyncGenerator<string> {
 
 const COMMENTS =
   "http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments"
-const VML_DRAWING =
-  "http://schemas.openxmlformats.org/officeDocument/2006/relationships/vmlDrawing"
 const HYPERLINK =
   "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink"
 
@@ -195,9 +196,7 @@ function takeNotes(model: BookModel, sheetNo: string): SheetParts["notes"] {
   const target = rels.find(({ Type }) => Type === COMMENTS)?.Target ?? ""
   const comments = model.comments[target]?.comments
   if (!comments) return []
-  model.worksheetRels[sheetNo] = rels.filter(
-    ({ Type }) => Type !== COMMENTS && Type !== VML_DRAWING,
-  )
+  model.worksheetRels[sheetNo] = rels.filter(({ Type }) => Type !== COMMENTS)
   return comments.map(({ ref, note }) => ({ ref, texts: note?.texts ?? [] }))
 }
 
@@ -237,13 +236,14 @@ function namesIn(xml: string, sheets: readonly string[]): Name[] {
 }
 
 export async function loadWorkbook(bytes: Uint8Array): Promise<LoadedWorkbook> {
+  fixExcelJS()
+  const source = await readPackage(bytes)
   const workbook = new ExcelJS.Workbook()
   const links = new Map<number, SheetLink[]>()
   const parts = new Map<number, SheetParts>()
   const kept = new Map<string, ReturnType<typeof takeKept>>()
   let bookXml = ""
   let font: KeptBook["font"]
-  let conditionStyles: object[] = []
   let theme: string | undefined
   const steps = stepsOf(workbook)
   const parseWorkbook = steps.parseWorkbook.bind(steps)
@@ -254,8 +254,8 @@ export async function loadWorkbook(bytes: Uint8Array): Promise<LoadedWorkbook> {
     )
   }
   const processWorksheet = steps[PROCESS_SHEET].bind(steps)
-  steps[PROCESS_SHEET] = async (stream, model, sheetNo, ...rest) => {
-    const taken = takeKept(await textOf(stream))
+  steps[PROCESS_SHEET] = async (_stream, model, sheetNo, ...rest) => {
+    const taken = takeKept(source.sheets.get(sheetNo) ?? "")
     await processWorksheet(streamOf(taken.rest), model, sheetNo, ...rest)
     kept.set(sheetNo, { ...taken, rest: "" })
   }
@@ -279,18 +279,6 @@ export async function loadWorkbook(bytes: Uint8Array): Promise<LoadedWorkbook> {
     }))
     const styles = model.styles?.model
     font = styles?.fonts?.[0] as KeptBook["font"]
-    conditionStyles = (styles?.dxfs ?? []).map(({ numFmt, ...style }) => ({
-      ...style,
-      // It has the number the format had in the file too.
-      ...(numFmt
-        ? {
-            numFmt:
-              typeof numFmt === "object"
-                ? (numFmt as { formatCode?: string }).formatCode
-                : numFmt,
-          }
-        : {}),
-    }))
     theme = model.themes?.theme1
     reconcile(model, options)
     // A sheet has its id only now.
@@ -301,7 +289,7 @@ export async function loadWorkbook(bytes: Uint8Array): Promise<LoadedWorkbook> {
       if (ofKept) parts.set(sheet.id, { ...ofKept, notes })
     }
   }
-  await workbook.xlsx.load(bytes as unknown as ArrayBuffer)
+  await workbook.xlsx.load(source.bytes as unknown as ArrayBuffer)
   return {
     workbook,
     links,
@@ -311,12 +299,9 @@ export async function loadWorkbook(bytes: Uint8Array): Promise<LoadedWorkbook> {
       workbook.worksheets.map((sheet) => sheet.name),
     ),
     ...(font ? { font } : {}),
-    conditionStyles,
+    conditionStyles: source.conditionStyles,
     ...(theme ? { theme } : {}),
-    // ExcelJS knows `1`, but not the `true` LibreOffice writes.
-    date1904: /<(?:\w+:)?workbookPr\s[^>]*\bdate1904=["'](?:1|true)["']/.test(
-      bookXml,
-    ),
+    date1904: source.date1904,
   }
 }
 
@@ -362,8 +347,19 @@ export type SheetAdditions = Pick<KeptSheet, "print" | "hidesOtherRows"> & {
 
 /** What a file gets that ExcelJS does not write, by the ids of its sheets. */
 export type WrittenParts = Pick<LoadedWorkbook, "links" | "names" | "font"> & {
-  conditionStyles?: readonly object[]
+  conditionStyles?: readonly string[]
   sheets: ReadonlyMap<number, SheetAdditions>
+}
+
+/** A `<dxf>` whose number format, if any, has the number it has in `styles`. */
+function withFormatId(dxf: string, styles: Styles): string {
+  return dxf.replace(/<numFmt\s[^>]*>/, (format) => {
+    const code = attributeOf(format, "formatCode") ?? "General"
+    return format.replace(
+      /\snumFmtId="[^"]*"/,
+      () => ` numFmtId="${styles[ADD_FORMAT](code)}"`,
+    )
+  })
 }
 
 /** The file of `workbook`, whose cells hold no links, with `parts`. */
@@ -371,9 +367,10 @@ export async function workbookBytes(
   workbook: ExcelJS.Workbook,
   { links, names, font, conditionStyles = [], sheets }: WrittenParts,
 ): Promise<Uint8Array> {
+  fixExcelJS()
   const steps = stepsOf(workbook)
   const rewrite = (
-    step: "addWorkbook" | "addWorksheets",
+    step: "addWorkbook" | "addWorksheets" | "addStyles",
     write: (xml: string, file: string) => string,
   ) => {
     const add = steps[step].bind(steps)
@@ -427,7 +424,11 @@ export async function workbookBytes(
     }
     return addWorksheets(zip, model)
   }
-  const addStyles = steps.addStyles.bind(steps)
+  let dxfs = ""
+  rewrite("addStyles", (xml) =>
+    xml.replace(/<dxfs[^>]*(\/>|>[^]*?<\/dxfs>)/, (none) => dxfs || none),
+  )
+  const addStyles = steps.addStyles
   steps.addStyles = (zip, model) => {
     const { styles } = model
     if (styles) {
@@ -436,7 +437,10 @@ export async function workbookBytes(
         styles.addStyleModel({})
         styles.model.fonts[0] = styles.map.font.toXml(font)
       }
-      for (const style of conditionStyles) styles.addDxfStyle({ ...style })
+      if (conditionStyles.length > 0)
+        dxfs = `<dxfs count="${conditionStyles.length}">${conditionStyles
+          .map((style) => withFormatId(style, styles))
+          .join("")}</dxfs>`
     }
     return addStyles(zip, model)
   }

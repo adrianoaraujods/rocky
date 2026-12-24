@@ -14,7 +14,7 @@ import type {
   LocaleType,
 } from "@univerjs/presets"
 
-import { EXCEL_FONT } from "./excel-style.ts"
+import { EXCEL_FONT, isPlainColor } from "./excel-style.ts"
 import {
   MAX_COLUMNS,
   MAX_ROWS,
@@ -302,7 +302,8 @@ export function toUniver(workbook: Workbook, name: string): IWorkbookData {
           }
         : {}),
     }
-    const defaultFont = kept && workbook.kept?.font
+    // Without one, Univer gives what is typed a colour of its own.
+    const defaultFont = kept && (workbook.kept?.font ?? EXCEL_FONT)
     sheets[id] = {
       id,
       name: sheet.name,
@@ -494,7 +495,7 @@ function styleFromUniver(
   if (data.ul?.s === 1) result.underline = true
   if (data.st?.s === 1) result.strike = true
   const color = colorOf(data.cl?.rgb)
-  if (color && color !== "#000000") result.color = color
+  if (color && !isPlainColor(color)) result.color = color
   if (data.ff && data.ff !== font.name) result.font = data.ff
   if (data.fs && data.fs !== font.size) result.size = data.fs
   const fill = colorOf(data.bg?.rgb)

@@ -58,7 +58,7 @@ export function attributeOf(xml: string, name: string): string | undefined {
   return value ? decodeXml(value[1] ?? value[2] ?? "") : undefined
 }
 
-const elementPattern = (name: string) =>
+export const elementPattern = (name: string) =>
   new RegExp(`<${name}(?:\\s[^>]*)?(?:/>|(?<!/)>[^]*?</${name}>)`, "g")
 
 /** All `<name …>` elements in `xml`, whole. */
@@ -70,7 +70,7 @@ export function elementsIn(xml: string, name: string): string[] {
  * An element without what only newer programs read, which names things a
  * written file no longer declares; nothing if it cannot do without.
  */
-function plain(xml: string): string | undefined {
+export function plain(xml: string): string | undefined {
   const text = xml
     .replace(
       /<mc:AlternateContent>[^]*?(?:<mc:Fallback>([^]*?)<\/mc:Fallback>\s*)?<\/mc:AlternateContent>/g,
