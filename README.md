@@ -22,7 +22,7 @@ code yet. Earlier plans (a Markdown web app, then a Rust/GPUI desktop app) are k
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). Contributions accept the
-[Developer Certificate of Origin](CONTRIBUTING.md#developer-certificate-of-origin);
+[Developer Certificate of Origin](CONTRIBUTING.md#signing-off-work-dco): contributors
 sign off each commit with `git commit -s`.
 
 ## License

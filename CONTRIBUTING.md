@@ -34,9 +34,11 @@ made, carry an ADR.
 ## Signing off work: DCO
 
 Rocky uses the **Developer Certificate of Origin** (DCO), the Linux-kernel-style
-sign-off. There is no CLA, and signing a single commit counts for the whole series.
+sign-off. There is no CLA. The sign-off is for contributors: the maintainer's own pull
+requests need none.
 
-Each commit's message must carry:
+If you are contributing, each of your commits must carry this line, with the email you
+commit with. CI checks it:
 
 ```
 Signed-off-by: Your Name <you@example.com>
@@ -45,19 +47,22 @@ Signed-off-by: Your Name <you@example.com>
 Add it automatically with `git commit -s`. By signing you certify that you wrote the
 work, or that you have the right to submit it, and that the project may redistribute it
 under its license. The full text of the certificate lives at
-<https://developercertificate.org/>.
+<https://developercertificate.org/>. It is your own statement, so a coding agent must not
+add it unless you told it to.
 
 ## Pull request process
 
 1. Open an issue first (or link an existing one) — your PR should say what it answers.
-2. Branch from `main`, make focused commits, prefix summaries with the area (`docs:`,
-   `feat:`, `fix:`, `chore:`, ...).
+2. Branch from `main` and make focused commits, with summaries in the
+   [Conventional Commits](https://www.conventionalcommits.org/) form:
+   `type(scope): summary`, the scope being optional. The types are `feat`, `fix`, `perf`,
+   `refactor`, `test`, `docs`, `style`, `build`, `ci` and `chore`. A git hook that
+   `pnpm install` turns on checks this, and so does CI.
 3. Run the checks the project defines (see AGENTS.md) **or** ensure CI passes once the
    pipeline exists — the gate is the same either way.
 4. Mark the PR ready, link the issue with `Closes #<n>` or `Part of #<n>`, and fill in
    the PR template.
-5. Squash/rebase is preferred; the maintainer merges. The DCO stays satisfied as long
-   as the final commit is signed.
+5. Squash/rebase is preferred; the maintainer merges.
 
 ## Code of Conduct
 
