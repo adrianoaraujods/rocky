@@ -3,12 +3,35 @@
   "extends": ["//"],
   "tasks": {
     "build": {
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/crates/rocky-wasm/**",
+        "$TURBO_ROOT$/crates/rocky-core/**",
+        "$TURBO_ROOT$/Cargo.toml",
+        "$TURBO_ROOT$/Cargo.lock",
+        "$TURBO_ROOT$/rust-toolchain.toml",
+        "$TURBO_ROOT$/tooling/wasm/**"
+      ],
       "outputs": ["wasm/**"],
       "cache": false,
       "passThroughEnv": ["ROCKY_CLIENT_WASM_PREBUILT"]
     },
+    "transit": {
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/crates/rocky-wasm/**",
+        "$TURBO_ROOT$/crates/rocky-core/**",
+        "$TURBO_ROOT$/Cargo.toml",
+        "$TURBO_ROOT$/Cargo.lock",
+        "$TURBO_ROOT$/rust-toolchain.toml",
+        "$TURBO_ROOT$/tooling/wasm/**"
+      ]
+    },
     "typecheck": {
       "dependsOn": ["build"]
+    },
+    "test": {
+      "dependsOn": ["build", "transit"]
     }
   }
 }
