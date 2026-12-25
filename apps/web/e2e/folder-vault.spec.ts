@@ -183,6 +183,31 @@ test.describe("in Chromium", () => {
     ).toBeVisible()
   })
 
+  test("leaving a vault in one browser tab does not forget the one another tab has open", async ({
+    page,
+  }) => {
+    await page.goto("/")
+    await openBrowserVault(page)
+    const other = await page.context().newPage()
+    await pickFolderWithoutDialog(other, "Notes")
+    // Rocky starts on the vault the first tab has open.
+    await other.goto("/")
+    await sidebar(other).getByRole("button", { name: "Switch vault" }).click()
+    await other.getByRole("button", { name: "Open folder…" }).click()
+    await expect(
+      other.getByRole("dialog", { name: "Choose a profile" }),
+    ).toBeVisible()
+    await dismissProfileDialog(other)
+    const notes = other.getByRole("heading", { name: "Notes" })
+    await expect(notes).toBeVisible()
+
+    await sidebar(page).getByRole("button", { name: "Switch vault" }).click()
+    await expect(recentVaults(page)).toBeVisible()
+    await other.reload()
+
+    await expect(notes).toBeVisible()
+  })
+
   test("a folder that is gone shows the picker with a message that names it", async ({
     page,
   }) => {

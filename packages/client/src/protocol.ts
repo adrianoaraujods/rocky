@@ -103,7 +103,7 @@ export type Calls = {
   applyLinkRewrites: { args: [rewrites: LinkRewrite[]]; result: undefined }
   recentVaults: { args: []; result: VaultRef[] }
   lastVault: { args: []; result: VaultRef | null }
-  forgetLastVault: { args: []; result: undefined }
+  forgetLastVault: { args: [vault: VaultRef]; result: undefined }
   exportVault: { args: []; result: Uint8Array }
 }
 

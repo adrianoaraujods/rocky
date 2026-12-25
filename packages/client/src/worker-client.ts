@@ -96,7 +96,7 @@ export function createWorkerClient(port: Port): Client {
     applyLinkRewrites: (rewrites) => call("applyLinkRewrites", rewrites),
     recentVaults: () => call("recentVaults"),
     lastVault: () => call("lastVault"),
-    forgetLastVault: () => call("forgetLastVault"),
+    forgetLastVault: (vault) => call("forgetLastVault", vault),
     exportVault: () => call("exportVault"),
     watchVault(onDelta) {
       watchers.add(onDelta)

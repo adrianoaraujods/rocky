@@ -133,7 +133,7 @@ const ARGS: { [M in Method]: string[] } = {
   // The server has one vault, which a browser has open or not: nothing to
   // remember on the device, so this client never sends these.
   lastVault: [],
-  forgetLastVault: [],
+  forgetLastVault: ["vault"],
   // The server's vault is its own file on the server; exporting it is not a
   // server call, so this client never sends one (and offers none).
   exportVault: [],

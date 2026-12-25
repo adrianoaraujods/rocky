@@ -88,12 +88,15 @@ export type VaultSidebarProps = {
     ref: VaultRef,
     settings: WorkspaceSettings | undefined,
   ) => Promise<void> | void
-  onVaultOpening?: (opening: boolean) => void
+  /** `vault` is the one that is opening. */
+  onVaultOpening?: (opening: boolean, vault?: VaultRef) => void
   /**
    * Rocky has just started: this tree opens the vault that was open when it
    * was last closed, then calls `onStarted`. Until then it shows nothing.
    */
   starting?: boolean
+  /** Whether the user gave up on that vault, which was slow to open. */
+  startLeft?: () => boolean
   /** `failed`: there was such a vault, or may have been, and it isn't open. */
   onStarted?: (result: { failed: boolean }) => void
   /**

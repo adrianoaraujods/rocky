@@ -344,8 +344,11 @@ export interface Client {
    */
   lastVault?(): Promise<VaultRef | null>
 
-  /** Forgets the vault `lastVault` gives, as the user left it. */
-  forgetLastVault?(): Promise<void>
+  /**
+   * The user left `vault`: `lastVault` no longer gives it, though it gives
+   * another one that was opened since, as in a second browser tab.
+   */
+  forgetLastVault?(vault: VaultRef): Promise<void>
 
   /**
    * The open vault as a zip (its bytes), for the browser to download: every

@@ -183,7 +183,7 @@ async function checkVault(client: Client, folder: string) {
   const recent = await client.recentVaults()
   // What the next start would open, and that it can be forgotten.
   const last = await client.lastVault?.()
-  await client.forgetLastVault?.()
+  if (last) await client.forgetLastVault?.(last)
   const forgotten = (await client.lastVault?.()) === null
   // Create, rename and properties go through the native commands too.
   const newFolder = await client.createFolder("", "Launch test")

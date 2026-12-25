@@ -1,5 +1,5 @@
 import type { Client, TreeNode, VaultRef } from "@rocky/client"
-import { cleanup, render, screen } from "@testing-library/react"
+import { act, cleanup, render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
@@ -8,6 +8,7 @@ import { App } from "./index.ts"
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
+  vi.useRealTimers()
 })
 
 function key(vault: VaultRef): string {
@@ -360,6 +361,56 @@ describe("Starting Rocky", () => {
     const alert = await screen.findByRole("alert")
     expect(alert.closest("[inert]")).toBeNull()
     expect(alert.closest("[role=dialog]")).toBeTruthy()
+  })
+
+  it("lets the user leave a vault that does not answer, which then opens nothing", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    const remembering = device(
+      {
+        "/home/me/Notes": { "Ideas.typ": "" },
+        "/home/me/Work": { "Plan.typ": "" },
+      },
+      notes,
+    )
+    const client = remembering.start()
+    const { openVault } = client
+    const slow: { answer?: () => void } = {}
+    client.openVault = async (vault) => {
+      if (vault === notes)
+        await new Promise<void>((done) => (slow.answer = done))
+      else await openVault(vault)
+    }
+    render(<App client={client} pickVault={picks("/home/me/Work")} />)
+    await screen.findByText("Opening vault…")
+    const leave = { name: "Choose another vault" }
+    expect(screen.queryByRole("button", leave)).toBeNull()
+
+    await act(() => vi.advanceTimersByTimeAsync(6000))
+    await user.click(screen.getByRole("button", leave))
+
+    // Nor is it tried again at the next start.
+    expect(remembering.remembered.open).toBeUndefined()
+    await user.click(
+      await screen.findByRole("button", { name: "Open folder…" }),
+    )
+    expect(await screen.findByRole("button", { name: "Plan" })).toBeTruthy()
+
+    await act(async () => slow.answer?.())
+    expect(screen.getByRole("heading", { name: "Work" })).toBeTruthy()
+    expect(screen.getByRole("button", { name: "Plan" })).toBeTruthy()
+  })
+
+  it("leaves a browser vault that was emptied empty", async () => {
+    const vault: VaultRef = { kind: "browser", name: "My vault" }
+    const client = device({ "My vault": {} }, vault).start()
+
+    start(client)
+
+    expect(
+      await screen.findByRole("heading", { name: "My vault" }),
+    ).toBeTruthy()
+    expect(client.written.size).toBe(0)
   })
 
   it("shows the picker when what was open cannot be read", async () => {

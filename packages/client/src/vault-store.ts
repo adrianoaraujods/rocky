@@ -86,9 +86,7 @@ export async function pickedFolder(
 
 /** Puts `vault` first in the recent vaults, and has `lastVault` give it. */
 export async function rememberVault(vault: VaultRef): Promise<void> {
-  // A picked folder is the same vault whatever it is called now.
-  const key =
-    vault.kind === "picked" ? `picked:${vault.id}` : JSON.stringify(vault)
+  const key = keyOf(vault)
   await changeRecent((store, entries) => {
     const others = entries.filter((entry) => entry.key !== key)
     for (const old of others.slice(RECENT_LIMIT - 1)) store.delete(old.key)
@@ -107,9 +105,23 @@ export async function lastVault(): Promise<VaultRef | null> {
   return (await recentEntries()).find((entry) => entry.last)?.vault ?? null
 }
 
-/** Has `lastVault` give none; the vault stays in the recent vaults. */
-export async function forgetLastVault(): Promise<void> {
-  await changeRecent(unmarkLast)
+/**
+ * Has `lastVault` give `vault` no more; it stays in the recent vaults. Another
+ * one stays the last: a second tab of the browser may have it open.
+ */
+export async function forgetLastVault(vault: VaultRef): Promise<void> {
+  const key = keyOf(vault)
+  await changeRecent((store, entries) =>
+    unmarkLast(
+      store,
+      entries.filter((entry) => entry.key === key),
+    ),
+  )
+}
+
+function keyOf(vault: VaultRef): string {
+  // A picked folder is the same vault whatever it is called now.
+  return vault.kind === "picked" ? `picked:${vault.id}` : JSON.stringify(vault)
 }
 
 function unmarkLast(store: IDBObjectStore, entries: RecentVault[]): void {
