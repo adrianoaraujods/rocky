@@ -13,6 +13,8 @@ import { type RefObject, useCallback, useEffect, useRef } from "react"
 const PAGE = 0.8
 /** How long a press lasts before it keeps scrolling. */
 const HOLD_MS = 400
+/** A click this soon after another adds to its scroll, still under way. */
+const GLIDE_MS = 500
 /** How fast a held arrow scrolls, in pixels a second. */
 const HOLD_SPEED = 900
 
@@ -30,15 +32,6 @@ const ARROWS: Record<
     before: { label: "Scroll tabs up", icon: ChevronUpIcon },
     after: { label: "Scroll tabs down", icon: ChevronDownIcon },
   },
-}
-
-function scrollTabs(
-  list: HTMLElement,
-  vertical: boolean,
-  by: number,
-  behavior: ScrollBehavior,
-) {
-  list.scrollBy({ [vertical ? "top" : "left"]: by, behavior })
 }
 
 /**
@@ -64,6 +57,8 @@ export function StripArrow({
   const press = useRef<AbortController>(undefined)
   // Whether the last press scrolled by being held: its click does nothing.
   const held = useRef(false)
+  // Where the last click scrolls to, and when it was.
+  const goal = useRef({ at: 0, time: -Infinity })
 
   const release = useCallback(() => press.current?.abort(), [])
   useEffect(() => release, [release])
@@ -85,7 +80,7 @@ export function StripArrow({
       const view = list.current
       if (view && last !== undefined) {
         const by = (direction * HOLD_SPEED * (now - last)) / 1000
-        scrollTabs(view, vertical, by, "instant")
+        view.scrollBy({ [vertical ? "top" : "left"]: by, behavior: "instant" })
       }
       last = now
       frame = requestAnimationFrame(scroll)
@@ -126,13 +121,20 @@ export function StripArrow({
         const still = window.matchMedia?.(
           "(prefers-reduced-motion: reduce)",
         ).matches
-        const room = vertical ? view.clientHeight : view.clientWidth
-        scrollTabs(
-          view,
-          vertical,
-          direction * room * PAGE,
-          still ? "instant" : "smooth",
+        const [now, shown, length] = vertical
+          ? [view.scrollTop, view.clientHeight, view.scrollHeight]
+          : [view.scrollLeft, view.clientWidth, view.scrollWidth]
+        const time = performance.now()
+        const from = time - goal.current.time < GLIDE_MS ? goal.current.at : now
+        const at = Math.max(
+          0,
+          Math.min(from + direction * shown * PAGE, length - shown),
         )
+        goal.current = { at, time }
+        view.scrollTo({
+          [vertical ? "top" : "left"]: at,
+          behavior: still ? "instant" : "smooth",
+        })
       }}
       className={cn(
         // A disabled one still takes the pointer: behind it, a press would

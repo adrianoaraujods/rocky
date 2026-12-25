@@ -57,6 +57,11 @@ export type TabStripProps = {
 /** A little more than the space before the first tab and after the last. */
 const STRIP_PADDING = 7
 
+/** The least the arrows leave the tabs: a whole one that can be closed. */
+const LEAST_VIEW = 140
+/** What two arrows take, along the strip. */
+const ARROWS_ROOM = 48
+
 /** The menu open on a tab, and where. */
 type TabMenu = {
   tabId: string
@@ -163,12 +168,19 @@ export function TabStrip({
     const [at, length, shown] = vertical
       ? [view.scrollTop, view.scrollHeight, view.clientHeight]
       : [view.scrollLeft, view.scrollWidth, view.clientWidth]
-    // The arrows go once the tabs fit in the place they take too. In the
-    // ribbon they must fit beside them: there the strips share the height, and
-    // one that lost its arrows would get less of it, and need them again.
+    // Along the top, a strip is as long with its arrows as without: they go
+    // once the tabs fit in their place too. The ribbon's strips share its
+    // height, and arrows get theirs more of it. So there the tabs must fit
+    // beside them, and they need more room to come than to stay; otherwise
+    // they could come and go for ever.
+    const there = room.current.clientHeight > shown
     const most = vertical ? shown : room.current.clientWidth
-    // The space around the tabs is no tab.
-    if (length - most <= STRIP_PADDING) {
+    const least = vertical
+      ? LEAST_VIEW + (there ? 0 : 2 * ARROWS_ROOM)
+      : LEAST_VIEW + ARROWS_ROOM
+    // The space around the tabs is no tab. A strip too short for arrows still
+    // scrolls with the wheel, a finger and the keyboard.
+    if (length - most <= STRIP_PADDING || most < least) {
       setMore(undefined)
       return
     }
@@ -296,7 +308,7 @@ export function TabStrip({
       className={cn(
         "bg-chrome relative flex",
         vertical
-          ? cn("w-full flex-col", more ? "min-h-21" : "min-h-9")
+          ? "min-h-9 w-full flex-col"
           : "h-10 shrink-0 items-stretch pr-(--end-inset)",
       )}
     >

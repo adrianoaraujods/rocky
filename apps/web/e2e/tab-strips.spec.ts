@@ -263,7 +263,8 @@ test("arrows at the ends of a crowded strip scroll its tabs", async ({
   await page.mouse.up()
   await expect(left).toBeDisabled()
   await expect(right).toBeEnabled()
-  expect(await places()).toEqual(resting)
+  // A pressed button is drawn a little smaller until it has settled.
+  await expect.poll(places).toEqual(resting)
   await expect(strip.getByRole("tab")).toHaveText(names)
 
   // They are not among the tabs the arrow keys reach.
@@ -279,6 +280,22 @@ test("arrows at the ends of a crowded strip scroll its tabs", async ({
   }
   await expect(left).toHaveCount(0)
   await expect(right).toHaveCount(0)
+})
+
+test("a strip too short for arrows and a whole tab has none", async ({
+  page,
+}) => {
+  await openNotes(page, ["Alpha", "Beta", "Gamma", "Delta"])
+  await splitWithTab(page, "Delta")
+  await splitWithTab(page, "Gamma")
+  await page.setViewportSize({ width: 960, height: 700 })
+  const strip = panel(page, 1)
+  await expect.poll(async () => (await boxOf(strip)).width).toBeLessThan(188)
+  await expect(arrow(strip, "left")).toHaveCount(0)
+  await expect(tab(strip, "Beta")).toHaveAttribute("aria-selected", "true")
+  await expect(
+    strip.getByRole("button", { name: "Close Beta" }),
+  ).toBeInViewport({ ratio: 1 })
 })
 
 test("the ribbon's crowded strip has arrows up and down", async ({ page }) => {
