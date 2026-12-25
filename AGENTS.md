@@ -7,13 +7,14 @@
 - Naming a domain concept, or making a design decision: `docs/agents/domain.md` (how to use `CONTEXT.md` and `docs/adr/`).
 - Reading or writing issues and specs, which are GitHub issues: `docs/agents/issue-tracker.md`.
 - Triage labels: `docs/agents/triage-labels.md`.
+- Running several agents at once, or working in a `.claude/worktrees/` tree: `docs/agents/parallel-work.md`.
 
 ## Checks
 
 All of these pass before a PR; CI runs them too. Run `pnpm build` first: it makes the gitignored wasm that the typecheck and tests need.
 
 - `pnpm lint`, `pnpm format:check` (`pnpm format` fixes), `pnpm typecheck`, `pnpm test`
-- `pnpm test:e2e`: two Playwright suites. `@rocky/server` runs most of the `@rocky/web` specs again after signing in, so a changed web spec or helper has to pass in both.
+- `pnpm e2e [spec files]`: builds, runs the two Playwright suites and prints only failures. `@rocky/server` runs most of the `@rocky/web` specs again after signing in, so a changed web spec or helper has to pass in both.
 - `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`
 - After changing `crates/rocky-core`: `cargo test -p rocky-core --target wasm32-unknown-unknown`
 

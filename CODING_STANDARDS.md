@@ -43,7 +43,7 @@ Prove it with a test that opens a file, makes one edit, saves, and compares the 
 **Never change how Markdown is read on one side only.** `crates/rocky-core` decides
 what is a link, heading or block for the index and renames; `packages/app` decides what
 the preview draws. Add the case to `crates/rocky-core/tests/support/*.json`, which both
-test suites run.
+test suites run. `markdown-links-agree.test.ts` compares them on made-up notes.
 
 ## Changing this file
 

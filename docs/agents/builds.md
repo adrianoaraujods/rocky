@@ -16,9 +16,10 @@ vault core for the web) into `packages/client/wasm/`, both gitignored. It needs
 
 Install the browsers once: `pnpm --filter @rocky/web exec playwright install chromium firefox`.
 
-To run some files of the server suite: `cargo build -p rocky-server`, build the web app,
-then `pnpm --filter @rocky/server exec playwright test <files>`. `ROCKY_SERVER_E2E_PORT`
-gives a parallel run its own server and vault.
+`pnpm e2e [files]` (`tooling/e2e/run.mjs`) builds and runs both suites. To run Playwright
+yourself, for its UI or a trace: `cargo build -p rocky-server`, build the web app, then
+`pnpm --filter @rocky/server exec playwright test <files>`. `ROCKY_SERVER_E2E_PORT` gives a
+parallel run its own server and vault, and `ROCKY_E2E_PORT` does the port of the web suite.
 
 ## Linux desktop
 

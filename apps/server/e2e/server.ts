@@ -7,10 +7,14 @@ export const port = Number(process.env.ROCKY_SERVER_E2E_PORT ?? 4183)
 /** A throwaway password for the test server, never a real one. */
 export const password = process.env.ROCKY_E2E_PASSWORD ?? "rocky-e2e-only"
 
-/** The vault folder, one per port, seeded afresh each time the server starts. */
+/**
+ * The vault folder, one per port, seeded afresh each time the server starts. It
+ * is outside `apps`, where Playwright looks for specs: a parallel run would trip
+ * over folders that come and go.
+ */
 export const vault = resolve(
   import.meta.dirname,
-  `../test-results-vault/${port}`,
+  `../../../test-results/vault-${port}`,
 )
 
 /** The text of the note at `path` in the vault. */
