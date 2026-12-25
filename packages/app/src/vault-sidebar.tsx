@@ -90,6 +90,13 @@ export type VaultSidebarProps = {
   ) => Promise<void> | void
   onVaultOpening?: (opening: boolean) => void
   /**
+   * Rocky has just started: this tree opens the vault that was open when it
+   * was last closed, then calls `onStarted`. Until then it shows nothing.
+   */
+  starting?: boolean
+  /** `failed`: there was such a vault, or may have been, and it isn't open. */
+  onStarted?: (result: { failed: boolean }) => void
+  /**
    * Whether the vault is being offered a profile (issue #106). Whoever can
    * mount this tree anew (a restored layout does) keeps it; else the tree does.
    */
@@ -455,7 +462,7 @@ export function VaultSidebar(props: VaultSidebarProps) {
             </div>
           )}
         </>
-      ) : (
+      ) : props.starting ? null : (
         <VaultPicker
           client={client}
           pickVault={pickVault}

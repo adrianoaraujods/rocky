@@ -6,7 +6,14 @@ import {
   type WorkspaceSettings,
   vaultName,
 } from "@rocky/client"
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+} from "react"
 
 import { isInternetShortcut } from "./internet-shortcut.ts"
 import { BUILT_IN_PLUGINS, documentTypeAt, pluginEnabled } from "./plugins.ts"
@@ -103,6 +110,8 @@ export function useVaultSidebar({
   initialVault,
   onVaultOpen,
   onVaultOpening,
+  starting = false,
+  onStarted,
   offerProfile: offered,
   onOfferProfile,
   onOpenNote,
@@ -494,7 +503,8 @@ export function useVaultSidebar({
     if (landed !== undefined) entryMoved(path, landed)
   }
 
-  async function openVault(ref: VaultRef) {
+  /** Opens the vault `ref`; false when it cannot be, which the tree says. */
+  async function openVault(ref: VaultRef): Promise<boolean> {
     onVaultOpening?.(true)
     try {
       await client.openVault(ref)
@@ -522,12 +532,38 @@ export function useVaultSidebar({
       setTreeState("ready")
       setOfferProfile(fresh)
       setError(undefined)
+      return true
     } catch (cause) {
-      setError(`The vault could not be opened: ${String(cause)}`)
+      setError(`${vaultName(ref)} could not be opened: ${String(cause)}`)
+      return false
     } finally {
       onVaultOpening?.(false)
     }
   }
+
+  /** Opens the vault that was open when Rocky was last closed, if any. */
+  const openLast = useEffectEvent(async (isCurrent: () => boolean) => {
+    let failed = false
+    try {
+      const last = await client.lastVault?.()
+      if (!isCurrent()) return
+      if (last) failed = !(await openVault(last))
+    } catch (cause) {
+      if (!isCurrent()) return
+      failed = true
+      setError(`The vault last open could not be found: ${String(cause)}`)
+    }
+    onStarted?.({ failed })
+  })
+  useEffect(() => {
+    // A restored layout mounts the tree anew, in the vault just opened.
+    if (!starting || initialVault) return
+    let current = true
+    void openLast(() => current)
+    return () => {
+      current = false
+    }
+  }, [client, starting, initialVault])
 
   /** Applies saved settings to the editor and refreshes name warnings. */
   async function settingsSaved(settings: WorkspaceSettings) {

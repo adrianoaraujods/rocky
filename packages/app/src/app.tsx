@@ -13,6 +13,7 @@ import {
   type TerminalHost,
   type TreeNode,
   type VaultRef,
+  vaultName,
   type WebPageHost,
   type WindowHost,
   type WorkspaceSettings,
@@ -417,6 +418,11 @@ export function App({
   const [openVaultRef, setOpenVaultRef] = useState<VaultRef>()
   const [vaultOpening, setVaultOpening] = useState(false)
   const vaultOpeningRef = useRef(false)
+  // Until the vault that was open when Rocky was last closed is open again, or
+  // there turns out to be none: nothing shows, so that the picker doesn't flash.
+  const [starting, setStarting] = useState(
+    () => client?.lastVault !== undefined,
+  )
   // The server the vault is on cannot be reached now.
   const [disconnected, setDisconnected] = useState(false)
   // Kept here, not in the file tree: restoring a layout mounts the tree anew,
@@ -1463,6 +1469,14 @@ export function App({
     // The closing vault keeps the layout it was left with; the next one
     // starts from the default until its own is restored.
     await flushLayout()
+    try {
+      await client?.forgetLastVault?.()
+    } catch (cause) {
+      const name = openVaultRef ? vaultName(openVaultRef) : "The vault"
+      setNotice(
+        `${name} could not be forgotten, so Rocky may open it when it starts: ${String(cause)}`,
+      )
+    }
     restoreRun.current += 1
     layoutBaseline.current = undefined
     setShortcut(undefined)
@@ -2078,6 +2092,12 @@ export function App({
                   }
                 : undefined
             }
+            starting={tab.content.permanent && starting}
+            onStarted={({ failed }) => {
+              setStarting(false)
+              // On a phone the picker, and why it is there, is in a drawer.
+              if (failed && narrow) showTool(toolId)
+            }}
             offerProfile={tab.content.permanent && offerProfile}
             onOfferProfile={tab.content.permanent ? setOfferProfile : undefined}
             onVaultOpen={async (ref, vaultSettings) => {
@@ -2616,6 +2636,8 @@ export function App({
     )
   }
 
+  const outOfUse = vaultOpening || starting
+
   return (
     <NoteHistoryContext value={history}>
       {/* Outside the shell, which hides while a vault opens. */}
@@ -2637,7 +2659,7 @@ export function App({
       <div
         data-shell
         data-phone={narrow || undefined}
-        className={`bg-chrome flex h-(--app-height) overflow-hidden pt-(--safe-top) pr-(--safe-right) pb-(--safe-bottom) pl-(--safe-left) ${vaultOpening ? "invisible" : ""}`}
+        className={`bg-chrome flex h-(--app-height) overflow-hidden pt-(--safe-top) pr-(--safe-right) pb-(--safe-bottom) pl-(--safe-left) ${outOfUse ? "invisible" : ""}`}
         // What keeps clear of a phone's notch keeps clear of the title bar too.
         style={
           (titleBar
@@ -2646,8 +2668,8 @@ export function App({
               }
             : {}) as CSSProperties
         }
-        inert={vaultOpening}
-        aria-busy={vaultOpening}
+        inert={outOfUse}
+        aria-busy={outOfUse}
       >
         <SnippetStyles snippets={snippets} enabled={settings?.snippets ?? []} />
         {!narrow && ribbon}
