@@ -611,6 +611,30 @@ function linkOf(
   return isKept ? link : undefined
 }
 
+/** Where a cell of an `.xlsx` file links to, as it is in the editor. */
+export const linkIn = (cell: ICellData): Link | undefined =>
+  linkOf(cell, cell.f ?? valueOf(cell))
+
+/** The text of a cell, as a `.csv` file has it. */
+export function textOf(cell: ICellData): string {
+  if (cell.p) return cell.p.body?.dataStream.replace(/\r\n$/, "") ?? ""
+  const value = valueOf(cell)
+  if (typeof value === "boolean") return value ? "TRUE" : "FALSE"
+  return typeof value === "object" ? String(cell.v ?? "") : String(value ?? "")
+}
+
+/** What Univer is to keep of `cell` once it links to `link`, or to nothing. */
+export function customWithLink(
+  cell: ICellData,
+  link: Link | undefined,
+): NonNullable<ICellData["custom"]> | null {
+  const { link: _link, linkText: _text, ...rest } = cell.custom ?? {}
+  const custom = link
+    ? { ...rest, link, linkText: cell.f ?? valueOf(cell) }
+    : rest
+  return Object.keys(custom).length > 0 ? custom : null
+}
+
 /** The arrays of one sheet. */
 type SheetArrays = {
   ranges: Matrix<Merge> | undefined

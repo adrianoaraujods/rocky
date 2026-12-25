@@ -40,14 +40,17 @@ export function leadsTo(to: string): Destination | undefined {
   if (to.startsWith("#")) return { place: to.slice(1) }
   if (SCHEME.test(to)) return OPENED.test(to) ? { link: to } : undefined
   const hash = to.indexOf("#")
-  const path = unescaped((hash < 0 ? to : to.slice(0, hash)).replaceAll("\\", "/"))
-  const heading = hash < 0 ? "" : `#${encodeURIComponent(to.slice(hash + 1))}`
+  const path = unescaped(
+    (hash < 0 ? to : to.slice(0, hash)).replaceAll("\\", "/"),
+  )
+  const heading =
+    hash < 0 ? "" : `#${encodeURIComponent(unescaped(to.slice(hash + 1)))}`
   // Without this it would be a name to find anywhere in the vault.
   const from = /^(\.{0,2}\/)/.test(path) ? "" : "./"
   return { link: from + encodeURI(path) + heading }
 }
 
-const WIKILINK = /^\s*\[\[([^[\]|]+)(?:\|([^[\]]*))?\]\]\s*$/
+const WIKILINK = /^\s*\[\[([^[\]|\r\n]+)(?:\|([^[\]\r\n]*))?\]\]\s*$/
 const ADDRESS = /^\s*((https?:\/\/|mailto:)\S+)\s*$/i
 
 /** Whether the text of a `.csv` cell is a link because it is an address. */
@@ -65,34 +68,38 @@ export function csvLinkIn(
   return address ? { link: address, shown: value } : undefined
 }
 
-/** The text of a `.csv` cell that had `text`, linked to what the user picked. */
+/**
+ * The text of a `.csv` cell that had `text`, linked to what the user picked;
+ * nothing when a link cannot have its name in it.
+ */
 export function wikilinkTo(
   { target, heading }: RockyPickedLink,
   text: string,
-): string {
+): string | undefined {
   const [, linked, alias = ""] = WIKILINK.exec(text) ?? []
-  // Brackets would end the link.
+  // Brackets and new lines would end the link.
   const shown = (linked === undefined ? text : alias)
     .trim()
     .replaceAll("[", "(")
     .replaceAll("]", ")")
+    .replaceAll(/\s*[\r\n]+\s*/g, " ")
   const to = heading ? `${target}#${heading}` : target
-  return shown && shown !== to ? `[[${to}|${shown}]]` : `[[${to}]]`
+  const link = shown && shown !== to ? `[[${to}|${shown}]]` : `[[${to}]]`
+  return /[[\]|\r\n]/.test(to) ? undefined : link
 }
 
 /** The text a `.csv` cell keeps when its link is removed. */
 export const withoutLink = (text: string) => csvLinkIn(text)?.shown ?? text
 
 /**
- * What the text of a cell is without the `[[` that was just typed in it, if
- * that is what made `before` into `now`. In a formula it is part of a name.
+ * Where the `[[` is that was just typed in the text of a cell, if that is what
+ * made `before` into `now`. In a formula it is part of a name.
  */
-export function typedBrackets(before: string, now: string): string | undefined {
+export function typedBrackets(before: string, now: string): number | undefined {
   if (now.startsWith("=")) return undefined
   for (let at = now.indexOf("[["); at >= 0; at = now.indexOf("[[", at + 1)) {
     const [start, end] = [now.slice(0, at), now.slice(at + 2)]
-    if (before === `${start}[${end}` || before === start + end)
-      return start + end
+    if (before === `${start}[${end}` || before === start + end) return at
   }
   return undefined
 }

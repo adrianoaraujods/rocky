@@ -248,9 +248,12 @@ describe("the frame (a plugin of the sandboxed-ui tier)", () => {
   })
 
   it("has the user pick a link, and gets the focus back with the answer", async () => {
-    let answer: (picked: null) => void = () => {}
+    let answer: ((picked: null) => void) | undefined
+    const promise = new Promise<null>((resolve) => {
+      answer = resolve
+    })
     const onPickLink = vi.fn<(signal: AbortSignal) => Promise<null>>(
-      () => new Promise((resolve) => (answer = resolve)),
+      () => promise,
     )
     const frame = await mounted(plugin(["link-picker"]), client(), {
       onPickLink,
@@ -260,7 +263,7 @@ describe("the frame (a plugin of the sandboxed-ui tier)", () => {
     page.call({ rocky: 1, id: 9, method: "links.pick" })
     await waitFor(() => expect(onPickLink).toHaveBeenCalled())
     expect(document.activeElement).not.toBe(frame)
-    answer(null)
+    answer?.(null)
 
     await waitFor(() =>
       expect(page.heard).toHaveBeenCalledWith({
@@ -365,6 +368,7 @@ describe("the frame (a plugin of the sandboxed-ui tier)", () => {
         event: "init",
         context: { kind: "file", path: "Draw/a.board" },
         theme: "dark",
+        linkColors: expect.any(Object),
       }),
     )
   })

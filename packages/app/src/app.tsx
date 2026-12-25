@@ -8,7 +8,6 @@ import {
   type Client,
   type SelectedFilesHost,
   ClientError,
-  type Heading,
   type Snippet,
   type TerminalHost,
   type TreeNode,
@@ -46,12 +45,7 @@ import { ImageTab } from "./image-tab.tsx"
 import { PdfTab } from "./pdf-tab.tsx"
 import { CommandDialog, type CommandDialogEntry } from "./command-dialog.tsx"
 import { openDependents } from "./dependents.ts"
-import {
-  type LinkPlace,
-  openDrawingLink,
-  vaultTargetOf,
-} from "./drawing-link.ts"
-import type { LinkState, PickedLink } from "./frame-api.ts"
+import { type LinkPlace, openDrawingLink } from "./drawing-link.ts"
 import { framePictures } from "./frame-pictures.ts"
 import { TocPanel } from "./toc-panel.tsx"
 import {
@@ -81,11 +75,7 @@ import {
   serializeInternetShortcut,
 } from "./internet-shortcut.ts"
 import { noteLinkText } from "./link-text.ts"
-import {
-  flattenFiles,
-  type LinkFile,
-  LinkPickerDialog,
-} from "./link-picker-dialog.tsx"
+import { LinkPickerDialog } from "./link-picker-dialog.tsx"
 import { insertTable, writingEditor } from "./markdown-table.ts"
 import {
   restoreLayout,
@@ -98,7 +88,7 @@ import { measureWindow } from "./measure-window.ts"
 import { missedChanges } from "./missed-changes.ts"
 import { PanelView, panelLabel } from "./panel-view.tsx"
 import { tabDetails } from "./tab-label.ts"
-import { mapRenamedPath, relativePath } from "./paths.ts"
+import { mapRenamedPath } from "./paths.ts"
 import {
   BUILT_IN_PLUGINS,
   documentTypeAt,
@@ -166,6 +156,7 @@ import { useVaultMoves } from "./use-vault-moves.ts"
 import { type Opening, updateOpenings, type VaultMove } from "./vault-moves.ts"
 import { useAppHeight } from "./use-app-height.ts"
 import { useMediaQuery } from "./use-media-query.ts"
+import { useLinkPicker } from "./use-link-picker.ts"
 import { useOpenPath } from "./use-open-path.ts"
 import { usePhoneLayout } from "./use-phone-layout.ts"
 import { useTabDrag } from "./use-tab-drag.ts"
@@ -265,14 +256,6 @@ const nothing = () => {}
 
 /** The built-in plugins whose pages hold links that Rocky opens. */
 const PAGES_WITH_LINKS = new Set(["excalidraw", "spreadsheet"])
-
-/** What the link picker was opened for. */
-type PickerRequest = {
-  /** Makes the link; the picker stays until it is made. */
-  pick(path: string, heading?: Heading): Promise<void>
-  /** The picker is gone, whether something was picked or not. */
-  closed?(): void
-}
 
 /** The Rocky app shell, shared by every entry point (web, Tauri). */
 export function App({
@@ -973,26 +956,14 @@ export function App({
     })
   }
 
-  const [picker, setPicker] = useState<{
-    request: PickerRequest
-    files?: LinkFile[]
-  }>()
-  const pickerRequest = picker?.request
-  useEffect(() => () => pickerRequest?.closed?.(), [pickerRequest])
-
-  const openPicker = useCallback((request: PickerRequest) => {
-    const current = clientRef.current
-    if (!current) return
-    setPicker({ request })
-    void current.tree().then(
-      (tree) =>
-        setPicker((prev) => prev && { ...prev, files: flattenFiles(tree) }),
-      (cause: unknown) => {
-        setPicker(undefined)
-        setNotice(`The vault's files could not be read: ${String(cause)}`)
-      },
-    )
-  }, [])
+  const {
+    picker,
+    openPicker,
+    closePicker,
+    pickLink,
+    pickFrameLink,
+    frameLinkStates,
+  } = useLinkPicker(clientRef, setNotice)
   const [linkPickerHost] = useState<LinkPickerHost>(() => ({
     open: ({ selection, insert }) => {
       const from = focusedNotePath()
@@ -1006,57 +977,6 @@ export function App({
       })
     },
   }))
-
-  /**
-   * Has the user choose what to link to from a plugin's page, which shows the
-   * file at `from` ("" for a tool). The page is told of the choice alone.
-   */
-  function pickFrameLink(
-    from: string,
-    signal: AbortSignal,
-  ): Promise<PickedLink | null> {
-    return new Promise((resolve) => {
-      let picked: PickedLink | null = null
-      const request: PickerRequest = {
-        async pick(path, heading) {
-          const current = clientRef.current
-          if (!current) throw new Error("no vault is open")
-          picked = {
-            target: await current.linkTarget(from, path),
-            path: relativePath(from, path),
-            ...(heading ? { heading: heading.label ?? heading.text } : {}),
-            name: path
-              .slice(path.lastIndexOf("/") + 1)
-              .replace(/\.(typ|md)$/, ""),
-          }
-        },
-        // Not before: the dialog would take the focus back from the page.
-        closed: () => resolve(picked),
-      }
-      openPicker(request)
-      signal.addEventListener("abort", () => {
-        resolve(null)
-        setPicker((prev) => (prev?.request === request ? undefined : prev))
-      })
-    })
-  }
-
-  /** What the links of a plugin's page with the file at `from` lead to. */
-  async function frameLinkStates(
-    from: string,
-    links: string[],
-  ): Promise<LinkState[]> {
-    const current = clientRef.current
-    if (!current) throw new Error("no vault is open")
-    return Promise.all(
-      links.map(async (link) => {
-        const target = vaultTargetOf(link)
-        return target === undefined
-          ? null
-          : (await current.resolveLink(from, target)).status
-      }),
-    )
-  }
 
   // The link drop (issue #64): a tree item dropped into the editor becomes a
   // link built the same way as one the picker chose. The host is stable, so
@@ -1244,17 +1164,6 @@ export function App({
     [frameWrites, dispatch, shareSaved],
   )
 
-  /** The user picked a file, or a heading in it, in the link picker. */
-  async function pickLink(path: string, heading?: Heading) {
-    try {
-      await picker?.request.pick(path, heading)
-    } catch (cause) {
-      setNotice(`The link could not be made: ${String(cause)}`)
-    } finally {
-      setPicker(undefined)
-    }
-  }
-
   /** Has the tab of the note at `path`, if any, take its text as it is now. */
   const rereadNote = useCallback(
     async (path: string) => {
@@ -1386,7 +1295,7 @@ export function App({
   const showQuickOpen = useCallback(() => {
     if (!client) return
     setCommandsOpen(false)
-    setPicker(undefined)
+    closePicker()
     setCandidates(undefined)
     setNotice(undefined)
     const opening = Symbol("quick open")
@@ -1407,16 +1316,16 @@ export function App({
       })
       setNotice(`The vault's notes could not be read: ${String(cause)}`)
     })
-  }, [client, openVaultRef, setPicker])
+  }, [client, openVaultRef, closePicker])
 
   const showCommands = useCallback(() => {
     extraToolCommand.current = false
     setQuickOpen(undefined)
-    setPicker(undefined)
+    closePicker()
     setCandidates(undefined)
     nameFieldCommand.current = false
     setCommandsOpen(true)
-  }, [setPicker])
+  }, [closePicker])
 
   // Keybindings the plugins contribute (ADR-0029; Rocky's own are the core
   // plugin's: Ctrl+O quick open, Ctrl+P commands, Ctrl+B sidebar, with Cmd on
@@ -2170,6 +2079,7 @@ export function App({
             onOpenNote={open}
             onNoteCreated={(path) => {
               createdNote.current = path
+              setContentRevision((revision) => revision + 1)
             }}
             onOpenInternetShortcut={openShortcut}
             onOpenPluginFile={(file, pluginId, documentType) =>
@@ -2186,6 +2096,7 @@ export function App({
             onTrashed={(path) => {
               setTrail((current) => withoutTrashed(current, path))
               dispatch({ type: "closePath", path })
+              setContentRevision((revision) => revision + 1)
             }}
             actionsRef={tab.content.permanent ? sidebarActions : undefined}
             onSettingsChanged={
@@ -2876,7 +2787,7 @@ export function App({
           {picker && (
             <LinkPickerDialog
               open
-              onOpenChange={(next) => !next && setPicker(undefined)}
+              onOpenChange={(next) => !next && closePicker()}
               files={picker.files}
               loadHeadings={(path) =>
                 clientRef.current?.noteHeadings(path) ?? Promise.resolve([])

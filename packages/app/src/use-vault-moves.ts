@@ -210,7 +210,8 @@ export function useVaultMoves({
             : { type: "noteRewritten", path, text, of: changeOf(path) },
         )
     })
-    if (rewritten.size > 0) setContentRevision((revision) => revision + 1)
+    if (rewritten.size > 0 || renames.length > 0)
+      setContentRevision((revision) => revision + 1)
   }
 
   /**

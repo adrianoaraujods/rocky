@@ -30,7 +30,11 @@ describe("where the link of an .xlsx cell leads", () => {
     // A path is from the workbook's folder, and never a name to look for.
     ["Ideas.md", { link: "./Ideas.md" }],
     ["../Notes/Ideas.md", { link: "../Notes/Ideas.md" }],
-    ["My%20Notes/Ideas.md#Next steps", { link: "./My%20Notes/Ideas.md#Next%20steps" }],
+    [
+      "My%20Notes/Ideas.md#Next steps",
+      { link: "./My%20Notes/Ideas.md#Next%20steps" },
+    ],
+    ["Ideas.md#Next%20steps", { link: "./Ideas.md#Next%20steps" }],
     ["My Notes/100%.md", { link: "./My%20Notes/100%25.md" }],
     [String.raw`..\Notes\Ideas.md`, { link: "../Notes/Ideas.md" }],
     ["https://example.com/a?b=1#c", { link: "https://example.com/a?b=1#c" }],
@@ -47,10 +51,17 @@ describe("where the link of an .xlsx cell leads", () => {
 describe("the link of a .csv cell", () => {
   it.each([
     ["[[Ideas]]", { link: "[[Ideas]]", shown: "Ideas" }],
-    ["[[Work/Ideas#Next|Tea]]", { link: "[[Work/Ideas#Next|Tea]]", shown: "Tea" }],
-    ["https://example.com/a", { link: "https://example.com/a", shown: "https://example.com/a" }],
+    [
+      "[[Work/Ideas#Next|Tea]]",
+      { link: "[[Work/Ideas#Next|Tea]]", shown: "Tea" },
+    ],
+    [
+      "https://example.com/a",
+      { link: "https://example.com/a", shown: "https://example.com/a" },
+    ],
     ["see [[Ideas]]", undefined],
     ["[[]]", undefined],
+    ["[[Ideas|Tea\nparty]]", undefined],
     ["[[a]] [[b]]", undefined],
     ["https://example.com and more", undefined],
     [12, undefined],
@@ -81,12 +92,12 @@ describe("the link of a .csv cell", () => {
 
 describe("typing [[ in a cell", () => {
   it.each([
-    ["[", "[[", ""],
-    ["Tea [", "Tea [[", "Tea "],
-    ["a[b", "a[[b", "ab"],
-    ["", "[[", ""],
-  ])("%j to %j leaves %j", (before, now, rest) => {
-    expect(typedBrackets(before, now)).toBe(rest)
+    ["[", "[[", 0],
+    ["Tea [", "Tea [[", 4],
+    ["a[b", "a[[b", 1],
+    ["", "[[", 0],
+  ])("%j to %j is at %i", (before, now, at) => {
+    expect(typedBrackets(before, now)).toBe(at)
   })
 
   it.each([
@@ -100,3 +111,14 @@ describe("typing [[ in a cell", () => {
     expect(typedBrackets(before, now)).toBeUndefined()
   })
 })
+
+it("a cell of several lines is linked in one", () => {
+  expect(wikilinkTo(ideas, "Tea\r\nparty")).toBe("[[Ideas|Tea party]]")
+})
+
+it.each([{ heading: "Step [1]" }, { target: "a|b" }])(
+  "a .csv link cannot have %j in it",
+  (part) => {
+    expect(wikilinkTo({ ...ideas, ...part }, "Tea")).toBeUndefined()
+  },
+)

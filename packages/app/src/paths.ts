@@ -51,8 +51,7 @@ export function relativePath(from: string, path: string): string {
     folder[shared] === parts[shared]
   )
     shared++
-  return [
-    ...folder.slice(shared).map(() => ".."),
-    ...parts.slice(shared),
-  ].join("/")
+  return [...folder.slice(shared).map(() => ".."), ...parts.slice(shared)].join(
+    "/",
+  )
 }
