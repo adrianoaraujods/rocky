@@ -13,13 +13,13 @@ const onServer = process.env.ROCKY_SERVER_E2E_VAULT !== undefined
 /** Has vaults wait to be opened until what it gives is called. */
 async function holdOpening(page: Page): Promise<() => Promise<void>> {
   if (onServer) {
-    let release = () => {}
-    const released = new Promise<void>((done) => (release = done))
+    const held: { release?: () => void } = {}
+    const released = new Promise<void>((done) => (held.release = done))
     await page.route("**/api/vault/openVault", async (route) => {
       await released
       await route.continue()
     })
-    return async () => release()
+    return async () => held.release?.()
   }
   await page.addInitScript(() => {
     const held: (() => void)[] = []
