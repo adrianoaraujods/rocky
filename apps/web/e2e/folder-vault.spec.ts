@@ -10,6 +10,8 @@ import {
 import { expect, test } from "./fixtures.ts"
 
 // The first compile loads the engine's WASM and fonts in a worker.
+test.setTimeout(120_000)
+
 /** Leaves the open vault, for the vault picker. */
 async function switchVault(page: Page): Promise<void> {
   await page
@@ -17,8 +19,6 @@ async function switchVault(page: Page): Promise<void> {
     .getByRole("button", { name: "Switch vault" })
     .click()
 }
-
-test.setTimeout(120_000)
 
 /**
  * Playwright cannot drive the system folder dialog, so `showDirectoryPicker`
