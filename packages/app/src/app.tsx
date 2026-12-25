@@ -444,26 +444,6 @@ export function App({
   const frameSaves = useRef(new Map<string, FrameSaves>())
   // The same frames that show a vault file, by tab id too.
   const openFrames = useRef(new Map<string, OpenFrame>())
-  const registerFrame = useCallback(
-    (tabId: string, frame: OpenFrame | undefined) => {
-      if (frame) {
-        openFrames.current.set(tabId, frame)
-        frameSaves.current.set(tabId, frame)
-      } else {
-        openFrames.current.delete(tabId)
-        frameSaves.current.delete(tabId)
-      }
-    },
-    [],
-  )
-  // The page of a file outside the vault has only saves to hand over.
-  const registerSelectedFrame = useCallback(
-    (tabId: string, frame: OpenFrame | undefined) => {
-      if (frame) frameSaves.current.set(tabId, frame)
-      else frameSaves.current.delete(tabId)
-    },
-    [],
-  )
   // Files of the vault are moving, or their links are being updated: what
   // saves or replaces a tab waits for it.
   const moving = useRef<VaultMove>(undefined)
@@ -1428,7 +1408,9 @@ export function App({
     flushFor,
     keep,
     layoutDispatch,
+    registerFrame,
     registerFrameSaves,
+    registerSelectedFrame,
     saveAll,
     saveSlot,
     settleSaves,

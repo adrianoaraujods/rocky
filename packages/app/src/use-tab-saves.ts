@@ -1,4 +1,4 @@
-import type { RefObject } from "react"
+import { type RefObject, useCallback } from "react"
 
 import type { OpenFrame } from "./file-frame.tsx"
 import {
@@ -302,6 +302,29 @@ export function useTabSaves({
     ]
   }
 
+  /** The `register` of a page with a file of the vault. */
+  const registerFrame = useCallback(
+    (tabId: string, frame: OpenFrame | undefined) => {
+      if (frame) {
+        openFrames.current.set(tabId, frame)
+        frameSaves.current.set(tabId, frame)
+      } else {
+        openFrames.current.delete(tabId)
+        frameSaves.current.delete(tabId)
+      }
+    },
+    [openFrames, frameSaves],
+  )
+
+  /** That of a page with a file outside it, which has only saves to give. */
+  const registerSelectedFrame = useCallback(
+    (tabId: string, frame: OpenFrame | undefined) => {
+      if (frame) frameSaves.current.set(tabId, frame)
+      else frameSaves.current.delete(tabId)
+    },
+    [frameSaves],
+  )
+
   /** The `registerSaves` of the frame in tab `tabId`. */
   function registerFrameSaves(tabId: string) {
     return (saves: FrameSaves | undefined) => {
@@ -466,7 +489,9 @@ export function useTabSaves({
     keep,
     layoutDispatch,
     openEditors,
+    registerFrame,
     registerFrameSaves,
+    registerSelectedFrame,
     saveAll,
     saveSlot,
     settleSaves,
