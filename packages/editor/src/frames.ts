@@ -4,9 +4,11 @@ import type { EditorState, Range } from "@codemirror/state"
 import { Decoration, type EditorView, WidgetType } from "@codemirror/view"
 import type { Frame } from "@rocky/engine"
 
+import { joinLinkPieces } from "./frame-links.ts"
 import {
   chipOf,
   chipTarget,
+  linkPlaceOf,
   markChips,
   previewExcerpt,
   rockyLinksFacet,
@@ -227,7 +229,8 @@ export class TypstWidget extends WidgetType {
     container.style.setProperty("--render-h", `${this.size.height}px`)
     container.style.height = `${this.size.height}px`
     container.innerHTML = this.frame.svg
-    // Rocky: vault link chips, marked with what their targets resolve to.
+    // Rocky: links, those into the vault marked with what they resolve to.
+    joinLinkPieces(container)
     markChips(container, view.state.facet(rockyLinksFacet))
 
     // Rocky: whether the last pointer down on this frame was a finger. A tap
@@ -275,7 +278,11 @@ export class TypstWidget extends WidgetType {
       event.preventDefault()
       view.state
         .facet(rockyLinksFacet)
-        ?.follow(chipTarget(chip), chip, event.ctrlKey || event.metaKey)
+        ?.follow(
+          chipTarget(chip),
+          linkPlaceOf(event, chip),
+          event.ctrlKey || event.metaKey,
+        )
     })
 
     // Rocky: hovering a chip previews its target (#66). The host's optional
@@ -288,6 +295,7 @@ export class TypstWidget extends WidgetType {
       if (!links?.preview) return
       removeLinkPreview()
       const token = {}
+      const place = linkPlaceOf(event, chip)
       previewChip = chip
       previewToken = token
       links.preview(chipTarget(chip)).then(
@@ -302,7 +310,7 @@ export class TypstWidget extends WidgetType {
           if (getComputedStyle(view.dom).position === "static")
             view.dom.style.position = "relative"
           const host = view.dom.getBoundingClientRect()
-          const rect = chip.getBoundingClientRect()
+          const rect = place.getBoundingClientRect()
           tooltip.style.left = `${rect.left - host.left}px`
           tooltip.style.top = `${rect.bottom - host.top}px`
           view.dom.append(tooltip)

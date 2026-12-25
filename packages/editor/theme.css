@@ -134,47 +134,71 @@
   padding-right: var(--typst-space-3) !important;
 }
 
-/* Rocky: `rocky:` link chips (ADR-0021). The prelude draws the chip; the
-   link's transparent hit rect sits on top of it, so the states draw there: a
-   missing target is tinted with a dashed outline in the danger colour, an
-   ambiguous one in the warning colour. CSS wins over the rect's fill and stroke
-   attributes. */
+/* Rocky: links look like the text around them, in the accent colour that Typst
+   gives them. Typst draws no hover, so the app adds the underlines
+   (frame-links.ts) and shows them here: solid on hover and focus, dashed when
+   the target is missing, in the danger colour, or ambiguous, in the warning
+   colour. CSS wins over the SVG's own fill and stroke attributes. */
 .typst-render a.rocky-link,
 .cm-content[contenteditable="true"] .typst-render a.rocky-link {
   cursor: pointer;
 }
 
-.typst-render a.rocky-link rect {
-  rx: 2px;
+.rocky-link-underline {
+  visibility: hidden;
+  pointer-events: none;
 }
 
 /* A touch screen keeps :hover on the last thing tapped. */
 @media (hover: hover) and (pointer: fine) {
-  .typst-render a.rocky-link:hover rect {
-    fill: color-mix(in srgb, var(--typst-color-accent) 14%, transparent);
+  .typst-render a.rocky-link:hover .rocky-link-underline {
+    visibility: visible;
   }
 }
 
-.typst-render a.rocky-link[data-link-state="missing"] rect {
-  fill: color-mix(in srgb, var(--typst-color-danger) 18%, transparent);
-  stroke: var(--typst-color-danger);
-  stroke-width: 1px;
-  stroke-dasharray: 2 2;
+.typst-render
+  a.rocky-link:is(
+    :focus-visible,
+    [data-link-state="missing"],
+    [data-link-state="ambiguous"]
+  )
+  .rocky-link-underline {
+  visibility: visible;
 }
 
-.typst-render a.rocky-link[data-link-state="ambiguous"] rect {
-  fill: color-mix(in srgb, var(--typst-color-warning) 16%, transparent);
-  stroke: var(--typst-color-warning);
-  stroke-width: 1px;
-  stroke-dasharray: 4 2;
+.rocky-link-group:has(> [data-link-state="missing"]) {
+  --rocky-link-state: var(--typst-color-danger);
+}
+
+.rocky-link-group:has(> [data-link-state="ambiguous"]) {
+  --rocky-link-state: var(--typst-color-warning);
+}
+
+.rocky-link-group:has(
+  > :is([data-link-state="missing"], [data-link-state="ambiguous"])
+) {
+  & use {
+    fill: var(--rocky-link-state);
+  }
+
+  & .rocky-link-underline {
+    stroke: var(--rocky-link-state);
+    stroke-dasharray: 3 2;
+  }
+
+  /* A picture has no text to mark. */
+  &:not(:has(.rocky-link-underline)) rect {
+    stroke: var(--rocky-link-state);
+    stroke-dasharray: 3 2;
+  }
 }
 
 .typst-render a.rocky-link:focus-visible {
   outline: 2px solid var(--typst-color-accent);
 }
 
-/* Rocky: the preview a hovered link chip shows of its target (#66). A tooltip
-   under the chip, placed by the frame's hover code inside the editor. */
+/* Rocky: the preview a hovered link shows of its target (#66). A tooltip
+   under the link, placed by the frame's hover code inside the editor. */
 .rocky-link-preview {
   position: absolute;
   z-index: 10;
@@ -237,8 +261,13 @@
 
 .typ-link {
   color: var(--typst-color-accent);
-  text-decoration: underline;
   text-underline-offset: 0.15em;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .typ-link:hover {
+    text-decoration: underline;
+  }
 }
 
 .typ-raw {
