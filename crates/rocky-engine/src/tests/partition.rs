@@ -446,7 +446,7 @@ fn link_underline_stays_with_its_item() {
     let id = harness::page(&mut state, "link_underline");
     state.resize(&id, Some(600.0), None);
 
-    let render = render_svgs_by_items(&id, source, "", None, &mut state);
+    let render = render_svgs_by_items(&id, source, "#show link: underline\n", None, &mut state);
     assert!(render.frames.len() >= 2, "expected two item chunks");
 
     let underlined = |svg: &str| svg.contains("stroke-width=\"0.8\"");
