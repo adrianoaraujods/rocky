@@ -153,6 +153,29 @@ describe("Opening a vault", () => {
     ).toBeNull()
   })
 
+  it("says so when the recent vaults cannot be read, and reads them again when asked", async () => {
+    const user = userEvent.setup()
+    const client = fakeClient({}, [{ kind: "folder", path: "/home/me/Notes" }])
+    const { recentVaults } = client
+    client.recentVaults = async () => {
+      throw new Error("the database is broken")
+    }
+    render(<App client={client} pickVault={picks("/x")} />)
+
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "The recent vaults could not be read: the database is broken",
+    )
+    // It is not known to be the first run.
+    expect(
+      screen.queryByRole("heading", { name: "Open a vault to start" }),
+    ).toBeNull()
+
+    client.recentVaults = recentVaults
+    await user.click(screen.getByRole("button", { name: "Try again" }))
+    expect(await screen.findByRole("button", { name: /^Notes/ })).toBeTruthy()
+    expect(screen.queryByRole("alert")).toBeNull()
+  })
+
   it("does nothing when the user cancels the picker", async () => {
     const user = userEvent.setup()
     const client = fakeClient({})
