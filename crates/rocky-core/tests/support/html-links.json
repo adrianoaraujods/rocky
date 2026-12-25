@@ -1,0 +1,77 @@
+[
+  ["<div>[[Ideas]]</div>", ["Ideas"]],
+  [
+    "<div>\n[[Ideas]] and [text](Plan.md)\n</div>\n\n[[After]]",
+    ["Ideas", "Plan.md", "After"]
+  ],
+  ["<div>\r\n[[Ideas]]\r\n</div>\r\n\r\n[[After]]\r\n", ["Ideas", "After"]],
+  [
+    "<details>\n<summary>[[Ideas|more]]</summary>\n![[Picture.png]] ![alt](Photo.png)\n</details>",
+    ["Ideas", "Picture.png", "Photo.png"]
+  ],
+  ["<div>[text](<My Note.md>)</div>", ["My Note.md"]],
+  ["<div>[text](My%20Note.md)</div>", ["My Note.md"]],
+  ["<div>[<b>text</b>](Ideas.md)</div>", ["Ideas.md"]],
+  ["<div>[one][ref]</div>\n\n[ref]: Ideas.md", ["Ideas.md"]],
+  ["<!-- [[Ideas]] -->", ["Ideas"]],
+  ["<!--\n\n[[Ideas]]\n\n-->\n[[After]]", ["Ideas", "After"]],
+  ["<pre>\n[[Ideas]]\n\n[[Plan]]\n</pre>", ["Ideas", "Plan"]],
+  ["> <div>\n> [[Ideas]]\n> </div>\n\n[[After]]", ["Ideas", "After"]],
+  ["- <div>\n  [[Ideas]]\n  </div>\n- [[After]]", ["Ideas", "After"]],
+  ["a <span title=\"[[Ideas]]\">b</span> [[After]]", ["Ideas", "After"]],
+  ["a <!-- [[Ideas]] --> b", ["Ideas"]],
+  ["a <b>[[Ideas]]</b> b", ["Ideas"]],
+  ["<div>`[[Hidden]]` $[[Hidden]]$ %%[[Hidden]]%% [[Ideas]]</div>", ["Ideas"]],
+  ["<div>\n```\n[[Hidden]]\n```\n[[Ideas]]\n</div>", ["Ideas"]],
+  [
+    "<div>[site](https://example.com) <a href=\"https://example.com\">b</a></div>",
+    []
+  ],
+  [
+    "<div>\n| [[Ideas]] | [b][ref] |\n|---|---|\n| [[Plan\\|p]] | x |\n</div>\n\n[ref]: Ref.md",
+    ["Ideas", "Ref.md", "Plan"]
+  ],
+  ["<!--\n[ref]: <Ideas.md>\n\n[text][ref]\n-->", ["Ideas.md"]],
+  ["<!--\n[ref]: Old.md\n-->\n\n[text][ref]\n\n[ref]: New.md", ["New.md"]],
+  ["<!--\n[ref]: Old.md\n\n[text][ref]\n-->\n\n[ref]: New.md", ["New.md"]],
+  ["<pre>\n[ref]: Old.md\n</pre>\n\n[text][ref]\n\n[ref]: New.md", ["New.md"]],
+  ["<details>\nSee [[Ideas]]:\n<p>[[Plan]]</p>\n</details>", ["Ideas", "Plan"]],
+  ["<div>[Straße]</div>\n\n[Straße]: Ort.md", ["Ort.md"]],
+  ["> <script>\n\n[[Ideas]]\n\n<script>x</script>", ["Ideas"]],
+  ["<style>\n/* [[Ideas]] */\n</style>", ["Ideas"]],
+  ["- a\n    - <!--\n\n      [[Ideas]]\n      -->", ["Ideas"]],
+  ["%%\n<div>[[Hidden]]</div>\n%%\n\n[[After]]", ["After"]],
+  ["<div>\n```\n[[Hidden]]\n</div>\n\n[[After]]", ["After"]],
+  ["> <div>\n> ```\n> [[Hidden]]\n\n[[After]]", ["After"]],
+  ["<div>\n%%[[Hidden]]%% [[Ideas]]\n</div>", ["Ideas"]],
+  ["<div>[one][ref]\n```\n[[Hidden]]\n\n[ref]: Ideas.md", ["Ideas.md"]],
+  ["<!--\n    [[Ideas]]\n-->", ["Ideas"]],
+  [
+    "a <a href=\"Ideas.md\">b</a> <img src='pictures/a.png'>",
+    ["./Ideas.md", "./pictures/a.png"]
+  ],
+  [
+    "<p>\n<a class=x HREF=../My%20Note.md#Big%20Plan>b</a>\n<img\n  alt=\"[[Alt]]\"\n  src = \"./a b.png\" />\n</p>",
+    ["../My Note.md#Big Plan", "Alt", "./a b.png"]
+  ],
+  ["> - <div>\n>   <img src=\"a.png\">\n>   </div>", ["./a.png"]],
+  ["<!-- <a href=\"Ideas.md\"> --> [[After]]", ["./Ideas.md", "After"]],
+  ["<a href=\"Ana&#39;s &amp; Bo.md\">b</a>", ["./Ana's & Bo.md"]],
+  [
+    "<a href=\"https://x.example/a.md\"><a href=\"//x.example/a.md\"><a href=\"mailto:a@b.c\"><img src=\"data:image/png;base64,a.b\">",
+    []
+  ],
+  [
+    "<a href=\"/a.md\"> <a href=\"#a.b\"> <a href=\"a.php?b=c.md\"> <a href=\"Ideas\"> <a href=\"\"> <a href> <a data-href=\"a.md\"> <a title=\"a.md\">",
+    []
+  ],
+  [
+    "`<a href=\"Ideas.md\">` \\<a href=\"Ideas.md\"> %%<a href=\"Ideas.md\">%% <a href=\"Ideas.md\"",
+    []
+  ],
+  ["<div>`<a href=\"Ideas.md\">`\n```\n<img src=\"a.png\">\n```\n</div>", []],
+  [
+    "<p>\n<img\n  src=\"a.png\"\n>\n<a\n  href=\"b.md\"\n  title=\"[[Ideas]]\"\n>c</a>\n</p>",
+    ["./a.png", "./b.md", "Ideas"]
+  ]
+]

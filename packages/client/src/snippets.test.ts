@@ -52,8 +52,8 @@ class FakeVault {
     return snippets
   }
 
-  async rescan(): Promise<undefined> {
-    return undefined
+  async sweepStep(): Promise<{ done: boolean }> {
+    return { done: true }
   }
 }
 
@@ -78,7 +78,7 @@ afterEach(() => {
 
 describe("CSS snippets across transports", () => {
   it("reads the vault's snippets over the Worker port", async () => {
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] })
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
     const [app, worker] = portPair()
     serveVault(worker, options)
     const client = createWorkerClient(app)

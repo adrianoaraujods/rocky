@@ -1,6 +1,9 @@
 use std::any::Any;
 
+use futures_util::future::join_all;
+
 use crate::trash::{self, TRASH};
+use crate::vault::READS;
 use crate::{Error, Result, VaultPath};
 
 /// Where a vault's files live (ADR-0019), modelled on Typbase's
@@ -32,6 +35,14 @@ pub trait Storage {
     /// What the folder at `path` directly contains, in no particular order.
     /// Fails with [`Error::NotFound`] when there is no folder at `path`.
     async fn list(&self, path: &VaultPath) -> Result<Vec<DirEntry>>;
+
+    /// [`Storage::list`], where the versions may be left out: a vault that is
+    /// only listed ([`Vault::open_listed`](crate::Vault::open_listed)) does
+    /// not need them. Backends that have to open each file to tell its version
+    /// override this.
+    async fn list_names(&self, path: &VaultPath) -> Result<Vec<DirEntry>> {
+        self.list(path).await
+    }
 
     /// What is at `path`, or `None` when nothing is.
     async fn stat(&self, path: &VaultPath) -> Result<Option<Stat>>;
@@ -75,6 +86,37 @@ pub trait Storage {
 pub struct DirEntry {
     pub name: String,
     pub kind: EntryKind,
+    /// Which version of the file this is, when the backend can tell without
+    /// reading it. The index reads a file without one on every sweep.
+    pub version: Option<FileVersion>,
+}
+
+/// What tells one version of a file from the next without reading it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FileVersion {
+    /// Size in bytes.
+    pub size: u64,
+    /// Last modification, in the backend's own unit.
+    pub modified: u64,
+    /// When anything about the file last changed (Unix's `ctime`), which a
+    /// tool that sets the modification time cannot set. 0 when not known.
+    pub changed: u64,
+    /// Whether the file has been left alone for longer than the backend's
+    /// clock takes to tick. Until then, another write could give it the same
+    /// version, so the index goes by the file's content instead.
+    pub settled: bool,
+}
+
+impl FileVersion {
+    /// How long ago, in milliseconds, a file must have changed for its version
+    /// to be settled: the coarsest clock in use is FAT's, of two seconds.
+    pub const SETTLED_AFTER_MS: u64 = 2_500;
+
+    /// Whether the content is the same as far as `other` can tell. Renaming a
+    /// file, for one, changes `changed` and leaves the content alone.
+    pub(crate) fn same_content(&self, other: &Self) -> bool {
+        self.size == other.size && self.modified == other.modified
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -142,29 +184,68 @@ fn numbered(path: &VaultPath, copy: u32) -> Result<VaultPath> {
     folder.join(&renamed)
 }
 
+/// The bytes a copy holds in memory at once, unless one file has more.
+const COPIED_AT_ONCE: u64 = 32 * 1024 * 1024;
+
+/// Copies the file or folder at `from` to `to`, many files at a time: a
+/// browser answers many calls together far sooner than one after the other.
 async fn copy_recursive<S: Storage + ?Sized>(
     storage: &S,
     from: &VaultPath,
     to: &VaultPath,
 ) -> Result<()> {
-    let mut pending = vec![(from.clone(), to.clone())];
-    while let Some((from, to)) = pending.pop() {
-        match storage.stat(&from).await?.map(|stat| stat.kind) {
-            Some(EntryKind::File) => {
-                let bytes = storage
-                    .read(&from)
-                    .await?
-                    .ok_or_else(|| Error::NotFound(from.clone()))?;
-                storage.write(&to, &bytes).await?;
+    let Some(stat) = storage.stat(from).await? else {
+        return Err(Error::NotFound(from.clone()));
+    };
+    if stat.kind == EntryKind::File {
+        return copy_file(storage, from, to).await;
+    }
+    let mut files = Vec::new();
+    let mut folders = vec![(from.clone(), to.clone())];
+    while let Some((from, to)) = folders.pop() {
+        storage.create_folder(&to).await?;
+        for entry in storage.list(&from).await? {
+            let (from, to) = (from.join(&entry.name)?, to.join(&entry.name)?);
+            match entry.kind {
+                EntryKind::Folder => folders.push((from, to)),
+                // One of unknown size goes alone.
+                EntryKind::File => files.push((
+                    from,
+                    to,
+                    entry.version.map_or(COPIED_AT_ONCE, |version| version.size),
+                )),
             }
-            Some(EntryKind::Folder) => {
-                storage.create_folder(&to).await?;
-                for entry in storage.list(&from).await? {
-                    pending.push((from.join(&entry.name)?, to.join(&entry.name)?));
-                }
-            }
-            None => return Err(Error::NotFound(from)),
         }
     }
+    let mut rest = files.as_slice();
+    while !rest.is_empty() {
+        let mut size = 0;
+        let fit = rest
+            .iter()
+            .take(READS)
+            .take_while(|(_, _, bytes)| {
+                size += bytes;
+                size <= COPIED_AT_ONCE
+            })
+            .count();
+        let (now, later) = rest.split_at(fit.max(1));
+        let copies = now.iter().map(|(from, to, _)| copy_file(storage, from, to));
+        for copied in join_all(copies).await {
+            copied?;
+        }
+        rest = later;
+    }
     Ok(())
+}
+
+async fn copy_file<S: Storage + ?Sized>(
+    storage: &S,
+    from: &VaultPath,
+    to: &VaultPath,
+) -> Result<()> {
+    let bytes = storage
+        .read(from)
+        .await?
+        .ok_or_else(|| Error::NotFound(from.clone()))?;
+    storage.write(to, &bytes).await
 }

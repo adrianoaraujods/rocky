@@ -91,8 +91,8 @@ class FakeVault {
   }
 
   /** The watcher's sweep finds nothing ever changed (issue #60). */
-  async rescan(): Promise<undefined> {
-    return undefined
+  async sweepStep(): Promise<{ done: boolean }> {
+    return { done: true }
   }
 }
 
@@ -116,7 +116,7 @@ async function openedClient(): Promise<{
   client: ReturnType<typeof createWorkerClient>
   restore: () => void
 }> {
-  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] })
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
   const [app, worker] = portPair()
   serveVault(worker, options)
   const client = createWorkerClient(app)

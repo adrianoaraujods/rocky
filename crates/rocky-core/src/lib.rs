@@ -16,12 +16,14 @@
 //!   listed and restored through [`Vault`].
 //! - [`NoteHeader`] and [`Properties`] read and write a note's properties
 //!   (ADR-0020).
-//! - [`extract_links`] reads a note's `rocky:` links, and
-//!   [`Vault::resolve_link`] resolves a link target (ADR-0021), including
-//!   its `#heading` fragment (issue #63).
+//! - [`extract_links`] reads a note's scheme-less links, and
+//!   [`Vault::resolve_link`] resolves a link target (ADR-0021, ADR-0030),
+//!   including its `#heading` fragment (issue #63).
 //! - [`extract_headings`] reads a note's headings, and [`match_heading`]
 //!   finds the heading a `#fragment` points at: label first, then text.
 //! - [`Settings`] are the workspace settings, in `.rocky/settings.json`.
+//! - The window layout is kept as text in `.rocky/layout.json`
+//!   ([`Vault::read_layout`], [`Vault::write_layout`]).
 
 mod dependencies;
 mod document;
@@ -30,18 +32,28 @@ mod error;
 mod folder;
 mod headings;
 mod ignore;
+mod index;
+mod layout;
 mod links;
+mod markdown;
+mod markdown_blocks;
 mod memory;
 mod name;
 mod path;
+mod plugins;
 mod properties;
+mod property_links;
 mod search;
+mod search_text;
 mod settings;
 mod snippets;
+mod source;
 mod storage;
+mod text;
 mod trash;
 mod tree;
 mod vault;
+mod yaml_edit;
 
 pub use dependencies::{extract_dependencies, resolve_dependency};
 pub use document::{DocumentType, DocumentTypes};
@@ -49,17 +61,20 @@ pub use error::{Error, Result};
 #[cfg(not(target_arch = "wasm32"))]
 pub use folder::FolderStorage;
 pub use headings::{Heading, extract_headings, match_heading};
-pub use links::{Link, ROCKY_SCHEME, Resolution, ResolvedLink, extract_links};
+pub use links::{Link, LinkSyntax, Resolution, ResolvedLink, extract_links};
+pub use markdown::{extract_markdown_headings, extract_markdown_links, match_markdown_heading};
 pub use memory::MemoryStorage;
 pub use name::NameProblem;
 pub use path::VaultPath;
+pub use plugins::PluginFolder;
 pub use properties::{
-    NoteHeader, Properties, PropertiesError, RESERVED_PROPERTIES, Value, is_reserved,
+    HeaderFormat, NoteHeader, Properties, PropertiesError, RESERVED_PROPERTIES, Value, is_reserved,
 };
+pub use property_links::YamlQuote;
 pub use search::{SearchMatch, SearchResult};
-pub use settings::{LinkTargetStyle, NameCollisions, Settings};
+pub use settings::{LinkTargetStyle, MarkdownLinks, NameCollisions, Settings};
 pub use snippets::Snippet;
-pub use storage::{DirEntry, EntryKind, Stat, Storage, Watch};
+pub use storage::{DirEntry, EntryKind, FileVersion, Stat, Storage, Watch};
 pub use trash::TrashEntry;
 pub use tree::{NodeKind, TreeNode};
-pub use vault::{ChildNote, IndexDelta, LinkRewrite, Vault};
+pub use vault::{ChildNote, IndexDelta, LinkRewrite, NoteSummary, SweepStep, Vault, sweep_pause};

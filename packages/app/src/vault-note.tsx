@@ -1,5 +1,5 @@
 import type { EditorView } from "@codemirror/view"
-import type { Client, TreeNode } from "@rocky/client"
+import type { Client } from "@rocky/client"
 import type {
   LinkDropHost,
   LinkPickerController,
@@ -7,33 +7,45 @@ import type {
   RockyLinks,
 } from "@rocky/editor"
 import type { Engine } from "@rocky/engine"
-import { type RefObject, useCallback, useEffect, useRef, useState } from "react"
+import { type RefObject, useCallback, useEffect, useRef } from "react"
 
 import { noteNameOf } from "./layout.ts"
 import { NoteEditor } from "./note-editor.tsx"
 import type { Theme } from "./theme.ts"
+import { mergeFileText, takeFileText } from "./text-change.ts"
+import type { ChangeOf } from "./text-merge.ts"
+import {
+  type AutosaveOptions,
+  type OpenEditor,
+  useAutosave,
+  useOpenEditor,
+} from "./use-autosave.ts"
 import type { OpenedNote } from "./vault-sidebar.tsx"
-
-/** How long typing pauses before an edit is saved. */
-const SAVE_DELAY_MS = 400
-
-type SaveState =
-  | { status: "idle" | "unsaved" | "saving" | "saved" }
-  | { status: "failed"; error: string }
 
 export type VaultNoteProps = {
   client: Client
   engine: Engine
+  /** The note, its text as last read or saved. */
   note: OpenedNote
+  /** Edits made in an editor of the note before this one, yet to be saved. */
+  unsaved?: string
+  /** Changes when `note` has a text the open editor should take. */
+  revision?: number
   theme: Theme
-  /** Receives a function that saves pending edits now. */
-  saveRef?: RefObject<(() => Promise<void>) | undefined>
+  /** Receives what the app can ask of the open editor. */
+  saveRef?: RefObject<OpenEditor | undefined>
   /**
-   * Follows a `rocky:` link clicked in a frame of the note. `beside` is true
+   * Follows a vault link clicked in a frame of the note. `beside` is true
    * when the click held Ctrl (Cmd on macOS), asking for a panel beside this
    * one (#66).
    */
   onFollowLink?: (target: string, chip: Element, beside: boolean) => void
+  /**
+   * An `http(s)` link was clicked (issue #101). `system` is true for a click
+   * that held Ctrl, Cmd or Shift. True when handled; false leaves the link
+   * to the browser.
+   */
+  onOpenWebLink?: (url: string, system: boolean) => boolean
   /** Opens the link picker on Ctrl+K and `[[` (issue #62). */
   linkPicker?: LinkPickerController
   /** Builds the link a tree item dropped into the editor becomes (issue #64). */
@@ -44,8 +56,10 @@ export type VaultNoteProps = {
   styleKey?: string
   /** Reports the note's editor view as it opens and closes. */
   onView?: (view: EditorView | null, path: string) => void
-  /** Called with the note's path after a save landed (issue #68). */
-  onSaved?: (path: string) => void
+  /** Called with the note's path and text after a save landed (issue #68). */
+  onSaved?: (path: string, text: string) => void
+  /** Called with what is still to be saved as the note leaves the screen. */
+  onLeave?: AutosaveOptions["onLeave"]
 }
 
 /**
@@ -56,33 +70,38 @@ export function VaultNote({
   client,
   engine,
   note,
+  unsaved,
+  revision = 0,
   theme,
   saveRef,
   onFollowLink,
+  onOpenWebLink,
   linkPicker,
   linkDropHost,
   doubleBracket,
   styleKey,
   onView,
   onSaved,
+  onLeave,
 }: VaultNoteProps) {
   const links: RockyLinks = {
     resolve: async (target) =>
       (await client.resolveLink(note.path, target)).status,
     follow: (target, chip, beside) => onFollowLink?.(target, chip, beside),
+    openWeb: (url, system) => onOpenWebLink?.(url, system) ?? false,
     preview: async (target) => {
       const r = await client.resolveLink(note.path, target)
       return r.status === "resolved" ? client.readNote(r.path) : null
     },
   }
-  // Completions inside `rocky:` strings (issue #63): note names while a name is
-  // typed, the note's headings once the target carries a `#`.
+  // Completions inside link destinations (issue #63): note names while a
+  // name is typed, the note's headings once the target carries a `#`.
   const completions = useCallback<RockyCompletionSource>(
     async (target) => {
       const hash = target.indexOf("#")
       if (hash === -1) {
-        const names = new Set<string>()
-        collectNoteNames(await client.tree(), names)
+        const notes = await client.listNotes()
+        const names = new Set(notes.map(({ path }) => noteNameOf(path)))
         return [...names].map((label) => ({ label }))
       }
       // A `#` starts the heading's fragment: resolve the note named before it
@@ -104,117 +123,75 @@ export function VaultNote({
     },
     [client, note.path],
   )
-  const save = useAutosave(client, note.path, onSaved)
-  const { flush } = save
+  const save = useAutosave({
+    path: note.path,
+    write: (path, text) => client.writeNote(path, text),
+    onSaved,
+    onLeave,
+  })
+  const { opened, rebased, resume, landed, fileText } = save
+  const view = useRef<EditorView | null>(null)
+  const reportView = useCallback(
+    (next: EditorView | null, path: string) => {
+      view.current = next
+      onView?.(next, path)
+    },
+    [onView],
+  )
+
+  // Without an editor yet, it opens with the text the note then has.
+  const text = useRef(note.text)
   useEffect(() => {
-    if (!saveRef) return
-    saveRef.current = flush
-    return () => {
-      if (saveRef.current === flush) saveRef.current = undefined
-    }
-  }, [saveRef, flush])
+    text.current = note.text
+  }, [note.text])
+  const taken = useRef<string>(undefined)
+  useEffect(() => {
+    const next = `${revision} ${note.path}`
+    if (taken.current === next) return
+    taken.current = next
+    // The text may be the one this editor read or saved itself.
+    if (fileText() === text.current) return
+    opened(text.current)
+    if (view.current) takeFileText(view.current, text.current)
+  }, [note.path, revision, fileText, opened])
+  // An editor that is there has text of its own, perhaps with later edits.
+  useEffect(() => {
+    if (unsaved !== undefined && !view.current) resume(unsaved)
+  }, [unsaved, resume])
+  useEffect(() => landed(note.text), [note.text, landed])
+  const takeRewrite = useCallback(
+    (next: string, of: ChangeOf) => {
+      landed(next)
+      const before = fileText()
+      if (before === next) return
+      if (view.current && before !== undefined)
+        rebased(next, of, mergeFileText(view.current, before, next, of))
+      else rebased(next, of)
+    },
+    [fileText, landed, rebased],
+  )
+  useOpenEditor(saveRef, note.name, save, takeRewrite)
 
   return (
-    <>
-      <output className="text-muted-foreground mx-auto block w-full max-w-3xl px-6 pt-4 text-xs">
-        {describe(save)}
-      </output>
-      <NoteEditor
-        engine={engine}
-        title={note.name}
-        path={note.path}
-        text={note.text}
-        theme={theme}
-        onChange={save.edit}
-        properties={client}
-        links={links}
-        completions={completions}
-        linkPicker={linkPicker}
-        linkDropHost={linkDropHost}
-        doubleBracket={doubleBracket}
-        styleKey={styleKey}
-        onView={onView}
-      />
-    </>
+    <NoteEditor
+      engine={engine}
+      title={note.name}
+      path={note.path}
+      text={unsaved ?? note.text}
+      theme={theme}
+      onChange={save.edit}
+      save={save}
+      // What opens the note next must not bring them back.
+      onDiscard={(kept) => onSaved?.(note.path, kept)}
+      file={note}
+      properties={client}
+      links={links}
+      completions={completions}
+      linkPicker={linkPicker}
+      linkDropHost={linkDropHost}
+      doubleBracket={doubleBracket}
+      styleKey={styleKey}
+      onView={reportView}
+    />
   )
-}
-
-/** Gathers every note's name in the vault tree, folder notes included, so the
- * completions inside `rocky:` strings can offer them (issue #63). */
-function collectNoteNames(node: TreeNode, names: Set<string>): void {
-  if (node.kind === "note" && node.path) names.add(noteNameOf(node.path))
-  if (node.folderNote) names.add(noteNameOf(node.folderNote))
-  for (const child of node.children) collectNoteNames(child, names)
-}
-
-function describe(state: SaveState): string {
-  switch (state.status) {
-    case "idle":
-      return ""
-    case "unsaved":
-      return "Unsaved changes"
-    case "saving":
-      return "Saving…"
-    case "saved":
-      return "Saved"
-    case "failed":
-      return `Could not save: ${state.error}`
-  }
-}
-
-/** Saves the latest text of the note at `path` once edits pause. */
-function useAutosave(
-  client: Client,
-  path: string,
-  onSaved?: (path: string) => void,
-): SaveState & {
-  edit: (text: string) => void
-  flush: () => Promise<void>
-} {
-  const [state, setState] = useState<SaveState>({ status: "idle" })
-  const pending = useRef<string | undefined>(undefined)
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
-  // Read at save time, so a new callback never restarts the autosave.
-  const saved = useRef(onSaved)
-  useEffect(() => {
-    saved.current = onSaved
-  }, [onSaved])
-
-  const flush = useCallback(async () => {
-    clearTimeout(timer.current)
-    const text = pending.current
-    if (text === undefined) return
-    pending.current = undefined
-    setState({ status: "saving" })
-    try {
-      // The client runs calls in order, so saves land in the order made.
-      await client.writeNote(path, text)
-      setState({
-        status: pending.current === undefined ? "saved" : "unsaved",
-      })
-      saved.current?.(path)
-    } catch (cause) {
-      setState({ status: "failed", error: String(cause) })
-    }
-  }, [client, path])
-
-  const edit = useCallback(
-    (text: string) => {
-      pending.current = text
-      setState({ status: "unsaved" })
-      clearTimeout(timer.current)
-      timer.current = setTimeout(() => void flush(), SAVE_DELAY_MS)
-    },
-    [flush],
-  )
-
-  // Closing the note saves what is left.
-  useEffect(
-    () => () => {
-      void flush()
-    },
-    [flush],
-  )
-
-  return { ...state, edit, flush }
 }

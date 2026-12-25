@@ -3,6 +3,7 @@ import type { Page } from "@playwright/test"
 import {
   openBrowserVault,
   readBrowserVault,
+  rowAction,
   seedBrowserVault,
   sidebar,
 } from "./browser-vault.ts"
@@ -67,7 +68,10 @@ test("a child of a plain note turns it into a folder note", async ({
   page,
 }) => {
   await page.goto("/")
-  await seedBrowserVault(page, { "Ideas.typ": "= Ideas\n" })
+  await seedBrowserVault(page, {
+    "Ideas.typ": "= Ideas\n",
+    "Home.typ": '#link("/Ideas.typ")[Ideas]\n',
+  })
   await openBrowserVault(page)
   const tree = sidebar(page)
 
@@ -78,7 +82,7 @@ test("a child of a plain note turns it into a folder note", async ({
   await page.keyboard.press("ControlOrMeta+End")
   await page.keyboard.type("Typed before the move.")
 
-  await tree.getByRole("button", { name: "New note in Ideas" }).click()
+  await rowAction(page, "Ideas", "New note inside")
   await enterName(page, "Note name", "Garden")
   await expect(
     page.getByRole("article", { name: "Garden", exact: true }),
@@ -99,6 +103,11 @@ test("a child of a plain note turns it into a folder note", async ({
     "Typed before the move.",
   )
 
+  // A link by its old path follows it.
+  expect(await readBrowserVault(page, "Home.typ")).toBe(
+    '#link("Ideas")[Ideas]\n',
+  )
+
   // Ideas is now a folder whose note opens from it, with Garden inside.
   await tree.getByRole("button", { name: "Ideas", exact: true }).click()
   await showSource(page)
@@ -110,4 +119,34 @@ test("a child of a plain note turns it into a folder note", async ({
   await expect(
     tree.getByRole("button", { name: "Garden", exact: true }),
   ).toBeVisible()
+})
+
+test("a closed folder opens with its folder note, which the tree marks", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    "Projects/Projects.typ": "= All projects\n",
+    "Projects/Rocky.typ": "= Rocky\n",
+  })
+  await openBrowserVault(page)
+  const tree = sidebar(page)
+  const rocky = tree.getByRole("treeitem", { name: "Rocky", exact: true })
+
+  // The chevron only folds; the name opens the note.
+  await expect(rocky).toHaveCount(0)
+  await tree.getByRole("button", { name: "Open folder Projects" }).click()
+  await expect(rocky).toBeVisible()
+  await tree.getByRole("button", { name: "Close folder Projects" }).click()
+  await expect(rocky).toHaveCount(0)
+  await expect(page.getByRole("article", { name: "Projects" })).toHaveCount(0)
+
+  await tree.getByRole("button", { name: "Projects", exact: true }).click()
+  await expect(
+    page.getByRole("article", { name: "Projects", exact: true }),
+  ).toBeVisible()
+  await expect(rocky).toBeVisible()
+  await expect(
+    tree.getByRole("treeitem", { name: "Projects", exact: true }),
+  ).toHaveAttribute("aria-selected", "true")
 })

@@ -23,7 +23,7 @@ The one physical location of a note's file inside the vault. Every note has exac
 _Avoid_: Canonical position, original location, first clone
 
 **Clone**:
-A note that appears in more than one place in the tree: its home plus zero or more clone positions. A clone is not a copy: one identity, one file. Clone positions exist only in the tree overlay; a note declares them in its `parents` property. Any note can be a parent, not only folders and folder notes.
+A note that appears in more than one place in the tree: its home plus zero or more clone positions. A clone is not a copy: one identity, one file. Clone positions exist only in the tree overlay; a note declares them in its `parents` property, whose entries follow a rename or move as links do. Any note can be a parent, not only folders and folder notes. A folder and its folder note are one parent, whichever of the two an entry names.
 _Avoid_: Symlink, copy, duplicate
 
 **Tree overlay**:
@@ -31,7 +31,7 @@ The app's view of the vault: the real folder tree with clone edges injected as e
 _Avoid_: Virtual tree
 
 **Vault index**:
-A derived, rebuildable catalog in `.rocky/`: every file keyed by vault-relative path with its document type, plus what Rocky reads from inside notes (names, properties, links, dependencies). Other files are listed but not read. The filesystem stays the source of truth; the index can be regenerated at any time.
+A derived, rebuildable catalog in `.rocky/`: every file keyed by vault-relative path with its document type, plus what Rocky reads from inside notes (names, properties, links, dependencies). Other files are listed but not read, unless their plugin opts in to make them searchable: it extracts the file's text (the PDF plugin does, page by page) and the index keeps it in `.rocky/search-text.json`, keyed by the file's content so an edit makes it stale. In memory it also holds the text of the notes (up to 64 MB of it; the rest is read when searched), so full-text search does not read the vault again. On the web a vault opens as soon as its files are listed: its notes are read right after, on every opening, and what needs to know what they say (search, links, backlinks, the titles and aliases in quick open, clone positions in the tree) waits for that. Until then quick open lists the notes by name and path. The filesystem stays the source of truth; the index can be regenerated at any time.
 _Avoid_: Database, store, cache
 
 **Kind**:
@@ -41,6 +41,14 @@ _Avoid_: Type, document type (a document type is what a file is and how it is sh
 **Document type**:
 What a piece of content is, such as a Typst note, an image, a PDF, code or a web page, which decides how Rocky shows it. A document type is built in or comes from a plugin, and it says whether its files are notes.
 _Avoid_: View type, file type, kind
+
+**Plugin**:
+A package that adds document types, tools, commands, keybindings or settings, described by a `rocky-plugin.json` manifest with a tier (`data`, `declarative`, `sandboxed-ui`, `trusted-worker`) and permissions (ADR-0029). Built-in plugins ship with Rocky; Rocky's own tools, commands, keybindings and settings come from one of them, `core`, which is always on. Third-party plugins live in `.rocky/plugins/` and run only once the vault allows them (the `allowThirdPartyPlugins` workspace setting, off by default); each is then off until it is turned on. Which plugins are on is a workspace setting.
+_Avoid_: Extension, add-on
+
+**Plugin frame**:
+The page of a `sandboxed-ui` plugin, shown in an iframe on its own origin (`sandbox="allow-scripts"`, no access to the app's page or to Tauri). It talks to Rocky only through a message API (`window.rocky` inside the frame) that checks every call against the plugin's manifest permissions, and its Content-Security-Policy allows network access only to the `network:` hosts it declares. It never shows another page: one that takes the plugin's place is removed and can't use the message API (ADR-0029).
+_Avoid_: Frame on its own (a frame is the rendered output of a note block), widget, webview
 
 **Tab**:
 One open item in a panel: a file (in the vault), a web page, a terminal or a tool. A tab never holds an app screen; settings and the Trash are dialogs.
@@ -67,8 +75,16 @@ The zone in the middle of the window, between the sidebars.
 _Avoid_: Editor area, centre
 
 **Sidebar**:
-A zone on one edge of the window: left, right, top or bottom. Dragging a tab to the edge of the window creates the sidebar there; a sidebar with no tabs left disappears. Each edge has one keybind that collapses and expands its sidebar, and a collapsed sidebar leaves a thin handle on its edge.
+A zone on one edge of the window: left, right, top or bottom. Dragging a tab to the edge of the window creates the sidebar there; a sidebar with no tabs left disappears. Each edge has one keybind that collapses and expands its sidebar, and a toggle: the left one's in the ribbon, the others' in the window's top right corner.
 _Avoid_: Sidebar panel, pinned panel, dock, drawer (a drawer is how a sidebar shows on a phone)
+
+**Ribbon**:
+The strip of icons down the window's left side: the left sidebar's toggle, the tabs of its panels, and the actions on the whole app (command palette, Trash, theme, workspace settings). It stays when the sidebar collapses; on a phone it is in the left sidebar's drawer (ADR-0032).
+_Avoid_: Activity bar, toolbar, rail
+
+**Window frame**:
+Who draws the desktop window's title bar and its minimise, maximise and close buttons: hidden (the buttons are at the end of the row of tabs), Rocky's own title bar, or the desktop's. Each device has its own choice, which takes effect when Rocky restarts (ADR-0033).
+_Avoid_: Frame on its own (a frame is the rendered output of a note block), chrome, decorations
 
 **Tool**:
 An app feature that works on the vault or on the open content, such as the file tree, backlinks, the table of contents or search. A tool opens in a tab like content does.
@@ -95,7 +111,7 @@ How a note is shown in its tab: live preview, source, side-by-side (source next 
 _Avoid_: View (a view is what a tab shows), split (a split divides panels, not a note)
 
 **Dependency**:
-A note that another note imports or includes with Typst's `#import` or `#include`. Editing a dependency re-renders the notes that use it, and a note shows which notes use it.
+A file that a Typst note imports, includes or reads: another note (`#import`, `#include`), a picture, data (`csv`, `json`…) or a bibliography. When a dependency changes, appears or goes, the open notes that use it re-render, and a note shows which notes use it. The paths follow a rename or move as links do (ADR-0024).
 _Avoid_: Embed (an embed is an `#include` shown in place; a dependency is the relationship), transclusion
 
 **Snippet**:
@@ -119,7 +135,7 @@ Display text for a note, from its `title` property; the note name when absent.
 _Avoid_: Name (the name is the identity)
 
 **Alias**:
-An extra name, from the `aliases` property, that note links also resolve to.
+An extra name, from the `aliases` property, that note links also resolve to when no note or file has it as its name.
 
 **Attribute**:
 Any non-reserved property: a free-form key and value on a note.
@@ -130,17 +146,20 @@ A plain string listed in a note's `tags` property.
 _Avoid_: Category, label
 
 **Link target**:
-The part after `rocky:` in a link. Four forms: a bare note name (`rocky:Ideas`); a shortest unique path when the name alone is ambiguous (`rocky:Work/Ideas`); a vault-root path with a leading slash (`rocky:/Work/Ideas.typ`); or a path relative to the linking note (`rocky:../Work/Ideas.typ`). A heading may follow after `#`; it matches a heading's Typst label first (`#intro`), then its text (`#Introduction`). Which form new links get is a workspace setting, defaulting to the shortest form, as in Obsidian.
+Where a link points: any link destination without a URL scheme (ADR-0030). Four forms: a note name, found anywhere in the vault, with or without its extension (`Ideas`, `My Note`), where a name wins over an alias and case only tells two names apart; a shortest unique path when the name alone is ambiguous (`Work/Ideas`); a vault-root path with a leading slash (`/Work/Ideas.typ`); or a path relative to the linking note, starting with `./` or `../` (`../Work/Ideas.typ`). A heading may follow after `#`. In Typst notes it matches a heading's label first (`#intro`), then its text (`#Introduction`); in Markdown notes a `{#id}` first, then the text, then the text without case and punctuation, as in Obsidian, then the GitHub slug. Which form new links get is a workspace setting, defaulting to the shortest form, as in Obsidian.
 
 **Note link**:
-A link to a note, written `#link("rocky:<target>")`. It is a real Typst link, so it survives export and plain Typst compiles. A link whose target matches more than one note is shown as ambiguous, never resolved silently.
-_Avoid_: Wikilink (`[[...]]` is only a typing shortcut, never stored)
+A link to a note. In a Typst note it is a real Typst link, `#link("Ideas")`, so it survives export and plain Typst compiles. In a Markdown note it is a Markdown link (`[text](Ideas.md)`) or a wikilink (`[[Ideas]]`). A link whose target matches more than one note is shown as ambiguous, never resolved silently.
+_Avoid_: `rocky:` link (the scheme was dropped)
+
+**Wikilink**:
+`[[Ideas]]`, Obsidian's link syntax. Stored as a note link in Markdown notes; in Typst notes only a typing shortcut that opens the link picker, never stored.
 
 **Path link**:
 A link to any file in the vault that is not a note (a PDF, an image), using the path forms of a link target.
 
 **Embed**:
-Another note or file shown inside a note, written with Typst's own `#include` or `#image` and a vault-root or relative path. No Rocky syntax.
+Another note or file shown inside a note: in a Typst note, Typst's own `#include` or `#image` with a vault-root or relative path; in a Markdown note, `![[…]]`. Embeds across the two formats come later.
 _Avoid_: Transclusion
 
 **Trash**:

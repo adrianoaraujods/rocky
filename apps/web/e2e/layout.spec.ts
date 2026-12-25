@@ -2,6 +2,7 @@ import type { Locator, Page } from "@playwright/test"
 
 import { openBrowserVault, seedBrowserVault, sidebar } from "./browser-vault.ts"
 import { expect, test } from "./fixtures.ts"
+import { boxOf, dropLabel, holdTab } from "./tab-drag.ts"
 
 // The first compile loads the engine's WASM and fonts in a worker.
 test.setTimeout(120_000)
@@ -98,6 +99,78 @@ test("closing tabs removes the panel they emptied; the last panel shows shortcut
   await expect(panel(page, 1).getByText("No note is open.")).toBeVisible()
 })
 
+test("a tab dragged onto another panel's strip moves there, emptying its panel", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    "Alpha.typ": "= Alpha\n",
+    "Beta.typ": "= Beta\n",
+    "Gamma.typ": "= Gamma\n",
+  })
+  await openBrowserVault(page)
+
+  // Alpha opens alone in the first panel; the split panel holds Gamma and Beta.
+  await openNote(page, "Alpha")
+  await page.getByRole("button", { name: "Split panel" }).click()
+  await openNote(page, "Gamma")
+  await openNote(page, "Beta")
+  await expect(panel(page, 2).getByRole("tab")).toHaveText(["Gamma", "Beta"])
+
+  // Alpha drags to the far end of the split panel's strip and joins after
+  // Beta, as the drop position says.
+  const strip = panel(page, 2).getByRole("tablist")
+  const box = await boxOf(strip)
+  await holdTab(page, tab(page, 1, "Alpha"), {
+    x: box.x + box.width - 2,
+    y: box.y + box.height / 2,
+  })
+  await page.mouse.up()
+
+  // The first panel lost its only tab and went away; the main zone keeps one
+  // panel, showing the moved tab.
+  await expect(page.getByRole("region", { name: /^Panel / })).toHaveCount(1)
+  await expect(panel(page, 1).getByRole("tab")).toHaveText([
+    "Gamma",
+    "Beta",
+    "Alpha",
+  ])
+  await expect(tab(page, 1, "Alpha")).toHaveAttribute("aria-selected", "true")
+})
+
+test("dropping a tab on a panel's side makes a fresh panel beside it", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    "Alpha.typ": "= Alpha\n",
+    "Beta.typ": "= Beta\n",
+    "Gamma.typ": "= Gamma\n",
+  })
+  await openBrowserVault(page)
+
+  // The first panel holds Alpha and Beta; the split panel holds Gamma.
+  await openNote(page, "Alpha")
+  await openNote(page, "Beta")
+  await page.getByRole("button", { name: "Split panel" }).click()
+  await openNote(page, "Gamma")
+
+  // Dropping on the split panel's right side makes a third panel with Beta.
+  const target = await boxOf(panel(page, 2))
+  await holdTab(page, tab(page, 1, "Beta"), {
+    x: target.x + target.width - 40,
+    y: target.y + target.height / 2,
+  })
+  await expect(dropLabel(page)).toHaveText("Split right")
+  await page.mouse.up()
+
+  await expect(page.getByRole("region", { name: /^Panel / })).toHaveCount(3)
+  await expect(panel(page, 1).getByRole("tab")).toHaveText(["Alpha"])
+  await expect(panel(page, 2).getByRole("tab")).toHaveText(["Gamma"])
+  await expect(panel(page, 3).getByRole("tab")).toHaveText(["Beta"])
+  await expect(tab(page, 3, "Beta")).toHaveAttribute("aria-selected", "true")
+})
+
 test("the sidebar collapses and expands with its button and Ctrl+B", async ({
   page,
 }) => {
@@ -106,7 +179,7 @@ test("the sidebar collapses and expands with its button and Ctrl+B", async ({
   await openBrowserVault(page)
   await expect(sidebar(page)).toBeVisible()
 
-  // The edge handle collapses the sidebar to its handle...
+  // The toggle collapses the sidebar...
   await page.getByRole("button", { name: "Collapse sidebar" }).click()
   await expect(sidebar(page)).toBeHidden()
   await expect(

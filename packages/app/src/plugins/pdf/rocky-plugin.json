@@ -1,0 +1,32 @@
+{
+  "$schema": "../rocky-plugin.schema.json",
+  "id": "pdf",
+  "name": "PDF",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "platforms": ["desktop", "web", "android"],
+  "tier": "declarative",
+  "permissions": ["vault:read"],
+  "contributes": {
+    "documentTypes": [
+      {
+        "id": "pdf",
+        "name": "PDF",
+        "extensions": [".pdf"],
+        "note": false,
+        "view": "pdf"
+      }
+    ],
+    "tools": [],
+    "commands": [],
+    "keybindings": [],
+    "settings": [
+      {
+        "key": "pdf.indexText",
+        "type": "boolean",
+        "title": "Include PDF text in search",
+        "default": false
+      }
+    ]
+  }
+}

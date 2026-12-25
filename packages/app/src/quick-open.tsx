@@ -1,5 +1,7 @@
 import type { Client, TreeNode } from "@rocky/client"
 
+import { useMemo } from "react"
+
 import { CommandDialog, type CommandDialogEntry } from "./command-dialog.tsx"
 import { noteNameOf } from "./layout.ts"
 
@@ -11,69 +13,96 @@ export type QuickOpenNote = {
   aliases: string[]
 }
 
-/** The client calls quick open needs; the full `Client` satisfies this seam. */
-export type QuickOpenClient = Pick<
-  Client,
-  "tree" | "readNote" | "readProperties"
->
+/** The notes quick open lists. */
+export type QuickOpenList = {
+  notes: QuickOpenNote[]
+  /** Until they are read, the notes are known by name and path only. */
+  titles: "loading" | "read" | "failed"
+}
 
 /**
- * Loads the vault's notes and their display metadata through the public client.
- * Folder notes are included and clone positions are de-duplicated by real path.
+ * Gives `show` the vault's notes, with every name each can be found by. With
+ * `namesFirst`, for a vault whose notes may still be being read, it is given
+ * them by name and path as soon as the tree says them.
  */
 export async function loadQuickOpenNotes(
-  client: QuickOpenClient,
-): Promise<QuickOpenNote[]> {
-  const paths: string[] = []
-  const seen = new Set<string>()
-  function add(path: string) {
-    if (!seen.has(path)) {
-      seen.add(path)
-      paths.push(path)
-    }
+  client: Pick<Client, "listNotes" | "tree">,
+  show: (list: QuickOpenList) => void,
+  namesFirst: boolean,
+): Promise<void> {
+  let settled = false
+  // Asked for first: the web answers calls in order, so there the tree is only
+  // ahead of the notes when they have to wait.
+  const listing = client.listNotes()
+  if (namesFirst)
+    client.tree().then(
+      (tree) => {
+        if (!settled) show({ notes: notesOf(tree), titles: "loading" })
+      },
+      // The notes say what is wrong, if anything is.
+      () => {},
+    )
+  try {
+    const notes = await listing
+    show({
+      notes: notes.map((note) => ({ ...note, name: noteNameOf(note.path) })),
+      titles: "read",
+    })
+  } finally {
+    settled = true
   }
-  function walk(node: TreeNode) {
-    if (node.folderNote) add(node.folderNote)
-    if (node.kind === "note") add(node.path)
+}
+
+/** The notes of `tree`, each once and in the order the vault lists them. */
+function notesOf(tree: TreeNode): QuickOpenNote[] {
+  const paths: string[] = []
+  function walk(node: TreeNode): void {
+    if (node.folderNote) paths.push(node.folderNote)
+    if (node.kind === "note" && !node.clone) paths.push(node.path)
     for (const child of node.children) walk(child)
   }
-  walk(await client.tree())
-
-  return Promise.all(
-    paths.map(async (path) => {
-      const properties = await client.readProperties(
-        await client.readNote(path),
-      )
-      const aliases = properties.properties.find(
-        (property) => property.key === "aliases",
-      )?.value
-      return {
-        path,
-        name: noteNameOf(path),
-        title: properties.title,
-        aliases: Array.isArray(aliases)
-          ? aliases.filter(
-              (alias): alias is string => typeof alias === "string",
-            )
-          : [],
-      }
-    }),
-  )
+  walk(tree)
+  return paths
+    .toSorted((a, b) => (a < b ? -1 : 1))
+    .map((path) => ({ path, name: noteNameOf(path), title: null, aliases: [] }))
 }
 
 export type QuickOpenDialogProps = {
-  notes: QuickOpenNote[] | undefined
+  /** `undefined` until there is anything to list. */
+  list: QuickOpenList | undefined
   onOpenChange: (open: boolean) => void
   onPick: (path: string) => void
 }
 
 /** Quick open: notes filtered by note name, title, alias or vault path. */
 export function QuickOpenDialog({
-  notes,
+  list,
   onOpenChange,
   onPick,
 }: QuickOpenDialogProps) {
-  const entries: CommandDialogEntry[] | undefined = notes?.map((note) => ({
+  const entries = useMemo(() => list?.notes.map(entryOf), [list])
+  return (
+    <CommandDialog
+      open
+      title="Quick open"
+      inputLabel="Filter notes"
+      entries={entries}
+      loading={!list || list.titles === "loading"}
+      loadingMessage={list ? "Loading titles and aliases…" : "Loading notes…"}
+      emptyMessage="No notes match"
+      emptyHint={
+        list?.titles === "failed"
+          ? "Titles and aliases could not be read: notes are found by name or path."
+          : "Notes are found by name, title, alias or path."
+      }
+      onOpenChange={onOpenChange}
+      onPick={(entry) => onPick(entry.id)}
+    />
+  )
+}
+
+function entryOf(note: QuickOpenNote): CommandDialogEntry {
+  return {
     id: note.path,
     label: note.title ?? note.name,
     keywords: [note.name, note.path, ...note.aliases],
@@ -84,17 +113,5 @@ export function QuickOpenDialog({
     ]
       .filter(Boolean)
       .join(" · "),
-  }))
-  return (
-    <CommandDialog
-      open
-      title="Quick open"
-      inputLabel="Filter notes"
-      entries={entries}
-      loadingMessage="Loading notes…"
-      emptyMessage="No notes match"
-      onOpenChange={onOpenChange}
-      onPick={(entry) => onPick(entry.id)}
-    />
-  )
+  }
 }

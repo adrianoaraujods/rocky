@@ -1,9 +1,17 @@
 import "@rocky/ui/globals.css"
 
 import { App, vaultFileReader } from "@rocky/app"
-import { createTauriClient, pickFolderVault } from "@rocky/client/tauri"
+import {
+  createTauriClient,
+  createTauriSelectedFiles,
+  createTauriTerminals,
+  pickFolderVault,
+} from "@rocky/client/tauri"
+import { createTauriWebPages } from "@rocky/client/web-pages"
+import { createTauriWindow } from "@rocky/client/window"
 import { createPackageReader } from "@rocky/engine"
 import { browserPackageCache, createWebEngine } from "@rocky/engine/web"
+import { invoke } from "@tauri-apps/api/core"
 import { StrictMode } from "react"
 import { createRoot } from "react-dom/client"
 
@@ -48,13 +56,32 @@ const engine = timed ?? webEngine
 // dialog.
 const client = createTauriClient()
 
+// Terminals (issue #99) are a desktop feature: a shell in a pseudo-terminal
+// that the shell's Rust side runs. Android has none.
+const platform = /android/i.test(navigator.userAgent) ? "android" : "desktop"
+const terminals = platform === "desktop" ? createTauriTerminals() : undefined
+const webPages = platform === "desktop" ? createTauriWebPages() : undefined
+// The app draws its window's frame, unless the user chose the desktop's
+// (ADR-0033).
+const appWindow = platform === "desktop" ? await createTauriWindow() : undefined
+
 createRoot(root).render(
   <StrictMode>
     <App
       engine={engine}
       client={client}
       pickVault={pickFolderVault}
+      selectedFiles={
+        platform === "desktop" ? createTauriSelectedFiles() : undefined
+      }
       vaultFiles={vaultFiles}
+      platform={platform}
+      terminals={terminals}
+      webPages={webPages}
+      appWindow={appWindow}
+      // `open-external` plugins open links in the system browser through the
+      // opener plugin, whose default permission allows web and mailto links.
+      openExternal={(url) => invoke("plugin:opener|open_url", { url })}
     />
   </StrictMode>,
 )

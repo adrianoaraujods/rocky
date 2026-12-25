@@ -17,12 +17,14 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "=3.0.0-alpha.4", features = [] }
 
 [dependencies]
+base64 = "=0.22.1"
 fontdb = "=0.24.0"
 rocky-core = { path = "../../../crates/rocky-core" }
 rocky-folder-picker = { path = "../../../crates/rocky-folder-picker" }
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.154"
-tauri = { version = "=3.0.0-alpha.6", features = [] }
+# `unstable` for child webviews (`Window::add_child`), which web pages need.
+tauri = { version = "=3.0.0-alpha.6", features = ["unstable"] }
 tauri-plugin-deep-link = "=3.0.0-alpha.3"
 tauri-plugin-dialog = "=3.0.0-alpha.4"
 tauri-plugin-opener = "=3.0.0-alpha.3"
@@ -34,6 +36,9 @@ tokio = { version = "=1.54.1", features = ["time"] }
 tempfile = "=3.27.0"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+# The version portable-pty uses.
+filedescriptor = "=0.8.3"
+portable-pty = "=0.9.0"
 tauri-plugin-single-instance = { version = "=3.0.0-alpha.3", features = ["deep-link"] }
 
 [lints]

@@ -1,0 +1,172 @@
+import { Menu as MenuPrimitive } from "@base-ui/react/menu"
+import { CheckIcon } from "lucide-react"
+import type { ReactElement, ReactNode } from "react"
+
+import { cn } from "cn"
+import { useFinalFocus } from "../hooks/use-final-focus.ts"
+import { Kbd } from "./kbd.tsx"
+
+export type ContextMenuProps = {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  /** The menu's accessible name. */
+  label: string
+  /** Where it opens: at a point of the window, or below an element. */
+  anchor: { x: number; y: number } | Element | undefined
+  /** Where the focus goes when it closes, unless the user took it elsewhere. */
+  finalFocus?: MenuPrimitive.Popup.Props["finalFocus"]
+  children: ReactNode
+}
+
+export type DropdownMenuProps = {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  /** The button that opens it, whose name is the menu's; it must take a ref. */
+  trigger: ReactElement
+  /**
+   * Where the focus goes when it closes, unless the user took it elsewhere; the
+   * button by default.
+   */
+  finalFocus?: MenuPrimitive.Popup.Props["finalFocus"]
+  children: ReactNode
+}
+
+const POPUP =
+  "bg-popover text-popover-foreground max-h-(--available-height) max-w-(--available-width) min-w-48 overflow-y-auto rounded-md border p-1 shadow-md outline-none"
+
+function pointAnchor({ x, y }: { x: number; y: number }) {
+  return { getBoundingClientRect: () => new DOMRect(x, y, 0, 0) }
+}
+
+/**
+ * A menu of actions on one thing, opened by its owner: from a right click, or
+ * from the keyboard. It appears at once, as system menus do.
+ */
+export function ContextMenu({
+  open,
+  onOpenChange,
+  label,
+  anchor,
+  finalFocus,
+  children,
+}: ContextMenuProps) {
+  const focusAfter = useFinalFocus(finalFocus)
+  return (
+    <MenuPrimitive.Root open={open} onOpenChange={onOpenChange}>
+      <MenuPrimitive.Portal>
+        <MenuPrimitive.Positioner
+          anchor={
+            anchor && !(anchor instanceof Element)
+              ? pointAnchor(anchor)
+              : anchor
+          }
+          align="start"
+          sideOffset={2}
+          className="z-50 outline-none"
+        >
+          <MenuPrimitive.Popup
+            aria-label={label}
+            {...focusAfter}
+            data-slot="context-menu"
+            className={POPUP}
+          >
+            {children}
+          </MenuPrimitive.Popup>
+        </MenuPrimitive.Positioner>
+      </MenuPrimitive.Portal>
+    </MenuPrimitive.Root>
+  )
+}
+
+/** A button's menu, with the same items as a `ContextMenu`. */
+export function DropdownMenu({
+  open,
+  onOpenChange,
+  trigger,
+  finalFocus,
+  children,
+}: DropdownMenuProps) {
+  const focusAfter = useFinalFocus(finalFocus)
+  return (
+    <MenuPrimitive.Root open={open} onOpenChange={onOpenChange}>
+      <MenuPrimitive.Trigger render={trigger} />
+      <MenuPrimitive.Portal>
+        <MenuPrimitive.Positioner
+          align="start"
+          sideOffset={2}
+          collisionPadding={8}
+          className="z-50 outline-none"
+        >
+          <MenuPrimitive.Popup
+            {...focusAfter}
+            data-slot="dropdown-menu"
+            className={POPUP}
+          >
+            {children}
+          </MenuPrimitive.Popup>
+        </MenuPrimitive.Positioner>
+      </MenuPrimitive.Portal>
+    </MenuPrimitive.Root>
+  )
+}
+
+/** Items that belong together, under a label that names them. */
+export function ContextMenuGroup({
+  label,
+  children,
+}: {
+  label: string
+  children: ReactNode
+}) {
+  return (
+    <MenuPrimitive.Group>
+      <MenuPrimitive.GroupLabel className="text-muted-foreground max-w-64 truncate px-2 py-1 text-xs">
+        {label}
+      </MenuPrimitive.GroupLabel>
+      {children}
+    </MenuPrimitive.Group>
+  )
+}
+
+export function ContextMenuSeparator() {
+  return <MenuPrimitive.Separator className="bg-border -mx-1 my-1 h-px" />
+}
+
+export function ContextMenuItem({
+  className,
+  icon,
+  shortcut,
+  checked,
+  children,
+  ...props
+}: MenuPrimitive.Item.Props & {
+  icon?: ReactNode
+  /** The keys that do the same, as shown to the user. */
+  shortcut?: string
+  /** For one choice of several: whether it is the one in effect. */
+  checked?: boolean
+}) {
+  return (
+    <MenuPrimitive.Item
+      data-slot="context-menu-item"
+      {...(checked !== undefined && {
+        role: "menuitemradio",
+        "aria-checked": checked,
+      })}
+      className={cn(
+        "data-highlighted:bg-accent data-highlighted:text-accent-foreground flex min-h-7 cursor-default items-center gap-2 rounded-sm px-2 py-1 text-sm outline-none select-none data-disabled:opacity-50 pointer-coarse:min-h-10 [&>svg]:text-muted-foreground [&>svg]:size-4 [&>svg]:shrink-0",
+        className,
+      )}
+      {...props}
+    >
+      {icon}
+      <span className="min-w-0 flex-1">{children}</span>
+      {shortcut && (
+        <Kbd aria-hidden className="ml-4 pointer-coarse:hidden">
+          {shortcut}
+        </Kbd>
+      )}
+      {checked && <CheckIcon aria-hidden />}
+    </MenuPrimitive.Item>
+  )
+}

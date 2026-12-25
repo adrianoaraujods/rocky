@@ -4,7 +4,8 @@
 //!
 //! Errors reach JS as `Error`s whose `name` is the `rocky_core::Error`
 //! variant (`NotFound`, `NotANote`, `InvalidPath`, `InvalidProperties`,
-//! `Storage`, `InvalidName`, `AlreadyExists`, `DuplicateName`).
+//! `Storage`, `InvalidName`, `AlreadyExists`, `DuplicateName`,
+//! `UnknownNoteType`, `LinksNotUpdated`).
 //!
 //! [`read_properties`] and [`write_properties`] read and write a note's
 //! properties (ADR-0020) in text the editor holds, without a vault.
@@ -15,7 +16,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use js_sys::Promise;
-use rocky_core::{NoteHeader, Properties, Value, VaultPath};
+use rocky_core::{HeaderFormat, NoteHeader, Properties, Value, VaultPath};
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::future_to_promise;
@@ -46,18 +47,22 @@ export interface TreeNode {
    */
   folderNote?: string
   /**
-   * The other notes with this note's name (ignoring case), so links to that
-   * name are ambiguous; absent when the name is unique.
+   * Other notes with this note's name (ignoring case), at most 10, so links to
+   * that name are ambiguous; absent when the name is unique.
    */
   sameName?: string[]
   /** Folders first, then files, each by name ignoring case. */
   children: TreeNode[]
 }
 
-/** A note made by `createChildNote`, and where its parent is now. */
+/**
+ * A note made by `createChildNote`, where its parent is now, and the link
+ * rewrites its parent's move calls for (see `applyLinkRewrites`).
+ */
 export interface ChildNote {
   path: string
   parent: string
+  rewrites: LinkRewrite[]
 }
 "#;
 
@@ -67,6 +72,15 @@ const SNIPPET: &str = r#"
 export interface Snippet {
   name: string
   css: string
+}
+"#;
+
+#[wasm_bindgen(typescript_custom_section)]
+const PLUGIN_FOLDER: &str = r#"
+/** One folder of `.rocky/plugins/` (issue #91). */
+export interface PluginFolder {
+  id: string
+  manifest: string | null
 }
 "#;
 
@@ -84,6 +98,12 @@ export interface WorkspaceSettings {
   doubleBracket: boolean
   /** Names of the enabled CSS files in `.rocky/snippets/`. */
   snippets: string[]
+  /** Ids of the plugins enabled in this vault; Image is on by default. */
+  enabledPlugins: string[]
+  /** Whether the vault allows third-party plugins from `.rocky/plugins/`. */
+  allowThirdPartyPlugins?: boolean
+  /** The syntax the link picker writes in a Markdown note (ADR-0031). */
+  "markdown.links"?: "wikilink" | "markdown"
   /** Keys Rocky does not know are kept as they are. */
   [key: string]: unknown
 }
@@ -154,7 +174,7 @@ export interface Heading {
   label: string | null
 }
 
-/** What a `rocky:` link target points at (ADR-0021). */
+/** What a link target points at (ADR-0021). */
 export type LinkResolution =
   | { status: "resolved"; path: string; heading: Heading | null }
   | { status: "missing"; heading: Heading | null }
@@ -167,8 +187,8 @@ const LINK_REWRITE: &str = r#"
  * A link rewrite a rename or move would make (issue #67): the link in the
  * note at `note` — at its path after the operation — whose target text at
  * `from..to` changes from `oldTarget` to `newTarget`. The range is bytes,
- * as the link extractor reports it: inside the string literal, after
- * `rocky:`.
+ * as the link extractor reports it: the whole string literal inside the
+ * quotes.
  */
 export interface LinkRewrite {
   /** The note holding the link, at its path after the operation. */
@@ -195,10 +215,23 @@ export interface SearchResult {
 
 /** One line of context for a full-text search match. */
 export interface SearchMatch {
+  /** The one-based page of a file whose text a plugin extracted (issue #94). */
+  page?: number
   /** The line's one-based number in the note. */
   line: number
   /** The complete matching line, with its original casing. */
   context: string
+}
+"#;
+
+#[wasm_bindgen(typescript_custom_section)]
+const NOTE_SUMMARY: &str = r#"
+/** A note and the names it can be found by. */
+export interface NoteSummary {
+  path: string
+  /** Its `title` property; null when it has none. */
+  title: string | null
+  aliases: string[]
 }
 "#;
 
@@ -214,6 +247,15 @@ export interface VaultDelta {
   removed: string[]
   /** Paths whose content changed outside Rocky. */
   changed: string[]
+}
+
+/** What one step of the watcher's sweep came to. */
+export interface SweepStep {
+  /** Whether the sweep is over, rather than having more steps. */
+  done: boolean
+  /** What changed outside Rocky, once the sweep is over; absent when nothing
+   * did. */
+  delta?: VaultDelta
 }
 "#;
 
@@ -277,10 +319,38 @@ impl LinkRewriteDto {
     }
 }
 
+/// A [`rocky_core::ChildNote`] over the wire.
+#[derive(Serialize)]
+struct ChildNoteDto {
+    path: String,
+    parent: String,
+    rewrites: Vec<LinkRewriteDto>,
+}
+
+impl From<rocky_core::ChildNote> for ChildNoteDto {
+    fn from(child: rocky_core::ChildNote) -> Self {
+        Self {
+            path: child.path.to_string(),
+            parent: child.parent.to_string(),
+            rewrites: child.rewrites.iter().map(LinkRewriteDto::out).collect(),
+        }
+    }
+}
+
+/// The targets of the links in a Markdown note's `text`, in source order. The app's
+/// tests compare them with the links the live preview draws.
+#[wasm_bindgen(js_name = markdownLinkTargets)]
+pub fn markdown_link_targets(text: &str) -> Vec<String> {
+    rocky_core::extract_markdown_links(text)
+        .into_iter()
+        .map(|link| link.target)
+        .collect()
+}
+
 /// The properties in a note's `text`.
 #[wasm_bindgen(js_name = readProperties, unchecked_return_type = "NoteProperties")]
-pub fn read_properties(text: &str) -> Result<JsValue, JsValue> {
-    let header = NoteHeader::parse(text);
+pub fn read_properties(text: &str, markdown: Option<bool>) -> Result<JsValue, JsValue> {
+    let header = NoteHeader::parse_as(text, header_format(markdown));
     let utf16 = |byte: usize| text[..byte].encode_utf16().count();
     let read = NoteProperties {
         title: header.properties().title().map(str::to_owned),
@@ -312,13 +382,24 @@ pub fn read_properties(text: &str) -> Result<JsValue, JsValue> {
 pub fn write_properties(
     text: &str,
     #[wasm_bindgen(unchecked_param_type = "Property[]")] properties: JsValue,
+    markdown: Option<bool>,
 ) -> Result<String, JsValue> {
     let entries: Vec<Entry> = serde_wasm_bindgen::from_value(properties).map_err(|error| {
         named_error("InvalidProperties", &format!("invalid properties: {error}"))
     })?;
     Properties::from_entries(entries.into_iter().map(|entry| (entry.key, entry.value)))
-        .write_to(text)
+        .write_as(text, header_format(markdown))
         .map_err(to_js)
+}
+
+/// Where a note keeps its properties: a Markdown note's frontmatter or a Typst
+/// note's comment header (ADR-0031).
+fn header_format(markdown: Option<bool>) -> HeaderFormat {
+    if markdown.unwrap_or(false) {
+        HeaderFormat::Markdown
+    } else {
+        HeaderFormat::Typst
+    }
 }
 
 /// An open vault. Calls must not overlap: await each one before the next
@@ -334,9 +415,12 @@ pub struct Vault {
 #[allow(clippy::await_holding_refcell_ref)]
 #[wasm_bindgen]
 impl Vault {
-    /// Opens the vault kept in `backend` and builds its index.
+    /// Opens the vault kept in `backend` and lists it. Its notes are yet to be
+    /// read: until `sweepStep` is done for the first time, only the tree,
+    /// reading, writing and creating files, and what is in `.rocky/` can be
+    /// relied on (see `rocky_core::Vault::open_listed`).
     pub async fn open(backend: JsBackend) -> Result<Vault, JsValue> {
-        let vault = rocky_core::Vault::open(JsStorage::new(backend))
+        let vault = rocky_core::Vault::open_listed(JsStorage::new(backend))
             .await
             .map_err(to_js)?;
         Ok(Self {
@@ -359,6 +443,14 @@ impl Vault {
             .settings()
             .serialize(&serde_wasm_bindgen::Serializer::json_compatible())
             .map_err(JsValue::from)
+    }
+
+    /// Whether the vault has saved settings (`.rocky/settings.json`); a vault
+    /// without them is being opened for the first time (issue #106).
+    #[wasm_bindgen(js_name = hasSettings)]
+    pub fn has_settings(&self) -> Result<bool, JsValue> {
+        let vault = self.inner.try_borrow().map_err(|_| busy())?;
+        Ok(vault.has_settings())
     }
 
     /// Saves and applies the workspace settings.
@@ -390,6 +482,58 @@ impl Vault {
         })
     }
 
+    /// The folders in `.rocky/plugins/` (issue #91); empty until the vault
+    /// allows third-party plugins.
+    #[wasm_bindgen(js_name = listPlugins, unchecked_return_type = "Promise<PluginFolder[]>")]
+    pub fn list_plugins(&self) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let vault = inner.try_borrow().map_err(|_| busy())?;
+            serde_wasm_bindgen::to_value(&vault.list_plugins().await.map_err(to_js)?)
+                .map_err(JsValue::from)
+        })
+    }
+
+    /// The text of a file in a third-party plugin's folder (issue #91), or
+    /// null.
+    #[wasm_bindgen(js_name = readPluginFile, unchecked_return_type = "Promise<string | null>")]
+    pub fn read_plugin_file(&self, id: String, path: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let vault = inner.try_borrow().map_err(|_| busy())?;
+            Ok(
+                match vault.read_plugin_file(&id, &path).await.map_err(to_js)? {
+                    Some(text) => JsValue::from_str(&text),
+                    None => JsValue::NULL,
+                },
+            )
+        })
+    }
+
+    /// The window layout kept in `.rocky/layout.json` (issue #87), if any.
+    #[wasm_bindgen(js_name = readLayout, unchecked_return_type = "Promise<string | null>")]
+    pub fn read_layout(&self) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let vault = inner.try_borrow().map_err(|_| busy())?;
+            Ok(match vault.read_layout().await.map_err(to_js)? {
+                Some(text) => JsValue::from_str(&text),
+                None => JsValue::NULL,
+            })
+        })
+    }
+
+    /// Saves the window layout in `.rocky/layout.json`.
+    #[wasm_bindgen(js_name = writeLayout, unchecked_return_type = "Promise<void>")]
+    pub fn write_layout(&self, layout: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let vault = inner.try_borrow().map_err(|_| busy())?;
+            vault.write_layout(&layout).await.map_err(to_js)?;
+            Ok(JsValue::UNDEFINED)
+        })
+    }
+
     /// The text of the note at `path`.
     #[wasm_bindgen(js_name = readNote, unchecked_return_type = "Promise<string>")]
     pub fn read_note(&self, path: String) -> Promise {
@@ -417,15 +561,72 @@ impl Vault {
         })
     }
 
-    /// Creates an empty note named `name` (without `.typ`) in `folder`;
-    /// resolves to its path.
-    #[wasm_bindgen(js_name = createNote, unchecked_return_type = "Promise<string>")]
-    pub fn create_note(&self, folder: String, name: String) -> Promise {
+    /// Saves `text` as the existing file at `path` (issue #92): code and other
+    /// text files. Never creates the file.
+    #[wasm_bindgen(js_name = writeFile, unchecked_return_type = "Promise<void>")]
+    pub fn write_file(&self, path: String, text: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let path = VaultPath::new(&path).map_err(to_js)?;
+            let mut vault = inner.try_borrow_mut().map_err(|_| busy())?;
+            vault.write_text(&path, &text).await.map_err(to_js)?;
+            Ok(JsValue::UNDEFINED)
+        })
+    }
+
+    /// Saves `bytes` as the existing file at `path`: a plugin's binary file,
+    /// such as a spreadsheet's `.xlsx`. Never creates the file.
+    #[wasm_bindgen(js_name = writeFileBytes, unchecked_return_type = "Promise<void>")]
+    pub fn write_file_bytes(&self, path: String, bytes: Vec<u8>) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let path = VaultPath::new(&path).map_err(to_js)?;
+            let mut vault = inner.try_borrow_mut().map_err(|_| busy())?;
+            vault.write_file(&path, &bytes).await.map_err(to_js)?;
+            Ok(JsValue::UNDEFINED)
+        })
+    }
+
+    /// Creates the file `name` (with its extension) in `folder` holding
+    /// `text`, for a plugin's own kind of file; resolves to its path. Notes are
+    /// created with `createNote`.
+    #[wasm_bindgen(js_name = createFile, unchecked_return_type = "Promise<string>")]
+    pub fn create_file(&self, folder: String, name: String, text: String) -> Promise {
         let inner = Rc::clone(&self.inner);
         future_to_promise(async move {
             let folder = VaultPath::new(&folder).map_err(to_js)?;
             let mut vault = inner.try_borrow_mut().map_err(|_| busy())?;
-            let path = vault.create_note(&folder, &name).await.map_err(to_js)?;
+            let path = vault
+                .create_file(&folder, &name, text.as_bytes())
+                .await
+                .map_err(to_js)?;
+            Ok(JsValue::from_str(path.as_str()))
+        })
+    }
+
+    /// Creates an empty note named `name` (without its extension) in
+    /// `folder`, of the note type with id `document_type` or the vault's
+    /// default; resolves to its path.
+    #[wasm_bindgen(js_name = createNote, unchecked_return_type = "Promise<string>")]
+    pub fn create_note(
+        &self,
+        folder: String,
+        name: String,
+        document_type: Option<String>,
+    ) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let folder = VaultPath::new(&folder).map_err(to_js)?;
+            let mut vault = inner.try_borrow_mut().map_err(|_| busy())?;
+            let path = match document_type {
+                Some(id) => {
+                    vault
+                        .create_note_of(&folder, &name, &rocky_core::DocumentType::new(id))
+                        .await
+                }
+                None => vault.create_note(&folder, &name).await,
+            }
+            .map_err(to_js)?;
             Ok(JsValue::from(path.as_str()))
         })
     }
@@ -443,8 +644,8 @@ impl Vault {
         })
     }
 
-    /// Renames the note or folder at `path` to `name` (a note name, without
-    /// `.typ`, for a note); resolves to its new path.
+    /// Renames a note, folder or Internet Shortcut, returning its new path.
+    /// Notes and shortcuts take a name without their extension.
     #[wasm_bindgen(unchecked_return_type = "Promise<string>")]
     pub fn rename(&self, path: String, name: String) -> Promise {
         let inner = Rc::clone(&self.inner);
@@ -472,7 +673,8 @@ impl Vault {
 
     /// Creates an empty note named `name` as a child of `parent`, a folder
     /// or any note (a plain note `X.typ` first becomes `X/X.typ`); resolves
-    /// to the new note and where the parent is now.
+    /// to the new note, where the parent is now and the link rewrites its
+    /// move calls for.
     #[wasm_bindgen(js_name = createChildNote, unchecked_return_type = "Promise<ChildNote>")]
     pub fn create_child_note(&self, parent: String, name: String) -> Promise {
         let inner = Rc::clone(&self.inner);
@@ -483,7 +685,7 @@ impl Vault {
                 .create_child_note(&parent, &name)
                 .await
                 .map_err(to_js)?;
-            serde_wasm_bindgen::to_value(&child).map_err(JsValue::from)
+            serde_wasm_bindgen::to_value(&ChildNoteDto::from(child)).map_err(JsValue::from)
         })
     }
 
@@ -541,23 +743,30 @@ impl Vault {
         })
     }
 
-    /// Reconciles the index with storage — the watcher's sweep (issue #60):
-    /// resolves to what changed outside Rocky since the index was last in
-    /// step as a `VaultDelta` (paths, never file bytes), or `null` when
-    /// nothing changed. Fails with `Busy` when another call is running, so
-    /// the sweep can skip that tick and try again.
-    #[wasm_bindgen(unchecked_return_type = "Promise<VaultDelta | null>")]
-    pub fn rescan(&self) -> Promise {
+    /// Does the next small part of the watcher's sweep (issue #60), which
+    /// reconciles the index with storage. Resolves to a `SweepStep`: whether
+    /// the sweep is over and, if so, what changed outside Rocky since the
+    /// index was last in step. Other calls can run between two steps. Fails
+    /// with `Busy` when another call is running.
+    #[wasm_bindgen(js_name = sweepStep, unchecked_return_type = "Promise<SweepStep>")]
+    pub fn sweep_step(&self) -> Promise {
         let inner = Rc::clone(&self.inner);
         future_to_promise(async move {
             let mut vault = inner.try_borrow_mut().map_err(|_| busy())?;
-            let delta = vault.rescan().await.map_err(to_js)?;
-            match delta {
-                Some(delta) => serde_wasm_bindgen::to_value(&delta).map_err(JsValue::from),
-                None => Ok(JsValue::NULL),
-            }
+            let step = match vault.sweep_step().await.map_err(to_js)? {
+                rocky_core::SweepStep::More => SweepStep::default(),
+                rocky_core::SweepStep::Done(delta) => SweepStep { done: true, delta },
+            };
+            serde_wasm_bindgen::to_value(&step).map_err(JsValue::from)
         })
     }
+}
+
+#[derive(Default, Serialize)]
+struct SweepStep {
+    done: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    delta: Option<rocky_core::IndexDelta>,
 }
 
 #[derive(Serialize)]
@@ -572,7 +781,7 @@ struct Trash {
 #[allow(clippy::await_holding_refcell_ref)]
 #[wasm_bindgen]
 impl Vault {
-    /// What the link `target` (the text after `rocky:`), written in the
+    /// What the link `target`, written in the
     /// note at `from`, points at.
     #[wasm_bindgen(js_name = resolveLink, unchecked_return_type = "LinkResolution")]
     pub fn resolve_link(&self, from: String, target: String) -> Result<JsValue, JsValue> {
@@ -616,8 +825,63 @@ impl Vault {
         })
     }
 
+    /// The files of `documentType` whose text a plugin has yet to extract for
+    /// search, or whose file changed since (issue #94).
+    #[wasm_bindgen(js_name = pendingText, unchecked_return_type = "string[]")]
+    pub fn pending_text(&self, document_type: String) -> Result<JsValue, JsValue> {
+        let vault = self.inner.try_borrow().map_err(|_| busy())?;
+        serde_wasm_bindgen::to_value(&vault.pending_text(&document_type)).map_err(JsValue::from)
+    }
+
+    /// What tells the content the file at `path` has now from any other, for
+    /// `setText`; undefined when there is no such file.
+    #[wasm_bindgen(js_name = contentHash, unchecked_return_type = "Promise<string | undefined>")]
+    pub fn content_hash(&self, path: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let path = VaultPath::new(&path).map_err(to_js)?;
+            let vault = inner.try_borrow().map_err(|_| busy())?;
+            let hash = vault.content_hash(&path).await.map_err(to_js)?;
+            Ok(hash.map_or(JsValue::UNDEFINED, JsValue::from))
+        })
+    }
+
+    /// Keeps `pages` as the searchable text of the file at `path` (issue
+    /// #94), one entry per page, extracted from the content with `hash`.
+    #[wasm_bindgen(js_name = setText, unchecked_return_type = "Promise<void>")]
+    pub fn set_text(&self, path: String, pages: Vec<String>, hash: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let path = VaultPath::new(&path).map_err(to_js)?;
+            let mut vault = inner.try_borrow_mut().map_err(|_| busy())?;
+            vault.set_text(&path, pages, &hash).await.map_err(to_js)?;
+            Ok(JsValue::UNDEFINED)
+        })
+    }
+
+    /// Drops everything extracted for `documentType` (issue #94).
+    #[wasm_bindgen(js_name = clearText, unchecked_return_type = "Promise<void>")]
+    pub fn clear_text(&self, document_type: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let mut vault = inner.try_borrow_mut().map_err(|_| busy())?;
+            vault.clear_text(&document_type).await.map_err(to_js)?;
+            Ok(JsValue::UNDEFINED)
+        })
+    }
+
+    /// Every note with its title and aliases, sorted by path, from the index.
+    #[wasm_bindgen(js_name = listNotes, unchecked_return_type = "NoteSummary[]")]
+    pub fn list_notes(&self) -> Result<JsValue, JsValue> {
+        let vault = self.inner.try_borrow().map_err(|_| busy())?;
+        vault
+            .list_notes()
+            .serialize(&serde_wasm_bindgen::Serializer::json_compatible())
+            .map_err(JsValue::from)
+    }
+
     /// The notes that link to the note at `path`, sorted by path (issue
-    /// #65): every note whose `rocky:` links resolve to it, however the
+    /// #65): every note whose links resolve to it, however the
     /// target is written. Empty when none do, or when the target is not a
     /// note.
     #[wasm_bindgen(js_name = backlinks, unchecked_return_type = "Promise<string[]>")]
@@ -719,9 +983,9 @@ impl Vault {
     }
 
     /// Applies `rewrites` (from `renameRewrites` or `moveRewrites`, issue
-    /// #67): each note's links are rewritten in place. A rewrite whose note
-    /// no longer carries its old target at that range — edited outside Rocky
-    /// in the meantime — is skipped, stale.
+    /// #67): each note's links are rewritten in place. Fails with
+    /// `LinksNotUpdated`, once all the others are updated, when some links
+    /// still have their old target.
     #[wasm_bindgen(
         js_name = applyLinkRewrites,
         unchecked_return_type = "Promise<void>"
@@ -757,6 +1021,8 @@ fn to_js(error: rocky_core::Error) -> JsValue {
         rocky_core::Error::InvalidName { .. } => "InvalidName",
         rocky_core::Error::AlreadyExists(_) => "AlreadyExists",
         rocky_core::Error::DuplicateName { .. } => "DuplicateName",
+        rocky_core::Error::UnknownNoteType(_) => "UnknownNoteType",
+        rocky_core::Error::LinksNotUpdated { .. } => "LinksNotUpdated",
     };
     named_error(name, &error.to_string())
 }

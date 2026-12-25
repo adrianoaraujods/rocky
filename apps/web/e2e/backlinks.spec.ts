@@ -9,9 +9,9 @@ test("the backlinks tool lists the notes linking to the focused note, and opens 
 }) => {
   await page.goto("/")
   await seedBrowserVault(page, {
-    "Home.typ": '#link("rocky:Ideas")[to ideas]\n',
+    "Home.typ": '#link("Ideas")[to ideas]\n',
     "Ideas.typ": "= Ideas\n\nSome ideas.\n",
-    "Plan.typ": '#link("rocky:Ideas")[to ideas]\n',
+    "Plan.typ": '#link("Ideas")[to ideas]\n',
   })
   await openBrowserVault(page)
   await sidebar(page)
@@ -40,4 +40,13 @@ test("the backlinks tool lists the notes linking to the focused note, and opens 
 
   // The tool follows the focused note: Home has no backlinks.
   await expect(tool.getByText("No notes link here.")).toBeVisible()
+
+  // Both kinds of link are one list to the keyboard.
+  await page.getByRole("button", { name: "Back", exact: true }).click()
+  const home = tool.getByRole("button", { name: "Home", exact: true })
+  await home.focus()
+  await page.keyboard.press("ArrowDown")
+  await expect(
+    tool.getByRole("button", { name: "Plan", exact: true }),
+  ).toBeFocused()
 })

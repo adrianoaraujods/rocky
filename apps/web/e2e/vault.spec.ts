@@ -1,5 +1,6 @@
 import type { Locator, Page } from "@playwright/test"
 
+import { dismissProfileDialog, expandTree } from "./browser-vault.ts"
 import { expect, test } from "./fixtures.ts"
 
 // The first compile loads the engine's WASM and fonts in a worker.
@@ -34,7 +35,8 @@ function sidebar(page: Page): Locator {
 
 async function openBrowserVault(page: Page): Promise<void> {
   await page.getByRole("button", { name: "Open browser vault" }).click()
-  await expect(sidebar(page).getByRole("list").first()).toBeVisible()
+  await dismissProfileDialog(page)
+  await expect(sidebar(page).getByRole("tree")).toBeVisible()
 }
 
 async function openNote(page: Page, name: string): Promise<Locator> {
@@ -53,12 +55,13 @@ test("open a browser vault, edit a note, and find the edit after a reload", asyn
   await seedBrowserVault(page, {
     "Ideas.typ": "= Ideas\n",
     "Projects/Rocky.typ": "= Rocky\n\nNotes about Rocky.\n",
-    "Projects/plan.pdf": "%PDF-1.7",
+    "Projects/plan.docx": "%PDF-1.7",
     "drafts/Secret.typ": "= Secret\n",
     ".rocky/settings.json": '{ "ignore": ["drafts"] }',
   })
 
   await openBrowserVault(page)
+  await expandTree(page)
 
   // The folder tree shows notes by name; non-note files are hidden on the
   // web (issue #78), and ignored folders and .rocky/ stay out.
@@ -70,7 +73,7 @@ test("open a browser vault, edit a note, and find the edit after a reload", asyn
   await expect(
     tree.getByRole("button", { name: "Rocky", exact: true }),
   ).toBeVisible()
-  await expect(tree.getByText("plan.pdf")).toHaveCount(0)
+  await expect(tree.getByText("plan.docx")).toHaveCount(0)
   await expect(tree.getByText("drafts")).toHaveCount(0)
   await expect(tree.getByText(".rocky")).toHaveCount(0)
 
@@ -82,6 +85,7 @@ test("open a browser vault, edit a note, and find the edit after a reload", asyn
 
   await page.reload()
   await openBrowserVault(page)
+  await expandTree(page)
   const reopened = await openNote(page, "Rocky")
   await reopened.getByRole("textbox", { name: "Rocky source" }).focus()
   await page.keyboard.press("ControlOrMeta+End")
@@ -92,8 +96,11 @@ test("open a browser vault, edit a note, and find the edit after a reload", asyn
 
 test("a new browser vault starts with a welcome note", async ({ page }) => {
   await page.goto("/")
+  const intro = page.getByRole("heading", { name: "Open a vault to start" })
+  await expect(intro).toBeVisible()
 
   await openBrowserVault(page)
+  await expect(intro).toHaveCount(0)
 
   await openNote(page, "Welcome")
 })

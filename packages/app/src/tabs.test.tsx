@@ -5,13 +5,54 @@ import type {
   VaultRef,
   WorkspaceSettings,
 } from "@rocky/client"
-import { cleanup, render, screen, within } from "@testing-library/react"
+import type { Engine } from "@rocky/engine"
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 
 import { App } from "./index.ts"
+import {
+  dragTab,
+  layOutWindow,
+  panelRect,
+  pickUp,
+  pointOf,
+} from "./test-drag.ts"
+
+beforeAll(() => layOutWindow())
 
 afterEach(cleanup)
+
+// CodeMirror measures text through Range, whose geometry jsdom does not
+// implement. A single rectangle is enough for this editor interaction.
+const textRect = {
+  x: 0,
+  y: 0,
+  top: 0,
+  right: 10,
+  bottom: 20,
+  left: 0,
+  width: 10,
+  height: 20,
+  toJSON: () => ({}),
+} satisfies DOMRect
+Object.defineProperties(Range.prototype, {
+  getBoundingClientRect: {
+    configurable: true,
+    value: () => textRect,
+  },
+  getClientRects: {
+    configurable: true,
+    value: () => [textRect],
+  },
+})
 
 const settings: WorkspaceSettings = {
   ignore: [],
@@ -19,6 +60,7 @@ const settings: WorkspaceSettings = {
   linkTarget: "shortest",
   doubleBracket: false,
   snippets: [],
+  enabledPlugins: ["image"],
 }
 
 const trashed: Trash = { system: false, entries: [] }
@@ -58,6 +100,9 @@ function fakeClient(): Client {
     async recentVaults() {
       return []
     },
+    async hasSettings() {
+      return true
+    },
     async readSettings() {
       return settings
     },
@@ -65,6 +110,10 @@ function fakeClient(): Client {
     async listSnippets() {
       return []
     },
+    async readLayout() {
+      return null
+    },
+    async writeLayout() {},
     async trashed() {
       return trashed
     },
@@ -76,11 +125,14 @@ function fakeClient(): Client {
       open[path] = ""
       return path
     },
+    createFile: unused,
+    writeFileBytes: unused,
     createFolder: unused,
     rename: unused,
     moveTo: unused,
     createChildNote: unused,
     readProperties: unused,
+    listNotes: unused,
     writeProperties: unused,
     trash: unused,
     removeClone: unused,
@@ -88,13 +140,32 @@ function fakeClient(): Client {
     linkTarget: unused,
     noteHeadings: unused,
     search: unused,
+    pendingText: async () => [],
+    contentHash: async () => "hash",
+    setText: async () => undefined,
+    clearText: async () => undefined,
     backlinks: unused,
     usedBy: unused,
     dependents: unused,
     readFile: unused,
+    writeFile: unused,
+    listPlugins: async () => [],
+    readPluginFile: unused,
     renameRewrites: unused,
     moveRewrites: unused,
     applyLinkRewrites: unused,
+    dispose() {},
+  }
+}
+
+function fakeEngine(): Engine {
+  return {
+    compile: async () => ({ frames: [], defs: null, diagnostics: [] }),
+    highlight: async () => [],
+    complete: async () => null,
+    hover: async () => null,
+    configure: async () => {},
+    invalidate: async () => [],
     dispose() {},
   }
 }
@@ -116,6 +187,16 @@ function tabNames(container: HTMLElement): string[] {
   return within(container)
     .getAllByRole("tab")
     .map((tab) => tab.textContent)
+}
+
+/** Moves a tab one place with the items of its context menu. */
+async function moveFromMenu(
+  user: ReturnType<typeof userEvent.setup>,
+  name: string,
+  to: "left" | "right",
+) {
+  fireEvent.contextMenu(screen.getByRole("tab", { name }))
+  await user.click(await screen.findByRole("menuitem", { name: `Move ${to}` }))
 }
 
 describe("tabs in the main zone", () => {
@@ -213,7 +294,7 @@ describe("tabs in the main zone", () => {
     expect(tabNames(panels()[0])).toEqual(["Ideas"])
   })
 
-  it("tabs reorder within their panel with the move buttons", async () => {
+  it("tabs reorder within their panel from their menu", async () => {
     const user = userEvent.setup()
     render(<App client={fakeClient()} pickVault={picks()} />)
     await openVault(user)
@@ -223,13 +304,13 @@ describe("tabs in the main zone", () => {
     await user.click(screen.getByRole("button", { name: "Work" }))
     expect(tabNames(panels()[0])).toEqual(["Ideas", "Plan", "Work"])
 
-    await user.click(screen.getByRole("button", { name: "Move Ideas right" }))
+    await moveFromMenu(user, "Ideas", "right")
     expect(tabNames(panels()[0])).toEqual(["Plan", "Ideas", "Work"])
 
-    await user.click(screen.getByRole("button", { name: "Move Ideas right" }))
+    await moveFromMenu(user, "Ideas", "right")
     expect(tabNames(panels()[0])).toEqual(["Plan", "Work", "Ideas"])
 
-    await user.click(screen.getByRole("button", { name: "Move Ideas left" }))
+    await moveFromMenu(user, "Ideas", "left")
     expect(tabNames(panels()[0])).toEqual(["Plan", "Ideas", "Work"])
   })
 
@@ -248,6 +329,11 @@ describe("tabs in the main zone", () => {
     expect(main.getByRole("button", { name: "Switch vault" })).toBeTruthy()
     const quickOpen = main.getByRole("button", { name: "Quick open" })
     expect((quickOpen as HTMLButtonElement).disabled).toBe(false)
+    expect(quickOpen.querySelector("kbd")?.textContent).toBe("Ctrl+O")
+    await user.click(main.getByRole("button", { name: "Command palette" }))
+    expect(
+      await screen.findByRole("dialog", { name: "Command palette" }),
+    ).toBeTruthy()
   })
 
   it("the New note shortcut opens the sidebar's name field and opens the note", async () => {
@@ -285,5 +371,351 @@ describe("tabs in the main zone", () => {
 
     expect(screen.getByRole("button", { name: "Open folder…" })).toBeTruthy()
     expect(screen.queryByRole("button", { name: "Ideas" })).toBeNull()
+  })
+})
+
+function tabIn(container: HTMLElement, name: string): HTMLElement {
+  return within(container).getByRole("tab", { name })
+}
+
+/** Opens Ideas and Plan in the first panel, splits, and opens Work there. */
+async function twoPanels(user: ReturnType<typeof userEvent.setup>) {
+  render(<App client={fakeClient()} pickVault={picks()} />)
+  await openVault(user)
+  await user.click(screen.getByRole("button", { name: "Ideas" }))
+  await user.click(screen.getByRole("button", { name: "Plan" }))
+  await user.click(screen.getByRole("button", { name: "Split panel" }))
+  await user.click(screen.getByRole("button", { name: "Work" }))
+}
+
+/** Where the drag in progress says the tab will land. */
+function preview() {
+  const shown = document.querySelector<HTMLElement>("[data-tab-drop-preview]")
+  if (!shown) return undefined
+  const px = (name: string) => parseFloat(shown.style.getPropertyValue(name))
+  return { x: px("--x"), y: px("--y"), width: px("--w"), height: px("--h") }
+}
+
+function dropLabel(): string | undefined {
+  return (
+    document.querySelector("[data-tab-drop-label]")?.textContent ?? undefined
+  )
+}
+
+function dragging(): boolean {
+  return document.querySelector("[data-tab-drag-overlay]") !== null
+}
+
+describe("dragging tabs between panels", () => {
+  it("dragging a tab onto another panel's strip moves it there at the drop position", async () => {
+    const user = userEvent.setup()
+    await twoPanels(user)
+
+    dragTab(tabIn(panels()[0], "Ideas"), { strip: panels()[1], index: 0 })
+
+    expect(tabNames(panels()[0])).toEqual(["Plan"])
+    expect(tabNames(panels()[1])).toEqual(["Ideas", "Work"])
+  })
+
+  it.each([
+    ["left", 1, "Split left"],
+    ["right", 2, "Split right"],
+    ["top", 1, "Split up"],
+    ["bottom", 2, "Split down"],
+  ] as const)(
+    "dropping a tab on a panel's %s side makes a fresh panel there, as previewed",
+    async (at, index, label) => {
+      const user = userEvent.setup()
+      await twoPanels(user)
+
+      const held = pickUp(tabIn(panels()[0], "Plan"))
+      const { x, y } = pointOf({ panel: panels()[1], at })
+      held.move(x, y)
+      expect(dropLabel()).toBe(label)
+      const shown = preview()
+      held.drop()
+
+      expect(panels()).toHaveLength(3)
+      expect(tabNames(panels()[0])).toEqual(["Ideas"])
+      expect(tabNames(panels()[index])).toEqual(["Plan"])
+      expect(panelRect(panels()[index])).toEqual(shown)
+    },
+  )
+
+  it("dropping a tab on a panel's centre joins it", async () => {
+    const user = userEvent.setup()
+    await twoPanels(user)
+
+    const held = pickUp(tabIn(panels()[0], "Plan"))
+    const { x, y } = pointOf({ panel: panels()[1], at: "centre" })
+    held.move(x, y)
+    expect(dropLabel()).toBe("Move here")
+    expect(preview()).toEqual(panelRect(panels()[1]))
+    held.drop()
+
+    expect(tabNames(panels()[1])).toEqual(["Work", "Plan"])
+  })
+
+  it("a panel emptied by a drag disappears", async () => {
+    const user = userEvent.setup()
+    render(<App client={fakeClient()} pickVault={picks()} />)
+    await openVault(user)
+    await user.click(screen.getByRole("button", { name: "Ideas" }))
+    await user.click(screen.getByRole("button", { name: "Split panel" }))
+    await user.click(screen.getByRole("button", { name: "Work" }))
+
+    dragTab(tabIn(panels()[0], "Ideas"), { strip: panels()[1], index: 1 })
+
+    expect(panels()).toHaveLength(1)
+    expect(tabNames(panels()[0])).toEqual(["Work", "Ideas"])
+  })
+
+  it("the dropped tab is active and has the keyboard focus", async () => {
+    const user = userEvent.setup()
+    await twoPanels(user)
+
+    dragTab(tabIn(panels()[0], "Ideas"), { strip: panels()[1], index: 1 })
+
+    const moved = tabIn(panels()[1], "Ideas")
+    expect(moved.getAttribute("aria-selected")).toBe("true")
+    expect(document.activeElement).toBe(moved)
+    expect(panels()[1].hasAttribute("data-focused")).toBe(true)
+  })
+
+  it("shows the dragged tab at the pointer, and nothing before it moves", async () => {
+    const user = userEvent.setup()
+    await twoPanels(user)
+    const plan = tabIn(panels()[0], "Plan")
+    const at = { pointerId: 1, isPrimary: true, button: 0, buttons: 1 }
+
+    fireEvent.pointerDown(plan, { ...at, clientX: 520, clientY: 60 })
+    fireEvent.pointerMove(plan, { ...at, clientX: 523, clientY: 62 })
+    expect(dragging()).toBe(false)
+
+    fireEvent.pointerMove(plan, { ...at, clientX: 524, clientY: 63 })
+    fireEvent.pointerMove(plan, { ...at, clientX: 700, clientY: 300 })
+    const ghost = document.querySelector<HTMLElement>("[data-tab-drag-ghost]")!
+    expect(ghost.textContent).toBe("Plan")
+    expect(ghost.style.transform).toBe("translate3d(700px, 300px, 0px)")
+  })
+
+  it("a click still activates a tab", async () => {
+    const user = userEvent.setup()
+    await twoPanels(user)
+
+    await user.click(tabIn(panels()[0], "Ideas"))
+
+    expect(tabIn(panels()[0], "Ideas").getAttribute("aria-selected")).toBe(
+      "true",
+    )
+    expect(dragging()).toBe(false)
+  })
+
+  it.each([
+    ["Escape", () => fireEvent.keyDown(window, { key: "Escape" })],
+    [
+      "the browser taking the pointer",
+      () => fireEvent.pointerCancel(window, { pointerId: 1 }),
+    ],
+    ["the window losing focus", () => fireEvent.blur(window)],
+    [
+      "a release nobody saw",
+      () => fireEvent.pointerMove(window, { pointerId: 1, buttons: 0 }),
+    ],
+  ])("%s cancels the drag and leaves nothing behind", async (_, cancel) => {
+    const user = userEvent.setup()
+    await twoPanels(user)
+    const held = pickUp(tabIn(panels()[0], "Plan"))
+    const { x, y } = pointOf({ panel: panels()[1], at: "centre" })
+    held.move(x, y)
+    expect(preview()).toBeDefined()
+
+    cancel()
+
+    expect(dragging()).toBe(false)
+    expect(document.documentElement.dataset.tabDrag).toBeUndefined()
+    held.drop()
+    expect(tabNames(panels()[0])).toEqual(["Ideas", "Plan"])
+    expect(tabNames(panels()[1])).toEqual(["Work"])
+
+    // The next drag starts afresh.
+    dragTab(tabIn(panels()[0], "Plan"), { panel: panels()[1], at: "centre" })
+    expect(tabNames(panels()[1])).toEqual(["Work", "Plan"])
+  })
+
+  it("letting go outside the window cancels the drag", async () => {
+    const user = userEvent.setup()
+    await twoPanels(user)
+    const held = pickUp(tabIn(panels()[0], "Plan"))
+    held.move(-20, 300)
+    expect(preview()).toBeUndefined()
+    held.drop()
+
+    expect(dragging()).toBe(false)
+    expect(panels()).toHaveLength(2)
+  })
+
+  it("ignores a second pointer", async () => {
+    const user = userEvent.setup()
+    await twoPanels(user)
+    const held = pickUp(tabIn(panels()[0], "Plan"))
+    const { x, y } = pointOf({ panel: panels()[1], at: "centre" })
+    held.move(x, y)
+
+    const other = { pointerId: 2, isPrimary: false, clientX: 5, clientY: 5 }
+    fireEvent.pointerDown(tabIn(panels()[0], "Ideas"), other)
+    fireEvent.pointerMove(window, { ...other, buttons: 1 })
+    fireEvent.pointerUp(window, other)
+
+    expect(dropLabel()).toBe("Move here")
+    held.drop()
+    expect(tabNames(panels()[1])).toEqual(["Work", "Plan"])
+  })
+
+  it("a finger drags after a long press, and scrolls before it", async () => {
+    const user = userEvent.setup()
+    await twoPanels(user)
+    vi.useFakeTimers()
+    try {
+      const plan = tabIn(panels()[0], "Plan")
+      const finger = {
+        pointerId: 7,
+        isPrimary: true,
+        pointerType: "touch",
+        button: 0,
+        buttons: 1,
+      }
+      fireEvent.pointerDown(plan, { ...finger, clientX: 520, clientY: 60 })
+      fireEvent.pointerMove(plan, { ...finger, clientX: 540, clientY: 60 })
+      act(() => void vi.advanceTimersByTime(400))
+      expect(dragging()).toBe(false)
+      fireEvent.pointerUp(plan, finger)
+
+      fireEvent.pointerDown(plan, { ...finger, clientX: 520, clientY: 60 })
+      act(() => void vi.advanceTimersByTime(400))
+      expect(dragging()).toBe(true)
+      fireEvent.pointerCancel(plan, finger)
+      expect(dragging()).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
+function rightPanels(): HTMLElement[] {
+  return screen.queryAllByRole("region", { name: /Right sidebar panel/ })
+}
+
+describe("edge sidebars", () => {
+  it.each(["left", "right", "top", "bottom"] as const)(
+    "a note dropped on the %s window edge gets the edge's tab orientation",
+    async (edge) => {
+      const user = userEvent.setup()
+      render(<App client={fakeClient()} pickVault={picks()} />)
+      await openVault(user)
+      await user.click(screen.getByRole("button", { name: "Ideas" }))
+      await user.click(screen.getByRole("button", { name: "Plan" }))
+
+      const held = pickUp(tabIn(panels()[0], "Ideas"))
+      const { x, y } = pointOf({ edge })
+      held.move(x, y)
+      const shown = preview()
+      // The left sidebar is there already, with the ribbon on the edge.
+      expect(dropLabel()).toBe(
+        edge === "left" ? "Move to left sidebar" : `New ${edge} sidebar`,
+      )
+      held.drop()
+
+      const name = `${edge[0].toUpperCase()}${edge.slice(1)} sidebar panel`
+      const sidebar = screen.getByRole("region", { name })
+      const tabs =
+        edge === "left"
+          ? screen.getByRole("region", { name: "Ribbon" })
+          : sidebar
+      expect(tabNames(tabs)).toContain("Ideas")
+      expect(
+        within(tabs).getByRole("tablist").getAttribute("aria-orientation"),
+      ).toBe(edge === "left" ? "vertical" : "horizontal")
+      expect(shown).toEqual(panelRect(sidebar))
+    },
+  )
+
+  it("tiles sidebar panels and removes the sidebar when its last tab leaves", async () => {
+    const user = userEvent.setup()
+    render(<App client={fakeClient()} pickVault={picks()} />)
+    await openVault(user)
+    await user.click(screen.getByRole("button", { name: "Ideas" }))
+    await user.click(screen.getByRole("button", { name: "Plan" }))
+    dragTab(tabIn(panels()[0], "Ideas"), { edge: "right" })
+    dragTab(tabIn(panels()[0], "Plan"), {
+      panel: rightPanels()[0],
+      at: "centre",
+    })
+    expect(tabNames(rightPanels()[0])).toEqual(["Ideas", "Plan"])
+
+    dragTab(tabIn(rightPanels()[0], "Plan"), {
+      panel: rightPanels()[0],
+      at: "bottom",
+    })
+    expect(rightPanels().map(tabNames)).toEqual([["Ideas"], ["Plan"]])
+
+    for (const title of ["Ideas", "Plan"]) {
+      dragTab(tabIn(rightPanels()[0], title), {
+        panel: panels()[0],
+        at: "centre",
+      })
+    }
+    expect(rightPanels()).toHaveLength(0)
+    expect(tabNames(panels()[0])).toEqual(["Ideas", "Plan"])
+  })
+
+  it("keeps a note editable after moving it into a sidebar", async () => {
+    const user = userEvent.setup()
+    render(
+      <App client={fakeClient()} engine={fakeEngine()} pickVault={picks()} />,
+    )
+    await openVault(user)
+    await user.click(screen.getByRole("button", { name: "Ideas" }))
+    dragTab(tabIn(panels()[0], "Ideas"), { edge: "right" })
+    const sidebar = screen.getByRole("region", {
+      name: "Right sidebar panel",
+    })
+
+    await user.click(within(sidebar).getByRole("button", { name: "Source" }))
+    await user.type(
+      within(sidebar).getByRole("textbox", { name: "Ideas source" }),
+      "!",
+    )
+
+    expect(await within(sidebar).findByText("Saved")).toBeTruthy()
+  })
+
+  it("moves a permanent tool between sidebars; a main-zone drop opens an extra instance of Search and Files only", async () => {
+    const user = userEvent.setup()
+    render(<App client={fakeClient()} pickVault={picks()} />)
+    await openVault(user)
+
+    dragTab(screen.getByRole("tab", { name: "Search" }), { edge: "top" })
+    const top = screen.getByRole("region", {
+      name: "Top sidebar panel",
+    })
+    expect(tabNames(top)).toEqual(["Search"])
+
+    const copied = pickUp(tabIn(top, "Search"))
+    const strip = pointOf({ strip: panels()[0], index: 1 })
+    copied.move(strip.x, strip.y)
+    expect(dropLabel()).toBe("Open another Search here")
+    copied.drop()
+    expect(tabNames(top)).toEqual(["Search"])
+    expect(tabNames(panels()[0])).toEqual(["Welcome to Rocky", "Search"])
+    expect(document.activeElement).toBe(tabIn(panels()[0], "Search"))
+
+    const refused = pickUp(screen.getByRole("tab", { name: "Backlinks" }))
+    refused.move(strip.x, strip.y)
+    expect(preview()).toBeUndefined()
+    expect(dropLabel()).toBe("Backlinks stays in a sidebar")
+    refused.drop()
+    expect(tabNames(panels()[0])).toEqual(["Welcome to Rocky", "Search"])
+    expect(screen.getByRole("tab", { name: "Backlinks" })).toBeTruthy()
   })
 })

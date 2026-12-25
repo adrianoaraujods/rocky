@@ -33,6 +33,7 @@ const settings: WorkspaceSettings = {
   linkTarget: "shortest",
   doubleBracket: false,
   snippets: [],
+  enabledPlugins: ["image"],
 }
 
 /** The headings each note has, as the vault's index sees them. */
@@ -71,6 +72,9 @@ function fakeClient(): Client {
     async recentVaults() {
       return []
     },
+    async hasSettings() {
+      return true
+    },
     async readSettings() {
       return settings
     },
@@ -78,6 +82,10 @@ function fakeClient(): Client {
     async listSnippets() {
       return []
     },
+    async readLayout() {
+      return null
+    },
+    async writeLayout() {},
     async trashed() {
       return { system: false, entries: [] }
     },
@@ -92,21 +100,31 @@ function fakeClient(): Client {
     async noteHeadings(path) {
       return headingIndex[path] ?? []
     },
+    createFile: unused,
+    writeFileBytes: unused,
     createFolder: unused,
     rename: unused,
     moveTo: unused,
     createChildNote: unused,
     readProperties: unused,
+    listNotes: unused,
     writeProperties: unused,
     trash: unused,
     removeClone: unused,
     resolveLink: unused,
     linkTarget: unused,
     search: unused,
+    pendingText: async () => [],
+    contentHash: async () => "hash",
+    setText: async () => undefined,
+    clearText: async () => undefined,
     backlinks: unused,
     usedBy: unused,
     dependents: unused,
     readFile: unused,
+    writeFile: unused,
+    listPlugins: async () => [],
+    readPluginFile: unused,
     renameRewrites: unused,
     moveRewrites: unused,
     applyLinkRewrites: unused,

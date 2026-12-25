@@ -13,13 +13,34 @@ export interface StorageBackend {
   createFolder(path: string): Promise<void>
   /** Removes the file or folder (with its contents); nothing there is fine. */
   delete(path: string): Promise<void>
-  /** What the folder directly contains, or null when there is no folder. */
-  list(path: string): Promise<StorageEntry[] | null>
+  /**
+   * What the folder directly contains, or null when there is no folder. A
+   * file's `version` spares the watcher from reading it on every sweep; it is
+   * not needed when `versions` is false.
+   */
+  list(path: string, versions?: boolean): Promise<StorageEntry[] | null>
   /** What is at `path`, or null when nothing is. */
   stat(path: string): Promise<StorageStat | null>
 }
 
-export type StorageEntry = { name: string; kind: "file" | "folder" }
+export type StorageEntry = {
+  name: string
+  kind: "file" | "folder"
+  /** Which version of the file this is, when known without reading it. */
+  version?: {
+    size: number
+    /** Milliseconds since the Unix epoch. */
+    modified: number
+    /** Whether it has been left alone long enough for a new write to show. */
+    settled: boolean
+  }
+}
+
+/**
+ * How long ago a file must have changed for its version to be settled, as
+ * `FileVersion::SETTLED_AFTER_MS` in rocky-core.
+ */
+const SETTLED_AFTER_MS = 2500
 
 export type StorageStat = {
   kind: "file" | "folder"
@@ -61,6 +82,39 @@ export function directoryStorage(
     return parent && { parent, name }
   }
 
+  /**
+   * The folders that the reads under way are looking up, by path. Reading a
+   * vault asks for many files of a folder together, and walking down to it for
+   * each took longer than reading them. Nothing is kept once the reads are
+   * done, as a folder can be replaced by another outside Rocky.
+   */
+  const lookups = new Map<string, Promise<FileSystemDirectoryHandle | null>>()
+  let reads = 0
+
+  function sharedFolder(
+    path: string,
+  ): Promise<FileSystemDirectoryHandle | null> {
+    if (!path) return Promise.resolve(root)
+    let found = lookups.get(path)
+    if (!found) {
+      const slash = path.lastIndexOf("/")
+      found = sharedFolder(path.slice(0, Math.max(slash, 0))).then(
+        async (parent) => {
+          try {
+            return (
+              (await parent?.getDirectoryHandle(path.slice(slash + 1))) ?? null
+            )
+          } catch (error) {
+            if (isMissing(error)) return null
+            throw error
+          }
+        },
+      )
+      lookups.set(path, found)
+    }
+    return found
+  }
+
   async function fileHandle(path: string) {
     const found = await parentOf(path)
     if (!found) return null
@@ -74,19 +128,32 @@ export function directoryStorage(
 
   return {
     async read(path) {
-      const handle = await fileHandle(path)
-      if (!handle) return null
-      return new Uint8Array(await (await handle.getFile()).arrayBuffer())
+      const parts = segments(path)
+      const name = parts.pop()
+      if (name === undefined) return null
+      reads++
+      try {
+        const parent = await sharedFolder(parts.join("/"))
+        const file = await (await parent?.getFileHandle(name))?.getFile()
+        return file ? new Uint8Array(await file.arrayBuffer()) : null
+      } catch (error) {
+        if (isMissing(error)) return null
+        throw error
+      } finally {
+        if (--reads === 0) lookups.clear()
+      }
     },
 
     async write(path, bytes) {
+      // A plain ArrayBuffer copy, made before anything is awaited: the bytes
+      // may be a view of WASM memory, which another call can grow meanwhile,
+      // and that empties the view.
+      const data = new Uint8Array(bytes)
       const found = await parentOf(path, true)
       if (!found) throw new Error(`Cannot write the vault root`)
       const handle = await found.parent.getFileHandle(found.name, {
         create: true,
       })
-      // A plain ArrayBuffer copy: the bytes may be a view of WASM memory.
-      const data = new Uint8Array(bytes)
       if ("createWritable" in handle) {
         const writable = await handle.createWritable()
         await writable.write(data)
@@ -122,16 +189,24 @@ export function directoryStorage(
       }
     },
 
-    async list(path) {
+    async list(path, versions = true) {
       const dir = await folder(segments(path))
       if (!dir) return null
-      const entries: StorageEntry[] = []
+      const entries: Promise<StorageEntry>[] = []
       for await (const [name, handle] of dir.entries())
-        entries.push({
-          name,
-          kind: handle.kind === "directory" ? "folder" : "file",
-        })
-      return entries
+        entries.push(
+          handle.kind === "directory" || !versions
+            ? Promise.resolve({
+                name,
+                kind: handle.kind === "directory" ? "folder" : "file",
+              })
+            : versionOf(handle as FileSystemFileHandle).then((version) => ({
+                name,
+                kind: "file",
+                ...(version && { version }),
+              })),
+        )
+      return Promise.all(entries)
     },
 
     async stat(path) {
@@ -150,6 +225,22 @@ export function directoryStorage(
       const file = await handle.getFile()
       return { kind: "file", size: file.size, modified: file.lastModified }
     },
+  }
+}
+
+/** The file's version; without one, the vault goes by its content. */
+async function versionOf(
+  handle: FileSystemFileHandle,
+): Promise<StorageEntry["version"]> {
+  try {
+    const { size, lastModified } = await handle.getFile()
+    return {
+      size,
+      modified: lastModified,
+      settled: Date.now() - lastModified > SETTLED_AFTER_MS,
+    }
+  } catch {
+    return undefined
   }
 }
 

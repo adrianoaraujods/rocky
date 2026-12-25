@@ -16,6 +16,10 @@ cssclasses: [wide]
 
 The file stays valid Typst for any tool (the plain Typst CLI, Tinymist, VS Code), and inside Rocky the editor shows the header as a properties panel, so users never see the delimiters. Reserved properties are `title`, `aliases`, `parents`, `cssclasses` and `tags`. Every other key is a free-form attribute. Invalid YAML is reported as a diagnostic and the note still renders.
 
+Live preview and read mode hide the header's text, and in live preview the caret, selections and edits stay out of it. Source mode shows it as text.
+
+Editing a property writes only that entry. Every other entry keeps its text, place, quoting and layout, and a new property goes last. A list is changed item by item. Comments are never lost, even those inside what is removed: they stay on lines of their own. An edit that YAML features such as anchors make impossible without losing text is refused, to be made in source mode. Only YAML with no comments, anchors or tags is ever written anew.
+
 ## Considered Options
 
 Tested by compiling files with Typst 0.15.1:
@@ -38,3 +42,4 @@ Tested by compiling files with Typst 0.15.1:
 - A `*/` inside a YAML value would end the comment early. This is rare, and the parser should report it.
 - Included notes (`#include`) stay valid, because their header is a comment.
 - Tags are plain strings; tags as notes may come later.
+- A UTF-8 byte order mark may come before the header, or start any other text file. Rocky reads and shows the text without it, so the header is still at the very top, and saving keeps the mark the file has. It never adds one.

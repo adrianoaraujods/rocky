@@ -8,7 +8,15 @@ pub mod fonts;
 mod launch_test;
 mod properties;
 mod recent;
+#[cfg(desktop)]
+mod selected_file;
+#[cfg(desktop)]
+mod terminal;
 mod vault;
+#[cfg(desktop)]
+mod web_page;
+#[cfg(desktop)]
+mod window_frame;
 
 use tauri::Manager as _;
 use tauri::{WebviewUrl, WebviewWindowBuilder};
@@ -33,7 +41,23 @@ pub fn run() {
         }));
     }
 
-    builder
+    // Terminals (issue #99) run on desktop only.
+    #[cfg(desktop)]
+    let terminals = terminal::Terminals::default();
+    #[cfg(desktop)]
+    {
+        builder = builder.manage(terminals.clone());
+    }
+
+    // Web pages (issue #101) show in child webviews, on desktop only.
+    #[cfg(desktop)]
+    {
+        builder = builder.manage(web_page::WebPages::default());
+        builder = builder.manage(selected_file::SelectedFiles::default());
+    }
+
+    #[allow(unused_mut)]
+    let mut app = builder
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_opener::init())
@@ -49,17 +73,33 @@ pub fn run() {
             vault::vault_tree,
             vault::read_note,
             vault::write_note,
+            vault::write_file,
+            vault::write_file_bytes,
             vault::create_note,
+            vault::create_file,
             vault::create_folder,
             vault::resolve_link,
             vault::link_target,
             vault::note_headings,
+            vault::list_notes,
             vault::search,
+            vault::pending_text,
+            vault::content_hash,
+            vault::set_text,
+            vault::clear_text,
             vault::backlinks,
             vault::used_by,
             vault::dependents,
             vault::read_file,
             vault::open_file,
+            #[cfg(desktop)]
+            selected_file::pick_file,
+            #[cfg(desktop)]
+            selected_file::read_selected_file,
+            #[cfg(desktop)]
+            selected_file::write_selected_file,
+            #[cfg(desktop)]
+            selected_file::open_selected_file,
             vault::rename_rewrites,
             vault::move_rewrites,
             vault::apply_link_rewrites,
@@ -71,32 +111,69 @@ pub fn run() {
             vault::restore,
             vault::create_child_note,
             vault::read_settings,
+            vault::has_settings,
             vault::write_settings,
             vault::list_snippets,
+            vault::list_plugins,
+            vault::read_plugin_file,
+            vault::read_layout,
+            vault::write_layout,
+            #[cfg(desktop)]
+            terminal::terminal_open,
+            #[cfg(desktop)]
+            terminal::terminal_write,
+            #[cfg(desktop)]
+            terminal::terminal_resize,
+            #[cfg(desktop)]
+            terminal::terminal_close,
+            #[cfg(desktop)]
+            web_page::web_page_open,
+            #[cfg(desktop)]
+            web_page::web_page_set_bounds,
+            #[cfg(desktop)]
+            web_page::web_page_set_visible,
+            #[cfg(desktop)]
+            web_page::web_page_navigate,
+            #[cfg(desktop)]
+            web_page::web_page_back,
+            #[cfg(desktop)]
+            web_page::web_page_forward,
+            #[cfg(desktop)]
+            web_page::web_page_reload,
+            #[cfg(desktop)]
+            web_page::web_page_close,
             properties::read_properties,
             properties::write_properties,
             vault::recent_vaults,
             vault::pick_vault_folder,
+            #[cfg(desktop)]
+            window_frame::window_frame,
+            #[cfg(desktop)]
+            window_frame::choose_window_frame,
         ])
         .setup(move |app| {
-            // A launch test leaves the user's recent vaults alone.
-            let recent_file = if launch_test.enabled() {
+            // A launch test leaves the user's recent vaults and window alone.
+            let data_dir = if launch_test.enabled() {
                 None
             } else {
-                app.path()
-                    .app_data_dir()
-                    .ok()
-                    .map(|dir| dir.join("recent-vaults.json"))
+                app.path().app_data_dir().ok()
             };
-            app.manage(recent::RecentVaults::new(recent_file));
+            app.manage(recent::RecentVaults::new(
+                data_dir.as_ref().map(|dir| dir.join("recent-vaults.json")),
+            ));
 
             let mut window = WebviewWindowBuilder::new(app, "main", WebviewUrl::default());
             #[cfg(desktop)]
             {
+                let frame = window_frame::WindowFrameSetting::new(
+                    data_dir.map(|dir| dir.join("window.json")),
+                );
                 window = window
                     .title("Rocky")
+                    .decorations(frame.decorated())
                     .inner_size(1000.0, 760.0)
                     .min_inner_size(360.0, 480.0);
+                app.manage(frame);
             }
             if launch_test.enabled() {
                 window = window.initialization_script(launch_test.init_script());
@@ -116,6 +193,16 @@ pub fn run() {
             Ok(())
         })
         .runtime(tauri_runtime_wry::Wry::default())
-        .run(tauri::generate_context!())
-        .expect("error while running the Rocky shell");
+        .build(tauri::generate_context!())
+        .expect("error while building the Rocky shell");
+    app.run(move |_app, event| {
+        // Quitting ends every shell, rather than leaving them to notice
+        // their terminal went away.
+        #[cfg(desktop)]
+        if matches!(event, tauri::RunEvent::Exit) {
+            terminals.close_all();
+        }
+        #[cfg(not(desktop))]
+        let _ = event;
+    });
 }

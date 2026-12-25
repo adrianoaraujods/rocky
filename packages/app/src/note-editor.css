@@ -55,3 +55,13 @@
   --typst-color-violet: var(--violet);
   --typst-color-code: var(--muted);
 }
+
+/* The column a note is written in: at most about 80 characters wide, with
+   margins that shrink with the panel (percentages are of the panel). */
+[data-note-column] {
+  max-width: 48rem;
+  padding-inline: clamp(0.75rem, 5%, 2rem);
+}
+[data-note-column="wide"] {
+  max-width: 80rem;
+}

@@ -64,6 +64,7 @@ Set these on `:root` for both themes, or under `:root` and `.dark` for separate 
 | Group | Custom properties |
 | --- | --- |
 | Page and text | `--background`, `--foreground` |
+| Ribbon and row of tabs | `--chrome` |
 | Cards and popovers | `--card`, `--card-foreground`, `--popover`, `--popover-foreground` |
 | Actions | `--primary`, `--primary-foreground`, `--secondary`, `--secondary-foreground`, `--accent`, `--accent-foreground`, `--destructive` |
 | Quiet surfaces | `--muted`, `--muted-foreground` |

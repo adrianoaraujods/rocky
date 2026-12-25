@@ -4,7 +4,9 @@
 
 mod support;
 
-use rocky_core::{IndexDelta, MemoryStorage, Resolution, Storage as _, Vault, VaultPath};
+use rocky_core::{
+    IndexDelta, MemoryStorage, Resolution, Storage as _, SweepStep, Vault, VaultPath,
+};
 use support::async_test;
 
 fn path(path: &str) -> VaultPath {
@@ -201,5 +203,117 @@ async_test! {
             })
         );
         assert_eq!(vault.dependents(&path("logo.png")), [path("Home.typ")]);
+    }
+
+    // The watcher's sweep goes in steps, with Rocky's own calls in between:
+    // whatever the step it falls between, a sweep never undoes or reports
+    // them, and still reports what changed outside.
+    async fn calls_between_the_steps_of_a_sweep_are_kept() {
+        for call_after in 0.. {
+            let storage = storage(&[
+                ("Area/Edited.typ", "= Before"),
+                ("Area/Moved.typ", "= Moved"),
+                ("Area/Trashed.typ", "= Trashed"),
+                ("Folder/Inside.typ", "= Inside"),
+                ("Outside.typ", "= Before"),
+            ]);
+            let mut vault = Vault::open(storage.clone()).await.unwrap();
+            storage.write(&path("Outside.typ"), b"= After").await.unwrap();
+            storage.write(&path("Folder/New.typ"), b"= New").await.unwrap();
+
+            let mut steps = 0;
+            let delta = loop {
+                if steps == call_after {
+                    vault.write_note(&path("Area/Edited.typ"), "= After <a>").await.unwrap();
+                    vault.rename(&path("Area/Moved.typ"), "There").await.unwrap();
+                    vault.trash(&path("Area/Trashed.typ")).await.unwrap();
+                    vault.rename(&path("Folder"), "Renamed").await.unwrap();
+                    vault.create_note(&VaultPath::ROOT, "Made").await.unwrap();
+                }
+                steps += 1;
+                match vault.sweep_step().await.unwrap() {
+                    SweepStep::More => {}
+                    SweepStep::Done(delta) => break delta.unwrap(),
+                }
+            };
+            assert!(delta.changed.contains(&path("Outside.typ")));
+            assert!(delta.removed.is_empty(), "{:?}", delta.removed);
+            if steps <= call_after {
+                // The call would have come after the whole sweep.
+                assert!(steps > 3);
+                break;
+            }
+            // What moved with the folder is found by the next sweep, if not
+            // by this one.
+            vault.rescan().await.unwrap();
+            assert_eq!(vault.rescan().await.unwrap(), None);
+            let notes: Vec<_> = vault.list_notes().into_iter().map(|note| note.path).collect();
+            assert_eq!(
+                notes,
+                [
+                    path("Area/Edited.typ"),
+                    path("Area/There.typ"),
+                    path("Made.typ"),
+                    path("Outside.typ"),
+                    path("Renamed/Inside.typ"),
+                    path("Renamed/New.typ"),
+                ]
+            );
+            assert_eq!(vault.note_headings(&path("Area/Edited.typ")).len(), 1);
+            assert_eq!(vault.search("After").await.unwrap().len(), 2);
+        }
+    }
+
+    // A note saved while another program deletes its folder brings the folder
+    // back, so neither is reported as gone.
+    async fn a_folder_brought_back_by_a_save_during_a_sweep_stays() {
+        let storage = storage(&[("Folder/Open.typ", "= Open"), ("Folder/Gone.typ", "")]);
+        let mut vault = Vault::open(storage.clone()).await.unwrap();
+        storage.delete(&path("Folder")).await.unwrap();
+
+        // The root is listed, without the folder.
+        assert_eq!(vault.sweep_step().await.unwrap(), SweepStep::More);
+        vault.write_note(&path("Folder/Open.typ"), "= Saved").await.unwrap();
+        let delta = loop {
+            if let SweepStep::Done(delta) = vault.sweep_step().await.unwrap() {
+                break delta;
+            }
+        };
+
+        assert_eq!(
+            delta,
+            Some(IndexDelta {
+                removed: vec![path("Folder/Gone.typ")],
+                ..Default::default()
+            })
+        );
+        assert_eq!(vault.rescan().await.unwrap(), None);
+    }
+
+    async fn a_folder_made_again_during_a_sweep_stays() {
+        let storage = storage(&[("Folder/Gone.typ", "")]);
+        let mut vault = Vault::open(storage.clone()).await.unwrap();
+        storage.delete(&path("Folder")).await.unwrap();
+
+        assert_eq!(vault.sweep_step().await.unwrap(), SweepStep::More);
+        vault.create_folder(&VaultPath::ROOT, "Folder").await.unwrap();
+        while vault.sweep_step().await.unwrap() == SweepStep::More {}
+
+        vault.create_note(&path("Folder"), "New").await.unwrap();
+    }
+
+    async fn a_folder_that_comes_and_goes_during_a_sweep_is_not_added() {
+        let storage = storage(&[("Notes.typ", "")]);
+        let mut vault = Vault::open(storage.clone()).await.unwrap();
+        storage.create_folder(&path("Passing")).await.unwrap();
+
+        assert_eq!(vault.sweep_step().await.unwrap(), SweepStep::More);
+        storage.delete(&path("Passing")).await.unwrap();
+        loop {
+            if let SweepStep::Done(delta) = vault.sweep_step().await.unwrap() {
+                assert_eq!(delta, None);
+                break;
+            }
+        }
     }
 }

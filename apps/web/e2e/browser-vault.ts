@@ -3,7 +3,13 @@
  * browser vault (OPFS); the server Playwright config points the same journeys
  * at its vault folder, so every M1/M2 journey exercises both transports.
  */
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
 import { dirname, join } from "node:path"
 import type { Locator, Page } from "@playwright/test"
 
@@ -15,13 +21,16 @@ const serverPassword = process.env.ROCKY_E2E_PASSWORD ?? "rocky-e2e-only"
 /** Puts files into the vault the app opens, as another tool would. */
 export async function seedBrowserVault(
   page: Page,
-  files: Record<string, string>,
+  files: Record<string, string | number[]>,
 ): Promise<void> {
   if (serverVault) {
     for (const [path, text] of Object.entries(files)) {
       const file = join(serverVault, path)
       mkdirSync(dirname(file), { recursive: true })
-      writeFileSync(file, text)
+      writeFileSync(
+        file,
+        typeof text === "string" ? text : Uint8Array.from(text),
+      )
     }
     return
   }
@@ -37,7 +46,9 @@ export async function seedBrowserVault(
         folder = await folder.getDirectoryHandle(part, { create: true })
       const file = await folder.getFileHandle(name, { create: true })
       const writable = await file.createWritable()
-      await writable.write(text)
+      await writable.write(
+        typeof text === "string" ? text : Uint8Array.from(text),
+      )
       await writable.close()
     }
   }, files)
@@ -68,14 +79,24 @@ export async function readBrowserVault(
   page: Page,
   path: string,
 ): Promise<string | null> {
+  const bytes = await readBrowserVaultBytes(page, path)
+  // With the byte order mark, which a decoder leaves out by default.
+  return bytes && new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes)
+}
+
+/** The bytes of a file in the vault the app opened, or null when there is none. */
+export async function readBrowserVaultBytes(
+  page: Page,
+  path: string,
+): Promise<Uint8Array | null> {
   if (serverVault) {
     try {
-      return readFileSync(join(serverVault, path), "utf8")
+      return readFileSync(join(serverVault, path))
     } catch {
       return null
     }
   }
-  return page.evaluate(async (wanted) => {
+  const bytes = await page.evaluate(async (wanted) => {
     const opfs = await navigator.storage.getDirectory()
     let folder = await opfs.getDirectoryHandle("vaults")
     folder = await folder.getDirectoryHandle("My vault")
@@ -84,31 +105,107 @@ export async function readBrowserVault(
     try {
       for (const part of parts) folder = await folder.getDirectoryHandle(part)
       const file = await folder.getFileHandle(name)
-      return await (await file.getFile()).text()
+      return [...new Uint8Array(await (await file.getFile()).arrayBuffer())]
     } catch {
       return null
     }
   }, path)
+  return bytes && Uint8Array.from(bytes)
 }
 
 export function sidebar(page: Page): Locator {
   return page.getByRole("navigation", { name: "Vault" })
 }
 
+/** Opens the name field of a new file of `type`, from the tree's New file. */
+export async function newFile(page: Page, type: string): Promise<void> {
+  await sidebar(page).getByRole("button", { name: "New file" }).click()
+  await page
+    .getByRole("menu", { name: "New file" })
+    .getByRole("menuitem", { name: type, exact: true })
+    .click()
+}
+
+/** Picks `action` in the menu of the tree's row `name`. */
+export async function rowAction(
+  page: Page,
+  name: string,
+  action: string,
+): Promise<void> {
+  await sidebar(page)
+    .getByRole("treeitem", { name, exact: true })
+    .click({ button: "right" })
+  await page
+    .getByRole("menu", { name, exact: true })
+    .getByRole("menuitem", { name: action, exact: true })
+    .click()
+}
+
+/** Opens every folder of the tree, which starts with all of them closed. */
+export async function expandTree(page: Page): Promise<void> {
+  await sidebar(page).getByRole("button", { name: "Expand all" }).click()
+}
+
+/** The start page's button that opens the vault. */
+export const openVaultButton = serverVault
+  ? "Open server vault"
+  : "Open browser vault"
+
+/**
+ * Gets to the start page: signs in to the server, and does nothing on the web,
+ * which starts there.
+ */
+export async function reachStartPage(page: Page): Promise<void> {
+  if (!serverVault) return
+  // A reload keeps the session; a new context starts at the sign-in screen.
+  await expect(
+    page.getByRole("button", { name: /^(Sign in|Open server vault)$/ }),
+  ).toBeVisible()
+  const password = page.getByLabel("Password")
+  if (await password.isVisible()) {
+    await password.fill(serverPassword)
+    await page.getByRole("button", { name: "Sign in" }).click()
+  }
+}
+
 export async function openBrowserVault(page: Page): Promise<void> {
   if (serverVault) {
-    // A reload keeps the session; a new context starts at the sign-in screen.
-    await expect(
-      page.getByRole("button", { name: /^(Sign in|Open server vault)$/ }),
-    ).toBeVisible()
-    const password = page.getByLabel("Password")
-    if (await password.isVisible()) {
-      await password.fill(serverPassword)
-      await page.getByRole("button", { name: "Sign in" }).click()
+    const needsProfile = !existsSync(join(serverVault, ".rocky/settings.json"))
+    await reachStartPage(page)
+    if ((page.viewportSize()?.width ?? 0) < 768) {
+      await page
+        .getByRole("button", { name: "Open sidebar", exact: true })
+        .click()
     }
-    await page.getByRole("button", { name: "Open server vault" }).click()
+    const opened = page.waitForResponse(
+      (response) => new URL(response.url()).pathname === "/api/vault/openVault",
+    )
+    await page.getByRole("button", { name: openVaultButton }).click()
+    await opened
+    await expect(page.getByText("Opening vault…", { exact: true })).toHaveCount(
+      0,
+    )
+    if (needsProfile) {
+      await expect(
+        page.getByRole("dialog", { name: "Choose a profile" }),
+      ).toBeVisible()
+    }
   } else {
-    await page.getByRole("button", { name: "Open browser vault" }).click()
+    await page.getByRole("button", { name: openVaultButton }).click()
   }
-  await expect(sidebar(page).getByRole("list").first()).toBeVisible()
+  await dismissProfileDialog(page)
+  await expect(sidebar(page)).toBeVisible()
+}
+
+/**
+ * Closes the profile dialog a vault without saved settings opens with (issue
+ * #106); the vault then has its default settings, as before profiles.
+ */
+export async function dismissProfileDialog(page: Page): Promise<void> {
+  const dialog = page.getByRole("dialog", { name: "Choose a profile" })
+  await expect(dialog.or(sidebar(page)).first()).toBeVisible()
+  if (await dialog.isVisible()) {
+    await dialog.getByRole("button", { name: "Close Choose a profile" }).click()
+    await expect(dialog).toHaveCount(0)
+  }
 }

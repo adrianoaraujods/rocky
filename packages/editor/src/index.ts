@@ -18,6 +18,15 @@ export {
   ROCKY_DRAG_PATH_TYPE,
 } from "./drag-paste.ts"
 export { hostDiagnosticsEffect } from "./diagnostics.ts"
+export { guardHiddenHeader, type HiddenHeader } from "./hidden-header.ts"
+export {
+  documentText,
+  fileText,
+  lineEndings,
+  resetLineEndings,
+  toDocPosition,
+  toFileOffset,
+} from "./line-endings.ts"
 export {
   type LinkPickerHost,
   type LinkPickerController,
@@ -28,7 +37,13 @@ export {
   linkPickerController,
   openLinkPicker,
 } from "./link-picker.ts"
-export { type LinkChipState, type RockyLinks, rockyLinks } from "./links.ts"
+export {
+  hasUrlScheme,
+  markChips,
+  type LinkChipState,
+  type RockyLinks,
+  rockyLinks,
+} from "./links.ts"
 export {
   type RockyCompletion,
   type RockyCompletionSource,

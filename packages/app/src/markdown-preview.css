@@ -1,0 +1,381 @@
+@import "codemirror-obsidian-md/styles.css" layer(rocky-markdown);
+
+.rocky-markdown-preview.cm-editor > .cm-scroller {
+  font-family: var(--font-sans, sans-serif);
+  font-size: 1rem;
+}
+
+/* Blocks of several lines are one box around them (markdown-boxes.ts). They
+   have no margins: the editor's lines around them keep their places. */
+.rocky-markdown-preview .callout {
+  margin: 0;
+  /* A line of the editor has 6px before it, and 2px after. */
+  padding: 0.5rem calc(0.75rem - 2px) 0.5rem calc(0.75rem - 6px);
+  /* The handles of a table reach past its edge. */
+  overflow: visible;
+}
+
+.rocky-markdown-preview .callout :is(.callout, .rocky-code) {
+  margin-inline: 6px 2px;
+}
+
+.rocky-markdown-preview .cm-line.callout-title {
+  display: block;
+  padding-block: 0;
+}
+
+.rocky-callout-head .callout-title-icon {
+  display: inline-block;
+  margin-inline-end: 0.5rem;
+  vertical-align: -0.125em;
+}
+
+.rocky-markdown-preview .rocky-quote {
+  margin-inline-start: 6px;
+  padding-inline-start: calc(0.9em - 6px);
+  border-inline-start: 3px solid
+    color-mix(in oklab, currentColor 30%, transparent);
+  color: color-mix(in oklab, var(--foreground) 75%, transparent);
+}
+
+/* The source of a mark, on the line the cursor is on. */
+.rocky-raw-mark {
+  color: var(--muted-foreground);
+  font-weight: 400;
+}
+
+.rocky-markdown-preview kbd {
+  padding: 0.1em 0.35em;
+  border: 1px solid var(--border);
+  border-radius: 0.3em;
+  background: var(--muted);
+  font-size: 0.85em;
+}
+
+.rocky-callout-fold,
+.rocky-code-copy {
+  display: inline-grid;
+  place-items: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: calc(var(--radius) * 0.6);
+  color: inherit;
+  cursor: pointer;
+}
+
+/* The button is as high as the line, whatever the size of its text. */
+.rocky-callout-fold {
+  position: relative;
+  margin-block: -0.125rem;
+  margin-inline-start: 0.25rem;
+  vertical-align: middle;
+}
+
+:is(.rocky-callout-fold, .rocky-code-copy) svg {
+  width: 1rem;
+  height: 1rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.rocky-callout-fold svg {
+  transition: transform 120ms ease-out;
+}
+
+.rocky-callout-fold[aria-expanded="false"] svg {
+  transform: rotate(-90deg);
+}
+
+:is(.rocky-callout-fold, .rocky-code-copy):focus-visible {
+  outline: 2px solid var(--ring);
+}
+
+.rocky-code {
+  position: relative;
+  padding: 0.25rem calc(0.75rem - 2px) 0.25rem calc(0.75rem - 6px);
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius) * 0.8);
+  /* Not opaque: the selection is drawn behind the text. */
+  background: color-mix(in oklab, var(--muted) 60%, transparent);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 0.875em;
+}
+
+.rocky-diagram,
+.rocky-diagram > span {
+  display: block;
+}
+
+/* CodeMirror's inline images around it would each take a line. */
+.cm-line:has(> .rocky-diagram) > .cm-widgetBuffer {
+  display: none;
+}
+
+.rocky-diagram-source {
+  white-space: pre-wrap;
+}
+
+.rocky-diagram-error {
+  color: var(--muted-foreground);
+  font-family: var(--font-sans, sans-serif);
+}
+
+/* Drawn, it is a figure and not code. */
+.rocky-code:has(.rocky-diagram[data-drawn]) {
+  border-color: transparent;
+  background: none;
+}
+
+.rocky-diagram img {
+  max-width: 100%;
+  margin-inline: auto;
+}
+
+.dark .rocky-diagram-light,
+:not(.dark, .dark *) > .rocky-diagram-dark {
+  display: none;
+}
+
+.rocky-code-language {
+  color: var(--muted-foreground);
+  user-select: none;
+}
+
+.rocky-code-copy {
+  position: absolute;
+  inset-block-start: 0.25rem;
+  inset-inline-end: 0.25rem;
+  color: var(--muted-foreground);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .rocky-code-copy {
+    opacity: 0;
+    transition: opacity 120ms ease-out;
+  }
+
+  .rocky-code:hover .rocky-code-copy,
+  .rocky-code-copy:focus-visible {
+    opacity: 1;
+  }
+
+  :is(.rocky-callout-fold, .rocky-code-copy):hover {
+    background: color-mix(in oklab, currentColor 12%, transparent);
+  }
+}
+
+/* A finger needs more room than the icon. */
+@media (pointer: coarse) {
+  :is(.rocky-callout-fold, .rocky-code-copy)::after {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 2.75rem;
+    height: 2.75rem;
+    content: "";
+    transform: translate(-50%, -50%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rocky-callout-fold svg,
+  .rocky-code-copy {
+    transition: none;
+  }
+}
+
+.rocky-rule {
+  display: inline-block;
+  width: 100%;
+  height: 0;
+  border-block-start: 1px solid var(--border);
+  vertical-align: middle;
+}
+
+/* The import's list indent also loses to CodeMirror's line padding, which left
+   the hanging bullet past the line's edge. */
+.rocky-markdown-preview .cm-line.cm-obsidian-li {
+  padding-inline-start: 1.5em;
+}
+
+/* The bullet's box would inherit the line's negative indent. */
+.rocky-markdown-preview .cm-obsidian-bullet {
+  text-indent: 0;
+}
+
+.rocky-markdown-preview .rocky-link {
+  border: 1px solid var(--border);
+  border-radius: 0.35em;
+  background: var(--muted);
+  color: var(--foreground);
+  padding-inline: 0.3em;
+  cursor: pointer;
+  text-decoration: none;
+}
+
+/* A touch screen keeps :hover on the last thing tapped. */
+@media (hover: hover) and (pointer: fine) {
+  .rocky-markdown-preview .rocky-link:hover {
+    background: var(--accent);
+    text-decoration: underline;
+  }
+}
+
+.rocky-markdown-preview .rocky-link[data-link-state="missing"] {
+  color: var(--destructive);
+  border-style: dashed;
+}
+
+.rocky-markdown-preview .rocky-link[data-link-state="ambiguous"] {
+  color: var(--muted-foreground);
+  text-decoration: underline dotted;
+}
+
+.rocky-markdown-preview .rocky-markdown-embed {
+  display: inline-block;
+  max-width: 100%;
+}
+
+.rocky-markdown-preview .rocky-markdown-embed[data-block] {
+  display: block;
+}
+
+.rocky-markdown-preview .rocky-link:has(img) {
+  display: inline-block;
+  max-width: 100%;
+  padding: 0;
+}
+
+.rocky-markdown-preview .rocky-markdown-embed img {
+  max-width: 100%;
+  object-fit: contain;
+}
+
+/* A drawing inverts on a dark page as Excalidraw inverts its own. */
+.rocky-drawing-dark {
+  filter: invert(93%) hue-rotate(180deg);
+}
+
+.dark .rocky-drawing-light,
+:not(.dark, .dark *) > .rocky-drawing-dark {
+  display: none;
+}
+
+.rocky-embedded-note {
+  display: block;
+  border-inline-start: 2px solid var(--border);
+  margin: 0.35em 0;
+  padding-inline-start: 0.5em;
+}
+
+.rocky-display-math {
+  display: block;
+  overflow-x: auto;
+}
+
+/* CodeMirror's inline images around the formula, a block, each take a line. */
+.cm-widgetBuffer:has(+ .rocky-display-math),
+.rocky-display-math + .cm-widgetBuffer {
+  display: none;
+}
+
+.rocky-embedded-text {
+  display: block;
+  padding: 0.35em 0.5em;
+  white-space: pre-wrap;
+  font-family: var(--font-mono, monospace);
+  background: var(--muted);
+}
+
+/* What is embedded is a block in its line, and CodeMirror's inline images
+   around the line's widgets would each take a line of their own. */
+.rocky-markdown-preview
+  .cm-line:has(> .rocky-markdown-embed[data-block])
+  > .cm-widgetBuffer {
+  display: none;
+}
+
+/* An escaped character is text here, and not part of any code. */
+.rocky-markdown-preview .tok-string2:not(.rocky-code .tok-string2) {
+  color: inherit;
+}
+
+.rocky-embedded-note .cm-content {
+  padding-block: 0;
+}
+
+.rocky-embed-missing {
+  color: var(--muted-foreground);
+}
+
+.rocky-footnote-number button {
+  padding-inline: 0.2em;
+  /* The number raises no line. */
+  line-height: 1;
+  color: var(--primary);
+  cursor: pointer;
+}
+
+.rocky-footnote-number button:focus-visible {
+  border-radius: 2px;
+  outline: 2px solid var(--ring);
+}
+
+.rocky-footnote-definition,
+.rocky-footnote-text {
+  font-size: 0.875rem;
+}
+
+.rocky-footnote-label {
+  color: var(--muted-foreground);
+}
+
+.rocky-footnote-text {
+  position: fixed;
+  inset: auto;
+  width: max-content;
+  max-width: min(26rem, calc(100vw - 1rem));
+  max-height: 50vh;
+  margin: 0;
+  padding: 0.5rem 0.625rem;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius) * 0.8);
+  background: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 12%);
+}
+
+.rocky-footnote-text:focus {
+  outline: none;
+}
+
+.rocky-footnote-text .cm-editor {
+  background: transparent;
+}
+
+.rocky-footnote-text .cm-editor.cm-editor > .cm-scroller {
+  font-size: inherit;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .rocky-footnote-number button:hover {
+    text-decoration: underline;
+  }
+}
+
+@media (pointer: coarse) {
+  .rocky-footnote-number button {
+    position: relative;
+  }
+
+  .rocky-footnote-number button::after {
+    position: absolute;
+    inset: -0.75rem -0.5rem;
+    content: "";
+  }
+}

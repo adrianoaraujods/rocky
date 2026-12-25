@@ -1,0 +1,83 @@
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  font-family: sans-serif;
+}
+
+#root {
+  display: flex;
+  flex-direction: column;
+}
+
+[data-editor] {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+}
+
+/*
+ * While the file is read, and until Univer shows an outline of the sheet. The
+ * app says the same until the page has started. `--loading-delay` is how long
+ * to wait with it: a quick load says nothing.
+ */
+#root:empty::before,
+[data-editor]:empty::before {
+  content: "Loading…";
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 0.875rem;
+  color: #808080;
+  animation: appear 0s var(--loading-delay, 0s) backwards;
+}
+
+@keyframes appear {
+  from {
+    visibility: hidden;
+  }
+}
+
+[data-notice] {
+  display: flex;
+  gap: 0.75rem;
+  align-items: baseline;
+  justify-content: space-between;
+  margin: 0;
+  padding: 0.5rem 1rem;
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  background: #fff4d6;
+  color: #4a3a00;
+}
+
+[data-notice="alert"] {
+  background: #fde8e8;
+  color: #7a1c1c;
+}
+
+[data-notice] button {
+  flex: none;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 1px solid currentcolor;
+  border-radius: 4px;
+  padding: 0 0.5rem;
+  cursor: pointer;
+}
+
+:root[data-theme="dark"] [data-notice] {
+  background: #4a3a00;
+  color: #ffe9a8;
+}
+
+:root[data-theme="dark"] [data-notice="alert"] {
+  background: #5a1c1c;
+  color: #fdd;
+}

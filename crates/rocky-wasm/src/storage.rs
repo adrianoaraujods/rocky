@@ -2,7 +2,7 @@
 //! storage written in JS (OPFS, the File System Access API).
 
 use js_sys::{Promise, Uint8Array};
-use rocky_core::{DirEntry, EntryKind, Error, Result, Stat, Storage, VaultPath};
+use rocky_core::{DirEntry, EntryKind, Error, FileVersion, Result, Stat, Storage, VaultPath};
 use serde::Deserialize;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
@@ -22,10 +22,28 @@ export interface StorageBackend {
   createFolder(path: string): Promise<void>
   /** Removes the file or folder (with its contents); nothing there is fine. */
   delete(path: string): Promise<void>
-  /** What the folder directly contains, or null when there is no folder. */
-  list(path: string): Promise<{ name: string; kind: "file" | "folder" }[] | null>
+  /**
+   * What the folder directly contains, or null when there is no folder. A
+   * file's `version` spares the watcher from reading it on every sweep; it is
+   * not needed when `versions` is false.
+   */
+  list(path: string, versions?: boolean): Promise<StorageEntry[] | null>
   /** What is at `path`, or null when nothing is. */
   stat(path: string): Promise<{ kind: "file" | "folder"; size: number; modified?: number } | null>
+}
+
+/** One item of a folder listing. */
+export interface StorageEntry {
+  name: string
+  kind: "file" | "folder"
+  /** Which version of the file this is, when known without reading it. */
+  version?: {
+    size: number
+    /** Milliseconds since the Unix epoch. */
+    modified: number
+    /** Whether it has been left alone long enough for a new write to show. */
+    settled: boolean
+  }
 }
 "#;
 
@@ -48,7 +66,7 @@ extern "C" {
     fn delete(this: &JsBackend, path: &str) -> std::result::Result<Promise, JsValue>;
 
     #[wasm_bindgen(method, catch)]
-    fn list(this: &JsBackend, path: &str) -> std::result::Result<Promise, JsValue>;
+    fn list(this: &JsBackend, path: &str, versions: bool) -> std::result::Result<Promise, JsValue>;
 
     #[wasm_bindgen(method, catch)]
     fn stat(this: &JsBackend, path: &str) -> std::result::Result<Promise, JsValue>;
@@ -85,6 +103,14 @@ impl From<Kind> for EntryKind {
 struct JsEntry {
     name: String,
     kind: Kind,
+    version: Option<JsVersion>,
+}
+
+#[derive(Deserialize)]
+struct JsVersion {
+    size: f64,
+    modified: f64,
+    settled: bool,
 }
 
 #[derive(Deserialize)]
@@ -141,16 +167,11 @@ impl Storage for JsStorage {
     }
 
     async fn list(&self, path: &VaultPath) -> Result<Vec<DirEntry>> {
-        let value = settle(self.backend.list(path.as_str())).await?;
-        let entries: Option<Vec<JsEntry>> = decode(value)?;
-        let entries = entries.ok_or_else(|| Error::NotFound(path.clone()))?;
-        Ok(entries
-            .into_iter()
-            .map(|entry| DirEntry {
-                name: entry.name,
-                kind: entry.kind.into(),
-            })
-            .collect())
+        self.entries(path, true).await
+    }
+
+    async fn list_names(&self, path: &VaultPath) -> Result<Vec<DirEntry>> {
+        self.entries(path, false).await
     }
 
     async fn stat(&self, path: &VaultPath) -> Result<Option<Stat>> {
@@ -161,5 +182,27 @@ impl Storage for JsStorage {
             size: stat.size as u64,
             modified: stat.modified.map(|modified| modified as u64),
         }))
+    }
+}
+
+impl JsStorage {
+    async fn entries(&self, path: &VaultPath, versions: bool) -> Result<Vec<DirEntry>> {
+        let value = settle(self.backend.list(path.as_str(), versions)).await?;
+        let entries: Option<Vec<JsEntry>> = decode(value)?;
+        let entries = entries.ok_or_else(|| Error::NotFound(path.clone()))?;
+        Ok(entries
+            .into_iter()
+            .map(|entry| DirEntry {
+                name: entry.name,
+                kind: entry.kind.into(),
+                version: entry.version.map(|version| FileVersion {
+                    size: version.size as u64,
+                    modified: version.modified as u64,
+                    // The browser only tells the modification time.
+                    changed: 0,
+                    settled: version.settled,
+                }),
+            })
+            .collect())
     }
 }

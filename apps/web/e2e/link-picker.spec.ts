@@ -47,7 +47,7 @@ test("Ctrl+K opens the link picker, and the selected text becomes the link text"
   // (the bare name here, as it is unique — ADR-0021).
   await expect
     .poll(() => readBrowserVault(page, "Home.typ"))
-    .toContain('#link("rocky:Ideas")[Welcome home]')
+    .toContain('#link("Ideas")[Welcome home]')
 })
 
 test("the picker links to a heading, in its label form when it has one", async ({
@@ -81,7 +81,7 @@ test("the picker links to a heading, in its label form when it has one", async (
   // selection, the link text is the note's name.
   await expect
     .poll(() => readBrowserVault(page, "Home.typ"))
-    .toContain('#link("rocky:Ideas#intro")[Ideas]')
+    .toContain('#link("Ideas#intro")[Ideas]')
 })
 
 test("typing [[ opens the picker only when the setting is on, and an ambiguous name gets a path-form target", async ({
@@ -109,9 +109,7 @@ test("typing [[ opens the picker only when the setting is on, and an ambiguous n
   ).toHaveCount(0)
 
   // The setting is saved as it is made, and it reaches the open editor.
-  await sidebar(page)
-    .getByRole("button", { name: "Workspace settings" })
-    .click()
+  await page.getByRole("button", { name: "Workspace settings" }).click()
   const settings = page.getByRole("dialog", { name: "Workspace settings" })
   await settings.getByLabel("Typing [[ opens the link picker").check()
   await page.keyboard.press("Escape")
@@ -137,5 +135,30 @@ test("typing [[ opens the picker only when the setting is on, and an ambiguous n
   // than the bare name (ADR-0021).
   await expect
     .poll(() => readBrowserVault(page, "Home.typ"))
-    .toContain('#link("rocky:Work/Ideas")[Ideas]')
+    .toContain('#link("Work/Ideas")[Ideas]')
+})
+
+test("the link picker works from the keyboard alone, heading included", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    "Home.typ": "Welcome home",
+    "Ideas.typ": "= Intro <intro>\n= Details\n",
+  })
+  await openBrowserVault(page)
+  await sidebar(page).getByRole("button", { name: "Home", exact: true }).click()
+  const source = page.getByRole("textbox", { name: "Home source" })
+  await source.focus()
+  await page.keyboard.press("Control+k")
+  await expect(page.getByLabel("Filter files")).toBeFocused()
+  await page.keyboard.type("idea")
+  await page.keyboard.press("Enter")
+  await expect(page.getByLabel("Filter headings")).toBeFocused()
+  // Enter takes the heading that matches, not the whole note above it.
+  await page.keyboard.type("intro")
+  await page.keyboard.press("Enter")
+  await expect
+    .poll(() => readBrowserVault(page, "Home.typ"))
+    .toContain('#link("Ideas#intro")')
 })

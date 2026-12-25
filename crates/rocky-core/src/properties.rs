@@ -1,21 +1,64 @@
 //! Properties (ADR-0020): a note's YAML header, written at the very top of
 //! the file between a first line `/*---` and a closing line `---*/`, so the
-//! file stays valid Typst. `title`, `aliases`, `parents`, `cssclasses` and
-//! `tags` are reserved properties; every other key is an attribute.
+//! file stays valid Typst. A Markdown note (ADR-0031) keeps the same YAML
+//! between `---` lines instead. `title`, `aliases`, `parents`, `cssclasses`
+//! and `tags` are reserved properties; every other key is an attribute.
 
+use std::borrow::Cow;
 use std::fmt;
 use std::ops::Range;
 
 use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde::ser::{Serialize, SerializeMap, SerializeSeq, Serializer};
 
-use crate::{Error, Result};
+use crate::markdown::{atx_title, with_line_feeds};
+use crate::{Error, Result, yaml_edit};
 
 /// The keys Rocky gives meaning to. Every other key is an attribute.
 pub const RESERVED_PROPERTIES: [&str; 5] = ["title", "aliases", "parents", "cssclasses", "tags"];
 
-const OPEN: &str = "/*---";
-const CLOSE: &str = "---*/";
+/// Where a note keeps its properties, by the note's document type.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum HeaderFormat {
+    /// A Typst note: between `/*---` and `---*/` (ADR-0020).
+    #[default]
+    Typst,
+    /// A Markdown note: frontmatter between `---` lines (ADR-0031).
+    Markdown,
+}
+
+impl HeaderFormat {
+    /// The first line of a header.
+    fn open(self) -> &'static str {
+        match self {
+            Self::Typst => "/*---",
+            Self::Markdown => "---",
+        }
+    }
+
+    /// Whether `line` (trimmed of trailing whitespace) closes a header.
+    fn is_close(self, line: &str) -> bool {
+        match self {
+            Self::Typst => line == "---*/",
+            Self::Markdown => line == "---" || line == "...",
+        }
+    }
+
+    /// The closing line a new header gets.
+    fn close(self) -> &'static str {
+        match self {
+            Self::Typst => "---*/",
+            Self::Markdown => "---",
+        }
+    }
+
+    fn never_closed(self) -> String {
+        match self {
+            Self::Typst => "the properties header is never closed with `---*/`".into(),
+            Self::Markdown => "the properties frontmatter is never closed with `---`".into(),
+        }
+    }
+}
 
 /// A property value: any YAML value, with mappings kept in their order.
 #[derive(Debug, Clone, PartialEq)]
@@ -126,42 +169,90 @@ impl Properties {
         }
     }
 
-    /// `text` with its header replaced by these properties: added at the top
-    /// when the note has none, removed when there are no properties. The rest
-    /// of the text is kept byte for byte.
+    /// `text` with its header holding these properties: added at the top
+    /// when the note has none, removed when nothing is left in it. Only what
+    /// changed is written: every other entry keeps its text and its place,
+    /// new properties go last, and comments are never lost (one beside a
+    /// removed property stays, on its own line). The rest of the text is kept
+    /// byte for byte. Markdown frontmatter left with only comments that would
+    /// read as headings gets a `{}`, YAML for no properties, which goes once
+    /// there is one.
     ///
-    /// Fails with [`Error::InvalidProperties`] when the note's header is
-    /// never closed, or when the YAML would hold `/*` or `*/` and so break
-    /// the Typst comment around it.
+    /// Fails with [`Error::InvalidProperties`] when the note's header cannot
+    /// be read or is never closed, when it cannot be edited without losing
+    /// some of its text, or when the YAML would hold `/*` or `*/` and so
+    /// break the Typst comment around it.
     pub fn write_to(&self, text: &str) -> Result<String> {
-        let header = NoteHeader::parse(text);
-        if header.range.is_none() && has_open_line(text) {
-            return Err(Error::InvalidProperties(
-                "the properties header is never closed with `---*/`".into(),
+        self.write_as(text, HeaderFormat::Typst)
+    }
+
+    /// [`write_to`](Self::write_to) for a note of any [`HeaderFormat`]. A
+    /// Markdown note's frontmatter may hold comment delimiters, so only
+    /// Typst notes refuse them.
+    pub fn write_as(&self, text: &str, format: HeaderFormat) -> Result<String> {
+        let Some(span) = header_span(text, format) else {
+            if unclosed_line_end(text, format).is_some() {
+                return Err(Error::InvalidProperties(format.never_closed()));
+            }
+            if self.is_empty() {
+                return Ok(text.to_owned());
+            }
+            let eol = line_break(text);
+            let yaml = self.edit_yaml("", format, eol)?;
+            let (open, close) = (format.open(), format.close());
+            return Ok(format!("{open}{eol}{yaml}{close}{eol}{text}"));
+        };
+        let eol = line_break(text);
+        let old = without_empty_mapping(&text[span.yaml.clone()]);
+        let mut yaml = self.edit_yaml(&old, format, eol)?;
+        if format == HeaderFormat::Markdown && is_headings(&yaml) {
+            yaml = format!("{yaml}{EMPTY_MAPPING}{eol}");
+        }
+        if yaml.trim().is_empty() && self.is_empty() {
+            // The line break after the closing line goes with the header.
+            let rest = &text[span.whole.end..];
+            return Ok(rest
+                .strip_prefix("\r\n")
+                .or_else(|| rest.strip_prefix(['\r', '\n']))
+                .unwrap_or(rest)
+                .to_owned());
+        }
+        Ok([&text[..span.yaml.start], &yaml, &text[span.yaml.end..]].concat())
+    }
+
+    /// A header's `yaml` with these properties in place of its own.
+    fn edit_yaml(&self, yaml: &str, format: HeaderFormat, eol: &str) -> Result<String> {
+        let refused = |why: String| Err(Error::InvalidProperties(why));
+        let old = match serde_saphyr::from_str::<Value>(yaml) {
+            Ok(Value::Null) => Self::default(),
+            Ok(Value::Map(entries)) => Self::from_entries(entries),
+            Ok(_) => return refused(NOT_KEYS_AND_VALUES.into()),
+            Err(error) => return refused(error.without_snippet().to_string()),
+        };
+        let Some(edited) = yaml_edit::edit(yaml, &old, self, eol) else {
+            return refused(
+                "the YAML cannot be changed here without losing some of it; edit it in source view"
+                    .into(),
+            );
+        };
+        if format == HeaderFormat::Typst
+            && let Some(delimiter) = comment_delimiter(&edited)
+        {
+            return refused(format!(
+                "a property cannot contain `{delimiter}`: it would break the Typst comment around the properties"
             ));
         }
-        let body = match &header.range {
-            // The newline after the closing line goes with the header.
-            Some(range) => {
-                let rest = &text[range.end..];
-                rest.strip_prefix("\r\n")
-                    .or_else(|| rest.strip_prefix('\n'))
-                    .unwrap_or(rest)
-            }
-            None => text,
-        };
-        if self.is_empty() {
-            return Ok(body.to_owned());
-        }
-        let yaml = serde_saphyr::to_string(self)
-            .map_err(|error| Error::InvalidProperties(error.to_string()))?;
-        if let Some(delimiter) = comment_delimiter(&yaml) {
-            return Err(Error::InvalidProperties(format!(
-                "a property cannot contain `{delimiter}`: it would break the Typst comment around the properties"
-            )));
-        }
-        let newline = if yaml.ends_with('\n') { "" } else { "\n" };
-        Ok(format!("{OPEN}\n{yaml}{newline}{CLOSE}\n{body}"))
+        Ok(edited)
+    }
+}
+
+const NOT_KEYS_AND_VALUES: &str = "properties must be YAML keys and values, such as `title: Ideas`";
+
+/// The line break the first line of `text` ends with.
+fn line_break(text: &str) -> &'static str {
+    match text.split_once('\n') {
+        Some((first, _)) if first.ends_with('\r') => "\r\n",
+        _ => "\n",
     }
 }
 
@@ -197,11 +288,16 @@ impl NoteHeader {
     /// properties. A header that cannot be read in full reports an
     /// [`error`](Self::error) and keeps what it could read.
     pub fn parse(text: &str) -> Self {
-        let Some(span) = header_span(text) else {
-            return match open_line_end(text) {
+        Self::parse_as(text, HeaderFormat::Typst)
+    }
+
+    /// [`parse`](Self::parse) for a note of any [`HeaderFormat`].
+    pub fn parse_as(text: &str, format: HeaderFormat) -> Self {
+        let Some(span) = header_span(text, format) else {
+            return match unclosed_line_end(text, format) {
                 Some(end) => Self {
                     error: Some(PropertiesError {
-                        message: "the properties header is never closed with `---*/`".into(),
+                        message: format.never_closed(),
                         range: 0..end,
                     }),
                     ..Self::default()
@@ -220,8 +316,7 @@ impl NoteHeader {
             Ok(Value::Map(entries)) => header.properties = Properties::from_entries(entries),
             Ok(_) => {
                 header.error = Some(PropertiesError {
-                    message: "properties must be YAML keys and values, such as `title: Ideas`"
-                        .into(),
+                    message: NOT_KEYS_AND_VALUES.into(),
                     range: span.yaml.clone(),
                 });
             }
@@ -233,7 +328,9 @@ impl NoteHeader {
         if header.error.is_none() {
             header.error = header.check_reserved(yaml, span.yaml.start);
         }
-        if let Some(delimiter) = comment_delimiter(yaml) {
+        if format == HeaderFormat::Typst
+            && let Some(delimiter) = comment_delimiter(yaml)
+        {
             let at = span.yaml.start + yaml.find(delimiter).unwrap_or(0);
             header.error = Some(PropertiesError {
                 message: format!(
@@ -268,10 +365,13 @@ impl NoteHeader {
         self.properties.title().unwrap_or(name)
     }
 
-    /// Reserved properties must hold strings (`title`) or lists of strings.
+    /// Reserved properties must hold strings (`title`) or lists of strings,
+    /// or nothing.
     fn check_reserved(&self, yaml: &str, offset: usize) -> Option<PropertiesError> {
         for (key, value) in self.properties.entries() {
             let message = match (key, value) {
+                // `aliases:` with nothing after it, as Obsidian writes it.
+                (_, Value::Null) => continue,
                 ("title", Value::String(_)) => continue,
                 ("title", _) => "`title` must be text",
                 (key, Value::String(_)) if is_reserved(key) => continue,
@@ -298,32 +398,80 @@ impl NoteHeader {
     }
 }
 
-struct HeaderSpan {
-    whole: Range<usize>,
-    yaml: Range<usize>,
+/// Where a note's header is, without reading what is in it.
+pub(crate) struct HeaderSpan {
+    /// From the opening line to the end of the closing one.
+    pub whole: Range<usize>,
+    /// The YAML between those lines.
+    pub yaml: Range<usize>,
 }
 
 /// End of the first line when it opens a header (`/*---`).
-fn open_line_end(text: &str) -> Option<usize> {
-    let end = text.find('\n').unwrap_or(text.len());
-    (text[..end].trim_end() == OPEN).then_some(end)
+fn open_line_end(text: &str, format: HeaderFormat) -> Option<usize> {
+    let end = text.find(['\r', '\n']).unwrap_or(text.len());
+    (text[..end].trim_end() == format.open()).then_some(end)
 }
 
-fn has_open_line(text: &str) -> bool {
-    open_line_end(text).is_some()
+/// End of the first line when it opens a header that no line closes.
+fn unclosed_line_end(text: &str, format: HeaderFormat) -> Option<usize> {
+    open_line_end(text, format).filter(|_| closed_span(text, format).is_none())
 }
 
-/// Where the header and its YAML are: a first line `/*---` and the first
-/// later line that is `---*/` (trailing whitespace allowed on both).
-fn header_span(text: &str) -> Option<HeaderSpan> {
-    let first_end = open_line_end(text)?;
+/// YAML for no properties. In Markdown frontmatter it tells comments from
+/// headings (see [`is_headings`]).
+const EMPTY_MAPPING: &str = "{}";
+
+/// `yaml` without the [`EMPTY_MAPPING`] line beside its comments, which a
+/// property cannot follow.
+fn without_empty_mapping(yaml: &str) -> Cow<'_, str> {
+    let is_mark = |line: &str| line.trim() == EMPTY_MAPPING;
+    if yaml.lines().any(is_mark) && yaml.lines().all(|line| is_mark(line) || is_comment(line)) {
+        let lines = yaml.split_inclusive('\n');
+        Cow::Owned(lines.filter(|line| !is_mark(line)).collect())
+    } else {
+        Cow::Borrowed(yaml)
+    }
+}
+
+/// Whether a line of YAML says nothing: a comment, or blank.
+fn is_comment(line: &str) -> bool {
+    let line = line.trim();
+    line.is_empty() || line.starts_with('#')
+}
+
+/// Whether the lines between two `---` hold nothing but comments, one of which
+/// Markdown reads as a heading. They are then the note's own text between two
+/// rules, not frontmatter (ADR-0031): the live preview hides frontmatter, by
+/// the same rule (`frontmatterLength` in `frontmatter.ts`).
+fn is_headings(yaml: &str) -> bool {
+    let yaml = with_line_feeds(yaml);
+    yaml.lines().all(is_comment)
+        && yaml
+            .lines()
+            .filter_map(atx_title)
+            .any(|title| !title.chars().all(|c| c == '#' || c.is_whitespace()))
+}
+
+/// Where a note's header and its YAML are, when it has one.
+pub(crate) fn header_span(text: &str, format: HeaderFormat) -> Option<HeaderSpan> {
+    closed_span(text, format)
+        .filter(|span| format == HeaderFormat::Typst || !is_headings(&text[span.yaml.clone()]))
+}
+
+/// A first line `/*---` and the first later line that is `---*/` (trailing
+/// whitespace allowed on both), and what is between them.
+fn closed_span(text: &str, format: HeaderFormat) -> Option<HeaderSpan> {
+    open_line_end(text, format)?;
+    // A lone `\r` ends a line too; the offsets stay the same.
+    let text = &*with_line_feeds(text);
+    let first_end = text.find('\n').unwrap_or(text.len());
     let yaml_start = (first_end + 1).min(text.len());
     let mut line_start = yaml_start;
     while line_start < text.len() {
         let line_end = text[line_start..]
             .find('\n')
             .map_or(text.len(), |at| line_start + at);
-        if text[line_start..line_end].trim_end() == CLOSE {
+        if format.is_close(text[line_start..line_end].trim_end()) {
             let close_end = line_start + text[line_start..line_end].trim_end().len();
             return Some(HeaderSpan {
                 whole: 0..close_end,

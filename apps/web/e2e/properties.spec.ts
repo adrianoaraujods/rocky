@@ -57,6 +57,7 @@ test("a note's properties show in a panel and edits are written back as YAML", a
   const title = panel.getByRole("textbox", { name: "title" })
   await title.fill("C# tips & tricks")
   await title.press("Enter")
+  await expect(title).toBeFocused()
   const tags = panel.getByRole("textbox", { name: "tags" })
   await tags.fill("work, dotnet")
   await tags.press("Enter")
@@ -72,7 +73,7 @@ test("a note's properties show in a panel and edits are written back as YAML", a
   await expect
     .poll(() => readBrowserVault(page, "Tips.typ"))
     .toBe(
-      "/*---\ntitle: C# tips & tricks\ntags:\n- work\n- dotnet\nrating: 5\n---*/\n= Tips\n\nUse `var`.\n",
+      "/*---\ntitle: C# tips & tricks\ntags: [work, dotnet]\nrating: 5\n---*/\n= Tips\n\nUse `var`.\n",
     )
 
   // After a reload the panel reads the saved header.
@@ -105,4 +106,85 @@ test("invalid properties are reported and the note still renders", async ({
   await note.getByRole("button", { name: "Source", exact: true }).click()
   await expect(note.locator(".cm-content")).toContainText("tags: [work")
   await expect(note.locator(".cm-lint-marker-error")).toBeVisible()
+})
+
+test("editing a property moves nothing, and a name already used is refused beside it", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    "Tips.typ": "/*---\nstatus: draft\nrating: 5\n---*/\n= Tips\n",
+  })
+  const note = await openNote(page, "Tips")
+  const panel = note.getByRole("region", { name: "Properties" })
+  const status = panel.getByRole("textbox", { name: "status" })
+  const rating = panel.getByRole("textbox", { name: "rating" })
+  // Measured within the panel: the note's save status above it is not its own.
+  const place = async () => {
+    const outer = await panel.boundingBox()
+    const inner = await rating.boundingBox()
+    if (!outer || !inner) throw new Error("The properties have no box")
+    return { height: outer.height, rating: inner.y - outer.y }
+  }
+  const before = await place()
+  await status.click()
+  await status.fill("published")
+  await status.press("Enter")
+  await expect(status).toBeFocused()
+  expect(await place()).toEqual(before)
+
+  const name = panel.getByRole("textbox", { name: "New property name" })
+  await name.fill("rating")
+  await name.press("Enter")
+  await expect(name).toHaveAccessibleDescription(/already has “rating”/)
+  await expect(rating).toHaveValue("5")
+})
+
+const commented = (status: string) =>
+  `/*---\n# About\nstatus: ${status} # why\n---*/`
+
+test("a property edit keeps the comments, and the keyboard leaves the header whole", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await seedBrowserVault(page, { "Tips.typ": `${commented("draft")}\nFirst\n` })
+  const note = await openNote(page, "Tips")
+  const saved = () => readBrowserVault(page, "Tips.typ")
+  const status = note.getByRole("textbox", { name: "status" })
+  await status.fill("done")
+  await status.press("Enter")
+  await expect.poll(saved).toBe(`${commented("done")}\nFirst\n`)
+
+  const content = note.locator(".cm-content")
+  await content.click()
+  await page.keyboard.press("Control+Home")
+  await page.keyboard.press("Backspace")
+  await page.keyboard.type("The ")
+  await expect.poll(saved).toBe(`${commented("done")}\nThe First\n`)
+  await page.keyboard.press("Control+a")
+  await page.keyboard.press("Control+x")
+  await page.keyboard.press("Backspace")
+  await expect.poll(saved).toBe(`${commented("done")}\n`)
+  await page.keyboard.press("Control+v")
+  await expect.poll(saved).toBe(`${commented("done")}\nThe First\n`)
+})
+
+test("a note of only properties has a line to write on", async ({ page }) => {
+  const header = "/*---\nstatus: draft\n---*/"
+  await page.goto("/")
+  await seedBrowserVault(page, { "Tips.typ": header })
+  await openBrowserVault(page)
+  await page
+    .getByRole("navigation", { name: "Vault" })
+    .getByRole("button", { name: "Tips", exact: true })
+    .click()
+  const content = page.getByRole("article").locator(".cm-content")
+  await expect(page.getByRole("textbox", { name: "status" })).toBeVisible()
+  await expect(content).toHaveText("")
+  await content.click()
+  await page.keyboard.type("hello")
+  await expect
+    .poll(() => readBrowserVault(page, "Tips.typ"))
+    .toBe(`${header}\nhello`)
+  await expect(content).toContainText("hello")
 })

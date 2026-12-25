@@ -10,12 +10,16 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, beforeAll, describe, expect, it } from "vitest"
 
 import { App } from "./index.ts"
+import { dragTab, layOutWindow } from "./test-drag.ts"
+
+beforeAll(() => layOutWindow())
 
 const originalMatchMedia = window.matchMedia
 
@@ -34,6 +38,7 @@ const settings: WorkspaceSettings = {
   linkTarget: "shortest",
   doubleBracket: false,
   snippets: [],
+  enabledPlugins: ["image"],
 }
 
 const trashed: Trash = { system: false, entries: [] }
@@ -73,6 +78,9 @@ function fakeClient(): Client {
     async recentVaults() {
       return []
     },
+    async hasSettings() {
+      return true
+    },
     async readSettings() {
       return settings
     },
@@ -80,6 +88,10 @@ function fakeClient(): Client {
     async listSnippets() {
       return []
     },
+    async readLayout() {
+      return null
+    },
+    async writeLayout() {},
     async trashed() {
       return trashed
     },
@@ -91,11 +103,14 @@ function fakeClient(): Client {
       open[path] = ""
       return path
     },
+    createFile: unused,
+    writeFileBytes: unused,
     createFolder: unused,
     rename: unused,
     moveTo: unused,
     createChildNote: unused,
     readProperties: unused,
+    listNotes: unused,
     writeProperties: unused,
     trash: unused,
     removeClone: unused,
@@ -103,10 +118,17 @@ function fakeClient(): Client {
     linkTarget: unused,
     noteHeadings: unused,
     search: unused,
+    pendingText: async () => [],
+    contentHash: async () => "hash",
+    setText: async () => undefined,
+    clearText: async () => undefined,
     backlinks: unused,
     usedBy: unused,
     dependents: unused,
     readFile: unused,
+    writeFile: unused,
+    listPlugins: async () => [],
+    readPluginFile: unused,
     renameRewrites: unused,
     moveRewrites: unused,
     applyLinkRewrites: unused,
@@ -159,12 +181,13 @@ function tabNames(container: HTMLElement): string[] {
 }
 
 describe("the sidebar's tools", () => {
-  it("holds its tools as a vertical tablist", async () => {
+  it("are a vertical tablist in the ribbon", async () => {
     const user = userEvent.setup()
     render(<App client={fakeClient()} pickVault={picks()} />)
     await openVault(user)
 
-    const rail = screen.getByRole("tablist", { name: "Tools" })
+    const ribbon = screen.getByRole("region", { name: "Ribbon" })
+    const rail = within(ribbon).getByRole("tablist", { name: "Tools" })
     expect(rail.getAttribute("aria-orientation")).toBe("vertical")
     expect(
       within(rail)
@@ -189,31 +212,61 @@ describe("the sidebar's tools", () => {
     expect(within(rail).getAllByRole("tab")).toHaveLength(4)
   })
 
-  it("holds tools that can be neither moved nor closed", async () => {
+  it("holds permanent tools that can be dragged but not closed", async () => {
     const user = userEvent.setup()
     render(<App client={fakeClient()} pickVault={picks()} />)
     await openVault(user)
 
     const rail = screen.getByRole("tablist", { name: "Tools" })
-    expect(within(rail).queryByRole("button")).toBeNull()
-    expect(within(rail).queryByText(/close|move/i)).toBeNull()
+    dragTab(within(rail).getByRole("tab", { name: "Files" }), {
+      edge: "right",
+    })
+    const right = screen.getByRole("region", { name: "Right sidebar panel" })
+    expect(tabNames(right)).toEqual(["Files"])
+    expect(
+      within(right).queryByRole("button", { name: "Close Files" }),
+    ).toBeNull()
   })
 
-  it("collapses and expands with the edge handle", async () => {
+  it("collapses and expands with its toggle, and the ribbon stays", async () => {
     const user = userEvent.setup()
     render(<App client={fakeClient()} pickVault={picks()} />)
     await openVault(user)
 
     await user.click(screen.getByRole("button", { name: "Collapse sidebar" }))
 
-    expect(screen.queryByRole("tab", { name: "Files" })).toBeNull()
     expect(screen.queryByRole("heading", { name: "Notes" })).toBeNull()
-    expect(screen.getByRole("button", { name: "Expand sidebar" })).toBeTruthy()
 
     await user.click(screen.getByRole("button", { name: "Expand sidebar" }))
-
-    expect(screen.getByRole("tab", { name: "Files" })).toBeTruthy()
     expect(screen.getByRole("heading", { name: "Notes" })).toBeTruthy()
+
+    // A tool in the ribbon brings the sidebar back, showing that tool.
+    await user.click(screen.getByRole("button", { name: "Collapse sidebar" }))
+    await user.click(screen.getByRole("tab", { name: "Search" }))
+    expect(
+      screen.getByRole("button", { name: "Collapse sidebar" }),
+    ).toBeTruthy()
+    expect(screen.getByRole("region", { name: "Search" })).toBeTruthy()
+  })
+
+  it("offers the actions on a vault in the ribbon only while one is open", async () => {
+    const user = userEvent.setup()
+    render(<App client={fakeClient()} pickVault={picks()} />)
+    const ribbon = within(screen.getByRole("region", { name: "Ribbon" }))
+    const names = () =>
+      ribbon
+        .getAllByRole("button")
+        .map((button) => button.getAttribute("aria-label"))
+    expect(names()).toEqual(["Collapse sidebar", "Switch to dark theme"])
+
+    await openVault(user)
+    expect(names()).toEqual([
+      "Collapse sidebar",
+      "Command palette",
+      "Trash",
+      "Switch to dark theme",
+      "Workspace settings",
+    ])
   })
 
   it("collapses and expands with Ctrl+B and Cmd+B", () => {
@@ -232,6 +285,40 @@ describe("the sidebar's tools", () => {
 })
 
 describe("the sidebar on a narrow screen", () => {
+  it.each(["left", "right", "top", "bottom"] as const)(
+    "opens the %s sidebar as a drawer from its edge",
+    async (edge) => {
+      mockNarrowViewport()
+      const user = userEvent.setup()
+      render(<App client={fakeClient()} pickVault={picks()} />)
+      await openVaultFromDrawer(user)
+      await user.click(screen.getByRole("button", { name: "Ideas" }))
+      dragTab(screen.getByRole("tab", { name: "Ideas" }), { edge })
+      const edgeName = `${edge[0].toUpperCase()}${edge.slice(1)}`
+      const openLabel =
+        edge === "left" ? "Open sidebar" : `Open ${edge} sidebar`
+      const closeLabel =
+        edge === "left" ? "Close sidebar" : `Close ${edge} sidebar`
+
+      // The drop opened the drawer, so the tab shows where it went.
+      const drawer = screen.getByRole("dialog", {
+        name: `${edgeName} sidebar`,
+      })
+      expect(within(drawer).getByRole("tab", { name: "Ideas" })).toBeTruthy()
+
+      await user.click(screen.getByRole("button", { name: closeLabel }))
+      expect(screen.getByRole("button", { name: openLabel })).toBeTruthy()
+      expect(
+        screen.queryByRole("region", {
+          name: `${edgeName} sidebar panel`,
+        }),
+      ).toBeNull()
+
+      await user.click(screen.getByRole("button", { name: openLabel }))
+      expect(screen.getByRole("tab", { name: "Ideas" })).toBeTruthy()
+    },
+  )
+
   it("is a drawer opened by a button and closed after picking a note", async () => {
     mockNarrowViewport()
     const user = userEvent.setup()
@@ -247,6 +334,31 @@ describe("the sidebar on a narrow screen", () => {
 
     expect(screen.queryByRole("heading", { name: "Notes" })).toBeNull()
     expect(screen.getByRole("tab", { name: "Ideas" })).toBeTruthy()
+  })
+
+  it("has the ribbon's actions in the phone's bar when no tab is on the left", async () => {
+    mockNarrowViewport()
+    const user = userEvent.setup()
+    render(<App client={fakeClient()} pickVault={picks()} />)
+    await openVaultFromDrawer(user)
+    for (const name of ["Search", "Backlinks", "Contents", "Files"]) {
+      if (!screen.queryByRole("tab", { name })) {
+        await user.click(screen.getByRole("button", { name: "Open sidebar" }))
+      }
+      expect(screen.getByRole("button", { name: "Trash" })).toBeTruthy()
+      dragTab(screen.getByRole("tab", { name }), { edge: "right" })
+      await user.keyboard("{Escape}")
+    }
+    expect(screen.queryByRole("button", { name: "Open sidebar" })).toBeNull()
+
+    await user.click(screen.getByRole("button", { name: "Command palette" }))
+    await user.click(
+      screen.getByRole("button", { name: /^Workspace settings/ }),
+    )
+    // The settings are the file tree's, wherever it is.
+    expect(
+      await screen.findByRole("dialog", { name: "Workspace settings" }),
+    ).toBeTruthy()
   })
 
   it("toggles its drawer with the keybind", () => {
@@ -290,15 +402,81 @@ describe("the sidebar on a narrow screen", () => {
     await user.click(screen.getByRole("button", { name: "Plan" }))
     expect(tabNames(panels()[0])).toEqual(["Plan"])
 
-    const switcher = screen.getByRole("combobox", { name: "Switch tab" })
+    // Two taps: the switcher, then the tab. Plan's panel is the one shown.
+    const switchTo = async (name: string) => {
+      await user.click(screen.getByRole("button", { name: /^Switch tab/ }))
+      const sheet = screen.getByRole("dialog", { name: "Open tabs" })
+      await user.click(within(sheet).getByRole("button", { name }))
+      expect(screen.queryByRole("dialog", { name: "Open tabs" })).toBeNull()
+    }
+    await user.click(
+      screen.getByRole("button", { name: "Switch tab: Plan, 2 open" }),
+    )
+    const sheet = screen.getByRole("dialog", { name: "Open tabs" })
     expect(
-      screen.getAllByRole("option").map((option) => option.textContent),
-    ).toEqual(["Ideas (Panel 1)", "Plan (Panel 2)"])
+      within(within(sheet).getByRole("region", { name: "Tabs in Panel 1" }))
+        .getAllByRole("listitem")
+        .map((item) => item.textContent),
+    ).toEqual(["Ideas"])
+    expect(
+      within(within(sheet).getByRole("region", { name: "Tabs in Panel 2" }))
+        .getByRole("button", { name: "Plan" })
+        .getAttribute("aria-current"),
+    ).toBe("true")
+    await user.keyboard("{Escape}")
 
-    await user.selectOptions(switcher, "Ideas.typ")
-    expect(tabNames(panels()[0])).toEqual(["Ideas"])
+    await switchTo("Ideas")
+    await waitFor(() => expect(tabNames(panels()[0])).toEqual(["Ideas"]))
 
-    await user.selectOptions(switcher, "Plan.typ")
+    await switchTo("Plan")
+    await waitFor(() => expect(tabNames(panels()[0])).toEqual(["Plan"]))
+  })
+
+  it("closes tabs from the switcher, and the switcher with the last one", async () => {
+    mockNarrowViewport()
+    const user = userEvent.setup()
+    render(<App client={fakeClient()} pickVault={picks()} />)
+    await openVaultFromDrawer(user)
+    await user.click(screen.getByRole("button", { name: "Ideas" }))
+    await user.click(screen.getByRole("button", { name: "Open sidebar" }))
+    await user.click(screen.getByRole("button", { name: "Plan" }))
+
+    await user.click(
+      screen.getByRole("button", { name: "Switch tab: Plan, 2 open" }),
+    )
+    const sheet = screen.getByRole("dialog", { name: "Open tabs" })
+    await user.click(within(sheet).getByRole("button", { name: "Close Plan" }))
+    expect(within(sheet).getAllByRole("listitem")).toHaveLength(1)
+    await user.click(within(sheet).getByRole("button", { name: "Close Ideas" }))
+    expect(screen.queryByRole("dialog", { name: "Open tabs" })).toBeNull()
+    expect(screen.getByText("No note is open.")).toBeTruthy()
+  })
+
+  it("keeps the main panel shown while a note in a drawer has the focus", async () => {
+    mockNarrowViewport()
+    const user = userEvent.setup()
+    render(<App client={fakeClient()} pickVault={picks()} />)
+    await openVaultFromDrawer(user)
+    await user.click(screen.getByRole("button", { name: "Ideas" }))
+    await user.click(screen.getByRole("button", { name: "Split panel" }))
+    for (const name of ["Work", "Plan"]) {
+      await user.click(screen.getByRole("button", { name: "Open sidebar" }))
+      await user.click(screen.getByRole("button", { name }))
+    }
+    // Work goes to a drawer and takes the focus with it.
+    dragTab(screen.getByRole("tab", { name: "Work" }), { edge: "right" })
     expect(tabNames(panels()[0])).toEqual(["Plan"])
+    await user.keyboard("{Escape}")
+    expect(tabNames(panels()[0])).toEqual(["Plan"])
+    // And what is opened next joins the panel on screen.
+    await user.click(screen.getByRole("button", { name: "Open sidebar" }))
+    await user.click(screen.getByRole("button", { name: "New file" }))
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Typst note" }),
+    )
+    await user.keyboard("Fresh{Enter}")
+    await waitFor(() =>
+      expect(tabNames(panels()[0])).toEqual(["Plan", "Fresh"]),
+    )
   })
 })

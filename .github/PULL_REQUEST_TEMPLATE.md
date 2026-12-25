@@ -13,6 +13,6 @@
 ## Checklist
 
 - [ ] Ran the project's checks (see AGENTS.md) or CI passes
-- [ ] DCO sign-off on the final commit (`git commit -s`)
+- [ ] DCO sign-off on every commit (`git commit -s`), unless you are the maintainer
 - [ ] If this changes the on-disk contract or an architecture decision, an ADR is included or referenced
 - [ ] Tests added/updated where behaviour changed

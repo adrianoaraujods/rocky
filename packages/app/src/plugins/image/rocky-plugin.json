@@ -1,0 +1,25 @@
+{
+  "$schema": "../rocky-plugin.schema.json",
+  "id": "image",
+  "name": "Image",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "platforms": ["desktop", "web", "android"],
+  "tier": "declarative",
+  "permissions": ["vault:read"],
+  "contributes": {
+    "documentTypes": [
+      {
+        "id": "image",
+        "name": "Image",
+        "extensions": [".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"],
+        "note": false,
+        "view": "image"
+      }
+    ],
+    "tools": [],
+    "commands": [],
+    "keybindings": [],
+    "settings": []
+  }
+}

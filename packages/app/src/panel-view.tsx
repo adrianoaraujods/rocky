@@ -2,54 +2,127 @@ import type { EditorView } from "@codemirror/view"
 import type { Client } from "@rocky/client"
 import type { LinkDropHost, LinkPickerController } from "@rocky/editor"
 import type { Engine } from "@rocky/engine"
-import { Button } from "@rocky/ui/components/button"
 import { cn } from "@rocky/ui/lib/utils"
-import {
-  ChevronLeftIcon,
-  ChevronRightIcon,
-  Columns2Icon,
-  XIcon,
-} from "lucide-react"
-import { type RefObject } from "react"
+import type { PointerEvent, ReactNode, RefObject } from "react"
 
+import { CodeTab } from "./code-tab.tsx"
+import { EmptyPanel, type EmptyPanelKeybinds } from "./empty-panel.tsx"
+import { ImageTab } from "./image-tab.tsx"
+import type { PdfLoader } from "./pdf-document.ts"
+import { PdfTab } from "./pdf-tab.tsx"
+import { MarkdownTab } from "./markdown-tab.tsx"
+import type { LinkPlace } from "./drawing-link.ts"
+import type { Drawings } from "./drawing-view.tsx"
 import {
   type LayoutAction,
   type Panel,
+  type SidebarEdge,
+  type Tab,
+  type ToolDefault,
+  SAMPLE_PATH,
   SAMPLE_TAB_ID,
   SAMPLE_TAB_TITLE,
+  tabTitle,
 } from "./layout.ts"
 import { NoteEditor } from "./note-editor.tsx"
 import sampleNote from "./sample-note.typ?raw"
+import { tabHint } from "./tab-label.ts"
+import { activeTabElementId, panelContentId, TabStrip } from "./tab-strip.tsx"
+import { TabToolbar } from "./tab-toolbar.tsx"
 import type { Theme } from "./theme.ts"
+import type { AutosaveOptions, OpenEditor } from "./use-autosave.ts"
 import { VaultNote } from "./vault-note.tsx"
+import { readVaultText } from "./vault-text.ts"
+import type { VaultWrites } from "./vault-writes.ts"
+import { windowDrag } from "./window-frame.tsx"
+
+/** The view a file tab shows: its document type's, as its plugin declared. */
+function pluginFileView(
+  content: { pluginId: string; documentType: string },
+  documentView: PanelViewProps["documentView"],
+): string {
+  return (
+    documentView?.(content.pluginId, content.documentType) ??
+    content.documentType
+  )
+}
 
 export type PanelViewProps = {
   panel: Panel
-  /** The panel's place among the main zone's panels, from the left. */
+  /** The panel's place among its zone's panels, from the left. */
   index: number
+  /** The sidebar edge this panel belongs to; omitted for the main zone. */
+  edge?: SidebarEdge
+  /** Renders one tool tab's content, kept mounted while another tab shows. */
+  renderTool?: (tab: Tab, active: boolean) => ReactNode
+  /**
+   * Renders one terminal tab's content (issue #99). Like a tool, it stays
+   * mounted while another tab shows: its shell keeps running.
+   */
+  renderTerminal?: (tab: Tab, active: boolean) => ReactNode
+  /**
+   * The built-in view a plugin's document type shows (ADR-0029), by plugin id
+   * and document type id. Without it the document type's id names the view.
+   */
+  documentView?: (pluginId: string, documentType: string) => string | undefined
+  /**
+   * Renders a file tab whose view PanelView does not draw itself, such as a
+   * `sandboxed-ui` plugin's frame.
+   */
+  renderPluginFile?: (tab: Tab) => ReactNode
+  /**
+   * Renders a web page tab (issue #101). Like a tool, a page stays mounted
+   * while another tab shows, so its page keeps its history and scroll.
+   */
+  renderWebPage?: (tab: Tab, active: boolean) => ReactNode
+  /** How the PDF tab opens a document; pdf.js in a Worker when omitted. */
+  pdfLoader?: PdfLoader
+  /** The registered tools: they name the tool tabs and say which can have extras. */
+  tools?: readonly ToolDefault[]
+  /** Tells apart the tabs of files with one name, by tab id (`tabDetails`). */
+  tabDetails?: ReadonlyMap<string, string>
   /** Whether new notes open in this panel and keyboard input targets it. */
   focused: boolean
   engine?: Engine
   client?: Client
   theme: Theme
-  /** Receives the open note's save-now function (see `VaultNote`). */
-  saveSlot: RefObject<(() => Promise<void>) | undefined>
+  /** Receives what the app can ask of the open text editor. */
+  saveSlot: RefObject<OpenEditor | undefined>
+  /** Room kept free in the tab strip, for the window's controls. */
+  endInset?: number
+  /** Whether the panel's top row, past its tabs, moves the window. */
+  movesWindow?: boolean
   /** Sends an action to the layout state. */
   dispatch: (action: LayoutAction) => void
+  /** The tab being dragged, wherever it is; its tab here is dimmed. */
+  draggedTabId?: string
+  /** A press on a tab, which becomes a drag once the pointer moves. */
+  onPressTab: (event: PointerEvent<HTMLElement>, tabId: string) => void
   /** Shows `tabId` in the panel, re-reading its note so the text is current. */
   onActivate: (panelId: string, tabId: string) => void
   /**
-   * Follows a `rocky:` link clicked in a frame of the note. `beside` is true
+   * Follows a vault link clicked in a frame of the note. `beside` is true
    * when the click held Ctrl (Cmd on macOS), asking for a panel beside this
    * one (#66).
    */
-  onFollowLink: (target: string, chip: Element, beside: boolean) => void
+  onFollowLink: (
+    target: string,
+    chip: LinkPlace,
+    beside: boolean,
+    sourcePath?: string,
+  ) => void
+  /** Opens an `http(s)` link clicked in a note (issue #101); true when taken. */
+  onOpenWebLink?: (url: string, system: boolean) => boolean
   /** The empty panel's "New note" shortcut. */
   onNewNote: () => void
   /** The empty panel's "Switch vault" shortcut. */
   onSwitchVault: () => void
   /** The empty panel's "Quick open" shortcut (issue #70). */
   onQuickOpen: () => void
+  /** The empty panel's "Command palette" shortcut. */
+  onCommandPalette: () => void
+  /** The keybinds of the empty panel's shortcuts, as they are set now. */
+  keybinds?: EmptyPanelKeybinds
   /** Opens the link picker on Ctrl+K and `[[` (issue #62). */
   linkPicker?: LinkPickerController
   /** Builds the link a tree item dropped into the editor becomes (issue #64). */
@@ -58,186 +131,284 @@ export type PanelViewProps = {
   doubleBracket?: boolean
   /** Enabled snippet contents, changing when frame tokens need re-reading. */
   styleKey?: string
+  /** Shows the Markdown notes that are drawings. */
+  drawings?: Drawings
+  /** What Rocky does to the files of the vault. */
+  writes?: VaultWrites
   /** Reports the note's editor view and its path as it opens and closes. */
-  onView?: (view: EditorView | null, path: string) => void
-  /** Called with the note's path after a save landed (issue #68). */
-  onSaved?: (path: string) => void
+  onView?: (view: EditorView | null, path: string, covered?: boolean) => void
+  /** Called with the note's path and text after a save landed (issue #68). */
+  onSaved?: (path: string, text: string) => void
+  /** Called with what is still to be saved as a note leaves the screen. */
+  onLeave?: AutosaveOptions["onLeave"]
+  /**
+   * Called after a code or text file's save landed. `source` is true for a
+   * Typst note's raw source, whose other tabs then take the new text.
+   */
+  onFileSaved?: (path: string, text: string, source: boolean) => void
+}
+
+/** The accessible name of a panel, by its place in its zone. */
+export function panelLabel(index: number, edge?: SidebarEdge): string {
+  return edge
+    ? `${edge[0].toUpperCase()}${edge.slice(1)} sidebar panel${index ? ` ${index + 1}` : ""}`
+    : `Panel ${index + 1}`
 }
 
 /**
- * One panel of the main zone: a tab strip over the showing tab's note. The
- * panel is focused when it is clicked, so its tabs and keyboard follow it.
+ * One panel of any zone: its tabs along the top and what the active one
+ * shows. The left sidebar's tabs are in the ribbon instead (ADR-0032), so its
+ * panels have a title in that place.
  */
 export function PanelView({
   panel,
   index,
+  edge,
+  renderTool,
+  renderTerminal,
+  documentView,
+  renderPluginFile,
+  renderWebPage,
+  pdfLoader,
+  tools,
+  tabDetails,
   focused,
   engine,
   client,
   theme,
   saveSlot,
+  endInset,
+  movesWindow = false,
   dispatch,
+  draggedTabId,
+  onPressTab,
   onActivate,
   onFollowLink,
+  onOpenWebLink,
   onNewNote,
   onSwitchVault,
   onQuickOpen,
+  onCommandPalette,
+  keybinds,
   linkPicker,
   linkDropHost,
   doubleBracket,
   styleKey,
+  drawings,
   onView,
   onSaved,
+  writes,
+  onLeave,
+  onFileSaved,
 }: PanelViewProps) {
   const active = panel.tabs.find((tab) => tab.id === panel.activeTabId)
+  const activeDetail =
+    active &&
+    (tabDetails?.get(active.id) ??
+      (active.content.type === "tool" ? tabHint(active) : undefined))
+  const source =
+    active?.content.type === "plugin-file" && active.content.source === true
+  const inRibbon = edge === "left"
+  const label = panelLabel(index, edge)
   return (
     <section
-      aria-label={`Panel ${index + 1}`}
+      aria-label={label}
+      data-edge={edge}
       data-focused={focused || undefined}
-      className={cn("flex min-w-0 flex-1 flex-col", !focused && "bg-muted/30")}
+      className={cn(
+        "flex min-h-0 min-w-0 flex-1 flex-col outline-none",
+        edge ? "bg-sidebar" : "bg-background",
+      )}
       // Focusable so clicking (or tabbing into) the panel focuses it; out
       // of the tab order because its tabs and buttons are the keyboard's
       // way in.
       tabIndex={-1}
       onFocusCapture={() => dispatch({ type: "focusPanel", panelId: panel.id })}
     >
-      <header className="flex items-center justify-between gap-1 border-b pr-1">
+      {!inRibbon && (
+        <TabStrip
+          panel={panel}
+          edge={edge}
+          label={`Tabs of ${label}`}
+          tools={tools}
+          details={tabDetails}
+          focused={focused}
+          endInset={endInset}
+          movesWindow={movesWindow}
+          draggedTabId={draggedTabId}
+          dispatch={dispatch}
+          onPressTab={onPressTab}
+          onActivate={onActivate}
+        />
+      )}
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        {inRibbon && active && (
+          // The ribbon's tabs are icons, so the panel says what it shows. The
+          // content is already named after its tab for screen readers.
+          <p
+            aria-hidden
+            data-panel-title
+            {...windowDrag(movesWindow)}
+            title={tabHint(active)}
+            className="bg-chrome flex h-10 shrink-0 items-center border-b px-3 text-sm font-medium"
+          >
+            <span className="min-w-0 truncate">
+              {tabTitle(active, tools)}
+              {activeDetail && (
+                <span className="text-muted-foreground font-normal">
+                  {" "}
+                  {activeDetail}
+                </span>
+              )}
+            </span>
+          </p>
+        )}
         <div
-          role="tablist"
-          aria-label={`Tabs of panel ${index + 1}`}
-          className="flex min-w-0 items-center overflow-x-auto"
+          id={panelContentId(panel.id)}
+          role={active && "tabpanel"}
+          aria-labelledby={active && activeTabElementId(panel.id)}
+          className="relative min-h-0 min-w-0 flex-1 overflow-hidden"
         >
-          {panel.tabs.map((tab, tabIndex) => {
-            const title = tab.note.name || SAMPLE_TAB_TITLE
-            const selected = tab.id === panel.activeTabId
-            return (
-              <div key={tab.id} className="flex items-center">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={selected}
-                  onClick={() => onActivate(panel.id, tab.id)}
-                  className={cn(
-                    "truncate px-2 py-1 text-sm",
-                    selected
-                      ? "bg-muted font-medium"
-                      : "text-muted-foreground hover:bg-muted/50",
-                  )}
-                >
-                  {title}
-                </button>
-                <Button
-                  variant="ghost"
-                  size="icon-xs"
-                  aria-label={`Move ${title} left`}
-                  title={`Move ${title} left`}
-                  disabled={tabIndex === 0}
-                  onClick={() =>
-                    dispatch({
-                      type: "reorderTab",
-                      panelId: panel.id,
-                      tabId: tab.id,
-                      toIndex: tabIndex - 1,
-                    })
-                  }
-                >
-                  <ChevronLeftIcon aria-hidden />
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="icon-xs"
-                  aria-label={`Move ${title} right`}
-                  title={`Move ${title} right`}
-                  disabled={tabIndex === panel.tabs.length - 1}
-                  onClick={() =>
-                    dispatch({
-                      type: "reorderTab",
-                      panelId: panel.id,
-                      tabId: tab.id,
-                      toIndex: tabIndex + 1,
-                    })
-                  }
-                >
-                  <ChevronRightIcon aria-hidden />
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="icon-xs"
-                  aria-label={`Close ${title}`}
-                  title={`Close ${title}`}
-                  onClick={() => dispatch({ type: "closeTab", tabId: tab.id })}
-                >
-                  <XIcon aria-hidden />
-                </Button>
-              </div>
-            )
-          })}
-        </div>
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          aria-label="Split panel"
-          title="Split panel"
-          onClick={() => dispatch({ type: "splitPanel" })}
-        >
-          <Columns2Icon aria-hidden />
-        </Button>
-      </header>
-      <div className="min-w-0 flex-1">
-        {active ? (
-          active.id === SAMPLE_TAB_ID ? (
-            engine && (
-              <NoteEditor
+          {active?.content.type === "note" ? (
+            active.id === SAMPLE_TAB_ID ? (
+              engine && (
+                <NoteEditor
+                  engine={engine}
+                  title={SAMPLE_TAB_TITLE}
+                  path={SAMPLE_PATH}
+                  text={sampleNote}
+                  theme={theme}
+                  linkPicker={linkPicker}
+                  linkDropHost={linkDropHost}
+                  doubleBracket={doubleBracket}
+                  styleKey={styleKey}
+                  onView={onView}
+                />
+              )
+            ) : engine && client ? (
+              <VaultNote
+                key={active.id}
+                client={client}
                 engine={engine}
-                title={SAMPLE_TAB_TITLE}
-                path="Welcome.typ"
-                text={sampleNote}
+                note={active.content.note}
+                unsaved={active.content.unsaved?.text}
+                revision={active.content.revision}
                 theme={theme}
+                saveRef={saveSlot}
+                onFollowLink={onFollowLink}
+                onOpenWebLink={onOpenWebLink}
                 linkPicker={linkPicker}
                 linkDropHost={linkDropHost}
                 doubleBracket={doubleBracket}
                 styleKey={styleKey}
                 onView={onView}
+                onSaved={onSaved}
+                onLeave={onLeave}
               />
+            ) : null
+          ) : active?.content.type === "plugin-file" ? (
+            active.content.file.outside ? (
+              renderPluginFile?.(active)
+            ) : pluginFileView(active.content, documentView) === "image" &&
+              client ? (
+              <ImageTab
+                file={active.content.file}
+                revision={active.content.revision}
+                readFile={client.readFile}
+              />
+            ) : pluginFileView(active.content, documentView) === "pdf" &&
+              client ? (
+              <PdfTab
+                key={active.id}
+                file={active.content.file}
+                revision={active.content.revision}
+                readFile={client.readFile}
+                load={pdfLoader}
+              />
+            ) : active.content.pluginId === "markdown" &&
+              active.content.documentType === "markdown" &&
+              client ? (
+              <MarkdownTab
+                key={active.id}
+                client={client}
+                file={active.content.file}
+                revision={active.content.revision}
+                saveRef={saveSlot}
+                onFollowLink={onFollowLink}
+                onOpenWebLink={onOpenWebLink}
+                linkPicker={linkPicker}
+                doubleBracket={doubleBracket}
+                drawings={drawings}
+                writes={writes}
+                onView={onView}
+                onSaved={(path, text) => onFileSaved?.(path, text, false)}
+              />
+            ) : pluginFileView(active.content, documentView) === "code" &&
+              client ? (
+              <CodeTab
+                key={active.id}
+                file={active.content.file}
+                revision={active.content.revision}
+                read={(path) => readVaultText(client, path)}
+                write={(path, text) => client.writeFile(path, text)}
+                saveRef={saveSlot}
+                onSaved={(path, text) => onFileSaved?.(path, text, source)}
+              />
+            ) : (
+              renderPluginFile?.(active)
             )
-          ) : engine && client ? (
-            <VaultNote
-              key={active.id}
-              client={client}
-              engine={engine}
-              note={active.note}
-              theme={theme}
-              saveRef={saveSlot}
-              onFollowLink={onFollowLink}
-              linkPicker={linkPicker}
-              linkDropHost={linkDropHost}
-              doubleBracket={doubleBracket}
-              styleKey={styleKey}
-              onView={onView}
-              onSaved={onSaved}
-            />
-          ) : null
-        ) : (
-          <div className="flex flex-col items-start gap-2 p-4">
-            <p className="text-muted-foreground text-sm">No note is open.</p>
-            <Button variant="outline" size="sm" onClick={onNewNote}>
-              New note
-            </Button>
-            <Button variant="outline" size="sm" onClick={onSwitchVault}>
-              Switch vault
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={!client}
-              aria-label="Quick open"
-              title="Quick open (Ctrl+O)"
-              onClick={onQuickOpen}
-            >
-              Quick open
-            </Button>
-          </div>
-        )}
+          ) : active ? null : (
+            <div className="flex h-full flex-col">
+              {/* Back still leads to the notes closed here. */}
+              <TabToolbar />
+              <EmptyPanel
+                hasVault={client !== undefined}
+                keybinds={keybinds}
+                onNewNote={onNewNote}
+                onQuickOpen={onQuickOpen}
+                onCommandPalette={onCommandPalette}
+                onSwitchVault={onSwitchVault}
+              />
+            </div>
+          )}
+          {panel.tabs.map((tab) => {
+            if (
+              tab.content.type !== "tool" &&
+              tab.content.type !== "terminal"
+            ) {
+              return null
+            }
+            const selected = tab.id === active?.id
+            return (
+              <div
+                key={tab.id}
+                hidden={!selected}
+                // A tool fills its panel, whatever the panel is resized to.
+                className={cn(
+                  "h-full min-h-0 overflow-auto *:h-full *:w-full *:border-r-0",
+                  !selected && "hidden",
+                )}
+              >
+                {tab.content.type === "tool"
+                  ? renderTool?.(tab, selected)
+                  : renderTerminal?.(tab, selected)}
+              </div>
+            )
+          })}
+          {panel.tabs.map((tab) => {
+            if (tab.content.type !== "web-page") return null
+            const selected = tab.id === active?.id
+            return (
+              <div
+                key={tab.id}
+                hidden={!selected}
+                className={cn("h-full min-h-0", !selected && "hidden")}
+              >
+                {renderWebPage?.(tab, selected)}
+              </div>
+            )
+          })}
+        </div>
       </div>
     </section>
   )

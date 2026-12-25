@@ -10,6 +10,8 @@ import type {
   LinkResolution,
   LinkRewrite,
   NoteProperties,
+  NoteSummary,
+  PluginFolder,
   Property,
   SearchResult,
   Snippet,
@@ -25,7 +27,19 @@ export type Calls = {
   tree: { args: []; result: TreeNode }
   readNote: { args: [path: string]; result: string }
   writeNote: { args: [path: string, text: string]; result: undefined }
-  createNote: { args: [folder: string, name: string]; result: string }
+  writeFile: { args: [path: string, text: string]; result: undefined }
+  writeFileBytes: {
+    args: [path: string, bytes: Uint8Array]
+    result: undefined
+  }
+  createNote: {
+    args: [folder: string, name: string, documentType?: string]
+    result: string
+  }
+  createFile: {
+    args: [folder: string, name: string, text: string]
+    result: string
+  }
   createFolder: { args: [folder: string, name: string]; result: string }
   rename: { args: [path: string, name: string]; result: string }
   moveTo: { args: [path: string, folder: string]; result: string }
@@ -34,11 +48,22 @@ export type Calls = {
     result: ChildNote
   }
   readSettings: { args: []; result: WorkspaceSettings }
+  hasSettings: { args: []; result: boolean }
   writeSettings: { args: [settings: WorkspaceSettings]; result: undefined }
   listSnippets: { args: []; result: Snippet[] }
-  readProperties: { args: [text: string]; result: NoteProperties }
+  listPlugins: { args: []; result: PluginFolder[] }
+  readPluginFile: {
+    args: [id: string, path: string]
+    result: string | null
+  }
+  readLayout: { args: []; result: string | null }
+  writeLayout: { args: [layout: string]; result: undefined }
+  readProperties: {
+    args: [text: string, markdown?: boolean]
+    result: NoteProperties
+  }
   writeProperties: {
-    args: [text: string, properties: Property[]]
+    args: [text: string, properties: Property[], markdown?: boolean]
     result: string
   }
   trash: { args: [path: string]; result: undefined }
@@ -54,7 +79,15 @@ export type Calls = {
   }
   linkTarget: { args: [from: string, path: string]; result: string }
   noteHeadings: { args: [path: string]; result: Heading[] }
+  listNotes: { args: []; result: NoteSummary[] }
   search: { args: [query: string]; result: SearchResult[] }
+  pendingText: { args: [documentType: string]; result: string[] }
+  contentHash: { args: [path: string]; result: string | null }
+  setText: {
+    args: [path: string, pages: string[], hash: string]
+    result: undefined
+  }
+  clearText: { args: [documentType: string]; result: undefined }
   backlinks: { args: [path: string]; result: string[] }
   usedBy: { args: [path: string]; result: string[] }
   dependents: { args: [path: string]; result: string[] }

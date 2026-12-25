@@ -3,6 +3,8 @@ import { Button } from "@rocky/ui/components/button"
 import { FolderOpenIcon } from "lucide-react"
 import { useEffect, useState } from "react"
 
+import { useHeldWhilePressed } from "./use-pressed.ts"
+
 /** The browser vault the web app opens (one per browser). */
 const BROWSER_VAULT: VaultRef = { kind: "browser", name: "My vault" }
 
@@ -30,13 +32,15 @@ export function VaultPicker({
   onOpen,
   onError,
 }: VaultPickerProps) {
-  const [recent, setRecent] = useState<VaultRef[]>([])
+  // Undefined until read, so the first-run text doesn't flash for others.
+  const [read, setRecent] = useState<VaultRef[]>()
+  const recent = useHeldWhilePressed(read)
 
   useEffect(() => {
     let current = true
     client.recentVaults().then(
       (vaults) => current && setRecent(vaults),
-      () => {},
+      () => current && setRecent([]),
     )
     return () => {
       current = false
@@ -55,21 +59,39 @@ export function VaultPicker({
 
   return (
     <div className="flex flex-col gap-3">
+      {recent?.length === 0 && (
+        <div className="flex flex-col gap-1 px-2 pt-1">
+          <h2 className="font-medium">Open a vault to start</h2>
+          <p className="text-muted-foreground text-xs">
+            A vault holds your notes as plain files in folders. Open one you
+            have, or an empty one to begin.
+          </p>
+        </div>
+      )}
       {pickVault && (
-        <Button variant="outline" className="w-full" onClick={pick}>
+        <Button className="w-full" onClick={pick}>
           {pickVaultLabel}
         </Button>
       )}
       {offerBrowserVault && (
-        <Button
-          variant="outline"
-          className="w-full"
-          onClick={() => onOpen(BROWSER_VAULT)}
-        >
-          Open browser vault
-        </Button>
+        <div className="flex flex-col gap-1">
+          <Button
+            variant={pickVault ? "outline" : "default"}
+            className="w-full"
+            aria-describedby="browser-vault-help"
+            onClick={() => onOpen(BROWSER_VAULT)}
+          >
+            Open browser vault
+          </Button>
+          <p
+            id="browser-vault-help"
+            className="text-muted-foreground px-2 text-xs"
+          >
+            Kept inside this browser, with no folder to pick.
+          </p>
+        </div>
       )}
-      {recent.length > 0 && (
+      {recent && recent.length > 0 && (
         <section className="flex flex-col gap-1">
           <h2
             id="recent-vaults"
@@ -82,12 +104,12 @@ export function VaultPicker({
               <li key={vaultKey(vault)}>
                 <button
                   type="button"
-                  className="hover:bg-muted flex w-full flex-col items-start rounded-md px-2 py-1 text-left"
+                  className="hover:bg-muted focus-visible:ring-ring/50 flex w-full flex-col items-start rounded-md px-2 py-1 text-left outline-none focus-visible:ring-3"
                   onClick={() => onOpen(vault)}
                 >
-                  <span className="flex items-center gap-2">
-                    <FolderOpenIcon className="size-4" aria-hidden />
-                    {vaultName(vault)}
+                  <span className="flex w-full min-w-0 items-center gap-2">
+                    <FolderOpenIcon className="size-4 shrink-0" aria-hidden />
+                    <span className="truncate">{vaultName(vault)}</span>
                   </span>
                   {vault.kind === "folder" && (
                     <span className="text-muted-foreground w-full truncate text-xs">

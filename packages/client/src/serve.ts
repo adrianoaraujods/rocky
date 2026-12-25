@@ -5,7 +5,7 @@
  */
 import type * as Wasm from "../wasm/rocky_wasm.js"
 import { exportVaultZip } from "./export.ts"
-import type { Port, Request, Response } from "./protocol.ts"
+import type { Method, Port, Request, Response } from "./protocol.ts"
 import type { StorageBackend } from "./storage.ts"
 import {
   ClientError,
@@ -41,15 +41,73 @@ const CODES: ReadonlySet<string> = new Set<ClientErrorCode>([
   "InvalidName",
   "AlreadyExists",
   "DuplicateName",
+  "UnknownNoteType",
+  "LinksNotUpdated",
   "PermissionDenied",
 ])
 
-/** How often the watcher sweeps storage for external changes (issue #60). */
-const WATCH_MS = 1000
+/**
+ * How long the watcher waits after a sweep for external changes (issue #60)
+ * that took `sweep` ms: a second, or longer when sweeps are slow, so watching a
+ * big vault never keeps calls waiting. As `sweep_pause` in rocky-core.
+ */
+const pauseAfter = (sweep: number): number =>
+  Math.min(Math.max(sweep * 10, 1000), 30_000)
 
 /**
- * Answers client calls arriving on `port`, one at a time, in order (the
- * vault never sees overlapping calls).
+ * The calls that do not depend on what the notes say, so they are answered
+ * while the notes of a vault just opened are still being read.
+ */
+const EARLY: ReadonlySet<Method> = new Set<Method>([
+  "tree",
+  "readNote",
+  "readFile",
+  "writeNote",
+  "writeFile",
+  "writeFileBytes",
+  "createNote",
+  "createFile",
+  "createFolder",
+  "readSettings",
+  "hasSettings",
+  "listSnippets",
+  "listPlugins",
+  "readPluginFile",
+  "readLayout",
+  "writeLayout",
+  "readProperties",
+  "writeProperties",
+  "exportVault",
+  "recentVaults",
+])
+
+/**
+ * The calls that have to wait and leave the vault's files alone, so that the
+ * calls above may go ahead of them. None goes ahead of any other call that
+ * waits, such as a rename: a file read or saved after it is the one it left.
+ */
+const LEAVES_FILES: ReadonlySet<Method> = new Set<Method>([
+  "resolveLink",
+  "linkTarget",
+  "noteHeadings",
+  "listNotes",
+  "search",
+  "pendingText",
+  "contentHash",
+  "setText",
+  "clearText",
+  "backlinks",
+  "usedBy",
+  "dependents",
+  "trashed",
+  "renameRewrites",
+  "moveRewrites",
+])
+
+/**
+ * Answers client calls arriving on `port`, one at a time (the vault never sees
+ * overlapping calls) and in order, except that those needing what the notes
+ * say wait until a vault just opened has read them, and others go ahead.
  */
 export function serveVault(port: Port, options: ServeOptions): void {
   let wasm: Promise<WasmExports> | undefined
@@ -58,7 +116,13 @@ export function serveVault(port: Port, options: ServeOptions): void {
   /** The storage behind the open vault, kept for exporting it. */
   let storage: StorageBackend | undefined
   let queue: Promise<unknown> = Promise.resolve()
-  let watching: ReturnType<typeof setInterval> | undefined
+  let watching = false
+  /** Whether the open vault has read its notes. */
+  let indexed = true
+  /** Calls to answer once it has, in order. */
+  let waiting: Request[] = []
+  /** Whether calls failed because the notes could not be read. */
+  let failedCalls = false
 
   const open = (): Wasm.Vault => {
     if (!vault) throw new ClientError("NoVault", "No vault is open")
@@ -68,21 +132,61 @@ export function serveVault(port: Port, options: ServeOptions): void {
   // The watcher's sweep (issue #60): while a vault is open, reconcile its
   // index with storage now and then, and post what changed outside Rocky as
   // an event. The sweep joins the same queue as the calls, so the vault
-  // never sees overlapping calls, and a tick that fails (a storage hiccup,
-  // a vault being replaced) is simply skipped — the next one reconciles.
-  const startWatching = (): void => {
-    if (watching) return
-    watching = setInterval(() => {
-      queue = queue.then(async () => {
-        if (!vault) return
-        try {
-          const delta = await vault.rescan()
-          if (delta) port.postMessage({ event: "vaultChanged", delta })
-        } catch {
-          // Skipped; the next sweep catches up.
-        }
-      })
-    }, WATCH_MS)
+  // never sees overlapping calls, and does so again for each of its steps: a
+  // call waits for one step at most, never for the seconds a sweep of a large
+  // vault takes. One that fails (a storage hiccup, a vault being replaced) is
+  // simply skipped — the next one reconciles.
+  //
+  // The first sweep of a vault reads its notes, and starts at once.
+  let nextSweep: ReturnType<typeof setTimeout> | undefined
+  const sweepAfter = (pause: number): void => {
+    clearTimeout(nextSweep)
+    nextSweep = setTimeout(() => sweep(0), pause)
+  }
+  /** Queues the sweep's next step; those before it took `busy` ms. */
+  const sweep = (busy: number): void => {
+    watching = true
+    clearTimeout(nextSweep)
+    queue = queue.then(async () => {
+      const swept = vault
+      const started = performance.now()
+      let done = true
+      let failure: unknown
+      try {
+        const step = await swept?.sweepStep()
+        done = step?.done ?? true
+        // Whoever was told that the notes could not be read asks again.
+        const retry = done && failedCalls
+        if (retry) failedCalls = false
+        const delta =
+          step?.delta ??
+          (retry ? { added: [], removed: [], changed: [] } : undefined)
+        if (delta) port.postMessage({ event: "vaultChanged", delta })
+      } catch (error) {
+        // Skipped; the next sweep catches up.
+        failure = error
+      }
+      const taken = busy + performance.now() - started
+      if (!done) return sweep(taken)
+      const first = !indexed
+      if (failure === undefined) indexed = true
+      for (const request of waiting.splice(0)) {
+        if (request.method === "openVault") {
+          await answer(request)
+          failure = undefined
+        } else if (failure !== undefined && !EARLY.has(request.method)) {
+          // Without its notes read, the vault cannot answer.
+          failedCalls = true
+          await answer(request, failure)
+        } else if (mustWait(request)) waiting.push(request)
+        else await answer(request)
+      }
+      // Another vault was opened meanwhile.
+      if (!indexed && failure === undefined) return sweep(0)
+      watching = false
+      // Only now, so that slow sweeps never pile up in the queue.
+      sweepAfter(pauseAfter(first && indexed ? 0 : taken))
+    })
   }
 
   const handle = async (request: Request): Promise<unknown> => {
@@ -94,7 +198,7 @@ export function serveVault(port: Port, options: ServeOptions): void {
         const opened = await Vault.open(backend)
         vault?.free()
         vault = opened
-        startWatching()
+        indexed = false
         // Forgetting a vault is no reason to fail opening it.
         await options.rememberVault?.(...request.args).catch(() => {})
         return undefined
@@ -105,8 +209,14 @@ export function serveVault(port: Port, options: ServeOptions): void {
         return open().readNote(...request.args)
       case "writeNote":
         return open().writeNote(...request.args)
+      case "writeFile":
+        return open().writeFile(...request.args)
+      case "writeFileBytes":
+        return open().writeFileBytes(...request.args)
       case "createNote":
         return open().createNote(...request.args)
+      case "createFile":
+        return open().createFile(...request.args)
       case "createFolder":
         return open().createFolder(...request.args)
       case "rename":
@@ -117,10 +227,20 @@ export function serveVault(port: Port, options: ServeOptions): void {
         return open().createChildNote(...request.args)
       case "readSettings":
         return open().settings() as WorkspaceSettings
+      case "hasSettings":
+        return open().hasSettings()
       case "writeSettings":
         return open().writeSettings(...request.args)
       case "listSnippets":
         return open().listSnippets()
+      case "listPlugins":
+        return open().listPlugins()
+      case "readPluginFile":
+        return open().readPluginFile(...request.args)
+      case "readLayout":
+        return open().readLayout()
+      case "writeLayout":
+        return open().writeLayout(...request.args)
       case "readProperties":
         return (await loaded()).readProperties(...request.args)
       case "writeProperties":
@@ -139,8 +259,18 @@ export function serveVault(port: Port, options: ServeOptions): void {
         return open().linkTarget(...request.args)
       case "noteHeadings":
         return open().noteHeadings(...request.args)
+      case "listNotes":
+        return open().listNotes()
       case "search":
         return open().search(...request.args)
+      case "pendingText":
+        return open().pendingText(...request.args)
+      case "contentHash":
+        return (await open().contentHash(...request.args)) ?? null
+      case "setText":
+        return open().setText(...request.args)
+      case "clearText":
+        return open().clearText(...request.args)
       case "backlinks":
         return open().backlinks(...request.args)
       case "usedBy":
@@ -169,16 +299,38 @@ export function serveVault(port: Port, options: ServeOptions): void {
     }
   }
 
+  /** Answers `request`, or fails it with `failure` when there is one. */
+  const answer = async (request: Request, failure?: unknown): Promise<void> => {
+    let response: Response
+    try {
+      if (failure !== undefined) throw failure
+      response = { id: request.id, ok: true, value: await handle(request) }
+    } catch (error) {
+      response = { id: request.id, ok: false, error: describe(error) }
+    }
+    port.postMessage(response)
+  }
+
+  const mustWait = ({ method }: Request): boolean => {
+    if (indexed) return false
+    // Those waiting are for the vault that is open now.
+    if (method === "openVault") return waiting.length > 0
+    return (
+      !EARLY.has(method) ||
+      waiting.some((request) => !LEAVES_FILES.has(request.method))
+    )
+  }
+
   port.addEventListener("message", (event: MessageEvent<Request>) => {
     const request = event.data
     queue = queue.then(async () => {
-      let response: Response
-      try {
-        response = { id: request.id, ok: true, value: await handle(request) }
-      } catch (error) {
-        response = { id: request.id, ok: false, error: describe(error) }
+      if (mustWait(request)) {
+        waiting.push(request)
+        return
       }
-      port.postMessage(response)
+      await answer(request)
+      // Only after the answer, so the tree is not kept waiting.
+      if (request.method === "openVault" && !indexed && !watching) sweep(0)
     })
   })
   port.start?.()

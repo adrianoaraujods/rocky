@@ -6,6 +6,14 @@
  */
 export type { Port } from "./protocol.ts"
 export { createWorkerClient } from "./worker-client.ts"
+export type {
+  WebPageBounds,
+  WebPageEvent,
+  WebPageHost,
+  WebPageOptions,
+  WebPageSession,
+} from "./web-pages.ts"
+export type { WindowFrame, WindowHost } from "./window.ts"
 export {
   type ChildNote,
   type Client,
@@ -14,16 +22,21 @@ export {
   type LinkResolution,
   type LinkRewrite,
   type LinkTargetStyle,
-  ROCKY_SCHEME,
+  type MarkdownLinks,
   type ClientErrorCode,
   type NameCollisions,
   type NoteProperties,
+  type NoteSummary,
+  type PluginFolder,
   type Property,
   type PropertyValue,
   RESERVED_PROPERTIES,
   type SearchMatch,
   type SearchResult,
   type Snippet,
+  type TerminalHost,
+  type TerminalOptions,
+  type TerminalSession,
   type Trash,
   type TrashEntry,
   type TreeNode,
@@ -32,3 +45,4 @@ export {
   vaultName,
   type WorkspaceSettings,
 } from "./types.ts"
+export type { SelectedFile, SelectedFilesHost } from "./selected-files.ts"

@@ -38,6 +38,7 @@ const settings: WorkspaceSettings = {
   linkTarget: "shortest",
   doubleBracket: false,
   snippets: [],
+  enabledPlugins: ["image"],
 }
 
 async function unused(): Promise<never> {
@@ -46,7 +47,7 @@ async function unused(): Promise<never> {
 
 function fakeClient(opened: string[]): Client {
   const notes: Record<string, string> = {
-    "Home.typ": '#link("rocky:report.pdf")[report]\n',
+    "Home.typ": '#link("report.pdf")[report]\n',
   }
   const children: TreeNode[] = [
     {
@@ -74,6 +75,9 @@ function fakeClient(opened: string[]): Client {
     async recentVaults() {
       return []
     },
+    async hasSettings() {
+      return true
+    },
     async readSettings() {
       return settings
     },
@@ -81,6 +85,10 @@ function fakeClient(opened: string[]): Client {
     async listSnippets() {
       return []
     },
+    async readLayout() {
+      return null
+    },
+    async writeLayout() {},
     async trashed() {
       return { system: false, entries: [] }
     },
@@ -92,6 +100,7 @@ function fakeClient(opened: string[]): Client {
         ? { status: "resolved", path: "report.pdf", heading: null }
         : { status: "missing", heading: null }
     },
+    listNotes: async () => [],
     async readProperties() {
       return { properties: [], title: null, header: null, error: null }
     },
@@ -99,6 +108,8 @@ function fakeClient(opened: string[]): Client {
       opened.push(path)
     },
     createNote: unused,
+    createFile: unused,
+    writeFileBytes: unused,
     createFolder: unused,
     rename: unused,
     moveTo: unused,
@@ -109,10 +120,17 @@ function fakeClient(opened: string[]): Client {
     linkTarget: unused,
     noteHeadings: unused,
     search: unused,
+    pendingText: async () => [],
+    contentHash: async () => "hash",
+    setText: async () => undefined,
+    clearText: async () => undefined,
     backlinks: unused,
     usedBy: unused,
     dependents: unused,
     readFile: unused,
+    writeFile: unused,
+    listPlugins: async () => [],
+    readPluginFile: unused,
     renameRewrites: unused,
     moveRewrites: unused,
     applyLinkRewrites: unused,
@@ -129,7 +147,7 @@ function fakeEngine(): Engine {
             from: 0,
             to: input.text.length,
             hash: 1,
-            svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 20"><a href="rocky:report.pdf"><text>report</text></a></svg>',
+            svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 20"><a href="report.pdf"><text>report</text></a></svg>',
             width: 400,
             height: 20,
             xOffset: 0,
@@ -145,7 +163,7 @@ function fakeEngine(): Engine {
     complete: async () => null,
     hover: async () => null,
     configure: async () => {},
-    invalidate: async () => {},
+    invalidate: async () => [],
     dispose() {},
   }
 }

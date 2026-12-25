@@ -1,0 +1,11 @@
+/* A tool lays itself out from the size of the panel holding it, never the
+   window's, and its content never stretches that panel. */
+[data-tool-panel] {
+  container-type: size;
+}
+
+/* The text searched for, marked in the theme's own colours. */
+[data-tool-panel] mark {
+  background-color: color-mix(in oklab, var(--warning) 30%, transparent);
+  color: inherit;
+}

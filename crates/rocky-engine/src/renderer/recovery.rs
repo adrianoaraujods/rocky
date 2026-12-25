@@ -257,7 +257,7 @@ pub fn try_mark_errornous(
 
         let original_text = source.text()[synth_range.clone()].to_string();
         let raw_range =
-            context.render_map.backward(pre_offset)..context.render_map.backward(synth_range.end);
+            context.map_render_to_raw(pre_offset)..context.map_render_to_raw(synth_range.end);
         context.marked_raw_ranges.push(raw_range.clone());
 
         // The wrapper puts the token inside a content block, where markup

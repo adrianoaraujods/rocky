@@ -8,11 +8,11 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rocky_core::{
-    ChildNote, FolderStorage, Heading, NodeKind, ResolvedLink, SearchResult, Settings, Snippet,
-    TrashEntry, TreeNode, Vault, VaultPath,
+    FolderStorage, Heading, NodeKind, NoteSummary, PluginFolder, ResolvedLink, SearchResult,
+    Settings, Snippet, SweepStep, TrashEntry, TreeNode, Vault, VaultPath, sweep_pause,
 };
 use serde::{Deserialize, Serialize};
 use tauri::Emitter as _;
@@ -23,16 +23,25 @@ use crate::recent::RecentVaults;
 
 /// The vault the webview has open, if any. Cloneable, so the watcher's
 /// sweep task (issue #60) can hold the same state; the second field counts
-/// opens, and a sweep for an earlier generation stops itself.
+/// opens, and a sweep for an earlier generation stops itself. The third
+/// field is the vault's folder, which a terminal starts in (issue #99).
 #[derive(Clone, Default)]
-pub struct OpenVault(Arc<Mutex<Option<Vault<FolderStorage>>>>, Arc<AtomicU64>);
+pub struct OpenVault(
+    Arc<Mutex<Option<Vault<FolderStorage>>>>,
+    Arc<AtomicU64>,
+    Arc<std::sync::Mutex<Option<PathBuf>>>,
+);
 
-/// How often the watcher sweeps the vault's folder for external changes
-/// (issue #60).
-const WATCH_SECS: u64 = 1;
+impl OpenVault {
+    /// The open vault's folder on the device, if a vault is open.
+    pub fn root(&self) -> Option<PathBuf> {
+        self.2.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+}
 
-/// Spawns the watcher's sweep for this open: every [`WATCH_SECS`], it
-/// reconciles the index with the folder (`Vault::rescan`) and emits
+/// Spawns the watcher's sweep for this open (issue #60): every second, or
+/// less often when sweeps are slow ([`sweep_pause`]), it reconciles the index
+/// with the folder (`Vault::sweep_step`) and emits
 /// `vault-changed` with what changed outside Rocky, as index deltas —
 /// paths, never file bytes. Every open bumps the generation, so a sweep
 /// for a vault that was replaced or closed stops itself, and tasks never
@@ -40,17 +49,35 @@ const WATCH_SECS: u64 = 1;
 fn spawn_watcher(app: tauri::AppHandle, open: OpenVault) {
     let generation = open.1.fetch_add(1, Ordering::SeqCst) + 1;
     tauri::async_runtime::spawn(async move {
+        let mut pause = sweep_pause(Duration::ZERO);
         loop {
-            tokio::time::sleep(Duration::from_secs(WATCH_SECS)).await;
+            tokio::time::sleep(pause).await;
             if open.1.load(Ordering::SeqCst) != generation {
                 break;
             }
-            let mut vault = open.0.lock().await;
-            let Some(vault) = vault.as_mut() else {
-                continue;
+            // Calls that wait for the vault get it between two steps.
+            let mut busy = Duration::ZERO;
+            let swept = loop {
+                let mut vault = open.0.lock().await;
+                // Replaced or closed since the last step.
+                if open.1.load(Ordering::SeqCst) != generation {
+                    return;
+                }
+                let Some(vault) = vault.as_mut() else {
+                    break Ok(None);
+                };
+                let started = Instant::now();
+                let step = vault.sweep_step().await;
+                busy += started.elapsed();
+                match step {
+                    Ok(SweepStep::More) => {}
+                    Ok(SweepStep::Done(delta)) => break Ok(delta),
+                    Err(error) => break Err(error),
+                }
             };
+            pause = sweep_pause(busy);
             // Busy or a storage hiccup: the next sweep reconciles.
-            if let Ok(Some(delta)) = vault.rescan().await {
+            if let Ok(Some(delta)) = swept {
                 // A window that is gone takes this sweep with it.
                 if app.emit("vault-changed", &delta).is_err() {
                     break;
@@ -99,6 +126,8 @@ impl From<rocky_core::Error> for CommandError {
             Error::InvalidName { .. } => "InvalidName",
             Error::AlreadyExists(_) => "AlreadyExists",
             Error::DuplicateName { .. } => "DuplicateName",
+            Error::UnknownNoteType(_) => "UnknownNoteType",
+            Error::LinksNotUpdated { .. } => "LinksNotUpdated",
         };
         Self::new(code, error.to_string())
     }
@@ -126,6 +155,7 @@ pub async fn open_vault(
         CommandError::new("Storage", format!("\"{}\": {error}", path.display()))
     })?;
     let opened = Vault::open(storage(&path)?).await?;
+    *open.2.lock().unwrap_or_else(|e| e.into_inner()) = Some(path.clone());
     *open.0.lock().await = Some(opened);
     spawn_watcher(app, open.inner().clone());
     if let Err(error) = recent.record(path) {
@@ -159,17 +189,77 @@ pub async fn write_note(
     Ok(vault.write_note(&VaultPath::new(&path)?, &text).await?)
 }
 
-/// Creates an empty note named `name` (without `.typ`) in `folder`;
-/// resolves to its path.
+/// Saves `text` as the existing file at `path` (issue #92): code and other
+/// text files. Never creates the file.
+#[tauri::command]
+pub async fn write_file(
+    open: tauri::State<'_, OpenVault>,
+    path: String,
+    text: String,
+) -> Result<()> {
+    let mut vault = open.0.lock().await;
+    let vault = vault.as_mut().ok_or_else(no_vault)?;
+    Ok(vault.write_text(&VaultPath::new(&path)?, &text).await?)
+}
+
+/// Saves `bytes` (base64: Tauri's raw request bodies do not reach Android) as
+/// the existing file at `path`: a plugin's binary file, such as a
+/// spreadsheet's `.xlsx`. Never creates the file.
+#[tauri::command]
+pub async fn write_file_bytes(
+    open: tauri::State<'_, OpenVault>,
+    path: String,
+    bytes: String,
+) -> Result<()> {
+    use base64::Engine as _;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(bytes)
+        .map_err(|error| {
+            CommandError::new("Unknown", format!("The bytes are not base64: {error}"))
+        })?;
+    let mut vault = open.0.lock().await;
+    let vault = vault.as_mut().ok_or_else(no_vault)?;
+    Ok(vault.write_file(&VaultPath::new(&path)?, &bytes).await?)
+}
+
+/// Creates the file `name` (with its extension) in `folder` holding `text`,
+/// for a plugin's own kind of file; resolves to its path.
+#[tauri::command]
+pub async fn create_file(
+    open: tauri::State<'_, OpenVault>,
+    folder: String,
+    name: String,
+    text: String,
+) -> Result<String> {
+    let mut vault = open.0.lock().await;
+    let vault = vault.as_mut().ok_or_else(no_vault)?;
+    let path = vault
+        .create_file(&VaultPath::new(&folder)?, &name, text.as_bytes())
+        .await?;
+    Ok(path.as_str().to_owned())
+}
+
+/// Creates an empty note named `name` (without its extension) in `folder`,
+/// of the note type `document_type` or the vault's default; resolves to its
+/// path.
 #[tauri::command]
 pub async fn create_note(
     open: tauri::State<'_, OpenVault>,
     folder: String,
     name: String,
+    document_type: Option<String>,
 ) -> Result<String> {
     let mut vault = open.0.lock().await;
     let vault = vault.as_mut().ok_or_else(no_vault)?;
-    let path = vault.create_note(&VaultPath::new(&folder)?, &name).await?;
+    let folder = VaultPath::new(&folder)?;
+    let path = match document_type {
+        Some(id) => {
+            vault
+                .create_note_of(&folder, &name, &rocky_core::DocumentType::new(id))
+                .await?
+        }
+        None => vault.create_note(&folder, &name).await?,
+    };
     Ok(path.as_str().to_owned())
 }
 
@@ -188,8 +278,8 @@ pub async fn create_folder(
     Ok(path.as_str().to_owned())
 }
 
-/// Renames the note or folder at `path` to `name` (a note name, without
-/// `.typ`, for a note); resolves to its new path.
+/// Renames a note, folder or Internet Shortcut, returning its new path.
+/// Notes and shortcuts take a name without their extension.
 #[tauri::command]
 pub async fn rename(
     open: tauri::State<'_, OpenVault>,
@@ -278,8 +368,8 @@ pub async fn restore(open: tauri::State<'_, OpenVault>, path: String) -> Result<
     Ok(restored.as_str().to_owned())
 }
 
-/// What the link `target` (the text after `rocky:`), written in the note at
-/// `from`, points at (ADR-0021).
+/// What the link `target`, written in the note at
+/// `from`, points at (ADR-0021, ADR-0030).
 #[tauri::command]
 pub async fn resolve_link(
     open: tauri::State<'_, OpenVault>,
@@ -321,8 +411,62 @@ pub async fn search(open: tauri::State<'_, OpenVault>, query: String) -> Result<
     Ok(opened(&vault)?.search(&query).await?)
 }
 
+/// The files of `document_type` whose text a plugin has yet to extract for
+/// search, or whose file changed since (issue #94).
+#[tauri::command]
+pub async fn pending_text(
+    open: tauri::State<'_, OpenVault>,
+    document_type: String,
+) -> Result<Vec<VaultPath>> {
+    let vault = open.0.lock().await;
+    Ok(opened(&vault)?.pending_text(&document_type))
+}
+
+/// What tells the content the file at `path` has now from any other, for
+/// `set_text`.
+#[tauri::command]
+pub async fn content_hash(
+    open: tauri::State<'_, OpenVault>,
+    path: String,
+) -> Result<Option<String>> {
+    let vault = open.0.lock().await;
+    Ok(opened(&vault)?
+        .content_hash(&VaultPath::new(&path)?)
+        .await?)
+}
+
+/// Keeps `pages` as the searchable text of the file at `path` (issue #94),
+/// extracted from the content with `hash`.
+#[tauri::command]
+pub async fn set_text(
+    open: tauri::State<'_, OpenVault>,
+    path: String,
+    pages: Vec<String>,
+    hash: String,
+) -> Result<()> {
+    let mut vault = open.0.lock().await;
+    let vault = vault.as_mut().ok_or_else(no_vault)?;
+    Ok(vault
+        .set_text(&VaultPath::new(&path)?, pages, &hash)
+        .await?)
+}
+
+/// Drops everything extracted for `document_type` (issue #94).
+#[tauri::command]
+pub async fn clear_text(open: tauri::State<'_, OpenVault>, document_type: String) -> Result<()> {
+    let mut vault = open.0.lock().await;
+    let vault = vault.as_mut().ok_or_else(no_vault)?;
+    Ok(vault.clear_text(&document_type).await?)
+}
+
+/// Every note with its title and aliases, sorted by path, from the index.
+#[tauri::command]
+pub async fn list_notes(open: tauri::State<'_, OpenVault>) -> Result<Vec<NoteSummary>> {
+    Ok(opened(&*open.0.lock().await)?.list_notes())
+}
+
 /// The notes that link to the note at `path`, sorted by path (issue #65):
-/// every note whose `rocky:` links resolve to it.
+/// every note whose links resolve to it.
 #[tauri::command]
 pub async fn backlinks(open: tauri::State<'_, OpenVault>, path: String) -> Result<Vec<VaultPath>> {
     let vault = open.0.lock().await;
@@ -442,6 +586,24 @@ impl TryFrom<RewriteDto> for rocky_core::LinkRewrite {
     }
 }
 
+/// A [`rocky_core::ChildNote`] over the wire.
+#[derive(Serialize)]
+pub struct ChildNoteDto {
+    path: String,
+    parent: String,
+    rewrites: Vec<RewriteDto>,
+}
+
+impl From<rocky_core::ChildNote> for ChildNoteDto {
+    fn from(child: rocky_core::ChildNote) -> Self {
+        Self {
+            path: child.path.to_string(),
+            parent: child.parent.to_string(),
+            rewrites: child.rewrites.iter().map(RewriteDto::from).collect(),
+        }
+    }
+}
+
 /// The link rewrites renaming the note at `path` to `name` would make
 /// (issue #67): planned, not applied — see `apply_link_rewrites`.
 #[tauri::command]
@@ -492,24 +654,32 @@ pub async fn apply_link_rewrites(
 
 /// Creates an empty note named `name` as a child of `parent`, a folder or
 /// any note (a plain note `X.typ` first becomes `X/X.typ`); resolves to the
-/// new note and where the parent is now.
+/// new note, where the parent is now and the link rewrites its move calls for.
 #[tauri::command]
 pub async fn create_child_note(
     open: tauri::State<'_, OpenVault>,
     parent: String,
     name: String,
-) -> Result<ChildNote> {
+) -> Result<ChildNoteDto> {
     let mut vault = open.0.lock().await;
     let vault = vault.as_mut().ok_or_else(no_vault)?;
     Ok(vault
         .create_child_note(&VaultPath::new(&parent)?, &name)
-        .await?)
+        .await?
+        .into())
 }
 
 /// The open vault's workspace settings.
 #[tauri::command]
 pub async fn read_settings(open: tauri::State<'_, OpenVault>) -> Result<Settings> {
     Ok(opened(&*open.0.lock().await)?.settings().clone())
+}
+
+/// Whether the open vault has saved settings; a vault without them is being
+/// opened for the first time (issue #106).
+#[tauri::command]
+pub async fn has_settings(open: tauri::State<'_, OpenVault>) -> Result<bool> {
+    Ok(opened(&*open.0.lock().await)?.has_settings())
 }
 
 /// Saves and applies the open vault's workspace settings.
@@ -525,6 +695,39 @@ pub async fn write_settings(open: tauri::State<'_, OpenVault>, settings: Setting
 pub async fn list_snippets(open: tauri::State<'_, OpenVault>) -> Result<Vec<Snippet>> {
     let vault = open.0.lock().await;
     Ok(opened(&vault)?.list_snippets().await?)
+}
+
+/// The folders in `.rocky/plugins/` (issue #91); empty until the vault allows
+/// third-party plugins.
+#[tauri::command]
+pub async fn list_plugins(open: tauri::State<'_, OpenVault>) -> Result<Vec<PluginFolder>> {
+    let vault = open.0.lock().await;
+    Ok(opened(&vault)?.list_plugins().await?)
+}
+
+/// The text of a file in a third-party plugin's folder (issue #91), if any.
+#[tauri::command]
+pub async fn read_plugin_file(
+    open: tauri::State<'_, OpenVault>,
+    id: String,
+    path: String,
+) -> Result<Option<String>> {
+    let vault = open.0.lock().await;
+    Ok(opened(&vault)?.read_plugin_file(&id, &path).await?)
+}
+
+/// The window layout kept in `.rocky/layout.json` (issue #87), if any.
+#[tauri::command]
+pub async fn read_layout(open: tauri::State<'_, OpenVault>) -> Result<Option<String>> {
+    let vault = open.0.lock().await;
+    Ok(opened(&vault)?.read_layout().await?)
+}
+
+/// Saves the window layout in `.rocky/layout.json`.
+#[tauri::command]
+pub async fn write_layout(open: tauri::State<'_, OpenVault>, layout: String) -> Result<()> {
+    let vault = open.0.lock().await;
+    Ok(opened(&vault)?.write_layout(&layout).await?)
 }
 
 /// The recently opened vaults, most recent first.
@@ -655,6 +858,10 @@ mod tests {
                 existing: path
             }),
             "DuplicateName"
+        );
+        assert_eq!(
+            code(Error::UnknownNoteType("markdown".into())),
+            "UnknownNoteType"
         );
     }
 }

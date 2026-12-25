@@ -42,7 +42,7 @@ const engines: Engine[] = []
 function engine(options?: EngineOptions, installed = fonts): Engine {
   const { port1, port2 } = new MessageChannel()
   serveEngine(port2, async () => ({ module: wasm, fonts: installed }))
-  const created = createEngine(port1, options)
+  const created = createEngine(() => port1, options)
   engines.push(created)
   return created
 }
@@ -96,27 +96,36 @@ describe("compile", () => {
   })
 })
 
-describe("rocky: links", () => {
-  it("draws rocky: links as chips that keep their target, other links as they are", async () => {
+describe("vault links", () => {
+  it("draws scheme-less links as chips that keep their target, links with a URL scheme as they are", async () => {
     const text = [
-      '#link("rocky:Work/Ideas#intro")[Ideas]',
+      '#link("Work/Ideas#intro")[Ideas]',
       "",
       '#link("https://typst.app")[Typst]',
+      "",
+      '#link("rocky:Ideas")[the retired scheme]',
       "",
     ].join("\n")
     const result = await engine().compile({ path: "l.typ", text, width: 600 })
 
-    const rocky = frameOf(
+    const chip = frameOf(text, result, '#link("Work/Ideas#intro")[Ideas]')
+    const web = frameOf(text, result, '#link("https://typst.app")[Typst]')
+    const retired = frameOf(
       text,
       result,
-      '#link("rocky:Work/Ideas#intro")[Ideas]',
+      '#link("rocky:Ideas")[the retired scheme]',
     )
-    const web = frameOf(text, result, '#link("https://typst.app")[Typst]')
-    expect(rocky.svg).toContain('href="rocky:Work/Ideas#intro"')
+    expect(chip.svg).toContain('href="Work/Ideas#intro"')
     expect(web.svg).toContain('href="https://typst.app"')
-    // The chip is a translucent fill (an 8-digit hex colour) behind the text.
-    expect(rocky.svg).toMatch(/<path fill="#[0-9a-f]{6}[0-9a-f]{2}" fill-rule/)
+    expect(retired.svg).toContain('href="rocky:Ideas"')
+    // The chip is a translucent fill (an 8-digit hex colour) behind the
+    // text; links with a URL scheme — including the retired `rocky:` scheme
+    // (ADR-0030) — stay ordinary links.
+    expect(chip.svg).toMatch(/<path fill="#[0-9a-f]{6}[0-9a-f]{2}" fill-rule/)
     expect(web.svg).not.toMatch(
+      /<path fill="#[0-9a-f]{6}[0-9a-f]{2}" fill-rule/,
+    )
+    expect(retired.svg).not.toMatch(
       /<path fill="#[0-9a-f]{6}[0-9a-f]{2}" fill-rule/,
     )
     expect(result.diagnostics).toEqual([])
@@ -290,6 +299,13 @@ describe("file requests", () => {
   })
 })
 
+/** A note that computes the paths of the files it reads. */
+const reading = (path: string, ...names: string[]) => ({
+  path,
+  text: names.map((name) => `#csv("/data/" + "${name}").len()`).join("\n"),
+  width: 600,
+})
+
 describe("invalidate", () => {
   const importing = {
     path: "notes/uses-lib.typ",
@@ -334,6 +350,219 @@ describe("invalidate", () => {
     // With the cached copy gone and the host answering null, the compile
     // fails on the missing import rather than rendering stale content.
     expect(result.diagnostics.map((d) => d.severity)).toContain("error")
+  })
+
+  it("answers with the notes that asked for a file", async () => {
+    const files: Record<string, string> = {
+      "/data/a.csv": "a,b\n",
+      "/data/deep/b.csv": "c,d\n",
+    }
+    const rocky = engine({
+      readFile: async (request) =>
+        request.kind === "file" && files[request.path]
+          ? new TextEncoder().encode(files[request.path])
+          : null,
+    })
+    await rocky.compile(reading("one.typ", "a.csv", "missing.csv"))
+    await rocky.compile(reading("two.typ", "deep/b.csv"))
+
+    expect(await rocky.invalidate(["/data/deep"])).toEqual(["two.typ"])
+    expect(await rocky.invalidate(["/data/missing.csv"])).toEqual(["one.typ"])
+    expect(await rocky.invalidate(["/dat", "/data/other.csv"])).toEqual([])
+
+    await rocky.compile(reading("two.typ"))
+    expect(await rocky.invalidate(["/data"])).toEqual(["one.typ"])
+    expect(await rocky.invalidate(["/data"])).toEqual([])
+  })
+
+  it("answers with every note that read a file, whoever had the engine load it", async () => {
+    const rocky = engine({
+      readFile: async () => new TextEncoder().encode("a,b\n"),
+    })
+    await rocky.compile(reading("one.typ", "a.csv"))
+    await rocky.compile(reading("two.typ", "a.csv"))
+    // Nothing is left to typeset the second time.
+    await rocky.compile(reading("two.typ", "a.csv"))
+    expect(await rocky.invalidate(["/data/a.csv"])).toEqual([
+      "one.typ",
+      "two.typ",
+    ])
+  })
+
+  it("answers with a note that read another open one", async () => {
+    const rocky = engine()
+    await rocky.compile({ path: "part.typ", text: "First", width: 600 })
+    await rocky.compile({
+      path: "whole.typ",
+      text: '#include "pa" + "rt.typ"\n',
+      width: 600,
+    })
+    expect(await rocky.invalidate(["/part.typ"])).toEqual(["whole.typ"])
+  })
+
+  it("answers with a note that was reading a file as it changed", async () => {
+    const rocky = engine({
+      readFile: async () => new TextEncoder().encode("a,b\n"),
+    })
+    await rocky.compile(reading("one.typ", "a.csv"))
+    const compiling = rocky.compile(reading("two.typ", "a.csv"))
+    expect(await rocky.invalidate(["/data/a.csv"])).toEqual([
+      "one.typ",
+      "two.typ",
+    ])
+    await compiling
+  })
+
+  it("forgets every file and note of the vault", async () => {
+    let saved = "First"
+    const rocky = engine({
+      readFile: async () => new TextEncoder().encode(saved),
+    })
+    // One the engine asked for, and one that was open.
+    await rocky.compile({ path: "open.typ", text: saved, width: 600 })
+    const drawn = () =>
+      Promise.all(
+        ["in/a.typ", "open.typ"].map(async (path) => {
+          const { frames, diagnostics } = await rocky.compile({
+            path: `uses/${path}`,
+            text: `#include "/${path}"\n`,
+            width: 600,
+          })
+          expect(diagnostics).toEqual([])
+          return frames[0]?.hash
+        }),
+      )
+    const [asked, open] = await drawn()
+
+    saved = "Second, longer"
+    await rocky.invalidate(["/"])
+    const [askedNow, openNow] = await drawn()
+    expect(askedNow).toBeDefined()
+    expect(askedNow).not.toBe(asked)
+    expect(openNow).toBeDefined()
+    expect(openNow).not.toBe(open)
+  })
+
+  it("does not bring back a note that waited for a file as the vault was forgotten", async () => {
+    let forget: (() => Promise<unknown>) | undefined
+    const rocky = engine({
+      readFile: async (request) => {
+        const change = forget
+        forget = undefined
+        await change?.()
+        return "path" in request && request.path === "/old.typ"
+          ? new TextEncoder().encode("The other vault's")
+          : new TextEncoder().encode("a,b\n")
+      },
+    })
+    forget = () => rocky.invalidate(["/"])
+    const old = await rocky.compile(reading("old.typ", "a.csv"))
+    // Whoever asked for it still gets it whole.
+    expect(old.diagnostics).toEqual([])
+
+    const embeds = { path: "b.typ", text: '#include "old.typ"\n', width: 600 }
+    const included = await rocky.compile(embeds)
+    const expected = await engine({
+      readFile: async () => new TextEncoder().encode("The other vault's"),
+    }).compile(embeds)
+    expect(included.frames).toEqual(expected.frames)
+  })
+
+  it("forgets a note that was open in a folder", async () => {
+    const rocky = engine({ readFile: async () => null })
+    const embeds = { path: "b.typ", text: '#include "in/a.typ"\n', width: 600 }
+    await rocky.compile({ path: "in/a.typ", text: "First", width: 600 })
+    expect((await rocky.compile(embeds)).diagnostics).toEqual([])
+
+    await rocky.invalidate(["/in"])
+    const { diagnostics } = await rocky.compile(embeds)
+    expect(diagnostics.map((d) => d.severity)).toContain("error")
+  })
+
+  it("forgets the files in a folder", async () => {
+    const asked: string[] = []
+    const rocky = engine({
+      readFile: async (request) => {
+        if (request.kind === "source") asked.push(request.path)
+        return new TextEncoder().encode("#let greet(name) = [Hello, #name!]\n")
+      },
+    })
+    await rocky.compile(importing)
+    await rocky.invalidate(["/templates"])
+    await rocky.compile(importing)
+    expect(asked).toEqual(["/templates/lib.typ", "/templates/lib.typ"])
+  })
+
+  it("reads a file again that changed while the host read it, and it alone", async () => {
+    let saved = "First"
+    const asked: string[] = []
+    let whileReading: (() => Promise<unknown>) | undefined
+    const rocky = engine({
+      readFile: async (request) => {
+        if (request.kind === "source") asked.push(request.path)
+        const read = new TextEncoder().encode(saved)
+        const change = whileReading
+        whileReading = undefined
+        await change?.()
+        return read
+      },
+    })
+    const embeds = { path: "b.typ", text: '#include "a.typ"\n', width: 600 }
+    const first = await rocky.compile(embeds)
+    await rocky.invalidate(["/a.typ"])
+
+    whileReading = () => {
+      saved = "Second, longer"
+      return rocky.invalidate(["/a.typ"])
+    }
+    const second = await rocky.compile(embeds)
+    expect(second.diagnostics).toEqual([])
+    expect(second.frames).not.toEqual(first.frames)
+    expect(asked).toEqual(["/a.typ", "/a.typ", "/a.typ"])
+    // The engine has it now and will not ask, but the note did.
+    expect(await rocky.invalidate(["/a.typ"])).toEqual(["b.typ"])
+
+    whileReading = () => rocky.invalidate(["/other.typ"])
+    await rocky.compile(embeds)
+    expect(asked).toHaveLength(4)
+  })
+
+  // Every save invalidates the saved note, which is usually still open.
+  it.each(["Folder/Open.typ", "/Folder/Open.typ", "Folder/Open.md"])(
+    "keeps answering for the open note %s",
+    async (path) => {
+      const rocky = engine()
+      const input = { path, text: "== asd\nasd\n\n\n", width: 600 }
+      const at = { path, text: "#tex", pos: 4 }
+      const before = await rocky.compile(input)
+      const tokens = await rocky.highlight(input)
+      expect(tokens).not.toEqual([])
+
+      await rocky.invalidate(["/Folder/Open.typ"])
+      expect(await rocky.highlight(input)).toEqual(tokens)
+      expect(await rocky.compile(input)).toEqual(before)
+
+      await rocky.invalidate(["/Folder/Open.typ"])
+      expect(await rocky.complete({ ...at, explicit: true })).not.toBeNull()
+      await rocky.invalidate(["/Folder/Open.typ"])
+      expect(await rocky.hover({ ...at, pos: 2, side: 1 })).toBeNull()
+    },
+  )
+
+  it("reads a note that was open from the host again", async () => {
+    let saved = "First"
+    const rocky = engine({
+      readFile: async () => new TextEncoder().encode(saved),
+    })
+    const embeds = { path: "b.typ", text: '#include "a.typ"\n', width: 600 }
+    await rocky.compile({ path: "a.typ", text: saved, width: 600 })
+    const first = await rocky.compile(embeds)
+
+    saved = "Second, longer"
+    await rocky.invalidate(["/a.typ"])
+    const second = await rocky.compile(embeds)
+    expect(second.diagnostics).toEqual([])
+    expect(second.frames).not.toEqual(first.frames)
   })
 })
 
@@ -473,6 +702,94 @@ describe("a note compiles as one document", () => {
       expect(frameOf(broken, result, "Last paragraph.").svg).toBe(
         frameOf(clean, before, "Last paragraph.").svg,
       )
+    }
+  })
+})
+
+/**
+ * An engine whose first instance traps on hover and, like a real one after
+ * a panic, fails every call that follows.
+ */
+function crashingEngine(options?: EngineOptions) {
+  let started = 0
+  let crashed = false
+  const guard = () => {
+    if (crashed) throw new Error("recursive use of an object detected")
+  }
+  class CrashingState extends wasm.TypstState {
+    override hover(): string | undefined {
+      crashed = true
+      throw new WebAssembly.RuntimeError("unreachable")
+    }
+    override compilePaged(
+      ...args: Parameters<wasm.TypstState["compilePaged"]>
+    ) {
+      guard()
+      return super.compilePaged(...args)
+    }
+  }
+  const created = createEngine(() => {
+    const { port1, port2 } = new MessageChannel()
+    const module =
+      started++ === 0 ? { ...wasm, TypstState: CrashingState } : wasm
+    serveEngine(port2, async () => ({ module, fonts }))
+    return port1
+  }, options)
+  engines.push(created)
+  return { engine: created, started: () => started }
+}
+
+describe("crash recovery", () => {
+  const crash = { path: "crash.typ", text: "Words.", pos: 1, side: 1 } as const
+
+  it("replaces a crashed engine and answers the calls behind the crash", async () => {
+    const { engine: rocky, started } = crashingEngine()
+    const input = { path: "crash.typ", text: note, width: 600 }
+    await rocky.configure({ theme: darkTheme })
+    const before = await rocky.compile(input)
+
+    const hover = rocky.hover(crash)
+    const queued = rocky.compile(input)
+    await expect(hover).rejects.toThrow("the engine crashed (unreachable)")
+
+    // The replacement renders the same, so it has the theme as well.
+    expect(await queued).toEqual(before)
+    expect(await rocky.compile(input)).toEqual(before)
+    expect(started()).toBe(2)
+  })
+
+  it("gives the new engine the files a note uses", async () => {
+    const { engine: rocky } = crashingEngine({
+      readFile: async () => new TextEncoder().encode("#let word = [Hello]"),
+    })
+    const input = {
+      path: "crash.typ",
+      text: '#import "lib.typ": word\n\n#word\n',
+      width: 600,
+    }
+    const before = await rocky.compile(input)
+    expect(before.diagnostics).toEqual([])
+
+    await expect(rocky.hover(crash)).rejects.toThrow("crashed")
+    expect(await rocky.compile(input)).toEqual(before)
+  })
+
+  it("keeps the engine when a call fails without crashing it", async () => {
+    const { engine: rocky, started } = crashingEngine()
+    await expect(
+      rocky.configure({ theme: { ...darkTheme, text: "red" } }),
+    ).rejects.toThrow("must be #rrggbb")
+    expect(started()).toBe(1)
+  })
+
+  it("renders unfinished syntax in accented text without crashing", async () => {
+    const rocky = engine()
+    for (const text of [
+      "#text([olá\n\nEquação: $notdefined$é ã\n",
+      "Um texto `é\n\nMais texto.\n",
+    ]) {
+      const result = await rocky.compile({ path: "a.typ", text, width: 600 })
+      expect(result.frames.length).toBeGreaterThan(0)
     }
   })
 })

@@ -26,6 +26,9 @@ test("sign in, open a note, edit it, and find the edit after a reload", async ({
   await page.getByLabel("Password").fill(password)
   await page.getByRole("button", { name: "Sign in" }).click()
   await page.getByRole("button", { name: "Open server vault" }).click()
+  const profile = page.getByRole("dialog", { name: "Choose a profile" })
+  await expect(profile).toBeVisible()
+  await profile.getByRole("button", { name: "Close Choose a profile" }).click()
 
   const tree = page.getByRole("navigation", { name: "Vault" })
   await expect(

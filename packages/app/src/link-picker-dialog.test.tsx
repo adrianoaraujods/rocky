@@ -6,7 +6,7 @@
  * the heading to link to, and `onPick` carries it.
  */
 import type { Heading, TreeNode } from "@rocky/client"
-import { cleanup, render, screen } from "@testing-library/react"
+import { cleanup, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
@@ -29,6 +29,15 @@ const HEADINGS: Heading[] = [
   { text: "Intro", offset: 0, label: "intro" },
   { text: "Details", offset: 10, label: null },
 ]
+
+/** Headings that are read only once the test says so. */
+function pendingHeadings() {
+  const pending = {} as { resolve: (headings: Heading[]) => void }
+  const promise = new Promise<Heading[]>((resolve) => {
+    pending.resolve = resolve
+  })
+  return Object.assign(pending, { promise })
+}
 
 function openDialog(
   overrides: Partial<{
@@ -215,5 +224,49 @@ describe("LinkPickerDialog", () => {
     await user.click(await screen.findByRole("button", { name: /Plan/ }))
     // The link still works, just without a heading (issue #63).
     expect(onPick).toHaveBeenCalledWith("Work/Plan.typ")
+  })
+
+  it("picks the best matching heading over the whole note", async () => {
+    const user = userEvent.setup()
+    const onPick = openDialog({ loadHeadings: async () => HEADINGS })
+    await user.click(await screen.findByRole("button", { name: /Plan/ }))
+    await user.type(await screen.findByLabelText("Filter headings"), "det")
+    // The whole note stays within reach, after the matches.
+    expect(
+      screen.getAllByRole("listitem").map((item) => item.textContent),
+    ).toEqual(["Details", "Whole note"])
+    await user.keyboard("{Enter}")
+    expect(onPick).toHaveBeenCalledWith("Work/Plan.typ", HEADINGS[1])
+  })
+
+  it("keeps the keyboard in the filter from step to step", async () => {
+    const user = userEvent.setup()
+    openDialog({ loadHeadings: async () => HEADINGS })
+    await user.click(await screen.findByRole("button", { name: /Plan/ }))
+    const headings = await screen.findByLabelText("Filter headings")
+    expect(document.activeElement).toBe(headings)
+    await user.click(screen.getByRole("button", { name: "Back to files" }))
+    expect(document.activeElement).toBe(screen.getByLabelText("Filter files"))
+  })
+
+  it("links once, however often Enter is pressed while headings are read", async () => {
+    const user = userEvent.setup()
+    const headings = pendingHeadings()
+    const onPick = openDialog({ loadHeadings: () => headings.promise })
+    await user.click(screen.getByLabelText("Filter files"))
+    await user.keyboard("{Enter}{Enter}")
+    headings.resolve([])
+    await waitFor(() => expect(onPick).toHaveBeenCalledTimes(1))
+  })
+
+  it("does not link when the dialog closed before the headings were read", async () => {
+    const user = userEvent.setup()
+    const headings = pendingHeadings()
+    const onPick = openDialog({ loadHeadings: () => headings.promise })
+    await user.click(await screen.findByRole("button", { name: /Plan/ }))
+    cleanup()
+    headings.resolve([])
+    await headings.promise
+    expect(onPick).not.toHaveBeenCalled()
   })
 })

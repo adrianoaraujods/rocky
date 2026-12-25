@@ -32,7 +32,7 @@ async fn backlinks(vault: &Vault<MemoryStorage>, target: &str) -> Vec<String> {
 async_test! {
     async fn a_note_linking_to_a_note_is_its_backlink() {
         let vault = vault(&[
-            ("Home.typ", "#link(\"rocky:Ideas\")[ideas]\n"),
+            ("Home.typ", "#link(\"Ideas\")[ideas]\n"),
             ("Ideas.typ", "= Ideas\n"),
             ("Plan.typ", "no links here\n"),
         ])
@@ -45,11 +45,11 @@ async_test! {
             ("Work/Ideas.typ", "= Ideas\n"),
             // A bare name, a path, a vault-root path, a relative path and a
             // heading fragment all resolve to the note.
-            ("ByName.typ", "#link(\"rocky:Ideas\")[by name]\n"),
-            ("ByPath.typ", "#link(\"rocky:Work/Ideas\")[by path]\n"),
-            ("ByRoot.typ", "#link(\"rocky:/Work/Ideas.typ\")[by root]\n"),
-            ("Work/Sub/Deep.typ", "#link(\"rocky:../Ideas\")[cross-folder relative]\n"),
-            ("ByHeading.typ", "#link(\"rocky:Ideas#intro\")[by heading]\n"),
+            ("ByName.typ", "#link(\"Ideas\")[by name]\n"),
+            ("ByPath.typ", "#link(\"Work/Ideas\")[by path]\n"),
+            ("ByRoot.typ", "#link(\"/Work/Ideas.typ\")[by root]\n"),
+            ("Work/Sub/Deep.typ", "#link(\"../Ideas\")[cross-folder relative]\n"),
+            ("ByHeading.typ", "#link(\"Ideas#intro\")[by heading]\n"),
         ])
         .await;
         assert_eq!(
@@ -67,7 +67,7 @@ async_test! {
     async fn an_alias_link_makes_a_backlink() {
         let vault = vault(&[
             ("Ideas.typ", "/*---\naliases: [thoughts]\n---*/\n= Ideas\n"),
-            ("Home.typ", "#link(\"rocky:thoughts\")[through the alias]\n"),
+            ("Home.typ", "#link(\"thoughts\")[through the alias]\n"),
         ])
         .await;
         assert_eq!(backlinks(&vault, "Ideas.typ").await, ["Home.typ"]);
@@ -77,7 +77,7 @@ async_test! {
         let vault = vault(&[
             ("A/Dup.typ", "= Dup in A\n"),
             ("B/Dup.typ", "= Dup in B\n"),
-            ("Home.typ", "#link(\"rocky:Dup\")[dup]\n"),
+            ("Home.typ", "#link(\"Dup\")[dup]\n"),
         ])
         .await;
         assert_eq!(backlinks(&vault, "A/Dup.typ").await, Vec::<String>::new());
@@ -86,7 +86,7 @@ async_test! {
 
     async fn a_missing_link_is_no_backlink() {
         let vault = vault(&[
-            ("Home.typ", "#link(\"rocky:Nowhere\")[nowhere]\n"),
+            ("Home.typ", "#link(\"Nowhere\")[nowhere]\n"),
             ("Ideas.typ", "= Ideas\n"),
         ])
         .await;
@@ -95,7 +95,7 @@ async_test! {
 
     async fn a_note_is_not_its_own_backlink() {
         let vault = vault(&[
-            ("Home.typ", "#link(\"rocky:Home\")[myself] and #link(\"rocky:#top\")[the top]\n"),
+            ("Home.typ", "#link(\"Home\")[myself] and #link(\"#top\")[the top]\n"),
             ("Ideas.typ", "= Ideas\n"),
         ])
         .await;
@@ -104,9 +104,9 @@ async_test! {
 
     async fn backlinks_are_sorted_by_path() {
         let vault = vault(&[
-            ("z/Zeta.typ", "#link(\"rocky:Ideas\")[z]\n"),
-            ("a/Alpha.typ", "#link(\"rocky:Ideas\")[a]\n"),
-            ("m/Middle.typ", "#link(\"rocky:Ideas\")[m]\n"),
+            ("z/Zeta.typ", "#link(\"Ideas\")[z]\n"),
+            ("a/Alpha.typ", "#link(\"Ideas\")[a]\n"),
+            ("m/Middle.typ", "#link(\"Ideas\")[m]\n"),
             ("Ideas.typ", "= Ideas\n"),
         ])
         .await;
@@ -125,7 +125,7 @@ async_test! {
         assert_eq!(backlinks(&vault, "Ideas.typ").await, Vec::<String>::new());
 
         vault
-            .write_note(&path("Home.typ"), "#link(\"rocky:Ideas\")[ideas]\n")
+            .write_note(&path("Home.typ"), "#link(\"Ideas\")[ideas]\n")
             .await
             .unwrap();
         assert_eq!(backlinks(&vault, "Ideas.typ").await, ["Home.typ"]);
@@ -139,7 +139,7 @@ async_test! {
 
     async fn backlinks_stop_when_a_note_is_moved_or_renamed() {
         let mut vault = vault(&[
-            ("Old/Home.typ", "#link(\"rocky:Ideas\")[ideas]\n"),
+            ("Old/Home.typ", "#link(\"Ideas\")[ideas]\n"),
             ("Ideas.typ", "= Ideas\n"),
         ])
         .await;
@@ -167,7 +167,7 @@ async_test! {
     async fn backlinks_of_a_file_or_absent_note_are_empty() {
         let vault = vault(&[
             ("photo.png", "not a note\n"),
-            ("Home.typ", "#link(\"rocky:Ideas\")[ideas]\n"),
+            ("Home.typ", "#link(\"Ideas\")[ideas]\n"),
             ("Ideas.typ", "= Ideas\n"),
         ])
         .await;
@@ -176,10 +176,10 @@ async_test! {
     }
 
     async fn a_link_from_a_file_is_no_backlink() {
-        // Only notes carry `rocky:` links; a file named like one is still a
+        // Only notes carry vault links; a file named like one is still a
         // file, and files are never listed as backlinks.
         let vault = vault(&[
-            ("notes.md", "#link(\"rocky:Ideas\")[ideas]\n"),
+            ("notes.md", "#link(\"Ideas\")[ideas]\n"),
             ("Ideas.typ", "= Ideas\n"),
         ])
         .await;

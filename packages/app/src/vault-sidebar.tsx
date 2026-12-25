@@ -5,46 +5,65 @@ import {
   type WorkspaceSettings,
   vaultName,
 } from "@rocky/client"
-import { ROCKY_DRAG_PATH_TYPE } from "@rocky/editor"
 import { Button } from "@rocky/ui/components/button"
 import { AppDialog } from "@rocky/ui/components/dialog"
 import {
   DownloadIcon,
-  FileIcon,
-  FilePlusIcon,
-  FileTextIcon,
-  FolderIcon,
+  ArrowLeftRightIcon,
+  ChevronsDownUpIcon,
+  ChevronsUpDownIcon,
   FolderPlusIcon,
-  PencilIcon,
-  SettingsIcon,
-  Trash2Icon,
-  TrashIcon,
   TriangleAlertIcon,
-  UnlinkIcon,
 } from "lucide-react"
-import { type ReactNode, useState, type RefObject } from "react"
+import { type ReactNode, type RefObject } from "react"
 
-import { TrashView } from "./trash-view.tsx"
+import { isInternetShortcut } from "./internet-shortcut.ts"
+import type { OpenedPluginFile } from "./layout.ts"
 import {
-  displayName,
+  BUILT_IN_PLUGINS,
+  documentTypeAt,
+  type PluginManifest,
+  type PluginPlatform,
+  pluginEnabled,
+} from "./plugins.ts"
+import { NewFileButton, placeOf } from "./new-file-menu.tsx"
+import { newFileTypes } from "./new-files.ts"
+import { ProfilePicker } from "./profile-picker.tsx"
+import type { InstalledPlugin } from "./third-party-plugins.ts"
+import type { ChangeOf } from "./text-merge.ts"
+import { treeRows } from "./tree-rows.ts"
+import { TreeView } from "./tree-view.tsx"
+import { TrashView } from "./trash-view.tsx"
+import { useHeldWhilePressed } from "./use-pressed.ts"
+import {
   displayNameOf,
-  type Draft,
+  folderAt,
+  newDraft,
   noteName,
   useVaultSidebar,
 } from "./use-vault-sidebar.ts"
 import { VaultPicker } from "./vault-picker.tsx"
+import type { AppWindow } from "./window-frame.tsx"
 import { WorkspaceSettingsPanel } from "./workspace-settings.tsx"
 
 /** A note opened from the vault, with its text as it was read. */
 export type OpenedNote = { path: string; name: string; text: string }
 
+/** A note to open; without a text, it is read as it opens. */
+export type NoteToOpen = Omit<OpenedNote, "text"> & { text?: string }
+
 /** What the sidebar can be asked to do from outside, such as by the
  * empty main zone's shortcuts. */
 export type SidebarActions = {
-  /** Opens the new note's name field in the tree. */
+  /** Opens the name field in the tree of a new note of the vault's default
+   * type (issue #98). */
   newNote: () => void
+  /** The same, of the file type with this key (see `NewFileType`). */
+  newFile: (key: string) => void
   /** Opens the new folder's name field in the tree. */
   newFolder: () => void
+  /** Reads the tree again, after a file was made outside it. */
+  refreshTree: () => Promise<void>
   /** Opens the workspace settings dialog. */
   showSettings: () => void
   /** Opens the Trash dialog. */
@@ -57,33 +76,79 @@ export type SidebarActions = {
 
 export type VaultSidebarProps = {
   client: Client
+  /** The already-open vault this tree joins, rather than showing a picker. */
+  initialVault?: VaultRef
+  /**
+   * This is the tool's permanent instance, which can switch the vault even
+   * when it joined an open one (a restored layout mounts it anew).
+   */
+  permanent?: boolean
+  /** Reports a vault opened through this tree's picker. */
+  onVaultOpen?: (
+    ref: VaultRef,
+    settings: WorkspaceSettings | undefined,
+  ) => Promise<void> | void
+  onVaultOpening?: (opening: boolean) => void
+  /**
+   * Whether the vault is being offered a profile (issue #106). Whoever can
+   * mount this tree anew (a restored layout does) keeps it; else the tree does.
+   */
+  offerProfile?: boolean
+  onOfferProfile?: (offer: boolean) => void
+  /** This instance's vault-relative root folder ("" is the whole vault). */
+  root?: string
+  onRootChange?: (root: string) => void
+  /** The path open in the focused tab, marked in the tree. */
+  activePath?: string
   /** Asks the user for a vault to open (see `VaultPicker`). */
   pickVault?: () => Promise<VaultRef | undefined>
   /** What the button that calls `pickVault` says. */
   pickVaultLabel?: string
   /** Offers the browser vault next to `pickVault` (see `VaultPicker`). */
   offerBrowserVault?: boolean
-  /** Opens a note, or closes the open one (undefined). */
-  onOpenNote: (note: OpenedNote | undefined) => void
   /**
-   * Runs before a note or folder is renamed, so the open note's unsaved
-   * edits reach its old path first.
+   * Opens a note, or closes the open ones (undefined). False when an edit that
+   * cannot be saved keeps them open. Rejects when the note cannot be read.
    */
-  onBeforeRename?: () => Promise<void>
-  /** A note or folder was renamed from `from` to `to`. */
-  onRenamed?: (from: string, to: string) => void
+  onOpenNote: (
+    note: NoteToOpen | undefined,
+  ) => boolean | void | Promise<boolean | void>
+  /** A note was made at `path` and is about to open, to be written in. */
+  onNoteCreated?: (path: string) => void
+  onOpenInternetShortcut?: (path: string) => Promise<void>
+  /** Opens a file through its enabled plugin's document-type contribution. */
+  onOpenPluginFile?: (
+    file: OpenedPluginFile,
+    pluginId: string,
+    documentType: string,
+  ) => void
   /**
-   * Runs before a note, file or folder is moved into another folder, so
-   * the open note's unsaved edits reach its old path first.
+   * Runs before the note, file or folder at `path` is renamed, so what is open
+   * from there saves its edits to the old path first. Fails when it cannot.
    */
-  onBeforeMove?: () => Promise<void>
-  /** A note, file or folder was moved from `from` to `to`. */
+  onBeforeRename?: (path: string) => Promise<void>
+  /**
+   * Runs before what is at `path` is moved into another folder, for the same
+   * reason.
+   */
+  onBeforeMove?: (path: string) => Promise<void>
+  /**
+   * Runs what renames, moves or changes `path` or updates the links to it, which
+   * `onMoved` and `onRewritten` tell of meanwhile, and has the open tabs follow.
+   */
+  whileMoving?: <T>(path: string, run: () => Promise<T>) => Promise<T>
+  /** A note, file or folder was renamed or moved from `from` to `to`. */
   onMoved?: (from: string, to: string) => void
   /**
-   * Runs before a note, file or folder is deleted, so the open note's
-   * unsaved edits reach it before it goes to the trash.
+   * Rocky changed the notes at `paths`: their links, as a rule, or their
+   * `parents`, for a clone unlinked.
    */
-  onBeforeTrash?: () => Promise<void>
+  onRewritten?: (paths: readonly string[], of?: ChangeOf) => void
+  /**
+   * Runs before what is at `path` is deleted, so what is open from there saves
+   * its edits before they go to the trash with it.
+   */
+  onBeforeTrash?: (path: string) => Promise<void>
   /** The note, file or folder at `path` went to the trash. */
   onTrashed?: (path: string) => void
   /** Receives the sidebar's actions while a vault is open (see
@@ -92,25 +157,48 @@ export type VaultSidebarProps = {
   /** The open vault's settings were read or changed (the `[[` picker habit
    * and link targets reach the editor through them). */
   onSettingsChanged?: (settings: WorkspaceSettings) => void
+  /** The open vault's settings, when someone else keeps them up to date. */
+  settings?: WorkspaceSettings
+  /** The plugins that can run here; the built-in ones by default. */
+  plugins?: readonly PluginManifest[]
+  /**
+   * The plugins the workspace settings list, including those that cannot run
+   * here; `plugins` by default.
+   */
+  settingsPlugins?: readonly PluginManifest[]
+  /** The folders of the vault's `.rocky/plugins/`, for the plugins tab. */
+  installedPlugins?: readonly InstalledPlugin[]
+  /** Where Rocky runs, for the plugins tab. */
+  platform?: PluginPlatform
+  /** The app's window, for its settings; only on the desktop. */
+  appWindow?: AppWindow
 }
 
 /** The open vault's folder tree, or a way to open a vault. */
 export function VaultSidebar(props: VaultSidebarProps) {
-  const { client, pickVault, pickVaultLabel, offerBrowserVault } = props
   const {
-    vault,
-    error,
+    client,
+    pickVault,
+    pickVaultLabel,
+    offerBrowserVault,
+    root = "",
+    onRootChange,
+  } = props
+  const {
     setError,
-    draft,
     setDraft,
+    newIn,
+    setSelected,
     showTrash,
     setShowTrash,
     showSettings,
     setShowSettings,
-    dragging,
-    setDragging,
-    dropTarget,
-    setDropTarget,
+    dialogFocus,
+    offerProfile,
+    chooseProfile,
+    retryTree,
+    setOpened,
+    toggleRow,
     pending,
     setPending,
     closeVault,
@@ -124,28 +212,45 @@ export function VaultSidebar(props: VaultSidebarProps) {
     openNote,
     openFile,
     submit,
+    ...current
   } = useVaultSidebar(props)
+  // What the rows and the place of the tree come from. All at once: the entry
+  // to go to is in the tree that came with it.
+  const { vault, settings, error, draft, treeState, opened, target, plugins } =
+    useHeldWhilePressed({
+      ...current,
+      plugins: props.plugins ?? BUILT_IN_PLUGINS,
+    })
 
-  const field = (target: Draft) => (
-    <NameField
-      key={
-        target.action === "rename"
-          ? target.node.path
-          : target.action === "child"
-            ? `child:${target.parent}`
-            : target.action
-      }
-      label={fieldLabel(target)}
-      initial={target.action === "rename" ? displayName(target.node) : ""}
-      onSubmit={(name) => submit(target, name)}
-      onCancel={() => setDraft(undefined)}
-    />
-  )
+  const fileTypes = newFileTypes(plugins, settings)
+  const contributedType = (node: TreeNode) => {
+    return documentTypeAt(plugins, node.path, (id) =>
+      pluginEnabled(settings?.enabledPlugins, id),
+    )
+  }
+  // Whether an entry belongs in the tree on this transport and settings.
+  const visible = (node: TreeNode) =>
+    node.kind !== "file" ||
+    client.openFile !== undefined ||
+    contributedType(node) !== undefined ||
+    (!!props.onOpenInternetShortcut && isInternetShortcut(node.path))
+  const rootFolder = vault ? folderAt(vault.tree, root) : undefined
+  const treeNodes = root && !rootFolder ? [] : (rootFolder?.children ?? [])
+  const rows = treeRows(treeNodes, { root, opened, visible })
+  const anyOpen = rows.some((row) => row.expanded)
+
+  /** Closes every row or, when none is open, opens every one. */
+  function toggleAll() {
+    const all = anyOpen
+      ? []
+      : treeRows(treeNodes, { root, opened: "all", visible })
+    setOpened(new Set(all.filter((row) => row.expandable).map(({ id }) => id)))
+  }
 
   return (
     <nav
       aria-label="Vault"
-      className="w-64 shrink-0 overflow-y-auto border-r p-2 text-sm"
+      className="flex size-full flex-col overflow-y-auto p-2 text-sm"
     >
       {error && (
         <p role="alert" className="text-destructive px-2 py-1">
@@ -154,69 +259,68 @@ export function VaultSidebar(props: VaultSidebarProps) {
       )}
       {vault ? (
         <>
-          <div className="flex items-center justify-between gap-2 px-2 pb-1">
-            <h2 className="truncate font-medium">{vaultName(vault.ref)}</h2>
-            <Button variant="ghost" size="sm" onClick={closeVault}>
-              Switch vault
-            </Button>
-          </div>
-          {vault.ref.kind === "browser" && (
-            <div className="border-border bg-muted/50 mx-2 mb-1 flex flex-col gap-1.5 rounded-md border p-2 text-xs">
-              <p className="flex items-start gap-1.5">
-                <TriangleAlertIcon
-                  className="mt-0.5 size-4 shrink-0"
-                  aria-hidden
-                />
-                <span>
-                  This vault's files live inside this browser, on this device
-                  only. They are lost when the browser's storage is cleared;
-                  export a copy to keep them.
-                </span>
-              </p>
-              {client.exportVault && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="self-start"
-                  onClick={() => void exportVault(vault.ref)}
+          <div className="flex items-center gap-2 pb-2 pl-2">
+            <h2
+              className="min-w-0 flex-1 truncate font-medium"
+              title={vaultName(vault.ref)}
+            >
+              {vaultName(vault.ref)}
+            </h2>
+            <div className="text-muted-foreground flex shrink-0">
+              <NewFileButton
+                folder={newIn}
+                types={fileTypes}
+                onPick={(type, opener) =>
+                  setDraft({ ...newDraft(type, newIn), opener })
+                }
+              />
+              <ActionButton
+                label="New folder"
+                title={`New folder ${placeOf(newIn)}`}
+                onClick={() => setDraft(newDraft("folder", newIn))}
+              >
+                <FolderPlusIcon />
+              </ActionButton>
+              <ActionButton
+                label={anyOpen ? "Collapse all" : "Expand all"}
+                disabled={!rows.some((row) => row.expandable)}
+                onClick={toggleAll}
+              >
+                {anyOpen ? <ChevronsDownUpIcon /> : <ChevronsUpDownIcon />}
+              </ActionButton>
+              {(!props.initialVault || props.permanent) && (
+                <ActionButton
+                  label="Switch vault"
+                  onClick={() => void closeVault()}
                 >
-                  <DownloadIcon aria-hidden />
-                  Export vault
-                </Button>
+                  <ArrowLeftRightIcon />
+                </ActionButton>
               )}
             </div>
-          )}
-          <div className="flex justify-end gap-0.5 pb-1">
-            <ActionButton
-              label="Workspace settings"
-              onClick={() => setShowSettings(true)}
-            >
-              <SettingsIcon />
-            </ActionButton>
-            <ActionButton
-              label="New note"
-              onClick={() => setDraft({ action: "note", folder: "" })}
-            >
-              <FilePlusIcon />
-            </ActionButton>
-            <ActionButton
-              label="New folder"
-              onClick={() => setDraft({ action: "folder", folder: "" })}
-            >
-              <FolderPlusIcon />
-            </ActionButton>
-            <ActionButton label="Trash" onClick={() => setShowTrash(true)}>
-              <TrashIcon />
-            </ActionButton>
           </div>
           <AppDialog
             open={showSettings}
             onOpenChange={setShowSettings}
             title="Workspace settings"
+            finalFocus={dialogFocus}
+            className="h-144 max-w-xl"
           >
-            <WorkspaceSettingsPanel client={client} onSaved={settingsSaved} />
+            <WorkspaceSettingsPanel
+              client={client}
+              plugins={props.settingsPlugins ?? plugins}
+              installedPlugins={props.installedPlugins}
+              platform={props.platform}
+              appWindow={props.appWindow}
+              onSaved={settingsSaved}
+            />
           </AppDialog>
-          <AppDialog open={showTrash} onOpenChange={setShowTrash} title="Trash">
+          <ProfilePicker open={offerProfile} onChoose={chooseProfile} />
+          <AppDialog
+            open={showTrash}
+            onOpenChange={setShowTrash}
+            title="Trash"
+            finalFocus={dialogFocus}
+          >
             <TrashView client={client} onRestored={() => void refreshTree()} />
           </AppDialog>
           <AppDialog
@@ -237,7 +341,7 @@ export function VaultSidebar(props: VaultSidebarProps) {
                 <ul className="max-h-40 list-disc overflow-y-auto pl-5">
                   {pending.rewrites.map((rewrite, index) => (
                     <li key={index}>
-                      {`${noteName(rewrite.note)}: rocky:${rewrite.oldTarget} → rocky:${rewrite.newTarget}`}
+                      {`${noteName(rewrite.note)}: ${rewrite.oldTarget} → ${rewrite.newTarget}`}
                     </li>
                   ))}
                 </ul>
@@ -255,28 +359,101 @@ export function VaultSidebar(props: VaultSidebarProps) {
               </>
             )}
           </AppDialog>
-          {(draft?.action === "note" || draft?.action === "folder") &&
-            draft.folder === "" && <div className="pb-0.5">{field(draft)}</div>}
-          <TreeList
-            nodes={vault.tree.children}
-            draft={draft}
-            field={field}
-            onDraft={setDraft}
-            onOpenNote={openNote}
-            onOpenFile={
-              client.openFile ? (node) => void openFile(node) : undefined
-            }
-            onTrash={(node) => void trash(node)}
-            onMove={(path, folder) => void moveNode(path, folder)}
-            dragging={dragging}
-            dropTarget={dropTarget}
-            onDragStartNode={setDragging}
-            onDragEndNode={() => {
-              setDragging(undefined)
-              setDropTarget(undefined)
-            }}
-            onDragOverFolder={setDropTarget}
-          />
+          {root && (
+            <div className="flex items-center justify-between gap-1 px-2 pb-1 text-xs">
+              <span className="min-w-0 truncate" title={root}>
+                File tree root: {root}
+              </span>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() =>
+                  onRootChange?.(
+                    root.includes("/")
+                      ? root.slice(0, root.lastIndexOf("/"))
+                      : "",
+                  )
+                }
+              >
+                Up one folder
+              </Button>
+            </div>
+          )}
+          {treeState === "loading" ? (
+            <output className="text-muted-foreground px-2 py-1 transition-opacity delay-300 duration-150 starting:opacity-0">
+              Reading the files…
+            </output>
+          ) : treeState === "failed" ? (
+            <TreeMessage action={{ label: "Try again", run: retryTree }}>
+              The files could not be read.
+            </TreeMessage>
+          ) : (
+            <TreeView
+              rows={rows}
+              root={root}
+              onToggle={toggleRow}
+              fileTypes={fileTypes}
+              onSelectFolder={setSelected}
+              activePath={props.activePath}
+              target={target}
+              draft={draft}
+              onSubmit={submit}
+              onDraft={setDraft}
+              onRootChange={onRootChange}
+              onOpenNote={(node) => void openNote(node)}
+              onOpenFile={(node) => void openFile(node)}
+              onTrash={(node) => void trash(node)}
+              onMove={(path, folder) => void moveNode(path, folder)}
+              empty={
+                root && !rootFolder ? (
+                  <TreeMessage>
+                    This folder is no longer in the vault.
+                  </TreeMessage>
+                ) : treeNodes.length > 0 ? (
+                  <TreeMessage>
+                    None of the files here can be shown. Plugins in the
+                    workspace settings add more kinds of files.
+                  </TreeMessage>
+                ) : (
+                  <TreeMessage
+                    action={{
+                      label: "Create a note",
+                      run: () => setDraft({ action: "note", folder: root }),
+                    }}
+                  >
+                    {root ? "This folder is empty." : "This vault is empty."}
+                  </TreeMessage>
+                )
+              }
+            />
+          )}
+          {/* At the foot of the panel, or after a tree that is longer. */}
+          {vault.ref.kind === "browser" && (
+            <div className="text-muted-foreground mt-auto flex flex-col gap-2 px-2 pt-6 pb-1 text-xs">
+              <p className="flex items-start gap-1.5">
+                <TriangleAlertIcon
+                  className="mt-0.5 size-4 shrink-0"
+                  aria-hidden
+                />
+                <span>
+                  This vault's files live inside this browser, on this device
+                  only. They are lost when the browser's storage is cleared;
+                  export a copy to keep them.
+                </span>
+              </p>
+              {client.exportVault && (
+                <Button
+                  variant="outline"
+                  size="xs"
+                  className="self-start"
+                  onClick={() => void exportVault(vault.ref)}
+                >
+                  <DownloadIcon aria-hidden />
+                  Export vault
+                </Button>
+              )}
+            </div>
+          )}
         </>
       ) : (
         <VaultPicker
@@ -292,362 +469,51 @@ export function VaultSidebar(props: VaultSidebarProps) {
   )
 }
 
-function fieldLabel(draft: Draft): string {
-  switch (draft.action) {
-    case "note":
-    case "child":
-      return "Note name"
-    case "folder":
-      return "Folder name"
-    case "rename":
-      return `New name for ${displayName(draft.node)}`
-  }
-}
-
-type TreeListProps = {
-  nodes: TreeNode[]
-  draft: Draft | undefined
-  field: (draft: Draft) => ReactNode
-  onDraft: (draft: Draft) => void
-  onOpenNote: (node: TreeNode) => void
-  /** Opens a non-note file where the transport has a system application. */
-  onOpenFile: ((node: TreeNode) => void) | undefined
-  onTrash: (node: TreeNode) => void
-  /** Moves the entry at `path` into the folder `folder`. */
-  onMove: (path: string, folder: string) => void
-  /** The path picked up by a drag, undefined when nothing is dragged. */
-  dragging: string | undefined
-  /** The folder a drag hovers, marked as the drop target. */
-  dropTarget: string | undefined
-  /** A row was picked up by a drag. */
-  onDragStartNode: (path: string) => void
-  /** The drag ended, wherever it was dropped. */
-  onDragEndNode: () => void
-  /** The pointer moved over (`undefined` when off) the folder `path`. */
-  onDragOverFolder: (path: string | undefined) => void
-}
-
-function TreeList({
-  nodes,
-  draft,
-  field,
-  onDraft,
-  onOpenNote,
-  onOpenFile,
-  onTrash,
-  onMove,
-  dragging,
-  dropTarget,
-  onDragStartNode,
-  onDragEndNode,
-  onDragOverFolder,
-}: TreeListProps) {
-  // A transport that can open files (desktop) shows them; the web keeps them
-  // in the core tree for links and embeds but hides them here (issue #78).
-  // Folders are never filtered, including those containing only files.
-  const visibleNodes = onOpenFile
-    ? nodes
-    : nodes.filter((node) => node.kind !== "file")
+/** What the tree says instead of rows. */
+function TreeMessage({
+  children,
+  action,
+}: {
+  children: ReactNode
+  action?: { label: string; run: () => void }
+}) {
   return (
-    <ul className="flex flex-col gap-0.5">
-      {visibleNodes.map((node) => {
-        const name = displayName(node)
-        const renaming =
-          draft?.action === "rename" && draft.node.path === node.path
-        const creatingHere =
-          ((draft?.action === "note" || draft?.action === "folder") &&
-            node.kind === "folder" &&
-            draft.folder === node.path) ||
-          (draft?.action === "child" && draft.parent === node.path)
-        const rename =
-          node.kind === "file" ? null : (
-            <ActionButton
-              label={`Rename ${name}`}
-              onClick={() => onDraft({ action: "rename", node })}
-            >
-              <PencilIcon />
-            </ActionButton>
-          )
-        return (
-          <li key={`${node.cloneParent ?? ""}:${node.path}`}>
-            {renaming ? (
-              field(draft)
-            ) : (
-              <div
-                data-path={node.path}
-                data-clone-parent={node.cloneParent}
-                draggable={!node.clone}
-                onDragStart={(event) => {
-                  if (node.clone) return
-                  event.dataTransfer.setData(ROCKY_DRAG_PATH_TYPE, node.path)
-                  // The drag serves two drops: moving the item onto a folder
-                  // and linking to it in the editor, which answers with its
-                  // own drop effect (issue #64). The browser only honours
-                  // effects the source allows, so both are allowed here.
-                  event.dataTransfer.effectAllowed = "linkMove"
-                  onDragStartNode(node.path)
-                }}
-                onDragEnd={onDragEndNode}
-                onDragOver={(event) => {
-                  if (node.kind !== "folder") return
-                  event.preventDefault()
-                  event.dataTransfer.dropEffect = "move"
-                  onDragOverFolder(node.path)
-                }}
-                onDragLeave={(event) => {
-                  if (
-                    !(event.relatedTarget instanceof Node) ||
-                    !event.currentTarget.contains(event.relatedTarget)
-                  ) {
-                    onDragOverFolder(undefined)
-                  }
-                }}
-                onDrop={(event) => {
-                  if (node.kind !== "folder") return
-                  event.preventDefault()
-                  const path = event.dataTransfer.getData(ROCKY_DRAG_PATH_TYPE)
-                  if (path) onMove(path, node.path)
-                }}
-                className={`group hover:bg-muted/50 flex items-center gap-1 rounded-md pr-1 ${
-                  dragging === node.path ? "opacity-60" : ""
-                } ${
-                  dropTarget === node.path &&
-                  node.kind === "folder" &&
-                  dragging !== node.path
-                    ? "bg-accent ring-1 ring-primary/40 ring-inset"
-                    : ""
-                }`}
-              >
-                {node.kind === "note" ||
-                node.folderNote ||
-                (node.kind === "file" && onOpenFile) ? (
-                  <button
-                    type="button"
-                    className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1 text-left"
-                    onClick={() =>
-                      node.kind === "file"
-                        ? onOpenFile?.(node)
-                        : onOpenNote(node)
-                    }
-                  >
-                    {node.kind === "folder" ? (
-                      <FolderIcon className="size-4 shrink-0" aria-hidden />
-                    ) : node.kind === "file" ? (
-                      <FileIcon className="size-4 shrink-0" aria-hidden />
-                    ) : (
-                      <FileTextIcon className="size-4 shrink-0" aria-hidden />
-                    )}
-                    <span className="truncate">{name}</span>
-                  </button>
-                ) : (
-                  <span className="text-muted-foreground flex min-w-0 flex-1 items-center gap-2 px-2 py-1">
-                    {node.kind === "folder" ? (
-                      <FolderIcon className="size-4 shrink-0" aria-hidden />
-                    ) : (
-                      <FileIcon className="size-4 shrink-0" aria-hidden />
-                    )}
-                    <span className="truncate">{name}</span>
-                  </span>
-                )}
-                {node.clone && (
-                  <span
-                    className="border-border text-muted-foreground shrink-0 rounded border px-1 text-xs"
-                    title="Extra tree position from the note's parents property; the note still has one home file"
-                  >
-                    Clone
-                  </span>
-                )}
-                {node.nameProblem && (
-                  <span
-                    title={`This name breaks the note-name rules: ${node.nameProblem}. Rename it.`}
-                    className="text-destructive shrink-0"
-                  >
-                    <TriangleAlertIcon
-                      className="size-4"
-                      aria-hidden={false}
-                      aria-label={`This name breaks the note-name rules: ${node.nameProblem}`}
-                    />
-                  </span>
-                )}
-                {node.sameName && node.sameName.length > 0 && (
-                  <SameNameWarning name={name} others={node.sameName} />
-                )}
-                <div className="flex opacity-0 group-focus-within:opacity-100 group-hover:opacity-100">
-                  {node.kind === "folder" && (
-                    <>
-                      <ActionButton
-                        label={`New note in ${name}`}
-                        onClick={() =>
-                          onDraft({ action: "note", folder: node.path })
-                        }
-                      >
-                        <FilePlusIcon />
-                      </ActionButton>
-                      <ActionButton
-                        label={`New folder in ${name}`}
-                        onClick={() =>
-                          onDraft({ action: "folder", folder: node.path })
-                        }
-                      >
-                        <FolderPlusIcon />
-                      </ActionButton>
-                    </>
-                  )}
-                  {node.kind === "note" && (
-                    <ActionButton
-                      label={`New note in ${name}`}
-                      onClick={() =>
-                        onDraft({ action: "child", parent: node.path })
-                      }
-                    >
-                      <FilePlusIcon />
-                    </ActionButton>
-                  )}
-                  {rename}
-                  {node.clone ? (
-                    <ActionButton
-                      label={`Remove clone ${name}`}
-                      onClick={() => onTrash(node)}
-                    >
-                      <UnlinkIcon />
-                    </ActionButton>
-                  ) : (
-                    <ActionButton
-                      label={`Delete ${name}`}
-                      onClick={() => onTrash(node)}
-                    >
-                      <Trash2Icon />
-                    </ActionButton>
-                  )}
-                </div>
-              </div>
-            )}
-            {(creatingHere || node.children.length > 0) && (
-              <div className="pl-4">
-                {creatingHere && <div className="pb-0.5">{field(draft)}</div>}
-                {node.children.length > 0 && (
-                  <TreeList
-                    nodes={node.children}
-                    draft={draft}
-                    field={field}
-                    onDraft={onDraft}
-                    onOpenNote={onOpenNote}
-                    onOpenFile={onOpenFile}
-                    onTrash={onTrash}
-                    onMove={onMove}
-                    dragging={dragging}
-                    dropTarget={dropTarget}
-                    onDragStartNode={onDragStartNode}
-                    onDragEndNode={onDragEndNode}
-                    onDragOverFolder={onDragOverFolder}
-                  />
-                )}
-              </div>
-            )}
-          </li>
-        )
-      })}
-    </ul>
-  )
-}
-
-/** Flags a note whose name other notes share: links to it are ambiguous. */
-function SameNameWarning({ name, others }: { name: string; others: string[] }) {
-  const warning = `Other notes are also named "${name}" (${others.join(", ")}), so links to "${name}" are ambiguous`
-  return (
-    <span title={warning} className="text-muted-foreground shrink-0">
-      <TriangleAlertIcon
-        className="size-4"
-        aria-hidden={false}
-        aria-label={warning}
-      />
-    </span>
+    <div className="text-muted-foreground flex flex-col items-start gap-2 px-2 py-1">
+      <p>{children}</p>
+      {action && (
+        <Button variant="outline" size="sm" onClick={action.run}>
+          {action.label}
+        </Button>
+      )}
+    </div>
   )
 }
 
 function ActionButton({
   label,
+  title = label,
+  disabled,
   onClick,
   children,
 }: {
   label: string
+  /** Its tooltip, which also describes it when it says more than `label`. */
+  title?: string
+  disabled?: boolean
   onClick: () => void
   children: ReactNode
 }) {
   return (
     <Button
       variant="ghost"
-      size="icon-xs"
+      size="icon-sm"
+      className="pointer-coarse:size-9"
       aria-label={label}
-      title={label}
+      title={title}
+      disabled={disabled}
       onClick={onClick}
     >
       {children}
     </Button>
-  )
-}
-
-type NameFieldProps = {
-  label: string
-  initial: string
-  /** Applies the name; a rejection is shown and the field stays open. */
-  onSubmit: (name: string) => Promise<void>
-  onCancel: () => void
-}
-
-/**
- * A name typed in place in the tree. Enter applies it, Escape (or leaving
- * the field) cancels, keeping the old name.
- */
-function NameField({ label, initial, onSubmit, onCancel }: NameFieldProps) {
-  const [name, setName] = useState(initial)
-  const [problem, setProblem] = useState<string>()
-  const [busy, setBusy] = useState(false)
-
-  async function apply() {
-    setBusy(true)
-    try {
-      await onSubmit(name)
-    } catch (cause) {
-      setProblem(cause instanceof Error ? cause.message : String(cause))
-      setBusy(false)
-    }
-  }
-
-  return (
-    <form
-      className="flex flex-col gap-1 px-1 py-0.5"
-      onSubmit={(event) => {
-        event.preventDefault()
-        void apply()
-      }}
-    >
-      <input
-        aria-label={label}
-        aria-invalid={problem !== undefined}
-        // Opened by a click on purpose, so the name can be typed right away.
-        // oxlint-disable-next-line jsx-a11y/no-autofocus
-        autoFocus
-        value={name}
-        readOnly={busy}
-        onChange={(event) => {
-          setName(event.target.value)
-          setProblem(undefined)
-        }}
-        onFocus={(event) => event.target.select()}
-        onKeyDown={(event) => {
-          if (event.key === "Escape") onCancel()
-        }}
-        onBlur={() => {
-          if (!busy) onCancel()
-        }}
-        className="border-input focus-visible:border-ring focus-visible:ring-ring/50 aria-invalid:border-destructive w-full rounded-md border bg-transparent px-2 py-1 outline-none focus-visible:ring-3"
-      />
-      {problem && (
-        <p role="alert" className="text-destructive px-1 text-xs">
-          {problem}
-        </p>
-      )}
-    </form>
   )
 }

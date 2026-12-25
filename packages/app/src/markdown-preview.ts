@@ -1,0 +1,585 @@
+import "remark-obsidian-md/styles.css"
+import "remark-obsidian-md/styles/dark-class.css"
+import "katex/dist/katex.min.css"
+import "./markdown-preview.css"
+
+import { syntaxHighlighting } from "@codemirror/language"
+import {
+  EditorState,
+  type Extension,
+  Prec,
+  StateEffect,
+  StateField,
+} from "@codemirror/state"
+import { Decoration, EditorView, WidgetType } from "@codemirror/view"
+import { classHighlighter } from "@lezer/highlight"
+import type { Client, LinkResolution } from "@rocky/client"
+import { documentText, hasUrlScheme, markChips } from "@rocky/editor"
+import {
+  type Construct,
+  type ConstructProvider,
+  constructProviders,
+  inlineProviders,
+  markdownProvider,
+  type NoteParser,
+  obsidianMd,
+} from "codemirror-obsidian-md/editor"
+import { parseWikiLink } from "remark-obsidian-md/syntax"
+
+import { markdownLanguage } from "./code-languages.ts"
+import { isDrawingNote } from "./drawing-note.ts"
+import type { LinkPlace } from "./drawing-link.ts"
+import type { FramePicture } from "./frame-pictures.ts"
+import { frontmatterLength } from "./frontmatter.ts"
+import { imageMimeType } from "./image-tab.tsx"
+import { decodeMarkdownDestination } from "./link-text.ts"
+import { markdownBoxes } from "./markdown-boxes.ts"
+import { markdownQuotes, quoteProvider } from "./markdown-callouts.ts"
+import { codeProvider, markdownCode, ruleProvider } from "./markdown-code.ts"
+import {
+  type DrawMarkdown,
+  FootnoteNumber,
+  footnoteProvider,
+} from "./markdown-footnotes.ts"
+import { FORMATTING, formattingOf } from "./markdown-html.ts"
+import { inlineExtras } from "./markdown-inline.ts"
+import { mathsKeys, MathWidget, mathsProvider } from "./markdown-maths.ts"
+import {
+  definitionsOf,
+  footnoteOf,
+  IMAGE_SIZE,
+  parseMarkdownPreview,
+  parseTableRow,
+  partParser,
+  sourceOf,
+} from "./markdown-parse.ts"
+import { markdownTables, type TableMenuRequest } from "./markdown-table.ts"
+import { readVaultText } from "./vault-text.ts"
+
+export type MarkdownPreviewHost = {
+  client: Pick<Client, "readFile" | "resolveLink">
+  follow(target: string, chip: LinkPlace, beside: boolean, from: string): void
+  openWeb(url: string, system: boolean): boolean
+  /** Draws the drawing in a note; none when nothing here shows drawings. */
+  drawing?(text: string, path: string): Promise<FramePicture> | undefined
+  /** Opens the menu of a table's row or column. */
+  openTableMenu?(request: TableMenuRequest): void
+  /** More extensions for the editor of a table's cell. */
+  cellExtensions?(): Extension
+  /** A cell's editor was made, and does not have the focus yet. */
+  onCellOpen?(editor: EditorView): void
+}
+
+const setPreviewFocus = StateEffect.define<boolean>()
+const previewFocus = StateField.define({
+  create: () => false,
+  update(focused, transaction) {
+    return (
+      transaction.effects.find((effect) => effect.is(setPreviewFocus))?.value ??
+      focused
+    )
+  },
+})
+
+function linkLabel(node: Construct["node"]): string {
+  if ("value" in node && typeof node.value === "string") return node.value
+  // A size after the last pipe is not part of what it says.
+  if ("alt" in node && node.alt) return node.alt.replace(IMAGE_SIZE, "")
+  if (!("children" in node)) return ""
+  const children: Construct["node"][] = node.children ?? []
+  const tags = new Set(
+    [...formattingOf(children)].flatMap(([start, { end }]) => [start, end]),
+  )
+  return children
+    .map((child, index) => (tags.has(index) ? "" : linkLabel(child)))
+    .join("")
+}
+
+type VaultWidgetOptions = {
+  host: MarkdownPreviewHost
+  ancestry: readonly string[]
+  target: string
+  label: string
+  embed: boolean
+  size: RegExpMatchArray | null
+}
+
+class VaultWidget extends WidgetType {
+  private static readonly disposers = new WeakMap<HTMLElement, () => void>()
+  private readonly options: VaultWidgetOptions
+
+  constructor(options: VaultWidgetOptions) {
+    super()
+    this.options = options
+  }
+
+  eq(other: VaultWidget) {
+    return (
+      this.options.host === other.options.host &&
+      this.options.ancestry === other.options.ancestry &&
+      this.options.target === other.options.target &&
+      this.options.label === other.options.label &&
+      this.options.embed === other.options.embed &&
+      String(this.options.size) === String(other.options.size)
+    )
+  }
+
+  toDOM(view: EditorView) {
+    const { host, ancestry, target, label, embed, size } = this.options
+    const doc = view.dom.ownerDocument
+    const container = doc.createElement("span")
+    const chip = doc.createElement("a")
+    const from = ancestry[ancestry.length - 1] ?? ""
+    const external = hasUrlScheme(target)
+    chip.textContent = label
+    if (external) {
+      if (/^(https?:|mailto:|tel:)/i.test(target)) {
+        chip.href = target
+        chip.target = "_blank"
+        chip.rel = "noopener noreferrer"
+        chip.className = "external-link"
+      }
+    } else {
+      chip.setAttribute("href", target)
+      chip.addEventListener("auxclick", (event) => event.preventDefault())
+    }
+    chip.addEventListener("mousedown", (event) => {
+      if (event.button === 0) event.preventDefault()
+    })
+    chip.addEventListener("click", (event) => {
+      const beside = event.ctrlKey || event.metaKey
+      if (!external) {
+        event.preventDefault()
+        host.follow(target, chip, beside, from)
+      } else if (
+        /^https?:/i.test(target) &&
+        host.openWeb(target, beside || event.shiftKey)
+      ) {
+        event.preventDefault()
+      }
+    })
+    container.append(chip)
+    if (external) return container
+
+    const resolution = host.client.resolveLink(from, target)
+    markChips(container, {
+      resolve: async () => (await resolution).status,
+    })
+    if (!embed) return container
+
+    let alive = true
+    const objectUrls: string[] = []
+    let nested: EditorView | undefined
+    VaultWidget.disposers.set(container, () => {
+      alive = false
+      nested?.destroy()
+      for (const url of objectUrls) URL.revokeObjectURL(url)
+    })
+    const image = (data: BlobPart, type: string) => {
+      const img = doc.createElement("img")
+      const url = URL.createObjectURL(new Blob([data], { type }))
+      objectUrls.push(url)
+      img.src = url
+      img.alt = label
+      if (size?.[1]) img.width = Number(size[1])
+      if (size?.[2]) img.height = Number(size[2])
+      img.addEventListener("load", () => view.requestMeasure(), { once: true })
+      return img
+    }
+    container.className = "rocky-markdown-embed"
+    void resolution
+      .then(async (result) => {
+        if (!alive || result.status !== "resolved") return
+        const type = imageMimeType(result.path)
+        if (type) {
+          const bytes = await host.client.readFile(result.path)
+          if (!alive) return
+          if (!bytes) throw new Error("The image is missing")
+          chip.replaceChildren(image(new Uint8Array(bytes), type))
+          container.dataset.block = ""
+        } else if (
+          result.path.toLowerCase().endsWith(".md") &&
+          !ancestry.includes(result.path) &&
+          ancestry.length < 5
+        ) {
+          const text = await readVaultText(host.client, result.path)
+          if (!alive) return
+          if (isDrawingNote(text)) {
+            // Without what draws it, its text says nothing: it is a link.
+            const picture = await host.drawing?.(text, result.path)
+            if (!alive || !picture) return
+            const light = image(picture.light, "image/svg+xml")
+            const dark = image(picture.dark, "image/svg+xml")
+            light.className = "rocky-drawing-light"
+            dark.className = "rocky-drawing-dark"
+            chip.replaceChildren(light, dark)
+            container.dataset.block = ""
+            return
+          }
+          const body = doc.createElement("span")
+          body.className = "rocky-embedded-note"
+          container.append(body)
+          container.dataset.block = ""
+          const part = embeddedPart(text, target, result)
+          if (part === null) {
+            body.classList.add("rocky-embed-missing")
+            body.textContent = `Nothing in this note matches “${target.slice(target.indexOf("#") + 1)}”`
+          } else {
+            nested = readOnlyPreview(body, part, host, [
+              ...ancestry,
+              result.path,
+            ])
+          }
+        } else if (result.path.toLowerCase().endsWith(".txt")) {
+          const text = await readVaultText(host.client, result.path)
+          if (!alive) return
+          const preview = doc.createElement("span")
+          preview.className = "rocky-embedded-text"
+          preview.textContent =
+            text.length > 400 ? `${text.slice(0, 400)}…` : text
+          container.append(preview)
+          container.dataset.block = ""
+        }
+        view.requestMeasure()
+      })
+      .catch(() => {
+        if (alive) {
+          chip.setAttribute("data-link-state", "missing")
+          chip.setAttribute(
+            "aria-description",
+            "The embedded file could not be read",
+          )
+        }
+      })
+    return container
+  }
+
+  /** Lets go of every embed inside `dom`. */
+  static release(dom: HTMLElement) {
+    for (const embed of dom.querySelectorAll<HTMLElement>(
+      ".rocky-markdown-embed",
+    )) {
+      VaultWidget.disposers.get(embed)?.()
+      VaultWidget.disposers.delete(embed)
+    }
+  }
+
+  destroy(dom: HTMLElement) {
+    VaultWidget.disposers.get(dom)?.()
+    VaultWidget.disposers.delete(dom)
+  }
+}
+
+/** A note or a part of one, with the definitions the rest of it has. */
+type NotePart = { source: string; definitions: string }
+
+/** A note, or a part of one, that is only read. */
+function readOnlyPreview(
+  parent: HTMLElement,
+  { source, definitions }: NotePart,
+  host: MarkdownPreviewHost,
+  ancestry: readonly string[],
+): EditorView {
+  const view = new EditorView({
+    parent,
+    state: EditorState.create({
+      doc: source,
+      extensions: [
+        EditorState.readOnly.of(true),
+        EditorState.changeFilter.of(() => false),
+        EditorView.editable.of(false),
+        obsidianMd(source, { parser: partParser(definitions) }),
+        markdownPreview(host, ancestry, true),
+      ],
+    }),
+  })
+  if (/^[ \t>]*(?:```|~~~)/m.test(source))
+    void markdownLanguage.load().then(
+      (language) =>
+        view.dispatch({
+          effects: StateEffect.appendConfig.of([
+            language,
+            syntaxHighlighting(classHighlighter),
+          ]),
+        }),
+      // Without its grammar the code is plain.
+      () => {},
+    )
+  return view
+}
+
+/** What an embed shows of a note, or null when it has no such part. */
+function embeddedPart(
+  file: string,
+  target: string,
+  result: Extract<LinkResolution, { status: "resolved" }>,
+): NotePart | null {
+  const text = documentText(file)
+  const part = target.includes("#") ? target.slice(target.indexOf("#") + 1) : ""
+  const block = part.startsWith("^")
+  if (!block && !result.heading)
+    return part
+      ? null
+      : {
+          source: text.slice(frontmatterLength(text)).trimEnd(),
+          definitions: "",
+        }
+  const constructs = parseMarkdownPreview(text)
+  const source =
+    block || !result.heading
+      ? blockSource(text, constructs, part)
+      : headingSource(
+          text,
+          constructs,
+          documentText(file.slice(0, result.heading.offset)).length,
+        )
+  return source === null
+    ? null
+    : { source, definitions: definitionsOf(text, constructs) }
+}
+
+/** A heading and what is under it. */
+function headingSource(
+  text: string,
+  constructs: readonly Construct[],
+  from: number,
+): string {
+  const headings = constructs.filter((c) => c.node.type === "heading")
+  const heading = headings.find((c) => c.from === from)?.node
+  const next = headings.find(
+    (c) =>
+      c.from > from &&
+      c.node.type === "heading" &&
+      heading?.type === "heading" &&
+      c.node.depth <= heading.depth,
+  )
+  return text.slice(from, next?.from).trimEnd()
+}
+
+/** The block a `^id` names: the one it ends, or the one above it. */
+function blockSource(
+  text: string,
+  constructs: readonly Construct[],
+  id: string,
+): string | null {
+  const alone = constructs.find(
+    ({ type, from, to }) =>
+      type === "paragraph" && text.slice(from, to).trim() === id,
+  )
+  if (alone) {
+    // The last to end, and the outermost of those that end there.
+    const end = Math.max(
+      ...constructs.map(({ to }) => (to < alone.from ? to : -1)),
+    )
+    const above = constructs.find(({ to }) => to === end)
+    return above ? sourceOf(text, above) : null
+  }
+  const mark = constructs.find(
+    ({ type, from, to }) => type === "blockId" && text.slice(from, to) === id,
+  )
+  if (!mark) return null
+  const around = constructs.filter(
+    ({ from, to }) => from <= mark.from && to >= mark.to,
+  )
+  const block =
+    around.find(({ type }) => type === "blockquote") ??
+    around.findLast(({ type }) => type === "listItem") ??
+    around.findLast(({ type }) => type === "heading" || type === "paragraph")
+  return block ? sourceOf(text, block) : null
+}
+
+/** The widget of a link or an embed; none for another node. */
+function vaultWidget(
+  node: Construct["node"],
+  host: MarkdownPreviewHost,
+  ancestry: readonly string[],
+): VaultWidget | undefined {
+  // In a table the pipe before the alias is escaped.
+  const wiki =
+    node.type === "wikiLink" || node.type === "embed"
+      ? parseWikiLink((node.value ?? "").replaceAll("\\|", "|"))
+      : null
+  const target =
+    wiki?.rawTarget ??
+    (node.type === "link" || node.type === "image"
+      ? hasUrlScheme(node.url)
+        ? node.url
+        : decodeMarkdownDestination(node.url)
+      : "")
+  if (!target) return undefined
+  // A picture from the web is a link: opening a note loads nothing from it.
+  const embed =
+    node.type === "embed" || (node.type === "image" && !hasUrlScheme(node.url))
+  const size = embed
+    ? (((node.type === "image" ? node.alt : wiki?.alias) ?? "").match(
+        /^(?:.*\|)?(\d+)(?:x(\d+))?$/i,
+      ) ?? null)
+    : null
+  const label =
+    (node.type === "link" || node.type === "image"
+      ? linkLabel(node)
+      : size
+        ? null
+        : wiki?.alias) ||
+    // As Obsidian writes a part of a note.
+    (wiki ? target.replace(/^#/, "").replaceAll("#", " > ") : target)
+  return new VaultWidget({ host, ancestry, target, label, embed, size })
+}
+
+function vaultLinks(
+  host: MarkdownPreviewHost,
+  ancestry: readonly string[],
+): ConstructProvider {
+  return {
+    name: "rocky-vault-links",
+    types: ["link", "wikiLink", "embed", "image"],
+    decorate({ from, to, node }, { revealed }) {
+      if (revealed) return
+      const widget = vaultWidget(node, host, ancestry)
+      return widget && Decoration.replace({ widget }).range(from, to)
+    },
+  }
+}
+
+/**
+ * What a table's cell can hold: text on one line. A footnote stays as written,
+ * since a cell does not know its number.
+ */
+const CELL_TYPES = new Set([
+  "strong",
+  "emphasis",
+  "inlineCode",
+  "inlineMath",
+  "link",
+  "wikiLink",
+  "embed",
+  "obsidianHighlight",
+  "obsidianComment",
+  "delete",
+  "escape",
+  FORMATTING,
+])
+const parseCell: NoteParser = (text) =>
+  parseMarkdownPreview(text).filter(({ type }) => CELL_TYPES.has(type))
+
+/** Draws what a footnote says. */
+function footnoteDrawer(
+  host: MarkdownPreviewHost,
+  ancestry: readonly string[],
+): DrawMarkdown {
+  return (parent, source, definitions) => {
+    const preview = readOnlyPreview(
+      parent,
+      { source, definitions },
+      host,
+      ancestry,
+    )
+    return () => preview.destroy()
+  }
+}
+
+function tables(
+  host: MarkdownPreviewHost,
+  ancestry: readonly string[],
+  embedded: boolean,
+) {
+  const draw = footnoteDrawer(host, ancestry)
+  return markdownTables({
+    renderInline(node, view) {
+      if (node.type === "inlineMath")
+        return new MathWidget(node.value.replaceAll("\\|", "|"), false).toDOM(
+          view,
+        )
+      const widget =
+        FootnoteNumber.of(footnoteOf(node), draw) ??
+        vaultWidget(node, host, ancestry)
+      return widget?.toDOM(view) ?? null
+    },
+    release(dom) {
+      VaultWidget.release(dom)
+      FootnoteNumber.release(dom)
+    },
+    parseRow: parseTableRow,
+    cellPreview: embedded
+      ? undefined
+      : (text) => [
+          host.cellExtensions?.() ?? [],
+          obsidianMd(text, { parser: parseCell }),
+          textPreview(host, ancestry, false),
+        ],
+    onCellOpen: host.onCellOpen,
+    openMenu: host.openTableMenu,
+  })
+}
+
+export function markdownPreview(
+  host: MarkdownPreviewHost,
+  ancestry: readonly string[],
+  embedded = false,
+) {
+  return [
+    textPreview(host, ancestry, embedded),
+    markdownBoxes,
+    markdownQuotes,
+    markdownCode,
+    tables(host, ancestry, embedded),
+  ]
+}
+
+function textPreview(
+  host: MarkdownPreviewHost,
+  ancestry: readonly string[],
+  embedded: boolean,
+) {
+  const providers = [
+    {
+      ...markdownProvider,
+      types: markdownProvider.types.filter((type) => type !== "blockquote"),
+    },
+    quoteProvider,
+    codeProvider,
+    ruleProvider,
+    ...inlineProviders.filter(
+      ({ types }) =>
+        !types.includes("wikiLink") && !types.includes("obsidianFootnote"),
+    ),
+    ...inlineExtras,
+    footnoteProvider(footnoteDrawer(host, ancestry)),
+    vaultLinks(host, ancestry),
+    mathsProvider,
+  ]
+  return [
+    EditorView.editorAttributes.of({
+      class: "markdown-rendered rocky-markdown-preview",
+    }),
+    EditorView.lineWrapping,
+    Prec.high(mathsKeys),
+    previewFocus,
+    EditorView.focusChangeEffect.of((_state, focusing) =>
+      setPreviewFocus.of(focusing),
+    ),
+    // Selection transactions tell 0.3.0 to rebuild decorations. On focus
+    // changes keep the selection and render its syntax only while editing.
+    EditorState.transactionFilter.of((transaction) =>
+      transaction.effects.some((effect) => effect.is(setPreviewFocus))
+        ? [
+            transaction,
+            { selection: transaction.newSelection, sequential: true },
+          ]
+        : transaction,
+    ),
+    ...providers.map((provider) =>
+      constructProviders.of({
+        ...provider,
+        decorate: (construct, context) =>
+          provider.decorate(construct, {
+            ...context,
+            revealed:
+              !embedded &&
+              context.state.field(previewFocus) &&
+              context.revealed,
+          }),
+      }),
+    ),
+  ]
+}

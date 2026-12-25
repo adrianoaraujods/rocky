@@ -8,11 +8,14 @@ import type { PackageCache } from "./packages.ts"
 import type { Engine, EngineOptions } from "./types.ts"
 
 export function createWebEngine(options?: EngineOptions): Engine {
-  const worker = new Worker(new URL("./worker.ts", import.meta.url), {
-    type: "module",
-    name: "rocky-engine",
-  })
-  return createEngine(worker, options)
+  return createEngine(
+    () =>
+      new Worker(new URL("./worker.ts", import.meta.url), {
+        type: "module",
+        name: "rocky-engine",
+      }),
+    options,
+  )
 }
 
 const PACKAGE_CACHE = "rocky-packages"

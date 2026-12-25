@@ -17,6 +17,12 @@ impl DocumentType {
         Self("typst".to_owned())
     }
 
+    /// The Markdown note document type, from the built-in Markdown plugin
+    /// (ADR-0031): `.md` files, when the plugin is on.
+    pub fn markdown() -> Self {
+        Self("markdown".to_owned())
+    }
+
     /// A document type with `id`, for a custom lookup.
     pub fn new(id: impl Into<String>) -> Self {
         Self(id.into())
@@ -33,21 +39,29 @@ impl fmt::Display for DocumentType {
     }
 }
 
-/// The document-type lookup used by a vault. Only note document types are
-/// represented in the MVP: a path that matches none of them is a file.
+/// The document-type lookup used by a vault. Note document types drive the
+/// vault's name and hierarchy rules; other types only classify indexed files.
 ///
-/// The default lookup contains Typst only. A custom lookup can register more
-/// note types, which keeps the vault rules independent of `.typ` without
-/// adding global registration or plugin loading (ADR-0027).
+/// The default lookup contains Typst and the built-in Image, Code and PDF
+/// plugins' types.
+/// A custom lookup can register more note types, which keeps the vault rules
+/// independent of `.typ` without adding global registration (ADR-0027).
 #[derive(Debug, Clone)]
 pub struct DocumentTypes {
     notes: Vec<NoteDocumentType>,
+    files: Vec<FileDocumentType>,
 }
 
 #[derive(Debug, Clone)]
 struct NoteDocumentType {
     document_type: DocumentType,
     extension: String,
+}
+
+#[derive(Debug, Clone)]
+struct FileDocumentType {
+    document_type: DocumentType,
+    extensions: Vec<String>,
 }
 
 impl DocumentTypes {
@@ -59,6 +73,32 @@ impl DocumentTypes {
                 document_type,
                 extension: extension.into(),
             }],
+            files: Vec::new(),
+        }
+    }
+
+    /// Registers a non-note document type and the extensions it matches.
+    /// Extensions include their leading dot and match ignoring ASCII case.
+    pub fn register_file_type<I, S>(&mut self, document_type: DocumentType, extensions: I)
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        let extensions = extensions
+            .into_iter()
+            .map(|extension| extension.into().to_ascii_lowercase())
+            .collect();
+        if let Some(existing) = self
+            .files
+            .iter_mut()
+            .find(|file| file.document_type == document_type)
+        {
+            existing.extensions = extensions;
+        } else {
+            self.files.push(FileDocumentType {
+                document_type,
+                extensions,
+            });
         }
     }
 
@@ -84,6 +124,16 @@ impl DocumentTypes {
         }
     }
 
+    /// Forgets a registered note type, so its files are plain files again.
+    /// The default note type stays: a vault always has one.
+    pub fn unregister_note_type(&mut self, document_type: &DocumentType) {
+        let mut index = 0;
+        self.notes.retain(|note| {
+            index += 1;
+            index == 1 || note.document_type != *document_type
+        });
+    }
+
     /// Makes a registered note type the default for newly-created notes.
     /// Returns false and changes nothing when the type is not registered.
     pub fn set_default_note_type(&mut self, document_type: &DocumentType) -> bool {
@@ -98,9 +148,26 @@ impl DocumentTypes {
         true
     }
 
-    /// The document type a path matches, or `None` for a non-note file.
+    /// The document type a path matches, or `None` for an unregistered file.
     pub fn document_type(&self, path: &VaultPath) -> Option<&DocumentType> {
-        self.lookup(path).map(|note| &note.document_type)
+        self.lookup(path)
+            .map(|note| &note.document_type)
+            .or_else(|| {
+                let name = path.name().to_ascii_lowercase();
+                self.files
+                    .iter()
+                    .find(|file| {
+                        file.extensions.iter().any(|extension| {
+                            name.strip_suffix(extension)
+                                .is_some_and(|stem| !stem.is_empty())
+                        })
+                    })
+                    .map(|file| &file.document_type)
+            })
+    }
+
+    pub(crate) fn is_note(&self, path: &VaultPath) -> bool {
+        self.lookup(path).is_some()
     }
 
     /// The extension of the note document type a path matches.
@@ -126,6 +193,14 @@ impl DocumentTypes {
         Some(&path[..path.len() - note.extension.len()])
     }
 
+    /// The extension of the registered note type `document_type`, if any.
+    pub(crate) fn extension_of(&self, document_type: &DocumentType) -> Option<&str> {
+        self.notes
+            .iter()
+            .find(|note| note.document_type == *document_type)
+            .map(|note| note.extension.as_str())
+    }
+
     pub(crate) fn default_extension(&self) -> &str {
         &self.notes[0].extension
     }
@@ -146,8 +221,26 @@ impl DocumentTypes {
     }
 }
 
+/// The extensions of the built-in Code plugin's document type. The plugin's
+/// `rocky-plugin.json` lists the same ones. Markdown and Typst are not here:
+/// both are note types.
+const CODE_EXTENSIONS: &[&str] = &[
+    ".txt", ".log", ".ini", ".cfg", ".conf", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts",
+    ".tsx", ".json", ".jsonc", ".json5", ".rs", ".py", ".go", ".java", ".kt", ".kts", ".c", ".h",
+    ".cpp", ".cc", ".hpp", ".cs", ".swift", ".rb", ".php", ".lua", ".sh", ".bash", ".zsh", ".fish",
+    ".ps1", ".sql", ".html", ".htm", ".css", ".scss", ".less", ".xml", ".yaml", ".yml", ".toml",
+    ".vue", ".tex", ".diff", ".patch", ".dart", ".scala", ".r", ".pl",
+];
+
 impl Default for DocumentTypes {
     fn default() -> Self {
-        Self::new(DocumentType::typst(), ".typ")
+        let mut types = Self::new(DocumentType::typst(), ".typ");
+        types.register_file_type(
+            DocumentType::new("image"),
+            [".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"],
+        );
+        types.register_file_type(DocumentType::new("code"), CODE_EXTENSIONS.iter().copied());
+        types.register_file_type(DocumentType::new("pdf"), [".pdf"]);
+        types
     }
 }

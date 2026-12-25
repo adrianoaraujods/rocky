@@ -22,7 +22,21 @@ pub enum Error {
     /// Another note already has the note name `name`, and the workspace
     /// settings block duplicate note names.
     DuplicateName { name: String, existing: VaultPath },
+    /// The document type is not a note type this vault has on (a plugin that
+    /// is off, or a type that is no note type); the message is its id.
+    UnknownNoteType(String),
+    /// A rename or move is done, but `links` links that should follow it,
+    /// in `notes`, still have their old target.
+    LinksNotUpdated {
+        links: usize,
+        notes: Vec<VaultPath>,
+        /// The first note's error, when one could not be read or written.
+        cause: Option<String>,
+    },
 }
+
+/// The notes an error names before it only counts them.
+const NOTES_SHOWN: usize = 5;
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
@@ -42,6 +56,31 @@ impl fmt::Display for Error {
                 f,
                 "\"{name}\" is already the name of \"{existing}\"; this vault's settings require note names to be unique"
             ),
+            Self::UnknownNoteType(id) => write!(f, "\"{id}\" is not a note type this vault has on"),
+            Self::LinksNotUpdated {
+                links,
+                notes,
+                cause,
+            } => {
+                let these = if *links == 1 {
+                    "link still points"
+                } else {
+                    "links still point"
+                };
+                write!(f, "{links} {these} at the old name or place, in ")?;
+                for (at, note) in notes.iter().take(NOTES_SHOWN).enumerate() {
+                    let separator = if at == 0 { "" } else { ", " };
+                    write!(f, "{separator}\"{note}\"")?;
+                }
+                match notes.len().saturating_sub(NOTES_SHOWN) {
+                    0 => {}
+                    more => write!(f, " and {more} more")?,
+                }
+                match cause {
+                    Some(cause) => write!(f, ": {cause}"),
+                    None => Ok(()),
+                }
+            }
         }
     }
 }

@@ -1,8 +1,10 @@
 ---
-status: accepted
+status: superseded by ADR-0030
 ---
 
 # Links are Typst links with a `rocky:` scheme
+
+> **Superseded** by [ADR-0030](0030-note-links-without-a-scheme.md): links drop the `rocky:` scheme. The target grammar and the findings on wikilinks in Typst still hold.
 
 Links between vault files are real Typst links, `#link("rocky:<target>")[text]`, so they compile in plain Typst and survive PDF and HTML export. The target takes one of four forms:
 

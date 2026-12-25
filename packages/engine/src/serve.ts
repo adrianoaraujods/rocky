@@ -5,6 +5,7 @@
  */
 import type * as Wasm from "../wasm/rocky_engine.js"
 import type { Calls, Port, ProvidedFile, Request } from "./protocol.ts"
+import { isAtOrIn, noteFile, VAULT_ROOT } from "./paths.ts"
 import { type EngineTheme, themeColorOrder } from "./theme.ts"
 import type {
   CompileResult,
@@ -16,7 +17,7 @@ import type {
 /** The parts of the generated WASM bindings the engine uses. */
 export type EngineModule = Pick<
   typeof Wasm,
-  "TypstState" | "ThemeColors" | "Rgb"
+  "TypstState" | "ThemeColors" | "Rgb" | "takePanicGlobal"
 >
 
 /** What the worker loads before it can answer: the WASM module and fonts. */
@@ -30,6 +31,8 @@ class EngineHost {
   private readonly module: EngineModule
   private readonly state: Wasm.TypstState
   private readonly notes = new Map<string, { id: Wasm.FileId; width: number }>()
+  /** The vault files the host provided. */
+  private readonly provided = new Set<string>()
   /** Font families the host was already asked for, found or not. */
   private readonly askedFonts = new Set<string>()
 
@@ -90,6 +93,7 @@ class EngineHost {
         ...result.requests.map(toFileRequest),
         ...this.fontRequests(result.diagnostics),
       ],
+      files: result.files,
     }
   }
 
@@ -148,13 +152,31 @@ class EngineHost {
   }
 
   /**
-   * Forgets the cached source or file at each vault-root path, so the next
-   * compile asks the host for it again. `provide` inserted both kinds with
+   * Forgets the cached source or file at each vault-root path, or in the
+   * folder there (`/` for the whole vault), so the next compile asks the host
+   * for it again. `provide` inserted both kinds with
    * `createFileId`, so removal keys on the same id; `removeFile` drops
    * sources and binary files alike and bumps the source revisions.
+   *
+   * A note has the same id as its file, so this drops the engine's state for
+   * it too. Its entry goes with it, and the note's next call starts afresh.
    */
   invalidate(paths: string[]): void {
-    for (const path of paths)
+    const changed = new Set(paths)
+    const forgotten = new Set(paths)
+    forgotten.delete(VAULT_ROOT)
+    for (const path of this.provided)
+      if (isAtOrIn(path, changed)) {
+        forgotten.add(path)
+        this.provided.delete(path)
+      }
+    for (const note of this.notes.keys()) {
+      const file = noteFile(note)
+      if (!isAtOrIn(file, changed)) continue
+      forgotten.add(file)
+      this.notes.delete(note)
+    }
+    for (const path of forgotten)
       this.state.removeFile(this.state.createFileId(path))
   }
 
@@ -182,6 +204,7 @@ class EngineHost {
       if (!bytes) continue
       if (Array.isArray(bytes))
         throw new Error("Only font requests take several files")
+      if (request.kind !== "package") this.provided.add(request.path)
       switch (request.kind) {
         case "source":
           this.state.insertSource(
@@ -254,6 +277,19 @@ function toFileRequest(request: Wasm.TypstRequest): FileRequest {
 }
 
 /**
+ * Whether an error is a WASM trap (a Rust panic, or a stack overflow, which
+ * is a `RangeError` or Firefox's `InternalError`) rather than an error the
+ * engine returned. A trap does not unwind: `TypstState` stays borrowed, and
+ * every later call fails with "recursive use of an object".
+ */
+function isTrap(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    ["RuntimeError", "RangeError", "InternalError"].includes(error.name)
+  )
+}
+
+/**
  * Answers engine calls arriving on `port`. `load` runs once, on the first
  * call; calls are handled one at a time, in order.
  */
@@ -262,10 +298,14 @@ export function serveEngine(
   load: () => Promise<EngineAssets>,
 ): void {
   let host: Promise<EngineHost> | undefined
+  let takePanic: EngineModule["takePanicGlobal"] | undefined
   let queue: Promise<unknown> = Promise.resolve()
 
   const handle = async (request: Request): Promise<unknown> => {
-    host ??= load().then(({ module, fonts }) => new EngineHost(module, fonts))
+    host ??= load().then(({ module, fonts }) => {
+      takePanic = module.takePanicGlobal
+      return new EngineHost(module, fonts)
+    })
     const engine = await host
     switch (request.method) {
       case "compile":
@@ -295,10 +335,15 @@ export function serveEngine(
           value: await handle(request),
         })
       } catch (error) {
+        const crashed = isTrap(error)
+        const message = error instanceof Error ? error.message : String(error)
         port.postMessage({
           id: request.id,
           ok: false,
-          error: error instanceof Error ? error.message : String(error),
+          error: crashed
+            ? `the engine crashed (${takePanic?.() ?? message})`
+            : message,
+          crashed,
         })
       }
     })

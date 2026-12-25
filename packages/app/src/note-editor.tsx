@@ -4,9 +4,11 @@ import "./note-editor.css"
 import { EditorView } from "@codemirror/view"
 import type { Client, NoteProperties, Property } from "@rocky/client"
 import {
+  fileText,
   hostDiagnosticsEffect,
   type LinkDropHost,
   type LinkPickerController,
+  lineEndings,
   linkDrop,
   livePreview,
   pasteUrlLink,
@@ -30,8 +32,23 @@ import {
 } from "react"
 
 import { frameTheme } from "./frame-theme.ts"
+import type { OpenedPluginFile } from "./layout.ts"
+import { NoteScroller } from "./note-scroller.tsx"
 import { PropertiesPanel } from "./properties-panel.tsx"
+import {
+  holdScrollAnchor,
+  readScrollAnchor,
+  type ScrollAnchor,
+} from "./scroll-anchor.ts"
+import { messageOf, SaveFailure, TabLoading, TabNotice } from "./tab-state.tsx"
+import {
+  TabToolbar,
+  ToolbarLocation,
+  ToolbarSaveStatus,
+} from "./tab-toolbar.tsx"
+import { discardEdits, external, smallestChange } from "./text-change.ts"
 import type { Theme } from "./theme.ts"
+import type { Autosave, SaveState } from "./use-autosave.ts"
 import { ViewModeSwitch } from "./view-mode-switch.tsx"
 import type { ViewMode } from "./view-mode.ts"
 
@@ -54,6 +71,12 @@ export type NoteEditorProps = {
   theme: Theme
   /** Called with the whole text after every edit. */
   onChange?: (text: string) => void
+  /** The note's autosave, shown in the toolbar; none for the sample note. */
+  save?: SaveState & Pick<Autosave, "flush" | "fileText" | "opened">
+  /** Edits that did not save were dropped; the file holds `text`. */
+  onDiscard?: (text: string) => void
+  /** The file the note is in, named in the toolbar. */
+  file?: OpenedPluginFile
   /**
    * Reads and writes the note's properties header (ADR-0020). With it, the
    * note shows its display title and a properties panel in place of the
@@ -61,14 +84,14 @@ export type NoteEditorProps = {
    */
   properties?: PropertiesClient
   /**
-   * Resolves and follows the `rocky:` links in the note's frames (ADR-0021).
+   * Resolves and follows the vault links in the note's frames (ADR-0021).
    * `from` is the note's own path.
    */
   links?: RockyLinks
   /**
-   * The host's suggestions for text typed inside a `rocky:` string: note
-   * names while a name is typed, the note's headings once the target carries
-   * a `#` (issue #63).
+   * The host's suggestions for text typed inside a `link("…")` destination:
+   * note names while a name is typed, the note's headings once the target
+   * carries a `#` (issue #63).
    */
   completions?: RockyCompletionSource
   /**
@@ -111,6 +134,9 @@ export function NoteEditor({
   text,
   theme,
   onChange,
+  save,
+  onDiscard,
+  file,
   properties,
   links,
   completions,
@@ -123,6 +149,7 @@ export function NoteEditor({
   const note = useRef<HTMLElement>(null)
   const host = useRef<HTMLDivElement>(null)
   const previewHost = useRef<HTMLDivElement>(null)
+  const scroller = useRef<HTMLDivElement>(null)
   // Read at edit time, so a new callback never reopens the editor.
   const changed = useRef(onChange)
   useEffect(() => {
@@ -138,6 +165,7 @@ export function NoteEditor({
       linksRef.current?.resolve(target) ?? Promise.resolve("resolved"),
     follow: (target, chip, beside) =>
       linksRef.current?.follow(target, chip, beside),
+    openWeb: (url, system) => linksRef.current?.openWeb?.(url, system) ?? false,
     preview: (target) =>
       linksRef.current?.preview?.(target) ?? Promise.resolve(null),
   }))
@@ -170,7 +198,14 @@ export function NoteEditor({
   const [mode, setMode] = useState<ViewMode>("live")
   // The mode a newly opened editor starts in.
   const modeRef = useRef(mode)
-  const [error, setError] = useState<string>()
+  // Why the engine could not be configured, and why the last compile failed.
+  const [configError, setConfigError] = useState<string>()
+  const [renderError, setRenderError] = useState<string>()
+  const error = configError ?? renderError
+  const [showRenderError] = useState(
+    () => (cause: unknown) =>
+      setRenderError(cause === undefined ? undefined : messageOf(cause)),
+  )
   // The editor opens once the engine is configured, so its first compile is
   // already in the right theme and is the only one.
   const [configured, setConfigured] = useState(false)
@@ -201,33 +236,42 @@ export function NoteEditor({
       })
       .then(() => {
         if (!current) return
+        setConfigError(undefined)
         if (!view.current || !recompile) return setConfigured(true)
-        for (const editor of [view.current, preview.current])
-          editor?.dispatch({ effects: recompileEffect.of(null) })
+        view.current.dispatch({ effects: recompileEffect.of(null) })
       })
       .catch((cause: unknown) => {
-        if (current) setError(String(cause))
+        if (!current) return
+        setConfigError(messageOf(cause))
+        // The source still opens, so the text can be read and edited.
+        setConfigured(true)
       })
     return () => {
       current = false
     }
   }, [engine, theme, styleKey, noteClassKey])
 
-  // The editor owns the text once it opens; a new `text` opens a new editor
-  // (saving edits comes with vaults, M1). Its edits reach the side-by-side
-  // preview.
+  // The editor owns the text once it opens; whoever has it take another does so
+  // through its view. Its edits reach the side-by-side preview, and so does
+  // what has it compile again.
+  const opensWith = useRef(text)
+  useEffect(() => {
+    opensWith.current = text
+  }, [text])
   useEffect(() => {
     const parent = host.current
     if (!parent || !configured) return
+    const opening = opensWith.current
     const editor = new EditorView({
       parent,
-      doc: text,
+      doc: opening,
       extensions: [
+        lineEndings(opening),
         livePreview({
           engine,
           path,
           mode: editorMode[modeRef.current],
-          onError: (cause) => setError(String(cause)),
+          onError: showRenderError,
         }),
         rockyLinks(linkHost),
         rockyCompletions(rockySource),
@@ -237,22 +281,24 @@ export function NoteEditor({
         EditorView.contentAttributes.of({ "aria-label": `${title} source` }),
         EditorView.updateListener.of((update) => {
           if (!update.docChanged) return
-          const edited = update.state.doc.toString()
-          changed.current?.(edited)
-          readProperties.current(edited)
+          if (!update.transactions.some((tr) => tr.annotation(external)))
+            changed.current?.(fileText(update.state))
+          readProperties.current(update.state.doc.toString())
         }),
       ],
       dispatchTransactions(transactions, target) {
         target.update(transactions)
-        for (const transaction of transactions)
-          if (transaction.docChanged)
-            preview.current?.dispatch({ changes: transaction.changes })
+        for (const { changes, docChanged, effects } of transactions) {
+          const recompiles = effects.filter((e) => e.is(recompileEffect))
+          if (docChanged || recompiles.length > 0)
+            preview.current?.dispatch({ changes, effects: recompiles })
+        }
       },
     })
     view.current = editor
     linkPicker?.setDoubleBracket(editor, bracketed.current)
     reported.current?.(editor, path)
-    readProperties.current(text)
+    readProperties.current(editor.state.doc.toString())
     return () => {
       view.current = null
       reported.current?.(null, path)
@@ -262,19 +308,34 @@ export function NoteEditor({
     configured,
     engine,
     path,
-    text,
     title,
     linkHost,
     rockySource,
     linkPicker,
     linkDropHost,
+    showRenderError,
   ])
 
+  // The text at the top of the tab, read before the mode changes how the
+  // note is laid out, and kept there while the new mode settles.
+  const anchor = useRef<ScrollAnchor | undefined>(undefined)
+  const changeMode = (next: ViewMode) => {
+    if (next === mode) return
+    anchor.current =
+      view.current && scroller.current
+        ? readScrollAnchor(view.current, scroller.current)
+        : undefined
+    setMode(next)
+  }
   useEffect(() => {
     modeRef.current = mode
-    view.current?.dispatch({
-      effects: previewModeEffect.of(editorMode[mode]),
-    })
+    const editor = view.current
+    if (!editor) return
+    editor.dispatch({ effects: previewModeEffect.of(editorMode[mode]) })
+    const kept = anchor.current
+    anchor.current = undefined
+    if (kept && scroller.current)
+      return holdScrollAnchor(editor, scroller.current, kept)
   }, [mode])
 
   // Side-by-side mode adds a read-only preview of the editor's text.
@@ -290,7 +351,7 @@ export function NoteEditor({
           engine,
           path,
           mode: "read",
-          onError: (cause) => setError(String(cause)),
+          onError: showRenderError,
         }),
         rockyLinks(linkHost),
         EditorView.contentAttributes.of({ "aria-label": `${title} preview` }),
@@ -301,7 +362,7 @@ export function NoteEditor({
       preview.current = null
       mirror.destroy()
     }
-  }, [mode, configured, engine, path, title, linkHost])
+  }, [mode, configured, engine, path, title, linkHost, showRenderError])
 
   const sideBySide = mode === "side-by-side"
 
@@ -311,43 +372,54 @@ export function NoteEditor({
       aria-label={displayTitle}
       data-note-editor=""
       data-view-mode={mode}
-      className={cn(
-        "mx-auto flex w-full flex-col gap-4 px-6 py-4",
-        sideBySide ? "max-w-6xl" : "max-w-3xl",
-        noteClasses,
-      )}
+      className={cn("flex size-full min-h-0 flex-col", noteClasses)}
     >
-      <div className="flex items-center justify-between gap-4">
-        {properties ? (
-          <h1 className="font-heading min-w-0 truncate text-2xl font-semibold">
-            {displayTitle}
-          </h1>
-        ) : (
-          <span />
-        )}
-        <ViewModeSwitch mode={mode} onChange={setMode} />
-      </div>
-      {header.read && (
-        <PropertiesPanel
-          read={header.read}
-          readOnly={mode === "read"}
-          writeError={header.writeError}
-          onChange={header.write}
+      <TabToolbar>
+        {file ? <ToolbarLocation file={file} /> : <span className="flex-1" />}
+        {save && <ToolbarSaveStatus save={save} />}
+        <ViewModeSwitch mode={mode} onChange={changeMode} />
+      </TabToolbar>
+      {save && (
+        <SaveFailure
+          save={save}
+          onRetry={() => void save.flush()}
+          onDiscard={() => {
+            const kept = discardEdits(view.current, save)
+            if (kept !== undefined) onDiscard?.(kept)
+          }}
         />
       )}
       {error && (
-        <p role="alert" className="text-destructive text-sm">
-          The note could not be rendered: {error}
-        </p>
+        <TabNotice>
+          The note could not be rendered: {error}. Its text is safe; switch to
+          Source to edit it.
+        </TabNotice>
       )}
-      <div className={cn("grid gap-6", sideBySide && "md:grid-cols-2")}>
-        <div ref={host} className="min-w-0" />
-        <div
-          ref={previewHost}
-          hidden={!sideBySide}
-          className="min-w-0 md:border-l md:pl-6"
-        />
-      </div>
+      <NoteScroller view={view} scrollerRef={scroller} wide={sideBySide}>
+        {properties && (
+          <h1 className="font-heading truncate text-3xl font-bold tracking-tight">
+            {displayTitle}
+          </h1>
+        )}
+        {header.read && (
+          <PropertiesPanel
+            read={header.read}
+            readOnly={mode === "read"}
+            writeError={header.writeError}
+            onChange={header.write}
+          />
+        )}
+        {/* Side by side while both fit; a narrow panel stacks them. */}
+        <div className="relative flex flex-wrap gap-6">
+          <div ref={host} className="min-w-0 flex-1 basis-72" />
+          <div
+            ref={previewHost}
+            hidden={!sideBySide}
+            className="min-w-0 flex-1 basis-72"
+          />
+        </div>
+        {!configured && <TabLoading label="Opening note…" />}
+      </NoteScroller>
     </article>
   )
 }
@@ -477,25 +549,4 @@ function useProperties(
   )
 
   return { read, writeError, refresh, write }
-}
-
-/** The one change that turns `before` into `after`. */
-function smallestChange(
-  before: string,
-  after: string,
-): { from: number; to: number; insert: string } {
-  let start = 0
-  const shorter = Math.min(before.length, after.length)
-  while (start < shorter && before[start] === after[start]) start++
-  let end = 0
-  while (
-    end < shorter - start &&
-    before[before.length - 1 - end] === after[after.length - 1 - end]
-  )
-    end++
-  return {
-    from: start,
-    to: before.length - end,
-    insert: after.slice(start, after.length - end),
-  }
 }

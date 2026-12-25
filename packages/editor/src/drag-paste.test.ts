@@ -77,8 +77,8 @@ describe("dropping a tree item into the editor", () => {
     expect(host.requests).toHaveLength(1)
     expect(host.requests[0]?.path).toBe("Work/Ideas.typ")
 
-    host.requests[0]?.insert('#link("rocky:Ideas")[Ideas]')
-    expect(view.state.doc.toString()).toBe('#link("rocky:Ideas")[Ideas]')
+    host.requests[0]?.insert('#link("Ideas")[Ideas]')
+    expect(view.state.doc.toString()).toBe('#link("Ideas")[Ideas]')
   })
 
   it("carries the selected text, so the host can use it as the link text", () => {

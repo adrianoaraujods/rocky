@@ -4,17 +4,17 @@ import { expect, test } from "./fixtures.ts"
 // The first compile loads the engine's WASM and fonts in a worker.
 test.setTimeout(120_000)
 
-test("rocky: links open their target, with back and forward, and flag ambiguous and missing ones", async ({
+test("scheme-less links open their target, with back and forward, and flag ambiguous and missing ones", async ({
   page,
 }) => {
   await page.goto("/")
   await seedBrowserVault(page, {
     "Home.typ": [
-      '#link("rocky:Ideas")[to ideas]',
+      '#link("Ideas")[to ideas]',
       "",
-      '#link("rocky:Dup")[to dup]',
+      '#link("Dup")[to dup]',
       "",
-      '#link("rocky:Nowhere")[to nowhere]',
+      '#link("Nowhere")[to nowhere]',
       "",
     ].join("\n"),
     "Ideas.typ": "= Ideas\n\nSome ideas.\n",
@@ -42,14 +42,14 @@ test("rocky: links open their target, with back and forward, and flag ambiguous 
   ).toBeVisible({ timeout: 60_000 })
 
   // Back to Home, then through a resolved chip, then back and forward.
-  await page.getByRole("button", { name: "Back" }).click()
+  await page.getByRole("button", { name: "Back", exact: true }).click()
   await expect(home).toBeVisible()
   await chip("Ideas").click()
   const ideas = page.getByRole("article", { name: "Ideas", exact: true })
   await expect(ideas).toBeVisible({ timeout: 60_000 })
-  await page.getByRole("button", { name: "Back" }).click()
+  await page.getByRole("button", { name: "Back", exact: true }).click()
   await expect(home).toBeVisible()
-  await page.getByRole("button", { name: "Forward" }).click()
+  await page.getByRole("button", { name: "Forward", exact: true }).click()
   await expect(ideas).toBeVisible()
 })
 
@@ -58,7 +58,7 @@ test("a heading link opens its note and scrolls to the heading", async ({
 }) => {
   await page.goto("/")
   await seedBrowserVault(page, {
-    "Home.typ": '#link("rocky:Long#target")[to target]\n',
+    "Home.typ": '#link("Long#target")[to target]\n',
     "Long.typ": [
       "= Top",
       "",

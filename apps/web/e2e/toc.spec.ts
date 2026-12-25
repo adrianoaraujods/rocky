@@ -48,4 +48,19 @@ test("the contents tool lists the focused note's headings and jumps to them", as
   await expect(
     page.locator(".cm-line", { hasText: "Target" }).last(),
   ).toBeInViewport()
+
+  // The heading the caret is under is marked, and follows the caret.
+  await expect(tool.getByRole("button", { name: "Target" })).toHaveAttribute(
+    "aria-current",
+    "location",
+  )
+  await page.keyboard.press("Control+Home")
+  await expect(tool.getByRole("button", { name: "Top" })).toHaveAttribute(
+    "aria-current",
+    "location",
+  )
+
+  // A heading typed in the note joins the list once it is saved.
+  await page.keyboard.type("= Before\n\n")
+  await expect(tool.getByRole("button", { name: "Before" })).toBeVisible()
 })

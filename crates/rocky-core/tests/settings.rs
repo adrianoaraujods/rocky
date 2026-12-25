@@ -18,6 +18,18 @@ fn storage(files: &[(&str, &str)]) -> MemoryStorage {
 }
 
 async_test! {
+    async fn a_vault_has_saved_settings_only_once_settings_json_exists() {
+        let storage = MemoryStorage::new();
+        let mut vault = Vault::open(storage.clone()).await.unwrap();
+        assert!(!vault.has_settings());
+
+        vault.write_settings(Settings::default()).await.unwrap();
+        assert!(vault.has_settings());
+
+        let reopened = Vault::open(storage).await.unwrap();
+        assert!(reopened.has_settings());
+    }
+
     async fn settings_are_read_from_the_vault() {
         let settings = r#"{ "ignore": ["build"], "noteNameCollisions": "block" }"#;
         let vault = Vault::open(storage(&[(".rocky/settings.json", settings)]))
@@ -34,6 +46,16 @@ async_test! {
         assert_eq!(vault.settings(), &Settings::default());
         assert!(vault.settings().ignore.is_empty());
         assert_eq!(vault.settings().note_name_collisions, NameCollisions::Warn);
+        assert_eq!(vault.settings().enabled_plugins, ["image", "code", "pdf"]);
+    }
+
+    async fn enabled_plugins_are_read_per_vault() {
+        let settings = r#"{ "enabledPlugins": [] }"#;
+        let vault = Vault::open(storage(&[(".rocky/settings.json", settings)]))
+            .await
+            .unwrap();
+
+        assert!(vault.settings().enabled_plugins.is_empty());
     }
 
     async fn a_setting_with_an_invalid_value_keeps_its_default() {
@@ -78,6 +100,10 @@ async_test! {
                 "linkTarget": "shortest",
                 "doubleBracket": false,
                 "snippets": [],
+                "enabledPlugins": ["image", "code", "pdf"],
+                "allowThirdPartyPlugins": false,
+                "defaultNoteType": "typst",
+                "markdown.links": "wikilink",
                 "futureSetting": { "on": true },
             })
         );

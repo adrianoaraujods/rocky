@@ -56,14 +56,20 @@ function fakeClient(
     },
     // The picker never creates, renames, or reads properties or settings.
     createNote: unused,
+    createFile: unused,
+    writeFileBytes: unused,
     createFolder: unused,
     rename: unused,
     moveTo: unused,
     createChildNote: unused,
+    hasSettings: unused,
     readSettings: unused,
     writeSettings: unused,
     listSnippets: unused,
+    readLayout: unused,
+    writeLayout: unused,
     readProperties: unused,
+    listNotes: unused,
     writeProperties: unused,
     trash: unused,
     removeClone: unused,
@@ -73,10 +79,17 @@ function fakeClient(
     linkTarget: unused,
     noteHeadings: unused,
     search: unused,
+    pendingText: async () => [],
+    contentHash: async () => "hash",
+    setText: async () => undefined,
+    clearText: async () => undefined,
     backlinks: unused,
     usedBy: unused,
     dependents: unused,
     readFile: unused,
+    writeFile: unused,
+    listPlugins: async () => [],
+    readPluginFile: unused,
     renameRewrites: unused,
     moveRewrites: unused,
     applyLinkRewrites: unused,
@@ -113,6 +126,27 @@ describe("Opening a vault", () => {
 
     expect(await screen.findByRole("button", { name: "Ideas" })).toBeTruthy()
     expect(client.opened).toEqual([{ kind: "browser", name: "My vault" }])
+  })
+
+  it("says what a vault is only to someone with no recent vaults", async () => {
+    const first = render(
+      <App client={fakeClient({})} pickVault={picks("/x")} />,
+    )
+    expect(
+      await screen.findByRole("heading", { name: "Open a vault to start" }),
+    ).toBeTruthy()
+    first.unmount()
+
+    render(
+      <App
+        client={fakeClient({}, [{ kind: "folder", path: "/home/me/Notes" }])}
+        pickVault={picks("/x")}
+      />,
+    )
+    expect(await screen.findByText("Recent vaults")).toBeTruthy()
+    expect(
+      screen.queryByRole("heading", { name: "Open a vault to start" }),
+    ).toBeNull()
   })
 
   it("does nothing when the user cancels the picker", async () => {

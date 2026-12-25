@@ -19,6 +19,7 @@ fn heading_at(text: &str, label: Option<&str>, offset: usize) -> Heading {
         text: text.to_owned(),
         offset,
         label: label.map(str::to_owned),
+        written: None,
     }
 }
 
@@ -60,9 +61,11 @@ fn targets(text: &str) -> Vec<(String, String)> {
 }
 
 async_test! {
-    async fn rocky_links_are_extracted_with_where_their_target_is() {
-        let text = "= Ideas\n\nSee #link(\"rocky:Plans\")[the plans] and \
-            #link(\"rocky:Work/Ideas#intro\")[intro].\n";
+    // Issue #88 (ADR-0030): links are scheme-less — `#link("Ideas")` is a
+    // vault link, and a destination with a URL scheme is external.
+    async fn schemeless_links_are_extracted_with_where_their_target_is() {
+        let text = "= Ideas\n\nSee #link(\"Plans\")[the plans] and \
+            #link(\"Work/Ideas#intro\")[intro].\n";
 
         assert_eq!(
             targets(text),
@@ -73,20 +76,22 @@ async_test! {
         );
     }
 
-    async fn only_rocky_links_are_extracted() {
+    async fn only_links_without_a_url_scheme_are_vault_links() {
         let text = "#link(\"https://typst.app\")[Typst] \
+            #link(\"mailto:team@rocky.app\")[mail] \
+            #link(\"rocky:Ideas\")[the retired scheme] \
             #link(<intro>)[here] \
-            `#link(\"rocky:InRaw\")` \
-            // #link(\"rocky:InComment\")\n\
-            \"rocky:InText\"\n";
+            `#link(\"InRaw\")` \
+            // #link(\"InComment\")\n\
+            \"InText\"\n";
 
         assert_eq!(targets(text), Vec::<(String, String)>::new());
     }
 
     async fn links_are_found_inside_code_content_and_named_arguments() {
-        let text = "#let go = link(\"rocky:Code\")\n\
-            #emph[#link(\"rocky:Content\")[x]]\n\
-            #link(dest: \"rocky:Named\", [y])\n";
+        let text = "#let go = link(\"Code\")\n\
+            #emph[#link(\"Content\")[x]]\n\
+            #link(dest: \"Named\", [y])\n";
 
         assert_eq!(
             targets(text)
@@ -98,7 +103,7 @@ async_test! {
     }
 
     async fn an_escaped_target_is_unescaped_and_its_range_is_the_source() {
-        let text = "#link(\"rocky:Say \\\"hi\\\"\")[x]\n";
+        let text = "#link(\"Say \\\"hi\\\"\")[x]\n";
 
         assert_eq!(
             targets(text),
@@ -108,7 +113,7 @@ async_test! {
 
     async fn a_vault_lists_the_links_in_a_note() {
         let vault = vault(&[
-            ("Ideas.typ", "#link(\"rocky:Plans\")[plans]\n"),
+            ("Ideas.typ", "#link(\"Plans\")[plans]\n"),
             ("Plans.typ", "= Plans\n"),
         ])
         .await;
@@ -122,14 +127,22 @@ async_test! {
     }
 
     async fn a_bare_note_name_resolves_to_the_note_wherever_it_is() {
+        // Issue #88 (ADR-0030): a bare name reaches a note however deep it
+        // is nested, as in Obsidian.
         let vault = vault(&[
             ("Ideas.typ", ""),
             ("Work/Plans/Plans.typ", ""),
+            ("A/B/C/D/Deep/Deep.typ", ""),
         ])
         .await;
 
         assert_eq!(resolve(&vault, "Ideas.typ", "Plans"), resolved("Work/Plans/Plans.typ"));
         assert_eq!(resolve(&vault, "Work/Plans/Plans.typ", "Ideas"), resolved("Ideas.typ"));
+        assert_eq!(resolve(&vault, "Ideas.typ", "Deep"), resolved("A/B/C/D/Deep/Deep.typ"));
+        assert_eq!(
+            resolve(&vault, "A/B/C/D/Deep/Deep.typ", "Ideas"),
+            resolved("Ideas.typ")
+        );
     }
 
     async fn a_bare_name_also_matches_aliases() {
@@ -162,8 +175,38 @@ async_test! {
 
         assert_eq!(
             resolve(&vault, "Plans.typ", "Ideas"),
-            ambiguous(&["Brainstorm.typ", "Home/Ideas.typ", "Work/Ideas.typ"])
+            ambiguous(&["Home/Ideas.typ", "Work/Ideas.typ"])
         );
+    }
+
+    async fn a_notes_own_name_wins_over_another_notes_alias() {
+        let vault = vault(&[
+            ("Places/Rome.typ", ""),
+            ("Italy.typ", "/*---\naliases: [Rome, Boot]\n---*/\n"),
+            ("Shoes.typ", "/*---\naliases: [Boot]\n---*/\n"),
+        ])
+        .await;
+
+        assert_eq!(resolve(&vault, "Italy.typ", "Rome"), resolved("Places/Rome.typ"));
+        // Two notes with one alias, and no note with the name.
+        assert_eq!(resolve(&vault, "Rome.typ", "Boot"), ambiguous(&["Italy.typ", "Shoes.typ"]));
+    }
+
+    async fn case_only_matters_to_tell_names_apart() {
+        let vault = vault(&[
+            ("Places/Rome.typ", "/*---\naliases: [Eternal City]\n---*/\n"),
+            ("A/Élan.typ", ""),
+            ("B/élan.typ", ""),
+            ("Home.typ", "/*---\naliases: [rome]\n---*/\n"),
+        ])
+        .await;
+
+        for target in ["rome", "ROME.TYP", "places/rome", "/places/rome.typ", "./places/Rome", "eternal city"] {
+            assert_eq!(resolve(&vault, "Home.typ", target), resolved("Places/Rome.typ"), "{target:?}");
+        }
+        assert_eq!(resolve(&vault, "Home.typ", "Élan"), resolved("A/Élan.typ"));
+        assert_eq!(resolve(&vault, "Home.typ", "élan"), resolved("B/élan.typ"));
+        assert_eq!(resolve(&vault, "Home.typ", "ÉLAN"), ambiguous(&["A/Élan.typ", "B/élan.typ"]));
     }
 
     async fn the_shortest_unique_path_tells_notes_with_one_name_apart() {
@@ -366,26 +409,53 @@ async_test! {
         // A file is linked by its own name.
         assert_eq!(
             vault.link_target(&path("Home.typ"), &path("docs/report.pdf")),
-            "docs/report.pdf"
+            "report.pdf"
+        );
+        // So is a note in a folder.
+        assert_eq!(
+            vault.link_target(&path("Home.typ"), &path("Work/Plans.typ")),
+            "Plans"
         );
     }
 
-    async fn an_alias_can_make_a_bare_name_ambiguous() {
+    async fn a_new_link_to_a_nested_note_is_its_name_in_every_syntax() {
+        let files = [
+            ("Home.md", ""),
+            ("Home.typ", ""),
+            ("Work/Deep/Plan.md", ""),
+            ("Work/Deep/Paper.typ", ""),
+            ("Work/a:b.md", ""),
+        ];
+        for (style, plan, paper) in [("wikilink", "Plan", "Paper.typ"), ("markdown", "Plan.md", "Paper.typ")] {
+            let settings = format!(r#"{{ "enabledPlugins": ["markdown"], "markdown.links": "{style}" }}"#);
+            let settings = [(".rocky/settings.json", settings.as_str())];
+            let vault = Vault::open(storage(&[&files[..], &settings].concat())).await.unwrap();
+            let target = |from: &str, to: &str| vault.link_target(&path(from), &path(to));
+            assert_eq!(target("Home.md", "Work/Deep/Plan.md"), plan);
+            assert_eq!(target("Home.md", "Work/Deep/Paper.typ"), paper);
+            assert_eq!(target("Home.typ", "Work/Deep/Plan.md"), "Plan");
+            assert_eq!(target("Home.typ", "Work/Deep/Paper.typ"), "Paper");
+            // `a:b` alone reads as a link out of the vault.
+            assert_eq!(target("Home.typ", "Work/a:b.md"), "Work/a:b");
+        }
+    }
+
+    async fn a_new_link_is_never_ambiguous() {
         let vault = vault(&[
             ("Hints.typ", "/*---\naliases: [Plans]\n---*/\n"),
             ("Work/Plans.typ", ""),
+            ("Ideas.typ", ""),
+            ("Work/Ideas.typ", ""),
         ])
         .await;
 
-        // "Plans" matches the note named Plans and the note aliased Plans.
-        assert_eq!(
-            vault.link_target(&path("Home.typ"), &path("Work/Plans.typ")),
-            "Work/Plans"
-        );
-        assert_eq!(
-            vault.link_target(&path("Home.typ"), &path("Hints.typ")),
-            "Hints"
-        );
+        let target = |to: &str| vault.link_target(&path("Home.typ"), &path(to));
+        assert_eq!(target("Work/Plans.typ"), "Plans");
+        assert_eq!(target("Hints.typ"), "Hints");
+        assert_eq!(target("Work/Ideas.typ"), "Work/Ideas");
+        // No end of the path is unique: it is named from the vault root.
+        assert_eq!(target("Ideas.typ"), "/Ideas.typ");
+        assert_eq!(resolve(&vault, "Work/Ideas.typ", "/Ideas.typ"), resolved("Ideas.typ"));
     }
 
     async fn link_targets_can_be_vault_root_or_relative() {
