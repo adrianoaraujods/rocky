@@ -12,7 +12,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { App } from "./index.ts"
 import { initialLayout, layout, type LayoutState } from "./layout.ts"
-import { TOOLS } from "./test-tools.ts"
+import { splitPanel, TOOLS } from "./test-tools.ts"
 import { serializeLayout } from "./layout-persist.ts"
 import type { OpenedNote } from "./vault-sidebar.tsx"
 
@@ -427,7 +427,7 @@ describe("restoring the layout per vault", () => {
     await openVault(user)
 
     await user.click(screen.getByRole("button", { name: "Ideas" }))
-    await user.click(screen.getByRole("button", { name: "Split panel" }))
+    await splitPanel(user)
     await user.click(screen.getByRole("button", { name: "Plan" }))
 
     await vi.waitFor(() => expect(vault.layoutWrites.length).toBeGreaterThan(0))

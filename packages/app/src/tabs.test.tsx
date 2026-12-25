@@ -25,6 +25,7 @@ import {
   pickUp,
   pointOf,
 } from "./test-drag.ts"
+import { splitPanel } from "./test-tools.ts"
 
 beforeAll(() => layOutWindow())
 
@@ -226,7 +227,7 @@ describe("tabs in the main zone", () => {
     await openVault(user)
 
     await user.click(screen.getByRole("button", { name: "Ideas" }))
-    await user.click(screen.getByRole("button", { name: "Split panel" }))
+    await splitPanel(user)
     await user.click(screen.getByRole("button", { name: "Plan" }))
     await user.click(screen.getByRole("button", { name: "Ideas" }))
 
@@ -245,7 +246,7 @@ describe("tabs in the main zone", () => {
     render(<App client={fakeClient()} pickVault={picks()} />)
     await openVault(user)
 
-    await user.click(screen.getByRole("button", { name: "Split panel" }))
+    await splitPanel(user)
     await user.click(screen.getByRole("button", { name: "Ideas" }))
 
     expect(panels()).toHaveLength(2)
@@ -257,7 +258,7 @@ describe("tabs in the main zone", () => {
     const user = userEvent.setup()
     render(<App client={fakeClient()} pickVault={picks()} />)
     await openVault(user)
-    await user.click(screen.getByRole("button", { name: "Split panel" }))
+    await splitPanel(user)
 
     expect(panels()[1].hasAttribute("data-focused")).toBe(true)
     expect(panels()[0].hasAttribute("data-focused")).toBe(false)
@@ -286,7 +287,7 @@ describe("tabs in the main zone", () => {
     await openVault(user)
 
     await user.click(screen.getByRole("button", { name: "Ideas" }))
-    await user.click(screen.getByRole("button", { name: "Split panel" }))
+    await splitPanel(user)
     await user.click(screen.getByRole("button", { name: "Plan" }))
     await user.click(screen.getByRole("button", { name: "Close Plan" }))
 
@@ -384,7 +385,7 @@ async function twoPanels(user: ReturnType<typeof userEvent.setup>) {
   await openVault(user)
   await user.click(screen.getByRole("button", { name: "Ideas" }))
   await user.click(screen.getByRole("button", { name: "Plan" }))
-  await user.click(screen.getByRole("button", { name: "Split panel" }))
+  await splitPanel(user)
   await user.click(screen.getByRole("button", { name: "Work" }))
 }
 
@@ -461,7 +462,7 @@ describe("dragging tabs between panels", () => {
     render(<App client={fakeClient()} pickVault={picks()} />)
     await openVault(user)
     await user.click(screen.getByRole("button", { name: "Ideas" }))
-    await user.click(screen.getByRole("button", { name: "Split panel" }))
+    await splitPanel(user)
     await user.click(screen.getByRole("button", { name: "Work" }))
 
     dragTab(tabIn(panels()[0], "Ideas"), { strip: panels()[1], index: 1 })
