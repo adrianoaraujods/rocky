@@ -269,7 +269,9 @@ describe("Markdown notes in the app (ADR-0031)", () => {
     await user.type(title, "X{Enter}")
 
     await waitFor(() => expect(propertyWrites.length).toBeGreaterThan(0))
-    expect(propertyWrites.every((write) => write.documentType === "markdown")).toBe(true)
+    expect(
+      propertyWrites.every((write) => write.documentType === "markdown"),
+    ).toBe(true)
     await waitFor(async () => expect(await editorText()).toContain("title: X"))
     await waitFor(() => expect(files["Ideas.md"]).toContain("title: X"), {
       timeout: 2000,

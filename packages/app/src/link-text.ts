@@ -47,11 +47,11 @@ export type NoteLinkRequest = {
 export function noteLinkText(request: NoteLinkRequest): string {
   const { from, target, fragment, selection, name } = request
   if (!isMarkdownPath(from)) {
-    const text = selection || name.replace(/\.(typ|md)$/, "")
+    const text = selection || name.replace(/\.(typ|md|excalidraw)$/, "")
     return `#link("${target}${fragment}")[${text}]`
   }
   if (request.syntax === "markdown") {
-    const text = selection || name.replace(/\.(typ|md)$/, "")
+    const text = selection || name.replace(/\.(typ|md|excalidraw)$/, "")
     return `[${text}](${encodeMarkdownDestination(`${target}${fragment}`)})`
   }
   return selection

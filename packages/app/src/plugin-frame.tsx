@@ -305,6 +305,12 @@ const SAVES_EVENT = "drawing.saves"
  */
 const LINK_EVENT = "link.open"
 
+/**
+ * A page with a menu announces that the user asked there for the properties of
+ * its file. Only a host that passes `onOpenProperties` hears of it.
+ */
+const PROPERTIES_EVENT = "properties.open"
+
 /** A link pressed in a frame, exactly as the page has it: nothing is checked. */
 export type FrameLink = {
   link: string
@@ -370,6 +376,8 @@ export type PluginFrameProps = {
   registerSaves?: (saves: FrameSaves | undefined) => void
   /** Opens a link the user pressed in the page, once it is found safe. */
   onOpenLink?: (link: FrameLink) => void
+  /** Shows the properties of the file, which the page's menu was asked for. */
+  onOpenProperties?: () => void
 }
 
 /**
@@ -390,6 +398,7 @@ export function PluginFrame({
   onVaultWrite,
   registerSaves,
   onOpenLink,
+  onOpenProperties,
 }: PluginFrameProps) {
   const frame = useRef<HTMLIFrameElement>(null)
   // Whether the page announced that it saves on request, and the requests
@@ -437,6 +446,7 @@ export function PluginFrame({
     onVaultWrite,
     registerSaves,
     onOpenLink,
+    onOpenProperties,
   })
   useEffect(() => {
     live.current = {
@@ -448,6 +458,7 @@ export function PluginFrame({
       onVaultWrite,
       registerSaves,
       onOpenLink,
+      onOpenProperties,
     }
   })
 
@@ -713,16 +724,25 @@ export function PluginFrame({
         else failed(error)
         return
       }
+      // A press in the frame gives the app no focus event of its own, so its
+      // panel does not know it is the one in use, where the link opens.
+      const pressed = () =>
+        frame.current?.dispatchEvent(
+          new FocusEvent("focusin", { bubbles: true }),
+        )
       if (announced?.event === LINK_EVENT) {
         const link = readFrameLink(announced, frame.current)
         const open = live.current.onOpenLink
         if (!link || !open) return
-        // A press in the frame gives the app no focus event of its own, so its
-        // panel does not know it is the one in use, where the link opens.
-        frame.current.dispatchEvent(
-          new FocusEvent("focusin", { bubbles: true }),
-        )
+        pressed()
         open(link)
+        return
+      }
+      if (announced?.event === PROPERTIES_EVENT) {
+        const open = live.current.onOpenProperties
+        if (!open) return
+        pressed()
+        open()
       }
     }
     window.addEventListener("message", onMessage)

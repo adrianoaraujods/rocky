@@ -11,6 +11,7 @@ import { type RefObject, useCallback, useEffect, useRef } from "react"
 
 import { noteNameOf } from "./layout.ts"
 import { NoteEditor } from "./note-editor.tsx"
+import { isDrawingPath } from "./paths.ts"
 import type { Theme } from "./theme.ts"
 import { mergeFileText, takeFileText } from "./text-change.ts"
 import type { ChangeOf } from "./text-merge.ts"
@@ -91,7 +92,10 @@ export function VaultNote({
     openWeb: (url, system) => onOpenWebLink?.(url, system) ?? false,
     preview: async (target) => {
       const r = await client.resolveLink(note.path, target)
-      return r.status === "resolved" ? client.readNote(r.path) : null
+      // A drawing's text is not Typst.
+      return r.status === "resolved" && !isDrawingPath(r.path)
+        ? client.readNote(r.path)
+        : null
     },
   }
   // Completions inside link destinations (issue #63): note names while a

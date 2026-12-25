@@ -282,7 +282,7 @@ test("a drag crosses a sandboxed frame without losing the divider", async ({
     [note("Alpha.typ")],
   )
   await sidebar(page)
-    .getByRole("button", { name: "Sketch.excalidraw", exact: true })
+    .getByRole("button", { name: "Sketch", exact: true })
     .click()
   const frame = page.locator("iframe")
   await expect(frame).toBeVisible()

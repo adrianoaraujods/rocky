@@ -13,12 +13,9 @@
         "id": "drawing",
         "name": "Drawing",
         "extensions": [".excalidraw"],
-        "note": false,
+        "note": true,
         "view": "frame",
-        "create": {
-          "icon": "shapes",
-          "text": "{\n  \"type\": \"excalidraw\",\n  \"version\": 2,\n  \"source\": \"rocky\",\n  \"elements\": [],\n  \"appState\": {},\n  \"files\": {}\n}\n"
-        }
+        "create": { "icon": "shapes" }
       }
     ],
     "tools": [],

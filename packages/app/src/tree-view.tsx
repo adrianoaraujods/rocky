@@ -19,6 +19,7 @@ import {
   FolderOpenIcon,
   FolderRootIcon,
   PencilIcon,
+  ShapesIcon,
   Trash2Icon,
   TriangleAlertIcon,
   UnlinkIcon,
@@ -41,6 +42,7 @@ import { flushSync } from "react-dom"
 import { isInternetShortcut } from "./internet-shortcut.ts"
 import { NewFileIcon, NewFileItems, placeOf } from "./new-file-menu.tsx"
 import type { NewFileType } from "./new-files.ts"
+import { isDrawingPath } from "./paths.ts"
 import {
   dropFolder,
   rowShowing,
@@ -584,7 +586,9 @@ function NodeIcon({ node, open }: { node: TreeNode; open?: boolean }) {
         : FolderIcon
       : node.kind === "file"
         ? FileIcon
-        : FileTextIcon
+        : isDrawingPath(node.path)
+          ? ShapesIcon
+          : FileTextIcon
   return <Icon className="text-muted-foreground size-4 shrink-0" aria-hidden />
 }
 

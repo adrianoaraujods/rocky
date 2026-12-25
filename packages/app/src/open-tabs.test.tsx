@@ -58,7 +58,7 @@ async function unused(): Promise<never> {
   throw new Error("not used by these tests")
 }
 
-const isNote = (path: string) => /\.(typ|md)$/.test(path)
+const isNote = (path: string) => /\.(typ|md|excalidraw)$/.test(path)
 const encode = (text: string) => new TextEncoder().encode(text)
 const LINK = /\[\[([^\]]+)\]\]|#link\("([^"]+)"\)/g
 
@@ -1181,7 +1181,7 @@ const DRAWING = "Work/Sketch.excalidraw"
 
 /** Opens the drawing and speaks for its page. */
 async function openDrawing(user: User) {
-  await openFromTree(user, "Sketch.excalidraw")
+  await openFromTree(user, "Sketch")
   return page()
 }
 
@@ -1792,7 +1792,7 @@ describe("a file opened from outside the vault", () => {
 
 /** Opens the drawing `name` and speaks for its page, which saves on request. */
 async function drawingPage(user: User, name: string, title?: RegExp) {
-  await openFromTree(user, name)
+  await openFromTree(user, name.replace(".excalidraw", ""))
   return savingPage(await page(title))
 }
 
@@ -1902,9 +1902,9 @@ describe("a plugin turned off", () => {
     const user = await start(
       memoryVault({ [SKETCH]: "one", "Behind.excalidraw": "two" }),
     )
-    await openFromTree(user, "Behind.excalidraw")
+    await openFromTree(user, "Behind")
     const behind = await screen.findByTitle(/Excalidraw/)
-    await openFromTree(user, SKETCH)
+    await openFromTree(user, "Sketch")
     await waitFor(() => expect(behind.isConnected).toBe(false))
     const { answer, frame } = await drawingPage(user, SKETCH)
 
@@ -2129,7 +2129,7 @@ describe("closing the window", () => {
     const vault = memoryVault({ [SKETCH]: "one", "Plan.md": "text\n" })
     const { host } = shellWindow()
     const user = await start(vault, undefined, host)
-    await openFromTree(user, SKETCH)
+    await openFromTree(user, "Sketch")
     await openFromTree(user, "Plan")
     dragTab(screen.getByRole("tab", { name: "Plan.md" }), {
       panel: screen.getByRole("region", { name: "Panel 1" }),

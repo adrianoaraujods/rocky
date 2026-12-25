@@ -34,6 +34,11 @@ export type PropertiesPanelProps = {
   readOnly: boolean
   /** Why the last edit could not be written, if it could not. */
   writeError?: string
+  /**
+   * Whether the note has a source view, where what cannot be edited here is.
+   * A drawing has none.
+   */
+  source?: boolean
   /** Called with every property, in order, after an edit. */
   onChange: (properties: Property[]) => void
 }
@@ -47,6 +52,7 @@ export function PropertiesPanel({
   read,
   readOnly,
   writeError,
+  source = true,
   onChange,
 }: PropertiesPanelProps) {
   const { properties, error } = read
@@ -96,8 +102,8 @@ export function PropertiesPanel({
     >
       {error && (
         <p role="alert" className="text-destructive px-2 pb-1 break-words">
-          The properties could not be read: {error.message}. Fix them in source
-          view.
+          The properties could not be read: {error.message}.
+          {source && " Fix them in source view."}
         </p>
       )}
       {saveError && !beside && !failedAdd && (
@@ -117,6 +123,7 @@ export function PropertiesPanel({
                 name={key}
                 value={value}
                 readOnly={locked}
+                source={source}
                 error={key === edited ? saveError : undefined}
                 onCommit={(next) => change(key, next)}
                 onRemove={(event) => remove(key, event)}
@@ -200,6 +207,7 @@ type PropertyFieldProps = {
   name: string
   value: PropertyValue
   readOnly: boolean
+  source: boolean
   /** Why this property's last edit could not be saved. */
   error?: string
   onCommit: (value: PropertyValue) => void
@@ -211,6 +219,7 @@ function PropertyField({
   name,
   value,
   readOnly,
+  source,
   error,
   onCommit,
   onRemove,
@@ -255,7 +264,7 @@ function PropertyField({
           aria-label={name}
           aria-invalid={error ? true : undefined}
           aria-describedby={error ? errorId : undefined}
-          title={nested ? "Edit this property in source view" : shown}
+          title={nested && source ? "Edit this property in source view" : shown}
           value={shown}
           readOnly={readOnly || nested}
           className={FIELD}
@@ -265,6 +274,8 @@ function PropertyField({
             if (event.nativeEvent.isComposing) return
             if (event.key === "Enter") commit(true)
             else if (event.key === "Escape") {
+              // What closes with Escape stays while there was something to undo.
+              if (shown !== saved) event.preventDefault()
               setDraft(undefined)
               setSent(undefined)
             }
@@ -330,6 +341,15 @@ function NewProperty({
     setValue("")
   }
 
+  const undo = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key !== "Escape" || event.nativeEvent.isComposing) return
+    if (!name && !value) return
+    event.preventDefault()
+    setName("")
+    setValue("")
+    setError(undefined)
+  }
+
   return (
     <form className={ROW} onSubmit={submit}>
       <div className="min-w-0">
@@ -341,6 +361,7 @@ function NewProperty({
           placeholder="Add property"
           value={name}
           className={FIELD}
+          onKeyDown={undo}
           onChange={(event) => {
             setName(event.currentTarget.value)
             setError(undefined)
@@ -354,6 +375,7 @@ function NewProperty({
           placeholder="Value"
           value={value}
           className={FIELD}
+          onKeyDown={undo}
           onChange={(event) => setValue(event.currentTarget.value)}
         />
         <Button

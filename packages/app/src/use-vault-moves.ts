@@ -118,8 +118,9 @@ export function useVaultMoves({
     movingRef.current = move
     // What shows the files looks at them again once the tabs have followed.
     writes.hold()
-    const { editors, frames } = affectedBy(path)
-    const tabs = [...editors, ...frames.map(([, frame]) => frame)]
+    const { editors, frames, drawings } = affectedBy(path)
+    const pages = [...frames, ...drawings].map(([, frame]) => frame)
+    const tabs = [...editors, ...pages]
     try {
       await Promise.all(tabs.map((tab) => tab.hold()))
       return await run()
@@ -191,6 +192,12 @@ export function useVaultMoves({
     moveOpenings(openings.current, now, texts)
     // What opens a tab anew reads its file: the edits go there before that.
     for (const tab of held) tab.release()
+    // A page cannot take a link in place: a drawing is opened anew with it.
+    for (const tab of tabs)
+      if ("readAgain" in tab && rewritten.has(tab.path()))
+        tab.readAgain().catch((cause: unknown) => {
+          setNotice(`${tab.path()} could not be read again: ${String(cause)}`)
+        })
     // At once: nothing may be typed or closed between the old tabs and the new.
     flushSync(() => {
       for (const { from, to } of renames) followRename(from, to)
