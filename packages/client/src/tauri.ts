@@ -90,6 +90,7 @@ export function createTauriClient(invoke: Invoke = tauriInvoke): Client {
     trashed: () => call("trashed"),
     restore: (path) => call("restore", { path }),
     resolveLink: (from, target) => call("resolve_link", { from, target }),
+    resolveParent: (from, target) => call("resolve_parent", { from, target }),
     linkTarget: (from, path) => call("link_target", { from, path }),
     noteHeadings: (path) => call("note_headings", { path }),
     listNotes: () => call("list_notes"),

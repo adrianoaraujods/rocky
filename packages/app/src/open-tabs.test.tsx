@@ -298,6 +298,7 @@ function memoryVault(files: Record<string, string>) {
       )
     },
     resolveLink: async () => ({ status: "missing", heading: null }),
+    resolveParent: unused,
     linkTarget: unused,
     noteHeadings: async () => [],
     search: unused,

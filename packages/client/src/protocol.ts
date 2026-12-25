@@ -8,6 +8,7 @@ import type {
   ClientErrorCode,
   Heading,
   LinkResolution,
+  ParentResolution,
   LinkRewrite,
   NoteProperties,
   NoteSummary,
@@ -76,6 +77,10 @@ export type Calls = {
   resolveLink: {
     args: [from: string, target: string]
     result: LinkResolution
+  }
+  resolveParent: {
+    args: [from: string, target: string]
+    result: ParentResolution
   }
   linkTarget: { args: [from: string, path: string]; result: string }
   noteHeadings: { args: [path: string]; result: Heading[] }

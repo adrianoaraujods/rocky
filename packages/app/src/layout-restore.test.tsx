@@ -141,6 +141,7 @@ function fakeClient(saved: string | null = null): [Client, FakeVault] {
     trash: unused,
     removeClone: unused,
     resolveLink: unused,
+    resolveParent: unused,
     linkTarget: unused,
     noteHeadings: unused,
     search: unused,

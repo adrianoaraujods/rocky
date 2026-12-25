@@ -46,6 +46,20 @@ impl<S> Vault<S> {
         })
     }
 
+    /// What `target`, an entry of `parents` in the note at `from`, leads to.
+    pub fn resolve_parent_link(&self, from: &VaultPath, target: &str) -> ParentResolution {
+        match self.resolve_parent(from, target) {
+            Some(path) if self.index.kind(&path) == Some(NodeKind::Note) => {
+                ParentResolution::Resolved { path }
+            }
+            Some(path) => ParentResolution::Folder { path },
+            None => match self.resolve_target(from, target) {
+                Resolution::Ambiguous(candidates) => ParentResolution::Ambiguous { candidates },
+                _ => ParentResolution::Missing,
+            },
+        }
+    }
+
     /// [`resolve_parent`](Self::resolve_parent) with `target` as it is.
     pub(super) fn find_parent(&self, from: &VaultPath, target: &str) -> Option<VaultPath> {
         if target.is_empty() {
@@ -322,13 +336,20 @@ impl<S> Vault<S> {
 
     /// [`link_target`](Self::link_target) for a link written in `syntax`.
     /// A Markdown link names the target's own extension (`Ideas.md`,
-    /// `Paper.typ`); a wikilink leaves out `.md` and keeps any other.
+    /// `Paper.typ`); a wikilink leaves out `.md` and keeps any other. In the
+    /// properties of a Typst note, it names a note as the note's `#link`s do.
     pub(super) fn link_target_as(
         &self,
         from: &VaultPath,
         path: &VaultPath,
         syntax: LinkSyntax,
     ) -> String {
+        let syntax = match syntax {
+            LinkSyntax::Property(_) if self.header_format(from) == HeaderFormat::Typst => {
+                LinkSyntax::Typst
+            }
+            _ => syntax,
+        };
         let target = match self.settings.link_target {
             // A page finds a file by its path alone.
             _ if syntax == LinkSyntax::Html => relative_target(from, path),

@@ -174,6 +174,13 @@ export interface Heading {
   label: string | null
 }
 
+/** What an entry of `parents` leads to (ADR-0025). */
+export type ParentResolution =
+  | { status: "resolved"; path: string }
+  | { status: "folder"; path: string }
+  | { status: "missing" }
+  | { status: "ambiguous"; candidates: string[] }
+
 /** What a link target points at (ADR-0021). */
 export type LinkResolution =
   | { status: "resolved"; path: string; heading: Heading | null }
@@ -789,6 +796,17 @@ impl Vault {
         let vault = self.inner.try_borrow().map_err(|_| busy())?;
         vault
             .resolve_link(&from, &target)
+            .serialize(&serde_wasm_bindgen::Serializer::json_compatible())
+            .map_err(JsValue::from)
+    }
+
+    /// What `target`, an entry of `parents` in the note at `from`, leads to.
+    #[wasm_bindgen(js_name = resolveParent, unchecked_return_type = "ParentResolution")]
+    pub fn resolve_parent(&self, from: String, target: String) -> Result<JsValue, JsValue> {
+        let from = VaultPath::new(&from).map_err(to_js)?;
+        let vault = self.inner.try_borrow().map_err(|_| busy())?;
+        vault
+            .resolve_parent_link(&from, &target)
             .serialize(&serde_wasm_bindgen::Serializer::json_compatible())
             .map_err(JsValue::from)
     }

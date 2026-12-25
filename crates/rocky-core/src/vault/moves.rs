@@ -567,6 +567,15 @@ impl<S> Vault<S> {
         let mut text = text.to_owned();
         for rewrite in rewrites {
             let link = note.targets().find(|link| link.range == rewrite.range)?;
+            // It would end, or open, the Typst comment around the properties.
+            if matches!(link.syntax, LinkSyntax::Property(_) | LinkSyntax::Parent(_))
+                && self.header_format(path) == HeaderFormat::Typst
+                && ["/*", "*/"]
+                    .iter()
+                    .any(|found| rewrite.new_target.contains(found))
+            {
+                return None;
+            }
             let new = match link.syntax {
                 LinkSyntax::Typst | LinkSyntax::TypstPath => escape_target(&rewrite.new_target),
                 LinkSyntax::Markdown => percent_encode(&rewrite.new_target),
@@ -579,11 +588,6 @@ impl<S> Vault<S> {
                 LinkSyntax::Property(quote) => quote.escape(&rewrite.new_target),
                 LinkSyntax::Parent(quote) => {
                     let target = &rewrite.new_target;
-                    // It would end, or open, the Typst comment around it.
-                    let breaks_comment = ["/*", "*/"].iter().any(|found| target.contains(found));
-                    if breaks_comment && !self.is_markdown(path) {
-                        return None;
-                    }
                     // No target tells a folder from a note beside it with its
                     // name.
                     self.resolve_parent(path, target)?;

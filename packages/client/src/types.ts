@@ -210,6 +210,12 @@ export interface Client {
   resolveLink(from: string, target: string): Promise<LinkResolution>
 
   /**
+   * What `target`, an entry of the `parents` property of the note at `from`,
+   * leads to (ADR-0025). Unlike a link, it can name a folder.
+   */
+  resolveParent(from: string, target: string): Promise<ParentResolution>
+
+  /**
    * The target a new link to `path`, written in the note at `from`, should
    * carry, in the workspace setting's style (`linkTarget`, ADR-0021): the
    * shortest target (the bare note name when it is unique, else the shortest
@@ -605,6 +611,16 @@ export type LinkResolution =
   | { status: "resolved"; path: string; heading: Heading | null }
   | { status: "missing"; heading: Heading | null }
   | { status: "ambiguous"; candidates: string[]; heading: Heading | null }
+
+/**
+ * What an entry of `parents` leads to: a note, which is the folder note when
+ * the entry names a folder with one, or a folder that has nothing to open.
+ */
+export type ParentResolution =
+  | { status: "resolved"; path: string }
+  | { status: "folder"; path: string }
+  | { status: "missing" }
+  | { status: "ambiguous"; candidates: string[] }
 
 /** A note and the names it can be found by. */
 export type NoteSummary = {

@@ -79,6 +79,7 @@ pub fn run() {
             vault::create_file,
             vault::create_folder,
             vault::resolve_link,
+            vault::resolve_parent,
             vault::link_target,
             vault::note_headings,
             vault::list_notes,

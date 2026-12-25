@@ -136,6 +136,7 @@ function fakeClient(start: Partial<WorkspaceSettings>) {
     trash: unused,
     removeClone: unused,
     resolveLink: unused,
+    resolveParent: unused,
     linkTarget: unused,
     noteHeadings: unused,
     search: unused,
