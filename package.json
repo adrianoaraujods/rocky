@@ -14,6 +14,7 @@
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
     "test:e2e": "turbo run test:e2e",
+    "e2e": "node tooling/e2e/run.mjs",
     "lint": "oxlint --deny-warnings --ignore-pattern '**/.lint-probe/**'",
     "format": "biome format --write .",
     "format:check": "biome format ."
