@@ -4,6 +4,7 @@
 use std::{
     io::{Cursor, Read},
     num::NonZeroUsize,
+    ops::Range,
     str::FromStr,
 };
 
@@ -22,8 +23,8 @@ use typst::{
 };
 use typst_ide::Tooltip;
 use typst_syntax::{
-    LinkedNode, RootedPath, Side, Source, Tag, VirtualRoot,
-    ast::{MathText, MathTextKind},
+    LinkedNode, RootedPath, Side, Source, SyntaxKind, Tag, VirtualRoot,
+    ast::{self, MathText, MathTextKind},
 };
 use wasm_bindgen::prelude::*;
 
@@ -93,6 +94,30 @@ pub(crate) fn highlight_class(node: &LinkedNode) -> Option<HighlightClass> {
             .is_some_and(char::is_alphabetic)
             .then_some(HighlightClass::MathVariable),
     }
+}
+
+/// Rocky: the range of the text a `link(…)` call shows: what its trailing
+/// content block holds, or the destination, without its quotes, when it is
+/// alone. `None` for any other node, and for a link that computes its text.
+pub(crate) fn link_text(node: &LinkedNode) -> Option<Range<usize>> {
+    let call = node.get().cast::<ast::FuncCall>()?;
+    if !matches!(call.callee(), ast::Expr::Ident(name) if name.as_str() == "link") {
+        return None;
+    }
+
+    let args = node
+        .children()
+        .find(|child| child.kind() == SyntaxKind::Args)?;
+    let mut values = args
+        .children()
+        .filter(|child| child.get().cast::<ast::Arg>().is_some());
+    let first = values.next()?;
+    let shown = values.next_back().unwrap_or(first);
+
+    let range = shown.range();
+    matches!(shown.kind(), SyntaxKind::ContentBlock | SyntaxKind::Str)
+        .then(|| range.start + 1..range.end.saturating_sub(1))
+        .filter(|text| text.start < text.end)
 }
 
 #[wasm_bindgen]
@@ -820,7 +845,16 @@ impl TypstState {
                 })
             });
 
-            if let Some(highlight) = highlight {
+            let link = link_text(&curr).and_then(|range| {
+                let start = raw_lines.byte_to_utf16(range.start)?;
+                let end = raw_lines.byte_to_utf16(range.end)?;
+                Some(TypstHighlight {
+                    tag: "typ-link".to_string(),
+                    range: start..end,
+                })
+            });
+
+            for highlight in [highlight, link].into_iter().flatten() {
                 let idx = highlights
                     .binary_search_by_key(&highlight.range.start, |highlight: &TypstHighlight| {
                         highlight.range.start

@@ -5,6 +5,15 @@
   font-size: 1rem;
 }
 
+/* What a heading or bold text holds, such as a link, is as heavy as its text,
+   which the highlighter (code-tab.css) draws in this weight. */
+.rocky-markdown-preview {
+  --obsidian-editor-heading-weight: 600;
+}
+.rocky-markdown-preview .cm-obsidian-strong {
+  font-weight: 600;
+}
+
 /* Blocks of several lines are one box around them (markdown-boxes.ts). They
    have no margins: the editor's lines around them keep their places. */
 .rocky-markdown-preview .callout {
@@ -206,32 +215,9 @@
   text-indent: 0;
 }
 
-.rocky-markdown-preview .rocky-link {
-  border: 1px solid var(--border);
-  border-radius: 0.35em;
-  background: var(--muted);
-  color: var(--foreground);
-  padding-inline: 0.3em;
-  cursor: pointer;
-  text-decoration: none;
-}
-
-/* A touch screen keeps :hover on the last thing tapped. */
-@media (hover: hover) and (pointer: fine) {
-  .rocky-markdown-preview .rocky-link:hover {
-    background: var(--accent);
-    text-decoration: underline;
-  }
-}
-
-.rocky-markdown-preview .rocky-link[data-link-state="missing"] {
-  color: var(--destructive);
-  border-style: dashed;
-}
-
-.rocky-markdown-preview .rocky-link[data-link-state="ambiguous"] {
-  color: var(--muted-foreground);
-  text-decoration: underline dotted;
+/* Highlights are too strong a colour for that of a link to be read on. */
+.rocky-markdown-preview mark .rocky-link {
+  color: color-mix(in oklab, var(--rocky-link) 40%, var(--foreground));
 }
 
 .rocky-markdown-preview .rocky-markdown-embed {
@@ -246,7 +232,6 @@
 .rocky-markdown-preview .rocky-link:has(img) {
   display: inline-block;
   max-width: 100%;
-  padding: 0;
 }
 
 .rocky-markdown-preview .rocky-markdown-embed img {
