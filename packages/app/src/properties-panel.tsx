@@ -1,16 +1,34 @@
+import "./link.css"
+
 import type { NoteProperties, Property, PropertyValue } from "@rocky/client"
+import { describeLinkState, type LinkChipState } from "@rocky/editor"
 import { Button } from "@rocky/ui/components/button"
 import { Input } from "@rocky/ui/components/input"
+import { cn } from "@rocky/ui/lib/utils"
 import { PlusIcon, XIcon } from "lucide-react"
 import {
   type FormEvent,
   type KeyboardEvent,
   type MouseEvent,
   type ReactNode,
+  type RefObject,
+  useEffect,
   useId,
+  useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react"
+import { flushSync } from "react-dom"
+
+import {
+  isScalar,
+  listItems,
+  type PropertyLink,
+  type PropertyLinks,
+  propertyPieces,
+  propertyText as show,
+} from "./property-links.ts"
 
 /** Reserved properties that hold a list of text (ADR-0020). */
 const LISTS: ReadonlySet<string> = new Set([
@@ -34,6 +52,8 @@ export type PropertiesPanelProps = {
   readOnly: boolean
   /** Why the last edit could not be written, if it could not. */
   writeError?: string
+  /** Shows, follows and makes the links in the properties. */
+  links?: PropertyLinks
   /** Called with every property, in order, after an edit. */
   onChange: (properties: Property[]) => void
 }
@@ -47,6 +67,7 @@ export function PropertiesPanel({
   read,
   readOnly,
   writeError,
+  links,
   onChange,
 }: PropertiesPanelProps) {
   const { properties, error } = read
@@ -118,6 +139,7 @@ export function PropertiesPanel({
                 value={value}
                 readOnly={locked}
                 error={key === edited ? saveError : undefined}
+                links={links}
                 onCommit={(next) => change(key, next)}
                 onRemove={(event) => remove(key, event)}
               />
@@ -129,9 +151,10 @@ export function PropertiesPanel({
         <NewProperty
           taken={properties.map((property) => property.key)}
           failed={failedAdd}
-          onAdd={(name, text) => {
+          links={links}
+          onAdd={(name, text, picked) => {
             setAdded({ name, value: text })
-            change(name, parse(name, text, undefined))
+            change(name, parse(name, text, undefined, picked))
           }}
         />
       )}
@@ -152,34 +175,36 @@ function FieldError({ id, children }: { id?: string; children: ReactNode }) {
   )
 }
 
-/** A property's value as one line of text. */
-function show(value: PropertyValue): string {
-  if (value === null) return ""
-  if (Array.isArray(value) && value.every(isScalar))
-    return value.map((item) => show(item)).join(", ")
-  if (typeof value === "object") return JSON.stringify(value)
-  return String(value)
+/** Whether the property `key`, which holds `value`, is shown as a list. */
+function isList(key: string, value: PropertyValue | undefined): boolean {
+  return LISTS.has(key) || Array.isArray(value)
 }
 
-function isScalar(value: PropertyValue): boolean {
-  return value === null || typeof value !== "object"
+/** The items of `value`, a list's, as they are shown. */
+function itemTexts(value: PropertyValue | undefined): string[] {
+  return Array.isArray(value) ? value.map((item) => show(item)) : []
 }
 
 /**
  * The value typed for `key`, given what it held before: lists split at
- * commas, and numbers and true/false keep their kind.
+ * commas, but for those inside an item it had or was `picked`, and numbers and
+ * true/false keep their kind.
  */
 function parse(
   key: string,
   text: string,
   before: PropertyValue | undefined,
+  picked: readonly string[],
 ): PropertyValue {
   const trimmed = text.trim()
-  if (LISTS.has(key) || Array.isArray(before))
-    return trimmed
-      .split(",")
-      .map((item) => item.trim())
-      .filter(Boolean)
+  if (isList(key, before)) {
+    const had = itemTexts(before)
+    return listItems(text, [...had, ...picked]).map(({ from, to }) => {
+      const item = text.slice(from, to)
+      const same = LISTS.has(key) ? -1 : had.indexOf(item)
+      return Array.isArray(before) ? (before[same] ?? item) : item
+    })
+  }
   if (trimmed === "" && (before === null || before === undefined)) return null
   const number = Number(trimmed)
   if (
@@ -196,12 +221,109 @@ function parse(
   return text
 }
 
+/**
+ * Opens the link picker when `[[` is typed in the field `input`, and has
+ * `insert` take the text with the link in place of the brackets. They stay when
+ * nothing is picked, to write the link by hand.
+ */
+function usePickedLinks(
+  links: PropertyLinks | undefined,
+  property: string,
+  input: RefObject<HTMLInputElement | null>,
+  insert: (text: string, link: string) => void,
+) {
+  // The field loses focus to the picker, which is not leaving it.
+  const picking = useRef(false)
+  const latest = useRef(insert)
+  useLayoutEffect(() => {
+    latest.current = insert
+  })
+  const typed = (event: FormEvent<HTMLInputElement>) => {
+    const { value, selectionStart: caret } = event.currentTarget
+    const { data } = event.nativeEvent as InputEvent
+    if (!links?.pick || caret === null || !data?.endsWith("[")) return
+    if (value.slice(0, caret).match(/\[+$/)?.[0].length !== 2) return
+    picking.current = true
+    links.pick(property, {
+      insert(link) {
+        const field = input.current
+        if (field?.value !== value) throw new Error("the property has changed")
+        const before = value.slice(0, caret - 2) + link
+        latest.current(before + value.slice(caret), link)
+        field.setSelectionRange(before.length, before.length)
+      },
+      closed() {
+        picking.current = false
+        input.current?.focus()
+      },
+    })
+  }
+  return { picking, typed }
+}
+
+/** A link in a property, which looks and works as those in the note. */
+function PropertyAnchor({
+  link,
+  links,
+}: {
+  link: PropertyLink
+  links: PropertyLinks
+}) {
+  const { kind, target, label } = link
+  const [state, setState] = useState<LinkChipState | "folder">()
+  useEffect(() => {
+    if (kind === "web") return
+    let latest = 0
+    const look = () => {
+      const request = ++latest
+      const mark = (next: LinkChipState | "folder") => {
+        if (request === latest) setState(next)
+      }
+      links.resolve({ kind, target, label }).then(mark, () => mark("missing"))
+    }
+    look()
+    const stop = links.watch(look)
+    return () => {
+      latest = -1
+      stop()
+    }
+  }, [links, kind, target, label])
+
+  // A folder without a note is a parent, with nothing to open.
+  if (state === "folder") return label
+  const web = kind === "web"
+  const broken = state !== undefined && state !== "resolved"
+  return (
+    <a
+      href={target}
+      {...(web && { target: "_blank", rel: "noopener noreferrer" })}
+      {...(broken && { "aria-description": describeLinkState(state) })}
+      // oxlint-disable-next-line shadcn/no-unknown-classes -- it is in link.css
+      className="rocky-link pointer-events-auto"
+      data-link-state={state}
+      draggable={false}
+      onAuxClick={(event) => !web && event.preventDefault()}
+      onClick={(event) => {
+        const beside = event.ctrlKey || event.metaKey
+        if (!web) {
+          event.preventDefault()
+          links.follow(link, event.currentTarget, beside)
+        } else if (links.openWeb(target, beside || event.shiftKey))
+          event.preventDefault()
+      }}
+    >
+      {label}
+    </a>
+  )
+}
+
 type PropertyFieldProps = {
   name: string
   value: PropertyValue
   readOnly: boolean
   /** Why this property's last edit could not be saved. */
   error?: string
+  links?: PropertyLinks
   onCommit: (value: PropertyValue) => void
   onRemove: (event: MouseEvent<HTMLElement>) => void
 }
@@ -212,6 +334,7 @@ function PropertyField({
   value,
   readOnly,
   error,
+  links,
   onCommit,
   onRemove,
 }: PropertyFieldProps) {
@@ -233,43 +356,112 @@ function PropertyField({
   // A failed save keeps the text that could not be saved, to try again.
   const shown = draft ?? (error ? sent : undefined) ?? saved
 
+  const input = useRef<HTMLInputElement>(null)
+  const [focused, setFocused] = useState(false)
+  // What the picker put here, whose commas do not part items.
+  const [picked, setPicked] = useState<readonly string[]>([])
+
+  const pieces = useMemo(() => {
+    if (!links || nested) return []
+    const items = isList(name, value)
+      ? listItems(shown, [...itemTexts(value), ...picked])
+      : undefined
+    return propertyPieces(name, shown, items)
+  }, [links, nested, name, value, shown, picked])
+  const linked = pieces.some((piece) => typeof piece !== "string")
+  const editing = focused && !readOnly
+
   const commit = (retry: boolean) => {
     if (readOnly || nested) return
     if (draft === undefined && !(retry && error)) return
     if (!retry && draft === sent && error) return
-    const next = parse(name, shown, value)
+    save(shown, picked)
+  }
+  const save = (text: string, whole: readonly string[]) => {
+    const next = parse(name, text, value, whole)
     // The same value, written another way ("a,b" for "a, b").
     if (show(next) === saved && !error) {
       setDraft(undefined)
       return
     }
-    setDraft(shown)
-    setSent(shown)
+    setDraft(text)
+    setSent(text)
     onCommit(next)
   }
+  const { picking, typed } = usePickedLinks(
+    links,
+    name,
+    input,
+    (text, link) => {
+      if (readOnly) throw new Error("the properties cannot be changed now")
+      const all = [...picked, link]
+      flushSync(() => {
+        setPicked(all)
+        save(text, all)
+      })
+    },
+  )
 
   return (
     <dd className="min-w-0 @xs:col-span-3">
       <div className="flex items-center gap-1">
-        <Input
-          aria-label={name}
-          aria-invalid={error ? true : undefined}
-          aria-describedby={error ? errorId : undefined}
-          title={nested ? "Edit this property in source view" : shown}
-          value={shown}
-          readOnly={readOnly || nested}
-          className={FIELD}
-          onChange={(event) => setDraft(event.currentTarget.value)}
-          onBlur={() => commit(false)}
-          onKeyDown={(event: KeyboardEvent<HTMLInputElement>) => {
-            if (event.nativeEvent.isComposing) return
-            if (event.key === "Enter") commit(true)
-            else if (event.key === "Escape") {
-              setDraft(undefined)
-              setSent(undefined)
-            }
-          }}
-        />
+        <div className="relative min-w-0 flex-1">
+          {/* The links lie over the field, which takes the clicks beside them.
+              They come first, so that the keyboard reaches both, and keep
+              their room while it is edited, so that nothing moves. */}
+          {links && linked && (
+            <div
+              data-property-links=""
+              className={cn(
+                "pointer-events-none relative z-10 min-h-8 border border-transparent px-2 py-1.25 break-words whitespace-pre-wrap",
+                editing && "opacity-0 *:pointer-events-none",
+              )}
+            >
+              {pieces.map((piece, index) =>
+                typeof piece === "string" ? (
+                  piece
+                ) : (
+                  <PropertyAnchor
+                    key={`${index} ${piece.target}`}
+                    link={piece}
+                    links={links}
+                  />
+                ),
+              )}
+            </div>
+          )}
+          <Input
+            ref={input}
+            aria-label={name}
+            aria-invalid={error ? true : undefined}
+            aria-describedby={error ? errorId : undefined}
+            title={nested ? "Edit this property in source view" : shown}
+            value={shown}
+            readOnly={readOnly || nested}
+            className={cn(
+              FIELD,
+              linked && "absolute inset-0 h-full",
+              linked && !editing && "text-transparent",
+            )}
+            onChange={(event) => {
+              setDraft(event.currentTarget.value)
+              typed(event)
+            }}
+            onFocus={() => setFocused(true)}
+            onBlur={() => {
+              setFocused(false)
+              if (!picking.current) commit(false)
+            }}
+            onKeyDown={(event: KeyboardEvent<HTMLInputElement>) => {
+              if (event.nativeEvent.isComposing) return
+              if (event.key === "Enter") commit(true)
+              else if (event.key === "Escape") {
+                setDraft(undefined)
+                setSent(undefined)
+              }
+            }}
+          />
+        </div>
         {!readOnly && (
           <Button
             variant="ghost"
@@ -294,18 +486,33 @@ function PropertyField({
 function NewProperty({
   taken,
   failed,
+  links,
   onAdd,
 }: {
   /** The names the note already has. */
   taken: readonly string[]
   /** The property last added, when it could not be saved. */
   failed?: { name: string; value: string; error: string }
-  onAdd: (name: string, value: string) => void
+  links?: PropertyLinks
+  /** `picked` is what the link picker put in the value. */
+  onAdd: (name: string, value: string, picked: readonly string[]) => void
 }) {
   const errorId = useId()
   const nameField = useRef<HTMLInputElement>(null)
   const [name, setName] = useState("")
   const [value, setValue] = useState("")
+  const valueField = useRef<HTMLInputElement>(null)
+  const [picked, setPicked] = useState<readonly string[]>([])
+  const { typed } = usePickedLinks(
+    links,
+    name.trim(),
+    valueField,
+    (text, link) =>
+      flushSync(() => {
+        setPicked([...picked, link])
+        setValue(text)
+      }),
+  )
   const [error, setError] = useState<string>()
   const [seen, setSeen] = useState(failed?.error)
   if (seen !== failed?.error) {
@@ -325,7 +532,7 @@ function NewProperty({
     if (!key) return setError("Give the property a name.")
     if (taken.includes(key))
       return setError(`This note already has “${key}”. Change it above.`)
-    onAdd(key, value)
+    onAdd(key, value, picked)
     setName("")
     setValue("")
   }
@@ -350,11 +557,15 @@ function NewProperty({
       </div>
       <div className="flex items-center gap-1 @xs:col-span-3">
         <Input
+          ref={valueField}
           aria-label="New property value"
           placeholder="Value"
           value={value}
           className={FIELD}
-          onChange={(event) => setValue(event.currentTarget.value)}
+          onChange={(event) => {
+            setValue(event.currentTarget.value)
+            typed(event)
+          }}
         />
         <Button
           type="submit"

@@ -27,7 +27,7 @@ When the last property beside such comments is removed, Rocky writes `{}`, YAML 
 ## Links
 
 - **Markdown links** use ADR-0030's grammar: `[text](Ideas.md)`. A name with spaces is written with `%20`, as Obsidian does (`[text](My%20Note.md)`), and `<My Note.md>` is read too. Rocky writes the linked note's own extension (`.md` or `.typ`) and reads links without one.
-- **Wikilinks** `[[Ideas]]`, `[[Ideas#Heading]]`, `[[Ideas|text]]` and `[[Ideas#^block]]` are stored links in Markdown notes. As in Obsidian, they leave out `.md` and keep any other extension (`[[Paper.typ]]`). Typst notes still can't store them (ADR-0021's findings), so there they stay a typing shortcut.
+- **Wikilinks** `[[Ideas]]`, `[[Ideas#Heading]]`, `[[Ideas|text]]` and `[[Ideas#^block]]` are stored links in Markdown notes. As in Obsidian, they leave out `.md` and keep any other extension (`[[Paper.typ]]`). The body of a Typst note still can't store them (ADR-0021's findings), so there they stay a typing shortcut; its properties can ([ADR-0037](0037-wikilinks-in-typst-note-properties.md)).
 - **Wikilinks in properties**, in any quoted or multi-line value (`up: "[[Ideas]]"`), are links too, as in Obsidian: they count as backlinks and follow a rename. The unquoted `up: [[Ideas]]` is a YAML list in a list, not a link.
 - Which syntax the link picker writes in a Markdown note is a workspace setting, defaulting to wikilinks, as in Obsidian.
 - Both syntaxes resolve through Rocky's resolver, plugged into `remark-obsidian-md`'s pluggable resolver. A note's own name wins over another note's alias. A name that several notes have is ambiguous, not Obsidian's nearest-the-root pick.

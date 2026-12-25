@@ -33,6 +33,7 @@ export function SelectedMarkdownTab({
       readProperties: client.readProperties,
       writeProperties: client.writeProperties,
       resolveLink: async () => ({ status: "missing" as const, heading: null }),
+      resolveParent: async () => ({ status: "missing" as const }),
     }),
     [client, selected, file.path],
   )

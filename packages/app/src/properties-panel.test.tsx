@@ -1,10 +1,11 @@
 import type { NoteProperties, Property } from "@rocky/client"
-import { cleanup, render, screen, within } from "@testing-library/react"
+import { act, cleanup, render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { useState } from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { PropertiesPanel } from "./properties-panel.tsx"
+import type { PropertyLinks } from "./property-links.ts"
 
 afterEach(cleanup)
 
@@ -19,7 +20,9 @@ const noteWith = (properties: Property[]): NoteProperties => ({
 function Note({
   initial,
   onSave,
+  links,
 }: {
+  links?: PropertyLinks
   initial: Property[]
   /** Saves the properties; a string is why it could not. */
   onSave?: (properties: Property[]) => string | undefined
@@ -31,6 +34,7 @@ function Note({
       read={noteWith(properties)}
       readOnly={false}
       writeError={error}
+      links={links}
       onChange={(next) => {
         const problem = onSave?.(next)
         setError(problem)
@@ -197,5 +201,62 @@ describe("the properties panel", () => {
     )
     expect(field("a").readOnly).toBe(true)
     expect(within(panel).queryByRole("button")).toBeNull()
+  })
+
+  it("keeps the items of a list that an edit leaves alone", async () => {
+    const user = userEvent.setup()
+    const onSave = vi.fn<(properties: Property[]) => undefined>()
+    render(
+      <Note
+        initial={[{ key: "places", value: ["Rome, Italy", 7, "[[A, B]]"] }]}
+        onSave={onSave}
+      />,
+    )
+
+    await user.type(field("places"), ", new{Enter}")
+
+    expect(onSave).toHaveBeenCalledExactlyOnceWith([
+      { key: "places", value: ["Rome, Italy", 7, "[[A, B]]", "new"] },
+    ])
+  })
+
+  it("puts the picked link where the brackets were typed, and saves it", async () => {
+    const user = userEvent.setup()
+    const onSave = vi.fn<(properties: Property[]) => undefined>()
+    type Request = Parameters<NonNullable<PropertyLinks["pick"]>>[1]
+    let asked: { property: string; request: Request } | undefined
+    const links: PropertyLinks = {
+      resolve: async () => "resolved",
+      follow: () => {},
+      openWeb: () => false,
+      pick: (property, request) => (asked = { property, request }),
+      watch: () => () => {},
+    }
+    render(
+      <Note
+        initial={[{ key: "parents", value: ["Work"] }]}
+        onSave={onSave}
+        links={links}
+      />,
+    )
+
+    const parents = field("parents")
+    await user.type(parents, ", [[[[")
+    expect(asked?.property).toBe("parents")
+    // The picker takes the focus, which saves nothing.
+    act(() => parents.blur())
+    expect(onSave).not.toHaveBeenCalled()
+
+    act(() => {
+      asked?.request.insert("Rome, Italy")
+      asked?.request.closed()
+    })
+    expect(onSave).toHaveBeenCalledExactlyOnceWith([
+      { key: "parents", value: ["Work", "Rome, Italy"] },
+    ])
+    expect(document.activeElement).toBe(parents)
+    expect(parents.value).toBe("Work, Rome, Italy")
+    const shown = screen.getAllByRole("link").map((link) => link.textContent)
+    expect(shown).toEqual(["Work", "Rome, Italy"])
   })
 })

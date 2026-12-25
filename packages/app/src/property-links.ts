@@ -1,0 +1,267 @@
+import type { Client, PropertyValue, VaultDelta } from "@rocky/client"
+import { type LinkChipState, hasUrlScheme } from "@rocky/editor"
+import { parseWikiLink } from "remark-obsidian-md/syntax"
+import { useLayoutEffect, useMemo, useRef } from "react"
+
+import type { LinkPlace } from "./drawing-link.ts"
+import { wikiLinkLabel } from "./link-text.ts"
+import type { PickerRequest } from "./use-link-picker.ts"
+import { isWebUrl } from "./web-address.ts"
+
+/** A link in the text of a property. */
+export type PropertyLink = {
+  /**
+   * A link into the vault, a web address, or an entry of `parents`, which is a
+   * bare name or path and may name a folder (ADR-0025).
+   */
+  kind: "vault" | "web" | "parent"
+  target: string
+  /** What the link shows. */
+  label: string
+}
+
+/** What the properties of a note need to show, follow and make links. */
+export type PropertyLinks = {
+  /** What `link` leads to; a folder has nothing to open. */
+  resolve(link: PropertyLink): Promise<LinkChipState | "folder">
+  /** Follows a link into the vault; `beside` as in a note. */
+  follow(link: PropertyLink, place: LinkPlace, beside: boolean): void
+  /** Opens a web address; false leaves it to the browser. */
+  openWeb(url: string, system: boolean): boolean
+  /**
+   * Has the user pick what to link to, and inserts it as `property` writes it.
+   * None where there is nothing to pick from.
+   */
+  pick?(
+    property: string,
+    request: { insert(text: string): void; closed(): void },
+  ): void
+  /** Calls `changed` when links may lead elsewhere; the result stops it. */
+  watch(changed: () => void): () => void
+}
+
+type Range = { from: number; to: number }
+
+/** The wikilinks of a value, the innermost brackets as in `rocky-core`. */
+const WIKILINK = /\[\[((?:(?!\[\[|\]\])[\s\S])*)\]\]/g
+const ADDRESS = /https?:\/\/[^\s<>"]+/gi
+
+/**
+ * The items of a list written as `text`, which commas separate. Those in a
+ * wikilink do not, and neither do those in an item of `whole`.
+ */
+export function listItems(text: string, whole: readonly string[]): Range[] {
+  const links = [...text.matchAll(WIKILINK)]
+  const kept = whole
+    .filter((item) => item.includes(","))
+    .toSorted((a, b) => b.length - a.length)
+  const items: Range[] = []
+  let from = 0
+  while (from < text.length) {
+    from += /^\s*/.exec(text.slice(from))?.[0].length ?? 0
+    const known = kept.find(
+      (item) =>
+        text.startsWith(item, from) &&
+        /^\s*(,|$)/.test(text.slice(from + item.length)),
+    )
+    let end = text.indexOf(",", from + (known?.length ?? 0))
+    for (const { index, 0: link } of links)
+      if (end > index && end < index + link.length)
+        end = text.indexOf(",", index + link.length)
+    if (end === -1) end = text.length
+    const to = from + text.slice(from, end).trimEnd().length
+    if (to > from) items.push({ from, to })
+    from = end + 1
+  }
+  return items
+}
+
+/** An address without the punctuation of the sentence it is in. */
+function trimAddress(address: string): string {
+  let url = address
+  for (;;) {
+    const last = url.at(-1) ?? ""
+    const closes = last === ")" && url.split(")").length > url.split("(").length
+    if (!closes && !/[.,;:!?'\]]/.test(last)) return url
+    url = url.slice(0, -1)
+  }
+}
+
+/** The links in `text`, a value or one of its items, in order. */
+function linksIn(text: string): (Range & { link: PropertyLink })[] {
+  const found: (Range & { link: PropertyLink })[] = []
+  let from = 0
+  const addresses = (to: number) => {
+    for (const { index, 0: match } of text.slice(from, to).matchAll(ADDRESS)) {
+      const target = trimAddress(match)
+      const start = from + index
+      const link = { kind: "web", target, label: target } as const
+      if (isWebUrl(target))
+        found.push({ from: start, to: start + target.length, link })
+    }
+  }
+  for (const { index, 0: match, 1: inner = "" } of text.matchAll(WIKILINK)) {
+    const wiki = parseWikiLink(inner)
+    const target = wiki?.rawTarget
+    if (!target) continue
+    // As in a note's text, only an address leads out of the vault.
+    if (hasUrlScheme(target) && !isWebUrl(target)) continue
+    addresses(index)
+    from = index + match.length
+    const kind = hasUrlScheme(target) ? "web" : "vault"
+    const label = wikiLinkLabel(target, wiki?.alias)
+    found.push({ from: index, to: from, link: { kind, target, label } })
+  }
+  addresses(text.length)
+  return found
+}
+
+/**
+ * The text of the property `key`, cut into plain text and links. `items` are
+ * the ranges of its items when it is a list.
+ */
+export function propertyPieces(
+  key: string,
+  text: string,
+  items: readonly Range[] = [{ from: 0, to: text.length }],
+): (string | PropertyLink)[] {
+  const pieces: (string | PropertyLink)[] = []
+  let end = 0
+  const add = (from: number, to: number, link: PropertyLink) => {
+    if (from > end) pieces.push(text.slice(end, from))
+    pieces.push(link)
+    end = to
+  }
+  for (const { from, to } of items) {
+    const item = text.slice(from, to)
+    const links = linksIn(item)
+    if (key === "parents" && links.length === 0 && !item.includes("[["))
+      add(from, to, { kind: "parent", target: item, label: item })
+    for (const found of links)
+      add(from + found.from, from + found.to, found.link)
+  }
+  if (end < text.length) pieces.push(text.slice(end))
+  return pieces
+}
+
+/** The part of the client that links in properties use. */
+export type PropertyLinksClient = Pick<
+  Client,
+  "resolveLink" | "resolveParent"
+> &
+  Partial<Pick<Client, "linkTarget" | "watchVault">>
+
+/**
+ * What `property` of the note at `from` says to link to the file at `path`: a
+ * wikilink, whatever links the note's text has (ADR-0031, ADR-0037), or in
+ * `parents` a name or path (ADR-0025).
+ */
+async function linkText(
+  client: PropertyLinksClient,
+  from: string,
+  property: string,
+  path: string,
+  fragment: string,
+): Promise<string> {
+  if (!client.linkTarget) throw new Error("no vault is open")
+  let target = await client.linkTarget(from, path)
+  const bare = target.replace(/\.md$/, "")
+  if (bare !== target) {
+    const found = await client.resolveLink(from, bare)
+    if (found.status === "resolved" && found.path === path) target = bare
+  }
+  if (property !== "parents") return `[[${target}${fragment}]]`
+  // A folder can take the name of a note as a parent, not as a link.
+  for (const parent of [target, `/${path}`]) {
+    const found = await client.resolveParent(from, parent)
+    if (found.status === "resolved" && found.path === path) return parent
+  }
+  throw new Error("only a note can be a parent")
+}
+
+/** The links in the properties of the note at `path`. */
+export function usePropertyLinks({
+  client,
+  path,
+  writes,
+  onFollowLink,
+  onOpenWebLink,
+  onPickLink,
+}: {
+  client: PropertyLinksClient
+  path: string
+  /** What Rocky itself does to the vault, which `watchVault` leaves out. */
+  writes?: {
+    subscribe(listener: (delta: VaultDelta) => void): () => void
+  }
+  onFollowLink?: (target: string, place: LinkPlace, beside: boolean) => void
+  onOpenWebLink?: (url: string, system: boolean) => boolean
+  /** Opens the link picker. */
+  onPickLink?: (request: PickerRequest) => void
+}): PropertyLinks {
+  // Read as a link is used: new callbacks do not have the links read again.
+  const actions = useRef({ onFollowLink, onOpenWebLink, onPickLink })
+  useLayoutEffect(() => {
+    actions.current = { onFollowLink, onOpenWebLink, onPickLink }
+  })
+  const picks = onPickLink !== undefined
+  return useMemo(
+    () => ({
+      resolve: async ({ kind, target }) =>
+        kind === "parent"
+          ? (await client.resolveParent(path, target)).status
+          : (await client.resolveLink(path, target)).status,
+      follow({ kind, target }, place, beside) {
+        const go = (to: string) =>
+          actions.current.onFollowLink?.(to, place, beside)
+        if (kind !== "parent") return go(target)
+        // Where it leads, a link says from the root of the vault. What leads
+        // nowhere is followed as it is, which says so.
+        client.resolveParent(path, target).then(
+          (found) =>
+            go(found.status === "resolved" ? `/${found.path}` : target),
+          () => go(target),
+        )
+      },
+      openWeb: (url, system) =>
+        actions.current.onOpenWebLink?.(url, system) ?? false,
+      pick: picks
+        ? (property, { insert, closed }) =>
+            actions.current.onPickLink?.({
+              headings: property !== "parents",
+              async pick(picked, heading) {
+                const fragment = heading
+                  ? `#${heading.label ?? heading.text}`
+                  : ""
+                insert(await linkText(client, path, property, picked, fragment))
+              },
+              closed,
+            })
+        : undefined,
+      watch(changed) {
+        const moved = ({ added, removed }: VaultDelta) => {
+          if (added.length > 0 || removed.length > 0) changed()
+        }
+        // Another program can also give a note another alias.
+        const stops = [client.watchVault?.(changed), writes?.subscribe(moved)]
+        return () => {
+          for (const stop of stops) stop?.()
+        }
+      },
+    }),
+    [client, path, writes, picks],
+  )
+}
+
+/** A property's value as one line of text. */
+export function propertyText(value: PropertyValue): string {
+  if (value === null) return ""
+  if (Array.isArray(value) && value.every(isScalar))
+    return value.map((item) => propertyText(item)).join(", ")
+  if (typeof value === "object") return JSON.stringify(value)
+  return String(value)
+}
+
+export function isScalar(value: PropertyValue): boolean {
+  return value === null || typeof value !== "object"
+}

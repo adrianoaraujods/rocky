@@ -31,6 +31,7 @@ import { activeTabElementId, panelContentId, TabStrip } from "./tab-strip.tsx"
 import { TabToolbar } from "./tab-toolbar.tsx"
 import type { Theme } from "./theme.ts"
 import type { AutosaveOptions, OpenEditor } from "./use-autosave.ts"
+import type { PickerRequest } from "./use-link-picker.ts"
 import { VaultNote } from "./vault-note.tsx"
 import { readVaultText } from "./vault-text.ts"
 import type { VaultWrites } from "./vault-writes.ts"
@@ -125,6 +126,8 @@ export type PanelViewProps = {
   keybinds?: EmptyPanelKeybinds
   /** Opens the link picker on Ctrl+K and `[[` (issue #62). */
   linkPicker?: LinkPickerController
+  /** Opens the link picker for a link in a note's properties. */
+  onPickLink?: (request: PickerRequest) => void
   /** Builds the link a tree item dropped into the editor becomes (issue #64). */
   linkDropHost?: LinkDropHost
   /** Typing `[[` opens the picker, the workspace's setting (ADR-0021). */
@@ -191,6 +194,7 @@ export function PanelView({
   onCommandPalette,
   keybinds,
   linkPicker,
+  onPickLink,
   linkDropHost,
   doubleBracket,
   styleKey,
@@ -298,6 +302,8 @@ export function PanelView({
                 onFollowLink={onFollowLink}
                 onOpenWebLink={onOpenWebLink}
                 linkPicker={linkPicker}
+                onPickLink={onPickLink}
+                writes={writes}
                 linkDropHost={linkDropHost}
                 doubleBracket={doubleBracket}
                 styleKey={styleKey}
@@ -337,6 +343,7 @@ export function PanelView({
                 onFollowLink={onFollowLink}
                 onOpenWebLink={onOpenWebLink}
                 linkPicker={linkPicker}
+                onPickLink={onPickLink}
                 doubleBracket={doubleBracket}
                 drawings={drawings}
                 writes={writes}

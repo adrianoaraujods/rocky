@@ -35,6 +35,7 @@ import { frameTheme } from "./frame-theme.ts"
 import type { OpenedPluginFile } from "./layout.ts"
 import { NoteScroller } from "./note-scroller.tsx"
 import { PropertiesPanel } from "./properties-panel.tsx"
+import type { PropertyLinks } from "./property-links.ts"
 import {
   holdScrollAnchor,
   readScrollAnchor,
@@ -88,6 +89,8 @@ export type NoteEditorProps = {
    * `from` is the note's own path.
    */
   links?: RockyLinks
+  /** Shows, follows and makes the links in the properties. */
+  propertyLinks?: PropertyLinks
   /**
    * The host's suggestions for text typed inside a `link("…")` destination:
    * note names while a name is typed, the note's headings once the target
@@ -139,6 +142,7 @@ export function NoteEditor({
   file,
   properties,
   links,
+  propertyLinks,
   completions,
   linkPicker,
   linkDropHost,
@@ -406,6 +410,7 @@ export function NoteEditor({
             read={header.read}
             readOnly={mode === "read"}
             writeError={header.writeError}
+            links={propertyLinks}
             onChange={header.write}
           />
         )}

@@ -39,6 +39,7 @@ export {
 } from "./link-picker.ts"
 export {
   hasUrlScheme,
+  describeLinkState,
   markChips,
   type LinkChipState,
   type RockyLinks,
