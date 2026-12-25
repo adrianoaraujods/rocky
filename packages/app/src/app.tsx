@@ -21,7 +21,6 @@ import {
   type LinkDropHost,
   type LinkPickerHost,
   type LinkPickerController,
-  type LinkPickerRequest,
   linkPickerController,
   openLinkPicker,
   recompileEffect,
@@ -47,7 +46,12 @@ import { ImageTab } from "./image-tab.tsx"
 import { PdfTab } from "./pdf-tab.tsx"
 import { CommandDialog, type CommandDialogEntry } from "./command-dialog.tsx"
 import { openDependents } from "./dependents.ts"
-import { type LinkPlace, openDrawingLink } from "./drawing-link.ts"
+import {
+  type LinkPlace,
+  openDrawingLink,
+  vaultTargetOf,
+} from "./drawing-link.ts"
+import type { LinkState, PickedLink } from "./frame-api.ts"
 import { framePictures } from "./frame-pictures.ts"
 import { TocPanel } from "./toc-panel.tsx"
 import {
@@ -94,7 +98,7 @@ import { measureWindow } from "./measure-window.ts"
 import { missedChanges } from "./missed-changes.ts"
 import { PanelView, panelLabel } from "./panel-view.tsx"
 import { tabDetails } from "./tab-label.ts"
-import { mapRenamedPath } from "./paths.ts"
+import { mapRenamedPath, relativePath } from "./paths.ts"
 import {
   BUILT_IN_PLUGINS,
   documentTypeAt,
@@ -258,6 +262,17 @@ const LAYOUT_SAVE_DELAY_MS = 300
 /** Files changed at once from which every open note renders again. */
 const MANY_CHANGES = 50
 const nothing = () => {}
+
+/** The built-in plugins whose pages hold links that Rocky opens. */
+const PAGES_WITH_LINKS = new Set(["excalidraw", "spreadsheet"])
+
+/** What the link picker was opened for. */
+type PickerRequest = {
+  /** Makes the link; the picker stays until it is made. */
+  pick(path: string, heading?: Heading): Promise<void>
+  /** The picker is gone, whether something was picked or not. */
+  closed?(): void
+}
 
 /** The Rocky app shell, shared by every entry point (web, Tauri). */
 export function App({
@@ -959,25 +974,90 @@ export function App({
   }
 
   const [picker, setPicker] = useState<{
-    request: LinkPickerRequest
-    from: string
+    request: PickerRequest
     files?: LinkFile[]
   }>()
+  const pickerRequest = picker?.request
+  useEffect(() => () => pickerRequest?.closed?.(), [pickerRequest])
+
+  const openPicker = useCallback((request: PickerRequest) => {
+    const current = clientRef.current
+    if (!current) return
+    setPicker({ request })
+    void current.tree().then(
+      (tree) =>
+        setPicker((prev) => prev && { ...prev, files: flattenFiles(tree) }),
+      (cause: unknown) => {
+        setPicker(undefined)
+        setNotice(`The vault's files could not be read: ${String(cause)}`)
+      },
+    )
+  }, [])
   const [linkPickerHost] = useState<LinkPickerHost>(() => ({
-    open: (request) => {
-      const current = clientRef.current
-      if (!current) return
-      setPicker({ request, from: focusedNotePath() })
-      void current.tree().then(
-        (tree) =>
-          setPicker((prev) => prev && { ...prev, files: flattenFiles(tree) }),
-        (cause: unknown) => {
-          setPicker(undefined)
-          setNotice(`The vault's files could not be read: ${String(cause)}`)
+    open: ({ selection, insert }) => {
+      const from = focusedNotePath()
+      openPicker({
+        async pick(path, heading) {
+          // When they picked a heading (issue #63), the target carries its
+          // link form: its label when it has one, else its text.
+          const fragment = heading ? `#${heading.label ?? heading.text}` : ""
+          insert(await buildLinkText(from, path, selection, fragment))
         },
-      )
+      })
     },
   }))
+
+  /**
+   * Has the user choose what to link to from a plugin's page, which shows the
+   * file at `from` ("" for a tool). The page is told of the choice alone.
+   */
+  function pickFrameLink(
+    from: string,
+    signal: AbortSignal,
+  ): Promise<PickedLink | null> {
+    return new Promise((resolve) => {
+      let picked: PickedLink | null = null
+      const request: PickerRequest = {
+        async pick(path, heading) {
+          const current = clientRef.current
+          if (!current) throw new Error("no vault is open")
+          picked = {
+            target: await current.linkTarget(from, path),
+            path: relativePath(from, path),
+            ...(heading ? { heading: heading.label ?? heading.text } : {}),
+            name: path
+              .slice(path.lastIndexOf("/") + 1)
+              .replace(/\.(typ|md)$/, ""),
+          }
+        },
+        // Not before: the dialog would take the focus back from the page.
+        closed: () => resolve(picked),
+      }
+      openPicker(request)
+      signal.addEventListener("abort", () => {
+        resolve(null)
+        setPicker((prev) => (prev?.request === request ? undefined : prev))
+      })
+    })
+  }
+
+  /** What the links of a plugin's page with the file at `from` lead to. */
+  async function frameLinkStates(
+    from: string,
+    links: string[],
+  ): Promise<LinkState[]> {
+    const current = clientRef.current
+    if (!current) throw new Error("no vault is open")
+    return Promise.all(
+      links.map(async (link) => {
+        const target = vaultTargetOf(link)
+        return target === undefined
+          ? null
+          : (await current.resolveLink(from, target)).status
+      }),
+    )
+  }
+
   // The link drop (issue #64): a tree item dropped into the editor becomes a
   // link built the same way as one the picker chose. The host is stable, so
   // the editor reads the layout and the client as they are at the drop.
@@ -1164,18 +1244,10 @@ export function App({
     [frameWrites, dispatch, shareSaved],
   )
 
-  /** The user picked a file in the link picker: build the link and insert it.
-   * When they picked a heading in it (issue #63), the target carries the
-   * heading's link form — its label when it has one, else its text. */
+  /** The user picked a file, or a heading in it, in the link picker. */
   async function pickLink(path: string, heading?: Heading) {
-    const opened = picker
-    if (!opened) return
-    const { request, from } = opened
     try {
-      const fragment = heading ? `#${heading.label ?? heading.text}` : ""
-      request.insert(
-        await buildLinkText(from, path, request.selection, fragment),
-      )
+      await picker?.request.pick(path, heading)
     } catch (cause) {
       setNotice(`The link could not be made: ${String(cause)}`)
     } finally {
@@ -2139,6 +2211,10 @@ export function App({
               dispatch({ type: "reloadPluginFile", path })
             }
             registerSaves={registerFrameSaves(tab.id)}
+            onPickLink={(signal) => pickFrameLink("", signal)}
+            onLinkStates={(links) => frameLinkStates("", links)}
+            vaultRevision={contentRevision}
+            styleKey={snippetStyleKey}
           />
         )
       }
@@ -2265,7 +2341,7 @@ export function App({
             registerSaves={registerFrameSaves(tab.id)}
             // A file on its own has no vault to look for notes in.
             onOpenLink={
-              pluginId === "excalidraw"
+              PAGES_WITH_LINKS.has(pluginId)
                 ? (link) =>
                     openDrawingLink(link, {
                       follow: () => {},
@@ -2309,8 +2385,12 @@ export function App({
         pageFiles={framePages[plugin.id]}
         openExternal={openExternal}
         onVaultWrite={(path) => dispatch({ type: "reloadPluginFile", path })}
+        onPickLink={(signal) => pickFrameLink(file.path, signal)}
+        onLinkStates={(links) => frameLinkStates(file.path, links)}
+        vaultRevision={contentRevision}
+        styleKey={snippetStyleKey}
         onOpenLink={
-          pluginId === "excalidraw"
+          PAGES_WITH_LINKS.has(pluginId)
             ? (link) =>
                 openDrawingLink(link, {
                   follow: (target, place, beside) =>

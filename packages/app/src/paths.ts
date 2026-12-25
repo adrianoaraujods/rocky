@@ -39,3 +39,20 @@ export function mapRenamedPath(
 export function isMarkdownPath(path: string): boolean {
   return path.endsWith(".md")
 }
+
+/** `path` as seen from the folder of the file at `from`: `../Work/Ideas.md`. */
+export function relativePath(from: string, path: string): string {
+  const folder = from.split("/").slice(0, -1)
+  const parts = path.split("/")
+  let shared = 0
+  while (
+    shared < folder.length &&
+    shared < parts.length - 1 &&
+    folder[shared] === parts[shared]
+  )
+    shared++
+  return [
+    ...folder.slice(shared).map(() => ".."),
+    ...parts.slice(shared),
+  ].join("/")
+}
