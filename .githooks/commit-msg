@@ -1,0 +1,36 @@
+#!/bin/sh
+# Refuses a commit made as the sandbox's `agent` user, one with a Co-Authored-By
+# line, and one whose summary is not `type(scope): summary`.
+# `pnpm install` turns this on (the `prepare` script in package.json), and CI
+# runs it on the commits of a pull request (check-range).
+status=0
+say() {
+  echo "commit-msg: $1" >&2
+  status=1
+}
+
+for who in AUTHOR COMMITTER; do
+  ident=$(git var "GIT_${who}_IDENT") || exit 1
+  case "$ident" in
+    "agent <"* | *"<agent@"*)
+      say "the commit's $who is '${ident%>*}>'. Set user.name and user.email to the maintainer's, as in git log."
+      ;;
+  esac
+done
+
+if grep -qi '^[[:space:]]*co-authored-by:' "$1"; then
+  say "remove the Co-Authored-By line; this repo does not use them."
+fi
+
+types='feat|fix|perf|refactor|test|docs|style|build|ci|chore'
+summary=$(grep -v '^#' "$1" | grep -m 1 '[^[:space:]]')
+case "$summary" in
+  # Git writes these itself.
+  "Merge "* | 'Revert "'* | 'Reapply "'* | "fixup! "* | "squash! "* | "amend! "*) ;;
+  *)
+    if ! printf '%s\n' "$summary" | grep -qE "^($types)(\([^()]+\))?!?: [^[:space:]]"; then
+      say "start the summary with a type, as in 'fix(app): keep the caret in place'. Types: $(echo "$types" | tr '|' ' '). It is: $summary"
+    fi
+    ;;
+esac
+exit $status

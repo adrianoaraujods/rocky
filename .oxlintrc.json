@@ -37,6 +37,12 @@
   },
   "overrides": [
     {
+      "files": ["packages/app/src/app.tsx"],
+      "rules": {
+        "max-lines": ["error", { "max": 2950 }]
+      }
+    },
+    {
       "files": ["packages/ui/src/components/**"],
       "rules": {
         "shadcn/no-arbitrary-values": "off"

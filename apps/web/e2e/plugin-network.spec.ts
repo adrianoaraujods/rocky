@@ -302,6 +302,10 @@ for (const early of [false, true]) {
     outside,
     baseURL,
   }) => {
+    test.skip(
+      !!process.env.ROCKY_SERVER_E2E_VAULT,
+      "The stand-in below passes on pages, not the server's sign-in and API",
+    )
     // Not a `page.route`: Chromium then takes the app for a site that is not
     // on this machine, and refuses the page for that.
     const app = createServer(async (request, response) => {

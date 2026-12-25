@@ -3,6 +3,7 @@ import type { Locator, Page } from "@playwright/test"
 import {
   newFile,
   openBrowserVault,
+  reachStartPage,
   readBrowserVault,
   removeBrowserVault,
   rowAction,
@@ -368,6 +369,7 @@ test("a note that uses the vault's Welcome.typ does not get the welcome page", a
   page,
 }) => {
   await page.goto("/")
+  await reachStartPage(page)
   // The page the app starts with is drawn before the vault opens.
   await expect(
     page.getByRole("figure", { name: "Rendered Typst" }),

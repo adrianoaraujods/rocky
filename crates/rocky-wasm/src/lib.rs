@@ -337,6 +337,16 @@ impl From<rocky_core::ChildNote> for ChildNoteDto {
     }
 }
 
+/// The targets of the links in a Markdown note's `text`, in source order. The app's
+/// tests compare them with the links the live preview draws.
+#[wasm_bindgen(js_name = markdownLinkTargets)]
+pub fn markdown_link_targets(text: &str) -> Vec<String> {
+    rocky_core::extract_markdown_links(text)
+        .into_iter()
+        .map(|link| link.target)
+        .collect()
+}
+
 /// The properties in a note's `text`.
 #[wasm_bindgen(js_name = readProperties, unchecked_return_type = "NoteProperties")]
 pub fn read_properties(text: &str, markdown: Option<bool>) -> Result<JsValue, JsValue> {
