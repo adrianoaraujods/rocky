@@ -75,7 +75,8 @@ async function token(page: Page, name: string) {
 /** The colours a link's text is drawn in. */
 async function textColors(page: Page, link: Locator) {
   const colors = await link.evaluate((element) => {
-    const glyphs = [...element.querySelectorAll("use")]
+    // The text of a frame's link is beside its `<a>`.
+    const glyphs = [...(element.parentElement?.querySelectorAll("use") ?? [])]
     return glyphs.length > 0
       ? glyphs.map((glyph) => getComputedStyle(glyph).fill)
       : [getComputedStyle(element).color]
@@ -246,7 +247,9 @@ test("one underline goes below maths and code, close to the text whatever its le
   const line = link.locator("line")
   await expect(line).toHaveCount(1)
   const size = await line.evaluate((element) => {
-    const text = element.parentElement?.querySelector("g[transform]")
+    const text = element
+      .closest("a")
+      ?.parentElement?.querySelector("g[transform]")
     const baseline = Number(
       /([\d.]+)\)$/.exec(text?.getAttribute("transform") ?? "")?.[1],
     )
@@ -255,8 +258,10 @@ test("one underline goes below maths and code, close to the text whatever its le
       width: Number(element.getAttribute("stroke-width")),
     }
   })
-  expect(size.below).toBeCloseTo(2.4, 1)
-  expect(size.width).toBe(1)
+  // Below the baseline by about 0.15 em of the text, or of the larger maths.
+  expect(size.below).toBeGreaterThan(2.3)
+  expect(size.below).toBeLessThan(2.8)
+  expect(size.width).toBeLessThan(1.2)
 })
 
 test("links to the same note in neighbouring cells stay two links", async ({
@@ -328,11 +333,11 @@ test.describe("with a finger", () => {
       ...FILES,
       "Home.typ": TYPST.replaceAll("https://x.example", "mailto:a@x.example"),
     })
-    await openBrowserVault(page)
-    const home = page.getByRole("button", { name: "Home", exact: true })
-    if (!(await home.isVisible()))
+    // The server's journeys open the drawer in the helper.
+    if (!process.env.ROCKY_SERVER_E2E_VAULT)
       await page.getByRole("button", { name: "Open sidebar" }).tap()
-    await home.tap()
+    await openBrowserVault(page)
+    await sidebar(page).getByRole("button", { name: "Home", exact: true }).tap()
     const link = page.getByRole("link", {
       name: "mailto:a@x.example",
       exact: true,

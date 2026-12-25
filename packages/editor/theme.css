@@ -166,16 +166,17 @@
   visibility: visible;
 }
 
-.typst-render a.rocky-link[data-link-state="missing"] {
+.rocky-link-group:has(> [data-link-state="missing"]) {
   --rocky-link-state: var(--typst-color-danger);
 }
 
-.typst-render a.rocky-link[data-link-state="ambiguous"] {
+.rocky-link-group:has(> [data-link-state="ambiguous"]) {
   --rocky-link-state: var(--typst-color-warning);
 }
 
-.typst-render
-  a.rocky-link:is([data-link-state="missing"], [data-link-state="ambiguous"]) {
+.rocky-link-group:has(
+  > :is([data-link-state="missing"], [data-link-state="ambiguous"])
+) {
   & use {
     fill: var(--rocky-link-state);
   }

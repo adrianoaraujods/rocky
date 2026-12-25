@@ -4,8 +4,10 @@
 // wraps over, and one more wherever its text changes (bold, code). Its SVG
 // covers each piece with an `<a>` of its own, a transparent rectangle that
 // comes right after the piece's text. Here the pieces of a link become one
-// `<a>` around their text, so that the browser sees one link, with an underline
-// under each line of its text. `theme.css` shows the underlines on hover and
+// `<a>`, so that the browser sees one link, with an underline under each line
+// of its text. The text goes before it in the same group, and not into it:
+// Firefox takes a glyph to be as wide as the frame, and so would be the link.
+// `theme.css` shows the underlines on hover and
 // focus, and for a link that is missing or ambiguous.
 
 const SVG_NS = "http://www.w3.org/2000/svg"
@@ -58,6 +60,8 @@ type Run = {
 
 /** What is known of a link while its pieces are read. */
 type Link = {
+  /** Holds the text of the link, and then its `<a>`. */
+  group: Element
   anchor: Element
   turn: Matrix
   /** The last piece of it. */
@@ -140,7 +144,7 @@ function underline({ anchor, turn, runs }: Link): void {
 function drawnBefore(piece: Element, turn: Matrix, box: Box) {
   const drawn: Element[] = []
   let before = piece.previousElementSibling
-  while (before && before.localName !== "a") {
+  while (before && !before.matches("a, .rocky-link-group")) {
     if (before.localName === "g") {
       const { x, y } = placeIn(turn, matrixOf(before))
       const inside =
@@ -170,8 +174,8 @@ function goesOn(box: Box, next: Box): boolean {
 }
 
 /**
- * Makes one `<a>` of the pieces of each link in a frame's SVG, around the
- * link's text and with an underline for each line of it. A picture has none.
+ * Makes one `<a>` of the pieces of each link in a frame's SVG, in one group with
+ * the link's text, and with an underline for each line of it. A picture has none.
  */
 export function joinLinkPieces(container: Element): void {
   let link: Link | null = null
@@ -194,12 +198,13 @@ export function joinLinkPieces(container: Element): void {
     if (
       link &&
       !apart &&
-      link.anchor.parentNode === piece.parentNode &&
+      link.group.parentNode === piece.parentNode &&
       link.anchor.getAttribute("href") === piece.getAttribute("href") &&
       sameTurn(link.turn, turn) &&
       goesOn(link.box, box)
     ) {
-      link.anchor.append(...drawn, area)
+      link.anchor.before(...drawn)
+      link.anchor.append(area)
       link.box = box
       link.runs.push(...runs)
       piece.remove()
@@ -208,9 +213,12 @@ export function joinLinkPieces(container: Element): void {
     if (link) underline(link)
     // What is drawn behind the text can be behind the whole note.
     while (drawn[0] && drawn[0].localName !== "g") drawn.shift()
+    const group = document.createElementNS(SVG_NS, "g")
+    group.setAttribute("class", "rocky-link-group")
+    piece.replaceWith(group)
     piece.removeAttribute("transform")
-    piece.prepend(...drawn)
-    link = { anchor: piece, turn, box, runs }
+    group.append(...drawn, piece)
+    link = { group, anchor: piece, turn, box, runs }
   }
   if (link) underline(link)
 }
