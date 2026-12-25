@@ -112,7 +112,7 @@ pub(crate) fn link_text(node: &LinkedNode) -> Option<Range<usize>> {
         .children()
         .filter(|child| child.get().cast::<ast::Arg>().is_some());
     let first = values.next()?;
-    let shown = values.last().unwrap_or(first);
+    let shown = values.next_back().unwrap_or(first);
 
     let range = shown.range();
     matches!(shown.kind(), SyntaxKind::ContentBlock | SyntaxKind::Str)
