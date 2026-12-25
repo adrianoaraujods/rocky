@@ -24,7 +24,11 @@ async function openNote(
     "Home.md": text,
     ...others,
   })
-  if ((page.viewportSize()?.width ?? 0) < 768)
+  // The server's journeys open the drawer in the helper.
+  if (
+    !process.env.ROCKY_SERVER_E2E_VAULT &&
+    (page.viewportSize()?.width ?? 0) < 768
+  )
     await page
       .getByRole("button", { name: "Open sidebar", exact: true })
       .click()

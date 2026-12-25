@@ -146,18 +146,32 @@ export async function expandTree(page: Page): Promise<void> {
   await sidebar(page).getByRole("button", { name: "Expand all" }).click()
 }
 
+/** The start page's button that opens the vault. */
+export const openVaultButton = serverVault
+  ? "Open server vault"
+  : "Open browser vault"
+
+/**
+ * Gets to the start page: signs in to the server, and does nothing on the web,
+ * which starts there.
+ */
+export async function reachStartPage(page: Page): Promise<void> {
+  if (!serverVault) return
+  // A reload keeps the session; a new context starts at the sign-in screen.
+  await expect(
+    page.getByRole("button", { name: /^(Sign in|Open server vault)$/ }),
+  ).toBeVisible()
+  const password = page.getByLabel("Password")
+  if (await password.isVisible()) {
+    await password.fill(serverPassword)
+    await page.getByRole("button", { name: "Sign in" }).click()
+  }
+}
+
 export async function openBrowserVault(page: Page): Promise<void> {
   if (serverVault) {
     const needsProfile = !existsSync(join(serverVault, ".rocky/settings.json"))
-    // A reload keeps the session; a new context starts at the sign-in screen.
-    await expect(
-      page.getByRole("button", { name: /^(Sign in|Open server vault)$/ }),
-    ).toBeVisible()
-    const password = page.getByLabel("Password")
-    if (await password.isVisible()) {
-      await password.fill(serverPassword)
-      await page.getByRole("button", { name: "Sign in" }).click()
-    }
+    await reachStartPage(page)
     if ((page.viewportSize()?.width ?? 0) < 768) {
       await page
         .getByRole("button", { name: "Open sidebar", exact: true })
@@ -166,7 +180,7 @@ export async function openBrowserVault(page: Page): Promise<void> {
     const opened = page.waitForResponse(
       (response) => new URL(response.url()).pathname === "/api/vault/openVault",
     )
-    await page.getByRole("button", { name: "Open server vault" }).click()
+    await page.getByRole("button", { name: openVaultButton }).click()
     await opened
     await expect(page.getByText("Opening vault…", { exact: true })).toHaveCount(
       0,
@@ -177,16 +191,9 @@ export async function openBrowserVault(page: Page): Promise<void> {
       ).toBeVisible()
     }
   } else {
-    await page.getByRole("button", { name: "Open browser vault" }).click()
+    await page.getByRole("button", { name: openVaultButton }).click()
   }
   await dismissProfileDialog(page)
-  if (serverVault && (page.viewportSize()?.width ?? 0) < 768) {
-    const openSidebar = page.getByRole("button", {
-      name: "Open sidebar",
-      exact: true,
-    })
-    if (await openSidebar.isVisible()) await openSidebar.click()
-  }
   await expect(sidebar(page)).toBeVisible()
 }
 
