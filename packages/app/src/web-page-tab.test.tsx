@@ -195,6 +195,21 @@ describe("a web page tab (issue #101)", () => {
     await waitFor(() => expect(page.calls.at(-1)).toBe("visible true"))
   })
 
+  it("hides while the app is out of use, as while its vault closes", async () => {
+    const t = setup()
+    place({})
+    const page = await opening(t)
+    await waitFor(() => expect(page.calls).toContain("bounds 100,40 600x400"))
+
+    const shell = document.createElement("div")
+    shell.setAttribute("data-shell", "")
+    shell.setAttribute("inert", "")
+    document.body.append(shell)
+    await waitFor(() => expect(page.calls.at(-1)).toBe("visible false"))
+    shell.remove()
+    await waitFor(() => expect(page.calls.at(-1)).toBe("visible true"))
+  })
+
   it("starts hidden when its tab is not showing", async () => {
     const t = setup({ active: false })
     const page = await opening(t)

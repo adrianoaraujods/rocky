@@ -198,6 +198,7 @@ describe("Opening a vault", () => {
     await user.click(screen.getByRole("button", { name: "Try again" }))
     expect(await screen.findByRole("button", { name: /^Notes/ })).toBeTruthy()
     expect(screen.queryByRole("alert")).toBeNull()
+    expect(document.activeElement).toBe(pickButton())
   })
 
   it("does nothing when the user cancels the picker", async () => {
@@ -492,6 +493,15 @@ describe("Starting Rocky", () => {
     expect(message.closest("[inert]")).toBeNull()
     expect(pickButton()?.closest("[inert]")).toBeNull()
     expect(pickButton()?.closest("[role=dialog]")).toBeTruthy()
+
+    // The keyboard gets from the drawer to the message, and back.
+    const user = userEvent.setup()
+    const dismiss = toasts().getByRole("button", { name: "Dismiss" })
+    for (let i = 0; i < 20 && document.activeElement !== dismiss; i++)
+      await user.tab()
+    expect(document.activeElement).toBe(dismiss)
+    await user.tab()
+    expect(document.activeElement?.closest("[role=dialog]")).toBeTruthy()
   })
 
   it("lets the user leave a vault that does not answer, which then opens nothing", async () => {

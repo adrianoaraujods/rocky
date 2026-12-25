@@ -2491,7 +2491,7 @@ export function App({
       theme={theme}
       onToggleTheme={toggleTheme}
       // There while a vault opens, so that the others don't move as it is ready.
-      {...((openVaultRef || outOfUse) && {
+      {...((openVaultRef || changing) && {
         onCommandPalette: showCommands,
         commandPaletteKeybind: keybindOf("command-palette"),
         onTrash: () => runCommand("trash"),
@@ -2663,8 +2663,15 @@ export function App({
       <Toaster theme={theme} />
       <div
         data-shell
-        // What can only be used with a vault, or to pick one, hides meanwhile.
-        data-vault-opening={(outOfUse && !openVaultRef) || undefined}
+        // What the panels hold hides until the vault is there. At the start it
+        // is first unknown whether there is one, which decides the ribbon's end.
+        data-vault-opening={
+          outOfUse && !openVaultRef
+            ? changing
+              ? "known"
+              : "unknown"
+            : undefined
+        }
         data-phone={narrow || undefined}
         className="bg-chrome flex h-(--app-height) overflow-hidden pt-(--safe-top) pr-(--safe-right) pb-(--safe-bottom) pl-(--safe-left)"
         // What keeps clear of a phone's notch keeps clear of the title bar too.

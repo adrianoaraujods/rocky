@@ -200,6 +200,10 @@
       display: none;
     }
   }
+  /* The tabs of the main zone belong to a vault, which is still opening. */
+  [data-vault-opening] [data-strip]:not([data-edge]) [role="tablist"] {
+    visibility: hidden;
+  }
   /* While a tab is dragged (ADR-0028) the pointer says so wherever it is, and
      nothing it passes over gets selected. */
   html[data-tab-drag],

@@ -75,7 +75,7 @@ export function PhoneBar({
       {drawerButton("left")}
       <Button
         variant="ghost"
-        className="h-11 min-w-0 flex-1 justify-start gap-2 px-3"
+        className="h-11 min-w-0 flex-1 justify-start gap-2 px-3 in-data-vault-opening:invisible"
         aria-label={`Switch tab: ${title}, ${count} open`}
         aria-haspopup="dialog"
         aria-expanded={switcherOpen}

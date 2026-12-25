@@ -472,18 +472,15 @@ export function VaultSidebar(props: VaultSidebarProps) {
           )}
         </>
       ) : props.starting ? null : (
-        // Hidden, and as it was if the vault does not open.
-        <div className="in-data-vault-opening:invisible">
-          <VaultPicker
-            client={client}
-            pickVault={pickVault}
-            pickVaultLabel={pickVaultLabel}
-            offerBrowserVault={offerBrowserVault}
-            onOpen={(ref) => void openVault(ref)}
-            onRemoved={props.onVaultRemoved}
-            onError={setError}
-          />
-        </div>
+        <VaultPicker
+          client={client}
+          pickVault={pickVault}
+          pickVaultLabel={pickVaultLabel}
+          offerBrowserVault={offerBrowserVault}
+          onOpen={(ref) => void openVault(ref)}
+          onRemoved={props.onVaultRemoved}
+          onError={setError}
+        />
       )}
     </nav>
   )
