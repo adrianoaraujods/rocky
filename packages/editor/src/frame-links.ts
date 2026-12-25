@@ -14,103 +14,159 @@ const SVG_NS = "http://www.w3.org/2000/svg"
 type Matrix = [a: number, b: number, c: number, d: number, e: number, f: number]
 
 /** The transform of an element of Typst's SVG, which has at most one. */
-function matrixOf(element: Element): Matrix | null {
-  const transform = element.getAttribute("transform")
-  if (transform === null) return [1, 0, 0, 1, 0, 0]
-  const [, name, body] = /^(\w+)\(([^)]*)\)$/.exec(transform) ?? []
-  const [a = 0, b, c = 0, d = 1, e = 0, f = 0] = (body ?? "")
+function matrixOf(element: Element): Matrix {
+  const transform = element.getAttribute("transform") ?? ""
+  const [, name, body = ""] = /^(\w+)\(([^)]*)\)$/.exec(transform) ?? []
+  const [a = 0, b, c = 0, d = 1, e = 0, f = 0] = body
     .split(/[\s,]+/)
     .map(Number)
   if (name === "translate") return [1, 0, 0, 1, a, b ?? 0]
   if (name === "scale") return [a, 0, 0, b ?? a, 0, 0]
-  return name === "matrix" ? [a, b ?? 0, c, d, e, f] : null
+  return name === "matrix" ? [a, b ?? 0, c, d, e, f] : [1, 0, 0, 1, 0, 0]
 }
 
-/** Where the origin of `element` is, seen from inside `piece`. */
-function originIn(piece: Matrix, element: Matrix): { x: number; y: number } {
-  const [a, b, c, d, e, f] = piece
-  const [dx, dy] = [element[4] - e, element[5] - f]
+/**
+ * The place of `matrix` in the plane of `turn`, whose rows are as turned and as
+ * large as it is. What is on one line of a link has the same `y` there.
+ */
+function placeIn(turn: Matrix, matrix: Matrix): { x: number; y: number } {
+  const [a, b, c, d] = turn
   const size = a * d - b * c
-  return { x: (d * dx - c * dy) / size, y: (a * dy - b * dx) / size }
+  return {
+    x: (d * matrix[4] - c * matrix[5]) / size,
+    y: (a * matrix[5] - b * matrix[4]) / size,
+  }
 }
 
-/** Whether text drawn with `text` runs along the rectangle of `piece`. */
-function runsAlong(piece: Matrix, text: Matrix): boolean {
-  const cross = piece[0] * text[1] - piece[1] * text[0]
-  return Math.abs(cross) < 0.001 && piece[0] * text[0] + piece[1] * text[1] > 0
+/** Whether `one` and `other` turn and scale alike, wherever they are. */
+function sameTurn(one: Matrix, other: Matrix): boolean {
+  return [0, 1, 2, 3].every(
+    (index) => Math.abs((one[index] ?? 0) - (other[index] ?? 0)) < 1e-4,
+  )
 }
 
-type Underline = {
-  x1: number
-  x2: number
-  y: number
-  width: number
+type Box = { left: number; top: number; right: number; bottom: number }
+
+/** A text of a link, or an underline below several on one line. */
+type Run = {
+  left: number
+  right: number
+  baseline: number
+  size: number
   color: string
 }
 
-/** The underlines of the text in `content`, inside the rectangle of `piece`. */
-function underlines(
-  piece: Matrix,
-  width: number,
-  height: number,
-  content: readonly Element[],
-): Underline[] {
-  const lines: { y: number; x: number; end: number; color: string }[] = []
-  for (const element of content) {
-    const glyphs = [...element.children].filter(
-      ({ localName }) => localName === "use",
-    )
-    const matrix = matrixOf(element)
-    if (glyphs.length === 0 || !matrix || !runsAlong(piece, matrix)) continue
-    const { x, y } = originIn(piece, matrix)
-    const last = Number(glyphs.at(-1)?.getAttribute("x"))
-    // How wide the last glyph is, by how far apart the others are.
-    const end = x + last + last / Math.max(1, glyphs.length - 1)
-    const line = lines.find((other) => Math.abs(other.y - y) < 0.5)
-    if (line) {
-      line.x = Math.min(line.x, x)
-      line.end = Math.max(line.end, end)
-    } else {
-      lines.push({
-        x,
-        y,
-        end,
-        color: glyphs[0]?.getAttribute("fill") ?? "currentColor",
-      })
-    }
-  }
-  // The rectangle of a run of text is as high as its line, 1.36 em, and as wide
-  // as the text. That of a box is larger, and its text can take several lines.
-  const run = lines.length === 1 && Math.abs(lines[0]?.x ?? 1) < 0.5
-  const em = run ? height / 1.36 : 16
-  return lines.map(({ x, y, end, color }) => ({
-    x1: x,
-    x2: Math.min(width, lines.length === 1 ? width - x : end),
-    y: y + em * 0.15,
-    width: em / 16,
-    color,
-  }))
+/** What is known of a link while its pieces are read. */
+type Link = {
+  anchor: Element
+  turn: Matrix
+  /** The last piece of it. */
+  box: Box
+  runs: Run[]
 }
 
-/** What a piece's `<a>` covers, or null when something else is before it. */
-function contentOf(
-  piece: Element,
-  matrix: Matrix,
-  width: number,
-  height: number,
-): { content: Element[]; alone: boolean } {
-  const content: Element[] = []
+/** The text that `element` draws; none for a space or for another element. */
+function runOf(element: Element, turn: Matrix, box: Box): Run | null {
+  const glyphs = [...element.children].filter(
+    ({ localName }) => localName === "use",
+  )
+  // Typst draws text upside down, as the coordinates of a font go up.
+  const [a, b, c, d, e, f] = matrixOf(element)
+  if (glyphs.length === 0 || !sameTurn(turn, [a, b, -c, -d, e, f])) return null
+  const { x, y } = placeIn(turn, [a, b, c, d, e, f])
+  // The engine leaves these out of a frame it could not match with its texts.
+  const size = Number(element.getAttribute("data-size") ?? 16)
+  const width = Number(element.getAttribute("data-width") ?? box.right - x)
+  const color = glyphs
+    .map((glyph) => glyph.getAttribute("fill"))
+    .find((fill) => fill !== null)
+  return {
+    left: x,
+    right: x + width,
+    baseline: y,
+    size,
+    color: color ?? "var(--typst-color-accent)",
+  }
+}
+
+/** Joins the texts on one line: an underline goes on below a small index. */
+function linesOf(runs: readonly Run[]): Run[] {
+  const lines: Run[] = []
+  for (const run of runs) {
+    const line = lines.at(-1)
+    const size = Math.max(run.size, line?.size ?? 0)
+    if (
+      !line ||
+      Math.abs(run.baseline - line.baseline) > size * 0.9 ||
+      run.left < line.left - size ||
+      run.left > line.right + size * 1.5
+    ) {
+      lines.push({ ...run })
+      continue
+    }
+    line.left = Math.min(line.left, run.left)
+    line.right = Math.max(line.right, run.right)
+    if (run.size > line.size) {
+      line.size = run.size
+      line.baseline = run.baseline
+    }
+  }
+  return lines
+}
+
+/** Draws the underlines of a link whose pieces were all read. */
+function underline({ anchor, turn, runs }: Link): void {
+  const [a, b, c, d] = turn
+  for (const { left, right, baseline, size, color } of linesOf(runs)) {
+    const y = String(baseline + size * 0.15)
+    const line = document.createElementNS(SVG_NS, "line")
+    line.setAttribute("class", "rocky-link-underline")
+    if (!sameTurn(turn, [1, 0, 0, 1, 0, 0]))
+      line.setAttribute("transform", `matrix(${a} ${b} ${c} ${d} 0 0)`)
+    line.setAttribute("x1", String(left))
+    line.setAttribute("x2", String(right))
+    line.setAttribute("y1", y)
+    line.setAttribute("y2", y)
+    line.setAttribute("stroke", color)
+    line.setAttribute("stroke-width", String(size / 16))
+    anchor.append(line)
+  }
+}
+
+/**
+ * What was drawn since the link before `piece`. `apart` says that some of it is
+ * text outside `box`, the area of the piece: it is not the link's.
+ */
+function drawnBefore(piece: Element, turn: Matrix, box: Box) {
+  const drawn: Element[] = []
   let before = piece.previousElementSibling
   while (before && before.localName !== "a") {
-    const at = matrixOf(before)
-    if (!at) return { content, alone: true }
-    const { x, y } = originIn(matrix, at)
-    if (x < -0.01 || x > width + 0.01 || y < -0.01 || y > height + 0.01)
-      return { content, alone: true }
-    content.unshift(before)
+    if (before.localName === "g") {
+      const { x, y } = placeIn(turn, matrixOf(before))
+      const inside =
+        x > box.left - 0.01 &&
+        x < box.right + 0.01 &&
+        y > box.top - 0.01 &&
+        y < box.bottom + 0.01
+      if (!inside) return { drawn, apart: true }
+    }
+    drawn.unshift(before)
     before = before.previousElementSibling
   }
-  return { content, alone: before === null }
+  return { drawn, apart: false }
+}
+
+/** Whether `next` is where the text goes on after `box`: beside or below it. */
+function goesOn(box: Box, next: Box): boolean {
+  const height = Math.min(box.bottom - box.top, next.bottom - next.top)
+  const near = Math.max(4, height * 0.35)
+  const beside =
+    next.top < box.bottom &&
+    next.bottom > box.top &&
+    next.left < box.right + near &&
+    next.right > box.left - near
+  const below = next.top > box.top + height / 2 && next.top < box.bottom + near
+  return beside || below
 }
 
 /**
@@ -118,48 +174,43 @@ function contentOf(
  * link's text and with an underline for each line of it. A picture has none.
  */
 export function joinLinkPieces(container: Element): void {
-  let link: Element | null = null
+  let link: Link | null = null
   for (const piece of container.querySelectorAll("a[href]")) {
     const area = piece.firstElementChild
-    const matrix = matrixOf(piece)
-    if (area?.localName !== "rect" || !matrix) continue
-    const width = Number(area.getAttribute("width"))
-    const height = Number(area.getAttribute("height"))
-    const { content, alone } = contentOf(piece, matrix, width, height)
-
-    const part = document.createElementNS(SVG_NS, "g")
+    if (area?.localName !== "rect") continue
+    const turn = matrixOf(piece)
+    const { x, y } = placeIn(turn, turn)
+    const box: Box = {
+      left: x,
+      top: y,
+      right: x + Number(area.getAttribute("width")),
+      bottom: y + Number(area.getAttribute("height")),
+    }
+    const { drawn, apart } = drawnBefore(piece, turn, box)
+    const runs = drawn.flatMap((element) => runOf(element, turn, box) ?? [])
     const transform = piece.getAttribute("transform")
-    if (transform) part.setAttribute("transform", transform)
-    part.append(area)
-    for (const line of underlines(matrix, width, height, content)) {
-      if (line.x2 - line.x1 < 0.5) continue
-      const underline = document.createElementNS(SVG_NS, "line")
-      underline.setAttribute("class", "rocky-link-underline")
-      underline.setAttribute("x1", String(line.x1))
-      underline.setAttribute("x2", String(line.x2))
-      underline.setAttribute("y1", String(line.y))
-      underline.setAttribute("y2", String(line.y))
-      underline.setAttribute("stroke", line.color)
-      underline.setAttribute("stroke-width", String(line.width))
-      part.append(underline)
-    }
+    if (transform) area.setAttribute("transform", transform)
 
-    // The same link goes on when only its own text is since its last piece.
     if (
-      !alone &&
-      link !== null &&
-      link.parentNode === piece.parentNode &&
-      link.getAttribute("href") === piece.getAttribute("href")
+      link &&
+      !apart &&
+      link.anchor.parentNode === piece.parentNode &&
+      link.anchor.getAttribute("href") === piece.getAttribute("href") &&
+      sameTurn(link.turn, turn) &&
+      goesOn(link.box, box)
     ) {
-      link.append(...content, part)
+      link.anchor.append(...drawn, area)
+      link.box = box
+      link.runs.push(...runs)
       piece.remove()
-    } else {
-      link = piece
-      // What is drawn behind the text can be behind the whole note.
-      while (content[0] && content[0].localName !== "g") content.shift()
-      piece.removeAttribute("transform")
-      piece.prepend(...content)
-      piece.append(part)
+      continue
     }
+    if (link) underline(link)
+    // What is drawn behind the text can be behind the whole note.
+    while (drawn[0] && drawn[0].localName !== "g") drawn.shift()
+    piece.removeAttribute("transform")
+    piece.prepend(...drawn)
+    link = { anchor: piece, turn, box, runs }
   }
+  if (link) underline(link)
 }

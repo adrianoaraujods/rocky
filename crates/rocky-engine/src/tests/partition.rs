@@ -470,6 +470,33 @@ fn link_underline_stays_with_its_item() {
     }
 }
 
+/// The app draws a link's underline by the font size and width of its text,
+/// whatever the note does to its lines.
+#[test]
+fn text_beside_a_link_has_its_size_and_width() {
+    if !harness::fonts_available() {
+        eprintln!("skipping: bundled fonts missing");
+        return;
+    }
+
+    let source = "#set par(leading: 2em)\n\n#link(\"Ideas\")[#text(size: 20pt)[big]] #box(clip: true)[in]\n\nNo links.\n";
+    let mut state = harness::state();
+    let id = harness::page(&mut state, "link_sizes");
+    state.resize(&id, Some(600.0), None);
+
+    let render = render_svgs_by_items(&id, source, "", None, &mut state);
+    let svgs: Vec<&str> = render
+        .frames
+        .iter()
+        .map(|frame| frame.render.svg.as_str())
+        .collect();
+
+    // 0.6 em each for `b` and `g`, and 0.4 em for `i`.
+    assert!(svgs[0].contains("data-size=\"20.000\" data-width=\"32.000\""));
+    assert!(svgs[0].contains("data-size=\"16.000\""));
+    assert!(!svgs[1].contains("data-size"));
+}
+
 /// List markers are generated text with no span of their own. Each one must
 /// land in its own item's chunk, or the first item renders without a bullet.
 #[test]

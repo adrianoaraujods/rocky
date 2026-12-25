@@ -215,6 +215,11 @@
   text-indent: 0;
 }
 
+/* Highlights are too strong a colour for that of a link to be read on. */
+.rocky-markdown-preview mark .rocky-link {
+  color: color-mix(in oklab, var(--rocky-link) 40%, var(--foreground));
+}
+
 .rocky-markdown-preview .rocky-markdown-embed {
   display: inline-block;
   max-width: 100%;

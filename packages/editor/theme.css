@@ -184,6 +184,12 @@
     stroke: var(--rocky-link-state);
     stroke-dasharray: 3 2;
   }
+
+  /* A picture has no text to mark. */
+  &:not(:has(.rocky-link-underline)) rect {
+    stroke: var(--rocky-link-state);
+    stroke-dasharray: 3 2;
+  }
 }
 
 .typst-render a.rocky-link:focus-visible {

@@ -1,4 +1,4 @@
-import type { Locator, Page } from "@playwright/test"
+import { devices, type Locator, type Page } from "@playwright/test"
 
 import { openBrowserVault, seedBrowserVault, sidebar } from "./browser-vault.ts"
 import { expect, test } from "./fixtures.ts"
@@ -217,6 +217,134 @@ function font(element: Element) {
   const { fontFamily, fontSize, fontWeight } = getComputedStyle(element)
   return { fontFamily, fontSize, fontWeight }
 }
+
+test("a link around a picture is outlined when its target is missing", async ({
+  page,
+}) => {
+  const note = await open(page, {
+    "Home.typ": '#link("Nowhere", image("/picture.svg", width: 40pt))\n',
+  })
+  const picture = note.getByRole("link", { name: "Nowhere", exact: true })
+  await expect(picture).toHaveAttribute("data-link-state", "missing", {
+    timeout: 60_000,
+  })
+  const outline = await picture
+    .locator("rect")
+    .evaluate((rect) => getComputedStyle(rect).stroke)
+  expect(await painted(page, outline)).toBe(await token(page, "--destructive"))
+})
+
+test("one underline goes below maths and code, close to the text whatever its leading", async ({
+  page,
+}) => {
+  const note = await open(page, {
+    "Home.typ":
+      '#set par(leading: 2em)\n\n#link("Plan")[see $x^2 + y$ and `code` here]\n',
+  })
+  const link = note.getByRole("link", { name: "Plan", exact: true })
+  await expect(link).toHaveCount(1, { timeout: 60_000 })
+  const line = link.locator("line")
+  await expect(line).toHaveCount(1)
+  const size = await line.evaluate((element) => {
+    const text = element.parentElement?.querySelector("g[transform]")
+    const baseline = Number(
+      /([\d.]+)\)$/.exec(text?.getAttribute("transform") ?? "")?.[1],
+    )
+    return {
+      below: Number(element.getAttribute("y1")) - baseline,
+      width: Number(element.getAttribute("stroke-width")),
+    }
+  })
+  expect(size.below).toBeCloseTo(2.4, 1)
+  expect(size.width).toBe(1)
+})
+
+test("links to the same note in neighbouring cells stay two links", async ({
+  page,
+}) => {
+  const note = await open(page, {
+    "Home.typ":
+      '#table(columns: 2, link("Ideas")[one], link("Ideas")[two], link("Ideas")[three], [])\n',
+  })
+  await expect(
+    note.getByRole("link", { name: "Ideas", exact: true }),
+  ).toHaveCount(3, { timeout: 60_000 })
+})
+
+/** The contrast of a link's text on what is painted behind it. */
+function contrast(link: Locator) {
+  return link.evaluate((element) => {
+    const context = document.createElement("canvas").getContext("2d")
+    if (!context) throw new Error("No canvas")
+    const luminance = (color: string) => {
+      context.fillStyle = color
+      context.fillRect(0, 0, 1, 1)
+      const [r = 0, g = 0, b = 0] = [
+        ...context.getImageData(0, 0, 1, 1).data,
+      ].map((value) => {
+        const part = value / 255
+        return part <= 0.04045 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4
+      })
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
+    const behind: string[] = []
+    for (let at: Element | null = element; at; at = at.parentElement)
+      behind.unshift(getComputedStyle(at).backgroundColor)
+    // Each is painted over the ones before it.
+    const surface = behind.map(luminance).at(-1) ?? 0
+    const text = luminance(getComputedStyle(element).color)
+    const [dark = 0, light = 0] = [surface, text].toSorted((a, b) => a - b)
+    return (light + 0.05) / (dark + 0.05)
+  })
+}
+
+for (const scheme of ["light", "dark"] as const)
+  test(`links on highlighted text can be read in the ${scheme} theme`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ colorScheme: scheme })
+    const note = await open(page, {
+      "Home.md": "==see [[Plan]], [[Dup]] and [[Nowhere]]==\n",
+    })
+    for (const name of ["Plan", "Dup", "Nowhere"]) {
+      const link = note.getByRole("link", { name, exact: true })
+      await expect(link).toHaveAttribute("data-link-state", /./)
+      expect(await contrast(link)).toBeGreaterThanOrEqual(4.5)
+    }
+  })
+
+test.describe("with a finger", () => {
+  const { deviceScaleFactor, isMobile, hasTouch, userAgent, viewport } =
+    devices["Pixel 7"]
+  test.use({ deviceScaleFactor, isMobile, hasTouch, userAgent, viewport })
+  test.skip(
+    ({ browserName }) => browserName !== "chromium",
+    "Firefox has no touch emulation",
+  )
+
+  test("a tap leaves no underline on a link", async ({ page }) => {
+    await page.goto("/")
+    await seedBrowserVault(page, {
+      ...FILES,
+      "Home.typ": TYPST.replaceAll("https://x.example", "mailto:a@x.example"),
+    })
+    await openBrowserVault(page)
+    const home = page.getByRole("button", { name: "Home", exact: true })
+    if (!(await home.isVisible()))
+      await page.getByRole("button", { name: "Open sidebar" }).tap()
+    await home.tap()
+    const link = page.getByRole("link", {
+      name: "mailto:a@x.example",
+      exact: true,
+    })
+    await expect(link).toBeVisible({ timeout: 60_000 })
+    await link.evaluate((element) =>
+      element.addEventListener("click", (event) => event.preventDefault()),
+    )
+    await link.tap()
+    expect(await underline(link)).toBe("none")
+  })
+})
 
 test("a link keeps the size and weight of the heading or bold text around it", async ({
   page,

@@ -25,7 +25,7 @@ export type RockyLinks = {
   /** The state of a link to `target` (the destination string). */
   resolve(target: string): Promise<LinkChipState>
   /**
-   * The user clicked a chip linking to `target`. `chip` is its element, to
+   * The user clicked a chip linking to `target`. `chip` is where it is, to
    * place a popup next to (an ambiguous link's candidates). `beside` is true
    * when the click also held Ctrl (Cmd on macOS), asking the host to open
    * the target in a panel beside the current one (#66).
@@ -97,6 +97,17 @@ export function webLinkOf(event: Event): string | null {
   } catch {
     return null
   }
+}
+
+/**
+ * Where the link of `event` is on the page, to place a popup next to it: the
+ * line of it under the pointer, when it takes several.
+ */
+export function linkPlaceOf(event: Event, chip: Element): Element {
+  const { target } = event
+  return target instanceof Element && target.localName === "rect"
+    ? target
+    : chip
 }
 
 /** The target of a chip found by `chipOf`: its whole href. */

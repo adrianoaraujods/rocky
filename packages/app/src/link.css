@@ -3,7 +3,9 @@
    into the vault. Links in Typst frames look the same (theme.css of
    @rocky/editor). */
 .rocky-link {
-  color: var(--primary);
+  --rocky-link: var(--primary);
+
+  color: var(--rocky-link);
   cursor: pointer;
   text-decoration: none;
   text-underline-offset: 0.15em;
@@ -21,12 +23,14 @@
 }
 
 .rocky-link[data-link-state="missing"] {
-  color: var(--destructive);
+  --rocky-link: var(--destructive);
+
   text-decoration: underline dashed;
 }
 
 .rocky-link[data-link-state="ambiguous"] {
-  color: var(--warning);
+  --rocky-link: var(--warning);
+
   text-decoration: underline dashed;
 }
 
