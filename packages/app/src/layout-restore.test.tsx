@@ -279,7 +279,7 @@ describe("restoring the layout per vault", () => {
     // Everything but the dialog is hidden from the accessibility tree by it.
     await screen.findByText("Notes")
     await vi.waitFor(() =>
-      expect(screen.queryByText("Opening vault…")).toBeNull(),
+      expect(document.querySelector("[data-shell][inert]")).toBeNull(),
     )
     const dialog = screen.getByRole("dialog", { name: "Choose a profile" })
     await user.click(

@@ -90,6 +90,8 @@ export type VaultSidebarProps = {
   ) => Promise<void> | void
   /** `vault` is the one that is opening. */
   onVaultOpening?: (opening: boolean, vault?: VaultRef) => void
+  /** `message` is why a vault could not be opened; else this tree says it. */
+  onVaultFailed?: (message: string) => void
   /** `vault` opened; `unsaved` is why the device could not save that. */
   onVaultRemembered?: (vault: VaultRef, unsaved: string | undefined) => void
   /** The user took `vault` off the recent vaults. */
@@ -470,15 +472,18 @@ export function VaultSidebar(props: VaultSidebarProps) {
           )}
         </>
       ) : props.starting ? null : (
-        <VaultPicker
-          client={client}
-          pickVault={pickVault}
-          pickVaultLabel={pickVaultLabel}
-          offerBrowserVault={offerBrowserVault}
-          onOpen={(ref) => void openVault(ref)}
-          onRemoved={props.onVaultRemoved}
-          onError={setError}
-        />
+        // Hidden, and as it was if the vault does not open.
+        <div className="in-data-vault-opening:invisible">
+          <VaultPicker
+            client={client}
+            pickVault={pickVault}
+            pickVaultLabel={pickVaultLabel}
+            offerBrowserVault={offerBrowserVault}
+            onOpen={(ref) => void openVault(ref)}
+            onRemoved={props.onVaultRemoved}
+            onError={setError}
+          />
+        </div>
       )}
     </nav>
   )

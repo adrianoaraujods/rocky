@@ -30,6 +30,7 @@ import {
 import type { Engine } from "@rocky/engine"
 import { Button } from "@rocky/ui/components/button"
 import { SnippetStyles } from "@rocky/ui/components/snippet-styles"
+import { Toaster } from "@rocky/ui/components/sonner"
 import { CommandIcon, LinkIcon } from "lucide-react"
 import {
   type CSSProperties,
@@ -161,6 +162,7 @@ import { useOpening } from "./use-opening.ts"
 import { useStart } from "./use-start.ts"
 import { useTabSaves } from "./use-tab-saves.ts"
 import { useVaultMoves } from "./use-vault-moves.ts"
+import { useVaultOpening } from "./use-vault-opening.tsx"
 import { type Opening, updateOpenings, type VaultMove } from "./vault-moves.ts"
 import { useAppHeight } from "./use-app-height.ts"
 import { useMediaQuery } from "./use-media-query.ts"
@@ -417,11 +419,13 @@ export function App({
   const nameFieldCommand = useRef(false)
   // Extra file trees join this already-open vault instead of opening another.
   const [openVaultRef, setOpenVaultRef] = useState<VaultRef>()
-  const [vaultOpening, setVaultOpening] = useState(false)
-  const vaultOpeningRef = useRef(false)
-  // The vault that is opening, or did last.
-  const openingVault = useRef<VaultRef>(undefined)
   const start = useStart(client)
+  const vaultOpening = useVaultOpening({
+    open: openVaultRef,
+    start,
+    onLeave: () => leaveStart(),
+  })
+  const { changing, changingNow, outOfUse } = vaultOpening
   const lastVault = useLastVault(client)
   // The server the vault is on cannot be reached now.
   const [disconnected, setDisconnected] = useState(false)
@@ -1203,7 +1207,7 @@ export function App({
   // The watcher's sweep (issue #60): an open note that changed outside
   // Rocky takes the new text; a note that was deleted closes, as trashed
   // ones do. The tree refreshes itself in `VaultSidebar`.
-  const watching = openVaultRef !== undefined || vaultOpening
+  const watching = openVaultRef !== undefined || changing
   const catchUpRef = useRef<() => Promise<void>>(async () => {})
   useEffect(() => {
     // From before the vault is read, so that no change after that is missed.
@@ -1368,7 +1372,7 @@ export function App({
       (binding) => binding.scope === "app",
     )
     function onKeyDown(event: KeyboardEvent) {
-      if (vaultOpeningRef.current) return
+      if (changingNow.current) return
       if (!(event.ctrlKey || event.metaKey)) return
       // Behind the sign-in screen, the app is out of use.
       if (windowBody.current?.closest("[inert]")) return
@@ -1394,7 +1398,7 @@ export function App({
     }
     window.addEventListener("keydown", onKeyDown)
     return () => window.removeEventListener("keydown", onKeyDown)
-  }, [registry.keybindings, windowBody])
+  }, [registry.keybindings, windowBody, changingNow])
 
   /** The save slot of `panelId`, made on first use. */
   const saves = useTabSaves({
@@ -1469,9 +1473,9 @@ export function App({
     start.leave()
     restoreRun.current += 1
     layoutBaseline.current = undefined
-    vaultOpeningRef.current = false
-    setVaultOpening(false)
-    if (openingVault.current) void lastVault.forget(openingVault.current)
+    vaultOpening.changed(false)
+    const left = vaultOpening.vault.current
+    if (left) void lastVault.forget(left)
     if (narrow) showTool("files")
   }
 
@@ -2089,14 +2093,9 @@ export function App({
             // The permanent tree reads and changes them; the others follow.
             settings={tab.content.permanent ? undefined : settings}
             onVaultOpening={
-              tab.content.permanent
-                ? (opening, vault) => {
-                    openingVault.current = vault ?? openingVault.current
-                    vaultOpeningRef.current = opening
-                    setVaultOpening(opening)
-                  }
-                : undefined
+              tab.content.permanent ? vaultOpening.changed : undefined
             }
+            onVaultFailed={vaultOpening.failed}
             starting={tab.content.permanent && start.starting}
             startLeft={start.left}
             onVaultRemembered={lastVault.opened}
@@ -2491,7 +2490,8 @@ export function App({
       disconnected={disconnected}
       theme={theme}
       onToggleTheme={toggleTheme}
-      {...(openVaultRef && {
+      // There while a vault opens, so that the others don't move as it is ready.
+      {...((openVaultRef || outOfUse) && {
         onCommandPalette: showCommands,
         commandPaletteKeybind: keybindOf("command-palette"),
         onTrash: () => runCommand("trash"),
@@ -2647,11 +2647,9 @@ export function App({
     )
   }
 
-  const outOfUse = vaultOpening || start.starting
-
   return (
     <NoteHistoryContext value={history}>
-      {/* Outside the shell, which hides while a vault opens. */}
+      {/* Outside the shell, which is inert while a vault opens. */}
       {titleBar && (
         <TitleBar host={appWindow} title={windowTitle} onClose={closeWindow} />
       )}
@@ -2662,22 +2660,13 @@ export function App({
           className="fixed top-0 right-0 z-30"
         />
       )}
-      {vaultOpening && (
-        <output className={titleBar ? "block pt-9" : undefined}>
-          Opening vault…
-        </output>
-      )}
-      {start.slow && (
-        <div className={`p-2 ${titleBar && !vaultOpening ? "pt-9" : ""}`}>
-          <Button variant="outline" onClick={leaveStart}>
-            Choose another vault
-          </Button>
-        </div>
-      )}
+      <Toaster theme={theme} />
       <div
         data-shell
+        // What can only be used with a vault, or to pick one, hides meanwhile.
+        data-vault-opening={(outOfUse && !openVaultRef) || undefined}
         data-phone={narrow || undefined}
-        className={`bg-chrome flex h-(--app-height) overflow-hidden pt-(--safe-top) pr-(--safe-right) pb-(--safe-bottom) pl-(--safe-left) ${outOfUse ? "invisible" : ""}`}
+        className="bg-chrome flex h-(--app-height) overflow-hidden pt-(--safe-top) pr-(--safe-right) pb-(--safe-bottom) pl-(--safe-left)"
         // What keeps clear of a phone's notch keeps clear of the title bar too.
         style={
           (titleBar

@@ -110,6 +110,7 @@ export function useVaultSidebar({
   initialVault,
   onVaultOpen,
   onVaultOpening,
+  onVaultFailed,
   onVaultRemembered,
   starting = false,
   startLeft,
@@ -506,7 +507,7 @@ export function useVaultSidebar({
   }
 
   /**
-   * Opens the vault `ref`; false when it cannot be, which the tree says. Once
+   * Opens the vault `ref`; false when it cannot be, which the user is told. Once
    * `left` is true, what is still to come of it is dropped.
    */
   async function openVault(
@@ -551,7 +552,9 @@ export function useVaultSidebar({
       return true
     } catch (cause) {
       if (left()) return false
-      setError(`${vaultName(ref)} could not be opened: ${String(cause)}`)
+      const message = `${vaultName(ref)} could not be opened: ${String(cause)}`
+      setError(onVaultFailed ? undefined : message)
+      onVaultFailed?.(message)
       return false
     } finally {
       if (!left()) onVaultOpening?.(false)
