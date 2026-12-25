@@ -1,59 +1,96 @@
 //! Recently opened vaults (spec #38, story 29): folders on the device,
-//! most recent first, kept in the app's data folder across launches.
+//! most recent first, and which of them was open when Rocky was last closed.
+//! Kept in the app's data folder across launches.
 
 use std::fs;
+use std::io;
 use std::path::PathBuf;
 use std::sync::Mutex;
+
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 
 /// How many vaults the list remembers.
 const KEEP: usize = 10;
 
+/// The recent vaults' file.
+const LIST: &str = "recent-vaults.json";
+
+/// The last vault's file: its folder, or null once the user left it.
+const LAST: &str = "last-vault.json";
+
 pub struct RecentVaults {
-    /// Where the list is saved; `None` keeps it in memory only (launch tests).
-    file: Option<PathBuf>,
-    folders: Mutex<Vec<PathBuf>>,
+    /// Where the files are; `None` keeps all in memory only (launch tests).
+    dir: Option<PathBuf>,
+    vaults: Mutex<Vaults>,
+}
+
+struct Vaults {
+    folders: Vec<PathBuf>,
+    last: Option<PathBuf>,
 }
 
 impl RecentVaults {
-    /// The list saved in `file`. A missing or unreadable file starts it
-    /// empty.
-    pub fn new(file: Option<PathBuf>) -> Self {
-        let folders = file
-            .as_ref()
-            .and_then(|file| fs::read(file).ok())
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default();
+    /// What is saved in `dir`. A missing or unreadable file is as an empty one.
+    pub fn new(dir: Option<PathBuf>) -> Self {
+        let vaults = Vaults {
+            folders: read(dir.as_ref(), LIST),
+            last: read(dir.as_ref(), LAST),
+        };
         Self {
-            file,
-            folders: Mutex::new(folders),
+            dir,
+            vaults: Mutex::new(vaults),
         }
     }
 
     /// The vault folders, most recently opened first.
     pub fn list(&self) -> Vec<PathBuf> {
-        self.lock().clone()
+        self.lock().folders.clone()
     }
 
-    /// Puts `folder` at the top of the list and saves it.
-    pub fn record(&self, folder: PathBuf) -> std::io::Result<()> {
-        let mut folders = self.lock();
-        folders.retain(|known| *known != folder);
-        folders.insert(0, folder);
-        folders.truncate(KEEP);
-        let Some(file) = &self.file else {
+    /// The vault opened last, unless it was forgotten since.
+    pub fn last(&self) -> Option<PathBuf> {
+        self.lock().last.clone()
+    }
+
+    /// Puts `folder` at the top of the list, as the last vault too, and saves
+    /// both.
+    pub fn record(&self, folder: PathBuf) -> io::Result<()> {
+        let mut vaults = self.lock();
+        vaults.folders.retain(|known| *known != folder);
+        vaults.folders.insert(0, folder.clone());
+        vaults.folders.truncate(KEEP);
+        vaults.last = Some(folder);
+        let list = self.save(LIST, &vaults.folders);
+        self.save(LAST, &vaults.last).and(list)
+    }
+
+    /// Forgets which vault was the last; it stays in the list.
+    pub fn forget_last(&self) -> io::Result<()> {
+        let mut vaults = self.lock();
+        vaults.last = None;
+        self.save(LAST, &vaults.last)
+    }
+
+    fn save(&self, name: &str, value: &impl Serialize) -> io::Result<()> {
+        let Some(dir) = &self.dir else {
             return Ok(());
         };
-        if let Some(parent) = file.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        fs::write(file, serde_json::to_vec_pretty(&*folders)?)
+        fs::create_dir_all(dir)?;
+        fs::write(dir.join(name), serde_json::to_vec_pretty(value)?)
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<PathBuf>> {
-        self.folders
+    fn lock(&self) -> std::sync::MutexGuard<'_, Vaults> {
+        self.vaults
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
+}
+
+fn read<T: DeserializeOwned + Default>(dir: Option<&PathBuf>, name: &str) -> T {
+    dir.and_then(|dir| fs::read(dir.join(name)).ok())
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
@@ -67,7 +104,7 @@ mod tests {
     #[test]
     fn opened_vaults_are_listed_most_recent_first() {
         let dir = tempfile::tempdir().unwrap();
-        let recent = RecentVaults::new(Some(dir.path().join("recent-vaults.json")));
+        let recent = RecentVaults::new(Some(dir.path().to_owned()));
 
         recent.record(folder("/home/me/Notes")).unwrap();
         recent.record(folder("/home/me/Work")).unwrap();
@@ -81,7 +118,7 @@ mod tests {
     #[test]
     fn reopening_a_vault_moves_it_to_the_top_without_repeating_it() {
         let dir = tempfile::tempdir().unwrap();
-        let recent = RecentVaults::new(Some(dir.path().join("recent-vaults.json")));
+        let recent = RecentVaults::new(Some(dir.path().to_owned()));
 
         recent.record(folder("/home/me/Notes")).unwrap();
         recent.record(folder("/home/me/Work")).unwrap();
@@ -96,7 +133,7 @@ mod tests {
     #[test]
     fn only_the_latest_ten_are_kept() {
         let dir = tempfile::tempdir().unwrap();
-        let recent = RecentVaults::new(Some(dir.path().join("recent-vaults.json")));
+        let recent = RecentVaults::new(Some(dir.path().to_owned()));
 
         for n in 1..=12 {
             recent.record(folder(&format!("/vaults/{n}"))).unwrap();
@@ -111,13 +148,13 @@ mod tests {
     #[test]
     fn the_list_survives_a_restart() {
         let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("data/recent-vaults.json");
-        RecentVaults::new(Some(file.clone()))
+        let data = dir.path().join("data");
+        RecentVaults::new(Some(data.clone()))
             .record(folder("/home/me/Notes"))
             .unwrap();
 
         assert_eq!(
-            RecentVaults::new(Some(file)).list(),
+            RecentVaults::new(Some(data)).list(),
             [folder("/home/me/Notes")]
         );
     }
@@ -125,10 +162,12 @@ mod tests {
     #[test]
     fn an_unreadable_list_starts_empty() {
         let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("recent-vaults.json");
-        std::fs::write(&file, "not json").unwrap();
+        std::fs::write(dir.path().join("recent-vaults.json"), "not json").unwrap();
+        std::fs::write(dir.path().join("last-vault.json"), "not json").unwrap();
 
-        assert!(RecentVaults::new(Some(file)).list().is_empty());
+        let recent = RecentVaults::new(Some(dir.path().to_owned()));
+        assert!(recent.list().is_empty());
+        assert_eq!(recent.last(), None);
     }
 
     #[test]
@@ -138,5 +177,31 @@ mod tests {
         recent.record(folder("/home/me/Notes")).unwrap();
 
         assert_eq!(recent.list(), [folder("/home/me/Notes")]);
+    }
+
+    #[test]
+    fn the_vault_opened_last_is_known_after_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let recent = RecentVaults::new(Some(dir.path().to_owned()));
+        assert_eq!(recent.last(), None);
+
+        recent.record(folder("/home/me/Notes")).unwrap();
+        recent.record(folder("/home/me/Work")).unwrap();
+
+        let restarted = RecentVaults::new(Some(dir.path().to_owned()));
+        assert_eq!(restarted.last(), Some(folder("/home/me/Work")));
+    }
+
+    #[test]
+    fn a_forgotten_last_vault_stays_in_the_list() {
+        let dir = tempfile::tempdir().unwrap();
+        let recent = RecentVaults::new(Some(dir.path().to_owned()));
+        recent.record(folder("/home/me/Notes")).unwrap();
+
+        recent.forget_last().unwrap();
+
+        let restarted = RecentVaults::new(Some(dir.path().to_owned()));
+        assert_eq!(restarted.last(), None);
+        assert_eq!(restarted.list(), [folder("/home/me/Notes")]);
     }
 }

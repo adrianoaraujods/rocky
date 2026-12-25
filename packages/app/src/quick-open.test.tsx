@@ -168,6 +168,7 @@ async function openVault() {
     watchVault: () => () => {},
     watchConnection: () => () => {},
     recentVaults: async () => [],
+    lastVault: undefined,
     hasSettings: async () => true,
     readLayout: async () => null,
     listSnippets: async () => [],

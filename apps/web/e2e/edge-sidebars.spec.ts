@@ -3,6 +3,7 @@ import type { Locator, Page } from "@playwright/test"
 import {
   openBrowserVault,
   readBrowserVault,
+  reloadVault,
   seedBrowserVault,
   sidebar,
 } from "./browser-vault.ts"
@@ -179,8 +180,7 @@ test("each edge shortcut toggles its sidebar and leaves an expand handle", async
       return JSON.parse(saved ?? "{}").sidebars?.bottom?.collapsed
     })
     .toBe(true)
-  await page.reload()
-  await openBrowserVault(page)
+  await reloadVault(page)
   await expect(
     page.getByRole("button", { name: "Expand bottom sidebar" }),
   ).toBeVisible()
@@ -214,8 +214,7 @@ test("a sidebar shortcut can be reassigned and an absent edge does nothing", asy
     .poll(() => readBrowserVault(page, ".rocky/settings.json"))
     .toContain("Mod+Shift+G")
 
-  await page.reload()
-  await openBrowserVault(page)
+  await reloadVault(page)
   await page.keyboard.press("Control+b")
   await expect(sidebar(page)).toBeVisible()
   await page.keyboard.press("Control+Shift+g")
