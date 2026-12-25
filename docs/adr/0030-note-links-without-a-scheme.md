@@ -26,7 +26,8 @@ A `#heading` may follow, matching a label first and then the heading's text. A t
 
 ## Consequences
 
-- Rocky's prelude rule, the vault index, the link picker and link rewriting on rename all switch to scheme-less targets.
+- Every link, into the vault or not, looks like the text around it in the primary colour (#113). The prelude only sets that colour, so a note's own `show link` rule can change it; the app draws the underlines and the missing and ambiguous states over the frame.
+- The vault index, the link picker and link rewriting on rename all switch to scheme-less targets.
 - A plain Typst compile or export turns vault links into relative URLs. They don't work outside Rocky either way, and relative links are closer to useful in an HTML export.
 - A relative web path can't be linked from a note without writing its full URL. Notes rarely need that.
 - Links to the same note from Typst and Markdown notes share one grammar and one resolver.

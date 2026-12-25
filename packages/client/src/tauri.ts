@@ -119,6 +119,7 @@ export function createTauriClient(invoke: Invoke = tauriInvoke): Client {
     moveRewrites: (path, folder) => call("move_rewrites", { path, folder }),
     applyLinkRewrites: (rewrites) => call("apply_link_rewrites", { rewrites }),
     recentVaults: () => call("recent_vaults"),
+    removeRecentVault: (vault) => call("remove_recent_vault", { vault }),
     lastVault: () => call("last_vault"),
     // One Rocky runs at a time, so the last vault is the one it has open.
     forgetLastVault: () => call("forget_last_vault"),

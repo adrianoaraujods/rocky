@@ -23,7 +23,7 @@ import type {
 } from "./types.ts"
 
 export type Calls = {
-  openVault: { args: [vault: VaultRef]; result: undefined }
+  openVault: { args: [vault: VaultRef]; result: string | undefined }
   tree: { args: []; result: TreeNode }
   readNote: { args: [path: string]; result: string }
   writeNote: { args: [path: string, text: string]; result: undefined }
@@ -102,6 +102,7 @@ export type Calls = {
   }
   applyLinkRewrites: { args: [rewrites: LinkRewrite[]]; result: undefined }
   recentVaults: { args: []; result: VaultRef[] }
+  removeRecentVault: { args: [vault: VaultRef]; result: undefined }
   lastVault: { args: []; result: VaultRef | null }
   forgetLastVault: { args: [vault: VaultRef]; result: undefined }
   exportVault: { args: []; result: Uint8Array }

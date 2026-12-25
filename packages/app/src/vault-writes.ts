@@ -71,9 +71,10 @@ export function vaultWrites(): VaultWrites {
     through(client) {
       const writes: Partial<Client> = {
         async openVault(vault) {
-          await client.openVault(vault)
+          const unsaved = await client.openVault(vault)
           // What has files by their path has those of the vault before.
           tell({ removed: [""] })
+          return unsaved
         },
         async writeNote(path, text) {
           await client.writeNote(path, text)

@@ -145,6 +145,7 @@ pub fn run() {
             properties::read_properties,
             properties::write_properties,
             vault::recent_vaults,
+            vault::remove_recent_vault,
             vault::last_vault,
             vault::forget_last_vault,
             vault::pick_vault_folder,
