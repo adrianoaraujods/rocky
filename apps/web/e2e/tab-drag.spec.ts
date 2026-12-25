@@ -3,6 +3,7 @@ import type { Locator, Page } from "@playwright/test"
 import {
   openBrowserVault,
   readBrowserVault,
+  reloadVault,
   seedBrowserVault,
   sidebar,
 } from "./browser-vault.ts"
@@ -393,8 +394,7 @@ test("panels split both ways come back after a reload", async ({ page }) => {
     .poll(() => readBrowserVault(page, ".rocky/layout.json"))
     .toContain("column")
 
-  await page.reload()
-  await openBrowserVault(page)
+  await reloadVault(page)
   await expect(tab(panel(page, 3), "Beta")).toBeVisible()
   expectSameBox(before, await boxOf(panel(page, 3)))
 })
