@@ -1,5 +1,5 @@
 # `cargo test --target wasm32-unknown-unknown` runs the tests under
 # wasm-bindgen-test in Node. Needs wasm-bindgen-cli at the exact wasm-bindgen
-# version in Cargo.lock (see AGENTS.md, Checks).
+# version in Cargo.lock (see docs/agents/builds.md).
 [target.wasm32-unknown-unknown]
 runner = "wasm-bindgen-test-runner"

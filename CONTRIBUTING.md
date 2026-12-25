@@ -14,6 +14,8 @@ short.
 - **AGENTS.md** (also symlinked as `CLAUDE.md`) explains how coding agents operate in
   this repo — conventions, skills, and the issue tracker. Agents are treated as
   first-class contributors here; if conventions change, they change there.
+- **[CODING_STANDARDS.md](CODING_STANDARDS.md)** holds the few rules that code is
+  reviewed against, beyond what the linter and tests check.
 
 ## Reporting bugs
 
