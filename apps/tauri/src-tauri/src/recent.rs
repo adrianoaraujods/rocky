@@ -4,7 +4,7 @@
 
 use std::fs;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use serde::Serialize;
@@ -65,11 +65,28 @@ impl RecentVaults {
         self.save(LAST, &vaults.last).and(list)
     }
 
-    /// Forgets which vault was the last; it stays in the list.
+    /// Forgets which vault was the last; it stays in the list, which is saved
+    /// too, as it may not have been when that vault was opened.
     pub fn forget_last(&self) -> io::Result<()> {
         let mut vaults = self.lock();
+        self.save(LAST, &None::<PathBuf>)?;
         vaults.last = None;
-        self.save(LAST, &vaults.last)
+        self.save(LIST, &vaults.folders)
+    }
+
+    /// Takes `folder` off the list, and forgets it as the last vault. When that
+    /// can't be saved it stays in the list.
+    pub fn remove(&self, folder: &Path) -> io::Result<()> {
+        let mut vaults = self.lock();
+        // First, so that a vault off the list is never opened at the start.
+        // Always saved: the file may still name a vault from before a failure.
+        vaults.last.take_if(|last| last == folder);
+        self.save(LAST, &vaults.last)?;
+        let mut folders = vaults.folders.clone();
+        folders.retain(|known| known != folder);
+        self.save(LIST, &folders)?;
+        vaults.folders = folders;
+        Ok(())
     }
 
     fn save(&self, name: &str, value: &impl Serialize) -> io::Result<()> {
@@ -203,5 +220,85 @@ mod tests {
         let restarted = RecentVaults::new(Some(dir.path().to_owned()));
         assert_eq!(restarted.last(), None);
         assert_eq!(restarted.list(), [folder("/home/me/Notes")]);
+    }
+
+    #[test]
+    fn a_removed_vault_is_gone_after_a_restart_and_listed_when_opened_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let start = || RecentVaults::new(Some(dir.path().to_owned()));
+        let recent = start();
+        recent.record(folder("/home/me/Notes")).unwrap();
+        recent.record(folder("/home/me/Work")).unwrap();
+
+        recent.remove(&folder("/home/me/Work")).unwrap();
+
+        assert_eq!(recent.list(), [folder("/home/me/Notes")]);
+        let restarted = start();
+        assert_eq!(restarted.list(), [folder("/home/me/Notes")]);
+        assert_eq!(restarted.last(), None);
+
+        restarted.record(folder("/home/me/Work")).unwrap();
+        assert_eq!(start().list().first(), Some(&folder("/home/me/Work")));
+    }
+
+    #[test]
+    fn removing_another_vault_keeps_the_last_one() {
+        let recent = RecentVaults::new(None);
+        recent.record(folder("/home/me/Notes")).unwrap();
+        recent.record(folder("/home/me/Work")).unwrap();
+
+        recent.remove(&folder("/home/me/Notes")).unwrap();
+
+        assert_eq!(recent.last(), Some(folder("/home/me/Work")));
+    }
+
+    #[test]
+    fn a_vault_that_could_not_be_forgotten_is_once_it_is_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        let recent = RecentVaults::new(Some(data.clone()));
+        recent.record(folder("/home/me/Notes")).unwrap();
+        // While the folder is away, nothing can be saved in it.
+        let away = dir.path().join("away");
+        fs::rename(&data, &away).unwrap();
+        fs::write(&data, "").unwrap();
+        assert!(recent.forget_last().is_err());
+        fs::remove_file(&data).unwrap();
+        fs::rename(&away, &data).unwrap();
+
+        recent.remove(&folder("/home/me/Notes")).unwrap();
+
+        assert_eq!(RecentVaults::new(Some(data)).last(), None);
+    }
+
+    #[test]
+    fn a_vault_not_listed_when_it_opened_is_once_the_user_leaves_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        fs::write(&data, "").unwrap();
+        let recent = RecentVaults::new(Some(data.clone()));
+        assert!(recent.record(folder("/home/me/Notes")).is_err());
+        fs::remove_file(&data).unwrap();
+
+        recent.forget_last().unwrap();
+
+        let restarted = RecentVaults::new(Some(data));
+        assert_eq!(restarted.list(), [folder("/home/me/Notes")]);
+        assert_eq!(restarted.last(), None);
+    }
+
+    #[test]
+    fn a_vault_whose_removal_is_not_saved_stays_in_the_list() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        let recent = RecentVaults::new(Some(data.clone()));
+        recent.record(folder("/home/me/Notes")).unwrap();
+        // A file where the folder was: nothing can be saved in it.
+        fs::remove_dir_all(&data).unwrap();
+        fs::write(&data, "").unwrap();
+
+        assert!(recent.remove(&folder("/home/me/Notes")).is_err());
+
+        assert_eq!(recent.list(), [folder("/home/me/Notes")]);
     }
 }
