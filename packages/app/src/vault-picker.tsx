@@ -169,7 +169,7 @@ export function VaultPicker({
                     data-remove
                     aria-label={`Remove ${vaultName(vault)} from recent vaults`}
                     title="Remove from recent vaults"
-                    className="text-muted-foreground pointer-fine:not-group-hover/vault:not-group-has-focus-visible/vault:opacity-0 absolute inset-y-0 right-1 my-auto pointer-coarse:size-9"
+                    className="text-muted-foreground not-any-pointer-coarse:not-group-hover/vault:not-group-has-focus-visible/vault:opacity-0 absolute inset-y-0 right-1 my-auto pointer-coarse:size-9"
                     onClick={(event) =>
                       void remove(vault, event.currentTarget.closest("li"))
                     }

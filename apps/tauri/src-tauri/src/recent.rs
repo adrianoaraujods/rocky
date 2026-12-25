@@ -65,11 +65,13 @@ impl RecentVaults {
         self.save(LAST, &vaults.last).and(list)
     }
 
-    /// Forgets which vault was the last; it stays in the list.
+    /// Forgets which vault was the last; it stays in the list, which is saved
+    /// too, as it may not have been when that vault was opened.
     pub fn forget_last(&self) -> io::Result<()> {
         let mut vaults = self.lock();
+        self.save(LAST, &None::<PathBuf>)?;
         vaults.last = None;
-        self.save(LAST, &vaults.last)
+        self.save(LIST, &vaults.folders)
     }
 
     /// Takes `folder` off the list, and forgets it as the last vault. When that
@@ -77,7 +79,7 @@ impl RecentVaults {
     pub fn remove(&self, folder: &Path) -> io::Result<()> {
         let mut vaults = self.lock();
         // First, so that a vault off the list is never opened at the start.
-        // Saved even when nothing changes here: an earlier save may have failed.
+        // Always saved: the file may still name a vault from before a failure.
         vaults.last.take_if(|last| last == folder);
         self.save(LAST, &vaults.last)?;
         let mut folders = vaults.folders.clone();
@@ -267,6 +269,22 @@ mod tests {
         recent.remove(&folder("/home/me/Notes")).unwrap();
 
         assert_eq!(RecentVaults::new(Some(data)).last(), None);
+    }
+
+    #[test]
+    fn a_vault_not_listed_when_it_opened_is_once_the_user_leaves_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        fs::write(&data, "").unwrap();
+        let recent = RecentVaults::new(Some(data.clone()));
+        assert!(recent.record(folder("/home/me/Notes")).is_err());
+        fs::remove_file(&data).unwrap();
+
+        recent.forget_last().unwrap();
+
+        let restarted = RecentVaults::new(Some(data));
+        assert_eq!(restarted.list(), [folder("/home/me/Notes")]);
+        assert_eq!(restarted.last(), None);
     }
 
     #[test]

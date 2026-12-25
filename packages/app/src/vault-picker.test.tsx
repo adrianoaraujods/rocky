@@ -428,27 +428,27 @@ describe("Starting Rocky", () => {
   })
 })
 
+/** A client that can take vaults off its list, once `answer` lets it. */
+function removing(listed: VaultRef[], answer = async () => {}) {
+  const removed: VaultRef[] = []
+  const client = Object.assign(fakeClient({}, listed), {
+    removeRecentVault: async (vault: VaultRef) => {
+      await answer()
+      removed.push(vault)
+    },
+  })
+  render(<App client={client} pickVault={picks("/unused")} />)
+  return { client, removed }
+}
+const entry = (name: string) =>
+  screen.queryByRole("button", { name: new RegExp(`^${name}`) })
+const removeButton = (name: string) =>
+  screen.findByRole("button", { name: `Remove ${name} from recent vaults` })
+
 describe("Removing a vault from the recent vaults", () => {
   const notes: VaultRef = { kind: "folder", path: "/home/me/Notes" }
   const work: VaultRef = { kind: "folder", path: "/home/me/Work" }
   const old: VaultRef = { kind: "folder", path: "/home/me/Old" }
-
-  /** A client that can take vaults off its list, once `answer` lets it. */
-  function removing(listed: VaultRef[], answer = async () => {}) {
-    const removed: VaultRef[] = []
-    const client = Object.assign(fakeClient({}, listed), {
-      removeRecentVault: async (vault: VaultRef) => {
-        await answer()
-        removed.push(vault)
-      },
-    })
-    render(<App client={client} pickVault={picks("/unused")} />)
-    return { client, removed }
-  }
-  const entry = (name: string) =>
-    screen.queryByRole("button", { name: new RegExp(`^${name}`) })
-  const removeButton = (name: string) =>
-    screen.findByRole("button", { name: `Remove ${name} from recent vaults` })
 
   it("takes it off the list at once and opens nothing", async () => {
     const user = userEvent.setup()
@@ -519,10 +519,11 @@ describe("Removing a vault from the recent vaults", () => {
   })
 })
 
+const unsaved = () => screen.queryByText(/Notes .*disk full/)
+
 describe("When the device cannot save which vault is open", () => {
   const notes: VaultRef = { kind: "folder", path: "/home/me/Notes" }
   const vaults = { "/home/me/Notes": { "Ideas.typ": "" } }
-  const unsaved = () => screen.queryByText(/Notes .*disk full/)
 
   it("opens the vault and says so, until opening it is saved", async () => {
     const user = userEvent.setup()

@@ -803,6 +803,9 @@ pub async fn pick_vault_folder(app: tauri::AppHandle) -> Result<Option<VaultRef>
             .map(|folder| {
                 folder
                     .into_path()
+                    // Spelled as the recent vaults list it, so the app can
+                    // tell that both are one vault. Opening says what is wrong.
+                    .map(|path| std::fs::canonicalize(&path).unwrap_or(path))
                     .map(|path| VaultRef::Folder { path })
                     .map_err(|error| CommandError::new("Storage", error.to_string()))
             })
