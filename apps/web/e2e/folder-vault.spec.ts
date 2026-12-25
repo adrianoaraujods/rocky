@@ -139,7 +139,10 @@ test.describe("in Chromium", () => {
 
     await openBrowserVault(page)
     const first = await drawn()
-    await sidebar(page).getByRole("button", { name: "Switch vault" }).click()
+    await page
+      .getByRole("region", { name: "Ribbon" })
+      .getByRole("button", { name: "Switch vault" })
+      .click()
     await page.getByRole("button", { name: "Open folder…" }).click()
     await expect(
       page.getByRole("dialog", { name: "Choose a profile" }),

@@ -756,7 +756,6 @@ export function useVaultSidebar({
     pending,
     setPending,
     dialogFocus,
-    closeVault,
     exportVault,
     refreshTree,
     finishPending,

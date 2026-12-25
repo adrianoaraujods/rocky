@@ -9,7 +9,6 @@ import { Button } from "@rocky/ui/components/button"
 import { AppDialog } from "@rocky/ui/components/dialog"
 import {
   DownloadIcon,
-  ArrowLeftRightIcon,
   ChevronsDownUpIcon,
   ChevronsUpDownIcon,
   FolderPlusIcon,
@@ -78,11 +77,6 @@ export type VaultSidebarProps = {
   client: Client
   /** The already-open vault this tree joins, rather than showing a picker. */
   initialVault?: VaultRef
-  /**
-   * This is the tool's permanent instance, which can switch the vault even
-   * when it joined an open one (a restored layout mounts it anew).
-   */
-  permanent?: boolean
   /** Reports a vault opened through this tree's picker. */
   onVaultOpen?: (
     ref: VaultRef,
@@ -201,7 +195,6 @@ export function VaultSidebar(props: VaultSidebarProps) {
     toggleRow,
     pending,
     setPending,
-    closeVault,
     exportVault,
     refreshTree,
     finishPending,
@@ -288,14 +281,6 @@ export function VaultSidebar(props: VaultSidebarProps) {
               >
                 {anyOpen ? <ChevronsDownUpIcon /> : <ChevronsUpDownIcon />}
               </ActionButton>
-              {(!props.initialVault || props.permanent) && (
-                <ActionButton
-                  label="Switch vault"
-                  onClick={() => void closeVault()}
-                >
-                  <ArrowLeftRightIcon />
-                </ActionButton>
-              )}
             </div>
           </div>
           <AppDialog
