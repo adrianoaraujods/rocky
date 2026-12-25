@@ -14,6 +14,7 @@ use crate::links::{Link, LinkSyntax, has_url_scheme};
 use crate::markdown::{percent_decode, wikilink};
 use crate::properties::{HeaderSpan, Properties, Value};
 use crate::property_links::property_links;
+use crate::yaml_edit::same;
 
 /// What a new drawing holds: what Excalidraw writes for an empty one.
 pub(crate) const EMPTY_DRAWING: &str = "{\n  \"type\": \"excalidraw\",\n  \"version\": 2,\n  \"source\": \"rocky\",\n  \"elements\": [],\n  \"appState\": {},\n  \"files\": {}\n}\n";
@@ -192,7 +193,8 @@ impl<'a> Drawing<'a> {
     /// keys and values. Those that are the same keep their text.
     pub fn with_properties(&self, properties: &Properties) -> String {
         let old = self.properties().unwrap_or_default();
-        if *properties == old {
+        let kept = |(key, value): (&str, &Value)| old.get(key).is_some_and(|old| same(old, value));
+        if properties.entries().count() == old.entries().count() && properties.entries().all(kept) {
             return self.text.to_owned();
         }
         let place = self.entries.position(KEY);
@@ -249,7 +251,7 @@ fn object(properties: &Properties, old: &Properties, written: &Entries, margin: 
         .map(|(key, value)| {
             let kept = written
                 .get(key)
-                .filter(|_| old.get(key).is_some_and(|old| old == value));
+                .filter(|_| old.get(key).is_some_and(|old| same(old, value)));
             let value = match kept {
                 Some(kept) => kept.get().to_owned(),
                 None if on_lines => pretty(value, indent).replace('\n', &inner),

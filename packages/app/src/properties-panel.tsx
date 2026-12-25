@@ -39,8 +39,8 @@ export type PropertiesPanelProps = {
    * A drawing has none.
    */
   source?: boolean
-  /** Called with every property, in order, after an edit. */
-  onChange: (properties: Property[]) => void
+  /** Called with every property, in order, after an edit, which was to `key`. */
+  onChange: (properties: Property[], key: string) => void
 }
 
 /**
@@ -61,8 +61,10 @@ export function PropertiesPanel({
   // The last property added, as typed, to give back when it is not saved.
   const [added, setAdded] = useState<{ name: string; value: string }>()
   // A header that could not be read in full is fixed in source view, so an
-  // edit never overwrites what the panel could not show.
-  const locked = readOnly || error !== null
+  // edit never overwrites what the panel could not show. Without that view, one
+  // that was read, with a property of the wrong kind, is fixed here.
+  const locked =
+    readOnly || (error !== null && (source || properties.length === 0))
 
   if (properties.length === 0 && !error && readOnly) return null
 
@@ -74,6 +76,7 @@ export function PropertiesPanel({
             property.key === key ? { key, value } : property,
           )
         : [...properties, { key, value }],
+      key,
     )
   }
   const remove = (key: string, event: MouseEvent<HTMLElement>) => {
@@ -85,7 +88,10 @@ export function PropertiesPanel({
       row?.closest("section")?.querySelector("form")
     next?.querySelector("input")?.focus()
     setEdited(key)
-    onChange(properties.filter((property) => property.key !== key))
+    onChange(
+      properties.filter((property) => property.key !== key),
+      key,
+    )
   }
   const saveError =
     writeError && `The properties could not be saved: ${writeError}`
@@ -188,6 +194,8 @@ function parse(
       .map((item) => item.trim())
       .filter(Boolean)
   if (trimmed === "" && (before === null || before === undefined)) return null
+  // It is text even when it is all digits (ADR-0020).
+  if (key === "title") return text
   const number = Number(trimmed)
   if (
     (typeof before === "number" || before === undefined) &&

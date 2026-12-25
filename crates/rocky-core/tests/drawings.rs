@@ -352,6 +352,22 @@ async_test! {
         assert_eq!(edited(&with, "tags", None), windows);
     }
 
+    // As JavaScript hands them back: whole, and rounded.
+    async fn numbers_that_were_not_edited_stay_as_written() {
+        let text = drawing(r#"{"id": 9007199254740993, "scale": 4.0, "title": "A"}"#, &[]);
+        let edited = [
+            ("id", Value::Integer(9_007_199_254_740_992)),
+            ("scale", Value::Integer(4)),
+            ("title", Value::String("B".into())),
+        ];
+        let edited = Properties::from_entries(edited.map(|(key, value)| (key.to_owned(), value)));
+        let written = edited.write_as(&text, HeaderFormat::Drawing).unwrap();
+        let header = NoteHeader::parse_as(&written, HeaderFormat::Drawing);
+        assert_eq!(header.properties().get("id"), Some(&Value::Integer(9_007_199_254_740_993)));
+        assert!(written.contains("\"scale\": 4.0"), "{written}");
+        assert!(written.contains("\"title\": \"B\""), "{written}");
+    }
+
     async fn properties_elsewhere_in_the_file_stay_there() {
         let last = r#"{"type":"excalidraw","elements":[],"properties":{"a":1}}"#;
         assert_eq!(

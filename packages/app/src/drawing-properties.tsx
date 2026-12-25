@@ -1,4 +1,4 @@
-import type { NoteProperties, Property } from "@rocky/client"
+import type { NoteProperties, Property, PropertyValue } from "@rocky/client"
 import { Button } from "@rocky/ui/components/button"
 import { XIcon } from "lucide-react"
 import { useCallback, useEffect, useRef, useState } from "react"
@@ -8,14 +8,17 @@ import { messageOf } from "./tab-state.tsx"
 
 /** The properties of a drawing, where its page is open. */
 export type DrawingProperties = {
+  /** Those in the file, with the changes that are not in it yet. */
   read: () => Promise<NoteProperties>
-  /** Makes the change from the properties `before` to `after` in the file. */
-  change: (
-    before: readonly Property[],
-    after: readonly Property[],
-  ) => Promise<void>
-  /** Whether an edit is not in the file yet. */
+  /** Saves the new value of a property, along with what could not be saved. */
+  change: (key: string, value: PropertyValue | undefined) => Promise<void>
+  /** Whether a change is not in the file yet. */
   unsaved: () => boolean
+  /**
+   * Waits for the changes under way. Whether the panel can go: not when one
+   * could not be saved meanwhile. One already shown as failed is given up.
+   */
+  leave: () => Promise<boolean>
 }
 
 /**
@@ -23,7 +26,7 @@ export type DrawingProperties = {
  * can draw on while it is open. Each edit is saved at once.
  */
 export function DrawingPropertiesPanel({
-  properties: { read, change, unsaved },
+  properties: { read, change, unsaved, leave },
   revision,
   onClose,
 }: {
@@ -56,27 +59,31 @@ export function DrawingPropertiesPanel({
   }, [read, unsaved])
 
   useEffect(refresh, [refresh, revision])
+  const close = useCallback(() => {
+    void leave().then((left) => left && onClose())
+  }, [leave, onClose])
+
   useEffect(() => panel.current?.focus(), [])
   useEffect(() => {
-    const leave = (event: KeyboardEvent) => {
+    const escape = (event: KeyboardEvent) => {
       // A field with something to undo has taken it.
       if (event.key !== "Escape" || event.isComposing || event.defaultPrevented)
         return
       if (!panel.current?.contains(event.target as Node)) return
       event.preventDefault()
-      onClose()
+      close()
     }
     // After the fields, whose handlers React has further out than the panel.
-    window.addEventListener("keydown", leave)
-    return () => window.removeEventListener("keydown", leave)
-  }, [onClose])
+    window.addEventListener("keydown", escape)
+    return () => window.removeEventListener("keydown", escape)
+  }, [close])
 
-  function write(after: Property[]) {
+  function write(after: Property[], key: string) {
     if (!shown) return
     const request = ++latest.current
     // Shown at once; the next edit builds on it.
     setShown({ ...shown, properties: after })
-    change(shown.properties, after).then(
+    change(key, after.find((property) => property.key === key)?.value).then(
       () => {
         if (request !== latest.current) return
         refresh()
@@ -105,7 +112,7 @@ export function DrawingPropertiesPanel({
             size="icon-sm"
             aria-label="Close properties"
             title="Close properties"
-            onClick={onClose}
+            onClick={close}
           >
             <XIcon />
           </Button>

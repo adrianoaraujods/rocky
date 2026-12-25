@@ -45,7 +45,7 @@ it("opens anew when another changed the file after such a save", async () => {
 const DRAWN = `{"type":"excalidraw","elements":[]}`
 const titled = (title: string, elements = "[]") =>
   `{"properties":{"title":"${title}"},"type":"excalidraw","elements":${elements}}`
-const property = (value: string) => [{ key: "title", value }]
+const title = (value: string) => new Map([["title", value]])
 
 async function openDrawing(text: string) {
   const vault = { text }
@@ -87,9 +87,9 @@ describe("a drawing's properties", () => {
   it("are edited while the page draws, and neither edit is lost", async () => {
     const { vault, client, file, page } = await openDrawing(DRAWN)
     await Promise.all([
-      file.changeProperties(client, [], property("Plan")),
+      file.changeProperties(client, title("Plan")),
       page.writeFile("Plan.excalidraw", DRAWN.replace("[]", "[1]")),
-      file.changeProperties(client, property("Plan"), property("Plans")),
+      file.changeProperties(client, title("Plans")),
       page.writeFile("Plan.excalidraw", DRAWN.replace("[]", "[1,2]")),
     ])
     expect(JSON.parse(vault.text)).toEqual(JSON.parse(titled("Plans", "[1,2]")))
@@ -110,7 +110,7 @@ describe("a drawing's properties", () => {
   it("take an edit made from what the file no longer has", async () => {
     const { vault, client, file } = await openDrawing(titled("Plan"))
     vault.text = `{"properties":{"title":"Plan","tags":"new"},"type":"excalidraw","elements":[]}`
-    await file.changeProperties(client, property("Plan"), property("Plans"))
+    await file.changeProperties(client, title("Plans"))
     expect(JSON.parse(vault.text).properties).toEqual({
       title: "Plans",
       tags: "new",

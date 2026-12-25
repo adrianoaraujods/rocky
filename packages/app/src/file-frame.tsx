@@ -1,4 +1,3 @@
-import type { Property } from "@rocky/client"
 import { useEffect, useMemo, useRef, useState } from "react"
 
 import {
@@ -10,6 +9,8 @@ import {
   frameFile,
   type OpenFrameFile,
   type PropertiesHost,
+  type PropertyChanges,
+  withChanges,
 } from "./frame-file.ts"
 import {
   FrameSaveError,
@@ -27,14 +28,15 @@ export type OpenFrame = OpenFrameFile &
      * file cannot be read.
      */
     readAgain(): Promise<void>
+    /** Whether the page takes no edits, for the time its file is changed. */
+    block(blocked: boolean): void
   }
 
 /** An edit of the properties that is not in the file. */
 type PropertyEdit = {
-  before: readonly Property[]
-  after: readonly Property[]
-  /** Why it could not be saved, once it could not. */
-  error?: string
+  changes: PropertyChanges
+  /** Whether it was tried, and could not be saved. */
+  failed: boolean
 }
 
 /**
@@ -71,17 +73,15 @@ export function FileFrame({
   )
 
   const container = useRef<HTMLDivElement>(null)
+  const [blocked, setBlocked] = useState(false)
   const [showsProperties, setShowsProperties] = useState(false)
   const {
     properties,
     flush: flushProperties,
     unsaved: unsavedProperties,
-    drop: dropProperties,
   } = usePropertyEdits(file, client, propertiesHost, onVaultWrite)
 
   function closeProperties() {
-    // One that could not be saved is given up with the panel that shows it.
-    dropProperties()
     setShowsProperties(false)
     container.current?.querySelector("iframe")?.focus()
   }
@@ -102,6 +102,7 @@ export function FileFrame({
         const next = await file.changedOutside(client)
         if (next) setPage(next)
       },
+      block: setBlocked,
     })
     return () => register(tabId, undefined)
   }, [file, register, tabId, client, flushProperties, unsavedProperties])
@@ -119,18 +120,20 @@ export function FileFrame({
 
   return (
     <div ref={container} className="relative size-full">
-      <PluginFrame
-        {...frame}
-        key={page.count}
-        client={files}
-        context={{ kind: "file", path: page.path }}
-        registerSaves={(next) => {
-          saves.current = next
-        }}
-        onOpenProperties={
-          propertiesHost ? () => setShowsProperties(true) : undefined
-        }
-      />
+      <div inert={blocked} className="size-full">
+        <PluginFrame
+          {...frame}
+          key={page.count}
+          client={files}
+          context={{ kind: "file", path: page.path }}
+          registerSaves={(next) => {
+            saves.current = next
+          }}
+          onOpenProperties={
+            propertiesHost ? () => setShowsProperties(true) : undefined
+          }
+        />
+      </div>
       {showsProperties && (
         <DrawingPropertiesPanel
           properties={properties}
@@ -176,43 +179,58 @@ function usePropertyEdits(
     }
     async function save(edit: PropertyEdit) {
       try {
-        await file.changeProperties(withHost(), edit.before, edit.after)
+        await file.changeProperties(withHost(), edit.changes)
       } catch (cause) {
-        edit.error = messageOf(cause)
+        edit.failed = true
         throw cause
       }
       edits.current.delete(edit)
       settled()
       live.current.onWrite?.(file.path())
     }
-    const dropFailed = () => {
-      for (const edit of edits.current)
-        if (edit.error !== undefined) edits.current.delete(edit)
-      settled()
+    /** Takes out the edits that failed. */
+    const takeFailed = () => {
+      const failed = [...edits.current].filter((edit) => edit.failed)
+      for (const edit of failed) edits.current.delete(edit)
+      return failed.flatMap(({ changes }) => [...changes])
+    }
+    /** Done once those under way are, which are ahead in the file's queue. */
+    const underWay = async () => {
+      if (edits.current.size > 0 && live.current.host)
+        await file.properties(withHost()).catch(() => {})
     }
     const unsaved = () => edits.current.size > 0
     return {
       settle,
       properties: {
-        read: async () => file.properties(withHost()),
-        async change(before, after) {
-          // The panel shows the last failure only, and builds on the file.
-          dropFailed()
-          const edit: PropertyEdit = { before, after }
+        async read() {
+          const now = await file.properties(withHost())
+          const properties = [...edits.current].reduce(
+            (made, { changes }) => withChanges(made, changes),
+            now.properties,
+          )
+          return { ...now, properties }
+        },
+        async change(key, value) {
+          const changes = new Map([...takeFailed(), [key, value] as const])
+          const edit: PropertyEdit = { changes, failed: false }
           edits.current.add(edit)
           await save(edit)
+        },
+        async leave() {
+          takeFailed()
+          settled()
+          await underWay()
+          return edits.current.size === 0
         },
         unsaved,
       } satisfies DrawingProperties,
       unsaved,
-      drop: dropFailed,
       /** Done once what was edited is in the file; tries again what failed. */
       async flush() {
-        // Those under way are ahead in the file's queue.
-        if (edits.current.size > 0 && live.current.host)
-          await file.properties(withHost()).catch(() => {})
+        await underWay()
         for (const edit of edits.current) {
-          if (edit.error === undefined) continue
+          if (!edit.failed) continue
           try {
             await save(edit)
           } catch (cause) {

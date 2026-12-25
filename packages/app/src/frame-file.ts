@@ -1,4 +1,9 @@
-import type { Client, NoteProperties, Property } from "@rocky/client"
+import type {
+  Client,
+  NoteProperties,
+  Property,
+  PropertyValue,
+} from "@rocky/client"
 
 import { sameDrawing, withPropertiesOf } from "./drawing-text.ts"
 import { unanswered } from "./missed-changes.ts"
@@ -10,6 +15,9 @@ type Files = Pick<
 
 /** What reads and writes the properties in a drawing's text. */
 export type PropertiesHost = Pick<Client, "readProperties" | "writeProperties">
+
+/** The new value of each property changed; one without a value is removed. */
+export type PropertyChanges = ReadonlyMap<string, PropertyValue | undefined>
 
 /** What the app asks of the file a plugin's page shows. */
 export type OpenFrameFile = {
@@ -52,13 +60,12 @@ export type FrameFile = OpenFrameFile & {
     client: Pick<Client, "readFile"> & PropertiesHost,
   ): Promise<NoteProperties>
   /**
-   * Makes in the file the change from the properties `before` to `after`. The
-   * page keeps what it holds, and its next save keeps the change.
+   * Makes the changes to the properties in the file. The page keeps what it
+   * holds, and its next save keeps them.
    */
   changeProperties(
     client: Pick<Client, "readFile" | "writeFile"> & PropertiesHost,
-    before: readonly Property[],
-    after: readonly Property[],
+    changes: PropertyChanges,
   ): Promise<void>
 }
 
@@ -185,16 +192,15 @@ export function frameFile(opened: string, drawing = false): FrameFile {
           "drawing",
         ),
       ),
-    changeProperties: (client, before, after) =>
+    changeProperties: (client, changes) =>
       next(async () => {
         const bytes = await client.readFile(at)
         if (!bytes) throw new Error("The file is no longer there")
         const text = decode(bytes)
-        const now = await client.readProperties(text, "drawing")
-        if (now.error) throw new Error(now.error.message)
+        const { properties } = await client.readProperties(text, "drawing")
         const written = await client.writeProperties(
           text,
-          changed(now.properties, before, after),
+          withChanges(properties, changes),
           "drawing",
         )
         if (written === text) return
@@ -210,31 +216,18 @@ export function frameFile(opened: string, drawing = false): FrameFile {
   }
 }
 
-/** `now` with what differs between `before` and `after`. */
-function changed(
-  now: readonly Property[],
-  before: readonly Property[],
-  after: readonly Property[],
+/** `properties` with `changes` made: in place, or after the others. */
+export function withChanges(
+  properties: readonly Property[],
+  changes: PropertyChanges,
 ): Property[] {
-  const edits = new Map(
-    after
-      .filter(({ key, value }) => {
-        const old = before.find((one) => one.key === key)
-        return !old || JSON.stringify(old.value) !== JSON.stringify(value)
-      })
-      .map((property) => [property.key, property]),
+  const all = new Map<string, PropertyValue | undefined>(
+    properties.map(({ key, value }) => [key, value]),
   )
-  const kept = now.filter(
-    ({ key }) =>
-      after.some((one) => one.key === key) ||
-      !before.some((one) => one.key === key),
+  for (const [key, value] of changes) all.set(key, value)
+  return [...all].flatMap(([key, value]) =>
+    value === undefined ? [] : [{ key, value }],
   )
-  return [
-    ...kept.map((property) => edits.get(property.key) ?? property),
-    ...[...edits.values()].filter(
-      ({ key }) => !kept.some((one) => one.key === key),
-    ),
-  ]
 }
 
 const MARK = [0xef, 0xbb, 0xbf]

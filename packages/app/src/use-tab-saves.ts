@@ -161,13 +161,14 @@ export function useTabSaves({
   }
 
   /**
-   * Has the open drawings among `paths` saved, before their links are updated:
-   * a page then reads its file anew. Fails when one cannot save, or not yet.
+   * Has the open drawings among `paths`, or all of them, saved before their
+   * links are updated: a page then reads its file anew. Fails when one cannot
+   * save, or not yet.
    */
-  async function flushDrawings(paths: readonly string[]) {
+  async function flushDrawings(paths?: readonly string[]) {
     const stuck = await flushFrames(
       [...openFrames.current].flatMap(([tabId, frame]) =>
-        isDrawingPath(frame.path()) && paths.includes(frame.path())
+        isDrawingPath(frame.path()) && (paths?.includes(frame.path()) ?? true)
           ? [tabId]
           : [],
       ),

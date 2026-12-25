@@ -669,7 +669,9 @@ export function useVaultSidebar({
         break
       case "child": {
         // The parent may move (`X.typ` to `X/X.typ`): save its edits first.
+        // The links to it follow, in notes only known once it has moved.
         await onBeforeRename?.(asked.parent)
+        await onBeforeRewrite?.()
         const path = await whileMoving(asked.parent, async () => {
           const child = await client.createChildNote(asked.parent, name)
           const { parent, rewrites } = child
