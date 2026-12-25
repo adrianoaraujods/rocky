@@ -13,6 +13,7 @@ import {
   type TerminalHost,
   type TreeNode,
   type VaultRef,
+  vaultName,
   type WebPageHost,
   type WindowHost,
   type WorkspaceSettings,
@@ -157,6 +158,7 @@ import {
 import { inTime, type KeptTab, keptText } from "./tab-problems.ts"
 import { type Trail, withoutTrashed } from "./trail.ts"
 import { useOpening } from "./use-opening.ts"
+import { useStart } from "./use-start.ts"
 import { useTabSaves } from "./use-tab-saves.ts"
 import { useVaultMoves } from "./use-vault-moves.ts"
 import { type Opening, updateOpenings, type VaultMove } from "./vault-moves.ts"
@@ -417,6 +419,9 @@ export function App({
   const [openVaultRef, setOpenVaultRef] = useState<VaultRef>()
   const [vaultOpening, setVaultOpening] = useState(false)
   const vaultOpeningRef = useRef(false)
+  // The vault that is opening, or did last.
+  const openingVault = useRef<VaultRef>(undefined)
+  const start = useStart(client)
   // The server the vault is on cannot be reached now.
   const [disconnected, setDisconnected] = useState(false)
   // Kept here, not in the file tree: restoring a layout mounts the tree anew,
@@ -1458,11 +1463,34 @@ export function App({
     },
   })
 
+  /** Has Rocky start on the picker, as the user left `vault`. */
+  async function forgetLast(vault: VaultRef) {
+    try {
+      await client?.forgetLastVault?.(vault)
+    } catch (cause) {
+      setNotice(
+        `${vaultName(vault)} could not be forgotten, so Rocky may open it when it starts: ${String(cause)}`,
+      )
+    }
+  }
+
+  /** Shows the picker instead of the vault Rocky is still starting on. */
+  function leaveStart() {
+    start.leave()
+    restoreRun.current += 1
+    layoutBaseline.current = undefined
+    vaultOpeningRef.current = false
+    setVaultOpening(false)
+    if (openingVault.current) void forgetLast(openingVault.current)
+    if (narrow) showTool("files")
+  }
+
   /** Leaves the open vault, whose tabs are saved, for the start page. */
   async function forgetVault() {
     // The closing vault keeps the layout it was left with; the next one
     // starts from the default until its own is restored.
     await flushLayout()
+    if (openVaultRef) await forgetLast(openVaultRef)
     restoreRun.current += 1
     layoutBaseline.current = undefined
     setShortcut(undefined)
@@ -2071,17 +2099,28 @@ export function App({
             settings={tab.content.permanent ? undefined : settings}
             onVaultOpening={
               tab.content.permanent
-                ? (opening) => {
+                ? (opening, vault) => {
+                    openingVault.current = vault ?? openingVault.current
                     vaultOpeningRef.current = opening
                     setVaultOpening(opening)
                   }
                 : undefined
             }
+            starting={tab.content.permanent && start.starting}
+            startLeft={start.left}
+            onStarted={({ failed }) => {
+              start.end()
+              // On a phone the picker, and why it is there, is in a drawer.
+              if (failed && narrow) showTool(toolId)
+            }}
             offerProfile={tab.content.permanent && offerProfile}
             onOfferProfile={tab.content.permanent ? setOfferProfile : undefined}
             onVaultOpen={async (ref, vaultSettings) => {
               if (tab.content.type === "tool" && tab.content.permanent) {
+                const run = restoreRun.current + 1
                 await restoreVaultLayout(ref, vaultSettings)
+                // Left meanwhile, or another one is opening.
+                if (run !== restoreRun.current) return
               }
               setOpenVaultRef(ref)
               listedVault.current = undefined
@@ -2617,6 +2656,8 @@ export function App({
     )
   }
 
+  const outOfUse = vaultOpening || start.starting
+
   return (
     <NoteHistoryContext value={history}>
       {/* Outside the shell, which hides while a vault opens. */}
@@ -2635,10 +2676,17 @@ export function App({
           Opening vault…
         </output>
       )}
+      {start.slow && (
+        <div className={`p-2 ${titleBar && !vaultOpening ? "pt-9" : ""}`}>
+          <Button variant="outline" onClick={leaveStart}>
+            Choose another vault
+          </Button>
+        </div>
+      )}
       <div
         data-shell
         data-phone={narrow || undefined}
-        className={`bg-chrome flex h-(--app-height) overflow-hidden pt-(--safe-top) pr-(--safe-right) pb-(--safe-bottom) pl-(--safe-left) ${vaultOpening ? "invisible" : ""}`}
+        className={`bg-chrome flex h-(--app-height) overflow-hidden pt-(--safe-top) pr-(--safe-right) pb-(--safe-bottom) pl-(--safe-left) ${outOfUse ? "invisible" : ""}`}
         // What keeps clear of a phone's notch keeps clear of the title bar too.
         style={
           (titleBar
@@ -2647,8 +2695,8 @@ export function App({
               }
             : {}) as CSSProperties
         }
-        inert={vaultOpening}
-        aria-busy={vaultOpening}
+        inert={outOfUse}
+        aria-busy={outOfUse}
       >
         <SnippetStyles snippets={snippets} enabled={settings?.snippets ?? []} />
         {!narrow && ribbon}

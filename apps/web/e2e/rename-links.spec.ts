@@ -4,6 +4,7 @@ import {
   expandTree,
   openBrowserVault,
   readBrowserVault,
+  reloadVault,
   seedBrowserVault,
   sidebar,
 } from "./browser-vault.ts"
@@ -186,8 +187,7 @@ test("a note still compiles after the module it uses by name and the files it na
 
   // Compiled from the files as they are now, the notes have no errors. One
   // typed in shows that errors would be seen.
-  await page.reload()
-  await openBrowserVault(page)
+  await reloadVault(page)
   for (const name of ["Trip", "Day"]) {
     await tree.getByRole("button", { name, exact: true }).click()
     const note = page.getByRole("article", { name, exact: true })

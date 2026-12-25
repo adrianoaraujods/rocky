@@ -4,7 +4,7 @@
  * Access API). Bundlers that understand `new URL(..., import.meta.url)`
  * workers (Vite) bundle the worker and the WASM.
  */
-import { folderPicker, requestAccess } from "./folder-access.ts"
+import { folderPicker, hasAccess, requestAccess } from "./folder-access.ts"
 import { type Client, ClientError, type VaultRef } from "./types.ts"
 import { keepPickedFolder, pickedFolder } from "./vault-store.ts"
 import { createWorkerClient } from "./worker-client.ts"
@@ -17,6 +17,14 @@ export function createWebClient(): Client {
   const client = createWorkerClient(worker)
   return {
     ...client,
+    async lastVault() {
+      const vault = (await client.lastVault?.()) ?? null
+      if (vault?.kind !== "picked") return vault
+      // Asking for access takes a click, so the user opens that folder from
+      // the recent vaults, where it is the first.
+      const handle = await pickedFolder(vault.id)
+      return handle && !(await hasAccess(handle)) ? null : vault
+    },
     async openVault(vault) {
       // The browser forgets folder access when the page closes, and only
       // the page can ask again (it takes the click that opened the vault).

@@ -1,6 +1,7 @@
 import {
   openBrowserVault,
   readBrowserVault,
+  reloadVault,
   seedBrowserVault,
   sidebar,
 } from "./browser-vault.ts"
@@ -96,8 +97,7 @@ test("CSS snippets toggle live and cssclasses follow the visible note", async ({
     )
     .toMatchObject({ snippets: ["accent.css"] })
   await page.keyboard.press("Escape")
-  await page.reload()
-  await openBrowserVault(page)
+  await reloadVault(page)
   await expect(
     page.locator('style[data-rocky-snippet="accent.css"]'),
   ).toBeAttached()
