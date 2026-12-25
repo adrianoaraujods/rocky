@@ -43,8 +43,11 @@ test("a reopened vault gets its panels and tabs back; a deleted note's tab is dr
 
   // The layout is saved in its own file; the settings file is left alone.
   await expect
-    .poll(() => readBrowserVault(page, ".rocky/layout.json"))
-    .toContain("Gamma.typ")
+    .poll(async () => {
+      const saved = await readBrowserVault(page, ".rocky/layout.json")
+      return saved && JSON.parse(saved).main.panels.length
+    })
+    .toBe(2)
   expect(await readBrowserVault(page, ".rocky/settings.json")).toBe(settings)
 
   // Beta is deleted from outside while the app is closed.

@@ -44,6 +44,8 @@ export async function splitWithTab(page: Page, name: string): Promise<void> {
   const from = panels.filter({ has: tab })
   const before = await panels.count()
   const { x, y, width, height } = await boxOf(from)
+  // A crowded strip may have it out of sight.
+  await from.getByRole("tab", { name, exact: true }).scrollIntoViewIfNeeded()
   await holdTab(page, from.getByRole("tab", { name, exact: true }), {
     x: x + width - 24,
     y: y + height / 2,
