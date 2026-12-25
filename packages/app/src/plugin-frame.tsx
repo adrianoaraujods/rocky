@@ -357,7 +357,7 @@ function linkColors(element: Element) {
   return {
     resolved: color("--primary"),
     missing: color("--destructive"),
-    ambiguous: color("--muted-foreground"),
+    ambiguous: color("--warning"),
   }
 }
 

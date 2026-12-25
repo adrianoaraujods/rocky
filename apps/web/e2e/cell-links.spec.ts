@@ -7,6 +7,7 @@ import {
   openBrowserVault,
   readBrowserVault,
   readBrowserVaultBytes,
+  reloadVault,
   seedBrowserVault,
 } from "./browser-vault.ts"
 import { expect, test } from "./fixtures.ts"
@@ -155,6 +156,8 @@ async function colorsIn(page: Page, row: number, column: number) {
 
 /** Waits until the workbook shows, with a link in the cell. */
 async function isDrawn(page: Page, row = 0, column = 0) {
+  // Opening the editor takes longer than drawing in it.
+  await cellAt(page, row, column)
   await expect
     .poll(async () => (await colorsIn(page, row, column)).length)
     .toBeGreaterThan(1)
@@ -344,7 +347,7 @@ test("a link in a .csv file is its text, and is still one after the file is open
     .poll(() => readBrowserVault(page, "Plan.csv"))
     .toBe("Milk,2\nTea,[[Ideas]]\n")
 
-  await page.reload()
+  await reloadVault(page)
   await file(page, "Plan.csv").click()
   await isDrawn(page, 1, 1)
   await pressText(page, 1, 1)
@@ -462,7 +465,6 @@ test("editing the text of a linked cell keeps the link, and how it looks out of 
       "",
       ["Nowhere.typ"],
     ),
-    "List.csv": "[[Ideas]],2\n",
   })
   await isDrawn(page)
   await pressCell(page, 0, 0)
@@ -473,9 +475,12 @@ test("editing the text of a linked cell keeps the link, and how it looks out of 
     .poll(() => sheetXml(page, "Plan.xlsx"))
     .toMatch(/<c r="A1" t="s"><v>/)
   expect(await hyperlinks(page, "Plan.xlsx")).toEqual({ A1: "Nowhere.typ" })
+})
 
-  await file(page, "List.csv").click()
-  await expect(frame(page).getByRole("status")).toContainText(".csv")
+test("the text of a link in a .csv file is edited as the file has it", async ({
+  page,
+}) => {
+  await openWorkbook(page, "List.csv", { "List.csv": "[[Ideas]],2\n" })
   await isDrawn(page)
   await pressCell(page, 0, 0)
   await page.keyboard.press("F2")
