@@ -7,6 +7,7 @@ import {
   openVaultButton,
   reachStartPage,
   readBrowserVault,
+  reloadVault,
   seedBrowserVault,
   sidebar,
 } from "./browser-vault.ts"
@@ -71,8 +72,7 @@ test("notes sharing a name are flagged, and a workspace setting can refuse dupli
   expect(await readBrowserVault(page, "IDEAS.typ")).toBeNull()
 
   // The setting survives reopening the vault.
-  await page.reload()
-  await openBrowserVault(page)
+  await reloadVault(page)
   await expandTree(page)
   await page.getByRole("button", { name: "Workspace settings" }).click()
   await expect(

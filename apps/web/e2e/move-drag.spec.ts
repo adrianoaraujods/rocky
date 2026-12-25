@@ -4,6 +4,7 @@ import {
   expandTree,
   openBrowserVault,
   readBrowserVault,
+  reloadVault,
   seedBrowserVault,
   sidebar,
 } from "./browser-vault.ts"
@@ -52,8 +53,7 @@ test("a note dragged onto a folder moves it, and its open tab follows", async ({
     tree.getByRole("button", { name: "Ideas", exact: true }),
   ).toBeVisible()
 
-  await page.reload()
-  await openBrowserVault(page)
+  await reloadVault(page)
   await expandTree(page)
   expect(await readBrowserVault(page, "Shelf/Ideas.typ")).toContain(
     "Typed before the move.",

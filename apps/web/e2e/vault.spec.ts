@@ -1,6 +1,10 @@
 import type { Locator, Page } from "@playwright/test"
 
-import { dismissProfileDialog, expandTree } from "./browser-vault.ts"
+import {
+  dismissProfileDialog,
+  expandTree,
+  reloadVault,
+} from "./browser-vault.ts"
 import { expect, test } from "./fixtures.ts"
 
 // The first compile loads the engine's WASM and fonts in a worker.
@@ -83,8 +87,7 @@ test("open a browser vault, edit a note, and find the edit after a reload", asyn
   await page.keyboard.type("Edited in the browser.")
   await expect(page.getByRole("status")).toHaveText("Saved")
 
-  await page.reload()
-  await openBrowserVault(page)
+  await reloadVault(page)
   await expandTree(page)
   const reopened = await openNote(page, "Rocky")
   await reopened.getByRole("textbox", { name: "Rocky source" }).focus()

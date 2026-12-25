@@ -54,7 +54,11 @@ const engine = timed ?? webEngine
 // The vault core runs natively in this shell and answers Tauri commands
 // (ADR-0016). Vaults are folders on the device, picked with the system
 // dialog.
-const client = createTauriClient()
+const tauriClient = createTauriClient()
+// A launch test starts with no vault open, whatever was open on the device.
+const client = launchTest
+  ? { ...tauriClient, lastVault: undefined }
+  : tauriClient
 
 // Terminals (issue #99) are a desktop feature: a shell in a pseudo-terminal
 // that the shell's Rust side runs. Android has none.
@@ -87,4 +91,4 @@ createRoot(root).render(
 )
 
 if (launchTest && timed && window.rockyLaunchTest)
-  void launchTest.runLaunchTest(timed, client, window.rockyLaunchTest)
+  void launchTest.runLaunchTest(timed, tauriClient, window.rockyLaunchTest)

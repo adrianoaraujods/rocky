@@ -198,6 +198,17 @@ export async function openBrowserVault(page: Page): Promise<void> {
 }
 
 /**
+ * Loads the page again, which opens the vault that was open; on the server the
+ * user opens it.
+ */
+export async function reloadVault(page: Page): Promise<void> {
+  await page.reload()
+  if (serverVault) return openBrowserVault(page)
+  await dismissProfileDialog(page)
+  await expect(page.getByRole("heading", { name: "My vault" })).toBeVisible()
+}
+
+/**
  * Closes the profile dialog a vault without saved settings opens with (issue
  * #106); the vault then has its default settings, as before profiles.
  */

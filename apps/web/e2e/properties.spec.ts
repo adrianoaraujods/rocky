@@ -3,6 +3,7 @@ import type { Locator, Page } from "@playwright/test"
 import {
   openBrowserVault,
   readBrowserVault,
+  reloadVault,
   seedBrowserVault,
 } from "./browser-vault.ts"
 import { expect, test } from "./fixtures.ts"
@@ -16,6 +17,14 @@ async function openNote(
   title = name,
 ): Promise<Locator> {
   await openBrowserVault(page)
+  return showNote(page, name, title)
+}
+
+async function showNote(
+  page: Page,
+  name: string,
+  title: string,
+): Promise<Locator> {
   await page
     .getByRole("navigation", { name: "Vault" })
     .getByRole("button", { name, exact: true })
@@ -77,8 +86,8 @@ test("a note's properties show in a panel and edits are written back as YAML", a
     )
 
   // After a reload the panel reads the saved header.
-  await page.reload()
-  const reopened = await openNote(page, "Tips", "C# tips & tricks")
+  await reloadVault(page)
+  const reopened = await showNote(page, "Tips", "C# tips & tricks")
   await expect(
     reopened
       .getByRole("region", { name: "Properties" })
