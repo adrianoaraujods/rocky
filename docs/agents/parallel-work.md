@@ -8,7 +8,7 @@ starts them and gives each one problem; it points them at this file and at `AGEN
 1. `gh run list --branch <branch> --limit 3`, for the branch the work is for. A red run
    goes to the top of the queue: agents that build on it can't tell their failures from
    the ones already there.
-2. Give each problem a slug and a port, and run `tooling/worktrees/new-tree.sh <slug>` for
+2. Give each problem a slug, and run `tooling/worktrees/new-tree.sh <slug>` for
    it. The tree starts from the branch the main checkout is on, and is merged back there.
 3. Keep what is in progress, known but not fixed, or waiting for the user in
    `.claude/worktrees/_shared/QUEUE.md`, which git ignores. Rules go in this file, so that
@@ -25,9 +25,9 @@ starts them and gives each one problem; it points them at this file and at `AGEN
 3. **Review** your changes since the base branch with the `code-review` skill at `medium`,
    and fix what it finds.
 4. **Check**: `git merge <base branch>`, keep both sides' behaviour in a conflict,
-   `pnpm install` if the lockfile changed, then the checks in `AGENTS.md`, with the
-   Playwright files your change affects in both browsers. The Rust checks can be left out
-   when no Rust changed.
+   `pnpm install` if the lockfile changed, then the checks in `AGENTS.md`, with
+   `pnpm e2e <files>` for the browser specs your change affects. The Rust checks can be
+   left out when no Rust changed.
 5. **Read the results**, and only then, in a separate call, run
    `tooling/worktrees/merge-tree.sh <slug> "<one-line summary>"`. A failure you can't
    explain blocks the merge. On `RETRY`, go back to step 4.
@@ -41,16 +41,14 @@ starts them and gives each one problem; it points them at this file and at `AGEN
 - `export ROCKY_CLIENT_WASM_PREBUILT=1 ROCKY_ENGINE_WASM_PREBUILT=1`, always: the copied
   wasm is used while it matches the Rust sources, and built again when it does not. Leave
   `CARGO_TARGET_DIR` unset.
-- Playwright tests the built app, so build after each change:
-  `pnpm --filter @rocky/excalidraw-frame --filter @rocky/spreadsheet-frame build`, then
-  `pnpm --filter @rocky/web build`.
-- Web suite: `ROCKY_E2E_PORT=<port> pnpm --filter @rocky/web exec playwright test
-  --project=<chromium|firefox> --workers=3 <files>`. The server suite is in
-  `docs/agents/builds.md`; give it your own `ROCKY_SERVER_E2E_PORT`.
-- The machine is shared: at most two heavy jobs at once, one Playwright run at a time in a
-  tree, `CARGO_BUILD_JOBS=8`. Run independent checks side by side within that.
-- A 5 s timeout can come from the load: run that test alone before judging it. Tests tagged
-  `@network` fail where a firewall blocks the package registry.
+- `pnpm e2e <files>` builds the app, runs those specs in both suites and browsers on ports
+  of its own, and prints only the failures. One run at a time gets the machine; the others
+  wait for it. Start it in the background and go on with something else: you are told when
+  it ends, so there is nothing to poll. `--suite`, `--browser` and Playwright's own options
+  (`-g "<title>"`) narrow it.
+- The machine is shared: at most two heavy jobs at once, `CARGO_BUILD_JOBS=8`. Run
+  independent checks side by side within that.
+- A timeout can come from the load: run that test alone before judging it.
 
 ## Limits
 
