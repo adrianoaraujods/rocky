@@ -7,7 +7,7 @@ import {
   sidebar,
 } from "./browser-vault.ts"
 import { expect, test } from "./fixtures.ts"
-import { boxOf, holdTab } from "./tab-drag.ts"
+import { boxOf, holdTab, splitWithTab } from "./tab-drag.ts"
 
 // The first compile loads the engine's WASM and fonts in a worker.
 test.setTimeout(120_000)
@@ -212,8 +212,8 @@ test("many tabs shrink, then scroll, with the active one in view", async ({
 test("only the focused panel's active tab has the strong marker", async ({
   page,
 }) => {
-  await openNotes(page, ["Alpha"])
-  await page.getByRole("button", { name: "Split panel" }).click()
+  await openNotes(page, ["Alpha", "Beta"])
+  await splitWithTab(page, "Beta")
   await sidebar(page)
     .getByRole("button", { name: "Alpha", exact: true })
     .click()
@@ -222,7 +222,7 @@ test("only the focused panel's active tab has the strong marker", async ({
   const strong = await marker.evaluate(
     (element) => getComputedStyle(element).backgroundColor,
   )
-  await panel(page, 2).getByText("No note is open.").click()
+  await tab(panel(page, 2), "Beta").click()
   await expect(marker).toHaveAttribute("data-tab-marker", "resting")
   await expect(marker).not.toHaveCSS("background-color", strong)
 })
@@ -239,6 +239,8 @@ test("files with one name show their folder", async ({ page }) => {
             tabs: [
               { type: "note", path: "Work/Ideas.typ" },
               { type: "note", path: "Home/Ideas.typ" },
+              { type: "note", path: "Plan.typ" },
+              { type: "note", path: "Log.typ" },
             ],
           },
         ],
@@ -247,15 +249,19 @@ test("files with one name show their folder", async ({ page }) => {
     }),
     "Work/Ideas.typ": "= Work\n",
     "Home/Ideas.typ": "= Home\n",
+    "Plan.typ": "= Plan\n",
+    "Log.typ": "= Log\n",
   })
   await openBrowserVault(page)
   await expect(panel(page, 1).getByRole("tab")).toHaveText([
     "Ideas Work",
     "Ideas Home",
+    "Plan",
+    "Log",
   ])
   // Also when the panel is narrow: what differs is never cut off.
-  await page.getByRole("button", { name: "Split panel" }).click()
-  await page.getByRole("button", { name: "Split panel" }).first().click()
+  await splitWithTab(page, "Log")
+  await splitWithTab(page, "Plan")
   const folder = panel(page, 1).getByRole("tab").first().getByText("Work")
   expect(
     await folder.evaluate(
