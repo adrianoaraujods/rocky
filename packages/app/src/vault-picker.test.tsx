@@ -1,5 +1,5 @@
 import type { Client, TreeNode, VaultRef } from "@rocky/client"
-import { act, cleanup, render, screen } from "@testing-library/react"
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
@@ -425,5 +425,150 @@ describe("Starting Rocky", () => {
       "the database is broken",
     )
     expect(pickButton()).toBeTruthy()
+  })
+})
+
+describe("Removing a vault from the recent vaults", () => {
+  const notes: VaultRef = { kind: "folder", path: "/home/me/Notes" }
+  const work: VaultRef = { kind: "folder", path: "/home/me/Work" }
+  const old: VaultRef = { kind: "folder", path: "/home/me/Old" }
+
+  /** A client that can take vaults off its list, once `answer` lets it. */
+  function removing(listed: VaultRef[], answer = async () => {}) {
+    const removed: VaultRef[] = []
+    const client = Object.assign(fakeClient({}, listed), {
+      removeRecentVault: async (vault: VaultRef) => {
+        await answer()
+        removed.push(vault)
+      },
+    })
+    render(<App client={client} pickVault={picks("/unused")} />)
+    return { client, removed }
+  }
+  const entry = (name: string) =>
+    screen.queryByRole("button", { name: new RegExp(`^${name}`) })
+  const removeButton = (name: string) =>
+    screen.findByRole("button", { name: `Remove ${name} from recent vaults` })
+
+  it("takes it off the list at once and opens nothing", async () => {
+    const user = userEvent.setup()
+    // An answer that never comes: the list does not wait for it.
+    const { client } = removing([notes, work], () => new Promise(() => {}))
+
+    await user.click(await removeButton("Notes"))
+
+    expect(entry("Notes")).toBeNull()
+    expect(entry("Work")).toBeTruthy()
+    expect(client.opened).toEqual([])
+  })
+
+  it("moves the keyboard focus to the next entry, or to the one before the last", async () => {
+    const user = userEvent.setup()
+    const { removed } = removing([notes, work, old])
+
+    ;(await removeButton("Work")).focus()
+    await user.keyboard("{Enter}")
+    expect(document.activeElement).toBe(await removeButton("Old"))
+    await user.keyboard("{Enter}")
+    expect(document.activeElement).toBe(await removeButton("Notes"))
+
+    expect(removed).toEqual([work, old])
+  })
+
+  it("shows the first-run text after the last one, with the focus on the way to open a vault", async () => {
+    const user = userEvent.setup()
+    removing([notes])
+
+    ;(await removeButton("Notes")).focus()
+    await user.keyboard("{Enter}")
+
+    expect(
+      screen.getByRole("heading", { name: "Open a vault to start" }),
+    ).toBeTruthy()
+    expect(screen.queryByText("Recent vaults")).toBeNull()
+    expect(document.activeElement).toBe(pickButton())
+  })
+
+  it("lists it again and says why when it cannot be removed, until it can", async () => {
+    const user = userEvent.setup()
+    let full = true
+    removing([notes, work], async () => {
+      if (full) throw new Error("disk full")
+    })
+
+    await user.click(await removeButton("Notes"))
+
+    expect((await screen.findByRole("alert")).textContent).toMatch(
+      /Notes .*disk full/,
+    )
+    expect(entry("Notes")).toBeTruthy()
+
+    full = false
+    await user.click(await removeButton("Notes"))
+    expect(entry("Notes")).toBeNull()
+    expect(screen.queryByRole("alert")).toBeNull()
+  })
+
+  it("is not offered by a client with one fixed vault", async () => {
+    render(
+      <App client={fakeClient({}, [notes])} pickVault={picks("/unused")} />,
+    )
+
+    await screen.findByRole("list", { name: "Recent vaults" })
+    expect(screen.queryByRole("button", { name: /^Remove/ })).toBeNull()
+  })
+})
+
+describe("When the device cannot save which vault is open", () => {
+  const notes: VaultRef = { kind: "folder", path: "/home/me/Notes" }
+  const vaults = { "/home/me/Notes": { "Ideas.typ": "" } }
+  const unsaved = () => screen.queryByText(/Notes .*disk full/)
+
+  it("opens the vault and says so, until opening it is saved", async () => {
+    const user = userEvent.setup()
+    const client = fakeClient(vaults, [notes])
+    const { openVault } = client
+    let full = true
+    client.openVault = async (vault) => {
+      await openVault(vault)
+      return full ? "disk full" : undefined
+    }
+    render(<App client={client} pickVault={picks("/home/me/Notes")} />)
+
+    await user.click(screen.getByRole("button", { name: "Open folder…" }))
+    await user.click(await screen.findByRole("button", { name: "Ideas" }))
+    expect(unsaved()).toBeTruthy()
+
+    full = false
+    await user.click(screen.getByRole("button", { name: "Switch vault" }))
+    await user.click(
+      await screen.findByRole("button", { name: "Open folder…" }),
+    )
+    await screen.findByRole("button", { name: "Ideas" })
+    expect(unsaved()).toBeNull()
+  })
+
+  it("stops saying a vault could not be forgotten once it is off the list", async () => {
+    const user = userEvent.setup()
+    const client = Object.assign(fakeClient(vaults, [notes]), {
+      forgetLastVault: async () => {
+        throw new Error("disk full")
+      },
+      removeRecentVault: async () => {},
+    })
+    render(<App client={client} pickVault={picks("/home/me/Notes")} />)
+    await user.click(screen.getByRole("button", { name: "Open folder…" }))
+    await user.click(
+      await screen.findByRole("button", { name: "Switch vault" }),
+    )
+    await screen.findByText(/Notes .*disk full/)
+
+    await user.click(
+      await screen.findByRole("button", {
+        name: "Remove Notes from recent vaults",
+      }),
+    )
+
+    await waitFor(() => expect(unsaved()).toBeNull())
   })
 })

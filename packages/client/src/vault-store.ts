@@ -100,6 +100,11 @@ export async function rememberVault(vault: VaultRef): Promise<void> {
   })
 }
 
+/** Takes `vault` off the recent vaults, and so `lastVault` never gives it. */
+export async function removeRecentVault(vault: VaultRef): Promise<void> {
+  await transact(RECENT, "readwrite", (store) => store.delete(keyOf(vault)))
+}
+
 /** The vault opened last, unless it was forgotten since. */
 export async function lastVault(): Promise<VaultRef | null> {
   return (await recentEntries()).find((entry) => entry.last)?.vault ?? null

@@ -13,7 +13,6 @@ import {
   type TerminalHost,
   type TreeNode,
   type VaultRef,
-  vaultName,
   type WebPageHost,
   type WindowHost,
   type WorkspaceSettings,
@@ -157,6 +156,7 @@ import {
 } from "./jumps.ts"
 import { inTime, type KeptTab, keptText } from "./tab-problems.ts"
 import { type Trail, withoutTrashed } from "./trail.ts"
+import { useLastVault } from "./use-last-vault.ts"
 import { useOpening } from "./use-opening.ts"
 import { useStart } from "./use-start.ts"
 import { useTabSaves } from "./use-tab-saves.ts"
@@ -422,6 +422,7 @@ export function App({
   // The vault that is opening, or did last.
   const openingVault = useRef<VaultRef>(undefined)
   const start = useStart(client)
+  const lastVault = useLastVault(client)
   // The server the vault is on cannot be reached now.
   const [disconnected, setDisconnected] = useState(false)
   // Kept here, not in the file tree: restoring a layout mounts the tree anew,
@@ -1463,17 +1464,6 @@ export function App({
     },
   })
 
-  /** Has Rocky start on the picker, as the user left `vault`. */
-  async function forgetLast(vault: VaultRef) {
-    try {
-      await client?.forgetLastVault?.(vault)
-    } catch (cause) {
-      setNotice(
-        `${vaultName(vault)} could not be forgotten, so Rocky may open it when it starts: ${String(cause)}`,
-      )
-    }
-  }
-
   /** Shows the picker instead of the vault Rocky is still starting on. */
   function leaveStart() {
     start.leave()
@@ -1481,7 +1471,7 @@ export function App({
     layoutBaseline.current = undefined
     vaultOpeningRef.current = false
     setVaultOpening(false)
-    if (openingVault.current) void forgetLast(openingVault.current)
+    if (openingVault.current) void lastVault.forget(openingVault.current)
     if (narrow) showTool("files")
   }
 
@@ -1490,7 +1480,7 @@ export function App({
     // The closing vault keeps the layout it was left with; the next one
     // starts from the default until its own is restored.
     await flushLayout()
-    if (openVaultRef) await forgetLast(openVaultRef)
+    if (openVaultRef) await lastVault.forget(openVaultRef)
     restoreRun.current += 1
     layoutBaseline.current = undefined
     setShortcut(undefined)
@@ -2109,6 +2099,8 @@ export function App({
             }
             starting={tab.content.permanent && start.starting}
             startLeft={start.left}
+            onVaultRemembered={lastVault.opened}
+            onVaultRemoved={lastVault.removed}
             onStarted={({ failed }) => {
               start.end()
               // On a phone the picker, and why it is there, is in a drawer.
@@ -2799,9 +2791,10 @@ export function App({
               >
                 {(panel, index) => renderPanel(panel, index)}
               </ZoneView>
-              {(notice || keptShown.length > 0) && (
+              {(notice || lastVault.problem || keptShown.length > 0) && (
                 <output className="text-muted-foreground mx-auto max-w-3xl shrink-0 px-6 text-sm">
                   {notice && <p>{notice}</p>}
+                  {lastVault.problem && <p>{lastVault.problem}</p>}
                   {keptShown.map((tab) => (
                     <p key={tab.tabId}>
                       {keptText(

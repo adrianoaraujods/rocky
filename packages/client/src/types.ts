@@ -8,8 +8,11 @@ export interface Client {
    * Opens `vault` and builds its index, replacing the vault that was open.
    * Every other call works on the open vault and fails with `NoVault`
    * before one is opened.
+   *
+   * Resolves to why this device could not save that `vault` is open, for
+   * `recentVaults` and `lastVault`; to nothing when it could.
    */
-  openVault(vault: VaultRef): Promise<void>
+  openVault(vault: VaultRef): Promise<string | null | undefined>
 
   /** The open vault's folder tree, rooted at the vault root. */
   tree(): Promise<TreeNode>
@@ -335,6 +338,13 @@ export interface Client {
 
   /** The vaults opened recently, most recent first. */
   recentVaults(): Promise<VaultRef[]>
+
+  /**
+   * Takes `vault` off `recentVaults`, and `lastVault` no longer gives it. Its
+   * files stay as they are, and `openVault` lists it again. Undefined on
+   * transports that always have the one vault.
+   */
+  removeRecentVault?(vault: VaultRef): Promise<void>
 
   /**
    * The vault that was open when Rocky was last closed, which this device

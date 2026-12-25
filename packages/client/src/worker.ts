@@ -16,6 +16,7 @@ import {
   pickedFolder,
   recentVaults,
   rememberVault,
+  removeRecentVault,
 } from "./vault-store.ts"
 
 serveVault(self, {
@@ -51,6 +52,7 @@ serveVault(self, {
     return browserVaultStorage(name)
   },
   recentVaults,
+  removeRecentVault,
   rememberVault,
   lastVault,
   forgetLastVault,

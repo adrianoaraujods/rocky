@@ -139,14 +139,15 @@ impl From<rocky_core::Error> for CommandError {
 type Result<T> = std::result::Result<T, CommandError>;
 
 /// Opens the vault in `vault`'s folder, replacing the open one, and puts it
-/// at the top of the recent vaults, as the last vault too.
+/// at the top of the recent vaults, as the last vault too. Gives why that
+/// could not be saved, if it could not: the vault is open all the same.
 #[tauri::command]
 pub async fn open_vault(
     app: tauri::AppHandle,
     open: tauri::State<'_, OpenVault>,
     recent: tauri::State<'_, RecentVaults>,
     vault: VaultRef,
-) -> Result<()> {
+) -> Result<Option<String>> {
     let VaultRef::Folder { path } = vault else {
         return Err(CommandError::new(
             "InvalidPath",
@@ -171,10 +172,7 @@ pub async fn open_vault(
         *vault = Some(opened);
     }
     spawn_watcher(app, open.inner().clone());
-    if let Err(error) = recent.record(path) {
-        eprintln!("rocky: could not save the recent vaults: {error}");
-    }
-    Ok(())
+    Ok(recent.record(path).err().map(|error| error.to_string()))
 }
 
 /// The open vault's folder tree.
@@ -751,6 +749,20 @@ pub fn recent_vaults(recent: tauri::State<'_, RecentVaults>) -> Vec<VaultRef> {
         .into_iter()
         .map(|path| VaultRef::Folder { path })
         .collect()
+}
+
+/// Takes `vault` off the recent vaults and leaves its files alone.
+#[tauri::command]
+pub fn remove_recent_vault(recent: tauri::State<'_, RecentVaults>, vault: VaultRef) -> Result<()> {
+    let VaultRef::Folder { path } = vault else {
+        return Err(CommandError::new(
+            "InvalidPath",
+            "Browser vaults are not available in the desktop app",
+        ));
+    };
+    recent
+        .remove(&path)
+        .map_err(|error| CommandError::new("Storage", error.to_string()))
 }
 
 /// The vault that was open when Rocky was last closed, if any.
