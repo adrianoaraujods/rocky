@@ -180,7 +180,7 @@ export function installCellLinks({
           ...cell?.interceptorStyle,
           ...(rgb ? { cl: { rgb } } : {}),
           // As in notes, not told by its colour alone.
-          ...(state === "missing" && rgb
+          ...(state !== "resolved" && rgb
             ? { bd: { b: { s: BorderStyleTypes.DASHED, cl: { rgb } } } }
             : { ul: { s: BooleanNumber.TRUE } }),
         },
