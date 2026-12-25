@@ -5,6 +5,15 @@
   font-size: 1rem;
 }
 
+/* What a heading or bold text holds, such as a link, is as heavy as its text,
+   which the highlighter (code-tab.css) draws in this weight. */
+.rocky-markdown-preview {
+  --obsidian-editor-heading-weight: 600;
+}
+.rocky-markdown-preview .cm-obsidian-strong {
+  font-weight: 600;
+}
+
 /* Blocks of several lines are one box around them (markdown-boxes.ts). They
    have no margins: the editor's lines around them keep their places. */
 .rocky-markdown-preview .callout {

@@ -8,32 +8,28 @@ test.setTimeout(120_000)
 
 const ON = JSON.stringify({ enabledPlugins: ["image", "code", "markdown"] })
 const LONG = `a link with ${"many words ".repeat(40)}`.trim()
-const PIXEL = [
-  ...Buffer.from(
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aV1sAAAAASUVORK5CYII=",
-    "base64",
-  ),
-]
+const PICTURE =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="teal"/></svg>'
 const FILES = {
   ".rocky/settings.json": ON,
   "Ideas.md": "# Ideas\n",
   "Plan.md": "# Plan\n",
   "A/Dup.md": "# One\n",
   "B/Dup.md": "# Two\n",
-  "pixel.png": PIXEL,
+  "picture.svg": PICTURE,
 }
 const TYPST = [
-  '#link("Ideas")[to ideas], #link("https://x.example")[the web], #link("/pixel.png")[a file].',
+  '#link("Ideas")[to ideas], #link("https://x.example")[the web], #link("/picture.svg")[a file].',
   "",
   '#link("Dup")[to dup] and #link("Nowhere")[to nowhere].',
   "",
   `#link("Plan")[${LONG} and *bold* ones].`,
   "",
-  '#link("/A/Dup.md", image("/pixel.png", width: 40pt))',
+  '#link("/A/Dup.md", image("/picture.svg", width: 40pt))',
   "",
 ].join("\n")
 const MARKDOWN = [
-  "[to ideas](Ideas.md), [the web](https://x.example), [a file](pixel.png).",
+  "[to ideas](Ideas.md), [the web](https://x.example), [a file](picture.svg).",
   "",
   "[[Dup]] and [[Nowhere]].",
   "",
@@ -41,11 +37,11 @@ const MARKDOWN = [
   "",
   "## About [heads](/A/Dup.md)",
   "",
-  "![[pixel.png]]",
+  "![[picture.svg]]",
   "",
 ].join("\n")
 
-async function open(page: Page, files: Record<string, string | number[]>) {
+async function open(page: Page, files: Record<string, string>) {
   await page.goto("/")
   await seedBrowserVault(page, { ...FILES, ...files })
   await openBrowserVault(page)
@@ -226,11 +222,13 @@ test("a link keeps the size and weight of the heading or bold text around it", a
   page,
 }) => {
   const note = await open(page, {
-    "Home.md": "## About [heads](Ideas.md)\n\n**Bold [too](Plan.md)**\n",
+    "Home.md":
+      "## About [heads](Ideas.md)\n\n**Bold [too](Plan.md)**\n\n***[First](Ideas.md)* strong**\n",
   })
   for (const [name, around] of [
     ["heads", "About"],
     ["too", "Bold"],
+    ["First", "strong"],
   ]) {
     const link = note.getByRole("link").filter({ hasText: name })
     await expect(link).toBeVisible()
