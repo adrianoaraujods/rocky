@@ -206,34 +206,6 @@
   text-indent: 0;
 }
 
-.rocky-markdown-preview .rocky-link {
-  border: 1px solid var(--border);
-  border-radius: 0.35em;
-  background: var(--muted);
-  color: var(--foreground);
-  padding-inline: 0.3em;
-  cursor: pointer;
-  text-decoration: none;
-}
-
-/* A touch screen keeps :hover on the last thing tapped. */
-@media (hover: hover) and (pointer: fine) {
-  .rocky-markdown-preview .rocky-link:hover {
-    background: var(--accent);
-    text-decoration: underline;
-  }
-}
-
-.rocky-markdown-preview .rocky-link[data-link-state="missing"] {
-  color: var(--destructive);
-  border-style: dashed;
-}
-
-.rocky-markdown-preview .rocky-link[data-link-state="ambiguous"] {
-  color: var(--muted-foreground);
-  text-decoration: underline dotted;
-}
-
 .rocky-markdown-preview .rocky-markdown-embed {
   display: inline-block;
   max-width: 100%;
@@ -246,7 +218,6 @@
 .rocky-markdown-preview .rocky-link:has(img) {
   display: inline-block;
   max-width: 100%;
-  padding: 0;
 }
 
 .rocky-markdown-preview .rocky-markdown-embed img {

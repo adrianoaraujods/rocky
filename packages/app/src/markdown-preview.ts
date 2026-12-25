@@ -1,6 +1,7 @@
 import "remark-obsidian-md/styles.css"
 import "remark-obsidian-md/styles/dark-class.css"
 import "katex/dist/katex.min.css"
+import "./link.css"
 import "./markdown-preview.css"
 
 import { syntaxHighlighting } from "@codemirror/language"
@@ -137,7 +138,7 @@ class VaultWidget extends WidgetType {
         chip.href = target
         chip.target = "_blank"
         chip.rel = "noopener noreferrer"
-        chip.className = "external-link"
+        chip.className = "rocky-link"
       }
     } else {
       chip.setAttribute("href", target)

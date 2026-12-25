@@ -107,7 +107,7 @@
      headings, callouts and syntax. */
   --red: oklch(0.577 0.245 27.325);
   --orange: oklch(0.646 0.222 41.116);
-  --yellow: oklch(0.554 0.135 66.442);
+  --yellow: oklch(0.55 0.135 66.442);
   --green: oklch(0.527 0.154 150.069);
   --cyan: oklch(0.52 0.105 223.128);
   --blue: oklch(0.546 0.245 262.881);

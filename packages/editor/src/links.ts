@@ -1,8 +1,8 @@
-// Rocky: link chips (ADR-0021, scheme-less per ADR-0030). The engine's
-// prelude draws every vault link — a `#link` whose destination has no URL
-// scheme — as a chip, and the frame's SVG keeps it as an `<a href="…">`.
-// Here the editor marks each chip with what its target resolves to, and
-// hands clicks on it to the host, which opens the target.
+// Rocky: links in rendered notes (ADR-0021, scheme-less per ADR-0030). A
+// frame's SVG has each link as an `<a href="…">`. A chip, in this code, is the
+// element of a link into the vault: a `#link` whose destination has no URL
+// scheme. Here the editor marks each chip with what its target resolves to,
+// and hands clicks on it to the host, which opens the target.
 
 import { type Extension, Facet } from "@codemirror/state"
 
@@ -105,8 +105,9 @@ export function chipTarget(chip: Element): string {
 }
 
 /**
- * Names each vault-link chip in a frame's DOM after its target, and marks it
- * with its state once `links` resolves it (`data-link-state`).
+ * Gives every link in `container` the look of a link (`rocky-link`). Names each
+ * chip after its target, and marks it with its state once `links` resolves it
+ * (`data-link-state`).
  */
 export function markChips(
   container: Element,
@@ -114,8 +115,12 @@ export function markChips(
 ): void {
   for (const chip of container.querySelectorAll("a[href]")) {
     const target = chipTarget(chip)
-    if (hasUrlScheme(target)) continue
     chip.classList.add("rocky-link")
+    if (hasUrlScheme(target)) {
+      // The text of a frame is drawn, so nothing else names its links.
+      if (!chip.textContent) chip.setAttribute("aria-label", target)
+      continue
+    }
     chip.setAttribute("role", "link")
     chip.setAttribute("aria-label", target)
     if (!links) continue

@@ -74,6 +74,13 @@
 [data-code-editor] .tok-strong {
   font-weight: 600;
 }
-[data-code-editor] .tok-link {
-  text-decoration: underline;
+/* The text of a link and its address, but not the marks around them. */
+[data-code-editor] :is(.tok-link, .tok-url):not(.tok-meta) {
+  color: var(--primary);
+  text-underline-offset: 0.15em;
+}
+@media (hover: hover) and (pointer: fine) {
+  [data-code-editor] :is(.tok-link, .tok-url):not(.tok-meta):hover {
+    text-decoration: underline;
+  }
 }

@@ -41,6 +41,6 @@ time a note uses it and keeps it for next time.
 == Links
 
 Links between notes are plain Typst links without a scheme:
-#link("Ideas")[this chip is a note link], and a destination with a URL
+#link("Ideas")[this is a note link], and a destination with a URL
 scheme — #link("https://typst.app")[like this one] — stays an ordinary
 external link.
