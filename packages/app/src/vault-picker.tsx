@@ -47,8 +47,9 @@ export function VaultPicker({
   const [failures, setFailures] = useState<ReadonlyMap<string, string>>(
     new Map(),
   )
-  /** Why the list could not be read. */
-  const [unread, setUnread] = useState<string>()
+  /** The list could not be read, and why; no reason while it is read again. */
+  const [unread, setUnread] = useState<{ reason?: string }>()
+  const retry = useRef<HTMLButtonElement>(null)
   // Counts the times the list was asked for.
   const [reading, setReading] = useState(0)
   const picker = useRef<HTMLDivElement>(null)
@@ -58,10 +59,13 @@ export function VaultPicker({
     client.recentVaults().then(
       (vaults) => {
         if (!current) return
+        // The focus would go with the button.
+        if (retry.current && retry.current === document.activeElement)
+          picker.current?.querySelector("button")?.focus()
         setRecent(vaults)
         setUnread(undefined)
       },
-      (cause: unknown) => current && setUnread(messageOf(cause)),
+      (cause: unknown) => current && setUnread({ reason: messageOf(cause) }),
     )
     return () => {
       current = false
@@ -138,15 +142,21 @@ export function VaultPicker({
           </p>
         </div>
       )}
-      {unread !== undefined && (
+      {unread && (
         <div className="flex flex-col items-start gap-2 px-2">
-          <p role="alert" className="text-destructive wrap-anywhere">
-            The recent vaults could not be read: {unread}
-          </p>
+          {unread.reason !== undefined && (
+            <p role="alert" className="text-destructive wrap-anywhere">
+              The recent vaults could not be read: {unread.reason}
+            </p>
+          )}
           <Button
+            ref={retry}
             variant="outline"
             size="sm"
-            onClick={() => setReading((times) => times + 1)}
+            onClick={() => {
+              setUnread({})
+              setReading((times) => times + 1)
+            }}
           >
             Try again
           </Button>
