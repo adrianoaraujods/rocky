@@ -136,7 +136,7 @@ impl From<rocky_core::Error> for CommandError {
 type Result<T> = std::result::Result<T, CommandError>;
 
 /// Opens the vault in `vault`'s folder, replacing the open one, and puts it
-/// at the top of the recent vaults.
+/// at the top of the recent vaults, as the last vault too.
 #[tauri::command]
 pub async fn open_vault(
     app: tauri::AppHandle,
@@ -738,6 +738,20 @@ pub fn recent_vaults(recent: tauri::State<'_, RecentVaults>) -> Vec<VaultRef> {
         .into_iter()
         .map(|path| VaultRef::Folder { path })
         .collect()
+}
+
+/// The vault that was open when Rocky was last closed, if any.
+#[tauri::command]
+pub fn last_vault(recent: tauri::State<'_, RecentVaults>) -> Option<VaultRef> {
+    recent.last().map(|path| VaultRef::Folder { path })
+}
+
+/// Forgets the last vault, as the user left it.
+#[tauri::command]
+pub fn forget_last_vault(recent: tauri::State<'_, RecentVaults>) -> Result<()> {
+    recent
+        .forget_last()
+        .map_err(|error| CommandError::new("Storage", error.to_string()))
 }
 
 /// Asks the user for a folder with the system dialog; `None` when they

@@ -181,6 +181,10 @@ async function checkVault(client: Client, folder: string) {
   const text = await client.readNote("Ideas.typ")
   await client.writeNote("Ideas.typ", `${text}\n${SAVED_LINE}\n`)
   const recent = await client.recentVaults()
+  // What the next start would open, and that it can be forgotten.
+  const last = await client.lastVault?.()
+  await client.forgetLastVault?.()
+  const forgotten = (await client.lastVault?.()) === null
   // Create, rename and properties go through the native commands too.
   const newFolder = await client.createFolder("", "Launch test")
   const created = await client.createNote(newFolder, "Draft")
@@ -198,12 +202,16 @@ async function checkVault(client: Client, folder: string) {
       text === "= Ideas\n" &&
       (await client.readNote("Ideas.typ")).includes(SAVED_LINE) &&
       recent.length === 1 &&
+      last?.kind === "folder" &&
+      forgotten &&
       renamed === "Launch test/Final.typ" &&
       title === "Launch test" &&
       child.path === "Launch test/Final/Child.typ" &&
       child.parent === "Launch test/Final/Final.typ",
     notes,
     recent: recent.length,
+    last,
+    forgotten,
     renamed,
     title,
     child,

@@ -541,25 +541,23 @@ export function useVaultSidebar({
     }
   }
 
-  /** Opens the vault that was open when Rocky was last closed, if any. */
-  const openLast = useEffectEvent(async (isCurrent: () => boolean) => {
-    let failed = false
-    try {
-      const last = await client.lastVault?.()
-      if (!isCurrent()) return
-      if (last) failed = !(await openVault(last))
-    } catch (cause) {
-      if (!isCurrent()) return
-      failed = true
-      setError(`The vault last open could not be found: ${String(cause)}`)
-    }
-    onStarted?.({ failed })
+  /** Rocky starts on `last`, the vault that was open when it was closed. */
+  const startOn = useEffectEvent(async (last: VaultRef | null) => {
+    onStarted?.({ failed: last !== null && !(await openVault(last)) })
+  })
+  const startWithout = useEffectEvent((cause: unknown) => {
+    setError(`The vault last open could not be found: ${String(cause)}`)
+    onStarted?.({ failed: true })
   })
   useEffect(() => {
     // A restored layout mounts the tree anew, in the vault just opened.
     if (!starting || initialVault) return
     let current = true
-    void openLast(() => current)
+    const asked = client.lastVault?.() ?? Promise.resolve(null)
+    asked.then(
+      (last) => current && void startOn(last),
+      (cause: unknown) => current && startWithout(cause),
+    )
     return () => {
       current = false
     }

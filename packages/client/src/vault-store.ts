@@ -12,7 +12,13 @@ const RECENT = "recent"
 const RECENT_LIMIT = 10
 
 type PickedFolder = { id: string; handle: FileSystemDirectoryHandle }
-type RecentVault = { key: string; vault: VaultRef; opened: number }
+type RecentVault = {
+  key: string
+  vault: VaultRef
+  opened: number
+  /** The vault opened last, unless the user left it since. */
+  last?: boolean
+}
 
 let opened: Promise<IDBDatabase> | undefined
 
@@ -78,20 +84,36 @@ export async function pickedFolder(
   return folder?.handle
 }
 
-/** Puts `vault` first in the recent vaults. */
+/** Puts `vault` first in the recent vaults, and has `lastVault` give it. */
 export async function rememberVault(vault: VaultRef): Promise<void> {
   // A picked folder is the same vault whatever it is called now.
   const key =
     vault.kind === "picked" ? `picked:${vault.id}` : JSON.stringify(vault)
-  const entries = await recentEntries()
-  await transact(RECENT, "readwrite", (store) => {
-    store.put({ key, vault, opened: Date.now() } satisfies RecentVault)
-    for (const old of entries
-      .filter((entry) => entry.key !== key)
-      .slice(RECENT_LIMIT - 1))
-      store.delete(old.key)
-    return undefined
+  await changeRecent((store, entries) => {
+    const others = entries.filter((entry) => entry.key !== key)
+    for (const old of others.slice(RECENT_LIMIT - 1)) store.delete(old.key)
+    unmarkLast(store, others.slice(0, RECENT_LIMIT - 1))
+    store.put({
+      key,
+      vault,
+      opened: Date.now(),
+      last: true,
+    } satisfies RecentVault)
   })
+}
+
+/** The vault opened last, unless it was forgotten since. */
+export async function lastVault(): Promise<VaultRef | null> {
+  return (await recentEntries()).find((entry) => entry.last)?.vault ?? null
+}
+
+/** Has `lastVault` give none; the vault stays in the recent vaults. */
+export async function forgetLastVault(): Promise<void> {
+  await changeRecent(unmarkLast)
+}
+
+function unmarkLast(store: IDBObjectStore, entries: RecentVault[]): void {
+  for (const { last, ...entry } of entries) if (last) store.put(entry)
 }
 
 /** The vaults opened recently, most recent first. */
@@ -103,5 +125,22 @@ async function recentEntries(): Promise<RecentVault[]> {
   const entries = await transact<RecentVault[]>(RECENT, "readonly", (store) =>
     store.getAll(),
   )
+  return mostRecentFirst(entries)
+}
+
+/** Has `change` act on the recent vaults, read in the same transaction. */
+async function changeRecent(
+  change: (store: IDBObjectStore, entries: RecentVault[]) => void,
+): Promise<void> {
+  await transact(RECENT, "readwrite", (store) => {
+    const read: IDBRequest<RecentVault[]> = store.getAll()
+    read.addEventListener("success", () =>
+      change(store, mostRecentFirst(read.result)),
+    )
+    return undefined
+  })
+}
+
+function mostRecentFirst(entries: RecentVault[]): RecentVault[] {
   return entries.toSorted((a, b) => b.opened - a.opened)
 }

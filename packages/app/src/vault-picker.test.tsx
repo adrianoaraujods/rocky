@@ -257,23 +257,23 @@ function device(
   }
 }
 
+const pickButton = () => screen.queryByRole("button", { name: "Open folder…" })
+
+/** Starts Rocky; `flashed` is whether the picker was there at any time. */
+function start(client: Client) {
+  const seen = { flashed: false }
+  const look = () => {
+    if (document.body.textContent.includes("Open folder…")) seen.flashed = true
+  }
+  const observer = new MutationObserver(look)
+  observer.observe(document.body, { childList: true, subtree: true })
+  const app = render(<App client={client} pickVault={picks("/unused")} />)
+  look()
+  return { ...app, seen }
+}
+
 describe("Starting Rocky", () => {
   const notes: VaultRef = { kind: "folder", path: "/home/me/Notes" }
-  const pickButton = () => screen.queryByRole("button", { name: "Open folder…" })
-
-  /** Starts Rocky; `flashed` is whether the picker was there at any time. */
-  function start(client: Client) {
-    const seen = { flashed: false }
-    const look = () => {
-      if (document.body.textContent.includes("Open folder…"))
-        seen.flashed = true
-    }
-    const observer = new MutationObserver(look)
-    observer.observe(document.body, { childList: true, subtree: true })
-    const app = render(<App client={client} pickVault={picks("/unused")} />)
-    look()
-    return { ...app, seen }
-  }
 
   it("opens the vault that was open, without showing the picker first", async () => {
     const client = device(
@@ -304,7 +304,9 @@ describe("Starting Rocky", () => {
     const user = userEvent.setup()
     const remembering = device({ "/home/me/Notes": { "Ideas.typ": "" } }, notes)
     const first = start(remembering.start())
-    await user.click(await screen.findByRole("button", { name: "Switch vault" }))
+    await user.click(
+      await screen.findByRole("button", { name: "Switch vault" }),
+    )
     await screen.findByRole("button", { name: "Open folder…" })
     first.unmount()
 
@@ -326,7 +328,9 @@ describe("Starting Rocky", () => {
     }
     start(client)
 
-    await user.click(await screen.findByRole("button", { name: "Switch vault" }))
+    await user.click(
+      await screen.findByRole("button", { name: "Switch vault" }),
+    )
 
     expect(await screen.findByText(/Notes .*disk full/)).toBeTruthy()
     expect(pickButton()).toBeTruthy()

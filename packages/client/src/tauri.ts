@@ -119,6 +119,8 @@ export function createTauriClient(invoke: Invoke = tauriInvoke): Client {
     moveRewrites: (path, folder) => call("move_rewrites", { path, folder }),
     applyLinkRewrites: (rewrites) => call("apply_link_rewrites", { rewrites }),
     recentVaults: () => call("recent_vaults"),
+    lastVault: () => call("last_vault"),
+    forgetLastVault: () => call("forget_last_vault"),
     watchVault(onDelta) {
       // The shell watches the vault's folder and emits `vault-changed`
       // with each index delta (issue #60); this listens for them.

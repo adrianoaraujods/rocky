@@ -27,8 +27,14 @@ export type ServeOptions = {
   openStorage: (vault: VaultRef) => Promise<StorageBackend>
   /** The vaults opened recently, most recent first; none when absent. */
   recentVaults?: () => Promise<VaultRef[]>
-  /** Called with each vault once it opens, to list it as recent. */
+  /**
+   * Called with each vault once it opens, to list it as recent and to have
+   * `lastVault` give it.
+   */
   rememberVault?: (vault: VaultRef) => Promise<void>
+  /** The vault opened last, unless forgotten since; none when absent. */
+  lastVault?: () => Promise<VaultRef | null>
+  forgetLastVault?: () => Promise<void>
 }
 
 const CODES: ReadonlySet<string> = new Set<ClientErrorCode>([
@@ -79,6 +85,8 @@ const EARLY: ReadonlySet<Method> = new Set<Method>([
   "writeProperties",
   "exportVault",
   "recentVaults",
+  "lastVault",
+  "forgetLastVault",
 ])
 
 /**
@@ -291,6 +299,10 @@ export function serveVault(port: Port, options: ServeOptions): void {
         return open().applyLinkRewrites(...request.args)
       case "recentVaults":
         return (await options.recentVaults?.()) ?? []
+      case "lastVault":
+        return (await options.lastVault?.()) ?? null
+      case "forgetLastVault":
+        return options.forgetLastVault?.()
       case "exportVault": {
         if (!vault || !storage)
           throw new ClientError("NoVault", "No vault is open")
