@@ -7,6 +7,7 @@
 - Naming a domain concept, or making a design decision: `docs/agents/domain.md` (how to use `CONTEXT.md` and `docs/adr/`).
 - Reading or writing issues and specs, which are GitHub issues: `docs/agents/issue-tracker.md`.
 - Triage labels: `docs/agents/triage-labels.md`.
+- Running several agents at once, or working in a `.claude/worktrees/` tree: `docs/agents/parallel-work.md`.
 
 ## Checks
 
