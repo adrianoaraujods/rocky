@@ -145,6 +145,8 @@ pub fn run() {
             properties::read_properties,
             properties::write_properties,
             vault::recent_vaults,
+            vault::last_vault,
+            vault::forget_last_vault,
             vault::pick_vault_folder,
             #[cfg(desktop)]
             window_frame::window_frame,
@@ -158,9 +160,7 @@ pub fn run() {
             } else {
                 app.path().app_data_dir().ok()
             };
-            app.manage(recent::RecentVaults::new(
-                data_dir.as_ref().map(|dir| dir.join("recent-vaults.json")),
-            ));
+            app.manage(recent::RecentVaults::new(data_dir.clone()));
 
             let mut window = WebviewWindowBuilder::new(app, "main", WebviewUrl::default());
             #[cfg(desktop)]

@@ -3,6 +3,7 @@ import type { Locator, Page } from "@playwright/test"
 import {
   openBrowserVault,
   readBrowserVault,
+  reloadVault,
   seedBrowserVault,
   sidebar,
 } from "./browser-vault.ts"
@@ -143,8 +144,7 @@ test("every sidebar follows its divider 1:1, and its size survives a reopen", as
   await expect
     .poll(async () => (await savedLayout(page)).sidebars.bottom.size)
     .toBeCloseTo(sizes.Bottom, 0)
-  await page.reload()
-  await openBrowserVault(page)
+  await reloadVault(page)
   await expect(region(page, "Panel 2")).toBeVisible()
   for (const [edge, size] of Object.entries(sizes)) {
     const after = await box(region(page, `${edge} sidebar panel`))
@@ -221,8 +221,7 @@ test("panels side by side resize, reset, and come back as they were", async ({
   await expect
     .poll(async () => (await savedLayout(page)).main.tiling?.tiles[0].size)
     .toBeGreaterThan(1)
-  await page.reload()
-  await openBrowserVault(page)
+  await reloadVault(page)
   await expect(second).toBeVisible()
   expect((await box(first)).width).toBeCloseTo(after, 0)
 

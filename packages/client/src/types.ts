@@ -339,6 +339,20 @@ export interface Client {
   recentVaults(): Promise<VaultRef[]>
 
   /**
+   * The vault that was open when Rocky was last closed, which this device
+   * remembers from `openVault` until `forgetLastVault`; null when there is
+   * none, or when opening it takes a click, as a browser asks for access to a
+   * folder. Undefined on transports that always have the one vault.
+   */
+  lastVault?(): Promise<VaultRef | null>
+
+  /**
+   * The user left `vault`: `lastVault` no longer gives it, though it gives
+   * another one that was opened since, as in a second browser tab.
+   */
+  forgetLastVault?(vault: VaultRef): Promise<void>
+
+  /**
    * The open vault as a zip (its bytes), for the browser to download: every
    * file it holds, except Rocky's own state (`.rocky/`) and git's (`.git/`).
    * Only transports whose storage lives in the browser provide it (the

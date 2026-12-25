@@ -1,11 +1,15 @@
 import type { Client, TreeNode, VaultRef } from "@rocky/client"
-import { cleanup, render, screen } from "@testing-library/react"
+import { act, cleanup, render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { App } from "./index.ts"
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+  vi.useRealTimers()
+})
 
 function key(vault: VaultRef): string {
   return vault.kind === "folder" ? vault.path : vault.name
@@ -221,5 +225,205 @@ describe("Opening a vault", () => {
     await screen.findByRole("heading", { name: "Empty" })
 
     expect(client.written.size).toBe(0)
+  })
+})
+
+/**
+ * A device that remembers the vault left open, as the desktop and the browser
+ * do: the clients of its starts share what it remembers.
+ */
+function device(
+  vaults: Record<string, Record<string, string>>,
+  open: VaultRef | undefined,
+) {
+  const remembered = { open }
+  const recent = open ? [open] : []
+  return {
+    vaults,
+    remembered,
+    start(): ReturnType<typeof fakeClient> {
+      const client = fakeClient(vaults, recent)
+      const { openVault } = client
+      return Object.assign(client, {
+        openVault: async (vault: VaultRef) => {
+          await openVault(vault)
+          remembered.open = vault
+        },
+        lastVault: async () => remembered.open ?? null,
+        forgetLastVault: async () => {
+          remembered.open = undefined
+        },
+      })
+    },
+  }
+}
+
+const pickButton = () => screen.queryByRole("button", { name: "Open folder…" })
+
+/** Starts Rocky; `flashed` is whether the picker was there at any time. */
+function start(client: Client) {
+  const seen = { flashed: false }
+  const look = () => {
+    if (document.body.textContent.includes("Open folder…")) seen.flashed = true
+  }
+  const observer = new MutationObserver(look)
+  observer.observe(document.body, { childList: true, subtree: true })
+  const app = render(<App client={client} pickVault={picks("/unused")} />)
+  look()
+  return { ...app, seen }
+}
+
+describe("Starting Rocky", () => {
+  const notes: VaultRef = { kind: "folder", path: "/home/me/Notes" }
+
+  it("opens the vault that was open, without showing the picker first", async () => {
+    const client = device(
+      { "/home/me/Notes": { "Ideas.typ": "" } },
+      notes,
+    ).start()
+
+    const { seen } = start(client)
+
+    expect(await screen.findByRole("button", { name: "Ideas" })).toBeTruthy()
+    expect(client.opened).toEqual([notes])
+    expect(seen.flashed).toBe(false)
+  })
+
+  it("shows the picker when no vault was open", async () => {
+    const client = device({}, undefined).start()
+
+    start(client)
+
+    expect(
+      await screen.findByRole("button", { name: "Open folder…" }),
+    ).toBeTruthy()
+    expect(client.opened).toEqual([])
+    expect(screen.queryByRole("alert")).toBeNull()
+  })
+
+  it("shows the picker after the user left the vault with Switch vault", async () => {
+    const user = userEvent.setup()
+    const remembering = device({ "/home/me/Notes": { "Ideas.typ": "" } }, notes)
+    const first = start(remembering.start())
+    await user.click(
+      await screen.findByRole("button", { name: "Switch vault" }),
+    )
+    await screen.findByRole("button", { name: "Open folder…" })
+    first.unmount()
+
+    const client = remembering.start()
+    start(client)
+
+    expect(await screen.findByRole("button", { name: /^Notes/ })).toBeTruthy()
+    expect(client.opened).toEqual([])
+  })
+
+  it("says so when it could not forget the vault the user left", async () => {
+    const user = userEvent.setup()
+    const client = device(
+      { "/home/me/Notes": { "Ideas.typ": "" } },
+      notes,
+    ).start()
+    client.forgetLastVault = async () => {
+      throw new Error("disk full")
+    }
+    start(client)
+
+    await user.click(
+      await screen.findByRole("button", { name: "Switch vault" }),
+    )
+
+    expect(await screen.findByText(/Notes .*disk full/)).toBeTruthy()
+    expect(pickButton()).toBeTruthy()
+  })
+
+  it("shows the picker with a message that names a vault that is gone", async () => {
+    const client = device({}, notes).start()
+
+    start(client)
+
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "Notes could not be opened",
+    )
+    expect(pickButton()).toBeTruthy()
+    expect(client.opened).toEqual([])
+  })
+
+  it("shows that message on a phone too, where the picker is in a drawer", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query.includes("max-width"),
+      media: query,
+      addEventListener() {},
+      removeEventListener() {},
+    }))
+    start(device({}, notes).start())
+
+    const alert = await screen.findByRole("alert")
+    expect(alert.closest("[inert]")).toBeNull()
+    expect(alert.closest("[role=dialog]")).toBeTruthy()
+  })
+
+  it("lets the user leave a vault that does not answer, which then opens nothing", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    const remembering = device(
+      {
+        "/home/me/Notes": { "Ideas.typ": "" },
+        "/home/me/Work": { "Plan.typ": "" },
+      },
+      notes,
+    )
+    const client = remembering.start()
+    const { openVault } = client
+    const slow: { answer?: () => void } = {}
+    client.openVault = async (vault) => {
+      if (vault === notes)
+        await new Promise<void>((done) => (slow.answer = done))
+      else await openVault(vault)
+    }
+    render(<App client={client} pickVault={picks("/home/me/Work")} />)
+    await screen.findByText("Opening vault…")
+    const leave = { name: "Choose another vault" }
+    expect(screen.queryByRole("button", leave)).toBeNull()
+
+    await act(() => vi.advanceTimersByTimeAsync(6000))
+    await user.click(screen.getByRole("button", leave))
+
+    // Nor is it tried again at the next start.
+    expect(remembering.remembered.open).toBeUndefined()
+    await user.click(
+      await screen.findByRole("button", { name: "Open folder…" }),
+    )
+    expect(await screen.findByRole("button", { name: "Plan" })).toBeTruthy()
+
+    await act(async () => slow.answer?.())
+    expect(screen.getByRole("heading", { name: "Work" })).toBeTruthy()
+    expect(screen.getByRole("button", { name: "Plan" })).toBeTruthy()
+  })
+
+  it("leaves a browser vault that was emptied empty", async () => {
+    const vault: VaultRef = { kind: "browser", name: "My vault" }
+    const client = device({ "My vault": {} }, vault).start()
+
+    start(client)
+
+    expect(
+      await screen.findByRole("heading", { name: "My vault" }),
+    ).toBeTruthy()
+    expect(client.written.size).toBe(0)
+  })
+
+  it("shows the picker when what was open cannot be read", async () => {
+    const client = device({}, notes).start()
+    client.lastVault = async () => {
+      throw new Error("the database is broken")
+    }
+
+    start(client)
+
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "the database is broken",
+    )
+    expect(pickButton()).toBeTruthy()
   })
 })

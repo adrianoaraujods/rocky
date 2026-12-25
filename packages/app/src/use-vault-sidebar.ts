@@ -6,7 +6,14 @@ import {
   type WorkspaceSettings,
   vaultName,
 } from "@rocky/client"
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+} from "react"
 
 import { isInternetShortcut } from "./internet-shortcut.ts"
 import { BUILT_IN_PLUGINS, documentTypeAt, pluginEnabled } from "./plugins.ts"
@@ -104,6 +111,9 @@ export function useVaultSidebar({
   initialVault,
   onVaultOpen,
   onVaultOpening,
+  starting = false,
+  startLeft,
+  onStarted,
   offerProfile: offered,
   onOfferProfile,
   onOpenNote,
@@ -498,12 +508,23 @@ export function useVaultSidebar({
     if (landed !== undefined) entryMoved(path, landed)
   }
 
-  async function openVault(ref: VaultRef) {
-    onVaultOpening?.(true)
+  /**
+   * Opens the vault `ref`; false when it cannot be, which the tree says. Once
+   * `left` is true, what is still to come of it is dropped.
+   */
+  async function openVault(
+    ref: VaultRef,
+    {
+      atStart = false,
+      left = () => false,
+    }: { atStart?: boolean; left?: () => boolean } = {},
+  ): Promise<boolean> {
+    onVaultOpening?.(true, ref)
     try {
       await client.openVault(ref)
+      if (left()) return false
       let tree = await client.tree()
-      if (tree.children.length === 0 && ref.kind === "browser") {
+      if (!atStart && tree.children.length === 0 && ref.kind === "browser") {
         // A new browser vault starts with a note to try the editor on.
         // Folders on the device are left as they are.
         await client.writeNote("Welcome.typ", sampleNote)
@@ -515,23 +536,54 @@ export function useVaultSidebar({
       // failure stays non-fatal, as it was when this read happened in the
       // background.
       const settings = await client.readSettings().catch(() => undefined)
+      if (left()) return false
       if (settings) {
         setVaultSettings(settings)
         onSettingsChanged?.(settings)
       }
       // A vault without saved settings is being opened for the first time.
       const fresh = !(await client.hasSettings().catch(() => true))
+      if (left()) return false
       await onVaultOpen?.(ref, settings)
+      if (left()) return false
       setVault({ ref, tree })
       setTreeState("ready")
       setOfferProfile(fresh)
       setError(undefined)
+      return true
     } catch (cause) {
-      setError(`The vault could not be opened: ${String(cause)}`)
+      if (left()) return false
+      setError(`${vaultName(ref)} could not be opened: ${String(cause)}`)
+      return false
     } finally {
-      onVaultOpening?.(false)
+      if (!left()) onVaultOpening?.(false)
     }
   }
+
+  /** Rocky starts on `last`, the vault that was open when it was closed. */
+  const startOn = useEffectEvent(async (last: VaultRef | null) => {
+    const left = () => startLeft?.() ?? false
+    const failed =
+      last !== null && !(await openVault(last, { atStart: true, left }))
+    if (!left()) onStarted?.({ failed })
+  })
+  const startWithout = useEffectEvent((cause: unknown) => {
+    setError(`The vault last open could not be found: ${String(cause)}`)
+    onStarted?.({ failed: true })
+  })
+  useEffect(() => {
+    // A restored layout mounts the tree anew, in the vault just opened.
+    if (!starting || initialVault) return
+    let current = true
+    const asked = client.lastVault?.() ?? Promise.resolve(null)
+    asked.then(
+      (last) => current && void startOn(last),
+      (cause: unknown) => current && startWithout(cause),
+    )
+    return () => {
+      current = false
+    }
+  }, [client, starting, initialVault])
 
   /** Applies saved settings to the editor and refreshes name warnings. */
   async function settingsSaved(settings: WorkspaceSettings) {

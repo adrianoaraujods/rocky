@@ -62,9 +62,9 @@ test("a vault opened for the first time offers profiles; developing with agents 
   await page.keyboard.press("Escape")
 
   // The vault has settings now, so it is not asked again.
-  await page.reload()
-  await openFresh(page)
-  await expect(sidebar(page)).toBeVisible()
+  if (process.env.ROCKY_SERVER_E2E_VAULT) await openFresh(page)
+  else await page.reload()
+  await expect(tree.getByRole("button", { name: "New file" })).toBeVisible()
   await expect(dialog).toHaveCount(0)
 })
 

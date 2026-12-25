@@ -5,6 +5,7 @@ import {
   newFile,
   openBrowserVault,
   readBrowserVault,
+  reloadVault,
   seedBrowserVault,
   sidebar,
 } from "./browser-vault.ts"
@@ -91,8 +92,7 @@ test("deleted notes, files and folders go to the vault's trash and are restored 
   expect(await readBrowserVault(page, "Ideas.typ")).toBe("")
 
   // The trash is kept with the vault.
-  await page.reload()
-  await openBrowserVault(page)
+  await reloadVault(page)
   await expandTree(page)
   await page.getByRole("button", { name: "Trash", exact: true }).click()
   await expect(trash.getByRole("listitem")).toHaveCount(1)

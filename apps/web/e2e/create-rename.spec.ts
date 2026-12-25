@@ -5,6 +5,7 @@ import {
   newFile,
   openBrowserVault,
   readBrowserVault,
+  reloadVault,
   rowAction,
   seedBrowserVault,
   sidebar,
@@ -114,8 +115,7 @@ test("create notes and folders, and rename them, within the note-name rules", as
   await enterName(page, "New name for Projects", "Work")
   await expect(tree.getByText("Work", { exact: true })).toBeVisible()
 
-  await page.reload()
-  await openBrowserVault(page)
+  await reloadVault(page)
   await expandTree(page)
   for (const name of ["Thoughts", "Roadmap", "Rocky app"])
     await expect(tree.getByRole("button", { name, exact: true })).toBeVisible()
