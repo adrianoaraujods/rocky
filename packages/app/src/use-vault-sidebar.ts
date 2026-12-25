@@ -110,6 +110,7 @@ export function useVaultSidebar({
   initialVault,
   onVaultOpen,
   onVaultOpening,
+  onVaultRemembered,
   starting = false,
   startLeft,
   onStarted,
@@ -517,8 +518,9 @@ export function useVaultSidebar({
   ): Promise<boolean> {
     onVaultOpening?.(true, ref)
     try {
-      await client.openVault(ref)
+      const unsaved = await client.openVault(ref)
       if (left()) return false
+      onVaultRemembered?.(ref, unsaved ?? undefined)
       let tree = await client.tree()
       if (!atStart && tree.children.length === 0 && ref.kind === "browser") {
         // A new browser vault starts with a note to try the editor on.

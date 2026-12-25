@@ -90,6 +90,10 @@ export type VaultSidebarProps = {
   ) => Promise<void> | void
   /** `vault` is the one that is opening. */
   onVaultOpening?: (opening: boolean, vault?: VaultRef) => void
+  /** `vault` opened; `unsaved` is why the device could not save that. */
+  onVaultRemembered?: (vault: VaultRef, unsaved: string | undefined) => void
+  /** The user took `vault` off the recent vaults. */
+  onVaultRemoved?: (vault: VaultRef) => void
   /**
    * Rocky has just started: this tree opens the vault that was open when it
    * was last closed, then calls `onStarted`. Until then it shows nothing.
@@ -472,6 +476,7 @@ export function VaultSidebar(props: VaultSidebarProps) {
           pickVaultLabel={pickVaultLabel}
           offerBrowserVault={offerBrowserVault}
           onOpen={(ref) => void openVault(ref)}
+          onRemoved={props.onVaultRemoved}
           onError={setError}
         />
       )}

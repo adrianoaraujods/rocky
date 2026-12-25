@@ -185,6 +185,8 @@ async function checkVault(client: Client, folder: string) {
   const last = await client.lastVault?.()
   if (last) await client.forgetLastVault?.(last)
   const forgotten = (await client.lastVault?.()) === null
+  for (const vault of recent) await client.removeRecentVault?.(vault)
+  const removed = (await client.recentVaults()).length === 0
   // Create, rename and properties go through the native commands too.
   const newFolder = await client.createFolder("", "Launch test")
   const created = await client.createNote(newFolder, "Draft")
@@ -204,6 +206,7 @@ async function checkVault(client: Client, folder: string) {
       recent.length === 1 &&
       last?.kind === "folder" &&
       forgotten &&
+      removed &&
       renamed === "Launch test/Final.typ" &&
       title === "Launch test" &&
       child.path === "Launch test/Final/Child.typ" &&
@@ -212,6 +215,7 @@ async function checkVault(client: Client, folder: string) {
     recent: recent.length,
     last,
     forgotten,
+    removed,
     renamed,
     title,
     child,
