@@ -38,7 +38,15 @@ impl<S: Storage> Vault<S> {
             for (path, bytes) in paths.iter().zip(texts) {
                 // One deleted a moment ago has nothing to find.
                 if let Some(bytes) = bytes? {
-                    results.extend(found(path, &text_of(&bytes)));
+                    let text = text_of(&bytes);
+                    // The rest of a drawing is not text (ADR-0038).
+                    let text = if self.header_format(path) == HeaderFormat::Drawing {
+                        let note = NoteIndex::read(path, &text, &self.types);
+                        Cow::Owned(note.text.unwrap_or_default().into_string())
+                    } else {
+                        text
+                    };
+                    results.extend(found(path, &text));
                 }
             }
         }

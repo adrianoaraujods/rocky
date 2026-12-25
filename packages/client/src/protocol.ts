@@ -59,11 +59,11 @@ export type Calls = {
   readLayout: { args: []; result: string | null }
   writeLayout: { args: [layout: string]; result: undefined }
   readProperties: {
-    args: [text: string, markdown?: boolean]
+    args: [text: string, documentType?: string]
     result: NoteProperties
   }
   writeProperties: {
-    args: [text: string, properties: Property[], markdown?: boolean]
+    args: [text: string, properties: Property[], documentType?: string]
     result: string
   }
   trash: { args: [path: string]; result: undefined }

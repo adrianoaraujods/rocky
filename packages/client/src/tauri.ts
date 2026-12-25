@@ -81,10 +81,10 @@ export function createTauriClient(invoke: Invoke = tauriInvoke): Client {
     readPluginFile: (id, path) => call("read_plugin_file", { id, path }),
     readLayout: () => call("read_layout"),
     writeLayout: (layout) => call("write_layout", { layout }),
-    readProperties: (text, markdown) =>
-      call("read_properties", { text, markdown }),
-    writeProperties: (text, properties, markdown) =>
-      call("write_properties", { text, properties, markdown }),
+    readProperties: (text, documentType) =>
+      call("read_properties", { text, documentType }),
+    writeProperties: (text, properties, documentType) =>
+      call("write_properties", { text, properties, documentType }),
     trash: (path) => call("trash", { path }),
     removeClone: (path, parent) => call("remove_clone", { path, parent }),
     trashed: () => call("trashed"),

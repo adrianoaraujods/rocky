@@ -149,23 +149,25 @@ export interface Client {
 
   /**
    * The properties in a note's `text` (ADR-0020): the YAML header at the top
-   * of the note, inside a Typst block comment. With `markdown`, the header is
-   * a Markdown note's frontmatter between `---` lines instead (ADR-0031).
-   * Needs no open vault.
+   * of the note, inside a Typst block comment. The note's `documentType` says
+   * where they are otherwise: in the frontmatter of a `markdown` note
+   * (ADR-0031), or the `properties` entry of the JSON of a `drawing`
+   * (ADR-0038). Needs no open vault.
    */
-  readProperties(text: string, markdown?: boolean): Promise<NoteProperties>
+  readProperties(text: string, documentType?: string): Promise<NoteProperties>
 
   /**
    * `text` with its properties replaced by `properties`, in that order: the
    * header is added when there is none and removed when `properties` is
    * empty; the rest of the text is kept as it is. Fails with
    * `InvalidProperties` when the header is never closed, or a value would
-   * break the Typst comment around the header. Needs no open vault.
+   * break the Typst comment around the header, or a drawing's JSON cannot be
+   * read. Needs no open vault.
    */
   writeProperties(
     text: string,
     properties: Property[],
-    markdown?: boolean,
+    documentType?: string,
   ): Promise<string>
 
   /**

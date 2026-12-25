@@ -760,7 +760,7 @@ fn skip_code_span(bytes: &[u8], at: usize) -> Option<usize> {
 }
 
 /// The wikilink opening at `at`, when `[[` is there, and the index after it.
-fn wikilink(text: &str, at: usize) -> Option<(Link, usize)> {
+pub(crate) fn wikilink(text: &str, at: usize) -> Option<(Link, usize)> {
     let rest = text[at..].strip_prefix("[[")?;
     let inner_start = at + 2;
     let close = rest.find("]]")?;
