@@ -180,7 +180,7 @@ test("code selection and a drawing's frame are dark in dark mode", async ({
   expect(await lightness(selection, "background-color")).toBeLessThan(110)
 
   // A notice in the frame is light text on the app's dark page.
-  await open(page, "bad.excalidraw")
+  await open(page, "bad")
   const notice = page
     .frameLocator('iframe[title="Drawing (Excalidraw)"]')
     .getByRole("alert")

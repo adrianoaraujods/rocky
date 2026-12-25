@@ -427,7 +427,10 @@ test("a drawing in a note shows a picture of the vault again as it changes", asy
   await expect.poll(pixels).toEqual({ red: true, blue: false })
 
   await seedBrowserVault(page, { "picture.svg": picture("#0000ff") })
-  await expect.poll(pixels).toEqual({ red: false, blue: true })
+  // The page is opened anew, maybe while it is looked at.
+  await expect(async () =>
+    expect(await pixels()).toEqual({ red: false, blue: true }),
+  ).toPass({ timeout: 5000 })
 })
 
 test("with the plugin off, a drawing in a note is its text, and a link where it is embedded", async ({

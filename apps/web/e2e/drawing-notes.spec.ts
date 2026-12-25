@@ -112,8 +112,12 @@ type File = {
 const readPlan = async (page: Page) =>
   JSON.parse((await readBrowserVault(page, PLAN)) ?? "null") as File
 const saved = (page: Page) => async () => {
-  const { properties, elements } = await readPlan(page)
-  return { properties, elements: elements.map(({ type }) => type) }
+  // Nothing can be read of a file that is being written.
+  const file = (await readPlan(page)) as File | null
+  return {
+    properties: file?.properties,
+    elements: file?.elements.map(({ type }) => type),
+  }
 }
 
 test("a drawing's menu shows its properties, which are edited while one draws", async ({
