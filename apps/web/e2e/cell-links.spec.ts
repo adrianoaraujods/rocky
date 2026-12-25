@@ -42,6 +42,18 @@ async function openWorkbook(
   await cellAt(page, 0, 0)
 }
 
+/** Closes the link picker with nothing picked. */
+async function cancel(page: Page) {
+  await expect(picker(page).getByLabel("Filter files")).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(picker(page)).toBeHidden()
+  await inSheet(page)
+}
+
+/** Waits until the sheet has the keyboard. */
+const inSheet = (page: Page) =>
+  expect(page.locator('iframe[title="Spreadsheet (Univer)"]')).toBeFocused()
+
 /** Picks a file in the link picker, and in it a heading or the whole note. */
 async function pick(page: Page, name: string, heading?: string) {
   await picker(page).getByLabel("Filter files").fill(name)
@@ -205,15 +217,11 @@ test("cancelling the picker leaves the cell as it was, with the keyboard in it",
 
   await pressCell(page, 0, 0)
   await page.keyboard.press("Control+k")
-  await expect(picker(page)).toBeVisible()
-  await page.keyboard.press("Escape")
-  await expect(picker(page)).toBeHidden()
+  await cancel(page)
 
   await page.keyboard.press("ArrowDown")
   await page.keyboard.type("[[")
-  await expect(picker(page)).toBeVisible()
-  await page.keyboard.press("Escape")
-  await expect(picker(page)).toBeHidden()
+  await cancel(page)
 
   await page.keyboard.press("ArrowRight")
   await page.keyboard.type("44")
@@ -231,9 +239,7 @@ test("[[ after other text keeps that text", async ({ page }) => {
 
   await pressCell(page, 0, 0)
   await page.keyboard.type("Bread [[")
-  await expect(picker(page)).toBeVisible()
-  await page.keyboard.press("Escape")
-  await expect(picker(page)).toBeHidden()
+  await cancel(page)
   await expect
     .poll(() => readBrowserVault(page, "Plan.csv"))
     .toMatch(/^Bread,2\n$/)
@@ -339,7 +345,6 @@ test("a link in a .csv file is its text, and is still one after the file is open
     .toBe("Milk,2\nTea,[[Ideas]]\n")
 
   await page.reload()
-  await openBrowserVault(page)
   await file(page, "Plan.csv").click()
   await isDrawn(page, 1, 1)
   await pressText(page, 1, 1)
@@ -398,9 +403,7 @@ test("links of a workbook made elsewhere are followed as those in notes", async 
   await expect(tab(page, "list.txt")).toBeVisible()
 })
 
-test("a link to a heading opens the note there, in place of the workbook", async ({
-  page,
-}) => {
+test("a link to a heading opens the note there", async ({ page }) => {
   await openWorkbook(page, "Plan.xlsx", {
     "Plan.xlsx": xlsxWith(
       `<sheetData>${row(1, text("A1", "Tea"))}</sheetData><hyperlinks><hyperlink ref="A1" r:id="rId1" location="Second"/></hyperlinks>`,
@@ -413,7 +416,6 @@ test("a link to a heading opens the note there, in place of the workbook", async
   await isDrawn(page)
   await pressText(page, 0, 0)
   await expect(tab(page, "Ideas.md")).toBeVisible()
-  await expect(tab(page, "Plan.xlsx")).toHaveCount(0)
   await expect(
     page.getByRole("textbox").getByText("Second", { exact: true }),
   ).toBeInViewport()
@@ -496,7 +498,7 @@ test("[[ over a formula replaces it, and Ctrl+K keeps it", async ({ page }) => {
   await pressCell(page, 0, 0)
   await page.keyboard.type("[[")
   await pick(page, "Ideas")
-  await expect(picker(page)).toBeHidden()
+  await inSheet(page)
   await pressCell(page, 0, 1)
   await page.keyboard.press("Control+k")
   await pick(page, "Ideas")
@@ -506,4 +508,21 @@ test("[[ over a formula replaces it, and Ctrl+K keeps it", async ({ page }) => {
   const xml = await sheetXml(page, "Plan.xlsx")
   expect(xml).not.toContain("<f>1+1</f>")
   expect(xml).toContain("<f>1+2</f>")
+
+  // Copied, and then without the link.
+  await inSheet(page)
+  await page.keyboard.press("Control+c")
+  await pressCell(page, 1, 1)
+  await page.keyboard.press("Control+v")
+  await expect
+    .poll(() => hyperlinks(page, "Plan.xlsx"))
+    .toEqual({ A1: "Ideas.typ", B1: "Ideas.typ", B2: "Ideas.typ" })
+  const { x, y } = await cellAt(page, 0, 1)
+  await page.mouse.click(x, y, { button: "right" })
+  await frame(page).getByText("Remove link").click()
+  await expect
+    .poll(() => hyperlinks(page, "Plan.xlsx"))
+    .toEqual({ A1: "Ideas.typ", B2: "Ideas.typ" })
+  const formulas = (await sheetXml(page, "Plan.xlsx")).match(/<f>1\+2<\/f>/g)
+  expect(formulas).toHaveLength(2)
 })

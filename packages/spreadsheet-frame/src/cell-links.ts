@@ -218,11 +218,13 @@ export function installCellLinks({
     const workbook = univerAPI.getActiveWorkbook()
     if (!workbook || !sheetOf(subUnitId))
       throw new Error("its sheet is not there any more")
+    // Univer takes a formula that is not named for one that was replaced.
+    const { f, si } = "f" in value ? value : (rawCell(place) ?? {})
     const isDone = univerAPI.syncExecuteCommand(SetRangeValuesCommand.id, {
       unitId: workbook.getId(),
       subUnitId,
       range: { startRow: row, endRow: row, startColumn: col, endColumn: col },
-      value,
+      value: { ...value, f, si },
     })
     if (!isDone) throw new Error("the cell could not be changed")
   }
