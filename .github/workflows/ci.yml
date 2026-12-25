@@ -14,6 +14,23 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  commits:
+    name: Commit messages, and the sign-off of contributors
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha }}
+      - name: Check the pull request's commits
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          # The maintainer's own pull requests need no sign-off (CONTRIBUTING.md).
+          SIGN_OFF: ${{ github.event.pull_request.user.login != github.repository_owner && '--sign-off' || '' }}
+        run: sh .githooks/check-range "$BASE" "$HEAD" $SIGN_OFF
+
   wasm:
     name: wasm32 builds (rocky-engine, rocky-wasm) and rocky-core tests
     runs-on: ubuntu-latest
