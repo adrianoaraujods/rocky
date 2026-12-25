@@ -3,6 +3,7 @@ import type { Locator, Page } from "@playwright/test"
 import {
   openBrowserVault,
   readBrowserVault,
+  reloadVault,
   removeBrowserVault,
   seedBrowserVault,
   sidebar,
@@ -48,8 +49,7 @@ test("a reopened vault gets its panels and tabs back; a deleted note's tab is dr
 
   // Beta is deleted from outside while the app is closed.
   await removeBrowserVault(page, "Beta.typ")
-  await page.reload()
-  await openBrowserVault(page)
+  await reloadVault(page)
 
   await expect(panel(page, 1).getByRole("tab")).toHaveText(["Alpha"])
   await expect(panel(page, 2).getByRole("tab")).toHaveText(["Gamma"])
