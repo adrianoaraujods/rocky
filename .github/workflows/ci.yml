@@ -138,12 +138,17 @@ jobs:
     runs-on: ubuntu-latest
     env:
       ROCKY_ENGINE_WASM_PREBUILT: "1"
+      ROCKY_CLIENT_WASM_PREBUILT: "1"
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: actions/download-artifact@v8.0.2
         with:
           name: rocky-engine-wasm
           path: packages/engine/wasm/
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: rocky-wasm
+          path: packages/client/wasm/
       - name: Install the Tauri shell's system libraries, Xvfb and a system font
         run: |
           sudo apt-get update
@@ -193,12 +198,17 @@ jobs:
     runs-on: windows-2025
     env:
       ROCKY_ENGINE_WASM_PREBUILT: "1"
+      ROCKY_CLIENT_WASM_PREBUILT: "1"
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: actions/download-artifact@v8.0.2
         with:
           name: rocky-engine-wasm
           path: packages/engine/wasm/
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: rocky-wasm
+          path: packages/client/wasm/
       - name: Install the toolchain from rust-toolchain.toml
         run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@v2.9.3
@@ -225,12 +235,17 @@ jobs:
     runs-on: macos-15
     env:
       ROCKY_ENGINE_WASM_PREBUILT: "1"
+      ROCKY_CLIENT_WASM_PREBUILT: "1"
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: actions/download-artifact@v8.0.2
         with:
           name: rocky-engine-wasm
           path: packages/engine/wasm/
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: rocky-wasm
+          path: packages/client/wasm/
       - name: Install the toolchain from rust-toolchain.toml
         run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@v2.9.3
