@@ -29,6 +29,9 @@ function theme(selector: string): Record<string, number[]> {
       -0.0041960863 * L - 0.7034186147 * M + 1.707614701 * S,
     ].map((value) => Math.min(1, Math.max(0, value)))
   }
+  const same = `${css.slice(css.indexOf("\n:root {")).split("\n}")[0]}`
+  for (const [, name, other] of same.matchAll(/--([\w-]+): var\(--([\w-]+)\)/g))
+    if (colors[other]) colors[name] ??= colors[other]
   return colors
 }
 
@@ -60,6 +63,14 @@ describe.each([
     ["muted-foreground", "sidebar"],
     ["destructive", "background"],
     ["destructive", "popover"],
+    // Links, and those that are missing (destructive) or ambiguous (warning).
+    ["primary", "background"],
+    ["primary", "popover"],
+    ["primary", "muted"],
+    ["destructive", "muted"],
+    ["warning", "background"],
+    ["warning", "popover"],
+    ["warning", "muted"],
   ])("has readable %s on %s", (text, surface) => {
     expect(contrast(colors[text], colors[surface])).toBeGreaterThanOrEqual(4.5)
   })

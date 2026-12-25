@@ -1,5 +1,5 @@
 ---
-source: packages/engine/src/tests/html_snapshots.rs
+source: crates/rocky-engine/src/tests/html_snapshots.rs
 expression: render_html_fixture(&fixture)
 ---
 {
@@ -97,7 +97,7 @@ expression: render_html_fixture(&fixture)
       ],
       "kind": "html",
       "inline": false,
-      "html": "<div class=\"tb-html-item\"><strong style=\"display: block; width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"72\" data-tb-to=\"83\" data-tb-exact=\"true\">Strong with</span> <em><span data-tb-seg=\"1\" data-tb-from=\"90\" data-tb-to=\"94\" data-tb-exact=\"true\">emph</span></em> <span data-tb-seg=\"2\" data-tb-from=\"96\" data-tb-to=\"101\" data-tb-exact=\"true\">and a</span> <span style=\"text-decoration: underline\"><a href=\"https://example.com\"><span style=\"color: #1f6f6b\"><span data-tb-seg=\"3\" data-tb-from=\"131\" data-tb-to=\"135\" data-tb-exact=\"true\">link</span></span></a></span><span data-tb-seg=\"4\" data-tb-from=\"136\" data-tb-to=\"137\" data-tb-exact=\"true\">.</span></strong></div>",
+      "html": "<div class=\"tb-html-item\"><strong style=\"display: block; width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"72\" data-tb-to=\"83\" data-tb-exact=\"true\">Strong with</span> <em><span data-tb-seg=\"1\" data-tb-from=\"90\" data-tb-to=\"94\" data-tb-exact=\"true\">emph</span></em> <span data-tb-seg=\"2\" data-tb-from=\"96\" data-tb-to=\"101\" data-tb-exact=\"true\">and a</span> <a href=\"https://example.com\"><span style=\"color: #1f6f6b\"><span data-tb-seg=\"3\" data-tb-from=\"131\" data-tb-to=\"135\" data-tb-exact=\"true\">link</span></span></a><span data-tb-seg=\"4\" data-tb-from=\"136\" data-tb-to=\"137\" data-tb-exact=\"true\">.</span></strong></div>",
       "segments": [
         {
           "segment": 0,

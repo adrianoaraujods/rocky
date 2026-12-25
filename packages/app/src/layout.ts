@@ -180,7 +180,7 @@ export type LayoutAction =
       type: "openNote"
       note: OpenedNote
       /**
-       * True for a Ctrl+click on a link chip (#66): the note opens in a
+       * True for a Ctrl+click on a note link (#66): the note opens in a
        * fresh panel beside the focused one. When it is already open
        * anywhere, that panel is focused instead, as with a plain open.
        */

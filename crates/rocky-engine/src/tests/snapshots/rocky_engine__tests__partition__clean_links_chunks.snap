@@ -1,5 +1,5 @@
 ---
-source: packages/engine/src/tests/partition.rs
+source: crates/rocky-engine/src/tests/partition.rs
 expression: summarize(&render.chunks)
 ---
 [
@@ -8,8 +8,8 @@ expression: summarize(&render.chunks)
       0,
       80
     ],
-    "items": 37,
-    "width": 75.2,
+    "items": 26,
+    "width": 73.25,
     "height": 218.67,
     "x": 0.0,
     "y": -0.94
@@ -19,8 +19,8 @@ expression: summarize(&render.chunks)
       82,
       120
     ],
-    "items": 10,
-    "width": 36.8,
+    "items": 7,
+    "width": 35.97,
     "height": 22.4,
     "x": 0.0,
     "y": 235.06
@@ -30,7 +30,7 @@ expression: summarize(&render.chunks)
       122,
       191
     ],
-    "items": 31,
+    "items": 26,
     "width": 47.65,
     "height": 172.53,
     "x": 0.0,
