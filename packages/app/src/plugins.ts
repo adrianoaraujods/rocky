@@ -292,9 +292,13 @@ export function validatePluginManifest(
           )
         }
       } else if (
-        !["vault:read", "vault:write", "clipboard", "open-external"].includes(
-          item,
-        )
+        ![
+          "vault:read",
+          "vault:write",
+          "clipboard",
+          "open-external",
+          "link-picker",
+        ].includes(item)
       ) {
         problem(source, path, `has unsupported permission "${item}"`)
       }

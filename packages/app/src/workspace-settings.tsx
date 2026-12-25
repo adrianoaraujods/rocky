@@ -482,6 +482,9 @@ function accessOf(permissions: readonly string[]): string {
     ...(permissions.includes("open-external")
       ? ["open links outside Rocky"]
       : []),
+    ...(permissions.includes("link-picker")
+      ? ["ask you to choose a file to link to"]
+      : []),
   ])}.`
 }
 

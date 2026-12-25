@@ -8,8 +8,28 @@ import type { FrameLink } from "./plugin-frame.tsx"
 export type LinkPlace = Pick<Element, "getBoundingClientRect">
 
 /**
- * Opens the link of an element of a drawing, `[[Ideas]]`, a path or an address,
- * as a link in a note is. The drawing's frame says which: it is checked here.
+ * Where a page's link, `[[Ideas]]`, a path or an address, leads: into the
+ * vault, or to an address.
+ */
+function targetOf(link: string): { inVault?: string; address?: string } {
+  const text = link.trim()
+  const wiki = /^!?\[\[(.*?)\]\]/.exec(text)?.[1]
+  const target =
+    wiki === undefined ? text : (parseWikiLink(wiki)?.rawTarget ?? "")
+  if (!target) return {}
+  if (hasUrlScheme(target)) return { address: target }
+  return {
+    inVault: wiki === undefined ? decodeMarkdownDestination(target) : target,
+  }
+}
+
+/** The target in the vault of a page's link, when that is where it leads. */
+export const vaultTargetOf = (link: string): string | undefined =>
+  targetOf(link).inVault
+
+/**
+ * Opens the link of an element of a drawing, or of a spreadsheet's cell, as a
+ * link in a note is. The page's frame says which: it is checked here.
  */
 export function openDrawingLink(
   { link, beside, system, place }: FrameLink,
@@ -19,25 +39,15 @@ export function openDrawingLink(
   },
   doc: Document = document,
 ) {
-  const text = link.trim()
-  const wiki = /^!?\[\[(.*?)\]\]/.exec(text)?.[1]
-  const target =
-    wiki === undefined ? text : (parseWikiLink(wiki)?.rawTarget ?? "")
-  if (!target) return
-  if (!hasUrlScheme(target)) {
-    host.follow(
-      wiki === undefined ? decodeMarkdownDestination(target) : target,
-      place,
-      beside,
-    )
-    return
-  }
-  if (!/^(https?:|mailto:|tel:)/i.test(target)) return
-  if (/^https?:/i.test(target) && host.openWeb?.(target, beside || system))
+  const { inVault, address } = targetOf(link)
+  if (inVault) host.follow(inVault, place, beside)
+  if (!address) return
+  if (!/^(https?:|mailto:|tel:)/i.test(address)) return
+  if (/^https?:/i.test(address) && host.openWeb?.(address, beside || system))
     return
   // What a click on it in a note does, wherever Rocky runs.
   const anchor = doc.createElement("a")
-  anchor.href = target
+  anchor.href = address
   anchor.target = "_blank"
   anchor.rel = "noopener noreferrer"
   anchor.hidden = true
