@@ -68,8 +68,8 @@ const workers = Number(
     Math.max(
       1,
       Math.min(
-        Math.floor(availableParallelism() / 3),
-        Math.floor(totalmem() / 1.7e9),
+        Math.floor(availableParallelism() / 2.4),
+        Math.floor(totalmem() / 1.6e9),
       ),
     ),
 )
