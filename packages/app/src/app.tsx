@@ -77,6 +77,7 @@ import {
   serializeInternetShortcut,
 } from "./internet-shortcut.ts"
 import { noteLinkText } from "./link-text.ts"
+import { opensOnClick } from "./new-tab-click.ts"
 import {
   flattenFiles,
   type LinkFile,
@@ -360,6 +361,8 @@ export function App({
   })
   const [candidates, setCandidates] = useState<{
     paths: string[]
+    /** The link was clicked for a new tab. */
+    newTab: boolean
     x: number
     y: number
   }>()
@@ -1549,7 +1552,7 @@ export function App({
   }
 
   /** Opens a vault shortcut from the tree, a path link or another tool. */
-  async function openShortcut(path: string, beside = false) {
+  async function openShortcut(path: string) {
     if (!client) return
     setCandidates(undefined)
     setNotice(undefined)
@@ -1562,7 +1565,7 @@ export function App({
       }
       if (webPagesOn) {
         closeCover()
-        layoutDispatch({ type: "openWebPage", url, beside })
+        layoutDispatch({ type: "openWebPage", url })
       } else if (openExternal) {
         await openExternal(url)
       } else {
@@ -1575,13 +1578,13 @@ export function App({
 
   /**
    * Opens the note at vault path `path`, as a link to it was followed.
-   * `beside` opens it in a panel beside the focused one (#66). False when no
-   * tab here shows it now.
+   * `newTab` opens it in a tab of its own, which stays. False when no tab here
+   * shows it now.
    */
-  async function openPath(path: string, beside = false): Promise<boolean> {
+  async function openPath(path: string, newTab = false): Promise<boolean> {
     if (!client) return false
     if (isInternetShortcut(path)) {
-      await openShortcut(path, beside)
+      await openShortcut(path)
       return false
     }
     const documentType = documentTypeAt(plugins, path, (id) =>
@@ -1595,7 +1598,7 @@ export function App({
         },
         documentType.pluginId,
         documentType.id,
-        beside,
+        newTab,
       )
     }
     if (!path.endsWith(".typ")) {
@@ -1609,14 +1612,14 @@ export function App({
     }
     if (!(await settleSaves())) return false
     const name = noteNameOf(path)
-    return open({ path, name }, beside)
+    return open({ path, name }, newTab)
   }
 
   /** Opens the note at `path` and goes to a place in it, when given one. */
   async function openAt(
     path: string,
     visit?: Jump["visit"] | null,
-    beside = false,
+    newTab = false,
   ) {
     // Nothing opens while an edit cannot be saved, so nothing may wait for it.
     if (!(await settleSaves())) return
@@ -1626,7 +1629,7 @@ export function App({
       if (pendingJump.current === jump) pendingJump.current = undefined
     }
     try {
-      if (!(await openPath(path, beside))) drop()
+      if (!(await openPath(path, newTab))) drop()
     } catch (cause) {
       drop()
       throw cause
@@ -1642,14 +1645,13 @@ export function App({
 
   /**
    * Follows a clicked vault link: opens it, or lists its candidates.
-   * `beside` (a Ctrl+click) opens it in a panel beside the current one;
-   * when it is already open, that panel is focused instead.
+   * `newTab` (a Ctrl+click or a middle-click) opens it in a tab that stays.
    */
   async function followLink(
     panelId: string,
     target: string,
     chip: LinkPlace,
-    beside: boolean,
+    newTab: boolean,
     sourcePath?: string,
   ) {
     if (!client) return
@@ -1665,15 +1667,15 @@ export function App({
       return openAt(
         link.path,
         heading && ((view) => scrollToHeading(view, heading.offset)),
-        beside,
+        newTab,
       )
     }
     if (link.status === "missing") {
       setCandidates(undefined)
       return setNotice(`Nothing in the vault matches "${target}"`)
     }
-    const box = chip.getBoundingClientRect()
-    setCandidates({ paths: link.candidates, x: box.left, y: box.bottom })
+    const { left: x, bottom: y } = chip.getBoundingClientRect()
+    setCandidates({ paths: link.candidates, newTab, x, y })
   }
 
   function follow(...link: Parameters<typeof followLink>) {
@@ -2130,8 +2132,8 @@ export function App({
               createdNote.current = path
             }}
             onOpenInternetShortcut={openShortcut}
-            onOpenPluginFile={(file, pluginId, documentType) =>
-              void openPluginFile(file, pluginId, documentType)
+            onOpenPluginFile={(file, pluginId, documentType, newTab) =>
+              void openPluginFile(file, pluginId, documentType, newTab)
             }
             onBeforeRename={flushFor}
             onBeforeMove={flushFor}
@@ -2191,10 +2193,11 @@ export function App({
             active={active}
             revision={contentRevision}
             currentPath={focusedPath}
-            onOpen={(path, place) =>
+            onOpen={(path, place, newTab) =>
               void openAt(
                 path,
                 place && ((view) => showMatch(view, place)),
+                newTab,
               ).catch((cause: unknown) => setNotice(String(cause)))
             }
           />
@@ -2206,7 +2209,7 @@ export function App({
             path={focusedPath}
             active={active}
             revision={contentRevision}
-            onOpen={(path) => void openPath(path)}
+            onOpen={(path, newTab) => void openPath(path, newTab)}
           />
         )
       case "toc":
@@ -2235,6 +2238,9 @@ export function App({
   function renderPluginFile(tab: Tab, panelId: string) {
     if (tab.content.type !== "plugin-file") return null
     const { pluginId, documentType, file } = tab.content
+    const onEdit = tab.temporary
+      ? () => layoutDispatch({ type: "keepTab", tabId: tab.id })
+      : undefined
     if (file.outside && selectedFiles) {
       if (pluginId === "core" && documentType === "typst" && engine)
         return (
@@ -2245,6 +2251,7 @@ export function App({
             engine={engine}
             theme={theme}
             saveRef={saveSlot(panelId)}
+            onEdit={onEdit}
             onOpenWebLink={openWebLink}
           />
         )
@@ -2259,6 +2266,7 @@ export function App({
             selected={selectedFiles}
             file={file}
             saveRef={saveSlot(panelId)}
+            onEdit={onEdit}
             onOpenWebLink={openWebLink}
           />
         )
@@ -2292,6 +2300,7 @@ export function App({
             theme={theme}
             pageFiles={framePages[plugin.id]}
             openExternal={openExternal}
+            onEdit={onEdit}
             registerSaves={registerFrameSaves(tab.id)}
             // A file on its own has no vault to look for notes in.
             onOpenLink={
@@ -2311,6 +2320,7 @@ export function App({
           key={tab.id}
           file={file}
           saveRef={saveSlot(panelId)}
+          onEdit={onEdit}
           read={async (id) =>
             editableText(await selectedFiles.read(id), file.name)
           }
@@ -2339,12 +2349,13 @@ export function App({
         pageFiles={framePages[plugin.id]}
         openExternal={openExternal}
         onVaultWrite={(path) => dispatch({ type: "reloadPluginFile", path })}
+        onEdit={onEdit}
         onOpenLink={
           pluginId === "excalidraw"
             ? (link) =>
                 openDrawingLink(link, {
-                  follow: (target, place, beside) =>
-                    follow(panelId, target, place, beside, file.path),
+                  follow: (target, place, newTab) =>
+                    follow(panelId, target, place, newTab, file.path),
                   openWeb: openWebLink,
                 })
             : undefined
@@ -2568,8 +2579,8 @@ export function App({
         onPressTab={tabDrag.press}
         onActivate={activateTab}
         onOpenWebLink={openWebLink}
-        onFollowLink={(target, chip, beside, sourcePath) =>
-          follow(panel.id, target, chip, beside, sourcePath)
+        onFollowLink={(target, chip, newTab, sourcePath) =>
+          follow(panel.id, target, chip, newTab, sourcePath)
         }
         onNewNote={() => runCommand("new-note")}
         onSwitchVault={() => runCommand("switch-vault")}
@@ -2827,7 +2838,10 @@ export function App({
                   <button
                     type="button"
                     className="hover:bg-accent w-full rounded px-2 py-1 text-left text-sm"
-                    onClick={() => void openPath(path)}
+                    {...opensOnClick(
+                      (newTab) =>
+                        void openPath(path, newTab || candidates.newTab),
+                    )}
                   >
                     {path}
                   </button>
@@ -2850,9 +2864,9 @@ export function App({
             <QuickOpenDialog
               list={quickOpen.list}
               onOpenChange={(next) => !next && setQuickOpen(undefined)}
-              onPick={(path) => {
+              onPick={(path, newTab) => {
                 setQuickOpen(undefined)
-                void openPath(path).catch((cause: unknown) => {
+                void openPath(path, newTab).catch((cause: unknown) => {
                   setNotice(`The note could not be opened: ${String(cause)}`)
                 })
               }}

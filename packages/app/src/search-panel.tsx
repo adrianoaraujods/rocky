@@ -13,6 +13,7 @@ import {
   type SearchView,
   searchView,
 } from "./search-results.ts"
+import { opensOnClick } from "./new-tab-click.ts"
 import {
   count,
   fileNameOf,
@@ -39,8 +40,8 @@ export type SearchPanelProps = {
   revision?: number
   /** The focused note's path, marked among the results. */
   currentPath?: string
-  /** Opens the note at `path` in a main-zone tab, at a match in it. */
-  onOpen: (path: string, place?: MatchPlace) => void
+  /** Opens the note at `path`, at a match in it; `newTab` in a tab that stays. */
+  onOpen: (path: string, place?: MatchPlace, newTab?: boolean) => void
 }
 
 /** How long typing pauses before the vault is searched. */
@@ -270,7 +271,7 @@ function Result({
       <ToolRow
         title={path}
         aria-current={current || undefined}
-        onClick={(event) => {
+        {...opensOnClick((newTab, event) => {
           // On one of its lines, that line; else the first.
           const line = (event.target as Element).closest<HTMLElement>(
             "[data-match]",
@@ -278,8 +279,9 @@ function Result({
           onOpen(
             path,
             placeOf(matches[Number(line?.dataset.match ?? 0)], query),
+            newTab,
           )
-        }}
+        })}
       >
         <span className="block font-medium">
           <FileLabel name={name} folder={folderOf(path)} />

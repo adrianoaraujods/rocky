@@ -308,7 +308,7 @@ const LINK_EVENT = "link.open"
 /** A link pressed in a frame, exactly as the page has it: nothing is checked. */
 export type FrameLink = {
   link: string
-  /** Held with Ctrl or Cmd. */
+  /** Held with Ctrl or Cmd, which ask for a new tab. */
   beside: boolean
   /** Held with Shift. */
   system: boolean
@@ -360,6 +360,11 @@ export type PluginFrameProps = {
   /** The frame wrote the vault file at `path`. */
   onVaultWrite?: (path: string) => void
   /**
+   * The user edited the file the frame was opened for: the page says that it
+   * holds edits, or saves the file.
+   */
+  onEdit?: () => void
+  /**
    * Hands over the frame's saves. When one fails, or takes too long, the frame
    * offers to drop its edits, so that a page that cannot save does not keep its
    * tab open for good. The flush of a frame that does not take part, or whose
@@ -388,6 +393,7 @@ export function PluginFrame({
   pageFiles,
   openExternal,
   onVaultWrite,
+  onEdit,
   registerSaves,
   onOpenLink,
 }: PluginFrameProps) {
@@ -435,6 +441,7 @@ export function PluginFrame({
     pageFiles,
     openExternal,
     onVaultWrite,
+    onEdit,
     registerSaves,
     onOpenLink,
   })
@@ -446,6 +453,7 @@ export function PluginFrame({
       pageFiles,
       openExternal,
       onVaultWrite,
+      onEdit,
       registerSaves,
       onOpenLink,
     }
@@ -560,14 +568,20 @@ export function PluginFrame({
   }, [id, entry, permissionsKey, pageKey])
 
   useEffect(() => {
+    const writing = (path: string) => {
+      const { context: opened, onEdit: edited } = live.current
+      if (opened.kind === "file" && opened.path === path) edited?.()
+    }
     const host: FrameHost = {
       permissions: permissionsKey ? permissionsKey.split("\0") : [],
       readFile: (path) => live.current.client.readFile(path),
       async writeFile(path, text) {
+        writing(path)
         await live.current.client.writeFile(path, text)
         live.current.onVaultWrite?.(path)
       },
       async writeFileBytes(path, bytes) {
+        writing(path)
         await live.current.client.writeFileBytes(path, bytes)
         live.current.onVaultWrite?.(path)
       },
@@ -708,6 +722,7 @@ export function PluginFrame({
       }
       if (announced?.event === SAVES_EVENT) {
         holding.current = announced.unsaved === true
+        if (holding.current) live.current.onEdit?.()
         const error = readSaveError(announced)
         if (error === undefined) recovered()
         else failed(error)

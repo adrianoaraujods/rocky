@@ -1,5 +1,10 @@
 import type { Client } from "@rocky/client"
-import type { Dispatch, RefObject, SetStateAction } from "react"
+import {
+  type Dispatch,
+  type RefObject,
+  type SetStateAction,
+  useRef,
+} from "react"
 
 import {
   type LayoutAction,
@@ -14,6 +19,9 @@ import type { Trail } from "./trail.ts"
 import type { TabSaves } from "./use-tab-saves.ts"
 import { type Opening, tabIdAfter, type VaultMove } from "./vault-moves.ts"
 import type { NoteToOpen, OpenedNote } from "./vault-sidebar.tsx"
+
+/** Changes nothing: for an opening that something newer has replaced. */
+const NOTHING: LayoutAction = { type: "keepTab", tabId: "" }
 
 /**
  * Opening files in tabs, and going back and forth between them. The edits of
@@ -60,6 +68,21 @@ export function useOpening({
     saveAll,
     settleSaves,
   } = saves
+
+  // What was asked for last, of what opens in the temporary tab.
+  const newest = useRef<symbol>(undefined)
+
+  /**
+   * Whether the opening this is for still counts: each takes the place of the
+   * one before, so a slower one must not undo a newer. One that opens a tab that
+   * stays (`newTab`) always does.
+   */
+  function latest(newTab: boolean): () => boolean {
+    if (newTab) return () => true
+    const own = Symbol("opening")
+    newest.current = own
+    return () => newest.current === own
+  }
 
   /**
    * Runs `show`, which opens the file at `path` in the tab `tabId(path)`, with
@@ -120,11 +143,20 @@ export function useOpening({
   /**
    * Shows a note in its tab, or in a new one, with the newest text there is;
    * `ready` runs once that is known. Undefined when an edit that cannot be
-   * saved kept it from showing; throws when the note cannot be read.
+   * saved kept it from showing, or `wanted` says that it is no longer; throws
+   * when the note cannot be read.
    */
   function showNote(
     { path: asked, name, text }: NoteToOpen,
-    { beside = false, ready = () => {} } = {},
+    {
+      newTab = false,
+      ready = () => {},
+      wanted,
+    }: {
+      newTab?: boolean
+      ready?: () => void
+      wanted: (path: string) => boolean
+    },
   ): Promise<OpenedNote | undefined> {
     return whileOpening(
       { path: asked, text },
@@ -132,14 +164,18 @@ export function useOpening({
       async (opening) => {
         // An editor with edits of its own has the newest text already.
         if (!editing(opening.path)) await readOpening(opening)
+        if (!wanted(opening.path)) return undefined
         ready()
         const note = (): OpenedNote => ({
           path: opening.path,
           name: opening.path === asked ? name : noteNameOf(opening.path),
           text: opening.text ?? "",
         })
+        let dropped = false
         const shown = await layoutDispatch(() => {
           const { path: tabId } = opening
+          dropped = !wanted(tabId)
+          if (dropped) return NOTHING
           const panel = layoutPanels(layoutRef.current).find(({ tabs }) =>
             tabs.some((tab) => tab.id === tabId),
           )
@@ -147,22 +183,22 @@ export function useOpening({
           // that was closed meanwhile stays closed.
           return opening.text === undefined || editing(tabId)
             ? { type: "activateTab", panelId: panel?.id ?? "", tabId }
-            : { type: "openNote", note: note(), beside }
+            : { type: "openNote", note: note(), keep: newTab }
         })
-        return shown ? note() : undefined
+        return shown && !dropped ? note() : undefined
       },
     )
   }
 
   /**
    * Opens `next` as a tab in the focused panel, or closes them all
-   * (undefined). With `beside`, the tab opens in a fresh panel beside the
-   * focused one (#66). False when an edit that cannot be saved kept it from
-   * doing so.
+   * (undefined). `newTab` opens it in a tab of its own, which stays. False when
+   * an edit that cannot be saved kept it from doing so, or something else was
+   * opened meanwhile.
    */
   async function open(
     next: NoteToOpen | undefined,
-    beside = false,
+    newTab = false,
   ): Promise<boolean> {
     const ready = () => {
       if (next) closeCover()
@@ -176,7 +212,11 @@ export function useOpening({
       await forgetVault()
       return true
     }
-    const shown = await showNote(next, { beside, ready })
+    const shown = await showNote(next, {
+      newTab,
+      ready,
+      wanted: latest(newTab),
+    })
     if (!shown) return false
     setTrail((current) => {
       const kept = current.notes.slice(0, current.at + 1)
@@ -193,30 +233,35 @@ export function useOpening({
     file: OpenedPluginFile,
     pluginId: string,
     documentType: string,
-    beside = false,
+    newTab = false,
     source = false,
   ): Promise<boolean> {
     closeCover()
     clearMessages()
+    const wanted = latest(newTab)
+    let dropped = false
     const action = (shown: OpenedPluginFile): LayoutAction => ({
       type: "openPluginFile",
       file: shown,
       pluginId,
       documentType,
-      beside,
+      keep: newTab,
       source,
     })
     if (file.outside) return layoutDispatch(action(file))
-    return whileOpening(
+    const shown = await whileOpening(
       { path: file.path },
       (path) => pluginFileTabId(path, source),
       (opening) =>
         layoutDispatch(() => {
+          dropped = !wanted()
+          if (dropped) return NOTHING
           const { path } = opening
           const name = path.slice(path.lastIndexOf("/") + 1)
           return action(path === file.path ? file : { path, name })
         }),
     )
+    return shown && !dropped
   }
 
   /** Shows `tabId` in the panel, re-reading its note so its text is current. */
@@ -238,7 +283,16 @@ export function useOpening({
       return
     }
     if (!(await settleSaves())) return
-    await showNote({ path: tabId, name: noteNameOf(tabId) })
+    await showNote(
+      { path: tabId, name: noteNameOf(tabId) },
+      {
+        // Not when another file has taken the tab's place meanwhile.
+        wanted: (path) =>
+          layoutPanels(layoutRef.current).some(({ tabs }) =>
+            tabs.some(({ id }) => id === path),
+          ),
+      },
+    )
   }
 
   /** Goes `step` entries through the history, re-reading the note. */
@@ -246,9 +300,13 @@ export function useOpening({
     if (!client) return
     const target = trail.notes[trail.at + step]
     if (!target) return
+    const wanted = latest(false)
     if (!(await settleSaves())) return
     clearMessages()
-    const note = await showNote({ path: target.path, name: target.name })
+    const note = await showNote(
+      { path: target.path, name: target.name },
+      { wanted },
+    )
     if (!note) return
     setTrail((current) => {
       const notes = [...current.notes]

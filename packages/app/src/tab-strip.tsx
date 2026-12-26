@@ -96,7 +96,9 @@ export const activeTabElementId = (panelId: string) => `panel-tab-${panelId}`
  *
  * One tab is in the tab order. The arrow keys move among the rest without
  * showing them, Enter shows one, Delete closes it and Ctrl+Shift with an
- * arrow moves it. Right-clicking a tab, or Shift+F10, lists those actions.
+ * arrow moves it. Right-clicking a tab, Shift+F10, or a finger that holds one
+ * without dragging it, lists those actions. A temporary tab is in italics, and a
+ * double click keeps it.
  */
 export function TabStrip({
   panel,
@@ -221,6 +223,14 @@ export function TabStrip({
     closing.current = undefined
     focusCurrentPanel()
   }, [tabs])
+  // So does a temporary tab that gave its place to another file.
+  const focusedTab = useRef<string>(undefined)
+  useEffect(() => {
+    const id = focusedTab.current
+    if (id === undefined || tabs.some((tab) => tab.id === id)) return
+    focusedTab.current = undefined
+    if (document.activeElement === document.body) focusCurrentPanel()
+  }, [tabs])
   useEffect(
     () => () => {
       if (closing.current !== undefined) queueMicrotask(focusCurrentPanel)
@@ -242,6 +252,10 @@ export function TabStrip({
       closing.current = tab.id
     }
     dispatch({ type: "closeTab", tabId: tab.id })
+  }
+
+  function keep(tab: Tab) {
+    if (tab.temporary) dispatch({ type: "keepTab", tabId: tab.id })
   }
 
   function move(tabId: string, by: -1 | 1) {
@@ -349,6 +363,7 @@ export function TabStrip({
             onBlur={(event) => {
               if (!event.currentTarget.contains(event.relatedTarget)) {
                 setReached(undefined)
+                focusedTab.current = undefined
               }
             }}
             onScroll={lookPastEnds}
@@ -374,6 +389,7 @@ export function TabStrip({
                 !closable && (vertical || (edge === "right" && !selected))
               const extraDetail = tab.content.type === "tool" ? hint : undefined
               const secondary = detail ?? extraDetail
+              const described = tab.temporary || extraDetail !== undefined
               return (
                 <div
                   key={tab.id}
@@ -428,7 +444,7 @@ export function TabStrip({
                       }
                       aria-haspopup="menu"
                       aria-describedby={
-                        extraDetail && `${stripId}-detail-${index}`
+                        described ? `${stripId}-detail-${index}` : undefined
                       }
                       aria-keyshortcuts={
                         closable ? `${moveKeys} Delete` : moveKeys
@@ -439,10 +455,14 @@ export function TabStrip({
                           ? [title, hint].filter(Boolean).join("\n")
                           : undefined
                       }
-                      onFocus={() => setReached(tab.id)}
+                      onFocus={() => {
+                        setReached(tab.id)
+                        focusedTab.current = tab.id
+                      }}
                       onKeyDown={(event) => onKeyDown(event, tab)}
                       onPointerDown={(event) => onPressTab(event, tab.id)}
                       onClick={() => onActivate(panel.id, tab.id)}
+                      onDoubleClick={() => keep(tab)}
                       className={cn(
                         // The button reaches the window's edge, where a pointer
                         // stops by itself; what it draws is `before`, inset.
@@ -475,7 +495,12 @@ export function TabStrip({
                           vertical && !iconOnly && "text-downwards",
                         )}
                       >
-                        <span className="min-h-0 min-w-0 truncate">
+                        <span
+                          className={cn(
+                            "min-h-0 min-w-0 truncate",
+                            tab.temporary && "italic",
+                          )}
+                        >
                           {title}
                         </span>
                         {secondary && (
@@ -494,6 +519,11 @@ export function TabStrip({
                       </span>
                     </button>
                   </Tooltip>
+                  {tab.temporary && (
+                    <span hidden id={`${stripId}-detail-${index}`}>
+                      Temporary tab
+                    </span>
+                  )}
                   {lit && (
                     <span
                       aria-hidden
@@ -556,6 +586,11 @@ export function TabStrip({
       >
         {menuTab && (
           <>
+            {menuTab.temporary && (
+              <ContextMenuItem onClick={() => keep(menuTab)}>
+                Keep open
+              </ContextMenuItem>
+            )}
             <ContextMenuItem
               disabled={menuIndex === 0}
               shortcut={vertical ? "Ctrl+Shift+↑" : "Ctrl+Shift+←"}

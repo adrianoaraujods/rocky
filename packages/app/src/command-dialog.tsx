@@ -14,6 +14,7 @@ import {
 } from "react"
 
 import { type EntryMatch, matchEntry, type Range } from "./entry-match.ts"
+import { asksNewTab, opensOnClick } from "./new-tab-click.ts"
 
 /** One keyboard-reachable action or destination in a `CommandDialog`. */
 export type CommandDialogEntry = {
@@ -46,7 +47,8 @@ export type CommandListProps = {
   inputRef?: RefObject<HTMLInputElement | null>
   /** Shown between the filter and the results. */
   children?: ReactNode
-  onPick: (entry: CommandDialogEntry) => void
+  /** `newTab`: with Ctrl, Cmd on a Mac, or the middle button. */
+  onPick: (entry: CommandDialogEntry, newTab: boolean) => void
 }
 
 export type CommandDialogProps = Omit<
@@ -183,7 +185,7 @@ export function CommandList({
         move(Math.max(current - PAGE, 0))
         break
       case "Enter":
-        if (active) onPick(active)
+        if (active) onPick(active, asksNewTab(event))
         break
       default:
         return
@@ -251,9 +253,9 @@ export function CommandList({
                     if (event.movementX === 0 && event.movementY === 0) return
                     if (!entry.disabled) setChosen(entry.id)
                   }}
+                  {...opensOnClick((newTab) => onPick(entry, newTab))}
                   // Keep focus, and with it the keyboard, in the filter.
                   onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => onPick(entry)}
                   className={cn(
                     "flex w-full cursor-pointer items-center justify-between gap-3 rounded-sm px-2 py-1 text-left text-sm disabled:cursor-default disabled:opacity-50",
                     highlighted &&

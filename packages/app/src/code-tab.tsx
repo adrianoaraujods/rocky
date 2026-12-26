@@ -113,6 +113,8 @@ export type CodeTabProps = {
   revision?: number
   /** Receives what the app can ask of the open editor. */
   saveRef?: RefObject<OpenEditor | undefined>
+  /** Called with every edit. */
+  onEdit?: () => void
   /** Called with the path and text after a save landed. */
   onSaved?: (path: string, text: string) => void
   /** Receives the editor's view while it exists (`null` otherwise). */
@@ -156,6 +158,7 @@ export function CodeTab({
   write,
   revision = 0,
   saveRef,
+  onEdit,
   onSaved,
   viewRef,
   onText,
@@ -187,7 +190,7 @@ export function CodeTab({
     documentExtensionsRef.current = documentExtensions
   }, [read, onText, extra, documentExtensions])
 
-  const save = useAutosave({ path: file.path, write, onSaved })
+  const save = useAutosave({ path: file.path, write, onEdit, onSaved })
   const { edit, flush, opened: fileOpened, rebased, fileText: savedText } = save
   const editRef = useRef(edit)
   useEffect(() => {

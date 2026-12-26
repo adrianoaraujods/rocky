@@ -82,7 +82,9 @@ export function PhoneBar({
         disabled={count === 0}
         onClick={onOpenSwitcher}
       >
-        <span className="truncate">{title}</span>
+        <span className={cn("truncate", tab?.temporary && "italic")}>
+          {title}
+        </span>
         <ChevronDownIcon
           className="text-muted-foreground size-4 shrink-0"
           aria-hidden
@@ -157,10 +159,13 @@ export function TabSheet({
             isCurrent && "bg-muted font-medium",
           )}
           aria-current={isCurrent}
+          aria-description={tab.temporary && "Temporary tab"}
           onClick={() => onPick(panel.id, tab.id)}
         >
           <TabIcon tab={tab} className="text-muted-foreground size-4" />
-          <span className="truncate">{title}</span>
+          <span className={cn("truncate", tab.temporary && "italic")}>
+            {title}
+          </span>
           {isCurrent && (
             <CheckIcon className="ml-auto size-4 shrink-0" aria-hidden />
           )}

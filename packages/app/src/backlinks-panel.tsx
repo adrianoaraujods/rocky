@@ -8,6 +8,7 @@ import type { Client } from "@rocky/client"
 import { useEffect, useId, useState } from "react"
 
 import { noteNameOf } from "./layout.ts"
+import { opensOnClick } from "./new-tab-click.ts"
 import {
   FileLabel,
   folderOf,
@@ -29,7 +30,7 @@ export type BacklinksPanelProps = {
   /** Changes when the vault's content does, to read again. */
   revision?: number
   /** Opens the note at `path`, as following a link to it does. */
-  onOpen: (path: string) => void
+  onOpen: (path: string, newTab: boolean) => void
 }
 
 /** What was read, and for which note. */
@@ -126,7 +127,7 @@ function Notes({
   paths: string[]
   empty: string
   hint: string
-  onOpen: (path: string) => void
+  onOpen: (path: string, newTab: boolean) => void
 }) {
   const id = useId()
   const label = noteLabels(paths)
@@ -146,7 +147,10 @@ function Notes({
         <ul aria-labelledby={id}>
           {paths.map((entry) => (
             <li key={entry}>
-              <ToolRow title={entry} onClick={() => onOpen(entry)}>
+              <ToolRow
+                title={entry}
+                {...opensOnClick((newTab) => onOpen(entry, newTab))}
+              >
                 <FileLabel name={label(entry)} folder={folderOf(entry)} />
               </ToolRow>
             </li>

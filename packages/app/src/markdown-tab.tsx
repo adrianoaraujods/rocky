@@ -75,6 +75,8 @@ export type MarkdownTabProps = {
   onFollowLink: MarkdownPreviewHost["follow"]
   onOpenWebLink?: MarkdownPreviewHost["openWeb"]
   saveRef?: RefObject<OpenEditor | undefined>
+  /** Called with every edit. */
+  onEdit?: () => void
   onSaved?: (path: string, text: string) => void
   /** The link picker's keys (Ctrl+K), when the app has a picker. */
   linkPicker?: LinkPickerController
@@ -101,6 +103,7 @@ export function MarkdownTab({
   onFollowLink,
   onOpenWebLink,
   saveRef,
+  onEdit,
   onSaved,
   linkPicker,
   doubleBracket,
@@ -397,6 +400,7 @@ export function MarkdownTab({
         read={(path) => readVaultText(client, path, file.name)}
         write={(path, text) => client.writeFile(path, text)}
         saveRef={saveRef}
+        onEdit={onEdit}
         onSaved={onSaved}
         viewRef={view}
         onText={onText}

@@ -71,7 +71,8 @@ export type QuickOpenDialogProps = {
   /** `undefined` until there is anything to list. */
   list: QuickOpenList | undefined
   onOpenChange: (open: boolean) => void
-  onPick: (path: string) => void
+  /** `newTab` asks for a tab that stays. */
+  onPick: (path: string, newTab: boolean) => void
 }
 
 /** Quick open: notes filtered by note name, title, alias or vault path. */
@@ -96,7 +97,7 @@ export function QuickOpenDialog({
           : "Notes are found by name, title, alias or path."
       }
       onOpenChange={onOpenChange}
-      onPick={(entry) => onPick(entry.id)}
+      onPick={(entry, newTab) => onPick(entry.id, newTab)}
     />
   )
 }

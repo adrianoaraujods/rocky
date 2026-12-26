@@ -79,6 +79,8 @@ export type AutosaveOptions = {
   /** The file; another one gets nothing of what is pending for this one. */
   path: string
   write: (path: string, text: string) => Promise<void>
+  /** Called with every edit, before it is saved. */
+  onEdit?: () => void
   /** Called with the path and text once a save landed. */
   onSaved?: (path: string, text: string) => void
   /**
@@ -117,6 +119,7 @@ export type Autosave = SaveState &
 export function useAutosave({
   path,
   write,
+  onEdit,
   onSaved,
   onLeave,
 }: AutosaveOptions): Autosave {
@@ -136,10 +139,10 @@ export function useAutosave({
   const held = useRef<{ done: Promise<void>; end: () => void }>(undefined)
   const resumed = useRef<{ on: string | undefined; text: string }>(undefined)
   const moved = useRef<{ from: string; to: string }>(undefined)
-  const live = useRef({ write, onSaved, onLeave })
+  const live = useRef({ write, onEdit, onSaved, onLeave })
   useLayoutEffect(() => {
-    live.current = { write, onSaved, onLeave }
-  }, [write, onSaved, onLeave])
+    live.current = { write, onEdit, onSaved, onLeave }
+  }, [write, onEdit, onSaved, onLeave])
 
   const place = useCallback(
     () => (moved.current?.from === path ? moved.current.to : path),
@@ -209,6 +212,7 @@ export function useAutosave({
       pending.current = text
       setState({ status: "unsaved" })
       schedule()
+      live.current.onEdit?.()
     },
     [schedule],
   )

@@ -255,8 +255,8 @@ export class TypstWidget extends WidgetType {
     })
 
     // Rocky: clicking a chip follows its link in the app; the browser never
-    // sees the vault's URL. A click that also holds Ctrl or Cmd opens the
-    // target beside the current panel (#66).
+    // sees the vault's URL. A click that also holds Ctrl or Cmd, or of the
+    // middle button, opens the target in a new tab.
     container.addEventListener("click", (event) => {
       const chip = chipOf(event)
       if (!chip) {
@@ -283,6 +283,15 @@ export class TypstWidget extends WidgetType {
           linkPlaceOf(event, chip),
           event.ctrlKey || event.metaKey,
         )
+    })
+    container.addEventListener("auxclick", (event) => {
+      const chip = chipOf(event)
+      if (!chip) return
+      event.preventDefault()
+      if (event.button !== 1) return
+      view.state
+        .facet(rockyLinksFacet)
+        ?.follow(chipTarget(chip), linkPlaceOf(event, chip), true)
     })
 
     // Rocky: hovering a chip previews its target (#66). The host's optional

@@ -163,8 +163,8 @@ export function NoteEditor({
   const [linkHost] = useState<RockyLinks>(() => ({
     resolve: (target) =>
       linksRef.current?.resolve(target) ?? Promise.resolve("resolved"),
-    follow: (target, chip, beside) =>
-      linksRef.current?.follow(target, chip, beside),
+    follow: (target, chip, newTab) =>
+      linksRef.current?.follow(target, chip, newTab),
     openWeb: (url, system) => linksRef.current?.openWeb?.(url, system) ?? false,
     preview: (target) =>
       linksRef.current?.preview?.(target) ?? Promise.resolve(null),
