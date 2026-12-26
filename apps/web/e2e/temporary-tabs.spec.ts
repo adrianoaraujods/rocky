@@ -9,6 +9,7 @@ import {
   sidebar,
 } from "./browser-vault.ts"
 import { expect, test } from "./fixtures.ts"
+import { cellAt, xlsxWith } from "./spreadsheet.ts"
 import { boxOf, holdTab } from "./tab-drag.ts"
 
 // The first compile loads the engine's WASM and fonts in a worker.
@@ -46,6 +47,12 @@ const FILES = {
     files: {},
   }),
 }
+
+/** The clicks that ask for a new tab. */
+const NEW_TAB: Parameters<Locator["click"]>[0][] = [
+  { modifiers: ["Control"] },
+  { button: "middle" },
+]
 
 async function start(page: Page): Promise<void> {
   await page.goto("/")
@@ -154,13 +161,9 @@ test("Ctrl+click and middle-click open a kept tab in the same panel", async ({
   page,
 }) => {
   await start(page)
-  const asks: Parameters<Locator["click"]>[0][] = [
-    { modifiers: ["Control"] },
-    { button: "middle" },
-  ]
   /** Clicks `target` in each way, with Home alone open, and expects `name` kept. */
   async function expectNewTab(name: string, target: () => Promise<Locator>) {
-    for (const ask of asks) {
+    for (const ask of NEW_TAB) {
       // Quick open, once it is there, hides the tabs.
       await expectTabs(page, ["(Home)"])
       const from = await target()
@@ -199,7 +202,7 @@ test("Ctrl+click and middle-click open a kept tab in the same panel", async ({
   await page.getByRole("tab", { name: "Search" }).click()
   await page.getByRole("searchbox", { name: "Search notes" }).fill("quokkas")
   await page.getByRole("tab", { name: "Files" }).click()
-  for (const ask of asks) {
+  for (const ask of NEW_TAB) {
     await page.getByRole("tab", { name: "Search" }).click()
     await page
       .getByRole("list", { name: "Search results" })
@@ -212,12 +215,150 @@ test("Ctrl+click and middle-click open a kept tab in the same panel", async ({
 
   // A link in a Markdown note.
   await row(page, "Plan").click()
-  for (const ask of asks) {
+  for (const ask of NEW_TAB) {
     await expectTabs(page, ["(Plan.md)"])
     await page.getByRole("link", { name: "Home", exact: true }).click(ask)
     await expectTabs(page, ["(Plan.md)", "Home"])
     await page.getByRole("button", { name: "Close Home" }).click()
   }
+})
+
+for (const [name, content] of [
+  ["Links.csv", "[[Ideas]],one\n"],
+  [
+    "Links.xlsx",
+    xlsxWith(
+      '<sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>To the ideas</t></is></c></row></sheetData><hyperlinks><hyperlink ref="A1" r:id="rId1"/></hyperlinks>',
+      false,
+      "",
+      ["Ideas.typ"],
+    ),
+  ],
+] as const)
+  test(`a link in a cell of ${name} opens as one in a note does`, async ({
+    page,
+  }) => {
+    await page.goto("/")
+    await seedBrowserVault(page, {
+      ...FILES,
+      [name]: typeof content === "string" ? content : [...content],
+    })
+    await openBrowserVault(page)
+    await row(page, name).click()
+    const canvas = page.frameLocator("iframe").locator("canvas").first()
+    /** Clicks the text of the first cell. */
+    const click = async (ask?: Parameters<Locator["click"]>[0]) => {
+      await expect(canvas).toBeVisible({ timeout: 30_000 })
+      const at = await cellAt(page, 0, 0)
+      const control = ask?.modifiers !== undefined
+      if (control) await page.keyboard.down("Control")
+      await page.mouse.click(at.x - 36, at.y + 3, { button: ask?.button })
+      if (control) await page.keyboard.up("Control")
+    }
+    for (const ask of NEW_TAB) {
+      await expect(canvas).toBeVisible({ timeout: 30_000 })
+      // Longer than the sheet takes to mark its links, which is no edit.
+      await page.waitForTimeout(3000)
+      await expectTabs(page, [`(${name})`])
+      await click(ask)
+      await expectTabs(page, [`(${name})`, "Ideas"])
+      await page.getByRole("button", { name: "Close Ideas" }).click()
+    }
+    await expect(canvas).toBeVisible({ timeout: 30_000 })
+    await page.waitForTimeout(3000)
+    await click()
+    await expectTabs(page, ["(Ideas)"])
+  })
+
+/** `FILES` with links in the drawing: in its properties and on a box. */
+async function startWithLinks(page: Page) {
+  const drawing = JSON.parse(FILES["Sketch.excalidraw"])
+  drawing.elements[0] = {
+    type: "rectangle",
+    id: "box",
+    x: 0,
+    y: 0,
+    width: 200,
+    height: 100,
+    backgroundColor: "#ffc9c9",
+    link: "[[Ideas]]",
+  }
+  drawing.properties = { up: "[[Ideas]]", status: "draft" }
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    ...FILES,
+    "Sketch.excalidraw": JSON.stringify(drawing),
+  })
+  await openBrowserVault(page)
+}
+
+test("a link in a drawing's properties opens as one in a note does, and an edit there keeps the tab", async ({
+  page,
+}) => {
+  await startWithLinks(page)
+  const canvas = page.frameLocator("iframe").locator("canvas.interactive")
+  const panel = page.getByRole("dialog", { name: "Drawing properties" })
+  const openProperties = async () => {
+    await expect(canvas).toBeVisible({ timeout: 30_000 })
+    const frame = page.frameLocator("iframe")
+    await frame.getByTestId("main-menu-trigger").click()
+    await frame.getByRole("button", { name: "Properties" }).click()
+    await expect(panel.getByRole("link", { name: "Ideas" })).toHaveAttribute(
+      "data-link-state",
+      "resolved",
+    )
+  }
+  await row(page, "Sketch").click()
+  for (const ask of NEW_TAB) {
+    await openProperties()
+    await panel.getByRole("link", { name: "Ideas" }).click(ask)
+    await expectTabs(page, ["(Sketch.excalidraw)", "Ideas"])
+    await page.getByRole("button", { name: "Close Ideas" }).click()
+    await expectTabs(page, ["(Sketch.excalidraw)"])
+  }
+  await openProperties()
+  await panel.getByRole("link", { name: "Ideas" }).click()
+  await expectTabs(page, ["(Ideas)"])
+
+  // One picked in the note picker is an edit as any other.
+  await row(page, "Sketch").click()
+  await openProperties()
+  await expectTabs(page, ["(Sketch.excalidraw)"])
+  const status = panel.getByRole("textbox", { name: "status", exact: true })
+  await status.focus()
+  await page.keyboard.press("End")
+  await page.keyboard.type(" [[")
+  const picker = page.getByRole("dialog", { name: "Link to a file" })
+  await picker.getByLabel("Filter files").fill("main")
+  await picker.getByRole("button", { name: /^main/ }).click()
+  await expectTabs(page, ["Sketch.excalidraw"])
+  await expect(status).toBeFocused()
+  await page.keyboard.press("Tab")
+  await panel.getByRole("link", { name: "main.rs" }).click()
+  await expectTabs(page, ["Sketch.excalidraw", "(main.rs)"])
+  const saved = await readBrowserVault(page, "Sketch.excalidraw")
+  expect(JSON.parse(saved ?? "null").properties).toEqual({
+    up: "[[Ideas]]",
+    status: "draft [[main.rs]]",
+  })
+})
+
+test("a middle click on the link Excalidraw shows over an element opens a kept tab", async ({
+  page,
+}) => {
+  await startWithLinks(page)
+  await row(page, "Sketch").click()
+  const frame = page.frameLocator("iframe")
+  const canvas = frame.locator("canvas.interactive")
+  await expect(canvas).toBeVisible({ timeout: 30_000 })
+  // The drawing is fitted to the page once it is there.
+  await page.waitForTimeout(500)
+  // The box is in the middle; selected, it shows its link.
+  await canvas.click()
+  const link = frame.locator("a.excalidraw-hyperlinkContainer-link")
+  await expect(link).toHaveText("[[Ideas]]")
+  await link.click({ button: "middle" })
+  await expectTabs(page, ["(Sketch.excalidraw)", "Ideas"])
 })
 
 test("tabs come back as they were, and a move to another panel keeps one", async ({

@@ -443,11 +443,13 @@ test("links of a workbook made elsewhere are followed as those in notes", async 
   await page.keyboard.press("Enter")
   await expect.poll(() => sheetXml(page, "Plan.xlsx")).toMatch(/<c r="C9"/)
 
-  // Beside the workbook, which is still open.
+  // In a new tab of the same panel, with the workbook still open.
   await frame(page).getByRole("button", { name: "Dismiss" }).click()
   await isDrawn(page)
   await pressText(page, 0, 0, ["Control"])
   await expect(tab(page, "Big ideas")).toBeVisible()
+  await expect(page.getByRole("region", { name: /^Panel \d+$/ })).toHaveCount(1)
+  await tab(page, "Plan.xlsx").click()
   await isDrawn(page)
   await pressText(page, 2, 0, ["Control"])
   await expect(tab(page, "list.txt")).toBeVisible()

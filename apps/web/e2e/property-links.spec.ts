@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test"
+import type { Locator, Page } from "@playwright/test"
 
 import {
   openBrowserVault,
@@ -89,9 +89,17 @@ for (const { kind, file, start, end } of KINDS) {
     ).toBeVisible()
 
     const ideas = page.getByRole("article", { name: "Ideas", exact: true })
-    await link(page, "Ideas").click({ modifiers: ["Control"] })
-    await expect(ideas).toBeVisible({ timeout: 60_000 })
-    // Home is still there: Ctrl+click opened it elsewhere.
+    for (const ask of [
+      { modifiers: ["Control"] },
+      { button: "middle" },
+    ] satisfies Parameters<Locator["click"]>[0][]) {
+      await link(page, "Ideas").click(ask)
+      await expect(ideas).toBeVisible({ timeout: 60_000 })
+      // Home is still there, in the same panel: it opened in a new tab.
+      await expect(page.getByRole("region", { name: /^Panel / })).toHaveCount(1)
+      await page.getByRole("button", { name: "Close Ideas" }).click()
+      await expect(panel).toBeVisible()
+    }
     await link(page, "/Work").click()
     await expect(
       page.getByRole("article", { name: "Work", exact: true }),
