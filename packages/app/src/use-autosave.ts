@@ -113,12 +113,11 @@ export type Autosave = SaveState &
     /** The file's text as last read or saved. */
     fileText: () => string | undefined
     /**
-     * An edit made beside the text, such as in the properties panel, which
-     * `edit` gets once `work` is done. Until then the file is not saved, and
-     * neither is it when `work` fails. A later one takes its place.
+     * An edit made beside the text, such as in the properties panel, which `edit` gets once `work` is done. Until then the file is not
+     * saved, and neither is it when `work` fails. A later one includes it.
      */
     upcoming: (work: Promise<void>) => void
-    /** Why the last such edit could not be made; it is still in the tab. */
+    /** Why such an edit could not be made, until a later one is. */
     refused: string | undefined
     /** Gives up the edit that was refused. */
     dropRefused: () => void
@@ -241,18 +240,17 @@ export function useAutosave({
   const upcoming = useCallback(
     (work: Promise<void>) => {
       const end = (reason?: string) => {
-        if (coming.current !== own) return
+        if (coming.current !== done) return
         coming.current = undefined
         refuse(reason)
         settle(true)
       }
-      const own: Promise<void> = work.then(
+      const done: Promise<void> = work.then(
         () => end(),
         (cause: unknown) =>
           end(cause instanceof Error ? cause.message : String(cause)),
       )
-      coming.current = own
-      refuse(undefined)
+      coming.current = done
       live.current.onEdit?.()
     },
     [refuse, settle],

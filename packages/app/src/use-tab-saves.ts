@@ -142,7 +142,13 @@ export function useTabSaves({
   async function flushFor(path: string) {
     while (moving.current) await moving.current.done
     const { editors, frames } = affectedBy(path)
-    for (const editor of editors) await editor.flush()
+    for (const editor of editors) {
+      await editor.flush()
+      // Only its panel has that edit, and the tab gets a new one.
+      const refused = editor.outsideText() && editor.saveError()
+      if (refused && mapRenamedPath(editor.path(), path, path) !== null)
+        throw new Error(notSaved(editor.name, refused))
+    }
     const tools = layoutPanels(layoutRef.current).flatMap((panel) =>
       panel.tabs.flatMap(({ id, content }) =>
         content.type === "tool" ? [id] : [],

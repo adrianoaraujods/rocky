@@ -2640,6 +2640,56 @@ describe("a temporary tab", () => {
     await waitFor(() => expect(mainTabs()).toEqual(["(Plan.md)"]))
   })
 
+  it("is reached by Back past a file whose plugin was turned off", async () => {
+    const vault = memoryVault({ ...FILES })
+    const user = await start(vault)
+    for (const name of ["Home", "Plan", "Work"]) {
+      await readFile(user, name)
+      await waitFor(() => expect(mainTabs()).toHaveLength(1))
+    }
+    await turnOff(user, /Markdown/)
+    await command(user, /^Back/)
+    await waitFor(() => expect(mainTabs()).toEqual(["(Home)"]))
+    await command(user, /^Forward/)
+    await waitFor(() => expect(mainTabs()).toEqual(["(Work)"]))
+  })
+
+  it("goes back one file for two quick asks while the file is read", async () => {
+    const vault = memoryVault({ ...FILES })
+    const user = await start(vault)
+    for (const name of ["Home", "Ideas", "Work"]) {
+      await readFile(user, name)
+      await waitFor(() => expect(mainTabs()).toEqual([`(${name})`]))
+    }
+    const releases: (() => void)[] = []
+    vault.before.readNote = () =>
+      new Promise<void>((resolve) => releases.push(resolve))
+    await user.click(main().getByRole("button", { name: "Back" }))
+    await user.click(main().getByRole("button", { name: "Back" }))
+    vault.before.readNote = undefined
+    await waitFor(() => {
+      for (const release of releases) release()
+      expect(mainTabs()).toEqual(["(Ideas)"])
+    })
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+    await command(user, /^Back/)
+    await waitFor(() => expect(mainTabs()).toEqual(["(Home)"]))
+  })
+
+  it("opens although a tool was picked while it is read", async () => {
+    const vault = memoryVault({ ...FILES })
+    const user = await start(vault)
+    let release: (() => void) | undefined
+    vault.before.readNote = () =>
+      new Promise<void>((resolve) => {
+        release = resolve
+      })
+    await readFile(user, "Ideas")
+    await user.click(screen.getByRole("tab", { name: "Backlinks" }))
+    await act(async () => release?.())
+    await waitFor(() => expect(mainTabs()).toEqual(["(Ideas)"]))
+  })
+
   it("stays beside its note's source", async () => {
     const user = await start(memoryVault({ ...FILES }))
     await readFile(user, "Home")
@@ -2758,6 +2808,44 @@ describe("a property edited in the panel", () => {
       await waitFor(() => expect(mainTabs()).toEqual([title, "(list.txt)"]))
     },
   )
+
+  it.each(["Plan.typ", "Plan.md"])(
+    "in %s that was refused is saved with the next one",
+    async (path) => {
+      const { vault, user, answer } = await startEditing(path)
+      await answer(new Error("not a value"))
+      await screen.findByText(/could not be saved: not a value\. Try/)
+      expect((await statusField()).value).toBe("draft2")
+      const view = await editorWith("text")
+      act(() => typeAtEnd(view, "typed"))
+      await waitFor(() => expect(vault.files[path]).toContain("typed"))
+
+      vault.before.writeProperties = undefined
+      await user.type(
+        main().getByRole("textbox", { name: "New property name" }),
+        "owner",
+      )
+      await user.type(
+        main().getByRole("textbox", { name: "New property value" }),
+        "me{Enter}",
+      )
+      await waitFor(() =>
+        expect(vault.files[path]).toContain("status: draft2\nowner: me\n"),
+      )
+      expect(main().queryByRole("alert")).toBeNull()
+      expect((await statusField()).value).toBe("draft2")
+    },
+  )
+
+  it("that was refused is not lost to a rename", async () => {
+    const { vault, user, answer } = await startEditing("Plan.md")
+    await answer(new Error("not a value"))
+    await screen.findByText(/could not be saved: not a value\. Try/)
+    await rename(user, "Plan", "Thoughts")
+    await screen.findByText(/Plan\.md could not be saved: not a value/)
+    expect(vault.files["Plan.md"]).toBeDefined()
+    expect((await statusField()).value).toBe("draft2")
+  })
 
   it("is saved although its tab moves to another panel before it is in the text", async () => {
     const { vault, user, answer } = await startEditing("Plan.typ")

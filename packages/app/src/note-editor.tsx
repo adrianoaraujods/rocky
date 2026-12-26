@@ -35,6 +35,7 @@ import { frameTheme } from "./frame-theme.ts"
 import type { OpenedPluginFile } from "./layout.ts"
 import { NoteScroller } from "./note-scroller.tsx"
 import { PropertiesPanel } from "./properties-panel.tsx"
+import { KeptProperties, withProperties } from "./refused-properties.ts"
 import {
   holdScrollAnchor,
   readScrollAnchor,
@@ -493,6 +494,7 @@ function useProperties(
   const [read, setRead] = useState<NoteProperties>()
   const [writeError, setWriteError] = useState<string>()
   const [discarded, setDiscarded] = useState(0)
+  const [kept] = useState(() => new KeptProperties())
   const latest = useRef(0)
   const latestWrite = useRef(0)
   // The error each editor shows, so an unchanged one is not sent again.
@@ -506,7 +508,7 @@ function useProperties(
         .readProperties(text)
         .then((result) => {
           if (request !== latest.current) return
-          setRead(result)
+          setRead(kept.shown(result))
           const error = result.error
           const editor = view.current
           const key = error ? JSON.stringify(error) : undefined
@@ -532,7 +534,7 @@ function useProperties(
           if (request === latest.current) setWriteError(String(cause))
         })
     },
-    [client, view],
+    [client, view, kept],
   )
 
   const write = useCallback(
@@ -544,15 +546,7 @@ function useProperties(
       // Invalidate reads of the old header and apply this edit to the panel
       // now: the next click must build on it even over a slower transport.
       latest.current++
-      setRead((current) => {
-        if (!current) return current
-        const title = properties.find((property) => property.key === "title")
-        return {
-          ...current,
-          properties,
-          title: typeof title?.value === "string" ? title.value : null,
-        }
-      })
+      setRead((current) => current && withProperties(current, properties))
       return client
         .writeProperties(before, properties)
         .then((after) => {
@@ -560,6 +554,7 @@ function useProperties(
           // responses are stale, even when they arrive in call order.
           if (request !== latestWrite.current) return
           setWriteError(undefined)
+          kept.drop()
           if (view.current !== editor) return
           const current = editor.state.doc.toString()
           // An edit typed meanwhile wins; the panel follows it.
@@ -572,17 +567,21 @@ function useProperties(
         .catch((cause: unknown) => {
           if (request !== latestWrite.current) return
           setWriteError(cause instanceof Error ? cause.message : String(cause))
-          refresh(before)
+          kept.keep(properties)
+          setRead((current) => current && withProperties(current, properties))
           throw cause
         })
     },
-    [client, view, refresh],
+    [client, view, refresh, kept],
   )
 
   const discard = useCallback(() => {
+    kept.drop()
+    const editor = view.current
+    if (editor) refresh(editor.state.doc.toString())
     setWriteError(undefined)
     setDiscarded((count) => count + 1)
-  }, [])
+  }, [view, refresh, kept])
 
   return { read, writeError, refresh, write, discard, discarded }
 }

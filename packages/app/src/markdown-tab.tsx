@@ -38,6 +38,7 @@ import {
 import { insertTable, type TableMenuRequest } from "./markdown-table.ts"
 import { TableMenu } from "./markdown-table-menu.tsx"
 import { PropertiesPanel } from "./properties-panel.tsx"
+import { KeptProperties, withProperties } from "./refused-properties.ts"
 import { holdScrollAnchor, readScrollAnchor } from "./scroll-anchor.ts"
 import { ToolbarButton } from "./tab-toolbar.tsx"
 import { smallestChange } from "./text-change.ts"
@@ -249,6 +250,7 @@ export function MarkdownTab({
   const upcoming = useRef<Autosave["upcoming"]>(undefined)
   // Goes up as an edit is given up: a new panel has nothing typed in it.
   const [discarded, setDiscarded] = useState(0)
+  const [kept] = useState(() => new KeptProperties())
   const latestRead = useRef(0)
   const latestWrite = useRef(0)
 
@@ -259,7 +261,7 @@ export function MarkdownTab({
         (result) => {
           if (request !== latestRead.current) return
           const inPanel = panelShows(result)
-          setRead(result)
+          setRead(kept.shown(result))
           setReadable(inPanel)
           if (view.current) setFrontmatterInPanel(view.current, inPanel)
         },
@@ -270,7 +272,7 @@ export function MarkdownTab({
         },
       )
     },
-    [client],
+    [client, kept],
   )
 
   const write = useCallback(
@@ -281,19 +283,12 @@ export function MarkdownTab({
       const request = ++latestWrite.current
       // Show the edit at once; the next click builds on it.
       latestRead.current++
-      setRead((current) => {
-        if (!current) return current
-        const title = properties.find((property) => property.key === "title")
-        return {
-          ...current,
-          properties,
-          title: typeof title?.value === "string" ? title.value : null,
-        }
-      })
+      setRead((current) => current && withProperties(current, properties))
       return client.writeProperties(before, properties, true).then(
         (after) => {
           if (request !== latestWrite.current) return
           setWriteError(undefined)
+          kept.drop()
           if (view.current !== editor) return
           const current = editor.state.doc.toString()
           // An edit typed meanwhile wins; the panel follows it.
@@ -306,12 +301,13 @@ export function MarkdownTab({
         (cause: unknown) => {
           if (request !== latestWrite.current) return
           setWriteError(cause instanceof Error ? cause.message : String(cause))
-          refresh(before)
+          kept.keep(properties)
+          setRead((current) => current && withProperties(current, properties))
           throw cause
         },
       )
     },
-    [client, refresh],
+    [client, refresh, kept],
   )
 
   const onViewRef = useRef(onView)
@@ -382,12 +378,14 @@ export function MarkdownTab({
               read={read}
               readOnly={false}
               writeError={writeError}
-              onChange={(properties) => upcoming.current?.(write(properties))}
+              onChange={(next) => upcoming.current?.(write(next))}
             />
           )
         }
         upcomingRef={upcoming}
         onDropRefused={() => {
+          kept.drop()
+          if (view.current) refresh(view.current.state.doc.toString())
           setWriteError(undefined)
           setDiscarded((count) => count + 1)
         }}

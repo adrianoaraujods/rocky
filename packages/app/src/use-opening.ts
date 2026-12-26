@@ -16,7 +16,8 @@ import {
   SAMPLE_TAB_ID,
 } from "./layout.ts"
 import type { RegisteredDocumentType } from "./plugins.ts"
-import { type Trail, withVisit } from "./trail.ts"
+import { messageOf } from "./tab-state.tsx"
+import { type Trail, withReturn, withVisit } from "./trail.ts"
 import type { TabSaves } from "./use-tab-saves.ts"
 import { type Opening, tabIdAfter, type VaultMove } from "./vault-moves.ts"
 import type { NoteToOpen, OpenedNote } from "./vault-sidebar.tsx"
@@ -320,13 +321,16 @@ export function useOpening({
 
   /** Shows `tabId` in the panel, re-reading its note so its text is current. */
   async function activateTab(panelId: string, clicked: string) {
-    // A file still on its way from before does not take this tab's place.
-    turn().shown()
+    // A file still on its way from before takes no place in the main zone once
+    // this tab shows there. It opens in none of the sidebars.
+    const own = layoutRef.current.main.panels.some(({ id }) => id === panelId)
+      ? turn()
+      : undefined
     const move = moving.current
     if (move) await move.done
     const tabId = move ? tabIdAfter(move, clicked) : clicked
     if (tabId === SAMPLE_TAB_ID) {
-      layoutDispatch({ type: "activateTab", panelId, tabId })
+      layoutDispatch({ type: "activateTab", panelId, tabId }, own?.shown)
       return
     }
     if (!client) return
@@ -335,15 +339,18 @@ export function useOpening({
       ?.tabs.find((candidate) => candidate.id === tabId)
     // Only a note tab is read again; the rest hold no vault text.
     if (tab && tab.content.type !== "note") {
-      layoutDispatch({ type: "activateTab", panelId, tabId })
+      layoutDispatch({ type: "activateTab", panelId, tabId }, own?.shown)
       return
     }
     if (!(await settleSaves())) return
     await showNote(
       { path: tabId, name: noteNameOf(tabId) },
       {
-        // Not when another file has taken the tab's place meanwhile.
+        shown: own?.shown,
+        // Not when another file has taken the tab's place meanwhile, or shows
+        // since it was asked for.
         wanted: (path) =>
+          (own?.wanted() ?? true) &&
           layoutPanels(layoutRef.current).some(({ tabs }) =>
             tabs.some(({ id }) => id === path),
           ),
@@ -351,37 +358,42 @@ export function useOpening({
     )
   }
 
-  /** Goes `step` entries through the history, re-reading the file. */
-  async function go(step: number) {
+  /**
+   * Goes to the next file of the history that can be opened, back or forward by
+   * `step`, re-reading it. One whose plugin was turned off since is passed over.
+   */
+  async function go(step: -1 | 1) {
     if (!client) return
-    const target = trail.paths[trail.at + step]
-    if (!target) return
+    let at = trail.at + step
+    while (at in trail.paths && !opens(trail.paths[at])) at += step
+    const target = trail.paths[at]
+    if (target === undefined) {
+      const next = trail.paths[trail.at + step]
+      if (next) setNotice(`${next} is not a note; it cannot be opened here`)
+      return
+    }
     const own = turn()
-    if (!(await settleSaves())) return
-    clearMessages()
-    const shown = await showVisited(target, own)
-    if (!shown) return
-    setTrail((current) => {
-      const paths = [...current.paths]
-      paths[current.at + step] = shown.path
-      return { paths, at: current.at + step }
-    })
+    try {
+      if (!(await settleSaves())) return
+      clearMessages()
+      const shown = await showVisited(target, own)
+      if (shown)
+        setTrail((current) => withReturn(current, at, target, shown.path))
+    } catch (cause) {
+      setNotice(`${target} could not be opened: ${messageOf(cause)}`)
+    }
   }
 
-  async function showVisited(
+  const opens = (path: string) => path.endsWith(".typ") || !!typeOf(path)
+
+  function showVisited(
     path: string,
     own: Turn,
   ): Promise<{ path: string } | undefined> {
     const type = typeOf(path)
-    if (type) {
-      const as = { pluginId: type.pluginId, documentType: type.id }
-      return showPluginFile({ path, name: fileName(path) }, as, own)
-    }
-    if (path.endsWith(".typ"))
-      return showNote({ path, name: noteNameOf(path) }, own)
-    // Its plugin was turned off since.
-    setNotice(`${path} is not a note; it cannot be opened here`)
-    return undefined
+    if (!type) return showNote({ path, name: noteNameOf(path) }, own)
+    const as = { pluginId: type.pluginId, documentType: type.id }
+    return showPluginFile({ path, name: fileName(path) }, as, own)
   }
 
   return { activateTab, go, open, openPluginFile, openSource, turn }
