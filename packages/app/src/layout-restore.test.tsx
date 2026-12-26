@@ -430,7 +430,10 @@ describe("restoring the layout per vault", () => {
     await splitPanel(user)
     await user.click(screen.getByRole("button", { name: "Plan" }))
 
-    await vi.waitFor(() => expect(vault.layoutWrites.length).toBeGreaterThan(0))
+    // The panel may be saved before the note is open in it.
+    await vi.waitFor(() => expect(vault.layout).toContain("Plan.typ"), {
+      timeout: 3000,
+    })
     const saved = JSON.parse(vault.layout ?? "{}")
     expect(
       saved.main.panels.map((panel: { tabs: { path: string }[] }) =>
