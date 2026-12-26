@@ -110,13 +110,11 @@ describe("the items of a list", () => {
 
 /** A write under way, to end as the test says. */
 function deferred() {
-  let resolve = () => {}
-  let reject = (_cause: Error) => {}
+  let end: ((cause?: Error) => void) | undefined
   const promise = new Promise<void>((done, fail) => {
-    resolve = done
-    reject = fail
+    end = (cause) => (cause ? fail(cause) : done())
   })
-  return { promise, resolve, reject }
+  return { promise, end: (cause?: Error) => end?.(cause) }
 }
 
 describe("a link followed while an edit is written", () => {
@@ -141,13 +139,13 @@ describe("a link followed while an edit is written", () => {
     result.current.track(written.promise)
     click()
     expect(opened).toEqual([])
-    written.resolve()
+    written.end()
     await waitFor(() => expect(opened).toEqual(["Ideas", "https://x.example"]))
 
     const refused = deferred()
     result.current.track(refused.promise)
     click()
-    refused.reject(new Error("disk full"))
+    refused.end(new Error("disk full"))
     await new Promise((done) => setTimeout(done))
     expect(opened).toHaveLength(2)
   })
