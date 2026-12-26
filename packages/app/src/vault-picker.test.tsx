@@ -528,7 +528,8 @@ describe("Starting Rocky", () => {
     expect(screen.queryByRole("button", leave)).toBeNull()
 
     await act(() => vi.advanceTimersByTimeAsync(6000))
-    await user.click(screen.getByRole("button", leave))
+    // The toast draws a change a tick after it is told of it.
+    await user.click(await screen.findByRole("button", leave))
 
     await waitFor(() =>
       expect(toasts().queryByText("Opening Notes…")).toBeNull(),
