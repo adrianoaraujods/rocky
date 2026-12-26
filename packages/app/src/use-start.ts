@@ -6,7 +6,8 @@ const SLOW_MS = 5000
 
 export type Start = {
   /**
-   * Until the vault opened last is open again, or there turns out to be none. Nothing shows, so that the picker doesn't flash.
+   * Until the vault opened last is open again, or there turns out to be none.
+   * Nothing shows, so that the picker doesn't flash.
    */
   starting: boolean
   /**

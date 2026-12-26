@@ -180,8 +180,25 @@ export async function reachVaultPicker(page: Page): Promise<void> {
   if (!serverVault) return
   await signInToServer(page)
   await dismissProfileDialog(page)
+  const phone = onPhone(page)
+  if (phone) await openDrawer(page)
   await switchVault(page)
   await vaultReady(page)
+  // As the web starts: with the drawer closed.
+  const drawer = page.getByRole("dialog", { name: "Left sidebar" })
+  if (phone && (await drawer.isVisible())) {
+    await page.keyboard.press("Escape")
+    await expect(drawer).toHaveCount(0)
+  }
+}
+
+/** Whether the sidebars are drawers, where the tree and the ribbon are. */
+function onPhone(page: Page): boolean {
+  return (page.viewportSize()?.width ?? 0) <= 640
+}
+
+async function openDrawer(page: Page): Promise<void> {
+  await page.getByRole("button", { name: "Open sidebar", exact: true }).click()
 }
 
 /** Leaves the open vault, for the vault picker. */
@@ -193,7 +210,6 @@ export async function switchVault(page: Page): Promise<void> {
 }
 
 /** Opens the vault from wherever the app starts. */
-
 export async function openBrowserVault(page: Page): Promise<void> {
   if (serverVault) {
     const needsProfile = !existsSync(join(serverVault, ".rocky/settings.json"))
@@ -220,10 +236,7 @@ export async function openBrowserVault(page: Page): Promise<void> {
   }
   await dismissProfileDialog(page)
   // On a phone the web's journeys opened the drawer, for the picker in it.
-  if (serverVault && (page.viewportSize()?.width ?? 0) < 768)
-    await page
-      .getByRole("button", { name: "Open sidebar", exact: true })
-      .click()
+  if (serverVault && onPhone(page)) await openDrawer(page)
   await expect(sidebar(page)).toBeVisible()
 }
 
@@ -248,7 +261,12 @@ export async function dismissProfileDialog(page: Page): Promise<void> {
   // The dialog, if there is one, comes as the vault is ready.
   await vaultReady(page)
   const dialog = page.getByRole("dialog", { name: "Choose a profile" })
-  await expect(dialog.or(sidebar(page)).first()).toBeVisible()
+  const tree = onPhone(page)
+    ? page.getByRole("button", { name: "Open sidebar", exact: true })
+    : sidebar(page)
+  await expect(
+    dialog.or(tree).or(sidebar(page)).filter({ visible: true }).first(),
+  ).toBeVisible()
   if (await dialog.isVisible()) {
     await dialog.getByRole("button", { name: "Close Choose a profile" }).click()
     await expect(dialog).toHaveCount(0)
