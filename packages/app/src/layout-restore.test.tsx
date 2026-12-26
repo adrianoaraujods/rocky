@@ -12,7 +12,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { App } from "./index.ts"
 import { initialLayout, layout, type LayoutState } from "./layout.ts"
-import { splitPanel, TOOLS } from "./test-tools.ts"
+import { openInNewTab, splitPanel, TOOLS } from "./test-tools.ts"
 import { serializeLayout } from "./layout-persist.ts"
 import type { OpenedNote } from "./vault-sidebar.tsx"
 
@@ -179,15 +179,23 @@ function note(path: string): OpenedNote {
 /** The layout a user left Ideas and Plan in, with Work split off beside them. */
 function leftBehind(): LayoutState {
   let state = initialLayout(TOOLS)
-  state = layout(state, { type: "openNote", note: note("Ideas.typ") })
-  state = layout(state, { type: "openNote", note: note("Plan.typ") })
+  state = layout(state, {
+    type: "openNote",
+    note: note("Ideas.typ"),
+    keep: true,
+  })
+  state = layout(state, {
+    type: "openNote",
+    note: note("Plan.typ"),
+    keep: true,
+  })
   state = layout(state, {
     type: "activateTab",
     panelId: state.main.panels[0].id,
     tabId: "Ideas.typ",
   })
   state = layout(state, { type: "splitPanel" })
-  return layout(state, { type: "openNote", note: note("Work.typ") })
+  return layout(state, { type: "openNote", note: note("Work.typ"), keep: true })
 }
 
 /** Opens the vault the picker offers, so the sidebar shows its tree. */
@@ -362,7 +370,7 @@ describe("restoring the layout per vault", () => {
           })
     render(<App client={client} engine={fakeEngine()} pickVault={picks()} />)
     await openVault(user)
-    await user.click(screen.getByRole("button", { name: "Ideas" }))
+    await openInNewTab(user, screen.getByRole("button", { name: "Ideas" }))
     await user.click(screen.getByRole("button", { name: "Switch vault" }))
     await vi.waitFor(() => expect(finishWrite).toBeDefined())
     expect(screen.queryByRole("button", { name: "Open folder…" })).toBeNull()
@@ -397,7 +405,11 @@ describe("restoring the layout per vault", () => {
   it("drops tabs whose file no longer exists, without an error", async () => {
     const user = userEvent.setup()
     let state = leftBehind()
-    state = layout(state, { type: "openNote", note: note("Gone.typ") })
+    state = layout(state, {
+      type: "openNote",
+      note: note("Gone.typ"),
+      keep: true,
+    })
     const [client] = fakeClient(serializeLayout(state))
     render(<App client={client} engine={fakeEngine()} pickVault={picks()} />)
     await openVault(user)
@@ -426,9 +438,9 @@ describe("restoring the layout per vault", () => {
     render(<App client={client} engine={fakeEngine()} pickVault={picks()} />)
     await openVault(user)
 
-    await user.click(screen.getByRole("button", { name: "Ideas" }))
+    await openInNewTab(user, screen.getByRole("button", { name: "Ideas" }))
     await splitPanel(user)
-    await user.click(screen.getByRole("button", { name: "Plan" }))
+    await openInNewTab(user, screen.getByRole("button", { name: "Plan" }))
 
     // The panel may be saved before the note is open in it.
     await vi.waitFor(() => expect(vault.layout).toContain("Plan.typ"), {
@@ -449,7 +461,7 @@ describe("restoring the layout per vault", () => {
     render(<App client={client} engine={fakeEngine()} pickVault={picks()} />)
     await openVault(user)
 
-    await user.click(screen.getByRole("button", { name: "Ideas" }))
+    await openInNewTab(user, screen.getByRole("button", { name: "Ideas" }))
     await user.click(screen.getByRole("button", { name: "Switch vault" }))
     await screen.findByRole("button", { name: "Open folder…" })
 

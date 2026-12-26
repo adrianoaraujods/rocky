@@ -27,7 +27,7 @@ import { FRAME_FLUSH_TIMEOUT_MS } from "./plugin-frame.tsx"
 import { BUILT_IN_PLUGINS, validatePluginManifest } from "./plugins.ts"
 import { dragTab, layOutWindow } from "./test-drag.ts"
 import { framePort } from "./test-frame.ts"
-import { splitPanel } from "./test-tools.ts"
+import { openInNewTab, splitPanel } from "./test-tools.ts"
 
 // What an open tab may do to the files of a vault that changes under it:
 // links updated by a rename, a folder that moves, a file written by another
@@ -429,7 +429,7 @@ async function start(
 const tree = () => within(screen.getByRole("navigation", { name: "Vault" }))
 
 async function openFromTree(user: User, name: string) {
-  await user.click(await tree().findByRole("button", { name }))
+  await openInNewTab(user, await tree().findByRole("button", { name }))
 }
 
 async function command(user: User, name: RegExp) {
@@ -2457,4 +2457,171 @@ it("takes no shortcuts while it is out of use, behind the sign-in screen", async
   fireEvent.keyDown(window, { key: "p", ctrlKey: true })
   await act(async () => {})
   expect(screen.queryByRole("dialog")).toBeNull()
+})
+
+describe("a temporary tab", () => {
+  const FILES = {
+    "Home.typ": "home",
+    "Ideas.typ": "ideas",
+    "Plan.md": "plan",
+    "Work.typ": "work",
+  }
+  const row = (name: string) => tree().findByRole("button", { name })
+  const read = async (user: User, name: string) => user.click(await row(name))
+  const main = () => within(screen.getByRole("main"))
+  /** The names of the main zone's tabs, the temporary ones as `(name)`. */
+  const tabs = () =>
+    main()
+      .getAllByRole("tab")
+      .map((tab) => {
+        const id = tab.getAttribute("aria-describedby")
+        const said = id && document.getElementById(id)?.textContent
+        return said === "Temporary tab"
+          ? `(${tab.textContent})`
+          : tab.textContent
+      })
+  const expectTabs = (...names: string[]) =>
+    waitFor(() => expect(tabs()).toEqual(names))
+
+  it.each([
+    ["Home", "Home", "home"],
+    ["Plan", "Plan.md", "plan"],
+  ])(
+    "with %s is kept by an edit, also once undone",
+    async (name, title, text) => {
+      const user = await start(memoryVault({ ...FILES }))
+      await read(user, "Ideas")
+      await read(user, name)
+      await expectTabs(`(${title})`)
+
+      const view = await editorWith(text)
+      act(() => typeAtEnd(view, "typed"))
+      act(() => void undo(view))
+      await expectTabs(title)
+      await read(user, "Work")
+      await expectTabs(title, "(Work)")
+    },
+  )
+
+  it("with a plugin's page is kept once the page has edits, or saves", async () => {
+    const vault = memoryVault({
+      ...FILES,
+      "Plan.board": "one",
+      [DRAWING]: "one",
+    })
+    const user = await start(vault)
+    await read(user, "Ideas")
+    await read(user, "Sketch.excalidraw")
+    const { say } = await page()
+    await expectTabs("(Sketch.excalidraw)")
+    await say({ event: "drawing.saves", unsaved: false })
+    await expectTabs("(Sketch.excalidraw)")
+    await say({ event: "drawing.saves", unsaved: true })
+    await expectTabs("Sketch.excalidraw")
+    await say({ event: "drawing.saves", unsaved: false })
+    await expectTabs("Sketch.excalidraw")
+  })
+
+  it("that is asked to save as another file takes its place stays if it has edits", async () => {
+    const vault = memoryVault({ ...FILES, [DRAWING]: "one" })
+    const user = await start(vault)
+    await read(user, "Sketch.excalidraw")
+    const { say, call, post } = await page()
+    await say({ event: "drawing.flushable" })
+    await read(user, "Ideas")
+    const asked = await waitFor(() => {
+      const request = post.mock.calls
+        .map(([message]) => message as { event?: string; requestId?: string })
+        .find((message) => message.event === "drawing.flush")
+      if (!request) throw new Error("not asked yet")
+      return request
+    })
+    await call("vault.write", { path: DRAWING, text: "two" })
+    await say({ event: "drawing.flushed", requestId: asked.requestId })
+
+    await expectTabs("Sketch.excalidraw", "(Ideas)")
+    expect(vault.files[DRAWING]).toBe("two")
+  })
+
+  it("shows the file asked for last, however long the one before takes", async () => {
+    const vault = memoryVault({ ...FILES })
+    const user = await start(vault)
+    await read(user, "Home")
+    let release = () => {}
+    vault.before.readNote = () =>
+      new Promise<void>((resolve) => {
+        release = resolve
+      })
+    await read(user, "Ideas")
+    vault.before.readNote = undefined
+    await read(user, "Plan")
+    await expectTabs("(Plan.md)")
+    await act(async () => release())
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+    expect(tabs()).toEqual(["(Plan.md)"])
+  })
+
+  it("is reused by Back and Forward", async () => {
+    const user = await start(memoryVault({ ...FILES }))
+    for (const name of ["Home", "Ideas", "Work"]) {
+      await read(user, name)
+      await expectTabs(`(${name})`)
+    }
+    await command(user, /^Back/)
+    await expectTabs("(Ideas)")
+    await command(user, /^Back/)
+    await expectTabs("(Home)")
+    await command(user, /^Forward/)
+    await expectTabs("(Ideas)")
+  })
+
+  it("is kept by Keep open in its menu, which goes with it", async () => {
+    const user = await start(memoryVault({ ...FILES }))
+    await read(user, "Home")
+    await expectTabs("(Home)")
+    const tab = main().getByRole("tab", { name: "Home" })
+    act(() => tab.focus())
+    await user.keyboard("{Shift>}{F10}{/Shift}")
+    await user.click(await screen.findByRole("menuitem", { name: "Keep open" }))
+    await expectTabs("Home")
+    fireEvent.contextMenu(tab)
+    await screen.findByRole("menuitem", { name: "Close" })
+    expect(screen.queryByRole("menuitem", { name: "Keep open" })).toBeNull()
+  })
+
+  it("has its menu for a finger that holds it without moving", async () => {
+    const user = await start(memoryVault({ ...FILES }))
+    await read(user, "Home")
+    await expectTabs("(Home)")
+    const tab = main().getByRole("tab", { name: "Home" })
+    const finger = {
+      pointerId: 1,
+      isPrimary: true,
+      pointerType: "touch",
+      clientX: 500,
+      clientY: 10,
+      button: 0,
+    }
+    fireEvent.pointerDown(tab, { ...finger, buttons: 1 })
+    await act(() => new Promise((resolve) => setTimeout(resolve, 350)))
+    act(() => void fireEvent.pointerUp(tab, finger))
+    await user.click(await screen.findByRole("menuitem", { name: "Keep open" }))
+    await expectTabs("Home")
+  })
+
+  it("leaves the keyboard focus on the tab that takes its place", async () => {
+    const vault = memoryVault({ ...FILES })
+    const user = await start(vault)
+    await read(user, "Home")
+    await expectTabs("(Home)")
+    await read(user, "Ideas")
+    await expectTabs("(Ideas)")
+    act(() => main().getByRole("tab", { name: "Ideas" }).focus())
+    // With the mouse's own button, which moves no focus.
+    act(() => main().getByRole("button", { name: "Back" }).click())
+    await expectTabs("(Home)")
+    expect(document.activeElement).toBe(
+      main().getByRole("tab", { name: "Home" }),
+    )
+  })
 })

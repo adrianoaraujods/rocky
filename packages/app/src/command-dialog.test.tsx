@@ -64,7 +64,7 @@ describe("CommandDialog", () => {
     expect(screen.getByRole("button", { name: /Beta/ })).toBeTruthy()
     await user.keyboard("{Enter}")
 
-    expect(onPick).toHaveBeenCalledWith(entries[1])
+    expect(onPick).toHaveBeenCalledWith(entries[1], false)
   })
 
   it("moves through entries with arrows and reports an empty result", async () => {
@@ -84,7 +84,7 @@ describe("CommandDialog", () => {
 
     await user.click(screen.getByLabelText("Filter commands"))
     await user.keyboard("{ArrowDown}{Enter}")
-    expect(onPick).toHaveBeenCalledWith(entries[1])
+    expect(onPick).toHaveBeenCalledWith(entries[1], false)
 
     await user.type(screen.getByLabelText("Filter commands"), "missing")
     expect(screen.getByText("No commands match")).toBeTruthy()

@@ -18,7 +18,7 @@ import { afterEach, beforeAll, describe, expect, it } from "vitest"
 
 import { App } from "./index.ts"
 import { dragTab, layOutWindow } from "./test-drag.ts"
-import { splitPanel } from "./test-tools.ts"
+import { openInNewTab, splitPanel } from "./test-tools.ts"
 
 beforeAll(() => layOutWindow())
 
@@ -306,7 +306,7 @@ describe("the sidebar on a narrow screen", () => {
       const user = userEvent.setup()
       render(<App client={fakeClient()} pickVault={picks()} />)
       await openVaultFromDrawer(user)
-      await user.click(screen.getByRole("button", { name: "Ideas" }))
+      await openInNewTab(user, screen.getByRole("button", { name: "Ideas" }))
       dragTab(screen.getByRole("tab", { name: "Ideas" }), { edge })
       const edgeName = `${edge[0].toUpperCase()}${edge.slice(1)}`
       const openLabel =
@@ -344,7 +344,7 @@ describe("the sidebar on a narrow screen", () => {
     await user.click(screen.getByRole("button", { name: "Open folder…" }))
     expect(await screen.findByRole("heading", { name: "Notes" })).toBeTruthy()
 
-    await user.click(screen.getByRole("button", { name: "Ideas" }))
+    await openInNewTab(user, screen.getByRole("button", { name: "Ideas" }))
 
     expect(screen.queryByRole("heading", { name: "Notes" })).toBeNull()
     expect(screen.getByRole("tab", { name: "Ideas" })).toBeTruthy()
@@ -419,13 +419,13 @@ describe("the sidebar on a narrow screen", () => {
     render(<App client={fakeClient()} pickVault={picks()} />)
     await openVaultFromDrawer(user)
 
-    await user.click(screen.getByRole("button", { name: "Ideas" }))
+    await openInNewTab(user, screen.getByRole("button", { name: "Ideas" }))
     expect(panels()).toHaveLength(1)
     expect(tabNames(panels()[0])).toEqual(["Ideas"])
 
     await splitPanel(user)
     await user.click(screen.getByRole("button", { name: "Open sidebar" }))
-    await user.click(screen.getByRole("button", { name: "Plan" }))
+    await openInNewTab(user, screen.getByRole("button", { name: "Plan" }))
 
     expect(panels()).toHaveLength(1)
     expect(tabNames(panels()[0])).toEqual(["Plan"])
@@ -437,10 +437,10 @@ describe("the sidebar on a narrow screen", () => {
     render(<App client={fakeClient()} pickVault={picks()} />)
     await openVaultFromDrawer(user)
 
-    await user.click(screen.getByRole("button", { name: "Ideas" }))
+    await openInNewTab(user, screen.getByRole("button", { name: "Ideas" }))
     await splitPanel(user)
     await user.click(screen.getByRole("button", { name: "Open sidebar" }))
-    await user.click(screen.getByRole("button", { name: "Plan" }))
+    await openInNewTab(user, screen.getByRole("button", { name: "Plan" }))
     expect(tabNames(panels()[0])).toEqual(["Plan"])
 
     // Two taps: the switcher, then the tab. Plan's panel is the one shown.
@@ -478,9 +478,9 @@ describe("the sidebar on a narrow screen", () => {
     const user = userEvent.setup()
     render(<App client={fakeClient()} pickVault={picks()} />)
     await openVaultFromDrawer(user)
-    await user.click(screen.getByRole("button", { name: "Ideas" }))
+    await openInNewTab(user, screen.getByRole("button", { name: "Ideas" }))
     await user.click(screen.getByRole("button", { name: "Open sidebar" }))
-    await user.click(screen.getByRole("button", { name: "Plan" }))
+    await openInNewTab(user, screen.getByRole("button", { name: "Plan" }))
 
     await user.click(
       screen.getByRole("button", { name: "Switch tab: Plan, 2 open" }),
@@ -498,11 +498,11 @@ describe("the sidebar on a narrow screen", () => {
     const user = userEvent.setup()
     render(<App client={fakeClient()} pickVault={picks()} />)
     await openVaultFromDrawer(user)
-    await user.click(screen.getByRole("button", { name: "Ideas" }))
+    await openInNewTab(user, screen.getByRole("button", { name: "Ideas" }))
     await splitPanel(user)
     for (const name of ["Work", "Plan"]) {
       await user.click(screen.getByRole("button", { name: "Open sidebar" }))
-      await user.click(screen.getByRole("button", { name }))
+      await openInNewTab(user, screen.getByRole("button", { name }))
     }
     // Work goes to a drawer and takes the focus with it.
     dragTab(screen.getByRole("tab", { name: "Work" }), { edge: "right" })

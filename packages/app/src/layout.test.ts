@@ -30,6 +30,7 @@ function note(path: string, text = ""): OpenedNote {
 function drawing(path: string) {
   return {
     type: "openPluginFile" as const,
+    keep: true,
     pluginId: "excalidraw",
     documentType: "excalidraw",
     file: { path, name: path },
@@ -85,6 +86,7 @@ describe("layout state", () => {
   it("keeps selected files distinct from vault files and labels them", () => {
     let state = layout(initialLayout(), {
       type: "openPluginFile",
+      keep: true,
       pluginId: "code",
       documentType: "code",
       file: { path: "handle", name: "notes.txt", outside: true },
@@ -94,6 +96,7 @@ describe("layout state", () => {
     expect(tabTitle(selected)).toBe("notes.txt (outside vault)")
     state = layout(state, {
       type: "openPluginFile",
+      keep: true,
       pluginId: "code",
       documentType: "code",
       file: { path: "handle", name: "notes.txt" },
@@ -104,6 +107,7 @@ describe("layout state", () => {
   it("opens a plugin file and closes it when its plugin turns off", () => {
     let state = layout(initialLayout(), {
       type: "openPluginFile",
+      keep: true,
       pluginId: "image",
       documentType: "image",
       file: { path: "Assets/photo.png", name: "photo.png" },
@@ -128,6 +132,7 @@ describe("layout state", () => {
     let state = open(initialLayout(), note("Ideas.typ", "= Ideas"))
     state = layout(state, {
       type: "openPluginFile",
+      keep: true,
       pluginId: "code",
       documentType: "code",
       file: { path: "Ideas.typ", name: "Ideas.typ" },
@@ -142,6 +147,7 @@ describe("layout state", () => {
     state = open(state, note("Ideas.typ", "= Ideas"))
     state = layout(state, {
       type: "openPluginFile",
+      keep: true,
       pluginId: "code",
       documentType: "code",
       file: { path: "Ideas.typ", name: "Ideas.typ" },
@@ -154,6 +160,7 @@ describe("layout state", () => {
   it("renames, closes and turns off source tabs with their file", () => {
     const source = {
       type: "openPluginFile" as const,
+      keep: true,
       pluginId: "code",
       documentType: "code",
       file: { path: "Notes/Ideas.typ", name: "Ideas.typ" },
@@ -184,12 +191,14 @@ describe("layout state", () => {
   it("reloads the plugin files at a path without moving focus", () => {
     let state = layout(initialLayout(), {
       type: "openPluginFile",
+      keep: true,
       pluginId: "code",
       documentType: "code",
       file: { path: "main.rs", name: "main.rs" },
     })
     state = layout(state, {
       type: "openPluginFile",
+      keep: true,
       pluginId: "code",
       documentType: "code",
       file: { path: "Ideas.typ", name: "Ideas.typ" },
@@ -208,6 +217,7 @@ describe("layout state", () => {
     // Opening a file that is open is no reason to read it again.
     const again = layout(state, {
       type: "openPluginFile",
+      keep: true,
       pluginId: "code",
       documentType: "code",
       file: { path: "main.rs", name: "main.rs" },
@@ -390,6 +400,7 @@ describe("layout state", () => {
   it("renamePath takes along the tools and terminals of a folder, and leaves files outside the vault", () => {
     let state = layout(initialLayout(), {
       type: "openPluginFile",
+      keep: true,
       pluginId: "code",
       documentType: "code",
       file: { path: "Work/a.rs", name: "a.rs", outside: true },

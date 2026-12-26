@@ -182,7 +182,7 @@ describe("the search tool", () => {
 
     await user.keyboard("{ArrowDown}{ArrowDown}{Enter}")
     const first = { line: 1, query: "x" }
-    expect(onOpen).toHaveBeenLastCalledWith("B.typ", first)
+    expect(onOpen).toHaveBeenLastCalledWith("B.typ", first, false)
     await user.keyboard("{ArrowUp}{ArrowUp}")
     expect(document.activeElement).toBe(input())
     await user.keyboard("{Enter}")
@@ -219,9 +219,17 @@ describe("the search tool", () => {
     })
     render(<Search client={client} query="word" onOpen={onOpen} />)
     await user.click(await screen.findByText("Line 8"))
-    expect(onOpen).toHaveBeenLastCalledWith("A.typ", { line: 8, query: "word" })
+    expect(onOpen).toHaveBeenLastCalledWith(
+      "A.typ",
+      { line: 8, query: "word" },
+      false,
+    )
     await user.click(screen.getByText("A"))
-    expect(onOpen).toHaveBeenLastCalledWith("A.typ", { line: 3, query: "word" })
+    expect(onOpen).toHaveBeenLastCalledWith(
+      "A.typ",
+      { line: 3, query: "word" },
+      false,
+    )
   })
 
   it("runs one search at a time, and skips those typed past", async () => {
