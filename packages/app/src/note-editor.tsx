@@ -4,6 +4,7 @@ import "./note-editor.css"
 import { EditorView } from "@codemirror/view"
 import type { Client, NoteProperties, Property } from "@rocky/client"
 import {
+  external,
   fileText,
   hostDiagnosticsEffect,
   type LinkDropHost,
@@ -47,7 +48,7 @@ import {
   ToolbarLocation,
   ToolbarSaveStatus,
 } from "./tab-toolbar.tsx"
-import { discardEdits, external, smallestChange } from "./text-change.ts"
+import { discardEdits, smallestChange } from "./text-change.ts"
 import type { Theme } from "./theme.ts"
 import type { Autosave, SaveState } from "./use-autosave.ts"
 import { ViewModeSwitch } from "./view-mode-switch.tsx"
