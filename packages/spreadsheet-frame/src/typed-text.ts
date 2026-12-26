@@ -11,7 +11,8 @@ const isSame = (a: unknown, b: unknown) =>
  *
  * In a sheet with a font of its own, Univer gives that font to every character
  * typed but the first. It then takes the text for one of several looks (rich
- * text), and never sees that it is `TRUE`, or `#N/A`.
+ * text), and never sees that it is `TRUE`, or `#N/A`. It does the same with
+ * text typed after what a cell has, which gets a colour.
  */
 export function withPlainText(cell: ICellData): ICellData {
   const body = cell.p?.body
@@ -28,7 +29,15 @@ export function withPlainText(cell: ICellData): ICellData {
 
   // What a run leaves out is as in the rest of the cell.
   const usual: ITextStyle = cell.p?.documentStyle.textStyle ?? {}
-  const looks = looksOf(body.textRuns ?? [], text.length)
+  const looks = looksOf(body.textRuns ?? [], text.length).map(
+    (look): ITextStyle => {
+      // The colour Univer gives to what is typed is none of the user's.
+      const color = look.cl?.rgb?.toLowerCase()
+      if (!color || !isPlainColor(color) || usual.cl) return look
+      const { cl: _color, ...own } = look
+      return own
+    },
+  )
   const own: Record<string, unknown> = {}
   const keys = new Set(looks.flatMap((look) => Object.keys(look)))
   for (const key of keys as Set<keyof ITextStyle>) {
@@ -37,9 +46,6 @@ export function withPlainText(cell: ICellData): ICellData {
     // Raised or lowered text is not a style a whole cell can have.
     if (key === "va" && values[0]) return cell
     if (isSame(values[0], usual[key])) continue
-    // The colour Univer gives to what is typed is none of the user's.
-    const color = key === "cl" ? looks[0]?.cl?.rgb?.toLowerCase() : undefined
-    if (color && isPlainColor(color) && !usual.cl) continue
     own[key] = values[0]
   }
   const plain: ICellData = { ...cell, v: cell.v ?? text, p: null }
