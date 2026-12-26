@@ -302,19 +302,37 @@ export function installCellLinks({
     })
   }
 
-  /** Links a cell to what the user picks; `isNew` when that is all it is to have. */
-  async function pickFor(place: Place, isNew = false) {
-    const before = rawCell(place)
-    if (kind === "csv" && !isNew && before && hasFormula(before)) {
+  /**
+   * Links a cell to what the user picks, once `edited`, the end of an edit of
+   * the cell. That gives true when the link is all the cell is to have.
+   */
+  async function pickFor(place: Place, edited: Promise<boolean>) {
+    let isNew = false
+    const canLink = async () => {
+      isNew = await edited
+      const before = rawCell(place)
+      if (kind !== "csv" || isNew || !before || !hasFormula(before)) return true
       say("A formula cannot be a link in a .csv file.")
-      return
+      return false
     }
-    const picked = await window.rocky.links.pick()
-    if (picked) linkTo(place, picked, isNew)
-    injector.get(ILayoutService).focus()
+    // The page has the focus back before it hears what was picked, and the keys
+    // pressed from then on are the sheet's.
+    let hasFocus = false
+    const focus = () => {
+      if (!hasFocus) injector.get(ILayoutService).focus()
+      hasFocus = true
+    }
+    window.addEventListener("focus", focus)
+    try {
+      const picked = await window.rocky.links.pick(canLink())
+      if (picked) linkTo(place, picked, isNew)
+      focus()
+    } finally {
+      window.removeEventListener("focus", focus)
+    }
   }
-  const linkCell = (place: Place, isNew?: boolean) =>
-    void pickFor(place, isNew).catch(complain("The link could not be made"))
+  const linkCell = (place: Place, edited = Promise.resolve(false)) =>
+    void pickFor(place, edited).catch(complain("The link could not be made"))
 
   function removeLink(place: Place) {
     const cell = rawCell(place)
@@ -373,11 +391,11 @@ export function installCellLinks({
       const rest = (now.slice(0, at) + now.slice(at + 2)).trim()
       const place = { subUnitId: worksheet.getSheetId(), row, col: column }
       // Not while Univer is still at the change.
-      setTimeout(() => {
-        void endEditing(place, rest)
-          .then((isNew) => linkCell(place, isNew))
-          .catch(complain("The link could not be made"))
-      })
+      const changed = new Promise((done) => setTimeout(done))
+      linkCell(
+        place,
+        changed.then(() => endEditing(place, rest)),
+      )
     },
   )
 
@@ -421,9 +439,10 @@ export function installCellLinks({
       const workbook = univerAPI.getActiveWorkbook()
       if (!workbook?.isCellEditing()) return linkCell(place)
       // What is typed so far is the text of the link.
-      void commit(place)
-        .then(() => linkCell(place))
-        .catch(complain("The link could not be made"))
+      linkCell(
+        place,
+        commit(place).then(() => false),
+      )
     },
     true,
   )

@@ -11,6 +11,7 @@ import {
   parseFrameRequest,
   type PickedLink,
 } from "./frame-api.ts"
+import { createFrameKeys } from "./frame-keys.ts"
 import { joinedWrites } from "./joined-writes.ts"
 import { tokenColor } from "./frame-theme.ts"
 import type { PluginManifest } from "./plugins.ts"
@@ -22,6 +23,7 @@ import {
   TabNotice,
 } from "./tab-state.tsx"
 import type { Theme } from "./theme.ts"
+import type { PickerRequest } from "./use-link-picker.ts"
 
 /** What a frame was opened for. */
 export type FrameContext =
@@ -49,7 +51,7 @@ const BRIDGE = `(() => {
   }
   const dataOf = reader("data")
   const sourceOf = reader("source")
-  const { stopImmediatePropagation } = Event.prototype
+  const { preventDefault, stopImmediatePropagation } = Event.prototype
   const pending = new Map()
   const handlers = { init: [], theme: [], vault: [] }
   const last = {}
@@ -60,6 +62,49 @@ const BRIDGE = `(() => {
       pending.set(id, { resolve, reject })
       send({ rocky: ${FRAME_PROTOCOL}, id, method, params })
     })
+  // The keys pressed from when the page asks for the link picker until that has
+  // the focus are the picker's. Only those the user pressed: a page that could
+  // press them itself would choose files on its own.
+  let asking
+  const keyboard = (name) => {
+    const { get } = getOwnPropertyDescriptor(KeyboardEvent.prototype, name)
+    return (event) => apply(get, event, [])
+  }
+  const keyOf = keyboard("key")
+  const withCtrl = keyboard("ctrlKey")
+  const withMeta = keyboard("metaKey")
+  const composes = keyboard("isComposing")
+  const repeats = keyboard("repeat")
+  const { getModifierState } = KeyboardEvent.prototype
+  addEventListener("keydown", (event) => {
+    if (!asking || !event.isTrusted || composes(event)) return
+    apply(preventDefault, event, [])
+    apply(stopImmediatePropagation, event, [])
+    const types = apply(getModifierState, event, ["AltGraph"])
+    if ((withCtrl(event) || withMeta(event)) && !types) return
+    // One held down since before is not meant for the picker.
+    if (keyOf(event) === "Enter" && repeats(event)) return
+    send({ rocky: ${FRAME_PROTOCOL}, event: "key", key: keyOf(event) })
+  }, true)
+  const asked = () => {
+    if (!asking) return
+    asking = undefined
+    send({ rocky: ${FRAME_PROTOCOL}, event: "asked" })
+  }
+  addEventListener("blur", (event) => {
+    if (event.target === window) asked()
+  }, true)
+  const pick = async (ready) => {
+    const mine = (asking = {})
+    send({ rocky: ${FRAME_PROTOCOL}, event: "asking" })
+    // Without the focus, the page hears no keys.
+    if (!document.hasFocus()) asked()
+    try {
+      return (await ready) === false ? null : await call("links.pick")
+    } finally {
+      if (asking === mine) asked()
+    }
+  }
   // The scripts of a plugin that ships with Rocky.
   const run = (scripts) => {
     for (const text of scripts) {
@@ -112,7 +157,7 @@ const BRIDGE = `(() => {
     clipboard: { writeText: (text) => call("clipboard.writeText", { text }) },
     shell: { openExternal: (url) => call("shell.openExternal", { url }) },
     links: {
-      pick: () => call("links.pick"),
+      pick,
       states: (links) => call("links.states", { links }),
     },
     // "init" ({ context, theme, linkColors }), "theme" ({ theme, linkColors })
@@ -418,7 +463,10 @@ export type PluginFrameProps = {
    * Has the user choose a file for the page to link to; `null` when they choose
    * none. `signal` tells when the page is gone.
    */
-  onPickLink?: (signal: AbortSignal) => Promise<PickedLink | null>
+  onPickLink?: (
+    signal: AbortSignal,
+    ready: PickerRequest["ready"],
+  ) => Promise<PickedLink | null>
   /** Tells what the links of the page lead to. */
   onLinkStates?: (links: string[]) => Promise<LinkState[]>
   /** Changes when files of the vault may have, which the page is told. */
@@ -672,7 +720,8 @@ export function PluginFrame({
         const pick = live.current.onPickLink
         if (!pick) throw new Error("There is no vault here to link to")
         const { signal } = page
-        const picked = await pick(signal)
+        const mine = keys
+        const picked = await pick(signal, mine.ready).finally(mine.over)
         // The user goes on where they were.
         if (!signal.aborted) frame.current?.focus()
         return picked
@@ -684,6 +733,8 @@ export function PluginFrame({
       },
     }
     const requests = flushing.current
+    // Keys the user pressed in the page for the link picker it asked for.
+    let keys = createFrameKeys()
     let port: MessagePort | undefined
     let confirmed = false
     let over = false
@@ -709,6 +760,7 @@ export function PluginFrame({
     /** The page that was there is gone, and answers nothing more. */
     const forgetPage = () => {
       pageWrites = newWrites()
+      keys.over()
       page.abort()
       page = new AbortController()
       flushable.current = false
@@ -755,6 +807,20 @@ export function PluginFrame({
       }
       if (data?.rocky === FRAME_PROTOCOL && data.event === "started") {
         setLoadedPage(pageKey)
+        return
+      }
+      if (data?.rocky === FRAME_PROTOCOL && data.event === "asking") {
+        // An earlier picker keeps its own: it may only be closing now.
+        keys = createFrameKeys()
+        keys.asked()
+        return
+      }
+      if (data?.rocky === FRAME_PROTOCOL && data.event === "key") {
+        if (typeof data.key === "string") keys.heard(data.key)
+        return
+      }
+      if (data?.rocky === FRAME_PROTOCOL && data.event === "asked") {
+        keys.sent()
         return
       }
       const request = parseFrameRequest(data)

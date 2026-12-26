@@ -19,7 +19,7 @@ Each tier trusts the plugin more than the last:
 
 A small, coarse set, each mapped to a Tauri capability on desktop and enforced by the message API everywhere: `vault:read`, `vault:write`, `network:<hosts>`, `clipboard`, `open-external`, `link-picker`. There are no per-path scopes. The plugins tab shows a plugin's tier and permissions before it is turned on.
 
-`link-picker` lets a page ask the user to choose a file to link to (`links.pick()`). The dialog is the app's own, the one of notes. The page learns what the user chose, or that they chose nothing: never the list of files, nor what was typed to filter it. `links.states()`, which tells whether links lead somewhere, needs `vault:read`: a page with it can already try to read each file.
+`link-picker` lets a page ask the user to choose a file to link to (`links.pick()`). The dialog is the app's own, the one of notes. The page learns what the user chose, or that they chose nothing: never the list of files, nor what is typed in it. Keys the user presses in the page before the dialog has the focus are passed on to it by Rocky's own script in the page, and only real key presses are: a page that could press keys in the dialog would choose files on its own. `links.states()`, which tells whether links lead somewhere, needs `vault:read`: a page with it can already try to read each file.
 
 ## Allowing plugins (as Obsidian does)
 

@@ -95,17 +95,30 @@ export function CommandDialog({
 /** The dialog around a `CommandList`: at once, in one place, ready to type in. */
 export function CommandDialogFrame({
   input,
+  onReady,
   ...props
 }: Pick<
   AppDialogProps,
   "open" | "title" | "finalFocus" | "onOpenChange" | "children"
-> & { input: RefObject<HTMLInputElement | null> }) {
+> & {
+  input: RefObject<HTMLInputElement | null>
+  /** The filter has the keyboard; it may be said more than once. */
+  onReady?: () => void
+}) {
+  // Base UI gives the focus in the next frame, and the keys pressed before that
+  // would go to what is behind the dialog. It asks where to already now.
+  const focusNow = () => {
+    if (!input.current) return true
+    input.current.focus()
+    onReady?.()
+    return false
+  }
   return (
     <AppDialog
       {...props}
       instant
       placement="top"
-      initialFocus={input}
+      initialFocus={focusNow}
       className="max-w-lg"
     />
   )
@@ -114,7 +127,8 @@ export function CommandDialogFrame({
 /**
  * A filter and its results. The filter keeps focus: arrows move through the
  * enabled entries, wrapping at the ends, and Enter picks the highlighted one,
- * which is the best match until the user moves.
+ * which is the best match until the user moves. Pressed while there is nothing
+ * to pick yet, Enter waits for it, unless the user goes on typing.
  */
 export function CommandList({
   inputLabel,
@@ -136,6 +150,8 @@ export function CommandList({
   const [held, setHeld] = useState<Held>()
   const listId = useId()
   const list = useRef<HTMLUListElement>(null)
+  // An Enter that came before there was anything to pick.
+  const early = useRef<{ newTab: boolean }>(undefined)
 
   const matches = useMemo(
     () => hold(rank(listed ?? [], query), held),
@@ -162,8 +178,15 @@ export function CommandList({
     // jsdom has no layout, and no scrollIntoView.
     list.current?.children[activeIndex]?.scrollIntoView?.({ block: "nearest" })
   }, [activeIndex])
+  useEffect(() => {
+    const enter = early.current
+    if (!enter || (!active && loading)) return
+    early.current = undefined
+    if (active) onPick(active, enter.newTab)
+  })
 
   function move(to: number) {
+    early.current = undefined
     setChosen(enabled[to]?.entry.id)
   }
 
@@ -186,6 +209,9 @@ export function CommandList({
         break
       case "Enter":
         if (active) onPick(active, asksNewTab(event))
+        // Not the Enter that opened the dialog, still held down.
+        else if (loading && !event.repeat)
+          early.current = { newTab: asksNewTab(event) }
         break
       default:
         return
@@ -206,6 +232,7 @@ export function CommandList({
         value={query}
         className="shrink-0"
         onChange={(event) => {
+          early.current = undefined
           setQuery(event.target.value)
           setChosen(undefined)
           setHeld(undefined)
