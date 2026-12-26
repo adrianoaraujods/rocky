@@ -20,6 +20,9 @@ export async function holdTab(
   const box = await boxOf(tab)
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
   await page.mouse.down()
+  // A hand starts slowly. In Firefox a first move that is already over a
+  // plugin's frame goes to the frame, and the drag never starts.
+  await page.mouse.move(box.x + box.width / 2 + 8, box.y + box.height / 2)
   await page.mouse.move(to.x, to.y, { steps: 12 })
 }
 

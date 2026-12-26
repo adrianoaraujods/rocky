@@ -149,7 +149,7 @@ test("a CSV file edited as a spreadsheet redraws the notes that read it", async 
   const canvas = page
     .frameLocator('iframe[title="Spreadsheet (Univer)"]')
     .locator("[id^=univer-sheet-main-canvas]")
-  // The spreadsheet takes the focus as it loads, which would end the drag.
+  // It takes the focus as it loads, which ends a drag.
   await canvas.waitFor()
   await splitWithTab(page, "Data.csv")
   await expectDrawn(home)
