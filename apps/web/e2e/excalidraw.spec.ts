@@ -426,11 +426,14 @@ test("a drawing in a note shows a picture of the vault again as it changes", asy
     })
   await expect.poll(pixels).toEqual({ red: true, blue: false })
 
+  // The drawing is opened anew, in another frame: looking into the old one as
+  // it goes would fail.
+  const old = await page
+    .locator('iframe[title="Drawing (Excalidraw)"]')
+    .elementHandle()
   await seedBrowserVault(page, { "picture.svg": picture("#0000ff") })
-  // The page is opened anew, maybe while it is looked at.
-  await expect(async () =>
-    expect(await pixels()).toEqual({ red: false, blue: true }),
-  ).toPass({ timeout: 5000 })
+  await old?.waitForElementState("hidden")
+  await expect.poll(pixels).toEqual({ red: false, blue: true })
 })
 
 test("with the plugin off, a drawing in a note is its text, and a link where it is embedded", async ({
