@@ -1,0 +1,116 @@
+// The link picker of the window, over a vault that says its files late.
+import type { Client, TreeNode } from "@rocky/client"
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
+import { useRef } from "react"
+import { afterEach, expect, it, vi } from "vitest"
+
+import { LinkPickerDialog } from "./link-picker-dialog.tsx"
+import { type PickerRequest, useLinkPicker } from "./use-link-picker.ts"
+
+afterEach(cleanup)
+
+const tree: TreeNode = {
+  name: "",
+  path: "",
+  kind: "folder",
+  children: ["Aside.typ", "Ideas.typ"].map((path) => ({
+    name: path,
+    path,
+    kind: "note",
+    children: [],
+  })),
+}
+
+function setup() {
+  const files = Promise.withResolvers<TreeNode>()
+  const setNotice = vi.fn<(notice: string) => void>()
+  let picker!: ReturnType<typeof useLinkPicker>
+  function Host() {
+    const client = useRef({
+      tree: () => files.promise,
+      linkTarget: async (_from: string, path: string) => path,
+    } as Partial<Client> as Client)
+    picker = useLinkPicker(client, setNotice)
+    return (
+      picker.picker && (
+        <LinkPickerDialog
+          open
+          onOpenChange={() => picker.closePicker()}
+          files={picker.picker.files}
+          onPick={(path) => void picker.pickLink(path)}
+          onReady={picker.pickerReady}
+        />
+      )
+    )
+  }
+  render(<Host />)
+  return {
+    files,
+    setNotice,
+    picker: () => picker,
+    user: userEvent.setup(),
+    open: (request: PickerRequest) =>
+      act(async () => picker.openPicker(request)),
+  }
+}
+
+it("links to the match of an early Enter, or says why there are no files", async () => {
+  for (const fails of [false, true]) {
+    const { files, setNotice, user, open } = setup()
+    const place = vi.fn<() => void>()
+    const pick = vi.fn<PickerRequest["pick"]>(async () => place)
+    await open({ pick })
+    await user.keyboard("idea{Enter}")
+    expect(pick).not.toHaveBeenCalled()
+    if (fails) files.reject(new Error("offline"))
+    else files.resolve(tree)
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+    expect(place).toHaveBeenCalledTimes(fails ? 0 : 1)
+    expect(setNotice.mock.calls).toEqual(
+      fails ? [["The vault's files could not be read: Error: offline"]] : [],
+    )
+    cleanup()
+  }
+})
+
+it("does nothing once Escape came after that Enter", async () => {
+  const { files, user, open } = setup()
+  const pick = vi.fn<PickerRequest["pick"]>()
+  await open({ pick })
+  await user.keyboard("idea{Enter}{Escape}")
+  await act(async () => files.resolve(tree))
+  expect(screen.queryByRole("dialog")).toBeNull()
+  expect(pick).not.toHaveBeenCalled()
+})
+
+it("puts no link in place when it was closed while the link was made", async () => {
+  const { files, setNotice, user, open } = setup()
+  const place = vi.fn<() => void>()
+  const made = Promise.withResolvers<() => void>()
+  files.resolve(tree)
+  await open({ pick: () => made.promise })
+  await user.keyboard("idea{Enter}{Escape}")
+  await act(async () => made.resolve(place))
+  expect(place).not.toHaveBeenCalled()
+  expect(setNotice).not.toHaveBeenCalled()
+})
+
+it("takes the keys a page heard before it, and none once it is closed", async () => {
+  const { files, picker, open } = setup()
+  let press!: (key: string) => void
+  let picked: unknown
+  await act(async () => {
+    const { signal } = new AbortController()
+    void picker()
+      .pickFrameLink("Plan.csv", signal, (given) => (press = given))
+      .then((link) => (picked = link))
+  })
+  act(() => [..."idea", "Enter"].forEach((key) => press(key)))
+  await act(async () => files.resolve(tree))
+  await waitFor(() => expect(picked).toMatchObject({ path: "Ideas.typ" }))
+
+  await open({ pick: async () => () => {} })
+  act(() => press("a"))
+  expect(screen.getByLabelText<HTMLInputElement>("Filter files").value).toBe("")
+})

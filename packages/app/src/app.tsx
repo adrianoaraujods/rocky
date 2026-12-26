@@ -963,6 +963,7 @@ export function App({
     openPicker,
     closePicker,
     pickLink,
+    pickerReady,
     pickFrameLink,
     frameLinkStates,
   } = useLinkPicker(clientRef, setNotice)
@@ -974,7 +975,8 @@ export function App({
           // When they picked a heading (issue #63), the target carries its
           // link form: its label when it has one, else its text.
           const fragment = heading ? `#${heading.label ?? heading.text}` : ""
-          insert(await buildLinkText(from, path, selection, fragment))
+          const text = await buildLinkText(from, path, selection, fragment)
+          return () => insert(text)
         },
       })
     },
@@ -2130,7 +2132,7 @@ export function App({
               dispatch({ type: "reloadPluginFile", path })
             }
             registerSaves={registerFrameSaves(tab.id)}
-            onPickLink={(signal) => pickFrameLink("", signal)}
+            onPickLink={(signal, ready) => pickFrameLink("", signal, ready)}
             onLinkStates={(links) => frameLinkStates("", links)}
             vaultRevision={contentRevision}
             styleKey={snippetStyleKey}
@@ -2325,7 +2327,7 @@ export function App({
         pageFiles={framePages[plugin.id]}
         openExternal={openExternal}
         onVaultWrite={(path) => dispatch({ type: "reloadPluginFile", path })}
-        onPickLink={(signal) => pickFrameLink(file.path, signal)}
+        onPickLink={(signal, ready) => pickFrameLink(file.path, signal, ready)}
         onLinkStates={(links) => frameLinkStates(file.path, links)}
         vaultRevision={contentRevision}
         styleKey={snippetStyleKey}
@@ -2840,6 +2842,7 @@ export function App({
                       Promise.resolve([])
               }
               onPick={(path, heading) => void pickLink(path, heading)}
+              onReady={pickerReady}
             />
           )}
           {quickOpen && (

@@ -1,4 +1,10 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react"
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
@@ -33,7 +39,7 @@ function open(list: CommandDialogEntry[], loading?: boolean) {
     user: userEvent.setup(),
     onPick,
     filter,
-    update: (shown: CommandDialogEntry[]) => rerender(dialog(shown)),
+    update: (shown: CommandDialogEntry[]) => rerender(dialog(shown, false)),
     active: () =>
       document.getElementById(
         filter.getAttribute("aria-activedescendant") ?? "",
@@ -95,6 +101,60 @@ describe("CommandDialog", () => {
     await waitFor(() => expect(document.activeElement).toBe(filter))
     await user.keyboard("bet")
     expect((filter as HTMLInputElement).value).toBe("bet")
+  })
+
+  it("has the keyboard before the next frame", async () => {
+    const frames = vi
+      .spyOn(window, "requestAnimationFrame")
+      .mockImplementation(() => 0)
+    const { filter } = open(entries)
+    await Promise.resolve()
+    expect(document.activeElement).toBe(filter)
+    frames.mockRestore()
+  })
+
+  describe("with nothing to pick yet", () => {
+    it("picks the match for what is typed once it comes, and once only", async () => {
+      const { user, filter, onPick, update } = open([], true)
+      await user.type(filter, "bet{Enter}{Enter}")
+      expect(onPick).not.toHaveBeenCalled()
+      update(entries)
+      expect(onPick).toHaveBeenCalledExactlyOnceWith(entries[1], false)
+      update([...entries])
+      expect(onPick).toHaveBeenCalledTimes(1)
+    })
+
+    it("keeps to a new tab when that was asked for", async () => {
+      const { user, onPick, update } = open([], true)
+      await user.keyboard("{Control>}{Enter}{/Control}")
+      update(entries)
+      expect(onPick).toHaveBeenCalledExactlyOnceWith(entries[0], true)
+    })
+
+    it.each(["a", "{Backspace}", "{ArrowDown}"])(
+      "forgets Enter when %s follows",
+      async (key) => {
+        const { user, filter, onPick, update } = open([], true)
+        await user.type(filter, `bet{Enter}${key}`)
+        update(entries)
+        expect(onPick).not.toHaveBeenCalled()
+      },
+    )
+
+    it("does not take an Enter that is held down since before", () => {
+      const { filter, onPick, update } = open([], true)
+      fireEvent.keyDown(filter, { key: "Enter", repeat: true })
+      update(entries)
+      expect(onPick).not.toHaveBeenCalled()
+    })
+
+    it("forgets Enter when nothing matches in the end", async () => {
+      const { user, filter, onPick, update } = open([], true)
+      await user.type(filter, "zzz{Enter}")
+      update(entries)
+      update([...entries, { id: "z", label: "zzz" }])
+      expect(onPick).not.toHaveBeenCalled()
+    })
   })
 
   it("highlights the best match, whatever the order given", async () => {

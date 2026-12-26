@@ -30,8 +30,12 @@ interface RockyApi {
     writeBytes(path: string, bytes: Uint8Array): Promise<void>
   }
   links: {
-    /** Has the user choose what to link to; null when they choose nothing. */
-    pick(): Promise<RockyPickedLink | null>
+    /**
+     * Has the user choose what to link to; null when they choose nothing. The
+     * keys pressed from now on are the picker's, which opens once `ready` is
+     * done, unless that gives false.
+     */
+    pick(ready?: Promise<unknown>): Promise<RockyPickedLink | null>
     /** What each link leads to; null for one that is not into the vault. */
     states(links: string[]): Promise<(RockyLinkState | null)[]>
   }

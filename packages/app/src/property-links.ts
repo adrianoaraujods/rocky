@@ -289,7 +289,14 @@ export function usePropertyLinks({
                 const fragment = heading
                   ? `#${heading.label ?? heading.text}`
                   : ""
-                insert(await linkText(client, path, property, picked, fragment))
+                const text = await linkText(
+                  client,
+                  path,
+                  property,
+                  picked,
+                  fragment,
+                )
+                return () => insert(text)
               },
               closed,
             })

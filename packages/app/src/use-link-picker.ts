@@ -1,17 +1,24 @@
 import type { Client, Heading } from "@rocky/client"
-import { type RefObject, useCallback, useEffect, useState } from "react"
+import { type RefObject, useCallback, useEffect, useRef, useState } from "react"
+import { flushSync } from "react-dom"
 
 import { vaultTargetOf } from "./drawing-link.ts"
 import type { LinkState, PickedLink } from "./frame-api.ts"
 import { flattenFiles, type LinkFile } from "./link-picker-dialog.tsx"
 import { relativePath } from "./paths.ts"
+import { pressKey } from "./press-key.ts"
 
 /** What the link picker was opened for. */
 export type PickerRequest = {
   /** False when a heading cannot be linked to. */
   headings?: boolean
-  /** Makes the link; the picker stays until it is made. */
-  pick(path: string, heading?: Heading): Promise<void>
+  /**
+   * Makes the link; the picker stays until it is made. The function it gives
+   * puts the link in its place, and is not called if the picker closed first.
+   */
+  pick(path: string, heading?: Heading): Promise<() => void>
+  /** The picker has the keyboard; `press` gives it a key pressed before. */
+  ready?(press: (key: string) => void): void
   /** The picker is gone, whether something was picked or not. */
   closed?(): void
 }
@@ -31,12 +38,14 @@ export function useLinkPicker(
   const pickerRequest = picker?.request
   useEffect(() => () => pickerRequest?.closed?.(), [pickerRequest])
 
+  // The request the picker is open for, also before that is on the screen.
+  const open = useRef<PickerRequest>(undefined)
+
   /** Closes the picker, unless it is open for something else by now. */
-  const closeOf = useCallback(
-    (request: PickerRequest | undefined) =>
-      setPicker((prev) => (prev?.request === request ? undefined : prev)),
-    [],
-  )
+  const closeOf = useCallback((request: PickerRequest | undefined) => {
+    if (open.current === request) open.current = undefined
+    setPicker((prev) => (prev?.request === request ? undefined : prev))
+  }, [])
   const openPicker = useCallback(
     (request: PickerRequest) => {
       const current = clientRef.current
@@ -44,7 +53,15 @@ export function useLinkPicker(
         request.closed?.()
         return
       }
+      open.current = request
       setPicker({ request })
+      // Shown before the next key comes, which is the picker's. React may put
+      // that off when it is asked outside its own events, as an editor does.
+      queueMicrotask(() =>
+        flushSync(() =>
+          setPicker((prev) => (prev?.request === request ? { ...prev } : prev)),
+        ),
+      )
       void current.tree().then(
         (tree) =>
           setPicker((prev) =>
@@ -60,15 +77,28 @@ export function useLinkPicker(
     },
     [clientRef, setNotice, closeOf],
   )
-  const closePicker = useCallback(() => setPicker(undefined), [])
+  const closePicker = useCallback(() => {
+    open.current = undefined
+    setPicker(undefined)
+  }, [])
+
+  /** The picker has the keyboard. */
+  function pickerReady() {
+    const request = picker?.request
+    request?.ready?.((key) => {
+      if (open.current === request) pressKey(key)
+    })
+  }
 
   /** The user picked a file, or a heading in it, in the link picker. */
   async function pickLink(path: string, heading?: Heading) {
     const request = picker?.request
     try {
-      await request?.pick(path, heading)
+      const place = await request?.pick(path, heading)
+      if (open.current === request) place?.()
     } catch (cause) {
-      setNotice(`The link could not be made: ${String(cause)}`)
+      if (open.current === request)
+        setNotice(`The link could not be made: ${String(cause)}`)
     } finally {
       closeOf(request)
     }
@@ -81,6 +111,7 @@ export function useLinkPicker(
   function pickFrameLink(
     from: string,
     signal: AbortSignal,
+    ready: PickerRequest["ready"],
   ): Promise<PickedLink | null> {
     return new Promise((resolve) => {
       let picked: PickedLink | null = null
@@ -88,7 +119,7 @@ export function useLinkPicker(
         async pick(path, heading) {
           const current = clientRef.current
           if (!current) throw new Error("no vault is open")
-          picked = {
+          const link = {
             target: await current.linkTarget(from, path),
             path: relativePath(from, path),
             ...(heading ? { heading: heading.label ?? heading.text } : {}),
@@ -96,7 +127,11 @@ export function useLinkPicker(
               .slice(path.lastIndexOf("/") + 1)
               .replace(/\.(typ|md|excalidraw)$/, ""),
           }
+          return () => {
+            picked = link
+          }
         },
+        ready,
         // Not before: the dialog would take the focus back from the page.
         closed: () => resolve(picked),
       }
@@ -130,6 +165,7 @@ export function useLinkPicker(
     openPicker,
     closePicker,
     pickLink,
+    pickerReady,
     pickFrameLink,
     frameLinkStates,
   }

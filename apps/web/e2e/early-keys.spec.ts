@@ -69,7 +69,9 @@ test("typing on after that Enter takes it back, and so does Escape", async ({
   await page.keyboard.press("Enter")
   await page.keyboard.type("a")
   await letGo()
-  await expect(picker(page).getByRole("button", { name: /Ideas/ })).toBeVisible()
+  await expect(
+    picker(page).getByRole("button", { name: /Ideas/ }),
+  ).toBeVisible()
   await expect(filter(page)).toHaveValue("idea")
   await page.keyboard.press("Enter")
   await expect

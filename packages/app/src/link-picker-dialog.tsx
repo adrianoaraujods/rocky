@@ -63,6 +63,8 @@ export type LinkPickerDialogProps = {
   /** The user picked a file — and, when they picked a heading in it, that
    * heading (issue #63). The host builds and inserts the link. */
   onPick: (path: string, heading?: Heading) => void
+  /** The filter has the keyboard; it may be said more than once. */
+  onReady?: () => void
 }
 
 /** The heading step's first entry; heading entries are numbered. */
@@ -81,6 +83,7 @@ export function LinkPickerDialog({
   files,
   loadHeadings,
   onPick,
+  onReady,
 }: LinkPickerDialogProps) {
   const [step, setStep] = useState<{ file: LinkFile; headings: Heading[] }>()
   const input = useRef<HTMLInputElement>(null)
@@ -131,6 +134,7 @@ export function LinkPickerDialog({
       open={open}
       onOpenChange={onOpenChange}
       input={input}
+      onReady={onReady}
       title={
         step
           ? `Link to a heading in ${fallbackLinkText(step.file.name)}`
