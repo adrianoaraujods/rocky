@@ -122,7 +122,6 @@ export function createTauriClient(invoke: Invoke = tauriInvoke): Client {
     recentVaults: () => call("recent_vaults"),
     removeRecentVault: (vault) => call("remove_recent_vault", { vault }),
     lastVault: () => call("last_vault"),
-    // One Rocky runs at a time, so the last vault is the one it has open.
     watchVault(onDelta) {
       // The shell watches the vault's folder and emits `vault-changed`
       // with each index delta (issue #60); this listens for them.
