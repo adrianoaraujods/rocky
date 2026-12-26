@@ -1,8 +1,9 @@
 import { readFileSync } from "node:fs"
 
 import {
-  openBrowserVault,
+  openVaultButton,
   seedBrowserVault,
+  switchVault,
 } from "../../web/e2e/browser-vault.ts"
 import { expect, test } from "../../web/e2e/fixtures.ts"
 import { password, seed, vaultFile } from "./server.ts"
@@ -25,7 +26,6 @@ test("sign in, open a note, edit it, and find the edit after a reload", async ({
 
   await page.getByLabel("Password").fill(password)
   await page.getByRole("button", { name: "Sign in" }).click()
-  await page.getByRole("button", { name: "Open server vault" }).click()
   const profile = page.getByRole("dialog", { name: "Choose a profile" })
   await expect(profile).toBeVisible()
   await profile.getByRole("button", { name: "Close Choose a profile" }).click()
@@ -49,9 +49,14 @@ test("sign in, open a note, edit it, and find the edit after a reload", async ({
     "Edited in the browser.",
   )
 
-  // The session cookie keeps the browser signed in across a reload.
+  // The session cookie keeps the browser signed in across a reload, which
+  // opens the vault at once, from the picker too.
+  await switchVault(page)
+  await expect(
+    page.getByRole("button", { name: openVaultButton }),
+  ).toBeVisible()
+  await expect(tree.getByText("Journeys", { exact: true })).toHaveCount(0)
   await page.reload()
-  await openBrowserVault(page)
   await tree.getByText("Journeys", { exact: true }).click()
   await tree.getByRole("button", { name, exact: true }).click()
   const reopened = page.getByRole("article", { name, exact: true })

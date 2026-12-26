@@ -565,7 +565,7 @@ export function useVaultSidebar({
     }
   }
 
-  /** Rocky starts on `last`, the vault that was open when it was closed. */
+  /** Rocky starts on `last`, the vault opened last. */
   const startOn = useEffectEvent(async (last: VaultRef | null) => {
     const left = () => startLeft?.() ?? false
     const failed =
@@ -573,7 +573,7 @@ export function useVaultSidebar({
     if (!left()) onStarted?.({ failed })
   })
   const startWithout = useEffectEvent((cause: unknown) => {
-    setError(`The vault last open could not be found: ${String(cause)}`)
+    setError(`The vault opened last could not be found: ${String(cause)}`)
     onStarted?.({ failed: true })
   })
   useEffect(() => {

@@ -55,7 +55,7 @@ const engine = timed ?? webEngine
 // (ADR-0016). Vaults are folders on the device, picked with the system
 // dialog.
 const tauriClient = createTauriClient()
-// A launch test starts with no vault open, whatever was open on the device.
+// A launch test starts with no vault open, whatever was opened on the device.
 const client = launchTest
   ? { ...tauriClient, lastVault: undefined }
   : tauriClient

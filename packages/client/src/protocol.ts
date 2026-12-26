@@ -109,7 +109,6 @@ export type Calls = {
   recentVaults: { args: []; result: VaultRef[] }
   removeRecentVault: { args: [vault: VaultRef]; result: undefined }
   lastVault: { args: []; result: VaultRef | null }
-  forgetLastVault: { args: [vault: VaultRef]; result: undefined }
   exportVault: { args: []; result: Uint8Array }
 }
 

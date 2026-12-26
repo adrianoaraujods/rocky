@@ -135,11 +135,10 @@ const ARGS: { [M in Method]: string[] } = {
   moveRewrites: ["path", "folder"],
   applyLinkRewrites: ["rewrites"],
   recentVaults: [],
-  // The server has one vault, which a browser has open or not: nothing to
-  // remember on the device, so this client never sends these.
+  // The server has one vault, so nothing is taken off the list, and the one to
+  // start in is the one listed: this client never sends these.
   removeRecentVault: ["vault"],
   lastVault: [],
-  forgetLastVault: ["vault"],
   // The server's vault is its own file on the server; exporting it is not a
   // server call, so this client never sends one (and offers none).
   exportVault: [],
@@ -334,6 +333,10 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
     moveRewrites: (path, folder) => call("moveRewrites", path, folder),
     applyLinkRewrites: (rewrites) => call("applyLinkRewrites", rewrites),
     recentVaults: () => call("recentVaults"),
+    async lastVault() {
+      const [vault] = await call("recentVaults")
+      return vault ?? null
+    },
     watchVault(onDelta) {
       if (disposed) return () => {}
       watchers.add(onDelta)

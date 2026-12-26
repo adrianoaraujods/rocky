@@ -428,7 +428,7 @@ export function App({
     onLeave: () => leaveStart(),
   })
   const { changing, changingNow, outOfUse } = vaultOpening
-  const lastVault = useLastVault(client)
+  const lastVault = useLastVault()
   // The server the vault is on cannot be reached now.
   const [disconnected, setDisconnected] = useState(false)
   // Kept here, not in the file tree: restoring a layout mounts the tree anew,
@@ -1443,7 +1443,7 @@ export function App({
       setTrail,
       saves,
       closeCover,
-      forgetVault,
+      closeVault,
       clearMessages: () => {
         setCandidates(undefined)
         setNotice(undefined)
@@ -1465,17 +1465,14 @@ export function App({
     restoreRun.current += 1
     layoutBaseline.current = undefined
     vaultOpening.changed(false)
-    const left = vaultOpening.vault.current
-    if (left) void lastVault.forget(left)
     if (narrow) showTool("files")
   }
 
   /** Leaves the open vault, whose tabs are saved, for the start page. */
-  async function forgetVault() {
+  async function closeVault() {
     // The closing vault keeps the layout it was left with; the next one
     // starts from the default until its own is restored.
     await flushLayout()
-    if (openVaultRef) await lastVault.forget(openVaultRef)
     restoreRun.current += 1
     layoutBaseline.current = undefined
     setShortcut(undefined)

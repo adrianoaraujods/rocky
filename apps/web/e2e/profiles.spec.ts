@@ -1,6 +1,11 @@
 import type { Page } from "@playwright/test"
 
-import { readBrowserVault, seedBrowserVault, sidebar } from "./browser-vault.ts"
+import {
+  readBrowserVault,
+  seedBrowserVault,
+  sidebar,
+  signInToServer,
+} from "./browser-vault.ts"
 import { expect, test } from "./fixtures.ts"
 
 // Opening a vault loads the engine's WASM and fonts in a worker.
@@ -8,22 +13,9 @@ test.setTimeout(120_000)
 
 async function openFresh(page: Page) {
   await page.goto("/")
-  const serverVault = process.env.ROCKY_SERVER_E2E_VAULT
-  if (serverVault) {
-    // The server journeys sign in through the shared helper, which also
-    // dismisses the profile dialog; this spec wants it, so open by hand.
-    await expect(
-      page.getByRole("button", { name: /^(Sign in|Open server vault)$/ }),
-    ).toBeVisible()
-    const password = page.getByLabel("Password")
-    if (await password.isVisible()) {
-      await password.fill(process.env.ROCKY_E2E_PASSWORD ?? "rocky-e2e-only")
-      await page.getByRole("button", { name: "Sign in" }).click()
-    }
-    await page.getByRole("button", { name: "Open server vault" }).click()
-  } else {
-    await page.getByRole("button", { name: "Open browser vault" }).click()
-  }
+  // The profile dialog is wanted here, which `openBrowserVault` closes.
+  if (process.env.ROCKY_SERVER_E2E_VAULT) await signInToServer(page)
+  else await page.getByRole("button", { name: "Open browser vault" }).click()
 }
 
 test("a vault opened for the first time offers profiles; developing with agents turns Markdown on", async ({
@@ -62,8 +54,7 @@ test("a vault opened for the first time offers profiles; developing with agents 
   await page.keyboard.press("Escape")
 
   // The vault has settings now, so it is not asked again.
-  if (process.env.ROCKY_SERVER_E2E_VAULT) await openFresh(page)
-  else await page.reload()
+  await page.reload()
   await expect(tree.getByRole("button", { name: "New file" })).toBeVisible()
   await expect(dialog).toHaveCount(0)
 })

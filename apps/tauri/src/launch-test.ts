@@ -181,12 +181,12 @@ async function checkVault(client: Client, folder: string) {
   const text = await client.readNote("Ideas.typ")
   await client.writeNote("Ideas.typ", `${text}\n${SAVED_LINE}\n`)
   const recent = await client.recentVaults()
-  // What the next start would open, and that it can be forgotten.
+  // What the next start would open: nothing once it is off the list.
   const last = await client.lastVault?.()
-  if (last) await client.forgetLastVault?.(last)
-  const forgotten = (await client.lastVault?.()) === null
   for (const vault of recent) await client.removeRecentVault?.(vault)
-  const removed = (await client.recentVaults()).length === 0
+  const removed =
+    (await client.recentVaults()).length === 0 &&
+    (await client.lastVault?.()) === null
   // Create, rename and properties go through the native commands too.
   const newFolder = await client.createFolder("", "Launch test")
   const created = await client.createNote(newFolder, "Draft")
@@ -205,7 +205,6 @@ async function checkVault(client: Client, folder: string) {
       (await client.readNote("Ideas.typ")).includes(SAVED_LINE) &&
       recent.length === 1 &&
       last?.kind === "folder" &&
-      forgotten &&
       removed &&
       renamed === "Launch test/Final.typ" &&
       title === "Launch test" &&
@@ -214,7 +213,6 @@ async function checkVault(client: Client, folder: string) {
     notes,
     recent: recent.length,
     last,
-    forgotten,
     removed,
     renamed,
     title,

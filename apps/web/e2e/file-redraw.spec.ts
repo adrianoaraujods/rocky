@@ -4,7 +4,7 @@ import {
   newFile,
   openBrowserVault,
   openKept,
-  reachStartPage,
+  reachVaultPicker,
   readBrowserVault,
   removeBrowserVault,
   rowAction,
@@ -379,8 +379,8 @@ test("a note that uses the vault's Welcome.typ does not get the welcome page", a
   page,
 }) => {
   await page.goto("/")
-  await reachStartPage(page)
-  // The page the app starts with is drawn before the vault opens.
+  await reachVaultPicker(page)
+  // The app's own page is drawn before the vault opens.
   await expect(
     page.getByRole("figure", { name: "Rendered Typst" }),
   ).not.toHaveCount(0, { timeout: 60_000 })

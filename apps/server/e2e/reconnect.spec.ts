@@ -159,7 +159,6 @@ async function signIn(page: Page) {
 async function openHome(page: Page, server: OwnServer) {
   await page.goto(server.url)
   await signIn(page)
-  await page.getByRole("button", { name: "Open server vault" }).click()
   await tree(page).getByRole("button", { name: "Home", exact: true }).click()
   await expect(page.locator(".cm-line", { hasText: "two" })).toBeVisible()
 }

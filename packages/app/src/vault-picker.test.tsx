@@ -314,11 +314,13 @@ describe("Opening a vault", () => {
       { kind: "folder", path: "/home/me/Notes" },
     ).start()
     const slow = { answer: () => {} }
-    client.forgetLastVault = () =>
-      new Promise<void>((done) => (slow.answer = done))
+    client.writeLayout = () => new Promise<void>((done) => (slow.answer = done))
     render(<App client={client} pickVault={picks("/unused")} />)
 
-    fireEvent.click(await screen.findByRole("button", { name: "Switch vault" }))
+    // The vault closes once its changed layout is saved.
+    fireEvent.click(await screen.findByRole("button", { name: "Ideas" }))
+    await screen.findByRole("tab", { name: "Ideas" })
+    fireEvent.click(screen.getByRole("button", { name: "Switch vault" }))
     expect(await toasts().findByText("Closing Notes…")).toBeTruthy()
 
     await act(async () => slow.answer())
@@ -363,7 +365,7 @@ describe("Opening a vault", () => {
 })
 
 /**
- * A device that remembers the vault left open, as the desktop and the browser
+ * A device that remembers the vault opened last, as the desktop and the browser
  * do: the clients of its starts share what it remembers.
  */
 function device(
@@ -384,9 +386,6 @@ function device(
           remembered.open = vault
         },
         lastVault: async () => remembered.open ?? null,
-        forgetLastVault: async () => {
-          remembered.open = undefined
-        },
       })
     },
   }
@@ -410,7 +409,7 @@ function start(client: Client) {
 describe("Starting Rocky", () => {
   const notes: VaultRef = { kind: "folder", path: "/home/me/Notes" }
 
-  it("opens the vault that was open, without showing the picker first", async () => {
+  it("opens the vault opened last, without showing the picker first", async () => {
     const client = device(
       { "/home/me/Notes": { "Ideas.typ": "" } },
       notes,
@@ -423,7 +422,7 @@ describe("Starting Rocky", () => {
     expect(seen.flashed).toBe(false)
   })
 
-  it("shows the picker when no vault was open", async () => {
+  it("shows the picker when there is no vault to open", async () => {
     const client = device({}, undefined).start()
 
     start(client)
@@ -435,7 +434,7 @@ describe("Starting Rocky", () => {
     expect(screen.queryByRole("alert")).toBeNull()
   })
 
-  it("shows the picker after the user left the vault with Switch vault", async () => {
+  it("opens the vault opened last, also when it was closed on the picker", async () => {
     const user = userEvent.setup()
     const remembering = device({ "/home/me/Notes": { "Ideas.typ": "" } }, notes)
     const first = start(remembering.start())
@@ -446,29 +445,11 @@ describe("Starting Rocky", () => {
     first.unmount()
 
     const client = remembering.start()
-    start(client)
+    const { seen } = start(client)
 
-    expect(await screen.findByRole("button", { name: /^Notes/ })).toBeTruthy()
-    expect(client.opened).toEqual([])
-  })
-
-  it("says so when it could not forget the vault the user left", async () => {
-    const user = userEvent.setup()
-    const client = device(
-      { "/home/me/Notes": { "Ideas.typ": "" } },
-      notes,
-    ).start()
-    client.forgetLastVault = async () => {
-      throw new Error("disk full")
-    }
-    start(client)
-
-    await user.click(
-      await screen.findByRole("button", { name: "Switch vault" }),
-    )
-
-    expect(await screen.findByText(/Notes .*disk full/)).toBeTruthy()
-    expect(pickButton()).toBeTruthy()
+    expect(await screen.findByRole("button", { name: "Ideas" })).toBeTruthy()
+    expect(client.opened).toEqual([notes])
+    expect(seen.flashed).toBe(false)
   })
 
   it("shows the picker with a message that names a vault that is gone", async () => {
@@ -535,8 +516,6 @@ describe("Starting Rocky", () => {
     await waitFor(() =>
       expect(toasts().queryByText("Opening Notes…")).toBeNull(),
     )
-    // Nor is it tried again at the next start.
-    expect(remembering.remembered.open).toBeUndefined()
     await user.click(
       await screen.findByRole("button", { name: "Open folder…" }),
     )
@@ -545,6 +524,10 @@ describe("Starting Rocky", () => {
     await act(async () => slow.answer?.())
     expect(screen.getByRole("heading", { name: "Work" })).toBeTruthy()
     expect(screen.getByRole("button", { name: "Plan" })).toBeTruthy()
+    expect(remembering.remembered.open).toEqual({
+      kind: "folder",
+      path: "/home/me/Work",
+    })
   })
 
   it("leaves a browser vault that was emptied empty", async () => {
@@ -559,7 +542,7 @@ describe("Starting Rocky", () => {
     expect(client.written.size).toBe(0)
   })
 
-  it("shows the picker when what was open cannot be read", async () => {
+  it("shows the picker when which one was opened last cannot be read", async () => {
     const client = device({}, notes).start()
     client.lastVault = async () => {
       throw new Error("the database is broken")
@@ -695,26 +678,24 @@ describe("When the device cannot save which vault is open", () => {
     expect(unsaved()).toBeNull()
   })
 
-  it("stops saying a vault could not be forgotten once it is off the list", async () => {
+  it("stops saying so once the vault is off the list", async () => {
     const user = userEvent.setup()
     const client = Object.assign(fakeClient(vaults, [notes]), {
-      forgetLastVault: async () => {
-        throw new Error("disk full")
-      },
       removeRecentVault: async () => {},
     })
+    const { openVault } = client
+    client.openVault = async (vault) => {
+      await openVault(vault)
+      return "disk full"
+    }
     render(<App client={client} pickVault={picks("/home/me/Notes")} />)
     await user.click(screen.getByRole("button", { name: "Open folder…" }))
     await user.click(
       await screen.findByRole("button", { name: "Switch vault" }),
     )
-    await screen.findByText(/Notes .*disk full/)
+    expect(await screen.findByText(/Notes .*disk full/)).toBeTruthy()
 
-    await user.click(
-      await screen.findByRole("button", {
-        name: "Remove Notes from recent vaults",
-      }),
-    )
+    await user.click(await removeButton("Notes"))
 
     await waitFor(() => expect(unsaved()).toBeNull())
   })

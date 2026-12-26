@@ -9,7 +9,7 @@ export interface Client {
    * Every other call works on the open vault and fails with `NoVault`
    * before one is opened.
    *
-   * Resolves to why this device could not save that `vault` is open, for
+   * Resolves to why this device could not save that `vault` was opened, for
    * `recentVaults` and `lastVault`; to nothing when it could.
    */
   openVault(vault: VaultRef): Promise<string | null | undefined>
@@ -355,18 +355,12 @@ export interface Client {
   removeRecentVault?(vault: VaultRef): Promise<void>
 
   /**
-   * The vault that was open when Rocky was last closed, which this device
-   * remembers from `openVault` until `forgetLastVault`; null when there is
-   * none, or when opening it takes a click, as a browser asks for access to a
-   * folder. Undefined on transports that always have the one vault.
+   * The vault to start in: the one opened last on this device, or the one that
+   * the server has. Null when there is none, when it was taken off the recent
+   * vaults, or when opening it takes a click, as a browser asks for access to a
+   * folder. Without this call, Rocky starts on the picker.
    */
   lastVault?(): Promise<VaultRef | null>
-
-  /**
-   * The user left `vault`: `lastVault` no longer gives it, though it gives
-   * another one that was opened since, as in a second browser tab.
-   */
-  forgetLastVault?(vault: VaultRef): Promise<void>
 
   /**
    * The open vault as a zip (its bytes), for the browser to download: every

@@ -99,7 +99,6 @@ export function createWorkerClient(port: Port): Client {
     recentVaults: () => call("recentVaults"),
     removeRecentVault: (vault) => call("removeRecentVault", vault),
     lastVault: () => call("lastVault"),
-    forgetLastVault: (vault) => call("forgetLastVault", vault),
     exportVault: () => call("exportVault"),
     watchVault(onDelta) {
       watchers.add(onDelta)

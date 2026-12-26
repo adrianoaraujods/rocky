@@ -53,7 +53,7 @@ export function useOpening({
   setTrail,
   saves,
   closeCover,
-  forgetVault,
+  closeVault,
   clearMessages,
   typeOf,
   setNotice,
@@ -69,7 +69,7 @@ export function useOpening({
   /** Closes what covers a phone's screen. */
   closeCover: () => void
   /** Leaves the vault, once every tab is saved. */
-  forgetVault: () => Promise<void>
+  closeVault: () => Promise<void>
   /** Takes away the notice and the link candidates on screen. */
   clearMessages: () => void
   /** What the plugins that are on open the file at `path` as. */
@@ -239,7 +239,7 @@ export function useOpening({
       const stuck = await saveAll()
       keep(stuck)
       if (stuck.length > 0) return false
-      await forgetVault()
+      await closeVault()
       return true
     }
     const shown = await showNote(next, {

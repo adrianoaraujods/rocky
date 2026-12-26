@@ -8,7 +8,7 @@ type Session = "checking" | "signed-out" | "signed-in"
 
 /**
  * The web app served by a Rocky server (`apps/server`): sign in, then the
- * app on the server's vault over the HTTP transport (ADR-0019). The sign-in
+ * app, which starts in the server's vault, over the HTTP transport (ADR-0019). The sign-in
  * screen comes back, over the app, when the session ends.
  */
 export function ServerApp({

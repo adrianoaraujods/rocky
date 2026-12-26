@@ -148,7 +148,6 @@ pub fn run() {
             vault::recent_vaults,
             vault::remove_recent_vault,
             vault::last_vault,
-            vault::forget_last_vault,
             vault::pick_vault_folder,
             #[cfg(desktop)]
             window_frame::window_frame,

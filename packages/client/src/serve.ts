@@ -33,9 +33,8 @@ export type ServeOptions = {
    * `lastVault` give it.
    */
   rememberVault?: (vault: VaultRef) => Promise<void>
-  /** The vault opened last, unless forgotten since; none when absent. */
+  /** The vault to start in; none when absent. */
   lastVault?: () => Promise<VaultRef | null>
-  forgetLastVault?: (vault: VaultRef) => Promise<void>
 }
 
 const CODES: ReadonlySet<string> = new Set<ClientErrorCode>([
@@ -88,7 +87,6 @@ const EARLY: ReadonlySet<Method> = new Set<Method>([
   "recentVaults",
   "removeRecentVault",
   "lastVault",
-  "forgetLastVault",
 ])
 
 /**
@@ -309,8 +307,6 @@ export function serveVault(port: Port, options: ServeOptions): void {
         return options.removeRecentVault?.(...request.args)
       case "lastVault":
         return (await options.lastVault?.()) ?? null
-      case "forgetLastVault":
-        return options.forgetLastVault?.(...request.args)
       case "exportVault": {
         if (!vault || !storage)
           throw new ClientError("NoVault", "No vault is open")
