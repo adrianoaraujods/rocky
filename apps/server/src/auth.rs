@@ -130,10 +130,10 @@ async fn sign_out(auth: AuthSession) -> Response {
 /// does not know (any more), and such an answer may come after the browser
 /// signed in again: the cookie deleted would be the new one.
 pub async fn keep_newer_cookie(request: Request, next: Next) -> Response {
-    let sets_cookie = request.uri().path() == "/api/session"
+    let signs_in_or_out = request.uri().path() == "/api/session"
         && matches!(*request.method(), Method::POST | Method::DELETE);
     let mut response = next.run(request).await;
-    if !sets_cookie {
+    if !(signs_in_or_out && response.status().is_success()) {
         response.headers_mut().remove(header::SET_COOKIE);
     }
     response

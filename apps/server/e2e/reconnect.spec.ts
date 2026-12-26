@@ -92,7 +92,7 @@ const test = base.extend<{ server: OwnServer }>({
 async function slowProxy(server: OwnServer) {
   const { port } = new URL(server.url)
   let holding = ""
-  let arrived = (_forward: () => void) => {}
+  let held = Promise.withResolvers<() => void>()
   const proxy = createServer((request, response) => {
     const forward = () => {
       const { method, url, headers } = request
@@ -108,7 +108,7 @@ async function slowProxy(server: OwnServer) {
     }
     if (holding && request.url === holding) {
       holding = ""
-      arrived(forward)
+      held.resolve(forward)
     } else forward()
   })
   proxy.on("upgrade", (request: IncomingMessage, socket) => {
@@ -136,9 +136,8 @@ async function slowProxy(server: OwnServer) {
     /** Keeps the next request for `path`; resolves with what sends it on. */
     hold(path: string) {
       holding = path
-      return new Promise<() => void>((resolve) => {
-        arrived = resolve
-      })
+      held = Promise.withResolvers()
+      return held.promise
     },
     close() {
       proxy.close()

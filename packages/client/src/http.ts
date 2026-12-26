@@ -193,12 +193,26 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
     },
   })
 
+  /**
+   * After a call was refused: the session ended, unless another tab signed in
+   * since the call was made. Then what the refusal kept back can go on.
+   */
+  function askAgain() {
+    isSignedIn(api).then(
+      inThisSession((signedIn) => {
+        if (signedIn) events.reopen()
+        else options.onSignedOut?.()
+      }),
+      inThisSession(() => options.onSignedOut?.()),
+    )
+  }
+
   /** The answer to `method`; fails as `Unreachable` when none comes. */
   async function post(method: string, body: unknown): Promise<Response> {
     if (disposed) throw new ClientError("Unknown", "The client was disposed")
     const ending = new AbortController()
     underWay = ending
-    const signedOut = inThisSession(() => options.onSignedOut?.())
+    const refused = inThisSession(askAgain)
     try {
       const response = await fetch(`${api}/vault/${method}`, {
         method: "POST",
@@ -210,7 +224,7 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
       // From a proxy in front of a server that is not there.
       if ([502, 503, 504].includes(response.status))
         throw new Error(`a proxy answered ${response.status}`)
-      if (response.status === 401) signedOut(response)
+      if (response.status === 401) refused(response)
       // Read here: the connection may still go before the end of it.
       return new Response(await response.arrayBuffer(), response)
     } catch (cause) {

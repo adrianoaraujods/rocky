@@ -87,6 +87,24 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+/** What the server says to a call of a browser that is not signed in. */
+const refused = () =>
+  Response.json(
+    { code: "Unauthorized", message: "Sign in first" },
+    { status: 401 },
+  )
+
+/** An answer that comes, or fails to, when the test says so. */
+function lateAnswer() {
+  let resolve!: (response: Response) => void
+  let reject!: (cause: Error) => void
+  const promise = new Promise<Response>((yes, no) => {
+    resolve = yes
+    reject = no
+  })
+  return { promise, resolve, reject }
+}
+
 const watch = () => client.watchVault?.((delta) => deltas.push(delta))
 
 it("opens again after a close, and says that anything may have changed", async () => {
@@ -229,25 +247,34 @@ it("asks for a sign-in when that is why it is refused, and goes on after it", as
 it("what a call from before signing in is answered late does not end the new session", async () => {
   watch()
   last().opens()
-  let refuse = (_: Response) => {}
-  answer = () => new Promise((resolve) => (refuse = resolve))
-  const refused = () =>
-    Response.json(
-      { code: "Unauthorized", message: "Sign in first" },
-      { status: 401 },
-    )
+  const late = lateAnswer()
+  answer = () => late.promise
   const written = client.writeNote("A.typ", "text").catch((cause) => cause)
   await vi.advanceTimersByTimeAsync(0)
   client.reconnect()
-  refuse(refused())
+  late.resolve(refused())
   // It was not written: whoever asked still has to know.
   expect(await written).toMatchObject({ message: "Sign in first" })
   expect(signedOut).toBe(0)
 
   // One made since does tell that the session ended.
   answer = async () => refused()
+  signedIn = false
   await expect(client.tree()).rejects.toThrow("Sign in first")
+  await vi.advanceTimersByTimeAsync(0)
   expect(signedOut).toBe(1)
+})
+
+it("a call refused though another tab signed in since has all read again", async () => {
+  watch()
+  last().opens()
+  answer = async () => refused()
+  await expect(client.tree()).rejects.toThrow("Sign in first")
+  await vi.advanceTimersByTimeAsync(0)
+  expect(signedOut).toBe(0)
+  expect(sockets()).toHaveLength(2)
+  last().opens()
+  expect(deltas).toEqual([EVERYTHING])
 })
 
 it("whether one was signed in, asked before signing in, does not end the new session", async () => {
@@ -273,18 +300,15 @@ it("whether one was signed in, asked before signing in, does not end the new ses
 it("a server found unreachable before signing in does not end the new connection", async () => {
   watch()
   last().opens()
-  let fail = () => {}
-  session = () =>
-    new Promise((_resolve, reject) => {
-      fail = () => reject(new TypeError("Failed to fetch"))
-    })
+  const late = lateAnswer()
+  session = () => late.promise
   answer = async () => {
     throw new TypeError("Failed to fetch")
   }
   await expect(client.tree()).rejects.toMatchObject({ code: "Unreachable" })
   client.reconnect()
   last().opens()
-  fail()
+  late.reject(new TypeError("Failed to fetch"))
   await vi.advanceTimersByTimeAsync(0)
   expect(connection).toEqual([true, false, true])
 })

@@ -189,6 +189,10 @@ async fn an_answer_to_an_unknown_session_leaves_the_cookie_alone() {
         assert_eq!(server.cookie, cookie, "{method} {uri}");
     }
 
+    let wrong = server.sign_in("hunter2").await;
+    assert_eq!(wrong.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(server.cookie, cookie);
+
     assert_eq!(
         server.sign_in(PASSWORD).await.status,
         StatusCode::NO_CONTENT
