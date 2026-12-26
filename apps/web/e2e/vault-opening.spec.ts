@@ -85,7 +85,7 @@ test("the app stays in place while a vault opens, out of use, and a toast says s
   const toast = openingToast(page)
   await expect(toast).toBeVisible()
   await expect(page.locator("[data-ribbon]")).toBeVisible()
-  await expect(sidebar(page)).toBeVisible()
+  await expect(page.locator('section[data-edge="left"]')).toBeVisible()
   await expect(page.getByRole("button", { name: openVaultButton })).toBeHidden()
   const tab = page.getByRole("tab", { name: "Welcome to Rocky" })
   await expect(tab).toBeHidden()
