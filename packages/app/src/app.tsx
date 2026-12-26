@@ -91,7 +91,6 @@ import { missedChanges } from "./missed-changes.ts"
 import { PanelView, panelLabel } from "./panel-view.tsx"
 import { tabDetails } from "./tab-label.ts"
 import { isDrawingPath } from "./paths.ts"
-import { NO_VAULT_LINKS } from "./property-links.ts"
 import {
   BUILT_IN_PLUGINS,
   documentTypeAt,
@@ -2283,10 +2282,7 @@ export function App({
               file.name,
             )}
             propertiesHost={pluginId === "excalidraw" ? client : undefined}
-            propertyLinks={{
-              client: NO_VAULT_LINKS,
-              onOpenWebLink: openWebLink,
-            }}
+            propertyLinks={{ onOpenWebLink: openWebLink }}
             theme={theme}
             pageFiles={framePages[plugin.id]}
             openExternal={openExternal}

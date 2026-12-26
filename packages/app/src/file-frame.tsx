@@ -65,8 +65,8 @@ export function FileFrame({
   register: (tabId: string, frame: OpenFrame | undefined) => void
   /** For a drawing, whose properties its page's menu shows. */
   propertiesHost?: PropertiesHost
-  /** What follows and makes the links in those properties. */
-  propertyLinks?: Omit<PropertyLinksOptions, "path">
+  /** What follows and makes the links in those; no client, no vault to link to. */
+  propertyLinks?: Partial<Omit<PropertyLinksOptions, "path">>
 }) {
   const [file] = useState(() => frameFile(path, propertiesHost !== undefined))
   const [page, setPage] = useState<FramePage>({ count: 0, path })
@@ -144,7 +144,7 @@ export function FileFrame({
         <DrawingPropertiesPanel
           properties={properties}
           revision={revision}
-          links={{ ...(propertyLinks ?? { client: NO_VAULT_LINKS }), path }}
+          links={{ client: NO_VAULT_LINKS, ...propertyLinks, path }}
           onClose={closeProperties}
         />
       )}
