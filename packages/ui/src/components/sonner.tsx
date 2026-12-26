@@ -50,7 +50,7 @@ export function Toaster(props: ToasterProps) {
         closeButtonAriaLabel: "Dismiss",
         classNames: {
           toast:
-            "bg-popover text-popover-foreground flex w-(--width) items-center gap-2 rounded-lg border p-3 text-sm shadow-lg outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+            "bg-popover text-popover-foreground font-sans flex w-(--width) items-center gap-2 rounded-lg border p-3 text-sm shadow-lg outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
           icon: "relative size-4 shrink-0",
           content: "min-w-0 flex-1",
           description: "text-muted-foreground",

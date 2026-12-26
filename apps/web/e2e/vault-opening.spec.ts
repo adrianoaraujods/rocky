@@ -92,6 +92,8 @@ test("the app stays in place while a vault opens, out of use, and a toast says s
   await page.keyboard.press("ControlOrMeta+p")
   await expect(page.getByRole("dialog")).toHaveCount(0)
 
+  await expect(toast).toHaveCSS("font-family", /Geist Variable/)
+
   // In the corner, once it has come to rest.
   const { width, height } = page.viewportSize()!
   await expect
