@@ -109,7 +109,7 @@ The note view maps the `--typst-color-*` tokens to the app tokens. Snippets may 
 
 ## Links
 
-Links have the class `rocky-link`, in Markdown notes and around the links in a frame. One into the vault has `data-link-state`: `resolved`, `missing` or `ambiguous`. Their colour is `--primary` in Markdown notes and `--typst-color-accent` in Typst notes, `--destructive` or `--typst-color-danger` when missing, and `--warning` or `--typst-color-warning` when ambiguous. A link in the app's own pages takes the look from the same class (`packages/app/src/link.css`).
+Links have the class `rocky-link`, in Markdown notes, in the properties of any note and around the links in a frame. One into the vault has `data-link-state`: `resolved`, `missing` or `ambiguous`. Their colour is `--primary` in Markdown notes and properties, and `--typst-color-accent` in Typst notes, `--destructive` or `--typst-color-danger` when missing, and `--warning` or `--typst-color-warning` when ambiguous. A link in the app's own pages takes the look from the same class (`packages/app/src/link.css`).
 
 ## Frame boundary
 

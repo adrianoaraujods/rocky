@@ -118,6 +118,7 @@ function fakeClient(
     trash: unused,
     removeClone: unused,
     resolveLink: unused,
+    resolveParent: unused,
     linkTarget: unused,
     noteHeadings: unused,
     search: unused,
@@ -166,9 +167,13 @@ describe("the spreadsheet plugin's manifest", () => {
     (plugin) => plugin.id === "spreadsheet",
   )
 
-  it("is a sandboxed-ui plugin that asks only to read and write the vault", () => {
+  it("is a sandboxed-ui plugin that asks only to read and write the vault, and for the link picker", () => {
     expect(manifest?.tier).toBe("sandboxed-ui")
-    expect(manifest?.permissions).toEqual(["vault:read", "vault:write"])
+    expect(manifest?.permissions).toEqual([
+      "vault:read",
+      "vault:write",
+      "link-picker",
+    ])
     expect(manifest?.contributes.documentTypes).toEqual([
       expect.objectContaining({
         extensions: [".xlsx", ".csv"],

@@ -1,6 +1,11 @@
 import type { Locator, Page } from "@playwright/test"
 
-import { openBrowserVault, seedBrowserVault, sidebar } from "./browser-vault.ts"
+import {
+  openBrowserVault,
+  openKept,
+  seedBrowserVault,
+  sidebar,
+} from "./browser-vault.ts"
 import { expect, test } from "./fixtures.ts"
 import { boxOf, dropLabel, holdTab, splitWithTab } from "./tab-drag.ts"
 
@@ -21,7 +26,7 @@ function tab(page: Page, number: number, name: string): Locator {
 
 /** Opens the note `name` from the vault's file tree. */
 async function openNote(page: Page, name: string): Promise<void> {
-  await sidebar(page).getByRole("button", { name, exact: true }).click()
+  await openKept(page, name)
 }
 
 test("two notes open as tabs in one panel, and a split panel opens its own notes", async ({

@@ -23,6 +23,9 @@ export type NewFileType = {
   icon?: string
 }
 
+/** Drawings, which are notes too (ADR-0038). */
+export const DRAWING_KEY = "excalidraw/drawing"
+
 /** Typst notes are the core's own, so no plugin contributes them (ADR-0027). */
 const TYPST: NewFileType = {
   key: `${CORE_PLUGIN_ID}/typst`,
@@ -62,8 +65,13 @@ export function newFileTypes(
           }),
         ),
     )
+  // A drawing is never the default note type (ADR-0038).
   const rank = (type: NewFileType) =>
-    !type.note ? 2 : type.id === settings?.defaultNoteType ? 0 : 1
+    !type.note || type.key === DRAWING_KEY
+      ? 2
+      : type.id === settings?.defaultNoteType
+        ? 0
+        : 1
   return [TYPST, ...contributed].toSorted((a, b) => rank(a) - rank(b))
 }
 
@@ -108,6 +116,17 @@ export function fileNameOf(type: NewFileType, name: string): string {
     name.toLowerCase().endsWith(extension),
   )
   return has ? name : `${name}${type.extensions[0] ?? ""}`
+}
+
+/** The note name for a typed `name`, which may have an extension of its type. */
+export function newNoteName(
+  type: NewFileType | undefined,
+  name: string,
+): string {
+  const extension = type?.extensions.find((one) =>
+    name.toLowerCase().endsWith(one),
+  )
+  return extension ? name.slice(0, -extension.length) : name
 }
 
 /** What a new file called `file` holds. */

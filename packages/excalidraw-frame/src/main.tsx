@@ -1,5 +1,6 @@
 import {
   Excalidraw,
+  MainMenu,
   hashElementsVersion,
   serializeAsJSON,
 } from "@excalidraw/excalidraw"
@@ -59,6 +60,73 @@ function openLink(link: string, { nativeEvent }: LinkEvent["detail"]) {
       y: clientY,
     },
     "*",
+  )
+}
+
+// A middle click on the link that Excalidraw shows over an element is left to
+// the browser, which opens nothing from here: it asks for a new tab, as a click
+// with Ctrl does. On the canvas the middle button moves the view.
+document.addEventListener("auxclick", (event) => {
+  const link =
+    event.button === 1 &&
+    event.target instanceof Element &&
+    event.target.closest("a.excalidraw-hyperlinkContainer-link")
+  if (!link) return
+  event.preventDefault()
+  const { clientX, clientY } = event
+  link.dispatchEvent(
+    new MouseEvent("click", {
+      bubbles: true,
+      cancelable: true,
+      ctrlKey: true,
+      clientX,
+      clientY,
+    }),
+  )
+})
+
+/**
+ * Excalidraw's own menu, for what a drawing in Rocky has of it, and the
+ * drawing's properties, which the host shows.
+ */
+function DrawingMenu() {
+  return (
+    <MainMenu>
+      <MainMenu.Item
+        icon={<PropertiesIcon />}
+        onSelect={() =>
+          window.parent.postMessage({ rocky: 1, event: "properties.open" }, "*")
+        }
+      >
+        Properties
+      </MainMenu.Item>
+      <MainMenu.DefaultItems.SearchMenu />
+      <MainMenu.DefaultItems.Help />
+      <MainMenu.DefaultItems.ClearCanvas />
+      <MainMenu.Separator />
+      <MainMenu.Group title="Excalidraw links">
+        <MainMenu.DefaultItems.Socials />
+      </MainMenu.Group>
+      <MainMenu.Separator />
+      <MainMenu.DefaultItems.ChangeCanvasBackground />
+    </MainMenu>
+  )
+}
+
+/** A list, in the strokes of Excalidraw's icons. */
+function PropertiesIcon() {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M4 6h3M4 12h3M4 18h3M11 6h9M11 12h9M11 18h9" />
+    </svg>
   )
 }
 
@@ -171,7 +239,9 @@ function Drawing({
             toggleTheme: false,
           },
         }}
-      />
+      >
+        {!readOnly && <DrawingMenu />}
+      </Excalidraw>
     </div>
   )
 }

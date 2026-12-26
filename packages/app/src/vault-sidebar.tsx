@@ -84,6 +84,8 @@ export type VaultSidebarProps = {
   ) => Promise<void> | void
   /** `vault` is the one that is opening. */
   onVaultOpening?: (opening: boolean, vault?: VaultRef) => void
+  /** `message` is why a vault could not be opened; else this tree says it. */
+  onVaultFailed?: (message: string) => void
   /** `vault` opened; `unsaved` is why the device could not save that. */
   onVaultRemembered?: (vault: VaultRef, unsaved: string | undefined) => void
   /** The user took `vault` off the recent vaults. */
@@ -117,9 +119,11 @@ export type VaultSidebarProps = {
   /**
    * Opens a note, or closes the open ones (undefined). False when an edit that
    * cannot be saved keeps them open. Rejects when the note cannot be read.
+   * `newTab` asks for a tab that stays.
    */
   onOpenNote: (
     note: NoteToOpen | undefined,
+    newTab?: boolean,
   ) => boolean | void | Promise<boolean | void>
   /** A note was made at `path` and is about to open, to be written in. */
   onNoteCreated?: (path: string) => void
@@ -129,6 +133,7 @@ export type VaultSidebarProps = {
     file: OpenedPluginFile,
     pluginId: string,
     documentType: string,
+    newTab?: boolean,
   ) => void
   /**
    * Runs before the note, file or folder at `path` is renamed, so what is open
@@ -140,6 +145,12 @@ export type VaultSidebarProps = {
    * reason.
    */
   onBeforeMove?: (path: string) => Promise<void>
+  /**
+   * Runs before the links in the notes at `paths`, or in any, are updated, so
+   * what cannot take them with its edits saves those first. Fails when it
+   * cannot.
+   */
+  onBeforeRewrite?: (paths?: readonly string[]) => Promise<void>
   /**
    * Runs what renames, moves or changes `path` or updates the links to it, which
    * `onMoved` and `onRewritten` tell of meanwhile, and has the open tabs follow.
@@ -399,8 +410,8 @@ export function VaultSidebar(props: VaultSidebarProps) {
               onSubmit={submit}
               onDraft={setDraft}
               onRootChange={onRootChange}
-              onOpenNote={(node) => void openNote(node)}
-              onOpenFile={(node) => void openFile(node)}
+              onOpenNote={(node, newTab) => void openNote(node, newTab)}
+              onOpenFile={(node, newTab) => void openFile(node, newTab)}
               onTrash={(node) => void trash(node)}
               onMove={(path, folder) => void moveNode(path, folder)}
               empty={

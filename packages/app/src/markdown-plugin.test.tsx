@@ -53,7 +53,7 @@ function fakeClient(current: WorkspaceSettings = settings) {
   const propertyWrites: {
     text: string
     properties: Property[]
-    markdown?: boolean
+    documentType?: string
   }[] = []
   const linkTargets: { from: string; path: string }[] = []
   const client: Client = {
@@ -109,8 +109,8 @@ function fakeClient(current: WorkspaceSettings = settings) {
       return path
     },
     listNotes: async () => [],
-    async readProperties(text, markdown): Promise<NoteProperties> {
-      if (!markdown || !text.startsWith("---\n")) {
+    async readProperties(text, documentType): Promise<NoteProperties> {
+      if (documentType !== "markdown" || !text.startsWith("---\n")) {
         return { properties: [], title: null, header: null, error: null }
       }
       return {
@@ -123,8 +123,8 @@ function fakeClient(current: WorkspaceSettings = settings) {
         error: null,
       }
     },
-    async writeProperties(text, properties, markdown) {
-      propertyWrites.push({ text, properties, markdown })
+    async writeProperties(text, properties, documentType) {
+      propertyWrites.push({ text, properties, documentType })
       return `---\ntitle: ${String(properties[0]?.value)}\n---\n${text.slice(text.indexOf("# "))}`
     },
     async linkTarget(from, path) {
@@ -146,6 +146,7 @@ function fakeClient(current: WorkspaceSettings = settings) {
     trash: unused,
     removeClone: unused,
     resolveLink: unused,
+    resolveParent: unused,
     search: unused,
     pendingText: async () => [],
     contentHash: async () => "hash",
@@ -269,7 +270,9 @@ describe("Markdown notes in the app (ADR-0031)", () => {
     await user.type(title, "X{Enter}")
 
     await waitFor(() => expect(propertyWrites.length).toBeGreaterThan(0))
-    expect(propertyWrites.every((write) => write.markdown === true)).toBe(true)
+    expect(
+      propertyWrites.every((write) => write.documentType === "markdown"),
+    ).toBe(true)
     await waitFor(async () => expect(await editorText()).toContain("title: X"))
     await waitFor(() => expect(files["Ideas.md"]).toContain("title: X"), {
       timeout: 2000,

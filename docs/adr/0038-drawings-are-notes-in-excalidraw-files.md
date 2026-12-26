@@ -24,5 +24,6 @@ Rocky makes and edits drawings in one format, `.excalidraw`. The user wants draw
 ## Consequences
 
 - Excalidraw's format has no place for `properties`, so an app that saves the file is expected to drop it. The drawing is kept. The user accepted this.
-- Rocky must put `properties` back on every save: Excalidraw's own serializer leaves it out.
+- Rocky must put `properties` back on every save: Excalidraw's own serializer leaves it out. The app does it, not the plugin's page: page saves and property edits go through one queue for the file (`frame-file.ts`), so neither overwrites the other.
+- A drawing is a note only while the plugin is on, and is never the default note type.
 - `Plan.excalidraw` and `Plan.md` now have the same note name, so existing vaults may get new ambiguity warnings.

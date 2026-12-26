@@ -12,17 +12,20 @@ use typst_syntax::{LinkedNode, SyntaxKind};
 
 use crate::VaultPath;
 use crate::headings::Heading;
-use crate::property_links::YamlQuote;
+use crate::properties::HeaderFormat;
+use crate::property_links::{YamlQuote, header_links};
 use crate::source::walk;
 
 /// How a link is written in a note: a Typst `#link("…")` string, a Markdown
-/// link `[text](…)`, a wikilink `[[…]]`, a wikilink in a property of a Markdown
-/// note (ADR-0031), or a plain name or path in any note's `parents` property,
+/// link `[text](…)`, a wikilink `[[…]]`, a wikilink in a property of a note
+/// (ADR-0031, ADR-0037), or a plain name or path in any note's `parents` property,
 /// which places the note in the tree (ADR-0025) and is not a backlink. A path in
 /// a Typst note's `#import`, `#include`, `image("…")` or the like (ADR-0024) is
 /// no link either, but follows a rename or move as they do. `Html` is the
 /// `href` or `src` of a tag in a Markdown note (ADR-0035), always a path from
-/// the note.
+/// the note. The link of an element of a drawing (ADR-0038) is a wikilink
+/// (`ElementWikilink`) or a path, as in a Markdown link (`ElementPath`), in a
+/// JSON string.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LinkSyntax {
     Typst,
@@ -32,6 +35,8 @@ pub enum LinkSyntax {
     Property(YamlQuote),
     Parent(YamlQuote),
     TypstPath,
+    ElementWikilink,
+    ElementPath,
 }
 
 /// A link into the vault in a note's source.
@@ -46,11 +51,12 @@ pub struct Link {
     pub syntax: LinkSyntax,
 }
 
-/// Every vault link in a note's `text`, in source order: each call to
-/// `link` whose destination is a string without a URL scheme, in markup or
-/// in code. Links in comments and raw text are not links.
+/// Every vault link in a Typst note's `text`, in source order: the wikilinks
+/// in its properties, then each call to `link` whose destination is a string
+/// without a URL scheme, in markup or in code. Links in comments and raw text
+/// are not links, and neither is `[[Ideas]]` in the body.
 pub fn extract_links(text: &str) -> Vec<Link> {
-    let mut links = Vec::new();
+    let mut links = header_links(text, HeaderFormat::Typst);
     walk(text, |node| {
         if node.kind() == SyntaxKind::FuncCall {
             links.extend(link_call(node));
@@ -160,6 +166,22 @@ pub enum Resolution {
 pub struct ResolvedLink {
     pub resolution: Resolution,
     pub heading: Option<Heading>,
+}
+
+/// What an entry of the `parents` property leads to (ADR-0025). Serialized as
+/// `@rocky/client`'s `ParentResolution`: its name as `status`, with the `path`
+/// or the `candidates` it has.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(tag = "status", rename_all = "lowercase")]
+pub enum ParentResolution {
+    /// A note, which is the folder note when the entry names a folder with one.
+    Resolved { path: VaultPath },
+    /// A folder without a folder note: a parent with nothing to open.
+    Folder { path: VaultPath },
+    /// No note or folder.
+    Missing,
+    /// Several notes or folders, sorted by path.
+    Ambiguous { candidates: Vec<VaultPath> },
 }
 
 /// `path`, written relative to `folder` with `./` and `../` segments, as a

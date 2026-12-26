@@ -39,9 +39,12 @@ export type WebPageTabProps = {
   openExternal?: (url: string) => Promise<void> | void
 }
 
-/** What the app draws over panels: a native view must not cover these. */
+/**
+ * What the app draws over panels: a native view must not cover these. Nor may
+ * it show, and take keys, while the app is out of use.
+ */
 const OVERLAYS =
-  '[role="dialog"], [role="alertdialog"], [role="menu"], [data-covers-web-pages]'
+  '[role="dialog"], [role="alertdialog"], [role="menu"], [data-covers-web-pages], [data-shell][inert]'
 
 function overlayOpen(): boolean {
   return document.querySelector(OVERLAYS) !== null

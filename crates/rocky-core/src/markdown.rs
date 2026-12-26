@@ -19,7 +19,7 @@ use crate::headings::Heading;
 use crate::links::{Link, LinkSyntax, has_url_scheme};
 use crate::markdown_blocks::{LeafKind, Tag, blocks, inline_html_end, tag};
 use crate::properties::{HeaderFormat, HeaderSpan, header_span};
-use crate::property_links::property_links;
+use crate::property_links::header_links;
 
 /// Every vault link in a Markdown note's `text`, in source order. A link's
 /// `range` covers its target as written: a Markdown link's destination (inside
@@ -27,8 +27,7 @@ use crate::property_links::property_links;
 /// value of an attribute. Its `target` is that text with `%XX` escapes decoded
 /// for Markdown links and attributes.
 pub fn extract_markdown_links(text: &str) -> Vec<Link> {
-    let header = header_span(text, HeaderFormat::Markdown);
-    let mut links = header.map_or_else(Vec::new, |header| property_links(text, header.yaml));
+    let mut links = header_links(text, HeaderFormat::Markdown);
     let text = &*with_line_feeds(text);
     links.extend(links_in_blocks(
         text,
@@ -760,7 +759,7 @@ fn skip_code_span(bytes: &[u8], at: usize) -> Option<usize> {
 }
 
 /// The wikilink opening at `at`, when `[[` is there, and the index after it.
-fn wikilink(text: &str, at: usize) -> Option<(Link, usize)> {
+pub(crate) fn wikilink(text: &str, at: usize) -> Option<(Link, usize)> {
     let rest = text[at..].strip_prefix("[[")?;
     let inner_start = at + 2;
     let close = rest.find("]]")?;

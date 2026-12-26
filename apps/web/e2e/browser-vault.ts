@@ -117,6 +117,16 @@ export function sidebar(page: Page): Locator {
   return page.getByRole("navigation", { name: "Vault" })
 }
 
+/**
+ * Opens the tree's file `name` in a tab that stays, with Ctrl+click. A plain
+ * click's tab is temporary, and the next file takes its place.
+ */
+export async function openKept(page: Page, name: string): Promise<void> {
+  await sidebar(page)
+    .getByRole("button", { name, exact: true })
+    .click({ modifiers: ["ControlOrMeta"] })
+}
+
 /** Opens the name field of a new file of `type`, from the tree's New file. */
 export async function newFile(page: Page, type: string): Promise<void> {
   await sidebar(page).getByRole("button", { name: "New file" }).click()
@@ -182,9 +192,7 @@ export async function openBrowserVault(page: Page): Promise<void> {
     )
     await page.getByRole("button", { name: openVaultButton }).click()
     await opened
-    await expect(page.getByText("Opening vault…", { exact: true })).toHaveCount(
-      0,
-    )
+    await vaultReady(page)
     if (needsProfile) {
       await expect(
         page.getByRole("dialog", { name: "Choose a profile" }),
@@ -195,6 +203,11 @@ export async function openBrowserVault(page: Page): Promise<void> {
   }
   await dismissProfileDialog(page)
   await expect(sidebar(page)).toBeVisible()
+}
+
+/** Waits until no vault is opening: the app, on screen all along, can be used. */
+export async function vaultReady(page: Page): Promise<void> {
+  await expect(page.locator('[data-shell][aria-busy="false"]')).toBeVisible()
 }
 
 /**
@@ -213,6 +226,8 @@ export async function reloadVault(page: Page): Promise<void> {
  * #106); the vault then has its default settings, as before profiles.
  */
 export async function dismissProfileDialog(page: Page): Promise<void> {
+  // The dialog, if there is one, comes as the vault is ready.
+  await vaultReady(page)
   const dialog = page.getByRole("dialog", { name: "Choose a profile" })
   await expect(dialog.or(sidebar(page)).first()).toBeVisible()
   if (await dialog.isVisible()) {

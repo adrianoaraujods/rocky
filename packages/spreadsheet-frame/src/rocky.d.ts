@@ -5,6 +5,23 @@ type RockyContext =
   | { kind: "tool"; toolId: string }
   | { kind: "file"; path: string }
 
+/** What the user chose to link to (`PickedLink` in the app's `frame-api.ts`). */
+type RockyPickedLink = {
+  /** As a link in a note names it: `Ideas`. */
+  target: string
+  /** From the folder of the page's file: `../Notes/Ideas.md`. */
+  path: string
+  heading?: string
+  name: string
+}
+
+type RockyLinkState = "resolved" | "missing" | "ambiguous"
+
+/** The colours links have in the app, `#rrggbb`. */
+type RockyLinkColors = Partial<Record<RockyLinkState, string>>
+
+type RockyColors = { theme: RockyTheme; linkColors: RockyLinkColors }
+
 interface RockyApi {
   vault: {
     read(path: string): Promise<string>
@@ -12,11 +29,19 @@ interface RockyApi {
     write(path: string, text: string): Promise<void>
     writeBytes(path: string, bytes: Uint8Array): Promise<void>
   }
+  links: {
+    /** Has the user choose what to link to; null when they choose nothing. */
+    pick(): Promise<RockyPickedLink | null>
+    /** What each link leads to; null for one that is not into the vault. */
+    states(links: string[]): Promise<(RockyLinkState | null)[]>
+  }
   on(
     event: "init",
-    handler: (message: { context: RockyContext; theme: RockyTheme }) => void,
+    handler: (message: { context: RockyContext } & RockyColors) => void,
   ): void
-  on(event: "theme", handler: (message: { theme: RockyTheme }) => void): void
+  on(event: "theme", handler: (message: RockyColors) => void): void
+  /** Files of the vault may have changed. */
+  on(event: "vault", handler: () => void): void
 }
 
 interface Window {

@@ -256,7 +256,9 @@ describe("the settings tabs", () => {
     const help = document.getElementById(
       setting.getAttribute("aria-describedby") ?? "",
     )
-    expect(help?.textContent).toBe("When off, the brackets are ordinary text.")
+    expect(help?.textContent).toBe(
+      "When off, the brackets are ordinary text. In properties they always open it.",
+    )
   })
 
   it("name the command that already has a shortcut", async () => {

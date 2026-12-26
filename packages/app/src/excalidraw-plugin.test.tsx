@@ -22,7 +22,7 @@ async function unused(): Promise<never> {
 const file = (path: string): TreeNode => ({
   name: path.slice(path.lastIndexOf("/") + 1),
   path,
-  kind: "file",
+  kind: path.endsWith(".excalidraw") ? "note" : "file",
   children: [],
 })
 
@@ -58,7 +58,7 @@ function fakeClient(
     allowThirdPartyPlugins: false,
   }
   const paths = new Set(options.files ?? ["Sketches/Plan.excalidraw"])
-  const created: { folder: string; name: string; text: string }[] = []
+  const created: { folder: string; name: string; documentType?: string }[] = []
   const tree = (): TreeNode =>
     folder("", [
       folder("Sketches", [...paths].map(file)),
@@ -72,12 +72,12 @@ function fakeClient(
     async readFile(path) {
       return paths.has(path) ? new TextEncoder().encode(DRAWING) : null
     },
-    async createFile(folderPath, name, text) {
-      const path = folderPath ? `${folderPath}/${name}` : name
+    async createNote(folderPath, name, documentType) {
+      const path = `${folderPath && `${folderPath}/`}${name}.excalidraw`
       if (paths.has(path) || options.taken?.includes(path)) {
         throw new ClientError("AlreadyExists", `${path} already exists`)
       }
-      created.push({ folder: folderPath, name, text })
+      created.push({ folder: folderPath, name, documentType })
       paths.add(path)
       return path
     },
@@ -112,7 +112,7 @@ function fakeClient(
     writeNote: unused,
     writeFile: unused,
     writeFileBytes: unused,
-    createNote: unused,
+    createFile: unused,
     createFolder: unused,
     rename: unused,
     moveTo: unused,
@@ -123,6 +123,7 @@ function fakeClient(
     trash: unused,
     removeClone: unused,
     resolveLink: unused,
+    resolveParent: unused,
     linkTarget: unused,
     noteHeadings: unused,
     search: unused,
@@ -175,7 +176,7 @@ describe("the Excalidraw plugin's manifest", () => {
     expect(manifest?.contributes.documentTypes).toEqual([
       expect.objectContaining({
         extensions: [".excalidraw"],
-        note: false,
+        note: true,
         view: "frame",
       }),
     ])
@@ -192,9 +193,7 @@ describe("drawings in the app", () => {
     const user = renderApp(client)
     await openVault(user)
 
-    await user.click(
-      await screen.findByRole("button", { name: "Plan.excalidraw" }),
-    )
+    await user.click(await screen.findByRole("button", { name: "Plan" }))
 
     const frame = (await screen.findByTitle(/Excalidraw/)) as HTMLIFrameElement
     expect(frame.getAttribute("sandbox")).toBe("allow-scripts")
@@ -229,12 +228,8 @@ describe("drawings in the app", () => {
     await waitFor(() => expect(created).toHaveLength(1))
     expect(created[0]).toMatchObject({
       folder: "",
-      name: "Untitled.excalidraw",
-    })
-    // A file Excalidraw can open: its own JSON, with nothing drawn yet.
-    expect(JSON.parse(created[0]?.text ?? "")).toMatchObject({
-      type: "excalidraw",
-      elements: [],
+      name: "Untitled",
+      documentType: "drawing",
     })
     expect(await screen.findByTitle(/Excalidraw/)).toBeTruthy()
     expect(
@@ -248,9 +243,7 @@ describe("drawings in the app", () => {
     })
     const user = renderApp(client)
     await openVault(user)
-    await user.click(
-      await screen.findByRole("button", { name: "Plan.excalidraw" }),
-    )
+    await user.click(await screen.findByRole("button", { name: "Plan" }))
     await screen.findByTitle(/Excalidraw/)
 
     await user.keyboard("{Control>}p{/Control}")
@@ -262,7 +255,7 @@ describe("drawings in the app", () => {
     await waitFor(() => expect(created).toHaveLength(1))
     expect(created[0]).toMatchObject({
       folder: "Sketches",
-      name: "Untitled 2.excalidraw",
+      name: "Untitled 2",
     })
   })
 })
@@ -271,9 +264,7 @@ async function openDrawing() {
   const { client } = fakeClient()
   const user = renderApp(client)
   await openVault(user)
-  await user.click(
-    await screen.findByRole("button", { name: "Plan.excalidraw" }),
-  )
+  await user.click(await screen.findByRole("button", { name: "Plan" }))
   const frame = (await screen.findByTitle(/Excalidraw/)) as HTMLIFrameElement
   await waitFor(() => expect(frame.srcdoc).toContain("the drawing page"))
   const win = frame.contentWindow as Window

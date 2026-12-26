@@ -16,7 +16,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use js_sys::Promise;
-use rocky_core::{HeaderFormat, NoteHeader, Properties, Value, VaultPath};
+use rocky_core::{DocumentType, HeaderFormat, NoteHeader, Properties, Value, VaultPath};
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::future_to_promise;
@@ -173,6 +173,13 @@ export interface Heading {
   offset: number
   label: string | null
 }
+
+/** What an entry of `parents` leads to (ADR-0025). */
+export type ParentResolution =
+  | { status: "resolved"; path: string }
+  | { status: "folder"; path: string }
+  | { status: "missing" }
+  | { status: "ambiguous"; candidates: string[] }
 
 /** What a link target points at (ADR-0021). */
 export type LinkResolution =
@@ -347,10 +354,13 @@ pub fn markdown_link_targets(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// The properties in a note's `text`.
+/// The properties in the `text` of a note of `document_type`, Typst unless given.
 #[wasm_bindgen(js_name = readProperties, unchecked_return_type = "NoteProperties")]
-pub fn read_properties(text: &str, markdown: Option<bool>) -> Result<JsValue, JsValue> {
-    let header = NoteHeader::parse_as(text, header_format(markdown));
+pub fn read_properties(
+    text: &str,
+    #[wasm_bindgen(js_name = documentType)] document_type: Option<String>,
+) -> Result<JsValue, JsValue> {
+    let header = NoteHeader::parse_as(text, header_format(document_type));
     let utf16 = |byte: usize| text[..byte].encode_utf16().count();
     let read = NoteProperties {
         title: header.properties().title().map(str::to_owned),
@@ -382,24 +392,21 @@ pub fn read_properties(text: &str, markdown: Option<bool>) -> Result<JsValue, Js
 pub fn write_properties(
     text: &str,
     #[wasm_bindgen(unchecked_param_type = "Property[]")] properties: JsValue,
-    markdown: Option<bool>,
+    #[wasm_bindgen(js_name = documentType)] document_type: Option<String>,
 ) -> Result<String, JsValue> {
     let entries: Vec<Entry> = serde_wasm_bindgen::from_value(properties).map_err(|error| {
         named_error("InvalidProperties", &format!("invalid properties: {error}"))
     })?;
     Properties::from_entries(entries.into_iter().map(|entry| (entry.key, entry.value)))
-        .write_as(text, header_format(markdown))
+        .write_as(text, header_format(document_type))
         .map_err(to_js)
 }
 
-/// Where a note keeps its properties: a Markdown note's frontmatter or a Typst
-/// note's comment header (ADR-0031).
-fn header_format(markdown: Option<bool>) -> HeaderFormat {
-    if markdown.unwrap_or(false) {
-        HeaderFormat::Markdown
-    } else {
-        HeaderFormat::Typst
-    }
+/// Where a note of `document_type` keeps its properties.
+fn header_format(document_type: Option<String>) -> HeaderFormat {
+    document_type.map_or(HeaderFormat::Typst, |id| {
+        HeaderFormat::of(&DocumentType::new(id))
+    })
 }
 
 /// An open vault. Calls must not overlap: await each one before the next
@@ -789,6 +796,17 @@ impl Vault {
         let vault = self.inner.try_borrow().map_err(|_| busy())?;
         vault
             .resolve_link(&from, &target)
+            .serialize(&serde_wasm_bindgen::Serializer::json_compatible())
+            .map_err(JsValue::from)
+    }
+
+    /// What `target`, an entry of `parents` in the note at `from`, leads to.
+    #[wasm_bindgen(js_name = resolveParent, unchecked_return_type = "ParentResolution")]
+    pub fn resolve_parent(&self, from: String, target: String) -> Result<JsValue, JsValue> {
+        let from = VaultPath::new(&from).map_err(to_js)?;
+        let vault = self.inner.try_borrow().map_err(|_| busy())?;
+        vault
+            .resolve_parent_link(&from, &target)
             .serialize(&serde_wasm_bindgen::Serializer::json_compatible())
             .map_err(JsValue::from)
     }

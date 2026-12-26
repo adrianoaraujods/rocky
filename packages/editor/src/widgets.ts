@@ -35,6 +35,7 @@ import {
   SharedDefs,
   TypstWidget,
 } from "./frames.ts"
+import { external } from "./external.ts"
 import { guardHiddenHeader } from "./hidden-header.ts"
 import { propertiesHeaderEnd, propertiesHeaderField } from "./properties.ts"
 
@@ -526,9 +527,12 @@ const openFrame: OpenFrame = (view, dom, hash, touch) => {
 const headerGuard = guardHiddenHeader({
   end: (state) =>
     state.field(modeField) === "source" ? null : propertiesHeaderEnd(state),
-  // Nobody writes in read mode: a change there is the host's, which mirrors
-  // the source beside it.
-  fromOutside: ({ startState }) => startState.field(modeField) === "read",
+  // A rename that updates a link in the properties changes the file. And nobody
+  // writes in read mode: a change there is the host's, which mirrors the source
+  // beside it.
+  fromOutside: (transaction) =>
+    transaction.annotation(external) === true ||
+    transaction.startState.field(modeField) === "read",
 })
 
 /**

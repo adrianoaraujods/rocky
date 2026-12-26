@@ -240,9 +240,8 @@ function createMotion(initial: DrawerOptions) {
 const FOCUSABLE =
   'a[href], button, input, select, textarea, [contenteditable="true"], iframe, [tabindex]'
 
-/** Keeps Tab inside `root`. */
-function trapTab(root: HTMLElement, event: KeyboardEvent) {
-  const stops = [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
+function tabStops(root: Element): HTMLElement[] {
+  return [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
     (element) =>
       element.tabIndex >= 0 &&
       !element.matches(":disabled") &&
@@ -250,15 +249,29 @@ function trapTab(root: HTMLElement, event: KeyboardEvent) {
       // jsdom has neither layout nor this.
       (element.checkVisibility?.() ?? true),
   )
-  const first = stops[0]
-  const last = stops.at(-1)
-  if (!first || !last) return
-  const at = document.activeElement
-  const outside = !root.contains(at) || !stops.includes(at as HTMLElement)
-  if (event.shiftKey ? at === first || outside : at === last) {
+}
+
+/** Keeps Tab inside `root` and the toasts, which lie over it. */
+function trapTab(root: HTMLElement, event: KeyboardEvent) {
+  const toasts = document.querySelector("[data-sonner-toaster]")
+  const groups = [tabStops(root), toasts ? tabStops(toasts) : []].filter(
+    (stops) => stops.length > 0,
+  )
+  const [first] = groups
+  if (!first) return
+  const at = document.activeElement as HTMLElement
+  const group = groups.findIndex((stops) => stops.includes(at))
+  if (group === -1) {
+    if (!event.shiftKey) return
     event.preventDefault()
-    ;(event.shiftKey ? last : first).focus()
+    first.at(-1)?.focus()
+    return
   }
+  const step = event.shiftKey ? -1 : 1
+  if (at !== groups[group].at(event.shiftKey ? 0 : -1)) return
+  event.preventDefault()
+  const next = groups[(group + step + groups.length) % groups.length]
+  next.at(event.shiftKey ? -1 : 0)?.focus()
 }
 
 /**

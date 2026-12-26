@@ -34,6 +34,11 @@ describe("text typed in a cell", () => {
     expect(withPlainText(cell)).toEqual({ v: "TRUE", p: null })
   })
 
+  it("is plain when only what was added has Univer's colour", () => {
+    const cell = typed("Tearoom", [{ st: 3, ed: 7, ts: { cl: COLOR } }])
+    expect(withPlainText(cell)).toEqual({ v: "Tearoom", p: null })
+  })
+
   it("keeps a style that all of it has", () => {
     const red = { rgb: "#ff0000" }
     const cell = typed("Total", [

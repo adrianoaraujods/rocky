@@ -23,6 +23,7 @@ import type { CompileResult, Diagnostic, Engine } from "@rocky/engine"
 import { afterEach, describe, expect, it } from "vitest"
 
 import {
+  external,
   hostDiagnosticsEffect,
   livePreview,
   type PreviewMode,
@@ -114,6 +115,18 @@ describe("properties header", () => {
       expect(text).toContain("= Ideas")
       expect(text).toContain("A paragraph.")
     }
+  })
+
+  it("takes a change to the file, such as a link updated by a rename", async () => {
+    const view = editor(note)
+    await settle()
+    const from = note.indexOf("title: Ideas") + "title: ".length
+    const changes = { from, to: from + "Ideas".length, insert: "Plans" }
+
+    view.dispatch({ changes })
+    expect(view.state.doc.toString()).toBe(note)
+    view.dispatch({ changes, annotations: external.of(true) })
+    expect(view.state.doc.toString()).toBe(note.replace("Ideas", "Plans"))
   })
 
   it("keeps the caret out of the hidden header", async () => {

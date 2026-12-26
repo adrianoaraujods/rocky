@@ -8,6 +8,7 @@ import type {
   ClientErrorCode,
   Heading,
   LinkResolution,
+  ParentResolution,
   LinkRewrite,
   NoteProperties,
   NoteSummary,
@@ -59,11 +60,11 @@ export type Calls = {
   readLayout: { args: []; result: string | null }
   writeLayout: { args: [layout: string]; result: undefined }
   readProperties: {
-    args: [text: string, markdown?: boolean]
+    args: [text: string, documentType?: string]
     result: NoteProperties
   }
   writeProperties: {
-    args: [text: string, properties: Property[], markdown?: boolean]
+    args: [text: string, properties: Property[], documentType?: string]
     result: string
   }
   trash: { args: [path: string]; result: undefined }
@@ -76,6 +77,10 @@ export type Calls = {
   resolveLink: {
     args: [from: string, target: string]
     result: LinkResolution
+  }
+  resolveParent: {
+    args: [from: string, target: string]
+    result: ParentResolution
   }
   linkTarget: { args: [from: string, path: string]; result: string }
   noteHeadings: { args: [path: string]; result: Heading[] }

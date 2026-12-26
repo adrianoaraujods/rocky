@@ -1,25 +1,26 @@
 import type { Page } from "@playwright/test"
 
 import {
-  unzip,
-  zip,
-} from "../../../packages/spreadsheet-frame/src/zip-fixture.ts"
-
-import {
   expandTree,
   newFile,
   openBrowserVault,
   readBrowserVault,
-  readBrowserVaultBytes,
   seedBrowserVault,
   sidebar,
 } from "./browser-vault.ts"
 import { expect, test } from "./fixtures.ts"
+import {
+  ON,
+  cellAt,
+  file,
+  frame,
+  pressCell,
+  sheetXml,
+  xlsxWith,
+} from "./spreadsheet.ts"
 
 // Opening the vault loads the engine's WASM and fonts in a worker.
 test.setTimeout(120_000)
-
-const ON = JSON.stringify({ enabledPlugins: ["image", "code", "spreadsheet"] })
 
 /** A frame's page refused something its Content-Security-Policy does not allow. */
 function policyViolations(page: Page): string[] {
@@ -30,25 +31,6 @@ function policyViolations(page: Page): string[] {
     }
   })
   return violations
-}
-
-const frame = (page: Page) =>
-  page.frameLocator('iframe[title="Spreadsheet (Univer)"]')
-
-/** Presses in the middle of a cell, by zero-based row and column. */
-async function pressCell(page: Page, row: number, column: number) {
-  const at = await cellAt(page, row, column)
-  await page.mouse.click(at.x, at.y)
-}
-
-/** Where a cell of a new sheet is: its headers and cells have fixed sizes. */
-async function cellAt(page: Page, row: number, column: number) {
-  const canvas = frame(page).locator("[id^=univer-sheet-main-canvas]")
-  await canvas.waitFor()
-  const box = await canvas.boundingBox()
-  if (!box) throw new Error("the sheet has no canvas")
-  const [x, y] = [box.x + 46 + column * 88, box.y + 20 + row * 24]
-  return { x: x + 44, y: y + 12, right: x + 88, bottom: y + 24 }
 }
 
 /** Runs in a spreadsheet's page: makes its saves fail. */
@@ -80,49 +62,6 @@ function letWritesGo() {
   ;(window as unknown as { letGo: () => void }).letGo()
 }
 
-const file = (page: Page, name: string) =>
-  sidebar(page).getByRole("button", { name, exact: true })
-
-/** The first sheet of an .xlsx file (a zip archive), as the XML in it. */
-async function sheetXml(page: Page, path: string) {
-  const bytes = await readBrowserVaultBytes(page, path)
-  if (!bytes || bytes.length === 0) return ""
-  const xml = (await unzip(bytes))[SHEET]
-  if (xml === undefined) throw new Error("the workbook has no first sheet")
-  return xml
-}
-
-const SHEET = "xl/worksheets/sheet1.xml"
-
-/** An .xlsx file with one sheet, whose elements are `content`, and `names`. */
-function xlsxWith(content: string, date1904 = false, names = ""): number[] {
-  const types = "application/vnd.openxmlformats-officedocument.spreadsheetml"
-  const main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
-  const rels =
-    "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
-  const relations = (list: [type: string, target: string][]) =>
-    `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${list
-      .map(
-        ([type, target], index) =>
-          `<Relationship Id="rId${index + 1}" Type="${rels}/${type}" Target="${target}"/>`,
-      )
-      .join("")}</Relationships>`
-  return [
-    ...zip({
-      "[Content_Types].xml": `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/xl/workbook.xml" ContentType="${types}.sheet.main+xml"/><Override PartName="/${SHEET}" ContentType="${types}.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="${types}.styles+xml"/></Types>`,
-      "_rels/.rels": relations([["officeDocument", "xl/workbook.xml"]]),
-      "xl/workbook.xml": `<workbook xmlns="${main}" xmlns:r="${rels}"><workbookPr${date1904 ? ' date1904="1"' : ""}/><sheets><sheet name="S" sheetId="1" r:id="rId1"/></sheets>${names && `<definedNames>${names}</definedNames>`}</workbook>`,
-      "xl/_rels/workbook.xml.rels": relations([
-        ["worksheet", "worksheets/sheet1.xml"],
-        ["styles", "styles.xml"],
-      ]),
-      // Cells of style 1 are dates, 2 durations and 3 text.
-      "xl/styles.xml": `<styleSheet xmlns="${main}"><fonts count="1"><font/></fonts><fills count="1"><fill><patternFill patternType="none"/></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="4"><xf/><xf numFmtId="14" applyNumberFormat="1"/><xf numFmtId="46" applyNumberFormat="1"/><xf numFmtId="49" applyNumberFormat="1"/></cellXfs></styleSheet>`,
-      [SHEET]: `<worksheet xmlns="${main}" xmlns:r="${rels}">${content}</worksheet>`,
-    }),
-  ]
-}
-
 /** The formulas in the first sheet of an .xlsx file, by cell. */
 async function formulasIn(page: Page, path: string) {
   const xml = await sheetXml(page, path)
@@ -144,6 +83,27 @@ async function typeIntoACell(page: Page, text: string) {
   await page.keyboard.type(text)
   await page.keyboard.press("Enter")
 }
+
+test("a workbook that is only read stays in a temporary tab, also as its formulas are worked out", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    ".rocky/settings.json": ON,
+    "Sums.xlsx": xlsxWith(
+      `<sheetData><row r="1"><c r="A1"><v>2</v></c><c r="B1"><f>A1*3</f></c><c r="C1"><f>SUM(A1:B1)</f><v>8</v></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>${"many words ".repeat(20)}</t></is></c></row></sheetData>`,
+    ),
+  })
+  await openBrowserVault(page)
+  await file(page, "Sums.xlsx").click()
+  await expect(frame(page).locator("canvas").first()).toBeVisible()
+  // Longer than the formulas take, and the wait for a pause in the edits.
+  await page.waitForTimeout(4000)
+  const tab = page.getByRole("tab", { name: "Sums.xlsx" })
+  await expect(tab).toHaveAccessibleDescription(/Temporary tab/)
+  await typeIntoACell(page, "777")
+  await expect(tab).not.toHaveAccessibleDescription(/Temporary tab/)
+})
 
 test("a .csv file opens in the spreadsheet frame, warns about its limits, and edits are saved to the file", async ({
   page,

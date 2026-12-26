@@ -1,4 +1,4 @@
-//! Wikilinks in the properties of a Markdown note (ADR-0031), such as
+//! Wikilinks in the properties of a note (ADR-0031, ADR-0037), such as
 //! `up: "[[Rome]]"`: in any value, however it is quoted. A key, a comment and
 //! the unquoted `up: [[Rome]]`, which YAML reads as a list in a list, hold
 //! none. Also where the names and paths in `parents` are (ADR-0025), in any
@@ -10,7 +10,7 @@ use std::ops::Range;
 use serde_saphyr::granit_parser::{Event, Parser, ScalarStyle};
 
 use crate::links::{Link, LinkSyntax};
-use crate::properties::{Properties, Value};
+use crate::properties::{HeaderFormat, Properties, Value, header_span};
 
 /// How the YAML text around a link is quoted, so which characters of a new
 /// target are escaped.
@@ -74,6 +74,11 @@ impl YamlQuote {
         };
         serde_saphyr::from_str(&quoted).ok().map(Cow::Owned)
     }
+}
+
+/// The wikilinks in the properties of a note's `text`, in source order.
+pub(crate) fn header_links(text: &str, format: HeaderFormat) -> Vec<Link> {
+    header_span(text, format).map_or_else(Vec::new, |header| property_links(text, header.yaml))
 }
 
 /// The wikilinks in the values of the YAML at `yaml` in `text`, in source

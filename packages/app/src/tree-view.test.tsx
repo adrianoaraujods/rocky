@@ -99,9 +99,12 @@ function memoryVault(
     readNote: async () => "",
     renameRewrites: async () => [],
     moveRewrites: async () => [],
-    async createNote(folder: string, name: string) {
+    async createNote(folder: string, name: string, type?: string) {
       if (name.includes("#")) throw new Error(`"#" is not allowed`)
-      const path = join(folder, `${name}.typ`)
+      const path = join(
+        folder,
+        `${name}${type === "drawing" ? ".excalidraw" : ".typ"}`,
+      )
       vault.paths = [...vault.paths, path]
       return path
     },
@@ -638,7 +641,8 @@ describe("New file and New folder", () => {
     await waitFor(() =>
       expect(opened).toEqual(["Sketch.excalidraw excalidraw drawing"]),
     )
-    expect(setup.calls).toEqual(["file Sketch.excalidraw"])
+    // The core writes what a new note holds.
+    expect(setup.calls).toEqual([])
   })
 
   it("go in the selected folder, opening every folder around it", async () => {

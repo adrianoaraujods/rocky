@@ -12,7 +12,8 @@ const note = (name: string) => ({ path: `${name}.typ`, name, text: "" })
 function twoPanels(): LayoutState {
   const start = initialLayout([{ id: "files", defaultEdge: "left" }])
   const one = layout(start, { type: "openNote", note: note("A") })
-  return layout(one, { type: "openNote", note: note("B"), beside: true })
+  const split = layout(one, { type: "splitPanel" })
+  return layout(split, { type: "openNote", note: note("B"), keep: true })
 }
 
 const show = (state: LayoutState, narrow = true) =>

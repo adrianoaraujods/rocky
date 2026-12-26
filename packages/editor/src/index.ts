@@ -18,6 +18,7 @@ export {
   ROCKY_DRAG_PATH_TYPE,
 } from "./drag-paste.ts"
 export { hostDiagnosticsEffect } from "./diagnostics.ts"
+export { external } from "./external.ts"
 export { guardHiddenHeader, type HiddenHeader } from "./hidden-header.ts"
 export {
   documentText,
@@ -39,6 +40,7 @@ export {
 } from "./link-picker.ts"
 export {
   hasUrlScheme,
+  describeLinkState,
   markChips,
   type LinkChipState,
   type RockyLinks,

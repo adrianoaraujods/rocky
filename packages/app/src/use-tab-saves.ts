@@ -1,4 +1,4 @@
-import type { RefObject } from "react"
+import { type RefObject, useCallback } from "react"
 
 import type { OpenFrame } from "./file-frame.tsx"
 import {
@@ -10,7 +10,7 @@ import {
   type Tab,
   tabTitle,
 } from "./layout.ts"
-import { mapRenamedPath } from "./paths.ts"
+import { isDrawingPath, mapRenamedPath } from "./paths.ts"
 import type { FrameSaves } from "./plugin-frame.tsx"
 import type { RegisteredTool } from "./registry.ts"
 import {
@@ -102,8 +102,9 @@ export function useTabSaves({
 
   /**
    * The editors and pages that renaming, moving or deleting `path` ("" for the
-   * whole vault) may change something for: those with a file there, and every open note, since the links
-   * in it may be updated. No other file of the vault is touched.
+   * whole vault) may change something for: those with a file there, and every
+   * open note, since the links in it may be updated. `drawings` are the notes
+   * among them that a page shows, and that are elsewhere. No other file of the vault is touched.
    */
   function affectedBy(path: string) {
     const there = (at: string) =>
@@ -118,7 +119,10 @@ export function useTabSaves({
     const frames = [...openFrames.current].filter(([, frame]) =>
       there(frame.path()),
     )
-    return { editors, frames }
+    const drawings = [...openFrames.current].filter(
+      ([, frame]) => isDrawingPath(frame.path()) && !there(frame.path()),
+    )
+    return { editors, frames, drawings }
   }
 
   /** The editors on screen in the tabs `tabIds`. */
@@ -142,7 +146,13 @@ export function useTabSaves({
   async function flushFor(path: string) {
     while (moving.current) await moving.current.done
     const { editors, frames } = affectedBy(path)
-    for (const editor of editors) await editor.flush()
+    for (const editor of editors) {
+      await editor.flush()
+      // Only its panel has that edit, and the tab gets a new one.
+      const refused = editor.outsideText() && editor.saveError()
+      if (refused && mapRenamedPath(editor.path(), path, path) !== null)
+        throw new Error(notSaved(editor.name, refused))
+    }
     const tools = layoutPanels(layoutRef.current).flatMap((panel) =>
       panel.tabs.flatMap(({ id, content }) =>
         content.type === "tool" ? [id] : [],
@@ -152,6 +162,23 @@ export function useTabSaves({
       ...frames.map(([tabId]) => tabId),
       ...tools,
     ])
+    if (stuck.length > 0)
+      throw new Error(stuck.map((tab) => keptText(tab)).join("\n"))
+  }
+
+  /**
+   * Has the open drawings among `paths`, or all of them, saved before their
+   * links are updated: a page then reads its file anew. Fails when one cannot
+   * save, or not yet.
+   */
+  async function flushDrawings(paths?: readonly string[]) {
+    const stuck = await flushFrames(
+      [...openFrames.current].flatMap(([tabId, frame]) =>
+        isDrawingPath(frame.path()) && (paths?.includes(frame.path()) ?? true)
+          ? [tabId]
+          : [],
+      ),
+    )
     if (stuck.length > 0)
       throw new Error(stuck.map((tab) => keptText(tab)).join("\n"))
   }
@@ -281,6 +308,29 @@ export function useTabSaves({
     ]
   }
 
+  /** The `register` of a page with a file of the vault. */
+  const registerFrame = useCallback(
+    (tabId: string, frame: OpenFrame | undefined) => {
+      if (frame) {
+        openFrames.current.set(tabId, frame)
+        frameSaves.current.set(tabId, frame)
+      } else {
+        openFrames.current.delete(tabId)
+        frameSaves.current.delete(tabId)
+      }
+    },
+    [openFrames, frameSaves],
+  )
+
+  /** That of a page with a file outside it, which has only saves to give. */
+  const registerSelectedFrame = useCallback(
+    (tabId: string, frame: OpenFrame | undefined) => {
+      if (frame) frameSaves.current.set(tabId, frame)
+      else frameSaves.current.delete(tabId)
+    },
+    [frameSaves],
+  )
+
   /** The `registerSaves` of the frame in tab `tabId`. */
   function registerFrameSaves(tabId: string) {
     return (saves: FrameSaves | undefined) => {
@@ -330,7 +380,7 @@ export function useTabSaves({
   /**
    * The tabs that `action` closes, moves to another panel or covers with
    * another tab, whose frames and editors go away. A Typst note that moves is
-   * not one, as the layout takes its edits along; nor is a tool that is
+   * not one, as the layout takes the edits in its text along; nor is a tool that is
    * covered, which stays mounted.
    */
   function tabsLeavingFor(action: LayoutAction): string[] {
@@ -346,7 +396,10 @@ export function useTabSaves({
       const next = after.find(({ id }) => id === panel.id)
       return panel.tabs.flatMap(({ id, content }) => {
         if (!next?.tabs.some((tab) => tab.id === id))
-          return stays.has(id) ? [] : [id]
+          return stays.has(id) &&
+            !editorsOf([id]).some((editor) => editor.outsideText())
+            ? []
+            : [id]
         return id === panel.activeTabId &&
           id !== next.activeTabId &&
           content.type !== "tool"
@@ -375,10 +428,12 @@ export function useTabSaves({
    * shown; a plugin turned off closes its other tabs all the same. True once
    * `action` is done, at once when nothing has to be saved; false when a tab was
    * kept, or its plugin was turned on again. An action that depends on what is
-   * saved meanwhile is given as a function, asked again as it is done.
+   * saved meanwhile is given as a function, asked again as it is done. `done` is
+   * called with it, before anything else can happen.
    */
   function layoutDispatch(
     action: LayoutAction | (() => LayoutAction),
+    done: () => void = () => {},
   ): true | Promise<boolean> {
     const actionNow = () => (typeof action === "function" ? action() : action)
     const move = moving.current
@@ -388,6 +443,7 @@ export function useTabSaves({
           "tabId" in action && action.tabId !== undefined
             ? { ...action, tabId: tabIdAfter(move, action.tabId) }
             : action,
+          done,
         ),
       )
     }
@@ -398,6 +454,7 @@ export function useTabSaves({
       // The reason a tab was kept before goes away with it.
       setKept((tabs) => tabs.filter(({ tabId }) => !leaving.includes(tabId)))
       dispatch(actionNow())
+      done()
       return true
     }
     if (onAgain(actionNow())) return true
@@ -407,11 +464,11 @@ export function useTabSaves({
       const turnedOff = asked.type === "closePluginTabs"
       await Promise.all(editors.map(flushLeaving))
       // Files began to move meanwhile, perhaps with edits not saved yet.
-      if (moving.current) return layoutDispatch(action)
+      if (moving.current) return layoutDispatch(action, done)
       const stuck = stuckEditors(leaving)
       if (stuck.length === 0 || turnedOff) {
         stuck.push(...(await flushFrames(frames)))
-        if (moving.current) return layoutDispatch(action)
+        if (moving.current) return layoutDispatch(action, done)
       }
       if (onAgain(actionNow())) return false
       if (stuck.length === 0) return leave()
@@ -439,12 +496,15 @@ export function useTabSaves({
     affectedBy,
     anyUnsaved,
     editorsOf,
+    flushDrawings,
     flushFor,
     flushLeaving,
     keep,
     layoutDispatch,
     openEditors,
+    registerFrame,
     registerFrameSaves,
+    registerSelectedFrame,
     saveAll,
     saveSlot,
     settleSaves,

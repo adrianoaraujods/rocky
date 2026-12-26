@@ -54,7 +54,7 @@
       "uniqueItems": true,
       "items": {
         "type": "string",
-        "pattern": "^(vault:(read|write)|network:(\\*\\.)?[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]{1,5})?(,(\\*\\.)?[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]{1,5})?)*|clipboard|open-external)$"
+        "pattern": "^(vault:(read|write)|network:(\\*\\.)?[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]{1,5})?(,(\\*\\.)?[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]{1,5})?)*|clipboard|open-external|link-picker)$"
       }
     },
     "contributes": {
@@ -126,12 +126,11 @@
           "minLength": 1
         },
         "create": {
-          "description": "Lets the user make new files of this type, from New file. Note types are always offered, start empty and can't have it.",
+          "description": "Lets the user make new files of this type, from New file. Note types are always offered: theirs only names an icon.",
           "type": "object",
-          "required": ["text"],
           "properties": {
             "text": {
-              "description": "What a new file holds. It gets the type's first extension; one that the user names with another extension starts empty.",
+              "description": "What a new file holds. Every type but a note's needs it, and a note's can't have it: Rocky writes new notes itself. It gets the type's first extension; one that the user names with another extension starts empty.",
               "type": "string"
             },
             "icon": {

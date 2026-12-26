@@ -40,25 +40,63 @@ impl<S> Vault<S> {
     /// The path a note had before it became a folder note (`/X.typ` for
     /// `X/X.typ`) still names it, as its path without the extension does.
     pub(super) fn resolve_parent(&self, from: &VaultPath, target: &str) -> Option<VaultPath> {
-        self.find_parent(from, target).or_else(|| {
-            let stem = self.types.note_stem(target)?;
-            self.find_parent(from, &format!("{stem}/{}", last_segment(target)))
-        })
+        let mut candidates = self.parent_candidates(from, target);
+        (candidates.len() == 1).then(|| candidates.remove(0))
     }
 
-    /// [`resolve_parent`](Self::resolve_parent) with `target` as it is.
-    pub(super) fn find_parent(&self, from: &VaultPath, target: &str) -> Option<VaultPath> {
+    /// The folders and notes that `target` may name as a parent, sorted: it is
+    /// one when there is only one.
+    fn parent_candidates(&self, from: &VaultPath, target: &str) -> Vec<VaultPath> {
+        let candidates = self.places_named(from, target);
+        if candidates.len() == 1 {
+            return candidates;
+        }
+        let Some(stem) = self.types.note_stem(target) else {
+            return candidates;
+        };
+        let moved = self.places_named(from, &format!("{stem}/{}", last_segment(target)));
+        if moved.len() == 1 || candidates.is_empty() {
+            return moved;
+        }
+        candidates
+    }
+
+    /// What `target`, an entry of `parents` in the note at `from`, leads to.
+    pub fn resolve_parent_link(&self, from: &VaultPath, target: &str) -> ParentResolution {
+        let mut candidates = self.parent_candidates(from, target);
+        match candidates.len() {
+            0 => ParentResolution::Missing,
+            1 => {
+                let path = candidates.remove(0);
+                if self.index.kind(&path) == Some(NodeKind::Note) {
+                    ParentResolution::Resolved { path }
+                } else {
+                    ParentResolution::Folder { path }
+                }
+            }
+            _ => ParentResolution::Ambiguous { candidates },
+        }
+    }
+
+    /// [`parent_candidates`](Self::parent_candidates) with `target` as it is.
+    fn places_named(&self, from: &VaultPath, target: &str) -> Vec<VaultPath> {
         if target.is_empty() {
-            return None;
+            return Vec::new();
         }
         if target.starts_with("./") || target.starts_with("../") {
             let folder = from.parent().unwrap_or(VaultPath::ROOT);
-            return join_relative(&folder, target).and_then(|path| self.exact_parent(&path));
+            let path = join_relative(&folder, target);
+            return path
+                .and_then(|path| self.exact_parent(&path))
+                .into_iter()
+                .collect();
         }
         if target.starts_with('/') {
             return VaultPath::new(target)
                 .ok()
-                .and_then(|path| self.exact_parent(&path));
+                .and_then(|path| self.exact_parent(&path))
+                .into_iter()
+                .collect();
         }
 
         let mut candidates = match self.by_name_or_path(target) {
@@ -91,7 +129,7 @@ impl<S> Vault<S> {
         candidates.extend(folders.into_iter().map(|folder| self.place(folder)));
         candidates.sort();
         candidates.dedup();
-        (candidates.len() == 1).then(|| candidates.remove(0))
+        candidates
     }
 
     /// What `link`, in the note at `from`, points at, when it is one thing.
@@ -309,10 +347,13 @@ impl<S> Vault<S> {
 
     /// The syntax a new link written in the note at `from` takes: Typst's
     /// `#link` in a Typst note, and in a Markdown note the workspace's choice
-    /// of wikilink or Markdown link (ADR-0031).
+    /// of wikilink or Markdown link (ADR-0031). An element of a drawing gets a
+    /// wikilink (ADR-0038).
     pub fn link_syntax(&self, from: &VaultPath) -> LinkSyntax {
-        if !self.is_markdown(from) {
-            return LinkSyntax::Typst;
+        match self.header_format(from) {
+            HeaderFormat::Typst => return LinkSyntax::Typst,
+            HeaderFormat::Drawing => return LinkSyntax::ElementWikilink,
+            HeaderFormat::Markdown => {}
         }
         match self.settings.markdown_links {
             MarkdownLinks::Wikilink => LinkSyntax::Wikilink,
@@ -322,13 +363,20 @@ impl<S> Vault<S> {
 
     /// [`link_target`](Self::link_target) for a link written in `syntax`.
     /// A Markdown link names the target's own extension (`Ideas.md`,
-    /// `Paper.typ`); a wikilink leaves out `.md` and keeps any other.
+    /// `Paper.typ`); a wikilink leaves out `.md` and keeps any other. In the
+    /// properties of a Typst note, it names a note as the note's `#link`s do.
     pub(super) fn link_target_as(
         &self,
         from: &VaultPath,
         path: &VaultPath,
         syntax: LinkSyntax,
     ) -> String {
+        let syntax = match syntax {
+            LinkSyntax::Property(_) if self.header_format(from) == HeaderFormat::Typst => {
+                LinkSyntax::Typst
+            }
+            _ => syntax,
+        };
         let target = match self.settings.link_target {
             // A page finds a file by its path alone.
             _ if syntax == LinkSyntax::Html => relative_target(from, path),
@@ -337,11 +385,14 @@ impl<S> Vault<S> {
             LinkTargetStyle::Relative => relative_target(from, path),
         };
         match syntax {
-            LinkSyntax::Wikilink | LinkSyntax::Property(_) => self.without_md(from, path, target),
+            LinkSyntax::Wikilink | LinkSyntax::ElementWikilink | LinkSyntax::Property(_) => {
+                self.without_md(from, path, target)
+            }
             LinkSyntax::Typst
             | LinkSyntax::TypstPath
             | LinkSyntax::Markdown
             | LinkSyntax::Html
+            | LinkSyntax::ElementPath
             | LinkSyntax::Parent(_) => target,
         }
     }
@@ -390,8 +441,10 @@ impl<S> Vault<S> {
     ) -> Option<String> {
         let keeps_extension = match syntax {
             LinkSyntax::Typst | LinkSyntax::TypstPath | LinkSyntax::Parent(_) => false,
-            LinkSyntax::Markdown | LinkSyntax::Html => true,
-            LinkSyntax::Wikilink | LinkSyntax::Property(_) => !self.is_markdown(path),
+            LinkSyntax::Markdown | LinkSyntax::Html | LinkSyntax::ElementPath => true,
+            LinkSyntax::Wikilink | LinkSyntax::ElementWikilink | LinkSyntax::Property(_) => {
+                !self.is_markdown(path)
+            }
         };
         let segments: Vec<&str> = path.segments().collect();
         let suffix = segments[start..].join("/");

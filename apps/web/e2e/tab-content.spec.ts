@@ -1,6 +1,10 @@
 import type { Locator, Page } from "@playwright/test"
 
-import { openBrowserVault, seedBrowserVault, sidebar } from "./browser-vault.ts"
+import {
+  openBrowserVault,
+  openKept,
+  seedBrowserVault,
+} from "./browser-vault.ts"
 import { expect, test } from "./fixtures.ts"
 import { splitWithTab } from "./tab-drag.ts"
 
@@ -42,8 +46,7 @@ async function start(page: Page, files: Record<string, string>) {
   await openBrowserVault(page)
 }
 
-const open = (page: Page, name: string) =>
-  sidebar(page).getByRole("button", { name, exact: true }).click()
+const open = (page: Page, name: string) => openKept(page, name)
 
 const mode = (page: Page, name: string) =>
   page.getByRole("group", { name: "View" }).getByRole("button", { name })
@@ -182,7 +185,7 @@ test("code selection and a drawing's frame are dark in dark mode", async ({
   expect(await lightness(selection, "background-color")).toBeLessThan(110)
 
   // A notice in the frame is light text on the app's dark page.
-  await open(page, "bad.excalidraw")
+  await open(page, "bad")
   const notice = page
     .frameLocator('iframe[title="Drawing (Excalidraw)"]')
     .getByRole("alert")

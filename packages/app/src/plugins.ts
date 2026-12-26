@@ -43,10 +43,10 @@ export type PluginDocumentType = {
   view: string
   /**
    * Present when the user can make new files of this type, with its first
-   * extension: what they hold, and the name of a built-in icon. Note types
-   * don't take it: they can always be made, and start empty.
+   * extension: what they hold, and the name of a built-in icon. Note types can
+   * always be made, and have no text: the core writes new notes.
    */
-  create?: { text: string; icon?: string }
+  create?: { text?: string; icon?: string }
 }
 
 /** The window edges a tool's permanent instance can start on (ADR-0028). */
@@ -292,9 +292,13 @@ export function validatePluginManifest(
           )
         }
       } else if (
-        !["vault:read", "vault:write", "clipboard", "open-external"].includes(
-          item,
-        )
+        ![
+          "vault:read",
+          "vault:write",
+          "clipboard",
+          "open-external",
+          "link-picker",
+        ].includes(item)
       ) {
         problem(source, path, `has unsupported permission "${item}"`)
       }
@@ -347,20 +351,20 @@ export function validatePluginManifest(
     const view = string(documentType.view, source, `${path}.view`)
     let create: PluginDocumentType["create"]
     if (documentType.create !== undefined) {
-      if (documentType.note) {
-        problem(source, `${path}.create`, "is not for notes, which start empty")
-      }
       const { text, icon } = object(
         documentType.create,
         source,
         `${path}.create`,
         new Set(["text", "icon"]),
       )
-      if (typeof text !== "string") {
+      if (documentType.note && text !== undefined) {
+        problem(source, `${path}.create.text`, "is not for notes")
+      }
+      if (!documentType.note && typeof text !== "string") {
         problem(source, `${path}.create.text`, "must be a string")
       }
       create = {
-        text,
+        ...(typeof text === "string" ? { text } : {}),
         ...(icon !== undefined
           ? { icon: string(icon, source, `${path}.create.icon`) }
           : {}),

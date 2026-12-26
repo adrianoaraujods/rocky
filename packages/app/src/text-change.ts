@@ -1,13 +1,15 @@
 import { isolateHistory } from "@codemirror/commands"
-import { Annotation, Transaction } from "@codemirror/state"
+import { type Annotation, Transaction } from "@codemirror/state"
 import type { EditorView } from "@codemirror/view"
-import { documentText, fileText, resetLineEndings } from "@rocky/editor"
+import {
+  documentText,
+  external,
+  fileText,
+  resetLineEndings,
+} from "@rocky/editor"
 
 import type { Autosave } from "./use-autosave.ts"
 import { type Change, type ChangeOf, rebasedChanges } from "./text-merge.ts"
-
-/** Marks a change the editor takes from the file, rather than an edit to save. */
-export const external = Annotation.define<boolean>()
 
 /** The one change that turns `before` into `after`. */
 export function smallestChange(before: string, after: string): Change {

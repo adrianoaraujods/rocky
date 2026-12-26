@@ -11,10 +11,9 @@ import {
   type Text,
 } from "@codemirror/state"
 import { Decoration, EditorView } from "@codemirror/view"
-import { guardHiddenHeader } from "@rocky/editor"
+import { external, guardHiddenHeader } from "@rocky/editor"
 
 import { areHeadings } from "./frontmatter.ts"
-import { external } from "./text-change.ts"
 
 /** The end of the frontmatter's closing line, as `rocky-core` finds it. */
 function frontmatterEnd(doc: Text): number | null {

@@ -155,6 +155,7 @@ export function useTabDrag(options: TabDragOptions): TabDragHandle {
       const finger = /touch|pen/.test(event.pointerType)
       const listeners = new AbortController()
       let dragging = false
+      let slipped = false
       let result: DropResult = {}
       let resolvedFor: LayoutState | undefined
       let frame = 0
@@ -226,6 +227,7 @@ export function useTabDrag(options: TabDragOptions): TabDragHandle {
           if (move.pointerId !== id) return
           const point = { x: move.clientX, y: move.clientY }
           const far = Math.hypot(point.x - start.x, point.y - start.y)
+          slipped ||= far > SLIP
           // The button went up where no event reached the page.
           if (!finger && move.buttons === 0) finish()
           else if (dragging) {
@@ -252,7 +254,18 @@ export function useTabDrag(options: TabDragOptions): TabDragHandle {
           }
           const { target } = result
           finish()
-          if (tab && target) latest.current.onDrop(target, tab)
+          // A finger that held the tab and went nowhere asks for its menu, which
+          // the browser would have shown.
+          if (tab && finger && !slipped)
+            source.dispatchEvent(
+              new MouseEvent("contextmenu", {
+                bubbles: true,
+                cancelable: true,
+                clientX: up.clientX,
+                clientY: up.clientY,
+              }),
+            )
+          else if (tab && target) latest.current.onDrop(target, tab)
         },
         listen,
       )

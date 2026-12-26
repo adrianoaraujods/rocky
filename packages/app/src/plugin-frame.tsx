@@ -7,8 +7,12 @@ import {
   type FrameHost,
   frameCsp,
   handleFrameCall,
+  type LinkState,
   parseFrameRequest,
+  type PickedLink,
 } from "./frame-api.ts"
+import { joinedWrites } from "./joined-writes.ts"
+import { tokenColor } from "./frame-theme.ts"
 import type { PluginManifest } from "./plugins.ts"
 import {
   messageOf,
@@ -47,7 +51,7 @@ const BRIDGE = `(() => {
   const sourceOf = reader("source")
   const { stopImmediatePropagation } = Event.prototype
   const pending = new Map()
-  const handlers = { init: [], theme: [] }
+  const handlers = { init: [], theme: [], vault: [] }
   const last = {}
   let next = 0
   const call = (method, params) =>
@@ -107,8 +111,13 @@ const BRIDGE = `(() => {
     },
     clipboard: { writeText: (text) => call("clipboard.writeText", { text }) },
     shell: { openExternal: (url) => call("shell.openExternal", { url }) },
-    // "init" ({ context, theme }) and "theme" ({ theme }); a handler added
-    // late still hears the last message of its kind.
+    links: {
+      pick: () => call("links.pick"),
+      states: (links) => call("links.states", { links }),
+    },
+    // "init" ({ context, theme, linkColors }), "theme" ({ theme, linkColors })
+    // and "vault" (files may have changed); a handler added late still hears
+    // the last message of its kind.
     on(event, handler) {
       if (!handlers[event]) return
       handlers[event].push(handler)
@@ -293,6 +302,8 @@ export const FRAME_LOADED_TIMEOUT_MS = 2000
  *
  * With `drawing.saves` a page says whether it holds edits that are not in its
  * file (`unsaved`), and why the last save failed (`error`), as either changes.
+ * Those keep a temporary tab, unless it says that they may be none of the
+ * user's (`edited: false`).
  */
 const FLUSHABLE_EVENT = "drawing.flushable"
 const FLUSH_EVENT = "drawing.flush"
@@ -305,10 +316,16 @@ const SAVES_EVENT = "drawing.saves"
  */
 const LINK_EVENT = "link.open"
 
+/**
+ * A page with a menu announces that the user asked there for the properties of
+ * its file. Only a host that passes `onOpenProperties` hears of it.
+ */
+const PROPERTIES_EVENT = "properties.open"
+
 /** A link pressed in a frame, exactly as the page has it: nothing is checked. */
 export type FrameLink = {
   link: string
-  /** Held with Ctrl or Cmd. */
+  /** Held with Ctrl or Cmd, or of the middle button: a new tab is asked for. */
   beside: boolean
   /** Held with Shift. */
   system: boolean
@@ -338,6 +355,21 @@ function readSaveError({ error }: Record<string, unknown>): string | undefined {
   return typeof error === "string" ? error : "The page did not say why."
 }
 
+/** The colours links have in the app, as `#rrggbb`. */
+function linkColors(element: Element) {
+  const color = (token: `--${string}`) =>
+    tokenColor(
+      element,
+      token,
+      tokenColor(element, "--background", "#ffffff") ?? "#ffffff",
+    )
+  return {
+    resolved: color("--primary"),
+    missing: color("--destructive"),
+    ambiguous: color("--warning"),
+  }
+}
+
 /** The files of a built-in plugin's page, by path inside its folder. */
 export type FramePageFiles = Readonly<Record<string, string>>
 
@@ -360,6 +392,11 @@ export type PluginFrameProps = {
   /** The frame wrote the vault file at `path`. */
   onVaultWrite?: (path: string) => void
   /**
+   * The user edited the file the frame was opened for: the page says that it
+   * holds edits, or saves the file.
+   */
+  onEdit?: () => void
+  /**
    * Hands over the frame's saves. When one fails, or takes too long, the frame
    * offers to drop its edits, so that a page that cannot save does not keep its
    * tab open for good. The flush of a frame that does not take part, or whose
@@ -370,6 +407,19 @@ export type PluginFrameProps = {
   registerSaves?: (saves: FrameSaves | undefined) => void
   /** Opens a link the user pressed in the page, once it is found safe. */
   onOpenLink?: (link: FrameLink) => void
+  /** Shows the properties of the file, which the page's menu was asked for. */
+  onOpenProperties?: () => void
+  /**
+   * Has the user choose a file for the page to link to; `null` when they choose
+   * none. `signal` tells when the page is gone.
+   */
+  onPickLink?: (signal: AbortSignal) => Promise<PickedLink | null>
+  /** Tells what the links of the page lead to. */
+  onLinkStates?: (links: string[]) => Promise<LinkState[]>
+  /** Changes when files of the vault may have, which the page is told. */
+  vaultRevision?: number
+  /** Changes when the app's colours may have, besides the theme. */
+  styleKey?: string
 }
 
 /**
@@ -388,8 +438,14 @@ export function PluginFrame({
   pageFiles,
   openExternal,
   onVaultWrite,
+  onEdit,
   registerSaves,
   onOpenLink,
+  onOpenProperties,
+  onPickLink,
+  onLinkStates,
+  vaultRevision = 0,
+  styleKey = "",
 }: PluginFrameProps) {
   const frame = useRef<HTMLIFrameElement>(null)
   // Whether the page announced that it saves on request, and the requests
@@ -435,8 +491,12 @@ export function PluginFrame({
     pageFiles,
     openExternal,
     onVaultWrite,
+    onEdit,
     registerSaves,
     onOpenLink,
+    onOpenProperties,
+    onPickLink,
+    onLinkStates,
   })
   useEffect(() => {
     live.current = {
@@ -446,8 +506,12 @@ export function PluginFrame({
       pageFiles,
       openExternal,
       onVaultWrite,
+      onEdit,
       registerSaves,
       onOpenLink,
+      onOpenProperties,
+      onPickLink,
+      onLinkStates,
     }
   })
 
@@ -560,15 +624,37 @@ export function PluginFrame({
   }, [id, entry, permissionsKey, pageKey])
 
   useEffect(() => {
+    // The page's own file is told apart by who shows it (`frameFile`).
+    const filesFor = (path: string) => {
+      const shown = live.current.context
+      return shown.kind === "file" && shown.path === path
+        ? live.current.client
+        : pageWrites
+    }
+    const newWrites = () =>
+      joinedWrites({
+        readFile: (path) => live.current.client.readFile(path),
+        writeFile: (path, text) => live.current.client.writeFile(path, text),
+        writeFileBytes: (path, bytes) =>
+          live.current.client.writeFileBytes(path, bytes),
+      })
+    let pageWrites = newWrites()
+    let page = new AbortController()
+    const writing = (path: string) => {
+      const { context: opened, onEdit: edited } = live.current
+      if (opened.kind === "file" && opened.path === path) edited?.()
+    }
     const host: FrameHost = {
       permissions: permissionsKey ? permissionsKey.split("\0") : [],
-      readFile: (path) => live.current.client.readFile(path),
+      readFile: (path) => filesFor(path).readFile(path),
       async writeFile(path, text) {
-        await live.current.client.writeFile(path, text)
+        writing(path)
+        await filesFor(path).writeFile(path, text)
         live.current.onVaultWrite?.(path)
       },
       async writeFileBytes(path, bytes) {
-        await live.current.client.writeFileBytes(path, bytes)
+        writing(path)
+        await filesFor(path).writeFileBytes(path, bytes)
         live.current.onVaultWrite?.(path)
       },
       writeClipboard: (text) => navigator.clipboard.writeText(text),
@@ -576,6 +662,20 @@ export function PluginFrame({
         const open = live.current.openExternal
         if (open) await open(url)
         else window.open(url, "_blank", "noopener,noreferrer")
+      },
+      async pickLink() {
+        const pick = live.current.onPickLink
+        if (!pick) throw new Error("There is no vault here to link to")
+        const { signal } = page
+        const picked = await pick(signal)
+        // The user goes on where they were.
+        if (!signal.aborted) frame.current?.focus()
+        return picked
+      },
+      async linkStates(links) {
+        const statesOf = live.current.onLinkStates
+        if (!statesOf) throw new Error("There is no vault here to look in")
+        return statesOf(links)
       },
     }
     const requests = flushing.current
@@ -603,6 +703,9 @@ export function PluginFrame({
     }
     /** The page that was there is gone, and answers nothing more. */
     const forgetPage = () => {
+      pageWrites = newWrites()
+      page.abort()
+      page = new AbortController()
       flushable.current = false
       holding.current = false
       for (const request of requests.values()) request.settle()
@@ -691,6 +794,7 @@ export function PluginFrame({
           event: "init",
           context: live.current.context,
           theme: live.current.theme,
+          linkColors: linkColors(frame.current),
         })
         return
       }
@@ -708,21 +812,32 @@ export function PluginFrame({
       }
       if (announced?.event === SAVES_EVENT) {
         holding.current = announced.unsaved === true
+        if (holding.current && announced.edited !== false)
+          live.current.onEdit?.()
         const error = readSaveError(announced)
         if (error === undefined) recovered()
         else failed(error)
         return
       }
+      // A press in the frame gives the app no focus event of its own, so its
+      // panel does not know it is the one in use, where the link opens.
+      const pressed = () =>
+        frame.current?.dispatchEvent(
+          new FocusEvent("focusin", { bubbles: true }),
+        )
       if (announced?.event === LINK_EVENT) {
         const link = readFrameLink(announced, frame.current)
         const open = live.current.onOpenLink
         if (!link || !open) return
-        // A press in the frame gives the app no focus event of its own, so its
-        // panel does not know it is the one in use, where the link opens.
-        frame.current.dispatchEvent(
-          new FocusEvent("focusin", { bubbles: true }),
-        )
+        pressed()
         open(link)
+        return
+      }
+      if (announced?.event === PROPERTIES_EVENT) {
+        const open = live.current.onOpenProperties
+        if (!open) return
+        pressed()
+        open()
       }
     }
     window.addEventListener("message", onMessage)
@@ -733,10 +848,22 @@ export function PluginFrame({
     }
   }, [permissionsKey, pageKey, recovered, failed])
 
-  // The page is told when the theme changes.
+  // The page is told when the colours change.
   useEffect(() => {
-    sendToPage.current?.({ rocky: FRAME_PROTOCOL, event: "theme", theme })
-  }, [theme])
+    if (!frame.current) return
+    sendToPage.current?.({
+      rocky: FRAME_PROTOCOL,
+      event: "theme",
+      theme,
+      linkColors: linkColors(frame.current),
+    })
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies
+  }, [theme, styleKey])
+
+  useEffect(() => {
+    sendToPage.current?.({ rocky: FRAME_PROTOCOL, event: "vault" })
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies
+  }, [vaultRevision])
 
   /**
    * Drops what the page has yet to hand over: it opens anew, from the file. The

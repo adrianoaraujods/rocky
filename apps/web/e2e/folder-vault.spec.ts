@@ -96,6 +96,10 @@ async function revokeFolderAccess(page: Page, answer: PermissionState) {
   }, answer)
 }
 
+function toasts(page: Page) {
+  return page.getByRole("region", { name: "Notifications" })
+}
+
 function recentVaults(page: Page) {
   return page.getByRole("list", { name: "Recent vaults" })
 }
@@ -252,9 +256,7 @@ test.describe("in Chromium", () => {
     })
     await page.goto("/")
 
-    await expect(page.getByRole("alert")).toContainText(
-      "Notes could not be opened",
-    )
+    await expect(toasts(page)).toContainText("Notes could not be opened")
     await expect(
       page.getByRole("button", { name: "Open folder…" }),
     ).toBeVisible()
@@ -333,9 +335,13 @@ test.describe("in Chromium", () => {
       "My vault",
     ])
     await expect(page.getByRole("alert")).toHaveCount(0)
+    await expect(toasts(page).getByRole("listitem")).toHaveCount(0)
     await recentVault(page, "Notes").click()
-    await expect(page.getByRole("alert")).toContainText("could not be opened")
-    await expect(page.getByRole("alert")).toContainText("access")
+    await expect(toasts(page)).toContainText("could not be opened")
+    await expect(toasts(page)).toContainText("access")
+    // It stays until the user has read it.
+    await toasts(page).getByRole("button", { name: "Dismiss" }).click()
+    await expect(toasts(page).getByRole("listitem")).toHaveCount(0)
 
     // Access granted: the vault opens.
     await revokeFolderAccess(page, "granted")

@@ -7,6 +7,27 @@
  * may use), so the checks are tested without a browser.
  */
 
+/** What the user chose in the link picker, for a page to link to. */
+export type PickedLink = {
+  /**
+   * As a link in a note names it, in the workspace's form (`Ideas`,
+   * `/Work/Ideas.typ`), without the heading.
+   */
+  target: string
+  /**
+   * Where it is from the folder of the page's file (`../Work/Ideas.typ`), for a
+   * link that other apps follow too. From the vault's root for a tool.
+   */
+  path: string
+  /** What goes after `#`, when a heading was chosen. */
+  heading?: string
+  /** What to call it: a note's name, or a file's with its extension. */
+  name: string
+}
+
+/** What a link leads to; null for one that does not lead into the vault. */
+export type LinkState = "resolved" | "missing" | "ambiguous" | null
+
 /** What a call may use, plus the permissions it is checked against. */
 export type FrameHost = {
   /** The manifest's permissions (`vault:read`, `network:<hosts>`, …). */
@@ -16,6 +37,10 @@ export type FrameHost = {
   writeFileBytes(path: string, bytes: Uint8Array): Promise<void>
   writeClipboard(text: string): Promise<void>
   openExternal(url: string): Promise<void>
+  /** Has the user choose a file; null when they choose none. */
+  pickLink(): Promise<PickedLink | null>
+  /** What each of `links` leads to, written as for `link.open`. */
+  linkStates(links: string[]): Promise<LinkState[]>
 }
 
 export type FrameErrorCode =
@@ -65,6 +90,9 @@ const METHOD_PERMISSIONS = {
   "vault.writeBytes": "vault:write",
   "clipboard.writeText": "clipboard",
   "shell.openExternal": "open-external",
+  "links.pick": "link-picker",
+  // A page that may read the vault's files can already tell which are there.
+  "links.states": "vault:read",
 } as const
 
 type Method = keyof typeof METHOD_PERMISSIONS
@@ -146,6 +174,25 @@ export async function handleFrameCall(
       }
       await host.openExternal(url)
       return undefined
+    }
+    case "links.pick": {
+      const picked = await host.pickLink()
+      if (!picked) return null
+      const { target, path, heading, name } = picked
+      return { target, path, ...(heading ? { heading } : {}), name }
+    }
+    case "links.states": {
+      const { links } = (params ?? {}) as { links?: unknown }
+      if (
+        !Array.isArray(links) ||
+        !links.every((link) => typeof link === "string")
+      ) {
+        throw new FrameCallError(
+          "invalid-params",
+          `${method} needs "links" as a list of strings`,
+        )
+      }
+      return host.linkStates(links)
     }
   }
 }

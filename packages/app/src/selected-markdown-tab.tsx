@@ -3,6 +3,7 @@ import { useMemo, type RefObject } from "react"
 
 import type { OpenedPluginFile } from "./layout.ts"
 import { MarkdownTab } from "./markdown-tab.tsx"
+import { NO_VAULT_LINKS } from "./property-links.ts"
 import { writeSelectedText } from "./selected-text.ts"
 import type { OpenEditor } from "./use-autosave.ts"
 
@@ -12,12 +13,15 @@ export function SelectedMarkdownTab({
   selected,
   file,
   saveRef,
+  onEdit,
   onOpenWebLink,
 }: {
   client: Client
   selected: SelectedFilesHost
   file: OpenedPluginFile
   saveRef?: RefObject<OpenEditor | undefined>
+  /** Called with every edit. */
+  onEdit?: () => void
   onOpenWebLink?: (url: string, system: boolean) => boolean
 }) {
   const isolated = useMemo(
@@ -32,7 +36,7 @@ export function SelectedMarkdownTab({
       },
       readProperties: client.readProperties,
       writeProperties: client.writeProperties,
-      resolveLink: async () => ({ status: "missing" as const, heading: null }),
+      ...NO_VAULT_LINKS,
     }),
     [client, selected, file.path],
   )
@@ -41,6 +45,7 @@ export function SelectedMarkdownTab({
       client={isolated}
       file={file}
       saveRef={saveRef}
+      onEdit={onEdit}
       onFollowLink={() => {}}
       onOpenWebLink={onOpenWebLink}
     />

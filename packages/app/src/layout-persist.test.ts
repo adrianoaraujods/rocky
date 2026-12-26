@@ -35,7 +35,7 @@ function note(path: string, text = ""): OpenedNote {
 }
 
 function open(state: LayoutState, path: string): LayoutState {
-  return layout(state, { type: "openNote", note: note(path) })
+  return layout(state, { type: "openNote", note: note(path), keep: true })
 }
 
 /** What the vault has on restore: every named note, file and plugin. */
@@ -262,6 +262,7 @@ describe("saving and restoring the layout", () => {
     let state = initialLayout()
     state = layout(state, {
       type: "openPluginFile",
+      keep: true,
       pluginId: "image",
       documentType: "image",
       file: { path: "pic.png", name: "pic.png" },
@@ -281,6 +282,7 @@ describe("saving and restoring the layout", () => {
     let state = open(initialLayout(), "A.typ")
     state = layout(state, {
       type: "openPluginFile",
+      keep: true,
       pluginId: "code",
       documentType: "code",
       file: { path: "A.typ", name: "A.typ" },
@@ -313,6 +315,7 @@ describe("saving and restoring the layout", () => {
     state = open(state, "AlsoGone.typ")
     state = layout(state, {
       type: "openPluginFile",
+      keep: true,
       pluginId: "image",
       documentType: "image",
       file: { path: "gone.png", name: "gone.png" },
@@ -368,6 +371,7 @@ describe("saving and restoring the layout", () => {
     let state = open(open(initialLayout(), "A.typ"), "Work/B.typ")
     state = layout(state, {
       type: "openPluginFile",
+      keep: true,
       pluginId: "image",
       documentType: "image",
       file: { path: "pic.png", name: "pic.png" },

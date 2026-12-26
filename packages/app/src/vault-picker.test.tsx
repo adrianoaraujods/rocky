@@ -1,5 +1,13 @@
 import type { Client, TreeNode, VaultRef } from "@rocky/client"
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react"
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
@@ -80,6 +88,7 @@ function fakeClient(
     trashed: unused,
     restore: unused,
     resolveLink: unused,
+    resolveParent: unused,
     linkTarget: unused,
     noteHeadings: unused,
     search: unused,
@@ -103,6 +112,22 @@ function fakeClient(
 
 function sidebar() {
   return screen.getByRole("navigation", { name: "Vault" })
+}
+
+/** Where the toasts are. */
+function toasts() {
+  return within(screen.getByRole("region", { name: "Notifications" }))
+}
+
+/** Has `client` open vaults only once `answer` is called. */
+function answering(client: Client) {
+  const { openVault } = client
+  const slow = { answer: () => {} }
+  client.openVault = async (vault) => {
+    await new Promise<void>((done) => (slow.answer = done))
+    return openVault(vault)
+  }
+  return slow
 }
 
 describe("Opening a vault", () => {
@@ -153,6 +178,30 @@ describe("Opening a vault", () => {
     ).toBeNull()
   })
 
+  it("says so when the recent vaults cannot be read, and reads them again when asked", async () => {
+    const user = userEvent.setup()
+    const client = fakeClient({}, [{ kind: "folder", path: "/home/me/Notes" }])
+    const { recentVaults } = client
+    client.recentVaults = async () => {
+      throw new Error("the database is broken")
+    }
+    render(<App client={client} pickVault={picks("/x")} />)
+
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "The recent vaults could not be read: the database is broken",
+    )
+    // It is not known to be the first run.
+    expect(
+      screen.queryByRole("heading", { name: "Open a vault to start" }),
+    ).toBeNull()
+
+    client.recentVaults = recentVaults
+    await user.click(screen.getByRole("button", { name: "Try again" }))
+    expect(await screen.findByRole("button", { name: /^Notes/ })).toBeTruthy()
+    expect(screen.queryByRole("alert")).toBeNull()
+    expect(document.activeElement).toBe(pickButton())
+  })
+
   it("does nothing when the user cancels the picker", async () => {
     const user = userEvent.setup()
     const client = fakeClient({})
@@ -189,9 +238,94 @@ describe("Opening a vault", () => {
 
     await user.click(await screen.findByRole("button", { name: /^Old/ }))
 
-    expect((await screen.findByRole("alert")).textContent).toContain(
-      "could not be opened",
+    expect(await toasts().findByText(/^Old could not be opened/)).toBeTruthy()
+  })
+
+  it("says so in a toast only when it takes long, with the app on screen but out of use", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
+    const client = fakeClient({ "/home/me/Notes": { "Ideas.typ": "" } })
+    const slow = answering(client)
+    render(<App client={client} pickVault={picks("/home/me/Notes")} />)
+    const ribbon = screen.getByRole("region", { name: "Ribbon" })
+    const tree = sidebar()
+
+    fireEvent.click(screen.getByRole("button", { name: "Open folder…" }))
+    await act(() => vi.advanceTimersByTimeAsync(100))
+    expect(toasts().queryByText("Opening Notes…")).toBeNull()
+
+    await act(() => vi.advanceTimersByTimeAsync(200))
+    expect(toasts().getByText("Opening Notes…").closest("[inert]")).toBeNull()
+    expect(ribbon.isConnected && tree.isConnected).toBe(true)
+    expect(ribbon.closest("[inert]")?.contains(tree)).toBe(true)
+    await user.keyboard("{Control>}p{/Control}")
+    expect(screen.queryByRole("dialog")).toBeNull()
+
+    await act(async () => slow.answer())
+    expect(await screen.findByRole("button", { name: "Ideas" })).toBeTruthy()
+    await waitFor(() =>
+      expect(toasts().queryByText("Opening Notes…")).toBeNull(),
     )
+    expect(ribbon.isConnected).toBe(true)
+    expect(ribbon.closest("[inert]")).toBeNull()
+  })
+
+  it("puts the reason a vault does not open in the toast's place, until the user dismisses it", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const client = fakeClient({}, [{ kind: "folder", path: "/gone/Old" }])
+    const slow = answering(client)
+    render(<App client={client} pickVault={async () => undefined} />)
+
+    fireEvent.click(await screen.findByRole("button", { name: /^Old/ }))
+    expect(await toasts().findByText("Opening Old…")).toBeTruthy()
+    await act(async () => slow.answer())
+
+    expect(await toasts().findByText(/^Old could not be opened/)).toBeTruthy()
+    expect(toasts().queryByText("Opening Old…")).toBeNull()
+    expect(pickButton()?.closest("[inert]")).toBeNull()
+    await act(() => vi.advanceTimersByTimeAsync(60_000))
+    expect(toasts().getByText(/^Old could not be opened/)).toBeTruthy()
+
+    fireEvent.click(toasts().getByRole("button", { name: "Dismiss" }))
+    await waitFor(() => expect(toasts().queryByText(/^Old/)).toBeNull())
+  })
+
+  it("drops the reason once a vault is opened again", async () => {
+    const user = userEvent.setup()
+    const vaults: Record<string, Record<string, string>> = {}
+    const client = fakeClient(vaults, [{ kind: "folder", path: "/gone/Old" }])
+    render(<App client={client} pickVault={async () => undefined} />)
+    await user.click(await screen.findByRole("button", { name: /^Old/ }))
+    await toasts().findByText(/^Old could not be opened/)
+
+    vaults["/gone/Old"] = { "Ideas.typ": "" }
+    await user.click(screen.getByRole("button", { name: /^Old/ }))
+
+    expect(await screen.findByRole("button", { name: "Ideas" })).toBeTruthy()
+    await waitFor(() =>
+      expect(toasts().queryByText(/could not be opened/)).toBeNull(),
+    )
+  })
+
+  it("says that a vault is closing when that takes long", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const client = device(
+      { "/home/me/Notes": { "Ideas.typ": "" } },
+      { kind: "folder", path: "/home/me/Notes" },
+    ).start()
+    const slow = { answer: () => {} }
+    client.forgetLastVault = () =>
+      new Promise<void>((done) => (slow.answer = done))
+    render(<App client={client} pickVault={picks("/unused")} />)
+
+    fireEvent.click(await screen.findByRole("button", { name: "Switch vault" }))
+    expect(await toasts().findByText("Closing Notes…")).toBeTruthy()
+
+    await act(async () => slow.answer())
+    expect(
+      await screen.findByRole("button", { name: "Open folder…" }),
+    ).toBeTruthy()
+    await waitFor(() => expect(toasts().queryByText(/Notes/)).toBeNull())
   })
 
   it("can switch to another vault", async () => {
@@ -342,9 +476,7 @@ describe("Starting Rocky", () => {
 
     start(client)
 
-    expect((await screen.findByRole("alert")).textContent).toContain(
-      "Notes could not be opened",
-    )
+    expect(await toasts().findByText(/^Notes could not be opened/)).toBeTruthy()
     expect(pickButton()).toBeTruthy()
     expect(client.opened).toEqual([])
   })
@@ -358,9 +490,19 @@ describe("Starting Rocky", () => {
     }))
     start(device({}, notes).start())
 
-    const alert = await screen.findByRole("alert")
-    expect(alert.closest("[inert]")).toBeNull()
-    expect(alert.closest("[role=dialog]")).toBeTruthy()
+    const message = await toasts().findByText(/^Notes could not be opened/)
+    expect(message.closest("[inert]")).toBeNull()
+    expect(pickButton()?.closest("[inert]")).toBeNull()
+    expect(pickButton()?.closest("[role=dialog]")).toBeTruthy()
+
+    // The keyboard gets from the drawer to the message, and back.
+    const user = userEvent.setup()
+    const dismiss = toasts().getByRole("button", { name: "Dismiss" })
+    for (let i = 0; i < 20 && document.activeElement !== dismiss; i++)
+      await user.tab()
+    expect(document.activeElement).toBe(dismiss)
+    await user.tab()
+    expect(document.activeElement?.closest("[role=dialog]")).toBeTruthy()
   })
 
   it("lets the user leave a vault that does not answer, which then opens nothing", async () => {
@@ -382,13 +524,17 @@ describe("Starting Rocky", () => {
       else await openVault(vault)
     }
     render(<App client={client} pickVault={picks("/home/me/Work")} />)
-    await screen.findByText("Opening vault…")
+    await toasts().findByText("Opening Notes…")
     const leave = { name: "Choose another vault" }
     expect(screen.queryByRole("button", leave)).toBeNull()
 
     await act(() => vi.advanceTimersByTimeAsync(6000))
-    await user.click(screen.getByRole("button", leave))
+    // The toast draws a change a tick after it is told of it.
+    await user.click(await screen.findByRole("button", leave))
 
+    await waitFor(() =>
+      expect(toasts().queryByText("Opening Notes…")).toBeNull(),
+    )
     // Nor is it tried again at the next start.
     expect(remembering.remembered.open).toBeUndefined()
     await user.click(

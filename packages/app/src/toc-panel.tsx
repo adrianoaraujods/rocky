@@ -8,7 +8,7 @@ import { useEffect, useRef, useState } from "react"
 
 import { currentHeading, headingDepths, headingLevel } from "./headings.ts"
 import { noteNameOf } from "./layout.ts"
-import { isMarkdownPath } from "./paths.ts"
+import { isDrawingPath, isMarkdownPath } from "./paths.ts"
 import {
   count,
   ToolError,
@@ -139,9 +139,15 @@ export function TocPanel({
         <ToolError>{own.error}</ToolError>
       ) : own.headings.length === 0 ? (
         <ToolMessage
-          hint={`Start a line with “${isMarkdownPath(path) ? "#" : "="}” and a space to add one.`}
+          hint={
+            isDrawingPath(path)
+              ? undefined
+              : `Start a line with “${isMarkdownPath(path) ? "#" : "="}” and a space to add one.`
+          }
         >
-          This note has no headings.
+          {isDrawingPath(path)
+            ? "A drawing has no headings."
+            : "This note has no headings."}
         </ToolMessage>
       ) : (
         <ul ref={list} aria-label="Headings">

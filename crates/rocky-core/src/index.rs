@@ -6,11 +6,12 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::OnceLock;
 
 use crate::dependencies::resolve_dependency;
+use crate::drawing::Drawing;
 use crate::headings::Heading;
 use crate::links::Link;
 use crate::markdown::{extract_markdown_headings, extract_markdown_links};
 use crate::properties::header_span;
-use crate::property_links::parent_links;
+use crate::property_links::{header_links, parent_links};
 use crate::source::read_source;
 use crate::storage::FileVersion;
 use crate::tree::NodeKind;
@@ -38,7 +39,8 @@ pub(crate) struct NoteIndex {
     /// The files a Typst note names by path, as written. They follow a rename
     /// or move.
     pub paths: Vec<Link>,
-    /// The note's whole text, for full-text search. `None` for a note that
+    /// The note's whole text, for full-text search; of a drawing, the text
+    /// drawn in it and its properties. `None` for a note that
     /// did not fit in the index's text budget: a search reads it instead.
     pub text: Option<Box<str>>,
 }
@@ -46,12 +48,13 @@ pub(crate) struct NoteIndex {
 impl NoteIndex {
     /// Reads `text`, the note at `path`, parsing it once.
     pub fn read(path: &VaultPath, text: &str, types: &DocumentTypes) -> Self {
-        let markdown = types.document_type(path) == Some(&DocumentType::markdown());
-        let format = if markdown {
-            HeaderFormat::Markdown
-        } else {
-            HeaderFormat::Typst
-        };
+        let format = types
+            .document_type(path)
+            .map_or(HeaderFormat::Typst, HeaderFormat::of);
+        if format == HeaderFormat::Drawing {
+            return Self::read_drawing(text);
+        }
+        let markdown = format == HeaderFormat::Markdown;
         let header = NoteHeader::parse_as(text, format);
         let properties = header.properties();
         let owned = |texts: Vec<&str>| texts.into_iter().map(str::to_owned).collect();
@@ -73,7 +76,9 @@ impl NoteIndex {
                 .collect();
             dependencies.sort();
             dependencies.dedup();
-            (read.headings, read.links, read.paths, dependencies)
+            let mut links = header_links(text, format);
+            links.extend(read.links);
+            (read.headings, links, read.paths, dependencies)
         };
         Self {
             title: properties.title().map(str::to_owned),
@@ -86,6 +91,30 @@ impl NoteIndex {
             links,
             paths,
             text: Some(text.into()),
+        }
+    }
+
+    /// Reads `text`, a drawing. One that cannot be read says nothing.
+    fn read_drawing(text: &str) -> Self {
+        let Ok(Some(drawing)) = Drawing::parse(text) else {
+            return Self {
+                text: Some("".into()),
+                ..Self::default()
+            };
+        };
+        let header = NoteHeader::of_drawing(text, &drawing);
+        let properties = header.properties();
+        let aliases = properties.aliases();
+        Self {
+            title: properties.title().map(str::to_owned),
+            aliases: aliases.into_iter().map(str::to_owned).collect(),
+            parents: drawing
+                .header()
+                .map(|span| parent_links(text, span.yaml, properties))
+                .unwrap_or_default(),
+            links: drawing.links(),
+            text: Some(drawing.searched_text().into()),
+            ..Self::default()
         }
     }
 

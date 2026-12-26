@@ -24,6 +24,11 @@ export function decodeMarkdownDestination(destination: string): string {
   }
 }
 
+/** What a wikilink shows: its alias, or its target as Obsidian writes it. */
+export function wikiLinkLabel(target: string, alias?: string): string {
+  return alias || target.replace(/^#/, "").replaceAll("#", " > ")
+}
+
 export type NoteLinkRequest = {
   /** The note the link goes in. */
   from: string
@@ -47,11 +52,11 @@ export type NoteLinkRequest = {
 export function noteLinkText(request: NoteLinkRequest): string {
   const { from, target, fragment, selection, name } = request
   if (!isMarkdownPath(from)) {
-    const text = selection || name.replace(/\.(typ|md)$/, "")
+    const text = selection || name.replace(/\.(typ|md|excalidraw)$/, "")
     return `#link("${target}${fragment}")[${text}]`
   }
   if (request.syntax === "markdown") {
-    const text = selection || name.replace(/\.(typ|md)$/, "")
+    const text = selection || name.replace(/\.(typ|md|excalidraw)$/, "")
     return `[${text}](${encodeMarkdownDestination(`${target}${fragment}`)})`
   }
   return selection

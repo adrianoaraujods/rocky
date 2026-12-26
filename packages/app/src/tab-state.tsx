@@ -123,3 +123,23 @@ export function SaveFailure({
     </TabNotice>
   )
 }
+
+/**
+ * Why an edit in the properties panel is not in the note. It keeps its tab too,
+ * until it is made again or discarded.
+ */
+export function RefusedProperties({
+  reason,
+  onDiscard,
+}: {
+  reason: string | undefined
+  onDiscard: () => void
+}) {
+  if (reason === undefined) return null
+  return (
+    <TabNotice onDiscard={onDiscard}>
+      An edit to the properties could not be saved: {reason}. Try it again
+      below, or discard it.
+    </TabNotice>
+  )
+}

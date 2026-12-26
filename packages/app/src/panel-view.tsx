@@ -31,6 +31,7 @@ import { activeTabElementId, panelContentId, TabStrip } from "./tab-strip.tsx"
 import { TabToolbar } from "./tab-toolbar.tsx"
 import type { Theme } from "./theme.ts"
 import type { AutosaveOptions, OpenEditor } from "./use-autosave.ts"
+import type { PickerRequest } from "./use-link-picker.ts"
 import { VaultNote } from "./vault-note.tsx"
 import { readVaultText } from "./vault-text.ts"
 import type { VaultWrites } from "./vault-writes.ts"
@@ -101,14 +102,13 @@ export type PanelViewProps = {
   /** Shows `tabId` in the panel, re-reading its note so the text is current. */
   onActivate: (panelId: string, tabId: string) => void
   /**
-   * Follows a vault link clicked in a frame of the note. `beside` is true
-   * when the click held Ctrl (Cmd on macOS), asking for a panel beside this
-   * one (#66).
+   * Follows a vault link clicked in a frame of the note. `newTab` is true for a
+   * Ctrl+click (Cmd on macOS) or a middle-click, which ask for a tab that stays.
    */
   onFollowLink: (
     target: string,
     chip: LinkPlace,
-    beside: boolean,
+    newTab: boolean,
     sourcePath?: string,
   ) => void
   /** Opens an `http(s)` link clicked in a note (issue #101); true when taken. */
@@ -125,6 +125,8 @@ export type PanelViewProps = {
   keybinds?: EmptyPanelKeybinds
   /** Opens the link picker on Ctrl+K and `[[` (issue #62). */
   linkPicker?: LinkPickerController
+  /** Opens the link picker for a link in a note's properties. */
+  onPickLink?: (request: PickerRequest) => void
   /** Builds the link a tree item dropped into the editor becomes (issue #64). */
   linkDropHost?: LinkDropHost
   /** Typing `[[` opens the picker, the workspace's setting (ADR-0021). */
@@ -191,6 +193,7 @@ export function PanelView({
   onCommandPalette,
   keybinds,
   linkPicker,
+  onPickLink,
   linkDropHost,
   doubleBracket,
   styleKey,
@@ -208,6 +211,9 @@ export function PanelView({
       (active.content.type === "tool" ? tabHint(active) : undefined))
   const source =
     active?.content.type === "plugin-file" && active.content.source === true
+  const keep = active?.temporary
+    ? () => dispatch({ type: "keepTab", tabId: active.id })
+    : undefined
   const inRibbon = edge === "left"
   const label = panelLabel(index, edge)
   return (
@@ -267,7 +273,7 @@ export function PanelView({
           id={panelContentId(panel.id)}
           role={active && "tabpanel"}
           aria-labelledby={active && activeTabElementId(panel.id)}
-          className="relative min-h-0 min-w-0 flex-1 overflow-hidden"
+          className="relative min-h-0 min-w-0 flex-1 overflow-hidden in-data-vault-opening:invisible"
         >
           {active?.content.type === "note" ? (
             active.id === SAMPLE_TAB_ID ? (
@@ -298,10 +304,13 @@ export function PanelView({
                 onFollowLink={onFollowLink}
                 onOpenWebLink={onOpenWebLink}
                 linkPicker={linkPicker}
+                onPickLink={onPickLink}
+                writes={writes}
                 linkDropHost={linkDropHost}
                 doubleBracket={doubleBracket}
                 styleKey={styleKey}
                 onView={onView}
+                onEdit={keep}
                 onSaved={onSaved}
                 onLeave={onLeave}
               />
@@ -337,10 +346,12 @@ export function PanelView({
                 onFollowLink={onFollowLink}
                 onOpenWebLink={onOpenWebLink}
                 linkPicker={linkPicker}
+                onPickLink={onPickLink}
                 doubleBracket={doubleBracket}
                 drawings={drawings}
                 writes={writes}
                 onView={onView}
+                onEdit={keep}
                 onSaved={(path, text) => onFileSaved?.(path, text, false)}
               />
             ) : pluginFileView(active.content, documentView) === "code" &&
@@ -352,6 +363,7 @@ export function PanelView({
                 read={(path) => readVaultText(client, path)}
                 write={(path, text) => client.writeFile(path, text)}
                 saveRef={saveSlot}
+                onEdit={keep}
                 onSaved={(path, text) => onFileSaved?.(path, text, source)}
               />
             ) : (

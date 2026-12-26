@@ -2,10 +2,10 @@ import type { Locator, Page } from "@playwright/test"
 
 import {
   openBrowserVault,
+  openKept,
   readBrowserVault,
   reloadVault,
   seedBrowserVault,
-  sidebar,
 } from "./browser-vault.ts"
 import { expect, test } from "./fixtures.ts"
 import {
@@ -47,8 +47,7 @@ async function twoPanels(page: Page): Promise<void> {
     "Gamma.typ": "= Gamma\n",
   })
   await openBrowserVault(page)
-  const open = (name: string) =>
-    sidebar(page).getByRole("button", { name, exact: true }).click()
+  const open = (name: string) => openKept(page, name)
   await open("Alpha")
   await open("Beta")
   await open("Gamma")
@@ -356,7 +355,7 @@ test("a strip scrolls under a tab held near its end", async ({ page }) => {
   })
   await openBrowserVault(page)
   for (const name of names) {
-    await sidebar(page).getByRole("button", { name, exact: true }).click()
+    await openKept(page, name)
     await expect(tab(panel(page, 1), name)).toHaveAttribute(
       "aria-selected",
       "true",

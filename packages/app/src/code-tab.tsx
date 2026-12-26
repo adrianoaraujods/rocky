@@ -22,7 +22,7 @@ import {
   lineNumbers,
 } from "@codemirror/view"
 import { classHighlighter } from "@lezer/highlight"
-import { documentText, fileText, lineEndings } from "@rocky/editor"
+import { documentText, external, fileText, lineEndings } from "@rocky/editor"
 import {
   type ReactNode,
   type RefObject,
@@ -37,6 +37,7 @@ import type { OpenedPluginFile } from "./layout.ts"
 import { NoteScroller } from "./note-scroller.tsx"
 import {
   messageOf,
+  RefusedProperties,
   SaveFailure,
   TabError,
   TabLoading,
@@ -47,14 +48,14 @@ import {
   ToolbarLocation,
   ToolbarSaveStatus,
 } from "./tab-toolbar.tsx"
-import {
-  discardEdits,
-  external,
-  mergeFileText,
-  takeFileText,
-} from "./text-change.ts"
+import { discardEdits, mergeFileText, takeFileText } from "./text-change.ts"
 import type { ChangeOf } from "./text-merge.ts"
-import { type OpenEditor, useAutosave, useOpenEditor } from "./use-autosave.ts"
+import {
+  type Autosave,
+  type OpenEditor,
+  useAutosave,
+  useOpenEditor,
+} from "./use-autosave.ts"
 
 const editorTheme = EditorView.theme({
   "&": {
@@ -113,6 +114,8 @@ export type CodeTabProps = {
   revision?: number
   /** Receives what the app can ask of the open editor. */
   saveRef?: RefObject<OpenEditor | undefined>
+  /** Called with every edit. */
+  onEdit?: () => void
   /** Called with the path and text after a save landed. */
   onSaved?: (path: string, text: string) => void
   /** Receives the editor's view while it exists (`null` otherwise). */
@@ -134,6 +137,10 @@ export type CodeTabProps = {
   prose?: boolean
   /** Shown above a note's text. */
   header?: ReactNode
+  /** Receives what takes the edits made in the header, not in the text. */
+  upcomingRef?: RefObject<Autosave["upcoming"] | undefined>
+  /** The last such edit, which was refused, is given up. */
+  onDropRefused?: () => void
   /** Shown in the place of the text, which stays as it is behind it. */
   cover?: ReactNode
   /** Controls at the end of the toolbar. */
@@ -156,6 +163,7 @@ export function CodeTab({
   write,
   revision = 0,
   saveRef,
+  onEdit,
   onSaved,
   viewRef,
   onText,
@@ -163,6 +171,8 @@ export function CodeTab({
   documentExtensions,
   prose = false,
   header,
+  upcomingRef,
+  onDropRefused,
   cover,
   controls,
   scrollerRef,
@@ -187,8 +197,12 @@ export function CodeTab({
     documentExtensionsRef.current = documentExtensions
   }, [read, onText, extra, documentExtensions])
 
-  const save = useAutosave({ path: file.path, write, onSaved })
+  const save = useAutosave({ path: file.path, write, onEdit, onSaved })
   const { edit, flush, opened: fileOpened, rebased, fileText: savedText } = save
+  const { upcoming } = save
+  useEffect(() => {
+    if (upcomingRef) upcomingRef.current = upcoming
+  }, [upcomingRef, upcoming])
   const editRef = useRef(edit)
   useEffect(() => {
     editRef.current = edit
@@ -328,6 +342,13 @@ export function CodeTab({
         save={save}
         onRetry={() => void flush()}
         onDiscard={() => discardEdits(view.current, save)}
+      />
+      <RefusedProperties
+        reason={save.refused}
+        onDiscard={() => {
+          save.dropRefused()
+          onDropRefused?.()
+        }}
       />
       {shown?.ready && shown.error && <TabNotice>{shown.error}</TabNotice>}
       <div className="relative flex min-h-0 flex-1 flex-col">

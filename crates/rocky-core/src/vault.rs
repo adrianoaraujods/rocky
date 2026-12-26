@@ -7,12 +7,13 @@ use std::time::Duration;
 use futures_util::future::join_all;
 
 use crate::dependencies::{module_name_to_keep, path_like, resolve_dependency};
+use crate::drawing::{Drawing, escape};
 use crate::headings::{Heading, match_heading};
 use crate::ignore::IgnoreRules;
 use crate::index::{Content, Index, NoteIndex};
 use crate::links::{
-    Link, LinkSyntax, Resolution, ResolvedLink, Target, extract_links, has_url_scheme,
-    join_relative, relative_target,
+    Link, LinkSyntax, ParentResolution, Resolution, ResolvedLink, Target, extract_links,
+    has_url_scheme, join_relative, relative_target,
 };
 use crate::markdown::{address, extract_markdown_links, match_markdown_heading, percent_encode};
 use crate::search::{SearchResult, search_note, search_pages};
@@ -253,7 +254,7 @@ impl<S: Storage> Vault<S> {
             .write(&settings_path()?, &settings.to_json())
             .await?;
         let rescan = settings.ignore != self.settings.ignore
-            || markdown_enabled(&settings) != markdown_enabled(&self.settings);
+            || note_plugins(&settings) != note_plugins(&self.settings);
         self.settings = settings;
         self.has_settings = true;
         apply_plugin_types(&mut self.types, &self.settings);
@@ -429,8 +430,9 @@ impl<S: Storage> Vault<S> {
             .to_owned();
         let path = self.new_child(folder, name, &extension).await?;
         self.check_unique(name, None)?;
-        self.storage.write(&path, b"").await?;
-        self.index_file(&path, b"");
+        let bytes = document_type.new_note().as_bytes();
+        self.storage.write(&path, bytes).await?;
+        self.index_file(&path, bytes);
         Ok(path)
     }
 
@@ -919,25 +921,24 @@ impl<S> Vault<S> {
     }
 
     /// The vault links in `text`, the note at `path`: Typst `#link` calls in a
-    /// Typst note; Markdown links and wikilinks, those in properties too, in a
-    /// Markdown note.
+    /// Typst note; Markdown links and wikilinks in a Markdown note; the links of
+    /// the elements in a drawing; and the wikilinks in the properties of each.
     fn links_in(&self, path: &VaultPath, text: &str) -> Vec<Link> {
-        if self.is_markdown(path) {
-            extract_markdown_links(text)
-        } else {
-            extract_links(text)
+        match self.header_format(path) {
+            HeaderFormat::Markdown => extract_markdown_links(text),
+            HeaderFormat::Drawing => match Drawing::parse(text) {
+                Ok(Some(drawing)) => drawing.links(),
+                _ => Vec::new(),
+            },
+            HeaderFormat::Typst => extract_links(text),
         }
     }
 
-    /// Where the note at `path` keeps its properties: Markdown notes in
-    /// frontmatter, every other note in a Typst comment header.
+    /// Where the note at `path` keeps its properties.
     fn header_format(&self, path: &VaultPath) -> HeaderFormat {
-        match self.types.document_type(path) {
-            Some(document_type) if *document_type == DocumentType::markdown() => {
-                HeaderFormat::Markdown
-            }
-            _ => HeaderFormat::Typst,
-        }
+        self.types
+            .document_type(path)
+            .map_or(HeaderFormat::Typst, HeaderFormat::of)
     }
 }
 
@@ -950,13 +951,14 @@ struct StoredNote {
     hash: u64,
 }
 
-/// Whether the vault's settings turn the Markdown plugin on (ADR-0031).
-fn markdown_enabled(settings: &Settings) -> bool {
-    settings.enabled_plugins.iter().any(|id| id == "markdown")
+/// The plugins with a note type, and whether the vault's settings turn each on:
+/// Markdown (ADR-0031) and Excalidraw (ADR-0038).
+fn note_plugins(settings: &Settings) -> [bool; 2] {
+    ["markdown", "excalidraw"].map(|id| settings.enabled_plugins.iter().any(|on| on == id))
 }
 
 /// Registers the note types of the plugins the settings turn on: Markdown
-/// notes are notes only while their plugin is on (ADR-0029, ADR-0031).
+/// notes and drawings are notes only while their plugin is on (ADR-0029).
 fn apply_plugin_types(types: &mut DocumentTypes, settings: &Settings) {
     // The default note type is the first one and is never unregistered:
     // Markdown gives the place back to Typst before it can leave, and the
@@ -964,12 +966,21 @@ fn apply_plugin_types(types: &mut DocumentTypes, settings: &Settings) {
     if *types.default_note_type() == DocumentType::markdown() {
         types.set_default_note_type(&DocumentType::typst());
     }
-    if markdown_enabled(settings) {
-        types.register_note_type(DocumentType::markdown(), ".md");
-    } else {
-        types.unregister_note_type(&DocumentType::markdown());
+    // Anew, so that a drawing always comes last: a folder with both has the
+    // Markdown note as its folder note.
+    let note_types = [
+        (DocumentType::markdown(), ".md"),
+        (DocumentType::drawing(), ".excalidraw"),
+    ];
+    for ((document_type, extension), on) in note_types.into_iter().zip(note_plugins(settings)) {
+        types.unregister_note_type(&document_type);
+        if on {
+            types.register_note_type(document_type, extension);
+        }
     }
-    if settings.default_note_type != DocumentType::typst() {
+    // A drawing is made on purpose, never as the default.
+    let default = &settings.default_note_type;
+    if *default != DocumentType::typst() && *default != DocumentType::drawing() {
         types.set_default_note_type(&settings.default_note_type);
     }
 }

@@ -34,7 +34,7 @@ import type { LinkPlace } from "./drawing-link.ts"
 import type { FramePicture } from "./frame-pictures.ts"
 import { frontmatterLength } from "./frontmatter.ts"
 import { imageMimeType } from "./image-tab.tsx"
-import { decodeMarkdownDestination } from "./link-text.ts"
+import { decodeMarkdownDestination, wikiLinkLabel } from "./link-text.ts"
 import { markdownBoxes } from "./markdown-boxes.ts"
 import { markdownQuotes, quoteProvider } from "./markdown-callouts.ts"
 import { codeProvider, markdownCode, ruleProvider } from "./markdown-code.ts"
@@ -56,11 +56,12 @@ import {
   sourceOf,
 } from "./markdown-parse.ts"
 import { markdownTables, type TableMenuRequest } from "./markdown-table.ts"
+import { asksNewTab } from "./new-tab-click.ts"
 import { readVaultText } from "./vault-text.ts"
 
 export type MarkdownPreviewHost = {
   client: Pick<Client, "readFile" | "resolveLink">
-  follow(target: string, chip: LinkPlace, beside: boolean, from: string): void
+  follow(target: string, chip: LinkPlace, newTab: boolean, from: string): void
   openWeb(url: string, system: boolean): boolean
   /** Draws the drawing in a note; none when nothing here shows drawings. */
   drawing?(text: string, path: string): Promise<FramePicture> | undefined
@@ -143,19 +144,23 @@ class VaultWidget extends WidgetType {
       }
     } else {
       chip.setAttribute("href", target)
-      chip.addEventListener("auxclick", (event) => event.preventDefault())
+      chip.addEventListener("auxclick", (event) => {
+        event.preventDefault()
+        if (event.button === 1) host.follow(target, chip, true, from)
+      })
     }
     chip.addEventListener("mousedown", (event) => {
-      if (event.button === 0) event.preventDefault()
+      if (event.button === 0 || (event.button === 1 && !external))
+        event.preventDefault()
     })
     chip.addEventListener("click", (event) => {
-      const beside = event.ctrlKey || event.metaKey
+      const newTab = asksNewTab(event)
       if (!external) {
         event.preventDefault()
-        host.follow(target, chip, beside, from)
+        host.follow(target, chip, newTab, from)
       } else if (
         /^https?:/i.test(target) &&
-        host.openWeb(target, beside || event.shiftKey)
+        host.openWeb(target, newTab || event.shiftKey)
       ) {
         event.preventDefault()
       }
@@ -422,9 +427,7 @@ function vaultWidget(
       ? linkLabel(node)
       : size
         ? null
-        : wiki?.alias) ||
-    // As Obsidian writes a part of a note.
-    (wiki ? target.replace(/^#/, "").replaceAll("#", " > ") : target)
+        : wiki?.alias) || (wiki ? wikiLinkLabel(target) : target)
   return new VaultWidget({ host, ancestry, target, label, embed, size })
 }
 
