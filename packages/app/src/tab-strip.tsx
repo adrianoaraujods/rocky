@@ -2,7 +2,7 @@ import { Button } from "@rocky/ui/components/button"
 import { ContextMenu, ContextMenuItem } from "@rocky/ui/components/context-menu"
 import { Tooltip, TooltipProvider } from "@rocky/ui/components/tooltip"
 import { cn } from "@rocky/ui/lib/utils"
-import { Columns2Icon, XIcon } from "lucide-react"
+import { XIcon } from "lucide-react"
 import {
   type CSSProperties,
   type KeyboardEvent,
@@ -24,6 +24,7 @@ import {
   tabTitle,
   type ToolDefault,
 } from "./layout.ts"
+import { StripArrow } from "./strip-arrow.tsx"
 import { TabIcon } from "./tab-icon.tsx"
 import { tabHint } from "./tab-label.ts"
 import { windowDrag } from "./window-frame.tsx"
@@ -55,6 +56,11 @@ export type TabStripProps = {
 
 /** A little more than the space before the first tab and after the last. */
 const STRIP_PADDING = 7
+
+/** The least the arrows leave the tabs: a whole one that can be closed. */
+const LEAST_VIEW = 140
+/** What two arrows take, along the strip. */
+const ARROWS_ROOM = 48
 
 /** The menu open on a tab, and where. */
 type TabMenu = {
@@ -119,8 +125,9 @@ export function TabStrip({
   const [menu, setMenu] = useState<TabMenu>()
   // The menu's last tab, for the focus to go back to once it has closed.
   const menuFor = useRef<string>(undefined)
-  // Whether tabs are scrolled past each end; nothing else says so.
-  const [more, setMore] = useState({ before: false, after: false })
+  const room = useRef<HTMLDivElement>(null)
+  // Whether tabs are scrolled past each end; undefined while all of them fit.
+  const [more, setMore] = useState<{ before: boolean; after: boolean }>()
   const tabStop =
     [reached, shownTabId].find(
       (id) => id !== undefined && tabs.some((tab) => tab.id === id),
@@ -157,14 +164,30 @@ export function TabStrip({
 
   const lookPastEnds = useCallback(() => {
     const view = list.current
-    if (!view) return
-    const [at, room] = vertical
-      ? [view.scrollTop, view.scrollHeight - view.clientHeight]
-      : [view.scrollLeft, view.scrollWidth - view.clientWidth]
-    // The space around the tabs is no tab.
-    const [before, after] = [at > STRIP_PADDING, at < room - STRIP_PADDING]
+    if (!view || !room.current) return
+    const [at, length, shown] = vertical
+      ? [view.scrollTop, view.scrollHeight, view.clientHeight]
+      : [view.scrollLeft, view.scrollWidth, view.clientWidth]
+    // Along the top, a strip is as long with its arrows as without: they go
+    // once the tabs fit in their place too. The ribbon's strips share its
+    // height, and arrows get theirs more of it. So there the tabs must fit
+    // beside them, and they need more room to come than to stay; otherwise
+    // they could come and go for ever.
+    const there = room.current.clientHeight > shown
+    const most = vertical ? shown : room.current.clientWidth
+    const least = vertical
+      ? LEAST_VIEW + (there ? 0 : 2 * ARROWS_ROOM)
+      : LEAST_VIEW + ARROWS_ROOM
+    // The space around the tabs is no tab. A strip too short for arrows still
+    // scrolls with the wheel, a finger and the keyboard.
+    if (length - most <= STRIP_PADDING || most < least) {
+      setMore(undefined)
+      return
+    }
+    const before = at > STRIP_PADDING
+    const after = at < length - shown - STRIP_PADDING
     setMore((was) =>
-      was.before === before && was.after === after ? was : { before, after },
+      was?.before === before && was.after === after ? was : { before, after },
     )
   }, [vertical])
 
@@ -175,6 +198,9 @@ export function TabStrip({
     // and opening the note that already shows asks for its tab again.
     // oxlint-disable-next-line react/exhaustive-effect-dependencies
   }, [reveal, lookPastEnds, shownTabId, tabs])
+  // A tab that starts to show its folder is wider.
+  // oxlint-disable-next-line react/exhaustive-effect-dependencies
+  useLayoutEffect(lookPastEnds, [lookPastEnds, details])
   useEffect(() => {
     if (!list.current || typeof ResizeObserver === "undefined") return
     const observer = new ResizeObserver(() => {
@@ -294,7 +320,21 @@ export function TabStrip({
         />
       )}
       <TooltipProvider>
-        <div className="relative flex min-h-0 min-w-0 flex-1">
+        <div
+          ref={room}
+          className={cn(
+            "relative flex min-h-0 min-w-0 flex-1",
+            vertical && "flex-col",
+          )}
+        >
+          {more && (
+            <StripArrow
+              list={list}
+              end="before"
+              vertical={vertical}
+              disabled={!more.before}
+            />
+          )}
           <div
             ref={list}
             role="tablist"
@@ -494,41 +534,16 @@ export function TabStrip({
               )
             })}
           </div>
-          {(["before", "after"] as const).map(
-            (end) =>
-              more[end] && (
-                <span
-                  key={end}
-                  aria-hidden
-                  data-more-tabs={end}
-                  className={cn(
-                    "to-foreground/15 pointer-events-none absolute from-transparent",
-                    vertical ? "inset-x-0 h-4" : "inset-y-0 w-4",
-                    end === "before"
-                      ? vertical
-                        ? "top-0 bg-linear-to-t"
-                        : "left-0 bg-linear-to-l"
-                      : vertical
-                        ? "bottom-0 bg-linear-to-b"
-                        : "right-0 bg-linear-to-r",
-                  )}
-                />
-              ),
+          {more && (
+            <StripArrow
+              list={list}
+              end="after"
+              vertical={vertical}
+              disabled={!more.after}
+            />
           )}
         </div>
       </TooltipProvider>
-      {!edge && (
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          aria-label="Split panel"
-          title="Split panel"
-          className="text-muted-foreground mx-1.5 self-center"
-          onClick={() => dispatch({ type: "splitPanel" })}
-        >
-          <Columns2Icon aria-hidden />
-        </Button>
-      )}
       <ContextMenu
         open={menuTab !== undefined}
         onOpenChange={(open) => !open && setMenu(undefined)}

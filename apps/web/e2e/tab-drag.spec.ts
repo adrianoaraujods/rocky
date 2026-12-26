@@ -15,6 +15,7 @@ import {
   dropPreview,
   holdTab,
   settledPreview,
+  splitWithTab,
 } from "./tab-drag.ts"
 
 // The first compile loads the engine's WASM and fonts in a worker.
@@ -50,9 +51,8 @@ async function twoPanels(page: Page): Promise<void> {
     sidebar(page).getByRole("button", { name, exact: true }).click()
   await open("Alpha")
   await open("Beta")
-  await page.getByRole("button", { name: "Split panel" }).click()
   await open("Gamma")
-  await expect(tab(panel(page, 2), "Gamma")).toBeVisible()
+  await splitWithTab(page, "Gamma")
 }
 
 /** The preview shows the panel's real box; borders round to a pixel. */

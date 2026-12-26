@@ -81,9 +81,7 @@ describe("a tab strip from the keyboard", () => {
     expect(document.activeElement).toBe(tab("Ideas"))
     await user.tab()
     // The close buttons are not on the way: Delete closes.
-    expect(document.activeElement).toBe(
-      screen.getByRole("button", { name: "Split panel" }),
-    )
+    expect(document.activeElement).toBe(document.body)
   })
 
   it("arrows, Home and End move the focus without changing the active tab", async () => {
@@ -230,6 +228,15 @@ describe("closing with the pointer", () => {
     expect(screen.queryByRole("button", { name: "Close Files" })).toBeNull()
     expect(screen.getByRole("button", { name: "Close Search" })).toBeTruthy()
   })
+})
+
+it("a strip whose tabs fit has no buttons but theirs", () => {
+  render(<Harness tabs={three} />)
+  expect(screen.getAllByRole("button").map((button) => button.title)).toEqual([
+    "Close Ideas",
+    "Close Plan",
+    "Close Work",
+  ])
 })
 
 describe("telling tabs apart", () => {

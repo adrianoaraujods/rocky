@@ -11,6 +11,7 @@ import {
   sidebar,
 } from "./browser-vault.ts"
 import { expect, test } from "./fixtures.ts"
+import { splitWithTab } from "./tab-drag.ts"
 
 // An open note is drawn again when a file it shows changes, however it does.
 
@@ -30,8 +31,11 @@ const bibliography = (title: string) =>
 const openFile = (page: Page, name: string) =>
   sidebar(page).getByRole("button", { name, exact: true }).click()
 
-const splitPanel = (page: Page) =>
-  page.getByRole("button", { name: "Split panel" }).click()
+/** Opens a file in a panel of its own, beside the note that shows. */
+async function openBeside(page: Page, name: string, tab = name): Promise<void> {
+  await openFile(page, name)
+  await splitWithTab(page, tab)
+}
 
 const note = (page: Page, name: string) =>
   page.getByRole("article", { name, exact: true })
@@ -119,10 +123,10 @@ test("a JSON file edited in its text tab redraws the note that reads it", async 
     "Data.json": '{ "name": "First" }\n',
   })
   const home = await openHome(page)
+  await openBeside(page, "Data.json")
+  await expectDrawn(home)
   const before = await frames(home).innerHTML()
 
-  await splitPanel(page)
-  await openFile(page, "Data.json")
   // With keys: text filled in at once can come before the editor has seen that
   // the old text is selected, and then both stay.
   await page.locator("[data-code-editor] .cm-content").press("ControlOrMeta+a")
@@ -141,13 +145,16 @@ test("a CSV file edited as a spreadsheet redraws the notes that read it", async 
     "Data.csv": "a,b\nc,d\n",
   })
   const home = await openHome(page)
-  const before = await frames(home).innerHTML()
-
-  await splitPanel(page)
   await openFile(page, "Data.csv")
   const canvas = page
     .frameLocator('iframe[title="Spreadsheet (Univer)"]')
     .locator("[id^=univer-sheet-main-canvas]")
+  // It takes the focus as it loads, which ends a drag.
+  await canvas.waitFor()
+  await splitWithTab(page, "Data.csv")
+  await expectDrawn(home)
+  const before = await frames(home).innerHTML()
+
   await canvas.waitFor()
   await canvas.click({ position: { x: 90, y: 32 } })
   await page.keyboard.type("777")
@@ -199,7 +206,7 @@ test("a file made, trashed, restored and renamed in Rocky redraws the note that 
     "Parts/Keep.typ": "Kept.\n",
   })
   const home = await openBrokenHome(page)
-  await splitPanel(page)
+  await openBeside(page, "Other")
 
   // Made: empty, so there is no error and nothing to draw.
   await sidebar(page)
@@ -254,8 +261,7 @@ test("a Markdown note shows a picture and a note again as they change", async ({
   await expect(picture).toHaveCount(2)
 
   // Edited in Rocky, beside it.
-  await splitPanel(page)
-  await openFile(page, "Part")
+  await openBeside(page, "Part", "Part.md")
   await page
     .getByRole("tabpanel", { name: "Part.md" })
     .locator(".cm-content")
@@ -273,9 +279,8 @@ test("a note that computes the path of a file another one names is redrawn too",
     "data/one.txt": "one",
   })
   const home = await openHome(page)
-  await splitPanel(page)
   // The engine has the file by now.
-  await openFile(page, "Other")
+  await openBeside(page, "Other")
   const other = note(page, "Other")
   await expect(frames(other)).toHaveCount(1)
   const before = await frames(other).innerHTML()
@@ -339,8 +344,7 @@ test("what a plugin's tool writes in an open note joins the edits made in it", a
     "Plan.md": "First line.\n\nLast line.\n",
   })
   await openHome(page, 2)
-  await splitPanel(page)
-  await openFile(page, "Plan")
+  await openBeside(page, "Plan", "Plan.md")
   const plan = page
     .getByRole("tabpanel", { name: "Plan.md" })
     .locator(".cm-content")

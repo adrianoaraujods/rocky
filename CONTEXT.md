@@ -87,7 +87,7 @@ A zone on one edge of the window: left, right, top or bottom. Dragging a tab to 
 _Avoid_: Sidebar panel, pinned panel, dock, drawer (a drawer is how a sidebar shows on a phone)
 
 **Ribbon**:
-The strip of icons down the window's left side: the left sidebar's toggle, the tabs of its panels, and the actions on the whole app (command palette, Trash, theme, workspace settings). It stays when the sidebar collapses; on a phone it is in the left sidebar's drawer (ADR-0032).
+The strip of icons down the window's left side: the left sidebar's toggle, the tabs of its panels, and the actions on the whole app (command palette, Trash, theme, workspace settings, Switch vault). It stays when the sidebar collapses; on a phone it is in the left sidebar's drawer (ADR-0032).
 _Avoid_: Activity bar, toolbar, rail
 
 **Window frame**:

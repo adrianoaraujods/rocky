@@ -161,7 +161,6 @@ async function show(
   const all: VaultSidebarProps = {
     client: setup.client,
     initialVault: { kind: "folder", path: "/home/me/Notes" },
-    permanent: true,
     onOpenNote: (note) => void opened.push(note?.path),
     onRootChange: () => {},
     ...props,

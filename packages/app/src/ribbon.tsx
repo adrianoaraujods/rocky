@@ -2,6 +2,7 @@ import { Button } from "@rocky/ui/components/button"
 import { Kbd } from "@rocky/ui/components/kbd"
 import { Tooltip, TooltipProvider } from "@rocky/ui/components/tooltip"
 import {
+  ArrowLeftRightIcon,
   CommandIcon,
   type LucideIcon,
   MoonIcon,
@@ -27,6 +28,8 @@ export type RibbonActions = {
   commandPaletteKeybind?: string
   onTrash?: () => void
   onSettings?: () => void
+  onSwitchVault?: () => void
+  switchVaultKeybind?: string
 }
 
 /**
@@ -106,6 +109,8 @@ function RibbonFooter({
   commandPaletteKeybind,
   onTrash,
   onSettings,
+  onSwitchVault,
+  switchVaultKeybind,
 }: RibbonActions) {
   return (
     <>
@@ -126,6 +131,14 @@ function RibbonFooter({
           label="Workspace settings"
           icon={SettingsIcon}
           onClick={onSettings}
+        />
+      )}
+      {onSwitchVault && (
+        <RibbonButton
+          label="Switch vault"
+          keybind={switchVaultKeybind}
+          icon={ArrowLeftRightIcon}
+          onClick={onSwitchVault}
         />
       )}
     </>

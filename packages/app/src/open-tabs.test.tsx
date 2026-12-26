@@ -27,6 +27,7 @@ import { FRAME_FLUSH_TIMEOUT_MS } from "./plugin-frame.tsx"
 import { BUILT_IN_PLUGINS, validatePluginManifest } from "./plugins.ts"
 import { dragTab, layOutWindow } from "./test-drag.ts"
 import { framePort } from "./test-frame.ts"
+import { splitPanel } from "./test-tools.ts"
 
 // What an open tab may do to the files of a vault that changes under it:
 // links updated by a rename, a folder that moves, a file written by another
@@ -663,7 +664,7 @@ describe("links updated under tabs that are not in use", () => {
     const user = await start(vault)
     await openFromTree(user, "Home")
     const home = await editorWith("#link")
-    await user.click(screen.getByRole("button", { name: "Split panel" }))
+    await splitPanel(user)
     await openFromTree(user, "Index")
     const index = await editorWith("To [[")
 
@@ -720,7 +721,7 @@ describe("a note's first child, which moves the note", () => {
     await editorWith("Back")
     await openFromTree(user, "Home")
     await editorWith("To ")
-    await user.click(screen.getByRole("button", { name: "Split panel" }))
+    await splitPanel(user)
     await openFromTree(user, "Index")
     const index = await editorWith("See")
     vault.before.applyLinkRewrites = async () => {
@@ -1425,7 +1426,7 @@ describe("switching vaults", () => {
     expect(await screen.findByText("First")).toBeTruthy()
 
     await user.click(screen.getByRole("tab", { name: "Files" }))
-    await user.click(tree().getByRole("button", { name: "Switch vault" }))
+    await user.click(screen.getByRole("button", { name: "Switch vault" }))
     await user.click(
       await screen.findByRole("button", { name: "Open folder…" }),
     )
@@ -1441,7 +1442,7 @@ describe("switching vaults", () => {
     const { say, post } = await openDrawing(user)
     await say({ event: "drawing.flushable" })
 
-    await user.click(tree().getByRole("button", { name: "Switch vault" }))
+    await user.click(screen.getByRole("button", { name: "Switch vault" }))
     const requestId = await waitFor(() => {
       const flush = post.mock.calls
         .map(([message]) => message as { event?: string; requestId?: string })
@@ -1468,7 +1469,7 @@ describe("switching vaults", () => {
       vault.failing.add(path)
       act(() => typeAtEnd(view, "typed"))
 
-      await user.click(tree().getByRole("button", { name: "Switch vault" }))
+      await user.click(screen.getByRole("button", { name: "Switch vault" }))
 
       expect(
         await screen.findByText(/lan.* could not be saved: .*disk full/),
@@ -1477,7 +1478,7 @@ describe("switching vaults", () => {
       expect(view.dom.isConnected).toBe(true)
 
       vault.failing.clear()
-      await user.click(tree().getByRole("button", { name: "Switch vault" }))
+      await user.click(screen.getByRole("button", { name: "Switch vault" }))
       expect(
         await screen.findByRole("button", { name: "Open folder…" }),
       ).toBeTruthy()
@@ -2436,7 +2437,7 @@ describe("a server that was away", () => {
   it("is not listened to once its vault is closed", async () => {
     const { vault, user } = await openHomeOnServer({ "Home.typ": LINES })
     expect(vault.watched()).toBe(true)
-    await user.click(tree().getByRole("button", { name: "Switch vault" }))
+    await user.click(screen.getByRole("button", { name: "Switch vault" }))
     await screen.findByRole("button", { name: "Open folder…" })
     expect(vault.watched()).toBe(false)
   })

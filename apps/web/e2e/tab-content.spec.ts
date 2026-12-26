@@ -2,6 +2,7 @@ import type { Locator, Page } from "@playwright/test"
 
 import { openBrowserVault, seedBrowserVault, sidebar } from "./browser-vault.ts"
 import { expect, test } from "./fixtures.ts"
+import { splitWithTab } from "./tab-drag.ts"
 
 // What every document type shares inside its tab: a toolbar that stays, its
 // own scrolling, clear problems and colours that follow the theme.
@@ -106,14 +107,15 @@ test("toolbars stay one row and inside a narrow panel, and a PDF fits it as it i
     "Mark.md": "# Mark",
     "code.rs": "fn main() {}",
     "paper.pdf": emptyPdf(),
+    "Beside.typ": "= Beside",
   })
   await open(page, "paper.pdf")
   const pdfPage = page.locator("[data-pdf-page]")
   await expect(pdfPage.locator("canvas")).toBeVisible()
   const wide = await box(page.locator("[data-tab-toolbar]"))
 
-  await page.getByRole("button", { name: "Split panel" }).first().click()
-  await page.getByRole("button", { name: "Split panel" }).first().click()
+  await open(page, "Beside")
+  await splitWithTab(page, "Beside")
   await page.setViewportSize({ width: 850, height: 700 })
   await open(page, "paper.pdf")
   const panel = page.getByRole("region", { name: "Panel 1" })
