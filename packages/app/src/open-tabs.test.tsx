@@ -2812,6 +2812,112 @@ describe("a property edited in the panel", () => {
   )
 
   it.each(["Plan.typ", "Plan.md"])(
+    "in %s is kept with what is typed before it is in the text",
+    async (path) => {
+      const { vault, answer } = await startEditing(path)
+      const view = await editorWith("text")
+      act(() => typeAtEnd(view, " typed"))
+      await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+      expect((await statusField()).value).toBe("draft2")
+      // The first answer is for the text as it was; so is the second.
+      const first = answer
+      act(() => typeAtEnd(view, " on"))
+      await first()
+      act(() => typeAtEnd(view, " and on"))
+      await answer()
+      await answer()
+      await waitFor(() =>
+        expect(vault.files[path]).toBe(`${EDITED} typed on and on`),
+      )
+      expect((await statusField()).value).toBe("draft2")
+    },
+  )
+
+  it.each(["Plan.typ", "Plan.md"])(
+    "in %s that is refused after more was typed is told of, and both are kept",
+    async (path) => {
+      const { vault, answer } = await startEditing(path)
+      const view = await editorWith("text")
+      act(() => typeAtEnd(view, " typed"))
+      await answer(new Error("not a value"))
+      await answer(new Error("not a value"))
+      await screen.findByText(/could not be saved: not a value\. Try/)
+      await waitFor(() => expect(vault.files[path]).toBe(`${NOTE} typed`))
+      expect((await statusField()).value).toBe("draft2")
+    },
+  )
+
+  it.each(["Plan.typ", "Plan.md"])(
+    "in %s is kept with another one, made after typing",
+    async (path) => {
+      const { vault, user, answer } = await startEditing(path)
+      const view = await editorWith("text")
+      act(() => typeAtEnd(view, " typed"))
+      await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+      vault.before.writeProperties = undefined
+      await user.type(
+        main().getByRole("textbox", { name: "New property name" }),
+        "owner",
+      )
+      await user.type(
+        main().getByRole("textbox", { name: "New property value" }),
+        "me{Enter}",
+      )
+      await answer()
+      await waitFor(() =>
+        expect(vault.files[path]).toBe(
+          "---\nstatus: draft2\nowner: me\n---\ntext typed",
+        ),
+      )
+    },
+  )
+
+  it.each(["Plan.typ", "Plan.md"])(
+    "in %s leaves the properties written in the text meanwhile",
+    async (path) => {
+      const { vault, user, answer } = await startEditing(path)
+      await user.click(main().getByRole("button", { name: "Source" }))
+      const view = await editorWith("text")
+      act(() =>
+        view.dispatch({
+          changes: { from: 4, insert: "owner: me\n" },
+          userEvent: "input.type",
+        }),
+      )
+      await answer()
+      await answer()
+      await waitFor(() =>
+        expect(vault.files[path]).toBe(
+          "---\nowner: me\nstatus: draft2\n---\ntext",
+        ),
+      )
+    },
+  )
+
+  it.each(["Plan.typ", "Plan.md"])(
+    "in %s gives way to a newer value written in the text",
+    async (path) => {
+      const { vault, user, answer } = await startEditing(path)
+      await user.click(main().getByRole("button", { name: "Source" }))
+      const view = await editorWith("text")
+      act(() =>
+        view.dispatch({
+          changes: { from: 12, to: 17, insert: "done" },
+          userEvent: "input.type",
+        }),
+      )
+      await answer()
+      await answer()
+      await waitFor(() =>
+        expect(vault.files[path]).toBe("---\nstatus: done\n---\ntext"),
+      )
+      await waitFor(async () =>
+        expect((await statusField()).value).toBe("done"),
+      )
+    },
+  )
+
+  it.each(["Plan.typ", "Plan.md"])(
     "in %s that was refused is saved with the next one",
     async (path) => {
       const { vault, user, answer } = await startEditing(path)

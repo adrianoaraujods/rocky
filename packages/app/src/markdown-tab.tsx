@@ -43,11 +43,12 @@ import {
   useFollowedAfter,
   usePropertyLinks,
 } from "./property-links.ts"
-import { KeptProperties, withProperties } from "./refused-properties.ts"
 import { holdScrollAnchor, readScrollAnchor } from "./scroll-anchor.ts"
+import { messageOf } from "./tab-state.tsx"
 import { ToolbarButton } from "./tab-toolbar.tsx"
 import { smallestChange } from "./text-change.ts"
 import type { Autosave, OpenEditor } from "./use-autosave.ts"
+import { UnwrittenProperties, withProperties } from "./unwritten-properties.ts"
 import type { PickerRequest } from "./use-link-picker.ts"
 import { readVaultText } from "./vault-text.ts"
 import type { VaultWrites } from "./vault-writes.ts"
@@ -270,9 +271,8 @@ export function MarkdownTab({
   const upcoming = useRef<Autosave["upcoming"]>(undefined)
   // Goes up as an edit is given up: a new panel has nothing typed in it.
   const [discarded, setDiscarded] = useState(0)
-  const [kept] = useState(() => new KeptProperties())
+  const [unwritten] = useState(() => new UnwrittenProperties("markdown"))
   const latestRead = useRef(0)
-  const latestWrite = useRef(0)
 
   const refresh = useCallback(
     (text: string) => {
@@ -281,7 +281,7 @@ export function MarkdownTab({
         (result) => {
           if (request !== latestRead.current) return
           const inPanel = panelShows(result)
-          setRead(kept.shown(result))
+          setRead(unwritten.shown(text, result))
           setReadable(inPanel)
           if (view.current) setFrontmatterInPanel(view.current, inPanel)
         },
@@ -292,44 +292,41 @@ export function MarkdownTab({
         },
       )
     },
-    [client, kept],
+    [client, unwritten],
   )
 
   const write = useCallback(
-    async (properties: Property[]) => {
+    async (properties: Property[], key: string) => {
       const editor = view.current
       if (!editor) return
-      const before = editor.state.doc.toString()
-      const request = ++latestWrite.current
       // Show the edit at once; the next click builds on it.
-      latestRead.current++
       setRead((current) => current && withProperties(current, properties))
-      const done = client.writeProperties(before, properties, "markdown").then(
-        (after) => {
-          if (request !== latestWrite.current) return
-          setWriteError(undefined)
-          kept.drop()
-          if (view.current !== editor) return
-          const current = editor.state.doc.toString()
-          // An edit typed meanwhile wins; the panel follows it.
-          if (current !== before) return refresh(current)
-          editor.dispatch({
-            changes: smallestChange(before, after),
-            userEvent: "input.properties",
-          })
-        },
-        (cause: unknown) => {
-          if (request !== latestWrite.current) return
-          setWriteError(cause instanceof Error ? cause.message : String(cause))
-          kept.keep(properties)
-          setRead((current) => current && withProperties(current, properties))
-          throw cause
-        },
-      )
+      const done = unwritten
+        .write(
+          client,
+          () =>
+            view.current === editor ? editor.state.doc.toString() : undefined,
+          key,
+          properties.find((property) => property.key === key)?.value,
+        )
+        .then(
+          (written) => {
+            if (!written) return
+            setWriteError(undefined)
+            editor.dispatch({
+              changes: smallestChange(written.before, written.after),
+              userEvent: "input.properties",
+            })
+          },
+          (cause: unknown) => {
+            setWriteError(messageOf(cause))
+            throw cause
+          },
+        )
       track(done)
       return done
     },
-    [client, refresh, kept, track],
+    [client, unwritten, track],
   )
 
   const onViewRef = useRef(onView)
@@ -401,13 +398,13 @@ export function MarkdownTab({
               readOnly={false}
               writeError={writeError}
               links={propertyLinks}
-              onChange={(next) => upcoming.current?.(write(next))}
+              onChange={(next, key) => upcoming.current?.(write(next, key))}
             />
           )
         }
         upcomingRef={upcoming}
         onDropRefused={() => {
-          kept.drop()
+          unwritten.dropRefused()
           if (view.current) refresh(view.current.state.doc.toString())
           setWriteError(undefined)
           setDiscarded((count) => count + 1)
