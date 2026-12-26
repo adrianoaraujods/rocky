@@ -84,7 +84,13 @@ export type NoteEditorProps = {
   save?: SaveState &
     Pick<
       Autosave,
-      "flush" | "fileText" | "opened" | "upcoming" | "refused" | "dropRefused"
+      | "flush"
+      | "fileText"
+      | "opened"
+      | "upcoming"
+      | "fieldTyped"
+      | "refused"
+      | "dropRefused"
     >
   /** Edits that did not save were dropped; the file holds `text`. */
   onDiscard?: (text: string) => void
@@ -440,6 +446,7 @@ export function NoteEditor({
               if (save) save.upcoming(work)
               else work.catch(() => {})
             }}
+            onTyped={save?.fieldTyped}
           />
         )}
         {/* Side by side while both fit; a narrow panel stacks them. */}

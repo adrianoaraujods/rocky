@@ -101,6 +101,9 @@ const codeLayout: Extension = [
   EditorView.theme({ "&": { height: "100%" } }),
 ]
 
+/** What takes the edits made in a note's header, and what is typed there. */
+export type HeaderSave = Pick<Autosave, "upcoming" | "fieldTyped">
+
 export type CodeTabProps = {
   file: OpenedPluginFile
   /** Reads the file's text; rejects with a readable message when it can't. */
@@ -138,7 +141,7 @@ export type CodeTabProps = {
   /** Shown above a note's text. */
   header?: ReactNode
   /** Receives what takes the edits made in the header, not in the text. */
-  upcomingRef?: RefObject<Autosave["upcoming"] | undefined>
+  headerSaveRef?: RefObject<HeaderSave | undefined>
   /** The last such edit, which was refused, is given up. */
   onDropRefused?: () => void
   /** Shown in the place of the text, which stays as it is behind it. */
@@ -171,7 +174,7 @@ export function CodeTab({
   documentExtensions,
   prose = false,
   header,
-  upcomingRef,
+  headerSaveRef,
   onDropRefused,
   cover,
   controls,
@@ -199,10 +202,10 @@ export function CodeTab({
 
   const save = useAutosave({ path: file.path, write, onEdit, onSaved })
   const { edit, flush, opened: fileOpened, rebased, fileText: savedText } = save
-  const { upcoming } = save
+  const { upcoming, fieldTyped } = save
   useEffect(() => {
-    if (upcomingRef) upcomingRef.current = upcoming
-  }, [upcomingRef, upcoming])
+    if (headerSaveRef) headerSaveRef.current = { upcoming, fieldTyped }
+  }, [headerSaveRef, upcoming, fieldTyped])
   const editRef = useRef(edit)
   useEffect(() => {
     editRef.current = edit

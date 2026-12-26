@@ -19,7 +19,7 @@ import {
   useState,
 } from "react"
 
-import { CodeTab } from "./code-tab.tsx"
+import { CodeTab, type HeaderSave } from "./code-tab.tsx"
 import { drawingFile, isDrawingNote } from "./drawing-note.ts"
 import { type Drawings, DrawingView } from "./drawing-view.tsx"
 import type { OpenedPluginFile } from "./layout.ts"
@@ -47,7 +47,7 @@ import { holdScrollAnchor, readScrollAnchor } from "./scroll-anchor.ts"
 import { messageOf } from "./tab-state.tsx"
 import { ToolbarButton } from "./tab-toolbar.tsx"
 import { smallestChange } from "./text-change.ts"
-import type { Autosave, OpenEditor } from "./use-autosave.ts"
+import type { OpenEditor } from "./use-autosave.ts"
 import { UnwrittenProperties, withProperties } from "./unwritten-properties.ts"
 import type { PickerRequest } from "./use-link-picker.ts"
 import { readVaultText } from "./vault-text.ts"
@@ -268,7 +268,7 @@ export function MarkdownTab({
   // Frontmatter that cannot be read is left to the text.
   const [readable, setReadable] = useState(false)
   const [writeError, setWriteError] = useState<string>()
-  const upcoming = useRef<Autosave["upcoming"]>(undefined)
+  const headerSave = useRef<HeaderSave>(undefined)
   // Goes up as an edit is given up: a new panel has nothing typed in it.
   const [discarded, setDiscarded] = useState(0)
   const [unwritten] = useState(() => new UnwrittenProperties("markdown"))
@@ -398,11 +398,14 @@ export function MarkdownTab({
               readOnly={false}
               writeError={writeError}
               links={propertyLinks}
-              onChange={(next, key) => upcoming.current?.(write(next, key))}
+              onChange={(next, key) =>
+                headerSave.current?.upcoming(write(next, key))
+              }
+              onTyped={(enter) => headerSave.current?.fieldTyped(enter)}
             />
           )
         }
-        upcomingRef={upcoming}
+        headerSaveRef={headerSave}
         onDropRefused={() => {
           unwritten.dropRefused()
           if (view.current) refresh(view.current.state.doc.toString())

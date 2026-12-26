@@ -3000,3 +3000,77 @@ describe("a property edited in the panel", () => {
     },
   )
 })
+
+describe("a property typed and not entered yet", () => {
+  const NOTE = "---\nstatus: draft\n---\ntext"
+  const EDITED = "---\nstatus: draft2\n---\ntext"
+  async function startTyping(path: string) {
+    const vault = memoryVault({ [path]: NOTE, "list.txt": "list" })
+    const { host, askToClose } = shellWindow()
+    const user = await start(vault, undefined, host)
+    await readFile(user, path.replace(/\..*/, ""))
+    await editorWith("text")
+    await user.type(await statusField(), "2")
+    return { vault, user, host, askToClose }
+  }
+
+  it.each(["Plan.typ", "Plan.md"])(
+    "in %s is saved as its tab closes from the command palette",
+    async (path) => {
+      const { vault, user } = await startTyping(path)
+      await command(user, /^Close current tab/)
+      await waitFor(() => expect(vault.files[path]).toBe(EDITED))
+      await waitFor(() => expect(main().queryByRole("tab")).toBeNull())
+    },
+  )
+
+  it.each(["Plan.typ", "Plan.md"])(
+    "in %s is saved as its tab closes with the focus still in it",
+    async (path) => {
+      const { vault } = await startTyping(path)
+      act(() =>
+        main()
+          .getByRole("button", { name: /^Close Plan/, hidden: true })
+          .click(),
+      )
+      await waitFor(() => expect(main().queryByRole("tab")).toBeNull())
+      expect(vault.files[path]).toBe(EDITED)
+    },
+  )
+
+  it.each(["Plan.typ", "Plan.md"])(
+    "in %s is saved before the window closes",
+    async (path) => {
+      const { vault, host, askToClose } = await startTyping(path)
+      await askToClose()
+      await waitFor(() => expect(host.close).toHaveBeenCalledOnce())
+      expect(vault.files[path]).toBe(EDITED)
+    },
+  )
+
+  it.each(["Plan.typ", "Plan.md"])(
+    "in %s that is refused keeps the window",
+    async (path) => {
+      const { vault, host, askToClose } = await startTyping(path)
+      vault.before.writeProperties = async () => {
+        throw new Error("not a value")
+      }
+      await askToClose()
+      await within(await dialog()).findByText(/could not be saved: not a value/)
+      expect(host.close).not.toHaveBeenCalled()
+      expect(
+        main().getByRole<HTMLInputElement>("textbox", {
+          name: "status",
+          hidden: true,
+        }).value,
+      ).toBe("draft2")
+    },
+  )
+
+  it("is saved as the page is left, which asks first", async () => {
+    const { vault } = await startTyping("Plan.md")
+    expect(leavePage()).toBe(true)
+    await waitFor(() => expect(vault.files["Plan.md"]).toBe(EDITED))
+    await waitFor(() => expect(leavePage()).toBe(false))
+  })
+})

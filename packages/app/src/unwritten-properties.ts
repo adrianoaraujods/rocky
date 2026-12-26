@@ -120,9 +120,7 @@ export class UnwrittenProperties {
     if (read.error) return
     this.keep(({ replaces }, key) => {
       const there = valueIn(read, key)
-      return (
-        replaces === undefined || there === undefined || there === replaces
-      )
+      return replaces === undefined || there === undefined || there === replaces
     })
   }
 

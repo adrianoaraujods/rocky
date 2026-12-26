@@ -123,3 +123,14 @@ it("has a tab that closes try an edit again", async () => {
   await act(() => frame().flush())
   expect(saved()).toEqual({ status: "done" })
 })
+
+it("enters what is typed in a field as its tab closes", async () => {
+  const { saved, frame } = await openPanel({ status: "draft" })
+  const field = await screen.findByRole("textbox", { name: "status" })
+  act(() => field.focus())
+  fireEvent.change(field, { target: { value: "done" } })
+  act(() => frame().enterField?.())
+  expect(frame().unsaved()).toBe(true)
+  await act(() => frame().flush())
+  expect(saved()).toEqual({ status: "done" })
+})

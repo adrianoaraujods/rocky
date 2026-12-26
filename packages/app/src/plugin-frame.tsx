@@ -285,6 +285,11 @@ export type FrameSaves = {
   flush: () => Promise<void>
   /** Whether the page is known to have edits that are not in its file. */
   unsaved: () => boolean
+  /**
+   * Makes an edit of what is typed in a field beside the page, and not entered
+   * yet, before the page goes away.
+   */
+  enterField?: () => void
 }
 
 /**

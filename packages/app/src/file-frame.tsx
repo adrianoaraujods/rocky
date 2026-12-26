@@ -84,6 +84,7 @@ export function FileFrame({
     properties,
     flush: flushProperties,
     unsaved: unsavedProperties,
+    enterField,
   } = usePropertyEdits(file, client, propertiesHost, { onVaultWrite, onEdit })
 
   function closeProperties() {
@@ -103,6 +104,7 @@ export function FileFrame({
         await saves.current?.flush()
       },
       unsaved: () => unsavedProperties() || (saves.current?.unsaved() ?? false),
+      enterField,
       async readAgain() {
         const next = await file.changedOutside(client)
         if (next) setPage(next)
@@ -110,7 +112,15 @@ export function FileFrame({
       block: setBlocked,
     })
     return () => register(tabId, undefined)
-  }, [file, register, tabId, client, flushProperties, unsavedProperties])
+  }, [
+    file,
+    register,
+    tabId,
+    client,
+    flushProperties,
+    unsavedProperties,
+    enterField,
+  ])
 
   const seen = useRef(revision)
   useEffect(() => {
@@ -165,6 +175,7 @@ function usePropertyEdits(
   })
   const edits = useRef(new Set<PropertyEdit>())
   const waiting = useRef(new Set<() => void>())
+  const field = useRef<() => void>(undefined)
 
   const [actions] = useState(() => {
     const settle = () => {
@@ -231,8 +242,12 @@ function usePropertyEdits(
           await underWay()
           return edits.current.size === 0
         },
+        typed(enter) {
+          field.current = enter
+        },
         unsaved,
       } satisfies DrawingProperties,
+      enterField: () => field.current?.(),
       unsaved,
       /** Done once what was edited is in the file; tries again what failed. */
       async flush() {
