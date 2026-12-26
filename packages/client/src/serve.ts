@@ -27,6 +27,7 @@ export type ServeOptions = {
   openStorage: (vault: VaultRef) => Promise<StorageBackend>
   /** The vaults opened recently, most recent first; none when absent. */
   recentVaults?: () => Promise<VaultRef[]>
+  removeRecentVault?: (vault: VaultRef) => Promise<void>
   /**
    * Called with each vault once it opens, to list it as recent and to have
    * `lastVault` give it.
@@ -85,6 +86,7 @@ const EARLY: ReadonlySet<Method> = new Set<Method>([
   "writeProperties",
   "exportVault",
   "recentVaults",
+  "removeRecentVault",
   "lastVault",
   "forgetLastVault",
 ])
@@ -207,9 +209,10 @@ export function serveVault(port: Port, options: ServeOptions): void {
         vault?.free()
         vault = opened
         indexed = false
-        // Forgetting a vault is no reason to fail opening it.
-        await options.rememberVault?.(...request.args).catch(() => {})
-        return undefined
+        // A vault that can't be remembered still opens; the app says so.
+        return options
+          .rememberVault?.(...request.args)
+          .then(() => undefined, String)
       }
       case "tree":
         return open().tree() as TreeNode
@@ -299,6 +302,8 @@ export function serveVault(port: Port, options: ServeOptions): void {
         return open().applyLinkRewrites(...request.args)
       case "recentVaults":
         return (await options.recentVaults?.()) ?? []
+      case "removeRecentVault":
+        return options.removeRecentVault?.(...request.args)
       case "lastVault":
         return (await options.lastVault?.()) ?? null
       case "forgetLastVault":

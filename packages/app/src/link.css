@@ -1,0 +1,39 @@
+/* The look of a link in the app's own pages: the text around it, in the primary
+   colour. Put `rocky-link` on the `<a>`, and `data-link-state` when it leads
+   into the vault. Links in Typst frames look the same (theme.css of
+   @rocky/editor). */
+.rocky-link {
+  --rocky-link: var(--primary);
+
+  color: var(--rocky-link);
+  cursor: pointer;
+  text-decoration: none;
+  text-underline-offset: 0.15em;
+}
+
+.rocky-link:focus-visible {
+  text-decoration-line: underline;
+}
+
+/* A touch screen keeps :hover on the last thing tapped. */
+@media (hover: hover) and (pointer: fine) {
+  .rocky-link:hover {
+    text-decoration-line: underline;
+  }
+}
+
+.rocky-link[data-link-state="missing"] {
+  --rocky-link: var(--destructive);
+
+  text-decoration: underline dashed;
+}
+
+.rocky-link[data-link-state="ambiguous"] {
+  --rocky-link: var(--warning);
+
+  text-decoration: underline dashed;
+}
+
+.rocky-link.rocky-link:has(img) {
+  text-decoration: none;
+}

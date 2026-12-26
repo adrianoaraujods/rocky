@@ -1,5 +1,5 @@
 ---
-source: packages/engine/src/tests/html_snapshots.rs
+source: crates/rocky-engine/src/tests/html_snapshots.rs
 expression: render_html_fixture(&fixture)
 ---
 {
@@ -11,7 +11,7 @@ expression: render_html_fixture(&fixture)
       ],
       "kind": "html",
       "inline": false,
-      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"0\" data-tb-to=\"1\" data-tb-exact=\"true\">A</span> <span style=\"text-decoration: underline\"><a href=\"https://typbase.at\"><span style=\"color: #1f6f6b\"><span data-tb-seg=\"1\" data-tb-from=\"30\" data-tb-to=\"43\" data-tb-exact=\"true\">labelled link</span></span></a></span> <span data-tb-seg=\"2\" data-tb-from=\"45\" data-tb-to=\"56\" data-tb-exact=\"false\">and a bare</span> <span style=\"text-decoration: underline\"><a href=\"https://example.com\"><span style=\"color: #1f6f6b\">https://example.com</span></a></span> <span data-tb-seg=\"3\" data-tb-from=\"76\" data-tb-to=\"80\" data-tb-exact=\"true\">URL.</span></div>",
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"0\" data-tb-to=\"1\" data-tb-exact=\"true\">A</span> <a href=\"https://typbase.at\"><span style=\"color: #1f6f6b\"><span data-tb-seg=\"1\" data-tb-from=\"30\" data-tb-to=\"43\" data-tb-exact=\"true\">labelled link</span></span></a> <span data-tb-seg=\"2\" data-tb-from=\"45\" data-tb-to=\"56\" data-tb-exact=\"false\">and a bare</span> <a href=\"https://example.com\"><span style=\"color: #1f6f6b\">https://example.com</span></a> <span data-tb-seg=\"3\" data-tb-from=\"76\" data-tb-to=\"80\" data-tb-exact=\"true\">URL.</span></div>",
       "segments": [
         {
           "segment": 0,
@@ -54,7 +54,7 @@ expression: render_html_fixture(&fixture)
       ],
       "kind": "html",
       "inline": false,
-      "html": "<div class=\"tb-html-item\"><span style=\"display: block; text-decoration: underline; width: 100%\"><a href=\"mailto:hello@typbase.at\"><span style=\"color: #1f6f6b\"><span data-tb-seg=\"0\" data-tb-from=\"115\" data-tb-to=\"119\" data-tb-exact=\"true\">mail</span></span></a></span></div>",
+      "html": "<div class=\"tb-html-item\"><a href=\"mailto:hello@typbase.at\" style=\"display: block; width: 100%\"><span style=\"color: #1f6f6b\"><span data-tb-seg=\"0\" data-tb-from=\"115\" data-tb-to=\"119\" data-tb-exact=\"true\">mail</span></span></a></div>",
       "segments": [
         {
           "segment": 0,
@@ -73,7 +73,7 @@ expression: render_html_fixture(&fixture)
       ],
       "kind": "html",
       "inline": false,
-      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"122\" data-tb-to=\"133\" data-tb-exact=\"true\">A link with</span> <strong><span data-tb-seg=\"1\" data-tb-from=\"135\" data-tb-to=\"139\" data-tb-exact=\"true\">bold</span></strong> <span style=\"text-decoration: underline\"><a href=\"https://example.com\"><span style=\"color: #1f6f6b\"><span data-tb-seg=\"2\" data-tb-from=\"170\" data-tb-to=\"180\" data-tb-exact=\"true\">label with</span></span> <math data-tb-seg=\"3\" data-tb-from=\"181\" data-tb-to=\"184\" data-tb-exact=\"false\" style=\"color: #1f6f6b; font-family: &quot;concrete math&quot;; font-size: 18px\"><mi data-tb-seg=\"4\" data-tb-from=\"182\" data-tb-to=\"183\" data-tb-exact=\"false\">𝑥</mi></math> <span style=\"color: #1f6f6b\"><span data-tb-seg=\"5\" data-tb-from=\"185\" data-tb-to=\"189\" data-tb-exact=\"true\">math</span></span></a></span><span data-tb-seg=\"6\" data-tb-from=\"190\" data-tb-to=\"191\" data-tb-exact=\"true\">.</span></div>",
+      "html": "<div style=\"width: 100%\"><span data-tb-seg=\"0\" data-tb-from=\"122\" data-tb-to=\"133\" data-tb-exact=\"true\">A link with</span> <strong><span data-tb-seg=\"1\" data-tb-from=\"135\" data-tb-to=\"139\" data-tb-exact=\"true\">bold</span></strong> <a href=\"https://example.com\"><span style=\"color: #1f6f6b\"><span data-tb-seg=\"2\" data-tb-from=\"170\" data-tb-to=\"180\" data-tb-exact=\"true\">label with</span></span> <math data-tb-seg=\"3\" data-tb-from=\"181\" data-tb-to=\"184\" data-tb-exact=\"false\" style=\"color: #1f6f6b; font-family: &quot;concrete math&quot;; font-size: 18px\"><mi data-tb-seg=\"4\" data-tb-from=\"182\" data-tb-to=\"183\" data-tb-exact=\"false\">𝑥</mi></math> <span style=\"color: #1f6f6b\"><span data-tb-seg=\"5\" data-tb-from=\"185\" data-tb-to=\"189\" data-tb-exact=\"true\">math</span></span></a><span data-tb-seg=\"6\" data-tb-from=\"190\" data-tb-to=\"191\" data-tb-exact=\"true\">.</span></div>",
       "segments": [
         {
           "segment": 0,

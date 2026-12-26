@@ -49,7 +49,6 @@ fn style_prelude(
                 #show heading.where(level:6):set text(fill:theme.red,size:{h6}pt,weight:500)
 
                 #show link:set text(fill:theme.accent)
-                #show link:it=>if {ROCKY_LINK} {{it}} else {{underline(offset:0.15em,it)}}
 
                 #show quote.where(block:true):it=>{{
                   if sys.inputs.at("target",default:"") == "html" {{
@@ -120,21 +119,11 @@ fn style_prelude(
             #set raw(lang:"typst",theme:"/{syntax_theme}")
             #show raw:set text(font:"{code_font}")
 
-            #show link:it=>if {ROCKY_LINK} {{box(fill:theme.accent.transparentize(88%),outset:(x:0.15em,y:0.2em),radius:0.25em,text(fill:theme.accent,it))}} else {{it}}
-
             {decorations}
         "#,
         syntax_theme = theme.syntax_theme_path(),
     )
 }
-
-/// Rocky: whether the `link` element `it` is a link into the vault
-/// (ADR-0021, scheme-less per ADR-0030): a string destination without a URL
-/// scheme. The prelude's `show link` rule draws these as link chips, which
-/// the editor finds by their href and marks resolved, missing or ambiguous.
-/// Outside the app (plain Typst, no prelude) they stay ordinary links.
-const ROCKY_LINK: &str =
-    r#"(type(it.dest)==str and it.dest.find(regex("^[a-zA-Z][a-zA-Z0-9+.-]*:"))==none)"#;
 
 /// Text metrics the paged renderer uses.
 const PAGED_TEXT_RULES: &str = r#"#set text(top-edge:"ascender",bottom-edge:"descender")

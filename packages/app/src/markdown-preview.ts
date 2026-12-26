@@ -1,6 +1,7 @@
 import "remark-obsidian-md/styles.css"
 import "remark-obsidian-md/styles/dark-class.css"
 import "katex/dist/katex.min.css"
+import "./link.css"
 import "./markdown-preview.css"
 
 import { syntaxHighlighting } from "@codemirror/language"
@@ -8,6 +9,7 @@ import {
   EditorState,
   type Extension,
   Prec,
+  type Range,
   StateEffect,
   StateField,
 } from "@codemirror/state"
@@ -137,7 +139,7 @@ class VaultWidget extends WidgetType {
         chip.href = target
         chip.target = "_blank"
         chip.rel = "noopener noreferrer"
-        chip.className = "external-link"
+        chip.className = "rocky-link"
       }
     } else {
       chip.setAttribute("href", target)
@@ -526,6 +528,13 @@ export function markdownPreview(
   ]
 }
 
+/** A mark goes around the widgets at its ends too, such as a link's. */
+function aroundWidgets({ from, to, value }: Range<Decoration>) {
+  return value.point
+    ? value.range(from, to)
+    : Decoration.mark({ ...value.spec, inclusive: true }).range(from, to)
+}
+
 function textPreview(
   host: MarkdownPreviewHost,
   ancestry: readonly string[],
@@ -571,14 +580,16 @@ function textPreview(
     ...providers.map((provider) =>
       constructProviders.of({
         ...provider,
-        decorate: (construct, context) =>
-          provider.decorate(construct, {
+        decorate(construct, context) {
+          const drawn = provider.decorate(construct, {
             ...context,
             revealed:
               !embedded &&
               context.state.field(previewFocus) &&
               context.revealed,
-          }),
+          })
+          return drawn && [drawn].flat().map(aroundWidgets)
+        },
       }),
     ),
   ]

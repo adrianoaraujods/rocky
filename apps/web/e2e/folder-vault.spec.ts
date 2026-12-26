@@ -100,6 +100,17 @@ function recentVaults(page: Page) {
   return page.getByRole("list", { name: "Recent vaults" })
 }
 
+/** The entry that opens the vault `name`, not the button that removes it. */
+function recentVault(page: Page, name: string) {
+  return recentVaults(page).getByRole("button", {
+    name: new RegExp(`^${name}`),
+  })
+}
+
+function removeButton(page: Page, name: string) {
+  return page.getByRole("button", { name: `Remove ${name} from recent vaults` })
+}
+
 async function editNote(page: Page, name: string, text: string) {
   await sidebar(page).getByRole("button", { name, exact: true }).click()
   const note = page.getByRole("article", { name, exact: true })
@@ -266,9 +277,37 @@ test.describe("in Chromium", () => {
     await expect(page.getByRole("heading", { name: "Notes" })).toBeVisible()
     await switchVault(page)
 
+    await expect(recentVault(page, "Notes")).toHaveCount(1)
+  })
+
+  test("a folder taken off the recent vaults keeps its files, and is listed again once opened", async ({
+    page,
+  }) => {
+    await pickFolderWithoutDialog(page, "Notes")
+    await page.goto("/")
+    await seedFolder(page, "Notes", { "Ideas.typ": "= Ideas\n" })
+    await page.getByRole("button", { name: "Open folder…" }).click()
     await expect(
-      recentVaults(page).getByRole("button", { name: "Notes" }),
-    ).toHaveCount(1)
+      page.getByRole("dialog", { name: "Choose a profile" }),
+    ).toBeVisible()
+    await dismissProfileDialog(page)
+    await switchVault(page)
+
+    await recentVault(page, "Notes").hover()
+    await removeButton(page, "Notes").click()
+    await expect(recentVaults(page)).toHaveCount(0)
+    await page.reload()
+    await expect(
+      page.getByRole("heading", { name: "Open a vault to start" }),
+    ).toBeVisible()
+    expect(await readFolder(page, "Notes", "Ideas.typ")).toBe("= Ideas\n")
+
+    await page.getByRole("button", { name: "Open folder…" }).click()
+    await expect(
+      sidebar(page).getByRole("button", { name: "Ideas", exact: true }),
+    ).toBeVisible()
+    await switchVault(page)
+    await expect(recentVault(page, "Notes")).toBeVisible()
   })
 
   test("a folder whose access takes a click waits for it in the picker, as the first recent vault", async ({
@@ -289,19 +328,19 @@ test.describe("in Chromium", () => {
     // Access refused: the vault stays closed and the user is told why.
     await revokeFolderAccess(page, "denied")
     await page.reload()
-    await expect(recentVaults(page).getByRole("button")).toHaveText([
+    await expect(recentVaults(page).getByRole("listitem")).toHaveText([
       "Notes",
       "My vault",
     ])
     await expect(page.getByRole("alert")).toHaveCount(0)
-    await recentVaults(page).getByRole("button", { name: "Notes" }).click()
+    await recentVault(page, "Notes").click()
     await expect(page.getByRole("alert")).toContainText("could not be opened")
     await expect(page.getByRole("alert")).toContainText("access")
 
     // Access granted: the vault opens.
     await revokeFolderAccess(page, "granted")
     await page.reload()
-    await recentVaults(page).getByRole("button", { name: "Notes" }).click()
+    await recentVault(page, "Notes").click()
     await expect(
       sidebar(page).getByRole("button", { name: "Ideas", exact: true }),
     ).toBeVisible()
@@ -347,7 +386,7 @@ test("a reload opens the browser vault again, and the picker once the user left 
   await expect(welcome).toBeVisible()
 
   await switchVault(page)
-  const recent = recentVaults(page).getByRole("button", { name: "My vault" })
+  const recent = recentVault(page, "My vault")
   await expect(recent).toBeVisible()
   await page.reload()
   await expect(recent).toBeVisible()
@@ -359,4 +398,67 @@ test("a reload opens the browser vault again, and the picker once the user left 
   await page.reload()
   await expect(vault).toBeVisible()
   await expect(welcome).toBeVisible()
+})
+
+test("a vault taken off the recent vaults is not opened at the next start", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await openBrowserVault(page)
+  await switchVault(page)
+  const remove = removeButton(page, "My vault")
+  // Shown by the pointer or the keyboard focus on its entry.
+  await page.mouse.move(0, 0)
+  await expect(remove).toHaveCSS("opacity", "0")
+  await recentVault(page, "My vault").hover()
+  await expect(remove).toHaveCSS("opacity", "1")
+  await page.mouse.move(0, 0)
+  await expect(remove).toHaveCSS("opacity", "0")
+
+  // Another tab of the browser has it open, so it is the one to start on.
+  const other = await page.context().newPage()
+  await other.goto("/")
+  await recentVault(other, "My vault").click()
+  const vault = other.getByRole("heading", { name: "My vault" })
+  await expect(vault).toBeVisible()
+  await other.reload()
+  await expect(vault).toBeVisible()
+
+  await page.bringToFront()
+  await page.getByRole("button", { name: "Open browser vault" }).focus()
+  await page.keyboard.press("Tab")
+  await page.keyboard.press("Tab")
+  await expect(remove).toBeFocused()
+  await expect(remove).toHaveCSS("opacity", "1")
+  await page.keyboard.press("Enter")
+  await expect(
+    page.getByRole("heading", { name: "Open a vault to start" }),
+  ).toBeVisible()
+
+  await other.reload()
+  await expect(
+    other.getByRole("heading", { name: "Open a vault to start" }),
+  ).toBeVisible()
+  await expect(vault).toHaveCount(0)
+})
+
+test.describe("on a touch screen", () => {
+  test.skip(
+    ({ browserName }) => browserName !== "chromium",
+    "Firefox does not emulate a coarse pointer",
+  )
+  test.use({ hasTouch: true, isMobile: true })
+
+  test("the button that removes a recent vault always shows", async ({
+    page,
+  }) => {
+    await page.goto("/")
+    await openBrowserVault(page)
+    await switchVault(page)
+
+    const remove = removeButton(page, "My vault")
+    await expect(remove).toHaveCSS("opacity", "1")
+    await remove.tap()
+    await expect(recentVaults(page)).toHaveCount(0)
+  })
 })
