@@ -9,6 +9,7 @@ import {
   handleFrameCall,
   parseFrameRequest,
 } from "./frame-api.ts"
+import { joinedWrites } from "./joined-writes.ts"
 import type { PluginManifest } from "./plugins.ts"
 import {
   messageOf,
@@ -560,15 +561,30 @@ export function PluginFrame({
   }, [id, entry, permissionsKey, pageKey])
 
   useEffect(() => {
+    // The page's own file is told apart by who shows it (`frameFile`).
+    const filesFor = (path: string) => {
+      const shown = live.current.context
+      return shown.kind === "file" && shown.path === path
+        ? live.current.client
+        : pageWrites
+    }
+    const newWrites = () =>
+      joinedWrites({
+        readFile: (path) => live.current.client.readFile(path),
+        writeFile: (path, text) => live.current.client.writeFile(path, text),
+        writeFileBytes: (path, bytes) =>
+          live.current.client.writeFileBytes(path, bytes),
+      })
+    let pageWrites = newWrites()
     const host: FrameHost = {
       permissions: permissionsKey ? permissionsKey.split("\0") : [],
-      readFile: (path) => live.current.client.readFile(path),
+      readFile: (path) => filesFor(path).readFile(path),
       async writeFile(path, text) {
-        await live.current.client.writeFile(path, text)
+        await filesFor(path).writeFile(path, text)
         live.current.onVaultWrite?.(path)
       },
       async writeFileBytes(path, bytes) {
-        await live.current.client.writeFileBytes(path, bytes)
+        await filesFor(path).writeFileBytes(path, bytes)
         live.current.onVaultWrite?.(path)
       },
       writeClipboard: (text) => navigator.clipboard.writeText(text),
@@ -603,6 +619,7 @@ export function PluginFrame({
     }
     /** The page that was there is gone, and answers nothing more. */
     const forgetPage = () => {
+      pageWrites = newWrites()
       flushable.current = false
       holding.current = false
       for (const request of requests.values()) request.settle()

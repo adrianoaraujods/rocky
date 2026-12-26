@@ -3,6 +3,7 @@ import { Button } from "@rocky/ui/components/button"
 import { FolderOpenIcon, XIcon } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 
+import { messageOf } from "./tab-state.tsx"
 import { useHeldWhilePressed } from "./use-pressed.ts"
 import { vaultKey } from "./vault-key.ts"
 
@@ -46,18 +47,30 @@ export function VaultPicker({
   const [failures, setFailures] = useState<ReadonlyMap<string, string>>(
     new Map(),
   )
+  /** The list could not be read, and why; no reason while it is read again. */
+  const [unread, setUnread] = useState<{ reason?: string }>()
+  const retry = useRef<HTMLButtonElement>(null)
+  // Counts the times the list was asked for.
+  const [reading, setReading] = useState(0)
   const picker = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     let current = true
     client.recentVaults().then(
-      (vaults) => current && setRecent(vaults),
-      () => current && setRecent([]),
+      (vaults) => {
+        if (!current) return
+        // The focus would go with the button.
+        if (retry.current && retry.current === document.activeElement)
+          picker.current?.querySelector("button")?.focus()
+        setRecent(vaults)
+        setUnread(undefined)
+      },
+      (cause: unknown) => current && setUnread({ reason: messageOf(cause) }),
     )
     return () => {
       current = false
     }
-  }, [client])
+  }, [client, reading])
 
   async function pick() {
     if (!pickVault) return
@@ -127,6 +140,26 @@ export function VaultPicker({
           >
             Kept inside this browser, with no folder to pick.
           </p>
+        </div>
+      )}
+      {unread && (
+        <div className="flex flex-col items-start gap-2 px-2">
+          {unread.reason !== undefined && (
+            <p role="alert" className="text-destructive wrap-anywhere">
+              The recent vaults could not be read: {unread.reason}
+            </p>
+          )}
+          <Button
+            ref={retry}
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setUnread({})
+              setReading((times) => times + 1)
+            }}
+          >
+            Try again
+          </Button>
         </div>
       )}
       {recent && recent.length > 0 && (

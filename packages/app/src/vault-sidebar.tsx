@@ -84,6 +84,8 @@ export type VaultSidebarProps = {
   ) => Promise<void> | void
   /** `vault` is the one that is opening. */
   onVaultOpening?: (opening: boolean, vault?: VaultRef) => void
+  /** `message` is why a vault could not be opened; else this tree says it. */
+  onVaultFailed?: (message: string) => void
   /** `vault` opened; `unsaved` is why the device could not save that. */
   onVaultRemembered?: (vault: VaultRef, unsaved: string | undefined) => void
   /** The user took `vault` off the recent vaults. */

@@ -267,7 +267,7 @@ export function PanelView({
           id={panelContentId(panel.id)}
           role={active && "tabpanel"}
           aria-labelledby={active && activeTabElementId(panel.id)}
-          className="relative min-h-0 min-w-0 flex-1 overflow-hidden"
+          className="relative min-h-0 min-w-0 flex-1 overflow-hidden in-data-vault-opening:invisible"
         >
           {active?.content.type === "note" ? (
             active.id === SAMPLE_TAB_ID ? (

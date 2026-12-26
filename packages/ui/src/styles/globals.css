@@ -41,6 +41,8 @@
   --color-input: var(--input);
   --color-border: var(--border);
   --color-destructive: var(--destructive);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
   --color-info: var(--info);
   --color-accent-foreground: var(--accent-foreground);
   --color-accent: var(--accent);
@@ -197,6 +199,10 @@
     &::-webkit-scrollbar {
       display: none;
     }
+  }
+  /* The tabs of the main zone belong to a vault, which is still opening. */
+  [data-vault-opening] [data-strip]:not([data-edge]) [role="tablist"] {
+    visibility: hidden;
   }
   /* While a tab is dragged (ADR-0028) the pointer says so wherever it is, and
      nothing it passes over gets selected. */
