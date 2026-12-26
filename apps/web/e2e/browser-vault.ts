@@ -117,6 +117,16 @@ export function sidebar(page: Page): Locator {
   return page.getByRole("navigation", { name: "Vault" })
 }
 
+/**
+ * Opens the tree's file `name` in a tab that stays, with Ctrl+click. A plain
+ * click's tab is temporary, and the next file takes its place.
+ */
+export async function openKept(page: Page, name: string): Promise<void> {
+  await sidebar(page)
+    .getByRole("button", { name, exact: true })
+    .click({ modifiers: ["ControlOrMeta"] })
+}
+
 /** Opens the name field of a new file of `type`, from the tree's New file. */
 export async function newFile(page: Page, type: string): Promise<void> {
   await sidebar(page).getByRole("button", { name: "New file" }).click()

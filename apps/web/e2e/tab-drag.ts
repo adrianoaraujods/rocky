@@ -37,7 +37,8 @@ export function dropPreview(page: Page): Locator {
 
 /**
  * Makes a panel in the main zone, as a user does: drags the tab `name` to the
- * right side of the panel it is in, which must have another tab to stay open.
+ * right side of the panel it is in, which must have another tab to stay open:
+ * see `openKept`.
  * The tab is the new panel's only one, and has the focus: what opens next opens
  * there.
  */

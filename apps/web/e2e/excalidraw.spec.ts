@@ -8,6 +8,7 @@ import {
   sidebar,
 } from "./browser-vault.ts"
 import { expect, test } from "./fixtures.ts"
+import { splitWithTab } from "./tab-drag.ts"
 
 // Opening the vault loads the engine's WASM and fonts in a worker.
 test.setTimeout(120_000)
@@ -568,14 +569,14 @@ test("a link in a drawing kept in a note opens as one in a note does", async ({
   expect(page.context().pages()).toHaveLength(pages)
   await expect(canvas).toBeVisible()
 
-  // Beside it, with the drawing still open.
-  for (const name of ["Plan of work.md", "Other note.md"])
-    await page.getByRole("tab", { name }).click({ button: "middle" })
+  // In a tab of its own, with the drawing still open.
   await click(0, -1, ["Control"])
   await expect(text).toHaveText("The other note")
-  await expect(canvas).toBeVisible()
+  await expect(page.getByRole("tab", { name: "Sketch.md" })).toBeVisible()
 
   // The drawing's own panel takes the next one, although the other had focus.
+  await splitWithTab(page, "Other note.md")
+  await expect(canvas).toBeVisible()
   // As narrow as a phone, Excalidraw opens a link only by its mark.
   await click(-0.56, -1.48)
   await expect(

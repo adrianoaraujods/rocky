@@ -3,6 +3,7 @@ import type { Locator, Page } from "@playwright/test"
 import {
   newFile,
   openBrowserVault,
+  openKept,
   reachStartPage,
   readBrowserVault,
   removeBrowserVault,
@@ -28,8 +29,7 @@ const square = (color: string) =>
 const bibliography = (title: string) =>
   `@book{key, title = {${title}}, author = {Ana Lima}, year = {2020}}\n`
 
-const openFile = (page: Page, name: string) =>
-  sidebar(page).getByRole("button", { name, exact: true }).click()
+const openFile = (page: Page, name: string) => openKept(page, name)
 
 /** Opens a file in a panel of its own, beside the note that shows. */
 async function openBeside(page: Page, name: string, tab = name): Promise<void> {

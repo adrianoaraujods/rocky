@@ -2,6 +2,7 @@ import type { Locator, Page } from "@playwright/test"
 
 import {
   openBrowserVault,
+  openKept,
   readBrowserVault,
   seedBrowserVault,
   sidebar,
@@ -29,7 +30,7 @@ function arrow(
 }
 
 async function openNote(page: Page, name: string): Promise<void> {
-  await sidebar(page).getByRole("button", { name, exact: true }).click()
+  await openKept(page, name)
   await expect(tab(panel(page, 1), name)).toHaveAttribute(
     "aria-selected",
     "true",
