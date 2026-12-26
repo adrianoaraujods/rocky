@@ -99,6 +99,9 @@ const BOARDS = JSON.stringify({
   },
 })
 
+/** The properties at the top of a note, in Typst notes too to keep it short. */
+const HEADER = /^---\n((?:\w+: .*\n)*)---\n/
+
 /** A vault in memory that renames, moves and updates links as the core does. */
 function memoryVault(files: Record<string, string>) {
   const watchers = new Set<(delta: VaultDelta) => void>()
@@ -242,13 +245,24 @@ function memoryVault(files: Record<string, string>) {
         files[note] = text.slice(0, from) + newTarget + text.slice(to)
       }
     },
-    readProperties: async () => ({
-      properties: [],
-      title: null,
-      header: null,
-      error: null,
-    }),
-    writeProperties: unused,
+    readProperties: async (text) => {
+      const header = HEADER.exec(text)
+      const lines = header ? header[1].split("\n").filter(Boolean) : []
+      return {
+        properties: lines.map((line) => {
+          const [key, value] = line.split(": ")
+          return { key, value }
+        }),
+        title: null,
+        header: header && { from: 0, to: header[0].length },
+        error: null,
+      }
+    },
+    async writeProperties(text, properties) {
+      await before.writeProperties?.()
+      const lines = properties.map(({ key, value }) => `${key}: ${value}\n`)
+      return `---\n${lines.join("")}---\n${text.replace(HEADER, "")}`
+    },
     recentVaults: async () => [],
     hasSettings: async () => true,
     readSettings: async () => ({
@@ -2683,4 +2697,110 @@ describe("a temporary tab", () => {
       main().getByRole("tab", { name: "Home" }),
     )
   })
+})
+
+const statusField = () =>
+  main().findByRole<HTMLInputElement>("textbox", { name: "status" })
+
+describe("a property edited in the panel", () => {
+  const NOTE = "---\nstatus: draft\n---\ntext"
+  const EDITED = "---\nstatus: draft2\n---\ntext"
+  /** Opens `name`, and edits its status; `answer` ends the write. */
+  async function startEditing(path: string) {
+    const vault = memoryVault({ [path]: NOTE, "list.txt": "list" })
+    const user = await start(vault)
+    await readFile(user, path.replace(/\..*/, ""))
+    await editorWith("text")
+    let answer: ((error?: Error) => void) | undefined
+    vault.before.writeProperties = () =>
+      new Promise<void>((resolve, reject) => {
+        answer = (error) => (error ? reject(error) : resolve())
+      })
+    await user.type(await statusField(), "2{Enter}")
+    return {
+      vault,
+      user,
+      title: path.replace(".typ", ""),
+      answer: (error?: Error) => act(async () => answer?.(error)),
+    }
+  }
+
+  it.each(["Plan.typ", "Plan.md"])(
+    "keeps the temporary tab of %s",
+    async (path) => {
+      const { title } = await startEditing(path)
+      await waitFor(() => expect(mainTabs()).toEqual([title]))
+    },
+  )
+
+  it.each(["Plan.typ", "Plan.md"])(
+    "in %s is saved although its tab closes before the edit is in the text",
+    async (path) => {
+      const { vault, user, title, answer } = await startEditing(path)
+      await user.click(
+        main().getByRole("button", { name: `Close ${title}`, hidden: true }),
+      )
+      await answer()
+      await waitFor(() => expect(vault.files[path]).toBe(EDITED))
+      await waitFor(() =>
+        expect(main().queryByRole("tab", { name: title })).toBeNull(),
+      )
+    },
+  )
+
+  it.each(["Plan.typ", "Plan.md"])(
+    "in %s is saved although another file opens before the edit is in the text",
+    async (path) => {
+      const { vault, user, title, answer } = await startEditing(path)
+      await readFile(user, "list.txt")
+      await answer()
+      await waitFor(() => expect(vault.files[path]).toBe(EDITED))
+      await waitFor(() => expect(mainTabs()).toEqual([title, "(list.txt)"]))
+    },
+  )
+
+  it("is saved although its tab moves to another panel before it is in the text", async () => {
+    const { vault, user, answer } = await startEditing("Plan.typ")
+    await openFromTree(user, "list.txt")
+    await answer()
+    await waitFor(() => expect(vault.files["Plan.typ"]).toBe(EDITED))
+    await user.click(main().getByRole("tab", { name: "Plan" }))
+    await user.type(await statusField(), "3{Enter}")
+    dragTab(main().getByRole("tab", { name: "Plan" }), {
+      panel: screen.getByRole("region", { name: "Panel 1" }),
+      at: "right",
+    })
+    await answer()
+    await waitFor(() =>
+      expect(vault.files["Plan.typ"]).toBe(EDITED.replace("2", "23")),
+    )
+    await screen.findByRole("region", { name: "Panel 2" })
+  })
+
+  it.each(["Plan.typ", "Plan.md"])(
+    "in %s that is refused keeps the tab and what was typed, until discarded",
+    async (path) => {
+      const { vault, user, title, answer } = await startEditing(path)
+      await readFile(user, "list.txt")
+      await answer(new Error("not a value"))
+      await screen.findByText(`${title} could not be saved: not a value`)
+      expect((await statusField()).value).toBe("draft2")
+      expect(mainTabs()).toEqual([title])
+      // Also when asked again, and once other edits are saved.
+      const view = await editorWith("text")
+      act(() => typeAtEnd(view, "typed"))
+      await waitFor(() => expect(vault.files[path]).toContain("typed"))
+      await readFile(user, "list.txt")
+      await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+      expect(mainTabs()).toEqual([title])
+      expect((await statusField()).value).toBe("draft2")
+
+      await user.click(main().getByRole("button", { name: "Discard" }))
+      expect((await statusField()).value).toBe("draft")
+      expect(main().queryByRole("alert")).toBeNull()
+      await readFile(user, "list.txt")
+      await waitFor(() => expect(mainTabs()).toEqual([title, "(list.txt)"]))
+      expect(vault.files[path]).toContain("status: draft\n")
+    },
+  )
 })

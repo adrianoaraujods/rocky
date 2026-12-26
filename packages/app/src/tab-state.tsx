@@ -123,3 +123,23 @@ export function SaveFailure({
     </TabNotice>
   )
 }
+
+/**
+ * Why the last edit in the properties panel is not in the note. It keeps its
+ * tab too, until another one is taken or it is discarded.
+ */
+export function RefusedProperties({
+  reason,
+  onDiscard,
+}: {
+  reason: string | undefined
+  onDiscard: () => void
+}) {
+  if (reason === undefined) return null
+  return (
+    <TabNotice onDiscard={onDiscard}>
+      The last edit to the properties is not in the note: {reason}. It is still
+      in this tab.
+    </TabNotice>
+  )
+}

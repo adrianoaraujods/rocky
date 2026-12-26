@@ -330,7 +330,7 @@ export function useTabSaves({
   /**
    * The tabs that `action` closes, moves to another panel or covers with
    * another tab, whose frames and editors go away. A Typst note that moves is
-   * not one, as the layout takes its edits along; nor is a tool that is
+   * not one, as the layout takes the edits in its text along; nor is a tool that is
    * covered, which stays mounted.
    */
   function tabsLeavingFor(action: LayoutAction): string[] {
@@ -346,7 +346,10 @@ export function useTabSaves({
       const next = after.find(({ id }) => id === panel.id)
       return panel.tabs.flatMap(({ id, content }) => {
         if (!next?.tabs.some((tab) => tab.id === id))
-          return stays.has(id) ? [] : [id]
+          return stays.has(id) &&
+            !editorsOf([id]).some((editor) => editor.outsideText())
+            ? []
+            : [id]
         return id === panel.activeTabId &&
           id !== next.activeTabId &&
           content.type !== "tool"

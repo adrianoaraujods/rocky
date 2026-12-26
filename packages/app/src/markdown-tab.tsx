@@ -41,7 +41,7 @@ import { PropertiesPanel } from "./properties-panel.tsx"
 import { holdScrollAnchor, readScrollAnchor } from "./scroll-anchor.ts"
 import { ToolbarButton } from "./tab-toolbar.tsx"
 import { smallestChange } from "./text-change.ts"
-import type { OpenEditor } from "./use-autosave.ts"
+import type { Autosave, OpenEditor } from "./use-autosave.ts"
 import { readVaultText } from "./vault-text.ts"
 import type { VaultWrites } from "./vault-writes.ts"
 import { ViewModeSwitch } from "./view-mode-switch.tsx"
@@ -246,6 +246,9 @@ export function MarkdownTab({
   // Frontmatter that cannot be read is left to the text.
   const [readable, setReadable] = useState(false)
   const [writeError, setWriteError] = useState<string>()
+  const upcoming = useRef<Autosave["upcoming"]>(undefined)
+  // Goes up as an edit is given up: a new panel has nothing typed in it.
+  const [discarded, setDiscarded] = useState(0)
   const latestRead = useRef(0)
   const latestWrite = useRef(0)
 
@@ -271,7 +274,7 @@ export function MarkdownTab({
   )
 
   const write = useCallback(
-    (properties: Property[]) => {
+    async (properties: Property[]) => {
       const editor = view.current
       if (!editor) return
       const before = editor.state.doc.toString()
@@ -287,7 +290,7 @@ export function MarkdownTab({
           title: typeof title?.value === "string" ? title.value : null,
         }
       })
-      client.writeProperties(before, properties, true).then(
+      return client.writeProperties(before, properties, true).then(
         (after) => {
           if (request !== latestWrite.current) return
           setWriteError(undefined)
@@ -304,6 +307,7 @@ export function MarkdownTab({
           if (request !== latestWrite.current) return
           setWriteError(cause instanceof Error ? cause.message : String(cause))
           refresh(before)
+          throw cause
         },
       )
     },
@@ -374,13 +378,19 @@ export function MarkdownTab({
           read &&
           ((read.header && readable) || read.error || writeError) && (
             <PropertiesPanel
+              key={discarded}
               read={read}
               readOnly={false}
               writeError={writeError}
-              onChange={write}
+              onChange={(properties) => upcoming.current?.(write(properties))}
             />
           )
         }
+        upcomingRef={upcoming}
+        onDropRefused={() => {
+          setWriteError(undefined)
+          setDiscarded((count) => count + 1)
+        }}
         cover={
           drawings &&
           covered !== undefined && (

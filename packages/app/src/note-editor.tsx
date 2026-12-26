@@ -40,7 +40,13 @@ import {
   readScrollAnchor,
   type ScrollAnchor,
 } from "./scroll-anchor.ts"
-import { messageOf, SaveFailure, TabLoading, TabNotice } from "./tab-state.tsx"
+import {
+  messageOf,
+  RefusedProperties,
+  SaveFailure,
+  TabLoading,
+  TabNotice,
+} from "./tab-state.tsx"
 import {
   TabToolbar,
   ToolbarLocation,
@@ -72,7 +78,11 @@ export type NoteEditorProps = {
   /** Called with the whole text after every edit. */
   onChange?: (text: string) => void
   /** The note's autosave, shown in the toolbar; none for the sample note. */
-  save?: SaveState & Pick<Autosave, "flush" | "fileText" | "opened">
+  save?: SaveState &
+    Pick<
+      Autosave,
+      "flush" | "fileText" | "opened" | "upcoming" | "refused" | "dropRefused"
+    >
   /** Edits that did not save were dropped; the file holds `text`. */
   onDiscard?: (text: string) => void
   /** The file the note is in, named in the toolbar. */
@@ -389,6 +399,15 @@ export function NoteEditor({
           }}
         />
       )}
+      {save && (
+        <RefusedProperties
+          reason={save.refused}
+          onDiscard={() => {
+            save.dropRefused()
+            header.discard()
+          }}
+        />
+      )}
       {error && (
         <TabNotice>
           The note could not be rendered: {error}. Its text is safe; switch to
@@ -403,10 +422,16 @@ export function NoteEditor({
         )}
         {header.read && (
           <PropertiesPanel
+            key={header.discarded}
             read={header.read}
             readOnly={mode === "read"}
             writeError={header.writeError}
-            onChange={header.write}
+            onChange={(next) => {
+              const work = header.write(next)
+              // One that failed is told of in the panel.
+              if (save) save.upcoming(work)
+              else work.catch(() => {})
+            }}
           />
         )}
         {/* Side by side while both fit; a narrow panel stacks them. */}
@@ -448,8 +473,12 @@ type PropertiesState = {
   writeError?: string
   /** Reads the properties in `text`, the editor's text after an edit. */
   refresh: (text: string) => void
-  /** Writes `properties` into the editor's header. */
-  write: (properties: Property[]) => void
+  /** Writes `properties` into the editor's header; fails when it cannot. */
+  write: (properties: Property[]) => Promise<void>
+  /** Has the panel forget the edit that failed. */
+  discard: () => void
+  /** How often that was done: a new panel has nothing typed in it. */
+  discarded: number
 }
 
 /**
@@ -463,6 +492,7 @@ function useProperties(
 ): PropertiesState {
   const [read, setRead] = useState<NoteProperties>()
   const [writeError, setWriteError] = useState<string>()
+  const [discarded, setDiscarded] = useState(0)
   const latest = useRef(0)
   const latestWrite = useRef(0)
   // The error each editor shows, so an unchanged one is not sent again.
@@ -506,7 +536,7 @@ function useProperties(
   )
 
   const write = useCallback(
-    (properties: Property[]) => {
+    async (properties: Property[]) => {
       const editor = view.current
       if (!client || !editor) return
       const before = editor.state.doc.toString()
@@ -523,7 +553,7 @@ function useProperties(
           title: typeof title?.value === "string" ? title.value : null,
         }
       })
-      client
+      return client
         .writeProperties(before, properties)
         .then((after) => {
           // Only the latest panel edit may change the editor. Earlier HTTP
@@ -543,10 +573,16 @@ function useProperties(
           if (request !== latestWrite.current) return
           setWriteError(cause instanceof Error ? cause.message : String(cause))
           refresh(before)
+          throw cause
         })
     },
     [client, view, refresh],
   )
 
-  return { read, writeError, refresh, write }
+  const discard = useCallback(() => {
+    setWriteError(undefined)
+    setDiscarded((count) => count + 1)
+  }, [])
+
+  return { read, writeError, refresh, write, discard, discarded }
 }

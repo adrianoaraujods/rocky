@@ -209,3 +209,35 @@ test("tabs come back as they were, and a move to another panel keeps one", async
   await page.mouse.up()
   await expectTabs(page, ["Home"], ["main.rs"])
 })
+
+for (const [title, path, text, edited] of [
+  [
+    "Home",
+    "Home.typ",
+    "/*---\nstatus: draft\n---*/\n\n= Home\n",
+    "/*---\nstatus: draft2\n---*/\n\n= Home\n",
+  ],
+  [
+    "Plan.md",
+    "Plan.md",
+    "---\nstatus: draft\n---\nThe plan\n",
+    "---\nstatus: draft2\n---\nThe plan\n",
+  ],
+])
+  test(`a property edited in ${path} right before another file opens is saved, and keeps the tab`, async ({
+    page,
+  }) => {
+    await page.goto("/")
+    await seedBrowserVault(page, { ...FILES, [path]: text })
+    await openBrowserVault(page)
+    await row(page, title.replace(".md", "")).click()
+    const status = page.getByRole("textbox", { name: "status", exact: true })
+    await expect(status).toHaveValue("draft", { timeout: 60_000 })
+    await expectTabs(page, [`(${title})`])
+    await status.press("End")
+    await status.pressSequentially("2")
+    // Leaving the field is what writes it.
+    await row(page, "main.rs").click()
+    await expectTabs(page, [title, "(main.rs)"])
+    await expect.poll(() => readBrowserVault(page, path)).toBe(edited)
+  })
