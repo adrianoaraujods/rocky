@@ -328,16 +328,22 @@ test("what a plugin's tool writes in an open note joins the edits made in it", a
       apiVersion: 1,
       platforms: ["desktop", "web", "android"],
       tier: "sandboxed-ui",
-      permissions: ["vault:write"],
+      permissions: ["vault:read", "vault:write"],
       contributes: {
         documentTypes: [],
         tools: [{ id, name: "Stamper", defaultEdge: "right", view: "frame" }],
       },
     }),
-    [`.rocky/plugins/${id}/index.html`]: `<button>Stamp</button><script>
-      document.querySelector("button").addEventListener("click", () => {
-        for (const path of ["Home.typ", "Plan.md"])
-          rocky.vault.write(path, "Stamped.\\n\\nLast line.\\n")
+    // What is typed after it read the notes may be saved before it writes.
+    [`.rocky/plugins/${id}/index.html`]: `<button hidden>Stamp</button><script>
+      const paths = ["Home.typ", "Plan.md"]
+      const button = document.querySelector("button")
+      Promise.all(paths.map((path) => rocky.vault.read(path))).then((texts) => {
+        button.hidden = false
+        button.addEventListener("click", () => {
+          paths.forEach((path, at) =>
+            rocky.vault.write(path, texts[at].replace("First line.", "Stamped.")))
+        })
       })
     </script>`,
     "Home.typ": "First line.\n\nLast line.\n",

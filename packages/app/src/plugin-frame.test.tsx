@@ -264,6 +264,27 @@ describe("the frame (a plugin of the sandboxed-ui tier)", () => {
     await waitFor(() => expect(onVaultWrite).toHaveBeenCalledWith("a.txt"))
   })
 
+  it("keeps what was saved in a file after the page read it", async () => {
+    const files = { "a.txt": "First.\n\nLast.\n" }
+    const fake = client(files)
+    const frame = await mounted(plugin(["vault:read", "vault:write"]), fake)
+    const page = connect(frame)
+    const params = { path: "a.txt" }
+    page.call({ rocky: 1, id: 1, method: "vault.read", params })
+    await waitFor(() => expect(page.heard).toHaveBeenCalled())
+    files["a.txt"] += "Typed."
+
+    page.call({
+      rocky: 1,
+      id: 2,
+      method: "vault.write",
+      params: { ...params, text: "Stamped.\n\nLast.\n" },
+    })
+    await waitFor(() =>
+      expect(fake.written).toEqual([["a.txt", "Stamped.\n\nLast.\nTyped."]]),
+    )
+  })
+
   it("writes a file's bytes through the vault and tells the app", async () => {
     const fake = client()
     const onVaultWrite = vi.fn<(path: string) => void>()
