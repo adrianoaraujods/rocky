@@ -251,9 +251,21 @@ test("a drawing that cannot be saved says so until its edits are undone, or save
       const { vault } = (
         window as unknown as { rocky: { vault: Record<string, unknown> } }
       ).rocky
-      const { write } = vault
-      vault.write = () => Promise.reject(new Error("disk full"))
-      Object.assign(window, { letWrite: () => (vault.write = write) })
+      const write = vault.write as (...args: unknown[]) => Promise<void>
+      // The page tries again by itself as the notice resizes it: the disk has
+      // room only once the app asks for a save.
+      let room = false
+      vault.write = async (...args: unknown[]) => {
+        // Every listener has heard of the request by then.
+        await new Promise((resolve) => setTimeout(resolve))
+        if (!room) throw new Error("disk full")
+        return write(...args)
+      }
+      const letWrite = () =>
+        window.addEventListener("message", ({ data }) => {
+          if (data?.event === "drawing.flush") room = true
+        })
+      Object.assign(window, { letWrite })
     })
 
   await drawRectangle(page)
