@@ -1,6 +1,10 @@
 import type { Page } from "@playwright/test"
 
-import { openBrowserVault, seedBrowserVault, sidebar } from "./browser-vault.ts"
+import {
+  openBrowserVault,
+  openKept,
+  seedBrowserVault,
+} from "./browser-vault.ts"
 import { expect, test } from "./fixtures.ts"
 import { splitWithTab } from "./tab-drag.ts"
 
@@ -8,7 +12,7 @@ import { splitWithTab } from "./tab-drag.ts"
 test.setTimeout(120_000)
 
 async function openNote(page: Page, name: string): Promise<void> {
-  await sidebar(page).getByRole("button", { name, exact: true }).click()
+  await openKept(page, name)
 }
 
 test("rooted imports and relative includes and images render, and the import appears under Used by", async ({

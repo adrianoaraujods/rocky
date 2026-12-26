@@ -239,7 +239,7 @@ export function useVaultMoves({
   async function readAgain(): Promise<Set<string>> {
     let unread = new Set<string>()
     if (!client) return unread
-    const visited = trail.notes.map(({ path }) => path)
+    const visited = trail.paths
     const gone = new Set<string>()
     const others = new Set<string>()
     const pages = [...openFrames.current.values()]

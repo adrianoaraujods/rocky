@@ -49,6 +49,8 @@ export type OpenEditor = {
   saveError(): string | undefined
   /** Whether it has edits that are not in the file, or not yet. */
   unsaved(): boolean
+  /** Whether one of them is not in its text either: see `upcoming`. */
+  outsideText(): boolean
   /**
    * Done when the next save has ended, well or not, or its edits are dropped;
    * false once the editor is gone.
@@ -79,6 +81,8 @@ export type AutosaveOptions = {
   /** The file; another one gets nothing of what is pending for this one. */
   path: string
   write: (path: string, text: string) => Promise<void>
+  /** Called with every edit, before it is saved. */
+  onEdit?: () => void
   /** Called with the path and text once a save landed. */
   onSaved?: (path: string, text: string) => void
   /**
@@ -108,6 +112,15 @@ export type Autosave = SaveState &
     landed: (text: string) => void
     /** The file's text as last read or saved. */
     fileText: () => string | undefined
+    /**
+     * An edit made beside the text, such as in the properties panel, which `edit` gets once `work` is done. Until then the file is not
+     * saved, and neither is it when `work` fails. A later one includes it.
+     */
+    upcoming: (work: Promise<void>) => void
+    /** Why such an edit could not be made, until a later one is. */
+    refused: string | undefined
+    /** Gives up the edit that was refused. */
+    dropRefused: () => void
   }
 
 /**
@@ -117,6 +130,7 @@ export type Autosave = SaveState &
 export function useAutosave({
   path,
   write,
+  onEdit,
   onSaved,
   onLeave,
 }: AutosaveOptions): Autosave {
@@ -136,10 +150,13 @@ export function useAutosave({
   const held = useRef<{ done: Promise<void>; end: () => void }>(undefined)
   const resumed = useRef<{ on: string | undefined; text: string }>(undefined)
   const moved = useRef<{ from: string; to: string }>(undefined)
-  const live = useRef({ write, onSaved, onLeave })
+  const coming = useRef<Promise<void>>(undefined)
+  const refusal = useRef<string>(undefined)
+  const [refused, setRefused] = useState<string>()
+  const live = useRef({ write, onEdit, onSaved, onLeave })
   useLayoutEffect(() => {
-    live.current = { write, onSaved, onLeave }
-  }, [write, onSaved, onLeave])
+    live.current = { write, onEdit, onSaved, onLeave }
+  }, [write, onEdit, onSaved, onLeave])
 
   const place = useCallback(
     () => (moved.current?.from === path ? moved.current.to : path),
@@ -193,6 +210,7 @@ export function useAutosave({
   }, [place, settle])
 
   const flush = useCallback(async () => {
+    while (coming.current) await coming.current
     if (held.current) return
     await save()
     await writing.current
@@ -209,9 +227,39 @@ export function useAutosave({
       pending.current = text
       setState({ status: "unsaved" })
       schedule()
+      live.current.onEdit?.()
     },
     [schedule],
   )
+
+  const refuse = useCallback((reason: string | undefined) => {
+    refusal.current = reason
+    setRefused(reason)
+  }, [])
+
+  const upcoming = useCallback(
+    (work: Promise<void>) => {
+      const end = (reason?: string) => {
+        if (coming.current !== done) return
+        coming.current = undefined
+        refuse(reason)
+        settle(true)
+      }
+      const done: Promise<void> = work.then(
+        () => end(),
+        (cause: unknown) =>
+          end(cause instanceof Error ? cause.message : String(cause)),
+      )
+      coming.current = done
+      live.current.onEdit?.()
+    },
+    [refuse, settle],
+  )
+
+  const dropRefused = useCallback(() => {
+    refuse(undefined)
+    settle(true)
+  }, [refuse, settle])
 
   const opened = useCallback(
     (text: string) => {
@@ -294,19 +342,27 @@ export function useAutosave({
 
   const fileText = useCallback(() => file.current, [])
   const saveError = useCallback(
-    () => (pending.current === undefined ? undefined : failure.current),
+    () =>
+      refusal.current ??
+      (pending.current === undefined ? undefined : failure.current),
+    [],
+  )
+  const outsideText = useCallback(
+    () => coming.current !== undefined || refusal.current !== undefined,
     [],
   )
 
   const unsaved = useCallback(
-    () => pending.current !== undefined || writes.current > 0,
-    [],
+    () => pending.current !== undefined || writes.current > 0 || outsideText(),
+    [outsideText],
   )
 
   // Closing the owner saves what is left.
   useEffect(
     () => () => {
       settle(false)
+      coming.current = undefined
+      refuse(undefined)
       const text =
         pending.current ??
         // Under way: when it fails, nothing else has the text.
@@ -316,7 +372,7 @@ export function useAutosave({
       const saved = held.current ? held.current.done.then(flush) : flush()
       live.current.onLeave?.(place(), text, saved.then(saveError))
     },
-    [flush, place, saveError, settle],
+    [flush, place, refuse, saveError, settle],
   )
 
   return {
@@ -335,7 +391,11 @@ export function useAutosave({
     fileText,
     saveError,
     unsaved,
+    outsideText,
     settled,
+    upcoming,
+    refused,
+    dropRefused,
   }
 }
 
@@ -351,6 +411,7 @@ export function useOpenEditor(
     flush,
     saveError,
     unsaved,
+    outsideText,
     settled,
     hold,
     release,
@@ -365,6 +426,7 @@ export function useOpenEditor(
       flush,
       saveError,
       unsaved,
+      outsideText,
       settled,
       hold,
       release,
@@ -383,6 +445,7 @@ export function useOpenEditor(
     flush,
     saveError,
     unsaved,
+    outsideText,
     settled,
     hold,
     release,

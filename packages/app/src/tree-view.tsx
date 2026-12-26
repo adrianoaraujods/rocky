@@ -50,6 +50,7 @@ import {
   type TreeRow,
   typeAhead,
 } from "./tree-rows.ts"
+import { asksNewTab, opensOnClick } from "./new-tab-click.ts"
 import { ROW_REM, useRowWindow } from "./use-row-window.ts"
 import { type TreeDrop, useTreeDrag } from "./use-tree-drag.ts"
 import {
@@ -82,10 +83,10 @@ export type TreeViewProps = {
   onDraft: (draft: Draft | undefined) => void
   /** Roots this file-tree instance at a folder. */
   onRootChange?: (root: string) => void
-  /** Opens a note, or a folder's folder note. */
-  onOpenNote: (node: TreeNode) => void
+  /** Opens a note, or a folder's folder note; `newTab` in a tab that stays. */
+  onOpenNote: (node: TreeNode, newTab: boolean) => void
   /** Opens a non-note file in its plugin view or system application. */
-  onOpenFile: (node: TreeNode) => void
+  onOpenFile: (node: TreeNode, newTab: boolean) => void
   onTrash: (node: TreeNode) => void
   /** Moves the entry at `path` into the folder `folder`. */
   onMove: (path: string, folder: string) => void
@@ -164,13 +165,13 @@ export function TreeView(props: TreeViewProps) {
     byId.get(id)?.focus()
   }
 
-  function activate(row: TreeRow) {
-    if (row.node.kind === "file") return props.onOpenFile(row.node)
+  function activate(row: TreeRow, newTab: boolean) {
+    if (row.node.kind === "file") return props.onOpenFile(row.node, newTab)
     if (row.node.kind === "folder" && !row.node.folderNote)
       return props.onToggle(row.id, !row.expanded)
     if (row.node.kind === "folder" && !row.expanded)
       props.onToggle(row.id, true)
-    props.onOpenNote(row.node)
+    props.onOpenNote(row.node, newTab)
   }
 
   // The menu of a row, or of the space below the rows.
@@ -256,7 +257,7 @@ export function TreeView(props: TreeViewProps) {
       onRow &&
       (event.key === "Enter" || (event.key === " " && !continued))
     )
-      activate(row)
+      activate(row, asksNewTab(event))
     else if (letter) {
       typed.current = { text: continued + event.key, at: performance.now() }
       const found = typeAhead(rows, row.id, typed.current.text)
@@ -358,13 +359,13 @@ export function TreeView(props: TreeViewProps) {
         aria-label="Files"
         className="flex flex-col"
         onKeyDown={onKeyDown}
-        onClick={(event) => {
+        {...opensOnClick((newTab, event) => {
           const from = event.target as Element
           const row = rowAt(from)
           if (!row || from.closest("[data-row-control]")) return
           focusRow(row.id)
-          activate(row)
-        }}
+          activate(row, newTab)
+        })}
         onFocus={(event) => {
           held.current = true
           const row = rowAt(event.target)

@@ -27,7 +27,7 @@ import { FRAME_FLUSH_TIMEOUT_MS } from "./plugin-frame.tsx"
 import { BUILT_IN_PLUGINS, validatePluginManifest } from "./plugins.ts"
 import { dragTab, layOutWindow } from "./test-drag.ts"
 import { framePort } from "./test-frame.ts"
-import { splitPanel } from "./test-tools.ts"
+import { openInNewTab, splitPanel } from "./test-tools.ts"
 
 // What an open tab may do to the files of a vault that changes under it:
 // links updated by a rename, a folder that moves, a file written by another
@@ -98,6 +98,9 @@ const BOARDS = JSON.stringify({
     ],
   },
 })
+
+/** The properties at the top of a note, in Typst notes too to keep it short. */
+const HEADER = /^---\n((?:\w+: .*\n)*)---\n/
 
 /** A vault in memory that renames, moves and updates links as the core does. */
 function memoryVault(files: Record<string, string>) {
@@ -242,13 +245,24 @@ function memoryVault(files: Record<string, string>) {
         files[note] = text.slice(0, from) + newTarget + text.slice(to)
       }
     },
-    readProperties: async () => ({
-      properties: [],
-      title: null,
-      header: null,
-      error: null,
-    }),
-    writeProperties: unused,
+    readProperties: async (text) => {
+      const header = HEADER.exec(text)
+      const lines = header ? header[1].split("\n").filter(Boolean) : []
+      return {
+        properties: lines.map((line) => {
+          const [key, value] = line.split(": ")
+          return { key, value }
+        }),
+        title: null,
+        header: header && { from: 0, to: header[0].length },
+        error: null,
+      }
+    },
+    async writeProperties(text, properties) {
+      await before.writeProperties?.()
+      const lines = properties.map(({ key, value }) => `${key}: ${value}\n`)
+      return `---\n${lines.join("")}---\n${text.replace(HEADER, "")}`
+    },
     recentVaults: async () => [],
     hasSettings: async () => true,
     readSettings: async () => ({
@@ -285,7 +299,10 @@ function memoryVault(files: Record<string, string>) {
       files[child] = ""
       return { path: child, parent, rewrites }
     },
-    listNotes: async () => [],
+    listNotes: async () =>
+      Object.keys(files)
+        .filter(isNote)
+        .map((path) => ({ path, title: null, aliases: [] })),
     async trash(path) {
       for (const at of Object.keys(files))
         if (mapped(at, path, "") !== at) delete files[at]
@@ -430,7 +447,7 @@ async function start(
 const tree = () => within(screen.getByRole("navigation", { name: "Vault" }))
 
 async function openFromTree(user: User, name: string) {
-  await user.click(await tree().findByRole("button", { name }))
+  await openInNewTab(user, await tree().findByRole("button", { name }))
 }
 
 async function command(user: User, name: RegExp) {
@@ -2458,4 +2475,422 @@ it("takes no shortcuts while it is out of use, behind the sign-in screen", async
   fireEvent.keyDown(window, { key: "p", ctrlKey: true })
   await act(async () => {})
   expect(screen.queryByRole("dialog")).toBeNull()
+})
+
+const main = () => within(screen.getByRole("main"))
+
+/** Opens a file with a plain click in the tree. */
+const readFile = async (user: User, name: string) =>
+  user.click(await tree().findByRole("button", { name }))
+/** The names of the main zone's tabs, the temporary ones as `(name)`. */
+const mainTabs = () =>
+  main()
+    .getAllByRole("tab")
+    .map((tab) => {
+      const id = tab.getAttribute("aria-describedby")
+      const said = id && document.getElementById(id)?.textContent
+      return said === "Temporary tab" ? `(${tab.textContent})` : tab.textContent
+    })
+
+describe("a temporary tab", () => {
+  const FILES = {
+    "Home.typ": "home",
+    "Ideas.typ": "ideas",
+    "Plan.md": "plan",
+    "Work.typ": "work",
+  }
+
+  it.each([
+    ["Home", "Home", "home"],
+    ["Plan", "Plan.md", "plan"],
+  ])(
+    "with %s is kept by an edit, also once undone",
+    async (name, title, text) => {
+      const user = await start(memoryVault({ ...FILES }))
+      await readFile(user, "Ideas")
+      await readFile(user, name)
+      await waitFor(() => expect(mainTabs()).toEqual([`(${title})`]))
+
+      const view = await editorWith(text)
+      act(() => typeAtEnd(view, "typed"))
+      act(() => void undo(view))
+      await waitFor(() => expect(mainTabs()).toEqual([title]))
+      await readFile(user, "Work")
+      await waitFor(() => expect(mainTabs()).toEqual([title, "(Work)"]))
+    },
+  )
+
+  it("with a plugin's page is kept once the page has edits, or saves", async () => {
+    const vault = memoryVault({
+      ...FILES,
+      "Plan.board": "one",
+      [DRAWING]: "one",
+    })
+    const user = await start(vault)
+    await readFile(user, "Ideas")
+    await readFile(user, "Sketch.excalidraw")
+    const { say } = await page()
+    await waitFor(() => expect(mainTabs()).toEqual(["(Sketch.excalidraw)"]))
+    await say({ event: "drawing.saves", unsaved: false })
+    await say({ event: "drawing.saves", unsaved: true, edited: false })
+    await waitFor(() => expect(mainTabs()).toEqual(["(Sketch.excalidraw)"]))
+    await say({ event: "drawing.saves", unsaved: true })
+    await waitFor(() => expect(mainTabs()).toEqual(["Sketch.excalidraw"]))
+    await say({ event: "drawing.saves", unsaved: false })
+    await waitFor(() => expect(mainTabs()).toEqual(["Sketch.excalidraw"]))
+  })
+
+  it("that is asked to save as another file takes its place stays if it has edits", async () => {
+    const vault = memoryVault({ ...FILES, [DRAWING]: "one" })
+    const user = await start(vault)
+    await readFile(user, "Sketch.excalidraw")
+    const { say, call, post } = await page()
+    await say({ event: "drawing.flushable" })
+    await readFile(user, "Ideas")
+    const asked = await waitFor(() => {
+      const request = post.mock.calls
+        .map(([message]) => message as { event?: string; requestId?: string })
+        .find((message) => message.event === "drawing.flush")
+      if (!request) throw new Error("not asked yet")
+      return request
+    })
+    await call("vault.write", { path: DRAWING, text: "two" })
+    await say({ event: "drawing.flushed", requestId: asked.requestId })
+
+    await waitFor(() =>
+      expect(mainTabs()).toEqual(["Sketch.excalidraw", "(Ideas)"]),
+    )
+    expect(vault.files[DRAWING]).toBe("two")
+  })
+
+  it("shows the file asked for last, however long the one before takes", async () => {
+    const vault = memoryVault({ ...FILES })
+    const user = await start(vault)
+    await readFile(user, "Home")
+    let release: (() => void) | undefined
+    vault.before.readNote = () =>
+      new Promise<void>((resolve) => {
+        release = resolve
+      })
+    await readFile(user, "Ideas")
+    vault.before.readNote = undefined
+    await readFile(user, "Plan")
+    await waitFor(() => expect(mainTabs()).toEqual(["(Plan.md)"]))
+    await act(async () => release?.())
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+    expect(mainTabs()).toEqual(["(Plan.md)"])
+  })
+
+  it("is not taken by a file asked for before the user went to it", async () => {
+    const vault = memoryVault({ ...FILES })
+    const user = await start(vault)
+    await openFromTree(user, "Home")
+    await readFile(user, "Plan")
+    await waitFor(() => expect(mainTabs()).toEqual(["Home", "(Plan.md)"]))
+    await user.click(main().getByRole("tab", { name: "Home" }))
+    let release: (() => void) | undefined
+    vault.before.readNote = () =>
+      new Promise<void>((resolve) => {
+        release = resolve
+      })
+    await readFile(user, "Ideas")
+    vault.before.readNote = undefined
+    await user.click(main().getByRole("tab", { name: "Plan.md" }))
+    await act(async () => release?.())
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+    expect(mainTabs()).toEqual(["Home", "(Plan.md)"])
+  })
+
+  it("is not taken by an earlier file that waited for an edit to be saved", async () => {
+    const vault = memoryVault({ ...FILES })
+    const user = await start(vault)
+    await readFile(user, "Home")
+    const view = await editorWith("home")
+    let release: (() => void) | undefined
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    vault.before.writeNote = () => held
+    act(() => typeAtEnd(view, "typed"))
+    await user.keyboard("{Control>}o{/Control}")
+    const quickOpen = within(
+      await screen.findByRole("dialog", { name: "Quick open" }),
+    )
+    await user.click(await quickOpen.findByRole("button", { name: /Ideas/ }))
+    await readFile(user, "Plan")
+    await act(async () => release?.())
+    await waitFor(() => expect(mainTabs()).toEqual(["Home", "(Plan.md)"]))
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+    expect(mainTabs()).toEqual(["Home", "(Plan.md)"])
+  })
+
+  it("is reused by Back and Forward", async () => {
+    const user = await start(memoryVault({ ...FILES }))
+    for (const [name, title] of [
+      ["Home", "Home"],
+      ["Plan", "Plan.md"],
+      ["Work", "Work"],
+    ]) {
+      await readFile(user, name)
+      await waitFor(() => expect(mainTabs()).toEqual([`(${title})`]))
+    }
+    await command(user, /^Back/)
+    await waitFor(() => expect(mainTabs()).toEqual(["(Plan.md)"]))
+    await command(user, /^Back/)
+    await waitFor(() => expect(mainTabs()).toEqual(["(Home)"]))
+    await command(user, /^Forward/)
+    await waitFor(() => expect(mainTabs()).toEqual(["(Plan.md)"]))
+  })
+
+  it("is reached by Back past a file whose plugin was turned off", async () => {
+    const vault = memoryVault({ ...FILES })
+    const user = await start(vault)
+    for (const name of ["Home", "Plan", "Work"]) {
+      await readFile(user, name)
+      await waitFor(() => expect(mainTabs()).toHaveLength(1))
+    }
+    await turnOff(user, /Markdown/)
+    await command(user, /^Back/)
+    await waitFor(() => expect(mainTabs()).toEqual(["(Home)"]))
+    await command(user, /^Forward/)
+    await waitFor(() => expect(mainTabs()).toEqual(["(Work)"]))
+  })
+
+  it("goes back one file for two quick asks while the file is read", async () => {
+    const vault = memoryVault({ ...FILES })
+    const user = await start(vault)
+    for (const name of ["Home", "Ideas", "Work"]) {
+      await readFile(user, name)
+      await waitFor(() => expect(mainTabs()).toEqual([`(${name})`]))
+    }
+    const releases: (() => void)[] = []
+    vault.before.readNote = () =>
+      new Promise<void>((resolve) => releases.push(resolve))
+    await user.click(main().getByRole("button", { name: "Back" }))
+    await user.click(main().getByRole("button", { name: "Back" }))
+    vault.before.readNote = undefined
+    await waitFor(() => {
+      for (const release of releases) release()
+      expect(mainTabs()).toEqual(["(Ideas)"])
+    })
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+    await command(user, /^Back/)
+    await waitFor(() => expect(mainTabs()).toEqual(["(Home)"]))
+  })
+
+  it("opens although a tool was picked while it is read", async () => {
+    const vault = memoryVault({ ...FILES })
+    const user = await start(vault)
+    let release: (() => void) | undefined
+    vault.before.readNote = () =>
+      new Promise<void>((resolve) => {
+        release = resolve
+      })
+    await readFile(user, "Ideas")
+    await user.click(screen.getByRole("tab", { name: "Backlinks" }))
+    await act(async () => release?.())
+    await waitFor(() => expect(mainTabs()).toEqual(["(Ideas)"]))
+  })
+
+  it("stays beside its note's source", async () => {
+    const user = await start(memoryVault({ ...FILES }))
+    await readFile(user, "Home")
+    await waitFor(() => expect(mainTabs()).toEqual(["(Home)"]))
+    await command(user, /as source/)
+    await waitFor(() => expect(mainTabs()).toEqual(["(Home)", "Home.typ"]))
+  })
+
+  it("is kept by Keep open in its menu, which goes with it", async () => {
+    const user = await start(memoryVault({ ...FILES }))
+    await readFile(user, "Home")
+    await waitFor(() => expect(mainTabs()).toEqual(["(Home)"]))
+    const tab = main().getByRole("tab", { name: "Home" })
+    act(() => tab.focus())
+    await user.keyboard("{Shift>}{F10}{/Shift}")
+    await user.click(await screen.findByRole("menuitem", { name: "Keep open" }))
+    await waitFor(() => expect(mainTabs()).toEqual(["Home"]))
+    fireEvent.contextMenu(tab)
+    await screen.findByRole("menuitem", { name: "Close" })
+    expect(screen.queryByRole("menuitem", { name: "Keep open" })).toBeNull()
+  })
+
+  it("has its menu for a finger that holds it without moving", async () => {
+    const user = await start(memoryVault({ ...FILES }))
+    await readFile(user, "Home")
+    await waitFor(() => expect(mainTabs()).toEqual(["(Home)"]))
+    const tab = main().getByRole("tab", { name: "Home" })
+    const finger = {
+      pointerId: 1,
+      isPrimary: true,
+      pointerType: "touch",
+      clientX: 500,
+      clientY: 10,
+      button: 0,
+    }
+    fireEvent.pointerDown(tab, { ...finger, buttons: 1 })
+    await act(() => new Promise((resolve) => setTimeout(resolve, 350)))
+    act(() => void fireEvent.pointerUp(tab, finger))
+    await user.click(await screen.findByRole("menuitem", { name: "Keep open" }))
+    await waitFor(() => expect(mainTabs()).toEqual(["Home"]))
+  })
+
+  it("leaves the keyboard focus on the tab that takes its place", async () => {
+    const vault = memoryVault({ ...FILES })
+    const user = await start(vault)
+    await readFile(user, "Home")
+    await waitFor(() => expect(mainTabs()).toEqual(["(Home)"]))
+    await readFile(user, "Ideas")
+    await waitFor(() => expect(mainTabs()).toEqual(["(Ideas)"]))
+    act(() => main().getByRole("tab", { name: "Ideas" }).focus())
+    // With the mouse's own button, which moves no focus.
+    act(() => main().getByRole("button", { name: "Back" }).click())
+    await waitFor(() => expect(mainTabs()).toEqual(["(Home)"]))
+    expect(document.activeElement).toBe(
+      main().getByRole("tab", { name: "Home" }),
+    )
+  })
+})
+
+const statusField = () =>
+  main().findByRole<HTMLInputElement>("textbox", { name: "status" })
+
+describe("a property edited in the panel", () => {
+  const NOTE = "---\nstatus: draft\n---\ntext"
+  const EDITED = "---\nstatus: draft2\n---\ntext"
+  /** Opens `name`, and edits its status; `answer` ends the write. */
+  async function startEditing(path: string) {
+    const vault = memoryVault({ [path]: NOTE, "list.txt": "list" })
+    const user = await start(vault)
+    await readFile(user, path.replace(/\..*/, ""))
+    await editorWith("text")
+    let answer: ((error?: Error) => void) | undefined
+    vault.before.writeProperties = () =>
+      new Promise<void>((resolve, reject) => {
+        answer = (error) => (error ? reject(error) : resolve())
+      })
+    await user.type(await statusField(), "2{Enter}")
+    return {
+      vault,
+      user,
+      title: path.replace(".typ", ""),
+      answer: (error?: Error) => act(async () => answer?.(error)),
+    }
+  }
+
+  it.each(["Plan.typ", "Plan.md"])(
+    "keeps the temporary tab of %s",
+    async (path) => {
+      const { title } = await startEditing(path)
+      await waitFor(() => expect(mainTabs()).toEqual([title]))
+    },
+  )
+
+  it.each(["Plan.typ", "Plan.md"])(
+    "in %s is saved although its tab closes before the edit is in the text",
+    async (path) => {
+      const { vault, user, title, answer } = await startEditing(path)
+      await user.click(
+        main().getByRole("button", { name: `Close ${title}`, hidden: true }),
+      )
+      await answer()
+      await waitFor(() => expect(vault.files[path]).toBe(EDITED))
+      await waitFor(() =>
+        expect(main().queryByRole("tab", { name: title })).toBeNull(),
+      )
+    },
+  )
+
+  it.each(["Plan.typ", "Plan.md"])(
+    "in %s is saved although another file opens before the edit is in the text",
+    async (path) => {
+      const { vault, user, title, answer } = await startEditing(path)
+      await readFile(user, "list.txt")
+      await answer()
+      await waitFor(() => expect(vault.files[path]).toBe(EDITED))
+      await waitFor(() => expect(mainTabs()).toEqual([title, "(list.txt)"]))
+    },
+  )
+
+  it.each(["Plan.typ", "Plan.md"])(
+    "in %s that was refused is saved with the next one",
+    async (path) => {
+      const { vault, user, answer } = await startEditing(path)
+      await answer(new Error("not a value"))
+      await screen.findByText(/could not be saved: not a value\. Try/)
+      expect((await statusField()).value).toBe("draft2")
+      const view = await editorWith("text")
+      act(() => typeAtEnd(view, "typed"))
+      await waitFor(() => expect(vault.files[path]).toContain("typed"))
+
+      vault.before.writeProperties = undefined
+      await user.type(
+        main().getByRole("textbox", { name: "New property name" }),
+        "owner",
+      )
+      await user.type(
+        main().getByRole("textbox", { name: "New property value" }),
+        "me{Enter}",
+      )
+      await waitFor(() =>
+        expect(vault.files[path]).toContain("status: draft2\nowner: me\n"),
+      )
+      expect(main().queryByRole("alert")).toBeNull()
+      expect((await statusField()).value).toBe("draft2")
+    },
+  )
+
+  it("that was refused is not lost to a rename", async () => {
+    const { vault, user, answer } = await startEditing("Plan.md")
+    await answer(new Error("not a value"))
+    await screen.findByText(/could not be saved: not a value\. Try/)
+    await rename(user, "Plan", "Thoughts")
+    await screen.findByText(/Plan\.md could not be saved: not a value/)
+    expect(vault.files["Plan.md"]).toBeDefined()
+    expect((await statusField()).value).toBe("draft2")
+  })
+
+  it("is saved although its tab moves to another panel before it is in the text", async () => {
+    const { vault, user, answer } = await startEditing("Plan.typ")
+    await openFromTree(user, "list.txt")
+    await answer()
+    await waitFor(() => expect(vault.files["Plan.typ"]).toBe(EDITED))
+    await user.click(main().getByRole("tab", { name: "Plan" }))
+    await user.type(await statusField(), "3{Enter}")
+    dragTab(main().getByRole("tab", { name: "Plan" }), {
+      panel: screen.getByRole("region", { name: "Panel 1" }),
+      at: "right",
+    })
+    await answer()
+    await waitFor(() =>
+      expect(vault.files["Plan.typ"]).toBe(EDITED.replace("2", "23")),
+    )
+    await screen.findByRole("region", { name: "Panel 2" })
+  })
+
+  it.each(["Plan.typ", "Plan.md"])(
+    "in %s that is refused keeps the tab and what was typed, until discarded",
+    async (path) => {
+      const { vault, user, title, answer } = await startEditing(path)
+      await readFile(user, "list.txt")
+      await answer(new Error("not a value"))
+      await screen.findByText(`${title} could not be saved: not a value`)
+      expect((await statusField()).value).toBe("draft2")
+      expect(mainTabs()).toEqual([title])
+      // Also when asked again, and once other edits are saved.
+      const view = await editorWith("text")
+      act(() => typeAtEnd(view, "typed"))
+      await waitFor(() => expect(vault.files[path]).toContain("typed"))
+      await readFile(user, "list.txt")
+      await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+      expect(mainTabs()).toEqual([title])
+      expect((await statusField()).value).toBe("draft2")
+
+      await user.click(main().getByRole("button", { name: "Discard" }))
+      expect((await statusField()).value).toBe("draft")
+      expect(main().queryByRole("alert")).toBeNull()
+      await readFile(user, "list.txt")
+      await waitFor(() => expect(mainTabs()).toEqual([title, "(list.txt)"]))
+      expect(vault.files[path]).toContain("status: draft\n")
+    },
+  )
 })

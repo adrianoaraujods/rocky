@@ -90,6 +90,7 @@ describe("the saver", () => {
     const onUnsaved = vi.fn<(unsaved: boolean) => void>()
     const saver = createSaver({ key, write, delayMs: 100, onUnsaved })
     saver.change({ text: "loaded" })
+    saver.change({ text: "loaded" })
     expect(onUnsaved).not.toHaveBeenCalled()
     saver.change({ text: "one" })
     expect(onUnsaved).toHaveBeenLastCalledWith(true)

@@ -25,7 +25,7 @@ import {
   pickUp,
   pointOf,
 } from "./test-drag.ts"
-import { splitPanel } from "./test-tools.ts"
+import { openInNewTab, splitPanel } from "./test-tools.ts"
 
 beforeAll(() => layOutWindow())
 
@@ -216,7 +216,7 @@ describe("tabs in the main zone", () => {
     render(<App client={fakeClient()} pickVault={picks()} />)
     await openVault(user)
 
-    await user.click(screen.getByRole("button", { name: "Ideas" }))
+    await openInNewTab(user, screen.getByRole("button", { name: "Ideas" }))
 
     expect(tabNames(panels()[0])).toEqual(["Ideas"])
     expect(within(panels()[0]).getByRole("tab", { name: "Ideas" })).toBeTruthy()
@@ -227,10 +227,10 @@ describe("tabs in the main zone", () => {
     render(<App client={fakeClient()} pickVault={picks()} />)
     await openVault(user)
 
-    await user.click(screen.getByRole("button", { name: "Ideas" }))
+    await openInNewTab(user, screen.getByRole("button", { name: "Ideas" }))
     await splitPanel(user)
-    await user.click(screen.getByRole("button", { name: "Plan" }))
-    await user.click(screen.getByRole("button", { name: "Ideas" }))
+    await openInNewTab(user, screen.getByRole("button", { name: "Plan" }))
+    await openInNewTab(user, screen.getByRole("button", { name: "Ideas" }))
 
     expect(panels()).toHaveLength(2)
     expect(tabNames(panels()[0])).toEqual(["Ideas"])
@@ -248,7 +248,7 @@ describe("tabs in the main zone", () => {
     await openVault(user)
 
     await splitPanel(user)
-    await user.click(screen.getByRole("button", { name: "Ideas" }))
+    await openInNewTab(user, screen.getByRole("button", { name: "Ideas" }))
 
     expect(panels()).toHaveLength(2)
     expect(tabNames(panels()[0])).toEqual(["Welcome to Rocky"])
@@ -275,8 +275,8 @@ describe("tabs in the main zone", () => {
     render(<App client={fakeClient()} pickVault={picks()} />)
     await openVault(user)
 
-    await user.click(screen.getByRole("button", { name: "Ideas" }))
-    await user.click(screen.getByRole("button", { name: "Plan" }))
+    await openInNewTab(user, screen.getByRole("button", { name: "Ideas" }))
+    await openInNewTab(user, screen.getByRole("button", { name: "Plan" }))
     await user.click(screen.getByRole("button", { name: "Close Ideas" }))
 
     expect(tabNames(panels()[0])).toEqual(["Plan"])
@@ -287,9 +287,9 @@ describe("tabs in the main zone", () => {
     render(<App client={fakeClient()} pickVault={picks()} />)
     await openVault(user)
 
-    await user.click(screen.getByRole("button", { name: "Ideas" }))
+    await openInNewTab(user, screen.getByRole("button", { name: "Ideas" }))
     await splitPanel(user)
-    await user.click(screen.getByRole("button", { name: "Plan" }))
+    await openInNewTab(user, screen.getByRole("button", { name: "Plan" }))
     await user.click(screen.getByRole("button", { name: "Close Plan" }))
 
     expect(panels()).toHaveLength(1)
@@ -301,9 +301,9 @@ describe("tabs in the main zone", () => {
     render(<App client={fakeClient()} pickVault={picks()} />)
     await openVault(user)
 
-    await user.click(screen.getByRole("button", { name: "Ideas" }))
-    await user.click(screen.getByRole("button", { name: "Plan" }))
-    await user.click(screen.getByRole("button", { name: "Work" }))
+    await openInNewTab(user, screen.getByRole("button", { name: "Ideas" }))
+    await openInNewTab(user, screen.getByRole("button", { name: "Plan" }))
+    await openInNewTab(user, screen.getByRole("button", { name: "Work" }))
     expect(tabNames(panels()[0])).toEqual(["Ideas", "Plan", "Work"])
 
     await moveFromMenu(user, "Ideas", "right")
@@ -384,10 +384,10 @@ function tabIn(container: HTMLElement, name: string): HTMLElement {
 async function twoPanels(user: ReturnType<typeof userEvent.setup>) {
   render(<App client={fakeClient()} pickVault={picks()} />)
   await openVault(user)
-  await user.click(screen.getByRole("button", { name: "Ideas" }))
-  await user.click(screen.getByRole("button", { name: "Plan" }))
+  await openInNewTab(user, screen.getByRole("button", { name: "Ideas" }))
+  await openInNewTab(user, screen.getByRole("button", { name: "Plan" }))
   await splitPanel(user)
-  await user.click(screen.getByRole("button", { name: "Work" }))
+  await openInNewTab(user, screen.getByRole("button", { name: "Work" }))
 }
 
 /** Where the drag in progress says the tab will land. */
@@ -462,9 +462,9 @@ describe("dragging tabs between panels", () => {
     const user = userEvent.setup()
     render(<App client={fakeClient()} pickVault={picks()} />)
     await openVault(user)
-    await user.click(screen.getByRole("button", { name: "Ideas" }))
+    await openInNewTab(user, screen.getByRole("button", { name: "Ideas" }))
     await splitPanel(user)
-    await user.click(screen.getByRole("button", { name: "Work" }))
+    await openInNewTab(user, screen.getByRole("button", { name: "Work" }))
 
     dragTab(tabIn(panels()[0], "Ideas"), { strip: panels()[1], index: 1 })
 
@@ -615,8 +615,8 @@ describe("edge sidebars", () => {
       const user = userEvent.setup()
       render(<App client={fakeClient()} pickVault={picks()} />)
       await openVault(user)
-      await user.click(screen.getByRole("button", { name: "Ideas" }))
-      await user.click(screen.getByRole("button", { name: "Plan" }))
+      await openInNewTab(user, screen.getByRole("button", { name: "Ideas" }))
+      await openInNewTab(user, screen.getByRole("button", { name: "Plan" }))
 
       const held = pickUp(tabIn(panels()[0], "Ideas"))
       const { x, y } = pointOf({ edge })
@@ -646,8 +646,8 @@ describe("edge sidebars", () => {
     const user = userEvent.setup()
     render(<App client={fakeClient()} pickVault={picks()} />)
     await openVault(user)
-    await user.click(screen.getByRole("button", { name: "Ideas" }))
-    await user.click(screen.getByRole("button", { name: "Plan" }))
+    await openInNewTab(user, screen.getByRole("button", { name: "Ideas" }))
+    await openInNewTab(user, screen.getByRole("button", { name: "Plan" }))
     dragTab(tabIn(panels()[0], "Ideas"), { edge: "right" })
     dragTab(tabIn(panels()[0], "Plan"), {
       panel: rightPanels()[0],
@@ -677,7 +677,7 @@ describe("edge sidebars", () => {
       <App client={fakeClient()} engine={fakeEngine()} pickVault={picks()} />,
     )
     await openVault(user)
-    await user.click(screen.getByRole("button", { name: "Ideas" }))
+    await openInNewTab(user, screen.getByRole("button", { name: "Ideas" }))
     dragTab(tabIn(panels()[0], "Ideas"), { edge: "right" })
     const sidebar = screen.getByRole("region", {
       name: "Right sidebar panel",

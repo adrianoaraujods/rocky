@@ -40,11 +40,10 @@ export type VaultNoteProps = {
   /** Receives what the app can ask of the open editor. */
   saveRef?: RefObject<OpenEditor | undefined>
   /**
-   * Follows a vault link clicked in a frame of the note. `beside` is true
-   * when the click held Ctrl (Cmd on macOS), asking for a panel beside this
-   * one (#66).
+   * Follows a vault link clicked in a frame of the note. `newTab` is true for a
+   * Ctrl+click (Cmd on macOS) or a middle-click, which ask for a tab that stays.
    */
-  onFollowLink?: (target: string, chip: LinkPlace, beside: boolean) => void
+  onFollowLink?: (target: string, chip: LinkPlace, newTab: boolean) => void
   /**
    * An `http(s)` link was clicked (issue #101). `system` is true for a click
    * that held Ctrl, Cmd or Shift. True when handled; false leaves the link
@@ -65,6 +64,8 @@ export type VaultNoteProps = {
   styleKey?: string
   /** Reports the note's editor view as it opens and closes. */
   onView?: (view: EditorView | null, path: string) => void
+  /** Called with every edit. */
+  onEdit?: () => void
   /** Called with the note's path and text after a save landed (issue #68). */
   onSaved?: (path: string, text: string) => void
   /** Called with what is still to be saved as the note leaves the screen. */
@@ -92,13 +93,14 @@ export function VaultNote({
   doubleBracket,
   styleKey,
   onView,
+  onEdit,
   onSaved,
   onLeave,
 }: VaultNoteProps) {
   const links: RockyLinks = {
     resolve: async (target) =>
       (await client.resolveLink(note.path, target)).status,
-    follow: (target, chip, beside) => onFollowLink?.(target, chip, beside),
+    follow: (target, chip, newTab) => onFollowLink?.(target, chip, newTab),
     openWeb: (url, system) => onOpenWebLink?.(url, system) ?? false,
     preview: async (target) => {
       const r = await client.resolveLink(note.path, target)
@@ -148,6 +150,7 @@ export function VaultNote({
   const save = useAutosave({
     path: note.path,
     write: (path, text) => client.writeNote(path, text),
+    onEdit,
     onSaved,
     onLeave,
   })

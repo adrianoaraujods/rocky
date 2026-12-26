@@ -30,15 +30,16 @@ function note(path: string, text = ""): OpenedNote {
 function drawing(path: string) {
   return {
     type: "openPluginFile" as const,
+    keep: true,
     pluginId: "excalidraw",
     documentType: "excalidraw",
     file: { path, name: path },
   }
 }
 
-/** Opens `opened` in the layout's focused panel. */
+/** Opens `opened` in the layout's focused panel, in a tab that stays. */
 function open(state: LayoutState, opened: OpenedNote): LayoutState {
-  return layout(state, { type: "openNote", note: opened })
+  return layout(state, { type: "openNote", note: opened, keep: true })
 }
 
 function tabs(state: LayoutState): string[] {
@@ -85,6 +86,7 @@ describe("layout state", () => {
   it("keeps selected files distinct from vault files and labels them", () => {
     let state = layout(initialLayout(), {
       type: "openPluginFile",
+      keep: true,
       pluginId: "code",
       documentType: "code",
       file: { path: "handle", name: "notes.txt", outside: true },
@@ -94,6 +96,7 @@ describe("layout state", () => {
     expect(tabTitle(selected)).toBe("notes.txt (outside vault)")
     state = layout(state, {
       type: "openPluginFile",
+      keep: true,
       pluginId: "code",
       documentType: "code",
       file: { path: "handle", name: "notes.txt" },
@@ -104,6 +107,7 @@ describe("layout state", () => {
   it("opens a plugin file and closes it when its plugin turns off", () => {
     let state = layout(initialLayout(), {
       type: "openPluginFile",
+      keep: true,
       pluginId: "image",
       documentType: "image",
       file: { path: "Assets/photo.png", name: "photo.png" },
@@ -128,6 +132,7 @@ describe("layout state", () => {
     let state = open(initialLayout(), note("Ideas.typ", "= Ideas"))
     state = layout(state, {
       type: "openPluginFile",
+      keep: true,
       pluginId: "code",
       documentType: "code",
       file: { path: "Ideas.typ", name: "Ideas.typ" },
@@ -142,6 +147,7 @@ describe("layout state", () => {
     state = open(state, note("Ideas.typ", "= Ideas"))
     state = layout(state, {
       type: "openPluginFile",
+      keep: true,
       pluginId: "code",
       documentType: "code",
       file: { path: "Ideas.typ", name: "Ideas.typ" },
@@ -154,6 +160,7 @@ describe("layout state", () => {
   it("renames, closes and turns off source tabs with their file", () => {
     const source = {
       type: "openPluginFile" as const,
+      keep: true,
       pluginId: "code",
       documentType: "code",
       file: { path: "Notes/Ideas.typ", name: "Ideas.typ" },
@@ -184,12 +191,14 @@ describe("layout state", () => {
   it("reloads the plugin files at a path without moving focus", () => {
     let state = layout(initialLayout(), {
       type: "openPluginFile",
+      keep: true,
       pluginId: "code",
       documentType: "code",
       file: { path: "main.rs", name: "main.rs" },
     })
     state = layout(state, {
       type: "openPluginFile",
+      keep: true,
       pluginId: "code",
       documentType: "code",
       file: { path: "Ideas.typ", name: "Ideas.typ" },
@@ -208,6 +217,7 @@ describe("layout state", () => {
     // Opening a file that is open is no reason to read it again.
     const again = layout(state, {
       type: "openPluginFile",
+      keep: true,
       pluginId: "code",
       documentType: "code",
       file: { path: "main.rs", name: "main.rs" },
@@ -254,82 +264,6 @@ describe("layout state", () => {
 
     expect(state.focusedPanelId).toBe(state.main.panels[0].id)
     expect(activeTab(state)).toBe("C.typ")
-  })
-
-  it("opening a note beside opens it in a fresh panel next to the focused one", () => {
-    let state = open(initialLayout(), note("Home.typ"))
-
-    state = layout(state, {
-      type: "openNote",
-      note: note("Ideas.typ"),
-      beside: true,
-    })
-
-    expect(state.main.panels).toHaveLength(2)
-    expect(state.main.panels[0].tabs.map((tab) => tab.id)).toEqual(["Home.typ"])
-    expect(state.main.panels[1].tabs.map((tab) => tab.id)).toEqual([
-      "Ideas.typ",
-    ])
-    expect(state.focusedPanelId).toBe(state.main.panels[1].id)
-    expect(state.main.panels[1].activeTabId).toBe("Ideas.typ")
-  })
-
-  it("opening beside keeps the focused panel's sample tab where it was", () => {
-    const state = layout(initialLayout(), {
-      type: "openNote",
-      note: note("Ideas.typ"),
-      beside: true,
-    })
-
-    expect(state.main.panels).toHaveLength(2)
-    expect(state.main.panels[0].tabs.map((tab) => tab.id)).toEqual([
-      SAMPLE_TAB_ID,
-    ])
-    expect(state.main.panels[1].tabs.map((tab) => tab.id)).toEqual([
-      "Ideas.typ",
-    ])
-    expect(state.focusedPanelId).toBe(state.main.panels[1].id)
-  })
-
-  it("opening beside a note that is already open focuses its panel instead", () => {
-    let state = open(initialLayout(), note("Home.typ"))
-    state = layout(state, { type: "splitPanel" })
-    state = open(state, note("Ideas.typ"))
-    expect(state.focusedPanelId).toBe(state.main.panels[1].id)
-
-    state = layout(state, {
-      type: "openNote",
-      note: note("Home.typ"),
-      beside: true,
-    })
-
-    expect(state.main.panels).toHaveLength(2)
-    expect(state.focusedPanelId).toBe(state.main.panels[0].id)
-    expect(state.main.panels[0].activeTabId).toBe("Home.typ")
-  })
-
-  it("opening beside at the panel cap opens in the focused panel", () => {
-    let state = open(initialLayout(), note("A.typ"))
-    state = layout(state, { type: "splitPanel" })
-    state = open(state, note("B.typ"))
-    state = layout(state, { type: "splitPanel" })
-    state = open(state, note("C.typ"))
-    state = layout(state, { type: "splitPanel" })
-    state = open(state, note("D.typ"))
-    expect(state.main.panels).toHaveLength(4)
-
-    state = layout(state, {
-      type: "openNote",
-      note: note("E.typ"),
-      beside: true,
-    })
-
-    expect(state.main.panels).toHaveLength(4)
-    expect(state.main.panels[3].tabs.map((tab) => tab.id)).toEqual([
-      "D.typ",
-      "E.typ",
-    ])
-    expect(state.focusedPanelId).toBe(state.main.panels[3].id)
   })
 
   it("closing a tab activates a neighbouring one", () => {
@@ -466,6 +400,7 @@ describe("layout state", () => {
   it("renamePath takes along the tools and terminals of a folder, and leaves files outside the vault", () => {
     let state = layout(initialLayout(), {
       type: "openPluginFile",
+      keep: true,
       pluginId: "code",
       documentType: "code",
       file: { path: "Work/a.rs", name: "a.rs", outside: true },
@@ -1302,19 +1237,6 @@ describe("web page tabs (issue #101)", () => {
       type: "web-page",
       url: "",
     })
-  })
-
-  it("opens beside the focused panel when asked", () => {
-    let state = open(initialLayout(), note("A.typ"))
-    state = layout(state, {
-      type: "openWebPage",
-      url: "https://example.com/",
-      beside: true,
-    })
-
-    expect(state.main.panels).toHaveLength(2)
-    expect(state.main.panels[0].tabs.map((tab) => tab.id)).toEqual(["A.typ"])
-    expect(state.main.panels[1].tabs[0].content.type).toBe("web-page")
   })
 
   it("follows the page's address and title as it navigates", () => {

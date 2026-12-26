@@ -45,7 +45,7 @@ export function DrawingView({
   onFollowLink: (
     target: string,
     place: LinkPlace,
-    beside: boolean,
+    newTab: boolean,
     from: string,
   ) => void
   onOpenWebLink?: (url: string, system: boolean) => boolean
@@ -87,8 +87,8 @@ export function DrawingView({
       pageFiles={drawings.pageFiles}
       onOpenLink={(link) =>
         openDrawingLink(link, {
-          follow: (target, place, beside) =>
-            onFollowLink(target, place, beside, path),
+          follow: (target, place, newTab) =>
+            onFollowLink(target, place, newTab, path),
           openWeb: onOpenWebLink,
         })
       }

@@ -34,7 +34,7 @@ export const vaultTargetOf = (link: string): string | undefined =>
 export function openDrawingLink(
   { link, beside, system, place }: FrameLink,
   host: {
-    follow(target: string, place: LinkPlace, beside: boolean): void
+    follow(target: string, place: LinkPlace, newTab: boolean): void
     openWeb?(url: string, system: boolean): boolean
   },
   doc: Document = document,

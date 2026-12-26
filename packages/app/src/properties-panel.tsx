@@ -21,6 +21,7 @@ import {
 } from "react"
 import { flushSync } from "react-dom"
 
+import { asksNewTab } from "./new-tab-click.ts"
 import {
   isScalar,
   listItems,
@@ -318,13 +319,21 @@ function PropertyAnchor({
       className="rocky-link pointer-events-auto"
       data-link-state={state}
       draggable={false}
-      onAuxClick={(event) => !web && event.preventDefault()}
+      onMouseDown={(event) => {
+        // Else the page starts to scroll with the pointer.
+        if (!web && event.button === 1) event.preventDefault()
+      }}
+      onAuxClick={(event) => {
+        if (web) return
+        event.preventDefault()
+        if (event.button === 1) links.follow(link, event.currentTarget, true)
+      }}
       onClick={(event) => {
-        const beside = event.ctrlKey || event.metaKey
+        const newTab = asksNewTab(event)
         if (!web) {
           event.preventDefault()
-          links.follow(link, event.currentTarget, beside)
-        } else if (links.openWeb(target, beside || event.shiftKey))
+          links.follow(link, event.currentTarget, newTab)
+        } else if (links.openWeb(target, newTab || event.shiftKey))
           event.preventDefault()
       }}
     >

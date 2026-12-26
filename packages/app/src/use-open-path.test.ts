@@ -10,16 +10,14 @@ const tools = [{ id: "files", defaultEdge: "left" as const }]
 const note = (path: string) => ({ path, name: path, text: "" })
 
 function twoNotes(): LayoutState {
-  let state = layout(initialLayout(tools), {
+  const first = layout(initialLayout(tools), {
     type: "openNote",
     note: note("A.typ"),
   })
-  state = layout(state, {
+  return layout(layout(first, { type: "splitPanel" }), {
     type: "openNote",
     note: note("B.typ"),
-    beside: true,
   })
-  return state
 }
 
 it("stays on the file last focused while a tool has the focus", () => {

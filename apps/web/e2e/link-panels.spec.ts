@@ -1,10 +1,11 @@
 import { openBrowserVault, seedBrowserVault, sidebar } from "./browser-vault.ts"
 import { expect, test } from "./fixtures.ts"
+import { splitWithTab } from "./tab-drag.ts"
 
 // The first compile loads the engine's WASM and fonts in a worker.
 test.setTimeout(120_000)
 
-test("Ctrl+click on a link chip opens its target in a panel beside the current one", async ({
+test("Ctrl+click on a link chip opens its target in a tab of its own, in the same panel", async ({
   page,
 }) => {
   await page.goto("/")
@@ -20,25 +21,21 @@ test("Ctrl+click on a link chip opens its target in a panel beside the current o
     timeout: 60_000,
   })
 
-  // A Ctrl+click opens Ideas in a fresh panel beside Home's panel, and
-  // focuses that panel.
   await chip.click({ modifiers: ["Control"] })
   const ideas = page.getByRole("article", { name: "Ideas", exact: true })
   await expect(ideas).toBeVisible({ timeout: 60_000 })
-  const second = page.getByRole("region", { name: "Panel 2", exact: true })
-  await expect(second).toBeVisible()
-  await expect(second).toHaveAttribute("data-focused", "true")
-  // Home keeps its panel.
-  await expect(home).toBeVisible()
+  const panels = page.getByRole("region", { name: /^Panel \d+$/ })
+  await expect(panels).toHaveCount(1)
+  await expect(panels.getByRole("tab")).toHaveText(["Home", "Ideas"])
 
-  // Ctrl+clicking the same chip again focuses the panel the note is open
-  // in, instead of splitting again.
+  // Once the note is open in another panel, the same click focuses it there.
+  await splitWithTab(page, "Ideas")
+  await panels.first().getByRole("tab", { name: "Home" }).click()
+  await expect(panels.nth(1)).not.toHaveAttribute("data-focused", "true")
   await chip.click({ modifiers: ["Control"] })
-  await expect(
-    page.getByRole("region", { name: "Panel 3", exact: true }),
-  ).toHaveCount(0)
-  await expect(ideas).toBeVisible()
-  await expect(second).toHaveAttribute("data-focused", "true")
+  await expect(panels.nth(1)).toHaveAttribute("data-focused", "true")
+  await expect(panels).toHaveCount(2)
+  await expect(panels.first().getByRole("tab")).toHaveText(["Home"])
 })
 
 test("hovering a link chip previews its target note in a tooltip", async ({

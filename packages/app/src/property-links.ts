@@ -24,8 +24,8 @@ export type PropertyLink = {
 export type PropertyLinks = {
   /** What `link` leads to; a folder has nothing to open. */
   resolve(link: PropertyLink): Promise<LinkChipState | "folder">
-  /** Follows a link into the vault; `beside` as in a note. */
-  follow(link: PropertyLink, place: LinkPlace, beside: boolean): void
+  /** Follows a link into the vault; `newTab` as in a note. */
+  follow(link: PropertyLink, place: LinkPlace, newTab: boolean): void
   /** Opens a web address; false leaves it to the browser. */
   openWeb(url: string, system: boolean): boolean
   /**
@@ -240,7 +240,7 @@ export type PropertyLinksOptions = {
   writes?: {
     subscribe(listener: (delta: VaultDelta) => void): () => void
   }
-  onFollowLink?: (target: string, place: LinkPlace, beside: boolean) => void
+  onFollowLink?: (target: string, place: LinkPlace, newTab: boolean) => void
   onOpenWebLink?: (url: string, system: boolean) => boolean
   /** Opens the link picker. */
   onPickLink?: (request: PickerRequest) => void
@@ -267,9 +267,9 @@ export function usePropertyLinks({
         kind === "parent"
           ? (await client.resolveParent(path, target)).status
           : (await client.resolveLink(path, target)).status,
-      follow({ kind, target }, place, beside) {
+      follow({ kind, target }, place, newTab) {
         const go = (to: string) =>
-          actions.current.onFollowLink?.(to, place, beside)
+          actions.current.onFollowLink?.(to, place, newTab)
         if (kind !== "parent") return go(target)
         // Where it leads, a link says from the root of the vault. What leads
         // nowhere is followed as it is, which says so.

@@ -13,12 +13,15 @@ export function SelectedMarkdownTab({
   selected,
   file,
   saveRef,
+  onEdit,
   onOpenWebLink,
 }: {
   client: Client
   selected: SelectedFilesHost
   file: OpenedPluginFile
   saveRef?: RefObject<OpenEditor | undefined>
+  /** Called with every edit. */
+  onEdit?: () => void
   onOpenWebLink?: (url: string, system: boolean) => boolean
 }) {
   const isolated = useMemo(
@@ -42,6 +45,7 @@ export function SelectedMarkdownTab({
       client={isolated}
       file={file}
       saveRef={saveRef}
+      onEdit={onEdit}
       onFollowLink={() => {}}
       onOpenWebLink={onOpenWebLink}
     />

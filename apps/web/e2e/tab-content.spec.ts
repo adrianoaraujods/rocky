@@ -1,6 +1,10 @@
 import type { Locator, Page } from "@playwright/test"
 
-import { openBrowserVault, seedBrowserVault, sidebar } from "./browser-vault.ts"
+import {
+  openBrowserVault,
+  openKept,
+  seedBrowserVault,
+} from "./browser-vault.ts"
 import { expect, test } from "./fixtures.ts"
 import { splitWithTab } from "./tab-drag.ts"
 
@@ -42,8 +46,7 @@ async function start(page: Page, files: Record<string, string>) {
   await openBrowserVault(page)
 }
 
-const open = (page: Page, name: string) =>
-  sidebar(page).getByRole("button", { name, exact: true }).click()
+const open = (page: Page, name: string) => openKept(page, name)
 
 const mode = (page: Page, name: string) =>
   page.getByRole("group", { name: "View" }).getByRole("button", { name })

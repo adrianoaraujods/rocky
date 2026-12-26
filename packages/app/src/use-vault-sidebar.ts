@@ -617,7 +617,7 @@ export function useVaultSidebar({
 
   /** Opens the note at `path` in its plugin's editor when it is not a Typst
    * note (a Markdown note, say); false when it is one. */
-  function openInPlugin(path: string): boolean {
+  function openInPlugin(path: string, keep: boolean): boolean {
     const documentType = documentTypeAt(BUILT_IN_PLUGINS, path)
     if (
       documentType?.note &&
@@ -628,6 +628,7 @@ export function useVaultSidebar({
         { path, name: path.slice(path.lastIndexOf("/") + 1) },
         documentType.pluginId,
         documentType.id,
+        keep,
       )
       return true
     }
@@ -635,22 +636,22 @@ export function useVaultSidebar({
   }
 
   /** Opens a note, or a folder's folder note (ADR-0022). */
-  async function openNote(node: TreeNode) {
+  async function openNote(node: TreeNode, newTab: boolean) {
     const path = node.folderNote ?? node.path
-    if (openInPlugin(path)) {
+    if (openInPlugin(path, newTab)) {
       setError(undefined)
       return
     }
     try {
       // Read by what opens it: only that knows of edits still to be saved.
-      await onOpenNote({ path, name: noteName(node.name) })
+      await onOpenNote({ path, name: noteName(node.name) }, newTab)
     } catch (cause) {
       setError(`The note could not be opened: ${String(cause)}`)
     }
   }
 
   /** Opens a non-note file in its enabled plugin view or system application. */
-  async function openFile(node: TreeNode) {
+  async function openFile(node: TreeNode, newTab: boolean) {
     if (onOpenInternetShortcut && isInternetShortcut(node.path)) {
       setError(undefined)
       await onOpenInternetShortcut(node.path)
@@ -664,6 +665,7 @@ export function useVaultSidebar({
         { path: node.path, name: node.name },
         documentType.pluginId,
         documentType.id,
+        newTab,
       )
       setError(undefined)
       return
@@ -704,7 +706,8 @@ export function useVaultSidebar({
         const note = newNoteName(asked.type, name)
         const path = await client.createNote(asked.folder, note, asked.type?.id)
         onNoteCreated?.(path)
-        if (!openInPlugin(path)) onOpenNote({ path, name: note, text: "" })
+        if (!openInPlugin(path, true))
+          onOpenNote({ path, name: note, text: "" }, true)
         made = { to: path }
         break
       }
@@ -716,7 +719,7 @@ export function useVaultSidebar({
           file,
           textOf(asked.type, file),
         )
-        onOpenPluginFile?.({ path, name: file }, pluginId, id)
+        onOpenPluginFile?.({ path, name: file }, pluginId, id, true)
         made = { to: path }
         break
       }
@@ -747,7 +750,8 @@ export function useVaultSidebar({
         // The parent's row may now be its folder's, which starts closed.
         toggleRow(parentFolder(path), true)
         onNoteCreated?.(path)
-        if (!openInPlugin(path)) onOpenNote({ path, name, text: "" })
+        if (!openInPlugin(path, true))
+          onOpenNote({ path, name, text: "" }, true)
         made = { to: path }
         break
       }

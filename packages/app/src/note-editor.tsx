@@ -37,12 +37,19 @@ import type { OpenedPluginFile } from "./layout.ts"
 import { NoteScroller } from "./note-scroller.tsx"
 import { PropertiesPanel } from "./properties-panel.tsx"
 import { type PropertyLinks, useFollowedAfter } from "./property-links.ts"
+import { KeptProperties, withProperties } from "./refused-properties.ts"
 import {
   holdScrollAnchor,
   readScrollAnchor,
   type ScrollAnchor,
 } from "./scroll-anchor.ts"
-import { messageOf, SaveFailure, TabLoading, TabNotice } from "./tab-state.tsx"
+import {
+  messageOf,
+  RefusedProperties,
+  SaveFailure,
+  TabLoading,
+  TabNotice,
+} from "./tab-state.tsx"
 import {
   TabToolbar,
   ToolbarLocation,
@@ -74,7 +81,11 @@ export type NoteEditorProps = {
   /** Called with the whole text after every edit. */
   onChange?: (text: string) => void
   /** The note's autosave, shown in the toolbar; none for the sample note. */
-  save?: SaveState & Pick<Autosave, "flush" | "fileText" | "opened">
+  save?: SaveState &
+    Pick<
+      Autosave,
+      "flush" | "fileText" | "opened" | "upcoming" | "refused" | "dropRefused"
+    >
   /** Edits that did not save were dropped; the file holds `text`. */
   onDiscard?: (text: string) => void
   /** The file the note is in, named in the toolbar. */
@@ -168,8 +179,8 @@ export function NoteEditor({
   const [linkHost] = useState<RockyLinks>(() => ({
     resolve: (target) =>
       linksRef.current?.resolve(target) ?? Promise.resolve("resolved"),
-    follow: (target, chip, beside) =>
-      linksRef.current?.follow(target, chip, beside),
+    follow: (target, chip, newTab) =>
+      linksRef.current?.follow(target, chip, newTab),
     openWeb: (url, system) => linksRef.current?.openWeb?.(url, system) ?? false,
     preview: (target) =>
       linksRef.current?.preview?.(target) ?? Promise.resolve(null),
@@ -395,6 +406,15 @@ export function NoteEditor({
           }}
         />
       )}
+      {save && (
+        <RefusedProperties
+          reason={save.refused}
+          onDiscard={() => {
+            save.dropRefused()
+            header.discard()
+          }}
+        />
+      )}
       {error && (
         <TabNotice>
           The note could not be rendered: {error}. Its text is safe; switch to
@@ -409,11 +429,17 @@ export function NoteEditor({
         )}
         {header.read && (
           <PropertiesPanel
+            key={header.discarded}
             read={header.read}
             readOnly={mode === "read"}
             writeError={header.writeError}
             links={panelLinks}
-            onChange={header.write}
+            onChange={(next) => {
+              const work = header.write(next)
+              // One that failed is told of in the panel.
+              if (save) save.upcoming(work)
+              else work.catch(() => {})
+            }}
           />
         )}
         {/* Side by side while both fit; a narrow panel stacks them. */}
@@ -455,8 +481,12 @@ type PropertiesState = {
   writeError?: string
   /** Reads the properties in `text`, the editor's text after an edit. */
   refresh: (text: string) => void
-  /** Writes `properties` into the editor's header. */
-  write: (properties: Property[]) => void
+  /** Writes `properties` into the editor's header; fails when it cannot. */
+  write: (properties: Property[]) => Promise<void>
+  /** Has the panel forget the edit that failed. */
+  discard: () => void
+  /** How often that was done: a new panel has nothing typed in it. */
+  discarded: number
 }
 
 /**
@@ -472,6 +502,8 @@ function useProperties(
 ): PropertiesState {
   const [read, setRead] = useState<NoteProperties>()
   const [writeError, setWriteError] = useState<string>()
+  const [discarded, setDiscarded] = useState(0)
+  const [kept] = useState(() => new KeptProperties())
   const latest = useRef(0)
   const latestWrite = useRef(0)
   // The error each editor shows, so an unchanged one is not sent again.
@@ -485,7 +517,7 @@ function useProperties(
         .readProperties(text)
         .then((result) => {
           if (request !== latest.current) return
-          setRead(result)
+          setRead(kept.shown(result))
           const error = result.error
           const editor = view.current
           const key = error ? JSON.stringify(error) : undefined
@@ -511,11 +543,11 @@ function useProperties(
           if (request === latest.current) setWriteError(String(cause))
         })
     },
-    [client, view],
+    [client, view, kept],
   )
 
   const write = useCallback(
-    (properties: Property[]) => {
+    async (properties: Property[]) => {
       const editor = view.current
       if (!client || !editor) return
       const before = editor.state.doc.toString()
@@ -523,22 +555,15 @@ function useProperties(
       // Invalidate reads of the old header and apply this edit to the panel
       // now: the next click must build on it even over a slower transport.
       latest.current++
-      setRead((current) => {
-        if (!current) return current
-        const title = properties.find((property) => property.key === "title")
-        return {
-          ...current,
-          properties,
-          title: typeof title?.value === "string" ? title.value : null,
-        }
-      })
-      const writing = client.writeProperties(before, properties)
-      writing
+      setRead((current) => current && withProperties(current, properties))
+      const done = client
+        .writeProperties(before, properties)
         .then((after) => {
           // Only the latest panel edit may change the editor. Earlier HTTP
           // responses are stale, even when they arrive in call order.
           if (request !== latestWrite.current) return
           setWriteError(undefined)
+          kept.drop()
           if (view.current !== editor) return
           const current = editor.state.doc.toString()
           // An edit typed meanwhile wins; the panel follows it.
@@ -551,13 +576,23 @@ function useProperties(
         .catch((cause: unknown) => {
           if (request !== latestWrite.current) return
           setWriteError(cause instanceof Error ? cause.message : String(cause))
-          refresh(before)
+          kept.keep(properties)
+          setRead((current) => current && withProperties(current, properties))
+          throw cause
         })
-      // After what the write does above.
-      track(writing)
+      track(done)
+      return done
     },
-    [client, view, refresh, track],
+    [client, view, refresh, kept, track],
   )
 
-  return { read, writeError, refresh, write }
+  const discard = useCallback(() => {
+    kept.drop()
+    const editor = view.current
+    if (editor) refresh(editor.state.doc.toString())
+    setWriteError(undefined)
+    setDiscarded((count) => count + 1)
+  }, [view, refresh, kept])
+
+  return { read, writeError, refresh, write, discard, discarded }
 }

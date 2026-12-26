@@ -51,6 +51,7 @@ export function FileFrame({
   revision = 0,
   client,
   onVaultWrite,
+  onEdit,
   register,
   propertiesHost,
   propertyLinks,
@@ -83,7 +84,7 @@ export function FileFrame({
     properties,
     flush: flushProperties,
     unsaved: unsavedProperties,
-  } = usePropertyEdits(file, client, propertiesHost, onVaultWrite)
+  } = usePropertyEdits(file, client, propertiesHost, { onVaultWrite, onEdit })
 
   function closeProperties() {
     setShowsProperties(false)
@@ -130,6 +131,7 @@ export function FileFrame({
           key={page.count}
           client={files}
           context={{ kind: "file", path: page.path }}
+          onEdit={onEdit}
           registerSaves={(next) => {
             saves.current = next
           }}
@@ -155,11 +157,11 @@ function usePropertyEdits(
   file: ReturnType<typeof frameFile>,
   client: PluginFrameProps["client"],
   host: PropertiesHost | undefined,
-  onWrite: PluginFrameProps["onVaultWrite"],
+  tell: Pick<PluginFrameProps, "onVaultWrite" | "onEdit">,
 ) {
-  const live = useRef({ client, host, onWrite })
+  const live = useRef({ client, host, tell })
   useEffect(() => {
-    live.current = { client, host, onWrite }
+    live.current = { client, host, tell }
   })
   const edits = useRef(new Set<PropertyEdit>())
   const waiting = useRef(new Set<() => void>())
@@ -191,7 +193,7 @@ function usePropertyEdits(
       }
       edits.current.delete(edit)
       settled()
-      live.current.onWrite?.(file.path())
+      live.current.tell.onVaultWrite?.(file.path())
     }
     /** Takes out the edits that failed. */
     const takeFailed = () => {
@@ -220,6 +222,7 @@ function usePropertyEdits(
           const changes = new Map([...takeFailed(), [key, value] as const])
           const edit: PropertyEdit = { changes, failed: false }
           edits.current.add(edit)
+          live.current.tell.onEdit?.()
           await save(edit)
         },
         async leave() {

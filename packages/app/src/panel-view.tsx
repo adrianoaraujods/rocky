@@ -102,14 +102,13 @@ export type PanelViewProps = {
   /** Shows `tabId` in the panel, re-reading its note so the text is current. */
   onActivate: (panelId: string, tabId: string) => void
   /**
-   * Follows a vault link clicked in a frame of the note. `beside` is true
-   * when the click held Ctrl (Cmd on macOS), asking for a panel beside this
-   * one (#66).
+   * Follows a vault link clicked in a frame of the note. `newTab` is true for a
+   * Ctrl+click (Cmd on macOS) or a middle-click, which ask for a tab that stays.
    */
   onFollowLink: (
     target: string,
     chip: LinkPlace,
-    beside: boolean,
+    newTab: boolean,
     sourcePath?: string,
   ) => void
   /** Opens an `http(s)` link clicked in a note (issue #101); true when taken. */
@@ -212,6 +211,9 @@ export function PanelView({
       (active.content.type === "tool" ? tabHint(active) : undefined))
   const source =
     active?.content.type === "plugin-file" && active.content.source === true
+  const keep = active?.temporary
+    ? () => dispatch({ type: "keepTab", tabId: active.id })
+    : undefined
   const inRibbon = edge === "left"
   const label = panelLabel(index, edge)
   return (
@@ -308,6 +310,7 @@ export function PanelView({
                 doubleBracket={doubleBracket}
                 styleKey={styleKey}
                 onView={onView}
+                onEdit={keep}
                 onSaved={onSaved}
                 onLeave={onLeave}
               />
@@ -348,6 +351,7 @@ export function PanelView({
                 drawings={drawings}
                 writes={writes}
                 onView={onView}
+                onEdit={keep}
                 onSaved={(path, text) => onFileSaved?.(path, text, false)}
               />
             ) : pluginFileView(active.content, documentView) === "code" &&
@@ -359,6 +363,7 @@ export function PanelView({
                 read={(path) => readVaultText(client, path)}
                 write={(path, text) => client.writeFile(path, text)}
                 saveRef={saveSlot}
+                onEdit={keep}
                 onSaved={(path, text) => onFileSaved?.(path, text, source)}
               />
             ) : (

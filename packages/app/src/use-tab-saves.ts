@@ -146,7 +146,13 @@ export function useTabSaves({
   async function flushFor(path: string) {
     while (moving.current) await moving.current.done
     const { editors, frames } = affectedBy(path)
-    for (const editor of editors) await editor.flush()
+    for (const editor of editors) {
+      await editor.flush()
+      // Only its panel has that edit, and the tab gets a new one.
+      const refused = editor.outsideText() && editor.saveError()
+      if (refused && mapRenamedPath(editor.path(), path, path) !== null)
+        throw new Error(notSaved(editor.name, refused))
+    }
     const tools = layoutPanels(layoutRef.current).flatMap((panel) =>
       panel.tabs.flatMap(({ id, content }) =>
         content.type === "tool" ? [id] : [],
@@ -374,7 +380,7 @@ export function useTabSaves({
   /**
    * The tabs that `action` closes, moves to another panel or covers with
    * another tab, whose frames and editors go away. A Typst note that moves is
-   * not one, as the layout takes its edits along; nor is a tool that is
+   * not one, as the layout takes the edits in its text along; nor is a tool that is
    * covered, which stays mounted.
    */
   function tabsLeavingFor(action: LayoutAction): string[] {
@@ -390,7 +396,10 @@ export function useTabSaves({
       const next = after.find(({ id }) => id === panel.id)
       return panel.tabs.flatMap(({ id, content }) => {
         if (!next?.tabs.some((tab) => tab.id === id))
-          return stays.has(id) ? [] : [id]
+          return stays.has(id) &&
+            !editorsOf([id]).some((editor) => editor.outsideText())
+            ? []
+            : [id]
         return id === panel.activeTabId &&
           id !== next.activeTabId &&
           content.type !== "tool"
@@ -419,10 +428,12 @@ export function useTabSaves({
    * shown; a plugin turned off closes its other tabs all the same. True once
    * `action` is done, at once when nothing has to be saved; false when a tab was
    * kept, or its plugin was turned on again. An action that depends on what is
-   * saved meanwhile is given as a function, asked again as it is done.
+   * saved meanwhile is given as a function, asked again as it is done. `done` is
+   * called with it, before anything else can happen.
    */
   function layoutDispatch(
     action: LayoutAction | (() => LayoutAction),
+    done: () => void = () => {},
   ): true | Promise<boolean> {
     const actionNow = () => (typeof action === "function" ? action() : action)
     const move = moving.current
@@ -432,6 +443,7 @@ export function useTabSaves({
           "tabId" in action && action.tabId !== undefined
             ? { ...action, tabId: tabIdAfter(move, action.tabId) }
             : action,
+          done,
         ),
       )
     }
@@ -442,6 +454,7 @@ export function useTabSaves({
       // The reason a tab was kept before goes away with it.
       setKept((tabs) => tabs.filter(({ tabId }) => !leaving.includes(tabId)))
       dispatch(actionNow())
+      done()
       return true
     }
     if (onAgain(actionNow())) return true
@@ -451,11 +464,11 @@ export function useTabSaves({
       const turnedOff = asked.type === "closePluginTabs"
       await Promise.all(editors.map(flushLeaving))
       // Files began to move meanwhile, perhaps with edits not saved yet.
-      if (moving.current) return layoutDispatch(action)
+      if (moving.current) return layoutDispatch(action, done)
       const stuck = stuckEditors(leaving)
       if (stuck.length === 0 || turnedOff) {
         stuck.push(...(await flushFrames(frames)))
-        if (moving.current) return layoutDispatch(action)
+        if (moving.current) return layoutDispatch(action, done)
       }
       if (onAgain(actionNow())) return false
       if (stuck.length === 0) return leave()

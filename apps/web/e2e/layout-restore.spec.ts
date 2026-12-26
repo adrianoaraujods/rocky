@@ -2,11 +2,11 @@ import type { Locator, Page } from "@playwright/test"
 
 import {
   openBrowserVault,
+  openKept,
   readBrowserVault,
   reloadVault,
   removeBrowserVault,
   seedBrowserVault,
-  sidebar,
 } from "./browser-vault.ts"
 import { expect, test } from "./fixtures.ts"
 import { splitWithTab } from "./tab-drag.ts"
@@ -19,7 +19,7 @@ function panel(page: Page, number: number): Locator {
 }
 
 async function openNote(page: Page, name: string): Promise<void> {
-  await sidebar(page).getByRole("button", { name, exact: true }).click()
+  await openKept(page, name)
 }
 
 test("a reopened vault gets its panels and tabs back; a deleted note's tab is dropped", async ({

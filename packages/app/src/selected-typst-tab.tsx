@@ -23,6 +23,7 @@ export function SelectedTypstTab({
   engine,
   theme,
   saveRef,
+  onEdit,
   onOpenWebLink,
 }: {
   selected: SelectedFilesHost
@@ -30,6 +31,8 @@ export function SelectedTypstTab({
   engine: Engine
   theme: Theme
   saveRef?: RefObject<OpenEditor | undefined>
+  /** Called with every edit. */
+  onEdit?: () => void
   onOpenWebLink?: (url: string, system: boolean) => boolean
 }) {
   const [opened, setOpened] = useState<{
@@ -43,6 +46,7 @@ export function SelectedTypstTab({
   const save = useAutosave({
     path: file.path,
     write: (id, value) => writeSelectedText(selected, id, value),
+    onEdit,
   })
   const { opened: fileOpened } = save
   useEffect(() => {

@@ -26,11 +26,11 @@ export type RockyLinks = {
   resolve(target: string): Promise<LinkChipState>
   /**
    * The user clicked a chip linking to `target`. `chip` is where it is, to
-   * place a popup next to (an ambiguous link's candidates). `beside` is true
-   * when the click also held Ctrl (Cmd on macOS), asking the host to open
-   * the target in a panel beside the current one (#66).
+   * place a popup next to (an ambiguous link's candidates). `newTab` is true
+   * for a click that also held Ctrl (Cmd on macOS), or of the middle button:
+   * they ask the host to open the target in a new tab.
    */
-  follow(target: string, chip: Element, beside: boolean): void
+  follow(target: string, chip: Element, newTab: boolean): void
   /**
    * The user clicked a link to an `http(s)` address. Returns true when the
    * host took it (opened a web page tab, or the system browser when
