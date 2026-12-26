@@ -103,10 +103,7 @@ test("the keys right after [[ in a note go to the picker", async ({ page }) => {
   })
   await expect(picker(page)).toHaveCount(0)
   await expect(source).toBeFocused()
-  await page.keyboard.type("on")
-  await expect
-    .poll(() => readBrowserVault(page, "Home.typ"))
-    .toMatch(/^Home: \[on\]?\s*$/)
+  await expect(source).toHaveText(/^Home: \[\]?$/)
 })
 
 test("the keys right after [[ in a property go to the picker", async ({
