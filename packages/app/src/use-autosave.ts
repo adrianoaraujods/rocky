@@ -49,7 +49,15 @@ export type OpenEditor = {
   saveError(): string | undefined
   /** Whether it has edits that are not in the file, or not yet. */
   unsaved(): boolean
-  /** Whether one of them is not in its text either: see `upcoming`. */
+  /**
+   * Makes an edit of what is typed in a field beside the text and not entered
+   * yet, which nothing else counts as one. For when the tab may go away.
+   */
+  enterField(): void
+  /**
+   * Whether an edit, or what is typed in such a field, is not in its text
+   * either: see `upcoming`.
+   */
   outsideText(): boolean
   /**
    * Done when the next save has ended, well or not, or its edits are dropped;
@@ -117,6 +125,8 @@ export type Autosave = SaveState &
      * saved, and neither is it when `work` fails. A later one includes it.
      */
     upcoming: (work: Promise<void>) => void
+    /** What enters the text typed in a field beside the text, while there is any. */
+    fieldTyped: (enter: (() => void) | undefined) => void
     /** Why such an edit could not be made, until a later one is. */
     refused: string | undefined
     /** Gives up the edit that was refused. */
@@ -152,6 +162,7 @@ export function useAutosave({
   const moved = useRef<{ from: string; to: string }>(undefined)
   const coming = useRef<Promise<void>>(undefined)
   const refusal = useRef<string>(undefined)
+  const field = useRef<() => void>(undefined)
   const [refused, setRefused] = useState<string>()
   const live = useRef({ write, onEdit, onSaved, onLeave })
   useLayoutEffect(() => {
@@ -256,6 +267,16 @@ export function useAutosave({
     [refuse, settle],
   )
 
+  const fieldTyped = useCallback((enter: (() => void) | undefined) => {
+    field.current = enter
+  }, [])
+  const enterField = useCallback(() => {
+    const enter = field.current
+    // Once: the field tells of it again if more is typed.
+    field.current = undefined
+    enter?.()
+  }, [])
+
   const dropRefused = useCallback(() => {
     refuse(undefined)
     settle(true)
@@ -347,14 +368,18 @@ export function useAutosave({
       (pending.current === undefined ? undefined : failure.current),
     [],
   )
-  const outsideText = useCallback(
+  const outside = useCallback(
     () => coming.current !== undefined || refusal.current !== undefined,
     [],
   )
+  const outsideText = useCallback(
+    () => outside() || field.current !== undefined,
+    [outside],
+  )
 
   const unsaved = useCallback(
-    () => pending.current !== undefined || writes.current > 0 || outsideText(),
-    [outsideText],
+    () => pending.current !== undefined || writes.current > 0 || outside(),
+    [outside],
   )
 
   // Closing the owner saves what is left.
@@ -394,6 +419,8 @@ export function useAutosave({
     outsideText,
     settled,
     upcoming,
+    fieldTyped,
+    enterField,
     refused,
     dropRefused,
   }
@@ -411,6 +438,7 @@ export function useOpenEditor(
     flush,
     saveError,
     unsaved,
+    enterField,
     outsideText,
     settled,
     hold,
@@ -426,6 +454,7 @@ export function useOpenEditor(
       flush,
       saveError,
       unsaved,
+      enterField,
       outsideText,
       settled,
       hold,
@@ -445,6 +474,7 @@ export function useOpenEditor(
     flush,
     saveError,
     unsaved,
+    enterField,
     outsideText,
     settled,
     hold,

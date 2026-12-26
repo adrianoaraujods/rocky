@@ -131,9 +131,16 @@ export function useTabSaves({
     return tabIds.flatMap((id) => shown.get(id)?.editor ?? [])
   }
 
+  /** Makes edits of what is typed in the fields on screen, before all go. */
+  function enterFields() {
+    for (const editor of openEditors()) editor.enterField()
+    for (const frame of frameSaves.current.values()) frame.enterField?.()
+  }
+
   /** Saves every panel's pending edits now, in panel order. */
   async function flushEditors() {
     while (moving.current) await moving.current.done
+    enterFields()
     for (const slot of saveSlots.values()) await slot.current?.flush()
   }
 
@@ -146,7 +153,9 @@ export function useTabSaves({
   async function flushFor(path: string) {
     while (moving.current) await moving.current.done
     const { editors, frames } = affectedBy(path)
+    for (const [, frame] of frames) frame.enterField?.()
     for (const editor of editors) {
+      editor.enterField()
       await editor.flush()
       // Only its panel has that edit, and the tab gets a new one.
       const refused = editor.outsideText() && editor.saveError()
@@ -191,13 +200,12 @@ export function useTabSaves({
   async function flushLeaving(editor: OpenEditor) {
     const limit = new AbortController()
     const saved = async () => {
-      do await editor.flush()
-      while (
-        !limit.signal.aborted &&
-        !moving.current &&
-        editor.unsaved() &&
-        editor.saveError() === undefined
-      )
+      for (;;) {
+        await editor.flush()
+        if (limit.signal.aborted || moving.current) return
+        editor.enterField()
+        if (!editor.unsaved() || editor.saveError() !== undefined) return
+      }
     }
     await inTime(saved(), undefined)
     limit.abort()
@@ -264,6 +272,7 @@ export function useTabSaves({
    */
   async function saveAll(): Promise<KeptTab[]> {
     if (moving.current) await inTime(moving.current.done, undefined)
+    enterFields()
     const [frames, last] = await Promise.all([
       flushFrames([...frameSaves.current.keys()]),
       Promise.all(
@@ -449,6 +458,8 @@ export function useTabSaves({
     }
     const leaving = tabsLeavingFor(actionNow())
     const frames = leaving.filter((id) => frameSaves.current.has(id))
+    for (const editor of editorsOf(leaving)) editor.enterField()
+    for (const id of frames) frameSaves.current.get(id)?.enterField?.()
     const editors = editorsOf(leaving).filter((editor) => editor.unsaved())
     const leave = (): true => {
       // The reason a tab was kept before goes away with it.
@@ -496,6 +507,7 @@ export function useTabSaves({
     affectedBy,
     anyUnsaved,
     editorsOf,
+    enterFields,
     flushDrawings,
     flushFor,
     flushLeaving,

@@ -153,6 +153,7 @@ import {
 import { inTime, type KeptTab, keptText } from "./tab-problems.ts"
 import { type Trail, withRename, withoutTrashed } from "./trail.ts"
 import { useLastVault } from "./use-last-vault.ts"
+import { useLeavingPage } from "./use-leaving-page.ts"
 import { useOpening } from "./use-opening.ts"
 import { useStart } from "./use-start.ts"
 import { useTabSaves } from "./use-tab-saves.ts"
@@ -1393,6 +1394,7 @@ export function App({
   })
   const {
     anyUnsaved,
+    enterFields,
     flushDrawings,
     flushFor,
     keep,
@@ -1985,6 +1987,7 @@ export function App({
       // What was edited meanwhile, in a tab that was done sooner. A page that
       // goes on saying it has edits, though it saved each time, is not heard.
       for (let more = 0; more < 3; more++) {
+        enterFields()
         if (stuck.length > 0 || !anyUnsaved()) break
         stuck = await saveAll()
       }
@@ -2007,42 +2010,20 @@ export function App({
 
   const closeWindow = () => void leave(async () => appWindow?.close())
   const closeWindowRef = useRef<() => void>(nothing)
-  const anyUnsavedRef = useRef<() => boolean>(() => false)
   useEffect(() => {
     closeWindowRef.current = closeWindow
-    anyUnsavedRef.current = anyUnsaved
   })
   useEffect(
     () => appWindow?.watchClose(() => closeWindowRef.current()),
     [appWindow, closeWindowRef],
   )
-  useEffect(() => {
-    const save = () => {
-      for (const { current } of saveSlots.values()) void current?.flush()
-      void flushLayout()
-    }
-    // The browser asks the user, in words of its own.
-    const ask = (event: BeforeUnloadEvent) => {
-      if (!anyUnsavedRef.current()) return
-      event.preventDefault()
-      save()
-      for (const frame of frameSaves.current.values())
-        frame.flush().catch(() => {})
-    }
-    // A phone may end an app in the background without another word. The pages
-    // in frames see to theirs.
-    const hidden = () => {
-      if (document.visibilityState === "hidden") save()
-    }
-    window.addEventListener("beforeunload", ask)
-    window.addEventListener("pagehide", save)
-    document.addEventListener("visibilitychange", hidden)
-    return () => {
-      window.removeEventListener("beforeunload", ask)
-      window.removeEventListener("pagehide", save)
-      document.removeEventListener("visibilitychange", hidden)
-    }
-  }, [flushLayout, saveSlots, anyUnsavedRef])
+  useLeavingPage({
+    anyUnsaved,
+    enterFields,
+    flushLayout,
+    frameSaves,
+    saveSlots,
+  })
 
   /** One tool's content. PanelView keeps inactive tools mounted and hidden. */
   function renderTool(tab: Tab, active: boolean) {

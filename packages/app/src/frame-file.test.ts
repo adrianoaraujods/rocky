@@ -97,6 +97,38 @@ describe("a drawing's properties", () => {
     expect(await file.changedOutside(client)).toBeUndefined()
   })
 
+  it.each([undefined, "disk full"])(
+    "being written as the page saves lose neither, with the error %s",
+    async (error) => {
+      const { vault, client, file, page } = await openDrawing(DRAWN)
+      let answer: (() => void) | undefined
+      const slow = {
+        ...client,
+        async writeProperties(read: string, properties: Property[]) {
+          await new Promise<void>((resolve, reject) => {
+            answer = () => (error ? reject(new Error(error)) : resolve())
+          })
+          return client.writeProperties(read, properties)
+        },
+      }
+      const changed = file.changeProperties(slow, title("Plan")).then(
+        () => undefined,
+        (cause: Error) => cause.message,
+      )
+      const saved = page.writeFile(
+        "Plan.excalidraw",
+        DRAWN.replace("[]", "[1]"),
+      )
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      answer?.()
+      expect(await changed).toBe(error)
+      await saved
+      expect(JSON.parse(vault.text)).toEqual(
+        JSON.parse(error ? DRAWN.replace("[]", "[1]") : titled("Plan", "[1]")),
+      )
+    },
+  )
+
   it("changed by another program leave the page open", async () => {
     const { vault, client, file, page } = await openDrawing(DRAWN)
     vault.text = titled("Theirs")

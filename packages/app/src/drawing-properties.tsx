@@ -17,6 +17,8 @@ export type DrawingProperties = {
   read: () => Promise<NoteProperties>
   /** Saves the new value of a property, along with what could not be saved. */
   change: (key: string, value: PropertyValue | undefined) => Promise<void>
+  /** Takes what enters the text typed in a field, while there is any. */
+  typed: (enter: (() => void) | undefined) => void
   /** Whether a change is not in the file yet. */
   unsaved: () => boolean
   /**
@@ -31,7 +33,7 @@ export type DrawingProperties = {
  * can draw on while it is open. Each edit is saved at once.
  */
 export function DrawingPropertiesPanel({
-  properties: { read, change, unsaved, leave },
+  properties: { read, change, typed, unsaved, leave },
   revision,
   links: linksOptions,
   onClose,
@@ -147,6 +149,7 @@ export function DrawingPropertiesPanel({
               writeError={writeError}
               links={links}
               onChange={write}
+              onTyped={typed}
             />
           )}
         </div>

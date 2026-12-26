@@ -62,6 +62,11 @@ export type PropertiesPanelProps = {
   links?: PropertyLinks
   /** Called with every property, in order, after an edit, which was to `key`. */
   onChange: (properties: Property[], key: string) => void
+  /**
+   * Called with what enters the text typed in a field, as leaving the field
+   * would, and with nothing once there is none.
+   */
+  onTyped?: (enter: (() => void) | undefined) => void
 }
 
 /**
@@ -76,6 +81,7 @@ export function PropertiesPanel({
   source = true,
   links,
   onChange,
+  onTyped,
 }: PropertiesPanelProps) {
   const { properties, error } = read
   // The property the last edit was to, which a failed write is shown beside.
@@ -156,6 +162,7 @@ export function PropertiesPanel({
                 links={links}
                 onCommit={(next) => change(key, next)}
                 onRemove={(event) => remove(key, event)}
+                onTyped={onTyped}
               />
             </div>
           ))}
@@ -352,6 +359,7 @@ type PropertyFieldProps = {
   links?: PropertyLinks
   onCommit: (value: PropertyValue) => void
   onRemove: (event: MouseEvent<HTMLElement>) => void
+  onTyped: PropertiesPanelProps["onTyped"]
 }
 
 /** One property's value; Enter or leaving the field saves it. */
@@ -364,6 +372,7 @@ function PropertyField({
   links,
   onCommit,
   onRemove,
+  onTyped,
 }: PropertyFieldProps) {
   const errorId = useId()
   const saved = show(value)
@@ -428,6 +437,16 @@ function PropertyField({
       })
     },
   )
+
+  // Its tab can go while the field has the focus.
+  const entered = draft === undefined || draft === sent
+  useLayoutEffect(() => {
+    if (entered) return
+    onTyped?.(() => {
+      if (!picking.current) commit(false)
+    })
+    return () => onTyped?.(undefined)
+  })
 
   return (
     <dd className="min-w-0 @xs:col-span-3">
