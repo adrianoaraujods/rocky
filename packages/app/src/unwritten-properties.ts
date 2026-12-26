@@ -116,12 +116,12 @@ export class UnwrittenProperties {
 
   /** Gives up edits of what was written by hand in the text since. */
   private dropOlder(read: NoteProperties) {
-    // What is half typed may hide a property, or all of them.
-    if (read.error) return
-    this.keep(({ replaces }, key) => {
-      const there = valueIn(read, key)
-      return replaces === undefined || there === undefined || there === replaces
-    })
+    // A header that is half typed may hide them all.
+    if (read.error || !read.header) return
+    this.keep(
+      ({ replaces }, key) =>
+        replaces === undefined || (valueIn(read, key) ?? "") === replaces,
+    )
   }
 
   private keep(stays: (edit: Edit, key: string) => boolean) {
