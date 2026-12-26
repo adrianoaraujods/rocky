@@ -218,6 +218,38 @@ test("a link in the properties of a Typst note is a backlink and follows a renam
   )
 })
 
+test("an edit is kept when a link is followed right after it, and a heading a wikilink cannot hold is refused", async ({
+  page,
+}) => {
+  await openHome(page, {
+    "Home.md": '---\nstatus: a\nup: "[[Ideas]]"\n---\nText.\n',
+    "Odd.typ": "= Pros | Cons\n",
+  })
+  const up = field(page, "up")
+  await up.focus()
+  await page.keyboard.press("End")
+  await page.keyboard.type(" [[")
+  const picker = page.getByRole("dialog", { name: "Link to a file" })
+  await picker.getByLabel("Filter files").fill("odd")
+  await page.keyboard.press("Enter")
+  await page
+    .getByRole("dialog", { name: /^Link to a heading/ })
+    .getByRole("button", { name: /Pros/ })
+    .click()
+  await expect(page.getByText(/cannot be read as a wikilink/)).toBeVisible()
+  await expect(up).toHaveValue("[[Ideas]] [[")
+  await page.keyboard.press("Escape")
+
+  await field(page, "status").fill("ab")
+  await link(page, "Ideas").click()
+  await expect(
+    page.getByRole("article", { name: "Ideas", exact: true }),
+  ).toBeVisible({ timeout: 60_000 })
+  await expect
+    .poll(() => readBrowserVault(page, "Home.md"))
+    .toContain("status: ab\n")
+})
+
 test("links in properties work while the panel cannot be edited", async ({
   page,
 }) => {

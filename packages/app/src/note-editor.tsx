@@ -35,7 +35,7 @@ import { frameTheme } from "./frame-theme.ts"
 import type { OpenedPluginFile } from "./layout.ts"
 import { NoteScroller } from "./note-scroller.tsx"
 import { PropertiesPanel } from "./properties-panel.tsx"
-import type { PropertyLinks } from "./property-links.ts"
+import { type PropertyLinks, useFollowedAfter } from "./property-links.ts"
 import {
   holdScrollAnchor,
   readScrollAnchor,
@@ -214,7 +214,8 @@ export function NoteEditor({
   // already in the right theme and is the only one.
   const [configured, setConfigured] = useState(false)
   const configuredStyle = useRef<string | undefined>(undefined)
-  const header = useProperties(properties, view)
+  const { links: panelLinks, track } = useFollowedAfter(propertyLinks)
+  const header = useProperties(properties, view, track)
   const displayTitle = header.read?.title ?? title
   const noteClasses = cssClasses(header.read)
   const noteClassKey = noteClasses.join(" ")
@@ -410,7 +411,7 @@ export function NoteEditor({
             read={header.read}
             readOnly={mode === "read"}
             writeError={header.writeError}
-            links={propertyLinks}
+            links={panelLinks}
             onChange={header.write}
           />
         )}
@@ -465,6 +466,8 @@ type PropertiesState = {
 function useProperties(
   client: PropertiesClient | undefined,
   view: { readonly current: EditorView | null },
+  /** Takes each write under way. */
+  track: (write: Promise<unknown>) => void,
 ): PropertiesState {
   const [read, setRead] = useState<NoteProperties>()
   const [writeError, setWriteError] = useState<string>()
@@ -528,8 +531,8 @@ function useProperties(
           title: typeof title?.value === "string" ? title.value : null,
         }
       })
-      client
-        .writeProperties(before, properties)
+      const writing = client.writeProperties(before, properties)
+      writing
         .then((after) => {
           // Only the latest panel edit may change the editor. Earlier HTTP
           // responses are stale, even when they arrive in call order.
@@ -549,8 +552,10 @@ function useProperties(
           setWriteError(cause instanceof Error ? cause.message : String(cause))
           refresh(before)
         })
+      // After what the write does above.
+      track(writing)
     },
-    [client, view, refresh],
+    [client, view, refresh, track],
   )
 
   return { read, writeError, refresh, write }

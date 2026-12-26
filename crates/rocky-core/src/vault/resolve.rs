@@ -40,39 +40,63 @@ impl<S> Vault<S> {
     /// The path a note had before it became a folder note (`/X.typ` for
     /// `X/X.typ`) still names it, as its path without the extension does.
     pub(super) fn resolve_parent(&self, from: &VaultPath, target: &str) -> Option<VaultPath> {
-        self.find_parent(from, target).or_else(|| {
-            let stem = self.types.note_stem(target)?;
-            self.find_parent(from, &format!("{stem}/{}", last_segment(target)))
-        })
+        let mut candidates = self.parent_candidates(from, target);
+        (candidates.len() == 1).then(|| candidates.remove(0))
+    }
+
+    /// The folders and notes that `target` may name as a parent, sorted: it is
+    /// one when there is only one.
+    fn parent_candidates(&self, from: &VaultPath, target: &str) -> Vec<VaultPath> {
+        let candidates = self.places_named(from, target);
+        if candidates.len() == 1 {
+            return candidates;
+        }
+        let Some(stem) = self.types.note_stem(target) else {
+            return candidates;
+        };
+        let moved = self.places_named(from, &format!("{stem}/{}", last_segment(target)));
+        if moved.len() == 1 || candidates.is_empty() {
+            return moved;
+        }
+        candidates
     }
 
     /// What `target`, an entry of `parents` in the note at `from`, leads to.
     pub fn resolve_parent_link(&self, from: &VaultPath, target: &str) -> ParentResolution {
-        match self.resolve_parent(from, target) {
-            Some(path) if self.index.kind(&path) == Some(NodeKind::Note) => {
-                ParentResolution::Resolved { path }
+        let mut candidates = self.parent_candidates(from, target);
+        match candidates.len() {
+            0 => ParentResolution::Missing,
+            1 => {
+                let path = candidates.remove(0);
+                if self.index.kind(&path) == Some(NodeKind::Note) {
+                    ParentResolution::Resolved { path }
+                } else {
+                    ParentResolution::Folder { path }
+                }
             }
-            Some(path) => ParentResolution::Folder { path },
-            None => match self.resolve_target(from, target) {
-                Resolution::Ambiguous(candidates) => ParentResolution::Ambiguous { candidates },
-                _ => ParentResolution::Missing,
-            },
+            _ => ParentResolution::Ambiguous { candidates },
         }
     }
 
-    /// [`resolve_parent`](Self::resolve_parent) with `target` as it is.
-    pub(super) fn find_parent(&self, from: &VaultPath, target: &str) -> Option<VaultPath> {
+    /// [`parent_candidates`](Self::parent_candidates) with `target` as it is.
+    fn places_named(&self, from: &VaultPath, target: &str) -> Vec<VaultPath> {
         if target.is_empty() {
-            return None;
+            return Vec::new();
         }
         if target.starts_with("./") || target.starts_with("../") {
             let folder = from.parent().unwrap_or(VaultPath::ROOT);
-            return join_relative(&folder, target).and_then(|path| self.exact_parent(&path));
+            let path = join_relative(&folder, target);
+            return path
+                .and_then(|path| self.exact_parent(&path))
+                .into_iter()
+                .collect();
         }
         if target.starts_with('/') {
             return VaultPath::new(target)
                 .ok()
-                .and_then(|path| self.exact_parent(&path));
+                .and_then(|path| self.exact_parent(&path))
+                .into_iter()
+                .collect();
         }
 
         let mut candidates = match self.by_name_or_path(target) {
@@ -105,7 +129,7 @@ impl<S> Vault<S> {
         candidates.extend(folders.into_iter().map(|folder| self.place(folder)));
         candidates.sort();
         candidates.dedup();
-        (candidates.len() == 1).then(|| candidates.remove(0))
+        candidates
     }
 
     /// What `link`, in the note at `from`, points at, when it is one thing.

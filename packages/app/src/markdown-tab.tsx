@@ -38,7 +38,11 @@ import {
 import { insertTable, type TableMenuRequest } from "./markdown-table.ts"
 import { TableMenu } from "./markdown-table-menu.tsx"
 import { PropertiesPanel } from "./properties-panel.tsx"
-import { type PropertyLinksClient, usePropertyLinks } from "./property-links.ts"
+import {
+  type PropertyLinksClient,
+  useFollowedAfter,
+  usePropertyLinks,
+} from "./property-links.ts"
 import { holdScrollAnchor, readScrollAnchor } from "./scroll-anchor.ts"
 import { ToolbarButton } from "./tab-toolbar.tsx"
 import { smallestChange } from "./text-change.ts"
@@ -128,7 +132,7 @@ export function MarkdownTab({
   useEffect(() => {
     actions.current = { onFollowLink, onOpenWebLink, drawings }
   }, [onFollowLink, onOpenWebLink, drawings])
-  const propertyLinks = usePropertyLinks({
+  const vaultLinks = usePropertyLinks({
     client,
     path: file.path,
     writes,
@@ -137,6 +141,7 @@ export function MarkdownTab({
     onOpenWebLink,
     onPickLink,
   })
+  const { links: propertyLinks, track } = useFollowedAfter(vaultLinks)
   // The note's text while it is a drawing.
   const [drawing, setDrawing] = useState<string>()
   const covered = drawings && mode === "live" ? drawing : undefined
@@ -299,7 +304,8 @@ export function MarkdownTab({
           title: typeof title?.value === "string" ? title.value : null,
         }
       })
-      client.writeProperties(before, properties, true).then(
+      const writing = client.writeProperties(before, properties, true)
+      writing.then(
         (after) => {
           if (request !== latestWrite.current) return
           setWriteError(undefined)
@@ -318,8 +324,10 @@ export function MarkdownTab({
           refresh(before)
         },
       )
+      // After what the write does above.
+      track(writing)
     },
-    [client, refresh],
+    [client, refresh, track],
   )
 
   const onViewRef = useRef(onView)

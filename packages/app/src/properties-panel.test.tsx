@@ -1,5 +1,12 @@
 import type { NoteProperties, Property } from "@rocky/client"
-import { act, cleanup, render, screen, within } from "@testing-library/react"
+import {
+  act,
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { useState } from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -258,5 +265,47 @@ describe("the properties panel", () => {
     expect(parents.value).toBe("Work, Rome, Italy")
     const shown = screen.getAllByRole("link").map((link) => link.textContent)
     expect(shown).toEqual(["Work", "Rome, Italy"])
+  })
+
+  it("keeps a single parent with a comma in its name whole", async () => {
+    const user = userEvent.setup()
+    const onSave = vi.fn<(properties: Property[]) => undefined>()
+    render(
+      <Note
+        initial={[{ key: "parents", value: "Rome, Italy" }]}
+        onSave={onSave}
+      />,
+    )
+    await user.type(field("parents"), ", Work{Enter}")
+    expect(onSave).toHaveBeenCalledExactlyOnceWith([
+      { key: "parents", value: ["Rome, Italy", "Work"] },
+    ])
+  })
+
+  it("writes a parent picked before the property had its name as a plain name", async () => {
+    const user = userEvent.setup()
+    const onSave = vi.fn<(properties: Property[]) => undefined>()
+    const links: PropertyLinks = {
+      resolve: async () => "resolved",
+      follow: () => {},
+      openWeb: () => false,
+      pick: (_property, { insert, closed }) =>
+        setTimeout(() => {
+          act(() => {
+            insert("[[Rome, Italy#Map]]")
+            closed()
+          })
+        }),
+      watch: () => () => {},
+    }
+    render(<Note initial={[]} onSave={onSave} links={links} />)
+    await user.type(field("New property value"), "[[[[")
+    await waitFor(() =>
+      expect(field("New property value").value).toBe("[[Rome, Italy#Map]]"),
+    )
+    await user.type(field("New property name"), "parents{Enter}")
+    expect(onSave).toHaveBeenCalledExactlyOnceWith([
+      { key: "parents", value: ["Rome, Italy"] },
+    ])
   })
 })

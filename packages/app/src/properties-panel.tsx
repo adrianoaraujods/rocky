@@ -182,7 +182,8 @@ function isList(key: string, value: PropertyValue | undefined): boolean {
 
 /** The items of `value`, a list's, as they are shown. */
 function itemTexts(value: PropertyValue | undefined): string[] {
-  return Array.isArray(value) ? value.map((item) => show(item)) : []
+  if (value === undefined || value === null) return []
+  return (Array.isArray(value) ? value : [value]).map((item) => show(item))
 }
 
 /**
@@ -482,6 +483,11 @@ function PropertyField({
   )
 }
 
+/** The name or path in a wikilink that the picker made. */
+function nameIn(link: string): string {
+  return link.replace(/^\[\[(.*?)(#.*)?\]\]$/, "$1")
+}
+
 /** A name and a value for a new property. */
 function NewProperty({
   taken,
@@ -532,7 +538,13 @@ function NewProperty({
     if (!key) return setError("Give the property a name.")
     if (taken.includes(key))
       return setError(`This note already has “${key}”. Change it above.`)
-    onAdd(key, value, picked)
+    // Picked before the property had a name: `parents` holds plain names.
+    const names = (text: string) =>
+      key === "parents"
+        ? picked.reduce((all, link) => all.replace(link, nameIn(link)), text)
+        : text
+    onAdd(key, names(value), picked.map(names))
+    setPicked([])
     setName("")
     setValue("")
   }

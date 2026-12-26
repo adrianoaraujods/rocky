@@ -1,7 +1,7 @@
 import type { Client, PropertyValue, VaultDelta } from "@rocky/client"
 import { type LinkChipState, hasUrlScheme } from "@rocky/editor"
 import { parseWikiLink } from "remark-obsidian-md/syntax"
-import { useLayoutEffect, useMemo, useRef } from "react"
+import { useCallback, useLayoutEffect, useMemo, useRef } from "react"
 
 import type { LinkPlace } from "./drawing-link.ts"
 import { wikiLinkLabel } from "./link-text.ts"
@@ -170,7 +170,13 @@ async function linkText(
     const found = await client.resolveLink(from, bare)
     if (found.status === "resolved" && found.path === path) target = bare
   }
-  if (property !== "parents") return `[[${target}${fragment}]]`
+  if (property !== "parents") {
+    const text = `[[${target}${fragment}]]`
+    const [link, more] = propertyPieces(property, text)
+    const reads = typeof link !== "string" && link?.target === target + fragment
+    if (reads && !more) return text
+    throw new Error(`“${text}” cannot be read as a wikilink`)
+  }
   // A folder can take the name of a note as a parent, not as a link.
   for (const parent of [target, `/${path}`]) {
     const found = await client.resolveParent(from, parent)
@@ -239,11 +245,8 @@ export function usePropertyLinks({
             })
         : undefined,
       watch(changed) {
-        const moved = ({ added, removed }: VaultDelta) => {
-          if (added.length > 0 || removed.length > 0) changed()
-        }
-        // Another program can also give a note another alias.
-        const stops = [client.watchVault?.(changed), writes?.subscribe(moved)]
+        // A changed note may have another alias.
+        const stops = [client.watchVault?.(changed), writes?.subscribe(changed)]
         return () => {
           for (const stop of stops) stop?.()
         }
@@ -251,6 +254,42 @@ export function usePropertyLinks({
     }),
     [client, path, writes, picks],
   )
+}
+
+/**
+ * `links`, followed only once the edit being written to the note is in it:
+ * another note may take its place on the screen. When it cannot be written the
+ * note stays, with the text that was typed. `track` takes each write.
+ */
+export function useFollowedAfter(links: PropertyLinks | undefined): {
+  links: PropertyLinks | undefined
+  track: (write: Promise<unknown>) => void
+} {
+  // Whether the last write was done, while it is under way.
+  const writing = useRef<Promise<boolean>>(undefined)
+  const track = useCallback((write: Promise<unknown>) => {
+    const settled = (done: boolean) => {
+      if (writing.current === current) writing.current = undefined
+      return done
+    }
+    const current: Promise<boolean> = write.then(
+      () => settled(true),
+      () => settled(false),
+    )
+    writing.current = current
+  }, [])
+  const followed = useMemo(
+    () =>
+      links && {
+        ...links,
+        follow(...link: Parameters<PropertyLinks["follow"]>) {
+          if (!writing.current) return links.follow(...link)
+          void writing.current.then((done) => done && links.follow(...link))
+        },
+      },
+    [links],
+  )
+  return { links: followed, track }
 }
 
 /** A property's value as one line of text. */

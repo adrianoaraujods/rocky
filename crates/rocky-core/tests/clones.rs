@@ -108,6 +108,8 @@ async_test! {
             ("Archive/data.csv", ""),
             ("A/Twin.typ", ""),
             ("B/Twin.typ", ""),
+            ("A/Rome.typ", ""),
+            ("B/Rome/Map.typ", ""),
         ]))
         .await
         .unwrap();
@@ -123,6 +125,9 @@ async_test! {
         assert_eq!(entry("Nowhere"), ParentResolution::Missing);
         let candidates = vec![path("A/Twin.typ"), path("B/Twin.typ")];
         assert_eq!(entry("Twin"), ParentResolution::Ambiguous { candidates });
+        // The tree takes neither the note nor the folder.
+        let candidates = vec![path("A/Rome.typ"), path("B/Rome")];
+        assert_eq!(entry("Rome"), ParentResolution::Ambiguous { candidates });
         assert_eq!(
             serde_json::to_value(entry("Archive")).unwrap(),
             serde_json::json!({ "status": "folder", "path": "Archive" })

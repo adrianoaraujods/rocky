@@ -174,9 +174,9 @@ pub enum ParentResolution {
     Resolved { path: VaultPath },
     /// A folder without a folder note: a parent with nothing to open.
     Folder { path: VaultPath },
-    /// No note or folder, or several folders.
+    /// No note or folder.
     Missing,
-    /// Several notes, sorted by path.
+    /// Several notes or folders, sorted by path.
     Ambiguous { candidates: Vec<VaultPath> },
 }
 
