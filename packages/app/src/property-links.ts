@@ -48,31 +48,72 @@ const ADDRESS = /https?:\/\/[^\s<>"]+/gi
 
 /**
  * The items of a list written as `text`, which commas separate. Those in a
- * wikilink do not, and neither do those in an item of `whole`.
+ * wikilink do not, and neither do those in an item of `had`, the list before
+ * the edit, or of `picked`. `Rome, Italy` can be one item of `had` or two: the
+ * reading that finds the most of `had` again, in its order, is taken.
  */
-export function listItems(text: string, whole: readonly string[]): Range[] {
+export function listItems(
+  text: string,
+  had: readonly string[],
+  picked: readonly string[] = [],
+): Range[] {
   const links = [...text.matchAll(WIKILINK)]
-  const kept = whole
+  const kept = [...had, ...picked]
     .filter((item) => item.includes(","))
     .toSorted((a, b) => b.length - a.length)
-  const items: Range[] = []
-  let from = 0
-  while (from < text.length) {
-    from += /^\s*/.exec(text.slice(from))?.[0].length ?? 0
-    const known = kept.find(
-      (item) =>
-        text.startsWith(item, from) &&
-        /^\s*(,|$)/.test(text.slice(from + item.length)),
-    )
-    let end = text.indexOf(",", from + (known?.length ?? 0))
+  const isAt = (item: string, from: number) =>
+    text.startsWith(item, from) &&
+    /^\s*(,|$)/.test(text.slice(from + item.length))
+  /** Where the item at `from` ends, `known` characters of it being its own. */
+  const endOf = (from: number, known = 0) => {
+    let end = text.indexOf(",", from + known)
     for (const { index, 0: link } of links)
       if (end > index && end < index + link.length)
         end = text.indexOf(",", index + link.length)
-    if (end === -1) end = text.length
-    const to = from + text.slice(from, end).trimEnd().length
-    if (to > from) items.push({ from, to })
-    from = end + 1
+    return end === -1 ? text.length : end
   }
+
+  /** The items from one place on, and how much of `had` is among them. */
+  type Reading = { found: number; item?: Range; rest?: Reading }
+  const readings = new Map<string, Reading>()
+  const matches = new Map<number, number[]>()
+  /** Reads on at `start`, where the items of `had` before `next` are past. */
+  const read = (start: number, next: number): Reading => {
+    const from = start + (/^\s*/.exec(text.slice(start))?.[0].length ?? 0)
+    if (from >= text.length) return { found: 0 }
+    const key = `${from} ${next}`
+    const known = readings.get(key)
+    if (known) return known
+    const upTo = (end: number, after: number, length: number): Reading => {
+      const to = from + text.slice(from, end).trimEnd().length
+      const rest = read(end + 1, after)
+      return { found: length + rest.found, item: { from, to }, rest }
+    }
+    const whole = kept.find((item) => isAt(item, from))
+    let best = upTo(endOf(from, whole?.length), next, 0)
+    // Without a comma in an item there is only one reading.
+    if (kept.length > 0) {
+      let here = matches.get(from)
+      if (!here) {
+        here = had.flatMap((item, at) => (item && isAt(item, from) ? at : []))
+        matches.set(from, here)
+      }
+      const tried = new Set<string>()
+      for (const at of here) {
+        const item = had[at] ?? ""
+        if (at < next || tried.has(item)) continue
+        tried.add(item)
+        const reading = upTo(from + item.length, at + 1, item.length)
+        if (reading.found > best.found) best = reading
+      }
+    }
+    readings.set(key, best)
+    return best
+  }
+
+  const items: Range[] = []
+  for (let at: Reading | undefined = read(0, 0); at; at = at.rest)
+    if (at.item && at.item.to > at.item.from) items.push(at.item)
   return items
 }
 
@@ -285,6 +326,14 @@ export function useFollowedAfter(links: PropertyLinks | undefined): {
         follow(...link: Parameters<PropertyLinks["follow"]>) {
           if (!writing.current) return links.follow(...link)
           void writing.current.then((done) => done && links.follow(...link))
+        },
+        openWeb(url: string, system: boolean) {
+          if (!writing.current) return links.openWeb(url, system)
+          void writing.current.then((done) => {
+            if (done && !links.openWeb(url, system))
+              window.open(url, "_blank", "noopener,noreferrer")
+          })
+          return true
         },
       },
     [links],

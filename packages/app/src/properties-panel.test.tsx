@@ -308,4 +308,19 @@ describe("the properties panel", () => {
       { key: "parents", value: ["Rome, Italy"] },
     ])
   })
+
+  it("keeps apart items that spell another item together", async () => {
+    const user = userEvent.setup()
+    const onSave = vi.fn<(properties: Property[]) => undefined>()
+    render(
+      <Note
+        initial={[{ key: "places", value: ["Rome", "Italy", "Rome, Italy"] }]}
+        onSave={onSave}
+      />,
+    )
+    await user.type(field("places"), ", new{Enter}")
+    expect(onSave).toHaveBeenCalledExactlyOnceWith([
+      { key: "places", value: ["Rome", "Italy", "Rome, Italy", "new"] },
+    ])
+  })
 })

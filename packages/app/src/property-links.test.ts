@@ -1,6 +1,12 @@
+import { renderHook, waitFor } from "@testing-library/react"
 import { describe, expect, it } from "vitest"
 
-import { listItems, propertyPieces } from "./property-links.ts"
+import {
+  listItems,
+  type PropertyLinks,
+  propertyPieces,
+  useFollowedAfter,
+} from "./property-links.ts"
 
 const items = (text: string, whole: string[] = []) =>
   listItems(text, whole).map(({ from, to }) => text.slice(from, to))
@@ -81,5 +87,68 @@ describe("the items of a list", () => {
       "Rome",
       "Italy too",
     ])
+  })
+
+  it("are those there before, when the text can be read in two ways", () => {
+    const had = ["Rome", "Italy", "Rome, Italy"]
+    expect(items("Rome, Italy, x, Rome, Italy", had)).toEqual([
+      "Rome",
+      "Italy",
+      "x",
+      "Rome, Italy",
+    ])
+    expect(items("a, b, c", ["a", "a, b"])).toEqual(["a, b", "c"])
+  })
+
+  it("are found at once in a long list", () => {
+    const had = Array.from({ length: 400 }, (_, at) =>
+      at % 2 ? "Rome" : "Rome, Italy",
+    )
+    expect(items(`${had.join(", ")}, new`, had)).toEqual([...had, "new"])
+  })
+})
+
+/** A write under way, to end as the test says. */
+function deferred() {
+  let resolve = () => {}
+  let reject = (_cause: Error) => {}
+  const promise = new Promise<void>((done, fail) => {
+    resolve = done
+    reject = fail
+  })
+  return { promise, resolve, reject }
+}
+
+describe("a link followed while an edit is written", () => {
+  it("waits for the edit, and stays when it could not be written", async () => {
+    const opened: string[] = []
+    const links: PropertyLinks = {
+      resolve: async () => "resolved",
+      follow: ({ target }) => opened.push(target),
+      openWeb: (url) => opened.push(url) > 0,
+      watch: () => () => {},
+    }
+    const { result } = renderHook(() => useFollowedAfter(links))
+    const click = () => {
+      const link = { kind: "vault", target: "Ideas", label: "Ideas" } as const
+      result.current.links?.follow(link, document.body, false)
+      expect(result.current.links?.openWeb("https://x.example", false)).toBe(
+        true,
+      )
+    }
+
+    const written = deferred()
+    result.current.track(written.promise)
+    click()
+    expect(opened).toEqual([])
+    written.resolve()
+    await waitFor(() => expect(opened).toEqual(["Ideas", "https://x.example"]))
+
+    const refused = deferred()
+    result.current.track(refused.promise)
+    click()
+    refused.reject(new Error("disk full"))
+    await new Promise((done) => setTimeout(done))
+    expect(opened).toHaveLength(2)
   })
 })

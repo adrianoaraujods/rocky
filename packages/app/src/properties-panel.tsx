@@ -200,7 +200,7 @@ function parse(
   const trimmed = text.trim()
   if (isList(key, before)) {
     const had = itemTexts(before)
-    return listItems(text, [...had, ...picked]).map(({ from, to }) => {
+    return listItems(text, had, picked).map(({ from, to }) => {
       const item = text.slice(from, to)
       const same = LISTS.has(key) ? -1 : had.indexOf(item)
       return Array.isArray(before) ? (before[same] ?? item) : item
@@ -365,7 +365,7 @@ function PropertyField({
   const pieces = useMemo(() => {
     if (!links || nested) return []
     const items = isList(name, value)
-      ? listItems(shown, [...itemTexts(value), ...picked])
+      ? listItems(shown, itemTexts(value), picked)
       : undefined
     return propertyPieces(name, shown, items)
   }, [links, nested, name, value, shown, picked])
