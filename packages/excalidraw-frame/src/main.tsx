@@ -63,6 +63,28 @@ function openLink(link: string, { nativeEvent }: LinkEvent["detail"]) {
   )
 }
 
+// A middle click on the link that Excalidraw shows over an element is left to
+// the browser, which opens nothing from here: it asks for a new tab, as a click
+// with Ctrl does. On the canvas the middle button moves the view.
+document.addEventListener("auxclick", (event) => {
+  const link =
+    event.button === 1 &&
+    event.target instanceof Element &&
+    event.target.closest("a.excalidraw-hyperlinkContainer-link")
+  if (!link) return
+  event.preventDefault()
+  const { clientX, clientY } = event
+  link.dispatchEvent(
+    new MouseEvent("click", {
+      bubbles: true,
+      cancelable: true,
+      ctrlKey: true,
+      clientX,
+      clientY,
+    }),
+  )
+})
+
 /**
  * Excalidraw's own menu, for what a drawing in Rocky has of it, and the
  * drawing's properties, which the host shows.

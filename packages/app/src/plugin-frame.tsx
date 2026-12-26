@@ -325,7 +325,7 @@ const PROPERTIES_EVENT = "properties.open"
 /** A link pressed in a frame, exactly as the page has it: nothing is checked. */
 export type FrameLink = {
   link: string
-  /** Held with Ctrl or Cmd, which ask for a new tab. */
+  /** Held with Ctrl or Cmd, or of the middle button: a new tab is asked for. */
   beside: boolean
   /** Held with Shift. */
   system: boolean

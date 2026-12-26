@@ -471,7 +471,7 @@ export function installCellLinks({
   pointed.currentClickedCell$.subscribe((clicked) => {
     const [down, up] = [press, release]
     press = undefined
-    if (!down || !up || wasEditing || down.button !== 0 || up.shiftKey) return
+    if (!down || !up || wasEditing || down.button > 1 || up.shiftKey) return
     if (
       Math.hypot(up.clientX - down.clientX, up.clientY - down.clientY) >
       CLICK_SLOP
@@ -485,10 +485,17 @@ export function installCellLinks({
     const place = placeOf(overflowLocation)
     if (!isOnText(place, clicked.position, up.offsetX, up.offsetY)) return
     follow(place, {
-      beside: up.ctrlKey || up.metaKey,
+      beside: up.ctrlKey || up.metaKey || down.button === 1,
       x: up.clientX,
       y: up.clientY,
     })
+  })
+  // Univer takes only the main button for a click on a cell.
+  window.addEventListener("auxclick", (event) => {
+    const unitId = univerAPI.getActiveWorkbook()?.getId()
+    if (event.button !== 1 || !press || unitId === undefined) return
+    event.preventDefault()
+    pointed.triggerClick(unitId, event.offsetX, event.offsetY)
   })
   let position: IPosition | undefined
   pointed.currentPosition$.subscribe((cell) => {
