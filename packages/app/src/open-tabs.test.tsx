@@ -2918,6 +2918,38 @@ describe("a property edited in the panel", () => {
   )
 
   it.each(["Plan.typ", "Plan.md"])(
+    "in %s that was refused does not come back once deleted in the text",
+    async (path) => {
+      const { vault, user, answer } = await startEditing(path)
+      await answer(new Error("not a value"))
+      await screen.findByText(/could not be saved: not a value\. Try/)
+      vault.before.writeProperties = undefined
+      await user.click(main().getByRole("button", { name: "Source" }))
+      const view = await editorWith("text")
+      act(() =>
+        view.dispatch({
+          changes: { from: 4, to: 18, insert: "" },
+          userEvent: "delete",
+        }),
+      )
+      await waitFor(() =>
+        expect(main().queryByRole("textbox", { name: "status" })).toBeNull(),
+      )
+      await user.type(
+        main().getByRole("textbox", { name: "New property name" }),
+        "owner",
+      )
+      await user.type(
+        main().getByRole("textbox", { name: "New property value" }),
+        "me{Enter}",
+      )
+      await waitFor(() =>
+        expect(vault.files[path]).toBe("---\nowner: me\n---\ntext"),
+      )
+    },
+  )
+
+  it.each(["Plan.typ", "Plan.md"])(
     "in %s that was refused is saved with the next one",
     async (path) => {
       const { vault, user, answer } = await startEditing(path)
@@ -3064,6 +3096,28 @@ describe("a property typed and not entered yet", () => {
           hidden: true,
         }).value,
       ).toBe("draft2")
+    },
+  )
+
+  it.each(["Plan.typ", "Plan.md"])(
+    "in %s is saved with what is typed as its tab waits to close",
+    async (path) => {
+      const { vault, user } = await startTyping(path)
+      let answer: (() => void) | undefined
+      vault.before.writeProperties = () =>
+        new Promise<void>((resolve) => {
+          answer = resolve
+        })
+      act(() =>
+        main()
+          .getByRole("button", { name: /^Close Plan/, hidden: true })
+          .click(),
+      )
+      await user.type(await statusField(), "3")
+      vault.before.writeProperties = undefined
+      await act(async () => answer?.())
+      await waitFor(() => expect(main().queryByRole("tab")).toBeNull())
+      expect(vault.files[path]).toBe(EDITED.replace("2", "23"))
     },
   )
 

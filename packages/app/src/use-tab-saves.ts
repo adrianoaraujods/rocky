@@ -153,7 +153,9 @@ export function useTabSaves({
   async function flushFor(path: string) {
     while (moving.current) await moving.current.done
     const { editors, frames } = affectedBy(path)
+    for (const [, frame] of frames) frame.enterField?.()
     for (const editor of editors) {
+      editor.enterField()
       await editor.flush()
       // Only its panel has that edit, and the tab gets a new one.
       const refused = editor.outsideText() && editor.saveError()
@@ -198,13 +200,12 @@ export function useTabSaves({
   async function flushLeaving(editor: OpenEditor) {
     const limit = new AbortController()
     const saved = async () => {
-      do await editor.flush()
-      while (
-        !limit.signal.aborted &&
-        !moving.current &&
-        editor.unsaved() &&
-        editor.saveError() === undefined
-      )
+      for (;;) {
+        await editor.flush()
+        if (limit.signal.aborted || moving.current) return
+        editor.enterField()
+        if (!editor.unsaved() || editor.saveError() !== undefined) return
+      }
     }
     await inTime(saved(), undefined)
     limit.abort()

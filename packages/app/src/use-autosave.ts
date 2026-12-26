@@ -270,7 +270,12 @@ export function useAutosave({
   const fieldTyped = useCallback((enter: (() => void) | undefined) => {
     field.current = enter
   }, [])
-  const enterField = useCallback(() => field.current?.(), [])
+  const enterField = useCallback(() => {
+    const enter = field.current
+    // Once: the field tells of it again if more is typed.
+    field.current = undefined
+    enter?.()
+  }, [])
 
   const dropRefused = useCallback(() => {
     refuse(undefined)

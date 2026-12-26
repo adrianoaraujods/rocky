@@ -1987,6 +1987,7 @@ export function App({
       // What was edited meanwhile, in a tab that was done sooner. A page that
       // goes on saying it has edits, though it saved each time, is not heard.
       for (let more = 0; more < 3; more++) {
+        enterFields()
         if (stuck.length > 0 || !anyUnsaved()) break
         stuck = await saveAll()
       }

@@ -424,13 +424,6 @@ function PropertyField({
     setSent(text)
     onCommit(next)
   }
-  // Its tab can go while the field has the focus.
-  const entered = draft === undefined || draft === sent
-  useLayoutEffect(() => {
-    if (entered) return
-    onTyped?.(() => commit(false))
-    return () => onTyped?.(undefined)
-  })
   const { picking, typed } = usePickedLinks(
     links,
     name,
@@ -444,6 +437,16 @@ function PropertyField({
       })
     },
   )
+
+  // Its tab can go while the field has the focus.
+  const entered = draft === undefined || draft === sent
+  useLayoutEffect(() => {
+    if (entered) return
+    onTyped?.(() => {
+      if (!picking.current) commit(false)
+    })
+    return () => onTyped?.(undefined)
+  })
 
   return (
     <dd className="min-w-0 @xs:col-span-3">

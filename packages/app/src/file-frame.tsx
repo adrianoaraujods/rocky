@@ -247,7 +247,12 @@ function usePropertyEdits(
         },
         unsaved,
       } satisfies DrawingProperties,
-      enterField: () => field.current?.(),
+      enterField() {
+        const enter = field.current
+        // Once: the field tells of it again if more is typed.
+        field.current = undefined
+        enter?.()
+      },
       unsaved,
       /** Done once what was edited is in the file; tries again what failed. */
       async flush() {
