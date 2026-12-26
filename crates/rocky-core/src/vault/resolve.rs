@@ -309,10 +309,13 @@ impl<S> Vault<S> {
 
     /// The syntax a new link written in the note at `from` takes: Typst's
     /// `#link` in a Typst note, and in a Markdown note the workspace's choice
-    /// of wikilink or Markdown link (ADR-0031).
+    /// of wikilink or Markdown link (ADR-0031). An element of a drawing gets a
+    /// wikilink (ADR-0038).
     pub fn link_syntax(&self, from: &VaultPath) -> LinkSyntax {
-        if !self.is_markdown(from) {
-            return LinkSyntax::Typst;
+        match self.header_format(from) {
+            HeaderFormat::Typst => return LinkSyntax::Typst,
+            HeaderFormat::Drawing => return LinkSyntax::ElementWikilink,
+            HeaderFormat::Markdown => {}
         }
         match self.settings.markdown_links {
             MarkdownLinks::Wikilink => LinkSyntax::Wikilink,
@@ -337,11 +340,14 @@ impl<S> Vault<S> {
             LinkTargetStyle::Relative => relative_target(from, path),
         };
         match syntax {
-            LinkSyntax::Wikilink | LinkSyntax::Property(_) => self.without_md(from, path, target),
+            LinkSyntax::Wikilink | LinkSyntax::ElementWikilink | LinkSyntax::Property(_) => {
+                self.without_md(from, path, target)
+            }
             LinkSyntax::Typst
             | LinkSyntax::TypstPath
             | LinkSyntax::Markdown
             | LinkSyntax::Html
+            | LinkSyntax::ElementPath
             | LinkSyntax::Parent(_) => target,
         }
     }
@@ -390,8 +396,10 @@ impl<S> Vault<S> {
     ) -> Option<String> {
         let keeps_extension = match syntax {
             LinkSyntax::Typst | LinkSyntax::TypstPath | LinkSyntax::Parent(_) => false,
-            LinkSyntax::Markdown | LinkSyntax::Html => true,
-            LinkSyntax::Wikilink | LinkSyntax::Property(_) => !self.is_markdown(path),
+            LinkSyntax::Markdown | LinkSyntax::Html | LinkSyntax::ElementPath => true,
+            LinkSyntax::Wikilink | LinkSyntax::ElementWikilink | LinkSyntax::Property(_) => {
+                !self.is_markdown(path)
+            }
         };
         let segments: Vec<&str> = path.segments().collect();
         let suffix = segments[start..].join("/");

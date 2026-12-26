@@ -1,4 +1,4 @@
-import type { RefObject } from "react"
+import { type RefObject, useCallback } from "react"
 
 import type { OpenFrame } from "./file-frame.tsx"
 import {
@@ -10,7 +10,7 @@ import {
   type Tab,
   tabTitle,
 } from "./layout.ts"
-import { mapRenamedPath } from "./paths.ts"
+import { isDrawingPath, mapRenamedPath } from "./paths.ts"
 import type { FrameSaves } from "./plugin-frame.tsx"
 import type { RegisteredTool } from "./registry.ts"
 import {
@@ -102,8 +102,9 @@ export function useTabSaves({
 
   /**
    * The editors and pages that renaming, moving or deleting `path` ("" for the
-   * whole vault) may change something for: those with a file there, and every open note, since the links
-   * in it may be updated. No other file of the vault is touched.
+   * whole vault) may change something for: those with a file there, and every
+   * open note, since the links in it may be updated. `drawings` are the notes
+   * among them that a page shows, and that are elsewhere. No other file of the vault is touched.
    */
   function affectedBy(path: string) {
     const there = (at: string) =>
@@ -118,7 +119,10 @@ export function useTabSaves({
     const frames = [...openFrames.current].filter(([, frame]) =>
       there(frame.path()),
     )
-    return { editors, frames }
+    const drawings = [...openFrames.current].filter(
+      ([, frame]) => isDrawingPath(frame.path()) && !there(frame.path()),
+    )
+    return { editors, frames, drawings }
   }
 
   /** The editors on screen in the tabs `tabIds`. */
@@ -152,6 +156,23 @@ export function useTabSaves({
       ...frames.map(([tabId]) => tabId),
       ...tools,
     ])
+    if (stuck.length > 0)
+      throw new Error(stuck.map((tab) => keptText(tab)).join("\n"))
+  }
+
+  /**
+   * Has the open drawings among `paths`, or all of them, saved before their
+   * links are updated: a page then reads its file anew. Fails when one cannot
+   * save, or not yet.
+   */
+  async function flushDrawings(paths?: readonly string[]) {
+    const stuck = await flushFrames(
+      [...openFrames.current].flatMap(([tabId, frame]) =>
+        isDrawingPath(frame.path()) && (paths?.includes(frame.path()) ?? true)
+          ? [tabId]
+          : [],
+      ),
+    )
     if (stuck.length > 0)
       throw new Error(stuck.map((tab) => keptText(tab)).join("\n"))
   }
@@ -280,6 +301,29 @@ export function useTabSaves({
       })),
     ]
   }
+
+  /** The `register` of a page with a file of the vault. */
+  const registerFrame = useCallback(
+    (tabId: string, frame: OpenFrame | undefined) => {
+      if (frame) {
+        openFrames.current.set(tabId, frame)
+        frameSaves.current.set(tabId, frame)
+      } else {
+        openFrames.current.delete(tabId)
+        frameSaves.current.delete(tabId)
+      }
+    },
+    [openFrames, frameSaves],
+  )
+
+  /** That of a page with a file outside it, which has only saves to give. */
+  const registerSelectedFrame = useCallback(
+    (tabId: string, frame: OpenFrame | undefined) => {
+      if (frame) frameSaves.current.set(tabId, frame)
+      else frameSaves.current.delete(tabId)
+    },
+    [frameSaves],
+  )
 
   /** The `registerSaves` of the frame in tab `tabId`. */
   function registerFrameSaves(tabId: string) {
@@ -439,12 +483,15 @@ export function useTabSaves({
     affectedBy,
     anyUnsaved,
     editorsOf,
+    flushDrawings,
     flushFor,
     flushLeaving,
     keep,
     layoutDispatch,
     openEditors,
+    registerFrame,
     registerFrameSaves,
+    registerSelectedFrame,
     saveAll,
     saveSlot,
     settleSaves,

@@ -118,8 +118,13 @@ export function useVaultMoves({
     movingRef.current = move
     // What shows the files looks at them again once the tabs have followed.
     writes.hold()
-    const { editors, frames } = affectedBy(path)
-    const tabs = [...editors, ...frames.map(([, frame]) => frame)]
+    const { editors, frames, drawings } = affectedBy(path)
+    const pages = [...frames, ...drawings].map(([, frame]) => frame)
+    const tabs = [...editors, ...pages]
+    // A page cannot merge a new link into what is drawn meanwhile. When all is
+    // read again no link changes, and one draws on.
+    const blocked = path === "" ? [] : drawings.map(([, frame]) => frame)
+    for (const page of blocked) page.block(true)
     try {
       await Promise.all(tabs.map((tab) => tab.hold()))
       return await run()
@@ -128,6 +133,7 @@ export function useVaultMoves({
         await followMove(move, tabs)
       } finally {
         for (const tab of tabs) tab.release()
+        for (const page of blocked) page.block(false)
         movingRef.current = undefined
         writes.release()
         finish?.()
@@ -191,6 +197,15 @@ export function useVaultMoves({
     moveOpenings(openings.current, now, texts)
     // What opens a tab anew reads its file: the edits go there before that.
     for (const tab of held) tab.release()
+    // A page cannot take a link in place: a drawing is opened anew with it.
+    const reopened = [...tabs].map(async (tab) => {
+      if (!("readAgain" in tab) || !rewritten.has(tab.path())) return
+      try {
+        await tab.readAgain()
+      } catch (cause) {
+        setNotice(`${tab.path()} could not be read again: ${String(cause)}`)
+      }
+    })
     // At once: nothing may be typed or closed between the old tabs and the new.
     flushSync(() => {
       for (const { from, to } of renames) followRename(from, to)
@@ -211,6 +226,7 @@ export function useVaultMoves({
         )
     })
     if (rewritten.size > 0) setContentRevision((revision) => revision + 1)
+    await Promise.all(reopened)
   }
 
   /**

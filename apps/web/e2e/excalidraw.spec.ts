@@ -134,9 +134,7 @@ test("a drawing file opens in Excalidraw in a frame and the drawing is saved to 
   })
   await openBrowserVault(page)
 
-  await sidebar(page)
-    .getByRole("button", { name: "Plan.excalidraw", exact: true })
-    .click()
+  await sidebar(page).getByRole("button", { name: "Plan", exact: true }).click()
   const frame = page.locator('iframe[title="Drawing (Excalidraw)"]')
   await expect(frame).toBeVisible()
   await expect(frame).toHaveAttribute("sandbox", "allow-scripts")
@@ -176,9 +174,7 @@ test("a drawing only scrolled, zoomed or selected in has nothing to save", async
     }),
   })
   await openBrowserVault(page)
-  await sidebar(page)
-    .getByRole("button", { name: "Plan.excalidraw", exact: true })
-    .click()
+  await sidebar(page).getByRole("button", { name: "Plan", exact: true }).click()
   const canvas = frameOf(page).locator("canvas.interactive")
   await expect(canvas).toBeVisible()
   const box = await canvas.boundingBox()
@@ -217,9 +213,7 @@ test("a drawing closed right after an edit keeps the edit", async ({
     "Plan.excalidraw": EMPTY,
   })
   await openBrowserVault(page)
-  await sidebar(page)
-    .getByRole("button", { name: "Plan.excalidraw", exact: true })
-    .click()
+  await sidebar(page).getByRole("button", { name: "Plan", exact: true }).click()
 
   await drawRectangle(page)
   // Well inside the frame's save delay: the host has the frame save first.
@@ -234,9 +228,7 @@ test("a drawing closed right after an edit keeps the edit", async ({
     ).elements?.map((element: { type: string }) => element.type)
   expect(await elements()).toEqual(["rectangle"])
 
-  await sidebar(page)
-    .getByRole("button", { name: "Plan.excalidraw", exact: true })
-    .click()
+  await sidebar(page).getByRole("button", { name: "Plan", exact: true }).click()
   await expect(frameOf(page).locator("canvas.interactive")).toBeVisible()
   expect(await elements()).toEqual(["rectangle"])
   expect(violations).toEqual([])
@@ -251,9 +243,7 @@ test("a drawing that cannot be saved says so until its edits are undone, or save
     "Plan.excalidraw": EMPTY,
   })
   await openBrowserVault(page)
-  await sidebar(page)
-    .getByRole("button", { name: "Plan.excalidraw", exact: true })
-    .click()
+  await sidebar(page).getByRole("button", { name: "Plan", exact: true }).click()
   await expect(frameOf(page).locator("canvas.interactive")).toBeVisible()
   await frameOf(page)
     .locator("body")
@@ -261,9 +251,21 @@ test("a drawing that cannot be saved says so until its edits are undone, or save
       const { vault } = (
         window as unknown as { rocky: { vault: Record<string, unknown> } }
       ).rocky
-      const { write } = vault
-      vault.write = () => Promise.reject(new Error("disk full"))
-      Object.assign(window, { letWrite: () => (vault.write = write) })
+      const write = vault.write as (...args: unknown[]) => Promise<void>
+      // The page tries again by itself as the notice resizes it: the disk has
+      // room only once the app asks for a save.
+      let room = false
+      vault.write = async (...args: unknown[]) => {
+        // Every listener has heard of the request by then.
+        await new Promise((resolve) => setTimeout(resolve))
+        if (!room) throw new Error("disk full")
+        return write(...args)
+      }
+      const letWrite = () =>
+        window.addEventListener("message", ({ data }) => {
+          if (data?.event === "drawing.flush") room = true
+        })
+      Object.assign(window, { letWrite })
     })
 
   await drawRectangle(page)
@@ -299,9 +301,7 @@ test("an existing drawing is shown, and the New drawing command makes another in
   })
   await openBrowserVault(page)
   await expandTree(page)
-  await sidebar(page)
-    .getByRole("button", { name: "Plan.excalidraw", exact: true })
-    .click()
+  await sidebar(page).getByRole("button", { name: "Plan", exact: true }).click()
   await expect(frameOf(page).locator("canvas.interactive")).toBeVisible()
 
   await page.keyboard.press("Control+p")
@@ -319,7 +319,7 @@ test("an existing drawing is shown, and the New drawing command makes another in
     .toContain('"type": "excalidraw"')
   await expect(
     sidebar(page).getByRole("button", {
-      name: "Untitled.excalidraw",
+      name: "Untitled",
       exact: true,
     }),
   ).toBeVisible()
@@ -438,7 +438,13 @@ test("a drawing in a note shows a picture of the vault again as it changes", asy
     })
   await expect.poll(pixels).toEqual({ red: true, blue: false })
 
+  // The drawing is opened anew, in another frame: looking into the old one as
+  // it goes would fail.
+  const old = await page
+    .locator('iframe[title="Drawing (Excalidraw)"]')
+    .elementHandle()
   await seedBrowserVault(page, { "picture.svg": picture("#0000ff") })
+  await old?.waitForElementState("hidden")
   await expect.poll(pixels).toEqual({ red: false, blue: true })
 })
 
@@ -509,7 +515,7 @@ async function openLinks(page: Page, name: string, text: string) {
     canvas,
     open: async () => {
       await sidebar(page)
-        .getByRole("button", { name: name.replace(".md", ""), exact: true })
+        .getByRole("button", { name: name.replace(/\.\w+$/, ""), exact: true })
         .click()
       await expect(canvas).toBeVisible()
       // The drawing is fitted to the page once it is there.

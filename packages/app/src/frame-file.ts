@@ -1,11 +1,23 @@
-import type { Client } from "@rocky/client"
+import type {
+  Client,
+  NoteProperties,
+  Property,
+  PropertyValue,
+} from "@rocky/client"
 
+import { sameDrawing, withPropertiesOf } from "./drawing-text.ts"
 import { unanswered } from "./missed-changes.ts"
 
 type Files = Pick<
   Client,
   "readFile" | "writeFile" | "writeFileBytes" | "readPluginFile"
 >
+
+/** What reads and writes the properties in a drawing's text. */
+export type PropertiesHost = Pick<Client, "readProperties" | "writeProperties">
+
+/** The new value of each property changed; one without a value is removed. */
+export type PropertyChanges = ReadonlyMap<string, PropertyValue | undefined>
 
 /** What the app asks of the file a plugin's page shows. */
 export type OpenFrameFile = {
@@ -43,12 +55,33 @@ export type FrameFile = OpenFrameFile & {
   changedOutside(
     client: Pick<Client, "readFile">,
   ): Promise<FramePage | undefined>
+  /** The properties of the drawing, as its file has them. */
+  properties(
+    client: Pick<Client, "readFile"> & PropertiesHost,
+  ): Promise<NoteProperties>
+  /**
+   * Makes the changes to the properties in the file. The page keeps what it
+   * holds, and its next save keeps them.
+   */
+  changeProperties(
+    client: Pick<Client, "readFile" | "writeFile"> & PropertiesHost,
+    changes: PropertyChanges,
+  ): Promise<void>
 }
 
 const nothing = () => {}
 
-/** The file a plugin's page has open at `opened`, wherever it goes. */
-export function frameFile(opened: string): FrameFile {
+const CHANGED = "The file was changed outside this tab"
+
+const encode = (text: string) => new TextEncoder().encode(text)
+const decode = (bytes: Uint8Array | undefined) =>
+  new TextDecoder().decode(bytes)
+
+/**
+ * The file a plugin's page has open at `opened`, wherever it goes. Rocky writes
+ * the properties of a `drawing` and the page the rest, neither over the other's.
+ */
+export function frameFile(opened: string, drawing = false): FrameFile {
   let at = opened
   // The bytes the page last read or saved.
   let known: Uint8Array | undefined
@@ -62,6 +95,18 @@ export function frameFile(opened: string): FrameFile {
     const result = queue.then(run)
     queue = result.catch(() => {})
     return result
+  }
+
+  /** `text`, which the page saves, as the file is to hold it. */
+  async function toSave(client: Files, text: string): Promise<string> {
+    if (!drawing) return text
+    const bytes = (await client.readFile(at)) ?? known
+    if (!bytes) return text
+    const there = decode(bytes)
+    const seen = known ? [known, ...tried] : []
+    if (known && !seen.some((one) => sameDrawing(decode(one), there)))
+      throw new Error(CHANGED)
+    return withPropertiesOf(there, text)
   }
 
   return {
@@ -80,19 +125,21 @@ export function frameFile(opened: string): FrameFile {
       at = path
     },
     forPage({ count, path: named }, client, onWrite) {
-      const save = (bytes: Uint8Array, write: () => Promise<void>) =>
+      const save = async (bytes: Uint8Array, write: () => Promise<void>) => {
+        try {
+          await write()
+        } catch (cause) {
+          if (unanswered(cause)) tried.push(bytes)
+          throw cause
+        }
+        known = bytes
+        tried = []
+        onWrite?.(at)
+      }
+      const nextSave = (run: () => Promise<void>) =>
         next(async () => {
-          if (count !== current)
-            throw new Error("The file was changed outside this tab")
-          try {
-            await write()
-          } catch (cause) {
-            if (unanswered(cause)) tried.push(bytes)
-            throw cause
-          }
-          known = bytes
-          tried = []
-          onWrite?.(at)
+          if (count !== current) throw new Error(CHANGED)
+          await run()
         })
       return {
         readPluginFile: client.readPluginFile,
@@ -106,15 +153,18 @@ export function frameFile(opened: string): FrameFile {
             : client.readFile(path),
         async writeFile(path, text) {
           if (path === named)
-            return save(new TextEncoder().encode(text), () =>
-              client.writeFile(at, text),
-            )
+            return nextSave(async () => {
+              const whole = await toSave(client, text)
+              await save(encode(whole), () => client.writeFile(at, whole))
+            })
           await client.writeFile(path, text)
           onWrite?.(path)
         },
         async writeFileBytes(path, bytes) {
           if (path === named)
-            return save(bytes, () => client.writeFileBytes(at, bytes))
+            return nextSave(() =>
+              save(bytes, () => client.writeFileBytes(at, bytes)),
+            )
           await client.writeFileBytes(path, bytes)
           onWrite?.(path)
         },
@@ -125,14 +175,59 @@ export function frameFile(opened: string): FrameFile {
         if (!known) return undefined
         const bytes = await client.readFile(at)
         if (!bytes || sameText(bytes, known)) return undefined
+        const same = drawing
+          ? (one: Uint8Array) => sameDrawing(decode(one), decode(bytes))
+          : (one: Uint8Array) => sameText(one, bytes)
+        const own = [known, ...tried].some(same)
         known = bytes
-        const own = tried.some((one) => sameText(one, bytes))
         tried = []
         if (own) return undefined
         current += 1
         return { count: current, path: at }
       }),
+    properties: (client) =>
+      next(async () =>
+        client.readProperties(
+          decode((await client.readFile(at)) ?? undefined),
+          "drawing",
+        ),
+      ),
+    changeProperties: (client, changes) =>
+      next(async () => {
+        const bytes = await client.readFile(at)
+        if (!bytes) throw new Error("The file is no longer there")
+        const text = decode(bytes)
+        const { properties } = await client.readProperties(text, "drawing")
+        const written = await client.writeProperties(
+          text,
+          withChanges(properties, changes),
+          "drawing",
+        )
+        if (written === text) return
+        try {
+          await client.writeFile(at, written)
+        } catch (cause) {
+          if (unanswered(cause)) tried.push(encode(written))
+          throw cause
+        }
+        // A drawing that changed as well is still for the page to be told of.
+        if (known && sameDrawing(decode(known), text)) known = encode(written)
+      }),
   }
+}
+
+/** `properties` with `changes` made: in place, or after the others. */
+export function withChanges(
+  properties: readonly Property[],
+  changes: PropertyChanges,
+): Property[] {
+  const all = new Map<string, PropertyValue | undefined>(
+    properties.map(({ key, value }) => [key, value]),
+  )
+  for (const [key, value] of changes) all.set(key, value)
+  return [...all].flatMap(([key, value]) =>
+    value === undefined ? [] : [{ key, value }],
+  )
 }
 
 const MARK = [0xef, 0xbb, 0xbf]

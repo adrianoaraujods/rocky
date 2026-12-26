@@ -27,6 +27,7 @@
 
 mod dependencies;
 mod document;
+mod drawing;
 mod error;
 #[cfg(not(target_arch = "wasm32"))]
 mod folder;

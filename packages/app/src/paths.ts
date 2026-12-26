@@ -39,3 +39,8 @@ export function mapRenamedPath(
 export function isMarkdownPath(path: string): boolean {
   return path.endsWith(".md")
 }
+
+/** Whether `path` is a drawing's file (ADR-0038). */
+export function isDrawingPath(path: string): boolean {
+  return path.endsWith(".excalidraw")
+}

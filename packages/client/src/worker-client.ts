@@ -71,9 +71,10 @@ export function createWorkerClient(port: Port): Client {
     readPluginFile: (id, path) => call("readPluginFile", id, path),
     readLayout: () => call("readLayout"),
     writeLayout: (layout) => call("writeLayout", layout),
-    readProperties: (text, markdown) => call("readProperties", text, markdown),
-    writeProperties: (text, properties, markdown) =>
-      call("writeProperties", text, properties, markdown),
+    readProperties: (text, documentType) =>
+      call("readProperties", text, documentType),
+    writeProperties: (text, properties, documentType) =>
+      call("writeProperties", text, properties, documentType),
     trash: (path) => call("trash", path),
     removeClone: (path, parent) => call("removeClone", path, parent),
     trashed: () => call("trashed"),

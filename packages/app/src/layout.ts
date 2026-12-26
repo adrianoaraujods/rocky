@@ -336,7 +336,8 @@ export function notePathOf(tab: Tab): string | undefined {
   if (
     tab.content.type === "plugin-file" &&
     !tab.content.file.outside &&
-    tab.content.documentType === "markdown" &&
+    (tab.content.documentType === "markdown" ||
+      tab.content.documentType === "drawing") &&
     tab.content.source !== true
   ) {
     return tab.content.file.path

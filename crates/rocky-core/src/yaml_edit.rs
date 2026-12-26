@@ -51,7 +51,7 @@ pub(crate) fn edit(yaml: &str, old: &Properties, new: &Properties, eol: &str) ->
 /// Whether two values are one to the panel, which holds numbers as
 /// JavaScript does: `4.0` is 4, large numbers are rounded, and a
 /// mapping's number-like keys come first.
-fn same(a: &Value, b: &Value) -> bool {
+pub(crate) fn same(a: &Value, b: &Value) -> bool {
     #[allow(clippy::cast_precision_loss)]
     fn number(value: &Value) -> Option<f64> {
         match value {

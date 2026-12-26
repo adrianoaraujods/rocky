@@ -24,6 +24,7 @@ import {
   isBlank,
   type NewFileType,
   newFileTypes,
+  newNoteName,
   nextFreeName,
   textOf,
 } from "./new-files.ts"
@@ -123,6 +124,7 @@ export function useVaultSidebar({
   onOpenPluginFile,
   onBeforeRename,
   onBeforeMove,
+  onBeforeRewrite,
   whileMoving = (_, run) => run(),
   onMoved,
   onRewritten,
@@ -421,6 +423,8 @@ export function useVaultSidebar({
     if (!action) return
     const done: { landed?: string } = {}
     try {
+      if (updateLinks)
+        await onBeforeRewrite?.(action.rewrites.map(({ note }) => note))
       await whileMoving(action.from, async () => {
         const rewrites = updateLinks ? await action.plan() : []
         done.landed = await action.run()
@@ -697,9 +701,10 @@ export function useVaultSidebar({
     let made: { from?: string; to: string } | undefined
     switch (asked.action) {
       case "note": {
-        const path = await client.createNote(asked.folder, name, asked.type?.id)
+        const note = newNoteName(asked.type, name)
+        const path = await client.createNote(asked.folder, note, asked.type?.id)
         onNoteCreated?.(path)
-        if (!openInPlugin(path)) onOpenNote({ path, name, text: "" })
+        if (!openInPlugin(path)) onOpenNote({ path, name: note, text: "" })
         made = { to: path }
         break
       }
@@ -721,7 +726,9 @@ export function useVaultSidebar({
         break
       case "child": {
         // The parent may move (`X.typ` to `X/X.typ`): save its edits first.
+        // The links to it follow, in notes only known once it has moved.
         await onBeforeRename?.(asked.parent)
+        await onBeforeRewrite?.()
         const path = await whileMoving(asked.parent, async () => {
           const child = await client.createChildNote(asked.parent, name)
           const { parent, rewrites } = child
@@ -754,13 +761,14 @@ export function useVaultSidebar({
           const to = await client.rename(from, name)
           if (to === from) return to
           moved(from, to)
-          // The tabs know that a Typst folder note takes its folder's name; a
-          // Markdown one is that only when the folder has no other.
+          // The tabs know that a Typst folder note takes its folder's name;
+          // another is that only when the folder has no such note.
           const note = asked.node.folderNote
-          if (note?.endsWith(".md"))
+          const extension = note && /\.(md|excalidraw)$/.exec(note)?.[0]
+          if (extension)
             moved(
               `${to}/${note.slice(note.lastIndexOf("/") + 1)}`,
-              `${to}/${to.slice(to.lastIndexOf("/") + 1)}.md`,
+              `${to}/${to.slice(to.lastIndexOf("/") + 1)}${extension}`,
             )
           return to
         }
@@ -827,7 +835,7 @@ export function useVaultSidebar({
 }
 
 export function noteName(fileName: string): string {
-  return fileName.replace(/\.(typ|md)$/, "")
+  return fileName.replace(/\.(typ|md|excalidraw)$/, "")
 }
 
 /** An entry by its path: a note by its note name, anything else by its

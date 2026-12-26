@@ -198,4 +198,34 @@ describe("the properties panel", () => {
     expect(field("a").readOnly).toBe(true)
     expect(within(panel).queryByRole("button")).toBeNull()
   })
+
+  it("keeps a title of digits as text", async () => {
+    const user = userEvent.setup()
+    const onSave = vi.fn<(properties: Property[]) => undefined>()
+    render(<Note initial={[]} onSave={onSave} />)
+    await user.type(field("New property name"), "title")
+    await user.type(field("New property value"), "2024{Enter}")
+    expect(onSave).toHaveBeenLastCalledWith([{ key: "title", value: "2024" }])
+  })
+
+  it("without a source view, takes a property of the wrong kind", async () => {
+    const user = userEvent.setup()
+    const onChange = vi.fn<(properties: Property[], key: string) => void>()
+    render(
+      <PropertiesPanel
+        read={{
+          ...noteWith([{ key: "title", value: 2024 }]),
+          error: { message: "`title` must be text", from: 0, to: 1 },
+        }}
+        readOnly={false}
+        source={false}
+        onChange={onChange}
+      />,
+    )
+    await user.type(field("title"), "b{Enter}")
+    expect(onChange).toHaveBeenCalledWith(
+      [{ key: "title", value: "2024b" }],
+      "title",
+    )
+  })
 })

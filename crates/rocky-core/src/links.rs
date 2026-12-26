@@ -22,7 +22,9 @@ use crate::source::walk;
 /// a Typst note's `#import`, `#include`, `image("…")` or the like (ADR-0024) is
 /// no link either, but follows a rename or move as they do. `Html` is the
 /// `href` or `src` of a tag in a Markdown note (ADR-0035), always a path from
-/// the note.
+/// the note. The link of an element of a drawing (ADR-0038) is a wikilink
+/// (`ElementWikilink`) or a path, as in a Markdown link (`ElementPath`), in a
+/// JSON string.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LinkSyntax {
     Typst,
@@ -32,6 +34,8 @@ pub enum LinkSyntax {
     Property(YamlQuote),
     Parent(YamlQuote),
     TypstPath,
+    ElementWikilink,
+    ElementPath,
 }
 
 /// A link into the vault in a note's source.

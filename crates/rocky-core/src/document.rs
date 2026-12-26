@@ -3,6 +3,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use crate::VaultPath;
+use crate::drawing::EMPTY_DRAWING;
 
 /// The identity of a document type, independent of how a file is shown
 /// (ADR-0027). The MVP has only [`DocumentType::typst`]; other values make the
@@ -21,6 +22,21 @@ impl DocumentType {
     /// (ADR-0031): `.md` files, when the plugin is on.
     pub fn markdown() -> Self {
         Self("markdown".to_owned())
+    }
+
+    /// The drawing note document type, from the built-in Excalidraw plugin
+    /// (ADR-0038): `.excalidraw` files, when the plugin is on.
+    pub fn drawing() -> Self {
+        Self("drawing".to_owned())
+    }
+
+    /// What a new note of this type holds.
+    pub(crate) fn new_note(&self) -> &'static str {
+        if *self == Self::drawing() {
+            EMPTY_DRAWING
+        } else {
+            ""
+        }
     }
 
     /// A document type with `id`, for a custom lookup.

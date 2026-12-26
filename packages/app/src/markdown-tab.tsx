@@ -249,7 +249,7 @@ export function MarkdownTab({
   const refresh = useCallback(
     (text: string) => {
       const request = ++latestRead.current
-      client.readProperties(text, true).then(
+      client.readProperties(text, "markdown").then(
         (result) => {
           if (request !== latestRead.current) return
           const inPanel = panelShows(result)
@@ -284,7 +284,7 @@ export function MarkdownTab({
           title: typeof title?.value === "string" ? title.value : null,
         }
       })
-      client.writeProperties(before, properties, true).then(
+      client.writeProperties(before, properties, "markdown").then(
         (after) => {
           if (request !== latestWrite.current) return
           setWriteError(undefined)

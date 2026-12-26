@@ -1,11 +1,24 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 
-import { type FramePage, frameFile, type OpenFrameFile } from "./frame-file.ts"
 import {
+  type DrawingProperties,
+  DrawingPropertiesPanel,
+} from "./drawing-properties.tsx"
+import {
+  type FramePage,
+  frameFile,
+  type OpenFrameFile,
+  type PropertiesHost,
+  type PropertyChanges,
+  withChanges,
+} from "./frame-file.ts"
+import {
+  FrameSaveError,
   type FrameSaves,
   PluginFrame,
   type PluginFrameProps,
 } from "./plugin-frame.tsx"
+import { messageOf } from "./tab-state.tsx"
 
 /** A plugin's page with a file open, as the app reaches it. */
 export type OpenFrame = OpenFrameFile &
@@ -15,7 +28,16 @@ export type OpenFrame = OpenFrameFile &
      * file cannot be read.
      */
     readAgain(): Promise<void>
+    /** Whether the page takes no edits, for the time its file is changed. */
+    block(blocked: boolean): void
   }
+
+/** An edit of the properties that is not in the file. */
+type PropertyEdit = {
+  changes: PropertyChanges
+  /** Whether it was tried, and could not be saved. */
+  failed: boolean
+}
 
 /**
  * A vault file in a `sandboxed-ui` plugin's page. The page stays as it is when
@@ -29,16 +51,19 @@ export function FileFrame({
   client,
   onVaultWrite,
   register,
+  propertiesHost,
   ...frame
-}: Omit<PluginFrameProps, "context" | "registerSaves"> & {
+}: Omit<PluginFrameProps, "context" | "registerSaves" | "onOpenProperties"> & {
   tabId: string
   path: string
   /** Changes when the file may have changed, by the page's own saves too. */
   revision?: number
   /** Hands over the page while it is there, by its tab. */
   register: (tabId: string, frame: OpenFrame | undefined) => void
+  /** For a drawing, whose properties its page's menu shows. */
+  propertiesHost?: PropertiesHost
 }) {
-  const [file] = useState(() => frameFile(path))
+  const [file] = useState(() => frameFile(path, propertiesHost !== undefined))
   const [page, setPage] = useState<FramePage>({ count: 0, path })
   const saves = useRef<FrameSaves>(undefined)
 
@@ -47,6 +72,20 @@ export function FileFrame({
     [file, page, client, onVaultWrite],
   )
 
+  const container = useRef<HTMLDivElement>(null)
+  const [blocked, setBlocked] = useState(false)
+  const [showsProperties, setShowsProperties] = useState(false)
+  const {
+    properties,
+    flush: flushProperties,
+    unsaved: unsavedProperties,
+  } = usePropertyEdits(file, client, propertiesHost, onVaultWrite)
+
+  function closeProperties() {
+    setShowsProperties(false)
+    container.current?.querySelector("iframe")?.focus()
+  }
+
   useEffect(() => {
     const { path: at, hold, release, moveTo } = file
     register(tabId, {
@@ -54,15 +93,19 @@ export function FileFrame({
       hold,
       release,
       moveTo,
-      flush: async () => saves.current?.flush(),
-      unsaved: () => saves.current?.unsaved() ?? false,
+      async flush() {
+        await flushProperties()
+        await saves.current?.flush()
+      },
+      unsaved: () => unsavedProperties() || (saves.current?.unsaved() ?? false),
       async readAgain() {
         const next = await file.changedOutside(client)
         if (next) setPage(next)
       },
+      block: setBlocked,
     })
     return () => register(tabId, undefined)
-  }, [file, register, tabId, client])
+  }, [file, register, tabId, client, flushProperties, unsavedProperties])
 
   const seen = useRef(revision)
   useEffect(() => {
@@ -76,14 +119,132 @@ export function FileFrame({
   }, [file, revision, client])
 
   return (
-    <PluginFrame
-      {...frame}
-      key={page.count}
-      client={files}
-      context={{ kind: "file", path: page.path }}
-      registerSaves={(next) => {
-        saves.current = next
-      }}
-    />
+    <div ref={container} className="relative size-full">
+      <div inert={blocked} className="size-full">
+        <PluginFrame
+          {...frame}
+          key={page.count}
+          client={files}
+          context={{ kind: "file", path: page.path }}
+          registerSaves={(next) => {
+            saves.current = next
+          }}
+          onOpenProperties={
+            propertiesHost ? () => setShowsProperties(true) : undefined
+          }
+        />
+      </div>
+      {showsProperties && (
+        <DrawingPropertiesPanel
+          properties={properties}
+          revision={revision}
+          onClose={closeProperties}
+        />
+      )}
+    </div>
   )
+}
+
+/** The properties of the drawing `file`, and the edits of them yet to save. */
+function usePropertyEdits(
+  file: ReturnType<typeof frameFile>,
+  client: PluginFrameProps["client"],
+  host: PropertiesHost | undefined,
+  onWrite: PluginFrameProps["onVaultWrite"],
+) {
+  const live = useRef({ client, host, onWrite })
+  useEffect(() => {
+    live.current = { client, host, onWrite }
+  })
+  const edits = useRef(new Set<PropertyEdit>())
+  const waiting = useRef(new Set<() => void>())
+
+  const [actions] = useState(() => {
+    const settle = () => {
+      for (const done of waiting.current) done()
+      waiting.current.clear()
+    }
+    const settled = () => {
+      if (edits.current.size === 0) settle()
+    }
+    const withHost = () => {
+      const { client: files, host: reader } = live.current
+      if (!reader) throw new Error("This file has no properties")
+      return {
+        readFile: (path: string) => files.readFile(path),
+        writeFile: (path: string, text: string) => files.writeFile(path, text),
+        readProperties: reader.readProperties.bind(reader),
+        writeProperties: reader.writeProperties.bind(reader),
+      }
+    }
+    async function save(edit: PropertyEdit) {
+      try {
+        await file.changeProperties(withHost(), edit.changes)
+      } catch (cause) {
+        edit.failed = true
+        throw cause
+      }
+      edits.current.delete(edit)
+      settled()
+      live.current.onWrite?.(file.path())
+    }
+    /** Takes out the edits that failed. */
+    const takeFailed = () => {
+      const failed = [...edits.current].filter((edit) => edit.failed)
+      for (const edit of failed) edits.current.delete(edit)
+      return failed.flatMap(({ changes }) => [...changes])
+    }
+    /** Done once those under way are, which are ahead in the file's queue. */
+    const underWay = async () => {
+      if (edits.current.size > 0 && live.current.host)
+        await file.properties(withHost()).catch(() => {})
+    }
+    const unsaved = () => edits.current.size > 0
+    return {
+      settle,
+      properties: {
+        async read() {
+          const now = await file.properties(withHost())
+          const properties = [...edits.current].reduce(
+            (made, { changes }) => withChanges(made, changes),
+            now.properties,
+          )
+          return { ...now, properties }
+        },
+        async change(key, value) {
+          const changes = new Map([...takeFailed(), [key, value] as const])
+          const edit: PropertyEdit = { changes, failed: false }
+          edits.current.add(edit)
+          await save(edit)
+        },
+        async leave() {
+          takeFailed()
+          settled()
+          await underWay()
+          return edits.current.size === 0
+        },
+        unsaved,
+      } satisfies DrawingProperties,
+      unsaved,
+      /** Done once what was edited is in the file; tries again what failed. */
+      async flush() {
+        await underWay()
+        for (const edit of edits.current) {
+          if (!edit.failed) continue
+          try {
+            await save(edit)
+          } catch (cause) {
+            throw new FrameSaveError(
+              messageOf(cause),
+              new Promise((done) => waiting.current.add(done)),
+            )
+          }
+        }
+      },
+    }
+  })
+  // Nothing is left to save here: whoever waits goes on.
+  const { settle } = actions
+  useEffect(() => settle, [settle])
+  return actions
 }

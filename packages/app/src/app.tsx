@@ -95,7 +95,7 @@ import { measureWindow } from "./measure-window.ts"
 import { missedChanges } from "./missed-changes.ts"
 import { PanelView, panelLabel } from "./panel-view.tsx"
 import { tabDetails } from "./tab-label.ts"
-import { mapRenamedPath } from "./paths.ts"
+import { isDrawingPath, mapRenamedPath } from "./paths.ts"
 import {
   BUILT_IN_PLUGINS,
   documentTypeAt,
@@ -449,18 +449,6 @@ export function App({
   const frameSaves = useRef(new Map<string, FrameSaves>())
   // The same frames that show a vault file, by tab id too.
   const openFrames = useRef(new Map<string, OpenFrame>())
-  const registerFrame = useCallback(
-    (tabId: string, frame: OpenFrame | undefined) => {
-      if (frame) {
-        openFrames.current.set(tabId, frame)
-        frameSaves.current.set(tabId, frame)
-      } else {
-        openFrames.current.delete(tabId)
-        frameSaves.current.delete(tabId)
-      }
-    },
-    [],
-  )
   // Files of the vault are moving, or their links are being updated: what
   // saves or replaces a tab waits for it.
   const moving = useRef<VaultMove>(undefined)
@@ -1299,8 +1287,10 @@ export function App({
     return views.current.get(focusedPath || SAMPLE_PATH)
   }
 
-  /** Whether the focused panel shows a note, or is about to. */
-  const showsNote = focusedPath !== "" || focusedTab?.id === SAMPLE_TAB_ID
+  /** Whether the focused panel shows a note to write in, or is about to. */
+  const showsNote =
+    (focusedPath !== "" && !isDrawingPath(focusedPath)) ||
+    focusedTab?.id === SAMPLE_TAB_ID
 
   /** Runs `act` on the focused note's editor, once it is there. */
   function withFocusedView(act: (view: EditorView) => void) {
@@ -1419,10 +1409,13 @@ export function App({
   })
   const {
     anyUnsaved,
+    flushDrawings,
     flushFor,
     keep,
     layoutDispatch,
+    registerFrame,
     registerFrameSaves,
+    registerSelectedFrame,
     saveAll,
     saveSlot,
     settleSaves,
@@ -2134,6 +2127,7 @@ export function App({
             }
             onBeforeRename={flushFor}
             onBeforeMove={flushFor}
+            onBeforeRewrite={flushDrawings}
             whileMoving={whileMoving}
             onMoved={(from, to) => moving.current?.renames.push({ from, to })}
             onRewritten={(paths, of = "links") => {
@@ -2278,8 +2272,11 @@ export function App({
         const plugin = plugins.find((p) => p.id === pluginId)
         if (!plugin) return null
         return (
-          <PluginFrame
+          <FileFrame
             key={tab.id}
+            tabId={tab.id}
+            path={file.name}
+            register={registerSelectedFrame}
             plugin={plugin}
             client={selectedFrameClient(
               client,
@@ -2287,11 +2284,10 @@ export function App({
               file.path,
               file.name,
             )}
-            context={{ kind: "file", path: file.name }}
+            propertiesHost={pluginId === "excalidraw" ? client : undefined}
             theme={theme}
             pageFiles={framePages[plugin.id]}
             openExternal={openExternal}
-            registerSaves={registerFrameSaves(tab.id)}
             // A file on its own has no vault to look for notes in.
             onOpenLink={
               pluginId === "excalidraw"
@@ -2325,6 +2321,7 @@ export function App({
       (candidate) => candidate.id === documentType,
     )?.view
     if (!plugin || view !== FRAME_VIEW) return null
+    const isDrawing = pluginId === "excalidraw"
     return (
       <FileFrame
         key={tabView(tab)}
@@ -2334,12 +2331,13 @@ export function App({
         register={registerFrame}
         plugin={plugin}
         client={frameClient}
+        propertiesHost={isDrawing ? frameClient : undefined}
         theme={theme}
         pageFiles={framePages[plugin.id]}
         openExternal={openExternal}
         onVaultWrite={(path) => dispatch({ type: "reloadPluginFile", path })}
         onOpenLink={
-          pluginId === "excalidraw"
+          isDrawing
             ? (link) =>
                 openDrawingLink(link, {
                   follow: (target, place, beside) =>

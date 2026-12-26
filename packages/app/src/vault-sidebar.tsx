@@ -143,6 +143,12 @@ export type VaultSidebarProps = {
    */
   onBeforeMove?: (path: string) => Promise<void>
   /**
+   * Runs before the links in the notes at `paths`, or in any, are updated, so
+   * what cannot take them with its edits saves those first. Fails when it
+   * cannot.
+   */
+  onBeforeRewrite?: (paths?: readonly string[]) => Promise<void>
+  /**
    * Runs what renames, moves or changes `path` or updates the links to it, which
    * `onMoved` and `onRewritten` tell of meanwhile, and has the open tabs follow.
    */

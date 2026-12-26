@@ -15,8 +15,8 @@ use axum::routing::{get, post};
 use axum::{Router, middleware};
 use base64::Engine as _;
 use rocky_core::{
-    FolderStorage, Heading, NoteSummary, PluginFolder, ResolvedLink, SearchResult, Settings,
-    Snippet, TrashEntry, TreeNode, Vault, VaultPath,
+    DocumentType, FolderStorage, Heading, NoteSummary, PluginFolder, ResolvedLink, SearchResult,
+    Settings, Snippet, TrashEntry, TreeNode, Vault, VaultPath,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -780,30 +780,32 @@ async fn write_layout(Extract(state): Extract<State>, Json(args): Json<WriteLayo
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct ReadProperties {
     text: String,
-    /// A Markdown note's frontmatter instead of a Typst header (ADR-0031).
-    #[serde(default)]
-    markdown: bool,
+    /// The note's, which says where its properties are.
+    #[serde(default = "DocumentType::typst")]
+    document_type: DocumentType,
 }
 
 async fn read_properties(Json(args): Json<ReadProperties>) -> Json<NoteProperties> {
-    Json(properties::read(&args.text, args.markdown))
+    Json(properties::read(&args.text, &args.document_type))
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct WriteProperties {
     text: String,
     properties: Vec<Entry>,
-    #[serde(default)]
-    markdown: bool,
+    #[serde(default = "DocumentType::typst")]
+    document_type: DocumentType,
 }
 
 async fn write_properties(Json(args): Json<WriteProperties>) -> Result<String> {
     Ok(Json(properties::write(
         &args.text,
         args.properties,
-        args.markdown,
+        &args.document_type,
     )?))
 }
 
