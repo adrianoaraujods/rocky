@@ -139,14 +139,15 @@ export function markChips(
       (state) => {
         chip.setAttribute("data-link-state", state)
         if (state === "resolved") chip.removeAttribute("aria-description")
-        else chip.setAttribute("aria-description", describe(state))
+        else chip.setAttribute("aria-description", describeLinkState(state))
       },
       () => chip.setAttribute("data-link-state", "missing"),
     )
   }
 }
 
-function describe(state: LinkChipState): string {
+/** What a link that leads to no one place says of itself. */
+export function describeLinkState(state: LinkChipState): string {
   return state === "missing"
     ? "Nothing in the vault matches this link"
     : "Several notes match this link"

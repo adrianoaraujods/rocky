@@ -24,6 +24,11 @@ export function decodeMarkdownDestination(destination: string): string {
   }
 }
 
+/** What a wikilink shows: its alias, or its target as Obsidian writes it. */
+export function wikiLinkLabel(target: string, alias?: string): string {
+  return alias || target.replace(/^#/, "").replaceAll("#", " > ")
+}
+
 export type NoteLinkRequest = {
   /** The note the link goes in. */
   from: string

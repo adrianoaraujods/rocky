@@ -12,6 +12,7 @@ import {
   type PropertyChanges,
   withChanges,
 } from "./frame-file.ts"
+import { NO_VAULT_LINKS, type PropertyLinksOptions } from "./property-links.ts"
 import {
   FrameSaveError,
   type FrameSaves,
@@ -52,6 +53,7 @@ export function FileFrame({
   onVaultWrite,
   register,
   propertiesHost,
+  propertyLinks,
   ...frame
 }: Omit<PluginFrameProps, "context" | "registerSaves" | "onOpenProperties"> & {
   tabId: string
@@ -62,6 +64,8 @@ export function FileFrame({
   register: (tabId: string, frame: OpenFrame | undefined) => void
   /** For a drawing, whose properties its page's menu shows. */
   propertiesHost?: PropertiesHost
+  /** What follows and makes the links in those properties. */
+  propertyLinks?: Omit<PropertyLinksOptions, "path">
 }) {
   const [file] = useState(() => frameFile(path, propertiesHost !== undefined))
   const [page, setPage] = useState<FramePage>({ count: 0, path })
@@ -138,6 +142,7 @@ export function FileFrame({
         <DrawingPropertiesPanel
           properties={properties}
           revision={revision}
+          links={{ ...(propertyLinks ?? { client: NO_VAULT_LINKS }), path }}
           onClose={closeProperties}
         />
       )}

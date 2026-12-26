@@ -90,6 +90,7 @@ import { missedChanges } from "./missed-changes.ts"
 import { PanelView, panelLabel } from "./panel-view.tsx"
 import { tabDetails } from "./tab-label.ts"
 import { isDrawingPath, mapRenamedPath } from "./paths.ts"
+import { NO_VAULT_LINKS } from "./property-links.ts"
 import {
   BUILT_IN_PLUGINS,
   documentTypeAt,
@@ -2272,6 +2273,10 @@ export function App({
               file.name,
             )}
             propertiesHost={pluginId === "excalidraw" ? client : undefined}
+            propertyLinks={{
+              client: NO_VAULT_LINKS,
+              onOpenWebLink: openWebLink,
+            }}
             theme={theme}
             pageFiles={framePages[plugin.id]}
             openExternal={openExternal}
@@ -2300,7 +2305,7 @@ export function App({
         />
       )
     }
-    if (!frameClient) return null
+    if (!client || !frameClient) return null
     const plugin = [...plugins, ...disallowed].find(
       (candidate) => candidate.id === pluginId,
     )
@@ -2319,6 +2324,14 @@ export function App({
         plugin={plugin}
         client={frameClient}
         propertiesHost={isDrawing ? frameClient : undefined}
+        propertyLinks={{
+          client,
+          writes,
+          onFollowLink: (target, place, beside) =>
+            follow(panelId, target, place, beside, file.path),
+          onOpenWebLink: openWebLink,
+          onPickLink: openPicker,
+        }}
         theme={theme}
         pageFiles={framePages[plugin.id]}
         openExternal={openExternal}
@@ -2571,6 +2584,7 @@ export function App({
           switchVault: keybindOf("switch-vault"),
         }}
         linkPicker={linkPicker}
+        onPickLink={openPicker}
         linkDropHost={linkDropHost}
         doubleBracket={settings?.doubleBracket ?? false}
         styleKey={snippetStyleKey}
@@ -2825,8 +2839,12 @@ export function App({
               open
               onOpenChange={(next) => !next && closePicker()}
               files={picker.files}
-              loadHeadings={(path) =>
-                clientRef.current?.noteHeadings(path) ?? Promise.resolve([])
+              loadHeadings={
+                picker.request.headings === false
+                  ? undefined
+                  : (path) =>
+                      clientRef.current?.noteHeadings(path) ??
+                      Promise.resolve([])
               }
               onPick={(path, heading) => void pickLink(path, heading)}
             />

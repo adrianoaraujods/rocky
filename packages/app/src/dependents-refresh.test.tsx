@@ -150,6 +150,7 @@ function fakeClient(saved: string | null = null): {
     trash: unused,
     removeClone: unused,
     resolveLink: unused,
+    resolveParent: unused,
     linkTarget: unused,
     noteHeadings: unused,
     search: unused,

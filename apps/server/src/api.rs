@@ -15,8 +15,8 @@ use axum::routing::{get, post};
 use axum::{Router, middleware};
 use base64::Engine as _;
 use rocky_core::{
-    DocumentType, FolderStorage, Heading, NoteSummary, PluginFolder, ResolvedLink, SearchResult,
-    Settings, Snippet, TrashEntry, TreeNode, Vault, VaultPath,
+    DocumentType, FolderStorage, Heading, NoteSummary, ParentResolution, PluginFolder,
+    ResolvedLink, SearchResult, Settings, Snippet, TrashEntry, TreeNode, Vault, VaultPath,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -124,6 +124,7 @@ pub fn router(state: State) -> Router {
         .route("/vault/createNote", post(create_note))
         .route("/vault/createFolder", post(create_folder))
         .route("/vault/resolveLink", post(resolve_link))
+        .route("/vault/resolveParent", post(resolve_parent))
         .route("/vault/linkTarget", post(link_target))
         .route("/vault/noteHeadings", post(note_headings))
         .route("/vault/listNotes", post(list_notes))
@@ -328,6 +329,19 @@ async fn resolve_link(
     Ok(Json(
         vault.resolve_link(&VaultPath::new(&args.from)?, &args.target),
     ))
+}
+
+/// What `target`, an entry of `parents` in the note `from`, leads to
+/// (ADR-0025).
+async fn resolve_parent(
+    Extract(state): Extract<State>,
+    Json(args): Json<ResolveLink>,
+) -> Result<ParentResolution> {
+    let vault = state.vault.lock().await;
+    Ok(Json(vault.resolve_parent_link(
+        &VaultPath::new(&args.from)?,
+        &args.target,
+    )))
 }
 
 #[derive(Deserialize)]

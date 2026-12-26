@@ -113,6 +113,7 @@ const ARGS: { [M in Method]: string[] } = {
   readProperties: ["text", "documentType"],
   writeProperties: ["text", "properties", "documentType"],
   resolveLink: ["from", "target"],
+  resolveParent: ["from", "target"],
   linkTarget: ["from", "path"],
   noteHeadings: ["path"],
   listNotes: [],
@@ -283,6 +284,7 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
     writeProperties: (text, properties, documentType) =>
       call("writeProperties", text, properties, documentType),
     resolveLink: (from, target) => call("resolveLink", from, target),
+    resolveParent: (from, target) => call("resolveParent", from, target),
     linkTarget: (from, path) => call("linkTarget", from, path),
     noteHeadings: (path) => call("noteHeadings", path),
     listNotes: () => call("listNotes"),

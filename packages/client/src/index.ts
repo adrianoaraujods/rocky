@@ -20,6 +20,7 @@ export {
   ClientError,
   type Heading,
   type LinkResolution,
+  type ParentResolution,
   type LinkRewrite,
   type LinkTargetStyle,
   type MarkdownLinks,

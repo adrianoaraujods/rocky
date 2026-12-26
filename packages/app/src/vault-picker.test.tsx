@@ -88,6 +88,7 @@ function fakeClient(
     trashed: unused,
     restore: unused,
     resolveLink: unused,
+    resolveParent: unused,
     linkTarget: unused,
     noteHeadings: unused,
     search: unused,

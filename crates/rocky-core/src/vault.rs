@@ -12,8 +12,8 @@ use crate::headings::{Heading, match_heading};
 use crate::ignore::IgnoreRules;
 use crate::index::{Content, Index, NoteIndex};
 use crate::links::{
-    Link, LinkSyntax, Resolution, ResolvedLink, Target, extract_links, has_url_scheme,
-    join_relative, relative_target,
+    Link, LinkSyntax, ParentResolution, Resolution, ResolvedLink, Target, extract_links,
+    has_url_scheme, join_relative, relative_target,
 };
 use crate::markdown::{address, extract_markdown_links, match_markdown_heading, percent_encode};
 use crate::search::{SearchResult, search_note, search_pages};
@@ -921,8 +921,8 @@ impl<S> Vault<S> {
     }
 
     /// The vault links in `text`, the note at `path`: Typst `#link` calls in a
-    /// Typst note; Markdown links and wikilinks, those in properties too, in a
-    /// Markdown note; the links of the elements and in properties in a drawing.
+    /// Typst note; Markdown links and wikilinks in a Markdown note; the links of
+    /// the elements in a drawing; and the wikilinks in the properties of each.
     fn links_in(&self, path: &VaultPath, text: &str) -> Vec<Link> {
         match self.header_format(path) {
             HeaderFormat::Markdown => extract_markdown_links(text),

@@ -4,6 +4,7 @@ import "./note-editor.css"
 import { EditorView } from "@codemirror/view"
 import type { Client, NoteProperties, Property } from "@rocky/client"
 import {
+  external,
   fileText,
   hostDiagnosticsEffect,
   type LinkDropHost,
@@ -35,6 +36,7 @@ import { frameTheme } from "./frame-theme.ts"
 import type { OpenedPluginFile } from "./layout.ts"
 import { NoteScroller } from "./note-scroller.tsx"
 import { PropertiesPanel } from "./properties-panel.tsx"
+import { type PropertyLinks, useFollowedAfter } from "./property-links.ts"
 import {
   holdScrollAnchor,
   readScrollAnchor,
@@ -46,7 +48,7 @@ import {
   ToolbarLocation,
   ToolbarSaveStatus,
 } from "./tab-toolbar.tsx"
-import { discardEdits, external, smallestChange } from "./text-change.ts"
+import { discardEdits, smallestChange } from "./text-change.ts"
 import type { Theme } from "./theme.ts"
 import type { Autosave, SaveState } from "./use-autosave.ts"
 import { ViewModeSwitch } from "./view-mode-switch.tsx"
@@ -88,6 +90,8 @@ export type NoteEditorProps = {
    * `from` is the note's own path.
    */
   links?: RockyLinks
+  /** Shows, follows and makes the links in the properties. */
+  propertyLinks?: PropertyLinks
   /**
    * The host's suggestions for text typed inside a `link("…")` destination:
    * note names while a name is typed, the note's headings once the target
@@ -139,6 +143,7 @@ export function NoteEditor({
   file,
   properties,
   links,
+  propertyLinks,
   completions,
   linkPicker,
   linkDropHost,
@@ -210,7 +215,8 @@ export function NoteEditor({
   // already in the right theme and is the only one.
   const [configured, setConfigured] = useState(false)
   const configuredStyle = useRef<string | undefined>(undefined)
-  const header = useProperties(properties, view)
+  const { links: panelLinks, track } = useFollowedAfter(propertyLinks)
+  const header = useProperties(properties, view, track)
   const displayTitle = header.read?.title ?? title
   const noteClasses = cssClasses(header.read)
   const noteClassKey = noteClasses.join(" ")
@@ -406,6 +412,7 @@ export function NoteEditor({
             read={header.read}
             readOnly={mode === "read"}
             writeError={header.writeError}
+            links={panelLinks}
             onChange={header.write}
           />
         )}
@@ -460,6 +467,8 @@ type PropertiesState = {
 function useProperties(
   client: PropertiesClient | undefined,
   view: { readonly current: EditorView | null },
+  /** Takes each write under way. */
+  track: (write: Promise<unknown>) => void,
 ): PropertiesState {
   const [read, setRead] = useState<NoteProperties>()
   const [writeError, setWriteError] = useState<string>()
@@ -523,8 +532,8 @@ function useProperties(
           title: typeof title?.value === "string" ? title.value : null,
         }
       })
-      client
-        .writeProperties(before, properties)
+      const writing = client.writeProperties(before, properties)
+      writing
         .then((after) => {
           // Only the latest panel edit may change the editor. Earlier HTTP
           // responses are stale, even when they arrive in call order.
@@ -544,8 +553,10 @@ function useProperties(
           setWriteError(cause instanceof Error ? cause.message : String(cause))
           refresh(before)
         })
+      // After what the write does above.
+      track(writing)
     },
-    [client, view, refresh],
+    [client, view, refresh, track],
   )
 
   return { read, writeError, refresh, write }

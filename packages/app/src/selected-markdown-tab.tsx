@@ -3,6 +3,7 @@ import { useMemo, type RefObject } from "react"
 
 import type { OpenedPluginFile } from "./layout.ts"
 import { MarkdownTab } from "./markdown-tab.tsx"
+import { NO_VAULT_LINKS } from "./property-links.ts"
 import { writeSelectedText } from "./selected-text.ts"
 import type { OpenEditor } from "./use-autosave.ts"
 
@@ -32,7 +33,7 @@ export function SelectedMarkdownTab({
       },
       readProperties: client.readProperties,
       writeProperties: client.writeProperties,
-      resolveLink: async () => ({ status: "missing" as const, heading: null }),
+      ...NO_VAULT_LINKS,
     }),
     [client, selected, file.path],
   )

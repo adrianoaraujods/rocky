@@ -4,6 +4,11 @@ import { XIcon } from "lucide-react"
 import { useCallback, useEffect, useRef, useState } from "react"
 
 import { PropertiesPanel } from "./properties-panel.tsx"
+import {
+  type PropertyLinksOptions,
+  useFollowedAfter,
+  usePropertyLinks,
+} from "./property-links.ts"
 import { messageOf } from "./tab-state.tsx"
 
 /** The properties of a drawing, where its page is open. */
@@ -28,11 +33,14 @@ export type DrawingProperties = {
 export function DrawingPropertiesPanel({
   properties: { read, change, unsaved, leave },
   revision,
+  links: linksOptions,
   onClose,
 }: {
   properties: DrawingProperties
   /** Changes when the file may have changed. */
   revision: number
+  /** The drawing, and what follows and makes the links in its properties. */
+  links: PropertyLinksOptions
   onClose: () => void
 }) {
   const panel = useRef<HTMLDialogElement>(null)
@@ -41,6 +49,7 @@ export function DrawingPropertiesPanel({
   const [writeError, setWriteError] = useState<string>()
   // The newest read or edit: an older answer would undo what it shows.
   const latest = useRef(0)
+  const { links, track } = useFollowedAfter(usePropertyLinks(linksOptions))
 
   const refresh = useCallback(() => {
     const request = ++latest.current
@@ -83,7 +92,9 @@ export function DrawingPropertiesPanel({
     const request = ++latest.current
     // Shown at once; the next edit builds on it.
     setShown({ ...shown, properties: after })
-    change(key, after.find((property) => property.key === key)?.value).then(
+    const value = after.find((property) => property.key === key)?.value
+    const writing = change(key, value)
+    writing.then(
       () => {
         if (request !== latest.current) return
         refresh()
@@ -93,6 +104,8 @@ export function DrawingPropertiesPanel({
         refresh()
       },
     )
+    // After what the write does above.
+    track(writing)
   }
 
   return (
@@ -132,6 +145,7 @@ export function DrawingPropertiesPanel({
               readOnly={false}
               source={false}
               writeError={writeError}
+              links={links}
               onChange={write}
             />
           )}

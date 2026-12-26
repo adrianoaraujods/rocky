@@ -186,7 +186,8 @@ const SETTING_HELP: Record<string, string> = {
     "Links find notes by name, so two notes with one name can be hard to tell apart.",
   linkTarget:
     "How Rocky writes a link it inserts. Shortest is the note's name, or a longer path when notes share it.",
-  doubleBracket: "When off, the brackets are ordinary text.",
+  doubleBracket:
+    "When off, the brackets are ordinary text. In properties they always open it.",
   "pdf.indexText":
     "Search also finds words inside this vault's PDFs. Reading them takes a while the first time.",
 }

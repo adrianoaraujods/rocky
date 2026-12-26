@@ -29,6 +29,7 @@ async function openNote(source: string) {
     }),
     writeProperties: async (before) => before,
     resolveLink: async () => ({ status: "missing", heading: null }),
+    resolveParent: async () => ({ status: "missing" }),
   }
   let opened: EditorView | null = null
   render(

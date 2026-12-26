@@ -105,6 +105,7 @@ function fakeClient(): { client: Client; saved: WorkspaceSettings[] } {
     trashed: unused,
     restore: unused,
     resolveLink: unused,
+    resolveParent: unused,
     linkTarget: unused,
     noteHeadings: unused,
     search: unused,

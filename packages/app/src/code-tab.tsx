@@ -22,7 +22,7 @@ import {
   lineNumbers,
 } from "@codemirror/view"
 import { classHighlighter } from "@lezer/highlight"
-import { documentText, fileText, lineEndings } from "@rocky/editor"
+import { documentText, external, fileText, lineEndings } from "@rocky/editor"
 import {
   type ReactNode,
   type RefObject,
@@ -47,12 +47,7 @@ import {
   ToolbarLocation,
   ToolbarSaveStatus,
 } from "./tab-toolbar.tsx"
-import {
-  discardEdits,
-  external,
-  mergeFileText,
-  takeFileText,
-} from "./text-change.ts"
+import { discardEdits, mergeFileText, takeFileText } from "./text-change.ts"
 import type { ChangeOf } from "./text-merge.ts"
 import { type OpenEditor, useAutosave, useOpenEditor } from "./use-autosave.ts"
 

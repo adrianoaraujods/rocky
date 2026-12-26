@@ -19,7 +19,7 @@ import type { MarkdownPreviewHost } from "./markdown-preview.ts"
 import { obsidianMd } from "codemirror-obsidian-md/editor"
 import { afterEach, describe, expect, it } from "vitest"
 
-import { external } from "./text-change.ts"
+import { external } from "@rocky/editor"
 import {
   frontmatterPanel,
   hideFrontmatter,

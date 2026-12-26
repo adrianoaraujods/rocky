@@ -11,7 +11,7 @@ use crate::headings::Heading;
 use crate::links::Link;
 use crate::markdown::{extract_markdown_headings, extract_markdown_links};
 use crate::properties::header_span;
-use crate::property_links::parent_links;
+use crate::property_links::{header_links, parent_links};
 use crate::source::read_source;
 use crate::storage::FileVersion;
 use crate::tree::NodeKind;
@@ -76,7 +76,9 @@ impl NoteIndex {
                 .collect();
             dependencies.sort();
             dependencies.dedup();
-            (read.headings, read.links, read.paths, dependencies)
+            let mut links = header_links(text, format);
+            links.extend(read.links);
+            (read.headings, links, read.paths, dependencies)
         };
         Self {
             title: properties.title().map(str::to_owned),

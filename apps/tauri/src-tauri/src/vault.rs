@@ -11,8 +11,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use rocky_core::{
-    FolderStorage, Heading, NodeKind, NoteSummary, PluginFolder, ResolvedLink, SearchResult,
-    Settings, Snippet, SweepStep, TrashEntry, TreeNode, Vault, VaultPath, sweep_pause,
+    FolderStorage, Heading, NodeKind, NoteSummary, ParentResolution, PluginFolder, ResolvedLink,
+    SearchResult, Settings, Snippet, SweepStep, TrashEntry, TreeNode, Vault, VaultPath,
+    sweep_pause,
 };
 use serde::{Deserialize, Serialize};
 use tauri::Emitter as _;
@@ -389,6 +390,18 @@ pub async fn resolve_link(
 ) -> Result<ResolvedLink> {
     let vault = open.0.lock().await;
     Ok(opened(&vault)?.resolve_link(&VaultPath::new(&from)?, &target))
+}
+
+/// What `target`, an entry of `parents` in the note at `from`, leads to
+/// (ADR-0025).
+#[tauri::command]
+pub async fn resolve_parent(
+    open: tauri::State<'_, OpenVault>,
+    from: String,
+    target: String,
+) -> Result<ParentResolution> {
+    let vault = open.0.lock().await;
+    Ok(opened(&vault)?.resolve_parent_link(&VaultPath::new(&from)?, &target))
 }
 
 /// The target a new link to `path`, written in the note at `from`, should

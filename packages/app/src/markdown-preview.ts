@@ -34,7 +34,7 @@ import type { LinkPlace } from "./drawing-link.ts"
 import type { FramePicture } from "./frame-pictures.ts"
 import { frontmatterLength } from "./frontmatter.ts"
 import { imageMimeType } from "./image-tab.tsx"
-import { decodeMarkdownDestination } from "./link-text.ts"
+import { decodeMarkdownDestination, wikiLinkLabel } from "./link-text.ts"
 import { markdownBoxes } from "./markdown-boxes.ts"
 import { markdownQuotes, quoteProvider } from "./markdown-callouts.ts"
 import { codeProvider, markdownCode, ruleProvider } from "./markdown-code.ts"
@@ -422,9 +422,7 @@ function vaultWidget(
       ? linkLabel(node)
       : size
         ? null
-        : wiki?.alias) ||
-    // As Obsidian writes a part of a note.
-    (wiki ? target.replace(/^#/, "").replaceAll("#", " > ") : target)
+        : wiki?.alias) || (wiki ? wikiLinkLabel(target) : target)
   return new VaultWidget({ host, ancestry, target, label, embed, size })
 }
 

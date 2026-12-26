@@ -8,6 +8,8 @@ import { relativePath } from "./paths.ts"
 
 /** What the link picker was opened for. */
 export type PickerRequest = {
+  /** False when a heading cannot be linked to. */
+  headings?: boolean
   /** Makes the link; the picker stays until it is made. */
   pick(path: string, heading?: Heading): Promise<void>
   /** The picker is gone, whether something was picked or not. */

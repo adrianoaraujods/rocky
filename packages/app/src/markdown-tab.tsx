@@ -38,10 +38,16 @@ import {
 import { insertTable, type TableMenuRequest } from "./markdown-table.ts"
 import { TableMenu } from "./markdown-table-menu.tsx"
 import { PropertiesPanel } from "./properties-panel.tsx"
+import {
+  type PropertyLinksClient,
+  useFollowedAfter,
+  usePropertyLinks,
+} from "./property-links.ts"
 import { holdScrollAnchor, readScrollAnchor } from "./scroll-anchor.ts"
 import { ToolbarButton } from "./tab-toolbar.tsx"
 import { smallestChange } from "./text-change.ts"
 import type { OpenEditor } from "./use-autosave.ts"
+import type { PickerRequest } from "./use-link-picker.ts"
 import { readVaultText } from "./vault-text.ts"
 import type { VaultWrites } from "./vault-writes.ts"
 import { ViewModeSwitch } from "./view-mode-switch.tsx"
@@ -69,7 +75,8 @@ export type MarkdownTabProps = {
     | "writeProperties"
     | "resolveLink"
     | "watchVault"
-  >
+  > &
+    PropertyLinksClient
   file: OpenedPluginFile
   revision?: number
   onFollowLink: MarkdownPreviewHost["follow"]
@@ -78,6 +85,8 @@ export type MarkdownTabProps = {
   onSaved?: (path: string, text: string) => void
   /** The link picker's keys (Ctrl+K), when the app has a picker. */
   linkPicker?: LinkPickerController
+  /** Opens the link picker for a link in the properties. */
+  onPickLink?: (request: PickerRequest) => void
   doubleBracket?: boolean
   /** Shows the notes that are drawings, and draws them in other notes. */
   drawings?: Drawings
@@ -103,6 +112,7 @@ export function MarkdownTab({
   saveRef,
   onSaved,
   linkPicker,
+  onPickLink,
   doubleBracket,
   drawings,
   writes,
@@ -122,6 +132,16 @@ export function MarkdownTab({
   useEffect(() => {
     actions.current = { onFollowLink, onOpenWebLink, drawings }
   }, [onFollowLink, onOpenWebLink, drawings])
+  const vaultLinks = usePropertyLinks({
+    client,
+    path: file.path,
+    writes,
+    onFollowLink: (target, place, beside) =>
+      onFollowLink(target, place, beside, file.path),
+    onOpenWebLink,
+    onPickLink,
+  })
+  const { links: propertyLinks, track } = useFollowedAfter(vaultLinks)
   // The note's text while it is a drawing.
   const [drawing, setDrawing] = useState<string>()
   const covered = drawings && mode === "live" ? drawing : undefined
@@ -284,7 +304,8 @@ export function MarkdownTab({
           title: typeof title?.value === "string" ? title.value : null,
         }
       })
-      client.writeProperties(before, properties, "markdown").then(
+      const writing = client.writeProperties(before, properties, "markdown")
+      writing.then(
         (after) => {
           if (request !== latestWrite.current) return
           setWriteError(undefined)
@@ -303,8 +324,10 @@ export function MarkdownTab({
           refresh(before)
         },
       )
+      // After what the write does above.
+      track(writing)
     },
-    [client, refresh],
+    [client, refresh, track],
   )
 
   const onViewRef = useRef(onView)
@@ -374,6 +397,7 @@ export function MarkdownTab({
               read={read}
               readOnly={false}
               writeError={writeError}
+              links={propertyLinks}
               onChange={write}
             />
           )
