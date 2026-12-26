@@ -74,6 +74,7 @@ const BRIDGE = `(() => {
   const withCtrl = keyboard("ctrlKey")
   const withMeta = keyboard("metaKey")
   const composes = keyboard("isComposing")
+  const repeats = keyboard("repeat")
   const { getModifierState } = KeyboardEvent.prototype
   addEventListener("keydown", (event) => {
     if (!asking || !event.isTrusted || composes(event)) return
@@ -81,6 +82,8 @@ const BRIDGE = `(() => {
     apply(stopImmediatePropagation, event, [])
     const types = apply(getModifierState, event, ["AltGraph"])
     if ((withCtrl(event) || withMeta(event)) && !types) return
+    // One held down since before is not meant for the picker.
+    if (keyOf(event) === "Enter" && repeats(event)) return
     send({ rocky: ${FRAME_PROTOCOL}, event: "key", key: keyOf(event) })
   }, true)
   const asked = () => {

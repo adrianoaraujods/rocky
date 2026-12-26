@@ -106,6 +106,21 @@ it("puts no link in place when it was closed while the link was made", async () 
   expect(setNotice).not.toHaveBeenCalled()
 })
 
+it("moves through the files with keys that come all at once", async () => {
+  const { files, picker } = setup()
+  files.resolve(tree)
+  let picked: unknown
+  await act(async () => {
+    const { signal } = new AbortController()
+    void picker()
+      .pickFrameLink("Plan.csv", signal, (press) =>
+        setTimeout(() => ["ArrowDown", "Enter"].forEach(press)),
+      )
+      .then((link) => (picked = link))
+  })
+  await waitFor(() => expect(picked).toMatchObject({ path: "Ideas.typ" }))
+})
+
 it("takes the keys a page heard before it, and none once it is closed", async () => {
   const { files, picker, open } = setup()
   let press!: (key: string) => void

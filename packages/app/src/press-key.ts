@@ -1,9 +1,16 @@
+import { flushSync } from "react-dom"
+
 /**
  * Presses `key`, a `KeyboardEvent.key`, in the field that has the focus, for a
  * key that came before the field did. What a browser does by itself with a
- * trusted key only is done here: typing, deleting and moving the caret.
+ * trusted key only is done here: typing, deleting and moving the caret. What
+ * it changes is on the screen before the next key.
  */
 export function pressKey(key: string): void {
+  flushSync(() => press(key))
+}
+
+function press(key: string): void {
   const field = document.activeElement
   if (!(field instanceof HTMLInputElement)) return
   const isMeant = field.dispatchEvent(

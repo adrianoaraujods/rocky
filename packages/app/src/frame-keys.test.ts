@@ -66,6 +66,31 @@ it("does not wait for a page that sent all its keys, or that hangs", () => {
   expect(type("b")).toBe(true)
 })
 
+it("drops what was typed long before the picker opened", () => {
+  const keys = createFrameKeys()
+  const press = vi.fn<(key: string) => void>()
+  keys.asked()
+  keys.heard("a")
+  keys.heard("Enter")
+  keys.sent()
+  vi.advanceTimersByTime(1500)
+  keys.ready(press)
+  expect(press).not.toHaveBeenCalled()
+})
+
+it("leaves out a held Enter, and keeps what AltGr types in order", () => {
+  const keys = createFrameKeys()
+  const pressed: string[] = []
+  keys.asked()
+  keys.ready((key) => pressed.push(key))
+  type("Enter", { repeat: true })
+  type("a")
+  type("@", { ctrlKey: true, altKey: true, modifierAltGraph: true })
+  expect(type("Dead")).toBe(true)
+  keys.sent()
+  expect(pressed).toEqual(["a", "@"])
+})
+
 it("forgets the keys once the picker is gone", () => {
   const keys = createFrameKeys()
   const press = vi.fn<(key: string) => void>()
