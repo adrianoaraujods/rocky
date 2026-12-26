@@ -169,7 +169,9 @@ test("a callout's title shows its markup, and boxes nest", async ({ page }) => {
     editor.locator(".rocky-quote > .rocky-quote").getByText("two"),
   ).toBeVisible()
 
-  // The title keeps its height with the cursor on it.
+  // The title keeps its height with the cursor on it. The formula in it has
+  // another height until its fonts are there.
+  await page.evaluate(() => document.fonts.ready.then(() => {}))
   const body = await top(tip.getByText("body"))
   await toStart(page, editor)
   await page.keyboard.press("ArrowDown")
