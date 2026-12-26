@@ -5,7 +5,7 @@ use argon2::Argon2;
 use argon2::password_hash::PasswordVerifier;
 use argon2::password_hash::phc::PasswordHash;
 use axum::extract::Request;
-use axum::http::StatusCode;
+use axum::http::{Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
@@ -123,6 +123,20 @@ async fn sign_out(auth: AuthSession) -> Response {
         )
         .into_response(),
     }
+}
+
+/// Leaves the browser's session cookie to signing in and out. `tower-sessions`
+/// also has it deleted in the answer to any request of a session the server
+/// does not know (any more), and such an answer may come after the browser
+/// signed in again: the cookie deleted would be the new one.
+pub async fn keep_newer_cookie(request: Request, next: Next) -> Response {
+    let sets_cookie = request.uri().path() == "/api/session"
+        && matches!(*request.method(), Method::POST | Method::DELETE);
+    let mut response = next.run(request).await;
+    if !sets_cookie {
+        response.headers_mut().remove(header::SET_COOKIE);
+    }
+    response
 }
 
 /// Lets the request through only for a signed-in browser.

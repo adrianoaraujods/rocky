@@ -21,14 +21,18 @@ import { vaultEvents } from "./vault-events.ts"
 export type HttpClientOptions = {
   /** Where the server's API is; `/api` of the page's own origin by default. */
   api?: string
-  /** Runs when the server says the browser is not signed in (any more). */
+  /**
+   * Runs when the server says the browser is not signed in (any more), unless
+   * it was asked before the last `reconnect`.
+   */
   onSignedOut?: () => void
 }
 
 export type HttpClient = Client & {
   /**
-   * Opens the connection for the vault's changes anew, and has all that may
-   * have been missed read again: for after signing in.
+   * For right after signing in: opens the connection for the vault's changes
+   * anew, and has all that may have been missed read again. What was asked
+   * before says nothing about the new session.
    */
   reconnect(): void
 }
@@ -151,6 +155,16 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
   const connectionWatchers = new Set<(connected: boolean) => void>()
   // The call under way, for as long as its answer can come.
   let underWay: AbortController | undefined
+  // Counts the sign-ins: an answer is about the session it was asked in.
+  let session = 0
+
+  /** What to do with an answer about the session, unless a newer one began. */
+  function inThisSession<T>(act: (answer: T) => void): (answer: T) => void {
+    const asked = session
+    return (answer) => {
+      if (session === asked) act(answer)
+    }
+  }
 
   const events = vaultEvents({
     url() {
@@ -171,9 +185,9 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
     // A server that was started again does not know its sessions any more.
     onRefused() {
       isSignedIn(api).then(
-        (signedIn) => {
+        inThisSession((signedIn) => {
           if (!signedIn && watchers.size > 0) options.onSignedOut?.()
-        },
+        }),
         () => {},
       )
     },
@@ -184,6 +198,7 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
     if (disposed) throw new ClientError("Unknown", "The client was disposed")
     const ending = new AbortController()
     underWay = ending
+    const signedOut = inThisSession(() => options.onSignedOut?.())
     try {
       const response = await fetch(`${api}/vault/${method}`, {
         method: "POST",
@@ -195,12 +210,12 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
       // From a proxy in front of a server that is not there.
       if ([502, 503, 504].includes(response.status))
         throw new Error(`a proxy answered ${response.status}`)
-      if (response.status === 401) options.onSignedOut?.()
+      if (response.status === 401) signedOut(response)
       // Read here: the connection may still go before the end of it.
       return new Response(await response.arrayBuffer(), response)
     } catch (cause) {
       // One call may fail by itself, such as one a proxy finds too slow.
-      isSignedIn(api).catch(() => events.lost())
+      isSignedIn(api).catch(inThisSession(() => events.lost()))
       throw new ClientError(
         "Unreachable",
         `The server is unreachable: ${cause}`,
@@ -323,7 +338,10 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
         connectionWatchers.delete(onChange)
       }
     },
-    reconnect: () => events.reopen(),
+    reconnect() {
+      session += 1
+      events.reopen()
+    },
     dispose() {
       disposed = true
       watchers.clear()

@@ -31,10 +31,20 @@ export function ServerApp({
   }, [])
 
   useEffect(() => {
+    let current = true
     isSignedIn().then(
-      (signedIn) => (signedIn ? enter() : setSession("signed-out")),
-      () => setSession("signed-out"),
+      (signedIn) => {
+        if (!current) return
+        if (signedIn) enter()
+        else setSession("signed-out")
+      },
+      () => {
+        if (current) setSession("signed-out")
+      },
     )
+    return () => {
+      current = false
+    }
   }, [enter])
 
   /** The server's one vault. */
