@@ -46,6 +46,11 @@ export function announceFlushable(parent: Window): void {
 export type Saves = {
   /** Whether it holds edits that are not in its file. */
   unsaved: boolean
+  /**
+   * False while those may be no edits of the user's, such as a formula worked
+   * out as the file opened.
+   */
+  edited?: boolean
   /** Why the last save failed, while its edits are still only there. */
   error?: string
 }
@@ -56,11 +61,16 @@ export function savesReporter(
 ): (change: Partial<Saves>) => void {
   let known: Saves = { unsaved: false }
   return (change) => {
-    const { unsaved, error } = { ...known, ...change }
-    if (unsaved === known.unsaved && error === known.error) return
-    known = { unsaved, error }
+    const { unsaved, edited, error } = { ...known, ...change }
+    if (
+      unsaved === known.unsaved &&
+      edited === known.edited &&
+      error === known.error
+    )
+      return
+    known = { unsaved, edited, error }
     parent.postMessage(
-      { rocky: 1, event: "drawing.saves", unsaved, error },
+      { rocky: 1, event: "drawing.saves", unsaved, edited, error },
       "*",
     )
   }

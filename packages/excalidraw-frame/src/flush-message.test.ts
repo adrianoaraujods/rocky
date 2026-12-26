@@ -80,10 +80,18 @@ describe("the page's saves", () => {
     report({ unsaved: false })
     report({ unsaved: true })
     report({ unsaved: true })
+    report({ unsaved: true, edited: true })
     report({ error: "disk full" })
     expect(postMessage.mock.calls.map(([message]) => message)).toEqual([
       { rocky: 1, event: "drawing.saves", unsaved: true },
-      { rocky: 1, event: "drawing.saves", unsaved: true, error: "disk full" },
+      { rocky: 1, event: "drawing.saves", unsaved: true, edited: true },
+      {
+        rocky: 1,
+        event: "drawing.saves",
+        unsaved: true,
+        edited: true,
+        error: "disk full",
+      },
     ])
   })
 })

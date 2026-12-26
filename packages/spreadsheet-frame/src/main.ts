@@ -142,7 +142,12 @@ async function start(path: string, kind: FileKind, dark: boolean) {
   let pending: ReturnType<typeof setTimeout> | undefined
   let saving = false
   const reportUnsaved = () =>
-    report({ unsaved: typing || pending !== undefined || saving })
+    report({
+      unsaved: typing || pending !== undefined || saving,
+      // Univer works out formulas and row heights with commands like those of an
+      // edit, so what is `pending` may be none.
+      edited: typing || saving,
+    })
   const saver = createSaver<Workbook>({
     key: (document) => fileKey(document, kind, format),
     write: (document) =>
@@ -171,6 +176,7 @@ async function start(path: string, kind: FileKind, dark: boolean) {
     pending = undefined
     const current = snapshot()
     if (current) saver.change(current)
+    reportUnsaved()
   }
   univerAPI.addEvent(univerAPI.Event.CommandExecuted, (command) => {
     if (command.type !== MUTATION) return

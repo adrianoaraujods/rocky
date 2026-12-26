@@ -575,10 +575,14 @@ test("a link in a drawing kept in a note opens as one in a note does", async ({
   await expect(page.getByRole("tab", { name: "Sketch.md" })).toBeVisible()
 
   // The drawing's own panel takes the next one, although the other had focus.
+  // With twice the room, so that the drawing is as large in its half.
+  await page.setViewportSize({ width: 2400, height: 720 })
   await splitWithTab(page, "Other note.md")
   await expect(canvas).toBeVisible()
-  // As narrow as a phone, Excalidraw opens a link only by its mark.
-  await click(-0.56, -1.48)
+  // The drawing is fitted to the page once it is there.
+  await page.waitForTimeout(500)
+  middle = undefined
+  await click(-1, -1)
   await expect(
     page
       .getByRole("region", { name: "Panel 1" })

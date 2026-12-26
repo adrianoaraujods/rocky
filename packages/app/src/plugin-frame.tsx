@@ -293,6 +293,8 @@ export const FRAME_LOADED_TIMEOUT_MS = 2000
  *
  * With `drawing.saves` a page says whether it holds edits that are not in its
  * file (`unsaved`), and why the last save failed (`error`), as either changes.
+ * Those keep a temporary tab, unless it says that they may be none of the
+ * user's (`edited: false`).
  */
 const FLUSHABLE_EVENT = "drawing.flushable"
 const FLUSH_EVENT = "drawing.flush"
@@ -722,7 +724,8 @@ export function PluginFrame({
       }
       if (announced?.event === SAVES_EVENT) {
         holding.current = announced.unsaved === true
-        if (holding.current) live.current.onEdit?.()
+        if (holding.current && announced.edited !== false)
+          live.current.onEdit?.()
         const error = readSaveError(announced)
         if (error === undefined) recovered()
         else failed(error)

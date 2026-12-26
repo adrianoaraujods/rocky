@@ -73,6 +73,7 @@ export function createSaver<T>(options: {
         saved = documentKey
         return
       }
+      if (documentKey === saved && waiting === undefined && !inFlight) return
       waiting = { document, key: documentKey }
       onUnsaved?.(true)
       if (timer !== undefined) clearTimeout(timer)

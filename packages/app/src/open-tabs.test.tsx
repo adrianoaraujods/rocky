@@ -2531,6 +2531,7 @@ describe("a temporary tab", () => {
     const { say } = await page()
     await waitFor(() => expect(mainTabs()).toEqual(["(Sketch.excalidraw)"]))
     await say({ event: "drawing.saves", unsaved: false })
+    await say({ event: "drawing.saves", unsaved: true, edited: false })
     await waitFor(() => expect(mainTabs()).toEqual(["(Sketch.excalidraw)"]))
     await say({ event: "drawing.saves", unsaved: true })
     await waitFor(() => expect(mainTabs()).toEqual(["Sketch.excalidraw"]))

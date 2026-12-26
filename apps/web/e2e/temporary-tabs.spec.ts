@@ -16,7 +16,7 @@ test.setTimeout(120_000)
 
 const FILES = {
   ".rocky/settings.json": JSON.stringify({
-    enabledPlugins: ["image", "code", "markdown", "spreadsheet"],
+    enabledPlugins: ["image", "code", "markdown", "spreadsheet", "excalidraw"],
   }),
   "Home.typ":
     '= Home\n\n#link("Ideas")[to ideas] and #link("Plan")[to the plan]\n',
@@ -24,6 +24,27 @@ const FILES = {
   "Plan.md": "To [[Home]]\n",
   "Data.csv": "name,qty\nTea,3\n",
   "main.rs": "fn main() {}\n",
+  "Sketch.excalidraw": JSON.stringify({
+    type: "excalidraw",
+    version: 2,
+    source: "test",
+    elements: [
+      {
+        type: "text",
+        id: "text",
+        x: 10,
+        y: 10,
+        width: 5,
+        height: 5,
+        text: "A plan",
+        originalText: "A plan",
+        fontSize: 20,
+        fontFamily: 5,
+      },
+    ],
+    appState: {},
+    files: {},
+  }),
 }
 
 async function start(page: Page): Promise<void> {
@@ -74,6 +95,16 @@ test("files only read take each other's place, whatever they are", async ({
     await expectTabs(page, [name === "Plan" ? "(Plan.md)" : `(${name})`])
   }
   expect(await italic(tab(page, "Ideas"), "Ideas")).toBe("italic")
+
+  await row(page, "Sketch.excalidraw").click()
+  await expect(
+    page.frameLocator("iframe").locator("canvas.interactive"),
+  ).toBeVisible({ timeout: 30_000 })
+  // Longer than a page takes to settle, and to save what it changes by itself.
+  await page.waitForTimeout(3000)
+  await expectTabs(page, ["(Sketch.excalidraw)"])
+  await row(page, "Ideas").click()
+  await expectTabs(page, ["(Ideas)"])
 
   // Kept by a double click, it is told apart no more and stays.
   await tab(page, "Ideas").dblclick()
@@ -127,12 +158,12 @@ test("Ctrl+click and middle-click open a kept tab in the same panel", async ({
     { modifiers: ["Control"] },
     { button: "middle" },
   ]
-  /** Clicks `target` in each way, from Home alone, and expects `name` kept. */
+  /** Clicks `target` in each way, with Home alone open, and expects `name` kept. */
   async function expectNewTab(name: string, target: () => Promise<Locator>) {
     for (const ask of asks) {
-      await row(page, "Home").click()
-      const from = await target()
+      // Quick open, once it is there, hides the tabs.
       await expectTabs(page, ["(Home)"])
+      const from = await target()
       await from.click(ask)
       await expectTabs(page, ["(Home)", name])
       await expect(tab(page, name)).toHaveAttribute("aria-selected", "true")
@@ -142,6 +173,7 @@ test("Ctrl+click and middle-click open a kept tab in the same panel", async ({
       await expectTabs(page, ["(Home)"])
     }
   }
+  await row(page, "Home").click()
   await expectNewTab("main.rs", async () => row(page, "main.rs"))
   await expectNewTab("Ideas", async () => {
     const link = page
