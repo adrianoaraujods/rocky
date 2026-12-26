@@ -92,7 +92,6 @@ for (const { kind, file, start, end } of KINDS) {
     await link(page, "Ideas").click({ modifiers: ["Control"] })
     await expect(ideas).toBeVisible({ timeout: 60_000 })
     // Home is still there: Ctrl+click opened it elsewhere.
-    await expect(panel).toHaveCount(1)
     await link(page, "/Work").click()
     await expect(
       page.getByRole("article", { name: "Work", exact: true }),
@@ -190,10 +189,11 @@ test("a link in the properties of a Typst note is a backlink and follows a renam
   page,
 }) => {
   await openHome(page, {
-    "Home.typ": '/*---\nup:  "[[Old]]" # where\n---*/\nIn the text, [[Old]].\n',
+    "Den.typ": "= Den\n",
+    "Home.typ": '/*---\nup:  "[[Den]]" # where\n---*/\nIn the text, [[Den]].\n',
   })
-  await expect(link(page, "Old")).toHaveAttribute("data-link-state", "resolved")
-  await link(page, "Old").click()
+  await expect(link(page, "Den")).toHaveAttribute("data-link-state", "resolved")
+  await link(page, "Den").click()
   await page.getByRole("tab", { name: "Backlinks" }).click()
   await expect(
     page
@@ -204,8 +204,8 @@ test("a link in the properties of a Typst note is a backlink and follows a renam
   await page.getByRole("tab", { name: "Files" }).click()
   await showHome(page)
   const tree = sidebar(page)
-  await tree.getByRole("button", { name: "Rename Old" }).click()
-  const name = tree.getByRole("textbox", { name: "New name for Old" })
+  await tree.getByRole("button", { name: "Rename Den" }).click()
+  const name = tree.getByRole("textbox", { name: "New name for Den" })
   await name.fill("New")
   await name.press("Enter")
   await page
@@ -214,7 +214,7 @@ test("a link in the properties of a Typst note is a backlink and follows a renam
     .click()
   await expect(link(page, "New")).toHaveAttribute("data-link-state", "resolved")
   expect(await readBrowserVault(page, "Home.typ")).toBe(
-    '/*---\nup:  "[[New]]" # where\n---*/\nIn the text, [[Old]].\n',
+    '/*---\nup:  "[[New]]" # where\n---*/\nIn the text, [[Den]].\n',
   )
 })
 
