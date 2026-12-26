@@ -75,8 +75,8 @@ export function xlsxWith(
         ["worksheet", "worksheets/sheet1.xml"],
         ["styles", "styles.xml"],
       ]),
-      // Cells of style 1 are dates, 2 durations and 3 text.
-      "xl/styles.xml": `<styleSheet xmlns="${main}"><fonts count="1"><font/></fonts><fills count="1"><fill><patternFill patternType="none"/></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="4"><xf/><xf numFmtId="14" applyNumberFormat="1"/><xf numFmtId="46" applyNumberFormat="1"/><xf numFmtId="49" applyNumberFormat="1"/></cellXfs></styleSheet>`,
+      // Cells of style 1 are dates, 2 durations, 3 text and 4 underlined.
+      "xl/styles.xml": `<styleSheet xmlns="${main}"><fonts count="2"><font/><font><u/></font></fonts><fills count="1"><fill><patternFill patternType="none"/></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="5"><xf/><xf numFmtId="14" applyNumberFormat="1"/><xf numFmtId="46" applyNumberFormat="1"/><xf numFmtId="49" applyNumberFormat="1"/><xf fontId="1" applyFont="1"/></cellXfs></styleSheet>`,
       [SHEET]: `<worksheet xmlns="${main}" xmlns:r="${rels}">${content}</worksheet>`,
       ...(links.length > 0
         ? {

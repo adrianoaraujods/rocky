@@ -18,6 +18,7 @@ import {
   IRenderManagerService,
   type ISheetClipboardHook,
   ISheetClipboardService,
+  type ISheetLocation,
   MenuItemType,
   PREDEFINED_HOOK_NAME_PASTE,
   SetRangeValuesCommand,
@@ -25,11 +26,11 @@ import {
   SetRangeValuesUndoMutationFactory,
   SheetInterceptorService,
   SheetSkeletonManagerService,
+  type SpreadsheetSkeleton,
   getDocsSkeletonPageSize,
 } from "@univerjs/preset-sheets-core"
 import {
   BooleanNumber,
-  BorderStyleTypes,
   CommandType,
   DOCS_NORMAL_EDITOR_UNIT_ID_KEY,
   HorizontalAlign,
@@ -40,6 +41,7 @@ import {
   IUniverInstanceService,
   type Injector,
   ObjectMatrix,
+  TextDecoration,
   VerticalAlign,
   type Workbook,
   WrapStrategy,
@@ -163,6 +165,56 @@ export function installCellLinks({
     return states.get(link) ?? "resolved"
   }
 
+  const shownSkeleton = () => {
+    const workbook = univerAPI.getActiveWorkbook()
+    return (
+      workbook &&
+      injector
+        .get(IRenderManagerService)
+        .getRenderUnitById(workbook.getId())
+        ?.with(SheetSkeletonManagerService)
+        .getCurrentParam()?.skeleton
+    )
+  }
+
+  // Univer forgets where the texts are until it draws again. Lines under them
+  // move none, so what the pointer is on is still told by the last drawing.
+  let lastDrawn:
+    | { skeleton: SpreadsheetSkeleton; fonts: ObjectMatrix<IFontCacheItem> }
+    | undefined
+
+  /** The link whose text the pointer is on. */
+  let hovered: Place | undefined
+  function hover(place: Place | undefined) {
+    if (isSamePlace(place, hovered)) return
+    hovered = place
+    if (place) document.documentElement.dataset.onLink = ""
+    else delete document.documentElement.dataset.onLink
+    const skeleton = shownSkeleton()
+    const fonts = skeleton?.stylesCache.fontMatrix
+    if (skeleton && fonts && fonts.getLength() > 0)
+      lastDrawn = { skeleton, fonts }
+    redraw()
+  }
+
+  /** The line under a link, as notes have it; nothing leaves the cell's own. */
+  function lineUnder(
+    state: RockyLinkState,
+    location: ISheetLocation,
+    own: ICellData | undefined,
+  ) {
+    if (state === "resolved" && !isSamePlace(hovered, location)) return {}
+    const { worksheet, row, col } = location
+    // One the workbook has is the user's, and says more than ours.
+    if (worksheet.getComposedCellStyleByCellData(row, col, own).ul?.s) return {}
+    return {
+      ul: {
+        s: BooleanNumber.TRUE,
+        ...(state === "resolved" ? {} : { t: TextDecoration.DASH }),
+      },
+    }
+  }
+
   interceptors.intercept(INTERCEPTOR_POINT.CELL_CONTENT, {
     id: "rocky-cell-links",
     // Before the number formats, not all of which let others follow.
@@ -179,10 +231,7 @@ export function installCellLinks({
         interceptorStyle: {
           ...cell?.interceptorStyle,
           ...(rgb ? { cl: { rgb } } : {}),
-          // As in notes, not told by its colour alone.
-          ...(state !== "resolved" && rgb
-            ? { bd: { b: { s: BorderStyleTypes.DASHED, cl: { rgb } } } }
-            : { ul: { s: BooleanNumber.TRUE } }),
+          ...lineUnder(state, location, location.rawData || undefined),
         },
       })
     },
@@ -381,15 +430,12 @@ export function installCellLinks({
 
   // Pressing a link's text follows it; the rest of the cell selects it.
   const textBox = (place: Place) => {
-    const workbook = univerAPI.getActiveWorkbook()
-    const skeleton =
-      workbook &&
-      injector
-        .get(IRenderManagerService)
-        .getRenderUnitById(workbook.getId())
-        ?.with(SheetSkeletonManagerService)
-        .getCurrentParam()?.skeleton
-    const font = skeleton?.getFont(place.row, place.col)
+    const skeleton = shownSkeleton()
+    const font =
+      skeleton?.getFont(place.row, place.col) ??
+      (lastDrawn?.skeleton === skeleton
+        ? lastDrawn?.fonts.getValue(place.row, place.col)
+        : undefined)
     if (!skeleton || !font) return undefined
     const { startX, endX } = skeleton.getCellWithCoordByIndex(
       place.row,
@@ -421,8 +467,8 @@ export function installCellLinks({
     (event) => (pointer = { x: event.offsetX, y: event.offsetY }),
     true,
   )
-  const hover = injector.get(HoverManagerService)
-  hover.currentClickedCell$.subscribe((clicked) => {
+  const pointed = injector.get(HoverManagerService)
+  pointed.currentClickedCell$.subscribe((clicked) => {
     const [down, up] = [press, release]
     press = undefined
     if (!down || !up || wasEditing || down.button !== 0 || up.shiftKey) return
@@ -445,18 +491,19 @@ export function installCellLinks({
     })
   })
   let position: IPosition | undefined
-  hover.currentPosition$.subscribe((cell) => {
+  pointed.currentPosition$.subscribe((cell) => {
     position = cell?.position
-    if (!cell) delete document.documentElement.dataset.onLink
+    if (!cell) hover(undefined)
   })
-  hover.currentRichTextNoDistinct$.subscribe((cell) => {
+  pointed.currentRichTextNoDistinct$.subscribe((cell) => {
+    const place = cell && placeOf(cell)
     const isOnLink =
-      cell &&
-      position &&
-      isOnText(placeOf(cell), position, pointer.x, pointer.y)
-    if (isOnLink) document.documentElement.dataset.onLink = ""
-    else delete document.documentElement.dataset.onLink
+      place && position && isOnText(place, position, pointer.x, pointer.y)
+    hover(isOnLink ? place : undefined)
   })
+  document.documentElement.addEventListener("pointerleave", () =>
+    hover(undefined),
+  )
 
   // The menu of a cell.
   const commands = injector.get(ICommandService)
@@ -536,6 +583,11 @@ const item = (id: string, title: string, isShown: () => boolean) => ({
 
 /** One filled down from another cell has its formula there. */
 const hasFormula = (cell: ICellData) => Boolean(cell.f || cell.si)
+
+const isSamePlace = (one: Place | undefined, other: Place | undefined) =>
+  one?.subUnitId === other?.subUnitId &&
+  one?.row === other?.row &&
+  one?.col === other?.col
 
 const placeOf = ({
   subUnitId,

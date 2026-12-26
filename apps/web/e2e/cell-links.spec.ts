@@ -94,6 +94,25 @@ async function hyperlinks(page: Page, path: string) {
   )
 }
 
+/** The cells of a workbook's first sheet whose own style is underlined. */
+async function underlined(page: Page, path: string) {
+  const bytes = await readBrowserVaultBytes(page, path)
+  if (!bytes) throw new Error(`there is no ${path}`)
+  const files = await unzip(bytes)
+  const styles = files["xl/styles.xml"] ?? ""
+  const within = (tag: string) =>
+    new RegExp(`<${tag}[ >].*?</${tag}>`, "s").exec(styles)?.[0] ?? ""
+  const fonts = [
+    ...within("fonts").matchAll(/<font\/>|<font>.*?<\/font>/gs),
+  ].map(([font]) => /<u[ />]/.test(font))
+  const formats = [...within("cellXfs").matchAll(/<xf[ />][^>]*>/g)].map(
+    ([format]) => fonts[Number(attribute(format, "fontId") ?? 0)] ?? false,
+  )
+  return [...(files["xl/worksheets/sheet1.xml"] ?? "").matchAll(/<c [^>]*>/g)]
+    .filter(([cell]) => formats[Number(attribute(cell, "s") ?? 0)])
+    .map(([cell]) => attribute(cell, "r"))
+}
+
 test("[[ in an empty cell links it to the note that is picked, under the note's name", async ({
   page,
 }) => {
@@ -129,29 +148,57 @@ async function pressText(
   for (const key of modifiers) await page.keyboard.up(key)
 }
 
-/** The colours a cell is drawn in, as `#rrggbb`. */
-async function colorsIn(page: Page, row: number, column: number) {
+/** The pixels in the middle of a cell, as rows of red, green, blue, opacity. */
+async function pixelsIn(page: Page, row: number, column: number) {
   const { x, y } = await cellAt(page, row, column)
   const canvas = frame(page).locator("[id^=univer-sheet-main-canvas]")
   const box = await canvas.boundingBox()
   if (!box) throw new Error("the sheet has no canvas")
   return canvas.evaluate(
-    (element, [left, top, width]) => {
+    (element, [left, top, shown]) => {
       const sheet = element as HTMLCanvasElement
-      const scale = sheet.width / width
-      const { data } = sheet
+      const scale = sheet.width / shown
+      const { data, width, height } = sheet
         .getContext("2d")!
-        .getImageData(left * scale, top * scale, 80 * scale, 18 * scale)
-      const channels = Array.from(data, (value) =>
-        value.toString(16).padStart(2, "0"),
+        .getImageData(left * scale, top * scale, 80 * scale, 20 * scale)
+      const pixel = (line: number, at: number) =>
+        Array.from(data.subarray((line * width + at) * 4).subarray(0, 4))
+      return Array.from({ length: height }, (_line, line) =>
+        Array.from({ length: width }, (_pixel, at) => pixel(line, at)),
       )
-      const colors = new Set<string>()
-      for (let at = 0; at < channels.length; at += 4)
-        colors.add(`#${channels.slice(at, at + 3).join("")}`)
-      return [...colors]
     },
     [x - box.x - 40, y - box.y - 9, box.width] as const,
   )
+}
+
+const hex = (value: number) => value.toString(16).padStart(2, "0")
+
+/** The colours in the middle of a cell. */
+async function colorsIn(page: Page, row: number, column: number) {
+  const pixels = (await pixelsIn(page, row, column)).flat()
+  return [
+    ...new Set(
+      pixels.map((pixel) => `#${pixel.slice(0, 3).map(hex).join("")}`),
+    ),
+  ]
+}
+
+/** The line under a text without descenders: its lowest row of pixels tells. */
+async function lineUnder(page: Page, row: number, column: number) {
+  const rows = (await pixelsIn(page, row, column)).map((pixels) =>
+    pixels.map(([, , , opacity = 0]) => opacity > 100),
+  )
+  const columns = rows.flatMap((drawn) =>
+    drawn.flatMap((isInk, at) => (isInk ? [at] : [])),
+  )
+  const width = Math.max(...columns) - Math.min(...columns) + 1
+  const lowest = rows.findLast((drawn) => drawn.includes(true)) ?? []
+  const dashes = lowest
+    .map((isInk) => (isInk ? "-" : " "))
+    .join("")
+    .trim()
+  if (/^-+$/.test(dashes) && dashes.length >= width - 2) return "solid"
+  return /^-{2,4}( {2,4}-{2,4}){4,} {0,4}-*$/.test(dashes) ? "dashed" : "none"
 }
 
 /** Waits until the workbook shows, with a link in the cell. */
@@ -453,6 +500,69 @@ test("links have the app's colours, and one whose file is missing is marked", as
   await file(page, "Ideas").hover()
   await page.getByRole("button", { name: "Delete Ideas" }).click()
   await expect.poll(() => colorsIn(page, 0, 0)).toContain(destructive)
+})
+
+test("a link is underlined under the pointer only, and dashed when its file is missing", async ({
+  page,
+}) => {
+  await openWorkbook(page, "Plan.csv", {
+    "Plan.csv": "[[Ideas]],[[Nowhere]],plain\n",
+    "Ideas.typ": "Some ideas",
+  })
+  await isDrawn(page)
+  await expect.poll(() => lineUnder(page, 0, 1)).toBe("dashed")
+  expect(await lineUnder(page, 0, 0)).toBe("none")
+
+  const { x, y } = await cellAt(page, 0, 0)
+  // On the text, which starts at the left of the cell.
+  await page.mouse.move(x - 25, y, { steps: 3 })
+  await expect.poll(() => lineUnder(page, 0, 0)).toBe("solid")
+  const plain = await cellAt(page, 0, 2)
+  await page.mouse.move(plain.x, plain.y, { steps: 3 })
+  await expect.poll(() => lineUnder(page, 0, 0)).toBe("none")
+
+  await page.mouse.move(x - 25, y, { steps: 3 })
+  await expect.poll(() => lineUnder(page, 0, 0)).toBe("solid")
+  await file(page, "Ideas").hover()
+  await expect.poll(() => lineUnder(page, 0, 0)).toBe("none")
+})
+
+const link = (ref: string, id: string) =>
+  `<hyperlink ref="${ref}" r:id="${id}"/>`
+
+test("the underline a workbook gives a link stays, and ours stays out of the file", async ({
+  page,
+}) => {
+  const underlinedText = (ref: string) =>
+    text(ref, "Tea").replace("<c ", '<c s="4" ')
+  await openWorkbook(page, "Plan.xlsx", {
+    "Plan.xlsx": xlsxWith(
+      `<sheetData>${row(1, underlinedText("A1"), text("B1", "Tea"), underlinedText("C1"))}</sheetData><hyperlinks>${link("A1", "rId1")}${link("B1", "rId1")}${link("C1", "rId2")}</hyperlinks>`,
+      false,
+      "",
+      ["Ideas.typ", "Nowhere.typ"],
+    ),
+    "Ideas.typ": "Some ideas",
+  })
+  await isDrawn(page)
+  expect(await lineUnder(page, 0, 0)).toBe("solid")
+  expect(await lineUnder(page, 0, 1)).toBe("none")
+  expect(await lineUnder(page, 0, 2)).toBe("solid")
+
+  // Saved with the pointer on the link, and after its own text is edited.
+  await pressCell(page, 0, 1)
+  await page.keyboard.press("F2")
+  await page.keyboard.type("room")
+  const { x, y } = await cellAt(page, 0, 1)
+  await page.keyboard.press("Enter")
+  await page.mouse.move(x - 30, y, { steps: 3 })
+  await expect.poll(() => lineUnder(page, 0, 1)).toBe("solid")
+  await page.keyboard.type("more")
+  await page.keyboard.press("Enter")
+  await expect
+    .poll(() => sheetXml(page, "Plan.xlsx"))
+    .toMatch(/<c r="B2"[^>]*><v>/)
+  expect(await underlined(page, "Plan.xlsx")).toEqual(["A1", "C1"])
 })
 
 test("editing the text of a linked cell keeps the link, and how it looks out of the file", async ({
