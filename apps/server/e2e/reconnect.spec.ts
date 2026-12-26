@@ -1,5 +1,5 @@
 import { type ChildProcess, spawn } from "node:child_process"
-import { once } from "node:events"
+import { EventEmitter, once } from "node:events"
 import {
   mkdirSync,
   mkdtempSync,
@@ -7,6 +7,12 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs"
+import {
+  createServer,
+  type IncomingMessage,
+  request as httpRequest,
+} from "node:http"
+import { type AddressInfo, connect } from "node:net"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import type { Page } from "@playwright/test"
@@ -79,6 +85,67 @@ const test = base.extend<{ server: OwnServer }>({
   },
 })
 
+/**
+ * A proxy in front of `server`, as users have one. It can keep a request to
+ * itself for a while, for the server's answer to it to come late.
+ */
+async function slowProxy(server: OwnServer) {
+  const { port } = new URL(server.url)
+  let holding = ""
+  const held = new EventEmitter<{ request: [forward: () => void] }>()
+  const proxy = createServer((request, response) => {
+    const forward = () => {
+      const { method, url, headers } = request
+      const onward = httpRequest(
+        { host: "127.0.0.1", port, method, path: url, headers },
+        (answer) => {
+          response.writeHead(answer.statusCode ?? 502, answer.rawHeaders)
+          answer.pipe(response)
+        },
+      )
+      onward.on("error", () => response.destroy())
+      request.pipe(onward)
+    }
+    if (holding && request.url === holding) {
+      holding = ""
+      held.emit("request", forward)
+    } else forward()
+  })
+  proxy.on("upgrade", (request: IncomingMessage, socket) => {
+    const onward = connect(Number(port), "127.0.0.1", () => {
+      const headers = Array.from(
+        { length: request.rawHeaders.length / 2 },
+        (_, index) =>
+          `${request.rawHeaders[2 * index]}: ${request.rawHeaders[2 * index + 1]}\r\n`,
+      )
+      onward.write(`GET ${request.url} HTTP/1.1\r\n${headers.join("")}\r\n`)
+      onward.pipe(socket).pipe(onward)
+    })
+    for (const [one, other] of [
+      [onward, socket],
+      [socket, onward],
+    ] as const) {
+      one.on("error", () => other.destroy())
+      one.on("close", () => other.destroy())
+    }
+  })
+  proxy.listen(0, "127.0.0.1")
+  await once(proxy, "listening")
+  return {
+    url: `http://localhost:${(proxy.address() as AddressInfo).port}`,
+    /** Keeps the next request for `path`; resolves with what sends it on. */
+    async hold(path: string): Promise<() => void> {
+      holding = path
+      const [forward] = await once(held, "request")
+      return forward
+    },
+    close() {
+      proxy.close()
+      proxy.closeAllConnections()
+    },
+  }
+}
+
 // The first compile loads the engine's WASM and fonts in a worker.
 test.setTimeout(120_000)
 
@@ -141,6 +208,58 @@ test("a server that starts again gets the edits made meanwhile, and shows its ow
   await expect(
     tree(page).getByRole("button", { name: "Newer", exact: true }),
   ).toBeVisible()
+})
+
+test("a refusal from before signing in again, come late, does not end the new session", async ({
+  page,
+  server,
+}) => {
+  server.write("Home.md", "one\n\ntwo\n")
+  await server.start()
+  const proxy = await slowProxy(server)
+  try {
+    await openHome(page, { ...server, url: proxy.url })
+    const save = proxy.hold("/api/vault/writeFile")
+    await typeAtEnd(page, "typed before")
+    const sendOn = await save
+
+    await server.stop()
+    server.write("Home.md", "ONE\n\ntwo\n")
+    await server.start()
+    await expect(
+      page.getByRole("heading", { name: "Sign in again" }),
+    ).toBeVisible({ timeout: 40_000 })
+    await signIn(page)
+    await expect(page.getByLabel("Password")).toHaveCount(0)
+
+    // With the old session's cookie, which the server does not know any more.
+    const refused = page.waitForResponse(
+      (response) =>
+        response.url().endsWith("/writeFile") && response.status() === 401,
+    )
+    sendOn()
+    await refused
+
+    await expect
+      .poll(() => server.read("Home.md"))
+      .toBe("ONE\n\ntwo\ntyped before")
+    await expect(page.getByLabel("Password")).toHaveCount(0)
+    await expect(page.getByText(/Could not save/)).toHaveCount(0)
+
+    // A session that does end brings the screen back, with the edits kept.
+    await page.context().clearCookies()
+    // One key: the screen may come before a second.
+    await typeAtEnd(page, "!")
+    await expect(
+      page.getByRole("heading", { name: "Sign in again" }),
+    ).toBeVisible()
+    await signIn(page)
+    await expect
+      .poll(() => server.read("Home.md"))
+      .toBe("ONE\n\ntwo\ntyped before!")
+  } finally {
+    proxy.close()
+  }
 })
 
 test("one can sign in again whatever was open", async ({ page, server }) => {

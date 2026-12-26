@@ -126,5 +126,6 @@ pub async fn app(config: Config) -> Result<Router, String> {
     Ok(Router::new()
         .nest("/api", auth::router().merge(api).fallback(api::not_found))
         .merge(web.router())
-        .layer(auth))
+        .layer(auth)
+        .layer(axum::middleware::from_fn(auth::keep_newer_cookie)))
 }

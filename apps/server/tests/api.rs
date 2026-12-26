@@ -170,6 +170,37 @@ async fn signing_in_with_the_password_opens_the_vault_for_the_session() {
     assert_eq!(note.json(), "= Ideas\n");
 }
 
+/// The answer may come after the one that signed the browser in: it must not
+/// take the new cookie away.
+#[tokio::test]
+async fn an_answer_to_an_unknown_session_leaves_the_cookie_alone() {
+    let cookie = Server::signed_in(&[]).await.cookie;
+    // Started again, a server does not know its sessions any more.
+    let mut server = Server::start(&[]).await;
+
+    for (method, uri) in [
+        ("POST", "/api/vault/tree"),
+        ("GET", "/api/vault/events"),
+        ("GET", "/api/session"),
+        ("GET", "/"),
+    ] {
+        server.cookie.clone_from(&cookie);
+        server.request(method, uri, Some(json!({}))).await;
+        assert_eq!(server.cookie, cookie, "{method} {uri}");
+    }
+
+    let wrong = server.sign_in("hunter2").await;
+    assert_eq!(wrong.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(server.cookie, cookie);
+
+    assert_eq!(
+        server.sign_in(PASSWORD).await.status,
+        StatusCode::NO_CONTENT
+    );
+    assert_ne!(server.cookie, cookie);
+    assert_eq!(server.call("tree", json!({})).await.status, StatusCode::OK);
+}
+
 #[tokio::test]
 async fn signing_out_ends_the_session() {
     let mut server = Server::signed_in(&[("Ideas.typ", "= Ideas\n")]).await;
@@ -180,6 +211,7 @@ async fn signing_out_ends_the_session() {
         .await;
 
     assert_eq!(out.status, StatusCode::NO_CONTENT);
+    assert_eq!(server.cookie.as_deref(), Some("rocky.sid="));
     assert_eq!(note.status, StatusCode::UNAUTHORIZED);
 }
 
