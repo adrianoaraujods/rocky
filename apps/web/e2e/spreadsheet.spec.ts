@@ -145,6 +145,27 @@ async function typeIntoACell(page: Page, text: string) {
   await page.keyboard.press("Enter")
 }
 
+test("a workbook that is only read stays in a temporary tab, also as its formulas are worked out", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    ".rocky/settings.json": ON,
+    "Sums.xlsx": xlsxWith(
+      `<sheetData><row r="1"><c r="A1"><v>2</v></c><c r="B1"><f>A1*3</f></c><c r="C1"><f>SUM(A1:B1)</f><v>8</v></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>${"many words ".repeat(20)}</t></is></c></row></sheetData>`,
+    ),
+  })
+  await openBrowserVault(page)
+  await file(page, "Sums.xlsx").click()
+  await expect(frame(page).locator("canvas").first()).toBeVisible()
+  // Longer than the formulas take, and the wait for a pause in the edits.
+  await page.waitForTimeout(4000)
+  const tab = page.getByRole("tab", { name: "Sums.xlsx" })
+  await expect(tab).toHaveAccessibleDescription(/Temporary tab/)
+  await typeIntoACell(page, "777")
+  await expect(tab).not.toHaveAccessibleDescription(/Temporary tab/)
+})
+
 test("a .csv file opens in the spreadsheet frame, warns about its limits, and edits are saved to the file", async ({
   page,
 }) => {

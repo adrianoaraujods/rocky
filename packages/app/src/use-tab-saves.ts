@@ -375,10 +375,12 @@ export function useTabSaves({
    * shown; a plugin turned off closes its other tabs all the same. True once
    * `action` is done, at once when nothing has to be saved; false when a tab was
    * kept, or its plugin was turned on again. An action that depends on what is
-   * saved meanwhile is given as a function, asked again as it is done.
+   * saved meanwhile is given as a function, asked again as it is done. `done` is
+   * called with it, before anything else can happen.
    */
   function layoutDispatch(
     action: LayoutAction | (() => LayoutAction),
+    done: () => void = () => {},
   ): true | Promise<boolean> {
     const actionNow = () => (typeof action === "function" ? action() : action)
     const move = moving.current
@@ -388,6 +390,7 @@ export function useTabSaves({
           "tabId" in action && action.tabId !== undefined
             ? { ...action, tabId: tabIdAfter(move, action.tabId) }
             : action,
+          done,
         ),
       )
     }
@@ -398,6 +401,7 @@ export function useTabSaves({
       // The reason a tab was kept before goes away with it.
       setKept((tabs) => tabs.filter(({ tabId }) => !leaving.includes(tabId)))
       dispatch(actionNow())
+      done()
       return true
     }
     if (onAgain(actionNow())) return true
@@ -407,11 +411,11 @@ export function useTabSaves({
       const turnedOff = asked.type === "closePluginTabs"
       await Promise.all(editors.map(flushLeaving))
       // Files began to move meanwhile, perhaps with edits not saved yet.
-      if (moving.current) return layoutDispatch(action)
+      if (moving.current) return layoutDispatch(action, done)
       const stuck = stuckEditors(leaving)
       if (stuck.length === 0 || turnedOff) {
         stuck.push(...(await flushFrames(frames)))
-        if (moving.current) return layoutDispatch(action)
+        if (moving.current) return layoutDispatch(action, done)
       }
       if (onAgain(actionNow())) return false
       if (stuck.length === 0) return leave()

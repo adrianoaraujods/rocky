@@ -285,7 +285,10 @@ function memoryVault(files: Record<string, string>) {
       files[child] = ""
       return { path: child, parent, rewrites }
     },
-    listNotes: async () => [],
+    listNotes: async () =>
+      Object.keys(files)
+        .filter(isNote)
+        .map((path) => ({ path, title: null, aliases: [] })),
     async trash(path) {
       for (const at of Object.keys(files))
         if (mapped(at, path, "") !== at) delete files[at]
@@ -2562,18 +2565,73 @@ describe("a temporary tab", () => {
     expect(mainTabs()).toEqual(["(Plan.md)"])
   })
 
+  it("is not taken by a file asked for before the user went to it", async () => {
+    const vault = memoryVault({ ...FILES })
+    const user = await start(vault)
+    await openFromTree(user, "Home")
+    await readFile(user, "Plan")
+    await waitFor(() => expect(mainTabs()).toEqual(["Home", "(Plan.md)"]))
+    await user.click(main().getByRole("tab", { name: "Home" }))
+    let release: (() => void) | undefined
+    vault.before.readNote = () =>
+      new Promise<void>((resolve) => {
+        release = resolve
+      })
+    await readFile(user, "Ideas")
+    vault.before.readNote = undefined
+    await user.click(main().getByRole("tab", { name: "Plan.md" }))
+    await act(async () => release?.())
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+    expect(mainTabs()).toEqual(["Home", "(Plan.md)"])
+  })
+
+  it("is not taken by an earlier file that waited for an edit to be saved", async () => {
+    const vault = memoryVault({ ...FILES })
+    const user = await start(vault)
+    await readFile(user, "Home")
+    const view = await editorWith("home")
+    let release: (() => void) | undefined
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    vault.before.writeNote = () => held
+    act(() => typeAtEnd(view, "typed"))
+    await user.keyboard("{Control>}o{/Control}")
+    const quickOpen = within(
+      await screen.findByRole("dialog", { name: "Quick open" }),
+    )
+    await user.click(await quickOpen.findByRole("button", { name: /Ideas/ }))
+    await readFile(user, "Plan")
+    await act(async () => release?.())
+    await waitFor(() => expect(mainTabs()).toEqual(["Home", "(Plan.md)"]))
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+    expect(mainTabs()).toEqual(["Home", "(Plan.md)"])
+  })
+
   it("is reused by Back and Forward", async () => {
     const user = await start(memoryVault({ ...FILES }))
-    for (const name of ["Home", "Ideas", "Work"]) {
+    for (const [name, title] of [
+      ["Home", "Home"],
+      ["Plan", "Plan.md"],
+      ["Work", "Work"],
+    ]) {
       await readFile(user, name)
-      await waitFor(() => expect(mainTabs()).toEqual([`(${name})`]))
+      await waitFor(() => expect(mainTabs()).toEqual([`(${title})`]))
     }
     await command(user, /^Back/)
-    await waitFor(() => expect(mainTabs()).toEqual(["(Ideas)"]))
+    await waitFor(() => expect(mainTabs()).toEqual(["(Plan.md)"]))
     await command(user, /^Back/)
     await waitFor(() => expect(mainTabs()).toEqual(["(Home)"]))
     await command(user, /^Forward/)
-    await waitFor(() => expect(mainTabs()).toEqual(["(Ideas)"]))
+    await waitFor(() => expect(mainTabs()).toEqual(["(Plan.md)"]))
+  })
+
+  it("stays beside its note's source", async () => {
+    const user = await start(memoryVault({ ...FILES }))
+    await readFile(user, "Home")
+    await waitFor(() => expect(mainTabs()).toEqual(["(Home)"]))
+    await command(user, /as source/)
+    await waitFor(() => expect(mainTabs()).toEqual(["(Home)", "Home.typ"]))
   })
 
   it("is kept by Keep open in its menu, which goes with it", async () => {

@@ -95,7 +95,6 @@ import { measureWindow } from "./measure-window.ts"
 import { missedChanges } from "./missed-changes.ts"
 import { PanelView, panelLabel } from "./panel-view.tsx"
 import { tabDetails } from "./tab-label.ts"
-import { mapRenamedPath } from "./paths.ts"
 import {
   BUILT_IN_PLUGINS,
   documentTypeAt,
@@ -156,7 +155,7 @@ import {
   typingElsewhere,
 } from "./jumps.ts"
 import { inTime, type KeptTab, keptText } from "./tab-problems.ts"
-import { type Trail, withoutTrashed } from "./trail.ts"
+import { type Trail, withRename, withoutTrashed } from "./trail.ts"
 import { useLastVault } from "./use-last-vault.ts"
 import { useOpening } from "./use-opening.ts"
 import { useStart } from "./use-start.ts"
@@ -356,7 +355,7 @@ export function App({
     initialLayout(buildRegistry(plugins, undefined).tools),
   )
   const [trail, setTrail] = useState<Trail>({
-    notes: [],
+    paths: [],
     at: -1,
   })
   const [candidates, setCandidates] = useState<{
@@ -1450,22 +1449,32 @@ export function App({
     syncPdfText: () => syncPdfText(settingsRef.current),
     saves,
   })
-  const { activateTab, go, open, openPluginFile } = useOpening({
-    client,
-    layoutRef,
-    moving,
-    openings,
-    leavings,
-    trail,
-    setTrail,
-    saves,
-    closeCover,
-    forgetVault,
-    clearMessages: () => {
-      setCandidates(undefined)
-      setNotice(undefined)
-    },
-  })
+  const { activateTab, go, open, openPluginFile, openSource, turn } =
+    useOpening({
+      client,
+      layoutRef,
+      moving,
+      openings,
+      leavings,
+      trail,
+      setTrail,
+      saves,
+      closeCover,
+      forgetVault,
+      clearMessages: () => {
+        setCandidates(undefined)
+        setNotice(undefined)
+      },
+      typeOf,
+      setNotice,
+    })
+
+  /** What the plugins that are on open the file at `path` as. */
+  function typeOf(path: string) {
+    return documentTypeAt(plugins, path, (id) =>
+      pluginEnabled(settings?.enabledPlugins, id),
+    )
+  }
 
   /** Shows the picker instead of the vault Rocky is still starting on. */
   function leaveStart() {
@@ -1493,7 +1502,7 @@ export function App({
     setKept(() => [])
     setDisallowed([])
     setToolsLeft([])
-    setTrail({ notes: [], at: -1 })
+    setTrail({ paths: [], at: -1 })
     setLayoutState(initialLayout(buildRegistry(plugins, undefined).tools))
   }
 
@@ -1581,15 +1590,17 @@ export function App({
    * `newTab` opens it in a tab of its own, which stays. False when no tab here
    * shows it now.
    */
-  async function openPath(path: string, newTab = false): Promise<boolean> {
+  async function openPath(
+    path: string,
+    newTab = false,
+    own = turn(newTab),
+  ): Promise<boolean> {
     if (!client) return false
     if (isInternetShortcut(path)) {
       await openShortcut(path)
       return false
     }
-    const documentType = documentTypeAt(plugins, path, (id) =>
-      pluginEnabled(settings?.enabledPlugins, id),
-    )
+    const documentType = typeOf(path)
     if (documentType) {
       return openPluginFile(
         {
@@ -1599,6 +1610,7 @@ export function App({
         documentType.pluginId,
         documentType.id,
         newTab,
+        own,
       )
     }
     if (!path.endsWith(".typ")) {
@@ -1612,7 +1624,7 @@ export function App({
     }
     if (!(await settleSaves())) return false
     const name = noteNameOf(path)
-    return open({ path, name }, newTab)
+    return open({ path, name }, newTab, own)
   }
 
   /** Opens the note at `path` and goes to a place in it, when given one. */
@@ -1620,6 +1632,7 @@ export function App({
     path: string,
     visit?: Jump["visit"] | null,
     newTab = false,
+    own = turn(newTab),
   ) {
     // Nothing opens while an edit cannot be saved, so nothing may wait for it.
     if (!(await settleSaves())) return
@@ -1629,7 +1642,7 @@ export function App({
       if (pendingJump.current === jump) pendingJump.current = undefined
     }
     try {
-      if (!(await openPath(path, newTab))) drop()
+      if (!(await openPath(path, newTab, own))) drop()
     } catch (cause) {
       drop()
       throw cause
@@ -1659,6 +1672,7 @@ export function App({
     const activeTab = panel?.tabs.find((tab) => tab.id === panel.activeTabId)
     const from = sourcePath ?? (activeTab && notePathOf(activeTab))
     if (!from) return
+    const own = turn(newTab)
     setNotice(undefined)
     setCandidates(undefined)
     const link = await client.resolveLink(from, target)
@@ -1668,6 +1682,7 @@ export function App({
         link.path,
         heading && ((view) => scrollToHeading(view, heading.offset)),
         newTab,
+        own,
       )
     }
     if (link.status === "missing") {
@@ -1685,19 +1700,7 @@ export function App({
   /** Follows a rename of `from` to `to` through the history and the tabs. */
   function followRename(from: string, to: string) {
     if (!client) return
-    setTrail((current) => ({
-      ...current,
-      notes: current.notes.map((entry) => {
-        const renamed = mapRenamedPath(entry.path, from, to)
-        return renamed
-          ? {
-              ...entry,
-              path: renamed.path,
-              name: noteNameOf(renamed.path),
-            }
-          : entry
-      }),
-    }))
+    setTrail((current) => withRename(current, from, to))
     dispatch({ type: "renamePath", from, to })
   }
 
@@ -1791,7 +1794,7 @@ export function App({
       case "back":
         return { disabled: trail.at < 1 }
       case "forward":
-        return { disabled: trail.at >= trail.notes.length - 1 }
+        return { disabled: trail.at >= trail.paths.length - 1 }
       case "split-panel":
         return {}
       case "close-tab":
@@ -1963,9 +1966,7 @@ export function App({
         }
         break
       case "open-as-source":
-        if (sourceTarget) {
-          void openPluginFile(sourceTarget, "code", "code", false, true)
-        }
+        if (sourceTarget) void openSource(sourceTarget)
         break
       case "workspace-settings":
         closeCover()
@@ -2535,7 +2536,7 @@ export function App({
 
   const history = client && {
     canGoBack: trail.at > 0,
-    canGoForward: trail.at < trail.notes.length - 1,
+    canGoForward: trail.at < trail.paths.length - 1,
     go: (step: -1 | 1) => void go(step),
   }
 
