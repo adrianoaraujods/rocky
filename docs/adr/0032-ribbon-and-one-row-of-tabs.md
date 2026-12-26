@@ -8,7 +8,7 @@ Amends [ADR-0028](0028-zones-panels-and-sidebars.md), whose zones, panels and pe
 
 The window had a header (the app's name, Back, Forward and the theme), then the tabs, then each tab's own bar: three rows before any content. Each sidebar also had a 24px handle on its edge, beside the rail of its tabs. Now:
 
-- **The ribbon** runs down the window's left side and never goes away. From the top: the left sidebar's toggle, the tabs of the left sidebar's panels, and the actions on the whole app (command palette, Trash, theme, workspace settings). Choosing a tool in it while the sidebar is collapsed expands the sidebar.
+- **The ribbon** runs down the window's left side and never goes away. From the top: the left sidebar's toggle, the tabs of the left sidebar's panels, and the actions on the whole app (command palette, Trash, theme, workspace settings, Switch vault). Choosing a tool in it while the sidebar is collapsed expands the sidebar.
 - **The tabs are the top row of the window.** There is no header above them. The left sidebar's panels have a title there, as their tabs are in the ribbon; the right sidebar's tabs run along its top, like those of the main zone, instead of down its side.
 - **Toggles replace the edge handles.** The left sidebar's is in the ribbon. The others are in the window's top right corner, over the end of whichever tab strip reaches it, so each stays in place when its sidebar collapses. An edge without a sidebar has no toggle.
 - **Back and Forward are in the bar of every content tab**, before the file's location, and in an empty panel. They still go through one history for the whole vault. A web page keeps its own.

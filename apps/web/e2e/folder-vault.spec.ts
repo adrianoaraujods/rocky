@@ -12,6 +12,14 @@ import { expect, test } from "./fixtures.ts"
 // The first compile loads the engine's WASM and fonts in a worker.
 test.setTimeout(120_000)
 
+/** Leaves the open vault, for the vault picker. */
+async function switchVault(page: Page): Promise<void> {
+  await page
+    .getByRole("region", { name: "Ribbon" })
+    .getByRole("button", { name: "Switch vault" })
+    .click()
+}
+
 /**
  * Playwright cannot drive the system folder dialog, so `showDirectoryPicker`
  * hands over an OPFS folder (`picked/<name>`) instead: a real directory
@@ -151,7 +159,7 @@ test.describe("in Chromium", () => {
 
     await openBrowserVault(page)
     const first = await drawn()
-    await sidebar(page).getByRole("button", { name: "Switch vault" }).click()
+    await switchVault(page)
     await page.getByRole("button", { name: "Open folder…" }).click()
     await expect(
       page.getByRole("dialog", { name: "Choose a profile" }),
@@ -203,7 +211,7 @@ test.describe("in Chromium", () => {
     await pickFolderWithoutDialog(other, "Notes")
     // Rocky starts on the vault the first tab has open.
     await other.goto("/")
-    await sidebar(other).getByRole("button", { name: "Switch vault" }).click()
+    await switchVault(other)
     await other.getByRole("button", { name: "Open folder…" }).click()
     await expect(
       other.getByRole("dialog", { name: "Choose a profile" }),
@@ -212,7 +220,7 @@ test.describe("in Chromium", () => {
     const notes = other.getByRole("heading", { name: "Notes" })
     await expect(notes).toBeVisible()
 
-    await sidebar(page).getByRole("button", { name: "Switch vault" }).click()
+    await switchVault(page)
     await expect(recentVaults(page)).toBeVisible()
     await other.reload()
 
@@ -264,10 +272,10 @@ test.describe("in Chromium", () => {
     await dismissProfileDialog(page)
     await expect(page.getByRole("heading", { name: "Notes" })).toBeVisible()
 
-    await sidebar(page).getByRole("button", { name: "Switch vault" }).click()
+    await switchVault(page)
     await page.getByRole("button", { name: "Open folder…" }).click()
     await expect(page.getByRole("heading", { name: "Notes" })).toBeVisible()
-    await sidebar(page).getByRole("button", { name: "Switch vault" }).click()
+    await switchVault(page)
 
     await expect(recentVault(page, "Notes")).toHaveCount(1)
   })
@@ -283,7 +291,7 @@ test.describe("in Chromium", () => {
       page.getByRole("dialog", { name: "Choose a profile" }),
     ).toBeVisible()
     await dismissProfileDialog(page)
-    await sidebar(page).getByRole("button", { name: "Switch vault" }).click()
+    await switchVault(page)
 
     await recentVault(page, "Notes").hover()
     await removeButton(page, "Notes").click()
@@ -298,7 +306,7 @@ test.describe("in Chromium", () => {
     await expect(
       sidebar(page).getByRole("button", { name: "Ideas", exact: true }),
     ).toBeVisible()
-    await sidebar(page).getByRole("button", { name: "Switch vault" }).click()
+    await switchVault(page)
     await expect(recentVault(page, "Notes")).toBeVisible()
   })
 
@@ -308,7 +316,7 @@ test.describe("in Chromium", () => {
     await pickFolderWithoutDialog(page, "Notes")
     await page.goto("/")
     await openBrowserVault(page)
-    await sidebar(page).getByRole("button", { name: "Switch vault" }).click()
+    await switchVault(page)
     await seedFolder(page, "Notes", { "Ideas.typ": "= Ideas\n" })
     await page.getByRole("button", { name: "Open folder…" }).click()
     await expect(
@@ -377,7 +385,7 @@ test("a reload opens the browser vault again, and the picker once the user left 
   await expect(vault).toBeVisible()
   await expect(welcome).toBeVisible()
 
-  await sidebar(page).getByRole("button", { name: "Switch vault" }).click()
+  await switchVault(page)
   const recent = recentVault(page, "My vault")
   await expect(recent).toBeVisible()
   await page.reload()
@@ -397,7 +405,7 @@ test("a vault taken off the recent vaults is not opened at the next start", asyn
 }) => {
   await page.goto("/")
   await openBrowserVault(page)
-  await sidebar(page).getByRole("button", { name: "Switch vault" }).click()
+  await switchVault(page)
   const remove = removeButton(page, "My vault")
   // Shown by the pointer or the keyboard focus on its entry.
   await page.mouse.move(0, 0)
@@ -446,7 +454,7 @@ test.describe("on a touch screen", () => {
   }) => {
     await page.goto("/")
     await openBrowserVault(page)
-    await sidebar(page).getByRole("button", { name: "Switch vault" }).click()
+    await switchVault(page)
 
     const remove = removeButton(page, "My vault")
     await expect(remove).toHaveCSS("opacity", "1")

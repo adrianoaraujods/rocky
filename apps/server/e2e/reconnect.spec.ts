@@ -206,7 +206,10 @@ test("the connection beats, and closes with the vault", async ({
   expect(beat.payload).toBe("beat")
   await opened
 
-  await tree(page).getByRole("button", { name: "Switch vault" }).click()
+  await page
+    .getByRole("region", { name: "Ribbon" })
+    .getByRole("button", { name: "Switch vault" })
+    .click()
   await expect(
     page.getByRole("button", { name: "Open server vault" }),
   ).toBeVisible()

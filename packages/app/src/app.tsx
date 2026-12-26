@@ -2085,7 +2085,6 @@ export function App({
                 restart: () => leave(() => appWindow.restart()),
               }
             }
-            permanent={tab.content.permanent}
             // The permanent tree reads and changes them; the others follow.
             settings={tab.content.permanent ? undefined : settings}
             onVaultOpening={
@@ -2496,6 +2495,8 @@ export function App({
         commandPaletteKeybind: keybindOf("command-palette"),
         onTrash: () => runCommand("trash"),
         onSettings: () => runCommand("workspace-settings"),
+        onSwitchVault: () => runCommand("switch-vault"),
+        switchVaultKeybind: keybindOf("switch-vault"),
       })}
     >
       {leftSidebar?.panels.map((panel, index) => (

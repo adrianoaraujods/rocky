@@ -13,6 +13,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { App } from "./index.ts"
 import type { PdfDocument, PdfLoader } from "./pdf-document.ts"
+import { splitPanel } from "./test-tools.ts"
 
 const originalMatchMedia = window.matchMedia
 
@@ -265,7 +266,7 @@ describe("the full-text search tool", () => {
     const user = userEvent.setup()
     render(<App client={fakeClient()} pickVault={picks()} />)
     await openVault(user)
-    await user.click(screen.getByRole("button", { name: "Split panel" }))
+    await splitPanel(user)
 
     await runCommand(user, "New search")
     await runCommand(user, "New search")
