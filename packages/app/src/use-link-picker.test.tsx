@@ -22,8 +22,18 @@ const tree: TreeNode = {
   })),
 }
 
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (cause: Error) => void
+  const promise = new Promise<T>((yes, no) => {
+    resolve = yes
+    reject = no
+  })
+  return { promise, resolve, reject }
+}
+
 function setup() {
-  const files = Promise.withResolvers<TreeNode>()
+  const files = deferred<TreeNode>()
   const setNotice = vi.fn<(notice: string) => void>()
   let picker!: ReturnType<typeof useLinkPicker>
   function Host() {
@@ -87,7 +97,7 @@ it("does nothing once Escape came after that Enter", async () => {
 it("puts no link in place when it was closed while the link was made", async () => {
   const { files, setNotice, user, open } = setup()
   const place = vi.fn<() => void>()
-  const made = Promise.withResolvers<() => void>()
+  const made = deferred<() => void>()
   files.resolve(tree)
   await open({ pick: () => made.promise })
   await user.keyboard("idea{Enter}{Escape}")

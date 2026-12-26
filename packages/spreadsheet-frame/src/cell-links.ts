@@ -315,9 +315,21 @@ export function installCellLinks({
       say("A formula cannot be a link in a .csv file.")
       return false
     }
-    const picked = await window.rocky.links.pick(canLink())
-    if (picked) linkTo(place, picked, isNew)
-    injector.get(ILayoutService).focus()
+    // The page has the focus back before it hears what was picked, and the keys
+    // pressed from then on are the sheet's.
+    let hasFocus = false
+    const focus = () => {
+      if (!hasFocus) injector.get(ILayoutService).focus()
+      hasFocus = true
+    }
+    window.addEventListener("focus", focus)
+    try {
+      const picked = await window.rocky.links.pick(canLink())
+      if (picked) linkTo(place, picked, isNew)
+      focus()
+    } finally {
+      window.removeEventListener("focus", focus)
+    }
   }
   const linkCell = (place: Place, edited = Promise.resolve(false)) =>
     void pickFor(place, edited).catch(complain("The link could not be made"))

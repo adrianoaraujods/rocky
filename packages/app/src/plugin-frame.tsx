@@ -11,6 +11,7 @@ import {
   parseFrameRequest,
   type PickedLink,
 } from "./frame-api.ts"
+import { createFrameKeys } from "./frame-keys.ts"
 import { joinedWrites } from "./joined-writes.ts"
 import { tokenColor } from "./frame-theme.ts"
 import type { PluginManifest } from "./plugins.ts"
@@ -82,16 +83,23 @@ const BRIDGE = `(() => {
     if ((withCtrl(event) || withMeta(event)) && !types) return
     send({ rocky: ${FRAME_PROTOCOL}, event: "key", key: keyOf(event) })
   }, true)
+  const asked = () => {
+    if (!asking) return
+    asking = undefined
+    send({ rocky: ${FRAME_PROTOCOL}, event: "asked" })
+  }
   addEventListener("blur", (event) => {
-    if (event.target === window) asking = undefined
+    if (event.target === window) asked()
   }, true)
   const pick = async (ready) => {
     const mine = (asking = {})
     send({ rocky: ${FRAME_PROTOCOL}, event: "asking" })
+    // Without the focus, the page hears no keys.
+    if (!document.hasFocus()) asked()
     try {
       return (await ready) === false ? null : await call("links.pick")
     } finally {
-      if (asking === mine) asking = undefined
+      if (asking === mine) asked()
     }
   }
   // The scripts of a plugin that ships with Rocky.
@@ -709,11 +717,8 @@ export function PluginFrame({
         const pick = live.current.onPickLink
         if (!pick) throw new Error("There is no vault here to link to")
         const { signal } = page
-        const picked = await pick(signal, (press) => {
-          for (const key of earlyKeys.splice(0)) press(key)
-          pressInPicker = press
-        })
-        pressInPicker = undefined
+        const mine = keys
+        const picked = await pick(signal, mine.ready).finally(mine.over)
         // The user goes on where they were.
         if (!signal.aborted) frame.current?.focus()
         return picked
@@ -726,8 +731,7 @@ export function PluginFrame({
     }
     const requests = flushing.current
     // Keys the user pressed in the page for the link picker it asked for.
-    let earlyKeys: string[] = []
-    let pressInPicker: ((key: string) => void) | undefined
+    let keys = createFrameKeys()
     let port: MessagePort | undefined
     let confirmed = false
     let over = false
@@ -753,8 +757,7 @@ export function PluginFrame({
     /** The page that was there is gone, and answers nothing more. */
     const forgetPage = () => {
       pageWrites = newWrites()
-      earlyKeys = []
-      pressInPicker = undefined
+      keys.over()
       page.abort()
       page = new AbortController()
       flushable.current = false
@@ -804,13 +807,17 @@ export function PluginFrame({
         return
       }
       if (data?.rocky === FRAME_PROTOCOL && data.event === "asking") {
-        earlyKeys = []
+        // An earlier picker keeps its own: it may only be closing now.
+        keys = createFrameKeys()
+        keys.asked()
         return
       }
       if (data?.rocky === FRAME_PROTOCOL && data.event === "key") {
-        if (typeof data.key !== "string") return
-        if (pressInPicker) pressInPicker(data.key)
-        else earlyKeys.push(data.key)
+        if (typeof data.key === "string") keys.heard(data.key)
+        return
+      }
+      if (data?.rocky === FRAME_PROTOCOL && data.event === "asked") {
+        keys.sent()
         return
       }
       const request = parseFrameRequest(data)
