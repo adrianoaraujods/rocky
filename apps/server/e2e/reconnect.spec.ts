@@ -1,5 +1,5 @@
 import { type ChildProcess, spawn } from "node:child_process"
-import { once } from "node:events"
+import { EventEmitter, once } from "node:events"
 import {
   mkdirSync,
   mkdtempSync,
@@ -92,7 +92,7 @@ const test = base.extend<{ server: OwnServer }>({
 async function slowProxy(server: OwnServer) {
   const { port } = new URL(server.url)
   let holding = ""
-  let held = Promise.withResolvers<() => void>()
+  const held = new EventEmitter<{ request: [forward: () => void] }>()
   const proxy = createServer((request, response) => {
     const forward = () => {
       const { method, url, headers } = request
@@ -108,7 +108,7 @@ async function slowProxy(server: OwnServer) {
     }
     if (holding && request.url === holding) {
       holding = ""
-      held.resolve(forward)
+      held.emit("request", forward)
     } else forward()
   })
   proxy.on("upgrade", (request: IncomingMessage, socket) => {
@@ -134,10 +134,10 @@ async function slowProxy(server: OwnServer) {
   return {
     url: `http://localhost:${(proxy.address() as AddressInfo).port}`,
     /** Keeps the next request for `path`; resolves with what sends it on. */
-    hold(path: string) {
+    async hold(path: string): Promise<() => void> {
       holding = path
-      held = Promise.withResolvers()
-      return held.promise
+      const [forward] = await once(held, "request")
+      return forward
     },
     close() {
       proxy.close()
