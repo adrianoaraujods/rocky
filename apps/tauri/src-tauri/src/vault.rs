@@ -26,8 +26,9 @@ use crate::recent::RecentVaults;
 /// sweep task (issue #60) can hold the same state; the second field counts
 /// opens, and a sweep for an earlier generation stops itself. The third
 /// field is the vault's folder, which a terminal starts in (issue #99). The
-/// fourth counts what was asked for, openings and leavings: a folder that is
-/// slow to answer opens nothing once something else was asked for.
+/// fourth counts the openings and the removals from the recent vaults asked
+/// for: a folder that is slow to answer opens nothing, and is not listed again,
+/// once another was asked for.
 #[derive(Clone, Default)]
 pub struct OpenVault(
     Arc<Mutex<Option<Vault<FolderStorage>>>>,
@@ -764,36 +765,30 @@ pub fn recent_vaults(recent: tauri::State<'_, RecentVaults>) -> Vec<VaultRef> {
         .collect()
 }
 
-/// Takes `vault` off the recent vaults and leaves its files alone.
+/// Takes `vault` off the recent vaults and leaves its files alone. One the user
+/// left while it was opening no longer opens, which would list it again.
 #[tauri::command]
-pub fn remove_recent_vault(recent: tauri::State<'_, RecentVaults>, vault: VaultRef) -> Result<()> {
+pub fn remove_recent_vault(
+    open: tauri::State<'_, OpenVault>,
+    recent: tauri::State<'_, RecentVaults>,
+    vault: VaultRef,
+) -> Result<()> {
     let VaultRef::Folder { path } = vault else {
         return Err(CommandError::new(
             "InvalidPath",
             "Browser vaults are not available in the desktop app",
         ));
     };
+    open.3.fetch_add(1, Ordering::SeqCst);
     recent
         .remove(&path)
         .map_err(|error| CommandError::new("Storage", error.to_string()))
 }
 
-/// The vault that was open when Rocky was last closed, if any.
+/// The vault to start in: the one opened last, if any.
 #[tauri::command]
 pub fn last_vault(recent: tauri::State<'_, RecentVaults>) -> Option<VaultRef> {
     recent.last().map(|path| VaultRef::Folder { path })
-}
-
-/// Forgets the last vault, as the user left it, and one still opening.
-#[tauri::command]
-pub fn forget_last_vault(
-    open: tauri::State<'_, OpenVault>,
-    recent: tauri::State<'_, RecentVaults>,
-) -> Result<()> {
-    open.3.fetch_add(1, Ordering::SeqCst);
-    recent
-        .forget_last()
-        .map_err(|error| CommandError::new("Storage", error.to_string()))
 }
 
 /// Asks the user for a folder with the system dialog; `None` when they

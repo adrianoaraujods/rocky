@@ -2,7 +2,7 @@ import type { Page } from "@playwright/test"
 
 import {
   openVaultButton,
-  reachStartPage,
+  reachVaultPicker,
   seedBrowserVault,
   sidebar,
 } from "./browser-vault.ts"
@@ -10,7 +10,7 @@ import { expect, test } from "./fixtures.ts"
 
 const onServer = process.env.ROCKY_SERVER_E2E_VAULT !== undefined
 
-/** Has vaults wait to be opened until what it gives is called. */
+/** Has vaults opened from now on wait until what it gives is called. */
 async function holdOpening(page: Page): Promise<() => Promise<void>> {
   if (onServer) {
     const held: { release?: () => void } = {}
@@ -21,7 +21,7 @@ async function holdOpening(page: Page): Promise<() => Promise<void>> {
     })
     return async () => held.release?.()
   }
-  await page.addInitScript(() => {
+  await page.evaluate(() => {
     const held: (() => void)[] = []
     Object.assign(window, {
       openHeldVaults: () => held.splice(0).forEach((open) => open()),
@@ -70,14 +70,14 @@ async function start(page: Page) {
     "Alpha.typ": "= Alpha\n",
     ".rocky/settings.json": "{}",
   })
-  await reachStartPage(page)
+  await reachVaultPicker(page)
 }
 
 test("the app stays in place while a vault opens, out of use, and a toast says so", async ({
   page,
 }) => {
-  const open = await holdOpening(page)
   await start(page)
+  const open = await holdOpening(page)
   // There before any message, for screen readers to notice one.
   await expect(toasts(page)).toHaveAttribute("aria-live", "polite")
   await page.getByRole("button", { name: openVaultButton }).click()
@@ -119,9 +119,9 @@ test.describe("on a phone", () => {
   test("the toast keeps clear of the bar and the safe areas, and holds still under reduced motion", async ({
     page,
   }) => {
-    await holdOpening(page)
     await page.emulateMedia({ reducedMotion: "reduce" })
     await start(page)
+    await holdOpening(page)
     await page.addStyleTag({
       content: ":root { --safe-bottom: 40px; --safe-top: 30px }",
     })

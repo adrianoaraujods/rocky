@@ -1,5 +1,5 @@
 //! Recently opened vaults (spec #38, story 29): folders on the device,
-//! most recent first, and which of them was open when Rocky was last closed.
+//! most recent first, and which of them Rocky starts in.
 //! Kept in the app's data folder across launches.
 
 use std::fs;
@@ -16,7 +16,7 @@ const KEEP: usize = 10;
 /// The recent vaults' file.
 const LIST: &str = "recent-vaults.json";
 
-/// The last vault's file: its folder, or null once the user left it.
+/// The last vault's file: its folder, or null once it was taken off the list.
 const LAST: &str = "last-vault.json";
 
 pub struct RecentVaults {
@@ -48,7 +48,7 @@ impl RecentVaults {
         self.lock().folders.clone()
     }
 
-    /// The vault opened last, unless it was forgotten since.
+    /// The vault opened last, unless it was taken off the list since.
     pub fn last(&self) -> Option<PathBuf> {
         self.lock().last.clone()
     }
@@ -65,16 +65,7 @@ impl RecentVaults {
         self.save(LAST, &vaults.last).and(list)
     }
 
-    /// Forgets which vault was the last; it stays in the list, which is saved
-    /// too, as it may not have been when that vault was opened.
-    pub fn forget_last(&self) -> io::Result<()> {
-        let mut vaults = self.lock();
-        self.save(LAST, &None::<PathBuf>)?;
-        vaults.last = None;
-        self.save(LIST, &vaults.folders)
-    }
-
-    /// Takes `folder` off the list, and forgets it as the last vault. When that
+    /// Takes `folder` off the list, and `last` no longer gives it. When that
     /// can't be saved it stays in the list.
     pub fn remove(&self, folder: &Path) -> io::Result<()> {
         let mut vaults = self.lock();
@@ -210,19 +201,6 @@ mod tests {
     }
 
     #[test]
-    fn a_forgotten_last_vault_stays_in_the_list() {
-        let dir = tempfile::tempdir().unwrap();
-        let recent = RecentVaults::new(Some(dir.path().to_owned()));
-        recent.record(folder("/home/me/Notes")).unwrap();
-
-        recent.forget_last().unwrap();
-
-        let restarted = RecentVaults::new(Some(dir.path().to_owned()));
-        assert_eq!(restarted.last(), None);
-        assert_eq!(restarted.list(), [folder("/home/me/Notes")]);
-    }
-
-    #[test]
     fn a_removed_vault_is_gone_after_a_restart_and_listed_when_opened_again() {
         let dir = tempfile::tempdir().unwrap();
         let start = || RecentVaults::new(Some(dir.path().to_owned()));
@@ -253,7 +231,7 @@ mod tests {
     }
 
     #[test]
-    fn a_vault_that_could_not_be_forgotten_is_once_it_is_removed() {
+    fn a_removed_vault_is_not_the_last_though_a_later_one_was_not_saved() {
         let dir = tempfile::tempdir().unwrap();
         let data = dir.path().join("data");
         let recent = RecentVaults::new(Some(data.clone()));
@@ -262,29 +240,16 @@ mod tests {
         let away = dir.path().join("away");
         fs::rename(&data, &away).unwrap();
         fs::write(&data, "").unwrap();
-        assert!(recent.forget_last().is_err());
+        assert!(recent.record(folder("/home/me/Work")).is_err());
         fs::remove_file(&data).unwrap();
         fs::rename(&away, &data).unwrap();
 
         recent.remove(&folder("/home/me/Notes")).unwrap();
 
-        assert_eq!(RecentVaults::new(Some(data)).last(), None);
-    }
-
-    #[test]
-    fn a_vault_not_listed_when_it_opened_is_once_the_user_leaves_it() {
-        let dir = tempfile::tempdir().unwrap();
-        let data = dir.path().join("data");
-        fs::write(&data, "").unwrap();
-        let recent = RecentVaults::new(Some(data.clone()));
-        assert!(recent.record(folder("/home/me/Notes")).is_err());
-        fs::remove_file(&data).unwrap();
-
-        recent.forget_last().unwrap();
-
-        let restarted = RecentVaults::new(Some(data));
-        assert_eq!(restarted.list(), [folder("/home/me/Notes")]);
-        assert_eq!(restarted.last(), None);
+        assert_eq!(
+            RecentVaults::new(Some(data)).last(),
+            Some(folder("/home/me/Work"))
+        );
     }
 
     #[test]

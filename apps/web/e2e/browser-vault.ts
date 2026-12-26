@@ -156,43 +156,76 @@ export async function expandTree(page: Page): Promise<void> {
   await sidebar(page).getByRole("button", { name: "Expand all" }).click()
 }
 
-/** The start page's button that opens the vault. */
+/** The vault picker's button that opens the vault. */
 export const openVaultButton = serverVault
   ? "Open server vault"
   : "Open browser vault"
 
-/**
- * Gets to the start page: signs in to the server, and does nothing on the web,
- * which starts there.
- */
-export async function reachStartPage(page: Page): Promise<void> {
-  if (!serverVault) return
+/** Signs in to the server when it asks for it; its vault then opens. */
+export async function signInToServer(page: Page): Promise<void> {
   // A reload keeps the session; a new context starts at the sign-in screen.
-  await expect(
-    page.getByRole("button", { name: /^(Sign in|Open server vault)$/ }),
-  ).toBeVisible()
   const password = page.getByLabel("Password")
+  await expect(password.or(page.locator("[data-shell]"))).toBeVisible()
   if (await password.isVisible()) {
     await password.fill(serverPassword)
     await page.getByRole("button", { name: "Sign in" }).click()
   }
 }
 
+/**
+ * Gets to the vault picker, where the web starts when no vault was opened
+ * before. The server starts in its vault, which is left for it.
+ */
+export async function reachVaultPicker(page: Page): Promise<void> {
+  if (!serverVault) return
+  await signInToServer(page)
+  await dismissProfileDialog(page)
+  const phone = onPhone(page)
+  if (phone) await openDrawer(page)
+  await switchVault(page)
+  await vaultReady(page)
+  // As the web starts: with the drawer closed.
+  const drawer = page.getByRole("dialog", { name: "Left sidebar" })
+  if (phone && (await drawer.isVisible())) {
+    await page.keyboard.press("Escape")
+    await expect(drawer).toHaveCount(0)
+  }
+}
+
+/** Whether the sidebars are drawers, where the tree and the ribbon are. */
+function onPhone(page: Page): boolean {
+  return (page.viewportSize()?.width ?? 0) <= 640
+}
+
+async function openDrawer(page: Page): Promise<void> {
+  await page.getByRole("button", { name: "Open sidebar", exact: true }).click()
+}
+
+/** Leaves the open vault, for the vault picker. */
+export async function switchVault(page: Page): Promise<void> {
+  await page
+    .getByRole("region", { name: "Ribbon" })
+    .getByRole("button", { name: "Switch vault" })
+    .click()
+}
+
+/** Opens the vault from wherever the app starts. */
 export async function openBrowserVault(page: Page): Promise<void> {
   if (serverVault) {
     const needsProfile = !existsSync(join(serverVault, ".rocky/settings.json"))
-    await reachStartPage(page)
-    if ((page.viewportSize()?.width ?? 0) < 768) {
-      await page
-        .getByRole("button", { name: "Open sidebar", exact: true })
-        .click()
-    }
-    const opened = page.waitForResponse(
-      (response) => new URL(response.url()).pathname === "/api/vault/openVault",
-    )
-    await page.getByRole("button", { name: openVaultButton }).click()
-    await opened
+    await signInToServer(page)
     await vaultReady(page)
+    const button = page.getByRole("button", { name: openVaultButton })
+    // The test left the vault for the picker.
+    if (await button.isVisible()) {
+      const opened = page.waitForResponse(
+        (response) =>
+          new URL(response.url()).pathname === "/api/vault/openVault",
+      )
+      await button.click()
+      await opened
+      await vaultReady(page)
+    }
     if (needsProfile) {
       await expect(
         page.getByRole("dialog", { name: "Choose a profile" }),
@@ -202,6 +235,8 @@ export async function openBrowserVault(page: Page): Promise<void> {
     await page.getByRole("button", { name: openVaultButton }).click()
   }
   await dismissProfileDialog(page)
+  // On a phone the web's journeys opened the drawer, for the picker in it.
+  if (serverVault && onPhone(page)) await openDrawer(page)
   await expect(sidebar(page)).toBeVisible()
 }
 
@@ -210,10 +245,7 @@ export async function vaultReady(page: Page): Promise<void> {
   await expect(page.locator('[data-shell][aria-busy="false"]')).toBeVisible()
 }
 
-/**
- * Loads the page again, which opens the vault that was open; on the server the
- * user opens it.
- */
+/** Loads the page again, which opens the vault opened last. */
 export async function reloadVault(page: Page): Promise<void> {
   await page.reload()
   if (serverVault) return openBrowserVault(page)
@@ -229,7 +261,12 @@ export async function dismissProfileDialog(page: Page): Promise<void> {
   // The dialog, if there is one, comes as the vault is ready.
   await vaultReady(page)
   const dialog = page.getByRole("dialog", { name: "Choose a profile" })
-  await expect(dialog.or(sidebar(page)).first()).toBeVisible()
+  const tree = onPhone(page)
+    ? page.getByRole("button", { name: "Open sidebar", exact: true })
+    : sidebar(page)
+  await expect(
+    dialog.or(tree).or(sidebar(page)).filter({ visible: true }).first(),
+  ).toBeVisible()
   if (await dialog.isVisible()) {
     await dialog.getByRole("button", { name: "Close Choose a profile" }).click()
     await expect(dialog).toHaveCount(0)

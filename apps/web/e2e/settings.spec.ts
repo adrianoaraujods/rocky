@@ -5,7 +5,7 @@ import {
   newFile,
   openBrowserVault,
   openVaultButton,
-  reachStartPage,
+  reachVaultPicker,
   readBrowserVault,
   reloadVault,
   seedBrowserVault,
@@ -190,7 +190,7 @@ test("a button gives way under the pointer, but not when motion is unwelcome", a
   page,
 }) => {
   await page.goto("/")
-  await reachStartPage(page)
+  await reachVaultPicker(page)
   const button = page.getByRole("button", { name: openVaultButton })
   await button.hover()
   await page.mouse.down()

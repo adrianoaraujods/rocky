@@ -11,7 +11,6 @@ import { serveVault } from "./serve.ts"
 import { browserVaultStorage, directoryStorage } from "./storage.ts"
 import { ClientError } from "./types.ts"
 import {
-  forgetLastVault,
   lastVault,
   pickedFolder,
   recentVaults,
@@ -55,5 +54,4 @@ serveVault(self, {
   removeRecentVault,
   rememberVault,
   lastVault,
-  forgetLastVault,
 })

@@ -6,19 +6,12 @@ import {
   readBrowserVault,
   seedBrowserVault,
   sidebar,
+  switchVault,
 } from "./browser-vault.ts"
 import { expect, test } from "./fixtures.ts"
 
 // The first compile loads the engine's WASM and fonts in a worker.
 test.setTimeout(120_000)
-
-/** Leaves the open vault, for the vault picker. */
-async function switchVault(page: Page): Promise<void> {
-  await page
-    .getByRole("region", { name: "Ribbon" })
-    .getByRole("button", { name: "Switch vault" })
-    .click()
-}
 
 /**
  * Playwright cannot drive the system folder dialog, so `showDirectoryPicker`
@@ -206,14 +199,14 @@ test.describe("in Chromium", () => {
     ).toBeVisible()
   })
 
-  test("leaving a vault in one browser tab does not forget the one another tab has open", async ({
+  test("a start opens the vault that any browser tab opened last", async ({
     page,
   }) => {
     await page.goto("/")
     await openBrowserVault(page)
     const other = await page.context().newPage()
     await pickFolderWithoutDialog(other, "Notes")
-    // Rocky starts on the vault the first tab has open.
+    // Rocky starts on the vault the first tab opened.
     await other.goto("/")
     await switchVault(other)
     await other.getByRole("button", { name: "Open folder…" }).click()
@@ -226,9 +219,9 @@ test.describe("in Chromium", () => {
 
     await switchVault(page)
     await expect(recentVaults(page)).toBeVisible()
-    await other.reload()
+    await page.reload()
 
-    await expect(notes).toBeVisible()
+    await expect(page.getByRole("heading", { name: "Notes" })).toBeVisible()
   })
 
   test("a folder that is gone shows the picker with a message that names it", async ({
@@ -375,7 +368,7 @@ test("where folder access is missing, only browser storage is offered", async ({
   )
 })
 
-test("a reload opens the browser vault again, and the picker once the user left it", async ({
+test("a reload opens the vault opened last, also from the picker", async ({
   page,
 }) => {
   await page.goto("/")
@@ -394,13 +387,7 @@ test("a reload opens the browser vault again, and the picker once the user left 
   await switchVault(page)
   const recent = recentVault(page, "My vault")
   await expect(recent).toBeVisible()
-  await page.reload()
-  await expect(recent).toBeVisible()
   await expect(vault).toHaveCount(0)
-
-  // It stays in the recent vaults, and opening it is remembered again.
-  await recent.click()
-  await expect(vault).toBeVisible()
   await page.reload()
   await expect(vault).toBeVisible()
   await expect(welcome).toBeVisible()
@@ -421,13 +408,10 @@ test("a vault taken off the recent vaults is not opened at the next start", asyn
   await page.mouse.move(0, 0)
   await expect(remove).toHaveCSS("opacity", "0")
 
-  // Another tab of the browser has it open, so it is the one to start on.
+  // Another tab of the browser starts on it, and has it open.
   const other = await page.context().newPage()
   await other.goto("/")
-  await recentVault(other, "My vault").click()
   const vault = other.getByRole("heading", { name: "My vault" })
-  await expect(vault).toBeVisible()
-  await other.reload()
   await expect(vault).toBeVisible()
 
   await page.bringToFront()

@@ -91,8 +91,8 @@ export type VaultSidebarProps = {
   /** The user took `vault` off the recent vaults. */
   onVaultRemoved?: (vault: VaultRef) => void
   /**
-   * Rocky has just started: this tree opens the vault that was open when it
-   * was last closed, then calls `onStarted`. Until then it shows nothing.
+   * Rocky has just started: this tree opens the vault opened last, then calls
+   * `onStarted`. Until then it shows nothing.
    */
   starting?: boolean
   /** Whether the user gave up on that vault, which was slow to open. */

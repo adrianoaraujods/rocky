@@ -20,9 +20,7 @@ export type VaultOpening = {
   changingNow: RefObject<boolean>
   /** The app is out of use: a vault opens or closes, or Rocky is starting. */
   outOfUse: boolean
-  /** The vault that is opening, or did last. */
-  vault: RefObject<VaultRef | undefined>
-  /** A vault, which is `vault`, starts to open or the open one to close. */
+  /** A vault, which is `vault`, starts to open; without it the open one closes. */
   changed: (changing: boolean, vault?: VaultRef) => void
   /** `message` is why the vault did not open. */
   failed: (message: string) => void
@@ -45,7 +43,6 @@ export function useVaultOpening({
   const [messages] = useState(openingMessages)
   const [changing, setChanging] = useState(false)
   const changingNow = useRef(false)
-  const vault = useRef<VaultRef>(undefined)
   const outOfUse = changing || start.starting
 
   const leave = useEffectEvent(onLeave)
@@ -61,13 +58,11 @@ export function useVaultOpening({
     changing,
     changingNow,
     outOfUse,
-    vault,
     changed: useCallback(
       (next, opening) => {
         changingNow.current = next
         setChanging(next)
         if (!next) return
-        if (opening) vault.current = opening
         const name = opening ?? open
         messages.begin(
           `${opening ? "Opening" : "Closing"} ${name ? vaultName(name) : "vault"}…`,
