@@ -247,6 +247,49 @@ describe("the frame (a plugin of the sandboxed-ui tier)", () => {
     )
   })
 
+  it("has the user pick a link, and gets the focus back with the answer", async () => {
+    let answer: ((picked: null) => void) | undefined
+    const promise = new Promise<null>((resolve) => {
+      answer = resolve
+    })
+    const onPickLink = vi.fn<(signal: AbortSignal) => Promise<null>>(
+      () => promise,
+    )
+    const frame = await mounted(plugin(["link-picker"]), client(), {
+      onPickLink,
+    })
+    const page = connect(frame)
+
+    page.call({ rocky: 1, id: 9, method: "links.pick" })
+    await waitFor(() => expect(onPickLink).toHaveBeenCalled())
+    expect(document.activeElement).not.toBe(frame)
+    answer?.(null)
+
+    await waitFor(() =>
+      expect(page.heard).toHaveBeenCalledWith({
+        rocky: 1,
+        id: 9,
+        result: null,
+      }),
+    )
+    expect(document.activeElement).toBe(frame)
+  })
+
+  it("closes the picker of a page that goes", async () => {
+    const onPickLink = vi.fn<(signal: AbortSignal) => Promise<null>>(
+      () => new Promise(() => {}),
+    )
+    const frame = await mounted(plugin(["link-picker"]), client(), {
+      onPickLink,
+    })
+    connect(frame).call({ rocky: 1, id: 9, method: "links.pick" })
+    await waitFor(() => expect(onPickLink).toHaveBeenCalled())
+    expect(onPickLink.mock.calls[0]?.[0].aborted).toBe(false)
+
+    cleanup()
+    expect(onPickLink.mock.calls[0]?.[0].aborted).toBe(true)
+  })
+
   it("writes through the vault and tells the app", async () => {
     const fake = client()
     const onVaultWrite = vi.fn<(path: string) => void>()
@@ -346,6 +389,7 @@ describe("the frame (a plugin of the sandboxed-ui tier)", () => {
         event: "init",
         context: { kind: "file", path: "Draw/a.board" },
         theme: "dark",
+        linkColors: expect.any(Object),
       }),
     )
   })

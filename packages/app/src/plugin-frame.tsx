@@ -7,9 +7,12 @@ import {
   type FrameHost,
   frameCsp,
   handleFrameCall,
+  type LinkState,
   parseFrameRequest,
+  type PickedLink,
 } from "./frame-api.ts"
 import { joinedWrites } from "./joined-writes.ts"
+import { tokenColor } from "./frame-theme.ts"
 import type { PluginManifest } from "./plugins.ts"
 import {
   messageOf,
@@ -48,7 +51,7 @@ const BRIDGE = `(() => {
   const sourceOf = reader("source")
   const { stopImmediatePropagation } = Event.prototype
   const pending = new Map()
-  const handlers = { init: [], theme: [] }
+  const handlers = { init: [], theme: [], vault: [] }
   const last = {}
   let next = 0
   const call = (method, params) =>
@@ -108,8 +111,13 @@ const BRIDGE = `(() => {
     },
     clipboard: { writeText: (text) => call("clipboard.writeText", { text }) },
     shell: { openExternal: (url) => call("shell.openExternal", { url }) },
-    // "init" ({ context, theme }) and "theme" ({ theme }); a handler added
-    // late still hears the last message of its kind.
+    links: {
+      pick: () => call("links.pick"),
+      states: (links) => call("links.states", { links }),
+    },
+    // "init" ({ context, theme, linkColors }), "theme" ({ theme, linkColors })
+    // and "vault" (files may have changed); a handler added late still hears
+    // the last message of its kind.
     on(event, handler) {
       if (!handlers[event]) return
       handlers[event].push(handler)
@@ -345,6 +353,21 @@ function readSaveError({ error }: Record<string, unknown>): string | undefined {
   return typeof error === "string" ? error : "The page did not say why."
 }
 
+/** The colours links have in the app, as `#rrggbb`. */
+function linkColors(element: Element) {
+  const color = (token: `--${string}`) =>
+    tokenColor(
+      element,
+      token,
+      tokenColor(element, "--background", "#ffffff") ?? "#ffffff",
+    )
+  return {
+    resolved: color("--primary"),
+    missing: color("--destructive"),
+    ambiguous: color("--warning"),
+  }
+}
+
 /** The files of a built-in plugin's page, by path inside its folder. */
 export type FramePageFiles = Readonly<Record<string, string>>
 
@@ -379,6 +402,17 @@ export type PluginFrameProps = {
   onOpenLink?: (link: FrameLink) => void
   /** Shows the properties of the file, which the page's menu was asked for. */
   onOpenProperties?: () => void
+  /**
+   * Has the user choose a file for the page to link to; `null` when they choose
+   * none. `signal` tells when the page is gone.
+   */
+  onPickLink?: (signal: AbortSignal) => Promise<PickedLink | null>
+  /** Tells what the links of the page lead to. */
+  onLinkStates?: (links: string[]) => Promise<LinkState[]>
+  /** Changes when files of the vault may have, which the page is told. */
+  vaultRevision?: number
+  /** Changes when the app's colours may have, besides the theme. */
+  styleKey?: string
 }
 
 /**
@@ -400,6 +434,10 @@ export function PluginFrame({
   registerSaves,
   onOpenLink,
   onOpenProperties,
+  onPickLink,
+  onLinkStates,
+  vaultRevision = 0,
+  styleKey = "",
 }: PluginFrameProps) {
   const frame = useRef<HTMLIFrameElement>(null)
   // Whether the page announced that it saves on request, and the requests
@@ -448,6 +486,8 @@ export function PluginFrame({
     registerSaves,
     onOpenLink,
     onOpenProperties,
+    onPickLink,
+    onLinkStates,
   })
   useEffect(() => {
     live.current = {
@@ -460,6 +500,8 @@ export function PluginFrame({
       registerSaves,
       onOpenLink,
       onOpenProperties,
+      onPickLink,
+      onLinkStates,
     }
   })
 
@@ -587,6 +629,7 @@ export function PluginFrame({
           live.current.client.writeFileBytes(path, bytes),
       })
     let pageWrites = newWrites()
+    let page = new AbortController()
     const host: FrameHost = {
       permissions: permissionsKey ? permissionsKey.split("\0") : [],
       readFile: (path) => filesFor(path).readFile(path),
@@ -603,6 +646,20 @@ export function PluginFrame({
         const open = live.current.openExternal
         if (open) await open(url)
         else window.open(url, "_blank", "noopener,noreferrer")
+      },
+      async pickLink() {
+        const pick = live.current.onPickLink
+        if (!pick) throw new Error("There is no vault here to link to")
+        const { signal } = page
+        const picked = await pick(signal)
+        // The user goes on where they were.
+        if (!signal.aborted) frame.current?.focus()
+        return picked
+      },
+      async linkStates(links) {
+        const statesOf = live.current.onLinkStates
+        if (!statesOf) throw new Error("There is no vault here to look in")
+        return statesOf(links)
       },
     }
     const requests = flushing.current
@@ -631,6 +688,8 @@ export function PluginFrame({
     /** The page that was there is gone, and answers nothing more. */
     const forgetPage = () => {
       pageWrites = newWrites()
+      page.abort()
+      page = new AbortController()
       flushable.current = false
       holding.current = false
       for (const request of requests.values()) request.settle()
@@ -719,6 +778,7 @@ export function PluginFrame({
           event: "init",
           context: live.current.context,
           theme: live.current.theme,
+          linkColors: linkColors(frame.current),
         })
         return
       }
@@ -770,10 +830,22 @@ export function PluginFrame({
     }
   }, [permissionsKey, pageKey, recovered, failed])
 
-  // The page is told when the theme changes.
+  // The page is told when the colours change.
   useEffect(() => {
-    sendToPage.current?.({ rocky: FRAME_PROTOCOL, event: "theme", theme })
-  }, [theme])
+    if (!frame.current) return
+    sendToPage.current?.({
+      rocky: FRAME_PROTOCOL,
+      event: "theme",
+      theme,
+      linkColors: linkColors(frame.current),
+    })
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies
+  }, [theme, styleKey])
+
+  useEffect(() => {
+    sendToPage.current?.({ rocky: FRAME_PROTOCOL, event: "vault" })
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies
+  }, [vaultRevision])
 
   /**
    * Drops what the page has yet to hand over: it opens anew, from the file. The

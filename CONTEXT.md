@@ -165,7 +165,7 @@ A link to a note. In a Typst note it is a real Typst link, `#link("Ideas")`, so 
 _Avoid_: `rocky:` link (the scheme was dropped)
 
 **Wikilink**:
-`[[Ideas]]`, Obsidian's link syntax. Stored as a note link in Markdown notes; in the body of a Typst note only a typing shortcut that opens the link picker, never stored. The properties of any note can hold it, Typst notes too; that is provisional ([ADR-0037](docs/adr/0037-wikilinks-in-typst-note-properties.md)).
+`[[Ideas]]`, Obsidian's link syntax. Stored as a note link in Markdown notes; in the body of a Typst note only a typing shortcut that opens the link picker, never stored. A cell of a `.csv` file whose whole text is one is a link too. The properties of any note can hold it, Typst notes too; that is provisional ([ADR-0037](docs/adr/0037-wikilinks-in-typst-note-properties.md)).
 
 **Path link**:
 A link to any file in the vault that is not a note (a PDF, an image), using the path forms of a link target.
