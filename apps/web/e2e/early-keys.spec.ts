@@ -136,6 +136,22 @@ test("the keys right after [[ in a property go to the picker", async ({
   }
 })
 
+/** In the page: done once a dialog has opened, however briefly, and closed. */
+function openedAndClosed() {
+  return new Promise<void>((resolve) => {
+    let hasOpened = false
+    const observer = new MutationObserver(() => {
+      const isOpen = document.querySelector("[role=dialog]") !== null
+      if (hasOpened && !isOpen) {
+        observer.disconnect()
+        resolve()
+      }
+      hasOpened ||= isOpen
+    })
+    observer.observe(document.body, { childList: true, subtree: true })
+  })
+}
+
 test("the keys right after [[ and Ctrl+K in a cell go to the picker", async ({
   page,
 }) => {
@@ -162,9 +178,10 @@ test("the keys right after [[ and Ctrl+K in a cell go to the picker", async ({
 
   await expect(sheet).toBeFocused()
   await page.keyboard.press("ArrowDown")
+  const opened = page.evaluate(openedAndClosed)
   await page.keyboard.press("Control+k")
   await page.keyboard.press("Escape")
-  await expect(picker(page)).toHaveCount(0)
+  await opened
   await expect(sheet).toBeFocused()
   await page.keyboard.press("Control+k")
   await page.keyboard.type("idea")
