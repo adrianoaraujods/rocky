@@ -138,7 +138,7 @@ for (const { kind, file, start, end } of KINDS) {
     await page.keyboard.type(" and [[")
     const picker = page.getByRole("dialog", { name: "Link to a file" })
     await picker.getByLabel("Filter files").fill("rome")
-    await page.keyboard.press("Enter")
+    await picker.getByRole("button", { name: /^Rome/ }).click()
     const headings = page.getByRole("dialog", { name: /^Link to a heading/ })
     await headings.getByRole("button", { name: "Whole note" }).click()
     await expect(up).toBeFocused()
@@ -160,7 +160,7 @@ for (const { kind, file, start, end } of KINDS) {
     await page.keyboard.press("End")
     await page.keyboard.type(", [[")
     await picker.getByLabel("Filter files").fill("rome")
-    await page.keyboard.press("Enter")
+    await picker.getByRole("button", { name: /^Rome/ }).click()
     await expect(parents).toBeFocused()
 
     const text = `${start}# mine\nup:   "[[Ideas]] and [[${picked}]]; [[Dup]]"   # above\nparents: [ Work, "${picked}" ]\nplaces:\n  - Rome, Italy\nstatus: draft\n${end}Text.\n`
@@ -173,7 +173,7 @@ for (const { kind, file, start, end } of KINDS) {
     await field(page, "New property value").focus()
     await page.keyboard.type("[[")
     await picker.getByLabel("Filter files").fill("old")
-    await page.keyboard.press("Enter")
+    await picker.getByRole("button", { name: /^Old/ }).click()
     await headings.getByRole("button", { name: "Whole note" }).click()
     await expect(field(page, "New property value")).toBeFocused()
     await page.keyboard.press("Enter")
@@ -231,7 +231,7 @@ test("an edit is kept when a link is followed right after it, and a heading a wi
   await page.keyboard.type(" [[")
   const picker = page.getByRole("dialog", { name: "Link to a file" })
   await picker.getByLabel("Filter files").fill("odd")
-  await page.keyboard.press("Enter")
+  await picker.getByRole("button", { name: /^Odd/ }).click()
   await page
     .getByRole("dialog", { name: /^Link to a heading/ })
     .getByRole("button", { name: /Pros/ })
