@@ -2528,7 +2528,7 @@ describe("a temporary tab", () => {
     })
     const user = await start(vault)
     await readFile(user, "Ideas")
-    await readFile(user, "Sketch.excalidraw")
+    await readFile(user, "Sketch")
     const { say } = await page()
     await waitFor(() => expect(mainTabs()).toEqual(["(Sketch.excalidraw)"]))
     await say({ event: "drawing.saves", unsaved: false })
@@ -2543,7 +2543,7 @@ describe("a temporary tab", () => {
   it("that is asked to save as another file takes its place stays if it has edits", async () => {
     const vault = memoryVault({ ...FILES, [DRAWING]: "one" })
     const user = await start(vault)
-    await readFile(user, "Sketch.excalidraw")
+    await readFile(user, "Sketch")
     const { say, call, post } = await page()
     await say({ event: "drawing.flushable" })
     await readFile(user, "Ideas")

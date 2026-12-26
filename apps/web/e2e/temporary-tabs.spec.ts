@@ -96,7 +96,7 @@ test("files only read take each other's place, whatever they are", async ({
   }
   expect(await italic(tab(page, "Ideas"), "Ideas")).toBe("italic")
 
-  await row(page, "Sketch.excalidraw").click()
+  await row(page, "Sketch").click()
   await expect(
     page.frameLocator("iframe").locator("canvas.interactive"),
   ).toBeVisible({ timeout: 30_000 })
