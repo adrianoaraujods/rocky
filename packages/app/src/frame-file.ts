@@ -50,11 +50,18 @@ export type FrameFile = OpenFrameFile & {
   /**
    * The page to open when the file is no longer as the one there now read or
    * saved it. That one saves nothing more: it would put its old copy over the
-   * newer one.
+   * newer one. "unsaved" when there would be one, but the page there now
+   * `holdsEdits`: it stays, with what it knows of the file.
    */
   changedOutside(
     client: Pick<Client, "readFile">,
-  ): Promise<FramePage | undefined>
+    holdsEdits?: () => boolean,
+  ): Promise<FramePage | "unsaved" | undefined>
+  /**
+   * The user wants the page's edits, although another changed the file: its next
+   * save replaces what is there now.
+   */
+  saveOver(client: Pick<Client, "readFile">): Promise<void>
   /** The properties of the drawing, as its file has them. */
   properties(
     client: Pick<Client, "readFile"> & PropertiesHost,
@@ -80,8 +87,14 @@ const decode = (bytes: Uint8Array | undefined) =>
 /**
  * The file a plugin's page has open at `opened`, wherever it goes. Rocky writes
  * the properties of a `drawing` and the page the rest, neither over the other's.
+ * `onConflict` is told as a save is refused because another changed the file,
+ * and once that is settled.
  */
-export function frameFile(opened: string, drawing = false): FrameFile {
+export function frameFile(
+  opened: string,
+  drawing = false,
+  onConflict: (conflict: boolean) => void = nothing,
+): FrameFile {
   let at = opened
   // The bytes the page last read or saved.
   let known: Uint8Array | undefined
@@ -97,16 +110,24 @@ export function frameFile(opened: string, drawing = false): FrameFile {
     return result
   }
 
-  /** `text`, which the page saves, as the file is to hold it. */
-  async function toSave(client: Files, text: string): Promise<string> {
-    if (!drawing) return text
-    const bytes = (await client.readFile(at)) ?? known
-    if (!bytes) return text
-    const there = decode(bytes)
-    const seen = known ? [known, ...tried] : []
-    if (known && !seen.some((one) => sameDrawing(decode(one), there)))
+  /** Whether the page read or saved the file as `bytes`, or may have. */
+  function isOwn(bytes: Uint8Array): boolean {
+    const same = drawing
+      ? (one: Uint8Array) => sameDrawing(decode(one), decode(bytes))
+      : (one: Uint8Array) => sameText(one, bytes)
+    return [...(known ? [known] : []), ...tried].some(same)
+  }
+
+  /** What a save replaces. Fails when it is not what the page knows. */
+  async function replaced(
+    client: Pick<Files, "readFile">,
+  ): Promise<Uint8Array | undefined> {
+    const there = await client.readFile(at)
+    if (there && known && !isOwn(there)) {
+      onConflict(true)
       throw new Error(CHANGED)
-    return withPropertiesOf(there, text)
+    }
+    return there ?? known
   }
 
   return {
@@ -134,6 +155,7 @@ export function frameFile(opened: string, drawing = false): FrameFile {
         }
         known = bytes
         tried = []
+        onConflict(false)
         onWrite?.(at)
       }
       const nextSave = (run: () => Promise<void>) =>
@@ -147,14 +169,19 @@ export function frameFile(opened: string, drawing = false): FrameFile {
           path === named
             ? next(async () => {
                 const bytes = await client.readFile(at)
-                if (count === current) known = bytes ?? undefined
+                if (count === current) {
+                  known = bytes ?? undefined
+                  onConflict(false)
+                }
                 return bytes
               })
             : client.readFile(path),
         async writeFile(path, text) {
           if (path === named)
             return nextSave(async () => {
-              const whole = await toSave(client, text)
+              const there = await replaced(client)
+              const whole =
+                drawing && there ? withPropertiesOf(decode(there), text) : text
               await save(encode(whole), () => client.writeFile(at, whole))
             })
           await client.writeFile(path, text)
@@ -162,28 +189,33 @@ export function frameFile(opened: string, drawing = false): FrameFile {
         },
         async writeFileBytes(path, bytes) {
           if (path === named)
-            return nextSave(() =>
-              save(bytes, () => client.writeFileBytes(at, bytes)),
-            )
+            return nextSave(async () => {
+              await replaced(client)
+              await save(bytes, () => client.writeFileBytes(at, bytes))
+            })
           await client.writeFileBytes(path, bytes)
           onWrite?.(path)
         },
       }
     },
-    changedOutside: (client) =>
+    changedOutside: (client, holdsEdits = () => false) =>
       next(async () => {
         if (!known) return undefined
         const bytes = await client.readFile(at)
         if (!bytes || sameText(bytes, known)) return undefined
-        const same = drawing
-          ? (one: Uint8Array) => sameDrawing(decode(one), decode(bytes))
-          : (one: Uint8Array) => sameText(one, bytes)
-        const own = [known, ...tried].some(same)
+        const own = isOwn(bytes)
+        if (!own && holdsEdits()) return "unsaved"
         known = bytes
         tried = []
         if (own) return undefined
         current += 1
         return { count: current, path: at }
+      }),
+    saveOver: (client) =>
+      next(async () => {
+        known = (await client.readFile(at)) ?? known
+        tried = []
+        onConflict(false)
       }),
     properties: (client) =>
       next(async () =>

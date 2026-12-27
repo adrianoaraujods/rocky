@@ -518,6 +518,11 @@ export type PluginFrameProps = {
    * place until the caller removes this component.
    */
   registerSaves?: (saves: FrameSaves | undefined) => void
+  /**
+   * There while the page cannot save because another program changed its file:
+   * has its next save replace that.
+   */
+  onSaveOver?: () => Promise<void>
   /** Opens a link the user pressed in the page, once it is found safe. */
   onOpenLink?: (link: FrameLink) => void
   /** Shows the properties of the file, which the page's menu was asked for. */
@@ -569,6 +574,7 @@ export function PluginFrame({
   onVaultWrite,
   onEdit,
   registerSaves,
+  onSaveOver,
   onOpenLink,
   onOpenProperties,
   onOpenFormula,
@@ -1182,7 +1188,16 @@ export function PluginFrame({
           <SaveFailure
             save={{ status: "failed", error: failure }}
             // What comes of it is shown here.
-            onRetry={() => void flush.current().catch(() => {})}
+            onRetry={
+              onSaveOver
+                ? () =>
+                    void onSaveOver().then(
+                      () => flush.current().catch(() => {}),
+                      (cause: unknown) => failed(messageOf(cause)),
+                    )
+                : () => void flush.current().catch(() => {})
+            }
+            retry={onSaveOver && "Save over it"}
             onDiscard={discard}
           />
         )

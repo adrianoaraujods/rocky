@@ -15,12 +15,15 @@ async function openPage() {
       vault.text = text
       if (!vault.answers) throw new ClientError("Unreachable", "no answer")
     },
-    writeFileBytes: async () => {},
+    async writeFileBytes(_path: string, written: Uint8Array) {
+      vault.text = new TextDecoder().decode(written)
+    },
   }
-  const file = frameFile("Plan.board")
+  const conflicts: boolean[] = []
+  const file = frameFile("Plan.board", false, (one) => conflicts.push(one))
   const page = file.forPage({ count: 0, path: "Plan.board" }, client)
   await page.readFile("Plan.board")
-  return { vault, client, file, page }
+  return { vault, client, file, page, conflicts }
 }
 
 it("does not take its own save that got no answer for a change", async () => {
@@ -40,6 +43,44 @@ it("opens anew when another changed the file after such a save", async () => {
   await expect(page.writeFile("Plan.board", "two")).rejects.toThrow("no answer")
   vault.text = "theirs"
   expect(await file.changedOutside(client)).toBeTruthy()
+})
+
+it("does not let a page save over a file that changed, as text or as bytes", async () => {
+  const { vault, page, conflicts } = await openPage()
+  await page.writeFile("Plan.board", "two")
+  vault.text = "theirs"
+  await expect(page.writeFile("Plan.board", "three")).rejects.toThrow(
+    "changed outside",
+  )
+  await expect(
+    page.writeFileBytes("Plan.board", bytes("three")),
+  ).rejects.toThrow("changed outside")
+  expect(vault.text).toBe("theirs")
+  expect(conflicts.at(-1)).toBe(true)
+})
+
+it("saves over such a file once the user says so, but not over a newer one", async () => {
+  const { vault, client, file, page, conflicts } = await openPage()
+  vault.text = "theirs"
+  await expect(page.writeFile("Plan.board", "two")).rejects.toThrow()
+  await file.saveOver(client)
+  vault.text = "newer"
+  await expect(page.writeFile("Plan.board", "two")).rejects.toThrow()
+  await file.saveOver(client)
+  await page.writeFile("Plan.board", "two")
+  expect(vault.text).toBe("two")
+  expect(conflicts.at(-1)).toBe(false)
+})
+
+it("keeps the page of a file that changed while it holds edits", async () => {
+  const { vault, client, file, page } = await openPage()
+  vault.text = "theirs"
+  expect(await file.changedOutside(client, () => true)).toBe("unsaved")
+  // The page still knows only what it read.
+  await expect(page.writeFile("Plan.board", "two")).rejects.toThrow()
+  expect(await file.changedOutside(client, () => false)).toMatchObject({
+    count: 1,
+  })
 })
 
 const DRAWN = `{"type":"excalidraw","elements":[]}`

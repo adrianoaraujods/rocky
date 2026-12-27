@@ -567,6 +567,36 @@ test("a spreadsheet opened anew, because its file changed, still saves as it clo
   expect(await readBrowserVault(page, "Data.csv")).toBe("last;2.50\nc;3.50\n")
 })
 
+test("an edit in a spreadsheet that another program changes is saved only if the user says so", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    ".rocky/settings.json": ON,
+    "Data.csv": "a,b\n",
+  })
+  await openBrowserVault(page)
+  await file(page, "Data.csv").click()
+  const strip = page.getByRole("alert")
+  for (const [mine, choice] of [
+    ["discarded", "Discard"],
+    ["kept", "Save over it"],
+  ] as const) {
+    await pressCell(page, 0, 0)
+    await page.keyboard.type(mine)
+    await seedBrowserVault(page, { "Data.csv": `${choice},theirs\n` })
+    await page.keyboard.press("Enter")
+    await expect(strip).toContainText("The file was changed outside this tab")
+    expect(await readBrowserVault(page, "Data.csv")).toBe(`${choice},theirs\n`)
+    await page.getByRole("button", { name: choice }).click()
+    await expect(strip).toHaveCount(0)
+  }
+  // The second time, the page had what the first change left there.
+  await expect
+    .poll(() => readBrowserVault(page, "Data.csv"))
+    .toBe("kept,theirs\n")
+})
+
 test("a spreadsheet that cannot be saved stays open and says so", async ({
   page,
 }) => {
