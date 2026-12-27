@@ -231,6 +231,34 @@ test("a drag that starts on the name of a folder note moves the folder", async (
   await expect(page.getByRole("tab", { name: "Projects" })).toHaveCount(0)
 })
 
+test("Ctrl+click and middle-click on the name open the folder note in a kept tab", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    "Home.typ": "= Home\n",
+    "Projects/Projects.typ": "= All projects\n",
+    "Projects/Rocky.typ": "= Rocky\n",
+  })
+  await openBrowserVault(page)
+  await nameOf(page, "Home").click()
+  const tab = page.getByRole("tab", { name: "Projects", exact: true })
+  for (const ask of [
+    { modifiers: ["ControlOrMeta" as const] },
+    { button: "middle" as const },
+  ]) {
+    await nameOf(page, "Projects").click(ask)
+    await expect(tab).toBeVisible()
+    await expect(tab).not.toHaveAccessibleDescription("Temporary tab")
+    await expect(
+      page.getByRole("tab", { name: "Home", exact: true }),
+    ).toBeVisible()
+    await expect(rowOf(page, "Rocky")).toHaveCount(0)
+    await page.getByRole("button", { name: "Close Projects" }).click()
+    await expect(tab).toHaveCount(0)
+  }
+})
+
 test("the name can still be clicked in the narrowest sidebar", async ({
   page,
 }) => {
@@ -252,14 +280,10 @@ test("the name can still be clicked in the narrowest sidebar", async ({
 
   for (const name of ["Projects", "Reading", "Library"]) {
     await rowOf(page, name).hover()
-    const row = await boxOf(rowOf(page, name))
     const { x, y, width, height } = await boxOf(nameOf(page, name))
-    console.log(name, row.width, width)
     expect(width).toBeGreaterThanOrEqual(40)
     await page.mouse.click(x + width - 4, y + height / 2)
-    await expect(
-      page.getByRole("article", { name, exact: true }),
-    ).toBeVisible()
+    await expect(page.getByRole("article", { name, exact: true })).toBeVisible()
   }
 
   // The buttons that don't fit are reached with Tab.

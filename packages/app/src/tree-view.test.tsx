@@ -352,6 +352,17 @@ describe("The file tree's structure", () => {
     expect(selected()).toEqual(["Work"])
   })
 
+  it("roots the tree at a folder from its menu", async () => {
+    const roots: string[] = []
+    const { user } = await show(memoryVault(files), {
+      onRootChange: (root) => void roots.push(root),
+    })
+
+    await chooseFrom(user, "Work", "Root file tree here")
+
+    expect(roots).toEqual(["Work"])
+  })
+
   it("gives the full path of a name that may be cut", async () => {
     await show(memoryVault(files))
     expect(screen.getByTitle("Work/Clients/Acme.typ").textContent).toBe("Acme")
@@ -911,6 +922,7 @@ describe("A row's menu", () => {
       "Typst note",
       "Folder",
       "Collapse all",
+      "Root file tree here",
       "RenameF2",
       "DeleteDelete",
     ])

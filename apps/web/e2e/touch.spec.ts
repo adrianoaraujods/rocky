@@ -130,6 +130,51 @@ test("tapping a tree row never hits a button that does not show", async ({
   await expect(row).toHaveCount(0)
 })
 
+test("a folder note's name can be tapped in a narrow sidebar, with the row's buttons shown", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    ".rocky/settings.json": "{}",
+    ".rocky/layout.json": JSON.stringify({
+      version: 1,
+      main: { panels: [{ tabs: [] }] },
+      sidebars: {
+        left: {
+          collapsed: false,
+          size: 180,
+          panels: [
+            { tabs: [{ type: "tool", toolId: "files", permanent: true }] },
+          ],
+        },
+      },
+    }),
+    "Projects/Projects.typ": "= All projects\n",
+    "Projects/Rocky.typ": "= Rocky\n",
+  })
+  await openBrowserVault(page)
+  const tree = sidebar(page)
+  const row = tree.getByRole("treeitem", { name: "Projects", exact: true })
+  const box = await row.boundingBox()
+  if (!box) throw new Error("The row has no box")
+  expect(box.width).toBeLessThan(200)
+  await page.touchscreen.tap(box.x + 32, box.y + box.height / 2)
+  await expect(row).toHaveAttribute("aria-expanded", "true")
+  const more = tree.getByRole("button", { name: "More actions for Projects" })
+  await expect(more).toBeInViewport({ ratio: 0.9 })
+
+  const name = await tree
+    .getByRole("button", { name: "Projects", exact: true })
+    .boundingBox()
+  if (!name) throw new Error("The name has no box")
+  expect(name.width).toBeGreaterThanOrEqual(40)
+  await page.touchscreen.tap(name.x + name.width - 4, name.y + name.height / 2)
+  await expect(
+    page.getByRole("article", { name: "Projects", exact: true }),
+  ).toBeVisible()
+  await expect(row).toHaveAttribute("aria-expanded", "true")
+})
+
 test("a row's button opens its menu, which makes things inside it", async ({
   page,
 }) => {
