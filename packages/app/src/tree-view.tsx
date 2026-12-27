@@ -656,17 +656,17 @@ type RowActions = TreeViewProps & {
 }
 
 /**
- * The width of `count` row buttons. Where the name is a link, only as many
+ * The width of `count` row buttons, with 0.25rem around them. Where the name is a link, only as many
  * show as leave 3rem of it to click; the rest wrap out of sight, where Tab
  * still reaches them, and the row's menu does what they do.
  */
 function buttonsWidth(count: number, { node, level }: TreeRow): string {
   const all = `${count * 1.5}rem`
-  if (!node.folderNote) return all
+  if (!node.folderNote) return `calc(${all} + 0.25rem)`
   // The lines of the levels above, the chevron, the icon, a warning and 3rem.
   const warning = node.nameProblem ? 1.375 : 0
   const taken = `${(level - 1) * 0.75 + 1.5 + 1.375 + warning + 3 + 0.25}rem`
-  return `min(${all}, max(1.5rem, round(down, 100% - ${taken}, 1.5rem)))`
+  return `calc(min(${all}, max(1.5rem, round(down, 100% - ${taken}, 1.5rem))) + 0.25rem)`
 }
 
 type RowProps = {
@@ -782,9 +782,9 @@ const Row = memo(
         }
         className={cn(
           "group/row focus-visible:ring-ring relative flex h-7 cursor-default items-center rounded-md pr-1 outline-none select-none focus-visible:ring-2 focus-visible:ring-inset",
-          "hover:pr-[calc(var(--actions)+0.25rem)] focus-visible:pr-[calc(var(--actions)+0.25rem)] has-focus-visible:pr-[calc(var(--actions)+0.25rem)]",
+          "hover:pr-(--actions) focus-visible:pr-(--actions) has-focus-visible:pr-(--actions)",
           // A finger's rows can have one button more, for the menu.
-          "pointer-coarse:data-current:pr-[calc(var(--touch-actions)+0.25rem)] pointer-coarse:focus-visible:pr-[calc(var(--touch-actions)+0.25rem)] pointer-coarse:has-focus-visible:pr-[calc(var(--touch-actions)+0.25rem)]",
+          "pointer-coarse:data-current:pr-(--touch-actions) pointer-coarse:focus-visible:pr-(--touch-actions) pointer-coarse:has-focus-visible:pr-(--touch-actions)",
           active
             ? "bg-foreground/8 before:bg-primary font-medium before:absolute before:inset-y-1 before:left-0 before:w-0.5 before:rounded-full"
             : "hover:bg-foreground/5",
@@ -871,7 +871,7 @@ const Row = memo(
             if (document.activeElement === event.target) return
             event.currentTarget.scrollTop = 0
           }}
-          className="group-hover/row:opacity-100 group-focus-visible/row:opacity-100 group-has-focus-visible/row:opacity-100 pointer-coarse:pointer-events-none pointer-coarse:group-data-current/row:pointer-events-auto pointer-coarse:group-data-current/row:opacity-100 absolute inset-y-0 right-0.5 flex w-(--actions) flex-wrap content-start overflow-hidden opacity-0 *:my-0.5 *:focus-visible:ring-inset group-data-dragging/tree:invisible pointer-coarse:w-(--touch-actions)"
+          className="group-hover/row:opacity-100 group-focus-visible/row:opacity-100 group-has-focus-visible/row:opacity-100 pointer-coarse:pointer-events-none pointer-coarse:group-data-current/row:pointer-events-auto pointer-coarse:group-data-current/row:opacity-100 absolute inset-y-0 right-0 flex w-(--actions) px-0.5 flex-wrap content-start overflow-hidden opacity-0 *:my-0.5 *:focus-visible:ring-inset group-data-dragging/tree:invisible pointer-coarse:w-(--touch-actions)"
         >
           {/* A mouse has the right click and a keyboard Shift+F10. */}
           {hasMenuButton && (
