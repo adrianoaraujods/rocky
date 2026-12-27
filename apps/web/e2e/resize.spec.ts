@@ -14,7 +14,21 @@ test.setTimeout(120_000)
 
 type Box = { x: number; y: number; width: number; height: number }
 
+/** Waits until the page has drawn what changed so far. */
+const nextDrawing = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise((done) =>
+        requestAnimationFrame(() => requestAnimationFrame(done)),
+      ),
+  )
+
+/**
+ * Where an element is on screen. Panels are put in their places as a frame is
+ * drawn (`ZoneView`), so one asked for before that is where it was.
+ */
 async function box(target: Locator): Promise<Box> {
+  await nextDrawing(target.page())
   const found = await target.boundingBox()
   if (!found) throw new Error("The element has no box")
   return found
@@ -74,12 +88,7 @@ async function resizeWindow(
 ): Promise<void> {
   await page.setViewportSize({ width, height })
   await page.waitForFunction((now) => innerWidth === now, width)
-  await page.evaluate(
-    () =>
-      new Promise((done) =>
-        requestAnimationFrame(() => requestAnimationFrame(done)),
-      ),
-  )
+  await nextDrawing(page)
 }
 
 async function savedLayout(page: Page) {

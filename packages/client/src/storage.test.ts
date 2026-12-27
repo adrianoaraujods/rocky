@@ -97,3 +97,33 @@ test("reads made together look a folder up once, and later ones anew", async () 
   root.Work = folder({ Deep: folder({ "A.md": file("another") }) })
   expect(await read("Work/Deep/A.md")).toBe("another")
 })
+
+/** A file that is replaced as it is read, `times` times, with `error`. */
+function replacedFile(times: number, error: string) {
+  let left = times
+  const getFile = async () => ({
+    arrayBuffer: async () => {
+      if (left-- > 0) throw new DOMException("", error)
+      return new TextEncoder().encode("whole").buffer
+    },
+  })
+  const root = { getFileHandle: async () => ({ getFile }) }
+  return directoryStorage(root as unknown as FileSystemDirectoryHandle)
+}
+
+// What Chromium says when a write ends between `getFile` and reading what it
+// gave. The first of them would pass for a file that is not there.
+test.each(["NotFoundError", "NotReadableError"])(
+  "a file that is replaced as it is read is read whole, after a %s",
+  async (error) => {
+    const bytes = await replacedFile(2, error).read("a.md")
+    expect(bytes && new TextDecoder().decode(bytes)).toBe("whole")
+  },
+)
+
+test("a file that never can be read is no missing file", async () => {
+  for (const error of ["NotFoundError", "NotReadableError"])
+    await expect(
+      replacedFile(Infinity, error).read("a.md"),
+    ).rejects.toMatchObject({ name: "NotReadableError" })
+})

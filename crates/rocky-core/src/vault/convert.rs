@@ -137,7 +137,8 @@ impl<S: Storage> Vault<S> {
         let Err(error) = done else {
             return Ok(prepared.to);
         };
-        match self.undo_conversion(&prepared.to, undo).await {
+        let undone = self.undo_conversion(&prepared.to, prepared.text.as_bytes(), undo);
+        match undone.await {
             Ok(()) => Err(error),
             Err(left) => Err(Error::Storage(format!("{error}; {left}"))),
         }
@@ -271,10 +272,15 @@ impl<S: Storage> Vault<S> {
         self.apply_link_rewrites(rewrites).await
     }
 
-    /// Puts back what a conversion to `to` changed. A file that another program
-    /// changed since is left alone, and so is the new drawing then, as links may
-    /// lead to it: fails, saying so.
-    async fn undo_conversion(&mut self, to: &VaultPath, undo: Undo) -> Result<(), String> {
+    /// Puts back what a conversion to `to`, which wrote `text` there, changed. A
+    /// file that another program changed since is left alone, and so is the new
+    /// drawing then, as links may lead to it: fails, saying so.
+    async fn undo_conversion(
+        &mut self,
+        to: &VaultPath,
+        text: &[u8],
+        undo: Undo,
+    ) -> Result<(), String> {
         let mut left = Vec::new();
         for (path, before) in undo.files {
             let now = self.storage.read(&path).await;
@@ -304,8 +310,14 @@ impl<S: Storage> Vault<S> {
                 left.join(", ")
             ));
         }
-        if let Err(error) = self.storage.delete(to).await {
-            return Err(format!("\"{to}\" could not be removed again: {error}"));
+        let not_removed = |error| format!("\"{to}\" could not be removed again: {error}");
+        if let Some(now) = self.storage.read(to).await.map_err(not_removed)? {
+            // A write that failed may have left the start of the text.
+            if !text.starts_with(&now) {
+                self.index_file(to, &now);
+                return Err(format!("\"{to}\" stays, as another program changed it"));
+            }
+            self.storage.delete(to).await.map_err(not_removed)?;
         }
         self.index.remove(to);
         Ok(())

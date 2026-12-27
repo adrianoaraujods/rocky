@@ -12,7 +12,7 @@ import type {
 } from "./frame-api.ts"
 import { imageMimeType } from "./image-tab.tsx"
 import { flattenFiles, type LinkFile } from "./link-picker-dialog.tsx"
-import { relativePath } from "./paths.ts"
+import { noteName, relativePath } from "./paths.ts"
 import { pressKey } from "./press-key.ts"
 
 /** What the link picker was opened for. */
@@ -149,9 +149,7 @@ export function useLinkPicker(
       target: await current.linkTarget(from, path),
       path: relativePath(from, path),
       ...(heading ? { heading: heading.label ?? heading.text } : {}),
-      name: path
-        .slice(path.lastIndexOf("/") + 1)
-        .replace(/\.(typ|md|excalidraw)$/, ""),
+      name: noteName(path.slice(path.lastIndexOf("/") + 1)),
     }
   }
 

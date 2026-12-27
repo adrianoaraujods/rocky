@@ -1,6 +1,7 @@
 import type { VaultPicture } from "@rocky/excalidraw-frame/picture-file"
 
 import { type AskFrame, frameExports } from "./frame-exports.ts"
+import { hashOf } from "./hash.ts"
 import type { FramePageFiles } from "./plugin-frame.tsx"
 
 /** A picture as SVG, for a light page and for a dark one. */
@@ -23,7 +24,10 @@ export const framePictures = (
     pageFiles,
     topic: "picture",
     keyOf: ({ text, pictures = [] }) =>
-      [text, ...pictures.flatMap(Object.values)].join("\0"),
+      [
+        hashOf(text),
+        ...pictures.flatMap(({ file, dataURL }) => [file, hashOf(dataURL)]),
+      ].join("\0"),
     tell: ({ text, pictures }) => ({ text, pictures }),
     read({ light, dark, empty }) {
       if (empty === true) return "empty"

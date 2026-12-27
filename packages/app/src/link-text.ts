@@ -1,6 +1,6 @@
 import type { MarkdownLinks } from "@rocky/client"
 
-import { isMarkdownPath } from "./paths.ts"
+import { isMarkdownPath, noteName } from "./paths.ts"
 
 /**
  * A link destination written for a Markdown link: spaces and the characters
@@ -52,11 +52,11 @@ export type NoteLinkRequest = {
 export function noteLinkText(request: NoteLinkRequest): string {
   const { from, target, fragment, selection, name } = request
   if (!isMarkdownPath(from)) {
-    const text = selection || name.replace(/\.(typ|md|excalidraw)$/, "")
+    const text = selection || noteName(name)
     return `#link("${target}${fragment}")[${text}]`
   }
   if (request.syntax === "markdown") {
-    const text = selection || name.replace(/\.(typ|md|excalidraw)$/, "")
+    const text = selection || noteName(name)
     return `[${text}](${encodeMarkdownDestination(`${target}${fragment}`)})`
   }
   return selection

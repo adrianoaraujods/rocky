@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from "vitest"
 
 import {
   type DrawingVault,
+  picturesOf,
   useDrawingFiles,
   type VaultItem,
 } from "./drawing-files.ts"
@@ -13,6 +14,12 @@ import type { DrawingPage } from "./plugin-frame.tsx"
 afterEach(cleanup)
 
 const MB = 1024 * 1024
+
+// Images this large take jsdom seconds to encode. Only the length counts here.
+vi.mock("@rocky/client", async (original) => ({
+  ...(await original<object>()),
+  toBase64: (bytes: Uint8Array) => "x".repeat(Math.ceil(bytes.length / 3) * 4),
+}))
 
 function setup(
   files: Record<string, Uint8Array | (() => Promise<Uint8Array>)>,
@@ -65,9 +72,12 @@ function setup(
   }
 }
 
-const holding = (file: string) =>
+const holding = (...files: string[]) =>
   JSON.stringify({
-    elements: [{ type: "image", customData: { rocky: { file } } }],
+    elements: files.map((file) => ({
+      type: "image",
+      customData: { rocky: { file } },
+    })),
   })
 
 it("puts what fits in a drawing, and says what does not", async () => {
@@ -122,4 +132,44 @@ it("sends an image that changes during a drop after the drop", async () => {
   read(new Uint8Array(1))
   await act(() => done)
   await vi.waitFor(() => expect(sent).toEqual(["show", "place", "show"]))
+})
+
+it("reads a drawing's images one at a time, up to what a drawing may take", async () => {
+  const names = Array.from({ length: 10 }, (_, index) => `/${index}.png`)
+  let [reading, most, read] = [0, 0, 0]
+  const pictures = await picturesOf(holding(...names), "Plan.excalidraw", {
+    async readFile() {
+      read++
+      most = Math.max(most, ++reading)
+      await new Promise((done) => setTimeout(done))
+      reading--
+      return new Uint8Array(10 * MB)
+    },
+    resolveLink: async (_from, target) => ({
+      status: "resolved",
+      path: target.slice(1),
+      heading: null,
+    }),
+  })
+  expect(most).toBe(1)
+  // Three of 13.3 MB as text fit in 48 MB. The fourth says that no more do.
+  expect(pictures.map(({ file }) => file)).toEqual(names.slice(0, 3))
+  expect(read).toBe(4)
+})
+
+it("says once that a drawing's images are too many to show as they are", async () => {
+  const names = ["a.png", "b.png", "c.png", "d.png"]
+  const { drawing, sent, notices, change } = setup(
+    Object.fromEntries(names.map((name) => [name, new Uint8Array(15 * MB)])),
+  )
+  drawing().pictures.heard(holding(...names.map((name) => `/${name}`)))
+  await vi.waitFor(() => expect(sent).toEqual(["show"]))
+  drawing().pictures.sendAll()
+  await vi.waitFor(() => expect(sent).toEqual(["show", "show"]))
+  expect(notices).toEqual([
+    "The drawing keeps the copies it has of some images: a drawing takes 48 MB of images.",
+  ])
+  // One that is not shown is still followed.
+  change("d.png")
+  await vi.waitFor(() => expect(sent).toHaveLength(3))
 })

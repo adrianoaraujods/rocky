@@ -11,6 +11,7 @@ import { afterEach, expect, it, vi } from "vitest"
 
 import { FileFrame, type OpenFrame } from "./file-frame.tsx"
 import { BUILT_IN_PLUGINS } from "./plugins.ts"
+import { framePort } from "./test-frame.ts"
 
 afterEach(cleanup)
 
@@ -205,4 +206,131 @@ it("has the page offer images of the vault only where there is one", async () =>
     })
   ready()
   expect(sent).not.toHaveBeenCalledWith({ rocky: 1, event: "files.vault" }, "*")
+})
+
+/** A page of a plugin's that holds edits, over a file another program changes. */
+async function openEdited() {
+  const vault = { text: "one", unreadable: false }
+  const client = {
+    readPluginFile: async () => null,
+    async readFile() {
+      if (vault.unreadable) throw new Error("no answer")
+      return new TextEncoder().encode(vault.text)
+    },
+    async writeFile(_path: string, text: string) {
+      vault.text = text
+    },
+    writeFileBytes: async () => {},
+  }
+  const board = (revision: number) => (
+    <FileFrame
+      tabId="tab"
+      path="Costs.csv"
+      revision={revision}
+      plugin={BUILT_IN_PLUGINS.find(({ id }) => id === "spreadsheet")!}
+      client={client}
+      theme="light"
+      pageFiles={async () => ({ "index.html": "<p>the page</p>" })}
+      register={() => {}}
+    />
+  )
+  const { rerender } = render(board(0))
+  const page = await screen.findByTitle<HTMLIFrameElement>(/Spreadsheet/)
+  const { port, heard, call } = framePort()
+  const say = (data: object, ports: MessagePort[] = []) =>
+    act(async () => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          data: { rocky: 1, ...data },
+          source: page.contentWindow,
+          ports,
+        }),
+      )
+    })
+  await say({ event: "ready" }, [port])
+  let calls = 0
+  /** The page's `method`, and what it failed with. */
+  const ask = async (method: string, params: object) => {
+    const id = `call-${++calls}`
+    await act(async () =>
+      call({ rocky: 1, id, method, params: { path: "Costs.csv", ...params } }),
+    )
+    return waitFor(() => {
+      const answer = heard.mock.calls
+        .map(([one]) => one as { id?: string; error?: { message: string } })
+        .find((one) => one.id === id)
+      if (!answer) throw new Error("no answer yet")
+      return answer.error?.message
+    })
+  }
+  await ask("vault.read", {})
+  await say({ event: "drawing.flushable" })
+  await say({ event: "drawing.saves", unsaved: true })
+  /** The page saves, as it does a little after an edit and when it is asked. */
+  const save = async () => {
+    const error = await ask("vault.write", { text: "mine" })
+    await say({ event: "drawing.saves", unsaved: error !== undefined, error })
+    return error
+  }
+  const post = vi
+    .spyOn(page.contentWindow!, "postMessage")
+    .mockImplementation((data: { event?: string; requestId?: string }) => {
+      if (data.event !== "drawing.flush") return
+      void save().then((error) =>
+        say({ event: "drawing.flushed", requestId: data.requestId, error }),
+      )
+    })
+  const changed = async () => {
+    vault.text = "theirs"
+    await act(async () => rerender(board(1)))
+  }
+  return { vault, page, post, say, save, changed }
+}
+
+it("keeps edits when another program changes the file, to save over it", async () => {
+  const { vault, page, post, save, changed } = await openEdited()
+  await changed()
+  // The user may be typing: the page is left alone until it saves by itself.
+  expect(post).not.toHaveBeenCalledWith(
+    expect.objectContaining({ event: "drawing.flush" }),
+    "*",
+  )
+  await save()
+  expect((await screen.findByRole("alert")).textContent).toContain(
+    "The file was changed outside this tab. Your edits are still in this tab.",
+  )
+  expect(page.isConnected).toBe(true)
+  expect(vault.text).toBe("theirs")
+
+  const over = await screen.findByRole("button", { name: "Save over it" })
+  vault.unreadable = true
+  fireEvent.click(over)
+  await waitFor(() =>
+    expect(screen.getByRole("alert").textContent).toContain("no answer"),
+  )
+  vault.unreadable = false
+  fireEvent.click(over)
+  await waitFor(() => expect(vault.text).toBe("mine"))
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull())
+  expect(page.isConnected).toBe(true)
+})
+
+it("shows the file as another program left it once the edits are discarded", async () => {
+  const { vault, page, save, changed } = await openEdited()
+  await changed()
+  await save()
+  fireEvent.click(await screen.findByRole("button", { name: "Discard" }))
+  await waitFor(() => expect(page.isConnected).toBe(false))
+  expect(vault.text).toBe("theirs")
+})
+
+it("shows such a file once the edits are undone", async () => {
+  const { page, say, save, changed } = await openEdited()
+  await changed()
+  await save()
+  await screen.findByRole("alert")
+  expect(page.isConnected).toBe(true)
+  await say({ event: "drawing.saves", unsaved: false })
+  await waitFor(() => expect(page.isConnected).toBe(false))
+  expect(screen.queryByRole("alert")).toBeNull()
 })

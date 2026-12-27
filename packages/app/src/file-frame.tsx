@@ -71,6 +71,8 @@ export function FileFrame({
   | "place"
   | "view"
   | "registerSaves"
+  | "onSaveOver"
+  | "onNoEdits"
   | "onOpenProperties"
   | "onOpenFormula"
   | "registerDrawing"
@@ -90,10 +92,30 @@ export function FileFrame({
   /** For a drawing in the vault, which takes files of it. */
   drawingVault?: DrawingVault
 }) {
-  const [file] = useState(() => frameFile(path, propertiesHost !== undefined))
+  // Whether the page cannot save because another program changed its file.
+  const [conflict, setConflict] = useState(false)
+  const [file] = useState(() =>
+    frameFile(path, propertiesHost !== undefined, setConflict),
+  )
   const [page, setPage] = useState<FramePage>({ count: 0, path })
   const saves = useRef<FrameSaves>(undefined)
   const view = useRef<string>(undefined)
+
+  // Whether the file changed while the page held edits.
+  const outdated = useRef(false)
+  /**
+   * Opens the page anew if its file is not as it knows it. One with edits
+   * stays: it is refused as it saves them, and the user can then choose. If it
+   * comes to have none, it is opened anew after all.
+   */
+  const showChanged = useCallback(async () => {
+    const next = await file.changedOutside(
+      client,
+      () => saves.current?.unsaved() ?? false,
+    )
+    outdated.current = next === "unsaved"
+    if (next && next !== "unsaved") setPage(next)
+  }, [file, client])
 
   const drawing = useRef<DrawingPage>(undefined)
   const registerDrawing = useCallback((next: DrawingPage | undefined) => {
@@ -170,10 +192,7 @@ export function FileFrame({
       unsaved: () => unsavedProperties() || (saves.current?.unsaved() ?? false),
       enterField,
       insertFormula: isDrawing ? () => openFormula({ source: "" }) : undefined,
-      async readAgain() {
-        const next = await file.changedOutside(client)
-        if (next) setPage(next)
-      },
+      readAgain: showChanged,
       goTo: (place) => setGoing({ place }),
       block: setBlocked,
     })
@@ -182,24 +201,21 @@ export function FileFrame({
     file,
     register,
     tabId,
-    client,
     flushProperties,
     unsavedProperties,
     enterField,
     isDrawing,
     openFormula,
+    showChanged,
   ])
 
   const seen = useRef(revision)
   useEffect(() => {
     if (seen.current === revision) return
     seen.current = revision
-    void file.changedOutside(client).then(
-      (next) => next && setPage(next),
-      // A file that cannot be read now leaves the page as it is.
-      () => {},
-    )
-  }, [file, revision, client])
+    // A file that cannot be read now leaves the page as it is.
+    void showChanged().catch(() => {})
+  }, [revision, showChanged])
 
   return (
     <div ref={container} className="relative size-full">
@@ -215,6 +231,11 @@ export function FileFrame({
           registerSaves={(next) => {
             saves.current = next
           }}
+          onNoEdits={() => {
+            // A file that cannot be read now leaves the page as it is.
+            if (outdated.current) void showChanged().catch(() => {})
+          }}
+          onSaveOver={conflict ? () => file.saveOver(client) : undefined}
           onOpenProperties={
             isDrawing ? () => setShowsProperties(true) : undefined
           }

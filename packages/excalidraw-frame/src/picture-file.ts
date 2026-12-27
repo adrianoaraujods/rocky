@@ -20,6 +20,12 @@ export type VaultPicture = {
   dataURL: string
 }
 
+/**
+ * The most that the copies in a drawing may take, as text. Each save writes all
+ * of them, and Rocky's server takes 64 MB at a time.
+ */
+export const MOST_COPIES = 48 * 1024 * 1024
+
 export type Size = { width: number; height: number }
 
 /** The part of a picture that shows, in the picture's own pixels. */

@@ -3,7 +3,7 @@ import { AppDialog } from "@rocky/ui/components/dialog"
 
 import { LinkList } from "./link-list.tsx"
 import type { DrawingToConvert } from "./use-drawing-conversion.ts"
-import { noteName } from "./use-vault-sidebar.ts"
+import { noteName } from "./paths.ts"
 
 const fileName = (path: string) => path.slice(path.lastIndexOf("/") + 1)
 

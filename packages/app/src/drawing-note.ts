@@ -1,6 +1,7 @@
 import type { Client } from "@rocky/client"
 import { decompressFromBase64 } from "lz-string"
 
+import { dataURLOf } from "./drawing-files.ts"
 import { formulaPicture } from "./formula-picture.ts"
 import { imageMimeType } from "./image-tab.tsx"
 
@@ -73,12 +74,6 @@ export function embeddedFiles(text: string): Map<string, string> {
   return found
 }
 
-function base64(bytes: Uint8Array): string {
-  let binary = ""
-  for (const byte of bytes) binary += String.fromCharCode(byte)
-  return btoa(binary)
-}
-
 /** What an image of a drawing is made from. */
 type Picture = {
   dataURL: string
@@ -114,7 +109,7 @@ export async function pictureOf(
   const bytes = type && (await client.readFile(target.path))
   if (!bytes) return undefined
   return {
-    dataURL: `data:${type};base64,${base64(bytes)}`,
+    dataURL: dataURLOf(type, bytes),
     file: target.path,
     size: bytes.length,
   }

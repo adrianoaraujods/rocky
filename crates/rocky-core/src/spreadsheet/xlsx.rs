@@ -321,19 +321,20 @@ impl LinkList {
 }
 
 /// The start of the tag, up to the end of its name, whose name ends in
-/// [`LIST`] at `at`.
+/// [`LIST`] at `at`. A sheet can be made of that name, so this looks back only
+/// from one that ends as a tag's does, and never past the end of another.
 fn tag_at(text: &[u8], at: usize) -> Option<Range<usize>> {
     let end = at + LIST.len();
-    let follows = text.get(end)?;
+    let ends_name = |byte: &u8| byte.is_ascii_whitespace() || *byte == b'>';
+    if !text.get(end).is_some_and(ends_name) {
+        return None;
+    }
     let before = text.get(..at)?;
-    let start = before.iter().rposition(|byte| *byte == b'<')?;
-    let prefix = &before[start + 1..];
-    let is_name = prefix.is_empty()
-        || (prefix.ends_with(b":")
-            && !prefix
-                .iter()
-                .any(|byte| byte.is_ascii_whitespace() || matches!(byte, b'/' | b'>' | b'!')));
-    (is_name && (follows.is_ascii_whitespace() || *follows == b'>')).then_some(start..end)
+    let is_outside = |byte: &u8| ends_name(byte) || matches!(byte, b'<' | b'/' | b'!');
+    let start = before.iter().rposition(is_outside)?;
+    let (tag, prefix) = before.get(start..)?.split_first()?;
+    let is_name = prefix.is_empty() || prefix.ends_with(b":");
+    (*tag == b'<' && is_name).then_some(start..end)
 }
 
 /// The part that has the relationships of `part`.

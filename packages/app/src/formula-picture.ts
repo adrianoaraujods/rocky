@@ -1,6 +1,7 @@
 // The fonts have to be there to measure with.
 import "katex/dist/katex.min.css"
 
+import { toBase64 } from "@rocky/client"
 import type { FormulaPicture } from "@rocky/excalidraw-frame/formula"
 import { render as renderMath } from "katex"
 import sheet from "katex/dist/katex.min.css?inline"
@@ -317,13 +318,6 @@ function copyShapes(root: HTMLElement, pieces: readonly Piece[]) {
   return { svg, width, height }
 }
 
-function base64(text: string): string {
-  let binary = ""
-  for (const byte of new TextEncoder().encode(text))
-    binary += String.fromCharCode(byte)
-  return btoa(binary)
-}
-
 /**
  * LaTeX as a formula to put in a drawing: an SVG of shapes alone, with its size
  * there. LaTeX with an error in it throws, unless `showErrors`, which draws it
@@ -379,7 +373,7 @@ export async function formulaPicture(
     return {
       source,
       language: "latex",
-      dataURL: `data:image/svg+xml;base64,${base64(text)}`,
+      dataURL: `data:image/svg+xml;base64,${toBase64(new TextEncoder().encode(text))}`,
       width,
       height,
     }

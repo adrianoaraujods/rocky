@@ -1,6 +1,7 @@
 import type { FramePageFiles } from "./plugin-frame.tsx"
 import { buildFrameDocument } from "./plugin-frame.tsx"
 import { FRAME_PROTOCOL } from "./frame-api.ts"
+import { keptAnswers, sizeOf } from "./kept-answers.ts"
 
 /**
  * Asks a page for something, which it is not asked for again while the answer is
@@ -19,7 +20,7 @@ export type FrameExportsOptions<Question, Answer> = {
    * with `picture.exported`.
    */
   topic: "picture" | "table"
-  /** The same for questions with the same answer. */
+  /** The same for questions with the same answer, and short: it is kept. */
   keyOf(question: Question): string
   /** What the page is told of a question. */
   tell(question: Question): object
@@ -31,8 +32,6 @@ export type FrameExportsOptions<Question, Answer> = {
 const IDLE_MS = 30_000
 /** A page that does not answer by now is given up. */
 const TIMEOUT_MS = 30_000
-/** Answers kept, so that a preview drawn again shows them at once. */
-const KEPT = 40
 
 type Request<Question, Answer> = {
   key: string
@@ -58,7 +57,8 @@ export function frameExports<Question, Answer>({
   read,
 }: FrameExportsOptions<Question, Answer>): AskFrame<Question, Answer> {
   type Asked = Request<Question, Answer>
-  const kept = new Map<string, { answer: Promise<Answer>; request: Asked }>()
+  // So that a preview drawn again shows them at once.
+  const kept = keptAnswers<{ answer: Promise<Answer>; request: Asked }>()
   // One is asked at a time, so that a slow one is known, and fails alone.
   const queue: Asked[] = []
   let asking: { id: string; request: Asked } | undefined
@@ -196,12 +196,17 @@ export function frameExports<Question, Answer>({
     const answer = new Promise<Answer>((resolve, reject) => {
       Object.assign(request, { resolve, reject })
     })
-    kept.set(key, { answer, request })
-    // A failure may pass.
-    answer.catch(() => forget(request))
+    // Counted once it is there: until then it is only being asked for.
+    kept.set(key, { answer, request }, 0)
+    answer.then(
+      (made) => {
+        if (kept.get(key)?.request === request) kept.resize(key, sizeOf(made))
+      },
+      // A failure may pass.
+      () => forget(request),
+    )
     queue.push(request)
     askNext()
-    if (kept.size > KEPT) kept.delete(kept.keys().next().value ?? "")
     return answer
   }
 }

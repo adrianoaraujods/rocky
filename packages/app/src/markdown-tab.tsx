@@ -41,6 +41,9 @@ import {
 } from "./markdown-preview.ts"
 import { insertTable, type TableMenuRequest } from "./markdown-table.ts"
 import { TableMenu } from "./markdown-table-menu.tsx"
+import type { FramePicture } from "./frame-pictures.ts"
+import { keptAnswers } from "./kept-answers.ts"
+import type { ShownSheet } from "./markdown-sheet.ts"
 import { isDrawingPath } from "./paths.ts"
 import { PropertiesPanel } from "./properties-panel.tsx"
 import {
@@ -203,9 +206,7 @@ export function MarkdownTab({
     [client, file.path],
   )
   // Shown while what the note shows is read again, so that it does not blink.
-  const [lastDrawn] = useState(
-    (): NonNullable<MarkdownPreviewHost["lastDrawn"]> => new Map(),
-  )
+  const [lastDrawn] = useState(() => keptAnswers<FramePicture | ShownSheet>())
   // Goes up when a picture in the drawing the note is may have changed.
   const [drawingRevision, setDrawingRevision] = useState(0)
   const buildPreview = useCallback(
