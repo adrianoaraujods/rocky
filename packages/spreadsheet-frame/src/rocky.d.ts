@@ -4,6 +4,8 @@ type RockyTheme = "light" | "dark"
 type RockyContext =
   | { kind: "tool"; toolId: string }
   | { kind: "file"; path: string }
+  /** Out of sight, to answer with sheets as tables (`serve-tables.ts`). */
+  | { kind: "export" }
 
 /** What the user chose to link to (`PickedLink` in the app's `frame-api.ts`). */
 type RockyPickedLink = {
@@ -44,6 +46,8 @@ interface RockyApi {
     handler: (message: { context: RockyContext } & RockyColors) => void,
   ): void
   on(event: "theme", handler: (message: RockyColors) => void): void
+  /** A link was followed to `place` (after its `#`) in the page's file. */
+  on(event: "place", handler: (message: { place: string }) => void): void
   /** Files of the vault may have changed. */
   on(event: "vault", handler: () => void): void
 }

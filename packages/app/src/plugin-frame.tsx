@@ -53,7 +53,7 @@ const BRIDGE = `(() => {
   const sourceOf = reader("source")
   const { preventDefault, stopImmediatePropagation } = Event.prototype
   const pending = new Map()
-  const handlers = { init: [], theme: [], vault: [] }
+  const handlers = { init: [], theme: [], vault: [], place: [] }
   const last = {}
   let next = 0
   const call = (method, params) =>
@@ -160,8 +160,9 @@ const BRIDGE = `(() => {
       pick,
       states: (links) => call("links.states", { links }),
     },
-    // "init" ({ context, theme, linkColors }), "theme" ({ theme, linkColors })
-    // and "vault" (files may have changed); a handler added late still hears
+    // "init" ({ context, theme, linkColors }), "theme" ({ theme, linkColors }),
+    // "vault" (files may have changed) and "place" ({ place }, where in the file
+    // a followed link leads, as after its #); a handler added late still hears
     // the last message of its kind.
     on(event, handler) {
       if (!handlers[event]) return
@@ -430,6 +431,8 @@ export type PluginFrameProps = {
     "readFile" | "writeFile" | "writeFileBytes" | "readPluginFile"
   >
   context: FrameContext
+  /** Where in its file the page goes; each new object is a place to go to. */
+  place?: { place: string }
   theme: Theme
   /**
    * Where the page comes from when the plugin ships inside Rocky and so has
@@ -487,6 +490,7 @@ export function PluginFrame({
   plugin,
   client,
   context,
+  place,
   theme,
   pageFiles,
   openExternal,
@@ -540,6 +544,7 @@ export function PluginFrame({
   const live = useRef({
     client,
     context,
+    place,
     theme,
     pageFiles,
     openExternal,
@@ -555,6 +560,7 @@ export function PluginFrame({
     live.current = {
       client,
       context,
+      place,
       theme,
       pageFiles,
       openExternal,
@@ -867,6 +873,12 @@ export function PluginFrame({
           theme: live.current.theme,
           linkColors: linkColors(frame.current),
         })
+        if (live.current.place)
+          reply({
+            rocky: FRAME_PROTOCOL,
+            event: "place",
+            place: live.current.place.place,
+          })
         return
       }
       if (announced?.event === FLUSHABLE_EVENT) {
@@ -935,6 +947,16 @@ export function PluginFrame({
     sendToPage.current?.({ rocky: FRAME_PROTOCOL, event: "vault" })
     // oxlint-disable-next-line react/exhaustive-effect-dependencies
   }, [vaultRevision])
+
+  // One that is not ready yet is told as it is.
+  useEffect(() => {
+    if (place)
+      sendToPage.current?.({
+        rocky: FRAME_PROTOCOL,
+        event: "place",
+        place: place.place,
+      })
+  }, [place])
 
   /**
    * Drops what the page has yet to hand over: it opens anew, from the file. The

@@ -1,0 +1,90 @@
+/* A spreadsheet in a Markdown note (markdown-sheet.ts), in the style of the
+   note's own tables (markdown-table.css). */
+.rocky-sheet {
+  display: block;
+  margin-block: 0.625rem;
+  /* As wide as the page, whatever is in it: a wide table never widens it. */
+  contain: inline-size;
+  line-height: 1.5;
+  cursor: default;
+}
+
+.rocky-sheet-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.75rem;
+  padding: 0.25rem 0.75rem;
+  border: 1px solid var(--border);
+  border-block-end-width: 0;
+  border-start-start-radius: calc(var(--radius) * 0.8);
+  border-start-end-radius: calc(var(--radius) * 0.8);
+  background: color-mix(in oklab, var(--muted) 70%, transparent);
+  font-size: 0.875rem;
+}
+
+.rocky-sheet-bar .rocky-link {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.rocky-sheet-part {
+  color: var(--muted-foreground);
+}
+
+.rocky-sheet-scroll {
+  max-height: 24rem;
+  overflow: auto;
+  overscroll-behavior-x: contain;
+  /* What is in it changes nothing around it, such as the line being typed. */
+  contain: content;
+  border: 1px solid var(--border);
+  border-end-start-radius: calc(var(--radius) * 0.8);
+  border-end-end-radius: calc(var(--radius) * 0.8);
+}
+
+.rocky-sheet-scroll:focus-visible {
+  outline: 2px solid var(--ring);
+}
+
+.rocky-sheet table {
+  /* The columns say how wide they are, so rows that come later move none. */
+  table-layout: fixed;
+  margin: 0;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.rocky-sheet tr {
+  height: 2.25rem;
+}
+
+.rocky-sheet td {
+  box-sizing: border-box;
+  padding: 0.375rem 0.75rem;
+  border: 0 solid var(--border);
+  border-inline-end-width: 1px;
+  border-block-end-width: 1px;
+  overflow-wrap: anywhere;
+  word-break: normal;
+  white-space: pre-wrap;
+  text-align: start;
+  vertical-align: bottom;
+}
+
+.rocky-sheet td:empty {
+  padding-inline: 0;
+}
+
+.rocky-sheet td[data-number] {
+  white-space: pre;
+}
+
+/* The file's colours, made so that they can be read in each theme. */
+.rocky-sheet [data-colored] {
+  color: var(--rocky-sheet-light);
+}
+
+.dark .rocky-sheet [data-colored] {
+  color: var(--rocky-sheet-dark);
+}

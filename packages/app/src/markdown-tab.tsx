@@ -23,7 +23,7 @@ import { CodeTab, type HeaderSave } from "./code-tab.tsx"
 import { drawingFile, isDrawingNote } from "./drawing-note.ts"
 import { drawnText } from "./drawing-text.ts"
 import { type Drawings, DrawingView } from "./drawing-view.tsx"
-import type { FramePicture } from "./frame-pictures.ts"
+import type { ReadTable } from "./frame-tables.ts"
 import type { OpenedPluginFile } from "./layout.ts"
 import { markupEnter } from "./markdown-enter.ts"
 import {
@@ -97,6 +97,8 @@ export type MarkdownTabProps = {
   doubleBracket?: boolean
   /** Shows the notes that are drawings, and draws them in other notes. */
   drawings?: Drawings
+  /** Reads the spreadsheets that the note embeds, while their plugin is on. */
+  tables?: ReadTable
   /** What Rocky does to the files of the vault, some of which the note shows. */
   writes?: Pick<VaultWrites, "subscribe">
   /**
@@ -123,6 +125,7 @@ export function MarkdownTab({
   onPickLink,
   doubleBracket,
   drawings,
+  tables,
   writes,
   onView,
 }: MarkdownTabProps) {
@@ -136,10 +139,10 @@ export function MarkdownTab({
   // The editor is there once the file has been read.
   const [editing, setEditing] = useState(false)
   const sourceRef = useRef(false)
-  const actions = useRef({ onFollowLink, onOpenWebLink, drawings })
+  const actions = useRef({ onFollowLink, onOpenWebLink, drawings, tables })
   useEffect(() => {
-    actions.current = { onFollowLink, onOpenWebLink, drawings }
-  }, [onFollowLink, onOpenWebLink, drawings])
+    actions.current = { onFollowLink, onOpenWebLink, drawings, tables }
+  }, [onFollowLink, onOpenWebLink, drawings, tables])
   const vaultLinks = usePropertyLinks({
     client,
     path: file.path,
@@ -173,7 +176,9 @@ export function MarkdownTab({
     [client, filesShown],
   )
   // Shown while what the note shows is read again, so that it does not blink.
-  const [lastDrawn] = useState(() => new Map<string, FramePicture>())
+  const [lastDrawn] = useState(
+    (): NonNullable<MarkdownPreviewHost["lastDrawn"]> => new Map(),
+  )
   // Goes up when a picture in the drawing the note is may have changed.
   const [drawingRevision, setDrawingRevision] = useState(0)
   const buildPreview = useCallback(
@@ -192,6 +197,15 @@ export function MarkdownTab({
               picture(drawn, wanted),
             )
           },
+          table:
+            actions.current.tables &&
+            (async (path, place, wanted) => {
+              const bytes = await shownFiles.readFile(path)
+              if (!bytes) throw new Error("the file is missing")
+              const read = actions.current.tables
+              if (!read) throw new Error("the spreadsheet plugin is off")
+              return read({ path, bytes, place }, wanted)
+            }),
           lastDrawn,
           openTableMenu: setTableMenu,
           cellExtensions: () => cellLinks.current.linkPicker?.extensions ?? [],
@@ -259,8 +273,8 @@ export function MarkdownTab({
     }
   }, [client, writes, file.path, filesShown, buildPreview])
 
-  // The drawings in the note follow the plugin that shows them.
-  const drawn = drawings !== undefined
+  // The drawings and spreadsheets in the note follow the plugins that show them.
+  const drawn = `${drawings !== undefined} ${tables !== undefined}`
   const drawnBefore = useRef(drawn)
   useEffect(() => {
     if (drawnBefore.current === drawn) return

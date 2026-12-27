@@ -3,7 +3,12 @@
  * notation (`Budget!A1:C3`, `'My sheet'!A1`, `Budget`, `A1:C3`, `B:C`). This is
  * the only place that reads and writes it. Pure, and free of the editor.
  */
-import { MAX_COLUMNS, MAX_ROWS, columnLetters, columnNumber } from "./formula.ts"
+import {
+  MAX_COLUMNS,
+  MAX_ROWS,
+  columnLetters,
+  columnNumber,
+} from "./formula.ts"
 import type { Merge } from "./workbook.ts"
 
 /** Cells, zero-based and inclusive; whole columns have all rows, and so on. */

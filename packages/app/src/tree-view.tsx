@@ -44,7 +44,7 @@ import { flushSync } from "react-dom"
 import { isInternetShortcut } from "./internet-shortcut.ts"
 import { NewFileIcon, NewFileItems, placeOf } from "./new-file-menu.tsx"
 import type { NewFileType } from "./new-files.ts"
-import { isDrawingPath } from "./paths.ts"
+import { isDrawingPath, isSpreadsheetPath } from "./paths.ts"
 import {
   dropFolder,
   rowShowing,
@@ -99,7 +99,11 @@ export type TreeViewProps = {
 }
 
 function canRename(node: TreeNode): boolean {
-  return node.kind !== "file" || isInternetShortcut(node.path)
+  return (
+    node.kind !== "file" ||
+    isInternetShortcut(node.path) ||
+    isSpreadsheetPath(node.path)
+  )
 }
 
 /** The vault's files and folders as a WAI-ARIA tree. */
@@ -295,7 +299,7 @@ export function TreeView(props: TreeViewProps) {
       initial={
         made.action === "rename"
           ? made.node.kind === "file"
-            ? made.node.name.slice(0, -4)
+            ? made.node.name.replace(/\.[^.]*$/, "")
             : displayName(made.node)
           : ""
       }

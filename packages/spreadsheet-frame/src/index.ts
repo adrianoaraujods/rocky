@@ -20,6 +20,13 @@ const PAGE = `<!doctype html>
 </html>
 `
 
+export type {
+  SheetTable,
+  TableAnswer,
+  TableCell,
+  TextLook,
+} from "./table-message.ts"
+
 /** The plugin's files by path inside its folder, as `PluginFrame` reads them. */
 export async function spreadsheetPageFiles(): Promise<Record<string, string>> {
   const [script, style] = await Promise.all([

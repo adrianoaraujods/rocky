@@ -45,6 +45,11 @@ export function isDrawingPath(path: string): boolean {
   return path.endsWith(".excalidraw")
 }
 
+/** Whether `path` is a spreadsheet's file. */
+export function isSpreadsheetPath(path: string): boolean {
+  return /\.(xlsx|csv)$/i.test(path)
+}
+
 /** `path` as seen from the folder of the file at `from`: `../Work/Ideas.md`. */
 export function relativePath(from: string, path: string): string {
   const folder = from.split("/").slice(0, -1)
