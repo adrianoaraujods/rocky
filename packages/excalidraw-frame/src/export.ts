@@ -1,6 +1,6 @@
 import { exportToSvg } from "@excalidraw/excalidraw"
 
-import { parseDrawing } from "./drawing.ts"
+import { parseDrawing, type SceneData } from "./drawing.ts"
 
 // Pictures of drawings, for the places that show one without its editor: the
 // host opens this page out of sight and asks for them by message.
@@ -17,12 +17,14 @@ function serveDataUrls() {
   }
 }
 
-async function picture(text: string, dark: boolean): Promise<string> {
-  const { elements = [], appState, files } = parseDrawing(text) ?? {}
+async function picture(
+  { elements, appState, files }: SceneData,
+  dark: boolean,
+): Promise<string> {
   const background = appState?.viewBackgroundColor
   const svg = await exportToSvg({
     // oxlint-disable-next-line typescript/no-explicit-any
-    elements: elements.filter((one: any) => !one.isDeleted) as any,
+    elements: elements as any,
     appState: {
       ...appState,
       // White is the page's own colour, whichever that is.
@@ -38,6 +40,21 @@ async function picture(text: string, dark: boolean): Promise<string> {
   // The host inverts the dark one: WebKit has no such filter inside an image.
   svg.removeAttribute("filter")
   return new XMLSerializer().serializeToString(svg)
+}
+
+/** A drawing as pictures for a light and a dark page, unless it is empty. */
+async function pictures(text: string) {
+  const scene = parseDrawing(text)
+  const elements = (scene?.elements ?? []).filter(
+    (one) => !(one as { isDeleted?: boolean }).isDeleted,
+  )
+  if (elements.length === 0) return { empty: true }
+  const shown = { ...scene, elements }
+  const [light, dark] = await Promise.all([
+    picture(shown, false),
+    picture(shown, true),
+  ])
+  return { light, dark }
 }
 
 /** Answers the host's `picture.export` requests, and says that it does. */
@@ -60,12 +77,8 @@ export function servePictures(parent: Window) {
         },
         "*",
       )
-    Promise.all([picture(data.text, false), picture(data.text, true)]).then(
-      ([light, dark]) => answer({ light, dark }),
-      (cause: unknown) =>
-        answer({
-          error: cause instanceof Error ? cause.message : String(cause),
-        }),
+    pictures(data.text).then(answer, (cause: unknown) =>
+      answer({ error: cause instanceof Error ? cause.message : String(cause) }),
     )
   })
   parent.postMessage({ rocky: 1, event: "picture.exports" }, "*")

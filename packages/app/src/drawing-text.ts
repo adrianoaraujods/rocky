@@ -100,6 +100,17 @@ function withoutProperties(text: string): string {
   )
 }
 
+/**
+ * A drawing's text with `null` for its properties: the same text for the same
+ * drawing. The rest is as it is, damage included.
+ */
+export function drawnText(text: string): string {
+  const entry = entriesOf(text)?.findLast(({ key }) => key === KEY)
+  return entry
+    ? `${text.slice(0, entry.value)}null${text.slice(entry.to)}`
+    : text
+}
+
 /** Whether two files are the same drawing, whatever their properties are. */
 export function sameDrawing(one: string, other: string): boolean {
   if (one === other) return true

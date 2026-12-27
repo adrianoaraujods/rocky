@@ -21,7 +21,9 @@ import {
 
 import { CodeTab, type HeaderSave } from "./code-tab.tsx"
 import { drawingFile, isDrawingNote } from "./drawing-note.ts"
+import { drawnText } from "./drawing-text.ts"
 import { type Drawings, DrawingView } from "./drawing-view.tsx"
+import type { FramePicture } from "./frame-pictures.ts"
 import type { OpenedPluginFile } from "./layout.ts"
 import { markupEnter } from "./markdown-enter.ts"
 import {
@@ -37,6 +39,7 @@ import {
 } from "./markdown-preview.ts"
 import { insertTable, type TableMenuRequest } from "./markdown-table.ts"
 import { TableMenu } from "./markdown-table-menu.tsx"
+import { isDrawingPath } from "./paths.ts"
 import { PropertiesPanel } from "./properties-panel.tsx"
 import {
   type PropertyLinksClient,
@@ -169,6 +172,8 @@ export function MarkdownTab({
     }),
     [client, filesShown],
   )
+  // Shown while what the note shows is read again, so that it does not blink.
+  const [lastDrawn] = useState(() => new Map<string, FramePicture>())
   // Goes up when a picture in the drawing the note is may have changed.
   const [drawingRevision, setDrawingRevision] = useState(0)
   const buildPreview = useCallback(
@@ -179,13 +184,15 @@ export function MarkdownTab({
           follow: (...args) => actions.current.onFollowLink(...args),
           openWeb: (...args) =>
             actions.current.onOpenWebLink?.(...args) ?? false,
-          drawing: (text, path) => {
-            const shown = actions.current.drawings
-            return (
-              shown &&
-              drawingFile(text, path, shownFiles, document).then(shown.picture)
+          drawing: (text, path, wanted) => {
+            const picture = actions.current.drawings?.picture
+            if (!picture) return undefined
+            if (isDrawingPath(path)) return picture(drawnText(text), wanted)
+            return drawingFile(text, path, shownFiles, document).then((drawn) =>
+              picture(drawn, wanted),
             )
           },
+          lastDrawn,
           openTableMenu: setTableMenu,
           cellExtensions: () => cellLinks.current.linkPicker?.extensions ?? [],
           onCellOpen: (cell) => {
@@ -198,7 +205,7 @@ export function MarkdownTab({
       ),
       hideFrontmatter,
     ],
-    [shownFiles, file.path],
+    [shownFiles, lastDrawn, file.path],
   )
 
   const releaseScroll = useRef<(() => void) | undefined>(undefined)
