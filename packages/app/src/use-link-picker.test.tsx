@@ -143,22 +143,24 @@ it("takes the keys a page heard before it, and none once it is closed", async ()
   expect(screen.getByLabelText<HTMLInputElement>("Filter files").value).toBe("")
 })
 
+/** What a page is answered once `text` and Enter are typed in the picker. */
+async function typed(text: string, addresses: boolean) {
+  const { files, picker, user } = setup()
+  files.resolve(tree)
+  let picked: unknown
+  await act(async () => {
+    const { signal } = new AbortController()
+    void picker()
+      .pickFrameLink("Plan.csv", signal, undefined, { addresses })
+      .then((link) => (picked = link))
+  })
+  await user.keyboard(`${text}{Enter}`)
+  const isOpen = screen.queryByRole("dialog") !== null
+  cleanup()
+  return isOpen ? "nothing" : picked
+}
+
 it("answers a page that takes them with a web address that was typed", async () => {
-  const typed = async (text: string, addresses: boolean) => {
-    const { files, picker, user } = setup()
-    files.resolve(tree)
-    let picked: unknown
-    await act(async () => {
-      const { signal } = new AbortController()
-      void picker()
-        .pickFrameLink("Plan.csv", signal, undefined, { addresses })
-        .then((link) => (picked = link))
-    })
-    await user.keyboard(`${text}{Enter}`)
-    const isOpen = screen.queryByRole("dialog") !== null
-    cleanup()
-    return isOpen ? "nothing" : picked
-  }
   expect(await typed("https://example.com/a", true)).toEqual({
     address: "https://example.com/a",
   })

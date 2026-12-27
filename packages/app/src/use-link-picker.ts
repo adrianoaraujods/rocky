@@ -97,6 +97,10 @@ export function useLinkPicker(
     })
   }
 
+  /** The headings of a file, for the picker to offer. */
+  const pickerHeadings = (path: string): Promise<Heading[]> =>
+    clientRef.current?.noteHeadings(path) ?? Promise.resolve([])
+
   /** The user picked a file, or a heading in it, in the link picker. */
   async function pickLink(path: string, heading?: Heading) {
     const request = picker?.request
@@ -184,6 +188,7 @@ export function useLinkPicker(
     closePicker,
     pickLink,
     pickAddress,
+    pickerHeadings,
     pickerReady,
     pickFrameLink,
     frameLinkStates,

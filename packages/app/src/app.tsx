@@ -952,6 +952,7 @@ export function App({
     closePicker,
     pickLink,
     pickAddress,
+    pickerHeadings,
     pickerReady,
     pickFrameLink,
     frameLinkStates,
@@ -2852,11 +2853,7 @@ export function App({
               onOpenChange={(next) => !next && closePicker()}
               files={picker.files}
               loadHeadings={
-                picker.request.headings === false
-                  ? undefined
-                  : (path) =>
-                      clientRef.current?.noteHeadings(path) ??
-                      Promise.resolve([])
+                picker.request.headings === false ? undefined : pickerHeadings
               }
               onPick={(path, heading) => void pickLink(path, heading)}
               onPickAddress={picker.request.pickAddress && pickAddress}

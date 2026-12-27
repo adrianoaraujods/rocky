@@ -90,6 +90,23 @@ export function linkedText(
   return made
 }
 
+/**
+ * Has Excalidraw's box say the link there is. It says the one from when it was
+ * first shown, before an undo too, and sets that again as it closes.
+ */
+function writeInBox(link: string) {
+  const input = document.querySelector<HTMLInputElement>(
+    ".excalidraw-hyperlinkContainer-input",
+  )
+  if (!input || input.value === link) return
+  // Past React, which would not see the change.
+  Object.getOwnPropertyDescriptor(
+    HTMLInputElement.prototype,
+    "value",
+  )?.set?.call(input, link)
+  input.dispatchEvent(new Event("input", { bubbles: true }))
+}
+
 /** Has the user link elements with the app's link picker. */
 export function serveLinks(api: ExcalidrawImperativeAPI): () => void {
   const say = (message: string) => api.setToast({ message, closable: true })
@@ -194,23 +211,6 @@ export function serveLinks(api: ExcalidrawImperativeAPI): () => void {
     event.preventDefault()
     event.stopImmediatePropagation()
     if (!event.repeat) pickInText(editor)
-  }
-
-  /**
-   * Has Excalidraw's box say the link there is. It says the one from when it was
-   * first shown, before an undo too, and sets that again as it closes.
-   */
-  function writeInBox(link: string) {
-    const input = document.querySelector<HTMLInputElement>(
-      ".excalidraw-hyperlinkContainer-input",
-    )
-    if (!input || input.value === link) return
-    // Past React, which would not see the change.
-    Object.getOwnPropertyDescriptor(
-      HTMLInputElement.prototype,
-      "value",
-    )?.set?.call(input, link)
-    input.dispatchEvent(new Event("input", { bubbles: true }))
   }
 
   // Excalidraw opens its box to write a link in for Ctrl+K, its link button, and
