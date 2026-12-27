@@ -95,6 +95,8 @@ const linksNotUpdated = (path: string, cause: unknown) =>
 /** How many spreadsheets the message about their links names. */
 const UNREAD_NAMED = 3
 
+const keyOf = (one: UnreadSpreadsheet) => `${one.path}\n${one.reason}`
+
 /** What a rename could not look into, for the user to look after. */
 function unreadLinks(unread: readonly UnreadSpreadsheet[]): string {
   const named = unread
@@ -444,7 +446,6 @@ export function useVaultSidebar({
   async function tellUnread() {
     try {
       const said = toldUnread.current
-      const keyOf = (one: UnreadSpreadsheet) => `${one.path}\n${one.reason}`
       const unread = (await client.unreadSpreadsheets()).filter(
         (one) => !said.has(keyOf(one)),
       )
