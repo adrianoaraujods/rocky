@@ -42,7 +42,10 @@ impl<S: Storage> Vault<S> {
             let Some((stem, extension)) = path.name().rsplit_once('.') else {
                 return Err(Error::NotANote(path.clone()));
             };
-            if !RENAMED.iter().any(|one| extension.eq_ignore_ascii_case(one)) {
+            if !RENAMED
+                .iter()
+                .any(|one| extension.eq_ignore_ascii_case(one))
+            {
                 return Err(Error::NotANote(path.clone()));
             }
             check_name(name)?;
