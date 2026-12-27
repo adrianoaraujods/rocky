@@ -24,7 +24,6 @@ import {
   type FrameSaves,
   PluginFrame,
   type PluginFrameProps,
-  StillSavingError,
 } from "./plugin-frame.tsx"
 import { messageOf } from "./tab-state.tsx"
 
@@ -73,6 +72,7 @@ export function FileFrame({
   | "view"
   | "registerSaves"
   | "onSaveOver"
+  | "onNoEdits"
   | "onOpenProperties"
   | "onOpenFormula"
   | "registerDrawing"
@@ -101,19 +101,19 @@ export function FileFrame({
   const saves = useRef<FrameSaves>(undefined)
   const view = useRef<string>(undefined)
 
+  // Whether the file changed while the page held edits.
+  const outdated = useRef(false)
   /**
-   * Opens the page anew if its file is not as it knows it. One with edits saves
-   * them first. When it cannot, it stays, and says what the user can do.
+   * Opens the page anew if its file is not as it knows it. One with edits
+   * stays: it is refused as it saves them, and the user can then choose. If it
+   * comes to have none, it is opened anew after all.
    */
   const showChanged = useCallback(async () => {
-    const holdsEdits = () => saves.current?.unsaved() ?? false
-    let next = await file.changedOutside(client, holdsEdits)
-    if (next === "unsaved") {
-      await saves.current?.flush().catch(async (cause: unknown) => {
-        if (cause instanceof StillSavingError) await cause.saved.catch(() => {})
-      })
-      next = await file.changedOutside(client, holdsEdits)
-    }
+    const next = await file.changedOutside(
+      client,
+      () => saves.current?.unsaved() ?? false,
+    )
+    outdated.current = next === "unsaved"
     if (next && next !== "unsaved") setPage(next)
   }, [file, client])
 
@@ -192,15 +192,7 @@ export function FileFrame({
       unsaved: () => unsavedProperties() || (saves.current?.unsaved() ?? false),
       enterField,
       insertFormula: isDrawing ? () => openFormula({ source: "" }) : undefined,
-      async readAgain() {
-        const next = await file.changedOutside(
-          client,
-          () => saves.current?.unsaved() ?? false,
-        )
-        // Not waited for: no page saves while files move.
-        if (next === "unsaved") void showChanged().catch(() => {})
-        else if (next) setPage(next)
-      },
+      readAgain: showChanged,
       goTo: (place) => setGoing({ place }),
       block: setBlocked,
     })
@@ -209,7 +201,6 @@ export function FileFrame({
     file,
     register,
     tabId,
-    client,
     flushProperties,
     unsavedProperties,
     enterField,
@@ -239,6 +230,10 @@ export function FileFrame({
           onEdit={onEdit}
           registerSaves={(next) => {
             saves.current = next
+          }}
+          onNoEdits={() => {
+            // A file that cannot be read now leaves the page as it is.
+            if (outdated.current) void showChanged().catch(() => {})
           }}
           onSaveOver={conflict ? () => file.saveOver(client) : undefined}
           onOpenProperties={

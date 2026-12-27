@@ -15,10 +15,11 @@ afterEach(cleanup)
 
 const MB = 1024 * 1024
 
-// jsdom's own takes seconds for images this large.
-vi.stubGlobal("btoa", (text: string) =>
-  Buffer.from(text, "latin1").toString("base64"),
-)
+// Images this large take jsdom seconds to encode. Only the length counts here.
+vi.mock("@rocky/client", async (original) => ({
+  ...(await original<object>()),
+  toBase64: (bytes: Uint8Array) => "x".repeat(Math.ceil(bytes.length / 3) * 4),
+}))
 
 function setup(
   files: Record<string, Uint8Array | (() => Promise<Uint8Array>)>,

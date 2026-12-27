@@ -266,27 +266,36 @@ async function openEdited() {
   await ask("vault.read", {})
   await say({ event: "drawing.flushable" })
   await say({ event: "drawing.saves", unsaved: true })
-  // As the pages do it: a save that fails is told of, and tried again.
-  vi.spyOn(page.contentWindow!, "postMessage").mockImplementation(
-    (data: { event?: string; requestId?: string }) => {
+  /** The page saves, as it does a little after an edit and when it is asked. */
+  const save = async () => {
+    const error = await ask("vault.write", { text: "mine" })
+    await say({ event: "drawing.saves", unsaved: error !== undefined, error })
+    return error
+  }
+  const post = vi
+    .spyOn(page.contentWindow!, "postMessage")
+    .mockImplementation((data: { event?: string; requestId?: string }) => {
       if (data.event !== "drawing.flush") return
-      void ask("vault.write", { text: "mine" }).then(async (error) => {
-        if (!error) await say({ event: "drawing.saves", unsaved: false })
-        await say({
-          event: "drawing.flushed",
-          requestId: data.requestId,
-          error,
-        })
-      })
-    },
-  )
-  return { vault, page, changed: () => rerender(board(1)) }
+      void save().then((error) =>
+        say({ event: "drawing.flushed", requestId: data.requestId, error }),
+      )
+    })
+  const changed = async () => {
+    vault.text = "theirs"
+    await act(async () => rerender(board(1)))
+  }
+  return { vault, page, post, say, save, changed }
 }
 
 it("keeps edits when another program changes the file, to save over it", async () => {
-  const { vault, page, changed } = await openEdited()
-  vault.text = "theirs"
-  changed()
+  const { vault, page, post, save, changed } = await openEdited()
+  await changed()
+  // The user may be typing: the page is left alone until it saves by itself.
+  expect(post).not.toHaveBeenCalledWith(
+    expect.objectContaining({ event: "drawing.flush" }),
+    "*",
+  )
+  await save()
   expect((await screen.findByRole("alert")).textContent).toContain(
     "The file was changed outside this tab. Your edits are still in this tab.",
   )
@@ -307,11 +316,21 @@ it("keeps edits when another program changes the file, to save over it", async (
 })
 
 it("shows the file as another program left it once the edits are discarded", async () => {
-  const { vault, page, changed } = await openEdited()
-  vault.text = "theirs"
-  changed()
-  await screen.findByRole("button", { name: "Save over it" })
-  fireEvent.click(screen.getByRole("button", { name: "Discard" }))
+  const { vault, page, save, changed } = await openEdited()
+  await changed()
+  await save()
+  fireEvent.click(await screen.findByRole("button", { name: "Discard" }))
   await waitFor(() => expect(page.isConnected).toBe(false))
   expect(vault.text).toBe("theirs")
+})
+
+it("shows such a file once the edits are undone", async () => {
+  const { page, say, save, changed } = await openEdited()
+  await changed()
+  await save()
+  await screen.findByRole("alert")
+  expect(page.isConnected).toBe(true)
+  await say({ event: "drawing.saves", unsaved: false })
+  await waitFor(() => expect(page.isConnected).toBe(false))
+  expect(screen.queryByRole("alert")).toBeNull()
 })

@@ -127,6 +127,7 @@ export function frameFile(
       onConflict(true)
       throw new Error(CHANGED)
     }
+    onConflict(false)
     return there ?? known
   }
 

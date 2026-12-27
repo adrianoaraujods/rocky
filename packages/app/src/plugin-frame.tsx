@@ -523,6 +523,8 @@ export type PluginFrameProps = {
    * has its next save replace that.
    */
   onSaveOver?: () => Promise<void>
+  /** The page says that it holds no edits, any more or yet. */
+  onNoEdits?: () => void
   /** Opens a link the user pressed in the page, once it is found safe. */
   onOpenLink?: (link: FrameLink) => void
   /** Shows the properties of the file, which the page's menu was asked for. */
@@ -575,6 +577,7 @@ export function PluginFrame({
   onEdit,
   registerSaves,
   onSaveOver,
+  onNoEdits,
   onOpenLink,
   onOpenProperties,
   onOpenFormula,
@@ -639,6 +642,7 @@ export function PluginFrame({
     onVaultWrite,
     onEdit,
     registerSaves,
+    onNoEdits,
     onOpenLink,
     onOpenProperties,
     onOpenFormula,
@@ -660,6 +664,7 @@ export function PluginFrame({
       onVaultWrite,
       onEdit,
       registerSaves,
+      onNoEdits,
       onOpenLink,
       onOpenProperties,
       onOpenFormula,
@@ -1044,6 +1049,7 @@ export function PluginFrame({
         const error = readSaveError(announced)
         if (error === undefined) recovered()
         else failed(error)
+        if (!holding.current && !failing.current) live.current.onNoEdits?.()
         return
       }
       if (announced?.event === VIEW_EVENT) {
