@@ -11,6 +11,8 @@ import { cn } from "@rocky/ui/lib/utils"
 import {
   BanIcon,
   ChevronRightIcon,
+  ChevronsDownUpIcon,
+  ChevronsUpDownIcon,
   EllipsisIcon,
   FileIcon,
   FileTextIcon,
@@ -69,6 +71,8 @@ export type TreeViewProps = {
   /** The folder the tree lists ("" is the vault root). */
   root: string
   onToggle: (id: string, open: boolean) => void
+  /** Closes an open row, or opens a closed one, with everything under it. */
+  onToggleAll: (row: TreeRow) => void
   /** The types of file a folder's menu can make. */
   fileTypes: readonly NewFileType[]
   /** The user went to a row in this folder, or to the space below the rows. */
@@ -430,6 +434,7 @@ export function TreeView(props: TreeViewProps) {
           row={menuRow}
           root={root}
           fileTypes={props.fileTypes}
+          onToggleAll={props.onToggleAll}
           onDraft={draftFromMenu}
           onTrash={props.onTrash}
         />
@@ -443,12 +448,14 @@ function RowMenu({
   row,
   root,
   fileTypes,
+  onToggleAll,
   onDraft,
   onTrash,
 }: {
   row?: TreeRow
   root: string
   fileTypes: readonly NewFileType[]
+  onToggleAll: (row: TreeRow) => void
   onDraft: (draft: Draft) => void
   onTrash: (node: TreeNode) => void
 }) {
@@ -483,6 +490,14 @@ function RowMenu({
       {row && node && (
         <>
           {node.kind !== "file" && <ContextMenuSeparator />}
+          {row.hasChildren && (
+            <ContextMenuItem
+              icon={<ToggleAllIcon open={row.expanded} />}
+              onClick={() => onToggleAll(row)}
+            >
+              {toggleAllLabel(row)}
+            </ContextMenuItem>
+          )}
           {canRename(node) && (
             <ContextMenuItem
               icon={<PencilIcon aria-hidden />}
@@ -509,6 +524,15 @@ function RowMenu({
       )}
     </>
   )
+}
+
+function toggleAllLabel(row: TreeRow): string {
+  return row.expanded ? "Collapse all" : "Expand all"
+}
+
+function ToggleAllIcon({ open }: { open: boolean }) {
+  const Icon = open ? ChevronsDownUpIcon : ChevronsUpDownIcon
+  return <Icon aria-hidden />
 }
 
 function fieldLabel(draft: Draft): string {
@@ -632,10 +656,29 @@ const Row = memo(
     const { id, node } = row
     const tabIndex = current ? 0 : -1
     const does = () => actions.current
-    const buttons: { label: string; icon: ReactNode; run: () => void }[] = []
+    const buttons: {
+      /** Unlike the label, the same for as long as the button is there. */
+      key: string
+      label: string
+      icon: ReactNode
+      run: (button: HTMLElement) => void
+    }[] = []
+    if (row.hasChildren)
+      buttons.push({
+        key: "all",
+        label: `${toggleAllLabel(row)} in ${name}`,
+        icon: <ToggleAllIcon open={row.expanded} />,
+        run: (button) => {
+          // The row the keyboard was on may close, and a click does not focus
+          // a button in every browser.
+          button.focus()
+          does().onToggleAll(row)
+        },
+      })
     if (node.kind === "folder") {
       if (canRoot)
         buttons.push({
+          key: "root",
           label: `Root file tree at ${name}`,
           icon: <FolderRootIcon />,
           run: () => does().onRootChange?.(node.path),
@@ -643,11 +686,13 @@ const Row = memo(
     }
     if (canRename(node))
       buttons.push({
+        key: "rename",
         label: `Rename ${name}`,
         icon: <PencilIcon />,
         run: () => does().onDraft({ action: "rename", node, row: id }),
       })
     buttons.push({
+      key: "delete",
       label: node.clone ? `Remove clone ${name}` : `Delete ${name}`,
       icon: node.clone ? <UnlinkIcon /> : <Trash2Icon />,
       run: () => does().onTrash(node),
@@ -779,13 +824,13 @@ const Row = memo(
           )}
           {buttons.map((button) => (
             <Button
-              key={button.label}
+              key={button.key}
               variant="ghost"
               size="icon-xs"
               tabIndex={tabIndex}
               aria-label={button.label}
               title={button.label}
-              onClick={button.run}
+              onClick={(event) => button.run(event.currentTarget)}
             >
               {button.icon}
             </Button>

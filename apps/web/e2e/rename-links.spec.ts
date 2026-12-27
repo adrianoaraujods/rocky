@@ -63,7 +63,7 @@ test("a note stays under a parent that is renamed", async ({ page }) => {
   const tree = sidebar(page)
   const trips = tree.getByRole("button", { name: "Trip", exact: true })
 
-  await tree.getByRole("button", { name: "Expand all" }).click()
+  await tree.getByRole("button", { name: "Expand all", exact: true }).click()
   await expect(trips).toHaveCount(2)
   await tree.getByRole("button", { name: "Rename Rome" }).click()
   await enterName(page, "New name for Rome", "Rome, 2024")
