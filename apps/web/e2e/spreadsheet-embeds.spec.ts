@@ -394,12 +394,66 @@ test("a large embed scrolls in its own box, keeps few rows, and says what it lea
     await few()
   }
 
-  const last = box.getByText("r4999c0", { exact: true })
-  await expect(async () => {
-    await scrollTo(1)
-    await expect(last).toBeInViewport({ timeout: 200 })
-  }).toPass({ timeout: 30_000 })
+  // Rows that turn out taller than guessed do not keep the end away.
+  await box.press("End")
+  await expect(box.getByText("r4999c0", { exact: true })).toBeInViewport()
   await few()
+
+  const editor = page.locator(".cm-content:visible").first()
+  await editor.getByText("Start", { exact: true }).click()
+  const times: number[] = []
+  for (let i = 0; i < 12; i++)
+    times.push(
+      await page.evaluate(
+        () =>
+          new Promise<number>((resolve) => {
+            const start = performance.now()
+            document.execCommand("insertText", false, "x")
+            requestAnimationFrame(() =>
+              setTimeout(() => resolve(performance.now() - start)),
+            )
+          }),
+      ),
+    )
+  // Generous for a busy machine; it takes about a frame.
+  expect(times.toSorted((a, b) => a - b)[6]).toBeLessThan(100)
+})
+
+/** A workbook whose cells say where they are. */
+const placesBook = (length: number, columns: number) =>
+  xlsx(
+    sheet(
+      "S",
+      Array.from({ length }, (_, row) =>
+        Array.from({ length: columns }, (_cell, at) => `r${row}c${at}`),
+      ),
+    ),
+  )
+
+test("an embed that was scrolled shows its rows after its file changed", async ({
+  page,
+}) => {
+  await open(page, {
+    "Rows.xlsx": await placesBook(500, 80),
+    "Uses.md": "![[Rows.xlsx]]\n",
+  })
+  const box = embeds(page).getByRole("region")
+  await expect(box).toBeVisible()
+  await box.evaluate((element) => element.scrollTo(0, 9000))
+  await expect(box.getByText("r250c0", { exact: true })).toBeInViewport()
+
+  await seedBrowserVault(page, { "Rows.xlsx": await placesBook(501, 80) })
+  await expect(box.locator("table")).toHaveAttribute("aria-rowcount", "501", {
+    timeout: 20_000,
+  })
+  await expect(box.getByText("r250c0", { exact: true })).toBeInViewport()
+
+  await seedBrowserVault(page, { "Rows.xlsx": await placesBook(8, 80) })
+  await expect(box.locator("table")).toHaveAttribute("aria-rowcount", "8", {
+    timeout: 20_000,
+  })
+  await expect(box.getByText("r0c0", { exact: true })).toBeInViewport()
+  await expect(box.locator("tr")).toHaveCount(8)
 })
 
 test("the first Ctrl+End in a note of embeds stays at the end as they load", async ({

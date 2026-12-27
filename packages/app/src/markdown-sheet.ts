@@ -253,10 +253,25 @@ function drawRows(
   scroller.append(above, element, below)
   const bodies = new Map<number, HTMLElement>()
 
+  /** The groups where a selection of text starts and ends. */
+  const heldBySelection = (): number[] => {
+    const selection = doc.getSelection()
+    if (!selection || selection.isCollapsed) return []
+    return [...bodies]
+      .filter(
+        ([, body]) =>
+          body.contains(selection.anchorNode) ||
+          body.contains(selection.focusNode),
+      )
+      .map(([at]) => at)
+  }
+
   /** Draws what is near `top`; whether that changed what is there. */
   const drawAt = (top: number, height: number): boolean => {
-    const first = groupAt(top - NEAR)
-    const last = groupAt(top + height + NEAR)
+    // Selected text stays, however far the reader scrolls to select more.
+    const held = heldBySelection()
+    const first = Math.min(groupAt(top - NEAR), ...held)
+    const last = Math.max(groupAt(top + height + NEAR), ...held)
     let changed = false
     for (const [at, body] of bodies)
       if (at < first || at > last) {
@@ -281,10 +296,13 @@ function drawRows(
     return changed
   }
 
-  return (top: number) => {
+  return (wanted: number) => {
+    const height = scroller.clientHeight || BOX_REM * rem
+    // The table may be shorter than the one that was scrolled there.
+    const most = Math.max(heightTo(groups.length) - height, 0)
+    const top = Math.min(wanted, most)
     const at = groupAt(top)
     const into = top - heightTo(at)
-    const height = scroller.clientHeight || BOX_REM * rem
     // Rows turn out taller or lower than guessed, which may call for others.
     for (let turn = 0; turn < 4; turn++)
       if (!drawAt(heightTo(at) + into, height)) break
@@ -331,24 +349,47 @@ export function drawSheet(link: HTMLElement, shown: ShownSheet): HTMLElement {
   element.setAttribute("aria-rowcount", String(table.rows.length))
   element.append(group)
   const drawAt = drawRows(scroller, element, shown)
-  const { top, left } = shown
-  drawAt(top)
+  drawAt(shown.top)
+  const toEnd = () => {
+    // Rows drawn there may be taller than guessed: the end is further down then.
+    for (let turn = 0; turn < 4; turn++) {
+      scroller.scrollTo({ top: scroller.scrollHeight, behavior: "instant" })
+      drawAt(scroller.scrollTop)
+    }
+  }
+  const isAtEnd = () =>
+    scroller.scrollTop > 0 &&
+    scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 1
   scroller.addEventListener(
     "scroll",
     () => {
-      const at = drawAt(scroller.scrollTop)
-      if (Math.abs(at - scroller.scrollTop) >= 1) scroller.scrollTop = at
+      // Out of sight, it has no place.
+      if (scroller.clientHeight === 0) return
+      if (isAtEnd()) toEnd()
+      else {
+        const top = drawAt(scroller.scrollTop)
+        if (Math.abs(top - scroller.scrollTop) >= 1) scroller.scrollTop = top
+      }
       shown.top = scroller.scrollTop
       shown.left = scroller.scrollLeft
     },
     { passive: true },
   )
-  if (top > 0 || left > 0)
-    // Once it is on the page.
-    requestAnimationFrame(() => {
-      if (scroller.isConnected)
-        scroller.scrollTo({ top: drawAt(top), left, behavior: "instant" })
-    })
+  // The browser glides there, past rows that move the end as they are drawn.
+  scroller.addEventListener("keydown", (event) => {
+    if (event.key !== "End" && event.key !== "Home") return
+    if (event.shiftKey || event.altKey || event.metaKey) return
+    event.preventDefault()
+    if (event.key === "End") toEnd()
+    else scroller.scrollTo({ top: 0, behavior: "instant" })
+  })
+  // Once it is on the page, and each time its note comes back in sight.
+  new ResizeObserver(() => {
+    if (scroller.clientHeight === 0) return
+    const { top, left } = shown
+    scroller.scrollTo({ top: drawAt(top), left, behavior: "instant" })
+    drawAt(scroller.scrollTop)
+  }).observe(scroller)
   box.append(bar, scroller)
   return box
 }

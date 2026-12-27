@@ -108,7 +108,8 @@ export function holdInView(view: EditorView, pos: number): void {
 }
 
 /** Where the caret of an editor was before what changes in this frame. */
-const caretBefore = new WeakMap<EditorView, { head: number; top: number }>()
+type CaretBefore = { head: number; top: number; scrollTop: number }
+const caretBefore = new WeakMap<EditorView, CaretBefore>()
 
 /**
  * Runs `change`, which makes something in the text taller or lower, such as an
@@ -122,10 +123,23 @@ export function keepCaretInPlace(view: EditorView, change: () => void): void {
     const caret = view.coordsAtPos(head)
     const { top, bottom } = scroller.getBoundingClientRect()
     if (caret && caret.top >= top && caret.bottom <= bottom)
-      caretBefore.set(view, { head, top: caret.top })
+      caretBefore.set(view, {
+        head,
+        top: caret.top,
+        scrollTop: scroller.scrollTop,
+      })
   }
   change()
-  view.requestMeasure()
+  view.requestMeasure({
+    key: caretBefore,
+    read: () => {
+      // What it is scrolled by until now, the user did.
+      const before = caretBefore.get(view)
+      if (!before || !scroller) return
+      before.top -= scroller.scrollTop - before.scrollTop
+      before.scrollTop = scroller.scrollTop
+    },
+  })
   // After the editor has measured, and moved the text for what is above it.
   requestAnimationFrame(() => {
     const before = caretBefore.get(view)

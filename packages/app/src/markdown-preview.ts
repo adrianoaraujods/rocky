@@ -304,7 +304,8 @@ class VaultWidget extends WidgetType {
       const shown = before && "table" in before ? before : undefined
       if (shown?.table === table && shown.path === path) return keep(shown)
       // Changed, it stays where the reader had scrolled it to.
-      const sheet = { top: 0, left: 0, ...shown, path, table }
+      const { top = 0, left = 0 } = shown ?? {}
+      const sheet = { path, table, top, left }
       keepCaretInPlace(view, () => showSheet(sheet))
       keep(sheet)
     }
