@@ -5,11 +5,11 @@ import { isMarkdownPath } from "./paths.ts"
 /**
  * A link destination written for a Markdown link: spaces and the characters
  * that would end or confuse it are `%XX`-escaped, as Obsidian writes them
- * (`My%20Note.md`). The `#` of a heading fragment stays.
+ * (`My%20Note.md`), and so is `|`, which would end a table's cell. The `#` of a heading fragment stays.
  */
 export function encodeMarkdownDestination(target: string): string {
   return target.replace(
-    /[ %()<>[\]\\]/g,
+    /[ %()<>[\]\\|]/g,
     (char) =>
       `%${char.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")}`,
   )

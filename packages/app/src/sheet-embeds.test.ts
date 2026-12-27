@@ -85,7 +85,7 @@ describe("the text that embeds cells of a spreadsheet", () => {
         expect(leadsTo(text)).toBe(`C.xlsx#${place}`)
       }
     expect(await embeds("shortest").textFor("C.xlsx", "'A|B'!A1")).toBe(
-      "![](C.xlsx#'A|B'!A1)",
+      "![](C.xlsx#'A%7CB'!A1)",
     )
   })
 

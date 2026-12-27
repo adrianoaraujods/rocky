@@ -173,7 +173,7 @@ test("Copy embed names the file as the vault's links do, and says when it cannot
   // No wikilink can name this sheet.
   await expect
     .poll(() => readBrowserVault(page, "Notes/Uses.md"))
-    .toBe("![](../Work/Costs.xlsx#'A|B'!A1:B1)")
+    .toBe("![](../Work/Costs.xlsx#'A%7CB'!A1:B1)")
   await expect.poll(() => texts(page)).toEqual([["Item", "Cost"]])
 
   await openKept(page, "Year #1.csv")

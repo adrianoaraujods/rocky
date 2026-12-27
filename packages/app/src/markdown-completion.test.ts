@@ -102,9 +102,9 @@ it("writes a Markdown link's destination as one", async () => {
 
 it("turns a wikilink into a Markdown link for a name that it cannot have", async () => {
   for (const [before, after, result] of [
-    ["![[Costs.xlsx", "]] x", "![](Costs.xlsx#'A|B') x"],
-    ["[[Costs.xlsx", "|the costs]] x", "[the costs](Costs.xlsx#'A|B') x"],
-    ["[[Costs.xlsx", "", "[Costs.xlsx](Costs.xlsx#'A|B')"],
+    ["![[Costs.xlsx", "]] x", "![](Costs.xlsx#'A%7CB') x"],
+    ["[[Costs.xlsx", "|the costs]] x", "[the costs](Costs.xlsx#'A%7CB') x"],
+    ["[[Costs.xlsx", "", "[Costs.xlsx](Costs.xlsx#'A%7CB')"],
   ] as const) {
     const note = editor(before, after)
     note.type("#a")
