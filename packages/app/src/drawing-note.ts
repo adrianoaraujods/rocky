@@ -86,10 +86,7 @@ export async function drawingFile(
       const tex = /^\$\$([\s\S]*)\$\$$/.exec(source)?.[1]
       if (tex !== undefined) {
         const options = { showErrors: true, shape }
-        const picture = await formulaPicture(tex, doc, options).catch(
-          () => undefined,
-        )
-        return picture?.dataURL
+        return (await formulaPicture(tex, doc, options)).dataURL
       }
       const link = /^!?\[\[([^\]|#]+)/.exec(source)?.[1]
       if (link === undefined) return

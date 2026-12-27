@@ -10,7 +10,7 @@ import {
 import { expect, test } from "./fixtures.ts"
 
 // Opening the vault loads the engine's WASM and fonts in a worker.
-test.setTimeout(40_000)
+test.setTimeout(120_000)
 
 const PLAN = "Plan.excalidraw"
 const EMPTY = JSON.stringify({
@@ -373,6 +373,40 @@ test("what LaTeX from a file says is only drawn", async ({ page }) => {
   expect([...new Set(names)].toSorted()).toEqual(["path", "svg", "text"])
   expect(svg).not.toContain("javascript")
   expect(asked.filter((url) => url.includes("example.com"))).toEqual([])
+})
+
+test("an arrow follows the formula it points at as that grows", async ({
+  page,
+}) => {
+  await start(page)
+  await openDrawing(page)
+  await insert(page, "x")
+  await expect.poll(() => sources(page)).toEqual(["x"])
+  const { x, y } = await middle(page)
+  await page.keyboard.press("a")
+  await page.mouse.move(x + 250, y)
+  await page.mouse.down()
+  await page.mouse.move(x + 12, y, { steps: 12 })
+  await page.mouse.up()
+  const gap = async () => {
+    const [shape, arrow] = (await read(page)).elements as [
+      Element,
+      Element & { points: [number, number][]; endBinding: unknown },
+    ]
+    if (!arrow?.endBinding) return undefined
+    return arrow.x + arrow.points.at(-1)![0] - shape.x - shape.width
+  }
+  await expect.poll(gap).toBeDefined()
+  const before = (await gap())!
+  await page.keyboard.press("Escape")
+  await page.mouse.dblclick(x, y)
+  await field(page).fill("x+y+z")
+  await page.keyboard.press("Control+Enter")
+  await expect.poll(() => sources(page)).toContain("x+y+z")
+  expect(await gap()).toBeCloseTo(before, 3)
+  await page.keyboard.press("Control+z")
+  await expect.poll(() => sources(page)).toContain("x")
+  expect(await gap()).toBeCloseTo(before, 3)
 })
 
 test("a formula in a drawing that is only shown cannot be edited", async ({

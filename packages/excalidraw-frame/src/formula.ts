@@ -120,3 +120,67 @@ export function withFormula<Element extends Placed>(
     customData: withFormulaData(element.customData, picture),
   }
 }
+
+type Arrow = {
+  x: number
+  y: number
+  width: number
+  height: number
+  points: readonly (readonly [number, number])[]
+  startBinding?: { elementId: string } | null
+  endBinding?: { elementId: string } | null
+}
+
+/** As far outside the edge as it was, or as far along between them. */
+const along = (at: number, before: number, now: number) =>
+  Math.abs(at) > before / 2
+    ? at + (Math.sign(at) * (now - before)) / 2
+    : (at / before) * now
+
+/** Where `at`, beside or over the box `from`, is beside or over the box `to`. */
+function follow(
+  [x, y]: readonly [number, number],
+  from: Placed,
+  to: Placed,
+): [number, number] {
+  const cos = Math.cos(from.angle)
+  const sin = Math.sin(from.angle)
+  const dx = x - from.x - from.width / 2
+  const dy = y - from.y - from.height / 2
+  const u = along(dx * cos + dy * sin, from.width, to.width)
+  const v = along(dy * cos - dx * sin, from.height, to.height)
+  return [
+    to.x + to.width / 2 + u * cos - v * sin,
+    to.y + to.height / 2 + u * sin + v * cos,
+  ]
+}
+
+/** An arrow whose ends at the element `id`, once `from`, go to it as it is now. */
+export function withArrowEnds<A extends Arrow>(
+  arrow: A,
+  id: string,
+  from: Placed,
+  to: Placed,
+): A {
+  const points = arrow.points.map(([x, y]): [number, number] => [
+    arrow.x + x,
+    arrow.y + y,
+  ])
+  const last = points.length - 1
+  if (last < 1) return arrow
+  if (arrow.startBinding?.elementId === id)
+    points[0] = follow(points[0]!, from, to)
+  if (arrow.endBinding?.elementId === id)
+    points[last] = follow(points[last]!, from, to)
+  const [x, y] = points[0]!
+  const xs = points.map((point) => point[0])
+  const ys = points.map((point) => point[1])
+  return {
+    ...arrow,
+    x,
+    y,
+    width: Math.max(...xs) - Math.min(...xs),
+    height: Math.max(...ys) - Math.min(...ys),
+    points: points.map(([px, py]) => [px - x, py - y]),
+  }
+}

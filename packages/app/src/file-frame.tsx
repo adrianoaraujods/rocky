@@ -122,6 +122,11 @@ export function FileFrame({
     placeFormula.current = place
   }, [])
   const isDrawing = propertiesHost !== undefined
+  // The box that is open stays with the formula it is open for.
+  const openFormula = useCallback(
+    (request: FormulaRequest) => setFormula((open) => open ?? request),
+    [],
+  )
 
   useEffect(() => {
     const { path: at, hold, release, moveTo } = file
@@ -136,7 +141,7 @@ export function FileFrame({
       },
       unsaved: () => unsavedProperties() || (saves.current?.unsaved() ?? false),
       enterField,
-      insertFormula: isDrawing ? () => setFormula({ source: "" }) : undefined,
+      insertFormula: isDrawing ? () => openFormula({ source: "" }) : undefined,
       async readAgain() {
         const next = await file.changedOutside(client)
         if (next) setPage(next)
@@ -154,6 +159,7 @@ export function FileFrame({
     unsavedProperties,
     enterField,
     isDrawing,
+    openFormula,
   ])
 
   const seen = useRef(revision)
@@ -184,7 +190,7 @@ export function FileFrame({
           onOpenProperties={
             isDrawing ? () => setShowsProperties(true) : undefined
           }
-          onOpenFormula={isDrawing ? setFormula : undefined}
+          onOpenFormula={isDrawing ? openFormula : undefined}
           registerFormulas={registerFormulas}
         />
       </div>

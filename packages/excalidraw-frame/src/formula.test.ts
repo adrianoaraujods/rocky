@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest"
 import {
   type FormulaPicture,
   formulaOf,
+  withArrowEnds,
   withFormula,
   withFormulaData,
 } from "./formula.ts"
@@ -109,4 +110,49 @@ describe("a formula drawn again", () => {
     expect(turned.x + turned.width / 2 + turned.height / 2).toBeCloseTo(140)
     expect(turned.y + turned.height / 2 - turned.width / 2).toBeCloseTo(50)
   })
+})
+
+it("arrows at a formula stay as far from it as they were", () => {
+  const from = { x: 0, y: 0, width: 20, height: 20, angle: 0 }
+  const to = { ...from, width: 120, height: 40 }
+  const arrow = {
+    x: 200,
+    y: 10,
+    width: 175,
+    height: 0,
+    // To 5 off the middle of the right edge.
+    points: [
+      [0, 0],
+      [-175, 0],
+    ] as [number, number][],
+    startBinding: null,
+    endBinding: { elementId: "f" },
+  }
+  expect(withArrowEnds(arrow, "f", from, to)).toEqual({
+    ...arrow,
+    width: 75,
+    height: 10,
+    points: [
+      [0, 0],
+      [-75, 10],
+    ],
+  })
+  // From below, a quarter along the formula.
+  const up = {
+    ...arrow,
+    x: 5,
+    y: 25,
+    startBinding: { elementId: "f" },
+    endBinding: { elementId: "other" },
+    points: [
+      [0, 0],
+      [0, 100],
+    ] as [number, number][],
+  }
+  const moved = withArrowEnds(up, "f", from, to)
+  expect([moved.x, moved.y]).toEqual([30, 45])
+  expect(moved.points).toEqual([
+    [0, 0],
+    [-25, 80],
+  ])
 })

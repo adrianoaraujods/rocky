@@ -354,12 +354,19 @@ export async function formulaPicture(
   const root = doc.createElement("div")
   root.style.cssText = `width:max-content;font-size:${FONT_SIZE * SCALE}px;color:${INK}`
   shadow.append(style, root)
-  renderMath(source, root, {
-    ...LATEX_LIMITS,
-    displayMode: true,
-    output: "html",
-    throwOnError: !showErrors,
-  })
+  try {
+    renderMath(source, root, {
+      ...LATEX_LIMITS,
+      displayMode: true,
+      output: "html",
+      throwOnError: !showErrors,
+    })
+  } catch (cause) {
+    if (!showErrors) throw cause
+    // KaTeX shows what it cannot read, but fails at a letter it has no face of.
+    root.textContent = source
+    root.style.color = "#cc0000"
+  }
   // KaTeX makes its letters larger than those around it.
   for (const formula of root.querySelectorAll<HTMLElement>(".katex"))
     formula.style.fontSize = "1em"
