@@ -71,8 +71,8 @@ export type TreeViewProps = {
   /** The folder the tree lists ("" is the vault root). */
   root: string
   onToggle: (id: string, open: boolean) => void
-  /** Opens or closes a row and everything under it. */
-  onToggleAll: (id: string, open: boolean) => void
+  /** Closes an open row, or opens a closed one, with everything under it. */
+  onToggleAll: (row: TreeRow) => void
   /** The types of file a folder's menu can make. */
   fileTypes: readonly NewFileType[]
   /** The user went to a row in this folder, or to the space below the rows. */
@@ -455,7 +455,7 @@ function RowMenu({
   row?: TreeRow
   root: string
   fileTypes: readonly NewFileType[]
-  onToggleAll: (id: string, open: boolean) => void
+  onToggleAll: (row: TreeRow) => void
   onDraft: (draft: Draft) => void
   onTrash: (node: TreeNode) => void
 }) {
@@ -493,7 +493,7 @@ function RowMenu({
           {row.hasChildren && (
             <ContextMenuItem
               icon={<ToggleAllIcon open={row.expanded} />}
-              onClick={() => onToggleAll(row.id, !row.expanded)}
+              onClick={() => onToggleAll(row)}
             >
               {toggleAllLabel(row)}
             </ContextMenuItem>
@@ -669,11 +669,10 @@ const Row = memo(
         label: `${toggleAllLabel(row)} in ${name}`,
         icon: <ToggleAllIcon open={row.expanded} />,
         run: (button) => {
-          // The tree goes to this row, as the rows it was in may close. A
-          // click does not focus a button in every browser.
+          // The row the keyboard was on may close, and a click does not focus
+          // a button in every browser.
           button.focus()
-          does().onSelectFolder(dropFolder(row))
-          does().onToggleAll(id, !row.expanded)
+          does().onToggleAll(row)
         },
       })
     if (node.kind === "folder") {

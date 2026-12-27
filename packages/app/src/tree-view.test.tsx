@@ -366,9 +366,11 @@ describe("Collapse all and Expand all", () => {
   })
 })
 
+const newFolderTitle = () =>
+  screen.getByRole("button", { name: "New folder" }).title
+
 describe("Collapse all and Expand all inside one row", () => {
   const nested = [...files, "Home/", "Home/Rooms/", "Home/Rooms/Attic.typ"]
-  const inside = (name: string) => screen.getByRole("button", { name })
 
   it("opens all of a closed folder, and nothing outside it", async () => {
     const { user, opened } = await show(
@@ -377,7 +379,7 @@ describe("Collapse all and Expand all inside one row", () => {
       { asItStarts: true },
     )
 
-    await user.click(inside("Expand all in Work"))
+    await user.click(screen.getByRole("button", { name: "Expand all in Work" }))
 
     expect(names()).toEqual([
       "Archive",
@@ -394,7 +396,9 @@ describe("Collapse all and Expand all inside one row", () => {
   it("closes all of an open folder, and nothing outside it", async () => {
     const { user } = await show(memoryVault(nested))
 
-    await user.click(inside("Collapse all in Work"))
+    await user.click(
+      screen.getByRole("button", { name: "Collapse all in Work" }),
+    )
     expect(names()).toEqual([
       "Archive",
       "Work",
@@ -432,6 +436,24 @@ describe("Collapse all and Expand all inside one row", () => {
     await user.keyboard("{Enter}")
     expect(names()).toEqual(["Archive", "Work", "Plain"])
     expect(focused()).toBe("Expand all in Work")
+  })
+
+  it("goes to the row, from its button or its menu: new files go there", async () => {
+    const { user } = await show(memoryVault(files))
+    await user.click(screen.getByRole("button", { name: "Acme" }))
+    expect(newFolderTitle()).toBe("New folder in Clients")
+    await user.click(
+      screen.getByRole("button", { name: "Collapse all in Work" }),
+    )
+    expect(newFolderTitle()).toBe("New folder in Work")
+
+    await user.click(screen.getByRole("button", { name: "Expand all in Work" }))
+    await user.click(screen.getByRole("button", { name: "Acme" }))
+    fireEvent.contextMenu(item("Work"))
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Collapse all" }),
+    )
+    expect(newFolderTitle()).toBe("New folder in Work")
   })
 
   it("is in the row's menu, when the row holds something", async () => {
@@ -858,6 +880,7 @@ describe("A row's menu", () => {
     expect(await menuItems()).toEqual([
       "Typst note",
       "Folder",
+      "Collapse all",
       "RenameF2",
       "DeleteDelete",
     ])

@@ -30,7 +30,7 @@ import { newFileTypes } from "./new-files.ts"
 import { ProfilePicker } from "./profile-picker.tsx"
 import type { InstalledPlugin } from "./third-party-plugins.ts"
 import type { ChangeOf } from "./text-merge.ts"
-import { rowsWithin, type TreeRow, treeRows } from "./tree-rows.ts"
+import { dropFolder, rowsWithin, type TreeRow, treeRows } from "./tree-rows.ts"
 import { TreeView } from "./tree-view.tsx"
 import { TrashView } from "./trash-view.tsx"
 import { useHeldWhilePressed } from "./use-pressed.ts"
@@ -269,6 +269,12 @@ export function VaultSidebar(props: VaultSidebarProps) {
     setOpened(new Set(anyOpen ? [] : expandableIds(allRows())))
   }
 
+  /** The same for a row and those under it, which goes to that row. */
+  function toggleAllIn(row: TreeRow) {
+    setSelected(dropFolder(row))
+    toggleRows(expandableIds(rowsWithin(allRows(), row.id)), !row.expanded)
+  }
+
   return (
     <nav
       aria-label="Vault"
@@ -406,9 +412,7 @@ export function VaultSidebar(props: VaultSidebarProps) {
               rows={rows}
               root={root}
               onToggle={toggleRow}
-              onToggleAll={(id, open) =>
-                toggleRows(expandableIds(rowsWithin(allRows(), id)), open)
-              }
+              onToggleAll={toggleAllIn}
               fileTypes={fileTypes}
               onSelectFolder={setSelected}
               activePath={props.activePath}

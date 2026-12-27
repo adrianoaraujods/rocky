@@ -148,27 +148,23 @@ test("everything under a note or its clone expands and collapses apart from its 
     '[data-path="Hub.typ"][data-clone-parent="Plain.typ"]',
   )
   const plain = tree.getByRole("treeitem", { name: "Plain", exact: true })
-  const all = (action: "Expand" | "Collapse", name: string) => ({
-    name: `${action} all in ${name}`,
-    exact: true,
-  })
 
   // Clones come after the vault's first reading.
   await plain.hover()
-  await plain.getByRole("button", all("Expand", "Plain")).click()
+  await plain.getByRole("button", { name: "Expand all in Plain" }).click()
   await expect(hubClone).toHaveAttribute("aria-expanded", "true")
   await expect(hub).toHaveAttribute("aria-expanded", "false")
 
   await hub.hover()
-  await hub.getByRole("button", all("Expand", "Hub")).click()
+  await hub.getByRole("button", { name: "Expand all in Hub" }).click()
   await hubClone.hover()
-  await hubClone.getByRole("button", all("Collapse", "Hub")).click()
+  await hubClone.getByRole("button", { name: "Collapse all in Hub" }).click()
   await expect(hubClone).toHaveAttribute("aria-expanded", "false")
   await expect(hub).toHaveAttribute("aria-expanded", "true")
 
-  await hubClone.getByRole("button", all("Expand", "Hub")).click()
+  await hubClone.getByRole("button", { name: "Expand all in Hub" }).click()
   await plain.hover()
-  await plain.getByRole("button", all("Collapse", "Plain")).click()
+  await plain.getByRole("button", { name: "Collapse all in Plain" }).click()
   await expect(hubClone).toHaveCount(0)
   await plain.getByRole("button", { name: "Open folder Plain" }).click()
   await expect(hubClone).toHaveAttribute("aria-expanded", "false")
