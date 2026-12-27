@@ -2,13 +2,15 @@
 
 use super::*;
 
-/// The files that are renamed though they are no notes: Internet Shortcuts and
-/// spreadsheets.
-const RENAMED: [&str; 3] = ["url", "xlsx", "csv"];
+/// The files that are renamed though they are no notes: Internet Shortcuts,
+/// spreadsheets and images.
+const RENAMED: [&str; 12] = [
+    "url", "xlsx", "csv", "png", "jpg", "jpeg", "gif", "webp", "svg", "avif", "bmp", "ico",
+];
 
 impl<S: Storage> Vault<S> {
-    /// Renames a note, folder, Internet Shortcut or spreadsheet, returning its
-    /// new path. All but folders take a name without their extension. A folder and
+    /// Renames a note, folder, Internet Shortcut, spreadsheet or image,
+    /// returning its new path. All but folders take a name without their extension. A folder and
     /// its folder note (ADR-0022) are renamed together.
     pub async fn rename(&mut self, path: &VaultPath, name: &str) -> Result<VaultPath> {
         let moves = self.rename_moves(path, name).await?;
@@ -625,7 +627,9 @@ impl<S> Vault<S> {
                 LinkSyntax::Hyperlink | LinkSyntax::CellWikilink => return None,
                 LinkSyntax::Markdown => percent_encode(&rewrite.new_target),
                 LinkSyntax::Wikilink => rewrite.new_target.clone(),
-                LinkSyntax::ElementWikilink => escape(&rewrite.new_target),
+                LinkSyntax::ElementWikilink | LinkSyntax::ElementFile => {
+                    escape(&rewrite.new_target)
+                }
                 LinkSyntax::ElementPath => escape(&percent_encode(&rewrite.new_target)),
                 LinkSyntax::Html => {
                     let quote = written[..rewrite.range.start].chars().next_back();

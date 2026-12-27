@@ -44,6 +44,7 @@ import { flushSync } from "react-dom"
 import { isInternetShortcut } from "./internet-shortcut.ts"
 import { NewFileIcon, NewFileItems, placeOf } from "./new-file-menu.tsx"
 import type { NewFileType } from "./new-files.ts"
+import { imageMimeType } from "./image-tab.tsx"
 import { isDrawingPath, isSpreadsheetPath } from "./paths.ts"
 import {
   dropFolder,
@@ -102,7 +103,8 @@ function canRename(node: TreeNode): boolean {
   return (
     node.kind !== "file" ||
     isInternetShortcut(node.path) ||
-    isSpreadsheetPath(node.path)
+    isSpreadsheetPath(node.path) ||
+    imageMimeType(node.path) !== undefined
   )
 }
 

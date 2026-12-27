@@ -20,6 +20,18 @@ export type TreeRow = {
   siblings: number
 }
 
+/**
+ * The files a row stands for where files are dropped: a folder's note, or else
+ * the files directly in it.
+ */
+export function carriedFiles(node: TreeNode): string[] {
+  if (node.kind !== "folder") return [node.path]
+  if (node.folderNote) return [node.folderNote]
+  return node.children
+    .filter(({ kind, clone }) => kind !== "folder" && !clone)
+    .map(({ path }) => path)
+}
+
 /** The folder holding `path` ("" for the vault root). */
 export function parentFolder(path: string): string {
   return path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : ""

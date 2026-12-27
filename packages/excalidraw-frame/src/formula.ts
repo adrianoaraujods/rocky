@@ -8,7 +8,7 @@
  *     }
  *
  * `rocky` is for all that Rocky keeps with an element, each under a name of its
- * own. A formula in a language that is not known here is only a picture.
+ * own, such as the file a picture came from (`picture-file.ts`). A formula in a language that is not known here is only a picture.
  */
 
 /** What a formula in a drawing is made from. */

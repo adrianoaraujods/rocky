@@ -189,3 +189,20 @@ it("keeps a formula that could not be put in the drawing, to try again", async (
   say({ event: "formula.placed", requestId: asked()!.requestId })
   await waitFor(() => expect(screen.queryByRole("textbox")).toBeNull())
 })
+
+it("has the page offer images of the vault only where there is one", async () => {
+  await openPanel({})
+  const frame = screen.getByTitle<HTMLIFrameElement>(/Excalidraw/)
+  const sent = vi.spyOn(frame.contentWindow!, "postMessage")
+  const ready = () =>
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          data: { rocky: 1, event: "files.ready" },
+          source: frame.contentWindow,
+        }),
+      )
+    })
+  ready()
+  expect(sent).not.toHaveBeenCalledWith({ rocky: 1, event: "files.vault" }, "*")
+})

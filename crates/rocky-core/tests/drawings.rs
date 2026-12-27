@@ -249,6 +249,56 @@ async_test! {
         assert_eq!(backlinks(&vault, "Ideas.md").await, ["Work/Map.excalidraw"]);
     }
 
+    async fn a_picture_from_the_vault_is_a_backlink_and_follows_its_file() {
+        let connected = |file: &str| {
+            format!(
+                r#"null, "type": "image", "customData": {{ "other": [1.50], "rocky": {{ "x":  1, "file": {file} }} }}"#
+            )
+        };
+        let plan = |file: &str| drawing("", &[&connected(file), r#""[[Ideas]]""#]);
+        // Not a picture, and a picture from nowhere.
+        let others = drawing(
+            "",
+            &[
+                &connected(r#""/Images/The \"old\" caf\u00e9.png""#).replace("image", "rectangle"),
+                &connected("3"),
+                &connected(r#""/../secret.png""#),
+                r#"null, "type": "image", "customData": "rocky""#,
+            ],
+        );
+        let before = plan(r#""/Images/The old caf\u00e9.png""#);
+        let mut vault = vault(&[
+            ("Work/Plan.excalidraw", &before),
+            ("Work/Others.excalidraw", &others),
+            ("Images/The old café.png", "png"),
+            ("Ideas.md", ""),
+            ("Work/a.md", ""),
+        ])
+        .await;
+        let image = path("Images/The old café.png");
+        assert_eq!(backlinks(&vault, image.as_str()).await, ["Work/Plan.excalidraw"]);
+        assert_eq!(backlinks(&vault, "Ideas.md").await, ["Work/Plan.excalidraw"]);
+
+        let rewrites = vault.rename_rewrites(&image, "50% [new]").await.unwrap();
+        let renamed = vault.rename(&image, "50% [new]").await.unwrap();
+        vault.apply_link_rewrites(&rewrites).await.unwrap();
+        assert_eq!(text(&vault, "Work/Plan.excalidraw").await, plan(r#""/Images/50% [new].png""#));
+
+        let rewrites = vault.move_rewrites(&renamed, &path("Work")).await.unwrap();
+        let moved = vault.move_to(&renamed, &path("Work")).await.unwrap();
+        vault.apply_link_rewrites(&rewrites).await.unwrap();
+        assert_eq!(text(&vault, "Work/Plan.excalidraw").await, plan(r#""/Work/50% [new].png""#));
+
+        // Its folder, with the drawing in it.
+        let rewrites = vault.rename_rewrites(&path("Work"), "Done").await.unwrap();
+        vault.rename(&path("Work"), "Done").await.unwrap();
+        vault.apply_link_rewrites(&rewrites).await.unwrap();
+        assert_eq!(moved, path("Work/50% [new].png"));
+        assert_eq!(text(&vault, "Done/Plan.excalidraw").await, plan(r#""/Done/50% [new].png""#));
+        assert_eq!(backlinks(&vault, "Done/50% [new].png").await, ["Done/Plan.excalidraw"]);
+        assert_eq!(text(&vault, "Done/Others.excalidraw").await, others);
+    }
+
     async fn search_finds_a_drawing_by_its_text() {
         let plan = drawing(r#"{ "title": "Budget", "tags": ["money", "home"] }"#, &["null"]).replace(
             "\"id\": \"e0\"",

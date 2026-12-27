@@ -10,6 +10,11 @@ afterEach(() => {
 
 const PAGE = async () => ({ "index.html": "<p>draws</p>" })
 
+const drawTexts = () => {
+  const draw = framePictures(PAGE)
+  return (text: string, wanted?: () => boolean) => draw({ text }, wanted)
+}
+
 /** The hidden page, and what it is asked for. */
 async function opened() {
   await vi.advanceTimersByTimeAsync(0)
@@ -28,7 +33,7 @@ async function opened() {
 }
 
 it("draws one at a time, and one that hangs fails alone", async () => {
-  const picture = framePictures(PAGE)
+  const picture = drawTexts()
   const slow = picture("slow").catch((cause: Error) => cause.message)
   const good = picture("good")
   const first = await opened()
@@ -56,7 +61,7 @@ it("draws one at a time, and one that hangs fails alone", async () => {
 })
 
 it("skips what nobody wants any more, and draws what is asked for again", async () => {
-  const picture = framePictures(PAGE)
+  const picture = drawTexts()
   let here = true
   const passed = picture("passed", () => here).catch(
     (cause: Error) => cause.message,
@@ -88,7 +93,7 @@ it("skips what nobody wants any more, and draws what is asked for again", async 
 })
 
 it("draws a text asked for again after many others, while someone wants it", async () => {
-  const picture = framePictures(PAGE)
+  const picture = drawTexts()
   let wanted = true
   const old = picture("old", () => wanted).catch(() => "failed")
   for (let i = 0; i < 50; i++) void picture(`other ${i}`).catch(() => {})
@@ -107,4 +112,31 @@ it("draws a text asked for again after many others, while someone wants it", asy
   expect(await back).toBe("empty")
   expect(await first).toBe("empty")
   expect(await old).toBe("failed")
+})
+
+it("draws a drawing again when a picture of the vault in it is another", async () => {
+  const draw = framePictures(PAGE)
+  const text = "plan"
+  const pictures = [{ file: "/a.png", dataURL: "data:image/png;base64,AA" }]
+  const before = draw({ text, pictures })
+  const page = await opened()
+  page.says({ event: "picture.exports" })
+  const asked = () => page.asked.mock.lastCall?.[0] as Record<string, unknown>
+  expect(asked()).toMatchObject({ event: "picture.export", text, pictures })
+  const answer = (light: string) =>
+    page.says({
+      event: "picture.exported",
+      requestId: asked().requestId,
+      light,
+      dark: "",
+    })
+  answer("old")
+  expect(await before).toEqual({ light: "old", dark: "" })
+  expect(await draw({ text, pictures: [...pictures] })).toEqual({
+    light: "old",
+    dark: "",
+  })
+  const after = draw({ text, pictures: [{ ...pictures[0]!, dataURL: "new" }] })
+  answer("new")
+  expect(await after).toEqual({ light: "new", dark: "" })
 })

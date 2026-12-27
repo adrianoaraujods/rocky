@@ -4,6 +4,8 @@ import {
   type DrawingProperties,
   DrawingPropertiesPanel,
 } from "./drawing-properties.tsx"
+import { type DrawingVault, useDrawingFiles } from "./drawing-files.ts"
+import { FileDropZone } from "./file-drop-zone.tsx"
 import { FormulaBox } from "./formula-box.tsx"
 import {
   type FramePage,
@@ -16,10 +18,10 @@ import {
 import { JUMP_WAIT_MS } from "./jumps.ts"
 import { NO_VAULT_LINKS, type PropertyLinksOptions } from "./property-links.ts"
 import {
+  type DrawingPage,
   type FormulaRequest,
   FrameSaveError,
   type FrameSaves,
-  type PlaceFormula,
   PluginFrame,
   type PluginFrameProps,
 } from "./plugin-frame.tsx"
@@ -61,6 +63,7 @@ export function FileFrame({
   register,
   propertiesHost,
   propertyLinks,
+  drawingVault,
   ...frame
 }: Omit<
   PluginFrameProps,
@@ -70,7 +73,9 @@ export function FileFrame({
   | "registerSaves"
   | "onOpenProperties"
   | "onOpenFormula"
-  | "registerFormulas"
+  | "registerDrawing"
+  | "onFilesReady"
+  | "onPickPicture"
 > & {
   tabId: string
   path: string
@@ -82,16 +87,43 @@ export function FileFrame({
   propertiesHost?: PropertiesHost
   /** What follows and makes the links in those; no client, no vault to link to. */
   propertyLinks?: Partial<Omit<PropertyLinksOptions, "path">>
+  /** For a drawing in the vault, which takes files of it. */
+  drawingVault?: DrawingVault
 }) {
   const [file] = useState(() => frameFile(path, propertiesHost !== undefined))
   const [page, setPage] = useState<FramePage>({ count: 0, path })
   const saves = useRef<FrameSaves>(undefined)
   const view = useRef<string>(undefined)
 
-  const files = useMemo(
-    () => file.forPage(page, client, onVaultWrite),
-    [file, page, client, onVaultWrite],
-  )
+  const drawing = useRef<DrawingPage>(undefined)
+  const registerDrawing = useCallback((next: DrawingPage | undefined) => {
+    drawing.current = next
+  }, [])
+  const {
+    pictures,
+    place: placeFiles,
+    pick,
+  } = useDrawingFiles(drawingVault, path, drawing)
+  const takesFiles = drawingVault !== undefined
+
+  const files = useMemo(() => {
+    const own = file.forPage(page, client, onVaultWrite)
+    if (!takesFiles) return own
+    // What the page has read or saved says which images it is to be sent.
+    return {
+      ...own,
+      async readFile(at: string) {
+        const bytes = await own.readFile(at)
+        if (at === page.path && bytes)
+          pictures.heard(new TextDecoder().decode(bytes))
+        return bytes
+      },
+      async writeFile(at: string, text: string) {
+        await own.writeFile(at, text)
+        if (at === page.path) pictures.heard(text)
+      },
+    }
+  }, [file, page, client, onVaultWrite, takesFiles, pictures])
 
   const container = useRef<HTMLDivElement>(null)
   const [blocked, setBlocked] = useState(false)
@@ -117,10 +149,6 @@ export function FileFrame({
 
   // Beside the page, so that what is typed outlives one that is replaced.
   const [formula, setFormula] = useState<FormulaRequest>()
-  const placeFormula = useRef<PlaceFormula>(undefined)
-  const registerFormulas = useCallback((place: PlaceFormula | undefined) => {
-    placeFormula.current = place
-  }, [])
   const isDrawing = propertiesHost !== undefined
   // The box that is open stays with the formula it is open for.
   const openFormula = useCallback(
@@ -191,17 +219,27 @@ export function FileFrame({
             isDrawing ? () => setShowsProperties(true) : undefined
           }
           onOpenFormula={isDrawing ? openFormula : undefined}
-          registerFormulas={registerFormulas}
+          registerDrawing={registerDrawing}
+          onFilesReady={takesFiles ? pictures.sendAll : undefined}
+          onPickPicture={takesFiles ? () => void pick() : undefined}
         />
       </div>
+      {takesFiles && !blocked && (
+        <FileDropZone
+          onDrop={(dropped, at) => {
+            // For the keyboard, and so that this is the panel in use.
+            container.current?.querySelector("iframe")?.focus()
+            void placeFiles(dropped, at)
+          }}
+        />
+      )}
       {formula && (
         <FormulaBox
           source={formula.source}
           editing={formula.element !== undefined}
           onPlace={async (picture) => {
-            if (!placeFormula.current)
-              throw new Error("The drawing is not open.")
-            await placeFormula.current(picture, formula.element)
+            if (!drawing.current) throw new Error("The drawing is not open.")
+            await drawing.current.placeFormula(picture, formula.element)
           }}
           onClose={() => setFormula(undefined)}
           focusAfter={() => container.current?.querySelector("iframe") ?? true}
