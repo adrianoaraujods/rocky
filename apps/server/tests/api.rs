@@ -850,6 +850,46 @@ async fn move_plans_link_rewrites_and_applying_them_rewrites_the_links() {
 }
 
 #[tokio::test]
+async fn links_in_spreadsheets_are_listed_and_follow_a_rename() {
+    let mut server = Server::signed_in(&[
+        ("Ideas.typ", ""),
+        ("Costs.csv", "Tea;[[Ideas]]\r\n"),
+        ("Pay.xlsx", "not a workbook"),
+    ])
+    .await;
+
+    let cells = server
+        .call("sheetBacklinks", json!({ "path": "Ideas.typ" }))
+        .await;
+    assert_eq!(
+        cells.json(),
+        json!([{ "path": "Costs.csv", "sheet": null, "cell": "B1" }])
+    );
+    let unread = server.call("unreadSpreadsheets", json!({})).await;
+    assert_eq!(
+        unread.json(),
+        json!([{ "path": "Pay.xlsx", "reason": "is damaged, or is not a workbook" }])
+    );
+
+    let planned = server
+        .call(
+            "renameRewrites",
+            json!({ "path": "Ideas.typ", "name": "Plans" }),
+        )
+        .await;
+    server
+        .call("rename", json!({ "path": "Ideas.typ", "name": "Plans" }))
+        .await;
+    server
+        .call("applyLinkRewrites", json!({ "rewrites": planned.json() }))
+        .await;
+    let file = server
+        .call("readFile", json!({ "path": "Costs.csv" }))
+        .await;
+    assert_eq!(file.text(), "Tea;[[Plans]]\r\n");
+}
+
+#[tokio::test]
 async fn used_by_lists_the_notes_that_embed_a_path_directly() {
     let mut server = Server::signed_in(&[
         ("Home.typ", "#import \"/lib/base.typ\": *\n#include \"parts/intro.typ\"\n#image(\"assets/logo.png\")\n"),

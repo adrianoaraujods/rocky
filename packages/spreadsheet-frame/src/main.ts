@@ -43,6 +43,7 @@ import {
   toUniver,
   withMove,
 } from "./univer-data.ts"
+import { reportView, restoreView } from "./view.ts"
 import type { Workbook } from "./workbook.ts"
 import "./frame.css"
 
@@ -101,7 +102,7 @@ function describe(cause: unknown): string {
 }
 
 /** Runs `then` once the sheet has been drawn, which going to a cell needs. */
-function whenSheetShows(univerAPI: FUniver, then: () => void) {
+function whenSheetShows(univerAPI: FUniver, then: () => unknown) {
   if (univerAPI.getCurrentLifecycleStage() >= LifecycleStages.Rendered)
     return then()
   const waiting = univerAPI.addEvent(
@@ -114,7 +115,12 @@ function whenSheetShows(univerAPI: FUniver, then: () => void) {
   )
 }
 
-async function start(path: string, kind: FileKind, colors: RockyColors) {
+async function start(
+  path: string,
+  kind: FileKind,
+  colors: RockyColors,
+  view: string | undefined,
+) {
   const { workbook, isNew, format } = await openWorkbook(
     window.rocky.vault,
     path,
@@ -241,7 +247,9 @@ async function start(path: string, kind: FileKind, colors: RockyColors) {
     return saver.flush()
   }
   // The frame is about to go away: what is still being typed in a cell counts.
+  let tellView: (() => void) | undefined
   const saveAll = () => {
+    tellView?.()
     const asked = performance.now()
     const current = univerAPI.getActiveWorkbook()
     const calculated = (timeout: number) =>
@@ -254,7 +262,12 @@ async function start(path: string, kind: FileKind, colors: RockyColors) {
         )
     return saveUntilNothingLeft({
       async save() {
+        // Ending an edit goes on to the next cell, as Enter does.
+        const edited = current?.isCellEditing()
+          ? current.getActiveCell()
+          : undefined
         await current?.endEditingAsync(true)
+        edited?.activate()
         // A formula just typed has no result yet.
         const complete =
           pending === undefined || (await calculated(CALCULATION_TIMEOUT_MS))
@@ -283,14 +296,17 @@ async function start(path: string, kind: FileKind, colors: RockyColors) {
     document.documentElement.dataset.theme = next.theme
     setLinkColors(next)
   })
-  // The last link followed here, before the sheet was there too.
-  whenSheetShows(univerAPI, () =>
+  whenSheetShows(univerAPI, async () => {
+    // A view that cannot be gone to is no reason to say anything.
+    if (view !== undefined) await restoreView(univerAPI, view).catch(() => {})
+    tellView = reportView(univerAPI, window.parent)
+    // The last link followed here, before the sheet was there too.
     window.rocky.on("place", ({ place }) => {
       complaint.replaceChildren()
       const problem = goTo(univerAPI, place, "first")
       if (problem) say(problem)
-    }),
-  )
+    })
+  })
 }
 
 // The browser refuses the page the clipboard, so nothing was copied. Without it,
@@ -300,7 +316,7 @@ Object.defineProperty(navigator, "clipboard", { value: undefined })
 sayLoading(root)
 waitForUserToFocus(window)
 
-window.rocky.on("init", ({ context, theme, linkColors }) => {
+window.rocky.on("init", ({ context, theme, linkColors, view }) => {
   document.documentElement.dataset.theme = theme
   if (context.kind === "export") {
     serveTables(window.parent)
@@ -315,7 +331,7 @@ window.rocky.on("init", ({ context, theme, linkColors }) => {
     fail("Only .xlsx and .csv files can be edited here.")
     return
   }
-  start(context.path, kind, { theme, linkColors }).catch((cause: unknown) =>
-    fail(describe(cause)),
+  start(context.path, kind, { theme, linkColors }, view).catch(
+    (cause: unknown) => fail(describe(cause)),
   )
 })

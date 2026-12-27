@@ -28,6 +28,8 @@ export {
   type NameCollisions,
   type NoteProperties,
   type NoteSummary,
+  type SheetBacklink,
+  type UnreadSpreadsheet,
   type PluginFolder,
   type Property,
   type PropertyValue,

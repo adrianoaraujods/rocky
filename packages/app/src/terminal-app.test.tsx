@@ -103,6 +103,8 @@ function fakeClient(initial: WorkspaceSettings = settings) {
     noteHeadings: unused,
     search: unused,
     backlinks: unused,
+    sheetBacklinks: async () => [],
+    unreadSpreadsheets: async () => [],
     usedBy: unused,
     renameRewrites: unused,
     moveRewrites: unused,

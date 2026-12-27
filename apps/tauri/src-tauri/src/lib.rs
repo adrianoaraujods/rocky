@@ -89,6 +89,8 @@ pub fn run() {
             vault::set_text,
             vault::clear_text,
             vault::backlinks,
+            vault::sheet_backlinks,
+            vault::unread_spreadsheets,
             vault::used_by,
             vault::dependents,
             vault::read_file,

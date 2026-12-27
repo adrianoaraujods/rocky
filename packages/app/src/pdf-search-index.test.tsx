@@ -145,6 +145,8 @@ function fakeClient(
       spies.cleared.push(documentType)
     },
     backlinks: unused,
+    sheetBacklinks: async () => [],
+    unreadSpreadsheets: async () => [],
     usedBy: unused,
     dependents: unused,
     async readFile(path) {

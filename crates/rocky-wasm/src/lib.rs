@@ -240,6 +240,19 @@ export interface NoteSummary {
   title: string | null
   aliases: string[]
 }
+
+/** A cell of a spreadsheet with a link. */
+export interface SheetBacklink {
+  path: string;
+  sheet: string | null;
+  cell: string;
+}
+
+/** A spreadsheet whose links could not be read. */
+export interface UnreadSpreadsheet {
+  path: string;
+  reason: string;
+}
 "#;
 
 #[wasm_bindgen(typescript_custom_section)]
@@ -911,6 +924,24 @@ impl Vault {
             serde_wasm_bindgen::to_value(&vault.backlinks(&path).await.map_err(to_js)?)
                 .map_err(JsValue::from)
         })
+    }
+
+    /// The cells of spreadsheets that link to the note or file at `path`.
+    #[wasm_bindgen(js_name = sheetBacklinks, unchecked_return_type = "SheetBacklink[]")]
+    pub fn sheet_backlinks(&self, path: String) -> Result<JsValue, JsValue> {
+        let path = VaultPath::new(&path).map_err(to_js)?;
+        let vault = self.inner.try_borrow().map_err(|_| busy())?;
+        vault
+            .sheet_backlinks(&path)
+            .serialize(&serde_wasm_bindgen::Serializer::json_compatible())
+            .map_err(JsValue::from)
+    }
+
+    /// The spreadsheets whose links could not be read, and why.
+    #[wasm_bindgen(js_name = unreadSpreadsheets, unchecked_return_type = "UnreadSpreadsheet[]")]
+    pub fn unread_spreadsheets(&self) -> Result<JsValue, JsValue> {
+        let vault = self.inner.try_borrow().map_err(|_| busy())?;
+        serde_wasm_bindgen::to_value(&vault.unread_spreadsheets()).map_err(JsValue::from)
     }
 
     /// The notes that import, include or embed `path` directly (ADR-0024,

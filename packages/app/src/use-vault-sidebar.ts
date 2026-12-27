@@ -2,6 +2,7 @@ import {
   ClientError,
   type LinkRewrite,
   type TreeNode,
+  type UnreadSpreadsheet,
   type VaultRef,
   type WorkspaceSettings,
   vaultName,
@@ -91,6 +92,21 @@ function suggestedName(tree: TreeNode, draft: Draft): string | undefined {
 const linksNotUpdated = (path: string, cause: unknown) =>
   `Links to ${displayNameOf(path)} could not all be updated: ${String(cause)}`
 
+/** How many spreadsheets the message about their links names. */
+const UNREAD_NAMED = 3
+
+const keyOf = (one: UnreadSpreadsheet) => `${one.path}\n${one.reason}`
+
+/** What a rename could not look into, for the user to look after. */
+function unreadLinks(unread: readonly UnreadSpreadsheet[]): string {
+  const named = unread
+    .slice(0, UNREAD_NAMED)
+    .map(({ path, reason }) => `${path} ${reason}`)
+  const more = unread.length - named.length
+  if (more > 0) named.push(`and ${more} more`)
+  return `Links in these spreadsheets are not updated, as they could not be read: ${named.join("; ")}`
+}
+
 /** A rename or move whose links would break (issue #67): the rewrites were
  * fetched before the operation and are previewed in a dialog, which waits
  * for the user's choice before the operation runs. */
@@ -156,6 +172,8 @@ export function useVaultSidebar({
   const [error, setError] = useState<string>()
   const [draft, setOpenDraft] = useState<Draft>()
   const openings = useRef(0)
+  /** The spreadsheets that `tellUnread` told of. */
+  const toldUnread = useRef(new Set<string>())
   // The open rows; the rest of the tree is closed, as all of it starts.
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set())
   // The entry the tree goes to after it was made, renamed or moved.
@@ -421,6 +439,24 @@ export function useVaultSidebar({
     })
   }, [client, vault, refreshTree])
 
+  /**
+   * Tells of the spreadsheets that a rename or move left as they are, because
+   * their links cannot be read: once of each, as it is so for all to come.
+   */
+  async function tellUnread() {
+    try {
+      const said = toldUnread.current
+      const unread = (await client.unreadSpreadsheets()).filter(
+        (one) => !said.has(keyOf(one)),
+      )
+      if (unread.length === 0) return
+      for (const one of unread.slice(0, UNREAD_NAMED)) said.add(keyOf(one))
+      setError(unreadLinks(unread))
+    } catch (cause) {
+      setError(`Links in spreadsheets could not be checked: ${String(cause)}`)
+    }
+  }
+
   /** Runs the pending rename or move (issue #67), rewriting links when the
    * user chose to update them. Closing the dialog leaves it unrun. */
   async function finishPending(updateLinks: boolean) {
@@ -440,6 +476,7 @@ export function useVaultSidebar({
         await client.applyLinkRewrites(rewrites)
       })
       setError(undefined)
+      if (updateLinks) await tellUnread()
     } catch (cause) {
       const name = displayNameOf(action.from)
       setError(
@@ -508,6 +545,7 @@ export function useVaultSidebar({
         return to
       })
       setError(undefined)
+      if (landed !== path) await tellUnread()
     } catch (cause) {
       const name = path.slice(path.lastIndexOf("/") + 1)
       setError(`${name} could not be moved: ${String(cause)}`)
@@ -555,6 +593,7 @@ export function useVaultSidebar({
       if (left()) return false
       await onVaultOpen?.(ref, settings)
       if (left()) return false
+      toldUnread.current.clear()
       setVault({ ref, tree })
       setTreeState("ready")
       setOfferProfile(fresh)
@@ -738,10 +777,13 @@ export function useVaultSidebar({
         // The links to it follow, in notes only known once it has moved.
         await onBeforeRename?.(asked.parent)
         await onBeforeRewrite?.()
+        let failure: string | undefined
+        let parentMoved = false
         const path = await whileMoving(asked.parent, async () => {
           const child = await client.createChildNote(asked.parent, name)
           const { parent, rewrites } = child
           if (parent === asked.parent) return child.path
+          parentMoved = true
           moved(asked.parent, parent)
           // Its own `parents` may be written anew for its new place.
           onRewritten?.([parent, ...rewrites.map(({ note }) => note)])
@@ -749,10 +791,12 @@ export function useVaultSidebar({
             if (rewrites.length > 0) await client.applyLinkRewrites(rewrites)
           } catch (cause) {
             // The child is made all the same.
-            setError(linksNotUpdated(asked.parent, cause))
+            failure = linksNotUpdated(asked.parent, cause)
           }
           return child.path
         })
+        if (failure !== undefined) setError(failure)
+        else if (parentMoved) await tellUnread()
         // The parent's row may now be its folder's, which starts closed.
         toggleRow(parentFolder(path), true)
         onNoteCreated?.(path)
@@ -793,6 +837,8 @@ export function useVaultSidebar({
           break
         }
         const to = await whileMoving(from, run)
+        setError(undefined)
+        if (to !== from) await tellUnread()
         made = { from, to }
         break
       }

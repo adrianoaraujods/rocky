@@ -52,7 +52,7 @@ impl<S: Storage> Vault<S> {
                 self.list_into(&mut sweep, folder, listing)?;
             }
         } else if !sweep.behind.is_empty() {
-            let rest = sweep.behind.split_off(files.min(sweep.behind.len()));
+            let rest = sweep.behind.split_off(one_step(&sweep.behind, files));
             let batch = std::mem::replace(&mut sweep.behind, rest);
             self.read_into(&mut sweep, batch).await?;
         } else {
@@ -125,6 +125,10 @@ impl<S: Storage> Vault<S> {
 
     /// Reads what the index needs of `files`.
     pub(super) async fn read_into(&self, sweep: &mut Sweep, files: Vec<Found>) -> Result<()> {
+        let (sheets, files): (Vec<_>, Vec<_>) = files
+            .into_iter()
+            .partition(|file| file.kind == NodeKind::File && is_spreadsheet(&file.path));
+        self.read_sheets_into(sweep, sheets).await?;
         let mut bytes = Vec::with_capacity(files.len());
         let at_once = if self.indexed { READS } else { FIRST_READS };
         for files in files.chunks(at_once) {
@@ -156,6 +160,70 @@ impl<S: Storage> Vault<S> {
                 sweep.text_size += note.text_size();
             }
             sweep.updates.push(update);
+        }
+        Ok(())
+    }
+
+    /// Reads the links in `files`, spreadsheets. These can be large, as they
+    /// have pictures in them, so only so many bytes are in memory at once.
+    async fn read_sheets_into(&self, sweep: &mut Sweep, files: Vec<Found>) -> Result<()> {
+        let mut rest = files.into_iter().peekable();
+        while rest.peek().is_some() {
+            let (mut now, mut size) = (Vec::new(), 0);
+            while let Some(file) = rest.next_if(|file| {
+                // One of unknown size goes alone.
+                let bytes = file.version.map_or(SHEETS_AT_ONCE, |version| version.size);
+                let fits = now.is_empty() || (now.len() < READS && size + bytes <= SHEETS_AT_ONCE);
+                size += if bytes > LARGEST_FILE { 0 } else { bytes };
+                fits
+            }) {
+                now.push(file);
+            }
+            let is_large = |file: &Found| {
+                file.version
+                    .is_some_and(|version| version.size > LARGEST_FILE)
+            };
+            let bytes = join_all(now.iter().map(|file| async {
+                if is_large(file) {
+                    return Ok(None);
+                }
+                self.storage.read(&file.path).await.map(Some)
+            }));
+            let mut read = Vec::with_capacity(now.len());
+            for (file, bytes) in now.iter().zip(bytes.await) {
+                read.push((file, bytes));
+            }
+            let read = spread(&read, |(file, bytes)| match bytes {
+                Ok(None) => Some((None, SheetLinks::too_large())),
+                Ok(Some(None)) => None,
+                // Another program may have it to itself.
+                Err(_) => Some((None, SheetLinks::refused())),
+                Ok(Some(Some(bytes))) => Some((
+                    Some(content_hash(bytes)),
+                    SheetLinks::read(&file.path, bytes),
+                )),
+            });
+            for (mut file, read) in now.into_iter().zip(read) {
+                let Some((hash, sheet)) = read else {
+                    sweep.seen.remove(&file.path);
+                    continue;
+                };
+                if sheet == SheetLinks::refused() {
+                    // What is known of it is kept, for the sweep that can read
+                    // it to compare with.
+                    if self.index.hash(&file.path).is_some() {
+                        continue;
+                    }
+                    // To be tried again.
+                    file.version = None;
+                }
+                sweep.updates.push(Update {
+                    file,
+                    hash,
+                    note: None,
+                    sheet: Some(sheet),
+                });
+            }
         }
         Ok(())
     }
@@ -205,9 +273,16 @@ impl<S: Storage> Vault<S> {
         for update in &updates {
             self.index.drop_text(&update.file.path);
         }
-        for Update { file, hash, note } in updates {
+        for Update {
+            file,
+            hash,
+            note,
+            sheet,
+        } in updates
+        {
             let path = &file.path;
             let old = self.index.content(path);
+            let refused = self.index.sheets().get(path) == Some(&SheetLinks::refused());
             match self.index.kind(path) {
                 None => delta.added.push(path.clone()),
                 Some(kind) if kind != file.kind => delta.changed.push(path.clone()),
@@ -215,6 +290,8 @@ impl<S: Storage> Vault<S> {
                     let known = old.hash.or_else(|| read_early.remove(path));
                     let changed = match (known, hash) {
                         (Some(old), Some(new)) => old != new,
+                        // Never read before, but whoever shows it was refused too.
+                        (None, Some(_)) if refused => true,
                         // Never read before: go by the version, unless Rocky
                         // moved the file since and there is none.
                         _ => match (old.version, file.version) {
@@ -233,9 +310,14 @@ impl<S: Storage> Vault<S> {
             };
             match file.kind {
                 NodeKind::Folder => self.index.insert_folder(file.path),
-                _ => self
-                    .index
-                    .insert_file(file.path, file.document_type, content, note),
+                _ => {
+                    let path = file.path.clone();
+                    self.index
+                        .insert_file(file.path, file.document_type, content, note);
+                    if let Some(sheet) = sheet {
+                        self.index.set_sheet(path, sheet);
+                    }
+                }
             }
         }
         delta.added.sort();
@@ -318,6 +400,8 @@ pub(super) struct Update {
     /// The hash of the file's bytes, when they were read.
     pub(super) hash: Option<u64>,
     pub(super) note: Option<NoteIndex>,
+    /// The links in it, when it is a spreadsheet.
+    pub(super) sheet: Option<SheetLinks>,
 }
 
 /// A sweep under way: what is left to look at, and what it learned so far.
@@ -376,8 +460,26 @@ pub(crate) const READS: usize = 64;
 /// [`READS`] while a vault is read for the first time.
 pub(super) const FIRST_READS: usize = 256;
 
+/// The bytes of spreadsheets in memory at once, unless one has more.
+const SHEETS_AT_ONCE: u64 = 32 * 1024 * 1024;
+
 /// Files whose bytes are in memory at once while the index is built.
 pub(super) const BATCH: usize = 1024;
+
+/// How many of `behind` one step reads: up to `files`, and no more spreadsheets
+/// than are read at once, as calls wait for the step.
+fn one_step(behind: &[Found], files: usize) -> usize {
+    let mut size = 0;
+    let within = behind.iter().take(files).take_while(|file| {
+        if file.kind == NodeKind::File && is_spreadsheet(&file.path) {
+            let bytes = file.version.map_or(SHEETS_AT_ONCE, |version| version.size);
+            size += if bytes > LARGEST_FILE { 0 } else { bytes };
+        }
+        size <= SHEETS_AT_ONCE
+    });
+    // One may be larger than that alone.
+    within.count().max(1)
+}
 
 /// Reads what the index keeps from each file's bytes.
 pub(super) fn read_files(
@@ -396,7 +498,12 @@ pub(super) fn read_files(
     files
         .into_iter()
         .zip(read)
-        .map(|((file, _), (hash, note))| Update { file, hash, note })
+        .map(|((file, _), (hash, note))| Update {
+            file,
+            hash,
+            note,
+            sheet: None,
+        })
         .collect()
 }
 

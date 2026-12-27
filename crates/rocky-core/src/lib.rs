@@ -49,6 +49,7 @@ mod search_text;
 mod settings;
 mod snippets;
 mod source;
+mod spreadsheet;
 mod storage;
 mod text;
 mod trash;
@@ -78,4 +79,7 @@ pub use snippets::Snippet;
 pub use storage::{DirEntry, EntryKind, FileVersion, Stat, Storage, Watch};
 pub use trash::TrashEntry;
 pub use tree::{NodeKind, TreeNode};
-pub use vault::{ChildNote, IndexDelta, LinkRewrite, NoteSummary, SweepStep, Vault, sweep_pause};
+pub use vault::{
+    ChildNote, IndexDelta, LinkRewrite, NoteSummary, SheetBacklink, SweepStep, UnreadSpreadsheet,
+    Vault, sweep_pause,
+};

@@ -1,0 +1,20 @@
+[
+  ["[[Ideas]],b\n", ["A1"]],
+  ["a,[[Ideas]]\r\nc,[[Ideas|Our plans]]\r\n", ["B1", "B2"]],
+  ["a;b\n1,5;[[Ideas]]\n2,5;x\n", ["B2"]],
+  ["a\tb\tc\n1\t[[Ideas]]\t\"[[Ideas|a\tb]]\"\n", ["B2", "C2"]],
+  ["Name,Note\nDoe,\"[[Ideas|Doe, Jo]]\"\n", ["B2"]],
+  ["\"[[Ideas|a \"\"b\"\"]]\",x\n", ["A1"]],
+  ["\"two\nlines\",[[Ideas]]\n", ["B1"]],
+  ["  [[ Ideas ]]  ,x\n", ["A1"]],
+  ["see [[Ideas]],[[Ideas]] too\n", []],
+  ["[[Ideas\n", []],
+  ["[[A[1]]],[[Ideas]]\n", ["B1"]],
+  ["=[[Ideas]],x\n", []],
+  ["5\" pipe,[[Ideas]]\n", ["B1"]],
+  ["a\r[[Ideas]]\r", ["A2"]],
+  ["\"open,[[Ideas]]\n", []],
+  ["\n\n,,[[Ideas]]", ["C3"]],
+  ["a,,,,,,,,,,,,,,,,,,,,,,,,,,[[Ideas]]\n", ["AA1"]],
+  ["Ünï;[[Ideas]]\nDoe, Jo;b\n", ["B1"]]
+]

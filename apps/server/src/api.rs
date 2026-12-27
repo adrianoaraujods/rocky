@@ -16,7 +16,8 @@ use axum::{Router, middleware};
 use base64::Engine as _;
 use rocky_core::{
     DocumentType, FolderStorage, Heading, NoteSummary, ParentResolution, PluginFolder,
-    ResolvedLink, SearchResult, Settings, Snippet, TrashEntry, TreeNode, Vault, VaultPath,
+    ResolvedLink, SearchResult, Settings, SheetBacklink, Snippet, TrashEntry, TreeNode,
+    UnreadSpreadsheet, Vault, VaultPath,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -134,6 +135,8 @@ pub fn router(state: State) -> Router {
         .route("/vault/setText", post(set_text))
         .route("/vault/clearText", post(clear_text))
         .route("/vault/backlinks", post(backlinks))
+        .route("/vault/sheetBacklinks", post(sheet_backlinks))
+        .route("/vault/unreadSpreadsheets", post(unread_spreadsheets))
         .route("/vault/usedBy", post(used_by))
         .route("/vault/dependents", post(dependents))
         .route("/vault/readFile", post(read_file))
@@ -465,6 +468,20 @@ async fn backlinks(
 ) -> Result<Vec<VaultPath>> {
     let vault = state.vault.lock().await;
     Ok(Json(vault.backlinks(&VaultPath::new(&args.path)?).await?))
+}
+
+/// The cells of spreadsheets that link to the note or file at `path`.
+async fn sheet_backlinks(
+    Extract(state): Extract<State>,
+    Json(args): Json<PathArgs>,
+) -> Result<Vec<SheetBacklink>> {
+    let vault = state.vault.lock().await;
+    Ok(Json(vault.sheet_backlinks(&VaultPath::new(&args.path)?)))
+}
+
+/// The spreadsheets whose links could not be read, and why.
+async fn unread_spreadsheets(Extract(state): Extract<State>) -> Result<Vec<UnreadSpreadsheet>> {
+    Ok(Json(state.vault.lock().await.unread_spreadsheets()))
 }
 
 /// The notes that import, include or embed `path` directly (ADR-0024,

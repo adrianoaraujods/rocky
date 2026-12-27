@@ -10,7 +10,7 @@ import {
   type Tab,
   tabTitle,
 } from "./layout.ts"
-import { isDrawingPath, mapRenamedPath } from "./paths.ts"
+import { isDrawingPath, isSpreadsheetPath, mapRenamedPath } from "./paths.ts"
 import type { FrameSaves } from "./plugin-frame.tsx"
 import type { RegisteredTool } from "./registry.ts"
 import {
@@ -27,6 +27,10 @@ import {
 import { messageOf } from "./tab-state.tsx"
 import type { OpenEditor } from "./use-autosave.ts"
 import { tabIdAfter, type VaultMove } from "./vault-moves.ts"
+
+/** Whether a page shows links in the file at `path` that a rename updates. */
+const hasLinks = (path: string) =>
+  isDrawingPath(path) || isSpreadsheetPath(path)
 
 export type TabSaves = ReturnType<typeof useTabSaves>
 
@@ -103,8 +107,9 @@ export function useTabSaves({
   /**
    * The editors and pages that renaming, moving or deleting `path` ("" for the
    * whole vault) may change something for: those with a file there, and every
-   * open note, since the links in it may be updated. `drawings` are the notes
-   * among them that a page shows, and that are elsewhere. No other file of the vault is touched.
+   * open note, drawing and spreadsheet, since the links in it may be updated.
+   * `linked` are the pages with one of those that is elsewhere. No other file of
+   * the vault is touched.
    */
   function affectedBy(path: string) {
     const there = (at: string) =>
@@ -114,15 +119,17 @@ export function useTabSaves({
       const { content } = tab
       if (content.type === "plugin-file" && content.file.outside) return []
       const at = editor.path()
-      return /\.(typ|md)$/.test(at) || there(at) ? [editor] : []
+      return /\.(typ|md)$/.test(at) || isSpreadsheetPath(at) || there(at)
+        ? [editor]
+        : []
     })
     const frames = [...openFrames.current].filter(([, frame]) =>
       there(frame.path()),
     )
-    const drawings = [...openFrames.current].filter(
-      ([, frame]) => isDrawingPath(frame.path()) && !there(frame.path()),
+    const linked = [...openFrames.current].filter(
+      ([, frame]) => hasLinks(frame.path()) && !there(frame.path()),
     )
-    return { editors, frames, drawings }
+    return { editors, frames, linked }
   }
 
   /** The editors on screen in the tabs `tabIds`. */
@@ -152,7 +159,7 @@ export function useTabSaves({
    */
   async function flushFor(path: string) {
     while (moving.current) await moving.current.done
-    const { editors, frames } = affectedBy(path)
+    const { editors, frames, linked } = affectedBy(path)
     for (const [, frame] of frames) frame.enterField?.()
     for (const editor of editors) {
       editor.enterField()
@@ -173,17 +180,25 @@ export function useTabSaves({
     ])
     if (stuck.length > 0)
       throw new Error(stuck.map((tab) => keptText(tab)).join("\n"))
+    // Links just made in the others count, but they need not hold this up.
+    const unsaved = await flushFrames(
+      linked.flatMap(([tabId, frame]) => (frame.unsaved() ? [tabId] : [])),
+    )
+    if (unsaved.length > 0)
+      setNotice(
+        `${unsaved.map((tab) => keptText(tab)).join("\n")}\nLinks just made there are not updated.`,
+      )
   }
 
   /**
-   * Has the open drawings among `paths`, or all of them, saved before their
-   * links are updated: a page then reads its file anew. Fails when one cannot
-   * save, or not yet.
+   * Has the open drawings and spreadsheets among `paths`, or all of them, saved
+   * before their links are updated: a page then reads its file anew. Fails when
+   * one cannot save, or not yet.
    */
-  async function flushDrawings(paths?: readonly string[]) {
+  async function flushPages(paths?: readonly string[]) {
     const stuck = await flushFrames(
       [...openFrames.current].flatMap(([tabId, frame]) =>
-        isDrawingPath(frame.path()) && (paths?.includes(frame.path()) ?? true)
+        hasLinks(frame.path()) && (paths?.includes(frame.path()) ?? true)
           ? [tabId]
           : [],
       ),
@@ -508,7 +523,7 @@ export function useTabSaves({
     anyUnsaved,
     editorsOf,
     enterFields,
-    flushDrawings,
+    flushPages,
     flushFor,
     flushLeaving,
     keep,

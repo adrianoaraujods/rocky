@@ -248,6 +248,18 @@ impl<S: Storage> Vault<S> {
                 }
             }
         }
+        for (source, sheet) in self.index.sheets() {
+            let broken = self.broken_sheet_links(source, sheet, moves, after, &wanted);
+            if broken.is_empty() {
+                continue;
+            }
+            match self.changed_sheet(source).await {
+                Some(sheet) => {
+                    rewrites.extend(self.broken_sheet_links(source, &sheet, moves, after, &wanted));
+                }
+                None => rewrites.extend(broken),
+            }
+        }
         Ok(rewrites)
     }
 
@@ -270,46 +282,55 @@ impl<S: Storage> Vault<S> {
         after: &Vault<()>,
         wanted: &dyn Fn(&VaultPath, &Link, &VaultPath) -> bool,
     ) -> Vec<LinkRewrite> {
-        let mut rewrites = Vec::new();
         let source_after = map_through_moves(moves, source);
-        for link in note.targets() {
-            if link.syntax == LinkSyntax::TypstPath {
-                rewrites.extend(self.broken_path(source, &source_after, link, moves, wanted));
-                continue;
-            }
-            let Some(old) = self.follow(source, link) else {
-                continue;
-            };
-            if !wanted(source, link, &old) {
-                continue;
-            }
-            let mut old_after = map_through_moves(moves, &old);
-            if matches!(link.syntax, LinkSyntax::Parent(_)) {
-                old_after = after.place(old_after);
-            }
-            if after.follow(&source_after, link).as_ref() == Some(&old_after)
-                && !self.loses_name(link, &old, &old_after)
-            {
-                continue;
-            }
-            let new_target = if matches!(link.syntax, LinkSyntax::Parent(_)) {
-                after.parent_target(&source_after, &old_after)
-            } else {
-                let mut target = after.link_target_as(&source_after, &old_after, link.syntax);
-                if let Some((_, fragment)) = link.target.split_once('#') {
-                    target.push('#');
-                    target.push_str(fragment);
-                }
-                target
-            };
-            rewrites.push(LinkRewrite {
-                note: source_after.clone(),
-                range: link.range.clone(),
-                old_target: link.target.clone(),
-                new_target,
-            });
+        note.targets()
+            .filter_map(|link| self.broken_link(source, &source_after, link, moves, after, wanted))
+            .collect()
+    }
+
+    /// The rewrite of `link`, in the note or spreadsheet at `source`, when it
+    /// is `wanted` and `moves` break it.
+    pub(super) fn broken_link(
+        &self,
+        source: &VaultPath,
+        source_after: &VaultPath,
+        link: &Link,
+        moves: &[(VaultPath, VaultPath)],
+        after: &Vault<()>,
+        wanted: &dyn Fn(&VaultPath, &Link, &VaultPath) -> bool,
+    ) -> Option<LinkRewrite> {
+        if link.syntax == LinkSyntax::TypstPath {
+            return self.broken_path(source, source_after, link, moves, wanted);
         }
-        rewrites
+        let old = self.follow(source, link)?;
+        if !wanted(source, link, &old) {
+            return None;
+        }
+        let mut old_after = map_through_moves(moves, &old);
+        if matches!(link.syntax, LinkSyntax::Parent(_)) {
+            old_after = after.place(old_after);
+        }
+        if after.follow(source_after, link).as_ref() == Some(&old_after)
+            && !self.loses_name(link, &old, &old_after)
+        {
+            return None;
+        }
+        let new_target = if matches!(link.syntax, LinkSyntax::Parent(_)) {
+            after.parent_target(source_after, &old_after)
+        } else {
+            let mut target = after.link_target_as(source_after, &old_after, link.syntax);
+            if let Some((_, fragment)) = link.target.split_once('#') {
+                target.push('#');
+                target.push_str(fragment);
+            }
+            target
+        };
+        Some(LinkRewrite {
+            note: source_after.clone(),
+            range: link.range.clone(),
+            old_target: link.target.clone(),
+            new_target,
+        })
     }
 
     /// The rewrite of `link`, a file that the Typst note at `source` names by
@@ -410,9 +431,22 @@ impl<S: Storage> Vault<S> {
         for rewrite in rewrites {
             by_note.entry(&rewrite.note).or_default().push(rewrite);
         }
-        let by_note: Vec<_> = by_note.into_iter().collect();
+        let (by_sheet, by_note): (Vec<_>, Vec<_>) = by_note
+            .into_iter()
+            .partition(|(path, _)| is_spreadsheet(path) && !self.types.is_note(path));
         let importers = self.importers();
         let (mut links, mut notes, mut cause) = (0, Vec::new(), None);
+        // One at a time, as each is held whole.
+        for (path, rewrites) in by_sheet {
+            let (left, error) = self.rewrite_sheet(path, &rewrites).await;
+            if let Some(error) = error {
+                cause.get_or_insert_with(|| error.to_string());
+            }
+            if left > 0 {
+                links += left;
+                notes.push(path.clone());
+            }
+        }
         for by_note in by_note.chunks(READS) {
             let done = join_all(
                 by_note
@@ -587,6 +621,8 @@ impl<S> Vault<S> {
             }
             let new = match link.syntax {
                 LinkSyntax::Typst | LinkSyntax::TypstPath => escape_target(&rewrite.new_target),
+                // Not in a note.
+                LinkSyntax::Hyperlink | LinkSyntax::CellWikilink => return None,
                 LinkSyntax::Markdown => percent_encode(&rewrite.new_target),
                 LinkSyntax::Wikilink => rewrite.new_target.clone(),
                 LinkSyntax::ElementWikilink => escape(&rewrite.new_target),

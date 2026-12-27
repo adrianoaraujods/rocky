@@ -128,6 +128,8 @@ function fakeClient(
     setText: async () => undefined,
     clearText: async () => undefined,
     backlinks: unused,
+    sheetBacklinks: async () => [],
+    unreadSpreadsheets: async () => [],
     usedBy: unused,
     dependents: unused,
     async readFile(path) {

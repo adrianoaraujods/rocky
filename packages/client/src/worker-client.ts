@@ -90,6 +90,8 @@ export function createWorkerClient(port: Port): Client {
     setText: (path, pages, hash) => call("setText", path, pages, hash),
     clearText: (documentType) => call("clearText", documentType),
     backlinks: (path) => call("backlinks", path),
+    sheetBacklinks: (path) => call("sheetBacklinks", path),
+    unreadSpreadsheets: () => call("unreadSpreadsheets"),
     usedBy: (path) => call("usedBy", path),
     dependents: (path) => call("dependents", path),
     readFile: (path) => call("readFile", path),

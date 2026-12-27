@@ -1,5 +1,5 @@
 import type { Client } from "@rocky/client"
-import { useCallback, useEffect, useRef, useState } from "react"
+import { type RefObject, useCallback, useEffect, useRef, useState } from "react"
 
 import {
   FRAME_PROTOCOL,
@@ -369,6 +369,12 @@ const SAVES_EVENT = "drawing.saves"
 const LINK_EVENT = "link.open"
 
 /**
+ * A page tells where the user is in its file, in words of its own (`view`, a
+ * string). A page opened anew for the same file gets that with `init`.
+ */
+const VIEW_EVENT = "page.view"
+
+/**
  * A page with a menu announces that the user asked there for the properties of
  * its file. Only a host that passes `onOpenProperties` hears of it.
  */
@@ -434,6 +440,8 @@ export type PluginFrameProps = {
   context: FrameContext
   /** Where in its file the page goes; each new object is a place to go to. */
   place?: { place: string }
+  /** Keeps where the user is, for the page that takes this one's place. */
+  view?: RefObject<string | undefined>
   theme: Theme
   /**
    * Where the page comes from when the plugin ships inside Rocky and so has
@@ -494,6 +502,7 @@ export function PluginFrame({
   client,
   context,
   place,
+  view,
   theme,
   pageFiles,
   openExternal,
@@ -549,6 +558,7 @@ export function PluginFrame({
     client,
     context,
     place,
+    view,
     theme,
     pageFiles,
     openExternal,
@@ -566,6 +576,7 @@ export function PluginFrame({
       client,
       context,
       place,
+      view,
       theme,
       pageFiles,
       openExternal,
@@ -881,6 +892,7 @@ export function PluginFrame({
           rocky: FRAME_PROTOCOL,
           event: "init",
           context: live.current.context,
+          view: live.current.view?.current,
           theme: live.current.theme,
           linkColors: linkColors(frame.current),
         })
@@ -911,6 +923,12 @@ export function PluginFrame({
         const error = readSaveError(announced)
         if (error === undefined) recovered()
         else failed(error)
+        return
+      }
+      if (announced?.event === VIEW_EVENT) {
+        const { view: keeps } = live.current
+        if (keeps && typeof announced.view === "string")
+          keeps.current = announced.view
         return
       }
       // A press in the frame gives the app no focus event of its own, so its

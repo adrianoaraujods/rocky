@@ -371,11 +371,14 @@ describe("the backlinks tool", () => {
       <BacklinksPanel
         client={clientWith({
           backlinks: async () => ["A/Plan.typ", "B/Plan.typ"],
+          sheetBacklinks: async () => [],
+          unreadSpreadsheets: async () => [],
           usedBy: async () => [],
         })}
         path="Work/Ideas.typ"
         active
         onOpen={nothing}
+        onOpenPlace={nothing}
       />,
     )
     const list = await screen.findByRole("list", { name: "Links here" })
@@ -383,6 +386,38 @@ describe("the backlinks tool", () => {
     expect(within(list).getByRole("button", { name: "Plan B" })).toBeTruthy()
     expect(screen.getByText("Ideas")).toBeTruthy()
     expect(screen.getByText("No notes use this note.")).toBeTruthy()
+  })
+})
+
+describe("the backlinks tool, for a sheet with links in every row", () => {
+  it("opens a cell by its sheet range, and says how many it leaves out", async () => {
+    const opened: [string, string, boolean][] = []
+    render(
+      <BacklinksPanel
+        client={clientWith({
+          backlinks: async () => [],
+          sheetBacklinks: async () =>
+            Array.from({ length: 1000 }, (_, row) => ({
+              path: "Money/Costs.xlsx",
+              sheet: "It's",
+              cell: `B${row + 1}`,
+            })),
+          usedBy: async () => [],
+        })}
+        path="Ideas.typ"
+        active
+        onOpen={nothing}
+        onOpenPlace={(...place) => opened.push(place)}
+      />,
+    )
+    const list = await screen.findByRole("list", { name: "Links here" })
+    expect(within(list).getAllByRole("button")).toHaveLength(200)
+    expect(screen.getByText("1000")).toBeTruthy()
+    expect(screen.getByText("And 800 more cells")).toBeTruthy()
+    fireEvent.click(
+      within(list).getByRole("button", { name: "Costs.xlsx It's B2" }),
+    )
+    expect(opened).toEqual([["Money/Costs.xlsx", "'It''s'!B2", false]])
   })
 })
 

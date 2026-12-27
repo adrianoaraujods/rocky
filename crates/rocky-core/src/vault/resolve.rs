@@ -379,7 +379,9 @@ impl<S> Vault<S> {
         };
         let target = match self.settings.link_target {
             // A page finds a file by its path alone.
-            _ if syntax == LinkSyntax::Html => relative_target(from, path),
+            _ if matches!(syntax, LinkSyntax::Html | LinkSyntax::Hyperlink) => {
+                relative_target(from, path)
+            }
             LinkTargetStyle::Shortest => self.shortest_target(path, syntax),
             LinkTargetStyle::VaultRoot => format!("/{}", path),
             LinkTargetStyle::Relative => relative_target(from, path),
@@ -393,6 +395,8 @@ impl<S> Vault<S> {
             | LinkSyntax::Markdown
             | LinkSyntax::Html
             | LinkSyntax::ElementPath
+            | LinkSyntax::Hyperlink
+            | LinkSyntax::CellWikilink
             | LinkSyntax::Parent(_) => target,
         }
     }
@@ -440,8 +444,15 @@ impl<S> Vault<S> {
         syntax: LinkSyntax,
     ) -> Option<String> {
         let keeps_extension = match syntax {
-            LinkSyntax::Typst | LinkSyntax::TypstPath | LinkSyntax::Parent(_) => false,
-            LinkSyntax::Markdown | LinkSyntax::Html | LinkSyntax::ElementPath => true,
+            // A cell gets the names the link picker gives it.
+            LinkSyntax::Typst
+            | LinkSyntax::TypstPath
+            | LinkSyntax::CellWikilink
+            | LinkSyntax::Parent(_) => false,
+            LinkSyntax::Markdown
+            | LinkSyntax::Html
+            | LinkSyntax::Hyperlink
+            | LinkSyntax::ElementPath => true,
             LinkSyntax::Wikilink | LinkSyntax::ElementWikilink | LinkSyntax::Property(_) => {
                 !self.is_markdown(path)
             }

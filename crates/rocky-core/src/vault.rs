@@ -19,6 +19,7 @@ use crate::markdown::{address, extract_markdown_links, match_markdown_heading, p
 use crate::search::{SearchResult, search_note, search_pages};
 use crate::search_text::{SearchText, hash_key};
 use crate::settings::{LinkTargetStyle, MarkdownLinks, settings_path};
+use crate::spreadsheet::{self, LARGEST_FILE, SheetLinks, is_spreadsheet};
 use crate::text::{bytes_of, is_marked, text_of};
 use crate::trash::{self, TrashEntry};
 use crate::tree::{self, NodeKind, TreeNode, name_key, note_name_key};
@@ -31,10 +32,12 @@ use crate::{
 mod moves;
 mod resolve;
 mod search_index;
+mod sheets;
 mod sweep;
 
 use moves::{Importers, map_through_moves};
 use resolve::ends_with;
+pub use sheets::{SheetBacklink, UnreadSpreadsheet};
 pub(crate) use sweep::READS;
 use sweep::{Sweep, spread};
 pub use sweep::{SweepStep, sweep_pause};
@@ -54,7 +57,9 @@ pub struct ChildNote {
 
 /// A link rewrite a rename or move would make (issue #67): the link in the
 /// note at `note` — at its path AFTER the operation — whose target text at
-/// `range` changes from `old_target` to `new_target`. An entry of the note's
+/// `range` changes from `old_target` to `new_target`. The link may also be in a
+/// spreadsheet, which is no note and has no text: its `range` is then its place
+/// among the links there. An entry of the note's
 /// `parents` (ADR-0025) counts as one, and so does a path in a Typst note's
 /// `#import`, `image("…")` or the like (ADR-0024).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -902,6 +907,10 @@ impl<S> Vault<S> {
             },
             note,
         );
+        if is_spreadsheet(path) {
+            self.index
+                .set_sheet(path.clone(), SheetLinks::read(path, bytes));
+        }
     }
 
     /// The folder note of `folder` (`X/X.typ` for folder `X`), when it has

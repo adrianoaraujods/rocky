@@ -135,6 +135,8 @@ function fakeClient(options: { enabled?: string[]; layout?: string } = {}) {
     setText: async () => undefined,
     clearText: async () => undefined,
     backlinks: unused,
+    sheetBacklinks: async () => [],
+    unreadSpreadsheets: async () => [],
     usedBy: unused,
     dependents: async () => [],
     renameRewrites: unused,

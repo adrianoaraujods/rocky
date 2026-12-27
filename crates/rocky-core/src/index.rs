@@ -13,6 +13,7 @@ use crate::markdown::{extract_markdown_headings, extract_markdown_links};
 use crate::properties::header_span;
 use crate::property_links::{header_links, parent_links};
 use crate::source::read_source;
+use crate::spreadsheet::SheetLinks;
 use crate::storage::FileVersion;
 use crate::tree::NodeKind;
 use crate::{DocumentType, DocumentTypes, HeaderFormat, NoteHeader, VaultPath};
@@ -138,8 +139,8 @@ const TEXT_BUDGET: usize = 64 * 1024 * 1024;
 /// What a file held when it was last looked at.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct Content {
-    /// The hash of its bytes. Always there for a note; a file that is not a
-    /// note is only read, and hashed, when something needs its hash.
+    /// The hash of its bytes. Always there for a note and for a spreadsheet;
+    /// another file is only read, and hashed, when something needs its hash.
     pub hash: Option<u64>,
     /// Storage's version of the file those bytes came from. `None` when the
     /// storage has none, and after Rocky wrote or moved the file itself.
@@ -153,6 +154,8 @@ pub(crate) struct Index {
     /// registered type for other notes, and `None` for a file without one.
     file_types: BTreeMap<VaultPath, Option<DocumentType>>,
     notes: BTreeMap<VaultPath, NoteIndex>,
+    /// The links in spreadsheets, of those that have any or cannot be read.
+    sheets: BTreeMap<VaultPath, SheetLinks>,
     contents: BTreeMap<VaultPath, Content>,
     /// Built on first use after the names in the vault change.
     names: OnceLock<Names>,
@@ -170,6 +173,7 @@ impl Default for Index {
             entries: BTreeMap::new(),
             file_types: BTreeMap::new(),
             notes: BTreeMap::new(),
+            sheets: BTreeMap::new(),
             contents: BTreeMap::new(),
             names: OnceLock::new(),
             text_size: 0,
@@ -211,6 +215,19 @@ impl Index {
 
     pub fn notes(&self) -> &BTreeMap<VaultPath, NoteIndex> {
         &self.notes
+    }
+
+    pub fn sheets(&self) -> &BTreeMap<VaultPath, SheetLinks> {
+        &self.sheets
+    }
+
+    /// Records the links in the spreadsheet at `path`, once the file is.
+    pub fn set_sheet(&mut self, path: VaultPath, sheet: SheetLinks) {
+        if sheet == SheetLinks::default() {
+            self.sheets.remove(&path);
+        } else {
+            self.sheets.insert(path, sheet);
+        }
     }
 
     pub fn content(&self, path: &VaultPath) -> Content {
@@ -312,6 +329,7 @@ impl Index {
         self.entries.insert(path.clone(), kind);
         self.file_types.insert(path.clone(), document_type);
         self.contents.insert(path.clone(), content);
+        self.sheets.remove(&path);
         match note {
             Some(note) => self.notes.insert(path, note),
             None => self.notes.remove(&path),
@@ -334,6 +352,7 @@ impl Index {
             self.text_size -= note.text_size();
         }
         self.contents.remove(path);
+        self.sheets.remove(path);
     }
 
     /// `path` and everything inside it, in order.
@@ -361,6 +380,9 @@ impl Index {
         }
         if let Some(note) = self.notes.remove(from) {
             self.notes.insert(to.clone(), note);
+        }
+        if let Some(sheet) = self.sheets.remove(from) {
+            self.sheets.insert(to.clone(), sheet);
         }
         if let Some(Content { hash, .. }) = self.contents.remove(from) {
             self.contents.insert(

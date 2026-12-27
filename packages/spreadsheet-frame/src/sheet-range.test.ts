@@ -1,6 +1,11 @@
 import { expect, it } from "vitest"
 
-import { readPlace, readSheetRange, writeSheetRange } from "./sheet-range.ts"
+import {
+  readPlace,
+  readSheetRange,
+  writeCellPlace,
+  writeSheetRange,
+} from "./sheet-range.ts"
 
 const SHEETS = ["Data", "My sheet", "It's", "A#1!B2", "Q1", "Wow!", "Año"]
 
@@ -73,4 +78,16 @@ it.each([
   [{ cells: cells(1, 0, 2, 16_383) }, "2:3"],
 ])("writes %j as %s", (range, text) => {
   expect(writeSheetRange(range)).toBe(text)
+})
+
+it.each([
+  ["Budget", "B4", cells(3, 1, 3, 1)],
+  ["My 'own' sheet!", "B4:C5", cells(3, 1, 4, 2)],
+])("names a cell of %s for a link to it", (sheet, range, expected) => {
+  const place = writeCellPlace(sheet, range)
+  expect(readSheetRange(place, ["Other", sheet])).toEqual({
+    sheet: 1,
+    cells: expected,
+  })
+  expect(writeCellPlace(null, range)).toBe(range)
 })

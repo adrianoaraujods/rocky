@@ -25,7 +25,8 @@ use crate::source::walk;
 /// `href` or `src` of a tag in a Markdown note (ADR-0035), always a path from
 /// the note. The link of an element of a drawing (ADR-0038) is a wikilink
 /// (`ElementWikilink`) or a path, as in a Markdown link (`ElementPath`), in a
-/// JSON string.
+/// JSON string. The link of a spreadsheet's cell is a `Hyperlink` in an `.xlsx`
+/// file, always a path from the file, and a `CellWikilink` in a `.csv` file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LinkSyntax {
     Typst,
@@ -37,6 +38,8 @@ pub enum LinkSyntax {
     TypstPath,
     ElementWikilink,
     ElementPath,
+    Hyperlink,
+    CellWikilink,
 }
 
 /// A link into the vault in a note's source.

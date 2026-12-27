@@ -6,15 +6,22 @@ import { defineConfig } from "vitest/config"
 export default defineConfig({
   plugins: [react()],
   resolve: {
-    alias: {
-      // The real package is a built page several megabytes large.
-      "@rocky/excalidraw-frame": fileURLToPath(
-        new URL("./src/test-excalidraw-frame.ts", import.meta.url),
-      ),
-      "@rocky/spreadsheet-frame": fileURLToPath(
-        new URL("./src/test-spreadsheet-frame.ts", import.meta.url),
-      ),
-    },
+    alias: [
+      // The real packages are built pages several megabytes large.
+      {
+        find: "@rocky/excalidraw-frame",
+        replacement: fileURLToPath(
+          new URL("./src/test-excalidraw-frame.ts", import.meta.url),
+        ),
+      },
+      // Not what else it has, which is small.
+      {
+        find: /^@rocky\/spreadsheet-frame$/,
+        replacement: fileURLToPath(
+          new URL("./src/test-spreadsheet-frame.ts", import.meta.url),
+        ),
+      },
+    ],
   },
   test: {
     environment: "jsdom",
