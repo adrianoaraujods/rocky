@@ -16,7 +16,7 @@ export type TextLook = {
 export type TableCell = {
   text: string
   look?: TextLook
-  /** The parts of the text, where they look different. */
+  /** The parts of the text, where they look different; `look` is not set then. */
   parts?: { text: string; look?: TextLook }[]
   /** Background, `#rrggbb`. */
   fill?: string

@@ -10,7 +10,7 @@ import { MAX_COLUMNS, MAX_ROWS } from "./formula.ts"
 import { csvLinkIn } from "./links.ts"
 import {
   type Cells,
-  readSheetRange,
+  readPlace,
   writeCells,
   writeSheetRange,
 } from "./sheet-range.ts"
@@ -122,13 +122,15 @@ function cellMaker(workbook: Workbook, kind: FileKind) {
           ? "center"
           : "left")
     const parts = (text.length > TEXT_SHOWN ? undefined : runs)?.map((run) => {
-      const own = lookOf(styleFromExcel({ font: run.font }, theme, font))
+      // One without a font has the cell's; another has nothing of it.
+      const own = run.font
+        ? lookOf(styleFromExcel({ font: run.font }, theme, font))
+        : look
       return { text: run.text, ...(own ? { look: own } : {}) }
     })
     return {
       text: cut(text),
-      ...(look ? { look } : {}),
-      ...(parts ? { parts } : {}),
+      ...(parts ? { parts } : look ? { look } : {}),
       ...(s?.fill ? { fill: s.fill } : {}),
       ...(align === "left" ? {} : { align }),
       ...(s?.verticalAlign ? { verticalAlign: s.verticalAlign } : {}),
@@ -256,9 +258,13 @@ export function tableOf(
   place: string,
 ): TableAnswer {
   const { sheets } = workbook
-  const range = readSheetRange(
+  const named = workbook.names?.find(
+    ({ name }) => name.toLowerCase() === place.toLowerCase(),
+  )
+  const range = readPlace(
     place,
     sheets.map(({ name }) => name),
+    named?.formula,
   )
   if (range.missing) return range
   // One that is hidden shows only to who names it.

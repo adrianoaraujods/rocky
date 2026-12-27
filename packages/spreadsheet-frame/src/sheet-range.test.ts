@@ -1,6 +1,6 @@
 import { expect, it } from "vitest"
 
-import { readSheetRange, writeSheetRange } from "./sheet-range.ts"
+import { readPlace, readSheetRange, writeSheetRange } from "./sheet-range.ts"
 
 const SHEETS = ["Data", "My sheet", "It's", "A#1!B2", "Q1", "Wow!", "Año"]
 
@@ -48,6 +48,16 @@ it.each([
   ["A1:B", { missing: "range", name: "A1:B" }],
 ])("says what of %j is not there", (text, missing) => {
   expect(readSheetRange(text, SHEETS)).toEqual(missing)
+})
+
+it("takes a word in a link of the workbook's own as Excel does", () => {
+  const first = { cells: cells(0, 16, 0, 16) }
+  expect(readPlace("Q1", SHEETS, undefined, true)).toEqual(first)
+  expect(readPlace("Q1", SHEETS, undefined)).toEqual({ sheet: 4 })
+  const named = { sheet: 0, cells: cells(1, 1, 1, 1) }
+  expect(readPlace("Data", SHEETS, "Data!$B$2", true)).toEqual(named)
+  expect(readPlace("Data", SHEETS, "Data!$B$2")).toEqual({ sheet: 0 })
+  expect(readPlace("Total", SHEETS, "=Data!$B$2")).toEqual(named)
 })
 
 it.each([

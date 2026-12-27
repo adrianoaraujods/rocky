@@ -50,7 +50,7 @@ import {
 import { Observable } from "rxjs"
 
 import type { FileKind } from "./file.ts"
-import { readSheetRange } from "./sheet-range.ts"
+import { readPlace } from "./sheet-range.ts"
 import {
   addressLink,
   csvLinkIn,
@@ -702,11 +702,8 @@ export function goTo(
   if (!workbook) return problem
   const sheets = workbook.getSheets()
   const names = sheets.map((sheet) => sheet.getSheetName())
-  let range = readSheetRange(place, names)
-  if (range.missing) {
-    const named = workbook.getDefinedName(place)?.getFormulaOrRefString()
-    if (named) range = readSheetRange(named.replace(/^=/, ""), names)
-  }
+  const named = workbook.getDefinedName(place)?.getFormulaOrRefString()
+  const range = readPlace(place, names, named, usual === "active")
   if (range.missing) return problem
   const { cells } = range
   const sheet =

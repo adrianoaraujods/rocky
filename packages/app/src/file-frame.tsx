@@ -12,6 +12,7 @@ import {
   type PropertyChanges,
   withChanges,
 } from "./frame-file.ts"
+import { JUMP_WAIT_MS } from "./jumps.ts"
 import { NO_VAULT_LINKS, type PropertyLinksOptions } from "./property-links.ts"
 import {
   FrameSaveError,
@@ -84,8 +85,13 @@ export function FileFrame({
 
   const container = useRef<HTMLDivElement>(null)
   const [blocked, setBlocked] = useState(false)
-  // For the page it was asked of: one that takes its place stays at the start.
-  const [going, setGoing] = useState<{ page: number; place: string }>()
+  // Kept a while, for a page that is on its way or about to be replaced.
+  const [going, setGoing] = useState<{ place: string }>()
+  useEffect(() => {
+    if (!going) return
+    const timer = setTimeout(() => setGoing(undefined), JUMP_WAIT_MS)
+    return () => clearTimeout(timer)
+  }, [going])
   const [showsProperties, setShowsProperties] = useState(false)
   const {
     properties,
@@ -99,10 +105,6 @@ export function FileFrame({
     container.current?.querySelector("iframe")?.focus()
   }
 
-  const shownPage = useRef(page.count)
-  useEffect(() => {
-    shownPage.current = page.count
-  }, [page.count])
   useEffect(() => {
     const { path: at, hold, release, moveTo } = file
     register(tabId, {
@@ -120,7 +122,7 @@ export function FileFrame({
         const next = await file.changedOutside(client)
         if (next) setPage(next)
       },
-      goTo: (place) => setGoing({ page: shownPage.current, place }),
+      goTo: (place) => setGoing({ place }),
       block: setBlocked,
     })
     return () => register(tabId, undefined)
@@ -153,7 +155,7 @@ export function FileFrame({
           key={page.count}
           client={files}
           context={{ kind: "file", path: page.path }}
-          place={going?.page === page.count ? going : undefined}
+          place={going}
           onEdit={onEdit}
           registerSaves={(next) => {
             saves.current = next

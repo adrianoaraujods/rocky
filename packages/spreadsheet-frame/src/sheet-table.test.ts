@@ -110,6 +110,15 @@ it("shows a range as it was asked for, and whole columns as far as they go", asy
   expect(shown(await fromFile("A1", sheets)).sheet).toBe("First")
 })
 
+it("shows the cells that a name stands for", async () => {
+  const table = shown(
+    await fromFile("total", [sheet("S", [["a", "b"]])], {
+      names: [{ name: "Total", formula: "S!$B$1" }],
+    }),
+  )
+  expect(texts(table)).toEqual([["b"]])
+})
+
 it("says what is missing, empty or hidden", async () => {
   const sheets = [
     sheet("Empty", [[{ s: { bold: true } }]]),
@@ -206,20 +215,31 @@ it("shows what an array formula fills, and the parts of a text", async () => {
             array: { rows: 2, columns: 1, values: { 1: { 0: 4 } } },
           },
           {
-            v: "so bold",
-            runs: [{ text: "so " }, { text: "bold", font: { bold: true } }],
+            v: "so bold, not",
+            s: { italic: true },
+            runs: [
+              { text: "so " },
+              { text: "bold", font: { bold: true } },
+              { text: ", not", font: { size: 11 } },
+            ],
           },
         ],
       ]),
     ]),
   )
   expect(texts(table)).toEqual([
-    ["2", "so bold"],
+    ["2", "so bold, not"],
     ["4", ""],
   ])
-  expect(table.rows[0]?.cells[1]).toMatchObject({
-    parts: [{ text: "so " }, { text: "bold", look: { bold: true } }],
+  const cell = table.rows[0]?.cells[1]
+  expect(cell).toMatchObject({
+    parts: [
+      { text: "so ", look: { italic: true } },
+      { text: "bold", look: { bold: true } },
+      { text: ", not" },
+    ],
   })
+  expect(cell).not.toHaveProperty("look")
 })
 
 it("merges cells over the rows and columns that show", async () => {

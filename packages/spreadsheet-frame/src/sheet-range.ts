@@ -83,6 +83,28 @@ export function readSheetRange(
   return cells ? { sheet, cells } : { missing: "range", name: range }
 }
 
+/**
+ * Reads a place in a workbook, which may be a name that stands for the range
+ * `named`. A link `inside` the workbook is Excel's, to which a word alone is a
+ * cell or such a name before it is a sheet.
+ */
+export function readPlace(
+  place: string,
+  sheets: readonly string[],
+  named: string | undefined,
+  inside = false,
+): SheetRange {
+  const byName = named && readSheetRange(named.replace(/^=/, ""), sheets)
+  const isNamed = byName && !byName.missing
+  if (inside) {
+    const cells = readSheetRange(place, [])
+    if (!cells.missing) return cells
+    if (isNamed) return byName
+  }
+  const range = readSheetRange(place, sheets)
+  return range.missing && isNamed ? byName : range
+}
+
 /** Cells as Excel writes them: `A1:C3`, `A1`, `B:C`. */
 export function writeCells(cells: Cells): string {
   const { startRow, endRow, startColumn, endColumn } = cells

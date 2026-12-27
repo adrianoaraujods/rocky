@@ -314,6 +314,10 @@ class VaultWidget extends WidgetType {
       if (alive)
         linkOnly(`This drawing could not be shown: ${messageOf(cause)}`)
     }
+    const sheetFailed = (cause: unknown) => {
+      if (alive)
+        linkOnly(`This spreadsheet could not be shown: ${messageOf(cause)}`)
+    }
     void resolution
       .then(async (result) => {
         if (!alive) return
@@ -325,12 +329,7 @@ class VaultWidget extends WidgetType {
           return
         }
         if (isSpreadsheetPath(result.path)) {
-          await tabulate(result.path).catch((cause: unknown) => {
-            if (alive)
-              linkOnly(
-                `This spreadsheet could not be shown: ${messageOf(cause)}`,
-              )
-          })
+          await tabulate(result.path).catch(sheetFailed)
           return
         }
         if (isDrawingPath(result.path)) {
@@ -389,7 +388,9 @@ class VaultWidget extends WidgetType {
       })
       .catch((cause: unknown) => {
         // The picture that shows is not that of the file any more.
-        if (host.lastDrawn?.has(last)) drawingFailed(cause)
+        const shown = host.lastDrawn?.get(last)
+        if (shown && "table" in shown) sheetFailed(cause)
+        else if (shown) drawingFailed(cause)
         else if (alive) {
           chip.setAttribute("data-link-state", "missing")
           chip.setAttribute(
