@@ -169,6 +169,7 @@ export function TreeView(props: TreeViewProps) {
     byId.get(id)?.focus()
   }
 
+  /** What Enter does on a row, and a click on one that is not a folder. */
   function activate(row: TreeRow, newTab: boolean) {
     if (row.node.kind === "file") return props.onOpenFile(row.node, newTab)
     if (row.node.kind === "folder" && !row.node.folderNote)
@@ -368,7 +369,11 @@ export function TreeView(props: TreeViewProps) {
           const row = rowAt(from)
           if (!row || from.closest("[data-row-control]")) return
           focusRow(row.id)
-          activate(row, newTab)
+          const { node } = row
+          if (node.kind !== "folder") activate(row, newTab)
+          else if (from.closest("[data-folder-note]"))
+            props.onOpenNote(node, newTab)
+          else props.onToggle(row.id, !row.expanded)
         })}
         onFocus={(event) => {
           held.current = true
@@ -767,17 +772,27 @@ const Row = memo(
         ) : (
           <span className="w-6 shrink-0" />
         )}
-        {/* A click on it is the row's click. */}
-        <button
-          type="button"
-          tabIndex={-1}
+        <span
           data-drag-image
           title={node.path}
-          className="flex h-7 min-w-0 cursor-default items-center gap-1.5 text-left"
+          className="flex h-7 min-w-0 items-center gap-1.5"
         >
           <NodeIcon node={node} open={row.expanded} />
-          <span className="truncate">{name}</span>
-        </button>
+          {/* The row takes its clicks, and tells a folder note's name apart. */}
+          <button
+            type="button"
+            tabIndex={-1}
+            data-folder-note={node.folderNote}
+            className={cn(
+              "flex h-7 min-w-0 items-center text-left",
+              node.folderNote
+                ? "hover:text-primary cursor-pointer underline underline-offset-3"
+                : "cursor-default",
+            )}
+          >
+            <span className="truncate">{name}</span>
+          </button>
+        </span>
         {node.clone && (
           <span
             className="border-border text-muted-foreground ml-1.5 shrink-0 rounded border px-1 text-xs font-normal"

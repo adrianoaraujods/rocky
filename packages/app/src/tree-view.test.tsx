@@ -299,13 +299,43 @@ describe("The file tree's structure", () => {
     expect(opened).toEqual([])
   })
 
-  it("opens a closed folder together with its folder note", async () => {
+  it("opens the folder note from the folder's name, which leaves the folder as it is", async () => {
     const { user, opened } = await show(
       memoryVault([...files, "Work/Work.typ"]),
     )
-    await user.click(screen.getByRole("button", { name: "Close folder Work" }))
 
     await user.click(screen.getByRole("button", { name: "Work" }))
+    expect(opened).toEqual(["Work/Work.typ"])
+    expect(names()).toContain("Ideas")
+
+    await user.click(screen.getByRole("button", { name: "Close folder Work" }))
+    await user.click(screen.getByRole("button", { name: "Work" }))
+    expect(opened).toEqual(["Work/Work.typ", "Work/Work.typ"])
+    expect(names()).not.toContain("Ideas")
+  })
+
+  it("opens and closes a folder with a folder note from the rest of its row", async () => {
+    const { user, opened } = await show(
+      memoryVault([...files, "Work/Work.typ"]),
+    )
+
+    await user.click(item("Work"))
+    expect(names()).not.toContain("Ideas")
+    await user.click(item("Work").querySelector("[data-drag-image] > svg")!)
+    expect(names()).toContain("Ideas")
+    expect(opened).toEqual([])
+    expect(focused()).toBe("Work")
+  })
+
+  it("opens a closed folder together with its folder note on Enter", async () => {
+    const { user, opened } = await show(
+      memoryVault([...files, "Work/Work.typ"]),
+    )
+    act(() => item("Work").focus())
+
+    await user.keyboard("{ArrowLeft}")
+    expect(names()).not.toContain("Ideas")
+    await user.keyboard("{Enter}")
 
     expect(opened).toEqual(["Work/Work.typ"])
     expect(names()).toContain("Ideas")
