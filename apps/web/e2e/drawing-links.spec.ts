@@ -192,7 +192,10 @@ test("cancelling the picker leaves the text as typed, with the caret in it", asy
   await expect(filter(page)).toBeFocused()
   await page.keyboard.press("Escape")
   // Typed as soon as the drawing has the keyboard, all at once.
-  await expect(frameTag(page)).toBeFocused()
+  // The browser takes a few milliseconds to give it to a frame's page.
+  await expect
+    .poll(() => editor(page).evaluate(() => document.hasFocus()))
+    .toBe(true)
   await page.keyboard.type("one two")
   await expect(picker(page)).toHaveCount(0)
   await expect(editor(page)).toBeFocused()
@@ -297,6 +300,22 @@ test("a link that was undone stays so when the picker is cancelled", async ({
     .poll(async () => (await readBrowserVault(page, PLAN)) ?? "")
     .toMatch(/"x": ?(?!0\b)\d/)
   expect(await links(page)).toEqual([null])
+
+  // Excalidraw's own box has the link there is, too.
+  await page.keyboard.press("Control+k")
+  await pick(page, "idea")
+  await expect(shownLink(page)).toHaveText("[[Ideas]]")
+  const pencil = linkBox(page).getByRole("button", { name: "Edit" })
+  await pencil.click()
+  await linkBox(page).getByRole("textbox").fill("tel:123")
+  await page.keyboard.press("Enter")
+  await expect(shownLink(page)).toHaveText("tel:123")
+  await page.keyboard.press("Control+z")
+  await expect(shownLink(page)).toHaveText("[[Ideas]]")
+  await pencil.click()
+  await expect(linkBox(page).getByRole("textbox")).toHaveValue("[[Ideas]]")
+  await page.keyboard.press("Enter")
+  await expect.poll(() => links(page)).toEqual(["[[Ideas]]"])
 })
 
 test("Excalidraw's link button and menu open the picker, for a heading too", async ({

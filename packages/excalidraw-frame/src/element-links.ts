@@ -94,7 +94,7 @@ export function linkedText(
  * Has Excalidraw's box say the link there is. It says the one from when it was
  * first shown, before an undo too, and sets that again as it closes.
  */
-function writeInBox(link: string) {
+function writeInBox(link: string, stays: boolean) {
   const input = document.querySelector<HTMLInputElement>(
     ".excalidraw-hyperlinkContainer-input",
   )
@@ -104,7 +104,10 @@ function writeInBox(link: string) {
     HTMLInputElement.prototype,
     "value",
   )?.set?.call(input, link)
+  // React puts the old one back if it hears of this. A box that stays has to.
+  if (!stays) return
   input.dispatchEvent(new Event("input", { bubbles: true }))
+  input.select()
 }
 
 /** Has the user link elements with the app's link picker. */
@@ -232,14 +235,16 @@ export function serveLinks(api: ExcalidrawImperativeAPI): () => void {
       return
     }
     const element = selectedElement(api)
-    if (element) writeInBox(element.link ?? "")
     if (
       element &&
       (isPencil || element.type === "embeddable" || element.type === "iframe")
     ) {
       written = { ...element }
+      // Not while React is still at the box: it would undo this.
+      queueMicrotask(() => writeInBox(written?.link ?? "", true))
       return
     }
+    if (element) writeInBox(element.link ?? "", false)
     api.updateScene({ appState: { showHyperlinkPopup: false } })
     if (!element) return
     const { id } = element
