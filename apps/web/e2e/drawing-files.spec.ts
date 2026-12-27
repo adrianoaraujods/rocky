@@ -513,8 +513,9 @@ test("a new picture keeps the crop, or is whole where its proportions are others
     .poll(() => colorIn(canvasOf(page), "red"), { timeout: 20_000 })
     .toBeGreaterThan(1000)
   const tall = await seen(canvasOf(page), "red")
-  closeTo(tall.height, box.height)
-  closeTo(tall.width * 4, tall.height)
+  // As large as it was, in other proportions.
+  closeTo(tall.height, box.height * 2)
+  closeTo(tall.width, box.width / 2)
   closeTo(tall.x + tall.width / 2, box.x + box.width / 2)
 })
 

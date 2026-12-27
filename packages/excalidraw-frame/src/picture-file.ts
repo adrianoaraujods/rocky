@@ -92,7 +92,8 @@ export function sameProportions(one: Size, other: Size): boolean {
 /**
  * The place, size and crop of an element whose picture was of size `before` and
  * is of size `now`. All stay with the same proportions. With others the picture
- * would be stretched, so it is as large as fits in the box it had, whole.
+ * would be stretched, so it is whole, around the same middle, and covers as much
+ * of the drawing as before: one that changes back has its old size again.
  */
 export function refitted<Element extends Box>(
   element: Element,
@@ -119,7 +120,9 @@ export function refitted<Element extends Box>(
       },
     }
   }
-  const scale = Math.min(element.width / now.width, element.height / now.height)
+  const scale = Math.sqrt(
+    (element.width * element.height) / (now.width * now.height),
+  )
   const width = now.width * scale
   const height = now.height * scale
   return {

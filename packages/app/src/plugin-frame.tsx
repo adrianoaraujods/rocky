@@ -404,11 +404,12 @@ export type FormulaRequest = { element?: string; source: string }
 
 /**
  * The page of a drawing that can hold files of the vault says so once it takes
- * them (`files.ready`), and asks with `picture.pick` for the user to choose an
+ * them (`files.ready`), is told if there is a vault (`files.vault`), and asks with `picture.pick` for the user to choose an
  * image. The app sends files to put in the drawing with `files.place`, answered
  * as formulas are, and with `pictures.show` those in it as they are now.
  */
 const FILES_READY_EVENT = "files.ready"
+const FILES_VAULT_EVENT = "files.vault"
 const PICTURE_PICK_EVENT = "picture.pick"
 const FILES_PLACE_EVENT = "files.place"
 const FILES_PLACED_EVENT = "files.placed"
@@ -1072,6 +1073,11 @@ export function PluginFrame({
       }
       if (announced?.event === FILES_READY_EVENT) {
         takesThings.current = true
+        if (live.current.onPickPicture)
+          frame.current?.contentWindow?.postMessage(
+            { rocky: FRAME_PROTOCOL, event: FILES_VAULT_EVENT },
+            "*",
+          )
         live.current.onFilesReady?.()
         return
       }

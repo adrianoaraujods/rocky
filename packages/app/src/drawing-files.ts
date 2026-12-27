@@ -26,8 +26,12 @@ import type { VaultWrites } from "./vault-writes.ts"
 /** What the page is sent for a file to put in the drawing. */
 export type VaultItem = { picture: VaultPicture } | { link: PickedLink }
 
-/** The largest image a drawing takes a copy of: each save writes all of it. */
+/**
+ * The most that the images of one drop, or one image, may take: the drawing has
+ * copies of them, and each save writes all of it.
+ */
 const LARGEST = 20 * 1024 * 1024
+const TOO_LARGE = "a drawing takes 20 MB of images at a time"
 
 /** The most files one drop puts in a drawing. */
 const MOST_FILES = 100
@@ -50,6 +54,7 @@ async function readPictures(
   from: string,
   client: Files,
   found?: (file: string, path: string | undefined) => void,
+  tooLarge?: (file: string) => void,
 ): Promise<VaultPicture[]> {
   const read = await Promise.all(
     named.map(async (file) => {
@@ -60,9 +65,12 @@ async function readPictures(
       if (!type) return []
       // The drawing's own copy shows in place of one that cannot be read.
       const bytes = await client.readFile(path).catch(() => null)
-      return bytes && bytes.length <= LARGEST
-        ? [{ file, dataURL: dataURLOf(type, bytes) }]
-        : []
+      if (!bytes) return []
+      if (bytes.length > LARGEST) {
+        tooLarge?.(file)
+        return []
+      }
+      return [{ file, dataURL: dataURLOf(type, bytes) }]
     }),
   )
   return read.flat()
@@ -83,14 +91,19 @@ export type DrawingVault = {
   onNotice(message: string): void
 }
 
-async function itemFor(path: string, vault: DrawingVault): Promise<VaultItem> {
+/** What the page is sent for `path`, whose image may take `most` bytes. */
+async function itemFor(
+  path: string,
+  vault: DrawingVault,
+  most: number,
+): Promise<{ item: VaultItem; size: number }> {
   const type = imageMimeType(path)
-  if (!type) return { link: await vault.linkTo(path) }
+  if (!type) return { item: { link: await vault.linkTo(path) }, size: 0 }
   const bytes = await vault.client.readFile(path)
   if (!bytes) throw new Error("it is no longer in the vault")
-  if (bytes.length > LARGEST)
-    throw new Error("an image in a drawing can have 20 MB at most")
-  return { picture: { file: `/${path}`, dataURL: dataURLOf(type, bytes) } }
+  if (bytes.length > most) throw new Error(TOO_LARGE)
+  const picture = { file: `/${path}`, dataURL: dataURLOf(type, bytes) }
+  return { item: { picture }, size: bytes.length }
 }
 
 /** Whether what happened to the vault may have changed the file at `path`. */
@@ -119,27 +132,44 @@ export function useDrawingFiles(
     let named = new Map<string, string | undefined>()
     // One after the other, so that an older picture never comes last.
     let queue: Promise<unknown> = Promise.resolve()
+    /** Those the user was told are too large to be shown as they are. */
+    const told = new Set<string>()
+    /** Runs `read`, which reads images and sends them, in its turn. */
+    const inTurn = <T>(read: () => Promise<T>): Promise<T> => {
+      const done = queue.then(read)
+      queue = done.catch(() => {})
+      return done
+    }
     /** Sends the page those of the images that are `wanted`. */
     const send = (wanted: (file: string) => boolean) => {
-      queue = queue
-        .then(() => sendNow(wanted))
-        .catch((cause: unknown) => {
-          console.warn(
-            `A drawing's pictures were not renewed: ${String(cause)}`,
-          )
-        })
+      inTurn(() => sendNow(wanted)).catch((cause: unknown) => {
+        console.warn(`A drawing's pictures were not renewed: ${String(cause)}`)
+      })
     }
     async function sendNow(wanted: (file: string) => boolean) {
       const { vault: now, path: from } = live.current
       const files = [...named.keys()].filter(wanted)
       if (!now || files.length === 0) return
-      const read = await readPictures(files, from, now.client, (file, at) => {
-        if (named.has(file)) named.set(file, at)
-      })
+      const read = await readPictures(
+        files,
+        from,
+        now.client,
+        (file, at) => {
+          if (named.has(file)) named.set(file, at)
+        },
+        (file) => {
+          if (told.has(file)) return
+          told.add(file)
+          now.onNotice(
+            `The drawing keeps the copy it has of ${nameOf(file)}: ${TOO_LARGE}.`,
+          )
+        },
+      )
       // One that opens now asks for them itself.
       if (read.length > 0) page.current?.showPictures(read)
     }
     return {
+      inTurn,
       /** The page read or saved the drawing as `text`. */
       heard(text: string) {
         const before = named
@@ -175,8 +205,8 @@ export function useDrawingFiles(
     async (paths: readonly string[], at?: { x: number; y: number }) => {
       const { vault: now } = live.current
       if (!now) return
-      const failed = (path: string, cause: unknown) =>
-        `${nameOf(path)} could not be put in the drawing: ${messageOf(cause)}`
+      const failed = (what: string, cause: unknown) =>
+        `${what} could not be put in the drawing: ${messageOf(cause)}`
       if (paths.length > MOST_FILES) {
         now.onNotice(
           `A drawing takes ${MOST_FILES} files at a time, and there are ${paths.length}.`,
@@ -184,25 +214,37 @@ export function useDrawingFiles(
         return
       }
       const problems: string[] = []
-      const items = await Promise.all(
-        paths.map((path) =>
-          itemFor(path, now).catch((cause: unknown) => {
-            problems.push(failed(path, cause))
-            return []
-          }),
-        ),
-      )
-      try {
-        if (items.flat().length > 0) {
-          if (!page.current) throw new Error("the drawing is no longer open")
-          await page.current.placeFiles(items.flat(), at)
+      // In turn with the images that change, so that what is read here never
+      // comes after a newer one.
+      await pictures.inTurn(async () => {
+        const items: VaultItem[] = []
+        let left = LARGEST
+        for (const path of paths) {
+          try {
+            const { item, size } = await itemFor(path, now, left)
+            items.push(item)
+            left -= size
+          } catch (cause) {
+            problems.push(failed(nameOf(path), cause))
+          }
         }
-      } catch (cause) {
-        problems.push(failed(paths[0] ?? "", cause))
-      }
+        if (items.length === 0) return
+        try {
+          if (!page.current) throw new Error("the drawing is no longer open")
+          await page.current.placeFiles(items, at)
+        } catch (cause) {
+          const [only] = paths
+          problems.push(
+            failed(
+              paths.length === 1 && only ? nameOf(only) : "The files",
+              cause,
+            ),
+          )
+        }
+      })
       if (problems.length > 0) now.onNotice(problems.join("\n"))
     },
-    [page],
+    [page, pictures],
   )
 
   const pick = useCallback(async () => {

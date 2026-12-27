@@ -90,17 +90,19 @@ describe("a new picture in place of the old", () => {
     })
   })
 
-  it("fits whole in the middle of the old one's box with others", () => {
+  it("is whole, as large and around the same middle, with others", () => {
     const old = { width: 400, height: 200 }
     const crop = { x: 0, y: 0, ...old, naturalWidth: 500, naturalHeight: 250 }
+    const tall = { width: 300, height: 600 }
     for (const one of [box, { ...box, crop }])
-      expect(refitted(one, old, { width: 300, height: 300 })).toEqual({
+      expect(refitted(one, old, tall)).toEqual({
         x: 60,
-        y: 20,
+        y: -30,
         width: 100,
-        height: 100,
+        height: 200,
         crop: null,
       })
+    expect(refitted(refitted(box, old, tall), tall, old)).toEqual(box)
   })
 
   it("is whole when the file's crop makes no sense", () => {

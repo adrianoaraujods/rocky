@@ -39,6 +39,12 @@ type Current = Size & {
   past: Size[]
 }
 
+/**
+ * The most that the copies in a drawing may take, as text. Each save writes all
+ * of them, and Rocky's server takes 64 MB at a time.
+ */
+const MOST_COPIES = 48 * 1024 * 1024
+
 /** Asks the app to have the user choose an image. */
 export const pickPicture = () =>
   window.parent.postMessage({ rocky: 1, event: "picture.pick" }, "*")
@@ -59,11 +65,13 @@ const isShapedAs = (one: Size, other: Size) =>
 
 /**
  * Takes files of the vault from the app. `quietly` runs a change of the drawing
- * that is no edit of the user's.
+ * that is no edit of the user's. `onVault` is called once the app says that
+ * there is a vault to insert images from.
  */
 export function serveVaultPictures(
   api: ExcalidrawImperativeAPI,
   quietly: (change: () => void) => void,
+  onVault: () => void,
 ): () => void {
   const parent = window.parent
   const current = new Map<string, Current>()
@@ -192,6 +200,20 @@ export function serveVaultPictures(
     refresh()
   }
 
+  /** How much the copies in the drawing take. */
+  function copiesSize(): number {
+    const files = api.getFiles()
+    const ids = api
+      .getSceneElements()
+      .flatMap((element) =>
+        element.type === "image" && element.fileId ? [element.fileId] : [],
+      )
+    return [...new Set(ids)].reduce(
+      (sum, id) => sum + (files[id]?.dataURL.length ?? 0),
+      0,
+    )
+  }
+
   /** Puts files in the drawing, around `at` in the page or in its middle. */
   async function place(
     items: readonly VaultItem[],
@@ -212,6 +234,13 @@ export function serveVaultPictures(
       width: (state.width * share) / zoom.value,
       height: (state.height * share) / zoom.value,
     }
+    const added = items.reduce(
+      (sum, item) =>
+        sum + ("picture" in item ? item.picture.dataURL.length : 0),
+      0,
+    )
+    if (added > 0 && copiesSize() + added > MOST_COPIES)
+      throw new Error("the images in the drawing would take too much space")
     const failed: string[] = []
     let hasHash = false
     const made: { size: Size; make(x: number, y: number): SceneElement }[] = []
@@ -299,6 +328,7 @@ export function serveVaultPictures(
   }
   const onMessage = ({ source, data }: MessageEvent) => {
     if (source !== parent) return
+    if (data?.event === "files.vault") onVault()
     if (data?.event === "pictures.show") void next(() => show(data.pictures))
     if (data?.event !== "files.place") return
     const answer = (error?: string) =>

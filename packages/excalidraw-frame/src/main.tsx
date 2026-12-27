@@ -91,9 +91,9 @@ document.addEventListener("auxclick", (event) => {
 /**
  * Excalidraw's own menu, for what a drawing in Rocky has of it, with the
  * drawing's properties, the box for a formula and the choice of an image, which
- * the host shows.
+ * the host shows. Images are only chosen where there is a vault.
  */
-function DrawingMenu() {
+function DrawingMenu({ hasVault }: { hasVault: boolean }) {
   return (
     <MainMenu>
       <MainMenu.Item
@@ -107,9 +107,11 @@ function DrawingMenu() {
       <MainMenu.Item icon={<FormulaIcon />} onSelect={() => openFormula()}>
         Insert formula
       </MainMenu.Item>
-      <MainMenu.Item icon={<PictureIcon />} onSelect={pickPicture}>
-        Insert image from vault
-      </MainMenu.Item>
+      {hasVault && (
+        <MainMenu.Item icon={<PictureIcon />} onSelect={pickPicture}>
+          Insert image from vault
+        </MainMenu.Item>
+      )}
       <MainMenu.DefaultItems.SearchMenu />
       <MainMenu.DefaultItems.Help />
       <MainMenu.DefaultItems.ClearCanvas />
@@ -228,6 +230,7 @@ function Drawing({
     }
   }, [saver])
   const [api, setApi] = useState<ExcalidrawImperativeAPI>()
+  const [hasVault, setHasVault] = useState(false)
   useEffect(
     () => (api && !readOnly ? serveFormulas(api) : undefined),
     [api, readOnly],
@@ -244,11 +247,15 @@ function Drawing({
         api.getAppState(),
         api.getFiles(),
       )
-    return serveVaultPictures(api, (change) => {
-      const before = version()
-      change()
-      saver.adopt(before, version())
-    })
+    return serveVaultPictures(
+      api,
+      (change) => {
+        const before = version()
+        change()
+        saver.adopt(before, version())
+      },
+      () => setHasVault(true),
+    )
   }, [api, readOnly, saver])
   const initialData = useMemo(
     () => (scene ? { ...scene, scrollToContent: true } : undefined),
@@ -285,7 +292,7 @@ function Drawing({
           },
         }}
       >
-        {!readOnly && <DrawingMenu />}
+        {!readOnly && <DrawingMenu hasVault={hasVault} />}
       </Excalidraw>
     </div>
   )
