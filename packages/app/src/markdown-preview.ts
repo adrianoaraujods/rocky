@@ -189,7 +189,8 @@ class VaultWidget extends WidgetType {
       img.src = url
       img.alt = label
       if (size?.[1]) img.width = Number(size[1])
-      if (size?.[2]) img.height = Number(size[2])
+      // The app's styles take the height of images from their width.
+      if (size?.[2]) img.style.height = `${size[2]}px`
       img.addEventListener("load", () => view.requestMeasure(), { once: true })
       return img
     }
