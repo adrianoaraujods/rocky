@@ -2,8 +2,9 @@
 //! that look at every note. Run with `cargo bench -p rocky-core`.
 //!
 //! `ROCKY_BENCH_NOTES` (default 10,000) sets the number of notes; there are
-//! half as many images, of `ROCKY_BENCH_IMAGE_KB` (default 50) each. The
-//! vault is made in a temporary folder and removed afterwards.
+//! half as many images, of `ROCKY_BENCH_IMAGE_KB` (default 50) each, and
+//! `ROCKY_BENCH_WORKBOOKS` (default 1,000) spreadsheets. The vault is made in a
+//! temporary folder and removed afterwards.
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -23,6 +24,9 @@ mod native {
 
     use pollster::block_on;
     use rocky_core::{FileVersion, FolderStorage, Vault, VaultPath};
+
+    /// Two sheets with links, a chart, a picture and comments.
+    const WORKBOOK: &[u8] = include_bytes!("../tests/support/workbook.xlsx");
 
     /// Notes in one folder.
     const FOLDER: usize = 50;
@@ -94,11 +98,19 @@ mod native {
         let image = vec![7u8; setting("ROCKY_BENCH_IMAGE_KB", 50) * 1024];
         let folder = tempfile::tempdir().expect("a temporary folder");
         make(folder.path(), notes, &image);
+        let workbooks = setting("ROCKY_BENCH_WORKBOOKS", 1_000);
+        for workbook in 0..workbooks {
+            let path = folder
+                .path()
+                .join(format!("Sheets {}/{workbook}.xlsx", workbook / FOLDER));
+            fs::create_dir_all(path.parent().expect("a folder")).expect("make a folder");
+            fs::write(path, WORKBOOK).expect("write a workbook");
+        }
         // Files that just changed are read on every sweep until they settle.
         let settled = Duration::from_millis(FileVersion::SETTLED_AFTER_MS + 100);
         std::thread::sleep(settled);
         println!(
-            "{notes} notes, {} images of {} KB",
+            "{notes} notes, {} images of {} KB, {workbooks} workbooks",
             notes / 2,
             image.len() / 1024
         );
