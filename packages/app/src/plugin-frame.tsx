@@ -810,7 +810,9 @@ export function PluginFrame({
         if (!pick) throw new Error("There is no vault here to link to")
         const { signal } = page
         const mine = keys
-        const picked = await pick(signal, mine.ready, options).finally(mine.over)
+        const picked = await pick(signal, mine.ready, options).finally(
+          mine.over,
+        )
         // The user goes on where they were.
         if (!signal.aborted) frame.current?.focus()
         return picked

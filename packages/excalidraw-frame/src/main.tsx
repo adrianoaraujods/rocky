@@ -16,7 +16,8 @@ import {
 } from "react"
 import { createRoot } from "react-dom/client"
 
-import { createSaver, linkIn, parseDrawing, type SceneData } from "./drawing.ts"
+import { createSaver, parseDrawing, type SceneData } from "./drawing.ts"
+import { serveLinks } from "./element-links.ts"
 import { servePictures } from "./export.ts"
 import { openFormula, serveFormulas } from "./formulas.ts"
 import {
@@ -221,6 +222,10 @@ function Drawing({
     () => (api && !readOnly ? serveFormulas(api) : undefined),
     [api, readOnly],
   )
+  useEffect(
+    () => (api && !readOnly ? serveLinks(api) : undefined),
+    [api, readOnly],
+  )
   const initialData = useMemo(
     () => (scene ? { ...scene, scrollToContent: true } : undefined),
     [scene],
@@ -234,10 +239,7 @@ function Drawing({
         viewModeEnabled={readOnly || undefined}
         onLinkOpen={(element, event) => {
           event.preventDefault()
-          // Excalidraw rewrites the links it loads; the file has them whole.
-          const written = readOnly && linkIn(scene, element.id)
-          const loaded = element.link?.replaceAll("&quot;", '"') ?? ""
-          openLink(written || loaded, event.detail)
+          openLink(element.link ?? "", event.detail)
         }}
         excalidrawAPI={readOnly ? showAll : setApi}
         onChange={
