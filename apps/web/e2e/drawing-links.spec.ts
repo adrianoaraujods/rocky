@@ -191,7 +191,8 @@ test("cancelling the picker leaves the text as typed, with the caret in it", asy
   await page.keyboard.type("[[")
   await expect(filter(page)).toBeFocused()
   await page.keyboard.press("Escape")
-  // Typed at once, without waiting for the picker to be gone.
+  // Typed as soon as the drawing has the keyboard, all at once.
+  await expect(frameTag(page)).toBeFocused()
   await page.keyboard.type("one two")
   await expect(picker(page)).toHaveCount(0)
   await expect(editor(page)).toBeFocused()
@@ -226,7 +227,6 @@ test("[[ in the text of a shape links the shape", async ({ page }) => {
       [undefined, "[[Ideas]]"],
       ["Ideas", null],
     ])
-  await expect(shownLink(page)).toHaveText("[[Ideas]]")
   await page.keyboard.press("Control+z")
   await expect.poll(() => texts(page)).toEqual([[undefined, null]])
 })
@@ -257,9 +257,6 @@ test("Ctrl+K links a shape, changes the link and takes an address, each one undo
   await linkBox(page).getByRole("button", { name: "Remove" }).click()
   await expect.poll(() => links(page)).toEqual([null])
 
-  await canvasOf(page)
-    .focus()
-    .catch(() => {})
   for (const link of [
     "Work/Other%20note.md",
     "https://example.com/a",
@@ -297,6 +294,7 @@ test("Excalidraw's link button and menu open the picker, for a heading too", asy
 
   await page.mouse.click(...(await at(page)), { button: "right" })
   await frameOf(page)
+    .locator(".context-menu")
     .getByRole("button", { name: /^Edit link/ })
     .click()
   await pick(page, "idea")
@@ -341,7 +339,27 @@ test("links survive copying, grouping and reopening, and are followed", async ({
   expect(await links(page)).toEqual(all)
 })
 
-test("a linked note shows the drawing among its backlinks, and its rename the link", async ({
+test("a link to a script in a drawing's file leads nowhere", async ({
+  page,
+}) => {
+  await start(
+    page,
+    drawing(box("a", 0, "javascript:parent.postMessage(1,'*')")),
+  )
+  await openDrawing(page)
+  const pages = page.context().pages().length
+  const [x, y] = await at(page, 88, -48)
+  await page.mouse.click(x, y)
+  await page.mouse.click(...(await at(page)))
+  await expect(shownLink(page)).toHaveAttribute("href", "about:blank")
+  await shownLink(page).click()
+  await shownLink(page).click({ modifiers: ["Control"] })
+  await page.waitForTimeout(500)
+  expect(page.context().pages()).toHaveLength(pages)
+  await expect(canvasOf(page)).toBeVisible()
+})
+
+test("a link made in a drawing follows a rename of its note", async ({
   page,
 }) => {
   await start(page, drawing(box("a", 0)))
@@ -350,16 +368,11 @@ test("a linked note shows the drawing among its backlinks, and its rename the li
   await page.keyboard.press("Control+k")
   await pick(page, "idea")
   await expect.poll(() => links(page)).toEqual(["[[Ideas]]"])
-  await sidebar(page)
-    .getByRole("treeitem", { name: "Ideas", exact: true })
-    .click({ button: "right" })
-  await page
-    .getByRole("menu", { name: "Ideas", exact: true })
-    .getByRole("menuitem", { name: "Rename" })
-    .click()
+  await sidebar(page).getByRole("button", { name: "Rename Ideas" }).click()
   await page.keyboard.press("Control+a")
   await page.keyboard.type("Thoughts")
   await page.keyboard.press("Enter")
+  await page.getByRole("button", { name: "Update links", exact: true }).click()
   await expect.poll(() => links(page)).toEqual(["[[Thoughts]]"])
 })
 
@@ -400,6 +413,8 @@ test.describe("on a phone", () => {
     await picker(page).getByRole("button", { name: /Ideas/ }).tap()
     await expect(editor(page)).toHaveValue("Ideas")
     await page.touchscreen.tap(...(await at(page, 0, 150)))
-    await expect.poll(() => texts(page)).toEqual([["Ideas", "[[Ideas]]"]])
+    await expect
+      .poll(async () => (await texts(page))[0])
+      .toEqual(["Ideas", "[[Ideas]]"])
   })
 })

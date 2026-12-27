@@ -7,6 +7,7 @@ import type {
   ExcalidrawImperativeAPI,
 } from "@excalidraw/excalidraw/types"
 
+import { focusDrawing } from "./focus.ts"
 import { linkTo, nameOf, typedBrackets } from "./links.ts"
 
 // Links of elements in the drawing that is open: made, changed and removed with
@@ -209,6 +210,7 @@ export function serveLinks(api: ExcalidrawImperativeAPI): () => void {
     if (popup !== "editor") {
       if (written) keepWritten(written)
       written = undefined
+      focusDrawing()
       return
     }
     const element = selectedElement(api)
@@ -263,6 +265,7 @@ export function serveLinks(api: ExcalidrawImperativeAPI): () => void {
     event.preventDefault()
     event.stopImmediatePropagation()
     setLink(api, element.id, null, { popup: false })
+    setTimeout(focusDrawing)
   }
 
   const stopHearing = api.onChange(onChange)

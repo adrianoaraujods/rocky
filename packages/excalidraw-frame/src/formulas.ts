@@ -11,6 +11,7 @@ import {
   withFormula,
   withFormulaData,
 } from "./formula.ts"
+import { focusDrawing } from "./focus.ts"
 
 // Formulas in the drawing that is open. The host has the box they are written
 // in, and makes their pictures: the page asks for the one and is sent the other.
@@ -140,17 +141,6 @@ const isNear = (one: Touch, other: Touch | undefined) =>
     TAP_REACH
 
 /**
- * The page gets the focus back from the box, but Excalidraw takes keys only
- * while something in it has it, which its menu, once closed, has not.
- */
-function onFocus() {
-  if (document.activeElement === document.body)
-    document
-      .querySelector<HTMLElement>(".excalidraw-container")
-      ?.focus({ preventScroll: true })
-}
-
-/**
  * Takes formulas from the host, and opens the box for the selected one on a
  * double click, a double tap or Enter, which would crop any other picture.
  */
@@ -222,7 +212,7 @@ export function serveFormulas(api: ExcalidrawImperativeAPI): () => void {
       return
     edit(event)
   }
-  window.addEventListener("focus", onFocus)
+  window.addEventListener("focus", focusDrawing)
   window.addEventListener("message", onMessage)
   // Ahead of Excalidraw.
   window.addEventListener("dblclick", onDoubleClick, true)
@@ -237,7 +227,7 @@ export function serveFormulas(api: ExcalidrawImperativeAPI): () => void {
   window.addEventListener("keydown", onKeyDown, true)
   parent.postMessage({ rocky: 1, event: "formula.ready" }, "*")
   return () => {
-    window.removeEventListener("focus", onFocus)
+    window.removeEventListener("focus", focusDrawing)
     window.removeEventListener("message", onMessage)
     window.removeEventListener("dblclick", onDoubleClick, true)
     window.removeEventListener("touchstart", onTouchStart, true)
