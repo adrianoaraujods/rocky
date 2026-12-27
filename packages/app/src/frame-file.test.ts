@@ -62,10 +62,14 @@ it("does not let a page save over a file that changed, as text or as bytes", asy
 it("saves over such a file once the user says so, but not over a newer one", async () => {
   const { vault, client, file, page, conflicts } = await openPage()
   vault.text = "theirs"
-  await expect(page.writeFile("Plan.board", "two")).rejects.toThrow()
+  await expect(page.writeFile("Plan.board", "two")).rejects.toThrow(
+    "changed outside",
+  )
   await file.saveOver(client)
   vault.text = "newer"
-  await expect(page.writeFile("Plan.board", "two")).rejects.toThrow()
+  await expect(page.writeFile("Plan.board", "two")).rejects.toThrow(
+    "changed outside",
+  )
   await file.saveOver(client)
   await page.writeFile("Plan.board", "two")
   expect(vault.text).toBe("two")
@@ -77,7 +81,9 @@ it("keeps the page of a file that changed while it holds edits", async () => {
   vault.text = "theirs"
   expect(await file.changedOutside(client, () => true)).toBe("unsaved")
   // The page still knows only what it read.
-  await expect(page.writeFile("Plan.board", "two")).rejects.toThrow()
+  await expect(page.writeFile("Plan.board", "two")).rejects.toThrow(
+    "changed outside",
+  )
   expect(await file.changedOutside(client, () => false)).toMatchObject({
     count: 1,
   })

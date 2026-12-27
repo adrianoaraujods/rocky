@@ -102,28 +102,24 @@ export async function readBrowserVaultBytes(
     folder = await folder.getDirectoryHandle("My vault")
     const parts = wanted.split("/")
     const name = parts.pop() as string
-    const isOneOf = (error: unknown, ...names: string[]) =>
-      error instanceof DOMException && names.includes(error.name)
-    let file: FileSystemFileHandle
-    try {
-      for (const part of parts) folder = await folder.getDirectoryHandle(part)
-      file = await folder.getFileHandle(name)
-    } catch (error) {
-      if (isOneOf(error, "NotFoundError")) return null
-      throw error
-    }
     for (;;) {
-      const now = await file.getFile().catch((error: unknown) => {
-        if (isOneOf(error, "NotFoundError")) return null
-        throw error
-      })
-      if (!now) return null
+      let file: File
       try {
-        return [...new Uint8Array(await now.arrayBuffer())]
+        let place = folder
+        for (const part of parts) place = await place.getDirectoryHandle(part)
+        file = await (await place.getFileHandle(name)).getFile()
+      } catch (error) {
+        if ((error as Error).name === "NotFoundError") return null
+        throw error
+      }
+      try {
+        return [...new Uint8Array(await file.arrayBuffer())]
       } catch (error) {
         // Rocky saved it since `getFile`, whose content is gone. The file is
         // there, with what was saved.
-        if (!isOneOf(error, "NotFoundError", "NotReadableError")) throw error
+        const { name: reason } = error as Error
+        if (reason !== "NotFoundError" && reason !== "NotReadableError")
+          throw error
       }
     }
   }, path)
