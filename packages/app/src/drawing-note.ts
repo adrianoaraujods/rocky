@@ -28,9 +28,12 @@ type Scene = {
   files?: Record<string, unknown>
 }
 
-/** Where the drawing is in a note, from its heading to the end of its code. */
+/**
+ * Where the drawing is in a note, from its heading to the end of its code. The
+ * user may have such a heading too, before it.
+ */
 export const drawingBlock = (text: string) =>
-  /^##? Drawing\r?\n(?:.*\r?\n)*?```(compressed-json|json)\r?\n([\s\S]*?)\r?\n```/m.exec(
+  /^##? Drawing\r?\n(?:(?!##? Drawing\r?\n).*\r?\n)*?```(compressed-json|json)\r?\n([\s\S]*?)\r?\n```/m.exec(
     text,
   )
 

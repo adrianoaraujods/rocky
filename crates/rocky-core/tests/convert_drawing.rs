@@ -225,6 +225,28 @@ async_test! {
         assert_eq!(leads(&vault, "Words.md", "Plan").as_deref(), Some("Plan.md"));
     }
 
+    async fn a_new_file_that_the_vault_would_not_show_is_refused() {
+        let settings = r#"{ "enabledPlugins": ["markdown", "excalidraw"], "ignore": ["*.excalidraw"] }"#;
+        let disk = Faulty::new(&[("Plan.md", ORIGINAL)]);
+        disk.files.write(&path(".rocky/settings.json"), settings.as_bytes()).await.unwrap();
+        let mut vault = Vault::open(disk.clone()).await.unwrap();
+        let error = convert(&mut vault, "Plan.md", &drawing(&[])).await.unwrap_err();
+        assert!(error.to_string().contains("ignore"), "{error}");
+        assert_eq!(disk.changes.get(), 0);
+    }
+
+    async fn a_stopped_conversion_tells_of_each_part_once() {
+        let own = drawing(&["[[Plan#^a1]]"]);
+        let disk = Faulty::new(&[("Plan.md", ORIGINAL)]);
+        let vault = Vault::open(disk.clone()).await.unwrap();
+        let first = vault.drawing_conversion(&path("Plan.md"), &own).await.unwrap();
+        disk.files.write(&path("Plan.excalidraw"), own.as_bytes()).await.unwrap();
+        let vault = Vault::open(disk.clone()).await.unwrap();
+        let again = vault.drawing_conversion(&path("Plan.md"), &own).await.unwrap();
+        assert_eq!(first.parts.len(), 1);
+        assert_eq!(again.parts, first.parts);
+    }
+
     async fn an_original_that_changed_since_it_was_read_stays() {
         let disk = Faulty::new(&[("Plan.md", ORIGINAL), ("Uses.md", "[x](Plan.md)\n")]);
         let mut vault = Vault::open(disk.clone()).await.unwrap();

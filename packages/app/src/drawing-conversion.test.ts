@@ -241,6 +241,41 @@ describe("an Obsidian drawing converted to an .excalidraw file", () => {
     ])
   })
 
+  it("is not misled by the user's own headings", async () => {
+    const { scene, text } = await convert(
+      note({
+        back: "## Drawing\nmy words",
+        files: `${IMAGE}: [[pic.png]]\n## Shopping\nBuy paint`,
+        links: "el-bbbbb: [[Harbour]]",
+        elements: [image(IMAGE)],
+      }).replace("```compressed-json", "Above the code\n```compressed-json"),
+    )
+    expect(scene.elements[0]).toMatchObject({
+      link: "[[Harbour]]",
+      customData: { rocky: { file: "/img/pic.png" } },
+    })
+    expect(text.split("\n").filter(Boolean)).toEqual([
+      "## Drawing",
+      "my words",
+      "Above the code",
+      "## Shopping",
+      "Buy paint",
+    ])
+  })
+
+  it.each([
+    ["[Plan (v2)](Plan%20(v2).md)", "Plan%20(v2).md"],
+    [
+      "[Rome](https://example.org/Rome_(city))",
+      "https://example.org/Rome_(city)",
+    ],
+    ['[Rome](Rome.md "The city")', "Rome.md"],
+  ])("has the whole path of %s", async (link, path) => {
+    const elements = [{ id: "box00001", type: "rectangle", link }]
+    const { scene } = await convert(note({ elements }))
+    expect(scene.elements[0].link).toBe(path)
+  })
+
   it("tells of a second link in a text, as an element has one", async () => {
     const raw = "[[A|one]] and [[B|two]]"
     const { scene, text } = await convert(

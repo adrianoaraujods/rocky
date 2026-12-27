@@ -119,8 +119,13 @@ export function useDrawingConversion({
       await ask(path, "The files changed meanwhile. This is what it does now.")
       return
     }
-    cancel()
-    await onConverted(path, made)
+    // The dialog stays until the original's tab is gone: nothing can be typed
+    // there, which would have no file to be saved in.
+    try {
+      await onConverted(path, made)
+    } finally {
+      cancel()
+    }
   }
 
   return { asked, ask, cancel, convert }

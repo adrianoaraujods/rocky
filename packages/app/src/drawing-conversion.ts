@@ -30,7 +30,9 @@ export type ConvertedDrawing = {
 /** The most that the copies in a drawing take, as its page has it. */
 const MOST_COPIES = 48 * 1024 * 1024
 
-const LINK = /!?\[\[.*?\]\]|!?\[[^\]\n]*\]\((?:<[^>\n]*>|[^)\s]*)[^)\n]*\)/g
+// A path in a Markdown link may have pairs of parentheses.
+const LINK =
+  /!?\[\[.*?\]\]|!?\[[^\]\n]*\]\((?:<[^>\n]*>|(?:[^()\s]|\([^()\s]*\))*)[^)\n]*\)/g
 
 /**
  * The link in `written` in a form that opens and follows renames: a wikilink,
@@ -40,7 +42,8 @@ function elementLink(written: string): string {
   const link = written.match(LINK)?.[0]
   if (!link) return written
   if (/^!?\[\[/.test(link)) return link.replace(/^!/, "")
-  const [, inside, plain = ""] = /\]\((?:<([^>]*)>|([^)\s]*))/.exec(link) ?? []
+  const [, inside, plain = ""] =
+    /\]\((?:<([^>]*)>|((?:[^()\s]|\([^()\s]*\))*))/.exec(link) ?? []
   return inside === undefined ? plain : inside.replaceAll(" ", "%20")
 }
 
@@ -88,6 +91,10 @@ function readNote(text: string) {
     if (sections.has(name)) rest.push(parts[at + 1] ?? "")
     else sections.set(name, withoutMarks(parts[at + 1] ?? ""))
   }
+  // Between its heading and its code.
+  rest.push(
+    withoutMarks(/^.*\n([\s\S]*?)^```/m.exec(block?.[0] ?? "")?.[1] ?? ""),
+  )
   const after = text.slice(drawingAt + (block?.[0].length ?? 0))
   return { rest, sections, after: withoutMarks(after) }
 }
@@ -172,6 +179,9 @@ export async function convertedDrawing(
   const named = embeddedFiles(`## Embedded Files\n${embedded}`)
   const start = /^(?:[0-9a-f]{40}|[\w-]{21}): /m.exec(embedded)
   rest.push(embedded.slice(0, start?.index ?? embedded.length))
+  // Where `embeddedFiles` stops.
+  const end = embedded.search(/^%%|^#{1,2} /m)
+  if (start && end > start.index) rest.push(embedded.slice(end))
   // One at a time, so that the images are never all in memory at once.
   for (const [id, entry] of named) {
     const [source, following] = readSource(entry)

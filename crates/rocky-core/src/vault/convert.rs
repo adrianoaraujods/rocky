@@ -82,7 +82,8 @@ impl<S: Storage> Vault<S> {
         rewrites.extend_from_slice(&prepared.own);
         let new = NoteIndex::read(to, drawing, &self.types);
         let notes = self.index.notes().iter();
-        let notes = notes.filter(|(source, _)| *source != path);
+        // A conversion that was stopped may have made the new file already.
+        let notes = notes.filter(|(source, _)| *source != path && *source != to);
         let links = notes
             .chain([(path, &new)])
             .flat_map(|(source, note)| note.targets().map(move |link| (source, link)));
@@ -150,6 +151,11 @@ impl<S: Storage> Vault<S> {
         let to = converted_path(path).ok_or_else(|| Error::NotANote(path.clone()))?;
         if self.types.document_type(&to) != Some(&DocumentType::drawing()) {
             return Err(Error::UnknownNoteType(DocumentType::drawing().to_string()));
+        }
+        if self.ignore.is_ignored(&to) {
+            return Err(Error::Storage(format!(
+                "this vault's settings ignore \"{to}\""
+            )));
         }
         let new = NoteIndex::read(&to, drawing, &self.types);
         if new.drawing != Some(DrawingKind::Excalidraw) {
@@ -228,7 +234,8 @@ impl<S: Storage> Vault<S> {
         self.check_written(to, bytes).await?;
         self.check_unchanged(path, hash).await?;
         if let Err(error) = self.storage.trash(path).await {
-            // It may be in the trash all the same, but not in its record.
+            // It may be in the trash all the same, without a record of where it
+            // was. Its place there says that too (`trash::list`).
             if !matches!(self.storage.stat(path).await, Ok(None)) {
                 return Err(error);
             }
