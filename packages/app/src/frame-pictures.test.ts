@@ -140,3 +140,23 @@ it("draws a drawing again when a picture of the vault in it is another", async (
   answer("new")
   expect(await after).toEqual({ light: "new", dark: "" })
 })
+
+it("asks again for old pictures once those kept take too much", async () => {
+  const picture = drawTexts()
+  const page = { ...(await (void picture("0"), opened())) }
+  page.says({ event: "picture.exports" })
+  const asked = () => page.asked.mock.calls.length
+  const answer = async (drawn: Promise<unknown>) => {
+    const request = page.asked.mock.lastCall?.[0] as object
+    const light = "x".repeat(20 * 1024 * 1024)
+    page.says({ ...request, event: "picture.exported", light, dark: "" })
+    await drawn
+  }
+  await answer(picture("0"))
+  for (const text of ["1", "2", "3"]) await answer(picture(text))
+  expect(asked()).toBe(4)
+  void picture("3")
+  expect(asked()).toBe(4)
+  void picture("0")
+  expect(asked()).toBe(5)
+})

@@ -59,6 +59,7 @@ import {
 import { markdownTables, type TableMenuRequest } from "./markdown-table.ts"
 import { drawSheet, noTable, type ShownSheet } from "./markdown-sheet.ts"
 import { asksNewTab } from "./new-tab-click.ts"
+import type { KeptAnswers } from "./kept-answers.ts"
 import { isDrawingPath, isMarkdownPath, isSpreadsheetPath } from "./paths.ts"
 import { keepCaretInPlace } from "./scroll-anchor.ts"
 import { messageOf } from "./tab-state.tsx"
@@ -88,7 +89,7 @@ export type MarkdownPreviewHost = {
     wanted: () => boolean,
   ): Promise<TableAnswer>
   /** What each embed showed last, which stays until the next one is there. */
-  lastDrawn?: Map<string, FramePicture | ShownSheet>
+  lastDrawn?: KeptAnswers<FramePicture | ShownSheet>
   /** Opens the menu of a table's row or column. */
   openTableMenu?(request: TableMenuRequest): void
   /** Extensions whose keys go before those of a table's cell. */
@@ -123,9 +124,6 @@ function linkLabel(node: Construct["node"]): string {
     .map((child, index) => (tags.has(index) ? "" : linkLabel(child)))
     .join("")
 }
-
-/** Last pictures and tables kept for a note's embeds. */
-const LAST_DRAWN = 40
 
 /** The size a picture says it has. */
 function pictureSize(svg: string) {
@@ -266,13 +264,8 @@ class VaultWidget extends WidgetType {
     const before = host.lastDrawn?.get(last)
     if (before && "table" in before) showSheet(before)
     else if (before) showDrawing(before)
-    const keep = (shown: FramePicture | ShownSheet) => {
-      if (!host.lastDrawn) return
-      host.lastDrawn.delete(last)
-      host.lastDrawn.set(last, shown)
-      if (host.lastDrawn.size > LAST_DRAWN)
-        host.lastDrawn.delete(host.lastDrawn.keys().next().value ?? "")
-    }
+    const keep = (shown: FramePicture | ShownSheet) =>
+      host.lastDrawn?.set(last, shown)
     /** Leaves the link, and says why there is no picture or table. */
     const linkOnly = (reason?: string) => {
       host.lastDrawn?.delete(last)

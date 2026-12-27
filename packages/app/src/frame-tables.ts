@@ -5,6 +5,7 @@ import type {
 } from "@rocky/spreadsheet-frame"
 
 import { type AskFrame, frameExports } from "./frame-exports.ts"
+import { hashOf } from "./hash.ts"
 import type { FramePageFiles } from "./plugin-frame.tsx"
 
 /** A spreadsheet; the same `bytes` are told apart from others once. */
@@ -23,16 +24,6 @@ export type Tables = {
 
 type Question = TableQuestion | (File & { list: "sheets" })
 
-/** Tells files apart by what is in them, not by when they were read. */
-function hashOf(bytes: Uint8Array): string {
-  let [one, two] = [0x9e3779b1, 0x5f356495]
-  for (const byte of bytes) {
-    one = Math.imul(one ^ byte, 0x01000193)
-    two = Math.imul(two + byte, 0x85ebca6b) ^ (two >>> 13)
-  }
-  return `${bytes.length}-${one >>> 0}-${two >>> 0}`
-}
-
 const isTable = (table: unknown): table is SheetTable => {
   const { rows, columns } = (table ?? {}) as Partial<SheetTable>
   return Array.isArray(rows) && Array.isArray(columns)
@@ -42,6 +33,7 @@ const wrong = () => new Error("The page answered something else.")
 
 /** Reads spreadsheets in their plugin's page, out of sight. */
 export function frameTables(pageFiles: () => Promise<FramePageFiles>): Tables {
+  // By what is in them, not by when they were read.
   const hashes = new WeakMap<Uint8Array, string>()
   const fileOf = ({ path, bytes }: File) => {
     const hash = hashes.get(bytes) ?? hashOf(bytes)
