@@ -76,7 +76,6 @@ import {
   serializeInternetShortcut,
 } from "./internet-shortcut.ts"
 import { noteLinkText } from "./link-text.ts"
-import { opensOnClick } from "./new-tab-click.ts"
 import { LinkPickerDialog } from "./link-picker-dialog.tsx"
 import { insertTable, writingEditor } from "./markdown-table.ts"
 import {
@@ -105,6 +104,9 @@ import {
 import { loadWithPdfjs, type PdfLoader } from "./pdf-document.ts"
 import { indexPdfText, PDF_DOCUMENT_TYPE } from "./pdf-text-index.ts"
 import { BUILT_IN_FRAME_PAGES, type FramePages } from "./built-in-frames.ts"
+import { LinkCandidates } from "./link-candidates.tsx"
+import { ConvertDrawingDialog } from "./convert-drawing-dialog.tsx"
+import { useDrawingConversion } from "./use-drawing-conversion.ts"
 import { CloseWindowDialog } from "./close-window-dialog.tsx"
 import { type FrameSaves, PluginFrame } from "./plugin-frame.tsx"
 import {
@@ -1445,6 +1447,22 @@ export function App({
       setNotice,
     })
 
+  const conversion = useDrawingConversion({
+    client,
+    moving,
+    saves,
+    whileMoving,
+    async onConverted(from, to) {
+      // First, so that it takes the panel of the original.
+      if (!(await openPath(to, true).catch(() => false)))
+        setNotice(`The drawing is now ${to}, which could not be opened.`)
+      dispatch({ type: "closePath", path: from })
+      setTrail((current) => withoutTrashed(current, from))
+      setContentRevision((revision) => revision + 1)
+      await sidebarActions.current?.showMoved()
+    },
+  })
+
   /** What the plugins that are on open the file at `path` as. */
   function typeOf(path: string) {
     return documentTypeAt(plugins, path, (id) =>
@@ -2582,6 +2600,7 @@ export function App({
         onPressTab={tabDrag.press}
         onActivate={activateTab}
         onOpenWebLink={openWebLink}
+        onConvertDrawing={(path) => void conversion.ask(path)}
         onFollowLink={(target, chip, newTab, sourcePath) =>
           follow(panel.id, target, chip, newTab, sourcePath)
         }
@@ -2822,32 +2841,12 @@ export function App({
           </div>
           {renderSidebar("bottom")}
           {candidates && (
-            <ul
-              aria-label="Link candidates"
-              data-covers-web-pages
-              className="bg-popover text-popover-foreground fixed top-(--y) left-(--x) z-50 min-w-48 rounded-md border p-1 shadow-md"
-              style={
-                {
-                  "--x": `${candidates.x}px`,
-                  "--y": `${candidates.y}px`,
-                } as CSSProperties
+            <LinkCandidates
+              {...candidates}
+              onOpen={(path, newTab) =>
+                void openPath(path, newTab || candidates.newTab)
               }
-            >
-              {candidates.paths.map((path) => (
-                <li key={path}>
-                  <button
-                    type="button"
-                    className="hover:bg-accent w-full rounded px-2 py-1 text-left text-sm"
-                    {...opensOnClick(
-                      (newTab) =>
-                        void openPath(path, newTab || candidates.newTab),
-                    )}
-                  >
-                    {path}
-                  </button>
-                </li>
-              ))}
-            </ul>
+            />
           )}
           {picker && (
             <LinkPickerDialog
@@ -2919,6 +2918,7 @@ export function App({
           />
         )}
       </div>
+      <ConvertDrawingDialog {...conversion} />
       <CloseWindowDialog
         reasons={closing?.reasons}
         onKeepOpen={() => setClosing(undefined)}

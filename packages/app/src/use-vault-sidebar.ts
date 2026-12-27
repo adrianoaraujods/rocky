@@ -354,6 +354,24 @@ export function useVaultSidebar({
     refreshTree().catch(() => setTreeState("failed"))
   }, [refreshTree])
 
+  /**
+   * Tells of the spreadsheets that a rename or move left as they are, because
+   * their links cannot be read: once of each, as it is so for all to come.
+   */
+  const tellUnread = useCallback(async () => {
+    try {
+      const said = toldUnread.current
+      const unread = (await client.unreadSpreadsheets()).filter(
+        (one) => !said.has(keyOf(one)),
+      )
+      if (unread.length === 0) return
+      for (const one of unread.slice(0, UNREAD_NAMED)) said.add(keyOf(one))
+      setError(unreadLinks(unread))
+    } catch (cause) {
+      setError(`Links in spreadsheets could not be checked: ${String(cause)}`)
+    }
+  }, [client])
+
   // Hands the actions to whoever asked for them while a vault is open.
   useEffect(() => {
     if (!actionsRef) return
@@ -369,6 +387,10 @@ export function useVaultSidebar({
           },
           newFolder: () => setDraft(newDraft("folder", newIn)),
           refreshTree,
+          showMoved: async () => {
+            await refreshTree().catch(() => {})
+            await tellUnread()
+          },
           showSettings: () => {
             dialogOpener.current = document.activeElement
             setShowSettings(true)
@@ -393,6 +415,7 @@ export function useVaultSidebar({
     client,
     exportVault,
     refreshTree,
+    tellUnread,
     newIn,
     plugins,
     setDraft,
@@ -438,24 +461,6 @@ export function useVaultSidebar({
       refreshTree().catch(() => {})
     })
   }, [client, vault, refreshTree])
-
-  /**
-   * Tells of the spreadsheets that a rename or move left as they are, because
-   * their links cannot be read: once of each, as it is so for all to come.
-   */
-  async function tellUnread() {
-    try {
-      const said = toldUnread.current
-      const unread = (await client.unreadSpreadsheets()).filter(
-        (one) => !said.has(keyOf(one)),
-      )
-      if (unread.length === 0) return
-      for (const one of unread.slice(0, UNREAD_NAMED)) said.add(keyOf(one))
-      setError(unreadLinks(unread))
-    } catch (cause) {
-      setError(`Links in spreadsheets could not be checked: ${String(cause)}`)
-    }
-  }
 
   /** Runs the pending rename or move (issue #67), rewriting links when the
    * user chose to update them. Closing the dialog leaves it unrun. */

@@ -114,6 +114,8 @@ export type PanelViewProps = {
   ) => void
   /** Opens an `http(s)` link clicked in a note (issue #101); true when taken. */
   onOpenWebLink?: (url: string, system: boolean) => boolean
+  /** Converts the Obsidian drawing at `path` to an `.excalidraw` file. */
+  onConvertDrawing?: (path: string) => void
   /** The empty panel's "New note" shortcut. */
   onNewNote: () => void
   /** The empty panel's "Switch vault" shortcut. */
@@ -192,6 +194,7 @@ export function PanelView({
   onActivate,
   onFollowLink,
   onOpenWebLink,
+  onConvertDrawing,
   onNewNote,
   onSwitchVault,
   onQuickOpen,
@@ -358,6 +361,7 @@ export function PanelView({
                 pasted={pasted}
                 drawings={drawings}
                 tables={tables}
+                onConvertDrawing={onConvertDrawing}
                 writes={writes}
                 onView={onView}
                 onEdit={keep}
