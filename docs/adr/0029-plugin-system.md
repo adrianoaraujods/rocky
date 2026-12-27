@@ -21,6 +21,8 @@ A small, coarse set, each mapped to a Tauri capability on desktop and enforced b
 
 `link-picker` lets a page ask the user to choose a file to link to (`links.pick()`). The dialog is the app's own, the one of notes. The page learns what the user chose, or that they chose nothing: never the list of files, nor what is typed in it. A page may let the user type a web address there instead, and is then given that address. Keys the user presses in the page before the dialog has the focus are passed on to it by Rocky's own script in the page, and only real key presses are: a page that could press keys in the dialog would choose files on its own. `links.states()`, which tells whether links lead somewhere, needs `vault:read`: a page with it can already try to read each file. So does `links.embed()`, which gives the text that embeds a place of the page's own file in a Markdown note.
 
+The page of a drawing in the vault is sent files without asking for them by name: those the user drops on it from the file tree or chooses with "Insert image from vault", and the images its file says its pictures came from (ADR-0038). While a file is dragged from the tree, the app covers the page and takes the drop itself, as a drag's events would go to the page.
+
 A page hears of a followed link to a place in its file with the event `place` (`window.rocky.on("place", …)`), which has the part of the link after `#`.
 
 ## Allowing plugins (as Obsidian does)
