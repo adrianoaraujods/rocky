@@ -204,6 +204,10 @@
   [data-vault-opening] [data-strip]:not([data-edge]) [role="tablist"] {
     visibility: hidden;
   }
+  /* A press in the file tree that may become a drag (use-tree-drag.ts). */
+  html[data-tree-press] iframe {
+    pointer-events: none;
+  }
   /* While a tab is dragged (ADR-0028) the pointer says so wherever it is, and
      nothing it passes over gets selected. */
   html[data-tab-drag],

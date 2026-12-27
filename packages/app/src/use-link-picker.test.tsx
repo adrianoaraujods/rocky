@@ -34,6 +34,7 @@ function deferred<T>() {
 
 function setup() {
   const files = deferred<TreeNode>()
+  const writes = { subscribe: () => () => {} }
   const setNotice = vi.fn<(notice: string) => void>()
   let picker!: ReturnType<typeof useLinkPicker>
   function Host() {
@@ -41,7 +42,7 @@ function setup() {
       tree: () => files.promise,
       linkTarget: async (_from: string, path: string) => path,
     } as Partial<Client> as Client)
-    picker = useLinkPicker(client, setNotice)
+    picker = useLinkPicker(client, writes, setNotice)
     return (
       picker.picker && (
         <LinkPickerDialog
@@ -170,4 +171,21 @@ it("answers a page that takes them with a web address that was typed", async () 
   expect(await typed("ideas", true)).toMatchObject({ path: "Ideas.typ" })
   expect(await typed("javascript:alert(1)", true)).toBe("nothing")
   expect(await typed("https://example.com/a", false)).toBe("nothing")
+})
+
+it("offers only the images where one is asked for", async () => {
+  const { files, picker, open } = setup()
+  await open({ images: true, pick: async () => () => {} })
+  files.resolve({
+    ...tree,
+    children: ["Ideas.typ", "Rome.PNG", "Costs.xlsx", "Rome.svg"].map(
+      (path) => ({ name: path, path, kind: "file", children: [] }),
+    ),
+  })
+  await waitFor(() =>
+    expect(picker().picker?.files?.map(({ path }) => path)).toEqual([
+      "Rome.PNG",
+      "Rome.svg",
+    ]),
+  )
 })

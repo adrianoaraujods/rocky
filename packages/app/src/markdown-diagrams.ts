@@ -103,7 +103,7 @@ export class DiagramWidget extends WidgetType {
     code.className = "rocky-diagram-source"
     code.textContent = this.source
     box.append(code)
-    diagramPicture(this.source).then(
+    diagramPicture({ text: this.source }).then(
       (picture) => {
         if (picture === "empty") return
         const images = (["light", "dark"] as const).map((theme) => {

@@ -60,6 +60,8 @@ export type LinkPickerDialogProps = {
    * file itself, with no heading step.
    */
   loadHeadings?: (path: string) => Promise<Heading[]>
+  /** What the dialog is for, when that is not a link. */
+  title?: string
   /** The user picked a file — and, when they picked a heading in it, that
    * heading (issue #63). The host builds and inserts the link. */
   onPick: (path: string, heading?: Heading) => void
@@ -84,6 +86,7 @@ export function LinkPickerDialog({
   onOpenChange,
   files,
   loadHeadings,
+  title = "Link to a file",
   onPick,
   onPickAddress,
   onReady,
@@ -141,7 +144,7 @@ export function LinkPickerDialog({
       title={
         step
           ? `Link to a heading in ${fallbackLinkText(step.file.name)}`
-          : "Link to a file"
+          : title
       }
     >
       {step ? (

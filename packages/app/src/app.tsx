@@ -956,7 +956,8 @@ export function App({
     pickerReady,
     pickFrameLink,
     frameLinkStates,
-  } = useLinkPicker(clientRef, setNotice)
+    vaultFor,
+  } = useLinkPicker(clientRef, writes, setNotice)
   const [embeds] = useState(sheetEmbeds)
   const [linkPickerHost] = useState<LinkPickerHost>(() => ({
     open: ({ selection, insert }) => {
@@ -2331,6 +2332,7 @@ export function App({
           onOpenWebLink: openWebLink,
           onPickLink: openPicker,
         }}
+        drawingVault={isDrawing ? vaultFor(client, file.path) : undefined}
         theme={theme}
         pageFiles={framePages[plugin.id]}
         openExternal={openExternal}
@@ -2852,9 +2854,8 @@ export function App({
               open
               onOpenChange={(next) => !next && closePicker()}
               files={picker.files}
-              loadHeadings={
-                picker.request.headings === false ? undefined : pickerHeadings
-              }
+              loadHeadings={pickerHeadings}
+              title={picker.request.title}
               onPick={(path, heading) => void pickLink(path, heading)}
               onPickAddress={picker.request.pickAddress && pickAddress}
               onReady={pickerReady}

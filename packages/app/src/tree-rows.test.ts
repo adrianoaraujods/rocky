@@ -2,6 +2,7 @@ import type { TreeNode } from "@rocky/client"
 import { describe, expect, it } from "vitest"
 
 import {
+  carriedFiles,
   dragScrollStep,
   dropFolder,
   dropVerdict,
@@ -198,5 +199,21 @@ describe("movedIds", () => {
       "Jobs/Clients",
       "Workshop",
     ])
+  })
+})
+
+describe("carriedFiles", () => {
+  it("is the file, a folder's note, or the files directly in the folder", () => {
+    expect(carriedFiles(note("photo.png", { kind: "file" }))).toEqual([
+      "photo.png",
+    ])
+    const work = folder("Work", [
+      folder("Work/Clients", [note("Work/Clients/Acme.typ")]),
+      note("Work/Ideas.typ"),
+      note("Plain.typ", shared),
+    ])
+    expect(carriedFiles(work)).toEqual(["Work/Work.typ"])
+    delete work.folderNote
+    expect(carriedFiles(work)).toEqual(["Work/Ideas.typ"])
   })
 })

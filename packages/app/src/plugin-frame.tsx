@@ -1,5 +1,6 @@
 import type { Client } from "@rocky/client"
 import type { FormulaPicture } from "@rocky/excalidraw-frame/formula"
+import type { VaultPicture } from "@rocky/excalidraw-frame/picture-file"
 import { type RefObject, useCallback, useEffect, useRef, useState } from "react"
 
 import {
@@ -14,6 +15,7 @@ import {
   type PickedLink,
   type PickLinkOptions,
 } from "./frame-api.ts"
+import type { VaultItem } from "./drawing-files.ts"
 import { createFrameKeys } from "./frame-keys.ts"
 import { joinedWrites } from "./joined-writes.ts"
 import { tokenColor } from "./frame-theme.ts"
@@ -400,11 +402,33 @@ const FORMULA_PLACED_EVENT = "formula.placed"
 /** A formula to write: a new one, or the one in `element`. */
 export type FormulaRequest = { element?: string; source: string }
 
-/** Has the page put a formula in its drawing; done once it is there. */
-export type PlaceFormula = (
-  picture: FormulaPicture,
-  element: string | undefined,
-) => Promise<void>
+/**
+ * The page of a drawing that can hold files of the vault says so once it takes
+ * them (`files.ready`), and asks with `picture.pick` for the user to choose an
+ * image. The app sends files to put in the drawing with `files.place`, answered
+ * as formulas are, and with `pictures.show` those in it as they are now.
+ */
+const FILES_READY_EVENT = "files.ready"
+const PICTURE_PICK_EVENT = "picture.pick"
+const FILES_PLACE_EVENT = "files.place"
+const FILES_PLACED_EVENT = "files.placed"
+const PICTURES_SHOW_EVENT = "pictures.show"
+
+/** The page of a drawing, as the app puts things in it. */
+export type DrawingPage = {
+  /** Puts a formula in the drawing; done once it is there. */
+  placeFormula(
+    picture: FormulaPicture,
+    element: string | undefined,
+  ): Promise<void>
+  /** Puts files in the drawing, around `at` in the frame or in its middle. */
+  placeFiles(
+    items: readonly VaultItem[],
+    at: { x: number; y: number } | undefined,
+  ): Promise<void>
+  /** Has the drawing show pictures of the vault as they are now. */
+  showPictures(pictures: readonly VaultPicture[]): void
+}
 
 /** A link pressed in a frame, exactly as the page has it: nothing is checked. */
 export type FrameLink = {
@@ -499,8 +523,12 @@ export type PluginFrameProps = {
   onOpenProperties?: () => void
   /** Opens the box to write a formula in, which the page asked for. */
   onOpenFormula?: (request: FormulaRequest) => void
-  /** Is given what puts a formula in the page, until the page is gone. */
-  registerFormulas?: (place: PlaceFormula | undefined) => void
+  /** Is given what puts things in the page's drawing, until it is gone. */
+  registerDrawing?: (page: DrawingPage | undefined) => void
+  /** The page is there to be sent the pictures of the vault in its drawing. */
+  onFilesReady?: () => void
+  /** Has the user choose an image of the vault to put in the drawing. */
+  onPickPicture?: () => void
   /**
    * Has the user choose a file for the page to link to; `null` when they choose
    * none. `signal` tells when the page is gone.
@@ -543,7 +571,9 @@ export function PluginFrame({
   onOpenLink,
   onOpenProperties,
   onOpenFormula,
-  registerFormulas,
+  registerDrawing,
+  onFilesReady,
+  onPickPicture,
   onPickLink,
   onLinkStates,
   onEmbedText,
@@ -558,8 +588,9 @@ export function PluginFrame({
   const flushing = useRef(
     new Map<string, { settle: (error?: string) => void }>(),
   )
-  // Whether the page takes formulas, and those it has not answered for yet.
-  const takesFormulas = useRef(false)
+  // Whether the page takes formulas and files, and those it has not answered
+  // for yet.
+  const takesThings = useRef(false)
   const placing = useRef(new Map<string, (error?: string) => void>())
   // Whether one of them has been waited for in vain.
   const [stalled, setStalled] = useState(false)
@@ -604,6 +635,8 @@ export function PluginFrame({
     onOpenLink,
     onOpenProperties,
     onOpenFormula,
+    onFilesReady,
+    onPickPicture,
     onPickLink,
     onLinkStates,
     onEmbedText,
@@ -623,6 +656,8 @@ export function PluginFrame({
       onOpenLink,
       onOpenProperties,
       onOpenFormula,
+      onFilesReady,
+      onPickPicture,
       onPickLink,
       onLinkStates,
       onEmbedText,
@@ -699,11 +734,11 @@ export function PluginFrame({
 
   useEffect(() => {
     const requests = placing.current
-    registerFormulas?.(async (picture, element) => {
+    const ask = async (event: string, what: object) => {
       const target = frame.current?.contentWindow
-      if (!takesFormulas.current || !target)
+      if (!takesThings.current || !target)
         throw new Error("The drawing is still opening. Try again in a moment.")
-      const requestId = `formula-${++nextFlush.current}`
+      const requestId = `place-${++nextFlush.current}`
       await new Promise<void>((resolve, reject) => {
         requests.set(requestId, (error) => {
           requests.delete(requestId)
@@ -711,19 +746,26 @@ export function PluginFrame({
           else reject(new Error(error))
         })
         target.postMessage(
-          {
-            rocky: FRAME_PROTOCOL,
-            event: FORMULA_PLACE_EVENT,
-            requestId,
-            element,
-            picture,
-          },
+          { rocky: FRAME_PROTOCOL, event, requestId, ...what },
           "*",
         )
       })
+    }
+    registerDrawing?.({
+      placeFormula: (picture, element) =>
+        ask(FORMULA_PLACE_EVENT, { picture, element }),
+      placeFiles: (items, at) => ask(FILES_PLACE_EVENT, { items, at }),
+      showPictures(pictures) {
+        // One that is not ready asks for them once it is.
+        if (!takesThings.current) return
+        frame.current?.contentWindow?.postMessage(
+          { rocky: FRAME_PROTOCOL, event: PICTURES_SHOW_EVENT, pictures },
+          "*",
+        )
+      },
     })
-    return () => registerFormulas?.(undefined)
-  }, [registerFormulas])
+    return () => registerDrawing?.(undefined)
+  }, [registerDrawing])
 
   const { id, entry = "index.html", permissions } = plugin
   const permissionsKey = permissions.join("\0")
@@ -863,7 +905,7 @@ export function PluginFrame({
       flushable.current = false
       holding.current = false
       for (const request of requests.values()) request.settle()
-      takesFormulas.current = false
+      takesThings.current = false
       for (const settle of placings.values())
         settle("The drawing was opened again meanwhile. Try again.")
       recovered()
@@ -1025,7 +1067,19 @@ export function PluginFrame({
         return
       }
       if (announced?.event === FORMULA_READY_EVENT) {
-        takesFormulas.current = true
+        takesThings.current = true
+        return
+      }
+      if (announced?.event === FILES_READY_EVENT) {
+        takesThings.current = true
+        live.current.onFilesReady?.()
+        return
+      }
+      if (announced?.event === PICTURE_PICK_EVENT) {
+        const pick = live.current.onPickPicture
+        if (!pick) return
+        pressed()
+        pick()
         return
       }
       if (announced?.event === FORMULA_OPEN_EVENT) {
@@ -1039,7 +1093,10 @@ export function PluginFrame({
         })
         return
       }
-      if (announced?.event === FORMULA_PLACED_EVENT)
+      if (
+        announced?.event === FORMULA_PLACED_EVENT ||
+        announced?.event === FILES_PLACED_EVENT
+      )
         placing.current.get(String(announced.requestId))?.(
           readSaveError(announced),
         )

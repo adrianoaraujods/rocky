@@ -3,12 +3,14 @@ import { type RefObject, useCallback, useEffect, useRef, useState } from "react"
 import { flushSync } from "react-dom"
 
 import { vaultTargetOf } from "./drawing-link.ts"
+import type { DrawingVault } from "./drawing-files.ts"
 import type {
   LinkState,
   PickedAddress,
   PickedLink,
   PickLinkOptions,
 } from "./frame-api.ts"
+import { imageMimeType } from "./image-tab.tsx"
 import { flattenFiles, type LinkFile } from "./link-picker-dialog.tsx"
 import { relativePath } from "./paths.ts"
 import { pressKey } from "./press-key.ts"
@@ -17,6 +19,10 @@ import { pressKey } from "./press-key.ts"
 export type PickerRequest = {
   /** False when a heading cannot be linked to. */
   headings?: boolean
+  /** Only images are offered. */
+  images?: boolean
+  /** What the picker is for, when that is not a link. */
+  title?: string
   /**
    * Makes the link; the picker stays until it is made. The function it gives
    * puts the link in its place, and is not called if the picker closed first.
@@ -36,6 +42,7 @@ export type PickerRequest = {
  */
 export function useLinkPicker(
   clientRef: RefObject<Client | undefined>,
+  writes: DrawingVault["writes"],
   setNotice: (notice: string) => void,
 ) {
   const [picker, setPicker] = useState<{
@@ -73,7 +80,12 @@ export function useLinkPicker(
         (tree) =>
           setPicker((prev) =>
             prev?.request === request
-              ? { request, files: flattenFiles(tree) }
+              ? {
+                  request,
+                  files: flattenFiles(tree).filter(
+                    ({ path }) => !request.images || imageMimeType(path),
+                  ),
+                }
               : prev,
           ),
         (cause: unknown) => {
@@ -97,9 +109,12 @@ export function useLinkPicker(
     })
   }
 
-  /** The headings of a file, for the picker to offer. */
-  const pickerHeadings = (path: string): Promise<Heading[]> =>
-    clientRef.current?.noteHeadings(path) ?? Promise.resolve([])
+  /** The headings of a file, for the picker to offer; none when it cannot. */
+  const pickerHeadings =
+    picker?.request.headings === false
+      ? undefined
+      : (path: string): Promise<Heading[]> =>
+          clientRef.current?.noteHeadings(path) ?? Promise.resolve([])
 
   /** The user picked a file, or a heading in it, in the link picker. */
   async function pickLink(path: string, heading?: Heading) {
@@ -122,6 +137,39 @@ export function useLinkPicker(
     closeOf(request)
   }
 
+  /** What a page with the file at `from` is told of `path`, to link to it. */
+  async function frameLinkTo(
+    from: string,
+    path: string,
+    heading?: Heading,
+  ): Promise<PickedLink> {
+    const current = clientRef.current
+    if (!current) throw new Error("no vault is open")
+    return {
+      target: await current.linkTarget(from, path),
+      path: relativePath(from, path),
+      ...(heading ? { heading: heading.label ?? heading.text } : {}),
+      name: path
+        .slice(path.lastIndexOf("/") + 1)
+        .replace(/\.(typ|md|excalidraw)$/, ""),
+    }
+  }
+
+  /** Has the user choose an image of the vault; null when they choose none. */
+  const pickImage = (): Promise<string | null> =>
+    new Promise((resolve) => {
+      let picked: string | null = null
+      openPicker({
+        headings: false,
+        images: true,
+        title: "Insert image from vault",
+        pick: async (path) => () => {
+          picked = path
+        },
+        closed: () => resolve(picked),
+      })
+    })
+
   /**
    * Has the user choose what to link to from a plugin's page, which shows the
    * file at `from` ("" for a tool). The page is told of the choice alone.
@@ -136,16 +184,7 @@ export function useLinkPicker(
       let picked: PickedLink | PickedAddress | null = null
       const request: PickerRequest = {
         async pick(path, heading) {
-          const current = clientRef.current
-          if (!current) throw new Error("no vault is open")
-          const link = {
-            target: await current.linkTarget(from, path),
-            path: relativePath(from, path),
-            ...(heading ? { heading: heading.label ?? heading.text } : {}),
-            name: path
-              .slice(path.lastIndexOf("/") + 1)
-              .replace(/\.(typ|md|excalidraw)$/, ""),
-          }
+          const link = await frameLinkTo(from, path, heading)
           return () => {
             picked = link
           }
@@ -164,6 +203,15 @@ export function useLinkPicker(
       })
     })
   }
+
+  /** What puts files of the vault in the drawing at `from`. */
+  const vaultFor = (client: Client, from: string): DrawingVault => ({
+    client,
+    writes,
+    linkTo: (path) => frameLinkTo(from, path),
+    pickImage,
+    onNotice: setNotice,
+  })
 
   /** What the links of a plugin's page with the file at `from` lead to. */
   async function frameLinkStates(
@@ -192,5 +240,6 @@ export function useLinkPicker(
     pickerReady,
     pickFrameLink,
     frameLinkStates,
+    vaultFor,
   }
 }
