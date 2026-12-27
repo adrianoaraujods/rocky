@@ -21,6 +21,8 @@ import {
 } from "react"
 import { flushSync } from "react-dom"
 
+import { DatePicker } from "./date-picker.tsx"
+import { readIsoDate } from "./iso-date.ts"
 import { asksNewTab } from "./new-tab-click.ts"
 import {
   isScalar,
@@ -227,7 +229,9 @@ function parse(
       return Array.isArray(before) ? (before[same] ?? item) : item
     })
   }
-  if (trimmed === "" && (before === null || before === undefined)) return null
+  const wasDate = typeof before === "string" && readIsoDate(before)
+  if (trimmed === "" && (before === null || before === undefined || wasDate))
+    return null
   // It is text even when it is all digits (ADR-0020).
   if (key === "title") return text
   const number = Number(trimmed)
@@ -406,6 +410,8 @@ function PropertyField({
   }, [links, nested, name, value, shown, picked])
   const linked = pieces.some((piece) => typeof piece !== "string")
   const editing = focused && !readOnly
+  const dated =
+    !readOnly && !nested && !isList(name, value) && readIsoDate(shown)
 
   const commit = (retry: boolean) => {
     if (readOnly || nested) return
@@ -423,6 +429,10 @@ function PropertyField({
     setDraft(text)
     setSent(text)
     onCommit(next)
+  }
+  const undo = () => {
+    setDraft(undefined)
+    setSent(undefined)
   }
   const { picking, typed } = usePickedLinks(
     links,
@@ -506,12 +516,22 @@ function PropertyField({
               else if (event.key === "Escape") {
                 // What closes with Escape stays while there was something to undo.
                 if (shown !== saved) event.preventDefault()
-                setDraft(undefined)
-                setSent(undefined)
+                undo()
               }
             }}
           />
         </div>
+        {dated && (
+          <DatePicker
+            name={name}
+            value={shown}
+            field={input}
+            onPick={(text) => save(text, picked)}
+            onType={setDraft}
+            onEnter={commit}
+            onUndo={() => !entered && undo()}
+          />
+        )}
         {!readOnly && (
           <Button
             variant="ghost"
@@ -640,6 +660,15 @@ function NewProperty({
             typed(event)
           }}
         />
+        {!LISTS.has(name.trim()) && (value === "" || readIsoDate(value)) && (
+          <DatePicker
+            name={name.trim() || "the new property"}
+            value={value}
+            field={valueField}
+            onPick={setValue}
+            onType={setValue}
+          />
+        )}
         <Button
           type="submit"
           variant="ghost"
