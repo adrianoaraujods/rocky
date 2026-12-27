@@ -50,6 +50,7 @@ import {
 import { Observable } from "rxjs"
 
 import type { FileKind } from "./file.ts"
+import { readPlace } from "./sheet-range.ts"
 import {
   addressLink,
   csvLinkIn,
@@ -370,8 +371,9 @@ export function installCellLinks({
       )
     } else if (shown.place === undefined) {
       say("Rocky does not open links of this kind.")
-    } else if (!goTo(univerAPI, shown.place)) {
-      say(`“${shown.place}” is not in this workbook.`)
+    } else {
+      const problem = goTo(univerAPI, shown.place, "active")
+      if (problem) say(problem)
     }
   }
 
@@ -686,42 +688,55 @@ function measured({ displayText, fontString }: IFontCacheItem) {
   return { width, height: fontBoundingBoxAscent + fontBoundingBoxDescent }
 }
 
-const CELL =
-  /^(?:('(?:[^']|'')+'|[^'!]+)!)?(\$?[a-z]{1,3}\$?\d+(?::\$?[a-z]{1,3}\$?\d+)?)$/i
-
-/** Shows a place in the workbook: cells, `Sheet!A1`, or a name for them. */
-function goTo(univerAPI: FUniver, place: string): boolean {
+/**
+ * Shows a place in the workbook: a sheet range, or a name for one. Without a
+ * sheet, its cells are those of the `usual` one. Returns why it could not.
+ */
+export function goTo(
+  univerAPI: FUniver,
+  place: string,
+  usual: "active" | "first",
+): string | undefined {
+  const problem = `“${place}” is not in this workbook.`
   const workbook = univerAPI.getActiveWorkbook()
-  if (!workbook) return false
-  const named = CELL.test(place)
-    ? undefined
-    : workbook.getDefinedName(place)?.getFormulaOrRefString()
-  const [, name, cells] = CELL.exec((named ?? place).replace(/^=/, "")) ?? []
+  if (!workbook) return problem
+  const sheets = workbook.getSheets()
+  const names = sheets.map((sheet) => sheet.getSheetName())
+  const named = workbook.getDefinedName(place)?.getFormulaOrRefString()
+  const range = readPlace(place, names, named, usual === "active")
+  if (range.missing) return problem
+  const { cells } = range
   const sheet =
-    name === undefined
-      ? workbook.getActiveSheet()
-      : workbook.getSheetByName(
-          name.startsWith("'") ? name.slice(1, -1).replaceAll("''", "'") : name,
-        )
-  if (!cells || !sheet) return false
-  try {
-    const range = sheet.getRange(cells.replaceAll("$", ""))
-    workbook.setActiveSheet(sheet)
-    range.activate()
-    const [row, column] = [range.getRow(), range.getColumn()]
-    const seen = sheet.getVisibleRange()
-    const isSeen =
-      seen &&
-      row >= seen.startRow &&
-      row < seen.endRow &&
-      column >= seen.startColumn &&
-      column < seen.endColumn
-    if (!isSeen) sheet.scrollToCell(row, column)
-    return true
-  } catch {
-    // Past the end of the sheet.
-    return false
-  }
+    range.sheet !== undefined
+      ? sheets[range.sheet]
+      : usual === "active"
+        ? workbook.getActiveSheet()
+        : sheets.find((one) => !one.isSheetHidden())
+  if (!sheet) return problem
+  if (sheet.isSheetHidden())
+    return `The sheet “${sheet.getSheetName()}” is hidden.`
+  workbook.setActiveSheet(sheet)
+  if (!cells) return undefined
+  const [rows, columns] = [sheet.getMaxRows(), sheet.getMaxColumns()]
+  // The editor's sheet ends somewhat after its content.
+  if (cells.startRow >= rows || cells.startColumn >= columns) return problem
+  const shown = sheet.getRange(
+    cells.startRow,
+    cells.startColumn,
+    Math.min(cells.endRow, rows - 1) - cells.startRow + 1,
+    Math.min(cells.endColumn, columns - 1) - cells.startColumn + 1,
+  )
+  shown.activate()
+  const [row, column] = [cells.startRow, cells.startColumn]
+  const seen = sheet.getVisibleRange()
+  const isSeen =
+    seen &&
+    row >= seen.startRow &&
+    row < seen.endRow &&
+    column >= seen.startColumn &&
+    column < seen.endColumn
+  if (!isSeen) sheet.scrollToCell(row, column)
+  return undefined
 }
 
 /** The ways to paste that make a cell what the copied one is. */

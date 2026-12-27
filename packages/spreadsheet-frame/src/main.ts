@@ -5,9 +5,15 @@ import {
   UniverSheetsCorePreset,
 } from "@univerjs/preset-sheets-core"
 import sheetsCoreEnUS from "@univerjs/preset-sheets-core/locales/en-US"
-import { LocaleType, createUniver, mergeLocales } from "@univerjs/presets"
+import {
+  type FUniver,
+  LifecycleStages,
+  LocaleType,
+  createUniver,
+  mergeLocales,
+} from "@univerjs/presets"
 
-import { installCellLinks } from "./cell-links.ts"
+import { goTo, installCellLinks } from "./cell-links.ts"
 import {
   type FileKind,
   WARNINGS,
@@ -23,6 +29,7 @@ import {
 } from "./flush-message.ts"
 import { waitForUserToFocus } from "./focus.ts"
 import { createSaver, saveUntilNothingLeft } from "./saver.ts"
+import { serveTables } from "./serve-tables.ts"
 import { withPlainText } from "./typed-text.ts"
 import {
   type CellMove,
@@ -92,6 +99,20 @@ function describe(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause)
 }
 
+/** Runs `then` once the sheet has been drawn, which going to a cell needs. */
+function whenSheetShows(univerAPI: FUniver, then: () => void) {
+  if (univerAPI.getCurrentLifecycleStage() >= LifecycleStages.Rendered)
+    return then()
+  const waiting = univerAPI.addEvent(
+    univerAPI.Event.LifeCycleChanged,
+    ({ stage }) => {
+      if (stage < LifecycleStages.Rendered) return
+      waiting.dispose()
+      then()
+    },
+  )
+}
+
 async function start(path: string, kind: FileKind, colors: RockyColors) {
   const { workbook, isNew, format } = await openWorkbook(
     window.rocky.vault,
@@ -128,12 +149,14 @@ async function start(path: string, kind: FileKind, colors: RockyColors) {
     })
   const complaint = document.createElement("div")
   banner.append(complaint)
+  const say = (message: string) =>
+    complaint.replaceChildren(notice(message, "alert", true))
   const setLinkColors = installCellLinks({
     injector,
     univerAPI,
     kind,
     colors,
-    say: (message) => complaint.replaceChildren(notice(message, "alert", true)),
+    say,
   })
   // Univer works out no formula that has a result, so it is told what the array
   // formulas filled.
@@ -255,6 +278,14 @@ async function start(path: string, kind: FileKind, colors: RockyColors) {
     document.documentElement.dataset.theme = next.theme
     setLinkColors(next)
   })
+  // The last link followed here, before the sheet was there too.
+  whenSheetShows(univerAPI, () =>
+    window.rocky.on("place", ({ place }) => {
+      complaint.replaceChildren()
+      const problem = goTo(univerAPI, place, "first")
+      if (problem) say(problem)
+    }),
+  )
 }
 
 // The browser refuses the page the clipboard, so nothing was copied. Without it,
@@ -266,6 +297,10 @@ waitForUserToFocus(window)
 
 window.rocky.on("init", ({ context, theme, linkColors }) => {
   document.documentElement.dataset.theme = theme
+  if (context.kind === "export") {
+    serveTables(window.parent)
+    return
+  }
   if (context.kind !== "file") {
     fail("Open a .xlsx or .csv file to edit.")
     return

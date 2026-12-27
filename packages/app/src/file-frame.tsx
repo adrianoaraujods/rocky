@@ -12,6 +12,7 @@ import {
   type PropertyChanges,
   withChanges,
 } from "./frame-file.ts"
+import { JUMP_WAIT_MS } from "./jumps.ts"
 import { NO_VAULT_LINKS, type PropertyLinksOptions } from "./property-links.ts"
 import {
   FrameSaveError,
@@ -29,6 +30,8 @@ export type OpenFrame = OpenFrameFile &
      * file cannot be read.
      */
     readAgain(): Promise<void>
+    /** Shows a place in the file, as a link to it has it after `#`. */
+    goTo(place: string): void
     /** Whether the page takes no edits, for the time its file is changed. */
     block(blocked: boolean): void
   }
@@ -56,7 +59,10 @@ export function FileFrame({
   propertiesHost,
   propertyLinks,
   ...frame
-}: Omit<PluginFrameProps, "context" | "registerSaves" | "onOpenProperties"> & {
+}: Omit<
+  PluginFrameProps,
+  "context" | "place" | "registerSaves" | "onOpenProperties"
+> & {
   tabId: string
   path: string
   /** Changes when the file may have changed, by the page's own saves too. */
@@ -79,6 +85,13 @@ export function FileFrame({
 
   const container = useRef<HTMLDivElement>(null)
   const [blocked, setBlocked] = useState(false)
+  // Kept a while, for a page that is on its way or about to be replaced.
+  const [going, setGoing] = useState<{ place: string }>()
+  useEffect(() => {
+    if (!going) return
+    const timer = setTimeout(() => setGoing(undefined), JUMP_WAIT_MS)
+    return () => clearTimeout(timer)
+  }, [going])
   const [showsProperties, setShowsProperties] = useState(false)
   const {
     properties,
@@ -109,6 +122,7 @@ export function FileFrame({
         const next = await file.changedOutside(client)
         if (next) setPage(next)
       },
+      goTo: (place) => setGoing({ place }),
       block: setBlocked,
     })
     return () => register(tabId, undefined)
@@ -141,6 +155,7 @@ export function FileFrame({
           key={page.count}
           client={files}
           context={{ kind: "file", path: page.path }}
+          place={going}
           onEdit={onEdit}
           registerSaves={(next) => {
             saves.current = next

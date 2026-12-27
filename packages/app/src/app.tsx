@@ -47,7 +47,6 @@ import { PdfTab } from "./pdf-tab.tsx"
 import { CommandDialog, type CommandDialogEntry } from "./command-dialog.tsx"
 import { openDependents } from "./dependents.ts"
 import { type LinkPlace, openDrawingLink } from "./drawing-link.ts"
-import { framePictures } from "./frame-pictures.ts"
 import { TocPanel } from "./toc-panel.tsx"
 import {
   type LayoutAction,
@@ -90,7 +89,7 @@ import { measureWindow } from "./measure-window.ts"
 import { missedChanges } from "./missed-changes.ts"
 import { PanelView, panelLabel } from "./panel-view.tsx"
 import { tabDetails } from "./tab-label.ts"
-import { isDrawingPath } from "./paths.ts"
+import { isDrawingPath, isSpreadsheetPath } from "./paths.ts"
 import {
   BUILT_IN_PLUGINS,
   documentTypeAt,
@@ -162,6 +161,8 @@ import { useVaultOpening } from "./use-vault-opening.tsx"
 import { type Opening, updateOpenings, type VaultMove } from "./vault-moves.ts"
 import { useAppHeight } from "./use-app-height.ts"
 import { useMediaQuery } from "./use-media-query.ts"
+import { useEmbedPlugins } from "./use-embed-plugins.ts"
+import { useSheetPlaces } from "./use-sheet-places.ts"
 import { useLinkPicker } from "./use-link-picker.ts"
 import { useOpenPath } from "./use-open-path.ts"
 import { usePhoneLayout } from "./use-phone-layout.ts"
@@ -332,26 +333,11 @@ export function App({
     webPages !== undefined &&
     pluginEnabled(settings?.enabledPlugins, WEB_PAGE_PLUGIN_ID) &&
     plugins.some((plugin) => plugin.id === WEB_PAGE_PLUGIN_ID)
-  // Obsidian keeps drawings in Markdown notes: the drawing plugin shows them.
-  const drawingPages = framePages.excalidraw
-  const drawingPicture = useMemo(
-    () => drawingPages && framePictures(drawingPages),
-    [drawingPages],
-  )
-  const drawingPlugin = pluginEnabled(settings?.enabledPlugins, "excalidraw")
-    ? plugins.find((plugin) => plugin.id === "excalidraw")
-    : undefined
-  const drawings = useMemo(
-    () =>
-      drawingPlugin && drawingPicture
-        ? {
-            plugin: drawingPlugin,
-            pageFiles: drawingPages,
-            picture: drawingPicture,
-            theme,
-          }
-        : undefined,
-    [drawingPlugin, drawingPicture, drawingPages, theme],
+  const { drawings, tables } = useEmbedPlugins(
+    framePages,
+    plugins,
+    settings,
+    theme,
   )
   const [layoutState, setLayoutState] = useState(() =>
     initialLayout(buildRegistry(plugins, undefined).tools),
@@ -1408,6 +1394,7 @@ export function App({
     saveSlot,
     settleSaves,
   } = saves
+  const sheetPlaces = useSheetPlaces(openFrames, registerFrame)
   const { whileMoving } = useVaultMoves({
     client,
     engine,
@@ -1658,6 +1645,11 @@ export function App({
     const link = await client.resolveLink(from, target)
     if (link.status === "resolved") {
       const { heading } = link
+      const hash = target.indexOf("#")
+      if (hash >= 0 && isSpreadsheetPath(link.path) && typeOf(link.path))
+        return sheetPlaces.openAt(link.path, target.slice(hash + 1), () =>
+          openPath(link.path, newTab, own),
+        )
       return openAt(
         link.path,
         heading && ((view) => scrollToHeading(view, heading.offset)),
@@ -2308,7 +2300,7 @@ export function App({
         tabId={tab.id}
         path={file.path}
         revision={tab.content.revision}
-        register={registerFrame}
+        register={sheetPlaces.register}
         plugin={plugin}
         client={frameClient}
         propertiesHost={isDrawing ? frameClient : undefined}
@@ -2540,6 +2532,7 @@ export function App({
         }
         tools={shownTools}
         drawings={drawings}
+        tables={tables}
         writes={writes}
         tabDetails={sameNameDetails}
         focused={panel.id === layoutState.focusedPanelId}

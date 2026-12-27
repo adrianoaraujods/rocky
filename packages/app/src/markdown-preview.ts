@@ -17,6 +17,7 @@ import { Decoration, EditorView, WidgetType } from "@codemirror/view"
 import { classHighlighter } from "@lezer/highlight"
 import type { Client, LinkResolution } from "@rocky/client"
 import { documentText, hasUrlScheme, markChips } from "@rocky/editor"
+import type { TableAnswer } from "@rocky/spreadsheet-frame"
 import {
   type Construct,
   type ConstructProvider,
@@ -56,8 +57,9 @@ import {
   sourceOf,
 } from "./markdown-parse.ts"
 import { markdownTables, type TableMenuRequest } from "./markdown-table.ts"
+import { drawSheet, noTable, type ShownSheet } from "./markdown-sheet.ts"
 import { asksNewTab } from "./new-tab-click.ts"
-import { isDrawingPath, isMarkdownPath } from "./paths.ts"
+import { isDrawingPath, isMarkdownPath, isSpreadsheetPath } from "./paths.ts"
 import { messageOf } from "./tab-state.tsx"
 import { readVaultText } from "./vault-text.ts"
 
@@ -74,8 +76,18 @@ export type MarkdownPreviewHost = {
     path: string,
     wanted: () => boolean,
   ): ReturnType<DrawPicture> | undefined
-  /** The last picture of each embed, which shows until the next one is there. */
-  lastDrawn?: Map<string, FramePicture>
+  /**
+   * Reads what `place`, the part of a link after `#`, names in a spreadsheet, if
+   * it is still `wanted` when its turn comes. Without it, embedded spreadsheets
+   * are links.
+   */
+  table?(
+    path: string,
+    place: string,
+    wanted: () => boolean,
+  ): Promise<TableAnswer>
+  /** What each embed showed last, which stays until the next one is there. */
+  lastDrawn?: Map<string, FramePicture | ShownSheet>
   /** Opens the menu of a table's row or column. */
   openTableMenu?(request: TableMenuRequest): void
   /** More extensions for the editor of a table's cell. */
@@ -109,7 +121,7 @@ function linkLabel(node: Construct["node"]): string {
     .join("")
 }
 
-/** Last pictures kept for a note's embeds. */
+/** Last pictures and tables kept for a note's embeds. */
 const LAST_DRAWN = 40
 
 /** The size a picture says it has. */
@@ -156,6 +168,8 @@ class VaultWidget extends WidgetType {
     const container = doc.createElement("span")
     const chip = doc.createElement("a")
     const from = ancestry[ancestry.length - 1] ?? ""
+    // Where it leads, which a spreadsheet's embed tells more of once it is read.
+    let leadsTo = target
     const external = hasUrlScheme(target)
     chip.textContent = label
     if (external) {
@@ -169,7 +183,7 @@ class VaultWidget extends WidgetType {
       chip.setAttribute("href", target)
       chip.addEventListener("auxclick", (event) => {
         event.preventDefault()
-        if (event.button === 1) host.follow(target, chip, true, from)
+        if (event.button === 1) host.follow(leadsTo, chip, true, from)
       })
     }
     chip.addEventListener("mousedown", (event) => {
@@ -180,7 +194,7 @@ class VaultWidget extends WidgetType {
       const newTab = asksNewTab(event)
       if (!external) {
         event.preventDefault()
-        host.follow(target, chip, newTab, from)
+        host.follow(leadsTo, chip, newTab, from)
       } else if (
         /^https?:/i.test(target) &&
         host.openWeb(target, newTab || event.shiftKey)
@@ -239,14 +253,33 @@ class VaultWidget extends WidgetType {
       container.dataset.block = ""
       view.requestMeasure()
     }
+    const [file = "", ...rest] = target.split("#")
+    const showSheet = (sheet: ShownSheet) => {
+      container.replaceChildren(drawSheet(chip, sheet))
+      leadsTo = `${file}#${sheet.table.place}`
+      chip.setAttribute("href", leadsTo)
+      container.dataset.block = ""
+      view.requestMeasure()
+    }
     const last = `${from}\0${target}`
     const before = host.lastDrawn?.get(last)
-    if (before) showDrawing(before)
-    /** Leaves the link, and says why there is no picture. */
-    const noDrawing = (reason?: string) => {
+    if (before && "table" in before) showSheet(before)
+    else if (before) showDrawing(before)
+    const keep = (shown: FramePicture | ShownSheet) => {
+      if (!host.lastDrawn) return
+      host.lastDrawn.delete(last)
+      host.lastDrawn.set(last, shown)
+      if (host.lastDrawn.size > LAST_DRAWN)
+        host.lastDrawn.delete(host.lastDrawn.keys().next().value ?? "")
+    }
+    /** Leaves the link, and says why there is no picture or table. */
+    const linkOnly = (reason?: string) => {
       host.lastDrawn?.delete(last)
       delete container.dataset.block
+      leadsTo = target
+      chip.setAttribute("href", target)
       chip.textContent = label
+      container.replaceChildren(chip)
       if (reason) {
         const says = doc.createElement("span")
         says.className = "rocky-embed-missing"
@@ -258,24 +291,45 @@ class VaultWidget extends WidgetType {
     const draw = async (path: string, text: string) => {
       const picture = await host.drawing?.(text, path, () => alive)
       if (!alive) return
-      if (!picture) return noDrawing()
-      if (picture === "empty") return noDrawing("This drawing is empty")
+      if (!picture) return linkOnly()
+      if (picture === "empty") return linkOnly("This drawing is empty")
       if (picture !== before) showDrawing(picture)
-      if (!host.lastDrawn) return
-      host.lastDrawn.delete(last)
-      host.lastDrawn.set(last, picture)
-      if (host.lastDrawn.size > LAST_DRAWN)
-        host.lastDrawn.delete(host.lastDrawn.keys().next().value ?? "")
+      keep(picture)
+    }
+    const tabulate = async (path: string) => {
+      const answer = await host.table?.(path, rest.join("#"), () => alive)
+      if (!alive) return
+      if (!answer) return linkOnly()
+      if (!("table" in answer)) return linkOnly(noTable(answer, path))
+      const { table } = answer
+      const shown = before && "table" in before ? before : undefined
+      if (shown?.table === table && shown.path === path) return keep(shown)
+      // Changed, it stays where the reader had scrolled it to.
+      const { top = 0, left = 0 } = shown ?? {}
+      const sheet = { path, table, top, left }
+      showSheet(sheet)
+      keep(sheet)
     }
     const drawingFailed = (cause: unknown) => {
       if (alive)
-        noDrawing(`This drawing could not be shown: ${messageOf(cause)}`)
+        linkOnly(`This drawing could not be shown: ${messageOf(cause)}`)
+    }
+    const sheetFailed = (cause: unknown) => {
+      if (alive)
+        linkOnly(`This spreadsheet could not be shown: ${messageOf(cause)}`)
     }
     void resolution
       .then(async (result) => {
         if (!alive) return
         if (result.status !== "resolved") {
-          if (before) noDrawing()
+          const isMissing = result.status === "missing"
+          if (isMissing && host.table && isSpreadsheetPath(file))
+            linkOnly(`There is no file “${file}”`)
+          else if (before) linkOnly()
+          return
+        }
+        if (isSpreadsheetPath(result.path)) {
+          await tabulate(result.path).catch(sheetFailed)
           return
         }
         if (isDrawingPath(result.path)) {
@@ -285,7 +339,7 @@ class VaultWidget extends WidgetType {
           return
         }
         // A Markdown note may be a drawing too: its text tells.
-        if (before && !isMarkdownPath(result.path)) noDrawing()
+        if (before && !isMarkdownPath(result.path)) linkOnly()
         const type = imageMimeType(result.path)
         if (type) {
           const bytes = await host.client.readFile(result.path)
@@ -305,7 +359,7 @@ class VaultWidget extends WidgetType {
             await draw(result.path, text).catch(drawingFailed)
             return
           }
-          if (before) noDrawing()
+          if (before) linkOnly()
           const body = doc.createElement("span")
           body.className = "rocky-embedded-note"
           container.append(body)
@@ -334,7 +388,9 @@ class VaultWidget extends WidgetType {
       })
       .catch((cause: unknown) => {
         // The picture that shows is not that of the file any more.
-        if (host.lastDrawn?.has(last)) drawingFailed(cause)
+        const shown = host.lastDrawn?.get(last)
+        if (shown && "table" in shown) sheetFailed(cause)
+        else if (shown) drawingFailed(cause)
         else if (alive) {
           chip.setAttribute("data-link-state", "missing")
           chip.setAttribute(

@@ -173,6 +173,26 @@ async_test! {
     }
 
     // A bare, unique name still resolves after the move: no rewrite.
+    async fn a_link_to_a_spreadsheet_keeps_its_sheet_range() {
+        let mut vault = markdown_vault(&[
+            (
+                "Home.md",
+                "![[Costs.xlsx]] ![[Costs.xlsx#'A#1!B2'!A1:C3|x]] [[Costs.xlsx#Wow!!A1]]\n\n\
+                 ![](Costs.xlsx#'My%20#1'!A1) [[#A1]]\n",
+            ),
+            ("Work/Costs.xlsx", ""),
+        ])
+        .await;
+        rename(&mut vault, "Work/Costs.xlsx", "Spent")
+            .await
+            .unwrap();
+        assert_eq!(
+            read(&vault, "Home.md").await,
+            "![[Spent.xlsx]] ![[Spent.xlsx#'A#1!B2'!A1:C3|x]] [[Spent.xlsx#Wow!!A1]]\n\n\
+             ![](Spent.xlsx#'My%20#1'!A1) [[#A1]]\n",
+        );
+    }
+
     async fn a_link_that_still_resolves_after_a_move_is_not_rewritten() {
         let mut vault = vault(&[("Home.typ", &home_link("Ideas")), ("Ideas.typ", "")]).await;
         vault

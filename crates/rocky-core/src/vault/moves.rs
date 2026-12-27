@@ -2,9 +2,13 @@
 
 use super::*;
 
+/// The files that are renamed though they are no notes: Internet Shortcuts and
+/// spreadsheets.
+const RENAMED: [&str; 3] = ["url", "xlsx", "csv"];
+
 impl<S: Storage> Vault<S> {
-    /// Renames a note, folder, or Internet Shortcut, returning its new path.
-    /// Notes and shortcuts take a name without their extension. A folder and
+    /// Renames a note, folder, Internet Shortcut or spreadsheet, returning its
+    /// new path. All but folders take a name without their extension. A folder and
     /// its folder note (ADR-0022) are renamed together.
     pub async fn rename(&mut self, path: &VaultPath, name: &str) -> Result<VaultPath> {
         let moves = self.rename_moves(path, name).await?;
@@ -38,7 +42,10 @@ impl<S: Storage> Vault<S> {
             let Some((stem, extension)) = path.name().rsplit_once('.') else {
                 return Err(Error::NotANote(path.clone()));
             };
-            if !extension.eq_ignore_ascii_case("url") {
+            if !RENAMED
+                .iter()
+                .any(|one| extension.eq_ignore_ascii_case(one))
+            {
                 return Err(Error::NotANote(path.clone()));
             }
             check_name(name)?;
