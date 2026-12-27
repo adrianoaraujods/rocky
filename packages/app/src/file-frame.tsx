@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
 import {
   type DrawingProperties,
   DrawingPropertiesPanel,
 } from "./drawing-properties.tsx"
+import { FormulaBox } from "./formula-box.tsx"
 import {
   type FramePage,
   frameFile,
@@ -15,8 +16,10 @@ import {
 import { JUMP_WAIT_MS } from "./jumps.ts"
 import { NO_VAULT_LINKS, type PropertyLinksOptions } from "./property-links.ts"
 import {
+  type FormulaRequest,
   FrameSaveError,
   type FrameSaves,
+  type PlaceFormula,
   PluginFrame,
   type PluginFrameProps,
 } from "./plugin-frame.tsx"
@@ -61,7 +64,13 @@ export function FileFrame({
   ...frame
 }: Omit<
   PluginFrameProps,
-  "context" | "place" | "view" | "registerSaves" | "onOpenProperties"
+  | "context"
+  | "place"
+  | "view"
+  | "registerSaves"
+  | "onOpenProperties"
+  | "onOpenFormula"
+  | "registerFormulas"
 > & {
   tabId: string
   path: string
@@ -106,6 +115,19 @@ export function FileFrame({
     container.current?.querySelector("iframe")?.focus()
   }
 
+  // Beside the page, so that what is typed outlives one that is replaced.
+  const [formula, setFormula] = useState<FormulaRequest>()
+  const placeFormula = useRef<PlaceFormula>(undefined)
+  const registerFormulas = useCallback((place: PlaceFormula | undefined) => {
+    placeFormula.current = place
+  }, [])
+  const isDrawing = propertiesHost !== undefined
+  // The box that is open stays with the formula it is open for.
+  const openFormula = useCallback(
+    (request: FormulaRequest) => setFormula((open) => open ?? request),
+    [],
+  )
+
   useEffect(() => {
     const { path: at, hold, release, moveTo } = file
     register(tabId, {
@@ -119,6 +141,7 @@ export function FileFrame({
       },
       unsaved: () => unsavedProperties() || (saves.current?.unsaved() ?? false),
       enterField,
+      insertFormula: isDrawing ? () => openFormula({ source: "" }) : undefined,
       async readAgain() {
         const next = await file.changedOutside(client)
         if (next) setPage(next)
@@ -135,6 +158,8 @@ export function FileFrame({
     flushProperties,
     unsavedProperties,
     enterField,
+    isDrawing,
+    openFormula,
   ])
 
   const seen = useRef(revision)
@@ -163,10 +188,25 @@ export function FileFrame({
             saves.current = next
           }}
           onOpenProperties={
-            propertiesHost ? () => setShowsProperties(true) : undefined
+            isDrawing ? () => setShowsProperties(true) : undefined
           }
+          onOpenFormula={isDrawing ? openFormula : undefined}
+          registerFormulas={registerFormulas}
         />
       </div>
+      {formula && (
+        <FormulaBox
+          source={formula.source}
+          editing={formula.element !== undefined}
+          onPlace={async (picture) => {
+            if (!placeFormula.current)
+              throw new Error("The drawing is not open.")
+            await placeFormula.current(picture, formula.element)
+          }}
+          onClose={() => setFormula(undefined)}
+          focusAfter={() => container.current?.querySelector("iframe") ?? true}
+        />
+      )}
       {showsProperties && (
         <DrawingPropertiesPanel
           properties={properties}

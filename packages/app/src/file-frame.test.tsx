@@ -7,12 +7,17 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react"
-import { afterEach, expect, it } from "vitest"
+import { afterEach, expect, it, vi } from "vitest"
 
 import { FileFrame, type OpenFrame } from "./file-frame.tsx"
 import { BUILT_IN_PLUGINS } from "./plugins.ts"
 
 afterEach(cleanup)
+
+// jsdom does not tell where letters are.
+vi.mock("./formula-picture.ts", () => ({
+  formulaPicture: async (source: string) => ({ source, language: "latex" }),
+}))
 
 const PLAN = "Plan.excalidraw"
 const plugin = BUILT_IN_PLUGINS.find(({ id }) => id === "excalidraw")!
@@ -73,7 +78,23 @@ async function openPanel(properties: Record<string, unknown>) {
     )
   })
   const saved = () => JSON.parse(vault.text).properties
-  return { vault, saved, frame: () => frames.findLast(Boolean) as OpenFrame }
+  /** The page says something, as Excalidraw's does. */
+  const say = (data: object) =>
+    act(() => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          data: { rocky: 1, ...data },
+          source: frame.contentWindow,
+        }),
+      )
+    })
+  return {
+    page: frame,
+    say,
+    vault,
+    saved,
+    frame: () => frames.findLast(Boolean) as OpenFrame,
+  }
 }
 
 const edit = async (name: string, value: string) => {
@@ -133,4 +154,38 @@ it("enters what is typed in a field as its tab closes", async () => {
   expect(frame().unsaved()).toBe(true)
   await act(() => frame().flush())
   expect(saved()).toEqual({ status: "done" })
+})
+
+it("keeps a formula that could not be put in the drawing, to try again", async () => {
+  const { page, say } = await openPanel({})
+  close()
+  say({ event: "formula.open", element: "f1", source: "x" })
+  const field = await screen.findByRole<HTMLTextAreaElement>("textbox", {
+    name: "LaTeX",
+  })
+  expect(field.value).toBe("x")
+  fireEvent.change(field, { target: { value: "y" } })
+  const save = screen.getByRole("button", { name: "Save" })
+  fireEvent.click(save)
+  expect(await screen.findByText(/still opening/)).toBeTruthy()
+
+  say({ event: "formula.ready" })
+  const post = vi.spyOn(page.contentWindow!, "postMessage")
+  const asked = () =>
+    post.mock.calls
+      .map(([data]) => data as Record<string, unknown>)
+      .findLast(({ event }) => event === "formula.place")
+  fireEvent.click(save)
+  await waitFor(() => expect(asked()).toBeTruthy())
+  expect(asked()).toMatchObject({ element: "f1", picture: { source: "y" } })
+  const { requestId } = asked()!
+  say({ event: "formula.placed", requestId, error: "It is gone." })
+  expect(await screen.findByText("It is gone.")).toBeTruthy()
+  expect(field.value).toBe("y")
+
+  post.mockClear()
+  fireEvent.click(save)
+  await waitFor(() => expect(asked()).toBeTruthy())
+  say({ event: "formula.placed", requestId: asked()!.requestId })
+  await waitFor(() => expect(screen.queryByRole("textbox")).toBeNull())
 })

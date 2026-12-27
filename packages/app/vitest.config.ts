@@ -9,7 +9,7 @@ export default defineConfig({
     alias: [
       // The real packages are built pages several megabytes large.
       {
-        find: "@rocky/excalidraw-frame",
+        find: /^@rocky\/excalidraw-frame$/,
         replacement: fileURLToPath(
           new URL("./src/test-excalidraw-frame.ts", import.meta.url),
         ),

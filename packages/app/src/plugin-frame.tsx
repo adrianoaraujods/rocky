@@ -1,4 +1,5 @@
 import type { Client } from "@rocky/client"
+import type { FormulaPicture } from "@rocky/excalidraw-frame/formula"
 import { type RefObject, useCallback, useEffect, useRef, useState } from "react"
 
 import {
@@ -337,6 +338,8 @@ export type FrameSaves = {
    * yet, before the page goes away.
    */
   enterField?: () => void
+  /** Opens the box for a new formula, in a drawing that can be edited. */
+  insertFormula?: () => void
 }
 
 /**
@@ -379,6 +382,27 @@ const VIEW_EVENT = "page.view"
  * its file. Only a host that passes `onOpenProperties` hears of it.
  */
 const PROPERTIES_EVENT = "properties.open"
+
+/**
+ * A page that can hold formulas says so once it takes them (`formula.ready`),
+ * and asks for the box to write one in with `formula.open`: for a new one, or
+ * with the `element` it is in now and its `source`. The app sends the picture
+ * of what was written with `formula.place`, which the page answers with
+ * `formula.placed` (with `error` when it could not).
+ */
+const FORMULA_READY_EVENT = "formula.ready"
+const FORMULA_OPEN_EVENT = "formula.open"
+const FORMULA_PLACE_EVENT = "formula.place"
+const FORMULA_PLACED_EVENT = "formula.placed"
+
+/** A formula to write: a new one, or the one in `element`. */
+export type FormulaRequest = { element?: string; source: string }
+
+/** Has the page put a formula in its drawing; done once it is there. */
+export type PlaceFormula = (
+  picture: FormulaPicture,
+  element: string | undefined,
+) => Promise<void>
 
 /** A link pressed in a frame, exactly as the page has it: nothing is checked. */
 export type FrameLink = {
@@ -471,6 +495,10 @@ export type PluginFrameProps = {
   onOpenLink?: (link: FrameLink) => void
   /** Shows the properties of the file, which the page's menu was asked for. */
   onOpenProperties?: () => void
+  /** Opens the box to write a formula in, which the page asked for. */
+  onOpenFormula?: (request: FormulaRequest) => void
+  /** Is given what puts a formula in the page, until the page is gone. */
+  registerFormulas?: (place: PlaceFormula | undefined) => void
   /**
    * Has the user choose a file for the page to link to; `null` when they choose
    * none. `signal` tells when the page is gone.
@@ -511,6 +539,8 @@ export function PluginFrame({
   registerSaves,
   onOpenLink,
   onOpenProperties,
+  onOpenFormula,
+  registerFormulas,
   onPickLink,
   onLinkStates,
   onEmbedText,
@@ -525,6 +555,9 @@ export function PluginFrame({
   const flushing = useRef(
     new Map<string, { settle: (error?: string) => void }>(),
   )
+  // Whether the page takes formulas, and those it has not answered for yet.
+  const takesFormulas = useRef(false)
+  const placing = useRef(new Map<string, (error?: string) => void>())
   // Whether one of them has been waited for in vain.
   const [stalled, setStalled] = useState(false)
   // Why the page could not save, while its edits are still only there.
@@ -567,6 +600,7 @@ export function PluginFrame({
     registerSaves,
     onOpenLink,
     onOpenProperties,
+    onOpenFormula,
     onPickLink,
     onLinkStates,
     onEmbedText,
@@ -585,6 +619,7 @@ export function PluginFrame({
       registerSaves,
       onOpenLink,
       onOpenProperties,
+      onOpenFormula,
       onPickLink,
       onLinkStates,
       onEmbedText,
@@ -658,6 +693,34 @@ export function PluginFrame({
       recovered()
     }
   }, [recovered, failed])
+
+  useEffect(() => {
+    const requests = placing.current
+    registerFormulas?.(async (picture, element) => {
+      const target = frame.current?.contentWindow
+      if (!takesFormulas.current || !target)
+        throw new Error("The drawing is still opening. Try again in a moment.")
+      const requestId = `formula-${++nextFlush.current}`
+      await new Promise<void>((resolve, reject) => {
+        requests.set(requestId, (error) => {
+          requests.delete(requestId)
+          if (error === undefined) resolve()
+          else reject(new Error(error))
+        })
+        target.postMessage(
+          {
+            rocky: FRAME_PROTOCOL,
+            event: FORMULA_PLACE_EVENT,
+            requestId,
+            element,
+            picture,
+          },
+          "*",
+        )
+      })
+    })
+    return () => registerFormulas?.(undefined)
+  }, [registerFormulas])
 
   const { id, entry = "index.html", permissions } = plugin
   const permissionsKey = permissions.join("\0")
@@ -761,6 +824,7 @@ export function PluginFrame({
       },
     }
     const requests = flushing.current
+    const placings = placing.current
     // Keys the user pressed in the page for the link picker it asked for.
     let keys = createFrameKeys()
     let port: MessagePort | undefined
@@ -794,6 +858,9 @@ export function PluginFrame({
       flushable.current = false
       holding.current = false
       for (const request of requests.values()) request.settle()
+      takesFormulas.current = false
+      for (const settle of placings.values())
+        settle("The drawing was opened again meanwhile. Try again.")
       recovered()
     }
     const disconnect = () => {
@@ -950,7 +1017,27 @@ export function PluginFrame({
         if (!open) return
         pressed()
         open()
+        return
       }
+      if (announced?.event === FORMULA_READY_EVENT) {
+        takesFormulas.current = true
+        return
+      }
+      if (announced?.event === FORMULA_OPEN_EVENT) {
+        const open = live.current.onOpenFormula
+        if (!open) return
+        const { element, source } = announced
+        pressed()
+        open({
+          source: typeof source === "string" ? source : "",
+          ...(typeof element === "string" ? { element } : {}),
+        })
+        return
+      }
+      if (announced?.event === FORMULA_PLACED_EVENT)
+        placing.current.get(String(announced.requestId))?.(
+          readSaveError(announced),
+        )
     }
     window.addEventListener("message", onMessage)
     return () => {

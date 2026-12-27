@@ -13,6 +13,7 @@ import { render as renderMath } from "katex"
 import { htmlFlow } from "micromark-core-commonmark"
 import type { Data } from "unified"
 
+import { LATEX_LIMITS } from "./latex-limits.ts"
 import { isDiagram } from "./markdown-diagrams.ts"
 
 // Maths in a Markdown note. Obsidian takes `$$…$$` as display maths wherever
@@ -388,11 +389,9 @@ export class MathWidget extends WidgetType {
     const element = view.dom.ownerDocument.createElement("span")
     if (this.display) element.className = "rocky-display-math"
     renderMath(this.value, element, {
+      ...LATEX_LIMITS,
       displayMode: this.display,
       throwOnError: false,
-      trust: false,
-      maxExpand: 1000,
-      maxSize: 20,
     })
     return element
   }

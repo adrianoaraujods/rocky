@@ -1,7 +1,7 @@
 import type { Client } from "@rocky/client"
-import { render as renderMath } from "katex"
 import { decompressFromBase64 } from "lz-string"
 
+import { formulaPicture } from "./formula-picture.ts"
 import { imageMimeType } from "./image-tab.tsx"
 
 // The notes Obsidian's Excalidraw plugin writes: Markdown whose frontmatter
@@ -66,36 +66,6 @@ function base64(bytes: Uint8Array): string {
 }
 
 /**
- * A formula as an image that fills `shape` without stretching. MathML needs no
- * fonts, which an image cannot load.
- */
-function formulaImage(tex: string, shape: SceneElement, doc: Document): string {
-  const box = doc.createElement("div")
-  renderMath(tex, box, {
-    displayMode: true,
-    output: "mathml",
-    throwOnError: false,
-    trust: false,
-    maxExpand: 1000,
-    maxSize: 20,
-  })
-  // Measured as the image draws it: without the page's styles.
-  for (const styled of box.querySelectorAll("[class]"))
-    styled.removeAttribute("class")
-  const look = "all:initial;display:block;width:max-content;font-size:20px"
-  box.style.cssText = `${look};position:absolute;visibility:hidden`
-  doc.body.append(box)
-  const { width, height } = box.getBoundingClientRect()
-  box.remove()
-  box.style.cssText = look
-  const w = Math.ceil(width) || 1
-  const h = Math.ceil(height) || 1
-  const content = new XMLSerializer().serializeToString(box)
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${Number(shape.width) || w}" height="${Number(shape.height) || h}" viewBox="0 0 ${w} ${h}"><foreignObject width="${w}" height="${h}">${content}</foreignObject></svg>`
-  return `data:image/svg+xml;base64,${base64(new TextEncoder().encode(svg))}`
-}
-
-/**
  * The drawing of a note as the text of an `.excalidraw` file, with the vault's
  * images and the formulas it uses in it. What cannot be found is left out.
  */
@@ -114,7 +84,10 @@ export async function drawingFile(
       const shape = used.get(id)
       if (!shape) return
       const tex = /^\$\$([\s\S]*)\$\$$/.exec(source)?.[1]
-      if (tex !== undefined) return formulaImage(tex, shape, doc)
+      if (tex !== undefined) {
+        const options = { showErrors: true, shape }
+        return (await formulaPicture(tex, doc, options)).dataURL
+      }
       const link = /^!?\[\[([^\]|#]+)/.exec(source)?.[1]
       if (link === undefined) return
       const target = await client.resolveLink(path, link).catch(() => null)
