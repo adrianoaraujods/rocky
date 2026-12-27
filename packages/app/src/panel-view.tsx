@@ -13,7 +13,7 @@ import { PdfTab } from "./pdf-tab.tsx"
 import { MarkdownTab } from "./markdown-tab.tsx"
 import type { LinkPlace } from "./drawing-link.ts"
 import type { Drawings } from "./drawing-view.tsx"
-import type { ReadTable } from "./frame-tables.ts"
+import type { Tables } from "./frame-tables.ts"
 import {
   type LayoutAction,
   type Panel,
@@ -134,10 +134,12 @@ export type PanelViewProps = {
   doubleBracket?: boolean
   /** Enabled snippet contents, changing when frame tokens need re-reading. */
   styleKey?: string
+  /** What to put in a Markdown note when a text is pasted there. */
+  pasted?: (text: string, path: string) => string
   /** Shows the Markdown notes that are drawings. */
   drawings?: Drawings
   /** Reads the spreadsheets that Markdown notes embed. */
-  tables?: ReadTable
+  tables?: Tables
   /** What Rocky does to the files of the vault. */
   writes?: VaultWrites
   /** Reports the note's editor view and its path as it opens and closes. */
@@ -200,6 +202,7 @@ export function PanelView({
   linkDropHost,
   doubleBracket,
   styleKey,
+  pasted,
   drawings,
   tables,
   onView,
@@ -352,6 +355,7 @@ export function PanelView({
                 linkPicker={linkPicker}
                 onPickLink={onPickLink}
                 doubleBracket={doubleBracket}
+                pasted={pasted}
                 drawings={drawings}
                 tables={tables}
                 writes={writes}

@@ -4,7 +4,7 @@ import { useMemo } from "react"
 import type { FramePages } from "./built-in-frames.ts"
 import type { Drawings } from "./drawing-view.tsx"
 import { framePictures } from "./frame-pictures.ts"
-import { frameTables, type ReadTable } from "./frame-tables.ts"
+import { frameTables, type Tables } from "./frame-tables.ts"
 import { type PluginManifest, pluginEnabled } from "./plugins.ts"
 import type { Theme } from "./theme.ts"
 
@@ -18,13 +18,13 @@ export function useEmbedPlugins(
   plugins: readonly PluginManifest[],
   settings: Pick<WorkspaceSettings, "enabledPlugins"> | undefined,
   theme: Theme,
-): { drawings?: Drawings; tables?: ReadTable } {
+): { drawings?: Drawings; tables?: Tables } {
   const { excalidraw: drawingPages, spreadsheet: spreadsheetPages } = framePages
   const picture = useMemo(
     () => drawingPages && framePictures(drawingPages),
     [drawingPages],
   )
-  const readTable = useMemo(
+  const tables = useMemo(
     () => spreadsheetPages && frameTables(spreadsheetPages),
     [spreadsheetPages],
   )
@@ -40,5 +40,5 @@ export function useEmbedPlugins(
         : undefined,
     [drawingPlugin, picture, drawingPages, theme],
   )
-  return { drawings, tables: enabled("spreadsheet") ? readTable : undefined }
+  return { drawings, tables: enabled("spreadsheet") ? tables : undefined }
 }

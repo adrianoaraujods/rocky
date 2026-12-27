@@ -21,6 +21,7 @@ const PAGE = `<!doctype html>
 `
 
 export type {
+  SheetName,
   SheetTable,
   TableAnswer,
   TableCell,

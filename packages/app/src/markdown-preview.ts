@@ -91,6 +91,8 @@ export type MarkdownPreviewHost = {
   lastDrawn?: Map<string, FramePicture | ShownSheet>
   /** Opens the menu of a table's row or column. */
   openTableMenu?(request: TableMenuRequest): void
+  /** Extensions whose keys go before those of a table's cell. */
+  cellWriting?(): Extension
   /** More extensions for the editor of a table's cell. */
   cellExtensions?(): Extension
   /** A cell's editor was made, and does not have the focus yet. */
@@ -652,6 +654,7 @@ function tables(
           obsidianMd(text, { parser: parseCell }),
           textPreview(host, ancestry, false),
         ],
+    cellWriting: host.cellWriting,
     onCellOpen: host.onCellOpen,
     openMenu: host.openTableMenu,
   })

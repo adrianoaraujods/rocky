@@ -596,7 +596,7 @@ const plainText = (v: string): ICellData => ({
 const isOnSheet = ({ target }: Event) => target instanceof HTMLCanvasElement
 
 /** An entry of the menu of a cell, there when `isShown` says so. */
-const item = (id: string, title: string, isShown: () => boolean) => ({
+export const item = (id: string, title: string, isShown: () => boolean) => ({
   order: 0,
   menuItemFactory: () => ({
     id,

@@ -41,6 +41,8 @@ export type FrameHost = {
   pickLink(): Promise<PickedLink | null>
   /** What each of `links` leads to, written as for `link.open`. */
   linkStates(links: string[]): Promise<LinkState[]>
+  /** What a Markdown note says to embed `place` of the page's file. */
+  embedText(place: string): Promise<string>
 }
 
 export type FrameErrorCode =
@@ -93,6 +95,8 @@ const METHOD_PERMISSIONS = {
   "links.pick": "link-picker",
   // A page that may read the vault's files can already tell which are there.
   "links.states": "vault:read",
+  // The shortest name of its file tells whether another has the same.
+  "links.embed": "vault:read",
 } as const
 
 type Method = keyof typeof METHOD_PERMISSIONS
@@ -194,6 +198,8 @@ export async function handleFrameCall(
       }
       return host.linkStates(links)
     }
+    case "links.embed":
+      return host.embedText(field(params, "place", method))
   }
 }
 

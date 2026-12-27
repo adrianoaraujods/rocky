@@ -40,6 +40,8 @@ interface RockyApi {
     pick(ready?: Promise<unknown>): Promise<RockyPickedLink | null>
     /** What each link leads to; null for one that is not into the vault. */
     states(links: string[]): Promise<(RockyLinkState | null)[]>
+    /** What a Markdown note says to embed `place` (after `#`) of the page's file. */
+    embed(place: string): Promise<string>
   }
   on(
     event: "init",

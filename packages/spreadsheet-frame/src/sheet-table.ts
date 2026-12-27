@@ -140,7 +140,7 @@ function cellMaker(workbook: Workbook, kind: FileKind) {
 }
 
 /** The cells of a sheet, those that an array formula fills included. */
-function filledCells({ cells }: Sheet): Sheet["cells"] {
+export function filledCells({ cells }: Sheet): Sheet["cells"] {
   const filled: Sheet["cells"] = { ...cells }
   for (const [row, ofRow] of Object.entries(cells))
     for (const [column, { array }] of Object.entries(ofRow))
@@ -204,6 +204,28 @@ function usedCells(
       add(part)
   }
   return used
+}
+
+/**
+ * The cells of `within` to show: whole rows and columns go as far as there is
+ * something in them. Nothing when there is nothing in any.
+ */
+export function filledPart(
+  sheet: Sheet,
+  cells: Sheet["cells"],
+  within: Cells,
+): Cells | undefined {
+  const used = usedCells(sheet, cells, within)
+  if (!used) return undefined
+  const allRows = within.startRow === 0 && within.endRow === MAX_ROWS - 1
+  const allColumns =
+    within.startColumn === 0 && within.endColumn === MAX_COLUMNS - 1
+  return {
+    startRow: allRows ? used.startRow : within.startRow,
+    endRow: allRows ? used.endRow : within.endRow,
+    startColumn: allColumns ? used.startColumn : within.startColumn,
+    endColumn: allColumns ? used.endColumn : within.endColumn,
+  }
 }
 
 /** The lines from `start` to `end` that show, `most` at most, and how many do. */
@@ -284,18 +306,8 @@ export function tableOf(
 
   const cells = filledCells(sheet)
   const within = range.cells ?? EVERYTHING
-  const used = usedCells(sheet, cells, within)
-  if (!used) return nothing("empty", range.cells)
-  // Whole rows and columns go as far as there is something in them.
-  const allRows = within.startRow === 0 && within.endRow === MAX_ROWS - 1
-  const allColumns =
-    within.startColumn === 0 && within.endColumn === MAX_COLUMNS - 1
-  const area: Cells = {
-    startRow: allRows ? used.startRow : within.startRow,
-    endRow: allRows ? used.endRow : within.endRow,
-    startColumn: allColumns ? used.startColumn : within.startColumn,
-    endColumn: allColumns ? used.endColumn : within.endColumn,
-  }
+  const area = filledPart(sheet, cells, within)
+  if (!area) return nothing("empty", range.cells)
 
   const hidden = new Set(sheet.hiddenColumns)
   const columns = linesShown(
@@ -360,10 +372,10 @@ export function tableOf(
     table: {
       ...(name === undefined ? {} : { sheet: name }),
       cells: writeCells(area),
-      place: writeSheetRange({
-        ...(name === undefined ? {} : { sheet: name }),
-        cells: area,
-      }),
+      place: writeSheetRange(
+        { ...(name === undefined ? {} : { sheet: name }), cells: area },
+        sheets.map((one) => one.name),
+      ),
       columns: columns.lines.map((column, index) => ({
         width:
           sheet.columnWidths[column] ??

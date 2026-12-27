@@ -52,6 +52,9 @@ export type SheetTable = {
   total?: { rows: number; columns: number }
 }
 
+/** A sheet, and how a link names it after `#`. */
+export type SheetName = { name: string; place: string }
+
 export type TableAnswer =
   | { table: SheetTable }
   /** There is nothing to show: no content, or none that is not hidden. */

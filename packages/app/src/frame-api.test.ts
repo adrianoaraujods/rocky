@@ -33,6 +33,7 @@ function host(permissions: string[], overrides: Partial<FrameHost> = {}) {
     },
     pickLink: async () => null,
     linkStates: async (links) => links.map(() => "missing"),
+    embedText: async (place) => `![[Costs.xlsx#${place}]]`,
     ...overrides,
   }
   return { host: value, written, writtenBytes, copied, opened }
@@ -164,6 +165,23 @@ describe("the frame's message API (ADR-0029)", () => {
         "links.states",
         { links: ["[[A]]"] },
         host(["link-picker"]).host,
+      ),
+    ).rejects.toMatchObject({ code: "permission-denied" })
+  })
+
+  it("tells what embeds a place in the page's file only with vault:read", async () => {
+    const allowed = host(["vault:read"]).host
+    expect(
+      await handleFrameCall("links.embed", { place: "Budget!A1" }, allowed),
+    ).toBe("![[Costs.xlsx#Budget!A1]]")
+    await expect(
+      handleFrameCall("links.embed", {}, allowed),
+    ).rejects.toMatchObject({ code: "invalid-params" })
+    await expect(
+      handleFrameCall(
+        "links.embed",
+        { place: "Budget!A1" },
+        host(["link-picker", "clipboard"]).host,
       ),
     ).rejects.toMatchObject({ code: "permission-denied" })
   })
