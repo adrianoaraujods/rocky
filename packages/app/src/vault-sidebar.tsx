@@ -45,6 +45,9 @@ import { VaultPicker } from "./vault-picker.tsx"
 import type { AppWindow } from "./window-frame.tsx"
 import { WorkspaceSettingsPanel } from "./workspace-settings.tsx"
 
+/** How many links the dialog lists: a sheet may have one in every row. */
+const REWRITES_SHOWN = 500
+
 /** A note opened from the vault, with its text as it was read. */
 export type OpenedNote = { path: string; name: string; text: string }
 
@@ -359,11 +362,16 @@ export function VaultSidebar(props: VaultSidebarProps) {
                   being renamed or moved:
                 </p>
                 <ul className="max-h-40 list-disc overflow-y-auto pl-5">
-                  {pending.rewrites.map((rewrite, index) => (
-                    <li key={index}>
-                      {`${noteName(rewrite.note)}: ${rewrite.oldTarget} → ${rewrite.newTarget}`}
-                    </li>
-                  ))}
+                  {pending.rewrites
+                    .slice(0, REWRITES_SHOWN)
+                    .map((rewrite, index) => (
+                      <li key={index}>
+                        {`${noteName(rewrite.note)}: ${rewrite.oldTarget} → ${rewrite.newTarget}`}
+                      </li>
+                    ))}
+                  {pending.rewrites.length > REWRITES_SHOWN && (
+                    <li>{`And ${pending.rewrites.length - REWRITES_SHOWN} more`}</li>
+                  )}
                 </ul>
                 <div className="flex justify-end gap-2">
                   <Button

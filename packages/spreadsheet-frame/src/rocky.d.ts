@@ -45,7 +45,13 @@ interface RockyApi {
   }
   on(
     event: "init",
-    handler: (message: { context: RockyContext } & RockyColors) => void,
+    handler: (
+      message: {
+        context: RockyContext
+        /** Where the user was in the page before this one (`view.ts`). */
+        view?: string
+      } & RockyColors,
+    ) => void,
   ): void
   on(event: "theme", handler: (message: RockyColors) => void): void
   /** A link was followed to `place` (after its `#`) in the page's file. */

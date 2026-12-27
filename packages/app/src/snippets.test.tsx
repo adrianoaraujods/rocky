@@ -114,6 +114,8 @@ function fakeClient(): { client: Client; saved: WorkspaceSettings[] } {
     setText: async () => undefined,
     clearText: async () => undefined,
     backlinks: unused,
+    sheetBacklinks: async () => [],
+    unreadSpreadsheets: async () => [],
     usedBy: unused,
     dependents: unused,
     readFile: unused,

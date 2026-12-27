@@ -106,6 +106,8 @@ const LEAVES_FILES: ReadonlySet<Method> = new Set<Method>([
   "setText",
   "clearText",
   "backlinks",
+  "sheetBacklinks",
+  "unreadSpreadsheets",
   "usedBy",
   "dependents",
   "trashed",
@@ -285,6 +287,10 @@ export function serveVault(port: Port, options: ServeOptions): void {
         return open().clearText(...request.args)
       case "backlinks":
         return open().backlinks(...request.args)
+      case "sheetBacklinks":
+        return open().sheetBacklinks(...request.args)
+      case "unreadSpreadsheets":
+        return open().unreadSpreadsheets()
       case "usedBy":
         return open().usedBy(...request.args)
       case "dependents":

@@ -142,6 +142,8 @@ function fakeClient(): Client {
     linkTarget: unused,
     noteHeadings: unused,
     backlinks: unused,
+    sheetBacklinks: async () => [],
+    unreadSpreadsheets: async () => [],
     usedBy: unused,
     dependents: unused,
     async readFile() {

@@ -289,6 +289,18 @@ export interface Client {
   backlinks(path: string): Promise<string[]>
 
   /**
+   * The cells of spreadsheets that link to the note or file at `path`, by
+   * spreadsheet: links of `.xlsx` cells, and `[[Ideas]]` alone in a `.csv` cell.
+   */
+  sheetBacklinks(path: string): Promise<SheetBacklink[]>
+
+  /**
+   * The spreadsheets whose links cannot be read, sorted by path. Renaming or
+   * moving what they link to leaves them as they are.
+   */
+  unreadSpreadsheets(): Promise<UnreadSpreadsheet[]>
+
+  /**
    * The notes that import, include or read `path` directly (ADR-0024, issue
    * #68), sorted by path: every note whose `#import`, `#include` or call such
    * as `image()` or `csv()` resolves to `path`. Empty when none do.
@@ -656,15 +668,32 @@ export type SearchMatch = {
  */
 export type Heading = { text: string; offset: number; label: string | null }
 
+/** A cell of a spreadsheet with a link (`Client.sheetBacklinks`). */
+export type SheetBacklink = {
+  /** The spreadsheet. */
+  path: string
+  /** The name of the cell's sheet; null in a `.csv` file, which has one. */
+  sheet: string | null
+  /** The cell, or the range that shares the link: `B4`, `B4:C5`. */
+  cell: string
+}
+
+/** A spreadsheet whose links cannot be read (`Client.unreadSpreadsheets`). */
+export type UnreadSpreadsheet = {
+  path: string
+  /** Why, to follow its name: `is protected by a password`. */
+  reason: string
+}
+
 /**
  * A link rewrite a rename or move would make (issue #67): the link in the
  * note at `note` — at its path after the operation — whose target text at
  * `from..to` changes from `oldTarget` to `newTarget`. The range is bytes,
  * as the link extractor reports it: the whole string literal inside the
- * quotes.
+ * quotes. In a spreadsheet, it is which of its links this is.
  */
 export type LinkRewrite = {
-  /** The note holding the link, at its path after the operation. */
+  /** The note or spreadsheet holding the link, at its path after the operation. */
   note: string
   /** The byte range of the target inside the note's text: `from..to`. */
   from: number

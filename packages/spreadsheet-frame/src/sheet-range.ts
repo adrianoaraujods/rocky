@@ -117,6 +117,16 @@ export function writeCells(cells: Cells): string {
   return from === to && !allRows && !allColumns ? from : `${from}:${to}`
 }
 
+/**
+ * The sheet range of the cells written `cells` (`B4`), as the index of the vault
+ * names them. In quotes, no name is taken for one of another sheet.
+ */
+export function writeCellPlace(sheet: string | null, cells: string): string {
+  return sheet === null ? cells : `${quoted(sheet)}!${cells}`
+}
+
+const quoted = (sheet: string) => `'${sheet.replaceAll("'", "''")}'`
+
 /** The names of sheets that need no quotes, as they are like nothing else. */
 const PLAIN = /^[\p{L}_][\p{L}\p{N}_.]*$/u
 const LIKE_A_CELL = /^([a-z]{1,3}\d+|r\d*(c\d*)?|c\d*)$/i
@@ -138,5 +148,5 @@ export function writeSheetRange(
     PLAIN.test(sheet) &&
     !LIKE_A_CELL.test(sheet) &&
     !(cells && sheets.some((one) => sameName(one) === sameName(written(sheet))))
-  return written(isPlain ? sheet : `'${sheet.replaceAll("'", "''")}'`)
+  return written(isPlain ? sheet : quoted(sheet))
 }

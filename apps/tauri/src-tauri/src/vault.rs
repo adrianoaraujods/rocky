@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 
 use rocky_core::{
     FolderStorage, Heading, NodeKind, NoteSummary, ParentResolution, PluginFolder, ResolvedLink,
-    SearchResult, Settings, Snippet, SweepStep, TrashEntry, TreeNode, Vault, VaultPath,
-    sweep_pause,
+    SearchResult, Settings, SheetBacklink, Snippet, SweepStep, TrashEntry, TreeNode,
+    UnreadSpreadsheet, Vault, VaultPath, sweep_pause,
 };
 use serde::{Deserialize, Serialize};
 use tauri::Emitter as _;
@@ -496,6 +496,24 @@ pub async fn list_notes(open: tauri::State<'_, OpenVault>) -> Result<Vec<NoteSum
 pub async fn backlinks(open: tauri::State<'_, OpenVault>, path: String) -> Result<Vec<VaultPath>> {
     let vault = open.0.lock().await;
     Ok(opened(&vault)?.backlinks(&VaultPath::new(&path)?).await?)
+}
+
+/// The cells of spreadsheets that link to the note or file at `path`.
+#[tauri::command]
+pub async fn sheet_backlinks(
+    open: tauri::State<'_, OpenVault>,
+    path: String,
+) -> Result<Vec<SheetBacklink>> {
+    let vault = open.0.lock().await;
+    Ok(opened(&vault)?.sheet_backlinks(&VaultPath::new(&path)?))
+}
+
+/// The spreadsheets whose links could not be read, and why.
+#[tauri::command]
+pub async fn unread_spreadsheets(
+    open: tauri::State<'_, OpenVault>,
+) -> Result<Vec<UnreadSpreadsheet>> {
+    Ok(opened(&*open.0.lock().await)?.unread_spreadsheets())
 }
 
 /// The notes that import, include or embed `path` directly (ADR-0024,

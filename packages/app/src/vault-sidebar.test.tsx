@@ -115,6 +115,8 @@ function fakeClient(): Client {
     setText: async () => undefined,
     clearText: async () => undefined,
     backlinks: unused,
+    sheetBacklinks: async () => [],
+    unreadSpreadsheets: async () => [],
     usedBy: unused,
     dependents: unused,
     readFile: unused,
@@ -270,6 +272,8 @@ function moveFakeClient(
     setText: async () => undefined,
     clearText: async () => undefined,
     backlinks: unused,
+    sheetBacklinks: async () => [],
+    unreadSpreadsheets: async () => [],
     usedBy: unused,
     dependents: unused,
     readFile: unused,
@@ -429,6 +433,8 @@ function linkFakeClient(
     setText: async () => undefined,
     clearText: async () => undefined,
     backlinks: unused,
+    sheetBacklinks: async () => [],
+    unreadSpreadsheets: async () => [],
     usedBy: unused,
     dependents: unused,
     readFile: unused,
@@ -907,6 +913,31 @@ describe("Renaming previews the link rewrites (issue #67)", () => {
     )
     expect(calls.renamed).toEqual([])
     expect(calls.applied).toEqual([])
+  })
+
+  it("tells which spreadsheets it could not look into, with the rename done", async () => {
+    for (const links of [rewrites, []]) {
+      const calls = { renamed: [] as string[], applied: [] as LinkRewrite[][] }
+      const user = userEvent.setup()
+      const client = linkFakeClient(calls, links)
+      client.unreadSpreadsheets = async () => [
+        { path: "Work/Pay.xlsx", reason: "is protected by a password" },
+      ]
+      render(<App client={client} pickVault={picks()} />)
+      await openVault(user)
+      await renameIdeas(user)
+      if (links.length > 0)
+        await user.click(
+          await screen.findByRole("button", { name: "Update links" }),
+        )
+
+      expect(
+        await screen.findByText(/Work\/Pay\.xlsx is protected by a password/),
+      ).toBeTruthy()
+      expect(calls.renamed).toEqual(["Ideas.typ"])
+      expect(calls.applied).toEqual(links.length > 0 ? [links] : [])
+      cleanup()
+    }
   })
 
   it("renames straight away when no links break", async () => {

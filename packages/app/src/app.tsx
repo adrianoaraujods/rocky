@@ -1385,7 +1385,7 @@ export function App({
   const {
     anyUnsaved,
     enterFields,
-    flushDrawings,
+    flushPages,
     flushFor,
     keep,
     layoutDispatch,
@@ -2087,7 +2087,7 @@ export function App({
             }
             onBeforeRename={flushFor}
             onBeforeMove={flushFor}
-            onBeforeRewrite={flushDrawings}
+            onBeforeRewrite={flushPages}
             whileMoving={whileMoving}
             onMoved={(from, to) => moving.current?.renames.push({ from, to })}
             onRewritten={(paths, of = "links") => {
@@ -2166,6 +2166,15 @@ export function App({
             active={active}
             revision={contentRevision}
             onOpen={(path, newTab) => void openPath(path, newTab)}
+            onOpenPlace={(path, place, newTab) =>
+              void (
+                typeOf(path)
+                  ? sheetPlaces.openAt(path, place, () =>
+                      openPath(path, newTab),
+                    )
+                  : openPath(path, newTab)
+              ).catch((cause: unknown) => setNotice(String(cause)))
+            }
           />
         )
       case "toc":

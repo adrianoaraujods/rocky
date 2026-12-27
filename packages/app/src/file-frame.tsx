@@ -61,7 +61,7 @@ export function FileFrame({
   ...frame
 }: Omit<
   PluginFrameProps,
-  "context" | "place" | "registerSaves" | "onOpenProperties"
+  "context" | "place" | "view" | "registerSaves" | "onOpenProperties"
 > & {
   tabId: string
   path: string
@@ -77,6 +77,7 @@ export function FileFrame({
   const [file] = useState(() => frameFile(path, propertiesHost !== undefined))
   const [page, setPage] = useState<FramePage>({ count: 0, path })
   const saves = useRef<FrameSaves>(undefined)
+  const view = useRef<string>(undefined)
 
   const files = useMemo(
     () => file.forPage(page, client, onVaultWrite),
@@ -156,6 +157,7 @@ export function FileFrame({
           client={files}
           context={{ kind: "file", path: page.path }}
           place={going}
+          view={view}
           onEdit={onEdit}
           registerSaves={(next) => {
             saves.current = next

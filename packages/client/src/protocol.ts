@@ -12,6 +12,8 @@ import type {
   LinkRewrite,
   NoteProperties,
   NoteSummary,
+  SheetBacklink,
+  UnreadSpreadsheet,
   PluginFolder,
   Property,
   SearchResult,
@@ -94,6 +96,8 @@ export type Calls = {
   }
   clearText: { args: [documentType: string]; result: undefined }
   backlinks: { args: [path: string]; result: string[] }
+  sheetBacklinks: { args: [path: string]; result: SheetBacklink[] }
+  unreadSpreadsheets: { args: []; result: UnreadSpreadsheet[] }
   usedBy: { args: [path: string]; result: string[] }
   dependents: { args: [path: string]; result: string[] }
   readFile: { args: [path: string]; result: Uint8Array | null }
