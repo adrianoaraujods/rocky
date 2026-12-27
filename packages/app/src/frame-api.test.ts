@@ -147,6 +147,21 @@ describe("the frame's message API (ADR-0029)", () => {
     expect(pickLink).not.toHaveBeenCalled()
   })
 
+  it("takes a web address only for a page that asks for them", async () => {
+    const pickLink = vi.fn<FrameHost["pickLink"]>(async () => ({
+      address: "https://example.com",
+    }))
+    const { host: value } = host(["link-picker"], { pickLink })
+    expect(
+      await handleFrameCall("links.pick", { addresses: true }, value),
+    ).toEqual({ address: "https://example.com" })
+    await handleFrameCall("links.pick", undefined, value)
+    expect(pickLink.mock.calls).toEqual([
+      [{ addresses: true }],
+      [{ addresses: false }],
+    ])
+  })
+
   it("answers null when the picker is cancelled", async () => {
     const { host: value } = host(["link-picker"])
     expect(await handleFrameCall("links.pick", undefined, value)).toBeNull()

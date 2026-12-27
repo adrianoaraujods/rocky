@@ -10,7 +10,9 @@ import {
   handleFrameCall,
   type LinkState,
   parseFrameRequest,
+  type PickedAddress,
   type PickedLink,
+  type PickLinkOptions,
 } from "./frame-api.ts"
 import { createFrameKeys } from "./frame-keys.ts"
 import { joinedWrites } from "./joined-writes.ts"
@@ -95,13 +97,13 @@ const BRIDGE = `(() => {
   addEventListener("blur", (event) => {
     if (event.target === window) asked()
   }, true)
-  const pick = async (ready) => {
+  const pick = async (ready, options) => {
     const mine = (asking = {})
     send({ rocky: ${FRAME_PROTOCOL}, event: "asking" })
     // Without the focus, the page hears no keys.
     if (!document.hasFocus()) asked()
     try {
-      return (await ready) === false ? null : await call("links.pick")
+      return (await ready) === false ? null : await call("links.pick", { addresses: options?.addresses === true })
     } finally {
       if (asking === mine) asked()
     }
@@ -506,7 +508,8 @@ export type PluginFrameProps = {
   onPickLink?: (
     signal: AbortSignal,
     ready: PickerRequest["ready"],
-  ) => Promise<PickedLink | null>
+    options: PickLinkOptions,
+  ) => Promise<PickedLink | PickedAddress | null>
   /** Tells what the links of the page lead to. */
   onLinkStates?: (links: string[]) => Promise<LinkState[]>
   /** Tells what a Markdown note says to embed a place in the page's file. */
@@ -802,12 +805,14 @@ export function PluginFrame({
         if (open) await open(url)
         else window.open(url, "_blank", "noopener,noreferrer")
       },
-      async pickLink() {
+      async pickLink(options) {
         const pick = live.current.onPickLink
         if (!pick) throw new Error("There is no vault here to link to")
         const { signal } = page
         const mine = keys
-        const picked = await pick(signal, mine.ready).finally(mine.over)
+        const picked = await pick(signal, mine.ready, options).finally(
+          mine.over,
+        )
         // The user goes on where they were.
         if (!signal.aborted) frame.current?.focus()
         return picked

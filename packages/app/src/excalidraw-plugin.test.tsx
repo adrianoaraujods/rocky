@@ -172,9 +172,13 @@ function renderApp(client: Client) {
 describe("the Excalidraw plugin's manifest", () => {
   const manifest = BUILT_IN_PLUGINS.find((plugin) => plugin.id === "excalidraw")
 
-  it("is a sandboxed-ui plugin that asks only to read and write the vault", () => {
+  it("is a sandboxed-ui plugin that asks only for the vault and the link picker", () => {
     expect(manifest?.tier).toBe("sandboxed-ui")
-    expect(manifest?.permissions).toEqual(["vault:read", "vault:write"])
+    expect(manifest?.permissions).toEqual([
+      "vault:read",
+      "vault:write",
+      "link-picker",
+    ])
     expect(manifest?.contributes.documentTypes).toEqual([
       expect.objectContaining({
         extensions: [".excalidraw"],

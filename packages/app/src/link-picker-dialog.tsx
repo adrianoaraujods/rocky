@@ -63,6 +63,8 @@ export type LinkPickerDialogProps = {
   /** The user picked a file — and, when they picked a heading in it, that
    * heading (issue #63). The host builds and inserts the link. */
   onPick: (path: string, heading?: Heading) => void
+  /** Takes a web address, which can then be typed in the filter. */
+  onPickAddress?: (address: string) => void
   /** The filter has the keyboard; it may be said more than once. */
   onReady?: () => void
 }
@@ -83,6 +85,7 @@ export function LinkPickerDialog({
   files,
   loadHeadings,
   onPick,
+  onPickAddress,
   onReady,
 }: LinkPickerDialogProps) {
   const [step, setStep] = useState<{ file: LinkFile; headings: Heading[] }>()
@@ -174,7 +177,16 @@ export function LinkPickerDialog({
           loadingMessage="Loading files…"
           emptyMessage="No files match"
           emptyHint="Files are found by name or path."
-          onPick={(entry) => pickFile(entry.id)}
+          {...(onPickAddress && {
+            placeholder: "Filter files, or type a web address…",
+            entryFor: addressEntry,
+          })}
+          onPick={(entry) => {
+            if (entry.id.startsWith(ADDRESS)) {
+              if (picking.current === undefined)
+                onPickAddress?.(entry.id.slice(ADDRESS.length))
+            } else pickFile(entry.id)
+          }}
         />
       )}
     </CommandDialogFrame>
@@ -185,6 +197,18 @@ const wholeNote: CommandDialogEntry = {
   id: WHOLE_NOTE,
   label: "Whole note",
   always: true,
+}
+
+/** Starts the id of an address's entry. No path in the vault does. */
+const ADDRESS = "/address/"
+
+/** The entry for a web address, when that is what was typed. */
+function addressEntry(typed: string): CommandDialogEntry | undefined {
+  const text = typed.trim()
+  if (/\s/.test(text)) return undefined
+  const address = /^www\../i.test(text) ? `https://${text}` : text
+  if (!/^(https?:\/\/|mailto:|tel:)./i.test(address)) return undefined
+  return { id: ADDRESS + address, label: address, detail: "Web address" }
 }
 
 function fileEntry(file: LinkFile): CommandDialogEntry {
