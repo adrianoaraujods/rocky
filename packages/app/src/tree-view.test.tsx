@@ -353,14 +353,15 @@ describe("The file tree's structure", () => {
   })
 
   it("roots the tree at a folder from its menu", async () => {
-    const roots: string[] = []
-    const { user } = await show(memoryVault(files), {
-      onRootChange: (root) => void roots.push(root),
+    const { user, update } = await show(memoryVault(files), {
+      onRootChange: (root) => update({ root }),
     })
 
     await chooseFrom(user, "Work", "Root file tree here")
 
-    expect(roots).toEqual(["Work"])
+    expect(names()).toEqual(["Clients", "Acme", "Ideas"])
+    // The row it was opened for is gone: the keyboard goes on in the tree.
+    await waitFor(() => expect(focused()).toBe("Clients"))
   })
 
   it("gives the full path of a name that may be cut", async () => {

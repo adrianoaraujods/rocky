@@ -179,6 +179,10 @@ export function TreeView(props: TreeViewProps) {
     props.onOpenNote(row.node, newTab)
   }
 
+  // Whether the pointer went down on a folder note's name. The row's buttons
+  // can take that place before it goes up, and the click is then the row's.
+  const pressedName = useRef(false)
+
   // The menu of a row, or of the space below the rows.
   const [menu, setMenu] = useState<{
     rowId?: string
@@ -364,15 +368,24 @@ export function TreeView(props: TreeViewProps) {
         aria-label="Files"
         className="flex flex-col"
         onKeyDown={onKeyDown}
+        onPointerDown={(event) => {
+          pressedName.current =
+            (event.target as Element).closest("[data-folder-note]") !== null
+        }}
+        onPointerCancel={() => {
+          pressedName.current = false
+        }}
         {...opensOnClick((newTab, event) => {
           const from = event.target as Element
+          const onName =
+            pressedName.current || from.closest("[data-folder-note]") !== null
+          pressedName.current = false
           const row = rowAt(from)
           if (!row || from.closest("[data-row-control]")) return
           focusRow(row.id)
           const { node } = row
           if (node.kind !== "folder") activate(row, newTab)
-          else if (from.closest("[data-folder-note]"))
-            props.onOpenNote(node, newTab)
+          else if (onName) props.onOpenNote(node, newTab)
           else props.onToggle(row.id, !row.expanded)
         })}
         onFocus={(event) => {
@@ -432,7 +445,11 @@ export function TreeView(props: TreeViewProps) {
         label={menuRow ? displayName(menuRow.node) : "Files"}
         anchor={menu?.anchor}
         finalFocus={() =>
-          (menuReturn.current && byId.get(menuReturn.current)) || false
+          // The row is gone when the tree was rooted at it.
+          (menuReturn.current &&
+            (byId.get(menuReturn.current) ??
+              (current && byId.get(current.id)))) ||
+          false
         }
       >
         <RowMenu
@@ -646,8 +663,9 @@ type RowActions = TreeViewProps & {
 function buttonsWidth(count: number, { node, level }: TreeRow): string {
   const all = `${count * 1.5}rem`
   if (!node.folderNote) return all
-  // The lines of the levels above, the chevron, the icon and 3rem.
-  const taken = `${(level - 1) * 0.75 + 1.5 + 1.375 + 3 + 0.25}rem`
+  // The lines of the levels above, the chevron, the icon, a warning and 3rem.
+  const warning = node.nameProblem ? 1.375 : 0
+  const taken = `${(level - 1) * 0.75 + 1.5 + 1.375 + warning + 3 + 0.25}rem`
   return `min(${all}, max(1.5rem, round(down, 100% - ${taken}, 1.5rem)))`
 }
 
@@ -849,6 +867,8 @@ const Row = memo(
           data-row-control
           // Tab scrolled to a button that had no room.
           onBlur={(event) => {
+            // Another window took the focus, which comes back to the button.
+            if (document.activeElement === event.target) return
             event.currentTarget.scrollTop = 0
           }}
           className="group-hover/row:opacity-100 group-focus-visible/row:opacity-100 group-has-focus-visible/row:opacity-100 pointer-coarse:pointer-events-none pointer-coarse:group-data-current/row:pointer-events-auto pointer-coarse:group-data-current/row:opacity-100 absolute inset-y-0 right-0.5 flex w-(--actions) flex-wrap content-start overflow-hidden opacity-0 *:my-0.5 *:focus-visible:ring-inset group-data-dragging/tree:invisible pointer-coarse:w-(--touch-actions)"

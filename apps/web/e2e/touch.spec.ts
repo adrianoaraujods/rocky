@@ -175,6 +175,35 @@ test("a folder note's name can be tapped in a narrow sidebar, with the row's but
   await expect(row).toHaveAttribute("aria-expanded", "true")
 })
 
+test("a tap on the end of a folder note's name opens it, though the row's buttons come under the finger", async ({
+  page,
+}) => {
+  await page.goto("/")
+  const long = "Quarterly planning and everything around it"
+  await seedBrowserVault(page, {
+    [`${long}/${long}.typ`]: "= Planning\n",
+    [`${long}/Rocky.typ`]: "= Rocky\n",
+    "Another.typ": "= Another\n",
+  })
+  await openBrowserVault(page)
+  const tree = sidebar(page)
+  // The buttons show on the current row only.
+  await tree.getByRole("treeitem", { name: "Another", exact: true }).tap()
+  const name = await tree
+    .getByRole("button", { name: long, exact: true })
+    .boundingBox()
+  if (!name) throw new Error("The name has no box")
+
+  await page.touchscreen.tap(name.x + name.width - 8, name.y + name.height / 2)
+
+  await expect(
+    page.getByRole("article", { name: long, exact: true }),
+  ).toBeVisible()
+  await expect(
+    tree.getByRole("treeitem", { name: long, exact: true }),
+  ).toHaveAttribute("aria-expanded", "false")
+})
+
 test("a row's button opens its menu, which makes things inside it", async ({
   page,
 }) => {
