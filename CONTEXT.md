@@ -23,7 +23,7 @@ The one physical location of a note's file inside the vault. Every note has exac
 _Avoid_: Canonical position, original location, first clone
 
 **Drawing**:
-An Excalidraw drawing, kept as an `.excalidraw` file. It is a note: it has a note name, properties and links. A picture dropped in it from the vault is a copy that knows the image it came from: it shows that as it is now, and counts as a link to it. A Markdown note that Obsidian's Excalidraw plugin wrote is an Obsidian drawing, which Rocky shows and can convert to a drawing, but never writes ([ADR-0038](docs/adr/0038-drawings-are-notes-in-excalidraw-files.md)).
+An Excalidraw drawing, kept as an `.excalidraw` file. It is a note: it has a note name, properties and links. A picture dropped in it from the vault is a copy that knows the image it came from: it shows that as it is now, and counts as a link to it. A Markdown note that Obsidian's Excalidraw plugin wrote is an Obsidian drawing, which Rocky shows and can convert to a drawing, but never writes. While both are there, a link that fits both leads to the drawing ([ADR-0038](docs/adr/0038-drawings-are-notes-in-excalidraw-files.md)).
 _Avoid_: Sketch, canvas, whiteboard
 
 **Clone**:

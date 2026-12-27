@@ -9,7 +9,7 @@ import type {
 } from "@rocky/client"
 import type { LinkPickerController } from "@rocky/editor"
 import { obsidianMd, reparse } from "codemirror-obsidian-md/editor"
-import { TableIcon } from "lucide-react"
+import { FilePenIcon, TableIcon } from "lucide-react"
 import {
   type RefObject,
   useCallback,
@@ -104,6 +104,8 @@ export type MarkdownTabProps = {
   drawings?: Drawings
   /** Reads the spreadsheets that the note embeds, while their plugin is on. */
   tables?: Tables
+  /** Converts the Obsidian drawing at `path` to one Rocky can edit. */
+  onConvertDrawing?: (path: string) => void
   /** What Rocky does to the files of the vault, some of which the note shows. */
   writes?: Pick<VaultWrites, "subscribe">
   /**
@@ -132,6 +134,7 @@ export function MarkdownTab({
   pasted,
   drawings,
   tables,
+  onConvertDrawing,
   writes,
   onView,
 }: MarkdownTabProps) {
@@ -433,6 +436,13 @@ export function MarkdownTab({
                 icon={TableIcon}
                 disabled={!editing}
                 onClick={() => view.current && insertTable(view.current)}
+              />
+            )}
+            {covered !== undefined && onConvertDrawing && (
+              <ToolbarButton
+                label="Convert to .excalidraw"
+                icon={FilePenIcon}
+                onClick={() => onConvertDrawing(file.path)}
               />
             )}
             <ViewModeSwitch mode={mode} modes={MODES} onChange={changeMode} />

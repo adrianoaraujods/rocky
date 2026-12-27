@@ -25,6 +25,7 @@ export {
   type LinkTargetStyle,
   type MarkdownLinks,
   type ClientErrorCode,
+  type DrawingConversion,
   type NameCollisions,
   type NoteProperties,
   type NoteSummary,

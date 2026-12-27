@@ -129,6 +129,7 @@ impl<S> Vault<S> {
         candidates.extend(folders.into_iter().map(|folder| self.place(folder)));
         candidates.sort();
         candidates.dedup();
+        self.one_drawing(&mut candidates);
         candidates
     }
 
@@ -189,6 +190,7 @@ impl<S> Vault<S> {
                 }
             }
         }
+        self.one_drawing(&mut candidates);
         (candidates.len() == 1).then(|| candidates.remove(0))
     }
 
@@ -261,7 +263,7 @@ impl<S> Vault<S> {
         match self.exact(path) {
             Resolution::Missing => {
                 let path = path.as_str().to_lowercase();
-                resolution(self.files_named(&path, |entry| entry.to_lowercase() == path))
+                self.resolution(self.files_named(&path, |entry| entry.to_lowercase() == path))
             }
             found => found,
         }
@@ -284,7 +286,7 @@ impl<S> Vault<S> {
             .filter(|note| self.index.kind(note) == Some(NodeKind::Note))
             .collect();
         candidates.dedup();
-        resolution(candidates)
+        self.resolution(candidates)
     }
 
     /// The notes and files whose path ends with `path` (with or without its
@@ -294,12 +296,12 @@ impl<S> Vault<S> {
     pub(super) fn by_name_or_path(&self, path: &str) -> Resolution {
         let named = self.files_named(path, |entry| ends_with(entry, path));
         if !named.is_empty() {
-            return resolution(named);
+            return self.resolution(named);
         }
         let folded = path.to_lowercase();
         let named = self.files_named(path, |entry| ends_with(&entry.to_lowercase(), &folded));
         if !named.is_empty() || path.contains('/') {
-            return resolution(named);
+            return self.resolution(named);
         }
         let aliased = self.index.with_alias(path, &self.types);
         let exact: Vec<VaultPath> = aliased
@@ -310,7 +312,7 @@ impl<S> Vault<S> {
             })
             .cloned()
             .collect();
-        resolution(if exact.is_empty() {
+        self.resolution(if exact.is_empty() {
             aliased.to_vec()
         } else {
             exact
@@ -333,6 +335,45 @@ impl<S> Vault<S> {
             })
             .cloned()
             .collect()
+    }
+
+    /// What a link that matches `candidates` resolves to.
+    fn resolution(&self, mut candidates: Vec<VaultPath>) -> Resolution {
+        candidates.sort();
+        candidates.dedup();
+        self.one_drawing(&mut candidates);
+        match candidates.len() {
+            0 => Resolution::Missing,
+            1 => Resolution::Resolved(candidates.remove(0)),
+            _ => Resolution::Ambiguous(candidates),
+        }
+    }
+
+    /// An Obsidian drawing and the `.excalidraw` file beside it that it
+    /// converts to are one drawing (ADR-0038): of the two, the `.excalidraw`
+    /// file stays in `candidates`, once there is a drawing in it. So links work
+    /// all through a conversion, however it ends, and after the original is
+    /// restored from the trash.
+    fn one_drawing(&self, candidates: &mut Vec<VaultPath>) {
+        if candidates.len() < 2 {
+            return;
+        }
+        let kind = |path: &VaultPath| self.index.notes().get(path)?.drawing;
+        let mut same = Vec::new();
+        for path in candidates.iter() {
+            if kind(path) != Some(DrawingKind::Obsidian) {
+                continue;
+            }
+            let Some(drawing) = converted_path(path).filter(|to| candidates.contains(to)) else {
+                continue;
+            };
+            same.push(if kind(&drawing) == Some(DrawingKind::Excalidraw) {
+                path.clone()
+            } else {
+                drawing
+            });
+        }
+        candidates.retain(|path| !same.contains(path));
     }
 
     /// The target a new link to `path`, written in the note at `from`, should
@@ -481,17 +522,6 @@ impl<S> Vault<S> {
                     )
             })
             .map(|candidate| (*candidate).to_owned())
-    }
-}
-
-/// What a link that matches `candidates` resolves to.
-pub(super) fn resolution(mut candidates: Vec<VaultPath>) -> Resolution {
-    candidates.sort();
-    candidates.dedup();
-    match candidates.len() {
-        0 => Resolution::Missing,
-        1 => Resolution::Resolved(candidates.remove(0)),
-        _ => Resolution::Ambiguous(candidates),
     }
 }
 

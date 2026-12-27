@@ -10,7 +10,7 @@ use crate::dependencies::{module_name_to_keep, path_like, resolve_dependency};
 use crate::drawing::{Drawing, escape};
 use crate::headings::{Heading, match_heading};
 use crate::ignore::IgnoreRules;
-use crate::index::{Content, Index, NoteIndex};
+use crate::index::{Content, DrawingKind, Index, NoteIndex};
 use crate::links::{
     Link, LinkSyntax, ParentResolution, Resolution, ResolvedLink, Target, extract_links,
     has_url_scheme, join_relative, relative_target,
@@ -29,12 +29,15 @@ use crate::{
     VaultPath,
 };
 
+mod convert;
 mod moves;
 mod resolve;
 mod search_index;
 mod sheets;
 mod sweep;
 
+use convert::converted_path;
+pub use convert::{DrawingConversion, PartLink};
 use moves::{Importers, map_through_moves};
 use resolve::ends_with;
 pub use sheets::{SheetBacklink, UnreadSpreadsheet};

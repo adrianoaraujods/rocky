@@ -150,6 +150,8 @@ pub fn router(state: State) -> Router {
         .route("/vault/trashed", post(trashed))
         .route("/vault/restore", post(restore))
         .route("/vault/createChildNote", post(create_child_note))
+        .route("/vault/drawingConversion", post(drawing_conversion))
+        .route("/vault/convertDrawing", post(convert_drawing))
         .route("/vault/readSettings", post(read_settings))
         .route("/vault/hasSettings", post(has_settings))
         .route("/vault/writeSettings", post(write_settings))
@@ -586,6 +588,24 @@ impl From<rocky_core::ChildNote> for ChildNoteDto {
     }
 }
 
+/// A [`rocky_core::DrawingConversion`] over the wire.
+#[derive(Serialize)]
+struct DrawingConversionDto {
+    path: String,
+    rewrites: Vec<RewriteDto>,
+    parts: Vec<rocky_core::PartLink>,
+}
+
+impl From<rocky_core::DrawingConversion> for DrawingConversionDto {
+    fn from(conversion: rocky_core::DrawingConversion) -> Self {
+        Self {
+            path: conversion.path.to_string(),
+            rewrites: conversion.rewrites.iter().map(RewriteDto::from).collect(),
+            parts: conversion.parts,
+        }
+    }
+}
+
 /// The link rewrites renaming the note at `path` to `name` would make
 /// (issue #67): planned, not applied — see `apply_link_rewrites`.
 #[derive(Deserialize)]
@@ -735,6 +755,42 @@ async fn create_child_note(
         .create_child_note(&VaultPath::new(&args.parent)?, &args.name)
         .await?;
     Ok(Json(child.into()))
+}
+
+#[derive(Deserialize)]
+struct PlanConversion {
+    path: String,
+    drawing: String,
+}
+
+/// What converting an Obsidian drawing would do (ADR-0038).
+async fn drawing_conversion(
+    Extract(state): Extract<State>,
+    Json(args): Json<PlanConversion>,
+) -> Result<DrawingConversionDto> {
+    let vault = state.vault.lock().await;
+    let conversion = vault
+        .drawing_conversion(&VaultPath::new(&args.path)?, &args.drawing)
+        .await?;
+    Ok(Json(conversion.into()))
+}
+
+#[derive(Deserialize)]
+struct ConvertDrawing {
+    path: String,
+    hash: String,
+    drawing: String,
+}
+
+async fn convert_drawing(
+    Extract(state): Extract<State>,
+    Json(args): Json<ConvertDrawing>,
+) -> Result<String> {
+    let mut vault = state.vault.lock().await;
+    let made = vault
+        .convert_drawing(&VaultPath::new(&args.path)?, &args.hash, &args.drawing)
+        .await?;
+    Ok(Json(made.as_str().to_owned()))
 }
 
 async fn read_settings(Extract(state): Extract<State>) -> Result<Settings> {

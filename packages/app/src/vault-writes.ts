@@ -124,6 +124,19 @@ export function vaultWrites(): VaultWrites {
           await client.removeClone(path, parent)
           tell({ changed: [path] })
         },
+        async convertDrawing(path, hash, drawing) {
+          try {
+            const plan = await client.drawingConversion(path, drawing)
+            const made = await client.convertDrawing(path, hash, drawing)
+            const changed = plan.rewrites.map(({ note }) => note)
+            tell({ removed: [path], added: [made], changed })
+            return made
+          } catch (cause) {
+            // It undid what it had done, as far as it could.
+            tell({ added: [""] })
+            throw cause
+          }
+        },
         async trash(path) {
           await client.trash(path)
           tell({ removed: [path] })

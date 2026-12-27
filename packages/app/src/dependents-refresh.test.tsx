@@ -169,6 +169,8 @@ function fakeClient(saved: string | null = null): {
     renameRewrites: unused,
     moveRewrites: unused,
     applyLinkRewrites: unused,
+    drawingConversion: unused,
+    convertDrawing: unused,
     dispose() {},
   }
   return {

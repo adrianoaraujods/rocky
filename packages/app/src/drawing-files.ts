@@ -30,7 +30,7 @@ export type VaultItem = { picture: VaultPicture } | { link: PickedLink }
  * The most that the images of one drop, or one image, may take: the drawing has
  * copies of them, and each save writes all of it.
  */
-const LARGEST = 20 * 1024 * 1024
+export const LARGEST = 20 * 1024 * 1024
 const TOO_LARGE = "a drawing takes 20 MB of images at a time"
 
 /** The most files one drop puts in a drawing. */

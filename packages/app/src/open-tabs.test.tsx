@@ -230,6 +230,8 @@ function memoryVault(files: Record<string, string>) {
     moveTo: unused,
     renameRewrites: async (path, name) => plan(path, renamedTo(path, name)),
     moveRewrites: unused,
+    drawingConversion: unused,
+    convertDrawing: unused,
     async applyLinkRewrites(rewrites) {
       await before.applyLinkRewrites?.()
       for (const {

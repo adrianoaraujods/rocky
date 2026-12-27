@@ -152,6 +152,8 @@ function fakeClient(start: Partial<WorkspaceSettings>) {
     renameRewrites: unused,
     moveRewrites: unused,
     applyLinkRewrites: unused,
+    drawingConversion: unused,
+    convertDrawing: unused,
     watchVault: () => () => {},
     dispose() {},
   }

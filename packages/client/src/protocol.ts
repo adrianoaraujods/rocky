@@ -6,6 +6,7 @@
 import type {
   ChildNote,
   ClientErrorCode,
+  DrawingConversion,
   Heading,
   LinkResolution,
   ParentResolution,
@@ -49,6 +50,14 @@ export type Calls = {
   createChildNote: {
     args: [parent: string, name: string]
     result: ChildNote
+  }
+  drawingConversion: {
+    args: [path: string, drawing: string]
+    result: DrawingConversion
+  }
+  convertDrawing: {
+    args: [path: string, hash: string, drawing: string]
+    result: string
   }
   readSettings: { args: []; result: WorkspaceSettings }
   hasSettings: { args: []; result: boolean }

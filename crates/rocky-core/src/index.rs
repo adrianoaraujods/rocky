@@ -44,6 +44,19 @@ pub(crate) struct NoteIndex {
     /// drawn in it and its properties. `None` for a note that
     /// did not fit in the index's text budget: a search reads it instead.
     pub text: Option<Box<str>>,
+    /// What drawing it is, if one: an Obsidian drawing and the one it was
+    /// converted to are told apart by it ([`Vault::one_drawing`]).
+    ///
+    /// [`Vault::one_drawing`]: crate::Vault
+    pub drawing: Option<DrawingKind>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DrawingKind {
+    /// A Markdown note that Obsidian's Excalidraw plugin wrote (ADR-0036).
+    Obsidian,
+    /// An `.excalidraw` file with a drawing in it that can be read.
+    Excalidraw,
 }
 
 impl NoteIndex {
@@ -92,6 +105,8 @@ impl NoteIndex {
             links,
             paths,
             text: Some(text.into()),
+            drawing: (markdown && properties.get("excalidraw-plugin").is_some())
+                .then_some(DrawingKind::Obsidian),
         }
     }
 
@@ -115,6 +130,7 @@ impl NoteIndex {
                 .unwrap_or_default(),
             links: drawing.links(),
             text: Some(drawing.searched_text().into()),
+            drawing: Some(DrawingKind::Excalidraw),
             ..Self::default()
         }
     }
@@ -415,13 +431,14 @@ impl Index {
             notes: self
                 .notes
                 .iter()
-                .filter(|(_, note)| !note.aliases.is_empty())
+                .filter(|(_, note)| !note.aliases.is_empty() || note.drawing.is_some())
                 .map(|(path, note)| {
                     let aliases = note.aliases.clone();
                     (
                         map(path),
                         NoteIndex {
                             aliases,
+                            drawing: note.drawing,
                             ..NoteIndex::default()
                         },
                     )

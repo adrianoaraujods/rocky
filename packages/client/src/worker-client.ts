@@ -63,6 +63,10 @@ export function createWorkerClient(port: Port): Client {
     rename: (path, name) => call("rename", path, name),
     moveTo: (path, folder) => call("moveTo", path, folder),
     createChildNote: (parent, name) => call("createChildNote", parent, name),
+    drawingConversion: (path, drawing) =>
+      call("drawingConversion", path, drawing),
+    convertDrawing: (path, hash, drawing) =>
+      call("convertDrawing", path, hash, drawing),
     readSettings: () => call("readSettings"),
     hasSettings: () => call("hasSettings"),
     writeSettings: (settings) => call("writeSettings", settings),

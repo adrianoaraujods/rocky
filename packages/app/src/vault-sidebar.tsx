@@ -41,12 +41,10 @@ import {
   noteName,
   useVaultSidebar,
 } from "./use-vault-sidebar.ts"
+import { LinkList } from "./link-list.tsx"
 import { VaultPicker } from "./vault-picker.tsx"
 import type { AppWindow } from "./window-frame.tsx"
 import { WorkspaceSettingsPanel } from "./workspace-settings.tsx"
-
-/** How many links the dialog lists: a sheet may have one in every row. */
-const REWRITES_SHOWN = 500
 
 /** A note opened from the vault, with its text as it was read. */
 export type OpenedNote = { path: string; name: string; text: string }
@@ -66,6 +64,9 @@ export type SidebarActions = {
   newFolder: () => void
   /** Reads the tree again, after a file was made outside it. */
   refreshTree: () => Promise<void>
+  /** Reads the tree again after a file became another with the links to it, and
+   * tells of the spreadsheets whose links could not be updated. */
+  showMoved: () => Promise<void>
   /** Opens the workspace settings dialog. */
   showSettings: () => void
   /** Opens the Trash dialog. */
@@ -361,18 +362,12 @@ export function VaultSidebar(props: VaultSidebarProps) {
                   These links point at {displayNameOf(pending.from)}, which is
                   being renamed or moved:
                 </p>
-                <ul className="max-h-40 list-disc overflow-y-auto pl-5">
-                  {pending.rewrites
-                    .slice(0, REWRITES_SHOWN)
-                    .map((rewrite, index) => (
-                      <li key={index}>
-                        {`${noteName(rewrite.note)}: ${rewrite.oldTarget} → ${rewrite.newTarget}`}
-                      </li>
-                    ))}
-                  {pending.rewrites.length > REWRITES_SHOWN && (
-                    <li>{`And ${pending.rewrites.length - REWRITES_SHOWN} more`}</li>
+                <LinkList>
+                  {pending.rewrites.map(
+                    ({ note, oldTarget, newTarget }) =>
+                      `${noteName(note)}: ${oldTarget} → ${newTarget}`,
                   )}
-                </ul>
+                </LinkList>
                 <div className="flex justify-end gap-2">
                   <Button
                     variant="outline"
