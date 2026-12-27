@@ -23,7 +23,7 @@ import { CodeTab, type HeaderSave } from "./code-tab.tsx"
 import { drawingFile, isDrawingNote } from "./drawing-note.ts"
 import { drawnText } from "./drawing-text.ts"
 import { type Drawings, DrawingView } from "./drawing-view.tsx"
-import type { ReadTable } from "./frame-tables.ts"
+import type { Tables } from "./frame-tables.ts"
 import type { OpenedPluginFile } from "./layout.ts"
 import { markupEnter } from "./markdown-enter.ts"
 import {
@@ -98,7 +98,7 @@ export type MarkdownTabProps = {
   /** Shows the notes that are drawings, and draws them in other notes. */
   drawings?: Drawings
   /** Reads the spreadsheets that the note embeds, while their plugin is on. */
-  tables?: ReadTable
+  tables?: Tables
   /** What Rocky does to the files of the vault, some of which the note shows. */
   writes?: Pick<VaultWrites, "subscribe">
   /**
@@ -202,9 +202,9 @@ export function MarkdownTab({
             (async (path, place, wanted) => {
               const bytes = await shownFiles.readFile(path)
               if (!bytes) throw new Error("the file is missing")
-              const read = actions.current.tables
-              if (!read) throw new Error("the spreadsheet plugin is off")
-              return read({ path, bytes, place }, wanted)
+              const { tables: reader } = actions.current
+              if (!reader) throw new Error("the spreadsheet plugin is off")
+              return reader.read({ path, bytes, place }, wanted)
             }),
           lastDrawn,
           openTableMenu: setTableMenu,

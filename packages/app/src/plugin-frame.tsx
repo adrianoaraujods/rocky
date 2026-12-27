@@ -159,6 +159,7 @@ const BRIDGE = `(() => {
     links: {
       pick,
       states: (links) => call("links.states", { links }),
+      embed: (place) => call("links.embed", { place }),
     },
     // "init" ({ context, theme, linkColors }), "theme" ({ theme, linkColors }),
     // "vault" (files may have changed) and "place" ({ place }, where in the file
@@ -472,6 +473,8 @@ export type PluginFrameProps = {
   ) => Promise<PickedLink | null>
   /** Tells what the links of the page lead to. */
   onLinkStates?: (links: string[]) => Promise<LinkState[]>
+  /** Tells what a Markdown note says to embed a place in the page's file. */
+  onEmbedText?: (place: string) => Promise<string>
   /** Changes when files of the vault may have, which the page is told. */
   vaultRevision?: number
   /** Changes when the app's colours may have, besides the theme. */
@@ -501,6 +504,7 @@ export function PluginFrame({
   onOpenProperties,
   onPickLink,
   onLinkStates,
+  onEmbedText,
   vaultRevision = 0,
   styleKey = "",
 }: PluginFrameProps) {
@@ -555,6 +559,7 @@ export function PluginFrame({
     onOpenProperties,
     onPickLink,
     onLinkStates,
+    onEmbedText,
   })
   useEffect(() => {
     live.current = {
@@ -571,6 +576,7 @@ export function PluginFrame({
       onOpenProperties,
       onPickLink,
       onLinkStates,
+      onEmbedText,
     }
   })
 
@@ -736,6 +742,11 @@ export function PluginFrame({
         const statesOf = live.current.onLinkStates
         if (!statesOf) throw new Error("There is no vault here to look in")
         return statesOf(links)
+      },
+      async embedText(place) {
+        const textOf = live.current.onEmbedText
+        if (!textOf) throw new Error("There is no vault here to embed it from")
+        return textOf(place)
       },
     }
     const requests = flushing.current
