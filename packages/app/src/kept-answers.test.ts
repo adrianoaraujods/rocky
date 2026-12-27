@@ -33,8 +33,8 @@ it("keeps the newest even when it is too large by itself", () => {
 it("counts an answer that came later", () => {
   const kept = keptAnswers<object>({ size: 50 })
   const [one, two] = [{}, {}]
-  kept.set("one", one)
-  kept.set("two", two)
+  kept.set("one", one, 0)
+  kept.set("two", two, 0)
   kept.resize("one", 30)
   expect(kept.get("one")).toBe(one)
   kept.resize("two", 30)

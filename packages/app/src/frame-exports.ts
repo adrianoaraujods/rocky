@@ -196,7 +196,8 @@ export function frameExports<Question, Answer>({
     const answer = new Promise<Answer>((resolve, reject) => {
       Object.assign(request, { resolve, reject })
     })
-    kept.set(key, { answer, request })
+    // Counted once it is there: until then it is only being asked for.
+    kept.set(key, { answer, request }, 0)
     answer.then(
       (made) => {
         if (kept.get(key)?.request === request) kept.resize(key, sizeOf(made))

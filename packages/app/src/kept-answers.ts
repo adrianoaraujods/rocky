@@ -1,8 +1,8 @@
 /** Values kept to be shown again at once, the newest ones only. */
 export type KeptAnswers<T> = {
   get(key: string): T | undefined
-  /** Keeps `value`, as the newest. */
-  set(key: string, value: T): void
+  /** Keeps `value`, as the newest, which takes `size` when that is given. */
+  set(key: string, value: T, size?: number): void
   delete(key: string): void
   /** The value of `key` takes `size` by now. */
   resize(key: string, size: number): void
@@ -46,9 +46,8 @@ export function keptAnswers<T>({
 
   return {
     get: (key) => kept.get(key)?.value,
-    set(key, value) {
+    set(key, value, size = sizeOf(value)) {
       drop(key)
-      const size = sizeOf(value)
       kept.set(key, { value, size })
       total += size
       dropOldest()
