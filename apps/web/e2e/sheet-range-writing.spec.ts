@@ -6,6 +6,7 @@ import type { Sheet } from "../../../packages/spreadsheet-frame/src/workbook.ts"
 import { writeXlsx } from "../../../packages/spreadsheet-frame/src/xlsx.ts"
 
 import {
+  expandTree,
   openBrowserVault,
   openKept,
   readBrowserVault,
@@ -47,6 +48,8 @@ async function open(
     ...files,
   })
   await openBrowserVault(page)
+  if (Object.keys(files).some((path) => path.includes("/")))
+    await expandTree(page)
 }
 
 /** Selects from one cell to another, by zero-based row and column. */
@@ -70,15 +73,22 @@ async function copyEmbed(page: Page, at: { x: number; y: number }) {
   ).toBeHidden()
 }
 
-/** Pastes at the end of a note, on a line of its own. */
-async function pasteIn(page: Page, name: string) {
+/** Pastes at the end of a note, after `keys`. */
+async function pasteIn(page: Page, name: string, ...keys: string[]) {
   await openKept(page, name)
-  await page.locator(".cm-content:visible").first().click()
+  // A press could land on an embed.
+  await page.locator(".cm-content:visible").first().focus()
   await page.keyboard.press("ControlOrMeta+End")
+  for (const key of keys) await page.keyboard.press(key)
   await page.keyboard.press("ControlOrMeta+v")
 }
 
 const embeds = (page: Page) => page.locator(".rocky-markdown-embed:visible")
+/** What an embed shows, once the cursor is on the first line and not on it. */
+async function shown(page: Page, embed = 0) {
+  await page.keyboard.press("ControlOrMeta+Home")
+  return texts(page, embed)
+}
 const texts = (page: Page, embed = 0) =>
   embeds(page)
     .nth(embed)
@@ -105,7 +115,7 @@ test("Copy embed gives the cells selected, which a note shows once it is pasted"
     .poll(() => readBrowserVault(page, "Uses.md"))
     .toBe("Text\n\n![[Costs.xlsx#'My sheet''s'!A1:B2]]")
   await expect
-    .poll(() => texts(page))
+    .poll(() => shown(page))
     .toEqual([
       ["Item", "Cost"],
       ["Tea", "4"],
@@ -130,7 +140,7 @@ test("whole columns and rows give the part that has data", async ({ page }) => {
     .poll(() => readBrowserVault(page, "Uses.md"))
     .toBe("\n![[Costs.xlsx#Budget!A1:B4]]")
   await expect
-    .poll(() => texts(page))
+    .poll(() => shown(page))
     .toEqual([
       ["Item", "Cost"],
       ["Tea", "4"],
@@ -143,11 +153,7 @@ test("whole columns and rows give the part that has data", async ({ page }) => {
   await cellAt(page, 0, 0)
   await page.mouse.click(corner.x - 66, corner.y)
   await copyEmbed(page, { x: corner.x - 66, y: corner.y })
-  await openKept(page, "Uses")
-  await page.locator(".cm-content:visible").first().click()
-  await page.keyboard.press("ControlOrMeta+End")
-  await page.keyboard.press("Enter")
-  await page.keyboard.press("ControlOrMeta+v")
+  await pasteIn(page, "Uses", "Enter")
   await expect
     .poll(() => readBrowserVault(page, "Uses.md"))
     .toBe("\n![[Costs.xlsx#Budget!A1:B4]]\n![[Costs.xlsx#Budget!A1:D1]]")
@@ -160,7 +166,7 @@ test("Copy embed names the file as the vault's links do, and says when it cannot
     page,
     {
       "Work/Costs.xlsx": await xlsx(sheet("A|B", ROWS)),
-      "Notes/Uses.md": "",
+      "Notes/Uses.md": "\n",
       "Work/Year #1.csv": "Tea,1\n",
     },
     { linkTarget: "relative" },
@@ -173,8 +179,8 @@ test("Copy embed names the file as the vault's links do, and says when it cannot
   // No wikilink can name this sheet.
   await expect
     .poll(() => readBrowserVault(page, "Notes/Uses.md"))
-    .toBe("![](../Work/Costs.xlsx#'A%7CB'!A1:B1)")
-  await expect.poll(() => texts(page)).toEqual([["Item", "Cost"]])
+    .toBe("\n![](../Work/Costs.xlsx#'A%7CB'!A1:B1)")
+  await expect.poll(() => shown(page)).toEqual([["Item", "Cost"]])
 
   await openKept(page, "Year #1.csv")
   await select(page, [0, 0])
@@ -187,7 +193,7 @@ test("a selection with a hidden column shows as it does in the spreadsheet", asy
 }) => {
   await open(page, {
     "Costs.xlsx": await xlsx(sheet("Budget", ROWS, { hiddenColumns: [1] })),
-    "Uses.md": "",
+    "Uses.md": "\n",
   })
   await openKept(page, "Costs.xlsx")
   // The column beside A is C, as B is hidden.
@@ -196,7 +202,7 @@ test("a selection with a hidden column shows as it does in the spreadsheet", asy
   await copyEmbed(page, await cellAt(page, 0, 0))
   await pasteIn(page, "Uses")
   await expect
-    .poll(() => texts(page))
+    .poll(() => shown(page))
     .toEqual([
       ["Item", ""],
       ["Tea", ""],

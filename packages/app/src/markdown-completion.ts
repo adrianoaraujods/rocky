@@ -103,7 +103,9 @@ function completionSource(places: LinkPlaces) {
   return async (
     context: CompletionContext,
   ): Promise<CompletionResult | null> => {
-    const { state, pos } = context
+    const { state, pos, view } = context
+    // What is typed in a table's cell is typed in the note too.
+    if (!view?.hasFocus) return null
     const before = state.sliceDoc(state.doc.lineAt(pos).from, pos)
     const wiki = WIKILINK.exec(before)
     const [, written, typed] = wiki?.slice(1) ??
