@@ -27,6 +27,7 @@ import {
 } from "./plugins.ts"
 import { NewFileButton, placeOf } from "./new-file-menu.tsx"
 import { newFileTypes } from "./new-files.ts"
+import { noteName } from "./paths.ts"
 import { ProfilePicker } from "./profile-picker.tsx"
 import type { InstalledPlugin } from "./third-party-plugins.ts"
 import type { ChangeOf } from "./text-merge.ts"
@@ -38,7 +39,6 @@ import {
   displayNameOf,
   folderAt,
   newDraft,
-  noteName,
   useVaultSidebar,
 } from "./use-vault-sidebar.ts"
 import { LinkList } from "./link-list.tsx"

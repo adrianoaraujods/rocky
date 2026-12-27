@@ -30,6 +30,7 @@ import {
   textOf,
 } from "./new-files.ts"
 import { movedIds, parentFolder } from "./tree-rows.ts"
+import { noteName } from "./paths.ts"
 import { applyProfile, type Profile } from "./profiles.ts"
 import sampleNote from "./sample-note.typ?raw"
 import type { VaultSidebarProps } from "./vault-sidebar.tsx"
@@ -894,10 +895,6 @@ export function useVaultSidebar({
     openFile,
     submit,
   }
-}
-
-export function noteName(fileName: string): string {
-  return fileName.replace(/\.(typ|md|excalidraw)$/, "")
 }
 
 /** An entry by its path: a note by its note name, anything else by its

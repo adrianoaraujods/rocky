@@ -4,6 +4,11 @@ export function noteNameOf(path: string): string {
   return withoutExtension.slice(withoutExtension.lastIndexOf("/") + 1)
 }
 
+/** The name of a file, without the ending when that is a note's. */
+export function noteName(fileName: string): string {
+  return fileName.replace(/\.(typ|md|excalidraw)$/, "")
+}
+
 /** The note that represents a folder: the file inside it named after it. */
 export function folderNote(folder: string): string {
   return `${folder}/${noteNameOf(folder)}.typ`
