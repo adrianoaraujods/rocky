@@ -42,6 +42,7 @@ export const nameOf = (picked: RockyPicked) =>
 export function typedBrackets(before: string, now: string): number | undefined {
   for (let at = now.indexOf("[["); at >= 0; at = now.indexOf("[[", at + 1)) {
     const [start, end] = [now.slice(0, at), now.slice(at + 2)]
+    if (start.endsWith("[") || end.startsWith("[")) continue
     if (before === `${start}[${end}` || before === start + end) return at
   }
   return undefined

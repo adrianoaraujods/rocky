@@ -44,6 +44,8 @@ it("finds the [[ that was just typed", () => {
   expect(typedBrackets("[[a]] and [", "[[a]] and [[")).toBe(10)
   expect(typedBrackets("see ", "see [[")).toBe(4)
   expect(typedBrackets("[[", "[[a")).toBeUndefined()
+  // One more after a `[[` that was left as text.
+  expect(typedBrackets("[[", "[[[")).toBeUndefined()
   expect(typedBrackets("[[a", "[[")).toBeUndefined()
   expect(typedBrackets("", "[[Ideas]]")).toBeUndefined()
 })

@@ -196,6 +196,23 @@ export function serveLinks(api: ExcalidrawImperativeAPI): () => void {
     if (!event.repeat) pickInText(editor)
   }
 
+  /**
+   * Has Excalidraw's box say the link there is. It says the one from when it was
+   * first shown, before an undo too, and sets that again as it closes.
+   */
+  function writeInBox(link: string) {
+    const input = document.querySelector<HTMLInputElement>(
+      ".excalidraw-hyperlinkContainer-input",
+    )
+    if (!input || input.value === link) return
+    // Past React, which would not see the change.
+    Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )?.set?.call(input, link)
+    input.dispatchEvent(new Event("input", { bubbles: true }))
+  }
+
   // Excalidraw opens its box to write a link in for Ctrl+K, its link button, and
   // the entries of its menu and command palette. The picker comes instead, but
   // for the pencil next to a link, which changes the link as it is written, and
@@ -210,10 +227,12 @@ export function serveLinks(api: ExcalidrawImperativeAPI): () => void {
     if (popup !== "editor") {
       if (written) keepWritten(written)
       written = undefined
-      focusDrawing()
+      // The box goes by itself too, while the user is elsewhere in the app.
+      if (document.hasFocus()) focusDrawing()
       return
     }
     const element = selectedElement(api)
+    if (element) writeInBox(element.link ?? "")
     if (
       element &&
       (isPencil || element.type === "embeddable" || element.type === "iframe")

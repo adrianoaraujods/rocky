@@ -276,6 +276,29 @@ test("Ctrl+K links a shape, changes the link and takes an address, each one undo
   await expect.poll(() => elements(page)).toEqual([])
 })
 
+test("a link that was undone stays so when the picker is cancelled", async ({
+  page,
+}) => {
+  await start(page, drawing(box("a", 0)))
+  await openDrawing(page)
+  await page.mouse.click(...(await at(page)))
+  await page.keyboard.press("Control+k")
+  await pick(page, "idea")
+  await expect.poll(() => links(page)).toEqual(["[[Ideas]]"])
+  await page.keyboard.press("Control+z")
+  await expect.poll(() => links(page)).toEqual([null])
+  await page.keyboard.press("Control+k")
+  await expect(filter(page)).toBeFocused()
+  await page.keyboard.press("Escape")
+  await expect(picker(page)).toHaveCount(0)
+  // Another edit, so that the drawing is saved.
+  await page.keyboard.press("ArrowRight")
+  await expect
+    .poll(async () => (await readBrowserVault(page, PLAN)) ?? "")
+    .toMatch(/"x": ?(?!0\b)\d/)
+  expect(await links(page)).toEqual([null])
+})
+
 test("Excalidraw's link button and menu open the picker, for a heading too", async ({
   page,
 }) => {
