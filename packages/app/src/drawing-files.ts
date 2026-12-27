@@ -1,6 +1,7 @@
-import type { Client, VaultDelta } from "@rocky/client"
+import { type Client, toBase64, type VaultDelta } from "@rocky/client"
 import {
   connectedFiles,
+  MOST_COPIES,
   type VaultPicture,
 } from "@rocky/excalidraw-frame/picture-file"
 import {
@@ -40,40 +41,52 @@ type Files = Pick<Client, "readFile" | "resolveLink">
 
 const nameOf = (path: string) => path.slice(path.lastIndexOf("/") + 1)
 
-function dataURLOf(type: string, bytes: Uint8Array): string {
-  let binary = ""
-  // In parts, as a call takes only so many arguments.
-  for (let at = 0; at < bytes.length; at += 0x8000)
-    binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000))
-  return `data:${type};base64,${btoa(binary)}`
-}
+export const dataURLOf = (type: string, bytes: Uint8Array) =>
+  `data:${type};base64,${toBase64(bytes)}`
 
-/** The images of the vault that `named`, as the drawing at `from` has them, are. */
+/** Why the drawing keeps copies it has: `file` is too large, or all are. */
+type LeftOut = (file: string | undefined) => void
+
+/**
+ * The images of the vault that `named`, as the drawing at `from` has them, are:
+ * as many as a drawing may take. Whoever made the drawing chose how many it
+ * names, so they are read one at a time.
+ */
 async function readPictures(
   named: readonly string[],
   from: string,
   client: Files,
   found?: (file: string, path: string | undefined) => void,
-  tooLarge?: (file: string) => void,
+  leftOut?: LeftOut,
 ): Promise<VaultPicture[]> {
-  const read = await Promise.all(
+  const images = await Promise.all(
     named.map(async (file) => {
       const target = await client.resolveLink(from, file).catch(() => undefined)
       const path = target?.status === "resolved" ? target.path : undefined
       found?.(file, path)
       const type = path && imageMimeType(path)
-      if (!type) return []
-      // The drawing's own copy shows in place of one that cannot be read.
-      const bytes = await client.readFile(path).catch(() => null)
-      if (!bytes) return []
-      if (bytes.length > LARGEST) {
-        tooLarge?.(file)
-        return []
-      }
-      return [{ file, dataURL: dataURLOf(type, bytes) }]
+      return type ? [{ file, path, type }] : []
     }),
   )
-  return read.flat()
+  const read: VaultPicture[] = []
+  let size = 0
+  for (const { file, path, type } of images.flat()) {
+    // The drawing's own copy shows in place of one that cannot be read.
+    const bytes = await client.readFile(path).catch(() => null)
+    if (!bytes) continue
+    if (bytes.length > LARGEST) {
+      leftOut?.(file)
+      continue
+    }
+    const dataURL = dataURLOf(type, bytes)
+    size += dataURL.length
+    if (size > MOST_COPIES) {
+      leftOut?.(undefined)
+      break
+    }
+    read.push({ file, dataURL })
+  }
+  return read
 }
 
 /** The pictures in the drawing `text` at `from`, as they are in the vault now. */
@@ -132,8 +145,8 @@ export function useDrawingFiles(
     let named = new Map<string, string | undefined>()
     // One after the other, so that an older picture never comes last.
     let queue: Promise<unknown> = Promise.resolve()
-    /** Those the user was told are too large to be shown as they are. */
-    const told = new Set<string>()
+    /** Those the user was told of: `LeftOut`. */
+    const told = new Set<string | undefined>()
     /** Runs `read`, which reads images and sends them, in its turn. */
     const inTurn = <T>(read: () => Promise<T>): Promise<T> => {
       const done = queue.then(read)
@@ -161,7 +174,9 @@ export function useDrawingFiles(
           if (told.has(file)) return
           told.add(file)
           now.onNotice(
-            `The drawing keeps the copy it has of ${nameOf(file)}: ${TOO_LARGE}.`,
+            file === undefined
+              ? "The drawing keeps the copies it has of some images: a drawing takes 48 MB of images."
+              : `The drawing keeps the copy it has of ${nameOf(file)}: ${TOO_LARGE}.`,
           )
         },
       )

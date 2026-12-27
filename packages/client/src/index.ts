@@ -4,6 +4,7 @@
  * from `@rocky/client/web`, Tauri apps the commands transport from
  * `@rocky/client/tauri`.
  */
+export { toBase64 } from "./base64.ts"
 export type { Port } from "./protocol.ts"
 export { createWorkerClient } from "./worker-client.ts"
 export type {

@@ -1,6 +1,9 @@
 import type { Client } from "@rocky/client"
 import { withFormulaData } from "@rocky/excalidraw-frame/formula"
-import { withPictureFile } from "@rocky/excalidraw-frame/picture-file"
+import {
+  MOST_COPIES,
+  withPictureFile,
+} from "@rocky/excalidraw-frame/picture-file"
 
 import { LARGEST } from "./drawing-files.ts"
 import {
@@ -26,9 +29,6 @@ export type ConvertedDrawing = {
   /** The text of the note that the file has no place for. */
   text: string
 }
-
-/** The most that the copies in a drawing take, as its page has it. */
-const MOST_COPIES = 48 * 1024 * 1024
 
 // A path in a Markdown link may have pairs of parentheses.
 const LINK =

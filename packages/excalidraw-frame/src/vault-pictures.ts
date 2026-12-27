@@ -12,6 +12,7 @@ import { linkedText, NO_HASH } from "./element-links.ts"
 import { type DrawnImage, mimeTypeOf, readImage } from "./image.ts"
 import { linkTo, nameOf } from "./links.ts"
 import {
+  MOST_COPIES,
   pictureFileOf,
   refitted,
   sameProportions,
@@ -38,12 +39,6 @@ type Current = Size & {
   /** The sizes it had before, since the drawing was opened. */
   past: Size[]
 }
-
-/**
- * The most that the copies in a drawing may take, as text. Each save writes all
- * of them, and Rocky's server takes 64 MB at a time.
- */
-const MOST_COPIES = 48 * 1024 * 1024
 
 /** Asks the app to have the user choose an image. */
 export const pickPicture = () =>
