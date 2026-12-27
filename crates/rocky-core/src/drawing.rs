@@ -364,7 +364,7 @@ fn element_link(raw: &RawValue) -> Option<Link> {
 /// it is, with a slash ahead.
 fn element_file(raw: &RawValue) -> Option<Link> {
     let target = string(raw)?;
-    target.starts_with('/').then(|| Link {
+    target.starts_with('/').then_some(Link {
         range: 0..target.len(),
         target,
         syntax: LinkSyntax::ElementFile,
