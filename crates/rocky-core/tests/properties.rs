@@ -492,6 +492,13 @@ notes: |
             |p| p.set("due", text("2026-12-24T14:30")),
             "a: 1\ndue: 2026-12-24T14:30\n",
         );
+        for yaml in ["a: !!str 2026-12-24\n", "a: &d 2026-12-24\n"] {
+            for note in FORMATS {
+                let cleared = write(yaml, note, "\n", |p| p.set("a", Value::Null));
+                let kept = yaml.trim_end().trim_end_matches("2026-12-24");
+                assert!(cleared.map_or(true, |text| text.contains(kept)));
+            }
+        }
     }
 
     /// JavaScript lists an object's number-like keys first, in order.

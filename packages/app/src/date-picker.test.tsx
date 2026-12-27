@@ -168,6 +168,64 @@ describe("the calendar of a property", () => {
     expect(save).not.toHaveBeenCalled()
   })
 
+  it("stays open to say that what was typed is no time", async () => {
+    const user = userEvent.setup()
+    render(<Note initial={due("2026-12-24")} />)
+    const time = await openTime()
+    await user.type(time, "2 pm")
+    await user.click(field("New property name"))
+    expect(screen.getByRole("alert").textContent).toContain("14:30")
+    expect(time.value).toBe("2 pm")
+    await user.clear(time)
+    await user.click(field("New property name"))
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+    expect(save).not.toHaveBeenCalled()
+  })
+
+  it("leaves nothing behind that would hide a newer date", async () => {
+    const user = userEvent.setup()
+    const note = (value: string) => (
+      <PropertiesPanel
+        read={{
+          properties: due(value),
+          title: null,
+          header: null,
+          error: null,
+        }}
+        readOnly={false}
+        onChange={save}
+      />
+    )
+    const { rerender } = render(note("2026-12-24"))
+    await user.type(await openTime(), "25{Backspace}{Backspace}")
+    await user.click(field("New property name"))
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+    rerender(note("2027-01-01"))
+    expect(field("due").value).toBe("2027-01-01")
+    await user.click(field("due"))
+    await user.tab()
+    expect(save).not.toHaveBeenCalled()
+  })
+
+  it("asks for the day of a time, and Escape puts a new value back", async () => {
+    const user = userEvent.setup()
+    render(<Note initial={[]} />)
+    const calendar = await openPicker("the new property")
+    const time = within(calendar).getByRole("textbox", { name: "Time" })
+    await user.type(time, "09:05{Enter}")
+    expect(within(calendar).getByRole("alert").textContent).toContain("day")
+    await user.keyboard("{Escape}")
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+
+    await user.type(field("New property value"), "2026-12-24")
+    const again = await openPicker("the new property")
+    await user.type(
+      within(again).getByRole("textbox", { name: "Time" }),
+      "14:30{Escape}",
+    )
+    expect(field("New property value").value).toBe("2026-12-24")
+  })
+
   it("gives a typed time to what closes the tab", async () => {
     const user = userEvent.setup()
     let enter: (() => void) | undefined

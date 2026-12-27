@@ -430,10 +430,6 @@ function PropertyField({
     setSent(text)
     onCommit(next)
   }
-  const undo = () => {
-    setDraft(undefined)
-    setSent(undefined)
-  }
   const { picking, typed } = usePickedLinks(
     links,
     name,
@@ -516,7 +512,8 @@ function PropertyField({
               else if (event.key === "Escape") {
                 // What closes with Escape stays while there was something to undo.
                 if (shown !== saved) event.preventDefault()
-                undo()
+                setDraft(undefined)
+                setSent(undefined)
               }
             }}
           />
@@ -527,9 +524,11 @@ function PropertyField({
             value={shown}
             field={input}
             onPick={(text) => save(text, picked)}
-            onType={setDraft}
+            // What is saved is no draft: it would hide a newer value.
+            onType={(text) =>
+              setDraft(text === saved && !error ? undefined : text)
+            }
             onEnter={commit}
-            onUndo={() => !entered && undo()}
           />
         )}
         {!readOnly && (

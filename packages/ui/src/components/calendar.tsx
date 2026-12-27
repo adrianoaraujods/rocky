@@ -54,11 +54,13 @@ export function Calendar({
         week: "mt-1 flex",
         day: "group/day size-(--cell-size) p-0 text-center select-none",
         day_button: cn(
-          buttonVariants({ variant: "ghost" }),
-          "size-full p-0 font-normal tabular-nums",
-          "group-data-outside/day:text-muted-foreground",
-          "group-data-today/day:bg-muted",
-          "group-data-selected/day:bg-primary group-data-selected/day:text-primary-foreground group-data-selected/day:hover:bg-primary/80 group-data-selected/day:hover:text-primary-foreground",
+          buttonVariants({ variant: null }),
+          "size-full p-0 tabular-nums",
+          "group-not-data-today/day:font-normal",
+          "group-not-data-selected/day:group-data-outside/day:text-muted-foreground",
+          "group-not-data-selected/day:group-data-today/day:bg-accent",
+          "group-not-data-selected/day:hover:bg-accent",
+          "group-data-selected/day:bg-primary group-data-selected/day:text-primary-foreground group-data-selected/day:hover:bg-primary/80",
         ),
         ...classNames,
       }}

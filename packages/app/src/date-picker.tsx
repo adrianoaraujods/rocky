@@ -22,29 +22,83 @@ export type DatePickerProps = {
   field: RefObject<HTMLInputElement | null>
   /** Called with the date that was picked, or "" when it was cleared. */
   onPick: (value: string) => void
-  /** Called with the date as its time is typed, before it is entered. */
+  /**
+   * Called with the date as its time is typed, before it is entered, and with
+   * the one there was when what is typed is no time or is given up.
+   */
   onType: (value: string) => void
   /** Enters what was typed; `retry` when the user asks for it with Enter. */
   onEnter?: (retry: boolean) => void
-  /** Drops what was typed and not entered. */
-  onUndo?: () => void
 }
 
 /**
  * A button that opens a calendar with a time field, for the date in a text
  * field. A date without a time stays so until one is typed.
  */
-export function DatePicker(props: DatePickerProps) {
-  const { name, onUndo } = props
-  const [open, setOpen] = useState(false)
+export function DatePicker({
+  name,
+  value,
+  field,
+  onPick,
+  onType,
+  onEnter,
+}: DatePickerProps) {
+  const timeId = useId()
+  const errorId = useId()
   const content = useRef<HTMLDivElement>(null)
+  const [open, setOpen] = useState(false)
+  // The time while it is typed, and the one it was typed over.
+  const [typed, setTyped] = useState<{ text: string; over?: string }>()
+  const [refused, setRefused] = useState(false)
+
   const label = `Pick a date for ${name}`
+  const date = readIsoDate(value)
+  const selected = date && DayDate.of(date.day)
+  const now = DayDate.today()
+  const time = typed && readTime(typed.text)
+  const problem =
+    !typed || typed.text.trim() === ""
+      ? undefined
+      : time === undefined
+        ? "Write the time as 14:30, or leave it empty."
+        : date
+          ? undefined
+          : "Pick the day of this time."
+
+  const show = (next: boolean) => {
+    setOpen(next)
+    setTyped(undefined)
+    setRefused(false)
+  }
+  const typeTime = (text: string) => {
+    const over = typed ? typed.over : date?.time
+    setTyped({ text, over })
+    setRefused(false)
+    if (!date) return
+    const next = text.trim() === "" ? undefined : (readTime(text) ?? over)
+    onType(writeIsoDate({ day: date.day, time: next }))
+  }
+  const pickDay = (day: string) => {
+    onPick(writeIsoDate({ day, time: date ? date.time : time }))
+    // The day is taken, but not what was typed beside it.
+    if (typed && typed.text.trim() !== "" && time === undefined)
+      setRefused(true)
+    else show(false)
+  }
+
   return (
     <Popover
       open={open}
-      onOpenChange={(next, { reason }) => {
-        if (reason === "escape-key") onUndo?.()
-        setOpen(next)
+      onOpenChange={(next, details) => {
+        if (details.reason === "escape-key") {
+          if (typed && date)
+            onType(writeIsoDate({ day: date.day, time: typed.over }))
+        } else if (!next && problem) {
+          // Closed, it would drop what was typed without a word.
+          details.cancel()
+          return setRefused(true)
+        }
+        show(next)
       }}
       label={label}
       initialFocus={() =>
@@ -65,115 +119,65 @@ export function DatePicker(props: DatePickerProps) {
       }
     >
       <div ref={content} className="flex w-fit flex-col gap-3 p-3">
-        <DatePickerContent {...props} onClose={() => setOpen(false)} />
-      </div>
-    </Popover>
-  )
-}
-
-function DatePickerContent({
-  value,
-  field,
-  onPick,
-  onType,
-  onEnter,
-  onClose,
-}: DatePickerProps & { onClose: () => void }) {
-  const timeId = useId()
-  const errorId = useId()
-  const date = readIsoDate(value)
-  const selected = date && DayDate.of(date.day)
-  const now = DayDate.today()
-  // The time while it is typed, and the value it was typed over, which stands
-  // for as long as what is typed is no time.
-  const [typed, setTyped] = useState<{ text: string; over: string }>()
-  const [refused, setRefused] = useState(false)
-  const typedTime = typed && readTime(typed.text)
-  const half = typed && typed.text.trim() !== "" && typedTime === undefined
-
-  const typeTime = (text: string) => {
-    const over = typed?.over ?? value
-    setTyped({ text, over })
-    setRefused(false)
-    if (!date) return
-    const time = readTime(text)
-    onType(
-      time !== undefined || text.trim() === ""
-        ? writeIsoDate({ day: date.day, time })
-        : over,
-    )
-  }
-  const enterTime = (retry: boolean) => {
-    if (half) return setRefused(true)
-    // Without a day there is no date yet: the time waits for it.
-    if (!date) return
-    setTyped(undefined)
-    onEnter?.(retry)
-    if (retry) onClose()
-  }
-
-  return (
-    <>
-      <Calendar
-        mode="single"
-        required
-        dateLib={DAYS}
-        today={now}
-        defaultMonth={selected ?? now}
-        startMonth={FIRST_MONTH}
-        endMonth={LAST_MONTH}
-        selected={selected}
-        onSelect={(picked) => {
-          onClose()
-          onPick(
-            writeIsoDate({
-              day: new DayDate(picked).day,
-              time: date?.time ?? typedTime,
-            }),
-          )
-        }}
-      />
-      <div className="flex items-center gap-2 border-t pt-3">
-        <label htmlFor={timeId} className="text-muted-foreground text-sm">
-          Time
-        </label>
-        <Input
-          id={timeId}
-          inputMode="numeric"
-          autoComplete="off"
-          placeholder="hh:mm"
-          value={typed?.text ?? date?.time ?? ""}
-          aria-invalid={refused || undefined}
-          aria-describedby={refused ? errorId : undefined}
-          className="w-24 tabular-nums"
-          onChange={(event) => typeTime(event.currentTarget.value)}
-          onBlur={() => typed && enterTime(false)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" && !event.nativeEvent.isComposing)
-              enterTime(true)
-          }}
+        <Calendar
+          mode="single"
+          required
+          dateLib={DAYS}
+          today={now}
+          defaultMonth={selected ?? now}
+          startMonth={FIRST_MONTH}
+          endMonth={LAST_MONTH}
+          selected={selected}
+          onSelect={(picked) => pickDay(new DayDate(picked).day)}
         />
-        {value !== "" && (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="ml-auto"
-            onClick={() => {
-              // Its button may go with the date.
-              field.current?.focus()
-              onClose()
-              onPick("")
+        <div className="flex items-center gap-2 border-t pt-3">
+          <label htmlFor={timeId} className="text-muted-foreground text-sm">
+            Time
+          </label>
+          <Input
+            id={timeId}
+            inputMode="numeric"
+            autoComplete="off"
+            placeholder="hh:mm"
+            value={typed?.text ?? date?.time ?? ""}
+            aria-invalid={(refused && problem !== undefined) || undefined}
+            aria-describedby={refused && problem ? errorId : undefined}
+            className="w-24 tabular-nums"
+            onChange={(event) => typeTime(event.currentTarget.value)}
+            onBlur={() => {
+              if (!typed || !date || problem) return
+              setTyped(undefined)
+              onEnter?.(false)
             }}
-          >
-            Clear
-          </Button>
+            onKeyDown={(event) => {
+              if (event.key !== "Enter" || event.nativeEvent.isComposing) return
+              if (problem) return setRefused(true)
+              onEnter?.(true)
+              show(false)
+            }}
+          />
+          {value !== "" && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="ml-auto"
+              onClick={() => {
+                // Its button may go with the date.
+                field.current?.focus()
+                show(false)
+                onPick("")
+              }}
+            >
+              Clear
+            </Button>
+          )}
+        </div>
+        {refused && problem && (
+          <p id={errorId} role="alert" className="text-destructive text-xs">
+            {problem}
+          </p>
         )}
       </div>
-      {refused && (
-        <p id={errorId} role="alert" className="text-destructive text-xs">
-          Write the time as 14:30.
-        </p>
-      )}
-    </>
+    </Popover>
   )
 }

@@ -264,7 +264,9 @@ impl Layout {
             // What is before the value, such as extra spaces, stays; the
             // comments inside a block scalar's first line do not fit after.
             if !self.comments.iter().any(|c| range.contains(&c.start)) {
-                if matches!(value, Value::Null) {
+                // A tag or an anchor before the value is not cut with it.
+                let before = &yaml[at.colon..range.start];
+                if matches!(value, Value::Null) && before.trim().is_empty() {
                     return Some(vec![(at.colon..range.end, String::new())]);
                 }
                 let quote = match value {

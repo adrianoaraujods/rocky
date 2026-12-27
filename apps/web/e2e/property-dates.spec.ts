@@ -40,6 +40,16 @@ const calendar = (page: Page) =>
   page.getByRole("dialog", { name: /^Pick a date for/ })
 const day = (page: Page, iso: string) =>
   calendar(page).locator(`[data-day="${iso}"]`).getByRole("button")
+/** How the browser says a colour of the theme. */
+const color = (page: Page, value: string) =>
+  page.evaluate((css) => {
+    const probe = document.createElement("i")
+    probe.style.backgroundColor = css
+    document.body.append(probe)
+    const { backgroundColor } = getComputedStyle(probe)
+    probe.remove()
+    return backgroundColor
+  }, value)
 
 // A system far from UTC on each side, in another language.
 for (const [index, { kind, file, start, end }] of KINDS.entries()) {
@@ -186,6 +196,34 @@ test("a drawing's properties have the calendar, and Escape closes only that", as
   await expect.poll(properties).toEqual({ due: null })
 })
 
+for (const colorScheme of ["light", "dark"] as const)
+  test(`the picked day stands out, today and under the pointer, in the ${colorScheme} theme`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ colorScheme, reducedMotion: "reduce" })
+    await page.goto("/")
+    const iso = await page.evaluate(() =>
+      new Date().toLocaleDateString("sv-SE"),
+    )
+    await openHome(page, "Home.md", `---\ndue: ${iso}\n---\nText.\n`)
+    await expect(field(page, "due")).toBeVisible({ timeout: 60_000 })
+    await picker(page, "due").click()
+    await page.mouse.move(0, 0)
+    await expect(day(page, iso)).toHaveCSS(
+      "background-color",
+      await color(page, "var(--primary)"),
+    )
+    await expect(day(page, iso)).toHaveCSS(
+      "color",
+      await color(page, "var(--primary-foreground)"),
+    )
+    await day(page, iso).hover()
+    await expect(day(page, iso)).toHaveCSS(
+      "background-color",
+      await color(page, "color-mix(in oklab, var(--primary) 80%, transparent)"),
+    )
+  })
+
 test.describe("on a phone", () => {
   const { deviceScaleFactor, isMobile, hasTouch, userAgent } =
     devices["Pixel 7"]
@@ -215,22 +253,13 @@ test.describe("on a phone", () => {
       expect(Math.min(target?.width ?? 0, target?.height ?? 0)).toBeGreaterThan(
         39,
       )
-      const color = (name: string) =>
-        page.evaluate((token) => {
-          const probe = document.createElement("i")
-          probe.style.backgroundColor = `var(${token})`
-          document.body.append(probe)
-          const { backgroundColor } = getComputedStyle(probe)
-          probe.remove()
-          return backgroundColor
-        }, name)
       await expect(calendar(page)).toHaveCSS(
         "background-color",
-        await color("--popover"),
+        await color(page, "var(--popover)"),
       )
       await expect(day(page, "2026-12-24")).toHaveCSS(
         "background-color",
-        await color("--primary"),
+        await color(page, "var(--primary)"),
       )
       await day(page, "2026-12-08").tap()
       await expect
