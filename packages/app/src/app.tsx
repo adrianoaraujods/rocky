@@ -954,12 +954,7 @@ export function App({
     pickFrameLink,
     frameLinkStates,
   } = useLinkPicker(clientRef, setNotice)
-  const [embeds] = useState(() =>
-    sheetEmbeds(
-      () => clientRef.current,
-      () => settingsRef.current?.["markdown.links"],
-    ),
-  )
+  const [embeds] = useState(sheetEmbeds)
   const [linkPickerHost] = useState<LinkPickerHost>(() => ({
     open: ({ selection, insert }) => {
       const from = focusedNotePath()
@@ -2325,7 +2320,14 @@ export function App({
         onVaultWrite={(path) => dispatch({ type: "reloadPluginFile", path })}
         onPickLink={(signal, ready) => pickFrameLink(file.path, signal, ready)}
         onLinkStates={(links) => frameLinkStates(file.path, links)}
-        onEmbedText={(place) => embeds.textFor(file.path, place)}
+        onEmbedText={(place) =>
+          embeds.textFor({
+            client,
+            syntax: settings?.["markdown.links"],
+            path: file.path,
+            place,
+          })
+        }
         vaultRevision={contentRevision}
         styleKey={snippetStyleKey}
         onEdit={onEdit}

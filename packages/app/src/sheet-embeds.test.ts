@@ -18,10 +18,12 @@ function embeds(style: Style, syntax?: MarkdownLinks) {
       return `./${name}`
     },
   }
-  return sheetEmbeds(
-    () => client,
-    () => syntax,
-  )
+  const { textFor, pasted } = sheetEmbeds()
+  return {
+    textFor: (path: string, place: string) =>
+      textFor({ client, syntax, path, place }),
+    pasted,
+  }
 }
 
 /** What the only embed of a note leads to. */
@@ -57,6 +59,8 @@ describe("the text that embeds cells of a spreadsheet", () => {
     const text = await relative.textFor("Work/Costs.xlsx", "Budget!A1")
     // It leads there from any folder, wherever else it is pasted.
     expect(text).toBe("![[/Work/Costs.xlsx#Budget!A1]]")
+    // The menu opened again, and nothing copied.
+    await relative.textFor("Work/Costs.xlsx", "Budget!C3")
     expect(relative.pasted(text, "Work/Uses.md")).toBe(
       "![[./Costs.xlsx#Budget!A1]]",
     )

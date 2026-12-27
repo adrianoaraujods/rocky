@@ -743,10 +743,10 @@ export function PluginFrame({
         if (!statesOf) throw new Error("There is no vault here to look in")
         return statesOf(links)
       },
-      async embedText(place) {
+      async embedText(at) {
         const textOf = live.current.onEmbedText
         if (!textOf) throw new Error("There is no vault here to embed it from")
-        return textOf(place)
+        return textOf(at)
       },
     }
     const requests = flushing.current

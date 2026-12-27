@@ -187,7 +187,7 @@ export function MarkdownTab({
     [client, filesShown],
   )
   // What the note's text and the cells of its tables are written with.
-  const writing = useMemo(
+  const writing = useCallback(
     () => [
       linkCompletions((target) =>
         placesIn(client, file.path, target, actions.current.tables),
@@ -391,7 +391,6 @@ export function MarkdownTab({
 
   const extensions = useMemo(
     () => [
-      writing,
       ...(linkPicker?.extensions ?? []),
       EditorView.domEventHandlers({
         // Must not dispatch: a click moves the caret right after, and
@@ -400,7 +399,7 @@ export function MarkdownTab({
         focus: (_event, editor) => onView?.(editor, file.path),
       }),
     ],
-    [writing, linkPicker, file.path, onView],
+    [linkPicker, file.path, onView],
   )
 
   const onText = useCallback(
@@ -483,6 +482,7 @@ export function MarkdownTab({
         onText={onText}
         extensions={extensions}
         documentExtensions={(text) => [
+          writing(),
           obsidianMd(text, { parser: parseMarkdownPreview }),
           frontmatterPanel,
           listKeys,

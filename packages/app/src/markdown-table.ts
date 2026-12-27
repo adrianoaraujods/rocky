@@ -87,7 +87,7 @@ export type TableHost = {
   /** The live preview of the cell being written; none when read only. */
   cellPreview?: (text: string) => Extension
   /** Extensions whose keys go before the cell's own, as a list's do. */
-  cellWriting?: Extension
+  cellWriting?: () => Extension
   /** A cell's editor was made, and does not have the focus yet. */
   onCellOpen?: (editor: EditorView) => void
   openMenu?: (request: TableMenuRequest) => void
@@ -757,7 +757,7 @@ class TableView {
         state: EditorState.create({
           doc: text,
           extensions: [
-            host.cellWriting ?? [],
+            host.cellWriting?.() ?? [],
             this.cellKeys(),
             keymap.of(standardKeymap),
             EditorView.contentAttributes.of(() => this.labels(cell)),

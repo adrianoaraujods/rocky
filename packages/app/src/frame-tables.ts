@@ -38,6 +38,8 @@ const isTable = (table: unknown): table is SheetTable => {
   return Array.isArray(rows) && Array.isArray(columns)
 }
 
+const wrong = () => new Error("The page answered something else.")
+
 /** Reads spreadsheets in their plugin's page, out of sight. */
 export function frameTables(pageFiles: () => Promise<FramePageFiles>): Tables {
   const hashes = new WeakMap<Uint8Array, string>()
@@ -73,7 +75,6 @@ export function frameTables(pageFiles: () => Promise<FramePageFiles>): Tables {
       }
     },
   })
-  const wrong = () => new Error("The page answered something else.")
   return {
     async read(question, wanted) {
       const answer = await ask(question, wanted)

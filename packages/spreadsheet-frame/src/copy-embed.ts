@@ -64,16 +64,16 @@ export function installCopyEmbed({
     if (!sheet) return { problem: "No cells are selected." }
     const name = sheet.getSheetName()
     const sheets = univerAPI.getActiveWorkbook()?.getSheets() ?? []
-    const found = embedPlace({
-      selected,
-      size: { rows: sheet.getMaxRows(), columns: sheet.getMaxColumns() },
-      kind,
-      name,
-      names: sheets.map((one) => one.getSheetName()),
-      read: () => read()?.sheets.find((one) => one.name === name),
-    })
-    if ("problem" in found) return found
     try {
+      const found = embedPlace({
+        selected,
+        size: { rows: sheet.getMaxRows(), columns: sheet.getMaxColumns() },
+        kind,
+        name,
+        names: sheets.map((one) => one.getSheetName()),
+        read: () => read()?.sheets.find((one) => one.name === name),
+      })
+      if ("problem" in found) return found
       return { text: await window.rocky.links.embed(found.place) }
     } catch (cause) {
       const why = cause instanceof Error ? cause.message : String(cause)
@@ -94,9 +94,10 @@ export function installCopyEmbed({
     return (ready = mine)
   }
 
-  let unsay = () => {}
+  let unsay: (() => void) | undefined
   function finish(embed: Embed) {
-    unsay()
+    unsay?.()
+    unsay = undefined
     if ("problem" in embed) unsay = say(embed.problem)
     else if (!copyText(embed.text))
       unsay = say("The embed could not be copied.")

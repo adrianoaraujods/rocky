@@ -15,7 +15,7 @@ import {
   decodeMarkdownDestination,
   encodeMarkdownDestination,
 } from "./link-text.ts"
-import { isSpreadsheetPath } from "./paths.ts"
+import { isMarkdownPath, isSpreadsheetPath } from "./paths.ts"
 import { fitsWikilink } from "./sheet-embeds.ts"
 
 /** A heading or a sheet: its name, and what a link to it has after `#`. */
@@ -27,6 +27,12 @@ export type LinkPlaces = (target: string) => Promise<LinkPlaceName[]>
 /** The start of a link or embed up to the cursor: what it names, and after `#`. */
 const WIKILINK = /(!?)\[\[([^[\]|#]*)#([^[\]|]*)$/
 const MARKDOWN_LINK = /!?\[[^\]]*\]\(([^()\s#<>]*)#([^()\s<>]*)$/
+
+/** What a link has from the cursor to its end, if it is closed. */
+const REST_OF_WIKILINK = /^[^[\]|]*(?=\||\]\])/
+const REST_OF_MARKDOWN_LINK = /^[^()\s<>]*(?=\))/
+/** The cells at the end of a sheet range. */
+const CELLS = /!(?=[$a-z\d])\$?[a-z]{0,3}\$?\d*(:\$?[a-z]{0,3}\$?\d*)?$/i
 
 /** The list, as the app's menus are. */
 const listLook = EditorView.theme({
@@ -66,7 +72,10 @@ export function linkCompletions(places: LinkPlaces): Extension {
   ]
 }
 
-/** What a link has instead of these, as Obsidian compares headings. */
+/**
+ * What a link to a heading of a Markdown note goes without, as in Obsidian. One
+ * of a Typst note is found by its exact text only.
+ */
 const NOT_IN_HEADING = /[[\]|#^\\]|%%/g
 
 /** The headings or sheets of what `target` names in the note at `from`. */
@@ -87,10 +96,14 @@ export async function placesIn(
     if (!isSpreadsheetPath(path)) {
       const headings = (await client.noteHeadings?.(path)) ?? []
       return headings.map(({ label, text }) => {
-        const place = text.replace(NOT_IN_HEADING, " ").replace(/\s+/g, " ")
-        return { name: label ?? text, place: label ?? place.trim() }
+        const place = isMarkdownPath(path)
+          ? text.replace(NOT_IN_HEADING, " ").replace(/\s+/g, " ").trim()
+          : text
+        return { name: label ?? text, place: label ?? place }
       })
     }
+    // The one sheet of a `.csv` file is not named.
+    if (/\.csv$/i.test(path)) return []
     const bytes = tables && (await client.readFile(path))
     return bytes ? await tables.sheets({ path, bytes }) : []
   } catch {
@@ -103,9 +116,9 @@ function completionSource(places: LinkPlaces) {
   return async (
     context: CompletionContext,
   ): Promise<CompletionResult | null> => {
-    const { state, pos, view } = context
+    const { state, pos } = context
     // What is typed in a table's cell is typed in the note too.
-    if (!view?.hasFocus) return null
+    if (!context.view?.hasFocus) return null
     const before = state.sliceDoc(state.doc.lineAt(pos).from, pos)
     const wiki = WIKILINK.exec(before)
     const [, written, typed] = wiki?.slice(1) ??
@@ -117,19 +130,34 @@ function completionSource(places: LinkPlaces) {
     if (context.aborted || names.length === 0) return null
     // A quote typed before a sheet's name is not part of it.
     const quote = typed.startsWith("'") ? 1 : 0
-    const start = pos - typed.length
-    const write = (place: string) => {
-      if (!wiki) return replace(start, encodeMarkdownDestination(place))
-      if (fitsWikilink(place)) return replace(start, place)
-      const isEmbed = wiki[1] === "!"
-      return asMarkdownLink(start - wiki[0].length + typed.length, {
-        isEmbed,
-        target,
-        place,
-      })
-    }
+    /** From where the link starts to where the name does. */
+    const lead = (wiki?.[0].length ?? 0) - typed.length + quote
+    const write =
+      (place: string): Apply =>
+      (view, completion, from, to) => {
+        // What is typed after may have moved it all since the names were read.
+        const { doc } = view.state
+        const after = doc.sliceString(to, doc.lineAt(to).to)
+        const [old = ""] =
+          (wiki ? REST_OF_WIKILINK : REST_OF_MARKDOWN_LINK).exec(after) ?? []
+        // The cells named after the old name stay.
+        const whole = place + (CELLS.exec(old)?.[0] ?? "")
+        const end = to + old.length
+        if (wiki && !fitsWikilink(place)) {
+          const link = { isEmbed: wiki[1] === "!", target, place: whole }
+          asMarkdownLink(view, completion, from - lead, end, link)
+          return
+        }
+        const text = wiki ? whole : encodeMarkdownDestination(whole)
+        put(view, completion, {
+          from: from - quote,
+          to: end,
+          text,
+          caret: text.length,
+        })
+      }
     return {
-      from: start + quote,
+      from: pos - typed.length + quote,
       options: names.map(
         ({ name, place }, index): Completion => ({
           label: name,
@@ -137,39 +165,38 @@ function completionSource(places: LinkPlaces) {
           apply: write(place),
         }),
       ),
-      validFor: (text: string) => !/^'|[[\]|]/.test(text),
+      validFor: (text: string) =>
+        !(wiki ? /^'|[[\]|]/ : /^'|[[\]|()<>\s]/).test(text),
     }
   }
 }
 
 type Apply = Exclude<Completion["apply"], string | undefined>
 
-/** Puts `text` after the `#`, which is right before `start`. */
-const replace =
-  (start: number, text: string): Apply =>
-  (view, completion, _from, to) =>
-    put(view, completion, { from: start, to, text, caret: text.length })
-
-/** Writes the wikilink from `start` as a Markdown link, which any name fits. */
-const asMarkdownLink =
-  (
-    start: number,
-    link: { isEmbed: boolean; target: string; place: string },
-  ): Apply =>
-  (view, completion, _from, to) => {
-    const { isEmbed, target, place } = link
-    const { doc } = view.state
-    const rest = doc.sliceString(to, doc.lineAt(to).to)
-    const [end = "", alias] = /^(?:\|([^\]]*))?\]\]/.exec(rest) ?? []
-    const label = alias ?? (isEmbed ? "" : target)
-    const text = `${isEmbed ? "!" : ""}[${label}](${encodeMarkdownDestination(`${target}#${place}`)})`
-    put(view, completion, {
-      from: start,
-      to: to + end.length,
-      text,
-      caret: text.length - 1,
-    })
-  }
+/** Writes the wikilink from `from` as a Markdown link, which any name fits. */
+function asMarkdownLink(
+  view: EditorView,
+  completion: Completion,
+  from: number,
+  to: number,
+  {
+    isEmbed,
+    target,
+    place,
+  }: { isEmbed: boolean; target: string; place: string },
+) {
+  const { doc } = view.state
+  const rest = doc.sliceString(to, doc.lineAt(to).to)
+  const [end = "", alias] = /^(?:\|([^\]]*))?\]\]/.exec(rest) ?? []
+  const label = alias ?? (isEmbed ? "" : target)
+  const text = `${isEmbed ? "!" : ""}[${label}](${encodeMarkdownDestination(`${target}#${place}`)})`
+  put(view, completion, {
+    from,
+    to: to + end.length,
+    text,
+    caret: text.length - 1,
+  })
+}
 
 function put(
   view: EditorView,

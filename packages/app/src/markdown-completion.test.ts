@@ -45,6 +45,7 @@ function editor(before: string, after = "") {
   view.focus()
   return {
     places,
+    view,
     type(text: string) {
       for (const insert of text)
         view.dispatch(view.state.replaceSelection(insert), {
@@ -115,6 +116,52 @@ it("turns a wikilink into a Markdown link for a name that it cannot have", async
   }
 })
 
+it("puts a name in place of the old one, and keeps the cells after it", async () => {
+  for (const [before, after, typed, pick, result] of [
+    [
+      "![[Costs.xlsx",
+      "!A1:C3]]",
+      "#bud",
+      "Budget",
+      "![[Costs.xlsx#Budget!A1:C3]]",
+    ],
+    [
+      "[[Costs.xlsx#Bud",
+      "get|x]] y",
+      "g",
+      "Budget",
+      "[[Costs.xlsx#Budget|x]] y",
+    ],
+    ["![[Costs.xlsx", "!A1:C3]]", "#a", "A|B", "![](Costs.xlsx#'A%7CB'!A1:C3)"],
+    ["![](Costs.xlsx", "Old!B2)", "#yea", "Year", "![](Costs.xlsx#Year!B2)"],
+    ["[[Costs.xlsx", " and more", "#yea", "Year", "[[Costs.xlsx#Year and more"],
+  ] as const) {
+    const note = editor(before, after)
+    note.type(typed)
+    await note.offers(pick)
+    await note.accept()
+    expect(note.text()).toBe(result)
+  }
+})
+
+it("writes in the right place when the note changed before it", async () => {
+  const note = editor("[[Costs.xlsx", "]]")
+  note.type("#'my")
+  await note.offers("My sheet's")
+  note.view.dispatch({ changes: { from: 0, insert: "From another window\n" } })
+  await note.accept()
+  expect(note.text()).toBe("From another window\n[[Costs.xlsx#'My sheet''s']]")
+})
+
+it("ends the list with the link", async () => {
+  const note = editor("![](My%20costs.xlsx")
+  note.type("#One")
+  await note.offers("One (1)")
+  note.type(")")
+  await note.offersNothing()
+  expect(note.text()).toBe("![](My%20costs.xlsx#One)")
+})
+
 it("asks for nothing outside a link into the vault", async () => {
   for (const before of [
     "Costs.xlsx",
@@ -135,19 +182,27 @@ it("lists the headings of a note, its own when no name is written", async () => 
       { text: "Big | plan [1]", label: null },
       { text: "Later", label: "later-id" },
     ],
+    "Paper.typ": [{ text: "C# | basics", label: null }],
     "Uses.md": [{ text: "Here", label: null }],
   }
   const client = {
     resolveLink: async (_from: string, target: string) =>
-      target === "Ideas"
-        ? { status: "resolved" as const, path: "Ideas.md", heading: null }
+      target === "Ideas" || target === "Paper"
+        ? {
+            status: "resolved" as const,
+            path: target === "Ideas" ? "Ideas.md" : "Paper.typ",
+            heading: null,
+          }
         : { status: "missing" as const, heading: null },
     noteHeadings: async (path: string) =>
       headings[path as keyof typeof headings] as Heading[],
     readFile: async () => null,
   }
   const of = (target: string) => placesIn(client, "Uses.md", target, undefined)
-  // A link finds a heading without its punctuation, some of which it cannot have.
+  expect(await of("Paper")).toEqual([
+    { name: "C# | basics", place: "C# | basics" },
+  ])
+  // A link finds a heading of Markdown without its punctuation, some of which it cannot have.
   expect(await of("Ideas")).toEqual([
     { name: "Big | plan [1]", place: "Big plan 1" },
     { name: "later-id", place: "later-id" },

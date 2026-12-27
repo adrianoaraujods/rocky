@@ -15,22 +15,29 @@ function embedText(target: string, syntax: MarkdownLinks | undefined): string {
     : `![[${target}]]`
 }
 
+type EmbedRequest = {
+  client: Pick<Client, "linkTarget">
+  /** How a link in a Markdown note is written (the workspace setting). */
+  syntax: MarkdownLinks | undefined
+  path: string
+  place: string
+}
+
+/** How many texts are remembered, as one is made each time the menu opens. */
+const REMEMBERED = 50
+
 /**
  * The texts that embed cells of spreadsheets in Markdown notes, made before it
  * is known where they are pasted.
  */
-export function sheetEmbeds(
-  client: () => Pick<Client, "linkTarget"> | undefined,
-  syntax: () => MarkdownLinks | undefined,
-) {
-  /** The last one, when the vault's links are relative to their note. */
-  let relative: { text: string; path: string; place: string } | undefined
+export function sheetEmbeds() {
+  /** Those of a vault whose links are relative to their note. */
+  const relative = new Map<string, Omit<EmbedRequest, "client">>()
   return {
     /** What embeds `place` of the spreadsheet at `path`. */
-    async textFor(path: string, place: string): Promise<string> {
-      const current = client()
-      if (!current) throw new Error("no vault is open")
-      const own = await current.linkTarget(path, path)
+    async textFor({ client, ...request }: EmbedRequest): Promise<string> {
+      const { path, place, syntax } = request
+      const own = await client.linkTarget(path, path)
       const isRelative = own.startsWith("./")
       // From the vault's root, it leads there from a note in any folder.
       const target = isRelative ? `/${path}` : own
@@ -38,18 +45,20 @@ export function sheetEmbeds(
         throw new Error(
           "a link cannot lead to a file or folder with # in its name",
         )
-      const text = embedText(`${target}#${place}`, syntax())
-      relative = isRelative ? { text, path, place } : undefined
+      const text = embedText(`${target}#${place}`, syntax)
+      relative.delete(text)
+      if (isRelative) relative.set(text, request)
+      if (relative.size > REMEMBERED)
+        relative.delete(relative.keys().next().value ?? "")
       return text
     },
     /** The text to put in the note at `from` when `text` is pasted there. */
     pasted(text: string, from: string): string {
-      if (!relative || text !== relative.text) return text
-      const path = relativePath(from, relative.path)
+      const known = relative.get(text)
+      if (!known) return text
+      const path = relativePath(from, known.path)
       const target = path.startsWith("../") ? path : `./${path}`
-      return embedText(`${target}#${relative.place}`, syntax())
+      return embedText(`${target}#${known.place}`, known.syntax)
     },
   }
 }
-
-export type SheetEmbeds = ReturnType<typeof sheetEmbeds>

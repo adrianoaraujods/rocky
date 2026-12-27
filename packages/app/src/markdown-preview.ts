@@ -92,7 +92,7 @@ export type MarkdownPreviewHost = {
   /** Opens the menu of a table's row or column. */
   openTableMenu?(request: TableMenuRequest): void
   /** Extensions whose keys go before those of a table's cell. */
-  cellWriting?: Extension
+  cellWriting?(): Extension
   /** More extensions for the editor of a table's cell. */
   cellExtensions?(): Extension
   /** A cell's editor was made, and does not have the focus yet. */
