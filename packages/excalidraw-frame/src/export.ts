@@ -1,6 +1,9 @@
 import { exportToSvg } from "@excalidraw/excalidraw"
 
 import { parseDrawing, type SceneData } from "./drawing.ts"
+import { mimeTypeOf, readImage } from "./image.ts"
+import { pictureFileOf, refitted, type VaultPicture } from "./picture-file.ts"
+import { replaced, type SceneElement } from "./scene.ts"
 
 // Pictures of drawings, for the places that show one without its editor: the
 // host opens this page out of sight and asks for them by message.
@@ -42,9 +45,48 @@ async function picture(
   return new XMLSerializer().serializeToString(svg)
 }
 
+/** `scene` with pictures of the vault as they are `current` in place of its copies. */
+async function withVaultPictures(
+  scene: SceneData,
+  current: readonly VaultPicture[],
+): Promise<SceneData> {
+  let elements = (scene.elements ?? []) as readonly SceneElement[]
+  const files = { ...scene.files }
+  for (const [index, { file, dataURL }] of current.entries()) {
+    // The copy stays for one that cannot be shown.
+    const image = await readImage(dataURL).catch(() => undefined)
+    if (!image) continue
+    const id = `vault-${index}`
+    files[id] = {
+      id,
+      dataURL: image.dataURL,
+      mimeType: mimeTypeOf(image.dataURL),
+      created: 0,
+    }
+    for (const element of elements) {
+      if (element.type !== "image" || pictureFileOf(element) !== file) continue
+      const copy = scene.files?.[element.fileId ?? ""] as
+        | { dataURL?: unknown }
+        | undefined
+      const before =
+        typeof copy?.dataURL === "string"
+          ? await readImage(copy.dataURL).catch(() => undefined)
+          : undefined
+      const next = {
+        ...refitted(element, before, image),
+        fileId: id as NonNullable<typeof element.fileId>,
+        status: "saved" as const,
+      }
+      elements = replaced(elements, element, next)
+    }
+  }
+  return { ...scene, elements, files }
+}
+
 /** A drawing as pictures for a light and a dark page, unless it is empty. */
-async function pictures(text: string) {
-  const scene = parseDrawing(text)
+async function pictures(text: string, fromVault: readonly VaultPicture[]) {
+  const written = parseDrawing(text)
+  const scene = written && (await withVaultPictures(written, fromVault))
   const elements = (scene?.elements ?? []).filter(
     (one) => !(one as { isDeleted?: boolean }).isDeleted,
   )
@@ -77,7 +119,7 @@ export function servePictures(parent: Window) {
         },
         "*",
       )
-    pictures(data.text).then(answer, (cause: unknown) =>
+    pictures(data.text, data.pictures ?? []).then(answer, (cause: unknown) =>
       answer({ error: cause instanceof Error ? cause.message : String(cause) }),
     )
   })

@@ -245,6 +245,36 @@ describe("createSaver", () => {
   })
 })
 
+describe("a change that is no edit", () => {
+  beforeEach(() => void vi.useFakeTimers())
+  afterEach(() => void vi.useRealTimers())
+
+  it("is not saved by itself, but with the next edit", async () => {
+    const write = vi.fn<(text: string) => Promise<void>>(async () => {})
+    const saver = createSaver({ write, delayMs: 100 })
+    saver.change(() => "loaded", "1")
+    saver.adopt("1", "2")
+    saver.change(() => "loaded, new picture", "2")
+    await vi.advanceTimersByTimeAsync(200)
+    await saver.flush()
+    expect(write).not.toHaveBeenCalled()
+    saver.change(() => "edited, new picture", "3")
+    await vi.advanceTimersByTimeAsync(100)
+    expect(write.mock.calls).toEqual([["edited, new picture"]])
+  })
+
+  it("does not hide an edit made just before", async () => {
+    const write = vi.fn<(text: string) => Promise<void>>(async () => {})
+    const saver = createSaver({ write, delayMs: 100 })
+    saver.change(() => "loaded", "1")
+    // The edit made it "2", which was not told yet.
+    saver.adopt("2", "3")
+    saver.change(() => "edited, new picture", "3")
+    await vi.advanceTimersByTimeAsync(100)
+    expect(write.mock.calls).toEqual([["edited, new picture"]])
+  })
+})
+
 describe("flush coordination", () => {
   it("waits for an in-flight write and a newer pending edit", async () => {
     let finish!: () => void

@@ -6,7 +6,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./formula": "./src/formula.ts"
+    "./formula": "./src/formula.ts",
+    "./picture-file": "./src/picture-file.ts"
   },
   "scripts": {
     "build": "vite build",

@@ -18,7 +18,8 @@ type SceneElement = ReturnType<
   ExcalidrawImperativeAPI["getSceneElements"]
 >[number]
 
-const NO_HASH = "A link cannot lead to a file or folder with # in its name."
+export const NO_HASH =
+  "A link cannot lead to a file or folder with # in its name."
 
 /** Where Excalidraw writes a text while it is edited. */
 const editorIn = (target: EventTarget | null) =>

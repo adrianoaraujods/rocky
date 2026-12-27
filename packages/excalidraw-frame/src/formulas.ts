@@ -7,19 +7,14 @@ import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types"
 import {
   type FormulaPicture,
   formulaOf,
-  withArrowEnds,
   withFormula,
   withFormulaData,
 } from "./formula.ts"
 import { focusDrawing } from "./focus.ts"
+import { type FileId, replaced, type SceneElement, touched } from "./scene.ts"
 
 // Formulas in the drawing that is open. The host has the box they are written
 // in, and makes their pictures: the page asks for the one and is sent the other.
-
-type SceneElement = ReturnType<
-  ExcalidrawImperativeAPI["getSceneElements"]
->[number]
-type FileId = keyof ReturnType<ExcalidrawImperativeAPI["getFiles"]>
 
 /** How long two taps are a double one, as Excalidraw has it. */
 const DOUBLE_TAP_MS = 300
@@ -66,11 +61,6 @@ function place(
   // Another picture is another file: a copy of the formula, or undoing this,
   // still shows the old one.
   const fileId = crypto.randomUUID() as string as FileId & SceneElement["id"]
-  const touched = (element: SceneElement) => ({
-    version: element.version + 1,
-    versionNonce: Math.floor(Math.random() * 2 ** 31),
-    updated: Date.now(),
-  })
   let next: SceneElement[]
   let placed: SceneElement
   if (old?.type === "image") {
@@ -81,20 +71,7 @@ function place(
       status: "saved",
       ...touched(old),
     }
-    next = elements.map((element) => {
-      if (element === old) return placed
-      // Excalidraw moves the ends of arrows only as the user moves things.
-      // One with corners finds its own way, the next time it is moved.
-      return element.type === "arrow" &&
-        !("elbowed" in element && element.elbowed) &&
-        (element.startBinding?.elementId === old.id ||
-          element.endBinding?.elementId === old.id)
-        ? ({
-            ...withArrowEnds(element, old.id, old, placed),
-            ...touched(element),
-          } as SceneElement)
-        : element
-    })
+    next = replaced(elements, old, placed)
   } else {
     const { width, height, scrollX, scrollY, zoom } = api.getAppState()
     const [made] = convertToExcalidrawElements([
