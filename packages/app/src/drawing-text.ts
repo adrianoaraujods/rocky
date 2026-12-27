@@ -90,14 +90,12 @@ export function withPropertiesOf(file: string, drawn: string): string {
   return `${drawn.slice(0, first.from)}"${KEY}": ${written},${drawn.slice(start)}`
 }
 
-/** All the entries but the properties, or the text when it has none. */
-function withoutProperties(text: string): string {
-  return (
-    entriesOf(text)
-      ?.filter(({ key }) => key !== KEY)
-      .map(({ from, to }) => text.slice(from, to))
-      .join() ?? text
-  )
+/** The drawing without its properties; a text that is not one stays as it is. */
+export function withoutProperties(text: string): string {
+  const entries = entriesOf(text)
+  if (!entries) return text
+  const drawn = entries.filter(({ key }) => key !== KEY)
+  return `{${drawn.map(({ from, to }) => text.slice(from, to)).join()}}`
 }
 
 /** Whether two files are the same drawing, whatever their properties are. */

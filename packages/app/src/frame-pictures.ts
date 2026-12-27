@@ -5,6 +5,15 @@ import { FRAME_PROTOCOL } from "./frame-api.ts"
 /** A picture as SVG, for a light page and for a dark one. */
 export type FramePicture = { light: string; dark: string }
 
+/**
+ * Draws a text, or says that there is nothing in it to draw. One that is no
+ * longer `wanted` when its turn comes is not drawn, and fails.
+ */
+export type DrawPicture = (
+  text: string,
+  wanted?: () => boolean,
+) => Promise<FramePicture | "empty">
+
 /** How long the page that draws is kept for another picture. */
 const IDLE_MS = 30_000
 /** A page that does not answer by now is given up. */
@@ -14,7 +23,9 @@ const KEPT = 40
 
 type Request = {
   text: string
-  resolve: (picture: FramePicture) => void
+  /** Whether each of those who asked for it still wants it. */
+  wanted: (() => boolean)[]
+  resolve: (picture: FramePicture | "empty") => void
   reject: (cause: Error) => void
 }
 
@@ -26,8 +37,8 @@ type Request = {
  */
 export function framePictures(
   pageFiles: () => Promise<FramePageFiles>,
-): (text: string) => Promise<FramePicture> {
-  const kept = new Map<string, Promise<FramePicture>>()
+): DrawPicture {
+  const kept = new Map<string, Promise<FramePicture | "empty">>()
   // One is drawn at a time, so that a slow one is known, and fails alone.
   const queue: Request[] = []
   let drawing: { id: string; request: Request } | undefined
@@ -52,10 +63,22 @@ export function framePictures(
     draw()
   }
 
+  /** Lets go of those that nobody waits for: a note scrolled past them. */
+  const dropUnwanted = () => {
+    for (const request of queue.splice(0))
+      if (request.wanted.some((wanted) => wanted())) queue.push(request)
+      else {
+        // At once: whoever asks from now on is not to be given this failure.
+        kept.delete(request.text)
+        request.reject(new Error("The picture is no longer wanted."))
+      }
+  }
+
   /** Has the next one drawn, in a page that is opened when there is none. */
   function draw() {
     if (drawing) return
     clearTimeout(timer)
+    dropUnwanted()
     if (queue.length === 0) {
       timer = setTimeout(close, IDLE_MS)
       return
@@ -101,8 +124,9 @@ export function framePictures(
     ) {
       const request = drawing?.request
       drawing = undefined
-      const { light, dark, error } = data
-      if (typeof light === "string" && typeof dark === "string")
+      const { light, dark, empty, error } = data
+      if (empty === true) request?.resolve("empty")
+      else if (typeof light === "string" && typeof dark === "string")
         request?.resolve({ light, dark })
       else request?.reject(new Error(String(error)))
       draw()
@@ -131,16 +155,21 @@ export function framePictures(
     document.body.append(element)
   }
 
-  return (text) => {
+  return (text, wanted = () => true) => {
     const known = kept.get(text)
-    if (known) return known
-    const picture = new Promise<FramePicture>((resolve, reject) => {
-      queue.push({ text, resolve, reject })
+    if (known) {
+      queue.find((request) => request.text === text)?.wanted.push(wanted)
+      return known
+    }
+    const picture = new Promise<FramePicture | "empty">((resolve, reject) => {
+      queue.push({ text, wanted: [wanted], resolve, reject })
       draw()
     })
     kept.set(text, picture)
     // A failure may pass.
-    picture.catch(() => kept.delete(text))
+    picture.catch(() => {
+      if (kept.get(text) === picture) kept.delete(text)
+    })
     if (kept.size > KEPT) kept.delete(kept.keys().next().value ?? "")
     return picture
   }

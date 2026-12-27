@@ -54,3 +54,35 @@ it("draws one at a time, and one that hangs fails alone", async () => {
   await vi.advanceTimersByTimeAsync(30_000)
   expect(document.querySelector("iframe")).toBeNull()
 })
+
+it("skips what nobody wants any more, and draws what is asked for again", async () => {
+  const picture = framePictures(PAGE)
+  let here = true
+  const passed = picture("passed", () => here).catch(
+    (cause: Error) => cause.message,
+  )
+  const back = picture("back", () => here)
+  const again = picture("back")
+  here = false
+  const page = await opened()
+  page.says({ event: "picture.exports" })
+  expect(await passed).toBe("The picture is no longer wanted.")
+  const [request] = page.asked.mock.calls[0] ?? []
+  expect(request).toMatchObject({ text: "back" })
+  page.says({ ...(request as object), event: "picture.exported", empty: true })
+  expect(await back).toBe("empty")
+  expect(await again).toBe("empty")
+
+  here = true
+  const once = picture("passed", () => here)
+  await vi.advanceTimersByTimeAsync(0)
+  const [second] = page.asked.mock.calls[1] ?? []
+  expect(second).toMatchObject({ text: "passed" })
+  page.says({
+    ...(second as object),
+    event: "picture.exported",
+    light: "l",
+    dark: "d",
+  })
+  expect(await once).toEqual({ light: "l", dark: "d" })
+})

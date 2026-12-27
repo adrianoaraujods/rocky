@@ -31,7 +31,7 @@ import { parseWikiLink } from "remark-obsidian-md/syntax"
 import { markdownLanguage } from "./code-languages.ts"
 import { isDrawingNote } from "./drawing-note.ts"
 import type { LinkPlace } from "./drawing-link.ts"
-import type { FramePicture } from "./frame-pictures.ts"
+import type { DrawPicture, FramePicture } from "./frame-pictures.ts"
 import { frontmatterLength } from "./frontmatter.ts"
 import { imageMimeType } from "./image-tab.tsx"
 import { decodeMarkdownDestination, wikiLinkLabel } from "./link-text.ts"
@@ -57,14 +57,25 @@ import {
 } from "./markdown-parse.ts"
 import { markdownTables, type TableMenuRequest } from "./markdown-table.ts"
 import { asksNewTab } from "./new-tab-click.ts"
+import { isDrawingPath, isMarkdownPath } from "./paths.ts"
+import { messageOf } from "./tab-state.tsx"
 import { readVaultText } from "./vault-text.ts"
 
 export type MarkdownPreviewHost = {
   client: Pick<Client, "readFile" | "resolveLink">
   follow(target: string, chip: LinkPlace, newTab: boolean, from: string): void
   openWeb(url: string, system: boolean): boolean
-  /** Draws the drawing in a note; none when nothing here shows drawings. */
-  drawing?(text: string, path: string): Promise<FramePicture> | undefined
+  /**
+   * Draws a drawing, or the one in a note, if it is still `wanted` when its
+   * turn comes; none when nothing here shows drawings.
+   */
+  drawing?(
+    text: string,
+    path: string,
+    wanted: () => boolean,
+  ): ReturnType<DrawPicture> | undefined
+  /** The last picture of each embed, which shows until the next one is there. */
+  lastDrawn?: Map<string, FramePicture>
   /** Opens the menu of a table's row or column. */
   openTableMenu?(request: TableMenuRequest): void
   /** More extensions for the editor of a table's cell. */
@@ -96,6 +107,18 @@ function linkLabel(node: Construct["node"]): string {
   return children
     .map((child, index) => (tags.has(index) ? "" : linkLabel(child)))
     .join("")
+}
+
+/** Last pictures kept for a note's embeds. */
+const LAST_DRAWN = 40
+
+/** The size a picture says it has. */
+function pictureSize(svg: string) {
+  const tag = /<svg[^>]*>/.exec(svg)?.[0] ?? ""
+  const side = (name: string) =>
+    Number(new RegExp(`\\s${name}="([\\d.]+)`).exec(tag)?.[1])
+  const [width, height] = [side("width"), side("height")]
+  return width > 0 && height > 0 ? { width, height } : undefined
 }
 
 type VaultWidgetOptions = {
@@ -195,9 +218,73 @@ class VaultWidget extends WidgetType {
       return img
     }
     container.className = "rocky-markdown-embed"
+    // Pictures of drawings take their room before they have loaded, so that
+    // the note does not jump.
+    const drawn = (svg: string, className: string) => {
+      const img = image(svg, "image/svg+xml")
+      const natural = pictureSize(svg)
+      if (natural && !size?.[2]) {
+        if (!size?.[1]) img.width = natural.width
+        img.style.aspectRatio = `${natural.width} / ${natural.height}`
+      }
+      img.className = className
+      return img
+    }
+    const showDrawing = ({ light, dark }: FramePicture) => {
+      chip.replaceChildren(
+        drawn(light, "rocky-drawing-light"),
+        drawn(dark, "rocky-drawing-dark"),
+      )
+      container.dataset.block = ""
+      view.requestMeasure()
+    }
+    const last = `${from}\0${target}`
+    const before = host.lastDrawn?.get(last)
+    if (before) showDrawing(before)
+    /** Leaves the link, and says why there is no picture. */
+    const noDrawing = (reason?: string) => {
+      host.lastDrawn?.delete(last)
+      delete container.dataset.block
+      chip.textContent = label
+      if (reason) {
+        const says = doc.createElement("span")
+        says.className = "rocky-embed-missing"
+        says.textContent = ` ${reason}`
+        container.append(says)
+      }
+      view.requestMeasure()
+    }
+    const draw = async (path: string, text: string) => {
+      const picture = await host.drawing?.(text, path, () => alive)
+      if (!alive) return
+      if (!picture) return noDrawing()
+      if (picture === "empty") return noDrawing("This drawing is empty")
+      if (picture !== before) showDrawing(picture)
+      if (!host.lastDrawn) return
+      host.lastDrawn.delete(last)
+      host.lastDrawn.set(last, picture)
+      if (host.lastDrawn.size > LAST_DRAWN)
+        host.lastDrawn.delete(host.lastDrawn.keys().next().value ?? "")
+    }
+    const drawingFailed = (cause: unknown) => {
+      if (alive)
+        noDrawing(`This drawing could not be shown: ${messageOf(cause)}`)
+    }
     void resolution
       .then(async (result) => {
-        if (!alive || result.status !== "resolved") return
+        if (!alive) return
+        if (result.status !== "resolved") {
+          if (before) noDrawing()
+          return
+        }
+        if (isDrawingPath(result.path)) {
+          await readVaultText(host.client, result.path)
+            .then((text) => (alive ? draw(result.path, text) : undefined))
+            .catch(drawingFailed)
+          return
+        }
+        // A Markdown note may be a drawing too: its text tells.
+        if (before && !isMarkdownPath(result.path)) noDrawing()
         const type = imageMimeType(result.path)
         if (type) {
           const bytes = await host.client.readFile(result.path)
@@ -214,16 +301,10 @@ class VaultWidget extends WidgetType {
           if (!alive) return
           if (isDrawingNote(text)) {
             // Without what draws it, its text says nothing: it is a link.
-            const picture = await host.drawing?.(text, result.path)
-            if (!alive || !picture) return
-            const light = image(picture.light, "image/svg+xml")
-            const dark = image(picture.dark, "image/svg+xml")
-            light.className = "rocky-drawing-light"
-            dark.className = "rocky-drawing-dark"
-            chip.replaceChildren(light, dark)
-            container.dataset.block = ""
+            await draw(result.path, text).catch(drawingFailed)
             return
           }
+          if (before) noDrawing()
           const body = doc.createElement("span")
           body.className = "rocky-embedded-note"
           container.append(body)
