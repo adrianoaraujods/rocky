@@ -83,11 +83,17 @@ const COSTS = () =>
       ],
       { hiddenColumns: [2] },
     ),
-    sheet("A#1!B2", [
-      ["a", "b", "c"],
-      ["d", "e", "f"],
-      ["g", "h", "i"],
-    ]),
+    sheet(
+      "A#1!B2",
+      [
+        ["a", "b", "c"],
+        ["d", "e", "f"],
+        ["g", "h", "i"],
+        ["merged", null, "j"],
+        [null, null, "k"],
+      ],
+      { merges: [{ startRow: 3, endRow: 4, startColumn: 0, endColumn: 1 }] },
+    ),
     sheet("Blank", []),
   )
 
@@ -119,7 +125,10 @@ test("a spreadsheet, a sheet or a range shows as a table, and one page reads the
     ["Note", "Cost"],
     ["Ideas", "1.25"],
   ])
-  expect(await texts(page, 4)).toHaveLength(3)
+  expect((await texts(page, 4)).slice(3)).toEqual([["merged", "j"], ["k"]])
+  const merged = embeds(page).nth(4).getByText("merged")
+  await expect(merged).toHaveAttribute("rowspan", "2")
+  await expect(merged).toHaveAttribute("colspan", "2")
 
   await expect(cells(page).nth(0)).toHaveCSS("font-weight", "600")
   await expect(cells(page).nth(1)).toHaveCSS("font-style", "italic")
@@ -311,18 +320,29 @@ test("renaming a spreadsheet updates its embeds and keeps their ranges", async (
   await expect(cells(page)).toHaveCount(4)
 })
 
-test("a large embed scrolls in its own box, and typing stays quick", async ({
+test("a large embed scrolls in its own box, keeps few rows, and says what it leaves out", async ({
   page,
 }) => {
-  const rows = Array.from({ length: 3000 }, (_, row) =>
-    Array.from({ length: 30 }, (_cell, column) => `r${row}c${column}`),
+  // Text of more than a line, so that rows are not as tall as one is guessed.
+  const rows = Array.from({ length: 5200 }, (_, row) =>
+    Array.from({ length: 20 }, (_cell, column) =>
+      column === 1 && row % 3 === 0 ? "word ".repeat(20) : `r${row}c${column}`,
+    ),
   )
   await open(page, {
-    "Large.xlsx": await xlsx(sheet("S", rows)),
+    "Large.xlsx": await xlsx(
+      sheet("S", rows, {
+        merges: [
+          // Taller than what is kept.
+          { startRow: 100, endRow: 899, startColumn: 2, endColumn: 3 },
+        ],
+      }),
+    ),
     "Uses.md": "Start\n\n![[Large.xlsx]]\n\nEnd\n",
   })
   const box = embeds(page).getByRole("region")
   await expect(box).toBeVisible()
+  await expect(embeds(page)).toContainText("First 5,000 of 5,200 rows")
   const size = await box.evaluate((element) => ({
     height: element.clientHeight,
     scrolls: element.scrollWidth > element.clientWidth,
@@ -334,29 +354,71 @@ test("a large embed scrolls in its own box, and typing stays quick", async ({
   expect(size).toMatchObject({ scrolls: true, page: true, note: true })
   expect(size.height).toBeLessThan(400)
 
-  const editor = page.locator(".cm-content:visible").first()
-  await editor.getByText("Start", { exact: true }).click()
-  const times: number[] = []
-  for (let i = 0; i < 12; i++)
-    times.push(
-      await page.evaluate(
-        () =>
-          new Promise<number>((resolve) => {
-            const start = performance.now()
-            document.execCommand("insertText", false, "x")
-            requestAnimationFrame(() =>
-              setTimeout(() => resolve(performance.now() - start)),
-            )
-          }),
-      ),
-    )
-  // Generous for a busy machine; it takes about a frame.
-  expect(times.toSorted((a, b) => a - b)[6]).toBeLessThan(100)
+  // Every key typed in the note costs time for each cell that is there.
+  const few = async () => expect(await cells(page).count()).toBeLessThan(2500)
+  await few()
+  const scrollTo = (share: number) =>
+    box.evaluate((element, to) => {
+      element.scrollTo(0, element.scrollHeight * to)
+    }, share)
+  /** The first cells of the rows that show, and whether they fill the box. */
+  const showing = () =>
+    box.evaluate((element) => {
+      const { top, bottom } = element.getBoundingClientRect()
+      const all = [...element.querySelectorAll("tr")]
+        .map((row) => ({ row, at: row.getBoundingClientRect() }))
+        .filter(({ at }) => at.bottom > top + 1 && at.top < bottom - 1)
+      return {
+        rows: all.map(({ row }) =>
+          Number(row.cells[0]?.textContent?.match(/\d+/)?.[0]),
+        ),
+        full:
+          (all[0]?.at.top ?? Infinity) <= top + 1 &&
+          (all.at(-1)?.at.bottom ?? 0) >= bottom - 2,
+      }
+    })
+  for (const share of [0.1, 0.5, 0.3, 0.02]) {
+    await scrollTo(share)
+    await expect.poll(async () => (await showing()).full).toBe(true)
+    const { rows: seen } = await showing()
+    expect(seen).toEqual(seen.map((_, at) => (seen[0] ?? 0) + at))
+    expect(seen[0]).toBeGreaterThan(5000 * share * 0.5)
+    // A merged cell keeps the columns after it in place.
+    const columns = await box
+      .getByText(`r${seen[1]}c4`, { exact: true })
+      .evaluate((cell) => cell.getBoundingClientRect().left)
+    const first = await box
+      .locator("td", { hasText: new RegExp(`^r${seen[1]}c0$`) })
+      .evaluate((cell) => cell.getBoundingClientRect().left)
+    expect(columns - first).toBeGreaterThan(300)
+    await few()
+  }
 
-  // The rest comes as it is scrolled to.
-  const last = box.getByText("r2999c0", { exact: true })
+  const last = box.getByText("r4999c0", { exact: true })
   await expect(async () => {
-    await box.evaluate((element) => element.scrollTo(0, element.scrollHeight))
+    await scrollTo(1)
     await expect(last).toBeInViewport({ timeout: 200 })
   }).toPass({ timeout: 30_000 })
+  await few()
+})
+
+test("the first Ctrl+End in a note of embeds stays at the end as they load", async ({
+  page,
+}) => {
+  const rows = Array.from({ length: 60 }, (_, row) => [`r${row}`, row])
+  const parts = Array.from(
+    { length: 25 },
+    (_, at) => `Part ${at}\n\n![[Rows.xlsx#A${at + 1}:B${at + 8}]]\n\n`,
+  )
+  await open(page, {
+    "Rows.xlsx": await xlsx(sheet("S", rows)),
+    "Uses.md": `Start\n\n${parts.join("")}The end\n`,
+  })
+  await expect(cells(page).first()).toBeVisible()
+  const editor = page.locator(".cm-content:visible").first()
+  await editor.getByText("Start", { exact: true }).click()
+  await page.keyboard.press("Control+End")
+  // The last embed, right above the end, has loaded.
+  await expect(embeds(page).getByText("r31", { exact: true })).toBeVisible()
+  await expect(editor.getByText("The end", { exact: true })).toBeInViewport()
 })

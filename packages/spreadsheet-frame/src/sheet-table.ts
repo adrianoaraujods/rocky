@@ -30,7 +30,7 @@ import type {
 
 /** What is shown of a larger table; its spreadsheet has the rest. */
 const ROWS_SHOWN = 5000
-const COLUMNS_SHOWN = 500
+const COLUMNS_SHOWN = 100
 const CELLS_SHOWN = 100_000
 const TEXT_SHOWN = 2000
 

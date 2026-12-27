@@ -60,6 +60,7 @@ import { markdownTables, type TableMenuRequest } from "./markdown-table.ts"
 import { drawSheet, noTable, type ShownSheet } from "./markdown-sheet.ts"
 import { asksNewTab } from "./new-tab-click.ts"
 import { isDrawingPath, isMarkdownPath, isSpreadsheetPath } from "./paths.ts"
+import { keepCaretInPlace } from "./scroll-anchor.ts"
 import { messageOf } from "./tab-state.tsx"
 import { readVaultText } from "./vault-text.ts"
 
@@ -251,7 +252,6 @@ class VaultWidget extends WidgetType {
         drawn(dark, "rocky-drawing-dark"),
       )
       container.dataset.block = ""
-      view.requestMeasure()
     }
     const [file = "", ...rest] = target.split("#")
     const showSheet = (sheet: ShownSheet) => {
@@ -259,7 +259,6 @@ class VaultWidget extends WidgetType {
       leadsTo = `${file}#${sheet.table.place}`
       chip.setAttribute("href", leadsTo)
       container.dataset.block = ""
-      view.requestMeasure()
     }
     const last = `${from}\0${target}`
     const before = host.lastDrawn?.get(last)
@@ -275,25 +274,25 @@ class VaultWidget extends WidgetType {
     /** Leaves the link, and says why there is no picture or table. */
     const linkOnly = (reason?: string) => {
       host.lastDrawn?.delete(last)
-      delete container.dataset.block
       leadsTo = target
-      chip.setAttribute("href", target)
-      chip.textContent = label
-      container.replaceChildren(chip)
-      if (reason) {
+      keepCaretInPlace(view, () => {
+        delete container.dataset.block
+        chip.setAttribute("href", target)
+        chip.textContent = label
+        container.replaceChildren(chip)
+        if (!reason) return
         const says = doc.createElement("span")
         says.className = "rocky-embed-missing"
         says.textContent = ` ${reason}`
         container.append(says)
-      }
-      view.requestMeasure()
+      })
     }
     const draw = async (path: string, text: string) => {
       const picture = await host.drawing?.(text, path, () => alive)
       if (!alive) return
       if (!picture) return linkOnly()
       if (picture === "empty") return linkOnly("This drawing is empty")
-      if (picture !== before) showDrawing(picture)
+      if (picture !== before) keepCaretInPlace(view, () => showDrawing(picture))
       keep(picture)
     }
     const tabulate = async (path: string) => {
@@ -305,9 +304,8 @@ class VaultWidget extends WidgetType {
       const shown = before && "table" in before ? before : undefined
       if (shown?.table === table && shown.path === path) return keep(shown)
       // Changed, it stays where the reader had scrolled it to.
-      const { top = 0, left = 0 } = shown ?? {}
-      const sheet = { path, table, top, left }
-      showSheet(sheet)
+      const sheet = { top: 0, left: 0, ...shown, path, table }
+      keepCaretInPlace(view, () => showSheet(sheet))
       keep(sheet)
     }
     const drawingFailed = (cause: unknown) => {

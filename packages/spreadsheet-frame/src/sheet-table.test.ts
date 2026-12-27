@@ -286,4 +286,9 @@ it("shows a part of a sheet that is too large, and says how large it is", () => 
   )
   expect(made).toHaveLength(5000)
   expect(total).toEqual({ rows: 6000, columns: 2 })
+
+  const wide = [Array.from({ length: 120 }, (_, column) => column)]
+  const cut = shown(tableOf({ sheets: [sheet("S", wide)] }, "xlsx", ""))
+  expect(cut.columns).toHaveLength(100)
+  expect(cut.total).toEqual({ rows: 1, columns: 120 })
 })

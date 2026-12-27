@@ -35,6 +35,8 @@
   max-height: 24rem;
   overflow: auto;
   overscroll-behavior-x: contain;
+  /* markdown-sheet.ts keeps the rows in place as others come and go. */
+  overflow-anchor: none;
   /* What is in it changes nothing around it, such as the line being typed. */
   contain: content;
   border: 1px solid var(--border);
