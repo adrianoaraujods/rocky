@@ -75,6 +75,13 @@ type Placed = {
   width: number
   height: number
   angle: number
+  /** The part of the picture that shows, in its own pixels. */
+  crop?: {
+    width: number
+    height: number
+    naturalWidth: number
+    naturalHeight: number
+  } | null
   customData?: unknown
 }
 
@@ -89,9 +96,13 @@ export function withFormula<Element extends Placed>(
   before: string | undefined,
 ): Element & { crop: null } {
   const old = naturalSize(before)
+  const { crop } = element
+  const wholeWidth = element.width * (crop ? crop.naturalWidth / crop.width : 1)
+  const wholeHeight =
+    element.height * (crop ? crop.naturalHeight / crop.height : 1)
   const scale = old
-    ? Math.min(element.width / old.width, element.height / old.height)
-    : element.height / picture.height
+    ? Math.min(wholeWidth / old.width, wholeHeight / old.height)
+    : wholeHeight / picture.height
   const width = picture.width * scale
   const height = picture.height * scale
   // An element turns around its middle.

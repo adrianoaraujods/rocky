@@ -56,6 +56,7 @@ import {
   type Tab,
   type ToolId,
   initialLayout,
+  isDrawingTab,
   layout,
   layoutPanels,
   newTerminalTabId,
@@ -403,9 +404,9 @@ export function App({
   // Extra-tool commands return focus to their new tab, not the old panel's
   // command trigger; restoring that trigger would move the layout focus back.
   const extraToolCommand = useRef(false)
-  // A command that opens a name field in the tree must leave focus there:
-  // restoring the palette's trigger would blur the field, which cancels it.
-  const nameFieldCommand = useRef(false)
+  // A command that opens a field (a name in the tree, a formula) leaves focus
+  // there: restoring the palette's trigger would blur it, and cancel a name.
+  const fieldCommand = useRef(false)
   // Extra file trees join this already-open vault instead of opening another.
   const [openVaultRef, setOpenVaultRef] = useState<VaultRef>()
   const start = useStart(client)
@@ -1317,7 +1318,7 @@ export function App({
     setQuickOpen(undefined)
     closePicker()
     setCandidates(undefined)
-    nameFieldCommand.current = false
+    fieldCommand.current = false
     setCommandsOpen(true)
   }, [closePicker])
 
@@ -1763,6 +1764,8 @@ export function App({
           : undefined
       case "insert-table":
         return { disabled: !client || !focusedMarkdown }
+      case "insert-formula":
+        return { disabled: !client || !isDrawingTab(focusedTab) }
       case "command-palette":
         return { hidden: true }
       case "back":
@@ -1817,7 +1820,7 @@ export function App({
     event?.preventDefault()
     if (edge && event?.repeat) return
     extraToolCommand.current = runs.startsWith(newToolPrefix)
-    nameFieldCommand.current = NAME_FIELD_COMMANDS.has(runs)
+    fieldCommand.current = FIELD_COMMANDS.has(runs)
     setCommandsOpen(false)
     if (!state || state.disabled) return
     if (runs.startsWith(showToolPrefix)) {
@@ -1913,6 +1916,9 @@ export function App({
         break
       case "insert-table":
         withFocusedView(insertTable)
+        break
+      case "insert-formula":
+        frameSaves.current.get(focusedTab?.id ?? "")?.insertFormula?.()
         break
       case "back":
         void go(-1)
@@ -2886,7 +2892,7 @@ export function App({
               entries={commandEntries}
               emptyMessage="No commands match"
               finalFocus={() =>
-                !extraToolCommand.current && !nameFieldCommand.current
+                !extraToolCommand.current && !fieldCommand.current
               }
               onOpenChange={setCommandsOpen}
               onPick={(entry) =>
@@ -2932,12 +2938,13 @@ export function App({
   )
 }
 
-/** Commands that open a name field in the file tree. */
-const NAME_FIELD_COMMANDS = new Set([
+/** Commands that open a field: one in the file tree, or the box of a formula. */
+const FIELD_COMMANDS = new Set([
   "new-note",
   "new-typst-note",
   "new-markdown-note",
   "new-folder",
   "new-drawing",
   "new-spreadsheet",
+  "insert-formula",
 ])

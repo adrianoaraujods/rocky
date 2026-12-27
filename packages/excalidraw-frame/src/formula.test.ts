@@ -29,6 +29,9 @@ const element = {
   customData: withFormulaData({ other: 1, rocky: { more: 2 } }, wide),
 }
 
+const having = (formula: unknown, type = "image") =>
+  formulaOf({ type, customData: { rocky: { formula } } })
+
 describe("the formula kept with an element", () => {
   it("is its source and language, beside what else is there", () => {
     expect(element.customData).toEqual({
@@ -39,8 +42,6 @@ describe("the formula kept with an element", () => {
   })
 
   it("is none when Rocky cannot edit it", () => {
-    const having = (formula: unknown, type = "image") =>
-      formulaOf({ type, customData: { rocky: { formula } } })
     expect(formulaOf({ type: "image" })).toBeUndefined()
     expect(formulaOf({ type: "image", customData: null })).toBeUndefined()
     expect(having("x")).toBeUndefined()
@@ -66,6 +67,23 @@ describe("a formula drawn again", () => {
     // As in a drawing from Obsidian, whose pictures have another shape.
     const next = withFormula(element, wide, svg("-1 -1.5 40 10"))
     expect([next.width, next.height]).toEqual([60, 10])
+  })
+
+  it("shows whole, at its scale, when only a part of it did", () => {
+    const crop = {
+      x: 0,
+      y: 0,
+      width: 10,
+      height: 20,
+      naturalWidth: 20,
+      naturalHeight: 20,
+    }
+    const next = withFormula(
+      { ...element, width: 20, crop },
+      wide,
+      svg("0 0 20 20"),
+    )
+    expect(next).toMatchObject({ width: 120, height: 20, crop: null })
   })
 
   it("keeps its height when the old picture is not there", () => {

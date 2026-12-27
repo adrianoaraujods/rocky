@@ -18,6 +18,7 @@ import { createRoot } from "react-dom/client"
 
 import { createSaver, linkIn, parseDrawing, type SceneData } from "./drawing.ts"
 import { servePictures } from "./export.ts"
+import { openFormula, serveFormulas } from "./formulas.ts"
 import {
   announceFlushable,
   handleFlushMessage,
@@ -86,8 +87,8 @@ document.addEventListener("auxclick", (event) => {
 })
 
 /**
- * Excalidraw's own menu, for what a drawing in Rocky has of it, and the
- * drawing's properties, which the host shows.
+ * Excalidraw's own menu, for what a drawing in Rocky has of it, with the
+ * drawing's properties and the box for a formula, which the host shows.
  */
 function DrawingMenu() {
   return (
@@ -99,6 +100,9 @@ function DrawingMenu() {
         }
       >
         Properties
+      </MainMenu.Item>
+      <MainMenu.Item icon={<FormulaIcon />} onSelect={() => openFormula()}>
+        Insert formula
       </MainMenu.Item>
       <MainMenu.DefaultItems.SearchMenu />
       <MainMenu.DefaultItems.Help />
@@ -113,8 +117,18 @@ function DrawingMenu() {
   )
 }
 
-/** A list, in the strokes of Excalidraw's icons. */
-function PropertiesIcon() {
+/** A list. */
+const PropertiesIcon = () => (
+  <MenuIcon d="M4 6h3M4 12h3M4 18h3M11 6h9M11 12h9M11 18h9" />
+)
+
+/** A square root. */
+const FormulaIcon = () => (
+  <MenuIcon d="M3 13h2.5l3 6L12 5h9M13.5 11l5 7M18.5 11l-5 7" />
+)
+
+/** A path in the strokes of Excalidraw's icons. */
+function MenuIcon({ d }: { d: string }) {
   return (
     <svg
       aria-hidden="true"
@@ -125,7 +139,7 @@ function PropertiesIcon() {
       strokeLinecap="round"
       strokeLinejoin="round"
     >
-      <path d="M4 6h3M4 12h3M4 18h3M11 6h9M11 12h9M11 18h9" />
+      <path d={d} />
     </svg>
   )
 }
@@ -202,6 +216,11 @@ function Drawing({
       flush()
     }
   }, [saver])
+  const [api, setApi] = useState<ExcalidrawImperativeAPI>()
+  useEffect(
+    () => (api && !readOnly ? serveFormulas(api) : undefined),
+    [api, readOnly],
+  )
   const initialData = useMemo(
     () => (scene ? { ...scene, scrollToContent: true } : undefined),
     [scene],
@@ -220,7 +239,7 @@ function Drawing({
           const loaded = element.link?.replaceAll("&quot;", '"') ?? ""
           openLink(written || loaded, event.detail)
         }}
-        excalidrawAPI={readOnly ? showAll : undefined}
+        excalidrawAPI={readOnly ? showAll : setApi}
         onChange={
           readOnly
             ? undefined

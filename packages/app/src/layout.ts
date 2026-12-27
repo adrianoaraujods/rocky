@@ -347,6 +347,15 @@ export function notePathOf(tab: Tab): string | undefined {
   return undefined
 }
 
+/** Whether a tab shows a drawing to draw in, not its text. */
+export function isDrawingTab(tab: Tab | undefined): boolean {
+  return (
+    tab?.content.type === "plugin-file" &&
+    tab.content.documentType === "drawing" &&
+    tab.content.source !== true
+  )
+}
+
 /** The title shown on a note or tool tab; `tools` names the tool tabs. */
 export function tabTitle(
   tab: Tab,
