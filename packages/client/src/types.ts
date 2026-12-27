@@ -448,8 +448,8 @@ export type TreeNode = {
    */
   nameProblem?: string
   /**
-   * A folder's folder note (ADR-0022), `Projects/Projects.typ`: opened when
-   * the folder is opened, and not listed in `children`.
+   * A folder's folder note (ADR-0022), `Projects/Projects.typ`: opened from
+   * the folder's name in the tree, and not listed in `children`.
    */
   folderNote?: string
   /**
