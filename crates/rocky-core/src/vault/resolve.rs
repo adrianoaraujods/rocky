@@ -382,6 +382,7 @@ impl<S> Vault<S> {
             _ if matches!(syntax, LinkSyntax::Html | LinkSyntax::Hyperlink) => {
                 relative_target(from, path)
             }
+            _ if syntax == LinkSyntax::ElementFile => format!("/{path}"),
             LinkTargetStyle::Shortest => self.shortest_target(path, syntax),
             LinkTargetStyle::VaultRoot => format!("/{}", path),
             LinkTargetStyle::Relative => relative_target(from, path),
@@ -395,6 +396,7 @@ impl<S> Vault<S> {
             | LinkSyntax::Markdown
             | LinkSyntax::Html
             | LinkSyntax::ElementPath
+            | LinkSyntax::ElementFile
             | LinkSyntax::Hyperlink
             | LinkSyntax::CellWikilink
             | LinkSyntax::Parent(_) => target,
@@ -452,7 +454,8 @@ impl<S> Vault<S> {
             LinkSyntax::Markdown
             | LinkSyntax::Html
             | LinkSyntax::Hyperlink
-            | LinkSyntax::ElementPath => true,
+            | LinkSyntax::ElementPath
+            | LinkSyntax::ElementFile => true,
             LinkSyntax::Wikilink | LinkSyntax::ElementWikilink | LinkSyntax::Property(_) => {
                 !self.is_markdown(path)
             }

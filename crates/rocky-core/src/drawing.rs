@@ -75,6 +75,24 @@ struct Element<'a> {
     name: Option<&'a RawValue>,
     #[serde(borrow, default)]
     is_deleted: Option<&'a RawValue>,
+    #[serde(borrow, default, rename = "type")]
+    kind: Option<&'a RawValue>,
+    #[serde(borrow, default)]
+    custom_data: Option<&'a RawValue>,
+}
+
+impl<'a> Element<'a> {
+    /// The vault file that a picture came from, `customData.rocky.file`
+    /// (`picture-file.ts` in the drawing plugin's page).
+    fn file(&self) -> Option<&'a RawValue> {
+        if !is_string(self.kind?, "image") {
+            return None;
+        }
+        let entry = |object: &'a RawValue, key: &str| {
+            serde_json::from_str::<Entries>(object.get()).ok()?.get(key)
+        };
+        entry(entry(self.custom_data?, "rocky")?, "file")
+    }
 }
 
 /// A drawing's text, taken apart.
@@ -145,15 +163,15 @@ impl<'a> Drawing<'a> {
             .collect()
     }
 
-    /// The links into the vault: those in its properties, as in any note, and
-    /// the one each element can have.
+    /// The links into the vault: those in its properties, as in any note, the
+    /// one each element can have, and the file a picture came from.
     pub fn links(&self) -> Vec<Link> {
         let mut links = self
             .header()
             .map(|header| property_links(self.text, header.yaml))
             .unwrap_or_default();
-        for raw in self.elements().iter().filter_map(|element| element.link) {
-            links.extend(element_link(raw).map(|link| {
+        let mut add = |raw: &'a RawValue, link: Option<Link>| {
+            links.extend(link.map(|link| {
                 // Inside the quotes.
                 let start = self.range(raw).start + 1;
                 let written = &raw.get()[1..];
@@ -163,6 +181,14 @@ impl<'a> Drawing<'a> {
                     ..link
                 }
             }));
+        };
+        for element in self.elements() {
+            if let Some(raw) = element.link {
+                add(raw, element_link(raw));
+            }
+            if let Some(raw) = element.file() {
+                add(raw, element_file(raw));
+            }
         }
         links
     }
@@ -332,6 +358,17 @@ fn element_link(raw: &RawValue) -> Option<Link> {
         },
     };
     (!link.target.is_empty() && !has_url_scheme(&link.target)).then_some(link)
+}
+
+/// The file that a picture says it came from: a path from the vault's root, as
+/// it is, with a slash ahead.
+fn element_file(raw: &RawValue) -> Option<Link> {
+    let target = string(raw)?;
+    target.starts_with('/').then(|| Link {
+        range: 0..target.len(),
+        target,
+        syntax: LinkSyntax::ElementFile,
+    })
 }
 
 /// Where the byte `at` of the text of a JSON string is in it as `written`,
