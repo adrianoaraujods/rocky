@@ -18,7 +18,10 @@ it("lists a workbook's sheets with the page that reads its tables, and once", as
   const asked = vi.spyOn(frame, "postMessage")
   const says = (data: object) =>
     window.dispatchEvent(
-      new MessageEvent("message", { source: frame, data: { rocky: 1, ...data } }),
+      new MessageEvent("message", {
+        source: frame,
+        data: { rocky: 1, ...data },
+      }),
     )
   const answer = (at: number, data: object) =>
     says({ ...(asked.mock.calls[at]?.[0] as object), ...data })
@@ -27,10 +30,14 @@ it("lists a workbook's sheets with the page that reads its tables, and once", as
   answer(0, { event: "table.exported", nothing: "empty", of: "file" })
   expect(await table).toEqual({ nothing: "empty", of: "file" })
   expect(asked.mock.calls[1]?.[0]).toMatchObject({ list: "sheets" })
-  answer(1, { event: "table.exported", sheets: ["Zebra", "Apple"] })
-  expect(await sheets).toEqual(["Zebra", "Apple"])
+  const names = [
+    { name: "Zebra", place: "Zebra" },
+    { name: "A1", place: "'A1'" },
+  ]
+  answer(1, { event: "table.exported", sheets: names })
+  expect(await sheets).toEqual(names)
 
   const again = { path: "Costs.xlsx", bytes: new Uint8Array([1, 2]) }
-  expect(await tables.sheets(again)).toEqual(["Zebra", "Apple"])
+  expect(await tables.sheets(again)).toEqual(names)
   expect(asked).toHaveBeenCalledTimes(2)
 })

@@ -1,5 +1,7 @@
 import { kindOf, openWorkbook } from "./file.ts"
+import { writeSheetRange } from "./sheet-range.ts"
 import { tableOf } from "./sheet-table.ts"
+import type { SheetName } from "./table-message.ts"
 import type { Workbook } from "./workbook.ts"
 
 // Sheets as tables, for the notes that embed them: the app opens this page out
@@ -54,7 +56,14 @@ export function serveTables(parent: Window) {
     if (typeof place === "string") return tableOf(workbook, kind, place)
     // The one sheet of a `.csv` file has no name for a link.
     const sheets = kind === "csv" ? [] : workbook.sheets
-    return { sheets: sheets.map(({ name }) => name) }
+    return {
+      sheets: sheets.map(
+        ({ name }): SheetName => ({
+          name,
+          place: writeSheetRange({ sheet: name }),
+        }),
+      ),
+    }
   }
 
   window.addEventListener("message", ({ source, data }: MessageEvent) => {

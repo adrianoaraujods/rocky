@@ -14,6 +14,7 @@ import {
 } from "@univerjs/presets"
 
 import { goTo, installCellLinks } from "./cell-links.ts"
+import { installCopyEmbed } from "./copy-embed.ts"
 import {
   type FileKind,
   WARNINGS,
@@ -149,8 +150,11 @@ async function start(path: string, kind: FileKind, colors: RockyColors) {
     })
   const complaint = document.createElement("div")
   banner.append(complaint)
-  const say = (message: string) =>
-    complaint.replaceChildren(notice(message, "alert", true))
+  const say = (message: string) => {
+    const said = notice(message, "alert", true)
+    complaint.replaceChildren(said)
+    return () => said.remove()
+  }
   const setLinkColors = installCellLinks({
     injector,
     univerAPI,
@@ -168,6 +172,7 @@ async function start(path: string, kind: FileKind, colors: RockyColors) {
     const current = univerAPI.getActiveWorkbook()
     return current ? fromUniver(current.save(), arrays, moves) : undefined
   }
+  installCopyEmbed({ injector, univerAPI, kind, read: snapshot, say })
   // What has yet to reach the file: text being typed in a cell, an edit not
   // read from the editor yet (`pending`), and what the saver holds.
   const report = savesReporter(window.parent)

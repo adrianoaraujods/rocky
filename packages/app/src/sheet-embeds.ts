@@ -35,7 +35,9 @@ export function sheetEmbeds(
       // From the vault's root, it leads there from a note in any folder.
       const target = isRelative ? `/${path}` : own
       if (target.includes("#"))
-        throw new Error("a link cannot lead to a file or folder with # in its name")
+        throw new Error(
+          "a link cannot lead to a file or folder with # in its name",
+        )
       const text = embedText(`${target}#${place}`, syntax())
       relative = isRelative ? { text, path, place } : undefined
       return text

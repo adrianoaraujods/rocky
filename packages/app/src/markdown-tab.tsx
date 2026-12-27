@@ -25,6 +25,7 @@ import { drawnText } from "./drawing-text.ts"
 import { type Drawings, DrawingView } from "./drawing-view.tsx"
 import type { Tables } from "./frame-tables.ts"
 import type { OpenedPluginFile } from "./layout.ts"
+import { linkCompletions, placesIn } from "./markdown-completion.ts"
 import { markupEnter } from "./markdown-enter.ts"
 import {
   frontmatterPanel,
@@ -81,7 +82,8 @@ export type MarkdownTabProps = {
     | "resolveLink"
     | "watchVault"
   > &
-    PropertyLinksClient
+    PropertyLinksClient &
+    Partial<Pick<Client, "noteHeadings">>
   file: OpenedPluginFile
   revision?: number
   onFollowLink: MarkdownPreviewHost["follow"]
@@ -95,6 +97,8 @@ export type MarkdownTabProps = {
   /** Opens the link picker for a link in the properties. */
   onPickLink?: (request: PickerRequest) => void
   doubleBracket?: boolean
+  /** What to put in the note at `path` when `text` is pasted there. */
+  pasted?: (text: string, path: string) => string
   /** Shows the notes that are drawings, and draws them in other notes. */
   drawings?: Drawings
   /** Reads the spreadsheets that the note embeds, while their plugin is on. */
@@ -124,6 +128,7 @@ export function MarkdownTab({
   linkPicker,
   onPickLink,
   doubleBracket,
+  pasted,
   drawings,
   tables,
   writes,
@@ -139,10 +144,16 @@ export function MarkdownTab({
   // The editor is there once the file has been read.
   const [editing, setEditing] = useState(false)
   const sourceRef = useRef(false)
-  const actions = useRef({ onFollowLink, onOpenWebLink, drawings, tables })
+  const actions = useRef({
+    onFollowLink,
+    onOpenWebLink,
+    drawings,
+    tables,
+    pasted,
+  })
   useEffect(() => {
-    actions.current = { onFollowLink, onOpenWebLink, drawings, tables }
-  }, [onFollowLink, onOpenWebLink, drawings, tables])
+    actions.current = { onFollowLink, onOpenWebLink, drawings, tables, pasted }
+  }, [onFollowLink, onOpenWebLink, drawings, tables, pasted])
   const vaultLinks = usePropertyLinks({
     client,
     path: file.path,
@@ -174,6 +185,18 @@ export function MarkdownTab({
         client.resolveLink(from, target),
     }),
     [client, filesShown],
+  )
+  // What the note's text and the cells of its tables are written with.
+  const writing = useMemo(
+    () => [
+      linkCompletions((target) =>
+        placesIn(client, file.path, target, actions.current.tables),
+      ),
+      EditorView.clipboardInputFilter.of(
+        (text) => actions.current.pasted?.(text, file.path) ?? text,
+      ),
+    ],
+    [client, file.path],
   )
   // Shown while what the note shows is read again, so that it does not blink.
   const [lastDrawn] = useState(
@@ -208,6 +231,7 @@ export function MarkdownTab({
             }),
           lastDrawn,
           openTableMenu: setTableMenu,
+          cellWriting: writing,
           cellExtensions: () => cellLinks.current.linkPicker?.extensions ?? [],
           onCellOpen: (cell) => {
             const { linkPicker: picker, doubleBracket: brackets } =
@@ -219,7 +243,7 @@ export function MarkdownTab({
       ),
       hideFrontmatter,
     ],
-    [shownFiles, lastDrawn, file.path],
+    [shownFiles, lastDrawn, writing, file.path],
   )
 
   const releaseScroll = useRef<(() => void) | undefined>(undefined)
@@ -367,6 +391,7 @@ export function MarkdownTab({
 
   const extensions = useMemo(
     () => [
+      writing,
       ...(linkPicker?.extensions ?? []),
       EditorView.domEventHandlers({
         // Must not dispatch: a click moves the caret right after, and
@@ -375,7 +400,7 @@ export function MarkdownTab({
         focus: (_event, editor) => onView?.(editor, file.path),
       }),
     ],
-    [linkPicker, file.path, onView],
+    [writing, linkPicker, file.path, onView],
   )
 
   const onText = useCallback(

@@ -1,4 +1,8 @@
-import type { SheetTable, TableAnswer } from "@rocky/spreadsheet-frame"
+import type {
+  SheetName,
+  SheetTable,
+  TableAnswer,
+} from "@rocky/spreadsheet-frame"
 
 import { type AskFrame, frameExports } from "./frame-exports.ts"
 import type { FramePageFiles } from "./plugin-frame.tsx"
@@ -13,8 +17,8 @@ export type TableQuestion = File & { place: string }
 export type Tables = {
   /** Reads cells as a table, or says why there is none. */
   read: AskFrame<TableQuestion, TableAnswer>
-  /** The names of the sheets, in order; none for a `.csv` file. */
-  sheets(file: File): Promise<string[]>
+  /** The sheets, in order; none for a `.csv` file, whose links name none. */
+  sheets(file: File): Promise<SheetName[]>
 }
 
 type Question = TableQuestion | (File & { list: "sheets" })
@@ -42,7 +46,7 @@ export function frameTables(pageFiles: () => Promise<FramePageFiles>): Tables {
     hashes.set(bytes, hash)
     return `${path}\0${hash}`
   }
-  const ask = frameExports<Question, TableAnswer | { sheets: string[] }>({
+  const ask = frameExports<Question, TableAnswer | { sheets: SheetName[] }>({
     pageFiles,
     topic: "table",
     keyOf: (question) =>
@@ -51,7 +55,13 @@ export function frameTables(pageFiles: () => Promise<FramePageFiles>): Tables {
         : `${fileOf(question)}\0${question.place}`,
     tell: (question) => ({ ...question, file: fileOf(question) }),
     read({ table, sheets, missing, nothing, of, name }) {
-      if (Array.isArray(sheets)) return { sheets: sheets.map(String) }
+      if (Array.isArray(sheets))
+        return {
+          sheets: sheets.map((sheet) => ({
+            name: String(sheet?.name),
+            place: String(sheet?.place),
+          })),
+        }
       if (isTable(table)) return { table }
       if (missing === "sheet" || missing === "range")
         return { missing, name: String(name) }

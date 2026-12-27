@@ -112,6 +112,7 @@ import {
   sidebarCommandEdges,
 } from "./registry.ts"
 import { SearchPanel } from "./search-panel.tsx"
+import { sheetEmbeds } from "./sheet-embeds.ts"
 import {
   loadQuickOpenNotes,
   QuickOpenDialog,
@@ -953,6 +954,12 @@ export function App({
     pickFrameLink,
     frameLinkStates,
   } = useLinkPicker(clientRef, setNotice)
+  const [embeds] = useState(() =>
+    sheetEmbeds(
+      () => clientRef.current,
+      () => settingsRef.current?.["markdown.links"],
+    ),
+  )
   const [linkPickerHost] = useState<LinkPickerHost>(() => ({
     open: ({ selection, insert }) => {
       const from = focusedNotePath()
@@ -2318,6 +2325,7 @@ export function App({
         onVaultWrite={(path) => dispatch({ type: "reloadPluginFile", path })}
         onPickLink={(signal, ready) => pickFrameLink(file.path, signal, ready)}
         onLinkStates={(links) => frameLinkStates(file.path, links)}
+        onEmbedText={(place) => embeds.textFor(file.path, place)}
         vaultRevision={contentRevision}
         styleKey={snippetStyleKey}
         onEdit={onEdit}
@@ -2532,6 +2540,7 @@ export function App({
         }
         tools={shownTools}
         drawings={drawings}
+        pasted={embeds.pasted}
         tables={tables}
         writes={writes}
         tabDetails={sameNameDetails}

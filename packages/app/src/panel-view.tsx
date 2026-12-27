@@ -134,6 +134,8 @@ export type PanelViewProps = {
   doubleBracket?: boolean
   /** Enabled snippet contents, changing when frame tokens need re-reading. */
   styleKey?: string
+  /** What to put in a Markdown note when a text is pasted there. */
+  pasted?: (text: string, path: string) => string
   /** Shows the Markdown notes that are drawings. */
   drawings?: Drawings
   /** Reads the spreadsheets that Markdown notes embed. */
@@ -200,6 +202,7 @@ export function PanelView({
   linkDropHost,
   doubleBracket,
   styleKey,
+  pasted,
   drawings,
   tables,
   onView,
@@ -352,6 +355,7 @@ export function PanelView({
                 linkPicker={linkPicker}
                 onPickLink={onPickLink}
                 doubleBracket={doubleBracket}
+                pasted={pasted}
                 drawings={drawings}
                 tables={tables}
                 writes={writes}
