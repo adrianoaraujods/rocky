@@ -39,6 +39,10 @@ export type CommandListProps = {
   loading?: boolean
   /** Said meanwhile: in place of the results, or quietly under them. */
   loadingMessage?: string
+  /** An entry for the text typed itself, which comes first. */
+  entryFor?: (query: string) => CommandDialogEntry | undefined
+  /** Shown in the empty filter, in place of its label. */
+  placeholder?: string
   /** Said when nothing matches, followed by what was typed. */
   emptyMessage: string
   /** What to try when nothing matches. */
@@ -139,6 +143,8 @@ export function CommandList({
   emptyHint,
   loadingMessage = "Loading…",
   inputRef,
+  entryFor,
+  placeholder = `${inputLabel}…`,
   children,
   onPick,
 }: CommandListProps) {
@@ -153,10 +159,11 @@ export function CommandList({
   // An Enter that came before there was anything to pick.
   const early = useRef<{ newTab: boolean }>(undefined)
 
-  const matches = useMemo(
-    () => hold(rank(listed ?? [], query), held),
-    [listed, query, held],
-  )
+  const matches = useMemo(() => {
+    const found = hold(rank(listed ?? [], query), held)
+    const own = entryFor?.(query)
+    return own ? [{ entry: own, match: UNMARKED }, ...found] : found
+  }, [listed, query, held, entryFor])
   const shown = matches.slice(0, SHOWN)
   const enabled = shown.filter(({ entry }) => !entry.disabled)
   const current = Math.max(
@@ -228,7 +235,7 @@ export function CommandList({
         aria-activedescendant={active && `${listId}-${activeIndex}`}
         autoComplete="off"
         spellCheck={false}
-        placeholder={`${inputLabel}…`}
+        placeholder={placeholder}
         value={query}
         className="shrink-0"
         onChange={(event) => {
@@ -332,6 +339,9 @@ export function CommandList({
 
 type Match = { entry: CommandDialogEntry; match: EntryMatch }
 
+/** For an entry shown whatever it matches. */
+const UNMARKED: EntryMatch = { score: 0, label: [], detail: [] }
+
 /** An entry and the row it keeps. */
 type Held = { id: string; index: number }
 
@@ -351,7 +361,7 @@ function rank(entries: CommandDialogEntry[], query: string): Match[] {
     const match = matchEntry(entry, query)
     if (match) matches.push({ entry, match })
     else if (entry.always) {
-      rest.push({ entry, match: { score: 0, label: [], detail: [] } })
+      rest.push({ entry, match: UNMARKED })
     }
   }
   if (query.trim()) {

@@ -3,7 +3,12 @@ import { type RefObject, useCallback, useEffect, useRef, useState } from "react"
 import { flushSync } from "react-dom"
 
 import { vaultTargetOf } from "./drawing-link.ts"
-import type { LinkState, PickedLink } from "./frame-api.ts"
+import type {
+  LinkState,
+  PickedAddress,
+  PickedLink,
+  PickLinkOptions,
+} from "./frame-api.ts"
 import { flattenFiles, type LinkFile } from "./link-picker-dialog.tsx"
 import { relativePath } from "./paths.ts"
 import { pressKey } from "./press-key.ts"
@@ -17,6 +22,8 @@ export type PickerRequest = {
    * puts the link in its place, and is not called if the picker closed first.
    */
   pick(path: string, heading?: Heading): Promise<() => void>
+  /** Takes a web address, which can then be typed in place of a file. */
+  pickAddress?(address: string): void
   /** The picker has the keyboard; `press` gives it a key pressed before. */
   ready?(press: (key: string) => void): void
   /** The picker is gone, whether something was picked or not. */
@@ -104,6 +111,13 @@ export function useLinkPicker(
     }
   }
 
+  /** The user typed a web address in the link picker. */
+  function pickAddress(address: string) {
+    const request = picker?.request
+    if (open.current === request) request?.pickAddress?.(address)
+    closeOf(request)
+  }
+
   /**
    * Has the user choose what to link to from a plugin's page, which shows the
    * file at `from` ("" for a tool). The page is told of the choice alone.
@@ -112,9 +126,10 @@ export function useLinkPicker(
     from: string,
     signal: AbortSignal,
     ready: PickerRequest["ready"],
-  ): Promise<PickedLink | null> {
+    { addresses }: PickLinkOptions = { addresses: false },
+  ): Promise<PickedLink | PickedAddress | null> {
     return new Promise((resolve) => {
-      let picked: PickedLink | null = null
+      let picked: PickedLink | PickedAddress | null = null
       const request: PickerRequest = {
         async pick(path, heading) {
           const current = clientRef.current
@@ -131,6 +146,9 @@ export function useLinkPicker(
             picked = link
           }
         },
+        ...(addresses
+          ? { pickAddress: (address: string) => void (picked = { address }) }
+          : {}),
         ready,
         // Not before: the dialog would take the focus back from the page.
         closed: () => resolve(picked),
@@ -165,6 +183,7 @@ export function useLinkPicker(
     openPicker,
     closePicker,
     pickLink,
+    pickAddress,
     pickerReady,
     pickFrameLink,
     frameLinkStates,

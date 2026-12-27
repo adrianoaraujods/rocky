@@ -49,6 +49,9 @@ function setup() {
           onOpenChange={() => picker.closePicker()}
           files={picker.picker.files}
           onPick={(path) => void picker.pickLink(path)}
+          onPickAddress={
+            picker.picker.request.pickAddress && picker.pickAddress
+          }
           onReady={picker.pickerReady}
         />
       )
@@ -138,4 +141,31 @@ it("takes the keys a page heard before it, and none once it is closed", async ()
   await open({ pick: async () => () => {} })
   act(() => press("a"))
   expect(screen.getByLabelText<HTMLInputElement>("Filter files").value).toBe("")
+})
+
+it("answers a page that takes them with a web address that was typed", async () => {
+  const typed = async (text: string, addresses: boolean) => {
+    const { files, picker, user } = setup()
+    files.resolve(tree)
+    let picked: unknown
+    await act(async () => {
+      const { signal } = new AbortController()
+      void picker()
+        .pickFrameLink("Plan.csv", signal, undefined, { addresses })
+        .then((link) => (picked = link))
+    })
+    await user.keyboard(`${text}{Enter}`)
+    const isOpen = screen.queryByRole("dialog") !== null
+    cleanup()
+    return isOpen ? "nothing" : picked
+  }
+  expect(await typed("https://example.com/a", true)).toEqual({
+    address: "https://example.com/a",
+  })
+  expect(await typed("www.example.com", true)).toEqual({
+    address: "https://www.example.com",
+  })
+  expect(await typed("ideas", true)).toMatchObject({ path: "Ideas.typ" })
+  expect(await typed("javascript:alert(1)", true)).toBe("nothing")
+  expect(await typed("https://example.com/a", false)).toBe("nothing")
 })

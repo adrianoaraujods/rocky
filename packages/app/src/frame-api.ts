@@ -25,6 +25,14 @@ export type PickedLink = {
   name: string
 }
 
+/** A web address typed in the link picker, for a page that takes them. */
+export type PickedAddress = { address: string }
+
+export type PickLinkOptions = {
+  /** A web address can be typed in place of choosing a file. */
+  addresses: boolean
+}
+
 /** What a link leads to; null for one that does not lead into the vault. */
 export type LinkState = "resolved" | "missing" | "ambiguous" | null
 
@@ -38,7 +46,7 @@ export type FrameHost = {
   writeClipboard(text: string): Promise<void>
   openExternal(url: string): Promise<void>
   /** Has the user choose a file; null when they choose none. */
-  pickLink(): Promise<PickedLink | null>
+  pickLink(options: PickLinkOptions): Promise<PickedLink | PickedAddress | null>
   /** What each of `links` leads to, written as for `link.open`. */
   linkStates(links: string[]): Promise<LinkState[]>
   /** What a Markdown note says to embed `place` of the page's file. */
@@ -180,8 +188,10 @@ export async function handleFrameCall(
       return undefined
     }
     case "links.pick": {
-      const picked = await host.pickLink()
+      const { addresses } = (params ?? {}) as { addresses?: unknown }
+      const picked = await host.pickLink({ addresses: addresses === true })
       if (!picked) return null
+      if ("address" in picked) return { address: picked.address }
       const { target, path, heading, name } = picked
       return { target, path, ...(heading ? { heading } : {}), name }
     }

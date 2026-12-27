@@ -951,6 +951,7 @@ export function App({
     openPicker,
     closePicker,
     pickLink,
+    pickAddress,
     pickerReady,
     pickFrameLink,
     frameLinkStates,
@@ -2129,7 +2130,7 @@ export function App({
               dispatch({ type: "reloadPluginFile", path })
             }
             registerSaves={registerFrameSaves(tab.id)}
-            onPickLink={(signal, ready) => pickFrameLink("", signal, ready)}
+            onPickLink={(...asked) => pickFrameLink("", ...asked)}
             onLinkStates={(links) => frameLinkStates("", links)}
             vaultRevision={contentRevision}
             styleKey={snippetStyleKey}
@@ -2333,7 +2334,7 @@ export function App({
         pageFiles={framePages[plugin.id]}
         openExternal={openExternal}
         onVaultWrite={(path) => dispatch({ type: "reloadPluginFile", path })}
-        onPickLink={(signal, ready) => pickFrameLink(file.path, signal, ready)}
+        onPickLink={(...asked) => pickFrameLink(file.path, ...asked)}
         onLinkStates={(links) => frameLinkStates(file.path, links)}
         onEmbedText={(place) =>
           embeds.textFor({
@@ -2858,6 +2859,7 @@ export function App({
                       Promise.resolve([])
               }
               onPick={(path, heading) => void pickLink(path, heading)}
+              onPickAddress={picker.request.pickAddress && pickAddress}
               onReady={pickerReady}
             />
           )}
