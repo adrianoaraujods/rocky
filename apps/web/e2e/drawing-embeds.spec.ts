@@ -158,11 +158,11 @@ test("a drawing shows where a note embeds it, by either name and at the size ask
     properties: { up: "[[Uses]]" },
   })
   const uses =
-    "Text\n\n![[Plan.excalidraw]]\n\n![[Plan]]\n\n![[Plan|50]]\n\n![[Plan.excalidraw|100x90]]\n\n![red|60](red.svg)\n\n![[red.svg|100x90]]\n"
+    "Text\n\n![[Plan.excalidraw]]\n\n![[Plan]]\n\n![[Plan|50]]\n\n![[Plan.excalidraw|100x90]]\n\n![red|60](red.svg)\n\n![[red.svg|100x90]]\n\n![[red.svg|4000x2000]]\n"
   await open(page, { "Plan.excalidraw": plan, "red.svg": RED, "Uses.md": uses })
-  await expect(pictures(page)).toHaveCount(6)
+  await expect(pictures(page)).toHaveCount(7)
   await expect
-    .poll(() => sizes(page))
+    .poll(async () => (await sizes(page)).slice(0, 6))
     .toEqual([
       [136, 96],
       [136, 96],
@@ -171,6 +171,11 @@ test("a drawing shows where a note embeds it, by either name and at the size ask
       [60, 60],
       [100, 90],
     ])
+
+  // One too wide for the note keeps its shape.
+  const [width = 0, height = 0] = (await sizes(page))[6] ?? []
+  expect(width).toBeGreaterThan(300)
+  expect(Math.abs(width - 2 * height)).toBeLessThan(3)
 
   // Its picture is in it, and it suits the page.
   const first = pictures(page).first()
@@ -275,7 +280,7 @@ test("with the plugin off, an embedded drawing is a link", async ({ page }) => {
   await open(page, {
     ".rocky/settings.json": settings("code"),
     "Plan.excalidraw": filled("#ff0000"),
-    "Uses.md": "![[Plan.excalidraw]]\n",
+    "Uses.md": "![[Plan.excalidraw]]\n\n![[Plan]]\n",
   })
   const embed = embeds(page).first()
   await expect(embed).toHaveText("Plan.excalidraw")
@@ -284,6 +289,14 @@ test("with the plugin off, an embedded drawing is a link", async ({ page }) => {
     "resolved",
   )
   await expect(page.locator("iframe")).toHaveCount(0)
+
+  // Turned on, it is a picture, by its note name too.
+  await page.getByRole("button", { name: "Workspace settings" }).click()
+  const dialog = page.getByRole("dialog", { name: "Workspace settings" })
+  await dialog.getByRole("tab", { name: "Plugins" }).click()
+  await dialog.getByRole("switch", { name: /Drawing/ }).check()
+  await page.keyboard.press("Escape")
+  await expect(pictures(page)).toHaveCount(2)
 })
 
 const median = (values: number[]) =>

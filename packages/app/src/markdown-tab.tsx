@@ -21,7 +21,7 @@ import {
 
 import { CodeTab, type HeaderSave } from "./code-tab.tsx"
 import { drawingFile, isDrawingNote } from "./drawing-note.ts"
-import { withoutProperties } from "./drawing-text.ts"
+import { drawnText } from "./drawing-text.ts"
 import { type Drawings, DrawingView } from "./drawing-view.tsx"
 import type { FramePicture } from "./frame-pictures.ts"
 import type { OpenedPluginFile } from "./layout.ts"
@@ -187,8 +187,7 @@ export function MarkdownTab({
           drawing: (text, path, wanted) => {
             const picture = actions.current.drawings?.picture
             if (!picture) return undefined
-            if (isDrawingPath(path))
-              return picture(withoutProperties(text), wanted)
+            if (isDrawingPath(path)) return picture(drawnText(text), wanted)
             return drawingFile(text, path, shownFiles, document).then((drawn) =>
               picture(drawn, wanted),
             )

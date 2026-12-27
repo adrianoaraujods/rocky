@@ -105,6 +105,7 @@ export class DiagramWidget extends WidgetType {
     box.append(code)
     diagramPicture(this.source).then(
       (picture) => {
+        if (picture === "empty") return
         const images = (["light", "dark"] as const).map((theme) => {
           const image = doc.createElement("img")
           image.className = `rocky-diagram-${theme}`

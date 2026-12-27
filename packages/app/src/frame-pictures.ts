@@ -38,7 +38,10 @@ type Request = {
 export function framePictures(
   pageFiles: () => Promise<FramePageFiles>,
 ): DrawPicture {
-  const kept = new Map<string, Promise<FramePicture | "empty">>()
+  const kept = new Map<
+    string,
+    { picture: Promise<FramePicture | "empty">; request: Request }
+  >()
   // One is drawn at a time, so that a slow one is known, and fails alone.
   const queue: Request[] = []
   let drawing: { id: string; request: Request } | undefined
@@ -63,13 +66,17 @@ export function framePictures(
     draw()
   }
 
+  const forget = (request: Request) => {
+    if (kept.get(request.text)?.request === request) kept.delete(request.text)
+  }
+
   /** Lets go of those that nobody waits for: a note scrolled past them. */
   const dropUnwanted = () => {
     for (const request of queue.splice(0))
       if (request.wanted.some((wanted) => wanted())) queue.push(request)
       else {
         // At once: whoever asks from now on is not to be given this failure.
-        kept.delete(request.text)
+        forget(request)
         request.reject(new Error("The picture is no longer wanted."))
       }
   }
@@ -158,18 +165,23 @@ export function framePictures(
   return (text, wanted = () => true) => {
     const known = kept.get(text)
     if (known) {
-      queue.find((request) => request.text === text)?.wanted.push(wanted)
-      return known
+      known.request.wanted.push(wanted)
+      return known.picture
+    }
+    const request: Request = {
+      text,
+      wanted: [wanted],
+      resolve: () => {},
+      reject: () => {},
     }
     const picture = new Promise<FramePicture | "empty">((resolve, reject) => {
-      queue.push({ text, wanted: [wanted], resolve, reject })
-      draw()
+      Object.assign(request, { resolve, reject })
     })
-    kept.set(text, picture)
+    kept.set(text, { picture, request })
     // A failure may pass.
-    picture.catch(() => {
-      if (kept.get(text) === picture) kept.delete(text)
-    })
+    picture.catch(() => forget(request))
+    queue.push(request)
+    draw()
     if (kept.size > KEPT) kept.delete(kept.keys().next().value ?? "")
     return picture
   }

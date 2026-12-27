@@ -3,7 +3,8 @@ import type { Client, VaultDelta } from "@rocky/client"
 /**
  * What Rocky itself did to the vault's files. `watchVault` only reports what
  * other programs did, so what shows files listens to both. A folder in a delta
- * stands for everything in it, and "" for the whole vault: another was opened.
+ * stands for everything in it, and "" for the whole vault: another was opened,
+ * or its settings changed what its files are.
  */
 export type VaultWrites = {
   /** Calls `listener` after each write; the result stops it. */
@@ -75,6 +76,11 @@ export function vaultWrites(): VaultWrites {
           // What has files by their path has those of the vault before.
           tell({ removed: [""] })
           return unsaved
+        },
+        async writeSettings(settings) {
+          await client.writeSettings(settings)
+          // Which files are notes, and so what a name leads to, follows them.
+          tell({ added: [""] })
         },
         async writeNote(path, text) {
           await client.writeNote(path, text)

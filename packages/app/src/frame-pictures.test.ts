@@ -86,3 +86,25 @@ it("skips what nobody wants any more, and draws what is asked for again", async 
   })
   expect(await once).toEqual({ light: "l", dark: "d" })
 })
+
+it("draws a text asked for again after many others, while someone wants it", async () => {
+  const picture = framePictures(PAGE)
+  let wanted = true
+  const old = picture("old", () => wanted).catch(() => "failed")
+  for (let i = 0; i < 50; i++) void picture(`other ${i}`).catch(() => {})
+  let seen = true
+  const first = picture("old", () => seen).catch(() => "failed")
+  const back = picture("old")
+  wanted = false
+  seen = false
+  const page = await opened()
+  page.says({ event: "picture.exports" })
+  for (let i = 0; i < 52; i++) {
+    const request = page.asked.mock.calls[i]?.[0] as object | undefined
+    if (request)
+      page.says({ ...request, event: "picture.exported", empty: true })
+  }
+  expect(await back).toBe("empty")
+  expect(await first).toBe("empty")
+  expect(await old).toBe("failed")
+})

@@ -1,6 +1,6 @@
 import { expect, it } from "vitest"
 
-import { sameDrawing, withPropertiesOf } from "./drawing-text.ts"
+import { drawnText, sameDrawing, withPropertiesOf } from "./drawing-text.ts"
 
 const DRAWN = `{
   "type": "excalidraw",
@@ -29,4 +29,12 @@ it("tells a change to the drawing from one to its properties", () => {
   expect(sameDrawing(plain, titled)).toBe(true)
   expect(sameDrawing(titled, titled.replace("[]", "[1]"))).toBe(false)
   expect(sameDrawing("broken", "broken too")).toBe(false)
+})
+
+it("is the same text for a drawing whatever its properties are, and hides no damage", () => {
+  const titled = `{"properties":{"title":"Plan"},"type":"excalidraw","elements":[]}`
+  expect(drawnText(titled)).toBe(drawnText(titled.replace("Plan", "Map")))
+  expect(JSON.parse(drawnText(titled))).toMatchObject({ elements: [] })
+  expect(() => JSON.parse(drawnText(`${titled}}`))).toThrow(SyntaxError)
+  expect(drawnText("broken")).toBe("broken")
 })

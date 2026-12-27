@@ -212,8 +212,9 @@ class VaultWidget extends WidgetType {
       img.src = url
       img.alt = label
       if (size?.[1]) img.width = Number(size[1])
-      // The app's styles take the height of images from their width.
-      if (size?.[2]) img.style.height = `${size[2]}px`
+      // One too wide for the note keeps its shape. The app's styles take the
+      // height of images from their width.
+      if (size?.[2]) img.style.aspectRatio = `${size[1]} / ${size[2]}`
       img.addEventListener("load", () => view.requestMeasure(), { once: true })
       return img
     }
@@ -331,8 +332,10 @@ class VaultWidget extends WidgetType {
         }
         view.requestMeasure()
       })
-      .catch(() => {
-        if (alive) {
+      .catch((cause: unknown) => {
+        // The picture that shows is not that of the file any more.
+        if (host.lastDrawn?.has(last)) drawingFailed(cause)
+        else if (alive) {
           chip.setAttribute("data-link-state", "missing")
           chip.setAttribute(
             "aria-description",
