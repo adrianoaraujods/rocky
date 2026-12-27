@@ -149,3 +149,22 @@ test("a row's button opens its menu, which makes things inside it", async ({
   const made = tree.getByRole("treeitem", { name: "Trips", exact: true })
   await expect(made).toHaveAttribute("aria-level", "2")
 })
+
+test("a row's button expands and collapses everything inside it", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await seedBrowserVault(page, { "Work/Clients/Acme.typ": "= Acme\n" })
+  await openBrowserVault(page)
+  const tree = sidebar(page)
+  const work = tree.getByRole("treeitem", { name: "Work", exact: true })
+  const acme = tree.getByRole("treeitem", { name: "Acme", exact: true })
+  // The first tap goes to the row, which opens, and shows its buttons.
+  await work.tap()
+  await expect(work).toHaveAttribute("aria-expanded", "true")
+
+  await work.getByRole("button", { name: "Collapse all in Work" }).tap()
+  await expect(work).toHaveAttribute("aria-expanded", "false")
+  await work.getByRole("button", { name: "Expand all in Work" }).tap()
+  await expect(acme).toBeVisible()
+})

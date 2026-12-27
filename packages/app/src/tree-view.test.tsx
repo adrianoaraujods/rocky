@@ -366,6 +366,96 @@ describe("Collapse all and Expand all", () => {
   })
 })
 
+describe("Collapse all and Expand all inside one row", () => {
+  const nested = [...files, "Home/", "Home/Rooms/", "Home/Rooms/Attic.typ"]
+  const inside = (name: string) => screen.getByRole("button", { name })
+
+  it("opens all of a closed folder, and nothing outside it", async () => {
+    const { user, opened } = await show(
+      memoryVault(nested),
+      {},
+      { asItStarts: true },
+    )
+
+    await user.click(inside("Expand all in Work"))
+
+    expect(names()).toEqual([
+      "Archive",
+      "Work",
+      "Clients",
+      "Acme",
+      "Ideas",
+      "Plain",
+      "Home",
+    ])
+    expect(opened).toEqual([])
+  })
+
+  it("closes all of an open folder, and nothing outside it", async () => {
+    const { user } = await show(memoryVault(nested))
+
+    await user.click(inside("Collapse all in Work"))
+    expect(names()).toEqual([
+      "Archive",
+      "Work",
+      "Plain",
+      "Home",
+      "Rooms",
+      "Attic",
+    ])
+
+    // The nested folder closed too, not only the one it is in.
+    await user.click(screen.getByRole("button", { name: "Open folder Work" }))
+    expect(item("Clients").getAttribute("aria-expanded")).toBe("false")
+  })
+
+  it("is on the rows that hold something only", async () => {
+    await show(memoryVault(files, { clones: { "Work/Ideas.typ": "Work" } }))
+
+    expect(
+      screen
+        .getAllByRole("button", { name: /^(Collapse|Expand) all in / })
+        .map((button) => button.getAttribute("aria-label")),
+    ).toEqual(["Collapse all in Work", "Collapse all in Clients"])
+  })
+
+  it("works from the keyboard, which stays on it", async () => {
+    const { user } = await show(memoryVault(files), {}, { asItStarts: true })
+    act(() => item("Work").focus())
+
+    await user.tab()
+    await user.tab()
+    expect(focused()).toBe("Expand all in Work")
+    await user.keyboard("{Enter}")
+    expect(names()).toContain("Acme")
+    expect(focused()).toBe("Collapse all in Work")
+    await user.keyboard("{Enter}")
+    expect(names()).toEqual(["Archive", "Work", "Plain"])
+    expect(focused()).toBe("Expand all in Work")
+  })
+
+  it("is in the row's menu, when the row holds something", async () => {
+    const { user } = await show(memoryVault(files), {}, { asItStarts: true })
+
+    fireEvent.contextMenu(item("Work"))
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Expand all" }),
+    )
+    expect(names()).toContain("Acme")
+    await waitFor(() => expect(focused()).toBe("Work"))
+
+    fireEvent.contextMenu(item("Work"))
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Collapse all" }),
+    )
+    expect(names()).toEqual(["Archive", "Work", "Plain"])
+
+    fireEvent.contextMenu(item("Archive"))
+    await screen.findByRole("menu", { name: "Archive" })
+    expect(screen.queryByRole("menuitem", { name: "Expand all" })).toBeNull()
+  })
+})
+
 describe("The file tree's keyboard", () => {
   it("moves, opens and closes with the arrows, Home and End", async () => {
     const { user } = await show(memoryVault(files))

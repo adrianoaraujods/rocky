@@ -182,16 +182,22 @@ export function useVaultSidebar({
   // A rename or move waiting on the link-rewrite preview dialog (issue #67).
   const [pending, setPending] = useState<PendingRewrite>()
 
-  /** Opens or closes a row of the tree. */
-  const toggleRow = useCallback((id: string, open: boolean) => {
+  /** Opens or closes rows of the tree. */
+  const toggleRows = useCallback((ids: readonly string[], open: boolean) => {
     setOpened((current) => {
-      if (current.has(id) === open) return current
+      if (ids.every((id) => current.has(id) === open)) return current
       const next = new Set(current)
-      if (open) next.add(id)
-      else next.delete(id)
+      for (const id of ids) {
+        if (open) next.add(id)
+        else next.delete(id)
+      }
       return next
     })
   }, [])
+  const toggleRow = useCallback(
+    (id: string, open: boolean) => toggleRows([id], open),
+    [toggleRows],
+  )
 
   const shownTree = vault?.tree
   /** Opens a name field, and the rows it is in; undefined closes it. */
@@ -821,6 +827,7 @@ export function useVaultSidebar({
     opened,
     setOpened,
     toggleRow,
+    toggleRows,
     target,
     pending,
     setPending,

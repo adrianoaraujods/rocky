@@ -153,7 +153,9 @@ export async function rowAction(
 
 /** Opens every folder of the tree, which starts with all of them closed. */
 export async function expandTree(page: Page): Promise<void> {
-  await sidebar(page).getByRole("button", { name: "Expand all" }).click()
+  await sidebar(page)
+    .getByRole("button", { name: "Expand all", exact: true })
+    .click()
 }
 
 /** The vault picker's button that opens the vault. */
