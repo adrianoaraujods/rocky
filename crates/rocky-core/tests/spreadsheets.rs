@@ -840,3 +840,30 @@ async_test! {
         assert_eq!(read, [2, 2, 2, 2, 2]);
     }
 }
+
+/// The time to open a vault whose workbook has `part` over and over in its sheet.
+#[cfg(not(target_arch = "wasm32"))]
+fn time_to_open(part: &str, how: Zip) -> std::time::Duration {
+    let sheet = format!("<worksheet>{}", part.repeat(256 * 1024 / part.len()));
+    let bytes = workbook(&sheet, &relationships(&link("1", "Ideas.md")), how);
+    let time = || {
+        let start = std::time::Instant::now();
+        pollster::block_on(vault(&[("A.xlsx", &bytes), ("Ideas.md", b"")]));
+        start.elapsed()
+    };
+    (0..3).map(|_| time()).min().unwrap()
+}
+
+// Whoever made the file could stop the vault from opening, on a server too. It
+// took thousands of times as long as other text.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_sheet_made_of_the_name_of_its_link_list_is_read_as_fast_as_others() {
+    for how in [Zip::Stored, Zip::Streamed] {
+        let plain = time_to_open("some words ", how);
+        for crafted in ["hyperlinks ", ":hyperlinks ", "a:hyperlinks>"] {
+            let time = time_to_open(crafted, how);
+            assert!(time < plain * 100, "{crafted}: {time:?}, not {plain:?}");
+        }
+    }
+}

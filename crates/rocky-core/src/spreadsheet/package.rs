@@ -26,6 +26,9 @@ const LARGEST_PART: usize = 32 * 1024 * 1024;
 /// bytes gone through for it. A small file can unpack to many gigabytes.
 const LARGEST_UNPACKED: usize = 512 * 1024 * 1024;
 
+/// The most that is handed on at a time.
+const PIECE: usize = 64 * 1024;
+
 const ENTRY: u32 = 0x0201_4b50;
 const LOCAL: u32 = 0x0403_4b50;
 const END: u32 = 0x0605_4b50;
@@ -181,12 +184,16 @@ impl<'a> Package<'a> {
         self.charge(packed.len())?;
         match part.method {
             STORED => {
-                let _ = take(packed)?;
+                for piece in packed.chunks(PIECE) {
+                    if take(piece)?.is_break() {
+                        break;
+                    }
+                }
                 Ok(())
             }
             DEFLATED => {
                 let mut state = InflateState::new_boxed(DataFormat::Raw);
-                let mut piece = vec![0; 64 * 1024];
+                let mut piece = vec![0; PIECE];
                 loop {
                     let step = inflate(&mut state, packed, &mut piece, MZFlush::None);
                     let status = step.status.map_err(|_| DAMAGED)?;
