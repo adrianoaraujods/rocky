@@ -466,6 +466,34 @@ notes: |
         );
     }
 
+    #[test]
+    fn a_changed_date_keeps_its_quotes_or_goes_without() {
+        let yaml = "a: 2026-12-24 # plain\nb: '2026-12-24'\nc: \"2026-12-24T14:30\" # c\nd: 2026-12-24T14:30:15\n";
+        check(
+            yaml,
+            |p| {
+                p.set("a", text("2027-01-02"));
+                p.set("b", text("2027-01-02T08:00"));
+                p.set("c", text("2027-01-02"));
+                p.set("d", text("2027-01-02T14:30:15"));
+            },
+            "a: 2027-01-02 # plain\nb: '2027-01-02T08:00'\nc: \"2027-01-02\" # c\nd: 2027-01-02T14:30:15\n",
+        );
+        check(
+            yaml,
+            |p| {
+                p.set("a", Value::Null);
+                p.set("c", Value::Null);
+            },
+            "a: # plain\nb: '2026-12-24'\nc: # c\nd: 2026-12-24T14:30:15\n",
+        );
+        check(
+            "a: 1\n",
+            |p| p.set("due", text("2026-12-24T14:30")),
+            "a: 1\ndue: 2026-12-24T14:30\n",
+        );
+    }
+
     /// JavaScript lists an object's number-like keys first, in order.
     #[test]
     fn a_nested_mapping_in_another_order_is_not_rewritten() {
