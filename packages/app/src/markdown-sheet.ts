@@ -14,13 +14,21 @@ import "./markdown-sheet.css"
  */
 const GROUNDS = { light: "#ffffff", dark: "#27272a" }
 
-/** Cells drawn at a time; more are as the reader scrolls to them. */
-const CELLS_AT_ONCE = 1500
-/** How near the end of the rows that are there brings more, in pixels. */
-const NEAR = 600
+/**
+ * Rows come and go in groups of about this many cells: the browser goes over
+ * every cell on the page for each key typed in the note, so only the rows near
+ * those that show are there.
+ */
+const GROUP_CELLS = 400
+const GROUP_ROWS = { least: 5, most: 40 }
+/** The most rows in a group that grows so as not to divide merged cells. */
+const UNDIVIDED_ROWS = 60
+/** How far from the rows that show there are more, in pixels. */
+const NEAR = 400
 
-/** The height of a row of one line, as in the style sheet. */
+/** The height of a row of one line and of the box, as in the style sheet. */
 const ROW_REM = 2.25
+const BOX_REM = 24
 
 /** The tallest row that a file can ask for, in pixels, as in Excel. */
 const MAX_ROW_HEIGHT = 546
@@ -31,6 +39,8 @@ export type ShownSheet = {
   table: SheetTable
   top: number
   left: number
+  /** How tall each group of rows was, where it is known. */
+  heights?: (number | undefined)[]
 }
 
 const quoted = (name: string | undefined) => `“${name ?? ""}”`
@@ -140,6 +150,167 @@ function partOf({ rows, columns, total }: SheetTable): string | undefined {
   return parts.length > 0 ? `First ${parts.join(", ")}` : undefined
 }
 
+type RowGroup = {
+  start: number
+  end: number
+  /** The rest of merged cells that a group before it began, by column. */
+  carried: Map<number, TableCell>
+}
+
+/** Divides the rows, not through merged cells unless they are very tall. */
+function groupRows({ rows, columns }: SheetTable): RowGroup[] {
+  const size = Math.min(
+    Math.max(Math.ceil(GROUP_CELLS / (columns.length || 1)), GROUP_ROWS.least),
+    GROUP_ROWS.most,
+  )
+  const groups: RowGroup[] = []
+  let group: RowGroup = { start: 0, end: 0, carried: new Map() }
+  let merged: { cell: TableCell; column: number; end: number }[] = []
+  for (const [row, { cells }] of rows.entries()) {
+    merged = merged.filter(({ end }) => end > row)
+    const length = row - group.start
+    if (length >= UNDIVIDED_ROWS || (length >= size && merged.length === 0)) {
+      groups.push({ ...group, end: row })
+      const carried = merged.map(({ cell, column, end }) => {
+        const { fill, columnSpan } = cell
+        const rest: TableCell = {
+          text: "",
+          rowSpan: end - row,
+          ...(fill ? { fill } : {}),
+          ...(columnSpan ? { columnSpan } : {}),
+        }
+        return [column, rest] as const
+      })
+      group = { start: row, end: row, carried: new Map(carried) }
+    }
+    for (const [column, cell] of cells.entries())
+      if (cell && cell !== "merged" && cell.rowSpan)
+        merged.push({ cell, column, end: row + cell.rowSpan })
+  }
+  return [...groups, { ...group, end: rows.length }]
+}
+
+function drawGroup(
+  doc: Document,
+  { rows }: SheetTable,
+  { start, end, carried }: RowGroup,
+): HTMLElement {
+  const body = doc.createElement("tbody")
+  for (let at = start; at < end; at++) {
+    const { height, cells = [] } = rows[at] ?? {}
+    const row = doc.createElement("tr")
+    row.setAttribute("aria-rowindex", String(at + 1))
+    if (height) row.style.height = `${pixels(height, MAX_ROW_HEIGHT)}px`
+    for (const [column, cell] of cells.entries()) {
+      const shown =
+        cell === "merged" && at === start ? carried.get(column) : cell
+      if (shown !== undefined && shown !== "merged")
+        row.append(drawCell(doc, shown))
+    }
+    body.append(row)
+  }
+  return body
+}
+
+/** Puts the rows of a table in `scroller`, those near the ones that show. */
+function drawRows(
+  scroller: HTMLElement,
+  element: HTMLElement,
+  shown: ShownSheet,
+) {
+  const doc = scroller.ownerDocument
+  const { table } = shown
+  const rem =
+    Number.parseFloat(getComputedStyle(doc.documentElement).fontSize) || 16
+  const groups = groupRows(table)
+  if (shown.heights?.length !== groups.length)
+    shown.heights = groups.map(() => undefined)
+  const { heights } = shown
+  const guesses = groups.map(({ start, end }) =>
+    table.rows
+      .slice(start, end)
+      .reduce(
+        (sum, { height }) =>
+          sum + Math.max(pixels(height, MAX_ROW_HEIGHT), ROW_REM * rem),
+        0,
+      ),
+  )
+  const heightOf = (group: number) => heights[group] ?? guesses[group] ?? 0
+  const heightTo = (group: number) => {
+    let sum = 0
+    for (let at = 0; at < group; at++) sum += heightOf(at)
+    return sum
+  }
+  /** The group at `top`, or the last one. */
+  const groupAt = (top: number) => {
+    let [at, bottom] = [0, heightOf(0)]
+    while (at < groups.length - 1 && bottom <= top) bottom += heightOf(++at)
+    return at
+  }
+
+  // They stand for the rows that are not there.
+  const [above, below] = [doc.createElement("div"), doc.createElement("div")]
+  scroller.append(above, element, below)
+  const bodies = new Map<number, HTMLElement>()
+
+  /** The groups where a selection of text starts and ends. */
+  const heldBySelection = (): number[] => {
+    const selection = doc.getSelection()
+    if (!selection || selection.isCollapsed) return []
+    return [...bodies]
+      .filter(
+        ([, body]) =>
+          body.contains(selection.anchorNode) ||
+          body.contains(selection.focusNode),
+      )
+      .map(([at]) => at)
+  }
+
+  /** Draws what is near `top`; whether that changed what is there. */
+  const drawAt = (top: number, height: number): boolean => {
+    // Selected text stays, however far the reader scrolls to select more.
+    const held = heldBySelection()
+    const first = Math.min(groupAt(top - NEAR), ...held)
+    const last = Math.max(groupAt(top + height + NEAR), ...held)
+    let changed = false
+    for (const [at, body] of bodies)
+      if (at < first || at > last) {
+        body.remove()
+        bodies.delete(at)
+        changed = true
+      }
+    for (let at = first; at <= last; at++) {
+      const group = groups[at]
+      if (!group || bodies.has(at)) continue
+      const body = drawGroup(doc, table, group)
+      const next = [...bodies.keys()].filter((other) => other > at)
+      element.insertBefore(body, bodies.get(Math.min(...next)) ?? null)
+      bodies.set(at, body)
+      changed = true
+    }
+    if (scroller.isConnected)
+      for (const [at, body] of bodies)
+        heights[at] = body.getBoundingClientRect().height || heights[at]
+    above.style.height = `${heightTo(first)}px`
+    below.style.height = `${heightTo(groups.length) - heightTo(last + 1)}px`
+    return changed
+  }
+
+  return (wanted: number) => {
+    const height = scroller.clientHeight || BOX_REM * rem
+    // The table may be shorter than the one that was scrolled there.
+    const most = Math.max(heightTo(groups.length) - height, 0)
+    const top = Math.min(wanted, most)
+    const at = groupAt(top)
+    const into = top - heightTo(at)
+    // Rows turn out taller or lower than guessed, which may call for others.
+    for (let turn = 0; turn < 4; turn++)
+      if (!drawAt(heightTo(at) + into, height)) break
+    // The rows that show stay where they are.
+    return heightTo(at) + into
+  }
+}
+
 /**
  * Draws a spreadsheet's embed: `link`, which opens the spreadsheet, as the bar
  * that names it, and the table in a box of its own. All text of the file is
@@ -175,52 +346,50 @@ export function drawSheet(link: HTMLElement, shown: ShownSheet): HTMLElement {
   const element = doc.createElement("table")
   const { group, width } = drawColumns(doc, table)
   element.style.width = width
-  const body = doc.createElement("tbody")
-  element.append(group, body)
-  // Stands for the rows that are not drawn yet.
-  const rest = doc.createElement("div")
-  scroller.append(element, rest)
-
-  let step = Math.max(1, Math.ceil(CELLS_AT_ONCE / (table.columns.length || 1)))
-  let drawn = 0
-  const drawMore = () => {
-    const rows = table.rows.slice(drawn, drawn + step)
-    drawn += rows.length
-    // Far away, it takes a few turns and not a hundred.
-    step *= 2
-    body.append(
-      ...rows.map(({ height, cells }) => {
-        const row = doc.createElement("tr")
-        if (height) row.style.height = `${pixels(height, MAX_ROW_HEIGHT)}px`
-        for (const cell of cells)
-          if (cell !== "merged") row.append(drawCell(doc, cell))
-        return row
-      }),
-    )
-    rest.style.height = `${(table.rows.length - drawn) * ROW_REM}rem`
+  element.setAttribute("aria-rowcount", String(table.rows.length))
+  element.append(group)
+  const drawAt = drawRows(scroller, element, shown)
+  drawAt(shown.top)
+  const toEnd = () => {
+    // Rows drawn there may be taller than guessed: the end is further down then.
+    for (let turn = 0; turn < 4; turn++) {
+      scroller.scrollTo({ top: scroller.scrollHeight, behavior: "instant" })
+      drawAt(scroller.scrollTop)
+    }
   }
-  const fillTo = (bottom: number) => {
-    while (drawn < table.rows.length && element.offsetHeight < bottom + NEAR)
-      drawMore()
-  }
-  drawMore()
+  const isAtEnd = () =>
+    scroller.scrollTop > 0 &&
+    scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 1
   scroller.addEventListener(
     "scroll",
     () => {
+      // Out of sight, it has no place.
+      if (scroller.clientHeight === 0) return
+      if (isAtEnd()) toEnd()
+      else {
+        const top = drawAt(scroller.scrollTop)
+        if (Math.abs(top - scroller.scrollTop) >= 1) scroller.scrollTop = top
+      }
       shown.top = scroller.scrollTop
       shown.left = scroller.scrollLeft
-      fillTo(scroller.scrollTop + scroller.clientHeight)
     },
     { passive: true },
   )
-  const { top, left } = shown
-  if (top > 0 || left > 0)
-    // Once it is on the page.
-    requestAnimationFrame(() => {
-      if (!scroller.isConnected) return
-      fillTo(top + scroller.clientHeight)
-      scroller.scrollTo({ top, left, behavior: "instant" })
-    })
+  // The browser glides there, past rows that move the end as they are drawn.
+  scroller.addEventListener("keydown", (event) => {
+    if (event.key !== "End" && event.key !== "Home") return
+    if (event.shiftKey || event.altKey || event.metaKey) return
+    event.preventDefault()
+    if (event.key === "End") toEnd()
+    else scroller.scrollTo({ top: 0, behavior: "instant" })
+  })
+  // Once it is on the page, and each time its note comes back in sight.
+  new ResizeObserver(() => {
+    if (scroller.clientHeight === 0) return
+    const { top, left } = shown
+    scroller.scrollTo({ top: drawAt(top), left, behavior: "instant" })
+    drawAt(scroller.scrollTop)
+  }).observe(scroller)
   box.append(bar, scroller)
   return box
 }

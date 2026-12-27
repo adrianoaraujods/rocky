@@ -119,7 +119,9 @@ const pictures = (page: Page) => embeds(page).locator("img:visible")
 async function seen(place: Locator) {
   // The picture is made again as its file changes, so its place is what is shot.
   const clip = await place.boundingBox()
-  if (!clip) throw new Error("the picture has no box")
+  // One that is replaced between being found and being measured has no box.
+  // Nothing is seen then: an error would end the poll that looks again.
+  if (!clip) return { dark: 0, light: 0, red: 0, blue: 0 }
   const png = (await place.page().screenshot({ clip })).toString("base64")
   return place.page().evaluate(async (data) => {
     const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0))
