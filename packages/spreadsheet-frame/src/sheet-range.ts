@@ -121,19 +121,22 @@ export function writeCells(cells: Cells): string {
 const PLAIN = /^[\p{L}_][\p{L}\p{N}_.]*$/u
 const LIKE_A_CELL = /^([a-z]{1,3}\d+|r\d*(c\d*)?|c\d*)$/i
 
-/** A sheet range as it goes after the `#` of a link. */
-export function writeSheetRange({
-  sheet,
-  cells,
-}: {
-  sheet?: string
-  cells?: Cells
-}): string {
-  const name =
-    sheet === undefined || (PLAIN.test(sheet) && !LIKE_A_CELL.test(sheet))
-      ? sheet
-      : `'${sheet.replaceAll("'", "''")}'`
-  return [name, cells && writeCells(cells)]
-    .filter((part) => part !== undefined)
-    .join("!")
+/**
+ * A sheet range as it goes after the `#` of a link. Of the workbook's `sheets`,
+ * one may have a name that reads as this range does without quotes.
+ */
+export function writeSheetRange(
+  { sheet, cells }: { sheet?: string; cells?: Cells },
+  sheets: readonly string[] = [],
+): string {
+  const written = (name: string | undefined) =>
+    [name, cells && writeCells(cells)]
+      .filter((part) => part !== undefined)
+      .join("!")
+  if (sheet === undefined) return written(sheet)
+  const isPlain =
+    PLAIN.test(sheet) &&
+    !LIKE_A_CELL.test(sheet) &&
+    !(cells && sheets.some((one) => sameName(one) === sameName(written(sheet))))
+  return written(isPlain ? sheet : `'${sheet.replaceAll("'", "''")}'`)
 }
