@@ -38,6 +38,8 @@ struct Faulty {
     changes: Rc<Cell<usize>>,
     fails_at: Rc<Cell<Option<usize>>>,
     stops: Rc<Cell<bool>>,
+    /// What another program saves as a change fails, and where.
+    saved_then: Rc<Cell<Option<(&'static str, &'static str)>>>,
 }
 
 impl Faulty {
@@ -50,11 +52,14 @@ impl Faulty {
         }
     }
 
-    fn change(&self) -> Result<()> {
+    async fn change(&self) -> Result<()> {
         let at = self.changes.get();
         self.changes.set(at + 1);
         match self.fails_at.get() {
             Some(fails) if at == fails || (self.stops.get() && at > fails) => {
+                if let Some((at, text)) = self.saved_then.take() {
+                    self.files.write(&path(at), text.as_bytes()).await?;
+                }
                 Err(Error::Storage("the disk is full".into()))
             }
             _ => Ok(()),
@@ -90,15 +95,15 @@ impl Storage for Faulty {
         self.files.read(path).await
     }
     async fn write(&self, path: &VaultPath, bytes: &[u8]) -> Result<()> {
-        self.change()?;
+        self.change().await?;
         self.files.write(path, bytes).await
     }
     async fn create_folder(&self, path: &VaultPath) -> Result<()> {
-        self.change()?;
+        self.change().await?;
         self.files.create_folder(path).await
     }
     async fn delete(&self, path: &VaultPath) -> Result<()> {
-        self.change()?;
+        self.change().await?;
         self.files.delete(path).await
     }
     async fn list(&self, path: &VaultPath) -> Result<Vec<DirEntry>> {
@@ -297,6 +302,23 @@ async_test! {
             convert(&mut vault, "Plan.excalidraw.md", &drawing(&[])).await.unwrap();
         }
         assert!(failed >= 5, "{failed}");
+    }
+
+    async fn a_new_drawing_that_another_program_changed_stays_when_a_step_fails() {
+        const THEIRS: &str = r#"{"type":"excalidraw","elements":[{"id":"theirs","link":"[[Uses]]"}]}"#;
+        let disk = Faulty::new(&[("Plan.md", ORIGINAL), ("Uses.md", "[x](Plan.md)\n")]);
+        let mut vault = Vault::open(disk.clone()).await.unwrap();
+        // The new file is the first change, and the link to it the second.
+        disk.fails_at.set(Some(1));
+        disk.saved_then.set(Some(("Plan.excalidraw", THEIRS)));
+        let error = convert(&mut vault, "Plan.md", &drawing(&[])).await.unwrap_err().to_string();
+        assert_eq!(disk.text("Plan.excalidraw").await.as_deref(), Some(THEIRS));
+        assert_eq!(disk.text("Plan.md").await.as_deref(), Some(ORIGINAL));
+        assert_eq!(disk.text("Uses.md").await.unwrap(), "[x](Plan.md)\n");
+        assert!(error.contains("the disk is full"), "{error}");
+        assert!(error.contains("\"Plan.excalidraw\" stays"), "{error}");
+        // The vault knows what is in it now.
+        assert_eq!(links(&vault, "Plan.excalidraw").await, [("Uses".into(), Some("Uses.md".into()))]);
     }
 
     async fn an_app_closed_at_any_step_leaves_the_original_and_links_that_work() {
