@@ -13,19 +13,30 @@ export function isDrawingNote(text: string): boolean {
   return /^\uFEFF?---\r?\n(?:(?!---).*\r?\n)*?excalidraw-plugin:/.test(text)
 }
 
-type SceneElement = { fileId?: string | null; width?: number; height?: number }
+type Shape = { width?: number; height?: number }
+export type SceneElement = Shape & {
+  id?: string
+  type?: string
+  fileId?: string | null
+  link?: string | null
+  isDeleted?: boolean
+  customData?: unknown
+}
 type Scene = {
   type: "excalidraw"
   elements: SceneElement[]
   files?: Record<string, unknown>
 }
 
+/** Where the drawing is in a note, from its heading to the end of its code. */
+export const drawingBlock = (text: string) =>
+  /^##? Drawing\r?\n(?:.*\r?\n)*?```(compressed-json|json)\r?\n([\s\S]*?)\r?\n```/m.exec(
+    text,
+  )
+
 /** The drawing in a note; throws when it has none that can be read. */
-function readScene(text: string): Scene {
-  const block =
-    /^##? Drawing\r?\n(?:.*\r?\n)*?```(compressed-json|json)\r?\n([\s\S]*?)\r?\n```/m.exec(
-      text,
-    )
+export function readScene(text: string): Scene {
+  const block = drawingBlock(text)
   let scene: unknown
   try {
     const source = block?.[2] ?? ""
@@ -47,7 +58,7 @@ function readScene(text: string): Scene {
 }
 
 /** What the images of a drawing show, by their id in it. */
-function embeddedFiles(text: string): Map<string, string> {
+export function embeddedFiles(text: string): Map<string, string> {
   const section =
     /^##? Embedded files\r?\n([\s\S]*?)(?=^%%|^#{1,2} |(?![\s\S]))/im.exec(text)
   const found = new Map<string, string>()
@@ -65,6 +76,55 @@ function base64(bytes: Uint8Array): string {
   return btoa(binary)
 }
 
+/** What an image of a drawing is made from. */
+type Picture = {
+  dataURL: string
+  /** The LaTeX of a formula. */
+  formula?: string
+  /** The path of a file of the vault, and its size. */
+  file?: string
+  size?: number
+}
+
+/**
+ * The picture that `source`, what a note at `from` says an image of the shape
+ * `shape` shows, is. Undefined when Rocky can show none for it.
+ */
+export async function pictureOf(
+  source: string,
+  shape: Shape,
+  from: string,
+  client: Pick<Client, "readFile" | "resolveLink">,
+  doc: Document,
+): Promise<Picture | undefined> {
+  const formula = /^\$\$([\s\S]*)\$\$$/.exec(source)?.[1]
+  if (formula !== undefined) {
+    const options = { showErrors: true, shape }
+    const { dataURL } = await formulaPicture(formula, doc, options)
+    return { dataURL, formula }
+  }
+  const link = /^!?\[\[([^\]|#]+)/.exec(source)?.[1]
+  if (link === undefined) return undefined
+  const target = await client.resolveLink(from, link)
+  if (target.status !== "resolved") return undefined
+  const type = imageMimeType(target.path)
+  const bytes = type && (await client.readFile(target.path))
+  if (!bytes) return undefined
+  return {
+    dataURL: `data:${type};base64,${base64(bytes)}`,
+    file: target.path,
+    size: bytes.length,
+  }
+}
+
+/** An image as the `files` of a drawing have it. */
+export const sceneFile = (id: string, dataURL: string) => ({
+  id,
+  dataURL,
+  mimeType: /^data:([^;,]*)/.exec(dataURL)?.[1],
+  created: 0,
+})
+
 /**
  * The drawing of a note as the text of an `.excalidraw` file, with the vault's
  * images and the formulas it uses in it. What cannot be found is left out.
@@ -76,39 +136,27 @@ export async function drawingFile(
   doc: Document,
 ): Promise<string> {
   const scene = readScene(text)
-  const named = embeddedFiles(text)
+  const named = [...embeddedFiles(text)]
   const files: Record<string, unknown> = { ...scene.files }
   const used = new Map(scene.elements.map((one) => [one.fileId, one]))
-  const images = await Promise.all(
-    [...named].map(async ([id, source]) => {
+  const found: typeof client = {
+    resolveLink: (from, target) =>
+      client
+        .resolveLink(from, target)
+        .catch(() => ({ status: "missing", heading: null })),
+    readFile: (file) => client.readFile(file).catch(() => null),
+  }
+  const pictures = await Promise.all(
+    named.map(([id, source]) => {
       const shape = used.get(id)
-      if (!shape) return
-      const tex = /^\$\$([\s\S]*)\$\$$/.exec(source)?.[1]
-      if (tex !== undefined) {
-        const options = { showErrors: true, shape }
-        return (await formulaPicture(tex, doc, options)).dataURL
-      }
-      const link = /^!?\[\[([^\]|#]+)/.exec(source)?.[1]
-      if (link === undefined) return
-      const target = await client.resolveLink(path, link).catch(() => null)
-      if (target?.status !== "resolved") return
-      const type = imageMimeType(target.path)
-      const bytes =
-        type && (await client.readFile(target.path).catch(() => null))
-      if (bytes) return `data:${type};base64,${base64(bytes)}`
+      return shape && pictureOf(source, shape, path, found, doc)
     }),
   )
   // In the note's order, not the order they were read in: the same drawing is
   // the same text.
-  for (const [index, id] of [...named.keys()].entries()) {
-    const dataURL = images[index]
-    if (!dataURL) continue
-    files[id] = {
-      id,
-      dataURL,
-      mimeType: /^data:([^;,]*)/.exec(dataURL)?.[1],
-      created: 0,
-    }
+  for (const [index, [id]] of named.entries()) {
+    const picture = pictures[index]
+    if (picture) files[id] = sceneFile(id, picture.dataURL)
   }
   return JSON.stringify({ ...scene, files })
 }
