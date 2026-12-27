@@ -80,6 +80,6 @@ pub use storage::{DirEntry, EntryKind, FileVersion, Stat, Storage, Watch};
 pub use trash::TrashEntry;
 pub use tree::{NodeKind, TreeNode};
 pub use vault::{
-    ChildNote, IndexDelta, LinkRewrite, NoteSummary, SheetBacklink, SweepStep, UnreadSpreadsheet,
-    Vault, sweep_pause,
+    ChildNote, DrawingConversion, IndexDelta, LinkRewrite, NoteSummary, PartLink, SheetBacklink,
+    SweepStep, UnreadSpreadsheet, Vault, sweep_pause,
 };
