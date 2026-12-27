@@ -106,6 +106,8 @@ const ARGS: { [M in Method]: string[] } = {
   trashed: [],
   restore: ["path"],
   createChildNote: ["parent", "name"],
+  drawingConversion: ["path", "drawing"],
+  convertDrawing: ["path", "hash", "drawing"],
   readSettings: [],
   hasSettings: [],
   writeSettings: ["settings"],
@@ -301,6 +303,10 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
     trashed: () => call("trashed"),
     restore: (path) => call("restore", path),
     createChildNote: (parent, name) => call("createChildNote", parent, name),
+    drawingConversion: (path, drawing) =>
+      call("drawingConversion", path, drawing),
+    convertDrawing: (path, hash, drawing) =>
+      call("convertDrawing", path, hash, drawing),
     readSettings: () => call("readSettings"),
     hasSettings: () => call("hasSettings"),
     writeSettings: (settings) => call("writeSettings", settings),

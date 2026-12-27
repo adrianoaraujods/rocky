@@ -113,6 +113,7 @@ const LEAVES_FILES: ReadonlySet<Method> = new Set<Method>([
   "trashed",
   "renameRewrites",
   "moveRewrites",
+  "drawingConversion",
 ])
 
 /**
@@ -237,6 +238,10 @@ export function serveVault(port: Port, options: ServeOptions): void {
         return open().moveTo(...request.args)
       case "createChildNote":
         return open().createChildNote(...request.args)
+      case "drawingConversion":
+        return open().drawingConversion(...request.args)
+      case "convertDrawing":
+        return open().convertDrawing(...request.args)
       case "readSettings":
         return open().settings() as WorkspaceSettings
       case "hasSettings":

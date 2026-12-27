@@ -158,6 +158,8 @@ function fakeClient(saved: string | null = null): [Client, FakeVault] {
     renameRewrites: unused,
     moveRewrites: unused,
     applyLinkRewrites: unused,
+    drawingConversion: unused,
+    convertDrawing: unused,
     dispose() {},
   }
   return [client, vault]

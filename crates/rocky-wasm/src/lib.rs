@@ -64,6 +64,13 @@ export interface ChildNote {
   parent: string
   rewrites: LinkRewrite[]
 }
+
+/** What `convertDrawing` would do, from `drawingConversion`. */
+export interface DrawingConversion {
+  path: string
+  rewrites: LinkRewrite[]
+  parts: { note: string; target: string }[]
+}
 "#;
 
 #[wasm_bindgen(typescript_custom_section)]
@@ -353,6 +360,28 @@ impl From<rocky_core::ChildNote> for ChildNoteDto {
             path: child.path.to_string(),
             parent: child.parent.to_string(),
             rewrites: child.rewrites.iter().map(LinkRewriteDto::out).collect(),
+        }
+    }
+}
+
+/// A [`rocky_core::DrawingConversion`] over the wire.
+#[derive(Serialize)]
+struct DrawingConversionDto {
+    path: String,
+    rewrites: Vec<LinkRewriteDto>,
+    parts: Vec<rocky_core::PartLink>,
+}
+
+impl From<rocky_core::DrawingConversion> for DrawingConversionDto {
+    fn from(conversion: rocky_core::DrawingConversion) -> Self {
+        Self {
+            path: conversion.path.to_string(),
+            rewrites: conversion
+                .rewrites
+                .iter()
+                .map(LinkRewriteDto::out)
+                .collect(),
+            parts: conversion.parts,
         }
     }
 }
@@ -706,6 +735,39 @@ impl Vault {
                 .await
                 .map_err(to_js)?;
             serde_wasm_bindgen::to_value(&ChildNoteDto::from(child)).map_err(JsValue::from)
+        })
+    }
+
+    /// What converting the Obsidian drawing at `path` to `drawing`, the text
+    /// of an `.excalidraw` file, would do (ADR-0038).
+    #[wasm_bindgen(js_name = drawingConversion, unchecked_return_type = "Promise<DrawingConversion>")]
+    pub fn drawing_conversion(&self, path: String, drawing: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let path = VaultPath::new(&path).map_err(to_js)?;
+            let vault = inner.try_borrow().map_err(|_| busy())?;
+            let conversion = vault
+                .drawing_conversion(&path, &drawing)
+                .await
+                .map_err(to_js)?;
+            serde_wasm_bindgen::to_value(&DrawingConversionDto::from(conversion))
+                .map_err(JsValue::from)
+        })
+    }
+
+    /// Converts the Obsidian drawing at `path`, whose content hash is `hash`,
+    /// to `drawing`; resolves to the new file's path.
+    #[wasm_bindgen(js_name = convertDrawing, unchecked_return_type = "Promise<string>")]
+    pub fn convert_drawing(&self, path: String, hash: String, drawing: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let path = VaultPath::new(&path).map_err(to_js)?;
+            let mut vault = inner.try_borrow_mut().map_err(|_| busy())?;
+            let made = vault
+                .convert_drawing(&path, &hash, &drawing)
+                .await
+                .map_err(to_js)?;
+            Ok(JsValue::from(made.as_str()))
         })
     }
 

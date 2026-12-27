@@ -126,6 +126,8 @@ function fakeClient(): Client {
     renameRewrites: unused,
     moveRewrites: unused,
     applyLinkRewrites: unused,
+    drawingConversion: unused,
+    convertDrawing: unused,
     dispose() {},
   }
 }
@@ -282,6 +284,8 @@ function moveFakeClient(
     readPluginFile: unused,
     renameRewrites: unused,
     applyLinkRewrites: unused,
+    drawingConversion: unused,
+    convertDrawing: unused,
     dispose() {},
   }
 }
@@ -409,6 +413,8 @@ function linkFakeClient(
     async renameRewrites() {
       return planned
     },
+    drawingConversion: unused,
+    convertDrawing: unused,
     async applyLinkRewrites(list) {
       calls.applied.push(list)
     },

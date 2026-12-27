@@ -125,6 +125,8 @@ function fakeClient(): { client: Client; saved: WorkspaceSettings[] } {
     renameRewrites: unused,
     moveRewrites: unused,
     applyLinkRewrites: unused,
+    drawingConversion: unused,
+    convertDrawing: unused,
     dispose() {},
   }
   return { client, saved }

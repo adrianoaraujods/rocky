@@ -84,6 +84,8 @@ function fakeClient(): Client & { exports: number } {
     renameRewrites: unused,
     moveRewrites: unused,
     applyLinkRewrites: unused,
+    drawingConversion: unused,
+    convertDrawing: unused,
     dispose() {},
   }
   return client

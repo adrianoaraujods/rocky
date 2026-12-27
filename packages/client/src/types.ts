@@ -151,6 +151,24 @@ export interface Client {
   createChildNote(parent: string, name: string): Promise<ChildNote>
 
   /**
+   * What converting the Obsidian drawing at `path` to `drawing`, the text of an
+   * `.excalidraw` file, would do (ADR-0038): planned, with nothing written.
+   * Fails as `convertDrawing` does.
+   */
+  drawingConversion(path: string, drawing: string): Promise<DrawingConversion>
+
+  /**
+   * Converts the Obsidian drawing at `path` to `drawing`, and resolves to the
+   * path of the `.excalidraw` file made beside it. The links to it are updated,
+   * and the original goes to the trash, last. `hash` is the original's
+   * `contentHash` from before `drawing` was made of it. Fails with
+   * `AlreadyExists` or `DuplicateName` when the name is taken, `NotANote` when
+   * it is no Obsidian drawing, and also when a step fails or the original
+   * changed: it stays then, and what was done is undone.
+   */
+  convertDrawing(path: string, hash: string, drawing: string): Promise<string>
+
+  /**
    * The properties in a note's `text` (ADR-0020): the YAML header at the top
    * of the note, inside a Typst block comment. The note's `documentType` says
    * where they are otherwise: in the frontmatter of a `markdown` note
@@ -505,6 +523,20 @@ export type ChildNote = {
    * applied — `applyLinkRewrites` applies them. Empty when it stays.
    */
   rewrites: LinkRewrite[]
+}
+
+/** What `convertDrawing` would do. */
+export type DrawingConversion = {
+  /** The `.excalidraw` file it makes. */
+  path: string
+  /** The links it updates, those in the new drawing included. */
+  rewrites: LinkRewrite[]
+  /**
+   * The links to a part of the drawing, such as `Plan#^frame=a1`, which Rocky
+   * cannot show: they go on leading to the drawing. `note` is the note or
+   * spreadsheet with the link.
+   */
+  parts: { note: string; target: string }[]
 }
 
 /**

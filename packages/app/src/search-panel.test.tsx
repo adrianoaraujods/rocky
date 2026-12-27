@@ -122,6 +122,8 @@ function fakeClient(): Client {
     renameRewrites: unused,
     moveRewrites: unused,
     applyLinkRewrites: unused,
+    drawingConversion: unused,
+    convertDrawing: unused,
     createFile: unused,
     writeFileBytes: unused,
     pendingText: async () => [],

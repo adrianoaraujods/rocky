@@ -113,6 +113,8 @@ pub fn run() {
             vault::trashed,
             vault::restore,
             vault::create_child_note,
+            vault::drawing_conversion,
+            vault::convert_drawing,
             vault::read_settings,
             vault::has_settings,
             vault::write_settings,

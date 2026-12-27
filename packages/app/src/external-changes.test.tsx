@@ -126,6 +126,8 @@ function fakeClient(): {
     renameRewrites: unused,
     moveRewrites: unused,
     applyLinkRewrites: unused,
+    drawingConversion: unused,
+    convertDrawing: unused,
     watchVault(onDelta) {
       watchers.add(onDelta)
       return () => {

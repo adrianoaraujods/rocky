@@ -647,6 +647,24 @@ impl From<rocky_core::ChildNote> for ChildNoteDto {
     }
 }
 
+/// A [`rocky_core::DrawingConversion`] over the wire.
+#[derive(Serialize)]
+pub struct DrawingConversionDto {
+    path: String,
+    rewrites: Vec<RewriteDto>,
+    parts: Vec<rocky_core::PartLink>,
+}
+
+impl From<rocky_core::DrawingConversion> for DrawingConversionDto {
+    fn from(conversion: rocky_core::DrawingConversion) -> Self {
+        Self {
+            path: conversion.path.to_string(),
+            rewrites: conversion.rewrites.iter().map(RewriteDto::from).collect(),
+            parts: conversion.parts,
+        }
+    }
+}
+
 /// The link rewrites renaming the note at `path` to `name` would make
 /// (issue #67): planned, not applied — see `apply_link_rewrites`.
 #[tauri::command]
@@ -710,6 +728,38 @@ pub async fn create_child_note(
         .create_child_note(&VaultPath::new(&parent)?, &name)
         .await?
         .into())
+}
+
+/// What converting the Obsidian drawing at `path` to `drawing` would do
+/// (ADR-0038).
+#[tauri::command]
+pub async fn drawing_conversion(
+    open: tauri::State<'_, OpenVault>,
+    path: String,
+    drawing: String,
+) -> Result<DrawingConversionDto> {
+    let vault = open.0.lock().await;
+    Ok(opened(&vault)?
+        .drawing_conversion(&VaultPath::new(&path)?, &drawing)
+        .await?
+        .into())
+}
+
+/// Converts the Obsidian drawing at `path`, whose content hash is `hash`, to
+/// `drawing`; resolves to the new file's path.
+#[tauri::command]
+pub async fn convert_drawing(
+    open: tauri::State<'_, OpenVault>,
+    path: String,
+    hash: String,
+    drawing: String,
+) -> Result<String> {
+    let mut vault = open.0.lock().await;
+    let vault = vault.as_mut().ok_or_else(no_vault)?;
+    let made = vault
+        .convert_drawing(&VaultPath::new(&path)?, &hash, &drawing)
+        .await?;
+    Ok(made.as_str().to_owned())
 }
 
 /// The open vault's workspace settings.
