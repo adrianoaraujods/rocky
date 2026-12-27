@@ -181,7 +181,7 @@ export function TreeView(props: TreeViewProps) {
 
   // Whether the pointer went down on a folder note's name. The row's buttons
   // can take that place before it goes up, and the click is then the row's.
-  const pressedName = useRef(false)
+  const [pressedName, setPressedName] = useState(false)
 
   // The menu of a row, or of the space below the rows.
   const [menu, setMenu] = useState<{
@@ -369,17 +369,15 @@ export function TreeView(props: TreeViewProps) {
         className="flex flex-col"
         onKeyDown={onKeyDown}
         onPointerDown={(event) => {
-          pressedName.current =
-            (event.target as Element).closest("[data-folder-note]") !== null
+          const from = event.target as Element
+          setPressedName(from.closest("[data-folder-note]") !== null)
         }}
-        onPointerCancel={() => {
-          pressedName.current = false
-        }}
+        onPointerCancel={() => setPressedName(false)}
         {...opensOnClick((newTab, event) => {
           const from = event.target as Element
           const onName =
-            pressedName.current || from.closest("[data-folder-note]") !== null
-          pressedName.current = false
+            pressedName || from.closest("[data-folder-note]") !== null
+          setPressedName(false)
           const row = rowAt(from)
           if (!row || from.closest("[data-row-control]")) return
           focusRow(row.id)
