@@ -47,8 +47,6 @@ import { PdfTab } from "./pdf-tab.tsx"
 import { CommandDialog, type CommandDialogEntry } from "./command-dialog.tsx"
 import { openDependents } from "./dependents.ts"
 import { type LinkPlace, openDrawingLink } from "./drawing-link.ts"
-import { framePictures } from "./frame-pictures.ts"
-import { frameTables } from "./frame-tables.ts"
 import { TocPanel } from "./toc-panel.tsx"
 import {
   type LayoutAction,
@@ -163,6 +161,8 @@ import { useVaultOpening } from "./use-vault-opening.tsx"
 import { type Opening, updateOpenings, type VaultMove } from "./vault-moves.ts"
 import { useAppHeight } from "./use-app-height.ts"
 import { useMediaQuery } from "./use-media-query.ts"
+import { useEmbedPlugins } from "./use-embed-plugins.ts"
+import { useSheetPlaces } from "./use-sheet-places.ts"
 import { useLinkPicker } from "./use-link-picker.ts"
 import { useOpenPath } from "./use-open-path.ts"
 import { usePhoneLayout } from "./use-phone-layout.ts"
@@ -333,36 +333,12 @@ export function App({
     webPages !== undefined &&
     pluginEnabled(settings?.enabledPlugins, WEB_PAGE_PLUGIN_ID) &&
     plugins.some((plugin) => plugin.id === WEB_PAGE_PLUGIN_ID)
-  // Obsidian keeps drawings in Markdown notes: the drawing plugin shows them.
-  const drawingPages = framePages.excalidraw
-  const drawingPicture = useMemo(
-    () => drawingPages && framePictures(drawingPages),
-    [drawingPages],
+  const { drawings, tables } = useEmbedPlugins(
+    framePages,
+    plugins,
+    settings,
+    theme,
   )
-  const drawingPlugin = pluginEnabled(settings?.enabledPlugins, "excalidraw")
-    ? plugins.find((plugin) => plugin.id === "excalidraw")
-    : undefined
-  const drawings = useMemo(
-    () =>
-      drawingPlugin && drawingPicture
-        ? {
-            plugin: drawingPlugin,
-            pageFiles: drawingPages,
-            picture: drawingPicture,
-            theme,
-          }
-        : undefined,
-    [drawingPlugin, drawingPicture, drawingPages, theme],
-  )
-  const spreadsheetPages = framePages.spreadsheet
-  const readTable = useMemo(
-    () => spreadsheetPages && frameTables(spreadsheetPages),
-    [spreadsheetPages],
-  )
-  const spreadsheetsOn =
-    pluginEnabled(settings?.enabledPlugins, "spreadsheet") &&
-    plugins.some((plugin) => plugin.id === "spreadsheet")
-  const tables = spreadsheetsOn ? readTable : undefined
   const [layoutState, setLayoutState] = useState(() =>
     initialLayout(buildRegistry(plugins, undefined).tools),
   )
@@ -1418,18 +1394,7 @@ export function App({
     saveSlot,
     settleSaves,
   } = saves
-  // Where a followed link leads in a spreadsheet whose page is not there yet.
-  const pendingPlace = useRef<{ path: string; place: string }>(undefined)
-  const registerPage = useCallback<typeof registerFrame>(
-    (tabId, frame) => {
-      registerFrame(tabId, frame)
-      const pending = pendingPlace.current
-      if (!frame || pending?.path !== frame.path()) return
-      pendingPlace.current = undefined
-      frame.goTo(pending.place)
-    },
-    [registerFrame],
-  )
+  const sheetPlaces = useSheetPlaces(openFrames, registerFrame)
   const { whileMoving } = useVaultMoves({
     client,
     engine,
@@ -1629,37 +1594,6 @@ export function App({
     return open({ path, name }, newTab, own)
   }
 
-  /**
-   * Opens the spreadsheet at `path` and shows `place` in it, the part of the
-   * link after `#`.
-   */
-  async function openSheetAt(
-    path: string,
-    place: string,
-    newTab: boolean,
-    own: ReturnType<typeof turn>,
-  ) {
-    const jump = { path, place }
-    pendingPlace.current = jump
-    const drop = () => {
-      if (pendingPlace.current === jump) pendingPlace.current = undefined
-    }
-    try {
-      if (!(await openPath(path, newTab, own))) return drop()
-    } catch (cause) {
-      drop()
-      throw cause
-    }
-    // A page that is there takes it now, one on its way as it registers.
-    if (pendingPlace.current !== jump) return
-    for (const frame of openFrames.current.values())
-      if (frame.path() === path) {
-        frame.goTo(place)
-        drop()
-      }
-    setTimeout(drop, JUMP_WAIT_MS)
-  }
-
   /** Opens the note at `path` and goes to a place in it, when given one. */
   async function openAt(
     path: string,
@@ -1713,7 +1647,9 @@ export function App({
       const { heading } = link
       const hash = target.indexOf("#")
       if (hash >= 0 && isSpreadsheetPath(link.path) && typeOf(link.path))
-        return openSheetAt(link.path, target.slice(hash + 1), newTab, own)
+        return sheetPlaces.openAt(link.path, target.slice(hash + 1), () =>
+          openPath(link.path, newTab, own),
+        )
       return openAt(
         link.path,
         heading && ((view) => scrollToHeading(view, heading.offset)),
@@ -2364,7 +2300,7 @@ export function App({
         tabId={tab.id}
         path={file.path}
         revision={tab.content.revision}
-        register={registerPage}
+        register={sheetPlaces.register}
         plugin={plugin}
         client={frameClient}
         propertiesHost={isDrawing ? frameClient : undefined}

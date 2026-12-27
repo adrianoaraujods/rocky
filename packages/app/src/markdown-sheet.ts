@@ -19,6 +19,9 @@ const CELLS_AT_ONCE = 1500
 /** How near the end of the rows that are there brings more, in pixels. */
 const NEAR = 600
 
+/** The height of a row of one line, as in the style sheet. */
+const ROW_REM = 2.25
+
 /** The tallest row that a file can ask for, in pixels, as in Excel. */
 const MAX_ROW_HEIGHT = 546
 
@@ -122,16 +125,17 @@ function drawColumns(doc: Document, { columns }: SheetTable) {
   }
 }
 
+const share = (shown: number, all: number, what: string) =>
+  all > shown
+    ? `${shown.toLocaleString("en")} of ${all.toLocaleString("en")} ${what}`
+    : undefined
+
 /** What the bar says of the part that shows of a table too large to show. */
 function partOf({ rows, columns, total }: SheetTable): string | undefined {
   if (!total) return undefined
-  const part = (shown: number, all: number, what: string) =>
-    all > shown
-      ? `${shown.toLocaleString("en")} of ${all.toLocaleString("en")} ${what}`
-      : undefined
   const parts = [
-    part(rows.length, total.rows, "rows"),
-    part(columns.length, total.columns, "columns"),
+    share(rows.length, total.rows, "rows"),
+    share(columns.length, total.columns, "columns"),
   ].filter(Boolean)
   return parts.length > 0 ? `First ${parts.join(", ")}` : undefined
 }
@@ -173,16 +177,17 @@ export function drawSheet(link: HTMLElement, shown: ShownSheet): HTMLElement {
   element.style.width = width
   const body = doc.createElement("tbody")
   element.append(group, body)
-  scroller.append(element)
+  // Stands for the rows that are not drawn yet.
+  const rest = doc.createElement("div")
+  scroller.append(element, rest)
 
-  const step = Math.max(
-    1,
-    Math.ceil(CELLS_AT_ONCE / (table.columns.length || 1)),
-  )
+  let step = Math.max(1, Math.ceil(CELLS_AT_ONCE / (table.columns.length || 1)))
   let drawn = 0
   const drawMore = () => {
     const rows = table.rows.slice(drawn, drawn + step)
     drawn += rows.length
+    // Far away, it takes a few turns and not a hundred.
+    step *= 2
     body.append(
       ...rows.map(({ height, cells }) => {
         const row = doc.createElement("tr")
@@ -192,9 +197,10 @@ export function drawSheet(link: HTMLElement, shown: ShownSheet): HTMLElement {
         return row
       }),
     )
+    rest.style.height = `${(table.rows.length - drawn) * ROW_REM}rem`
   }
   const fillTo = (bottom: number) => {
-    while (drawn < table.rows.length && scroller.scrollHeight < bottom + NEAR)
+    while (drawn < table.rows.length && element.offsetHeight < bottom + NEAR)
       drawMore()
   }
   drawMore()

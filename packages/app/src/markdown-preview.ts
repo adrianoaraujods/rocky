@@ -265,10 +265,10 @@ class VaultWidget extends WidgetType {
     const before = host.lastDrawn?.get(last)
     if (before && "table" in before) showSheet(before)
     else if (before) showDrawing(before)
-    const keep = (drawn: FramePicture | ShownSheet) => {
+    const keep = (shown: FramePicture | ShownSheet) => {
       if (!host.lastDrawn) return
       host.lastDrawn.delete(last)
-      host.lastDrawn.set(last, drawn)
+      host.lastDrawn.set(last, shown)
       if (host.lastDrawn.size > LAST_DRAWN)
         host.lastDrawn.delete(host.lastDrawn.keys().next().value ?? "")
     }

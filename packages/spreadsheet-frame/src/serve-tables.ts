@@ -6,30 +6,30 @@ import type { Workbook } from "./workbook.ts"
 // of sight and asks for them by message, with the file's bytes. The page has no
 // way to reach the vault then, so nothing is ever written.
 
+const refuse = async () => {
+  throw new Error("An embedded spreadsheet is only read")
+}
+
+const read = async (path: string, bytes: Uint8Array) => {
+  const kind = kindOf(path)
+  if (!kind) throw new Error("Only .xlsx and .csv files can be shown.")
+  const { workbook } = await openWorkbook(
+    {
+      read: async () => new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+      readBytes: async () => bytes,
+      write: refuse,
+      writeBytes: refuse,
+    },
+    path,
+    kind,
+  )
+  return workbook
+}
+
 /** Answers the app's `table.export` requests, and says that it does. */
 export function serveTables(parent: Window) {
   // Embeds of one file, a range each, mostly come one after another.
   let last: { file: string; workbook: Promise<Workbook> } | undefined
-
-  const read = async (path: string, bytes: Uint8Array) => {
-    const kind = kindOf(path)
-    if (!kind) throw new Error("Only .xlsx and .csv files can be shown.")
-    const refuse = async () => {
-      throw new Error("An embedded spreadsheet is only read")
-    }
-    const { workbook } = await openWorkbook(
-      {
-        read: async () =>
-          new TextDecoder("utf-8", { fatal: true }).decode(bytes),
-        readBytes: async () => bytes,
-        write: refuse,
-        writeBytes: refuse,
-      },
-      path,
-      kind,
-    )
-    return workbook
-  }
 
   const answer = async ({
     path,

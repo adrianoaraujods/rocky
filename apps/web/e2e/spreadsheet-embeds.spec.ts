@@ -315,7 +315,7 @@ test("a large embed scrolls in its own box, and typing stays quick", async ({
   page,
 }) => {
   const rows = Array.from({ length: 3000 }, (_, row) =>
-    Array.from({ length: 30 }, (_, column) => `r${row}c${column}`),
+    Array.from({ length: 30 }, (_cell, column) => `r${row}c${column}`),
   )
   await open(page, {
     "Large.xlsx": await xlsx(sheet("S", rows)),
