@@ -8,7 +8,7 @@
 //! pictures, which are in no cell.
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::{ControlFlow, Range};
 use std::sync::Arc;
 
@@ -18,7 +18,7 @@ use quick_xml::events::{BytesStart, Event};
 use quick_xml::{Reader, XmlVersion};
 
 use super::package::{DAMAGED, Package, Read, TOO_LARGE};
-use super::{SheetCell, SheetLink};
+use super::{Changed, SheetCell, SheetLink, edited};
 use crate::links::{Link, LinkSyntax, has_url_scheme};
 
 /// What a file starts with that is encrypted, as Office does with a password.
@@ -44,12 +44,13 @@ pub(super) fn links(bytes: &[u8]) -> Read<Vec<SheetLink>> {
 
 /// The workbook with the links to each of `targets`, a key, leading to its
 /// value.
-pub(super) fn rewrite(bytes: &[u8], targets: &BTreeMap<&str, &str>) -> Read<Vec<u8>> {
+pub(super) fn rewrite(bytes: &[u8], targets: &BTreeMap<&str, &str>) -> Read<Changed> {
     let package = open(bytes)?;
     if package.has_folder("_xmlsignatures") {
         return Err("is signed, which any change would undo");
     }
     let mut edits: BTreeMap<usize, BTreeMap<usize, (Range<usize>, String)>> = BTreeMap::new();
+    let mut kept = BTreeSet::new();
     for found in find(&package)? {
         let target = found.link.link.target.as_str();
         let Some(new) = targets.get(target) else {
@@ -57,6 +58,10 @@ pub(super) fn rewrite(bytes: &[u8], targets: &BTreeMap<&str, &str>) -> Read<Vec<
         };
         let path = new.strip_suffix(found.rest.as_str()).unwrap_or(new);
         let address = address(path) + &found.rest;
+        if vault_target(&address).is_none_or(|(target, _)| target != **new) {
+            kept.insert(target.to_owned());
+            continue;
+        }
         let edits = edits.entry(found.part).or_default();
         edits.insert(
             found.place.start,
@@ -65,13 +70,10 @@ pub(super) fn rewrite(bytes: &[u8], targets: &BTreeMap<&str, &str>) -> Read<Vec<
     }
     let mut contents = BTreeMap::new();
     for (part, edits) in edits {
-        let mut text = text_of(package.read(part)?)?;
-        for (place, address) in edits.into_values().rev() {
-            text.replace_range(place, &address);
-        }
-        contents.insert(part, text.into_bytes());
+        let text = text_of(package.read(part)?)?;
+        contents.insert(part, edited(&text, &edits).ok_or(DAMAGED)?.into_bytes());
     }
-    package.with(&contents)
+    Ok((package.with(&contents)?, kept))
 }
 
 fn open(bytes: &[u8]) -> Read<Package<'_>> {

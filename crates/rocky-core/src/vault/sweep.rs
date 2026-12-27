@@ -52,7 +52,7 @@ impl<S: Storage> Vault<S> {
                 self.list_into(&mut sweep, folder, listing)?;
             }
         } else if !sweep.behind.is_empty() {
-            let rest = sweep.behind.split_off(files.min(sweep.behind.len()));
+            let rest = sweep.behind.split_off(one_step(&sweep.behind, files));
             let batch = std::mem::replace(&mut sweep.behind, rest);
             self.read_into(&mut sweep, batch).await?;
         } else {
@@ -209,6 +209,11 @@ impl<S: Storage> Vault<S> {
                     continue;
                 };
                 if sheet == SheetLinks::refused() {
+                    // What is known of it is kept, for the sweep that can read
+                    // it to compare with.
+                    if self.index.hash(&file.path).is_some() {
+                        continue;
+                    }
                     // To be tried again.
                     file.version = None;
                 }
@@ -277,6 +282,7 @@ impl<S: Storage> Vault<S> {
         {
             let path = &file.path;
             let old = self.index.content(path);
+            let refused = self.index.sheets().get(path) == Some(&SheetLinks::refused());
             match self.index.kind(path) {
                 None => delta.added.push(path.clone()),
                 Some(kind) if kind != file.kind => delta.changed.push(path.clone()),
@@ -284,6 +290,8 @@ impl<S: Storage> Vault<S> {
                     let known = old.hash.or_else(|| read_early.remove(path));
                     let changed = match (known, hash) {
                         (Some(old), Some(new)) => old != new,
+                        // Never read before, but whoever shows it was refused too.
+                        (None, Some(_)) if refused => true,
                         // Never read before: go by the version, unless Rocky
                         // moved the file since and there is none.
                         _ => match (old.version, file.version) {
@@ -457,6 +465,21 @@ const SHEETS_AT_ONCE: u64 = 32 * 1024 * 1024;
 
 /// Files whose bytes are in memory at once while the index is built.
 pub(super) const BATCH: usize = 1024;
+
+/// How many of `behind` one step reads: up to `files`, and no more spreadsheets
+/// than are read at once, as calls wait for the step.
+fn one_step(behind: &[Found], files: usize) -> usize {
+    let mut size = 0;
+    let within = behind.iter().take(files).take_while(|file| {
+        if file.kind == NodeKind::File && is_spreadsheet(&file.path) {
+            let bytes = file.version.map_or(SHEETS_AT_ONCE, |version| version.size);
+            size += if bytes > LARGEST_FILE { 0 } else { bytes };
+        }
+        size <= SHEETS_AT_ONCE
+    });
+    // One may be larger than that alone.
+    within.count().max(1)
+}
 
 /// Reads what the index keeps from each file's bytes.
 pub(super) fn read_files(

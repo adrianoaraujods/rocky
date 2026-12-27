@@ -14,7 +14,7 @@ use miniz_oxide::deflate::compress_to_vec;
 use miniz_oxide::inflate::decompress_to_vec;
 use rocky_core::{
     DirEntry, Error, FileVersion, LinkRewrite, MemoryStorage, NodeKind, Result, Stat, Storage,
-    Vault, VaultPath,
+    SweepStep, Vault, VaultPath,
 };
 use support::async_test;
 
@@ -671,6 +671,52 @@ async_test! {
         assert_eq!(text(&vault, "A.csv").await, kept.replace("[[Other]]", "[[Another]]"));
     }
 
+    // The new target of one link is the old one of the next, and one cannot be
+    // written at all.
+    async fn links_that_take_each_others_place_go_where_they_went() {
+        let targets = ["../../../x.md", "../../x.md", "./y.md", "/z.md"];
+        let links = targets.map(|target| link(target, target));
+        let refs = targets.map(|target| format!("<hyperlink ref=\"A1\" r:id=\"{target}\"/>"));
+        let sheet = format!("<worksheet><hyperlinks>{}</hyperlinks></worksheet>", refs.concat());
+        let book = workbook(&sheet, &relationships(&links.concat()), Zip::Stored);
+        let csv = targets.map(|target| format!("[[{target}]]")).join(",");
+        let mut vault = vault(&[
+            ("B/C#/D/A.xlsx", &book),
+            ("B/C#/D/A.csv", csv.as_bytes()),
+            ("B/C#/D/y.md", b""),
+            ("B/x.md", b""),
+            ("Q/R/Home.md", b""),
+            ("x.md", b""),
+            ("z.md", b""),
+        ])
+        .await;
+        for name in ["A.xlsx", "A.csv"] {
+            let (from, to) = (path(&format!("B/C#/D/{name}")), path("Q/R"));
+            let rewrites = vault.move_rewrites(&from, &to).await.unwrap();
+            assert_eq!(rewrites.len(), 3);
+            vault.move_to(&from, &to).await.unwrap();
+            let applied = vault.apply_link_rewrites(&rewrites).await;
+            // One without a path to write there finds the note by its name.
+            let left = applied.err().map(|error| error.to_string());
+            let is_left = left.is_some_and(|error| error.starts_with("1 link still"));
+            assert_eq!(is_left, name == "A.xlsx");
+        }
+        let linked = |target: &str| cells(&vault, target).len();
+        assert_eq!(["x.md", "B/x.md", "z.md"].map(linked), [2, 2, 2]);
+        assert_eq!(
+            text(&vault, "Q/R/A.csv").await,
+            "[[/x.md]],[[B/x]],[[y]],[[/z.md]]"
+        );
+    }
+
+    async fn a_name_with_another_separator_does_not_change_the_columns() {
+        let before = "a,[[Ideas]]\nb,c d\n";
+        let mut vault = vault(&[("A.csv", before.as_bytes()), ("Ideas.md", b"")]).await;
+        rename(&mut vault, "Ideas.md", "x, y").await.unwrap();
+        assert_eq!(text(&vault, "A.csv").await, before.replace("[[Ideas]]", "\"[[x, y]]\""));
+        assert_eq!(cells(&vault, "x, y.md"), ["A.csv!B1"]);
+    }
+
     async fn a_link_to_a_spreadsheet_follows_it() {
         let mut vault = vault(&[("Work/A.csv", b"[[B.csv]]\n"), ("B.csv", b"[[A.csv]]\n")]).await;
         assert_eq!(cells(&vault, "B.csv"), ["Work/A.csv!A1"]);
@@ -756,9 +802,41 @@ async_test! {
         storage.unreadable.set(true);
         let mut vault = Vault::open(storage.clone()).await.unwrap();
         assert_eq!(unread(&vault), ["Costs.xlsx could not be opened"]);
-        // Read as soon as it can be.
+        // Read as soon as it can be, which a tab that shows it is told.
         storage.unreadable.set(false);
-        vault.rescan().await.unwrap();
+        let delta = vault.rescan().await.unwrap().unwrap();
+        assert_eq!(delta.changed, [path("Costs.xlsx")]);
         assert_eq!(cells(&vault, "Notes/Ideas.md").len(), 3);
+    }
+
+    async fn a_change_is_told_of_once_the_file_can_be_read() {
+        let storage = Watched::new(&[NOTES, ("Costs.xlsx", WORKBOOK)]);
+        let mut vault = Vault::open(storage.clone()).await.unwrap();
+        // Another program saves it, and still has it to itself.
+        let sheet = "<worksheet><hyperlinks><hyperlink ref=\"Z9\" r:id=\"1\"/></hyperlinks></worksheet>";
+        let newer = workbook(sheet, &relationships(&link("1", "Notes/Ideas.md")), Zip::Stored);
+        storage.put(&path("Costs.xlsx"), &newer).await;
+        storage.unreadable.set(true);
+        assert_eq!(vault.rescan().await.unwrap(), None);
+        assert_eq!(cells(&vault, "Notes/Ideas.md").len(), 3);
+        storage.unreadable.set(false);
+        let delta = vault.rescan().await.unwrap().unwrap();
+        assert_eq!(delta.changed, [path("Costs.xlsx")]);
+        assert_eq!(cells(&vault, "Notes/Ideas.md"), ["Costs.xlsx!R & D!Z9"]);
+    }
+
+    // Calls wait for a step of a sweep, so one never reads many large files.
+    async fn a_step_of_a_sweep_reads_few_large_workbooks() {
+        let names: Vec<String> = (0..10).map(|name| format!("{name}.xlsx")).collect();
+        let files: Vec<(&str, &[u8])> = names.iter().map(|name| (name.as_str(), WORKBOOK)).collect();
+        let storage = Watched::new(&files);
+        storage.size.set(Some(12 << 20));
+        let mut vault = Vault::open_listed(storage.clone()).await.unwrap();
+        let mut read = Vec::new();
+        while vault.sweep_step().await.unwrap() == SweepStep::More {
+            read.push(storage.sheets_read());
+        }
+        read.retain(|files| *files > 0);
+        assert_eq!(read, [2, 2, 2, 2, 2]);
     }
 }

@@ -3,7 +3,8 @@
 //! into the file as it is: saving it as the editor does would lose what Rocky
 //! cannot show, such as charts.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 use std::sync::Arc;
 
 use crate::VaultPath;
@@ -105,6 +106,14 @@ impl SheetLinks {
     }
 }
 
+/// A spreadsheet with other link targets.
+pub(crate) struct Rewritten {
+    pub bytes: Vec<u8>,
+    pub links: SheetLinks,
+    /// The targets that stay, as the new one cannot stand in such a link.
+    pub kept: BTreeSet<String>,
+}
+
 /// The spreadsheet at `path`, which holds `bytes` and has the links `before`,
 /// with those to each of `targets`, a key, leading to its value. Fails, saying
 /// why, unless it then reads as it should, every other link as it was.
@@ -113,8 +122,8 @@ pub(crate) fn rewrite(
     bytes: &[u8],
     before: &SheetLinks,
     targets: &BTreeMap<&str, &str>,
-) -> Result<(Vec<u8>, SheetLinks), &'static str> {
-    let written = match kind_of(path) {
+) -> Result<Rewritten, &'static str> {
+    let (written, kept) = match kind_of(path) {
         Some(Kind::Xlsx) => xlsx::rewrite(bytes, targets)?,
         Some(Kind::Csv) => csv::rewrite(bytes, targets)?,
         None => return Err(package::DAMAGED),
@@ -125,11 +134,35 @@ pub(crate) fn rewrite(
         && before.links.iter().zip(&after.links).all(|(old, new)| {
             let target = old.link.target.as_str();
             new.cells == old.cells
-                && new.link.target == *targets.get(target).copied().unwrap_or(target)
+                && match targets.get(target).filter(|_| !kept.contains(target)) {
+                    Some(to) => new.link.target == **to,
+                    None => new.link.target == target,
+                }
         });
     if as_expected {
-        Ok((written, after))
+        Ok(Rewritten {
+            bytes: written,
+            links: after,
+            kept,
+        })
     } else {
-        Err("cannot have the new name in a link")
+        Err("would not have the right links with the new name in them")
     }
+}
+
+/// A file with new targets, and the old ones that stay.
+type Changed = (Vec<u8>, BTreeSet<String>);
+
+/// `text` with each of `edits`, by where it starts, made. There may be one for
+/// every row of a sheet, so what follows is not moved for each.
+fn edited(text: &str, edits: &BTreeMap<usize, (Range<usize>, String)>) -> Option<String> {
+    let mut written = String::with_capacity(text.len());
+    let mut from = 0;
+    for (place, new) in edits.values() {
+        written.push_str(text.get(from..place.start)?);
+        written.push_str(new);
+        from = place.end;
+    }
+    written.push_str(text.get(from..)?);
+    Some(written)
 }

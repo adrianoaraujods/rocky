@@ -102,7 +102,7 @@ function unreadLinks(unread: readonly UnreadSpreadsheet[]): string {
     .map(({ path, reason }) => `${path} ${reason}`)
   const more = unread.length - named.length
   if (more > 0) named.push(`and ${more} more`)
-  return `Links in these spreadsheets could not be read, so any to the old name or place are not updated: ${named.join("; ")}`
+  return `Links in these spreadsheets are not updated, as they could not be read: ${named.join("; ")}`
 }
 
 /** A rename or move whose links would break (issue #67): the rewrites were
@@ -170,6 +170,8 @@ export function useVaultSidebar({
   const [error, setError] = useState<string>()
   const [draft, setOpenDraft] = useState<Draft>()
   const openings = useRef(0)
+  /** The spreadsheets that `tellUnread` told of. */
+  const toldUnread = useRef(new Set<string>())
   // The open rows; the rest of the tree is closed, as all of it starts.
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set())
   // The entry the tree goes to after it was made, renamed or moved.
@@ -437,12 +439,18 @@ export function useVaultSidebar({
 
   /**
    * Tells of the spreadsheets that a rename or move left as they are, because
-   * their links cannot be read.
+   * their links cannot be read: once of each, as it is so for all to come.
    */
   async function tellUnread() {
     try {
-      const unread = await client.unreadSpreadsheets()
-      if (unread.length > 0) setError(unreadLinks(unread))
+      const said = toldUnread.current
+      const keyOf = (one: UnreadSpreadsheet) => `${one.path}\n${one.reason}`
+      const unread = (await client.unreadSpreadsheets()).filter(
+        (one) => !said.has(keyOf(one)),
+      )
+      if (unread.length === 0) return
+      for (const one of unread.slice(0, UNREAD_NAMED)) said.add(keyOf(one))
+      setError(unreadLinks(unread))
     } catch (cause) {
       setError(`Links in spreadsheets could not be checked: ${String(cause)}`)
     }
@@ -584,6 +592,7 @@ export function useVaultSidebar({
       if (left()) return false
       await onVaultOpen?.(ref, settings)
       if (left()) return false
+      toldUnread.current.clear()
       setVault({ ref, tree })
       setTreeState("ready")
       setOfferProfile(fresh)

@@ -234,22 +234,24 @@ export interface SearchMatch {
 #[wasm_bindgen(typescript_custom_section)]
 const NOTE_SUMMARY: &str = r#"
 /** A note and the names it can be found by. */
+export interface NoteSummary {
+  path: string
+  /** Its `title` property; null when it has none. */
+  title: string | null
+  aliases: string[]
+}
+
+/** A cell of a spreadsheet with a link. */
 export interface SheetBacklink {
   path: string;
   sheet: string | null;
   cell: string;
 }
 
+/** A spreadsheet whose links could not be read. */
 export interface UnreadSpreadsheet {
   path: string;
   reason: string;
-}
-
-export interface NoteSummary {
-  path: string
-  /** Its `title` property; null when it has none. */
-  title: string | null
-  aliases: string[]
 }
 "#;
 

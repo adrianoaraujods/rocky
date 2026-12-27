@@ -3,13 +3,13 @@
 //! (`packages/spreadsheet-frame/src/csv.ts`); both run the cases in
 //! `tests/support/csv-links.json`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use memchr::memmem;
 
 use super::package::{DAMAGED, Read};
-use super::{SheetCell, SheetLink};
+use super::{Changed, SheetCell, SheetLink, edited};
 use crate::links::{Link, LinkSyntax};
 use crate::markdown::wikilink;
 
@@ -40,33 +40,54 @@ pub(super) fn links(bytes: &[u8]) -> Read<Vec<SheetLink>> {
 }
 
 /// The file with the links to each of `targets`, a key, leading to its value.
-pub(super) fn rewrite(bytes: &[u8], targets: &BTreeMap<&str, &str>) -> Read<Vec<u8>> {
+pub(super) fn rewrite(bytes: &[u8], targets: &BTreeMap<&str, &str>) -> Read<Changed> {
+    let mut kept = BTreeSet::new();
     let Some(text) = text_of(bytes)? else {
-        return Ok(bytes.to_vec());
+        return Ok((bytes.to_vec(), kept));
     };
     let separator = separator_of(text);
-    let mut written = text.to_owned();
-    for found in find(text, separator).into_iter().rev() {
-        let Some(new) = targets.get(found.link.link.target.as_str()) else {
+    let mut values = Vec::new();
+    for found in find(text, separator) {
+        let target = found.link.link.target;
+        let Some(new) = targets.get(target.as_str()) else {
             continue;
         };
         let mut value = found.value;
         value.replace_range(found.target, new);
-        let source = text.get(found.field.clone()).ok_or(DAMAGED)?;
-        // A field keeps its quotes, and gets them when it needs them now.
-        let quoted = source.starts_with('"')
-            || value.contains(['"', '\n', '\r'])
-            || value.contains(char::from(separator));
-        if quoted {
-            value = format!("\"{}\"", value.replace('"', "\"\""));
+        // A `#` in the name of a file would start a heading.
+        let heading = |target: &str| target.find('#').map(|at| target[at..].to_owned());
+        let reads = link_in(&value).is_some_and(|(_, target)| target == **new);
+        if !reads || heading(new) != heading(&target) {
+            kept.insert(target);
+            continue;
         }
-        written.replace_range(found.field, &value);
+        values.push((found.field, value));
+    }
+    let with_quotes_for = |marks: &[char]| {
+        let mut edits = BTreeMap::new();
+        for (field, value) in &values {
+            // A field keeps its quotes, and gets them when it needs them now.
+            let quoted = text.get(field.clone())?.starts_with('"')
+                || value.contains(['"', '\n', '\r'])
+                || value.contains(marks);
+            let written = match quoted {
+                true => format!("\"{}\"", value.replace('"', "\"\"")),
+                false => value.clone(),
+            };
+            edits.insert(field.start, (field.clone(), written));
+        }
+        edited(text, &edits)
+    };
+    let mut written = with_quotes_for(&[char::from(separator)]).ok_or(DAMAGED)?;
+    // The name may have what other files separate their fields with.
+    if separator_of(&written) != separator {
+        written = with_quotes_for(&[',', ';', '\t']).ok_or(DAMAGED)?;
     }
     if separator_of(&written) != separator {
         return Err("would be read another way with the new name in it");
     }
     let mark = bytes.get(..bytes.len() - text.len()).ok_or(DAMAGED)?;
-    Ok([mark, written.as_bytes()].concat())
+    Ok(([mark, written.as_bytes()].concat(), kept))
 }
 
 /// The text of the file, without a byte order mark, when there may be links in

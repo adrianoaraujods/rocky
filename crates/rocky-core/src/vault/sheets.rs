@@ -129,43 +129,27 @@ impl<S: Storage> Vault<S> {
         if targets.is_empty() {
             return Ok(Some((0, None)));
         }
-        let (mut written, mut left, mut error) = (None, 0, None);
-        match spreadsheet::rewrite(path, &original, &before, &targets) {
-            Ok(done) => written = Some(done),
-            // All at once, or, when that does not read back, those that do.
-            Err(_) => {
-                for (old, new) in &targets {
-                    let (bytes, sheet) = match &written {
-                        Some((bytes, sheet)) => (bytes, sheet),
-                        None => (&original, &before),
-                    };
-                    let only = BTreeMap::from([(*old, *new)]);
-                    match spreadsheet::rewrite(path, bytes, sheet, &only) {
-                        Ok(done) => written = Some(done),
-                        Err(reason) => {
-                            let links = before.links.iter();
-                            left += links.filter(|link| link.link.target == *old).count();
-                            error.get_or_insert_with(|| refused(reason));
-                        }
-                    }
-                }
-            }
-        }
-        let Some((bytes, sheet)) = written else {
+        let new = spreadsheet::rewrite(path, &original, &before, &targets).map_err(refused)?;
+        let links = before.links.iter();
+        let left = links
+            .filter(|link| new.kept.contains(&link.link.target))
+            .count();
+        let error = (left > 0).then(|| refused("cannot have the new name in a link"));
+        if new.bytes == original {
             return Ok(Some((left, error)));
-        };
+        }
         if self.storage.read(path).await?.as_ref() != Some(&original) {
             return Ok(None);
         }
-        self.storage.write(path, &bytes).await?;
+        self.storage.write(path, &new.bytes).await?;
         let content = Content {
-            hash: Some(content_hash(&bytes)),
+            hash: Some(content_hash(&new.bytes)),
             version: None,
         };
         let document_type = self.types.document_type(path).cloned();
         self.index
             .insert_file(path.clone(), document_type, content, None);
-        self.index.set_sheet(path.clone(), sheet);
+        self.index.set_sheet(path.clone(), new.links);
         Ok(Some((left, error)))
     }
 }

@@ -180,11 +180,14 @@ export function useTabSaves({
     ])
     if (stuck.length > 0)
       throw new Error(stuck.map((tab) => keptText(tab)).join("\n"))
-    // Links just made in the others count, but they need not hold this up: one
-    // whose links are then updated is saved first, or nothing is done.
-    await flushFrames(
+    // Links just made in the others count, but they need not hold this up.
+    const unsaved = await flushFrames(
       linked.flatMap(([tabId, frame]) => (frame.unsaved() ? [tabId] : [])),
     )
+    if (unsaved.length > 0)
+      setNotice(
+        `${unsaved.map((tab) => keptText(tab)).join("\n")}\nLinks just made there are not updated.`,
+      )
   }
 
   /**
