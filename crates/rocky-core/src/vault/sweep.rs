@@ -81,7 +81,9 @@ impl<S: Storage> Vault<S> {
         Ok(SweepStep::More)
     }
 
-    /// Adds what storage holds in `folder`, its `listing`.
+    /// Adds what storage holds in `folder`, its `listing`. One that cannot be
+    /// listed, unless it is the vault itself, does not stand in the way of the
+    /// others: what was known of it is kept.
     pub(super) fn list_into(
         &self,
         sweep: &mut Sweep,
@@ -92,6 +94,13 @@ impl<S: Storage> Vault<S> {
             // Deleted since its parent was listed.
             Err(Error::NotFound(_)) if !folder.is_root() => {
                 sweep.seen.remove(folder);
+                return Ok(());
+            }
+            Err(error) if !folder.is_root() => {
+                sweep.seen.extend(self.index.inside(folder));
+                sweep
+                    .unreadable
+                    .insert(folder.clone(), reason(folder, error));
                 return Ok(());
             }
             listing => listing?,
@@ -159,12 +168,32 @@ impl<S: Storage> Vault<S> {
             bytes.extend(self.read_found(files).await);
         }
         let mut read = Vec::with_capacity(files.len());
-        for (file, bytes) in files.into_iter().zip(bytes) {
-            match bytes? {
-                Read::Bytes(bytes) => read.push((file, Some(bytes))),
-                Read::NotNeeded => read.push((file, None)),
-                Read::Gone => {
+        for (mut file, bytes) in files.into_iter().zip(bytes) {
+            match bytes {
+                Ok(Read::Bytes(bytes)) => read.push((file, Some(bytes))),
+                Ok(Read::NotNeeded) => read.push((file, None)),
+                Ok(Read::Gone) => {
                     sweep.seen.remove(&file.path);
+                }
+                Err(error) => {
+                    let reason = reason(&file.path, error);
+                    sweep.unreadable.insert(file.path.clone(), reason);
+                    // What is known of it is kept, for the sweep that can read
+                    // it to compare with.
+                    if self.index.hash(&file.path).is_some() {
+                        continue;
+                    }
+                    // To be tried again. Until then it says nothing.
+                    file.version = None;
+                    sweep.updates.push(Update {
+                        note: (file.kind == NodeKind::Note).then(|| NoteIndex {
+                            text: Some("".into()),
+                            ..NoteIndex::default()
+                        }),
+                        file,
+                        hash: None,
+                        sheet: None,
+                    });
                 }
             }
         }
@@ -309,7 +338,8 @@ impl<S: Storage> Vault<S> {
         {
             let path = &file.path;
             let old = self.index.content(path);
-            let refused = self.index.sheets().get(path) == Some(&SheetLinks::refused());
+            let refused = self.unreadable.contains_key(path)
+                || self.index.sheets().get(path) == Some(&SheetLinks::refused());
             match self.index.kind(path) {
                 None => delta.added.push(path.clone()),
                 Some(kind) if kind != file.kind => delta.changed.push(path.clone()),
@@ -347,6 +377,7 @@ impl<S: Storage> Vault<S> {
                 }
             }
         }
+        self.unreadable = sweep.unreadable;
         delta.added.sort();
         delta.changed.sort();
         let clones = first
@@ -466,6 +497,20 @@ pub(super) struct Sweep {
     /// The size of the note text in `updates`, and of what it replaces.
     pub(super) text_size: usize,
     pub(super) replaced_size: usize,
+    /// What could not be read, and why.
+    pub(super) unreadable: BTreeMap<VaultPath, String>,
+}
+
+/// Why `path` could not be read, without its name.
+pub(super) fn reason(path: &VaultPath, error: Error) -> String {
+    let message = match error {
+        Error::Storage(message) => message,
+        error => error.to_string(),
+    };
+    match message.strip_prefix(&format!("\"{path}\": ")) {
+        Some(reason) => reason.to_owned(),
+        None => message,
+    }
 }
 
 impl Default for Sweep {
@@ -477,6 +522,7 @@ impl Default for Sweep {
             updates: Vec::new(),
             text_size: 0,
             replaced_size: 0,
+            unreadable: BTreeMap::new(),
         }
     }
 }

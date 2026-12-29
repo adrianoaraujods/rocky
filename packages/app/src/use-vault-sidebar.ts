@@ -2,6 +2,7 @@ import {
   ClientError,
   type LinkRewrite,
   type TreeNode,
+  type Unreadable,
   type UnreadSpreadsheet,
   type VaultRef,
   type WorkspaceSettings,
@@ -93,20 +94,26 @@ function suggestedName(tree: TreeNode, draft: Draft): string | undefined {
 const linksNotUpdated = (path: string, cause: unknown) =>
   `Links to ${displayNameOf(path)} could not all be updated: ${String(cause)}`
 
-/** How many spreadsheets the message about their links names. */
+/** How many a message about what could not be read names. */
 const UNREAD_NAMED = 3
 
 const keyOf = (one: UnreadSpreadsheet) => `${one.path}\n${one.reason}`
 
-/** What a rename could not look into, for the user to look after. */
-function unreadLinks(unread: readonly UnreadSpreadsheet[]): string {
-  const named = unread
-    .slice(0, UNREAD_NAMED)
-    .map(({ path, reason }) => `${path} ${reason}`)
-  const more = unread.length - named.length
+/** The first of `all`, each as `say` says it, and how many more there are. */
+function firstOf<T>(all: readonly T[], say: (one: T) => string): string {
+  const named = all.slice(0, UNREAD_NAMED).map(say)
+  const more = all.length - named.length
   if (more > 0) named.push(`and ${more} more`)
-  return `Links in these spreadsheets are not updated, as they could not be read: ${named.join("; ")}`
+  return named.join("; ")
 }
+
+/** What a rename could not look into, for the user to look after. */
+const unreadLinks = (unread: readonly UnreadSpreadsheet[]) =>
+  `Links in these spreadsheets are not updated, as they could not be read: ${firstOf(unread, ({ path, reason }) => `${path} ${reason}`)}`
+
+/** What an opened vault is shown without. */
+const notRead = (unreadable: readonly Unreadable[]) =>
+  `These could not be read, so what is in them is missing: ${firstOf(unreadable, ({ path, reason }) => `${path} (${reason})`)}`
 
 /** A rename or move whose links would break (issue #67): the rewrites were
  * fetched before the operation and are previewed in a dialog, which waits
@@ -605,6 +612,15 @@ export function useVaultSidebar({
       setTreeState("ready")
       setOfferProfile(fresh)
       setError(undefined)
+      // Not waited for: the notes of a large vault may still be being read.
+      client.unreadable().then(
+        (unreadable) => {
+          if (!left() && unreadable.length > 0) setError(notRead(unreadable))
+        },
+        () => {
+          // The vault is open all the same.
+        },
+      )
       return true
     } catch (cause) {
       if (left()) return false

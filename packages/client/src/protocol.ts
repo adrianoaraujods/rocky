@@ -14,6 +14,7 @@ import type {
   NoteProperties,
   NoteSummary,
   SheetBacklink,
+  Unreadable,
   UnreadSpreadsheet,
   PluginFolder,
   Property,
@@ -108,6 +109,7 @@ export type Calls = {
   backlinks: { args: [path: string]; result: string[] }
   sheetBacklinks: { args: [path: string]; result: SheetBacklink[] }
   unreadSpreadsheets: { args: []; result: UnreadSpreadsheet[] }
+  unreadable: { args: []; result: Unreadable[] }
   usedBy: { args: [path: string]; result: string[] }
   dependents: { args: [path: string]; result: string[] }
   readFile: { args: [path: string]; result: Uint8Array | null }

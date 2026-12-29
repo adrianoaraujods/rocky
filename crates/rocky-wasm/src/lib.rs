@@ -263,6 +263,12 @@ export interface SheetBacklink {
   cell: string;
 }
 
+/** A folder or file that could not be read. */
+export interface Unreadable {
+  path: string;
+  reason: string;
+}
+
 /** A spreadsheet whose links could not be read. */
 export interface UnreadSpreadsheet {
   path: string;
@@ -1013,6 +1019,13 @@ impl Vault {
     pub fn unread_spreadsheets(&self) -> Result<JsValue, JsValue> {
         let vault = self.inner.try_borrow().map_err(|_| busy())?;
         serde_wasm_bindgen::to_value(&vault.unread_spreadsheets()).map_err(JsValue::from)
+    }
+
+    /// The folders and files that could not be read, and why.
+    #[wasm_bindgen(unchecked_return_type = "Unreadable[]")]
+    pub fn unreadable(&self) -> Result<JsValue, JsValue> {
+        let vault = self.inner.try_borrow().map_err(|_| busy())?;
+        serde_wasm_bindgen::to_value(&vault.unreadable()).map_err(JsValue::from)
     }
 
     /// The notes that import, include or embed `path` directly (ADR-0024,

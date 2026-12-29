@@ -850,6 +850,13 @@ async fn move_plans_link_rewrites_and_applying_them_rewrites_the_links() {
 }
 
 #[tokio::test]
+async fn a_vault_with_nothing_it_may_not_read_says_so() {
+    let mut server = Server::signed_in(&[("Ideas.typ", "")]).await;
+    let unreadable = server.call("unreadable", json!({})).await;
+    assert_eq!(unreadable.json(), json!([]));
+}
+
+#[tokio::test]
 async fn links_in_spreadsheets_are_listed_and_follow_a_rename() {
     let mut server = Server::signed_in(&[
         ("Ideas.typ", ""),

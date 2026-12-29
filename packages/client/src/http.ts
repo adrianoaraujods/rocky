@@ -132,6 +132,7 @@ const ARGS: { [M in Method]: string[] } = {
   backlinks: ["path"],
   sheetBacklinks: ["path"],
   unreadSpreadsheets: [],
+  unreadable: [],
   usedBy: ["path"],
   dependents: ["path"],
   // Sent as raw bytes rather than read as JSON (see `sendBytes`).
@@ -333,6 +334,7 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
     backlinks: (path) => call("backlinks", path),
     sheetBacklinks: (path) => call("sheetBacklinks", path),
     unreadSpreadsheets: () => call("unreadSpreadsheets"),
+    unreadable: () => call("unreadable"),
     usedBy: (path) => call("usedBy", path),
     dependents: (path) => call("dependents", path),
     readFile: (path) => {

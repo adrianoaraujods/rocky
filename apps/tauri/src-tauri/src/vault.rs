@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use rocky_core::{
     FolderStorage, Heading, NodeKind, NoteSummary, ParentResolution, PluginFolder, ResolvedLink,
     SearchResult, Settings, SheetBacklink, Snippet, SweepStep, TrashEntry, TreeChanges,
-    UnreadSpreadsheet, Vault, VaultPath, sweep_pause,
+    UnreadSpreadsheet, Unreadable, Vault, VaultPath, sweep_pause,
 };
 use serde::{Deserialize, Serialize};
 use tauri::Emitter as _;
@@ -520,6 +520,12 @@ pub async fn unread_spreadsheets(
     open: tauri::State<'_, OpenVault>,
 ) -> Result<Vec<UnreadSpreadsheet>> {
     Ok(opened(&*open.0.lock().await)?.unread_spreadsheets())
+}
+
+/// The folders and files that could not be read, and why.
+#[tauri::command]
+pub async fn unreadable(open: tauri::State<'_, OpenVault>) -> Result<Vec<Unreadable>> {
+    Ok(opened(&*open.0.lock().await)?.unreadable())
 }
 
 /// The notes that import, include or embed `path` directly (ADR-0024,

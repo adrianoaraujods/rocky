@@ -373,6 +373,7 @@ describe("the backlinks tool", () => {
           backlinks: async () => ["A/Plan.typ", "B/Plan.typ"],
           sheetBacklinks: async () => [],
           unreadSpreadsheets: async () => [],
+          unreadable: async () => [],
           usedBy: async () => [],
         })}
         path="Work/Ideas.typ"

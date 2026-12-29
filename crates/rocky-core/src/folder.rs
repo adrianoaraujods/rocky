@@ -1,5 +1,5 @@
 use std::fs;
-use std::io::{self, ErrorKind};
+use std::io::{self, ErrorKind, Read as _};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -79,14 +79,15 @@ impl FolderStorage {
 
     fn read_now(&self, path: &VaultPath) -> Result<Option<Vec<u8>>> {
         let full = self.resolve(path);
-        match fs::read(&full) {
-            Ok(bytes) => Ok(Some(bytes)),
+        match read_file(&full) {
+            Ok(bytes) => Ok(bytes),
             Err(error) if is_missing(&error) || full.is_dir() => Ok(None),
             Err(error) => Err(failed(path, &error)),
         }
     }
 
-    /// Follows symbolic links; broken ones are left out. One to a folder that is
+    /// Follows symbolic links; broken ones are left out, and so is what has no
+    /// content of its own: pipes, sockets and devices. One to a folder that is
     /// in the vault already, or that holds it, says so (`also_at`): with the
     /// `node_modules` that pnpm makes, following them all lists each file ten
     /// times over, or more with each package.
@@ -110,6 +111,10 @@ impl FolderStorage {
             let Ok(metadata) = metadata else {
                 continue;
             };
+            // A pipe or a socket, which a program left there to be talked to.
+            if !metadata.is_file() && !metadata.is_dir() {
+                continue;
+            }
             let mut also_at = Vec::new();
             if link && metadata.is_dir() {
                 let Ok(target) = fs::canonicalize(entry.path()) else {
@@ -143,6 +148,28 @@ fn path_in((at, real): &(VaultPath, PathBuf), target: &Path) -> Option<VaultPath
     inside
         .iter()
         .try_fold(at.clone(), |at, segment| at.join(segment.to_str()?).ok())
+}
+
+/// The bytes of the file at `full`, `None` when it is no file. A pipe is not
+/// waited for: opening one to read it lasts until another program writes to it.
+fn read_file(full: &Path) -> io::Result<Option<Vec<u8>>> {
+    let mut options = fs::File::options();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.custom_flags(rustix::fs::OFlags::NONBLOCK.bits().cast_signed());
+    }
+    let mut file = options.open(full)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Ok(None);
+    }
+    let mut bytes = Vec::new();
+    // Fails, rather than ending the app, when there is no room for it.
+    bytes.try_reserve_exact(usize::try_from(metadata.len()).unwrap_or(usize::MAX))?;
+    file.read_to_end(&mut bytes)?;
+    Ok(Some(bytes))
 }
 
 fn failed(path: &VaultPath, error: &io::Error) -> Error {

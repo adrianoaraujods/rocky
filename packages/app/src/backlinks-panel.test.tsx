@@ -122,6 +122,7 @@ function fakeClient(): Client {
       return sheetBacklinkIndex[path] ?? []
     },
     unreadSpreadsheets: async () => [],
+    unreadable: async () => [],
     async usedBy(path) {
       return usedByIndex[path] ?? []
     },

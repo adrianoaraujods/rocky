@@ -107,6 +107,7 @@ export function createTauriClient(invoke: Invoke = tauriInvoke): Client {
     backlinks: (path) => call("backlinks", { path }),
     sheetBacklinks: (path) => call("sheet_backlinks", { path }),
     unreadSpreadsheets: () => call("unread_spreadsheets"),
+    unreadable: () => call("unreadable"),
     usedBy: (path) => call("used_by", { path }),
     dependents: (path) => call("dependents", { path }),
     readFile: async (path) => {

@@ -61,6 +61,15 @@ pub struct ChildNote {
     pub rewrites: Vec<LinkRewrite>,
 }
 
+/// A folder or file of the vault that Rocky may not or cannot read
+/// ([`Vault::unreadable`]).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct Unreadable {
+    pub path: VaultPath,
+    /// The storage's own words: `Permission denied (os error 13)`.
+    pub reason: String,
+}
+
 /// A link rewrite a rename or move would make (issue #67): the link in the
 /// note at `note` — at its path AFTER the operation — whose target text at
 /// `range` changes from `old_target` to `new_target`. The link may also be in a
@@ -117,6 +126,8 @@ pub struct Vault<S> {
     /// The hashes of what was read of files before then, to notice when the
     /// index then finds something else in them.
     read_early: Mutex<HashMap<VaultPath, u64>>,
+    /// What the last sweep could not read, and why.
+    unreadable: BTreeMap<VaultPath, String>,
     /// What those who show the tree were told of it.
     told: Told,
 }
@@ -159,6 +170,11 @@ impl<S: Storage> Vault<S> {
                     // Deleted since its parent was listed.
                     Err(Error::NotFound(_)) if !folder.is_root() => {
                         vault.index.remove(folder);
+                        continue;
+                    }
+                    Err(error) if !folder.is_root() => {
+                        let reason = sweep::reason(folder, error);
+                        vault.unreadable.insert(folder.clone(), reason);
                         continue;
                     }
                     listing => listing?,
@@ -204,8 +220,23 @@ impl<S: Storage> Vault<S> {
             sweep: None,
             indexed: false,
             read_early: Mutex::default(),
+            unreadable: BTreeMap::new(),
             told: Told::new(),
         })
+    }
+
+    /// The folders and files that could not be read when they were last looked
+    /// at, sorted by path. They are in the tree, but what is in them is not
+    /// known. A vault of projects may have some that belong to another user,
+    /// such as what a container made.
+    pub fn unreadable(&self) -> Vec<Unreadable> {
+        let unreadable = self.unreadable.iter();
+        unreadable
+            .map(|(path, reason)| Unreadable {
+                path: path.clone(),
+                reason: reason.clone(),
+            })
+            .collect()
     }
 
     /// The storage behind the open vault.

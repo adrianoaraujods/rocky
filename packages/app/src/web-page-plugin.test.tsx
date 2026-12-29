@@ -94,6 +94,7 @@ function fakeClient(options: { enabled?: string[]; layout?: string } = {}) {
     backlinks: unused,
     sheetBacklinks: async () => [],
     unreadSpreadsheets: async () => [],
+    unreadable: async () => [],
     usedBy: unused,
     dependents: async () => [],
     renameRewrites: unused,

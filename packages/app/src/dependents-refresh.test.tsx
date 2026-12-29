@@ -161,6 +161,7 @@ function fakeClient(saved: string | null = null): {
     backlinks: unused,
     sheetBacklinks: async () => [],
     unreadSpreadsheets: async () => [],
+    unreadable: async () => [],
     usedBy: unused,
     readFile: unused,
     writeFile: unused,

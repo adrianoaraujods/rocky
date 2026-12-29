@@ -108,6 +108,7 @@ const LEAVES_FILES: ReadonlySet<Method> = new Set<Method>([
   "backlinks",
   "sheetBacklinks",
   "unreadSpreadsheets",
+  "unreadable",
   "usedBy",
   "dependents",
   "trashed",
@@ -296,6 +297,8 @@ export function serveVault(port: Port, options: ServeOptions): void {
         return open().sheetBacklinks(...request.args)
       case "unreadSpreadsheets":
         return open().unreadSpreadsheets()
+      case "unreadable":
+        return open().unreadable()
       case "usedBy":
         return open().usedBy(...request.args)
       case "dependents":
