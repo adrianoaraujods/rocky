@@ -679,25 +679,48 @@ impl<S: Storage> Vault<S> {
                     self.index.make_folder(original.clone());
                     let mut folders = vec![original.clone()];
                     while let Some(folder) = folders.pop() {
-                        for found in self.listing(&folder).await? {
+                        let listing = match self.listing(&folder).await {
+                            Ok(listing) => listing,
+                            // It is back all the same.
+                            Err(error) => {
+                                let reason = sweep::reason(&folder, error);
+                                self.unreadable.insert(folder, reason);
+                                continue;
+                            }
+                        };
+                        for found in listing {
                             if found.kind == NodeKind::Folder {
                                 folders.push(found.path.clone());
                                 self.index.insert_folder(found.path);
-                            } else if let Some(bytes) = self.storage.read(&found.path).await? {
-                                self.index_file(&found.path, &bytes);
+                            } else {
+                                self.index_restored(&found.path).await;
                             }
                         }
                     }
                 }
-                Some(EntryKind::File) => {
-                    if let Some(bytes) = self.storage.read(&original).await? {
-                        self.index_file(&original, &bytes);
-                    }
-                }
+                Some(EntryKind::File) => self.index_restored(&original).await,
                 None => {}
             }
         }
         Ok(original)
+    }
+
+    /// Indexes the file at `path`, which was put back. One that may not be read
+    /// is there without its content, for a sweep to try again.
+    async fn index_restored(&mut self, path: &VaultPath) {
+        match self.storage.read(path).await {
+            Ok(Some(bytes)) => self.index_file(path, &bytes),
+            Ok(None) => {}
+            Err(error) => {
+                let reason = sweep::reason(path, error);
+                self.unreadable.insert(path.clone(), reason);
+                self.index_file(path, &[]);
+                if is_spreadsheet(path) {
+                    self.index.set_sheet(path.clone(), SheetLinks::refused());
+                }
+                self.index.set_content(path.clone(), Content::default());
+            }
+        }
     }
 
     /// The path for a new `name` + `extension` in `folder`, checking that

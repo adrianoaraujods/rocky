@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fs;
 use std::io::{self, ErrorKind, Read as _};
 use std::path::{Path, PathBuf};
@@ -6,7 +7,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 #[cfg(target_os = "linux")]
 mod watches;
 
-use crate::storage::{Changes, fallback_trash};
+use crate::storage::{Changes, fallback_trash, move_by_copy};
 use crate::vault::spread;
 use crate::{DirEntry, EntryKind, Error, FileVersion, Result, Stat, Storage, VaultPath};
 
@@ -97,6 +98,16 @@ impl FolderStorage {
             }
         }
         holding
+    }
+
+    /// Renames, on one disk. Never replaces anything: a link that leads nowhere is
+    /// not seen by [`Storage::stat`], and `fs::rename` would.
+    fn move_in_place(&self, from: &VaultPath, to: &VaultPath) -> io::Result<()> {
+        let (from, to) = (self.resolve(from), self.resolve(to));
+        if fs::symlink_metadata(&to).is_ok() {
+            return Err(ErrorKind::AlreadyExists.into());
+        }
+        fs::rename(from, to)
     }
 
     fn read_now(&self, path: &VaultPath) -> Result<Option<Vec<u8>>> {
@@ -334,7 +345,22 @@ impl Storage for FolderStorage {
         if self.stat(from).await?.is_none() {
             return Err(Error::NotFound(from.clone()));
         }
-        fs::rename(self.resolve(from), self.resolve(to)).map_err(|error| failed(from, &error))
+        self.move_in_place(from, to)
+            .map_err(|error| failed(from, &error))
+    }
+
+    /// In place, so that it takes along what no vault path can name and what may
+    /// not be read. Only a link, whose way to its target may not hold from
+    /// there, and what is on another disk than the trash are copied.
+    async fn move_to_trash(&self, from: &VaultPath, to: &VaultPath) -> Result<()> {
+        let link = fs::symlink_metadata(self.resolve(from)).is_ok_and(|found| found.is_symlink());
+        if !link {
+            match self.move_in_place(from, to) {
+                Err(error) if error.kind() == ErrorKind::CrossesDevices => {}
+                moved => return moved.map_err(|error| failed(from, &error)),
+            }
+        }
+        move_by_copy(self, from, to).await
     }
 
     /// The operating system's trash when set up with
@@ -375,6 +401,32 @@ impl Storage for FolderStorage {
 
     async fn list(&self, path: &VaultPath) -> Result<Vec<DirEntry>> {
         self.list_now(path)
+    }
+
+    async fn list_whole(&self, path: &VaultPath) -> Result<Vec<DirEntry>> {
+        let listed = self.list_now(path)?;
+        let full = self.resolve(path);
+        let names: HashSet<&str> = listed.iter().map(|entry| entry.name.as_str()).collect();
+        let refused = |name: &str, why: &str| {
+            Err(Error::Storage(format!(
+                "nothing was moved, as \"{path}/{name}\" cannot be copied: {why}"
+            )))
+        };
+        for entry in fs::read_dir(&full).map_err(|error| failed(path, &error))? {
+            let name = entry.map_err(|error| failed(path, &error))?.file_name();
+            match name.to_str() {
+                Some(name) if names.contains(name) => {}
+                Some(name) => {
+                    return refused(name, "it is a broken link, or neither a file nor a folder");
+                }
+                None => return refused(&name.to_string_lossy(), "its name is not valid UTF-8"),
+            }
+        }
+        // Copying what is behind it could go round in circles.
+        if let Some(link) = listed.iter().find(|entry| !entry.also_at.is_empty()) {
+            return refused(&link.name, "it is a link to a folder of this vault");
+        }
+        Ok(listed)
     }
 
     async fn list_all(&self, folders: &[VaultPath]) -> Vec<Result<Vec<DirEntry>>> {

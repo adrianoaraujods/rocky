@@ -371,3 +371,120 @@ fn a_folder_that_may_not_be_entered_keeps_what_was_known_of_it() {
     assert_eq!(files(&vault.tree()), ["data/One.typ", "Ideas.typ"]);
     allow(0o755);
 }
+
+/// A name that no vault path can have, in a folder with others: files made on
+/// an old system, or unpacked from an archive of one.
+#[cfg(target_os = "linux")]
+fn unlisted(dir: &Path) -> std::path::PathBuf {
+    use std::os::unix::ffi::OsStrExt as _;
+    dir.join(std::ffi::OsStr::from_bytes(b"caf\xe9.txt"))
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_trashed_folder_keeps_what_cannot_be_listed_or_read() {
+    use std::os::unix::fs::{PermissionsExt as _, symlink};
+
+    let dir = folder(&[("Old/a.typ", "a"), ("Old/locked.txt", "locked")]);
+    let old = dir.path().join("Old");
+    fs::write(unlisted(&old), "kept").unwrap();
+    symlink("nowhere", old.join("broken")).unwrap();
+    fs::set_permissions(old.join("locked.txt"), fs::Permissions::from_mode(0o0)).unwrap();
+    let mut vault = open(dir.path());
+
+    pollster::block_on(vault.trash(&path("Old"))).unwrap();
+    assert!(!old.exists());
+    pollster::block_on(vault.restore(&path(".rocky/trash/Old"))).unwrap();
+    assert_eq!(files(&vault.tree()), ["Old/a.typ", "Old/locked.txt"]);
+
+    assert_eq!(fs::read_to_string(unlisted(&old)).unwrap(), "kept");
+    assert!(fs::symlink_metadata(old.join("broken")).is_ok());
+    fs::set_permissions(old.join("locked.txt"), fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(
+        fs::read_to_string(old.join("locked.txt")).unwrap(),
+        "locked"
+    );
+}
+
+/// The trash is on another disk, so a folder is copied there and then deleted.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_folder_that_cannot_be_copied_whole_to_the_trash_stays_whole() {
+    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _, symlink};
+
+    let dir = folder(&[("Old/a.typ", "a"), ("Old/Deep/b.typ", "b")]);
+    let Ok(disk) = tempfile::tempdir_in("/dev/shm") else {
+        return;
+    };
+    let device = |path: &Path| fs::metadata(path).unwrap().dev();
+    if device(disk.path()) == device(dir.path()) {
+        return;
+    }
+    fs::create_dir(dir.path().join(".rocky")).unwrap();
+    symlink(disk.path(), dir.path().join(".rocky/trash")).unwrap();
+    let deep = dir.path().join("Old/Deep");
+    let mut vault = open(dir.path());
+    let mut refused = |why: &str| {
+        let error = pollster::block_on(vault.trash(&path("Old"))).unwrap_err();
+        assert!(error.to_string().contains(why), "{error}");
+        assert_eq!(files(&vault.tree()), ["Old/Deep/b.typ", "Old/a.typ"]);
+        for file in ["Old/a.typ", "Old/Deep/b.typ"] {
+            assert!(dir.path().join(file).exists(), "{file}");
+        }
+        assert!(!disk.path().join("Old").exists());
+        assert_eq!(pollster::block_on(vault.trashed()).unwrap(), []);
+    };
+
+    fs::write(unlisted(&deep), "kept").unwrap();
+    refused("its name is not valid UTF-8");
+    assert_eq!(fs::read_to_string(unlisted(&deep)).unwrap(), "kept");
+    fs::remove_file(unlisted(&deep)).unwrap();
+
+    symlink("nowhere", deep.join("broken")).unwrap();
+    refused("it is a broken link");
+    fs::remove_file(deep.join("broken")).unwrap();
+
+    symlink("..", deep.join("up")).unwrap();
+    refused("it is a link to a folder of this vault");
+    fs::remove_file(deep.join("up")).unwrap();
+
+    let locked = deep.join("b.typ");
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o0)).unwrap();
+    if fs::read(&locked).is_err() {
+        refused("Permission denied");
+    }
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o600)).unwrap();
+
+    pollster::block_on(vault.trash(&path("Old"))).unwrap();
+    assert!(!dir.path().join("Old").exists());
+    assert!(disk.path().join("Old/Deep/b.typ").exists());
+}
+
+/// The folders that only held a restored file in the trash go too, but this one
+/// holds more than its listing says.
+#[cfg(target_os = "linux")]
+#[test]
+fn restoring_leaves_what_cannot_be_listed_in_the_trash() {
+    let dir = folder(&[(".rocky/trash/Old/a.typ", "a")]);
+    let left = unlisted(&dir.path().join(".rocky/trash/Old"));
+    fs::write(&left, "kept").unwrap();
+    let mut vault = open(dir.path());
+
+    pollster::block_on(vault.restore(&path(".rocky/trash/Old/a.typ"))).unwrap();
+
+    assert_eq!(fs::read_to_string(&left).unwrap(), "kept");
+}
+
+#[cfg(unix)]
+#[test]
+fn renaming_never_replaces_a_link_that_leads_nowhere() {
+    let dir = folder(&[("Ideas.typ", "")]);
+    let link = dir.path().join("Plan.typ");
+    std::os::unix::fs::symlink("not there now", &link).unwrap();
+    let mut vault = open(dir.path());
+
+    let renamed = pollster::block_on(vault.rename(&path("Ideas.typ"), "Plan"));
+
+    assert!(renamed.is_err());
+    assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+}
