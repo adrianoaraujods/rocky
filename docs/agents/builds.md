@@ -34,6 +34,17 @@ libsoup-3.0-dev` on Ubuntu.
   that a system font reaches the engine: `DejaVu Sans`, or
   `ROCKY_LAUNCH_TEST_FONT=<family>`.
 
+## Large vaults
+
+- `node tooling/perf/make-vault.mjs <new folder>` makes a vault of 161,000 files, mostly
+  code; its first lines list the other shapes and sizes.
+- `ROCKY_BENCH_VAULT=<folder> cargo bench -p rocky-core` times the core on one.
+- `node tooling/perf/measure-desktop.mjs <folder>` opens one in the desktop app and reports
+  time, freezes and memory. It needs `dbus-run-session`, `xvfb-run` and a build with the
+  inspector:
+  `cargo build --release -p rocky --features tauri/custom-protocol,tauri/devtools`, after
+  `pnpm --filter @rocky/tauri build`.
+
 ## Android
 
 Needs JDK 17, an Android SDK with `platforms;android-37.0` and `build-tools;37.0.0`, NDK

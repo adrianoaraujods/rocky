@@ -3,7 +3,7 @@
 //
 //   cargo build --release -p rocky --features tauri/custom-protocol,tauri/devtools
 //   node tooling/perf/measure-desktop.mjs <vault> [--seconds 40] [--runs 1]
-//     [--edit] [--profile <file>] [--memory 9]
+//     [--use] [--edit] [--profile <file>] [--memory 9]
 //
 // The page is asked for its state through WebKit's inspector, which `devtools`
 // lets in, so a page that hangs or dies still gives a result. Reported:
@@ -11,8 +11,9 @@
 //   freeze   the longest the page took to answer, and all over 100 ms added up
 //   shell, page   the most memory of the app's process and of its page's (MB)
 //   later    the CPU time both use in the last 10 s, when nothing happens
-// `--edit` changes, adds and removes a file of the vault from outside, 10 s
-// before the end, and puts it back. `--profile` writes where the page's time
+// `--use` does what a user does next, a step at a time, and gives how long each
+// took to show and to answer again. `--edit` adds a file to the vault from
+// outside, 10 s before the end, and removes it again. `--profile` writes where the page's time
 // went. The app is stopped when it uses more than `--memory` GB.
 import { spawn, spawnSync } from "node:child_process"
 import {
@@ -35,6 +36,7 @@ const { values, positionals } = parseArgs({
   options: {
     seconds: { type: "string", default: "40" },
     runs: { type: "string", default: "1" },
+    use: { type: "boolean", default: false },
     edit: { type: "boolean", default: false },
     profile: { type: "string" },
     memory: { type: "string", default: "9" },
@@ -67,6 +69,50 @@ const PROBE = `({
   elements: document.getElementsByTagName("*").length,
   alert: document.querySelector("[role=alert]")?.textContent.slice(0, 200),
 })`
+
+/** The steps of `--use`: what is done, and what shows that it is there. */
+const TYPE = (label, text) => `{
+  const input = document.querySelector('input[aria-label="${label}"]')
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, ${JSON.stringify(text)})
+  input.dispatchEvent(new Event("input", { bubbles: true }))
+}`
+const PRESS = (key, ctrlKey = false) =>
+  `(document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { key: "${key}", code: "Key${key.toUpperCase()}", ctrlKey: ${ctrlKey}, bubbles: true, cancelable: true }))`
+const FOLDER = (name) =>
+  `[...document.querySelectorAll("[role=treeitem]")].find((row) => row.textContent.trim() === "${name}")`
+const QUICK = `document.querySelector('[aria-label="Quick open results"]')`
+const STEPS = [
+  {
+    name: "a folder opens",
+    act: `(${FOLDER("Projects")} ?? document.querySelector("[role=treeitem]")).click()`,
+    done: `document.querySelectorAll("[role=treeitem]").length > 5`,
+  },
+  {
+    name: "quick open",
+    act: PRESS("o", true),
+    done: `!!${QUICK}?.children.length && !document.body.textContent.includes("Loading titles")`,
+  },
+  {
+    name: "a filter in it",
+    act: `${TYPE("Filter notes", "river 1")}`,
+    done: `!!${QUICK}?.querySelector("mark")`,
+  },
+  {
+    name: "a note opens",
+    act: PRESS("Enter"),
+    done: `!!document.querySelector(".cm-content")`,
+  },
+  {
+    name: "search opens",
+    act: `[...document.querySelectorAll("button,[role=tab]")].find((one) => /^Search/.test(one.getAttribute("aria-label") ?? one.textContent)).click()`,
+    done: `!!document.querySelector('input[aria-label="Search notes"]')`,
+  },
+  {
+    name: "search for a letter",
+    act: TYPE("Search notes", "e"),
+    done: `!!document.querySelector('[aria-label="Search results"] li')`,
+  },
+]
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms))
 const median = (list) =>
@@ -151,10 +197,14 @@ async function measure() {
   let frozen = 0
   let later
   let edited
+  let steps
   try {
     const page = await connect(port, () => died || since() > end)
     if (page) {
-      if (values.profile) await page.send("ScriptProfiler.startTracking", { includeSamples: true })
+      if (values.profile)
+        await page.send("ScriptProfiler.startTracking", {
+          includeSamples: true,
+        })
       while (!died && since() < end) {
         const asked = performance.now()
         const answer = page.evaluate(PROBE)
@@ -169,6 +219,11 @@ async function measure() {
         if (!value) break
         state = value
         if (value.rows > 0) shown ??= since()
+        if (values.use && !steps && value.rows > 0) {
+          steps = {}
+          for (const { name, act, done } of STEPS)
+            steps[name] = await step(page, act, done, () => died)
+        }
         if (since() > end - 10_000 && later === undefined) {
           later = cpu(child.pid)
           if (values.edit) edited = edit()
@@ -196,8 +251,28 @@ async function measure() {
     page: Math.round(most.page),
     later: later && Math.round(later),
     ...state,
+    ...(steps && { steps }),
     ...(died && { died }),
   }
+}
+
+/** Does `act`, and gives the ms until `done` holds, and what is wrong if not. */
+async function step(page, act, done, over) {
+  await sleep(1000)
+  const from = performance.now()
+  const failed = await Promise.race([
+    page.evaluate(
+      `(() => { try { ${act} } catch (error) { return String(error) } })()`,
+    ),
+    sleep(30_000),
+  ])
+  if (failed) return failed
+  while (!over() && performance.now() - from < 30_000) {
+    const there = await Promise.race([page.evaluate(done), sleep(30_000)])
+    if (there) return Math.round(performance.now() - from)
+    await sleep(5)
+  }
+  return "did not happen"
 }
 
 /** Changes the vault as another program would; gives what undoes it. */
