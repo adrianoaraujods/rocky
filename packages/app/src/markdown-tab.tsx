@@ -293,7 +293,7 @@ export function MarkdownTab({
     let stopped = false
     /** Shows the files again; not under a press, whose link would be replaced. */
     const redraw = () =>
-      changes.run(() => {
+      void changes.run(() => {
         const editor = view.current
         if (!editor || sourceRef.current) return
         drawn++

@@ -294,16 +294,16 @@ class VaultWidget extends WidgetType {
         says.textContent = ` ${reason}`
         container.append(says)
       }
-      show(() => keepCaretInPlace(view, change))
+      void show(() => keepCaretInPlace(view, change))
     }
     const draw = async (path: string, text: string) => {
       const picture = await host.drawing?.(text, path, () => alive)
       if (!alive) return
       if (!picture) return linkOnly()
       if (picture === "empty") return linkOnly("This drawing is empty")
-      if (picture !== before)
-        show(() => keepCaretInPlace(view, () => showDrawing(picture)))
       keep(picture)
+      if (picture !== before)
+        await show(() => keepCaretInPlace(view, () => showDrawing(picture)))
     }
     const tabulate = async (path: string) => {
       const answer = await host.table?.(path, rest.join("#"), () => alive)
@@ -316,8 +316,8 @@ class VaultWidget extends WidgetType {
       // Changed, it stays where the reader had scrolled it to.
       const { top = 0, left = 0 } = shown ?? {}
       const sheet = { path, table, top, left }
-      show(() => keepCaretInPlace(view, () => showSheet(sheet)))
       keep(sheet)
+      await show(() => keepCaretInPlace(view, () => showSheet(sheet)))
     }
     const drawingFailed = (cause: unknown) => {
       if (alive)
@@ -356,7 +356,7 @@ class VaultWidget extends WidgetType {
           if (!bytes) throw new Error("The image is missing")
           const img = image(new Uint8Array(bytes), type)
           await loaded(img)
-          show(() => {
+          await show(() => {
             chip.replaceChildren(img)
             container.dataset.block = ""
             view.requestMeasure()
@@ -375,7 +375,7 @@ class VaultWidget extends WidgetType {
           }
           if (before) linkOnly()
           const part = embeddedPart(text, target, result)
-          show(() => {
+          await show(() => {
             const body = doc.createElement("span")
             body.className = "rocky-embedded-note"
             container.append(body)
@@ -398,7 +398,7 @@ class VaultWidget extends WidgetType {
           preview.className = "rocky-embedded-text"
           preview.textContent =
             text.length > 400 ? `${text.slice(0, 400)}…` : text
-          show(() => {
+          await show(() => {
             container.append(preview)
             container.dataset.block = ""
             view.requestMeasure()

@@ -77,8 +77,9 @@ export function useHeldWhilePressed<T>(value: T): T {
 
 /** Makes changes that move what shows, but none under a press. */
 export type HeldChanges = {
-  /** Runs `change` now, or once the pointer is up and its click is handled. */
-  run(change: () => void): void
+  /** Runs `change` now, or once the pointer is up and its click is handled;
+   * settles as it does. */
+  run(change: () => void): Promise<void>
   /** Drops those still held. */
   stop(): void
 }
@@ -94,8 +95,18 @@ export function heldChanges(): HeldChanges {
   })
   return {
     run(change) {
-      if (pressed) held.push(change)
-      else change()
+      return new Promise((done, failed) => {
+        // One that fails does not keep the others from running.
+        const now = () => {
+          try {
+            done(change())
+          } catch (cause) {
+            failed(cause)
+          }
+        }
+        if (pressed) held.push(now)
+        else now()
+      })
     },
     stop() {
       held = []

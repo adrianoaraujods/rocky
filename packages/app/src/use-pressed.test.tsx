@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { useHeldWhilePressed } from "./use-pressed.ts"
+import { heldChanges, useHeldWhilePressed } from "./use-pressed.ts"
 
 afterEach(() => {
   vi.useRealTimers()
@@ -62,5 +62,24 @@ describe("useHeldWhilePressed", () => {
   it("ignores the buttons that do not click", () => {
     setup({ button: 2, buttons: 2 })
     expect(shown()).toBe("after")
+  })
+})
+
+describe("heldChanges", () => {
+  it("runs each after the click, also when one before it fails", async () => {
+    const changes = heldChanges()
+    fireEvent.pointerDown(document.body, { button: 0, buttons: 1 })
+    const failing = changes.run(() => {
+      throw new Error("broken")
+    })
+    const next = vi.fn()
+    const ran = changes.run(next)
+    expect(next).not.toHaveBeenCalled()
+
+    fireEvent.click(document.body)
+    expect(next).toHaveBeenCalledOnce()
+    await expect(failing).rejects.toThrow("broken")
+    await ran
+    changes.stop()
   })
 })
