@@ -43,7 +43,7 @@ use moves::{Importers, map_through_moves};
 use resolve::ends_with;
 pub use sheets::{SheetBacklink, UnreadSpreadsheet};
 pub(crate) use sweep::spread;
-use sweep::{Due, Sweep};
+use sweep::{Due, FOLDERS, Sweep, indexable};
 pub(crate) use sweep::{LISTS, READS};
 pub use sweep::{SweepStep, sweep_pause};
 use tree_changes::Told;
@@ -156,7 +156,10 @@ impl<S: Storage> Vault<S> {
 
     /// Opens the vault kept in `storage` without reading its notes yet, which
     /// is most of the work where storage is slow, as in a browser. The first
-    /// sweep reads them: call [`Vault::sweep_step`] until it is done.
+    /// sweep reads them: call [`Vault::sweep_step`] until it is done. [`Turn`]
+    /// tells which calls can be answered before that.
+    ///
+    /// [`Turn`]: crate::Turn
     ///
     /// Until then the tree has every folder and file but no clones, files can
     /// be read, written and created, and the vault does not know yet what the
@@ -166,38 +169,39 @@ impl<S: Storage> Vault<S> {
     pub async fn open_listed(storage: S) -> Result<Self> {
         let mut vault = Self::unlisted(storage, DocumentTypes::default()).await?;
         let mut folders = vec![VaultPath::ROOT];
+        let (mut listed, mut gone) = (Vec::new(), Vec::new());
         while !folders.is_empty() {
-            let now = folders.split_off(folders.len().saturating_sub(READS));
-            let listings = join_all(now.iter().map(|folder| vault.storage.list_names(folder)));
-            for (folder, listing) in now.iter().zip(listings.await) {
-                let listing = match listing {
+            let now = folders.split_off(folders.len().saturating_sub(FOLDERS));
+            let listings = vault.storage.list_all_names(&now).await;
+            let listings: Vec<_> = now.into_iter().zip(listings).collect();
+            let (ignore, types) = (&vault.ignore, &vault.types);
+            let inside = spread(&listings, |(folder, listing)| {
+                let entries = listing.as_ref().ok()?;
+                Some(indexable(ignore, types, folder, entries))
+            });
+            for ((folder, listing), inside) in listings.into_iter().zip(inside) {
+                match listing {
                     // Deleted since its parent was listed.
                     Err(Error::NotFound(_)) if !folder.is_root() => {
-                        vault.index.remove(folder);
-                        continue;
+                        gone.push(folder);
                     }
                     Err(error) if !folder.is_root() => {
-                        let reason = sweep::reason(folder, error);
-                        vault.unreadable.insert(folder.clone(), reason);
-                        continue;
+                        let reason = sweep::reason(&folder, error);
+                        vault.unreadable.insert(folder, reason);
                     }
-                    listing => listing?,
-                };
-                for found in vault.indexable(folder, listing)? {
+                    listing => drop(listing?),
+                }
+                for found in inside.into_iter().flatten() {
                     if found.kind == NodeKind::Folder {
                         folders.push(found.path.clone());
-                        vault.index.insert_folder(found.path);
-                        continue;
                     }
-                    let note = (found.kind == NodeKind::Note).then(NoteIndex::default);
-                    vault.index.insert_file(
-                        found.path,
-                        found.document_type,
-                        Content::default(),
-                        note,
-                    );
+                    listed.push((found.path, found.kind, found.document_type));
                 }
             }
+        }
+        vault.index = Index::listed(listed);
+        for folder in gone {
+            vault.index.remove(&folder);
         }
         vault.index.forget_placed();
         Ok(vault)
@@ -229,6 +233,12 @@ impl<S: Storage> Vault<S> {
             unreadable: BTreeMap::new(),
             told: Told::new(),
         })
+    }
+
+    /// Whether the vault knows what its notes say: false from
+    /// [`Vault::open_listed`] until the first sweep is done.
+    pub fn is_indexed(&self) -> bool {
+        self.indexed
     }
 
     /// The folders and files that could not be read when they were last looked
@@ -318,14 +328,6 @@ impl<S: Storage> Vault<S> {
             self.rescan().await?;
         }
         Ok(())
-    }
-
-    fn file_kind(&self, path: &VaultPath) -> NodeKind {
-        if self.types.is_note(path) {
-            NodeKind::Note
-        } else {
-            NodeKind::File
-        }
     }
 
     /// Records the folders `path` is in.

@@ -34,8 +34,11 @@ impl<S: Storage> Vault<S> {
     /// meanwhile is left as it is, for the next sweep to look at.
     pub async fn sweep_step(&mut self) -> Result<SweepStep> {
         // Nothing that needs the notes is answered before they are all read.
-        self.step(LISTS, if self.indexed { READS } else { FIRST_READS })
-            .await
+        if self.indexed {
+            self.step(LISTS, READS).await
+        } else {
+            self.step(FIRST_LISTS, FIRST_READS).await
+        }
     }
 
     /// Lists up to `folders` folders, or reads up to `files` files, or, once there is
@@ -88,18 +91,38 @@ impl<S: Storage> Vault<S> {
             };
             // The folder that others are in comes first: see `Only::is_gone`.
             for (folder, listing) in folders.iter().zip(listings).rev() {
-                let listing = listing.and_then(|entries| self.indexable(folder, entries));
+                let listing = listing.map(|entries| self.indexable(folder, &entries));
                 self.list_into(&mut sweep, folder, listing)?;
             }
+            if !self.indexed {
+                self.take_versions(&mut sweep.behind);
+            }
         } else if !sweep.behind.is_empty() {
-            let rest = sweep.behind.split_off(one_step(&sweep.behind, files));
-            let batch = std::mem::replace(&mut sweep.behind, rest);
+            // From the end, or what is left would be moved along each time.
+            let rest = sweep.behind.len() - one_step(&sweep.behind, files);
+            let batch = sweep.behind.split_off(rest);
             self.read_into(&mut sweep, batch).await?;
         } else {
             return Ok(SweepStep::Done(self.finish(sweep)));
         }
         self.sweep = Some(sweep);
         Ok(SweepStep::More)
+    }
+
+    /// Leaves out of `behind`, in the first sweep of a vault that was only
+    /// listed, the files of which only the version is not known yet. They are
+    /// most of a vault of code, and would all be looked at in its last step.
+    fn take_versions(&mut self, behind: &mut Vec<Found>) {
+        let found = std::mem::take(behind);
+        for file in found {
+            let known = file.kind == NodeKind::File
+                && self.index.kind(&file.path) == Some(NodeKind::File)
+                && !is_spreadsheet(&file.path)
+                && !self.needs_reading(&file);
+            if !known || !self.index.set_first_version(&file.path, file.version) {
+                behind.push(file);
+            }
+        }
     }
 
     /// A sweep of the folders in `changed` that the index knows. Any other is
@@ -204,44 +227,11 @@ impl<S: Storage> Vault<S> {
 
     /// What storage holds directly in `folder` that belongs in the index.
     pub(super) async fn listing(&self, folder: &VaultPath) -> Result<Vec<Found>> {
-        self.indexable(folder, self.storage.list(folder).await?)
+        Ok(self.indexable(folder, &self.storage.list(folder).await?))
     }
 
-    /// Those of `entries`, in `folder`, that belong in the index, as `folder`
-    /// itself does.
-    pub(super) fn indexable(
-        &self,
-        folder: &VaultPath,
-        entries: Vec<DirEntry>,
-    ) -> Result<Vec<Found>> {
-        let mut listing = Vec::new();
-        for entry in entries {
-            // A name that no vault path can have, such as one with a backslash.
-            let Ok(path) = folder.join(&entry.name) else {
-                continue;
-            };
-            if self.ignore.ignores_entry(&path) {
-                continue;
-            }
-            // Everything in it would have one more path.
-            if entry.also_at.iter().any(|at| !self.ignore.is_ignored(at)) {
-                continue;
-            }
-            let (kind, document_type) = match entry.kind {
-                EntryKind::Folder => (NodeKind::Folder, None),
-                EntryKind::File => (
-                    self.file_kind(&path),
-                    self.types.document_type(&path).cloned(),
-                ),
-            };
-            listing.push(Found {
-                path,
-                kind,
-                document_type,
-                version: entry.version,
-            });
-        }
-        Ok(listing)
+    fn indexable(&self, folder: &VaultPath, entries: &[DirEntry]) -> Vec<Found> {
+        indexable(&self.ignore, &self.types, folder, entries)
     }
 
     /// Reads what the index needs of `files`.
@@ -605,6 +595,47 @@ impl<S: Storage> Vault<S> {
     }
 }
 
+/// Those of `entries`, in `folder`, that belong in the index, as `folder` itself
+/// does.
+pub(super) fn indexable(
+    ignore: &IgnoreRules,
+    types: &DocumentTypes,
+    folder: &VaultPath,
+    entries: &[DirEntry],
+) -> Vec<Found> {
+    let mut listing = Vec::with_capacity(entries.len());
+    for entry in entries {
+        // A name that no vault path can have, such as one with a backslash.
+        let Ok(path) = folder.join(&entry.name) else {
+            continue;
+        };
+        if ignore.ignores_entry(&path) {
+            continue;
+        }
+        // Everything in it would have one more path.
+        if entry.also_at.iter().any(|at| !ignore.is_ignored(at)) {
+            continue;
+        }
+        let (kind, document_type) = match entry.kind {
+            EntryKind::Folder => (NodeKind::Folder, None),
+            EntryKind::File => {
+                let kind = match types.is_note(&path) {
+                    true => NodeKind::Note,
+                    false => NodeKind::File,
+                };
+                (kind, types.document_type(&path).cloned())
+            }
+        };
+        listing.push(Found {
+            path,
+            kind,
+            document_type,
+            version: entry.version,
+        });
+    }
+    listing
+}
+
 /// One file or folder a sweep found in storage.
 pub(super) struct Found {
     pub(super) path: VaultPath,
@@ -728,15 +759,27 @@ pub(super) enum Read {
 /// [`READS`]. Fewer, as each can hold many files.
 pub(crate) const LISTS: usize = 16;
 
+/// [`LISTS`] while a vault is read for the first time. A folder on the device is
+/// listed on every core, so a step still takes a few milliseconds.
+const FIRST_LISTS: usize = if cfg!(target_arch = "wasm32") {
+    LISTS
+} else {
+    512
+};
+
 /// Folders listed in one step of a whole [`Vault::rescan`].
-const FOLDERS: usize = 1024;
+pub(super) const FOLDERS: usize = 1024;
 
 /// Files asked of storage at once. A browser answers many reads together far
 /// sooner than one after the other; a folder on the device takes them in turn.
 pub(crate) const READS: usize = 64;
 
 /// [`READS`] while a vault is read for the first time.
-pub(super) const FIRST_READS: usize = 256;
+pub(super) const FIRST_READS: usize = if cfg!(target_arch = "wasm32") {
+    256
+} else {
+    1024
+};
 
 /// The bytes of spreadsheets in memory at once, unless one has more.
 const SHEETS_AT_ONCE: u64 = 32 * 1024 * 1024;
@@ -748,11 +791,11 @@ pub(super) const BATCH: usize = 1024;
 /// anew.
 const MANY: usize = 10_000;
 
-/// How many of `behind` one step reads: up to `files`, and no more spreadsheets
+/// How many of `behind`, from its end, one step reads: up to `files`, and no more spreadsheets
 /// than are read at once, as calls wait for the step.
 fn one_step(behind: &[Found], files: usize) -> usize {
     let mut size = 0;
-    let within = behind.iter().take(files).take_while(|file| {
+    let within = behind.iter().rev().take(files).take_while(|file| {
         if file.kind == NodeKind::File && is_spreadsheet(&file.path) {
             let bytes = file.version.map_or(SHEETS_AT_ONCE, |version| version.size);
             size += if bytes > LARGEST_FILE { 0 } else { bytes };

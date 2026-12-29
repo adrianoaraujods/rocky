@@ -53,6 +53,16 @@ pub trait Storage {
         listings
     }
 
+    /// [`Storage::list_names`] of each of `folders`, in order, as
+    /// [`Storage::list_all`].
+    async fn list_all_names(&self, folders: &[VaultPath]) -> Vec<Result<Vec<DirEntry>>> {
+        let mut listings = Vec::with_capacity(folders.len());
+        for folders in folders.chunks(READS) {
+            listings.extend(join_all(folders.iter().map(|folder| self.list_names(folder))).await);
+        }
+        listings
+    }
+
     /// [`Storage::read`] of each of `files`, in order, all at once.
     async fn read_all(&self, files: &[&VaultPath]) -> Vec<Result<Option<Vec<u8>>>> {
         join_all(files.iter().map(|file| self.read(file))).await

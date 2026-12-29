@@ -326,6 +326,33 @@ fn remove_from(names: &mut HashMap<String, Vec<VaultPath>>, name: &str, path: &V
 }
 
 impl Index {
+    /// An index of what is in the vault, before any of it was read: all at once,
+    /// which takes far less than one after the other.
+    pub fn listed(entries: Vec<(VaultPath, NodeKind, Option<DocumentType>)>) -> Self {
+        let mut entries = entries;
+        entries.sort_unstable_by(|(one, ..), (other, ..)| one.cmp(other));
+        let mut index = Self::default();
+        let files = || {
+            let files = entries.iter();
+            files.filter(|(_, kind, _)| *kind != NodeKind::Folder)
+        };
+        index.contents = files()
+            .map(|(path, ..)| (path.clone(), Content::default()))
+            .collect();
+        index.notes = files()
+            .filter(|(_, kind, _)| *kind == NodeKind::Note)
+            .map(|(path, ..)| (path.clone(), NoteIndex::default()))
+            .collect();
+        index.file_types = files()
+            .map(|(path, _, document_type)| (path.clone(), document_type.clone()))
+            .collect();
+        index.entries = entries
+            .into_iter()
+            .map(|(path, kind, _)| (path, kind))
+            .collect();
+        index
+    }
+
     /// An index without anything in it, which keeps as much text as this one.
     pub fn emptied(&self) -> Self {
         Self {
@@ -551,6 +578,21 @@ impl Index {
             Some(note) => self.notes.insert(path, note),
             None => self.notes.remove(&path),
         };
+    }
+
+    /// Notes storage's version of the file at `path`, of which nothing is known
+    /// but that it is there; false when that is not so. This is no edit.
+    pub fn set_first_version(&mut self, path: &VaultPath, version: Option<FileVersion>) -> bool {
+        match self.contents.get_mut(path) {
+            Some(Content {
+                hash: None,
+                version: known @ None,
+            }) => {
+                *known = version;
+                true
+            }
+            _ => false,
+        }
     }
 
     pub fn set_content(&mut self, path: VaultPath, content: Content) {

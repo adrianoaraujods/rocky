@@ -124,10 +124,13 @@ impl FolderStorage {
     /// in the vault already, or that holds it, says so (`also_at`): with the
     /// `node_modules` that pnpm makes, following them all lists each file ten
     /// times over, or more with each package.
-    fn list_now(&self, path: &VaultPath) -> Result<Vec<DirEntry>> {
+    ///
+    /// Without `versions` only the names and kinds are read, which the folder
+    /// itself has: a disk is asked for far less. Nothing is watched then.
+    fn list_now(&self, path: &VaultPath, versions: bool) -> Result<Vec<DirEntry>> {
         let full = self.resolve(path);
         #[cfg(target_os = "linux")]
-        let watches = self.watches.as_ref().filter(|_| !is_own(path));
+        let watches = (self.watches.as_ref()).filter(|_| versions && !is_own(path));
         // First, so that what changes while it is listed is not missed.
         #[cfg(target_os = "linux")]
         if let Some(watches) = watches {
@@ -143,7 +146,24 @@ impl FolderStorage {
         let mut listed = Vec::new();
         for entry in entries {
             let entry = entry.map_err(|error| failed(path, &error))?;
-            let link = entry.file_type().is_ok_and(|kind| kind.is_symlink());
+            let file_type = entry.file_type();
+            let link = file_type.as_ref().is_ok_and(fs::FileType::is_symlink);
+            if let (false, false, Ok(found)) = (versions, link, &file_type) {
+                let kind = match found {
+                    found if found.is_dir() => EntryKind::Folder,
+                    found if found.is_file() => EntryKind::File,
+                    _ => continue,
+                };
+                if let Ok(name) = entry.file_name().into_string() {
+                    listed.push(DirEntry {
+                        name,
+                        kind,
+                        version: None,
+                        also_at: Vec::new(),
+                    });
+                }
+                continue;
+            }
             #[cfg(target_os = "linux")]
             if let (true, Some(watches)) = (link, watches)
                 && !entry.path().is_dir()
@@ -183,7 +203,7 @@ impl FolderStorage {
             listed.push(DirEntry {
                 name,
                 kind: kind(&metadata),
-                version: version(&metadata, now),
+                version: versions.then(|| version(&metadata, now)).flatten(),
                 also_at,
             });
         }
@@ -400,11 +420,15 @@ impl Storage for FolderStorage {
     }
 
     async fn list(&self, path: &VaultPath) -> Result<Vec<DirEntry>> {
-        self.list_now(path)
+        self.list_now(path, true)
+    }
+
+    async fn list_names(&self, path: &VaultPath) -> Result<Vec<DirEntry>> {
+        self.list_now(path, false)
     }
 
     async fn list_whole(&self, path: &VaultPath) -> Result<Vec<DirEntry>> {
-        let listed = self.list_now(path)?;
+        let listed = self.list_now(path, true)?;
         let full = self.resolve(path);
         let names: HashSet<&str> = listed.iter().map(|entry| entry.name.as_str()).collect();
         let refused = |name: &str, why: &str| {
@@ -430,7 +454,11 @@ impl Storage for FolderStorage {
     }
 
     async fn list_all(&self, folders: &[VaultPath]) -> Vec<Result<Vec<DirEntry>>> {
-        spread(folders, |folder| self.list_now(folder))
+        spread(folders, |folder| self.list_now(folder, true))
+    }
+
+    async fn list_all_names(&self, folders: &[VaultPath]) -> Vec<Result<Vec<DirEntry>>> {
+        spread(folders, |folder| self.list_now(folder, false))
     }
 
     async fn stat(&self, path: &VaultPath) -> Result<Option<Stat>> {

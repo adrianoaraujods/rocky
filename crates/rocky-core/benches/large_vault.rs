@@ -102,6 +102,20 @@ mod native {
         time("open, listed only", 3, || {
             block_on(Vault::open_listed(FolderStorage::new(folder).unwrap())).unwrap()
         });
+        let storage = FolderStorage::new(folder).unwrap().watched();
+        let mut listed = block_on(Vault::open_listed(storage)).unwrap();
+        let mut longest = Duration::ZERO;
+        time("first sweep of one only listed", 1, || {
+            loop {
+                let start = Instant::now();
+                let step = block_on(listed.sweep_step()).unwrap();
+                longest = longest.max(start.elapsed());
+                if step != SweepStep::More {
+                    break;
+                }
+            }
+        });
+        println!("    its longest step took {} ms", longest.as_millis());
         let mut vault = time("open", 3, open);
         time("rescan", 3, || block_on(vault.rescan()).unwrap());
         let storage = FolderStorage::new(folder).unwrap().watched();
