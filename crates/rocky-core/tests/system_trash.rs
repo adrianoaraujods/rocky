@@ -92,3 +92,36 @@ fn a_device_folder_uses_the_fallback_trash_unless_told_otherwise() {
         "= Ideas"
     );
 }
+
+/// The library that moves things to the system's trash goes on for ever with a
+/// link to a folder that has to be copied to another disk.
+#[test]
+fn a_link_to_a_folder_does_not_go_to_a_trash_on_another_disk() {
+    let Some(dir) = std::env::var_os(CHILD) else {
+        // Elsewhere there is only one disk to test with.
+        let Ok(disk) = tempfile::tempdir_in("/dev/shm") else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("vault")).unwrap();
+        fs::create_dir_all(dir.path().join("outside")).unwrap();
+        fs::write(dir.path().join("outside/Ideas.typ"), "= Ideas").unwrap();
+        let link = dir.path().join("vault/Link");
+        std::os::unix::fs::symlink(dir.path().join("outside"), link).unwrap();
+        std::os::unix::fs::symlink(disk.path(), dir.path().join("data")).unwrap();
+        in_isolated_trash(
+            "a_link_to_a_folder_does_not_go_to_a_trash_on_another_disk",
+            dir.path(),
+        );
+        return;
+    };
+    let dir = Path::new(&dir);
+    let storage = FolderStorage::new(&dir.join("vault"))
+        .unwrap()
+        .with_system_trash();
+    let mut vault = pollster::block_on(Vault::open(storage)).unwrap();
+    pollster::block_on(vault.trash(&path("Link"))).unwrap();
+    assert!(dir.join("vault/Link").symlink_metadata().is_err());
+    assert!(dir.join("outside/Ideas.typ").exists());
+    assert!(!dir.join("data/Trash/files/Link").exists());
+}
