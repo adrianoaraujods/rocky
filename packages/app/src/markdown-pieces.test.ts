@@ -64,3 +64,21 @@ it("finds a link whose definition is far from it", () => {
   ).toMatchObject({ url: "Ideas.md" })
   expect(constructs.some(({ type }) => type === "footnoteReference")).toBe(true)
 })
+
+it.each([
+  [
+    "an escaped bracket in its name",
+    `[a\\[b]\n\n${note(200)}[a\\[b]: Ideas.md\n`,
+  ],
+  [
+    "a fence inside code",
+    `\`\`\`\n    \`\`\`\n\n${note(200)}\n\`\`\`\n\n# After\n`,
+  ],
+  ["code in a list", `- a\n\n  \`\`\`\n  b\n  \`\`\`\n\n${note(200)}`],
+])("reads a note with %s as it is read at once", (_, text) => {
+  const shown = (parse: ReturnType<typeof previewParser>) =>
+    parse(text).map(({ type, from, to }) => ({ type, from, to }))
+  expect(shown(previewParser({ long: 0, piece: 100 }))).toEqual(
+    shown(previewParser({ long: Infinity, piece: 0 })),
+  )
+})

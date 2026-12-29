@@ -72,9 +72,18 @@ function isOpen(text: string, node: Node): boolean {
     const fence = /^(?:`{3,}|~{3,})/.exec(source)?.[0]
     if (!fence) return false
     const line = source.lastIndexOf("\n") + 1
-    const last = source.slice(line).trim()
+    // One further in than the first may be text of the code: rather too much is
+    // read at once than cut in two.
+    const [, lead = "", last = ""] =
+      /^((?:[ \t]*>)*[ \t]*)(.*)$/.exec(source.slice(line)) ?? []
     const closes = last.length >= fence.length && !last.replaceAll(fence[0], "")
-    return line === 0 || !closes
+    const before = text.slice(0, start?.offset)
+    const first = before.slice(before.lastIndexOf("\n") + 1)
+    const isFurtherIn =
+      lead.includes("\t") ||
+      lead.length > first.length ||
+      lead.split(">").length !== first.split(">").length
+    return line === 0 || !closes || isFurtherIn
   }
   if (node.type !== "html") return false
   const [, ends] = HTML_ENDS.find(([starts]) => starts.test(source)) ?? []
@@ -98,9 +107,12 @@ function cutsOf(text: string, size: number): number[] {
   return cuts
 }
 
+const FIRST_WORD = /^\s*((?:\\.|[^\s\][\\])*)/
+const FIRST_WORDS = /\[\s*((?:\\.|[^\s\][\\])*)/g
+
 /** The name of a definition up to its first space, or a footnote's. */
 const firstWord = (name: string) =>
-  (/^\s*([^\s\]]*)/.exec(name)?.[1] ?? "").toLowerCase().toUpperCase()
+  (FIRST_WORD.exec(name)?.[1] ?? "").toLowerCase().toUpperCase()
 
 /** What `constructs` define, as they are named between `[` and `]`. */
 const definedIn = (constructs: readonly Construct[]) =>
@@ -157,7 +169,7 @@ export function readInPieces(text: string, size: number, read: ReadPiece) {
     if (named.size > 0) {
       const own = new Set(definedIn(found))
       const missing = new Set<string>()
-      for (const [, word = ""] of source.matchAll(/\[\s*([^\s\][]*)/g))
+      for (const [, word = ""] of source.matchAll(FIRST_WORDS))
         for (const name of named.get(firstWord(word)) ?? [])
           if (!own.has(name)) missing.add(name)
       if (missing.size > 0) {
