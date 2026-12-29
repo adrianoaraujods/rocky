@@ -11,8 +11,7 @@ impl<S: Storage> Vault<S> {
     /// earlier answer. All of the tree without one, and when this vault does
     /// not know it, such as one from before the vault was opened again.
     pub fn tree_since(&mut self, since: Option<&str>) -> TreeChanges {
-        self.look_at_clones();
-        let revision = format!("{}:{}", self.told.opening, self.index.place_count());
+        let revision = self.tree_revision();
         match since.and_then(|since| self.folders_since(since)) {
             Some(folders) => TreeChanges {
                 revision,
@@ -25,6 +24,12 @@ impl<S: Storage> Vault<S> {
                 folders: Vec::new(),
             },
         }
+    }
+
+    /// The revision that [`Vault::tree_since`] would give now.
+    pub fn tree_revision(&mut self) -> String {
+        self.look_at_clones();
+        format!("{}:{}", self.told.opening, self.index.place_count())
     }
 
     /// Notes which folders list other clones than when this was last called. A

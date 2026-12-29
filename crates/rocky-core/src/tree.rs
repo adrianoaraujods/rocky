@@ -1,12 +1,17 @@
 use std::collections::BTreeMap;
 
-use serde::Serialize;
+use serde::ser::SerializeStruct as _;
+use serde::{Serialize, Serializer};
 
 use crate::{DocumentTypes, NameProblem, VaultPath};
 
 /// One node of the vault's tree: a folder, a note or another file.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+///
+/// Serialized without what the page can tell by itself, as a large vault has
+/// 100,000 of them: the `path` of one that is where its name says, in what lists
+/// it; the `kind` of a file; and `children` when there are none.
+/// `packages/client/src/tree.ts` puts these back.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TreeNode {
     /// The file or folder name (with its extension); empty for the root.
     pub name: String,
@@ -14,29 +19,82 @@ pub struct TreeNode {
     pub kind: NodeKind,
     /// Whether this is an extra position from the note's `parents` property,
     /// rather than its home on disk (issue #69).
-    #[serde(skip_serializing_if = "is_false")]
     pub clone: bool,
     /// The folder or note this clone position sits under. Absent at home.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub clone_parent: Option<VaultPath>,
     /// What is wrong with the name of a note or folder that breaks the
     /// note-name rules (a file made outside Rocky), so it can be flagged.
     /// Serialized as the explanation.
-    #[serde(skip_serializing_if = "Option::is_none", serialize_with = "explain")]
     pub name_problem: Option<NameProblem>,
     /// A folder's folder note (ADR-0022): the note inside it that shares
     /// its name, `Projects/Projects.typ`, opened when the folder is opened.
     /// It is not listed among the folder's children.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub folder_note: Option<VaultPath>,
     /// Other notes with this note's note name (ignoring case), so links to
     /// that name are ambiguous: the first [`SAME_NAME_SHOWN`] of them. Empty
     /// for folders, files and notes whose name is unique.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub same_name: Vec<VaultPath>,
     /// Folders first, then files, each by name ignoring case. Empty for
     /// files. Notes have the clone children whose `parents` name them.
     pub children: Vec<TreeNode>,
+}
+
+impl Serialize for TreeNode {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        Listed(self, None).serialize(serializer)
+    }
+}
+
+/// A node, and the path of the one that lists it.
+struct Listed<'a>(&'a TreeNode, Option<&'a VaultPath>);
+
+impl Serialize for Listed<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let Self(node, lister) = self;
+        let mut map = serializer.serialize_struct("TreeNode", 9)?;
+        map.serialize_field("name", &node.name)?;
+        if !lister.is_some_and(|lister| node.is_in(lister)) {
+            map.serialize_field("path", &node.path)?;
+        }
+        if node.kind != NodeKind::File {
+            map.serialize_field("kind", &node.kind)?;
+        }
+        if node.clone {
+            map.serialize_field("clone", &true)?;
+        }
+        if let Some(parent) = &node.clone_parent {
+            map.serialize_field("cloneParent", parent)?;
+        }
+        if let Some(problem) = &node.name_problem {
+            map.serialize_field("nameProblem", &problem.to_string())?;
+        }
+        if let Some(note) = &node.folder_note {
+            map.serialize_field("folderNote", note)?;
+        }
+        if !node.same_name.is_empty() {
+            map.serialize_field("sameName", &node.same_name)?;
+        }
+        if !node.children.is_empty() {
+            let children = node.children.iter();
+            let children: Vec<Listed<'_>> = children
+                .map(|child| Listed(child, Some(&node.path)))
+                .collect();
+            map.serialize_field("children", &children)?;
+        }
+        map.end()
+    }
+}
+
+impl TreeNode {
+    /// Whether its path is its name in the folder at `folder`.
+    fn is_in(&self, folder: &VaultPath) -> bool {
+        let rest = match folder.is_root() {
+            true => Some(self.path.as_str()),
+            false => (self.path.as_str().strip_prefix(folder.as_str()))
+                .and_then(|rest| rest.strip_prefix('/')),
+        };
+        rest == Some(self.name.as_str())
+    }
 }
 
 /// How many of the notes sharing a name each of them lists. A vault with a
@@ -280,18 +338,4 @@ pub(crate) fn folder_note_of(
         .note_extensions()
         .filter_map(|extension| folder.join(&format!("{}{extension}", folder.name())).ok())
         .find(|note| is_note(note))
-}
-
-fn is_false(value: &bool) -> bool {
-    !*value
-}
-
-fn explain<S: serde::Serializer>(
-    problem: &Option<NameProblem>,
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    match problem {
-        Some(problem) => serializer.collect_str(problem),
-        None => serializer.serialize_none(),
-    }
 }
