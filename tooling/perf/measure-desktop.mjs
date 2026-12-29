@@ -124,6 +124,15 @@ const STEPS = [
   },
 ]
 
+// The app saves its tabs in the vault, and the next run would open them.
+const layout = join(vault, ".rocky/layout.json")
+const layoutBefore = existsSync(layout) ? readFileSync(layout) : undefined
+function resetLayout() {
+  if (layoutBefore) writeFileSync(layout, layoutBefore)
+  else rmSync(layout, { force: true })
+}
+undo.add(resetLayout)
+
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms))
 const median = (list) =>
   list.toSorted((a, b) => a - b)[Math.floor(list.length / 2)]
@@ -143,6 +152,7 @@ if (results.length > 1) {
 process.exit(0)
 
 async function measure() {
+  resetLayout()
   const data = mkdtempSync(join(tmpdir(), "rocky-perf-data-"))
   const own = join(data, "io.github.adrianoaraujods.rocky")
   mkdirSync(own)
@@ -403,7 +413,7 @@ async function connect(port, over) {
   }
 }
 
-function add(counts, key) {
+function tally(counts, key) {
   counts.set(key, (counts.get(key) ?? 0) + 1)
 }
 
@@ -434,8 +444,8 @@ async function saveProfile(page, file) {
       (frame) =>
         `${frame.name || "(anonymous)"} ${frame.url.split("/").at(-1)}:${frame.line}:${frame.column}`,
     )
-    if (names[0]) add(own, names[0])
-    for (const name of new Set(names)) add(whole, name)
+    if (names[0]) tally(own, names[0])
+    for (const name of new Set(names)) tally(whole, name)
   }
   writeFileSync(
     file,
