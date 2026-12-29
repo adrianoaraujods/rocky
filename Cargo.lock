@@ -4817,6 +4817,7 @@ dependencies = [
  "miniz_oxide 0.9.1",
  "pollster",
  "quick-xml 0.42.0",
+ "rustix",
  "serde",
  "serde-saphyr",
  "serde_json",
