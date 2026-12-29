@@ -145,6 +145,23 @@ async_test! {
         assert_eq!(page.tree, vault.tree());
     }
 
+    async fn a_note_named_as_the_file_of_another_does_not_share_its_name() {
+        let more: Vec<_> = (0..20).map(|n| format!("More/{n}.js")).collect();
+        let mut files: Vec<_> = more.iter().map(|file| (file.as_str(), "")).collect();
+        files.push((".rocky/settings.json", r#"{"enabledPlugins":["markdown"]}"#));
+        files.extend([("a/Plan.md", ""), ("b/Plan.md.typ", "")]);
+        let storage = storage(&files);
+        let mut vault = Vault::open(storage.clone()).await.unwrap();
+        assert_eq!(vault.list_notes().len(), 2);
+        let mut page = Page::new(&mut vault);
+
+        storage.write(&path("b/new.js"), b"").await.unwrap();
+        vault.rescan().await.unwrap();
+
+        assert_eq!(page.update(&mut vault).unwrap(), ["b"]);
+        assert_eq!(page.tree, vault.tree());
+    }
+
     async fn a_revision_of_another_opening_gets_the_whole_tree() {
         let storage = storage(&[("a/main.js", ""), ("Ideas.typ", "")]);
         let mut vault = Vault::open(storage.clone()).await.unwrap();

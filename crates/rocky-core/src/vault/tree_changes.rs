@@ -100,7 +100,7 @@ impl<S: Storage> Vault<S> {
         }
         let mut cloned = false;
         for name in &names {
-            for note in self.notes_with_key(name) {
+            for note in self.notes_with_key(name.clone()) {
                 cloned = cloned || self.told.clones.values().any(|notes| notes.contains(note));
                 folders.extend(note.parent());
             }
@@ -116,16 +116,15 @@ impl<S: Storage> Vault<S> {
         &'a self,
         path: &VaultPath,
     ) -> impl Iterator<Item = &'a VaultPath> + use<'a, S> {
-        self.notes_with_key(&name_key(path, &self.types))
+        self.notes_with_key(name_key(path, &self.types))
     }
 
-    fn notes_with_key<'a>(&'a self, key: &str) -> impl Iterator<Item = &'a VaultPath> + use<'a, S> {
+    fn notes_with_key(&self, key: String) -> impl Iterator<Item = &VaultPath> + use<'_, S> {
         self.index
-            .named(key, &self.types)
+            .named(&key, &self.types)
             .iter()
             .filter(move |path| {
-                self.index.kind(path) == Some(NodeKind::Note)
-                    && self.types.note_name(path).is_some()
+                self.index.kind(path) == Some(NodeKind::Note) && name_key(path, &self.types) == key
             })
     }
 }
