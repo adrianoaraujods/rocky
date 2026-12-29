@@ -16,7 +16,7 @@ use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_s
 use serde::Serialize;
 use tauri::ipc::{Channel, InvokeResponseBody};
 
-use crate::vault::OpenVault;
+use crate::open_vault::OpenVault;
 
 /// What to start in a pseudo-terminal.
 #[derive(Debug, Clone)]
