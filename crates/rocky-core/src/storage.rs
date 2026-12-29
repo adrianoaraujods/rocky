@@ -3,7 +3,7 @@ use std::any::Any;
 use futures_util::future::join_all;
 
 use crate::trash::{self, TRASH};
-use crate::vault::READS;
+use crate::vault::{LISTS, READS};
 use crate::{Error, Result, VaultPath};
 
 /// Where a vault's files live (ADR-0019), modelled on Typbase's
@@ -42,6 +42,22 @@ pub trait Storage {
     /// override this.
     async fn list_names(&self, path: &VaultPath) -> Result<Vec<DirEntry>> {
         self.list(path).await
+    }
+
+    /// [`Storage::list`] of each of `folders`, in order. A backend that waits
+    /// for each answer is asked for a few together; one on the device can
+    /// share them out over threads.
+    async fn list_all(&self, folders: &[VaultPath]) -> Vec<Result<Vec<DirEntry>>> {
+        let mut listings = Vec::with_capacity(folders.len());
+        for folders in folders.chunks(LISTS) {
+            listings.extend(join_all(folders.iter().map(|folder| self.list(folder))).await);
+        }
+        listings
+    }
+
+    /// [`Storage::read`] of each of `files`, in order, all at once.
+    async fn read_all(&self, files: &[&VaultPath]) -> Vec<Result<Option<Vec<u8>>>> {
+        join_all(files.iter().map(|file| self.read(file))).await
     }
 
     /// What is at `path`, or `None` when nothing is.

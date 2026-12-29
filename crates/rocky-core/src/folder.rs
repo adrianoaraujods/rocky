@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::storage::fallback_trash;
+use crate::vault::spread;
 use crate::{DirEntry, EntryKind, Error, FileVersion, Result, Stat, Storage, VaultPath};
 
 /// A vault in a folder on the device, through `std::fs` (ADR-0016,
@@ -69,6 +70,64 @@ impl FolderStorage {
         }
         real.into_iter().flatten().collect()
     }
+
+    fn read_now(&self, path: &VaultPath) -> Result<Option<Vec<u8>>> {
+        let full = self.resolve(path);
+        match fs::read(&full) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(error) if is_missing(&error) || full.is_dir() => Ok(None),
+            Err(error) => Err(failed(path, &error)),
+        }
+    }
+
+    /// Follows symbolic links; broken ones are left out, and so is one to a
+    /// folder that is in the vault already, or that holds it. Such a link gives
+    /// everything in the folder another path: the `node_modules` that pnpm
+    /// makes would count ten times over, or more with each package.
+    fn list_now(&self, path: &VaultPath) -> Result<Vec<DirEntry>> {
+        let entries = match fs::read_dir(self.resolve(path)) {
+            Ok(entries) => entries,
+            Err(error) if is_missing(&error) => return Err(Error::NotFound(path.clone())),
+            Err(error) => return Err(failed(path, &error)),
+        };
+        let now = SystemTime::now();
+        let mut holding = None;
+        let mut listed = Vec::new();
+        for entry in entries {
+            let entry = entry.map_err(|error| failed(path, &error))?;
+            let link = entry.file_type().is_ok_and(|kind| kind.is_symlink());
+            let metadata = if link {
+                fs::metadata(entry.path())
+            } else {
+                entry.metadata()
+            };
+            let Ok(metadata) = metadata else {
+                continue;
+            };
+            if link && metadata.is_dir() {
+                let Ok(target) = fs::canonicalize(entry.path()) else {
+                    continue;
+                };
+                let listed_elsewhere = holding
+                    .get_or_insert_with(|| self.real_folders(path))
+                    .iter()
+                    .any(|folder| target.starts_with(folder) || folder.starts_with(&target));
+                if listed_elsewhere {
+                    continue;
+                }
+            }
+            // Names that are not UTF-8 cannot be vault paths.
+            let Ok(name) = entry.file_name().into_string() else {
+                continue;
+            };
+            listed.push(DirEntry {
+                name,
+                kind: kind(&metadata),
+                version: version(&metadata, now),
+            });
+        }
+        Ok(listed)
+    }
 }
 
 fn failed(path: &VaultPath, error: &io::Error) -> Error {
@@ -121,12 +180,11 @@ fn nanos(time: SystemTime) -> Option<u64> {
 
 impl Storage for FolderStorage {
     async fn read(&self, path: &VaultPath) -> Result<Option<Vec<u8>>> {
-        let full = self.resolve(path);
-        match fs::read(&full) {
-            Ok(bytes) => Ok(Some(bytes)),
-            Err(error) if is_missing(&error) || full.is_dir() => Ok(None),
-            Err(error) => Err(failed(path, &error)),
-        }
+        self.read_now(path)
+    }
+
+    async fn read_all(&self, files: &[&VaultPath]) -> Vec<Result<Option<Vec<u8>>>> {
+        spread(files, |file| self.read_now(file))
     }
 
     /// Writes beside the file first and then renames over it, so a crash
@@ -216,53 +274,12 @@ impl Storage for FolderStorage {
         self.system_trash
     }
 
-    /// Follows symbolic links; broken ones are left out, and so is one to a
-    /// folder that is in the vault already, or that holds it. Such a link gives
-    /// everything in the folder another path: the `node_modules` that pnpm
-    /// makes would count ten times over, or more with each package.
     async fn list(&self, path: &VaultPath) -> Result<Vec<DirEntry>> {
-        let entries = match fs::read_dir(self.resolve(path)) {
-            Ok(entries) => entries,
-            Err(error) if is_missing(&error) => return Err(Error::NotFound(path.clone())),
-            Err(error) => return Err(failed(path, &error)),
-        };
-        let now = SystemTime::now();
-        let mut holding = None;
-        let mut listed = Vec::new();
-        for entry in entries {
-            let entry = entry.map_err(|error| failed(path, &error))?;
-            let link = entry.file_type().is_ok_and(|kind| kind.is_symlink());
-            let metadata = if link {
-                fs::metadata(entry.path())
-            } else {
-                entry.metadata()
-            };
-            let Ok(metadata) = metadata else {
-                continue;
-            };
-            if link && metadata.is_dir() {
-                let Ok(target) = fs::canonicalize(entry.path()) else {
-                    continue;
-                };
-                let listed_elsewhere = holding
-                    .get_or_insert_with(|| self.real_folders(path))
-                    .iter()
-                    .any(|folder| target.starts_with(folder) || folder.starts_with(&target));
-                if listed_elsewhere {
-                    continue;
-                }
-            }
-            // Names that are not UTF-8 cannot be vault paths.
-            let Ok(name) = entry.file_name().into_string() else {
-                continue;
-            };
-            listed.push(DirEntry {
-                name,
-                kind: kind(&metadata),
-                version: version(&metadata, now),
-            });
-        }
-        Ok(listed)
+        self.list_now(path)
+    }
+
+    async fn list_all(&self, folders: &[VaultPath]) -> Vec<Result<Vec<DirEntry>>> {
+        spread(folders, |folder| self.list_now(folder))
     }
 
     async fn stat(&self, path: &VaultPath) -> Result<Option<Stat>> {

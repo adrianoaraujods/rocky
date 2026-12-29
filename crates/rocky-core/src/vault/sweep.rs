@@ -17,7 +17,7 @@ impl<S: Storage> Vault<S> {
     pub async fn rescan(&mut self) -> Result<Option<IndexDelta>> {
         self.sweep = None;
         loop {
-            if let SweepStep::Done(delta) = self.step(BATCH).await? {
+            if let SweepStep::Done(delta) = self.step(FOLDERS, BATCH).await? {
                 return Ok(delta);
             }
         }
@@ -29,14 +29,14 @@ impl<S: Storage> Vault<S> {
     /// meanwhile is left as it is, for the next sweep to look at.
     pub async fn sweep_step(&mut self) -> Result<SweepStep> {
         // Nothing that needs the notes is answered before they are all read.
-        self.step(if self.indexed { READS } else { FIRST_READS })
+        self.step(LISTS, if self.indexed { READS } else { FIRST_READS })
             .await
     }
 
-    /// Lists a few folders, or reads up to `files` files, or, once there is
+    /// Lists up to `folders` folders, or reads up to `files` files, or, once there is
     /// nothing left of either, brings the index up to date. A step that fails
     /// ends its sweep.
-    pub(super) async fn step(&mut self, files: usize) -> Result<SweepStep> {
+    pub(super) async fn step(&mut self, folders: usize, files: usize) -> Result<SweepStep> {
         let mut sweep = match self.sweep.take() {
             Some(sweep) => sweep,
             None => {
@@ -45,10 +45,17 @@ impl<S: Storage> Vault<S> {
             }
         };
         if !sweep.folders.is_empty() {
-            let first = sweep.folders.len().saturating_sub(LISTS);
+            let first = sweep.folders.len().saturating_sub(folders);
             let folders = sweep.folders.split_off(first);
-            let listings = join_all(folders.iter().map(|folder| self.listing(folder))).await;
+            // A sweep that takes turns with calls goes on for as long as the
+            // vault is open, and leaves the other cores alone.
+            let listings = if folders.len() > LISTS {
+                self.storage.list_all(&folders).await
+            } else {
+                join_all(folders.iter().map(|folder| self.storage.list(folder))).await
+            };
             for (folder, listing) in folders.iter().zip(listings) {
+                let listing = listing.and_then(|entries| self.indexable(folder, entries));
                 self.list_into(&mut sweep, folder, listing)?;
             }
         } else if !sweep.behind.is_empty() {
@@ -94,7 +101,8 @@ impl<S: Storage> Vault<S> {
         self.indexable(folder, self.storage.list(folder).await?)
     }
 
-    /// Those of `entries`, in `folder`, that belong in the index.
+    /// Those of `entries`, in `folder`, that belong in the index, as `folder`
+    /// itself does.
     pub(super) fn indexable(
         &self,
         folder: &VaultPath,
@@ -103,7 +111,7 @@ impl<S: Storage> Vault<S> {
         let mut listing = Vec::new();
         for entry in entries {
             let path = folder.join(&entry.name)?;
-            if self.ignore.is_ignored(&path) {
+            if self.ignore.ignores_entry(&path) {
                 continue;
             }
             let (kind, document_type) = match entry.kind {
@@ -132,7 +140,7 @@ impl<S: Storage> Vault<S> {
         let mut bytes = Vec::with_capacity(files.len());
         let at_once = if self.indexed { READS } else { FIRST_READS };
         for files in files.chunks(at_once) {
-            bytes.extend(join_all(files.iter().map(|file| self.read_found(file))).await);
+            bytes.extend(self.read_found(files).await);
         }
         let mut read = Vec::with_capacity(files.len());
         for (file, bytes) in files.into_iter().zip(bytes) {
@@ -331,12 +339,26 @@ impl<S: Storage> Vault<S> {
         (clones || !delta.is_empty()).then_some(delta)
     }
 
-    pub(super) async fn read_found(&self, file: &Found) -> Result<Read> {
-        if !self.needs_reading(file) {
-            return Ok(Read::NotNeeded);
-        }
-        let bytes = self.storage.read(&file.path).await?;
-        Ok(bytes.map_or(Read::Gone, Read::Bytes))
+    /// Reads those of `files` whose bytes the index needs.
+    async fn read_found(&self, files: &[Found]) -> Vec<Result<Read>> {
+        let needed: Vec<bool> = files.iter().map(|file| self.needs_reading(file)).collect();
+        let wanted: Vec<&VaultPath> = files
+            .iter()
+            .zip(&needed)
+            .filter(|(_, needed)| **needed)
+            .map(|(file, _)| &file.path)
+            .collect();
+        let mut read = self.storage.read_all(&wanted).await.into_iter();
+        needed
+            .into_iter()
+            .map(|needed| {
+                if !needed {
+                    return Ok(Read::NotNeeded);
+                }
+                let bytes = read.next().expect("an answer for each file")?;
+                Ok(bytes.map_or(Read::Gone, Read::Bytes))
+            })
+            .collect()
     }
 
     /// Whether the index already has `found` as it is now.
@@ -457,7 +479,10 @@ pub(super) enum Read {
 
 /// Folders asked of storage in one step of a sweep, for the same reason as
 /// [`READS`]. Fewer, as each can hold many files.
-pub(super) const LISTS: usize = 16;
+pub(crate) const LISTS: usize = 16;
+
+/// Folders listed in one step of a whole [`Vault::rescan`].
+const FOLDERS: usize = 1024;
 
 /// Files asked of storage at once. A browser answers many reads together far
 /// sooner than one after the other; a folder on the device takes them in turn.
@@ -515,7 +540,7 @@ pub(super) fn read_files(
 
 /// `call` on every one of `items`, in order. Each note stands alone, so the
 /// work is spread over the cores where there are threads (ADR-0016).
-pub(super) fn spread<T: Sync, R: Send>(items: &[T], call: impl Fn(&T) -> R + Sync) -> Vec<R> {
+pub(crate) fn spread<T: Sync, R: Send>(items: &[T], call: impl Fn(&T) -> R + Sync) -> Vec<R> {
     #[cfg(not(target_arch = "wasm32"))]
     {
         /// Files that are worth a thread.
