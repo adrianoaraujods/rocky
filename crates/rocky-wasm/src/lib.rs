@@ -276,8 +276,8 @@ export interface Unreadable {
   reason: string;
 }
 
-/** A spreadsheet whose links could not be read. */
-export interface UnreadSpreadsheet {
+/** A spreadsheet or note whose links could not be read. */
+export interface UnreadLinks {
   path: string;
   reason: string;
 }
@@ -1033,11 +1033,11 @@ impl Vault {
             .map_err(JsValue::from)
     }
 
-    /// The spreadsheets whose links could not be read, and why.
-    #[wasm_bindgen(js_name = unreadSpreadsheets, unchecked_return_type = "UnreadSpreadsheet[]")]
-    pub fn unread_spreadsheets(&self) -> Result<JsValue, JsValue> {
+    /// The spreadsheets and notes whose links could not be read, and why.
+    #[wasm_bindgen(js_name = unreadLinks, unchecked_return_type = "UnreadLinks[]")]
+    pub fn unread_links(&self) -> Result<JsValue, JsValue> {
         let vault = self.inner.try_borrow().map_err(|_| busy())?;
-        serde_wasm_bindgen::to_value(&vault.unread_spreadsheets()).map_err(JsValue::from)
+        serde_wasm_bindgen::to_value(&vault.unread_links()).map_err(JsValue::from)
     }
 
     /// The folders and files that could not be read, and why.

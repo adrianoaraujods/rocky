@@ -30,7 +30,7 @@ impl Turn {
             | "recentVaults" | "removeRecentVault" | "lastVault" => Self::Files,
             "resolveLink" | "resolveParent" | "linkTarget" | "noteHeadings" | "listNotes"
             | "search" | "pendingText" | "contentHash" | "setText" | "clearText" | "backlinks"
-            | "sheetBacklinks" | "unreadSpreadsheets" | "unreadable" | "usedBy" | "dependents"
+            | "sheetBacklinks" | "unreadLinks" | "unreadable" | "usedBy" | "dependents"
             | "trashed" | "renameRewrites" | "moveRewrites" | "drawingConversion" => Self::Notes,
             _ => Self::Changes,
         }

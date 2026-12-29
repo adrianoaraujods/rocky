@@ -122,7 +122,7 @@ function fakeClient() {
     clearText: async () => undefined,
     backlinks: unused,
     sheetBacklinks: async () => [],
-    unreadSpreadsheets: async () => [],
+    unreadLinks: async () => [],
     unreadable: async () => [],
     usedBy: unused,
     dependents: async () => [],

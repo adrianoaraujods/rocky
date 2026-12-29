@@ -16,7 +16,7 @@ use typst_syntax::ast;
 use typst_syntax::{LinkedNode, SyntaxKind, is_ident, parse_code};
 
 use crate::VaultPath;
-use crate::links::{Link, LinkSyntax, inside_quotes, join_relative, relative_target};
+use crate::links::{Link, LinkSyntax, Strings, join_relative, relative_target};
 use crate::source::walk;
 
 /// The functions whose first argument names files, besides `#import` and
@@ -140,7 +140,7 @@ impl PathReader {
             && !path.get().starts_with('@')
         {
             self.dependencies.push((path.get().to_string(), None));
-            self.add(node, path, None);
+            self.add(&mut Strings::of(node), path, None);
         }
     }
 
@@ -153,6 +153,7 @@ impl PathReader {
             // It gets the data too: the path is only what the file is called.
             return;
         }
+        let mut strings_in = Strings::of(node);
         let mut is_first = true;
         for arg in args.items() {
             let paths = match arg {
@@ -181,14 +182,19 @@ impl PathReader {
                 // well. Its own `path` or `pdf` can be about anything.
                 let unless_own = called_as.filter(|name| matches!(*name, "path" | "pdf"));
                 self.dependencies.push((path.get().to_string(), unless_own));
-                self.add(node, path, called_as);
+                self.add(&mut strings_in, path, called_as);
             }
         }
     }
 
-    /// Adds `path`, a string somewhere in `node`.
-    fn add(&mut self, node: &LinkedNode, path: ast::Str, called_as: Option<&'static str>) {
-        if let Some(range) = inside_quotes(node, path) {
+    /// Adds `path`, one of the `strings`.
+    fn add<'a>(
+        &mut self,
+        strings: &mut Strings<'a>,
+        path: ast::Str<'a>,
+        called_as: Option<&'static str>,
+    ) {
+        if let Some(range) = strings.inside_quotes(path) {
             let link = Link {
                 target: path.get().to_string(),
                 range,
@@ -315,7 +321,7 @@ pub(crate) fn module_name_to_keep(
         SyntaxKind::ModuleImport if node.range().contains(&range.start) => {
             if let Some(import) = node.cast::<ast::ModuleImport>()
                 && let ast::Expr::Str(source) = import.source()
-                && inside_quotes(node, source).as_ref() == Some(range)
+                && Strings::of(node).inside_quotes(source).as_ref() == Some(range)
             {
                 is_bare = import.imports().is_none() && import.new_name().is_none();
             }

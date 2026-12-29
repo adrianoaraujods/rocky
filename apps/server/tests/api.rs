@@ -872,7 +872,7 @@ async fn links_in_spreadsheets_are_listed_and_follow_a_rename() {
         cells.json(),
         json!([{ "path": "Costs.csv", "sheet": null, "cell": "B1" }])
     );
-    let unread = server.call("unreadSpreadsheets", json!({})).await;
+    let unread = server.call("unreadLinks", json!({})).await;
     assert_eq!(
         unread.json(),
         json!([{ "path": "Pay.xlsx", "reason": "is damaged, or is not a workbook" }])

@@ -244,8 +244,8 @@ export function serveVault(port: Port, options: ServeOptions): void {
         return open().backlinks(...request.args)
       case "sheetBacklinks":
         return open().sheetBacklinks(...request.args)
-      case "unreadSpreadsheets":
-        return open().unreadSpreadsheets()
+      case "unreadLinks":
+        return open().unreadLinks()
       case "unreadable":
         return open().unreadable()
       case "usedBy":

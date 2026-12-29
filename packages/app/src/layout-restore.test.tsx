@@ -151,7 +151,7 @@ function fakeClient(saved: string | null = null): [Client, FakeVault] {
     clearText: async () => undefined,
     backlinks: unused,
     sheetBacklinks: async () => [],
-    unreadSpreadsheets: async () => [],
+    unreadLinks: async () => [],
     unreadable: async () => [],
     usedBy: unused,
     dependents: unused,

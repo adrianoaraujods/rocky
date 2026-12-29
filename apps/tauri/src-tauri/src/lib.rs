@@ -91,7 +91,7 @@ pub fn run() {
             vault::clear_text,
             vault::backlinks,
             vault::sheet_backlinks,
-            vault::unread_spreadsheets,
+            vault::unread_links,
             vault::unreadable,
             vault::used_by,
             vault::dependents,

@@ -310,12 +310,8 @@ impl<S: Storage> Vault<S> {
             }) {
                 now.push(file);
             }
-            let is_large = |file: &Found| {
-                file.version
-                    .is_some_and(|version| version.size > LARGEST_FILE)
-            };
             let bytes = join_all(now.iter().map(|file| async {
-                if is_large(file) {
+                if is_too_large(file) {
                     return Ok(None);
                 }
                 self.storage.read(&file.path).await.map(Some)
@@ -556,14 +552,11 @@ impl<S: Storage> Vault<S> {
     pub(super) fn needs_reading(&self, file: &Found) -> bool {
         match file.kind {
             NodeKind::Folder => false,
-            NodeKind::Note => true,
+            NodeKind::Note => !is_too_large(file),
             NodeKind::File => {
                 // A film being copied or recorded into the vault changes until
                 // it is done, and does not fit in memory.
-                let small = file
-                    .version
-                    .is_none_or(|version| version.size <= LARGEST_FILE);
-                (small
+                (!is_too_large(file)
                     && (!file.version.is_some_and(|version| version.settled)
                         || self.index.hash(&file.path).is_some()))
                     // Rocky wrote or moved it, so there is no version to go by.
@@ -806,7 +799,14 @@ fn one_step(behind: &[Found], files: usize) -> usize {
     within.count().max(1)
 }
 
-/// Reads what the index keeps from each file's bytes.
+/// Whether `file` is not read whole into memory, unless the user asks for it.
+fn is_too_large(file: &Found) -> bool {
+    file.version
+        .is_some_and(|version| version.size > LARGEST_FILE)
+}
+
+/// Reads what the index keeps from each file's bytes: a note without them has
+/// too many.
 pub(super) fn read_files(
     files: Vec<(Found, Option<Vec<u8>>)>,
     types: &DocumentTypes,
@@ -814,10 +814,10 @@ pub(super) fn read_files(
     // Parsing is most of the work of opening a vault.
     let read = spread(&files, |(file, bytes)| {
         let hash = bytes.as_deref().map(content_hash);
-        let note = bytes
-            .as_deref()
-            .filter(|_| file.kind == NodeKind::Note)
-            .map(|bytes| NoteIndex::read(&file.path, &text_of(bytes), types));
+        let note = (file.kind == NodeKind::Note).then(|| match bytes {
+            Some(bytes) => NoteIndex::read(&file.path, &text_of(bytes), types),
+            None => NoteIndex::too_large(),
+        });
         (hash, note)
     });
     files

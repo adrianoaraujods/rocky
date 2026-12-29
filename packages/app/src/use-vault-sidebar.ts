@@ -3,7 +3,7 @@ import {
   type LinkRewrite,
   type TreeNode,
   type Unreadable,
-  type UnreadSpreadsheet,
+  type UnreadLinks,
   type VaultRef,
   type WorkspaceSettings,
   vaultName,
@@ -97,7 +97,7 @@ const linksNotUpdated = (path: string, cause: unknown) =>
 /** How many a message about what could not be read names. */
 const UNREAD_NAMED = 3
 
-const keyOf = (one: UnreadSpreadsheet) => `${one.path}\n${one.reason}`
+const keyOf = (one: UnreadLinks) => `${one.path}\n${one.reason}`
 
 /** The first of `all`, each as `say` says it, and how many more there are. */
 function firstOf<T>(all: readonly T[], say: (one: T) => string): string {
@@ -108,8 +108,8 @@ function firstOf<T>(all: readonly T[], say: (one: T) => string): string {
 }
 
 /** What a rename could not look into, for the user to look after. */
-const unreadLinks = (unread: readonly UnreadSpreadsheet[]) =>
-  `Links in these spreadsheets are not updated, as they could not be read: ${firstOf(unread, ({ path, reason }) => `${path} ${reason}`)}`
+const unreadLinks = (unread: readonly UnreadLinks[]) =>
+  `Links in these files are not updated, as they could not be read: ${firstOf(unread, ({ path, reason }) => `${path} ${reason}`)}`
 
 /** What an opened vault is shown without. */
 const notRead = (unreadable: readonly Unreadable[]) =>
@@ -367,20 +367,20 @@ export function useVaultSidebar({
   }, [refreshTree])
 
   /**
-   * Tells of the spreadsheets that a rename or move left as they are, because
+   * Tells of the files that a rename or move left as they are, because
    * their links cannot be read: once of each, as it is so for all to come.
    */
   const tellUnread = useCallback(async () => {
     try {
       const said = toldUnread.current
-      const unread = (await client.unreadSpreadsheets()).filter(
+      const unread = (await client.unreadLinks()).filter(
         (one) => !said.has(keyOf(one)),
       )
       if (unread.length === 0) return
       for (const one of unread.slice(0, UNREAD_NAMED)) said.add(keyOf(one))
       setError(unreadLinks(unread))
     } catch (cause) {
-      setError(`Links in spreadsheets could not be checked: ${String(cause)}`)
+      setError(`What links could not be updated is not known: ${String(cause)}`)
     }
   }, [client])
 
