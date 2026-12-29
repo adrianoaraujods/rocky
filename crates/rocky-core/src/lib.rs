@@ -38,6 +38,7 @@ mod ignore;
 mod index;
 mod layout;
 mod links;
+mod look_ahead;
 mod markdown;
 mod markdown_blocks;
 mod memory;
@@ -85,5 +86,5 @@ pub use tree::{NodeKind, TreeChanges, TreeNode};
 pub use turn::Turn;
 pub use vault::{
     ChildNote, DrawingConversion, IndexDelta, LinkRewrite, NoteSummary, PartLink, SheetBacklink,
-    SweepStep, UnreadSpreadsheet, Unreadable, Vault, sweep_pause,
+    SweepStep, UnreadLinks, Unreadable, Vault, sweep_pause,
 };
