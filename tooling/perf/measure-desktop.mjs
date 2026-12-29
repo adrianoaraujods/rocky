@@ -172,7 +172,8 @@ async function measure() {
   const end = Number(values.seconds) * 1000
 
   const most = { shell: 0, page: 0 }
-  let died
+  /** What ended the app or its page early, if anything did. */
+  const early = {}
   let pagePid
   const watch = setInterval(() => {
     let all = 0
@@ -187,9 +188,9 @@ async function measure() {
       }
     }
     if (pagePid && !found.some(({ pid }) => pid === pagePid))
-      died ??= `the page's process, after ${since()} ms`
+      early.died ??= `the page's process, after ${since()} ms`
     if (all > Number(values.memory) * 1000) {
-      died ??= `stopped at ${Math.round(all)} MB, after ${since()} ms`
+      early.died ??= `stopped at ${Math.round(all)} MB, after ${since()} ms`
       stop()
     }
   }, 200)
@@ -204,7 +205,10 @@ async function measure() {
     rmSync(data, { recursive: true, force: true })
   }
   undo.add(cleanUp)
-  child.on("exit", (code, signal) => (died ??= `the app: ${signal ?? code}`))
+  child.on(
+    "exit",
+    (code, signal) => (early.died ??= `the app: ${signal ?? code}`),
+  )
 
   let shown
   let state
@@ -214,17 +218,17 @@ async function measure() {
   let edited
   let steps
   try {
-    const page = await connect(port, () => died || since() > end)
+    const page = await connect(port, () => early.died || since() > end)
     if (page) {
       if (values.profile)
         await page.send("ScriptProfiler.startTracking", {
           includeSamples: true,
         })
-      while (!died && since() < end) {
+      while (!early.died && since() < end) {
         const asked = performance.now()
         const answer = page.evaluate(PROBE)
         let value
-        while (!died && since() < end + 20_000) {
+        while (!early.died && since() < end + 20_000) {
           value = await Promise.race([answer, sleep(500)])
           if (value) break
         }
@@ -237,7 +241,7 @@ async function measure() {
         if (values.use && !steps && value.rows > 0) {
           steps = {}
           for (const { name, act, done } of STEPS)
-            steps[name] = await step(page, act, done, () => died)
+            steps[name] = await step(page, act, done, () => early.died)
         }
         if (since() > end - 10_000 && later === undefined) {
           later = cpu(child.pid)
@@ -251,14 +255,14 @@ async function measure() {
   } finally {
     clearInterval(watch)
     edited?.()
-    const outcome = died
+    const outcome = early.died
     stop()
     await sleep(300)
     undo.delete(cleanUp)
     cleanUp()
-    died = outcome
+    early.died = outcome
   }
-  if (died) console.error(output.split("\n").slice(-8).join("\n"))
+  if (early.died) console.error(output.split("\n").slice(-8).join("\n"))
   return {
     shown,
     freeze: Math.round(freeze),
@@ -268,7 +272,7 @@ async function measure() {
     later: later && Math.round(later),
     ...state,
     ...(steps && { steps }),
-    ...(died && { died }),
+    ...(early.died && { died: early.died }),
   }
 }
 
@@ -399,6 +403,19 @@ async function connect(port, over) {
   }
 }
 
+function add(counts, key) {
+  counts.set(key, (counts.get(key) ?? 0) + 1)
+}
+
+/** The most frequent of `counts`, one on a line. */
+function top(counts) {
+  return [...counts]
+    .toSorted((a, b) => b[1] - a[1])
+    .slice(0, 40)
+    .map(([name, count]) => `${String(count).padStart(7)}  ${name}`)
+    .join("\n")
+}
+
 /** Where the page's time went, by function: its own, and with what it calls. */
 async function saveProfile(page, file) {
   void page.send("ScriptProfiler.stopTracking")
@@ -412,7 +429,6 @@ async function saveProfile(page, file) {
   const own = new Map()
   const whole = new Map()
   const traces = complete?.params.samples?.stackTraces ?? []
-  const add = (map, key) => map.set(key, (map.get(key) ?? 0) + 1)
   for (const { stackFrames } of traces) {
     const names = stackFrames.map(
       (frame) =>
@@ -421,12 +437,6 @@ async function saveProfile(page, file) {
     if (names[0]) add(own, names[0])
     for (const name of new Set(names)) add(whole, name)
   }
-  const top = (map) =>
-    [...map]
-      .toSorted((a, b) => b[1] - a[1])
-      .slice(0, 40)
-      .map(([name, count]) => `${String(count).padStart(7)}  ${name}`)
-      .join("\n")
   writeFileSync(
     file,
     `${traces.length} samples, about one a ms\n\nown time\n${top(own)}\n\nwith what it calls\n${top(whole)}\n`,

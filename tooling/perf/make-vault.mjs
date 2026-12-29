@@ -204,7 +204,7 @@ for (let file = 0, project = 0; file < code; project++) {
     }
     if (!dependency || !values.links) continue
     // Each uses a few others, and the project's own parts use some of them.
-    for (let use = 0; use < 3 && index > 10; use++) {
+    for (let use = index > 10 ? 0 : 3; use < 3; use++) {
       const other = 10 + below(index - 10)
       link(
         join(
