@@ -616,12 +616,12 @@ export function useVaultSidebar({
       setOfferProfile(fresh)
       setError(undefined)
       // Not waited for: the notes of a large vault may still be being read.
-      const opened = ++vaults.current
+      const count = ++vaults.current
       client.unreadable().then(
         (unreadable) => {
-          if (vaults.current !== opened || unreadable.length === 0) return
+          if (vaults.current !== count || unreadable.length === 0) return
           // What went wrong meanwhile matters more.
-          setError((error) => error ?? notRead(unreadable))
+          setError((shown) => shown ?? notRead(unreadable))
         },
         () => {
           // The vault is open all the same.
