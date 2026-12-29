@@ -43,7 +43,8 @@ libsoup-3.0-dev` on Ubuntu.
   time, freezes and memory. It needs `dbus-run-session`, `xvfb-run` and a build with the
   inspector:
   `cargo build --release -p rocky --features tauri/custom-protocol,tauri/devtools`, after
-  `pnpm --filter @rocky/tauri build`.
+  `pnpm --filter @rocky/tauri build`. `--restore` starts with two notes and the backlinks
+  open, as the last session left them; `--cold` with nothing in the disk cache.
 - `node tooling/perf/measure-changes.mjs <folder>` does the same while other programs change
   the vault: a checkout, an install, a log that grows, and `--idle <minutes>` of nothing.
 

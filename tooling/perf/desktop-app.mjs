@@ -52,7 +52,7 @@ const SETTINGS = {
  * Has the app open `vault` as it would for a user who was there before, and
  * without the tabs of an earlier run.
  */
-function prepare(vault) {
+function prepare(vault, open) {
   const folder = join(vault, ".rocky")
   const settings = join(folder, "settings.json")
   // Without settings the app offers a profile, and asks before anything else.
@@ -75,20 +75,54 @@ function prepare(vault) {
   if (layouts.has(vault)) reset()
   else undo.add(reset)
   layouts.set(vault, before)
+  if (open) writeFileSync(layout, JSON.stringify(sessionOf(open)))
+}
+
+/** The layout of a session that left the notes at `paths` open. */
+function sessionOf(paths) {
+  const tabs = paths.map((path) => ({
+    type: "plugin-file",
+    pluginId: "markdown",
+    documentType: "markdown",
+    path,
+  }))
+  const tool = (toolId) => ({
+    collapsed: false,
+    panels: [{ tabs: [{ type: "tool", toolId, permanent: true }] }],
+  })
+  return {
+    version: 1,
+    main: { panels: [{ tabs }] },
+    sidebars: { left: tool("files"), right: tool("backlinks") },
+    focus: { zone: "main", panel: 0 },
+  }
 }
 /** The layout each vault had. */
 const layouts = new Map()
 
-/** Starts `app` on `vault`; it is stopped when it uses over `memory` GB. */
-export async function startApp(app, vault, { memory }) {
-  prepare(vault)
+/** Has the disk read everything anew, as after the computer was started. */
+function dropDiskCache() {
+  const script = "sync; echo 3 > /proc/sys/vm/drop_caches"
+  const { status } = spawnSync("sudo", ["-n", "sh", "-c", script])
+  if (status !== 0) throw new Error("the disk cache could not be dropped")
+}
+
+/**
+ * Starts `app` on `vault`, with the notes `open` that were open last; it is
+ * stopped when it uses over `memory` GB. With `cold`, nothing is in the disk
+ * cache.
+ */
+export async function startApp(app, vault, { memory, open, cold }) {
+  prepare(vault, open)
   const data = mkdtempSync(join(tmpdir(), "rocky-perf-data-"))
   const own = join(data, "io.github.adrianoaraujods.rocky")
   mkdirSync(own)
   writeFileSync(join(own, "last-vault.json"), JSON.stringify(vault))
   const port = await freePort()
   const { WAYLAND_DISPLAY: _, ...env } = process.env
+  if (cold) dropDiskCache()
   const started = performance.now()
+  const startedAt = Date.now()
   const child = spawn(
     "dbus-run-session",
     ["xvfb-run", "-a", "-s", "-screen 0 1280x1024x24", app],
@@ -150,6 +184,7 @@ export async function startApp(app, vault, { memory }) {
   return {
     /** The ms since the app was started. */
     since,
+    startedAt,
     /** The most memory each process used, in MB. */
     most,
     early,
