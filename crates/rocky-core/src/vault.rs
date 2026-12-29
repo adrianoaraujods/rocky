@@ -41,7 +41,7 @@ use convert::converted_path;
 pub use convert::{DrawingConversion, PartLink};
 use moves::{Importers, map_through_moves};
 use resolve::ends_with;
-pub use sheets::{SheetBacklink, UnreadSpreadsheet};
+pub use sheets::{SheetBacklink, UnreadLinks};
 pub(crate) use sweep::spread;
 use sweep::{Due, FOLDERS, Sweep, indexable};
 pub(crate) use sweep::{LISTS, READS};
@@ -66,7 +66,8 @@ pub struct ChildNote {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Unreadable {
     pub path: VaultPath,
-    /// The storage's own words: `Permission denied (os error 13)`.
+    /// The storage's own words, `Permission denied (os error 13)`, or what is
+    /// wrong with a note: `is too large`.
     pub reason: String,
 }
 
@@ -246,13 +247,23 @@ impl<S: Storage> Vault<S> {
     /// known. A vault of projects may have some that belong to another user,
     /// such as what a container made.
     pub fn unreadable(&self) -> Vec<Unreadable> {
-        let unreadable = self.unreadable.iter();
+        let mut unreadable = self.unreadable.clone();
+        for (path, reason) in self.unread_notes() {
+            unreadable
+                .entry(path.clone())
+                .or_insert_with(|| reason.to_owned());
+        }
         unreadable
-            .map(|(path, reason)| Unreadable {
-                path: path.clone(),
-                reason: reason.clone(),
-            })
+            .into_iter()
+            .map(|(path, reason)| Unreadable { path, reason })
             .collect()
+    }
+
+    /// The notes that only their name, and mostly their text, is known of, and
+    /// why.
+    fn unread_notes(&self) -> impl Iterator<Item = (&VaultPath, &'static str)> {
+        let notes = self.index.notes().iter();
+        notes.filter_map(|(path, note)| Some((path, note.unread?)))
     }
 
     /// The storage behind the open vault.
@@ -946,12 +957,8 @@ impl<S: Storage> Vault<S> {
             .iter()
             .filter(|(source, _)| *source != path)
             .filter(|(source, note)| {
-                note.links.iter().any(|link| {
-                    matches!(
-                        self.resolve_target(source, &link.target),
-                        Resolution::Resolved(found) if found == *path
-                    )
-                })
+                let mut links = note.links.iter();
+                links.any(|link| self.leads_to(source, &link.target).as_ref() == Some(path))
             })
             .map(|(source, _)| source.clone())
             .collect())

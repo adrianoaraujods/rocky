@@ -528,12 +528,13 @@ impl<S: Storage> Vault<S> {
         // which stays the same.
         let mut done = vec![false; note.targets().count()];
         let mut applied = Vec::new();
-        // All at once, or, when that does not read back, those that do.
+        // All at once, or, when that does not read back, by halves: the note is
+        // read again for each, and it may have thousands of links.
         let mut tries = vec![current.as_slice()];
         while let Some(rewrites) = tries.pop() {
             let Some(rewritten) = self.rewritten(path, &text, &note, rewrites, importers) else {
                 if rewrites.len() > 1 {
-                    tries.extend(rewrites.chunks(1).rev());
+                    tries.extend(rewrites.chunks(rewrites.len().div_ceil(2)).rev());
                 }
                 continue;
             };
