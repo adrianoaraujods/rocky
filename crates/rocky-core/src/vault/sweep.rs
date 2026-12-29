@@ -358,8 +358,14 @@ impl<S: Storage> Vault<S> {
             NodeKind::Folder => false,
             NodeKind::Note => true,
             NodeKind::File => {
-                !file.version.is_some_and(|version| version.settled)
-                    || self.index.hash(&file.path).is_some()
+                // A film being copied or recorded into the vault changes until
+                // it is done, and does not fit in memory.
+                let small = file
+                    .version
+                    .is_none_or(|version| version.size <= LARGEST_FILE);
+                (small
+                    && (!file.version.is_some_and(|version| version.settled)
+                        || self.index.hash(&file.path).is_some()))
                     || self.early_reads().contains_key(&file.path)
                     || file
                         .document_type

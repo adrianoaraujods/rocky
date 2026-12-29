@@ -271,3 +271,28 @@ fn a_linked_folder_from_elsewhere_is_in_the_vault() {
         ]
     );
 }
+
+/// A file of 40 GB takes no room on the disk, but none can hold it in memory.
+#[cfg(unix)]
+#[test]
+fn a_huge_file_that_keeps_changing_is_followed_without_reading_it() {
+    let dir = folder(&[("Ideas.typ", "= Ideas")]);
+    let film = dir.path().join("Film.mp4");
+    let grow = |size| {
+        let file = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&film)
+            .unwrap();
+        file.set_len(size).unwrap();
+    };
+    grow(40 << 30);
+
+    let mut vault = open(dir.path());
+    assert_eq!(files(&vault.tree()), ["Film.mp4", "Ideas.typ"]);
+    assert_eq!(pollster::block_on(vault.rescan()).unwrap(), None);
+
+    grow(41 << 30);
+    let delta = pollster::block_on(vault.rescan()).unwrap().unwrap();
+    assert_eq!(delta.changed, [path("Film.mp4")]);
+}
