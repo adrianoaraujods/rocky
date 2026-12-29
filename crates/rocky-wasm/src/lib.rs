@@ -465,6 +465,18 @@ fn header_format(document_type: Option<String>) -> HeaderFormat {
     })
 }
 
+/// When `call`, a method of `@rocky/client`, gets its turn while a vault's notes
+/// are still being read: see `rocky_core::Turn`.
+#[wasm_bindgen(js_name = turnOf, unchecked_return_type = "\"files\" | \"notes\" | \"changes\"")]
+pub fn turn_of(call: &str) -> String {
+    match rocky_core::Turn::of(call) {
+        rocky_core::Turn::Files => "files",
+        rocky_core::Turn::Notes => "notes",
+        rocky_core::Turn::Changes => "changes",
+    }
+    .to_owned()
+}
+
 /// An open vault. Calls must not overlap: await each one before the next
 /// (the worker queues them). An overlapping call fails with `Busy`.
 #[wasm_bindgen]

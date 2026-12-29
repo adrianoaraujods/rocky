@@ -22,6 +22,7 @@
 //! - [`extract_headings`] reads a note's headings, and [`match_heading`]
 //!   finds the heading a `#fragment` points at: label first, then text.
 //! - [`Settings`] are the workspace settings, in `.rocky/settings.json`.
+//! - [`Turn`] tells which calls a vault that is only listed can answer.
 //! - The window layout is kept as text in `.rocky/layout.json`
 //!   ([`Vault::read_layout`], [`Vault::write_layout`]).
 
@@ -55,6 +56,7 @@ mod storage;
 mod text;
 mod trash;
 mod tree;
+mod turn;
 mod vault;
 mod yaml_edit;
 
@@ -80,6 +82,7 @@ pub use snippets::Snippet;
 pub use storage::{Changed, Changes, DirEntry, EntryKind, FileVersion, Stat, Storage};
 pub use trash::TrashEntry;
 pub use tree::{NodeKind, TreeChanges, TreeNode};
+pub use turn::Turn;
 pub use vault::{
     ChildNote, DrawingConversion, IndexDelta, LinkRewrite, NoteSummary, PartLink, SheetBacklink,
     SweepStep, UnreadSpreadsheet, Unreadable, Vault, sweep_pause,
