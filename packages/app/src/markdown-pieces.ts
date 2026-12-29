@@ -77,8 +77,8 @@ function isOpen(text: string, node: Node): boolean {
     const [, lead = "", last = ""] =
       /^((?:[ \t]*>)*[ \t]*)(.*)$/.exec(source.slice(line)) ?? []
     const closes = last.length >= fence.length && !last.replaceAll(fence[0], "")
-    const before = text.slice(0, start?.offset)
-    const first = before.slice(before.lastIndexOf("\n") + 1)
+    const above = text.slice(0, start?.offset)
+    const first = above.slice(above.lastIndexOf("\n") + 1)
     const isFurtherIn =
       lead.includes("\t") ||
       lead.length > first.length ||

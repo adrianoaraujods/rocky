@@ -116,7 +116,7 @@ fn a_link_to_a_folder_does_not_go_to_a_trash_on_another_disk() {
         return;
     };
     let dir = Path::new(&dir);
-    let storage = FolderStorage::new(&dir.join("vault"))
+    let storage = FolderStorage::new(dir.join("vault"))
         .unwrap()
         .with_system_trash();
     let mut vault = pollster::block_on(Vault::open(storage)).unwrap();
