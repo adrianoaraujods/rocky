@@ -77,7 +77,7 @@ pub use property_links::YamlQuote;
 pub use search::{SearchMatch, SearchResult};
 pub use settings::{LinkTargetStyle, MarkdownLinks, NameCollisions, Settings};
 pub use snippets::Snippet;
-pub use storage::{DirEntry, EntryKind, FileVersion, Stat, Storage, Watch};
+pub use storage::{Changed, Changes, DirEntry, EntryKind, FileVersion, Stat, Storage};
 pub use trash::TrashEntry;
 pub use tree::{NodeKind, TreeChanges, TreeNode};
 pub use vault::{

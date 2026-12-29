@@ -44,9 +44,9 @@ impl OpenVault {
     }
 }
 
-/// Spawns the watcher's sweep for this open (issue #60): every second, or
-/// less often when sweeps are slow ([`sweep_pause`]), it reconciles the index
-/// with the folder (`Vault::sweep_step`) and emits
+/// Spawns the watcher's sweep for this open (issue #60): every so often
+/// ([`Vault::pause_after`]) it reconciles the index with the folder
+/// (`Vault::sweep_step`) and emits
 /// `vault-changed` with what changed outside Rocky, as index deltas —
 /// paths, never file bytes. Every open bumps the generation, so a sweep
 /// for a vault that was replaced or closed stops itself, and tasks never
@@ -74,13 +74,14 @@ fn spawn_watcher(app: tauri::AppHandle, open: OpenVault) {
                 let started = Instant::now();
                 let step = vault.sweep_step().await;
                 busy += started.elapsed();
+                let found = matches!(step, Ok(SweepStep::Done(Some(_))));
+                pause = vault.pause_after(busy, found);
                 match step {
                     Ok(SweepStep::More) => {}
                     Ok(SweepStep::Done(delta)) => break Ok(delta),
                     Err(error) => break Err(error),
                 }
             };
-            pause = sweep_pause(busy);
             // Busy or a storage hiccup: the next sweep reconciles.
             if let Ok(Some(delta)) = swept {
                 // A window that is gone takes this sweep with it.
@@ -330,7 +331,7 @@ pub async fn move_to(
 /// A device folder's storage. Desktop deletes go to the operating system's
 /// trash; Android has none, so they go to the vault's fallback trash.
 fn storage(path: &std::path::Path) -> Result<FolderStorage> {
-    let storage = FolderStorage::new(path)?;
+    let storage = FolderStorage::new(path)?.watched();
     #[cfg(desktop)]
     let storage = storage.with_system_trash();
     Ok(storage)

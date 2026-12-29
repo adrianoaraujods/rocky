@@ -183,7 +183,7 @@ async fn open_vault(Extract(state): Extract<State>, Json(args): Json<OpenVault>)
             "This server only has its own vault",
         ));
     }
-    let reopened = Vault::open(FolderStorage::new(&state.root)?).await?;
+    let reopened = Vault::open(FolderStorage::new(&state.root)?.watched()).await?;
     *state.vault.lock().await = reopened;
     Ok(Json(()))
 }

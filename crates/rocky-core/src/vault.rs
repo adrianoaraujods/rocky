@@ -42,8 +42,8 @@ pub use convert::{DrawingConversion, PartLink};
 use moves::{Importers, map_through_moves};
 use resolve::ends_with;
 pub use sheets::{SheetBacklink, UnreadSpreadsheet};
-use sweep::Sweep;
 pub(crate) use sweep::spread;
+use sweep::{Due, Sweep};
 pub(crate) use sweep::{LISTS, READS};
 pub use sweep::{SweepStep, sweep_pause};
 use tree_changes::Told;
@@ -121,6 +121,10 @@ pub struct Vault<S> {
     unsaved_text: usize,
     /// The sweep under way, between two of its steps.
     sweep: Option<Sweep>,
+    /// Where the next sweep has to look, whatever storage says.
+    due: Due,
+    /// Whether storage tells what other programs change.
+    watched: bool,
     /// Whether the notes were read since the vault was listed.
     indexed: bool,
     /// The hashes of what was read of files before then, to notice when the
@@ -218,6 +222,8 @@ impl<S: Storage> Vault<S> {
             saved_text: 0,
             unsaved_text: 0,
             sweep: None,
+            due: Due::Anywhere,
+            watched: false,
             indexed: false,
             read_early: Mutex::default(),
             unreadable: BTreeMap::new(),

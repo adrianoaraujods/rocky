@@ -411,6 +411,8 @@ impl<S: Storage> Vault<S> {
             saved_text: 0,
             unsaved_text: 0,
             sweep: None,
+            due: Due::Anywhere,
+            watched: false,
             indexed: self.indexed,
             read_early: Mutex::default(),
             unreadable: BTreeMap::new(),

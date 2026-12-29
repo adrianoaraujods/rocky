@@ -2,21 +2,24 @@
 
 use super::*;
 use crate::contain::contained_async;
+use crate::storage::{Changed, Changes};
 
 impl<S: Storage> Vault<S> {
     /// Reconciles the index with storage (the snapshot-and-diff reconciler of
     /// ADR-0004) and reports what changed since the index was last in step as
     /// an [`IndexDelta`]: paths, never file bytes. `None` when nothing changed.
     ///
-    /// It lists every folder but reads only the files whose
-    /// [`FileVersion`] is new, so a sweep of a large vault that nobody touched
-    /// costs little. When it fails the index stays as it was, and the next
+    /// It lists every folder, whatever [`Storage::changes`] says, but reads only
+    /// the files whose [`FileVersion`] is new, so a sweep of a large vault that
+    /// nobody touched costs little. When it fails the index stays as it was, and the next
     /// sweep reports what this one would have.
     ///
     /// It holds the vault until it is done; the watcher uses
     /// [`Vault::sweep_step`], which does not.
     pub async fn rescan(&mut self) -> Result<Option<IndexDelta>> {
-        self.sweep = None;
+        self.index.track_edits();
+        self.due = Due::Anywhere;
+        self.sweep = Some(Sweep::default());
         loop {
             if let SweepStep::Done(delta) = self.step(FOLDERS, BATCH).await? {
                 return Ok(delta);
@@ -25,7 +28,8 @@ impl<S: Storage> Vault<S> {
     }
 
     /// Does the next small part of the watcher's sweep: [`Vault::rescan`], in
-    /// steps. A whole sweep of a large vault can take seconds, so the watcher
+    /// steps, and only of the folders that something changed in where storage
+    /// knows them ([`Storage::changes`]). A whole sweep of a large vault can take seconds, so the watcher
     /// lets waiting calls go first between two steps. What Rocky itself changes
     /// meanwhile is left as it is, for the next sweep to look at.
     pub async fn sweep_step(&mut self) -> Result<SweepStep> {
@@ -52,8 +56,24 @@ impl<S: Storage> Vault<S> {
         let mut sweep = match self.sweep.take() {
             Some(sweep) => sweep,
             None => {
+                // A sweep that does not get to its end is made up for by one of
+                // everything: what storage told of is told once.
+                let due = std::mem::replace(&mut self.due, Due::Anywhere);
+                let changes = self.storage.changes();
+                self.watched = changes != Changes::Unwatched;
+                let sweep = match (due, changes) {
+                    (Due::In(mut due), Changes::In(changed)) => {
+                        due.extend(changed);
+                        self.sweep_of(due)
+                    }
+                    _ => Sweep::default(),
+                };
+                if sweep.folders.is_empty() {
+                    self.due = Due::In(Vec::new());
+                    return Ok(SweepStep::Done(None));
+                }
                 self.index.track_edits();
-                Sweep::default()
+                sweep
             }
         };
         if !sweep.folders.is_empty() {
@@ -66,7 +86,8 @@ impl<S: Storage> Vault<S> {
             } else {
                 join_all(folders.iter().map(|folder| self.storage.list(folder))).await
             };
-            for (folder, listing) in folders.iter().zip(listings) {
+            // The folder that others are in comes first: see `Only::is_gone`.
+            for (folder, listing) in folders.iter().zip(listings).rev() {
                 let listing = listing.and_then(|entries| self.indexable(folder, entries));
                 self.list_into(&mut sweep, folder, listing)?;
             }
@@ -81,6 +102,44 @@ impl<S: Storage> Vault<S> {
         Ok(SweepStep::More)
     }
 
+    /// A sweep of the folders in `changed` that the index knows. Any other is
+    /// found by listing the one it is in, or does not belong to the vault.
+    fn sweep_of(&self, changed: Vec<Changed>) -> Sweep {
+        let mut sweep = Sweep {
+            folders: Vec::new(),
+            only: Some(Only::default()),
+            ..Sweep::default()
+        };
+        let only = sweep.only.get_or_insert_default();
+        for Changed { path, anew } in changed {
+            if !path.is_root() && self.index.kind(&path) != Some(NodeKind::Folder) {
+                continue;
+            }
+            if anew {
+                only.anew.insert(path.clone());
+            }
+            if only.asked.insert(path.clone()) {
+                sweep.folders.push(path);
+            }
+        }
+        // They are taken from the end, each before what is in it.
+        sweep.folders.sort_by(|one, other| other.cmp(one));
+        sweep
+    }
+
+    /// How long the watcher waits after a sweep that took `sweep`, and that
+    /// `found` something or not. Where storage tells what changes, a sweep that
+    /// finds nothing costs next to nothing, so one comes soon after a change;
+    /// and those of a burst of changes, such as an install, are told together.
+    /// Elsewhere, see [`sweep_pause`].
+    pub fn pause_after(&self, sweep: Duration, found: bool) -> Duration {
+        if !self.watched {
+            return sweep_pause(sweep);
+        }
+        let least = if found { 1000 } else { 250 };
+        (sweep * 2).clamp(Duration::from_millis(least), Duration::from_secs(5))
+    }
+
     /// Adds what storage holds in `folder`, its `listing`. One that cannot be
     /// listed, unless it is the vault itself, does not stand in the way of the
     /// others: what was known of it is kept.
@@ -90,14 +149,25 @@ impl<S: Storage> Vault<S> {
         folder: &VaultPath,
         listing: Result<Vec<Found>>,
     ) -> Result<()> {
+        if let Some(only) = &sweep.only
+            && (only.is_gone(folder, &sweep.seen) || only.gone.contains(folder))
+        {
+            return Ok(());
+        }
         let listing = match listing {
             // Deleted since its parent was listed.
             Err(Error::NotFound(_)) if !folder.is_root() => {
                 sweep.seen.remove(folder);
+                if let Some(only) = &mut sweep.only {
+                    only.gone.insert(folder.clone());
+                }
                 return Ok(());
             }
             Err(error) if !folder.is_root() => {
-                sweep.seen.extend(self.index.inside(folder));
+                // Only those not seen in a folder that was listed are removed.
+                if sweep.only.is_none() {
+                    sweep.seen.extend(self.index.inside(folder));
+                }
                 sweep
                     .unreadable
                     .insert(folder.clone(), reason(folder, error));
@@ -105,9 +175,24 @@ impl<S: Storage> Vault<S> {
             }
             listing => listing?,
         };
+        if let Some(only) = &mut sweep.only {
+            only.listed.insert(folder.clone());
+        }
         for found in listing {
             sweep.seen.insert(found.path.clone());
-            if found.kind == NodeKind::Folder {
+            let known = self.index.kind(&found.path);
+            let wanted = match &mut sweep.only {
+                None => true,
+                Some(only) => {
+                    if known == Some(NodeKind::Folder) && found.kind != NodeKind::Folder {
+                        only.gone.insert(found.path.clone());
+                    }
+                    found.kind == NodeKind::Folder
+                        && (known != Some(NodeKind::Folder) || only.is_anew(&found.path))
+                        && only.asked.insert(found.path.clone())
+                }
+            };
+            if found.kind == NodeKind::Folder && wanted {
                 sweep.folders.push(found.path.clone());
             }
             if !self.is_current(&found) {
@@ -283,7 +368,7 @@ impl<S: Storage> Vault<S> {
 
     /// Brings the index up to date with what the sweep found, and reports
     /// what that changed.
-    pub(super) fn finish(&mut self, sweep: Sweep) -> Option<IndexDelta> {
+    pub(super) fn finish(&mut self, mut sweep: Sweep) -> Option<IndexDelta> {
         // Whatever Rocky did to these since the sweep began is newer than what
         // the sweep saw of them, and of what is inside them.
         let edited = self.index.take_edits();
@@ -298,18 +383,32 @@ impl<S: Storage> Vault<S> {
             .filter(|path| self.index.kind(path).is_some())
             .flat_map(|path| std::iter::successors(path.parent(), VaultPath::parent))
             .collect();
+        let mut removed = match &sweep.only {
+            None => {
+                let entries = self.index.entries().keys();
+                entries
+                    .filter(|entry| !sweep.seen.contains(*entry))
+                    .cloned()
+                    .collect()
+            }
+            Some(only) => self.gone_from(only, &sweep.seen),
+        };
+        removed.retain(|entry| !newer(entry) && !holds_edits.contains(entry));
         let mut delta = IndexDelta {
-            removed: self
-                .index
-                .entries()
-                .keys()
-                .filter(|entry| {
-                    !sweep.seen.contains(*entry) && !newer(entry) && !holds_edits.contains(*entry)
-                })
-                .cloned()
-                .collect(),
+            removed,
             ..IndexDelta::default()
         };
+        // What was left as it is, for the next sweep.
+        let edits = edited.iter().map(|path| Changed {
+            path: path.clone(),
+            anew: true,
+        });
+        let above: BTreeSet<VaultPath> = edited
+            .iter()
+            .flat_map(|path| std::iter::successors(path.parent(), VaultPath::parent))
+            .collect();
+        let above = above.into_iter().map(|path| Changed { path, anew: false });
+        self.due = Due::In(edits.chain(above).collect());
         if delta.removed.len() + sweep.updates.len() > MANY {
             self.index.many_changes();
         }
@@ -324,8 +423,11 @@ impl<S: Storage> Vault<S> {
         );
         let mut updates = sweep.updates;
         // What was deleted since it was listed is no longer seen.
-        updates
-            .retain(|update| sweep.seen.contains(&update.file.path) && !newer(&update.file.path));
+        updates.retain(|Update { file, .. }| {
+            sweep.seen.contains(&file.path)
+                && !newer(&file.path)
+                && (sweep.only.as_ref()).is_none_or(|only| !only.is_gone(&file.path, &sweep.seen))
+        });
         for update in &updates {
             self.index.drop_text(&update.file.path);
         }
@@ -377,6 +479,20 @@ impl<S: Storage> Vault<S> {
                 }
             }
         }
+        if let Some(only) = &sweep.only {
+            // Those that this sweep did not look at again.
+            let before = std::mem::take(&mut self.unreadable);
+            let still = before
+                .into_iter()
+                .filter(|(path, _)| match self.index.kind(path) {
+                    None => false,
+                    Some(NodeKind::Folder) => !only.asked.contains(path),
+                    Some(_) => path
+                        .parent()
+                        .is_none_or(|folder| !only.listed.contains(&folder)),
+                });
+            sweep.unreadable.extend(still);
+        }
         self.unreadable = sweep.unreadable;
         delta.added.sort();
         delta.changed.sort();
@@ -387,6 +503,25 @@ impl<S: Storage> Vault<S> {
                 .values()
                 .any(|note| !note.parents.is_empty());
         (clones || !delta.is_empty()).then_some(delta)
+    }
+
+    /// What the index has that is not in storage any more, in order, after a
+    /// sweep of some folders that saw `seen` in them.
+    fn gone_from(&self, only: &Only, seen: &BTreeSet<VaultPath>) -> Vec<VaultPath> {
+        let children = only.listed.iter().flat_map(|folder| {
+            let children = self.index.children(folder).into_iter();
+            children.map(|(path, _)| path)
+        });
+        let mut gone: BTreeSet<VaultPath> = BTreeSet::new();
+        for path in children
+            .filter(|path| !seen.contains(*path))
+            .chain(&only.gone)
+        {
+            let inside = self.index.inside(path).into_iter();
+            // One that is a file now is still there.
+            gone.extend(inside.filter(|inside| inside != path || !seen.contains(path)));
+        }
+        gone.into_iter().collect()
     }
 
     /// Reads those of `files` whose bytes the index needs.
@@ -489,8 +624,11 @@ pub(super) struct Update {
 pub(super) struct Sweep {
     /// Folders still to list.
     pub(super) folders: Vec<VaultPath>,
-    /// Everything storage holds that belongs in the index.
+    /// Everything storage holds that belongs in the index, in the folders that
+    /// were listed.
     pub(super) seen: BTreeSet<VaultPath>,
+    /// What tells the folders to list, when that is not all of them.
+    only: Option<Only>,
     /// What the index is behind on, still to be read.
     pub(super) behind: Vec<Found>,
     pub(super) updates: Vec<Update>,
@@ -499,6 +637,43 @@ pub(super) struct Sweep {
     pub(super) replaced_size: usize,
     /// What could not be read, and why.
     pub(super) unreadable: BTreeMap<VaultPath, String>,
+}
+
+/// Where a sweep has to look, whatever storage says.
+pub(super) enum Due {
+    /// Everywhere: what changed in the vault is not known.
+    Anywhere,
+    In(Vec<Changed>),
+}
+
+/// A sweep of the folders that something changed in, and of those new in them.
+#[derive(Default)]
+struct Only {
+    /// The folders listed or to be listed.
+    asked: BTreeSet<VaultPath>,
+    /// Those of which everything inside is to be listed too.
+    anew: BTreeSet<VaultPath>,
+    /// Those that were listed.
+    listed: BTreeSet<VaultPath>,
+    /// The folders that turned out not to be there, or to be files.
+    gone: BTreeSet<VaultPath>,
+}
+
+impl Only {
+    /// Whether `path`, or a folder it is in, was not in the listing of the
+    /// folder it should be in, going by what was `seen`.
+    fn is_gone(&self, path: &VaultPath, seen: &BTreeSet<VaultPath>) -> bool {
+        std::iter::successors(Some(path.clone()), VaultPath::parent).any(|path| {
+            !seen.contains(&path)
+                && (path.parent()).is_some_and(|folder| self.listed.contains(&folder))
+        })
+    }
+
+    fn is_anew(&self, path: &VaultPath) -> bool {
+        !self.anew.is_empty()
+            && std::iter::successors(Some(path.clone()), VaultPath::parent)
+                .any(|path| self.anew.contains(&path))
+    }
 }
 
 /// Why `path` could not be read, without its name.
@@ -518,6 +693,7 @@ impl Default for Sweep {
         Self {
             folders: vec![VaultPath::ROOT],
             seen: BTreeSet::new(),
+            only: None,
             behind: Vec::new(),
             updates: Vec::new(),
             text_size: 0,

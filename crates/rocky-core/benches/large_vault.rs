@@ -26,7 +26,7 @@ mod native {
     use std::time::{Duration, Instant};
 
     use pollster::block_on;
-    use rocky_core::{FileVersion, FolderStorage, Vault, VaultPath};
+    use rocky_core::{FileVersion, FolderStorage, SweepStep, Vault, VaultPath};
 
     /// Two sheets with links, a chart, a picture and comments.
     const WORKBOOK: &[u8] = include_bytes!("../tests/support/workbook.xlsx");
@@ -104,6 +104,14 @@ mod native {
         });
         let mut vault = time("open", 3, open);
         time("rescan", 3, || block_on(vault.rescan()).unwrap());
+        let storage = FolderStorage::new(folder).unwrap().watched();
+        let mut watched = block_on(Vault::open(storage)).unwrap();
+        time("first sweep, to watch", 1, || {
+            while block_on(watched.sweep_step()).unwrap() == SweepStep::More {}
+        });
+        time("sweep, watched", 3, || {
+            block_on(watched.sweep_step()).unwrap()
+        });
         let tree = time("tree", 3, || vault.tree());
         let json = time("tree as JSON", 3, || serde_json::to_string(&tree).unwrap());
         println!("    which is {} MB", json.len() / 1_000_000);

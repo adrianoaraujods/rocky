@@ -224,6 +224,8 @@ try {
 
   const minutes = Number(values.idle)
   if (minutes > 0) {
+    // A caret that blinks costs the same in any vault, and hides the rest.
+    await page.evaluate("document.activeElement.blur()")
     // The last writes have to settle first.
     await sleep(15_000)
     let before = [app.cpu(SHELL), app.cpu(WEB)]
