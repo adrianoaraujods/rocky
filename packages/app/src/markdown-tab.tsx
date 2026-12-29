@@ -59,12 +59,17 @@ import type { OpenEditor } from "./use-autosave.ts"
 import { UnwrittenProperties, withProperties } from "./unwritten-properties.ts"
 import type { PickerRequest } from "./use-link-picker.ts"
 import { readVaultText } from "./vault-text.ts"
+import { heldChanges } from "./use-pressed.ts"
 import type { VaultWrites } from "./vault-writes.ts"
 import { ViewModeSwitch } from "./view-mode-switch.tsx"
 
 /** Markdown notes have the modes their one editor can show. */
 const MODES = ["live", "source"] as const
 type MarkdownMode = (typeof MODES)[number]
+
+/** What `answer` comes to, to compare with another. */
+const asText = (answer: Promise<unknown>): Promise<string> =>
+  answer.then(JSON.stringify, String)
 
 /** The Markdown language binds Enter too; Rocky's goes first. */
 const listKeys = [
@@ -182,16 +187,21 @@ export function MarkdownTab({
   }, [linkPicker, doubleBracket])
   // The files the note shows, and what reads them for it.
   const [filesShown] = useState(() => new Set<string>())
+  // Where the links and embeds that show were found to lead, as text.
+  const [found] = useState(() => new Map<string, Promise<string>>())
   const shownFiles = useMemo(
     () => ({
       readFile: (path: string) => {
         filesShown.add(path)
         return client.readFile(path)
       },
-      resolveLink: (from: string, target: string) =>
-        client.resolveLink(from, target),
+      resolveLink: (from: string, target: string) => {
+        const answer = client.resolveLink(from, target)
+        found.set(JSON.stringify([from, target]), asText(answer))
+        return answer
+      },
     }),
-    [client, filesShown],
+    [client, filesShown, found],
   )
   // What the note's text and the cells of its tables are written with.
   const writing = useCallback(
@@ -277,33 +287,65 @@ export function MarkdownTab({
   }
 
   useEffect(() => {
-    /** Shows the files again, when `isShown` for one that changed. */
-    const follow =
-      (isShown: (path: string) => boolean) =>
-      ({ added, changed, removed }: VaultDelta) => {
-        const others = changed.filter((path) => path !== file.path)
-        // A path may now lead to another file, or to one at last.
-        const moved = added.length > 0 || removed.length > 0
-        if (moved || others.some((path) => filesShown.has(path)))
-          setDrawingRevision((current) => current + 1)
-        if (!moved && !others.some(isShown)) return
+    const changes = heldChanges()
+    /** How often the preview was drawn again. */
+    let drawn = 0
+    let stopped = false
+    /** Shows the files again; not under a press, whose link would be replaced. */
+    const redraw = () =>
+      changes.run(() => {
         const editor = view.current
         if (!editor || sourceRef.current) return
+        drawn++
+        found.clear()
         editor.dispatch({
           effects: preview.current.reconfigure(buildPreview()),
         })
         reparse(editor)
-      }
+      })
+    /** Whether a link or an embed leads elsewhere than when it was drawn. */
+    const leadsElsewhere = async () => {
+      const links = [...found].map(async ([link, before]) => {
+        const [from, target] = JSON.parse(link) as [string, string]
+        const now = asText(client.resolveLink(from, target))
+        return (await now) !== (await before)
+      })
+      return (await Promise.all(links)).includes(true)
+    }
+    // Most changes, such as those of a build, are to files that this note has
+    // nothing to do with.
+    const follow = ({ added, changed, removed }: VaultDelta) => {
+      const isShown = changed.some(
+        (path) => path !== file.path && filesShown.has(path),
+      )
+      if (isShown || added.length > 0 || removed.length > 0)
+        setDrawingRevision((current) => current + 1)
+      if (isShown) return redraw()
+      if (sourceRef.current) return
+      const before = drawn
+      void leadsElsewhere().then((elsewhere) => {
+        if (elsewhere && !stopped && drawn === before) redraw()
+      })
+    }
     const stops = [
-      client.watchVault?.(follow(() => true)),
-      // Rocky saves as the user types elsewhere, mostly in files that this note
-      // does not show.
-      writes?.subscribe(follow((path) => filesShown.has(path))),
+      client.watchVault?.(follow),
+      writes?.subscribe((delta) => {
+        // Rocky saves as the user types elsewhere.
+        const { added, changed, removed } = delta
+        if (
+          added.length > 0 ||
+          removed.length > 0 ||
+          changed.some((path) => filesShown.has(path))
+        )
+          follow(delta)
+      }),
     ]
     return () => {
+      stopped = true
+      changes.stop()
       for (const stop of stops) stop?.()
     }
-  }, [client, writes, file.path, filesShown, buildPreview])
+  }, [client, writes, file.path, filesShown, found, buildPreview])
 
   // The drawings and spreadsheets in the note follow the plugins that show them.
   const drawn = `${drawings !== undefined} ${tables !== undefined}`
