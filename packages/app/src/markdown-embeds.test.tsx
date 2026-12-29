@@ -25,11 +25,11 @@ async function openNote() {
     ["Embedded.md", "Embedded text"],
     ["Other.md", "Other text"],
   ])
-  let load = () => {}
+  let load: (() => void) | undefined
   const loading = new Promise<void>((done) => (load = done))
   const reads: string[] = []
   let changed: ((delta: VaultDelta) => void) | undefined
-  const onFollowLink = vi.fn()
+  const onFollowLink = vi.fn<() => void>()
   render(
     <MarkdownTab
       client={{
@@ -66,7 +66,7 @@ async function openNote() {
     reads,
     link,
     onFollowLink,
-    load: () => act(async () => load()),
+    load: () => act(async () => load?.()),
     change: (delta: Partial<VaultDelta>) =>
       act(async () =>
         changed?.({ added: [], removed: [], changed: [], ...delta }),

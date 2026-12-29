@@ -243,9 +243,6 @@ class VaultWidget extends WidgetType {
       img.addEventListener("load", () => view.requestMeasure(), { once: true })
       return img
     }
-    /** Waits for `img` to have its size; one that cannot be shown says so. */
-    const loaded = (img: HTMLImageElement) =>
-      img.decode?.().catch(() => undefined)
     container.className = "rocky-markdown-embed"
     // Pictures of drawings take their room before they have loaded, so that
     // the note does not jump.
@@ -355,7 +352,8 @@ class VaultWidget extends WidgetType {
           if (!alive) return
           if (!bytes) throw new Error("The image is missing")
           const img = image(new Uint8Array(bytes), type)
-          await loaded(img)
+          // To have its size; one that cannot be shown says so itself.
+          await img.decode?.().catch(() => undefined)
           await show(() => {
             chip.replaceChildren(img)
             container.dataset.block = ""

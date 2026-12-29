@@ -72,7 +72,7 @@ describe("heldChanges", () => {
     const failing = changes.run(() => {
       throw new Error("broken")
     })
-    const next = vi.fn()
+    const next = vi.fn<() => void>()
     const ran = changes.run(next)
     expect(next).not.toHaveBeenCalled()
 

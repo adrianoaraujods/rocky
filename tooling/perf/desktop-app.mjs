@@ -78,6 +78,10 @@ function prepare(vault, open) {
   if (open) writeFileSync(layout, JSON.stringify(sessionOf(open)))
 }
 
+const tool = (toolId) => ({
+  collapsed: false,
+  panels: [{ tabs: [{ type: "tool", toolId, permanent: true }] }],
+})
 /** The layout of a session that left the notes at `paths` open. */
 function sessionOf(paths) {
   const tabs = paths.map((path) => ({
@@ -86,10 +90,6 @@ function sessionOf(paths) {
     documentType: "markdown",
     path,
   }))
-  const tool = (toolId) => ({
-    collapsed: false,
-    panels: [{ tabs: [{ type: "tool", toolId, permanent: true }] }],
-  })
   return {
     version: 1,
     main: { panels: [{ tabs }] },
