@@ -15,21 +15,20 @@
 // took to show and to answer again. `--edit` adds a file to the vault from
 // outside, 10 s before the end, and removes it again. `--profile` writes where the page's time
 // went. The app is stopped when it uses more than `--memory` GB.
-import { spawn, spawnSync } from "node:child_process"
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs"
-import { createServer } from "node:net"
-import { tmpdir } from "node:os"
+import { existsSync, rmSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path"
-import { fileURLToPath } from "node:url"
 import { parseArgs } from "node:util"
+
+import {
+  APP,
+  FOLDER,
+  median,
+  PRESS,
+  sleep,
+  startApp,
+  TYPE,
+  undo,
+} from "./desktop-app.mjs"
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -42,9 +41,7 @@ const { values, positionals } = parseArgs({
     memory: { type: "string", default: "9" },
     app: {
       type: "string",
-      default: fileURLToPath(
-        new URL("../../target/release/rocky", import.meta.url),
-      ),
+      default: APP,
     },
   },
 })
@@ -53,26 +50,6 @@ if (!vault || !existsSync(vault)) {
   console.error("usage: measure-desktop.mjs <vault> [options]")
   process.exit(2)
 }
-// Without settings the app offers a profile, and asks before anything else.
-const settings = join(vault, ".rocky/settings.json")
-/** What takes back everything this leaves behind, in the vault and running. */
-const undo = new Set()
-process.on("exit", () => {
-  for (const each of undo) each()
-})
-for (const signal of ["SIGINT", "SIGTERM"])
-  process.on(signal, () => process.exit(1))
-if (!existsSync(settings)) {
-  const folder = join(vault, ".rocky")
-  const added = existsSync(folder) ? settings : folder
-  undo.add(() => rmSync(added, { recursive: true, force: true }))
-  mkdirSync(folder, { recursive: true })
-  writeFileSync(
-    settings,
-    JSON.stringify({ enabledPlugins: ["image", "code", "pdf", "markdown"] }),
-  )
-}
-
 /** What the page shows: rows of the tree, elements in all, and any error. */
 const PROBE = `({
   rows: document.querySelectorAll("[role=treeitem]").length,
@@ -80,17 +57,8 @@ const PROBE = `({
   alert: document.querySelector("[role=alert]")?.textContent.slice(0, 200),
 })`
 
-/** The steps of `--use`: what is done, and what shows that it is there. */
-const TYPE = (label, text) => `{
-  const input = document.querySelector('input[aria-label="${label}"]')
-  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, ${JSON.stringify(text)})
-  input.dispatchEvent(new Event("input", { bubbles: true }))
-}`
-const PRESS = (key, ctrlKey = false) =>
-  `(document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { key: "${key}", code: "Key${key.toUpperCase()}", ctrlKey: ${ctrlKey}, bubbles: true, cancelable: true }))`
-const FOLDER = (name) =>
-  `[...document.querySelectorAll("[role=treeitem]")].find((row) => row.textContent.trim() === "${name}")`
 const QUICK = `document.querySelector('[aria-label="Quick open results"]')`
+/** The steps of `--use`: what is done, and what shows that it is there. */
 const STEPS = [
   {
     name: "a folder opens",
@@ -124,18 +92,6 @@ const STEPS = [
   },
 ]
 
-// The app saves its tabs in the vault, and the next run would open them.
-const layout = join(vault, ".rocky/layout.json")
-const layoutBefore = existsSync(layout) ? readFileSync(layout) : undefined
-function resetLayout() {
-  if (layoutBefore) writeFileSync(layout, layoutBefore)
-  else rmSync(layout, { force: true })
-}
-undo.add(resetLayout)
-
-const sleep = (ms) => new Promise((done) => setTimeout(done, ms))
-const median = (list) =>
-  list.toSorted((a, b) => a - b)[Math.floor(list.length / 2)]
 const results = []
 for (let run = 0; run < Number(values.runs); run++) {
   const result = await measure()
@@ -152,74 +108,11 @@ if (results.length > 1) {
 process.exit(0)
 
 async function measure() {
-  resetLayout()
-  const data = mkdtempSync(join(tmpdir(), "rocky-perf-data-"))
-  const own = join(data, "io.github.adrianoaraujods.rocky")
-  mkdirSync(own)
-  writeFileSync(join(own, "last-vault.json"), JSON.stringify(vault))
-  const port = await freePort()
-  const { WAYLAND_DISPLAY: _, ...env } = process.env
-  const started = performance.now()
-  const child = spawn(
-    "dbus-run-session",
-    ["xvfb-run", "-a", "-s", "-screen 0 1280x1024x24", resolve(values.app)],
-    {
-      env: {
-        ...env,
-        GDK_BACKEND: "x11",
-        XDG_DATA_HOME: data,
-        XDG_CACHE_HOME: join(data, "cache"),
-        WEBKIT_INSPECTOR_HTTP_SERVER: `127.0.0.1:${port}`,
-      },
-      detached: true,
-      stdio: ["ignore", "pipe", "pipe"],
-    },
-  )
-  let output = ""
-  for (const stream of [child.stdout, child.stderr])
-    stream.on("data", (chunk) => (output = (output + chunk).slice(-20_000)))
-  const since = () => Math.round(performance.now() - started)
+  const app = await startApp(resolve(values.app), vault, {
+    memory: Number(values.memory),
+  })
+  const { since, early, most } = app
   const end = Number(values.seconds) * 1000
-
-  const most = { shell: 0, page: 0 }
-  /** What ended the app or its page early, if anything did. */
-  const early = {}
-  let pagePid
-  const watch = setInterval(() => {
-    let all = 0
-    const found = processes(child.pid)
-    for (const { name, pid } of found) {
-      const memory = memoryOf(pid)
-      all += memory
-      if (name === "rocky") most.shell = Math.max(most.shell, memory)
-      if (name === "WebKitWebProces") {
-        most.page = Math.max(most.page, memory)
-        pagePid ??= pid
-      }
-    }
-    if (pagePid && !found.some(({ pid }) => pid === pagePid))
-      early.died ??= `the page's process, after ${since()} ms`
-    if (all > Number(values.memory) * 1000) {
-      early.died ??= `stopped at ${Math.round(all)} MB, after ${since()} ms`
-      stop()
-    }
-  }, 200)
-  const stop = () => {
-    for (const { pid } of processes(child.pid).toReversed())
-      try {
-        process.kill(pid, "SIGKILL")
-      } catch {}
-  }
-  const cleanUp = () => {
-    stop()
-    rmSync(data, { recursive: true, force: true })
-  }
-  undo.add(cleanUp)
-  child.on(
-    "exit",
-    (code, signal) => (early.died ??= `the app: ${signal ?? code}`),
-  )
-
   let shown
   let state
   let freeze = 0
@@ -228,7 +121,7 @@ async function measure() {
   let edited
   let steps
   try {
-    const page = await connect(port, () => early.died || since() > end)
+    const page = await app.connect(() => since() > end)
     if (page) {
       if (values.profile)
         await page.send("ScriptProfiler.startTracking", {
@@ -254,25 +147,19 @@ async function measure() {
             steps[name] = await step(page, act, done, () => early.died)
         }
         if (since() > end - 10_000 && later === undefined) {
-          later = cpu(child.pid)
+          later = app.cpu()
           if (values.edit) edited = edit()
         }
         await sleep(50)
       }
-      if (later !== undefined) later = cpu(child.pid) - later
+      if (later !== undefined) later = app.cpu() - later
       if (values.profile) await saveProfile(page, values.profile)
     }
   } finally {
-    clearInterval(watch)
     edited?.()
-    const outcome = early.died
-    stop()
-    await sleep(300)
-    undo.delete(cleanUp)
-    cleanUp()
-    early.died = outcome
+    await app.stop()
   }
-  if (early.died) console.error(output.split("\n").slice(-8).join("\n"))
+  if (early.died) console.error(app.output().split("\n").slice(-8).join("\n"))
   return {
     shown,
     freeze: Math.round(freeze),
@@ -314,105 +201,6 @@ function edit() {
   return remove
 }
 
-/** The page's processes and the app's, and everything they started. */
-function processes(root) {
-  const byParent = new Map()
-  for (const pid of readdirSync("/proc").filter((name) => /^\d+$/.test(name)))
-    try {
-      const stat = readFileSync(`/proc/${pid}/stat`, "utf8")
-      const close = stat.lastIndexOf(")")
-      const fields = stat.slice(close + 2).split(" ")
-      const list = byParent.get(Number(fields[1])) ?? []
-      list.push({
-        pid: Number(pid),
-        name: stat.slice(stat.indexOf("(") + 1, close),
-        ticks: Number(fields[11]) + Number(fields[12]),
-      })
-      byParent.set(Number(fields[1]), list)
-    } catch {}
-  const found = []
-  const add = (pid) => {
-    for (const child of byParent.get(pid) ?? []) {
-      found.push(child)
-      add(child.pid)
-    }
-  }
-  add(root)
-  return found
-}
-
-/** The memory only this process has, in MB. */
-function memoryOf(pid) {
-  try {
-    const status = readFileSync(`/proc/${pid}/status`, "utf8")
-    return Number(/RssAnon:\s+(\d+)/.exec(status)?.[1] ?? 0) / 1000
-  } catch {
-    return 0
-  }
-}
-
-/** The CPU time used so far, in ms. */
-function cpu(root) {
-  const own = processes(root).filter(({ name }) => /^rocky|^WebKit/.test(name))
-  return own.reduce((sum, { ticks }) => sum + ticks * 10, 0)
-}
-
-/** The page over WebKit's inspector, once the app is there. */
-async function connect(port, over) {
-  let path
-  while (!path) {
-    if (over()) return undefined
-    await sleep(50)
-    const list = spawnSync("curl", [
-      "-s",
-      "--noproxy",
-      "*",
-      `http://127.0.0.1:${port}/`,
-    ]).stdout.toString()
-    path = /\/socket\/\d+\/\d+\/WebPage/.exec(list)?.[0]
-  }
-  const socket = new WebSocket(`ws://127.0.0.1:${port}${path}`)
-  let next = 1
-  const waiting = new Map()
-  const events = []
-  let target
-  const targeted = new Promise((done) => {
-    socket.addEventListener("message", ({ data }) => {
-      const message = JSON.parse(data)
-      if (message.method === "Target.targetCreated") {
-        target ??= message.params.targetInfo.targetId
-        done()
-      }
-      if (message.method !== "Target.dispatchMessageFromTarget") return
-      const inner = JSON.parse(message.params.message)
-      if (inner.id) waiting.get(inner.id)?.(inner)
-      else events.push(inner)
-    })
-  })
-  await Promise.race([targeted, sleep(10_000)])
-  const send = (method, params = {}) => {
-    const id = next++
-    return new Promise((done) => {
-      waiting.set(id, done)
-      const message = JSON.stringify({ id, method, params })
-      socket.send(
-        JSON.stringify({
-          id: next++,
-          method: "Target.sendMessageToTarget",
-          params: { targetId: target, message },
-        }),
-      )
-    })
-  }
-  return {
-    send,
-    events,
-    evaluate: async (expression) =>
-      (await send("Runtime.evaluate", { expression, returnByValue: true }))
-        .result?.result?.value,
-  }
-}
-
 function tally(counts, key) {
   counts.set(key, (counts.get(key) ?? 0) + 1)
 }
@@ -451,14 +239,4 @@ async function saveProfile(page, file) {
     file,
     `${traces.length} samples, about one a ms\n\nown time\n${top(own)}\n\nwith what it calls\n${top(whole)}\n`,
   )
-}
-
-function freePort() {
-  return new Promise((done) => {
-    const server = createServer()
-    server.listen(0, "127.0.0.1", () => {
-      const { port } = server.address()
-      server.close(() => done(port))
-    })
-  })
 }
