@@ -265,6 +265,18 @@ async_test! {
         assert!(vault.unreadable().is_empty());
     }
 
+    async fn a_folder_with_a_note_that_may_not_be_read_can_be_renamed() {
+        let storage = Versioned::new(&[("Work/secret.typ", ""), ("Work/Ideas.typ", "")]);
+        // This storage reads what it moves, unlike a folder on the device.
+        storage.lock(&["Archive/secret.typ"]);
+        let mut vault = Vault::open(storage.clone()).await.unwrap();
+
+        assert_eq!(vault.rename(&path("Work"), "Archive").await, Ok(path("Archive")));
+
+        assert_eq!(vault.rescan().await.unwrap(), None);
+        assert_eq!(vault.unreadable()[0].path, path("Archive/secret.typ"));
+    }
+
     async fn backlinks_and_a_rename_preview_read_only_the_notes_to_rewrite() {
         let storage = Versioned::new(&[
             ("Ideas.typ", ""),

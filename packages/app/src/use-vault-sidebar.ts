@@ -180,6 +180,8 @@ export function useVaultSidebar({
   const [error, setError] = useState<string>()
   const [draft, setOpenDraft] = useState<Draft>()
   const openings = useRef(0)
+  /** Counts the vaults opened and closed. */
+  const vaults = useRef(0)
   /** The spreadsheets that `tellUnread` told of. */
   const toldUnread = useRef(new Set<string>())
   // The open rows; the rest of the tree is closed, as all of it starts.
@@ -310,6 +312,7 @@ export function useVaultSidebar({
     try {
       // One that cannot be saved keeps the whole vault open.
       if ((await onOpenNote(undefined)) === false) return
+      vaults.current++
       setVault(undefined)
       setVaultSettings(undefined)
       setDraft(undefined)
@@ -613,9 +616,12 @@ export function useVaultSidebar({
       setOfferProfile(fresh)
       setError(undefined)
       // Not waited for: the notes of a large vault may still be being read.
+      const opened = ++vaults.current
       client.unreadable().then(
         (unreadable) => {
-          if (!left() && unreadable.length > 0) setError(notRead(unreadable))
+          if (vaults.current !== opened || unreadable.length === 0) return
+          // What went wrong meanwhile matters more.
+          setError((error) => error ?? notRead(unreadable))
         },
         () => {
           // The vault is open all the same.

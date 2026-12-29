@@ -145,8 +145,13 @@ impl FolderStorage {
             } else {
                 entry.metadata()
             };
-            let Ok(metadata) = metadata else {
-                continue;
+            let metadata = match metadata {
+                Ok(metadata) => metadata,
+                // The names in the folder may be read, and nothing else of it.
+                Err(error) if !link && error.kind() == ErrorKind::PermissionDenied => {
+                    return Err(failed(path, &error));
+                }
+                Err(_) => continue,
             };
             // A pipe or a socket, which a program left there to be talked to.
             if !metadata.is_file() && !metadata.is_dir() {

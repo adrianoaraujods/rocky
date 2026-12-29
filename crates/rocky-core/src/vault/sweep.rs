@@ -216,7 +216,10 @@ impl<S: Storage> Vault<S> {
     ) -> Result<Vec<Found>> {
         let mut listing = Vec::new();
         for entry in entries {
-            let path = folder.join(&entry.name)?;
+            // A name that no vault path can have, such as one with a backslash.
+            let Ok(path) = folder.join(&entry.name) else {
+                continue;
+            };
             if self.ignore.ignores_entry(&path) {
                 continue;
             }
