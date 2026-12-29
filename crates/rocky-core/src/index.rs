@@ -61,7 +61,23 @@ pub(crate) enum DrawingKind {
 
 impl NoteIndex {
     /// Reads `text`, the note at `path`, parsing it once.
+    ///
+    /// A vault holds files from anywhere. One that a bug keeps from being
+    /// parsed is still found by its name and its text, and leaves the rest of
+    /// the vault alone, where panics unwind: everywhere but on wasm32.
     pub fn read(path: &VaultPath, text: &str, types: &DocumentTypes) -> Self {
+        contained(|| Self::parse(path, text, types)).unwrap_or_else(|| {
+            eprintln!(
+                "rocky: \"{path}\" could not be parsed; its links and properties are left out"
+            );
+            Self {
+                text: Some(text.into()),
+                ..Self::default()
+            }
+        })
+    }
+
+    fn parse(path: &VaultPath, text: &str, types: &DocumentTypes) -> Self {
         let format = types
             .document_type(path)
             .map_or(HeaderFormat::Typst, HeaderFormat::of);
@@ -145,6 +161,12 @@ impl NoteIndex {
     pub fn text_size(&self) -> usize {
         self.text.as_ref().map_or(0, |text| text.len())
     }
+}
+
+/// What `read` gives, or `None` when it panics, which the panic hook reports.
+fn contained<T>(read: impl FnOnce() -> T) -> Option<T> {
+    // What it was reading is dropped with it, so nothing is left half done.
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(read)).ok()
 }
 
 /// How much note text the index keeps for search. A vault of 7,500 notes has
@@ -494,5 +516,16 @@ impl Index {
             }
             names
         })
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::contained;
+
+    #[test]
+    fn a_panic_in_reading_one_file_is_contained() {
+        assert_eq!(contained(|| 1), Some(1));
+        assert_eq!(contained(|| -> u8 { panic!("a bug in a parser") }), None);
     }
 }
