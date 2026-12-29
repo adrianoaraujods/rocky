@@ -57,18 +57,24 @@ impl FolderStorage {
             .fold(self.root.clone(), |full, segment| full.join(segment))
     }
 
-    /// The real folders that hold what is listed at `path`: the vault's, and
-    /// that of every linked folder on the way there.
-    fn real_folders(&self, path: &VaultPath) -> Vec<PathBuf> {
+    /// The folders that hold what is listed at `path`, and where each really
+    /// is: the vault, and every linked folder on the way there.
+    fn holding(&self, path: &VaultPath) -> Vec<(VaultPath, PathBuf)> {
+        let mut at = VaultPath::ROOT;
         let mut full = self.root.clone();
-        let mut real = vec![fs::canonicalize(&full)];
+        let mut holding = Vec::new();
+        holding.extend(fs::canonicalize(&full).map(|real| (at.clone(), real)));
         for segment in path.segments() {
             full.push(segment);
+            let Ok(next) = at.join(segment) else {
+                break;
+            };
+            at = next;
             if fs::symlink_metadata(&full).is_ok_and(|found| found.is_symlink()) {
-                real.push(fs::canonicalize(&full));
+                holding.extend(fs::canonicalize(&full).map(|real| (at.clone(), real)));
             }
         }
-        real.into_iter().flatten().collect()
+        holding
     }
 
     fn read_now(&self, path: &VaultPath) -> Result<Option<Vec<u8>>> {
@@ -80,10 +86,10 @@ impl FolderStorage {
         }
     }
 
-    /// Follows symbolic links; broken ones are left out, and so is one to a
-    /// folder that is in the vault already, or that holds it. Such a link gives
-    /// everything in the folder another path: the `node_modules` that pnpm
-    /// makes would count ten times over, or more with each package.
+    /// Follows symbolic links; broken ones are left out. One to a folder that is
+    /// in the vault already, or that holds it, says so (`also_at`): with the
+    /// `node_modules` that pnpm makes, following them all lists each file ten
+    /// times over, or more with each package.
     fn list_now(&self, path: &VaultPath) -> Result<Vec<DirEntry>> {
         let entries = match fs::read_dir(self.resolve(path)) {
             Ok(entries) => entries,
@@ -104,17 +110,13 @@ impl FolderStorage {
             let Ok(metadata) = metadata else {
                 continue;
             };
+            let mut also_at = Vec::new();
             if link && metadata.is_dir() {
                 let Ok(target) = fs::canonicalize(entry.path()) else {
                     continue;
                 };
-                let listed_elsewhere = holding
-                    .get_or_insert_with(|| self.real_folders(path))
-                    .iter()
-                    .any(|folder| target.starts_with(folder) || folder.starts_with(&target));
-                if listed_elsewhere {
-                    continue;
-                }
+                let holding = holding.get_or_insert_with(|| self.holding(path));
+                also_at.extend(holding.iter().filter_map(|at| path_in(at, &target)));
             }
             // Names that are not UTF-8 cannot be vault paths.
             let Ok(name) = entry.file_name().into_string() else {
@@ -124,10 +126,23 @@ impl FolderStorage {
                 name,
                 kind: kind(&metadata),
                 version: version(&metadata, now),
+                also_at,
             });
         }
         Ok(listed)
     }
+}
+
+/// The path in the vault of the real folder `target`, going by the linked folder
+/// at `at`, which really is `real`; that folder's own when `target` has it in it.
+fn path_in((at, real): &(VaultPath, PathBuf), target: &Path) -> Option<VaultPath> {
+    if real.starts_with(target) {
+        return Some(at.clone());
+    }
+    let inside = target.strip_prefix(real).ok()?;
+    inside
+        .iter()
+        .try_fold(at.clone(), |at, segment| at.join(segment.to_str()?).ok())
 }
 
 fn failed(path: &VaultPath, error: &io::Error) -> Error {

@@ -105,6 +105,10 @@ pub struct DirEntry {
     /// Which version of the file this is, when the backend can tell without
     /// reading it. The index reads a file without one on every sweep.
     pub version: Option<FileVersion>,
+    /// Of a link to a folder: the paths in the vault at which its content can
+    /// be listed already, if any. The index leaves such a link out, unless
+    /// those paths are ignored.
+    pub also_at: Vec<VaultPath>,
 }
 
 /// What tells one version of a file from the next without reading it.

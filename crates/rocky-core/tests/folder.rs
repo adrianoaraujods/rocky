@@ -272,6 +272,38 @@ fn a_linked_folder_from_elsewhere_is_in_the_vault() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn a_link_to_an_ignored_folder_is_the_only_way_to_it() {
+    use std::os::unix::fs::symlink;
+
+    let dir = folder(&[
+        (".rocky/settings.json", r#"{ "ignore": ["archive"] }"#),
+        ("archive/2026/Plan.typ", "= Plan"),
+    ]);
+    symlink("archive/2026", dir.path().join("Current")).unwrap();
+    symlink("..", dir.path().join("archive/2026/back")).unwrap();
+
+    assert_eq!(files(&open(dir.path()).tree()), ["Current/Plan.typ"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_trashed_folder_takes_along_what_it_links_to() {
+    use std::os::unix::fs::symlink;
+
+    let dir = folder(&[("Shared/logo.svg", "<svg/>"), ("Project/Ideas.typ", "")]);
+    symlink("../Shared", dir.path().join("Project/assets")).unwrap();
+    let mut vault = open(dir.path());
+
+    pollster::block_on(vault.trash(&path("Project"))).unwrap();
+    let trashed = pollster::block_on(vault.trashed()).unwrap();
+    pollster::block_on(vault.restore(&trashed[0].path)).unwrap();
+
+    let logo = dir.path().join("Project/assets/logo.svg");
+    assert_eq!(fs::read_to_string(logo).unwrap(), "<svg/>");
+}
+
 /// A file of 40 GB takes no room on the disk, but none can hold it in memory.
 #[cfg(unix)]
 #[test]

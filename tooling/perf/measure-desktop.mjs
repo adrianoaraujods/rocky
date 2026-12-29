@@ -55,8 +55,18 @@ if (!vault || !existsSync(vault)) {
 }
 // Without settings the app offers a profile, and asks before anything else.
 const settings = join(vault, ".rocky/settings.json")
+/** What takes back everything this leaves behind, in the vault and running. */
+const undo = new Set()
+process.on("exit", () => {
+  for (const each of undo) each()
+})
+for (const signal of ["SIGINT", "SIGTERM"])
+  process.on(signal, () => process.exit(1))
 if (!existsSync(settings)) {
-  mkdirSync(join(vault, ".rocky"), { recursive: true })
+  const folder = join(vault, ".rocky")
+  const added = existsSync(folder) ? settings : folder
+  undo.add(() => rmSync(added, { recursive: true, force: true }))
+  mkdirSync(folder, { recursive: true })
   writeFileSync(
     settings,
     JSON.stringify({ enabledPlugins: ["image", "code", "pdf", "markdown"] }),
@@ -189,6 +199,11 @@ async function measure() {
         process.kill(pid, "SIGKILL")
       } catch {}
   }
+  const cleanUp = () => {
+    stop()
+    rmSync(data, { recursive: true, force: true })
+  }
+  undo.add(cleanUp)
   child.on("exit", (code, signal) => (died ??= `the app: ${signal ?? code}`))
 
   let shown
@@ -239,7 +254,8 @@ async function measure() {
     const outcome = died
     stop()
     await sleep(300)
-    rmSync(data, { recursive: true, force: true })
+    undo.delete(cleanUp)
+    cleanUp()
     died = outcome
   }
   if (died) console.error(output.split("\n").slice(-8).join("\n"))
@@ -279,7 +295,9 @@ async function step(page, act, done, over) {
 function edit() {
   const added = join(vault, "added by the test.js")
   writeFileSync(added, "const added = 1\n")
-  return () => rmSync(added, { force: true })
+  const remove = () => rmSync(added, { force: true })
+  undo.add(remove)
+  return remove
 }
 
 /** The page's processes and the app's, and everything they started. */

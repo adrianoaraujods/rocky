@@ -8,6 +8,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use crate::VaultPath;
+use crate::contain::contained;
 use crate::links::Link;
 
 mod csv;
@@ -75,8 +76,8 @@ impl SheetLinks {
             _ if bytes.len() as u64 > LARGEST_FILE => return Self::too_large(),
             // One just made, that its page has yet to write.
             _ if bytes.is_empty() => Ok(Vec::new()),
-            Some(Kind::Xlsx) => xlsx::links(bytes),
-            Some(Kind::Csv) => csv::links(bytes),
+            Some(Kind::Xlsx) => contained(|| xlsx::links(bytes)).unwrap_or(Err(package::DAMAGED)),
+            Some(Kind::Csv) => contained(|| csv::links(bytes)).unwrap_or(Err(package::DAMAGED)),
             None => Ok(Vec::new()),
         };
         match read {

@@ -1,6 +1,7 @@
 //! Finding what changed in the vault outside Rocky, a step at a time.
 
 use super::*;
+use crate::contain::contained_async;
 
 impl<S: Storage> Vault<S> {
     /// Reconciles the index with storage (the snapshot-and-diff reconciler of
@@ -36,7 +37,18 @@ impl<S: Storage> Vault<S> {
     /// Lists up to `folders` folders, or reads up to `files` files, or, once there is
     /// nothing left of either, brings the index up to date. A step that fails
     /// ends its sweep.
-    pub(super) async fn step(&mut self, folders: usize, files: usize) -> Result<SweepStep> {
+    async fn step(&mut self, folders: usize, files: usize) -> Result<SweepStep> {
+        // Whoever watches the vault goes on, with a new sweep.
+        contained_async(self.next_step(folders, files))
+            .await
+            .unwrap_or_else(|| {
+                Err(Error::Storage(
+                    "the vault could not be read, because of a bug in Rocky".into(),
+                ))
+            })
+    }
+
+    async fn next_step(&mut self, folders: usize, files: usize) -> Result<SweepStep> {
         let mut sweep = match self.sweep.take() {
             Some(sweep) => sweep,
             None => {
@@ -112,6 +124,10 @@ impl<S: Storage> Vault<S> {
         for entry in entries {
             let path = folder.join(&entry.name)?;
             if self.ignore.ignores_entry(&path) {
+                continue;
+            }
+            // Everything in it would have one more path.
+            if entry.also_at.iter().any(|at| !self.ignore.is_ignored(at)) {
                 continue;
             }
             let (kind, document_type) = match entry.kind {
@@ -388,6 +404,9 @@ impl<S: Storage> Vault<S> {
                 (small
                     && (!file.version.is_some_and(|version| version.settled)
                         || self.index.hash(&file.path).is_some()))
+                    // Rocky wrote or moved it, so there is no version to go by.
+                    || (self.index.hash(&file.path).is_some()
+                        && self.index.content(&file.path).version.is_none())
                     || self.early_reads().contains_key(&file.path)
                     || file
                         .document_type

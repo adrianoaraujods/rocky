@@ -5,6 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::OnceLock;
 
+use crate::contain::contained;
 use crate::dependencies::resolve_dependency;
 use crate::drawing::Drawing;
 use crate::headings::Heading;
@@ -161,12 +162,6 @@ impl NoteIndex {
     pub fn text_size(&self) -> usize {
         self.text.as_ref().map_or(0, |text| text.len())
     }
-}
-
-/// What `read` gives, or `None` when it panics, which the panic hook reports.
-fn contained<T>(read: impl FnOnce() -> T) -> Option<T> {
-    // What it was reading is dropped with it, so nothing is left half done.
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(read)).ok()
 }
 
 /// How much note text the index keeps for search. A vault of 7,500 notes has
@@ -516,16 +511,5 @@ impl Index {
             }
             names
         })
-    }
-}
-
-#[cfg(all(test, not(target_arch = "wasm32")))]
-mod tests {
-    use super::contained;
-
-    #[test]
-    fn a_panic_in_reading_one_file_is_contained() {
-        assert_eq!(contained(|| 1), Some(1));
-        assert_eq!(contained(|| -> u8 { panic!("a bug in a parser") }), None);
     }
 }
