@@ -184,21 +184,23 @@ impl OpenVault {
     /// Opens the vault in `path`, replacing the open one, and gives the folder
     /// as it is really called. `tell` hears what changes in it.
     pub async fn open(&self, path: &Path, tell: impl Tell) -> Result<PathBuf> {
-        let started = locked(&self.0.started).take();
-        if let Some(Started {
-            path: folder,
-            ticket,
-            opening,
-        }) = started
-            && folder == path
-            && ticket == self.0.asked.load(Ordering::SeqCst)
+        let asked = || self.0.asked.load(Ordering::SeqCst);
+        let started = locked(&self.0.started)
+            .take()
+            .filter(|started| started.path == path && started.ticket == asked());
+        // Never one from after a wait: another vault may be asked for by then,
+        // and would be replaced by this one.
+        let ticket = started
+            .as_ref()
+            .map_or_else(|| self.ask(), |started| started.ticket);
+        if let Some(started) = started
             // One that failed is tried again, and says why itself.
-            && let Ok(Ok(opened)) = opening.await
-            && ticket == self.0.asked.load(Ordering::SeqCst)
+            && let Ok(Ok(opened)) = started.opening.await
+            && ticket == asked()
         {
             return Ok(opened);
         }
-        self.open_as(self.ask(), path, tell).await
+        self.open_as(ticket, path, tell).await
     }
 
     /// Has the tree ready for when it is asked for.
@@ -488,6 +490,29 @@ mod tests {
             assert_eq!(open.root(), Some(fs::canonicalize(other.path()).unwrap()));
             settle().await;
             assert_eq!(open.root(), Some(fs::canonicalize(other.path()).unwrap()));
+        });
+    }
+
+    #[test]
+    fn a_vault_slow_to_open_at_the_start_does_not_replace_the_one_opened_since() {
+        block_on(async {
+            let (slow, next) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+            let open = OpenVault::default();
+            let answers = open.0.order.clone().read_owned().await;
+            open.start(slow.path().to_owned(), |_: &IndexDelta| true);
+            let asked = |path: &Path| {
+                let (open, path) = (open.clone(), path.to_owned());
+                spawn(async move { open.open(&path, |_: &IndexDelta| true).await })
+            };
+            let first = asked(slow.path());
+            settle().await;
+            let second = asked(next.path());
+            settle().await;
+            drop(answers);
+
+            assert!(first.await.unwrap().is_err());
+            assert!(second.await.unwrap().is_ok());
+            assert_eq!(open.root(), Some(fs::canonicalize(next.path()).unwrap()));
         });
     }
 
