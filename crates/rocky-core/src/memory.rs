@@ -104,6 +104,7 @@ impl Storage for MemoryStorage {
                 name: folder.name().to_owned(),
                 kind: EntryKind::Folder,
                 version: None,
+                also_at: Vec::new(),
             });
         let files = inner
             .files
@@ -113,6 +114,7 @@ impl Storage for MemoryStorage {
                 name: file.name().to_owned(),
                 kind: EntryKind::File,
                 version: None,
+                also_at: Vec::new(),
             });
         Ok(folders.chain(files).collect())
     }

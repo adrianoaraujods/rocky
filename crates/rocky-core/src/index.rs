@@ -5,6 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::OnceLock;
 
+use crate::contain::contained;
 use crate::dependencies::resolve_dependency;
 use crate::drawing::Drawing;
 use crate::headings::Heading;
@@ -61,7 +62,23 @@ pub(crate) enum DrawingKind {
 
 impl NoteIndex {
     /// Reads `text`, the note at `path`, parsing it once.
+    ///
+    /// A vault holds files from anywhere. One that a bug keeps from being
+    /// parsed is still found by its name and its text, and leaves the rest of
+    /// the vault alone, where panics unwind: everywhere but on wasm32.
     pub fn read(path: &VaultPath, text: &str, types: &DocumentTypes) -> Self {
+        contained(|| Self::parse(path, text, types)).unwrap_or_else(|| {
+            eprintln!(
+                "rocky: \"{path}\" could not be parsed; its links and properties are left out"
+            );
+            Self {
+                text: Some(text.into()),
+                ..Self::default()
+            }
+        })
+    }
+
+    fn parse(path: &VaultPath, text: &str, types: &DocumentTypes) -> Self {
         let format = types
             .document_type(path)
             .map_or(HeaderFormat::Typst, HeaderFormat::of);

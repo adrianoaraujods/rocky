@@ -41,8 +41,9 @@ pub use convert::{DrawingConversion, PartLink};
 use moves::{Importers, map_through_moves};
 use resolve::ends_with;
 pub use sheets::{SheetBacklink, UnreadSpreadsheet};
-pub(crate) use sweep::READS;
-use sweep::{Sweep, spread};
+use sweep::Sweep;
+pub(crate) use sweep::spread;
+pub(crate) use sweep::{LISTS, READS};
 pub use sweep::{SweepStep, sweep_pause};
 
 /// A note created under a parent by [`Vault::create_child_note`].

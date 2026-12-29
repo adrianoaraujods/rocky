@@ -202,6 +202,7 @@ impl JsStorage {
                     changed: 0,
                     settled: version.settled,
                 }),
+                also_at: Vec::new(),
             })
             .collect())
     }

@@ -7,7 +7,7 @@ The glossary as it stood in the Markdown era is in [docs/archive/CONTEXT-markdow
 ## Language
 
 **Vault**:
-A root directory opened in Rocky. The folder tree on disk IS the hierarchy. A vault can be a broad folder (projects, documents, media, code), so notes can link to almost anything on the filesystem.
+A root directory opened in Rocky. The folder tree on disk IS the hierarchy. A vault can be a broad folder (projects, documents, media, code), so notes can link to almost anything on the filesystem. A symbolic link to a folder is followed only when it leads out of the vault: one to a folder that is in the vault already is left out, as everything in it would be listed twice.
 _Avoid_: Workspace, project, database
 
 **Note**:

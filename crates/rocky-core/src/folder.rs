@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::storage::fallback_trash;
+use crate::vault::spread;
 use crate::{DirEntry, EntryKind, Error, FileVersion, Result, Stat, Storage, VaultPath};
 
 /// A vault in a folder on the device, through `std::fs` (ADR-0016,
@@ -55,6 +56,93 @@ impl FolderStorage {
         path.segments()
             .fold(self.root.clone(), |full, segment| full.join(segment))
     }
+
+    /// The folders that hold what is listed at `path`, and where each really
+    /// is: the vault, and every linked folder on the way there.
+    fn holding(&self, path: &VaultPath) -> Vec<(VaultPath, PathBuf)> {
+        let mut at = VaultPath::ROOT;
+        let mut full = self.root.clone();
+        let mut holding = Vec::new();
+        holding.extend(fs::canonicalize(&full).map(|real| (at.clone(), real)));
+        for segment in path.segments() {
+            full.push(segment);
+            let Ok(next) = at.join(segment) else {
+                break;
+            };
+            at = next;
+            if fs::symlink_metadata(&full).is_ok_and(|found| found.is_symlink()) {
+                holding.extend(fs::canonicalize(&full).map(|real| (at.clone(), real)));
+            }
+        }
+        holding
+    }
+
+    fn read_now(&self, path: &VaultPath) -> Result<Option<Vec<u8>>> {
+        let full = self.resolve(path);
+        match fs::read(&full) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(error) if is_missing(&error) || full.is_dir() => Ok(None),
+            Err(error) => Err(failed(path, &error)),
+        }
+    }
+
+    /// Follows symbolic links; broken ones are left out. One to a folder that is
+    /// in the vault already, or that holds it, says so (`also_at`): with the
+    /// `node_modules` that pnpm makes, following them all lists each file ten
+    /// times over, or more with each package.
+    fn list_now(&self, path: &VaultPath) -> Result<Vec<DirEntry>> {
+        let entries = match fs::read_dir(self.resolve(path)) {
+            Ok(entries) => entries,
+            Err(error) if is_missing(&error) => return Err(Error::NotFound(path.clone())),
+            Err(error) => return Err(failed(path, &error)),
+        };
+        let now = SystemTime::now();
+        let mut holding = None;
+        let mut listed = Vec::new();
+        for entry in entries {
+            let entry = entry.map_err(|error| failed(path, &error))?;
+            let link = entry.file_type().is_ok_and(|kind| kind.is_symlink());
+            let metadata = if link {
+                fs::metadata(entry.path())
+            } else {
+                entry.metadata()
+            };
+            let Ok(metadata) = metadata else {
+                continue;
+            };
+            let mut also_at = Vec::new();
+            if link && metadata.is_dir() {
+                let Ok(target) = fs::canonicalize(entry.path()) else {
+                    continue;
+                };
+                let holding = holding.get_or_insert_with(|| self.holding(path));
+                also_at.extend(holding.iter().filter_map(|at| path_in(at, &target)));
+            }
+            // Names that are not UTF-8 cannot be vault paths.
+            let Ok(name) = entry.file_name().into_string() else {
+                continue;
+            };
+            listed.push(DirEntry {
+                name,
+                kind: kind(&metadata),
+                version: version(&metadata, now),
+                also_at,
+            });
+        }
+        Ok(listed)
+    }
+}
+
+/// The path in the vault of the real folder `target`, going by the linked folder
+/// at `at`, which really is `real`; that folder's own when `target` has it in it.
+fn path_in((at, real): &(VaultPath, PathBuf), target: &Path) -> Option<VaultPath> {
+    if real.starts_with(target) {
+        return Some(at.clone());
+    }
+    let inside = target.strip_prefix(real).ok()?;
+    inside
+        .iter()
+        .try_fold(at.clone(), |at, segment| at.join(segment.to_str()?).ok())
 }
 
 fn failed(path: &VaultPath, error: &io::Error) -> Error {
@@ -107,12 +195,11 @@ fn nanos(time: SystemTime) -> Option<u64> {
 
 impl Storage for FolderStorage {
     async fn read(&self, path: &VaultPath) -> Result<Option<Vec<u8>>> {
-        let full = self.resolve(path);
-        match fs::read(&full) {
-            Ok(bytes) => Ok(Some(bytes)),
-            Err(error) if is_missing(&error) || full.is_dir() => Ok(None),
-            Err(error) => Err(failed(path, &error)),
-        }
+        self.read_now(path)
+    }
+
+    async fn read_all(&self, files: &[&VaultPath]) -> Vec<Result<Option<Vec<u8>>>> {
+        spread(files, |file| self.read_now(file))
     }
 
     /// Writes beside the file first and then renames over it, so a crash
@@ -202,37 +289,12 @@ impl Storage for FolderStorage {
         self.system_trash
     }
 
-    /// Follows symbolic links; broken ones are left out.
     async fn list(&self, path: &VaultPath) -> Result<Vec<DirEntry>> {
-        let entries = match fs::read_dir(self.resolve(path)) {
-            Ok(entries) => entries,
-            Err(error) if is_missing(&error) => return Err(Error::NotFound(path.clone())),
-            Err(error) => return Err(failed(path, &error)),
-        };
-        let now = SystemTime::now();
-        let mut listed = Vec::new();
-        for entry in entries {
-            let entry = entry.map_err(|error| failed(path, &error))?;
-            let link = entry.file_type().is_ok_and(|kind| kind.is_symlink());
-            let metadata = if link {
-                fs::metadata(entry.path())
-            } else {
-                entry.metadata()
-            };
-            let Ok(metadata) = metadata else {
-                continue;
-            };
-            // Names that are not UTF-8 cannot be vault paths.
-            let Ok(name) = entry.file_name().into_string() else {
-                continue;
-            };
-            listed.push(DirEntry {
-                name,
-                kind: kind(&metadata),
-                version: version(&metadata, now),
-            });
-        }
-        Ok(listed)
+        self.list_now(path)
+    }
+
+    async fn list_all(&self, folders: &[VaultPath]) -> Vec<Result<Vec<DirEntry>>> {
+        spread(folders, |folder| self.list_now(folder))
     }
 
     async fn stat(&self, path: &VaultPath) -> Result<Option<Stat>> {

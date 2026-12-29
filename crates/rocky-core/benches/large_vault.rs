@@ -5,6 +5,9 @@
 //! half as many images, of `ROCKY_BENCH_IMAGE_KB` (default 50) each, and
 //! `ROCKY_BENCH_WORKBOOKS` (default 1,000) spreadsheets. The vault is made in a
 //! temporary folder and removed afterwards.
+//!
+//! `ROCKY_BENCH_VAULT` names a folder to open instead, such as one that
+//! `tooling/perf/make-vault.mjs` made. It is only read.
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -93,7 +96,27 @@ mod native {
         }
     }
 
+    /// What opening and watching the vault in `folder` costs.
+    fn existing(folder: &Path) {
+        let open = || block_on(Vault::open(FolderStorage::new(folder).unwrap())).unwrap();
+        time("open, listed only", 3, || {
+            block_on(Vault::open_listed(FolderStorage::new(folder).unwrap())).unwrap()
+        });
+        let mut vault = time("open", 3, open);
+        time("rescan", 3, || block_on(vault.rescan()).unwrap());
+        let tree = time("tree", 3, || vault.tree());
+        let json = time("tree as JSON", 3, || serde_json::to_string(&tree).unwrap());
+        println!("    which is {} MB", json.len() / 1_000_000);
+        time("list_notes", 3, || vault.list_notes());
+        time("search, no match", 3, || {
+            block_on(vault.search("nothing like it")).unwrap()
+        });
+    }
+
     pub fn run() {
+        if let Some(folder) = std::env::var_os("ROCKY_BENCH_VAULT") {
+            return existing(Path::new(&folder));
+        }
         let notes = setting("ROCKY_BENCH_NOTES", 10_000);
         let image = vec![7u8; setting("ROCKY_BENCH_IMAGE_KB", 50) * 1024];
         let folder = tempfile::tempdir().expect("a temporary folder");

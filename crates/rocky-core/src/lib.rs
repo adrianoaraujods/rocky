@@ -25,6 +25,7 @@
 //! - The window layout is kept as text in `.rocky/layout.json`
 //!   ([`Vault::read_layout`], [`Vault::write_layout`]).
 
+mod contain;
 mod dependencies;
 mod document;
 mod drawing;

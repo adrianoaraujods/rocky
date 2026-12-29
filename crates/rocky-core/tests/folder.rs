@@ -205,3 +205,126 @@ fn a_folder_vault_can_be_used_from_any_thread() {
     let vault = std::thread::spawn(move || vault).join().unwrap();
     assert_eq!(vault.tree().children.len(), 1);
 }
+
+/// The path of every file in the tree.
+#[cfg(unix)]
+fn files(node: &TreeNode) -> Vec<String> {
+    let inside = node.children.iter().flat_map(files);
+    let own = (node.kind != NodeKind::Folder).then(|| node.path.to_string());
+    own.into_iter().chain(inside).collect()
+}
+
+#[cfg(unix)]
+#[test]
+fn a_linked_folder_is_listed_once_however_many_links_lead_to_it() {
+    use std::os::unix::fs::symlink;
+
+    // As pnpm links packages: each one uses all those before it, so the paths
+    // to their files double with every package.
+    let dir = folder(&[("packages/0/file.js", ""), ("Notes.typ", "= Notes")]);
+    let packages = dir.path().join("packages");
+    for package in 1..12 {
+        let uses = packages.join(format!("{package}/uses"));
+        fs::create_dir_all(&uses).unwrap();
+        fs::write(packages.join(format!("{package}/file.js")), "").unwrap();
+        for other in 0..package {
+            symlink(
+                packages.join(other.to_string()),
+                uses.join(other.to_string()),
+            )
+            .unwrap();
+        }
+    }
+    // Round in circles, and to a folder that has the vault in it.
+    symlink(dir.path(), dir.path().join("self")).unwrap();
+    symlink("/", dir.path().join("everything")).unwrap();
+    // A linked file is no more work than any other.
+    symlink("Notes.typ", dir.path().join("Linked.typ")).unwrap();
+
+    let mut found = files(&open(dir.path()).tree());
+    found.retain(|path| !path.starts_with("packages/"));
+    assert_eq!(found, ["Linked.typ", "Notes.typ"]);
+    assert_eq!(files(&open(dir.path()).tree()).len(), 12 + 2);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_linked_folder_from_elsewhere_is_in_the_vault() {
+    use std::os::unix::fs::symlink;
+
+    let elsewhere = folder(&[("app/main.js", ""), ("lib/deep/lib.js", "")]);
+    symlink("../lib", elsewhere.path().join("app/lib")).unwrap();
+    symlink("../../app", elsewhere.path().join("lib/deep/app")).unwrap();
+    let dir = folder(&[]);
+    symlink(elsewhere.path(), dir.path().join("Code")).unwrap();
+    symlink(elsewhere.path().join("app"), dir.path().join("App")).unwrap();
+
+    // Each link from the vault is followed. What it leads to is not listed
+    // again from inside, and `lib` is no part of `app`.
+    assert_eq!(
+        files(&open(dir.path()).tree()),
+        [
+            "App/lib/deep/lib.js",
+            "App/main.js",
+            "Code/app/main.js",
+            "Code/lib/deep/lib.js"
+        ]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_to_an_ignored_folder_is_the_only_way_to_it() {
+    use std::os::unix::fs::symlink;
+
+    let dir = folder(&[
+        (".rocky/settings.json", r#"{ "ignore": ["archive"] }"#),
+        ("archive/2026/Plan.typ", "= Plan"),
+    ]);
+    symlink("archive/2026", dir.path().join("Current")).unwrap();
+    symlink("..", dir.path().join("archive/2026/back")).unwrap();
+
+    assert_eq!(files(&open(dir.path()).tree()), ["Current/Plan.typ"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_trashed_folder_takes_along_what_it_links_to() {
+    use std::os::unix::fs::symlink;
+
+    let dir = folder(&[("Shared/logo.svg", "<svg/>"), ("Project/Ideas.typ", "")]);
+    symlink("../Shared", dir.path().join("Project/assets")).unwrap();
+    let mut vault = open(dir.path());
+
+    pollster::block_on(vault.trash(&path("Project"))).unwrap();
+    let trashed = pollster::block_on(vault.trashed()).unwrap();
+    pollster::block_on(vault.restore(&trashed[0].path)).unwrap();
+
+    let logo = dir.path().join("Project/assets/logo.svg");
+    assert_eq!(fs::read_to_string(logo).unwrap(), "<svg/>");
+}
+
+/// A file of 40 GB takes no room on the disk, but none can hold it in memory.
+#[cfg(unix)]
+#[test]
+fn a_huge_file_that_keeps_changing_is_followed_without_reading_it() {
+    let dir = folder(&[("Ideas.typ", "= Ideas")]);
+    let film = dir.path().join("Film.mp4");
+    let grow = |size| {
+        let file = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&film)
+            .unwrap();
+        file.set_len(size).unwrap();
+    };
+    grow(40 << 30);
+
+    let mut vault = open(dir.path());
+    assert_eq!(files(&vault.tree()), ["Film.mp4", "Ideas.typ"]);
+    assert_eq!(pollster::block_on(vault.rescan()).unwrap(), None);
+
+    grow(41 << 30);
+    let delta = pollster::block_on(vault.rescan()).unwrap().unwrap();
+    assert_eq!(delta.changed, [path("Film.mp4")]);
+}

@@ -24,7 +24,9 @@ debug = 0
 incremental = false
 lto = true
 opt-level = "s"
-panic = "abort"
+# Panics unwind in the desktop app and the server, so that a bug in reading one
+# note does not end them (`NoteIndex::read`). On wasm32 they abort, whatever
+# is set here.
 
 # Typbase's engine vendors a modified typst-html (see
 # crates/rocky-engine/vendor/typst-html/TYPBASE.md). It keeps crates.io
