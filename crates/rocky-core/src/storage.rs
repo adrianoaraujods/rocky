@@ -96,6 +96,12 @@ pub trait Storage {
         move_by_copy(self, from, to).await
     }
 
+    /// Moves what is at `from` in the vault's fallback trash back to `to`: as
+    /// [`Storage::rename`], but the trash may be on another disk.
+    async fn move_from_trash(&self, from: &VaultPath, to: &VaultPath) -> Result<()> {
+        self.rename(from, to).await
+    }
+
     /// Moves the file or folder at `path` to the trash. Backends with a
     /// system trash (desktop) override this; the default is the vault's
     /// fallback trash, `.rocky/trash/`, keeping the original path.
@@ -213,21 +219,31 @@ pub(crate) async fn fallback_trash<S: Storage + ?Sized>(
     }
     let mut target = VaultPath::new(&format!("{TRASH}/{path}"))?;
     let mut copy = 1;
-    while storage.stat(&target).await?.is_some() {
-        copy += 1;
-        target = numbered(path, copy)?;
+    loop {
+        while storage.stat(&target).await?.is_some() {
+            copy += 1;
+            target = numbered(path, copy)?;
+        }
+        if let Some(folder) = target.parent() {
+            storage.create_folder(&folder).await?;
+        }
+        // First, so that whatever gets there can be restored to its place.
+        trash::record(storage, &target, path).await?;
+        let moved = storage.move_to_trash(path, &target).await;
+        if moved.is_err() && matches!(storage.stat(&target).await, Ok(None)) {
+            // It says nothing about any file, so it may stay if this fails too.
+            let _ = trash::forget(storage, &target).await;
+            let _ = trash::remove_empty_folders_of(storage, &target).await;
+        }
+        match moved {
+            // A link that leads nowhere is there, which `stat` does not see.
+            Err(Error::AlreadyExists(at)) if at == target => {
+                copy += 1;
+                target = numbered(path, copy)?;
+            }
+            moved => return moved,
+        }
     }
-    if let Some(folder) = target.parent() {
-        storage.create_folder(&folder).await?;
-    }
-    // First, so that whatever gets there can be restored to its place.
-    trash::record(storage, &target, path).await?;
-    let moved = storage.move_to_trash(path, &target).await;
-    if moved.is_err() && matches!(storage.stat(&target).await, Ok(None)) {
-        // It says nothing about any file, so it may stay if this fails too.
-        let _ = trash::forget(storage, &target).await;
-    }
-    moved
 }
 
 fn numbered(path: &VaultPath, copy: u32) -> Result<VaultPath> {

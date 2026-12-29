@@ -458,6 +458,33 @@ fn a_folder_that_cannot_be_copied_whole_to_the_trash_stays_whole() {
     pollster::block_on(vault.trash(&path("Old"))).unwrap();
     assert!(!dir.path().join("Old").exists());
     assert!(disk.path().join("Old/Deep/b.typ").exists());
+
+    pollster::block_on(vault.restore(&path(".rocky/trash/Old"))).unwrap();
+    assert_eq!(files(&vault.tree()), ["Old/Deep/b.typ", "Old/a.typ"]);
+    assert!(!disk.path().join("Old").exists());
+
+    symlink("nowhere", deep.join("broken")).unwrap();
+    pollster::block_on(vault.trash(&path("Old/Deep"))).unwrap_err();
+    assert_eq!(pollster::block_on(vault.trashed()).unwrap(), []);
+}
+
+/// A folder goes to the trash with its broken links.
+#[cfg(unix)]
+#[test]
+fn what_is_trashed_later_takes_another_name_than_a_broken_link_there() {
+    let dir = folder(&[("Old/data", "new")]);
+    fs::create_dir_all(dir.path().join(".rocky/trash/Old")).unwrap();
+    let link = dir.path().join(".rocky/trash/Old/data");
+    std::os::unix::fs::symlink("nowhere", &link).unwrap();
+    let mut vault = open(dir.path());
+
+    pollster::block_on(vault.trash(&path("Old/data"))).unwrap();
+
+    assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+    let trashed = pollster::block_on(vault.trashed()).unwrap();
+    assert_eq!(trashed.len(), 1);
+    assert_eq!(trashed[0].path, path(".rocky/trash/Old/data (2)"));
+    assert_eq!(trashed[0].original, path("Old/data"));
 }
 
 /// The folders that only held a restored file in the trash go too, but this one

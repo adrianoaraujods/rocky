@@ -377,10 +377,22 @@ impl Storage for FolderStorage {
         if !link {
             match self.move_in_place(from, to) {
                 Err(error) if error.kind() == ErrorKind::CrossesDevices => {}
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => {
+                    return Err(Error::AlreadyExists(to.clone()));
+                }
                 moved => return moved.map_err(|error| failed(from, &error)),
             }
         }
         move_by_copy(self, from, to).await
+    }
+
+    async fn move_from_trash(&self, from: &VaultPath, to: &VaultPath) -> Result<()> {
+        match self.move_in_place(from, to) {
+            Err(error) if error.kind() == ErrorKind::CrossesDevices => {
+                move_by_copy(self, from, to).await
+            }
+            moved => moved.map_err(|error| failed(from, &error)),
+        }
     }
 
     /// The operating system's trash when set up with

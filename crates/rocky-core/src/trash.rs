@@ -143,10 +143,18 @@ pub(crate) async fn restore<S: Storage + ?Sized>(
     if let Some(parent) = original.parent().filter(|parent| !parent.is_root()) {
         storage.create_folder(&parent).await?;
     }
-    storage.rename(path, &original).await?;
+    storage.move_from_trash(path, &original).await?;
     forget(storage, path).await?;
+    remove_empty_folders_of(storage, path).await?;
+    Ok(original)
+}
+
+/// Removes the folders in the trash that only held what was at `path`.
+pub(crate) async fn remove_empty_folders_of<S: Storage + ?Sized>(
+    storage: &S,
+    path: &VaultPath,
+) -> Result<()> {
     let record = load(storage).await?;
-    // The folders that only held it in the trash go too.
     let root = trash_root();
     let mut parent = path.parent();
     while let Some(folder) = parent.filter(|folder| *folder != root && folder.starts_with(&root)) {
@@ -156,7 +164,7 @@ pub(crate) async fn restore<S: Storage + ?Sized>(
         storage.delete(&folder).await?;
         parent = folder.parent();
     }
-    Ok(original)
+    Ok(())
 }
 
 /// Whether there is nothing at all in `folder`, not even what a listing leaves out.
