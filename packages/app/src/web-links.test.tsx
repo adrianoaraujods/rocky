@@ -123,6 +123,7 @@ function fakeClient(enabled: string[]): Client {
     backlinks: unused,
     sheetBacklinks: async () => [],
     unreadSpreadsheets: async () => [],
+    unreadable: async () => [],
     usedBy: unused,
     dependents: unused,
     readFile: unused,

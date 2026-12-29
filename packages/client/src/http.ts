@@ -9,6 +9,7 @@
  */
 import { toBase64 } from "./base64.ts"
 import type { Calls, Method } from "./protocol.ts"
+import { treeReader } from "./tree.ts"
 import {
   type Client,
   ClientError,
@@ -91,7 +92,7 @@ export async function signOut(api = "/api"): Promise<void> {
 /** Argument names of each call, as the server reads them. */
 const ARGS: { [M in Method]: string[] } = {
   openVault: ["vault"],
-  tree: [],
+  tree: ["since"],
   readNote: ["path"],
   writeNote: ["path", "text"],
   writeFile: ["path", "text"],
@@ -131,6 +132,7 @@ const ARGS: { [M in Method]: string[] } = {
   backlinks: ["path"],
   sheetBacklinks: ["path"],
   unreadSpreadsheets: [],
+  unreadable: [],
   usedBy: ["path"],
   dependents: ["path"],
   // Sent as raw bytes rather than read as JSON (see `sendBytes`).
@@ -287,7 +289,7 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
       // What is read from now on is then kept up to date.
       if (watchers.size > 0) await events.settled()
     },
-    tree: () => call("tree"),
+    tree: treeReader((since) => call("tree", since)),
     readNote: (path) => call("readNote", path),
     writeNote: (path, text) => call("writeNote", path, text),
     writeFile: (path, text) => call("writeFile", path, text),
@@ -332,6 +334,7 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
     backlinks: (path) => call("backlinks", path),
     sheetBacklinks: (path) => call("sheetBacklinks", path),
     unreadSpreadsheets: () => call("unreadSpreadsheets"),
+    unreadable: () => call("unreadable"),
     usedBy: (path) => call("usedBy", path),
     dependents: (path) => call("dependents", path),
     readFile: (path) => {

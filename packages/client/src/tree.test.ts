@@ -1,0 +1,108 @@
+// The tree the page keeps, brought up to date with the folders that changed.
+
+import { expect, it } from "vitest"
+
+import { changed, type TreeChanges, treeReader } from "./tree.ts"
+import type { TreeNode } from "./types.ts"
+
+/** A node with `children`; those with some, or a path ending in "/", are folders. */
+function node(path: string, ...children: TreeNode[]): TreeNode {
+  const isFolder = !path || path.endsWith("/")
+  const own = path.replace(/\/$/, "")
+  return {
+    name: own.slice(own.lastIndexOf("/") + 1),
+    path: own,
+    kind: isFolder ? "folder" : "file",
+    children,
+  }
+}
+
+const tree = node(
+  "",
+  node("a/", node("a/b/", node("a/b/x.js")), node("a/y.js")),
+  node("c/", node("c/z.js")),
+)
+
+it("changes the folders that were sent, and keeps the others as they are", () => {
+  const next = changed(tree, [
+    node("a/b/", node("a/b/new/"), node("a/b/x.js")),
+    node("a/b/new/", node("a/b/new/n.js")),
+  ])
+
+  expect(next).toEqual(
+    node(
+      "",
+      node(
+        "a/",
+        node("a/b/", node("a/b/new/", node("a/b/new/n.js")), node("a/b/x.js")),
+        node("a/y.js"),
+      ),
+      node("c/", node("c/z.js")),
+    ),
+  )
+  expect(next?.children[1]).toBe(tree.children[1])
+  expect(changed(tree, [])).toBe(tree)
+})
+
+it("keeps what is in a folder when only the one around it was sent", () => {
+  const withNote = { ...node("a/"), folderNote: "a/a.typ" }
+  const next = changed(tree, [node("", withNote)])
+
+  expect(next?.children).toEqual([
+    { ...tree.children[0], folderNote: "a/a.typ" },
+  ])
+  expect(next?.children[0]?.children).toBe(tree.children[0]?.children)
+})
+
+it("asks for what changed since the last time", async () => {
+  const asked: (string | undefined)[] = []
+  const answers: TreeChanges[] = [
+    { revision: "1", whole: tree, folders: [] },
+    { revision: "2", folders: [node("c/")] },
+    // For a tree with a folder that this one does not have.
+    { revision: "3", folders: [node("q/r/")] },
+    { revision: "4", whole: node(""), folders: [] },
+  ]
+  const read = treeReader(async (since) => {
+    asked.push(since)
+    return answers[asked.length - 1] as TreeChanges
+  })
+
+  expect(await read()).toBe(tree)
+  expect((await read()).children[1]).toEqual(node("c/"))
+  expect(await read()).toEqual(node(""))
+  expect(asked).toEqual([undefined, "1", "2", undefined])
+})
+
+it("answers all who ask before it does with one tree", async () => {
+  const answers: ((changes: TreeChanges) => void)[] = []
+  const read = treeReader(
+    () => new Promise((resolve) => void answers.push(resolve)),
+  )
+  const first = read()
+  await Promise.resolve()
+  await Promise.resolve()
+  // Asked while the first is under way, which may miss what they come after.
+  const second = read()
+  const third = read()
+  expect(answers).toHaveLength(1)
+
+  answers[0]?.({ revision: "1", whole: tree, folders: [] })
+  await first
+  await expect.poll(() => answers.length).toBe(2)
+  answers[1]?.({ revision: "2", folders: [node("c/")] })
+
+  expect(await second).toBe(await third)
+  expect((await second).children[1]).toEqual(node("c/"))
+})
+
+it("goes on after a failure", async () => {
+  let fails = true
+  const read = treeReader(async () => {
+    if (fails) throw new Error("away")
+    return { revision: "1", whole: tree, folders: [] }
+  })
+  await expect(read()).rejects.toThrow("away")
+  fails = false
+  expect(await read()).toBe(tree)
+})

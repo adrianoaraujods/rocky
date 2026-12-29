@@ -7,10 +7,10 @@ import type * as Wasm from "../wasm/rocky_wasm.js"
 import { exportVaultZip } from "./export.ts"
 import type { Method, Port, Request, Response } from "./protocol.ts"
 import type { StorageBackend } from "./storage.ts"
+import type { TreeChanges } from "./tree.ts"
 import {
   ClientError,
   type ClientErrorCode,
-  type TreeNode,
   type VaultRef,
   type WorkspaceSettings,
 } from "./types.ts"
@@ -108,6 +108,7 @@ const LEAVES_FILES: ReadonlySet<Method> = new Set<Method>([
   "backlinks",
   "sheetBacklinks",
   "unreadSpreadsheets",
+  "unreadable",
   "usedBy",
   "dependents",
   "trashed",
@@ -217,7 +218,7 @@ export function serveVault(port: Port, options: ServeOptions): void {
           .then(() => undefined, String)
       }
       case "tree":
-        return open().tree() as TreeNode
+        return open().tree(...request.args) as TreeChanges
       case "readNote":
         return open().readNote(...request.args)
       case "writeNote":
@@ -296,6 +297,8 @@ export function serveVault(port: Port, options: ServeOptions): void {
         return open().sheetBacklinks(...request.args)
       case "unreadSpreadsheets":
         return open().unreadSpreadsheets()
+      case "unreadable":
+        return open().unreadable()
       case "usedBy":
         return open().usedBy(...request.args)
       case "dependents":

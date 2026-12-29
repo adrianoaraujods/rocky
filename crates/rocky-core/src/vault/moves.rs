@@ -411,8 +411,12 @@ impl<S: Storage> Vault<S> {
             saved_text: 0,
             unsaved_text: 0,
             sweep: None,
+            due: Due::Anywhere,
+            watched: false,
             indexed: self.indexed,
             read_early: Mutex::default(),
+            unreadable: BTreeMap::new(),
+            told: Told::default(),
         }
     }
 
@@ -585,7 +589,9 @@ impl<S: Storage> Vault<S> {
         for notes in moved.chunks(READS) {
             let read = join_all(notes.iter().map(|note| self.storage.read(note))).await;
             for (note, bytes) in notes.iter().zip(read) {
-                if let Some(bytes) = bytes? {
+                // It is moved all the same. The next sweep tries one that could
+                // not be read again.
+                if let Ok(Some(bytes)) = bytes {
                     let text = text_of(&bytes);
                     let dependencies = NoteIndex::read(note, &text, &self.types).dependencies;
                     self.index.set_dependencies(note, dependencies);

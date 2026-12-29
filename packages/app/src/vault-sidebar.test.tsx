@@ -117,6 +117,7 @@ function fakeClient(): Client {
     backlinks: unused,
     sheetBacklinks: async () => [],
     unreadSpreadsheets: async () => [],
+    unreadable: async () => [],
     usedBy: unused,
     dependents: unused,
     readFile: unused,
@@ -276,6 +277,7 @@ function moveFakeClient(
     backlinks: unused,
     sheetBacklinks: async () => [],
     unreadSpreadsheets: async () => [],
+    unreadable: async () => [],
     usedBy: unused,
     dependents: unused,
     readFile: unused,
@@ -441,6 +443,7 @@ function linkFakeClient(
     backlinks: unused,
     sheetBacklinks: async () => [],
     unreadSpreadsheets: async () => [],
+    unreadable: async () => [],
     usedBy: unused,
     dependents: unused,
     readFile: unused,
@@ -919,6 +922,25 @@ describe("Renaming previews the link rewrites (issue #67)", () => {
     )
     expect(calls.renamed).toEqual([])
     expect(calls.applied).toEqual([])
+  })
+
+  it("opens a vault with folders it may not read, and tells which", async () => {
+    const user = userEvent.setup()
+    const client = linkFakeClient({ renamed: [], applied: [] }, [])
+    client.unreadable = async () =>
+      ["a", "b", "c", "d", "e"].map((name) => ({
+        path: `${name}/pgdata`,
+        reason: "Permission denied",
+      }))
+    render(<App client={client} pickVault={picks()} />)
+    await openVault(user)
+
+    expect(
+      await screen.findByText(
+        /a\/pgdata \(Permission denied\); .*c\/pgdata \(Permission denied\); and 2 more/,
+      ),
+    ).toBeTruthy()
+    expect(await screen.findByText("Ideas")).toBeTruthy()
   })
 
   it("tells which spreadsheets it could not look into, with the rename done", async () => {

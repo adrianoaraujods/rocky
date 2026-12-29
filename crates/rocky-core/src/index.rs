@@ -2,7 +2,8 @@
 //! itself, and what each file's content was when it was last looked at. All
 //! changes go through [`Index`]'s methods, which keep its parts in step.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::ops::Bound;
 use std::sync::OnceLock;
 
 use crate::contain::contained;
@@ -198,6 +199,30 @@ pub(crate) struct Index {
     /// The paths changed since [`Index::track_edits`], while a sweep is under
     /// way.
     edited: Option<BTreeSet<VaultPath>>,
+    placed: Placed,
+}
+
+/// The last paths that something else is at than before: they came, went or
+/// became another kind. What the tree is made of, besides `parents`.
+#[derive(Default)]
+struct Placed {
+    paths: VecDeque<VaultPath>,
+    /// How many were forgotten.
+    forgotten: usize,
+}
+
+/// How many [`Placed`] paths are remembered: enough for what a program does to
+/// the vault between two looks at the tree, and small beside the index.
+const PLACED: usize = 50_000;
+
+impl Placed {
+    fn add(&mut self, path: &VaultPath) {
+        if self.paths.len() == PLACED {
+            self.paths.pop_front();
+            self.forgotten += 1;
+        }
+        self.paths.push_back(path.clone());
+    }
 }
 
 impl Default for Index {
@@ -212,17 +237,92 @@ impl Default for Index {
             text_size: 0,
             text_budget: TEXT_BUDGET,
             edited: None,
+            placed: Placed::default(),
         }
     }
 }
 
 /// Where each name occurs, so resolving a link does not go through the vault.
-/// Names are in lower case: links find a name in another case too.
-#[derive(Default)]
+/// Names are in lower case: links find a name in another case too. The paths of each are in order.
 struct Names {
     /// Paths by their last segment and, for notes, also by their note name.
     paths: HashMap<String, Vec<VaultPath>>,
     aliases: HashMap<String, Vec<VaultPath>>,
+    types: DocumentTypes,
+}
+
+impl Names {
+    fn new(types: &DocumentTypes) -> Self {
+        Self {
+            paths: HashMap::new(),
+            aliases: HashMap::new(),
+            types: types.clone(),
+        }
+    }
+
+    /// Adds the entry at `path`, a `kind`.
+    fn add(&mut self, path: &VaultPath, kind: NodeKind) {
+        for name in names_of(path, kind, &self.types) {
+            add_to(&mut self.paths, name, path);
+        }
+    }
+
+    fn remove(&mut self, path: &VaultPath, kind: NodeKind) {
+        for name in names_of(path, kind, &self.types) {
+            remove_from(&mut self.paths, &name, path);
+        }
+    }
+
+    fn add_aliases(&mut self, path: &VaultPath, aliases: &[String]) {
+        for alias in aliases {
+            add_to(&mut self.aliases, alias.to_lowercase(), path);
+        }
+    }
+
+    fn remove_aliases(&mut self, path: &VaultPath, aliases: &[String]) {
+        for alias in aliases {
+            remove_from(&mut self.aliases, &alias.to_lowercase(), path);
+        }
+    }
+}
+
+/// The names the entry at `path` is found by, besides aliases.
+fn names_of(
+    path: &VaultPath,
+    kind: NodeKind,
+    types: &DocumentTypes,
+) -> impl Iterator<Item = String> {
+    let name = (kind == NodeKind::Note)
+        .then(|| types.note_name(path))
+        .flatten();
+    [Some(path.name()), name]
+        .into_iter()
+        .flatten()
+        .map(str::to_lowercase)
+}
+
+/// Adds `path` to those named `name`. Two aliases of a note may differ only in
+/// case: it is there once.
+fn add_to(names: &mut HashMap<String, Vec<VaultPath>>, name: String, path: &VaultPath) {
+    let paths = names.entry(name).or_default();
+    // They come in order when all are added.
+    if paths.last().is_none_or(|last| last < path) {
+        paths.push(path.clone());
+    } else if let Err(at) = paths.binary_search(path) {
+        paths.insert(at, path.clone());
+    }
+}
+
+fn remove_from(names: &mut HashMap<String, Vec<VaultPath>>, name: &str, path: &VaultPath) {
+    let Some(paths) = names.get_mut(name) else {
+        return;
+    };
+    if let Ok(at) = paths.binary_search(path) {
+        paths.remove(at);
+    }
+    if paths.is_empty() {
+        names.remove(name);
+    }
 }
 
 impl Index {
@@ -240,6 +340,91 @@ impl Index {
 
     pub fn kind(&self, path: &VaultPath) -> Option<NodeKind> {
         self.entries.get(path).copied()
+    }
+
+    /// What is directly in `folder`, in order. What is deeper is stepped over.
+    pub fn children(&self, folder: &VaultPath) -> Vec<(&VaultPath, NodeKind)> {
+        let prefix = match folder.is_root() {
+            true => String::new(),
+            false => format!("{folder}/"),
+        };
+        let from = |start: &str| {
+            self.entries
+                .range::<str, _>((Bound::Included(start), Bound::Unbounded))
+        };
+        let mut children = Vec::new();
+        let mut entries = from(&prefix);
+        while let Some((path, kind)) = entries.next() {
+            let Some(rest) = path.as_str().strip_prefix(&prefix) else {
+                break;
+            };
+            match rest.split_once('/') {
+                None => children.push((path, *kind)),
+                // `0` is what comes after `/`.
+                Some((inner, _)) => entries = from(&format!("{prefix}{inner}0")),
+            }
+        }
+        children
+    }
+
+    /// Names what is where now, for [`Index::placed_since`].
+    pub fn place_count(&self) -> usize {
+        self.placed.forgotten + self.placed.paths.len()
+    }
+
+    /// The paths that something else is at than when `count` was the
+    /// [`Index::place_count`]; `None` when that is not known any more.
+    pub fn placed_since(&self, count: usize) -> Option<BTreeSet<&VaultPath>> {
+        let skipped = count.checked_sub(self.placed.forgotten)?;
+        (skipped <= self.placed.paths.len())
+            .then(|| self.placed.paths.iter().skip(skipped).collect())
+    }
+
+    /// Has `path` be one of [`Index::placed_since`], for what is shown there
+    /// besides the entry itself.
+    pub fn touch(&mut self, path: &VaultPath) {
+        self.placed.add(path);
+    }
+
+    /// Forgets what came while the vault was opened: nobody asks for the
+    /// changes since then.
+    pub fn forget_placed(&mut self) {
+        self.placed.forgotten += self.placed.paths.len();
+        self.placed.paths = VecDeque::new();
+    }
+
+    /// The entry at `path` came, went (`was` is then what it was) or changed.
+    fn place(&mut self, path: &VaultPath, was: Option<NodeKind>, is: Option<NodeKind>) {
+        if was == is {
+            return;
+        }
+        self.placed.add(path);
+        if let Some(names) = self.names.get_mut() {
+            if let Some(kind) = was {
+                names.remove(path, kind);
+            }
+            if let Some(kind) = is {
+                names.add(path, kind);
+            }
+        }
+    }
+
+    /// The aliases of the note at `path` are about to change from those it has
+    /// to `aliases`.
+    fn set_aliases(&mut self, path: &VaultPath, aliases: &[String]) {
+        let known = self.notes.get(path).map_or(&[][..], |note| &note.aliases);
+        if known != aliases
+            && let Some(names) = self.names.get_mut()
+        {
+            names.remove_aliases(path, known);
+            names.add_aliases(path, aliases);
+        }
+    }
+
+    /// Lets go of what is only quicker to keep up to date when few things
+    /// change; it is built again when it is asked for.
+    pub fn many_changes(&mut self) {
+        self.names.take();
     }
 
     pub fn file_types(&self) -> &BTreeMap<VaultPath, Option<DocumentType>> {
@@ -327,6 +512,7 @@ impl Index {
     pub fn insert_folder(&mut self, path: VaultPath) {
         if self.kind(&path) != Some(NodeKind::Folder) {
             self.remove(&path);
+            self.place(&path, None, Some(NodeKind::Folder));
             self.entries.insert(path, NodeKind::Folder);
         }
     }
@@ -352,13 +538,11 @@ impl Index {
             Some(_) => NodeKind::Note,
             None => NodeKind::File,
         };
-        // Saving a note leaves the names alone unless its aliases change.
-        let same_names = self.kind(&path) == Some(kind)
-            && self.notes.get(&path).map(|note| &note.aliases)
-                == note.as_ref().map(|note| &note.aliases);
-        if !same_names {
-            self.names.take();
-        }
+        self.place(&path, self.kind(&path), Some(kind));
+        self.set_aliases(
+            &path,
+            note.as_ref().map_or(&[], |note| note.aliases.as_slice()),
+        );
         self.entries.insert(path.clone(), kind);
         self.file_types.insert(path.clone(), document_type);
         self.contents.insert(path.clone(), content);
@@ -377,9 +561,9 @@ impl Index {
     /// Drops the one entry at `path`.
     pub fn remove(&mut self, path: &VaultPath) {
         self.note_edit(path);
-        if self.entries.remove(path).is_some() {
-            self.names.take();
-        }
+        self.set_aliases(path, &[]);
+        let was = self.entries.remove(path);
+        self.place(path, was, None);
         self.file_types.remove(path);
         if let Some(note) = self.notes.remove(path) {
             self.text_size -= note.text_size();
@@ -407,9 +591,15 @@ impl Index {
         };
         self.note_edit(from);
         self.note_edit(&to);
-        self.names.take();
+        self.place(from, Some(kind), None);
+        self.place(&to, self.kind(&to), Some(kind));
         if let Some(document_type) = self.file_types.remove(from) {
             self.file_types.insert(to.clone(), document_type);
+        }
+        if let Some(note) = self.notes.get(from) {
+            let aliases = note.aliases.clone();
+            self.set_aliases(from, &[]);
+            self.set_aliases(&to, &aliases);
         }
         if let Some(note) = self.notes.remove(from) {
             self.notes.insert(to.clone(), note);
@@ -484,30 +674,12 @@ impl Index {
 
     fn names(&self, types: &DocumentTypes) -> &Names {
         self.names.get_or_init(|| {
-            let mut names = Names::default();
+            let mut names = Names::new(types);
             for (path, kind) in &self.entries {
-                let mut add = |name: &str| {
-                    names
-                        .paths
-                        .entry(name.to_lowercase())
-                        .or_default()
-                        .push(path.clone());
-                };
-                add(path.name());
-                if *kind == NodeKind::Note
-                    && let Some(name) = types.note_name(path)
-                {
-                    add(name);
-                }
+                names.add(path, *kind);
             }
             for (path, note) in &self.notes {
-                for alias in &note.aliases {
-                    let notes = names.aliases.entry(alias.to_lowercase()).or_default();
-                    // Two of its aliases may differ only in case.
-                    if notes.last() != Some(path) {
-                        notes.push(path.clone());
-                    }
-                }
+                names.add_aliases(path, &note.aliases);
             }
             names
         })

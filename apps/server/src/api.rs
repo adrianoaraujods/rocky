@@ -16,8 +16,8 @@ use axum::{Router, middleware};
 use base64::Engine as _;
 use rocky_core::{
     DocumentType, FolderStorage, Heading, NoteSummary, ParentResolution, PluginFolder,
-    ResolvedLink, SearchResult, Settings, SheetBacklink, Snippet, TrashEntry, TreeNode,
-    UnreadSpreadsheet, Vault, VaultPath,
+    ResolvedLink, SearchResult, Settings, SheetBacklink, Snippet, TrashEntry, TreeChanges,
+    UnreadSpreadsheet, Unreadable, Vault, VaultPath,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -137,6 +137,7 @@ pub fn router(state: State) -> Router {
         .route("/vault/backlinks", post(backlinks))
         .route("/vault/sheetBacklinks", post(sheet_backlinks))
         .route("/vault/unreadSpreadsheets", post(unread_spreadsheets))
+        .route("/vault/unreadable", post(unreadable))
         .route("/vault/usedBy", post(used_by))
         .route("/vault/dependents", post(dependents))
         .route("/vault/readFile", post(read_file))
@@ -182,13 +183,20 @@ async fn open_vault(Extract(state): Extract<State>, Json(args): Json<OpenVault>)
             "This server only has its own vault",
         ));
     }
-    let reopened = Vault::open(FolderStorage::new(&state.root)?).await?;
+    let reopened = Vault::open(FolderStorage::new(&state.root)?.watched()).await?;
     *state.vault.lock().await = reopened;
     Ok(Json(()))
 }
 
-async fn tree(Extract(state): Extract<State>) -> Result<TreeNode> {
-    Ok(Json(state.vault.lock().await.tree()))
+#[derive(Deserialize)]
+struct Tree {
+    /// The revision of the tree that the browser has.
+    since: Option<String>,
+}
+
+async fn tree(Extract(state): Extract<State>, Json(args): Json<Tree>) -> Result<TreeChanges> {
+    let mut vault = state.vault.lock().await;
+    Ok(Json(vault.tree_since(args.since.as_deref())))
 }
 
 #[derive(Deserialize)]
@@ -484,6 +492,11 @@ async fn sheet_backlinks(
 /// The spreadsheets whose links could not be read, and why.
 async fn unread_spreadsheets(Extract(state): Extract<State>) -> Result<Vec<UnreadSpreadsheet>> {
     Ok(Json(state.vault.lock().await.unread_spreadsheets()))
+}
+
+/// The folders and files that could not be read, and why.
+async fn unreadable(Extract(state): Extract<State>) -> Result<Vec<Unreadable>> {
+    Ok(Json(state.vault.lock().await.unreadable()))
 }
 
 /// The notes that import, include or embed `path` directly (ADR-0024,

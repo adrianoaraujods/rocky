@@ -1,13 +1,14 @@
 //! Watches the server's vault folder and carries index deltas to browsers.
-//! The Worker transport uses the same reconciling sweep, every second or less
-//! often when sweeps are slow (issue #60); here each delta goes to every signed-in WebSocket subscriber.
+//! The Worker transport uses the same reconciling sweep (issue #60); here it looks
+//! only where Linux says that something changed, where it does, and each delta
+//! goes to every signed-in WebSocket subscriber.
 
 use std::time::{Duration, Instant};
 
 use axum::extract::State as Extract;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::response::Response;
-use rocky_core::{IndexDelta, SweepStep, sweep_pause};
+use rocky_core::{IndexDelta, SweepStep};
 use tokio::sync::broadcast::{self, Receiver, error::RecvError};
 
 use crate::SharedVault;
@@ -34,6 +35,8 @@ pub fn spawn(vault: SharedVault) -> broadcast::Sender<IndexDelta> {
                 let started = Instant::now();
                 let step = vault.sweep_step().await;
                 busy += started.elapsed();
+                let found = matches!(step, Ok(SweepStep::Done(Some(_))));
+                pause = vault.pause_after(busy, found);
                 drop(vault);
                 match step {
                     Ok(SweepStep::More) => tokio::task::yield_now().await,
@@ -41,7 +44,6 @@ pub fn spawn(vault: SharedVault) -> broadcast::Sender<IndexDelta> {
                     Err(error) => break Err(error),
                 }
             };
-            pause = sweep_pause(busy);
             // A storage hiccup or a vault being reopened skips this sweep;
             // the next one reconciles, as on the Worker transport.
             let Ok(Some(delta)) = swept else {

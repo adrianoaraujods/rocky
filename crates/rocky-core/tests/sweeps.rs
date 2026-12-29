@@ -4,12 +4,12 @@
 mod support;
 
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use rocky_core::{
-    DirEntry, Error, FileVersion, IndexDelta, MemoryStorage, Result, Stat, Storage, Vault,
-    VaultPath,
+    DirEntry, Error, FileVersion, IndexDelta, MemoryStorage, NodeKind, Result, Stat, Storage,
+    Unreadable, Vault, VaultPath,
 };
 use support::async_test;
 
@@ -25,6 +25,8 @@ struct Versioned {
     modified: Rc<RefCell<BTreeMap<VaultPath, u64>>>,
     settled: Rc<Cell<bool>>,
     offline: Rc<Cell<bool>>,
+    /// The files and folders that may not be read.
+    locked: Rc<RefCell<BTreeSet<VaultPath>>>,
     reads: Rc<RefCell<Vec<String>>>,
 }
 
@@ -38,8 +40,20 @@ impl Versioned {
             modified: Rc::default(),
             settled: Rc::new(Cell::new(true)),
             offline: Rc::default(),
+            locked: Rc::default(),
             reads: Rc::default(),
         }
+    }
+
+    fn check(&self, path: &VaultPath) -> Result<()> {
+        if self.locked.borrow().contains(path) {
+            return Err(Error::Storage(format!("\"{path}\": Permission denied")));
+        }
+        Ok(())
+    }
+
+    fn lock(&self, paths: &[&str]) {
+        *self.locked.borrow_mut() = paths.iter().map(|locked| path(locked)).collect();
     }
 
     /// The vault files read since the last call, in order.
@@ -54,6 +68,7 @@ impl Versioned {
 impl Storage for Versioned {
     async fn read(&self, path: &VaultPath) -> Result<Option<Vec<u8>>> {
         self.reads.borrow_mut().push(path.to_string());
+        self.check(path)?;
         self.files.read(path).await
     }
 
@@ -77,6 +92,7 @@ impl Storage for Versioned {
         if self.offline.get() {
             return Err(Error::Storage("offline".to_owned()));
         }
+        self.check(folder)?;
         let mut entries = self.files.list(folder).await?;
         for entry in &mut entries {
             let path = folder.join(&entry.name)?;
@@ -195,6 +211,70 @@ async_test! {
 
         storage.offline.set(false);
         assert_eq!(vault.rescan().await.unwrap(), changed(&["A.typ"]));
+    }
+
+    // As what a container made for itself in a project.
+    async fn what_may_not_be_read_does_not_keep_the_rest_from_opening() {
+        let files = [
+            ("Ideas.typ", "= Ideas"),
+            ("Secret.typ", "#link(\"Ideas\")[i] words"),
+            ("app/data/base.db", ""),
+            ("app/main.js", ""),
+        ];
+        let storage = Versioned::new(&files);
+        storage.lock(&["Secret.typ", "app/data"]);
+        let unreadable = |path: &str| Unreadable {
+            path: VaultPath::new(path).unwrap(),
+            reason: "Permission denied".to_owned(),
+        };
+
+        let listed = Vault::open_listed(storage.clone()).await.unwrap();
+        assert_eq!(listed.unreadable(), [unreadable("app/data")]);
+        let mut vault = Vault::open(storage.clone()).await.unwrap();
+
+        assert_eq!(vault.unreadable(), [unreadable("Secret.typ"), unreadable("app/data")]);
+        assert_eq!(vault.kind(&path("app/main.js")), Some(NodeKind::File));
+        assert_eq!(vault.kind(&path("app/data")), Some(NodeKind::Folder));
+        assert!(vault.read_note(&path("Secret.typ")).await.is_err());
+        assert!(vault.search("words").await.unwrap().is_empty());
+        assert_eq!(vault.rescan().await.unwrap(), None);
+
+        storage.lock(&[]);
+        let delta = vault.rescan().await.unwrap().unwrap();
+        assert_eq!(delta.added, [path("app/data/base.db")]);
+        assert_eq!(delta.changed, [path("Secret.typ")]);
+        assert_eq!(vault.backlinks(&path("Ideas.typ")).await.unwrap(), [path("Secret.typ")]);
+        assert!(vault.unreadable().is_empty());
+    }
+
+    // Its files are still there, and tabs show them.
+    async fn what_can_no_longer_be_read_stays_as_it_was() {
+        let files = [("Ideas.typ", ""), ("Home.typ", "#link(\"Ideas\")[i]"), ("app/main.js", "")];
+        let storage = Versioned::new(&files);
+        let mut vault = Vault::open(storage.clone()).await.unwrap();
+
+        storage.write(&path("Home.typ"), b"new").await.unwrap();
+        storage.lock(&["Home.typ", "app"]);
+        assert_eq!(vault.rescan().await.unwrap(), None);
+        assert_eq!(vault.unreadable().len(), 2);
+        assert_eq!(vault.kind(&path("app/main.js")), Some(NodeKind::File));
+        assert_eq!(vault.backlinks(&path("Ideas.typ")).await.unwrap(), [path("Home.typ")]);
+
+        storage.lock(&[]);
+        assert_eq!(vault.rescan().await.unwrap(), changed(&["Home.typ"]));
+        assert!(vault.unreadable().is_empty());
+    }
+
+    async fn a_folder_with_a_note_that_may_not_be_read_can_be_renamed() {
+        let storage = Versioned::new(&[("Work/secret.typ", ""), ("Work/Ideas.typ", "")]);
+        // This storage reads what it moves, unlike a folder on the device.
+        storage.lock(&["Archive/secret.typ"]);
+        let mut vault = Vault::open(storage.clone()).await.unwrap();
+
+        assert_eq!(vault.rename(&path("Work"), "Archive").await, Ok(path("Archive")));
+
+        assert_eq!(vault.rescan().await.unwrap(), None);
+        assert_eq!(vault.unreadable()[0].path, path("Archive/secret.typ"));
     }
 
     async fn backlinks_and_a_rename_preview_read_only_the_notes_to_rewrite() {

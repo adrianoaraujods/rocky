@@ -1,9 +1,12 @@
 use std::fs;
-use std::io::{self, ErrorKind};
+use std::io::{self, ErrorKind, Read as _};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use crate::storage::fallback_trash;
+#[cfg(target_os = "linux")]
+mod watches;
+
+use crate::storage::{Changes, fallback_trash};
 use crate::vault::spread;
 use crate::{DirEntry, EntryKind, Error, FileVersion, Result, Stat, Storage, VaultPath};
 
@@ -19,6 +22,8 @@ use crate::{DirEntry, EntryKind, Error, FileVersion, Result, Stat, Storage, Vaul
 pub struct FolderStorage {
     root: PathBuf,
     system_trash: bool,
+    #[cfg(target_os = "linux")]
+    watches: Option<std::sync::Arc<watches::Watches>>,
 }
 
 impl FolderStorage {
@@ -34,7 +39,24 @@ impl FolderStorage {
         Ok(Self {
             root,
             system_trash: false,
+            #[cfg(target_os = "linux")]
+            watches: None,
         })
+    }
+
+    /// Has the operating system tell what other programs change, from the first
+    /// time that is asked for on ([`Storage::changes`]). Only on Linux, and only where
+    /// it tells of everything; elsewhere this does nothing. Clones share what
+    /// was told, so only one vault is to ask for it.
+    #[must_use]
+    pub fn watched(self) -> Self {
+        #[cfg(target_os = "linux")]
+        return Self {
+            watches: Some(std::sync::Arc::new(watches::Watches::new())),
+            ..self
+        };
+        #[cfg(not(target_os = "linux"))]
+        self
     }
 
     /// Sends trashed files to the operating system's trash (the Windows
@@ -79,19 +101,28 @@ impl FolderStorage {
 
     fn read_now(&self, path: &VaultPath) -> Result<Option<Vec<u8>>> {
         let full = self.resolve(path);
-        match fs::read(&full) {
-            Ok(bytes) => Ok(Some(bytes)),
+        match read_file(&full) {
+            Ok(bytes) => Ok(bytes),
             Err(error) if is_missing(&error) || full.is_dir() => Ok(None),
             Err(error) => Err(failed(path, &error)),
         }
     }
 
-    /// Follows symbolic links; broken ones are left out. One to a folder that is
+    /// Follows symbolic links; broken ones are left out, and so is what has no
+    /// content of its own: pipes, sockets and devices. One to a folder that is
     /// in the vault already, or that holds it, says so (`also_at`): with the
     /// `node_modules` that pnpm makes, following them all lists each file ten
     /// times over, or more with each package.
     fn list_now(&self, path: &VaultPath) -> Result<Vec<DirEntry>> {
-        let entries = match fs::read_dir(self.resolve(path)) {
+        let full = self.resolve(path);
+        #[cfg(target_os = "linux")]
+        let watches = self.watches.as_ref().filter(|_| !is_own(path));
+        // First, so that what changes while it is listed is not missed.
+        #[cfg(target_os = "linux")]
+        if let Some(watches) = watches {
+            watches.folder(path, &full);
+        }
+        let entries = match fs::read_dir(&full) {
             Ok(entries) => entries,
             Err(error) if is_missing(&error) => return Err(Error::NotFound(path.clone())),
             Err(error) => return Err(failed(path, &error)),
@@ -102,14 +133,30 @@ impl FolderStorage {
         for entry in entries {
             let entry = entry.map_err(|error| failed(path, &error))?;
             let link = entry.file_type().is_ok_and(|kind| kind.is_symlink());
+            #[cfg(target_os = "linux")]
+            if let (true, Some(watches)) = (link, watches)
+                && !entry.path().is_dir()
+                && let Some(Ok(at)) = entry.file_name().to_str().map(|name| path.join(name))
+            {
+                watches.linked_file(&at, &entry.path());
+            }
             let metadata = if link {
                 fs::metadata(entry.path())
             } else {
                 entry.metadata()
             };
-            let Ok(metadata) = metadata else {
-                continue;
+            let metadata = match metadata {
+                Ok(metadata) => metadata,
+                // The names in the folder may be read, and nothing else of it.
+                Err(error) if !link && error.kind() == ErrorKind::PermissionDenied => {
+                    return Err(failed(path, &error));
+                }
+                Err(_) => continue,
             };
+            // A pipe or a socket, which a program left there to be talked to.
+            if !metadata.is_file() && !metadata.is_dir() {
+                continue;
+            }
             let mut also_at = Vec::new();
             if link && metadata.is_dir() {
                 let Ok(target) = fs::canonicalize(entry.path()) else {
@@ -143,6 +190,35 @@ fn path_in((at, real): &(VaultPath, PathBuf), target: &Path) -> Option<VaultPath
     inside
         .iter()
         .try_fold(at.clone(), |at, segment| at.join(segment.to_str()?).ok())
+}
+
+/// The bytes of the file at `full`, `None` when it is no file. A pipe is not
+/// waited for: opening one to read it lasts until another program writes to it.
+fn read_file(full: &Path) -> io::Result<Option<Vec<u8>>> {
+    let mut options = fs::File::options();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.custom_flags(rustix::fs::OFlags::NONBLOCK.bits().cast_signed());
+    }
+    let mut file = options.open(full)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Ok(None);
+    }
+    let mut bytes = Vec::new();
+    // Fails, rather than ending the app, when there is no room for it.
+    bytes.try_reserve_exact(usize::try_from(metadata.len()).unwrap_or(usize::MAX))?;
+    file.read_to_end(&mut bytes)?;
+    Ok(Some(bytes))
+}
+
+/// Whether `path` is in the folder that Rocky keeps its own files in, which no
+/// sweep looks at.
+#[cfg(target_os = "linux")]
+fn is_own(path: &VaultPath) -> bool {
+    path.segments().next() == Some(".rocky")
 }
 
 fn failed(path: &VaultPath, error: &io::Error) -> Error {
@@ -287,6 +363,14 @@ impl Storage for FolderStorage {
 
     fn has_system_trash(&self) -> bool {
         self.system_trash
+    }
+
+    fn changes(&self) -> Changes {
+        #[cfg(target_os = "linux")]
+        if let Some(watches) = &self.watches {
+            return watches.changes();
+        }
+        Changes::Unwatched
     }
 
     async fn list(&self, path: &VaultPath) -> Result<Vec<DirEntry>> {

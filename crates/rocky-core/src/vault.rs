@@ -35,16 +35,18 @@ mod resolve;
 mod search_index;
 mod sheets;
 mod sweep;
+mod tree_changes;
 
 use convert::converted_path;
 pub use convert::{DrawingConversion, PartLink};
 use moves::{Importers, map_through_moves};
 use resolve::ends_with;
 pub use sheets::{SheetBacklink, UnreadSpreadsheet};
-use sweep::Sweep;
 pub(crate) use sweep::spread;
+use sweep::{Due, Sweep};
 pub(crate) use sweep::{LISTS, READS};
 pub use sweep::{SweepStep, sweep_pause};
+use tree_changes::Told;
 
 /// A note created under a parent by [`Vault::create_child_note`].
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -57,6 +59,15 @@ pub struct ChildNote {
     /// The links its parent's move breaks: planned, not applied, as those of
     /// [`Vault::move_rewrites`]. Empty when the parent stays.
     pub rewrites: Vec<LinkRewrite>,
+}
+
+/// A folder or file of the vault that Rocky may not or cannot read
+/// ([`Vault::unreadable`]).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct Unreadable {
+    pub path: VaultPath,
+    /// The storage's own words: `Permission denied (os error 13)`.
+    pub reason: String,
 }
 
 /// A link rewrite a rename or move would make (issue #67): the link in the
@@ -110,11 +121,19 @@ pub struct Vault<S> {
     unsaved_text: usize,
     /// The sweep under way, between two of its steps.
     sweep: Option<Sweep>,
+    /// Where the next sweep has to look, whatever storage says.
+    due: Due,
+    /// Whether storage tells what other programs change.
+    watched: bool,
     /// Whether the notes were read since the vault was listed.
     indexed: bool,
     /// The hashes of what was read of files before then, to notice when the
     /// index then finds something else in them.
     read_early: Mutex<HashMap<VaultPath, u64>>,
+    /// What the last sweep could not read, and why.
+    unreadable: BTreeMap<VaultPath, String>,
+    /// What those who show the tree were told of it.
+    told: Told,
 }
 
 impl<S: Storage> Vault<S> {
@@ -131,6 +150,7 @@ impl<S: Storage> Vault<S> {
     pub async fn open_with_document_types(storage: S, types: DocumentTypes) -> Result<Self> {
         let mut vault = Self::unlisted(storage, types).await?;
         vault.rescan().await?;
+        vault.index.forget_placed();
         Ok(vault)
     }
 
@@ -156,6 +176,11 @@ impl<S: Storage> Vault<S> {
                         vault.index.remove(folder);
                         continue;
                     }
+                    Err(error) if !folder.is_root() => {
+                        let reason = sweep::reason(folder, error);
+                        vault.unreadable.insert(folder.clone(), reason);
+                        continue;
+                    }
                     listing => listing?,
                 };
                 for found in vault.indexable(folder, listing)? {
@@ -174,6 +199,7 @@ impl<S: Storage> Vault<S> {
                 }
             }
         }
+        vault.index.forget_placed();
         Ok(vault)
     }
 
@@ -196,9 +222,27 @@ impl<S: Storage> Vault<S> {
             saved_text: 0,
             unsaved_text: 0,
             sweep: None,
+            due: Due::Anywhere,
+            watched: false,
             indexed: false,
             read_early: Mutex::default(),
+            unreadable: BTreeMap::new(),
+            told: Told::new(),
         })
+    }
+
+    /// The folders and files that could not be read when they were last looked
+    /// at, sorted by path. They are in the tree, but what is in them is not
+    /// known. A vault of projects may have some that belong to another user,
+    /// such as what a container made.
+    pub fn unreadable(&self) -> Vec<Unreadable> {
+        let unreadable = self.unreadable.iter();
+        unreadable
+            .map(|(path, reason)| Unreadable {
+                path: path.clone(),
+                reason: reason.clone(),
+            })
+            .collect()
     }
 
     /// The storage behind the open vault.
@@ -270,6 +314,7 @@ impl<S: Storage> Vault<S> {
         if rescan {
             self.ignore = IgnoreRules::new(&self.settings.ignore);
             self.index = self.index.emptied();
+            self.told = Told::new();
             self.rescan().await?;
         }
         Ok(())
@@ -296,6 +341,11 @@ impl<S: Storage> Vault<S> {
     /// folder tree plus the extra note positions declared by `parents`.
     pub fn tree(&self) -> TreeNode {
         tree::build(self.index.entries(), &self.clone_edges(), &self.types)
+    }
+
+    /// What is at `path` in the index; `None` when nothing is.
+    pub fn kind(&self, path: &VaultPath) -> Option<NodeKind> {
+        self.index.kind(path)
     }
 
     /// The indexed file's document type: Typst for a Typst note, another

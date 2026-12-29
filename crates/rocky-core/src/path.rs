@@ -1,3 +1,4 @@
+use std::borrow::Borrow;
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
@@ -92,6 +93,14 @@ impl VaultPath {
     /// a custom [`DocumentTypes`] lookup uses that lookup instead.
     pub fn is_note(&self) -> bool {
         DocumentTypes::default().is_note(self)
+    }
+}
+
+/// Paths are ordered and hashed as their text, so a map of them can be asked
+/// for a text that is no path, such as where a folder's content begins.
+impl Borrow<str> for VaultPath {
+    fn borrow(&self) -> &str {
+        &self.0
     }
 }
 

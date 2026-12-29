@@ -307,7 +307,7 @@ impl<S> Vault<S> {
         let exact: Vec<VaultPath> = aliased
             .iter()
             .filter(|note| {
-                let note = self.index.notes().get(note);
+                let note = self.index.notes().get(*note);
                 note.is_some_and(|note| note.aliases.iter().any(|alias| alias == path))
             })
             .cloned()

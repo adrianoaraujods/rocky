@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 
 use rocky_core::{
     FolderStorage, Heading, NodeKind, NoteSummary, ParentResolution, PluginFolder, ResolvedLink,
-    SearchResult, Settings, SheetBacklink, Snippet, SweepStep, TrashEntry, TreeNode,
-    UnreadSpreadsheet, Vault, VaultPath, sweep_pause,
+    SearchResult, Settings, SheetBacklink, Snippet, SweepStep, TrashEntry, TreeChanges,
+    UnreadSpreadsheet, Unreadable, Vault, VaultPath, sweep_pause,
 };
 use serde::{Deserialize, Serialize};
 use tauri::Emitter as _;
@@ -44,9 +44,9 @@ impl OpenVault {
     }
 }
 
-/// Spawns the watcher's sweep for this open (issue #60): every second, or
-/// less often when sweeps are slow ([`sweep_pause`]), it reconciles the index
-/// with the folder (`Vault::sweep_step`) and emits
+/// Spawns the watcher's sweep for this open (issue #60): every so often
+/// ([`Vault::pause_after`]) it reconciles the index with the folder
+/// (`Vault::sweep_step`) and emits
 /// `vault-changed` with what changed outside Rocky, as index deltas —
 /// paths, never file bytes. Every open bumps the generation, so a sweep
 /// for a vault that was replaced or closed stops itself, and tasks never
@@ -74,13 +74,14 @@ fn spawn_watcher(app: tauri::AppHandle, open: OpenVault) {
                 let started = Instant::now();
                 let step = vault.sweep_step().await;
                 busy += started.elapsed();
+                let found = matches!(step, Ok(SweepStep::Done(Some(_))));
+                pause = vault.pause_after(busy, found);
                 match step {
                     Ok(SweepStep::More) => {}
                     Ok(SweepStep::Done(delta)) => break Ok(delta),
                     Err(error) => break Err(error),
                 }
             };
-            pause = sweep_pause(busy);
             // Busy or a storage hiccup: the next sweep reconciles.
             if let Ok(Some(delta)) = swept {
                 // A window that is gone takes this sweep with it.
@@ -177,10 +178,16 @@ pub async fn open_vault(
     Ok(recent.record(path).err().map(|error| error.to_string()))
 }
 
-/// The open vault's folder tree.
+/// The open vault's folder tree: what changed in it since the revision
+/// `since`, or all of it.
 #[tauri::command]
-pub async fn vault_tree(open: tauri::State<'_, OpenVault>) -> Result<TreeNode> {
-    Ok(opened(&*open.0.lock().await)?.tree())
+pub async fn vault_tree(
+    open: tauri::State<'_, OpenVault>,
+    since: Option<String>,
+) -> Result<TreeChanges> {
+    let mut vault = open.0.lock().await;
+    let vault = vault.as_mut().ok_or_else(no_vault)?;
+    Ok(vault.tree_since(since.as_deref()))
 }
 
 /// The text of the note at `path`.
@@ -324,7 +331,7 @@ pub async fn move_to(
 /// A device folder's storage. Desktop deletes go to the operating system's
 /// trash; Android has none, so they go to the vault's fallback trash.
 fn storage(path: &std::path::Path) -> Result<FolderStorage> {
-    let storage = FolderStorage::new(path)?;
+    let storage = FolderStorage::new(path)?.watched();
     #[cfg(desktop)]
     let storage = storage.with_system_trash();
     Ok(storage)
@@ -516,6 +523,12 @@ pub async fn unread_spreadsheets(
     Ok(opened(&*open.0.lock().await)?.unread_spreadsheets())
 }
 
+/// The folders and files that could not be read, and why.
+#[tauri::command]
+pub async fn unreadable(open: tauri::State<'_, OpenVault>) -> Result<Vec<Unreadable>> {
+    Ok(opened(&*open.0.lock().await)?.unreadable())
+}
+
 /// The notes that import, include or embed `path` directly (ADR-0024,
 /// issue #68), sorted by path. Empty when none do.
 #[tauri::command]
@@ -567,7 +580,7 @@ pub async fn open_file(
     let full = {
         let vault = open.0.lock().await;
         let vault = opened(&vault)?;
-        if !contains_non_note_file(&vault.tree(), &path) {
+        if vault.kind(&path) != Some(NodeKind::File) {
             return Err(CommandError::new(
                 "NotFound",
                 format!("\"{path}\" is not an indexed non-note file"),
@@ -581,15 +594,6 @@ pub async fn open_file(
     app.opener()
         .open_path(full.to_string_lossy().into_owned(), None::<&str>)
         .map_err(|error| CommandError::new("Storage", format!("\"{path}\": {error}")))
-}
-
-fn contains_non_note_file(node: &TreeNode, path: &VaultPath) -> bool {
-    if node.path == *path {
-        return node.kind == NodeKind::File;
-    }
-    node.children
-        .iter()
-        .any(|child| contains_non_note_file(child, path))
 }
 
 /// A [`rocky_core::LinkRewrite`] over the wire (issue #67): camelCase, with

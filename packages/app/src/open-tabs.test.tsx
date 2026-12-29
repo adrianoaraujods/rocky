@@ -329,6 +329,7 @@ function memoryVault(files: Record<string, string>) {
     backlinks: async () => [],
     sheetBacklinks: async () => [],
     unreadSpreadsheets: async () => [],
+    unreadable: async () => [],
     usedBy: async () => [],
     dependents: async () => [],
     watchVault(onDelta) {

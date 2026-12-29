@@ -319,6 +319,12 @@ export interface Client {
   unreadSpreadsheets(): Promise<UnreadSpreadsheet[]>
 
   /**
+   * The folders and files that could not be read when they were last looked
+   * at, sorted by path. They are in the tree, without what is in them.
+   */
+  unreadable(): Promise<Unreadable[]>
+
+  /**
    * The notes that import, include or read `path` directly (ADR-0024, issue
    * #68), sorted by path: every note whose `#import`, `#include` or call such
    * as `image()` or `csv()` resolves to `path`. Empty when none do.
@@ -708,6 +714,13 @@ export type SheetBacklink = {
   sheet: string | null
   /** The cell, or the range that shares the link: `B4`, `B4:C5`. */
   cell: string
+}
+
+/** A folder or file that cannot be read (`Client.unreadable`). */
+export type Unreadable = {
+  path: string
+  /** Why, in the storage's own words: `Permission denied (os error 13)`. */
+  reason: string
 }
 
 /** A spreadsheet whose links cannot be read (`Client.unreadSpreadsheets`). */

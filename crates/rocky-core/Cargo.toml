@@ -26,6 +26,10 @@ typst-syntax = "=0.15.1"
 [target.'cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))'.dependencies]
 trash = "=5.4.0"
 
+# Reads files without waiting for a pipe.
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "=1.1.6", features = ["fs"] }
+
 # One suite runs natively and on wasm32 (spec #38, Testing Decisions): the
 # same async tests, driven by pollster natively and by wasm-bindgen-test (in
 # Node) on wasm32. `.cargo/config.toml` sets the wasm32 test runner.

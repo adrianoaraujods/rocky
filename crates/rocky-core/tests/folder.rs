@@ -328,3 +328,46 @@ fn a_huge_file_that_keeps_changing_is_followed_without_reading_it() {
     let delta = pollster::block_on(vault.rescan()).unwrap().unwrap();
     assert_eq!(delta.changed, [path("Film.mp4")]);
 }
+
+/// Programs leave these in their folders to be talked to. Reading a pipe waits
+/// until something is written to it.
+#[cfg(unix)]
+#[test]
+fn a_pipe_or_a_socket_is_no_file_of_the_vault() {
+    let dir = folder(&[("Ideas.typ", "= Ideas")]);
+    let pipe = dir.path().join("Pipe.typ");
+    let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+    assert!(made.unwrap().success());
+    let _socket = std::os::unix::net::UnixListener::bind(dir.path().join("Socket.typ")).unwrap();
+    std::os::unix::fs::symlink(&pipe, dir.path().join("Link.typ")).unwrap();
+
+    let vault = open(dir.path());
+
+    assert_eq!(files(&vault.tree()), ["Ideas.typ"]);
+    assert!(vault.unreadable().is_empty());
+    // One that took the place of a file since that was listed.
+    let read = pollster::block_on(vault.storage().read(&path("Pipe.typ")));
+    assert_eq!(read, Ok(None));
+}
+
+/// It may be listed, but nothing in it looked at.
+#[cfg(unix)]
+#[test]
+fn a_folder_that_may_not_be_entered_keeps_what_was_known_of_it() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let dir = folder(&[("Ideas.typ", ""), ("data/One.typ", "")]);
+    let mut vault = open(dir.path());
+    let data = dir.path().join("data");
+    let allow = |mode| fs::set_permissions(&data, fs::Permissions::from_mode(mode)).unwrap();
+    allow(0o644);
+    if fs::metadata(data.join("One.typ")).is_ok() {
+        return; // Run by root, whom nothing is refused.
+    }
+
+    assert_eq!(pollster::block_on(vault.rescan()).unwrap(), None);
+
+    assert_eq!(vault.unreadable()[0].path, path("data"));
+    assert_eq!(files(&vault.tree()), ["data/One.typ", "Ideas.typ"]);
+    allow(0o755);
+}

@@ -44,6 +44,8 @@ libsoup-3.0-dev` on Ubuntu.
   inspector:
   `cargo build --release -p rocky --features tauri/custom-protocol,tauri/devtools`, after
   `pnpm --filter @rocky/tauri build`.
+- `node tooling/perf/measure-changes.mjs <folder>` does the same while other programs change
+  the vault: a checkout, an install, a log that grows, and `--idle <minutes>` of nothing.
 
 ## Android
 

@@ -1,5 +1,3 @@
-use std::any::Any;
-
 use futures_util::future::join_all;
 
 use crate::trash::{self, TRASH};
@@ -88,12 +86,12 @@ pub trait Storage {
         false
     }
 
-    /// Calls `on_change` with each path changed outside Rocky, for as long
-    /// as the returned [`Watch`] is kept. `None` when the backend cannot
-    /// watch (the default).
-    fn watch(&self, on_change: Box<dyn Fn(VaultPath)>) -> Option<Watch> {
-        let _ = on_change;
-        None
+    /// Where something may have changed since the last call, for a sweep to look
+    /// there and nowhere else. A folder counts from when it was last listed.
+    /// Never leaves out a change that it could know of: by default, and wherever
+    /// a backend is not sure, that is anywhere.
+    fn changes(&self) -> Changes {
+        Changes::Unwatched
     }
 }
 
@@ -155,14 +153,25 @@ pub struct Stat {
     pub modified: Option<u64>,
 }
 
-/// Keeps a [`Storage::watch`] running; dropping it stops watching.
-pub struct Watch(#[allow(dead_code)] Box<dyn Any>);
+/// What [`Storage::changes`] tells.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Changes {
+    /// The backend does not know what other programs change.
+    Unwatched,
+    /// It does, but this time anything may have changed.
+    Anywhere,
+    /// Nothing changed but in these folders.
+    In(Vec<Changed>),
+}
 
-impl Watch {
-    /// Wraps whatever keeps the backend's watcher alive.
-    pub fn new(guard: impl Any) -> Self {
-        Self(Box::new(guard))
-    }
+/// A folder in which something changed ([`Changes::In`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Changed {
+    /// It may be gone, or be a file, or not belong to the vault.
+    pub path: VaultPath,
+    /// Whether another folder may have taken its place, so that everything
+    /// inside it changed too, and not only what it directly contains.
+    pub anew: bool,
 }
 
 /// Moves `path` under `.rocky/trash/`, at its original path, and records
