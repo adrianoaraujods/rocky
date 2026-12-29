@@ -945,8 +945,8 @@ pub fn extract_markdown_headings(text: &str) -> Vec<Heading> {
             .find('\n')
             .map_or(text.len(), |at| offset + at);
         if let Some(part) = foreign.next_if(|part| part.start <= end) {
-            // From the line after it.
-            let after = part.end.max(offset + 1) - 1;
+            // From the line after it: it ends with that line's feed, or in it.
+            let after = text.floor_char_boundary(part.end.max(offset + 1) - 1);
             offset = text[after..]
                 .find('\n')
                 .map_or(text.len(), |at| after + at + 1);
