@@ -254,8 +254,8 @@ async fn the_tree_shows_the_vault_folder() {
             .map(|child| {
                 format!(
                     "{} {}",
-                    child["kind"].as_str().unwrap(),
-                    child["path"].as_str().unwrap()
+                    child["kind"].as_str().unwrap_or("file"),
+                    child["name"].as_str().unwrap()
                 )
             })
             .collect()
@@ -263,7 +263,7 @@ async fn the_tree_shows_the_vault_folder() {
     assert_eq!(children(&tree), ["folder Projects", "note Ideas.typ"]);
     assert_eq!(
         children(&tree["children"][0]),
-        ["file Projects/plan.pdf", "note Projects/Rocky.typ"]
+        ["file plan.pdf", "note Rocky.typ"]
     );
 }
 
@@ -283,7 +283,7 @@ async fn removing_a_clone_over_http_edits_parents_without_trashing_the_note() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|node| node["path"] == "Plain.typ")
+        .find(|node| node["name"] == "Plain.typ")
         .unwrap();
     assert_eq!(plain["children"][0]["path"], "Shared.typ");
     assert_eq!(plain["children"][0]["clone"], true);
@@ -306,9 +306,9 @@ async fn removing_a_clone_over_http_edits_parents_without_trashing_the_note() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|node| node["path"] == "Plain.typ")
+        .find(|node| node["name"] == "Plain.typ")
         .unwrap();
-    assert_eq!(plain["children"], json!([]));
+    assert_eq!(plain["children"], Value::Null);
 }
 
 #[tokio::test]
@@ -736,7 +736,7 @@ async fn reopening_the_vault_picks_up_changes_made_on_disk() {
     server.call("openVault", json!({ "vault": vault })).await;
     let tree = server.call("tree", json!({})).await.json()["whole"].take();
 
-    assert_eq!(tree["children"][0]["path"], "Later.typ");
+    assert_eq!(tree["children"][0]["name"], "Later.typ");
 }
 
 #[tokio::test]

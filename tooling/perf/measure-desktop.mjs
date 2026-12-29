@@ -3,19 +3,30 @@
 //
 //   cargo build --release -p rocky --features tauri/custom-protocol,tauri/devtools
 //   node tooling/perf/measure-desktop.mjs <vault> [--seconds 40] [--runs 1]
-//     [--use] [--edit] [--profile <file>] [--memory 9]
+//     [--restore] [--cold] [--use] [--edit] [--profile <file>] [--memory 9]
 //
 // The page is asked for its state through WebKit's inspector, which `devtools`
 // lets in, so a page that hangs or dies still gives a result. Reported:
 //   shown    from the start of the app until the vault's tree is there
+//   painted  until the page drew anything
 //   freeze   the longest the page took to answer, and all over 100 ms added up
 //   shell, page   the most memory of the app's process and of its page's (MB)
 //   later    the CPU time both use in the last 10 s, when nothing happens
+// `--restore` starts with two notes and the backlinks open, as the last session
+// left them, and gives until the note is there (`note`) and until its backlinks
+// are known, which takes all notes (`known`). `--cold` drops the disk cache
+// before each run, for which it needs `sudo`.
 // `--use` does what a user does next, a step at a time, and gives how long each
 // took to show and to answer again. `--edit` adds a file to the vault from
 // outside, 10 s before the end, and removes it again. `--profile` writes where the page's time
 // went. The app is stopped when it uses more than `--memory` GB.
-import { existsSync, rmSync, writeFileSync } from "node:fs"
+import {
+  existsSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
 import { join, resolve } from "node:path"
 import { parseArgs } from "node:util"
 
@@ -35,6 +46,8 @@ const { values, positionals } = parseArgs({
   options: {
     seconds: { type: "string", default: "40" },
     runs: { type: "string", default: "1" },
+    restore: { type: "boolean", default: false },
+    cold: { type: "boolean", default: false },
     use: { type: "boolean", default: false },
     edit: { type: "boolean", default: false },
     profile: { type: "string" },
@@ -50,8 +63,25 @@ if (!vault || !existsSync(vault)) {
   console.error("usage: measure-desktop.mjs <vault> [options]")
   process.exit(2)
 }
+/** Two small notes of the vault, the same ones each time. */
+const open = values.restore
+  ? readdirSync(join(vault, "Notes"), { recursive: true })
+      .filter((path) => path.endsWith(".md") && path.includes("/"))
+      .toSorted()
+      .slice(0, 2)
+      .map((path) => `Notes/${path}`)
+  : undefined
+/** The first words of their text, by which the page is seen to show one. */
+const texts = open?.map((path) => {
+  const text = readFileSync(join(vault, path), "utf8")
+  return /^[a-z][a-z ]{30}/m.exec(text)?.[0]
+})
+
 /** What the page shows: rows of the tree, elements in all, and any error. */
 const PROBE = `({
+  painted: Math.round(performance.timeOrigin + performance.getEntriesByName("first-contentful-paint")[0]?.startTime),
+  note: ${JSON.stringify(texts ?? [])}.some((text) => document.querySelector(".cm-content")?.textContent.includes(text)),
+  known: document.body.textContent.includes("Links here"),
   rows: document.querySelectorAll("[role=treeitem]").length,
   elements: document.getElementsByTagName("*").length,
   alert: document.querySelector("[role=alert]")?.textContent.slice(0, 200),
@@ -110,10 +140,15 @@ process.exit(0)
 async function measure() {
   const app = await startApp(resolve(values.app), vault, {
     memory: Number(values.memory),
+    cold: values.cold,
+    open,
   })
   const { since, early, most } = app
   const end = Number(values.seconds) * 1000
   let shown
+  let note
+  let known
+  let painted
   let state
   let freeze = 0
   let frozen = 0
@@ -139,7 +174,11 @@ async function measure() {
         freeze = Math.max(freeze, took)
         if (took > 100) frozen += took
         if (!value) break
-        state = value
+        const { painted: at, note: hasNote, known: hasLinks, ...rest } = value
+        state = rest
+        if (at) painted ??= at - app.startedAt
+        if (hasNote) note ??= since()
+        if (hasLinks) known ??= since()
         if (value.rows > 0) shown ??= since()
         if (values.use && !steps && value.rows > 0) {
           steps = {}
@@ -150,7 +189,7 @@ async function measure() {
           later = app.cpu()
           if (values.edit) edited = edit()
         }
-        await sleep(50)
+        await sleep(shown === undefined ? 10 : 50)
       }
       if (later !== undefined) later = app.cpu() - later
       if (values.profile) await saveProfile(page, values.profile)
@@ -161,7 +200,9 @@ async function measure() {
   }
   if (early.died) console.error(app.output().split("\n").slice(-8).join("\n"))
   return {
+    painted,
     shown,
+    ...(open && { note, known }),
     freeze: Math.round(freeze),
     frozen: Math.round(frozen),
     shell: Math.round(most.shell),

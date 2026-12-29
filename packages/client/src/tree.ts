@@ -5,18 +5,38 @@
  */
 import type { TreeNode } from "./types.ts"
 
+/**
+ * A node as the core sends it: without the path of one that is where its name
+ * says, in what lists it, without the kind of a file and without an empty
+ * `children`. That is a third of what a large vault's tree takes otherwise.
+ */
+export type SentNode = Omit<TreeNode, "path" | "kind" | "children"> & {
+  path?: string
+  kind?: TreeNode["kind"]
+  children?: SentNode[]
+}
+
 /** `TreeChanges` of `rocky-core`; keep the two in step. */
 export type TreeChanges = {
   /** Names the tree as it is now, to ask for what changes after it. */
   revision: string
   /** All of it, when there is nothing to start from or most of it changed. */
-  whole?: TreeNode
+  whole?: SentNode
   /**
    * The folders that list something else than before, outer ones first. The
    * folders in them come without what those list: it is as it was, or they are
    * here themselves.
    */
-  folders: TreeNode[]
+  folders: SentNode[]
+}
+
+/** Puts back in `node` what it was sent without; `lister` lists it. */
+function filled(node: SentNode, lister = ""): TreeNode {
+  node.path ??= lister ? `${lister}/${node.name}` : node.name
+  node.kind ??= "file"
+  node.children ??= []
+  for (const child of node.children) filled(child, node.path)
+  return node as TreeNode
 }
 
 /** Gives the tree as it is now, going by what `ask` says changed in it. */
@@ -30,11 +50,17 @@ export function treeReader(
 
   async function read(): Promise<TreeNode> {
     let changes = await ask(known?.revision)
-    let tree = changes.whole ?? (known && changed(known.tree, changes.folders))
+    let tree = changes.whole
+      ? filled(changes.whole)
+      : known &&
+        changed(
+          known.tree,
+          changes.folders.map((folder) => filled(folder)),
+        )
     if (!tree) {
       // Not the tree that these changes are for.
       changes = await ask()
-      tree = changes.whole
+      tree = changes.whole && filled(changes.whole)
     }
     if (!tree) throw new Error("The vault did not give its files")
     known = { revision: changes.revision, tree }

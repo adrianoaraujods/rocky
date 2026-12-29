@@ -53,9 +53,26 @@ pub trait Storage {
         listings
     }
 
+    /// [`Storage::list_names`] of each of `folders`, in order, as
+    /// [`Storage::list_all`].
+    async fn list_all_names(&self, folders: &[VaultPath]) -> Vec<Result<Vec<DirEntry>>> {
+        let mut listings = Vec::with_capacity(folders.len());
+        for folders in folders.chunks(READS) {
+            listings.extend(join_all(folders.iter().map(|folder| self.list_names(folder))).await);
+        }
+        listings
+    }
+
     /// [`Storage::read`] of each of `files`, in order, all at once.
     async fn read_all(&self, files: &[&VaultPath]) -> Vec<Result<Option<Vec<u8>>>> {
         join_all(files.iter().map(|file| self.read(file))).await
+    }
+
+    /// [`Storage::list`] of a folder that is about to be copied and then
+    /// deleted: fails, saying why, when it holds anything that the listing
+    /// leaves out, as that would be lost.
+    async fn list_whole(&self, path: &VaultPath) -> Result<Vec<DirEntry>> {
+        self.list(path).await
     }
 
     /// What is at `path`, or `None` when nothing is.
@@ -69,8 +86,20 @@ pub trait Storage {
         if self.stat(to).await?.is_some() {
             return Err(Error::AlreadyExists(to.clone()));
         }
-        copy_recursive(self, from, to).await?;
-        self.delete(from).await
+        move_by_copy(self, from, to).await
+    }
+
+    /// Moves the file or folder at `from` to `to` in the vault's fallback trash,
+    /// where nothing is yet, in a folder that exists: whole or, when it fails,
+    /// not at all. As [`Storage::rename`], but `to` may be on another disk.
+    async fn move_to_trash(&self, from: &VaultPath, to: &VaultPath) -> Result<()> {
+        move_by_copy(self, from, to).await
+    }
+
+    /// Moves what is at `from` in the vault's fallback trash back to `to`: as
+    /// [`Storage::rename`], but the trash may be on another disk.
+    async fn move_from_trash(&self, from: &VaultPath, to: &VaultPath) -> Result<()> {
+        self.rename(from, to).await
     }
 
     /// Moves the file or folder at `path` to the trash. Backends with a
@@ -190,13 +219,31 @@ pub(crate) async fn fallback_trash<S: Storage + ?Sized>(
     }
     let mut target = VaultPath::new(&format!("{TRASH}/{path}"))?;
     let mut copy = 1;
-    while storage.stat(&target).await?.is_some() {
-        copy += 1;
-        target = numbered(path, copy)?;
+    loop {
+        while storage.stat(&target).await?.is_some() {
+            copy += 1;
+            target = numbered(path, copy)?;
+        }
+        if let Some(folder) = target.parent() {
+            storage.create_folder(&folder).await?;
+        }
+        // First, so that whatever gets there can be restored to its place.
+        trash::record(storage, &target, path).await?;
+        let moved = storage.move_to_trash(path, &target).await;
+        if moved.is_err() && matches!(storage.stat(&target).await, Ok(None)) {
+            // It says nothing about any file, so it may stay if this fails too.
+            let _ = trash::forget(storage, &target).await;
+            let _ = trash::remove_empty_folders_of(storage, &target).await;
+        }
+        match moved {
+            // A link that leads nowhere is there, which `stat` does not see.
+            Err(Error::AlreadyExists(at)) if at == target => {
+                copy += 1;
+                target = numbered(path, copy)?;
+            }
+            moved => return moved,
+        }
     }
-    copy_recursive(storage, path, &target).await?;
-    storage.delete(path).await?;
-    trash::record(storage, &target, path).await
 }
 
 fn numbered(path: &VaultPath, copy: u32) -> Result<VaultPath> {
@@ -216,6 +263,22 @@ fn numbered(path: &VaultPath, copy: u32) -> Result<VaultPath> {
 /// The bytes a copy holds in memory at once, unless one file has more.
 const COPIED_AT_ONCE: u64 = 32 * 1024 * 1024;
 
+/// Copies what is at `from` to `to`, where nothing is yet, and deletes it once
+/// all of it is there. A copy that fails is removed again.
+pub(crate) async fn move_by_copy<S: Storage + ?Sized>(
+    storage: &S,
+    from: &VaultPath,
+    to: &VaultPath,
+) -> Result<()> {
+    if let Err(error) = copy_recursive(storage, from, to).await {
+        return Err(match storage.delete(to).await {
+            Ok(()) => error,
+            Err(left) => Error::Storage(format!("{error}; part of a copy is left: {left}")),
+        });
+    }
+    storage.delete(from).await
+}
+
 /// Copies the file or folder at `from` to `to`, many files at a time: a
 /// browser answers many calls together far sooner than one after the other.
 async fn copy_recursive<S: Storage + ?Sized>(
@@ -233,7 +296,7 @@ async fn copy_recursive<S: Storage + ?Sized>(
     let mut folders = vec![(from.clone(), to.clone())];
     while let Some((from, to)) = folders.pop() {
         storage.create_folder(&to).await?;
-        for entry in storage.list(&from).await? {
+        for entry in storage.list_whole(&from).await? {
             let (from, to) = (from.join(&entry.name)?, to.join(&entry.name)?);
             match entry.kind {
                 EntryKind::Folder => folders.push((from, to)),

@@ -5,7 +5,7 @@
  */
 import type * as Wasm from "../wasm/rocky_wasm.js"
 import { exportVaultZip } from "./export.ts"
-import type { Method, Port, Request, Response } from "./protocol.ts"
+import type { Port, Request, Response } from "./protocol.ts"
 import type { StorageBackend } from "./storage.ts"
 import type { TreeChanges } from "./tree.ts"
 import {
@@ -17,7 +17,7 @@ import {
 
 type WasmExports = Pick<
   typeof Wasm,
-  "Vault" | "readProperties" | "writeProperties"
+  "Vault" | "readProperties" | "turnOf" | "writeProperties"
 >
 
 export type ServeOptions = {
@@ -61,71 +61,16 @@ const pauseAfter = (sweep: number): number =>
   Math.min(Math.max(sweep * 10, 1000), 30_000)
 
 /**
- * The calls that do not depend on what the notes say, so they are answered
- * while the notes of a vault just opened are still being read.
- */
-const EARLY: ReadonlySet<Method> = new Set<Method>([
-  "tree",
-  "readNote",
-  "readFile",
-  "writeNote",
-  "writeFile",
-  "writeFileBytes",
-  "createNote",
-  "createFile",
-  "createFolder",
-  "readSettings",
-  "hasSettings",
-  "listSnippets",
-  "listPlugins",
-  "readPluginFile",
-  "readLayout",
-  "writeLayout",
-  "readProperties",
-  "writeProperties",
-  "exportVault",
-  "recentVaults",
-  "removeRecentVault",
-  "lastVault",
-])
-
-/**
- * The calls that have to wait and leave the vault's files alone, so that the
- * calls above may go ahead of them. None goes ahead of any other call that
- * waits, such as a rename: a file read or saved after it is the one it left.
- */
-const LEAVES_FILES: ReadonlySet<Method> = new Set<Method>([
-  "resolveLink",
-  "resolveParent",
-  "linkTarget",
-  "noteHeadings",
-  "listNotes",
-  "search",
-  "pendingText",
-  "contentHash",
-  "setText",
-  "clearText",
-  "backlinks",
-  "sheetBacklinks",
-  "unreadSpreadsheets",
-  "unreadable",
-  "usedBy",
-  "dependents",
-  "trashed",
-  "renameRewrites",
-  "moveRewrites",
-  "drawingConversion",
-])
-
-/**
  * Answers client calls arriving on `port`, one at a time (the vault never sees
  * overlapping calls) and in order, except that those needing what the notes
- * say wait until a vault just opened has read them, and others go ahead.
+ * say wait until a vault just opened has read them, and others go ahead. Which
+ * do is up to `Turn` in rocky-core.
  */
 export function serveVault(port: Port, options: ServeOptions): void {
   let wasm: Promise<WasmExports> | undefined
   const loaded = (): Promise<WasmExports> => (wasm ??= options.load())
   let vault: Wasm.Vault | undefined
+  let turnOf: WasmExports["turnOf"] | undefined
   /** The storage behind the open vault, kept for exporting it. */
   let storage: StorageBackend | undefined
   let queue: Promise<unknown> = Promise.resolve()
@@ -187,7 +132,10 @@ export function serveVault(port: Port, options: ServeOptions): void {
         if (request.method === "openVault") {
           await answer(request)
           failure = undefined
-        } else if (failure !== undefined && !EARLY.has(request.method)) {
+        } else if (
+          failure !== undefined &&
+          turnOf?.(request.method) !== "files"
+        ) {
           // Without its notes read, the vault cannot answer.
           failedCalls = true
           await answer(request, failure)
@@ -205,7 +153,8 @@ export function serveVault(port: Port, options: ServeOptions): void {
   const handle = async (request: Request): Promise<unknown> => {
     switch (request.method) {
       case "openVault": {
-        const { Vault } = await loaded()
+        const { Vault, turnOf: turns } = await loaded()
+        turnOf = turns
         const backend = await options.openStorage(...request.args)
         storage = backend
         const opened = await Vault.open(backend)
@@ -346,8 +295,8 @@ export function serveVault(port: Port, options: ServeOptions): void {
     // Those waiting are for the vault that is open now.
     if (method === "openVault") return waiting.length > 0
     return (
-      !EARLY.has(method) ||
-      waiting.some((request) => !LEAVES_FILES.has(request.method))
+      turnOf?.(method) !== "files" ||
+      waiting.some((request) => turnOf?.(request.method) === "changes")
     )
   }
 

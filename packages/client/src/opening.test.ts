@@ -6,6 +6,15 @@ import { expect, it } from "vitest"
 import type { Port } from "./protocol.ts"
 import { serveVault, type ServeOptions } from "./serve.ts"
 
+/** When the calls these tests make get their turn, as the core says it. */
+const TURNS: Record<string, "files" | "notes"> = {
+  tree: "files",
+  readNote: "files",
+  writeNote: "files",
+  listNotes: "notes",
+  clearText: "notes",
+}
+
 /** Serves a vault whose first sweep ends when the test says so. */
 function openedVault(options: Partial<ServeOptions> = {}) {
   const ran: string[] = []
@@ -48,7 +57,10 @@ function openedVault(options: Partial<ServeOptions> = {}) {
     },
   }
   serveVault(port, {
-    load: async () => ({ Vault: { open: async () => vault } }),
+    load: async () => ({
+      Vault: { open: async () => vault },
+      turnOf: (call: string) => TURNS[call] ?? "changes",
+    }),
     openStorage: async () => ({}),
     ...options,
   } as unknown as ServeOptions)

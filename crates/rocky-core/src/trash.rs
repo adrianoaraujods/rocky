@@ -70,6 +70,15 @@ pub(crate) async fn record<S: Storage + ?Sized>(
     save(storage, &record).await
 }
 
+/// Takes back what [`record`] wrote about `path`.
+pub(crate) async fn forget<S: Storage + ?Sized>(storage: &S, path: &VaultPath) -> Result<()> {
+    let mut record = load(storage).await?;
+    if record.trashed.remove(path).is_none() {
+        return Ok(());
+    }
+    save(storage, &record).await
+}
+
 /// Every entry in the trash, by its place there. A file or empty folder in
 /// the trash that no record covers (put there outside Rocky) is an entry of
 /// its own, restored to its path inside the trash.
@@ -134,20 +143,32 @@ pub(crate) async fn restore<S: Storage + ?Sized>(
     if let Some(parent) = original.parent().filter(|parent| !parent.is_root()) {
         storage.create_folder(&parent).await?;
     }
-    storage.rename(path, &original).await?;
-    let mut record = load(storage).await?;
-    if record.trashed.remove(path).is_some() {
-        save(storage, &record).await?;
-    }
-    // The folders that only held it in the trash go too.
+    storage.move_from_trash(path, &original).await?;
+    forget(storage, path).await?;
+    remove_empty_folders_of(storage, path).await?;
+    Ok(original)
+}
+
+/// Removes the folders in the trash that only held what was at `path`.
+pub(crate) async fn remove_empty_folders_of<S: Storage + ?Sized>(
+    storage: &S,
+    path: &VaultPath,
+) -> Result<()> {
+    let record = load(storage).await?;
     let root = trash_root();
     let mut parent = path.parent();
     while let Some(folder) = parent.filter(|folder| *folder != root && folder.starts_with(&root)) {
-        if record.trashed.contains_key(&folder) || !storage.list(&folder).await?.is_empty() {
+        if record.trashed.contains_key(&folder) || !is_empty(storage, &folder).await {
             break;
         }
         storage.delete(&folder).await?;
         parent = folder.parent();
     }
-    Ok(original)
+    Ok(())
+}
+
+/// Whether there is nothing at all in `folder`, not even what a listing leaves out.
+async fn is_empty<S: Storage + ?Sized>(storage: &S, folder: &VaultPath) -> bool {
+    let listed = storage.list_whole(folder).await;
+    listed.is_ok_and(|entries| entries.is_empty())
 }

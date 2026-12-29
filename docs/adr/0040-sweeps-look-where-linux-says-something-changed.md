@@ -11,7 +11,7 @@ The watcher's sweep (ADR-0004's model, in ADR-0013) listed every folder. In a va
 - **The storage backend tells where something changed** (`Storage::changes`): in no folder, in these, anywhere, or that it does not know. This takes the place of ADR-0019's "optional watch". The sweep stays the one that finds out what changed; it only looks in fewer places. So what the system tells never has to be right about more than where to look.
 - **A vault is watched whole or not at all.** One with a folder on a network drive or another filesystem that does not tell of every change, or with more folders than half of what Linux watches for a user, is swept as before. The other half is for editors and dev servers.
 - **Everything is still looked at every two minutes**, when the system says that it lost count, and after a sweep that failed.
-- **The vault opens first.** The first sweep after that is of everything, and begins to watch each folder before it lists it, so nothing falls between the two.
+- **The vault opens first**, with only its files listed on the desktop (ADR-0041). The first sweep after that is of everything, and begins to watch each folder before it lists it, so nothing falls between the two.
 - **A burst is told once a second**, and a single change within a quarter of one.
 
 ## Considered options

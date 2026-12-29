@@ -106,3 +106,45 @@ it("goes on after a failure", async () => {
   fails = false
   expect(await read()).toBe(tree)
 })
+
+it("puts back what the core leaves out", async () => {
+  const read = treeReader(async () => ({
+    revision: "1",
+    whole: {
+      name: "",
+      path: "",
+      kind: "folder",
+      children: [
+        {
+          name: "a",
+          kind: "folder",
+          children: [
+            {
+              name: "Home.md",
+              kind: "note",
+              children: [
+                { name: "Plan.md", path: "Plan.md", kind: "note", clone: true },
+              ],
+            },
+            { name: "y.js" },
+          ],
+        },
+        { name: "Plan.md", kind: "note" },
+      ],
+    },
+    folders: [],
+  }))
+
+  const plan: TreeNode = { ...node("Plan.md"), kind: "note" }
+  expect(await read()).toEqual(
+    node(
+      "",
+      node(
+        "a/",
+        { ...node("a/Home.md", { ...plan, clone: true }), kind: "note" },
+        node("a/y.js"),
+      ),
+      plan,
+    ),
+  )
+})

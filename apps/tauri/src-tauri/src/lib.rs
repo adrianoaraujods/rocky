@@ -6,6 +6,7 @@
 mod commands;
 pub mod fonts;
 mod launch_test;
+mod open_vault;
 mod properties;
 mod recent;
 #[cfg(desktop)]
@@ -65,7 +66,7 @@ pub fn run() {
         .plugin(rocky_folder_picker::init())
         .manage(commands::FontIndex::default())
         .manage(launch_test.clone())
-        .manage(vault::OpenVault::default())
+        .manage(open_vault::OpenVault::default())
         .invoke_handler(tauri::generate_handler![
             commands::system_font_family,
             launch_test::launch_test_report,
@@ -166,7 +167,13 @@ pub fn run() {
             } else {
                 app.path().app_data_dir().ok()
             };
-            app.manage(recent::RecentVaults::new(data_dir.clone()));
+            let recent = recent::RecentVaults::new(data_dir.clone());
+            // The webview will ask for it.
+            if let Some(last) = recent.last() {
+                app.state::<open_vault::OpenVault>()
+                    .start(last, vault::teller(app.handle().clone()));
+            }
+            app.manage(recent);
 
             let mut window = WebviewWindowBuilder::new(app, "main", WebviewUrl::default());
             #[cfg(desktop)]

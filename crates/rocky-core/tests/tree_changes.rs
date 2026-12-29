@@ -187,6 +187,34 @@ async_test! {
         assert_eq!(page.tree, vault.tree());
     }
 
+    async fn what_the_page_can_tell_by_itself_is_not_sent() {
+        let mut vault = Vault::open(storage(&[
+            ("A/x.js", ""),
+            ("A/Ideas.typ", "/*---\nparents: [/]\n---*/\n"),
+        ]))
+        .await
+        .unwrap();
+
+        let sent = serde_json::to_value(vault.tree_since(None).whole).unwrap();
+
+        assert_eq!(
+            sent,
+            serde_json::json!({
+                "name": "", "path": "", "kind": "folder", "children": [
+                    { "name": "A", "kind": "folder", "children": [
+                        { "name": "Ideas.typ", "kind": "note" },
+                        { "name": "x.js" },
+                    ] },
+                    // It is not where its name says.
+                    {
+                        "name": "Ideas.typ", "path": "A/Ideas.typ", "kind": "note",
+                        "clone": true, "cloneParent": "",
+                    },
+                ],
+            })
+        );
+    }
+
     async fn the_changes_always_make_the_same_tree() {
         const FOLDERS: &[&str] =
             &["", "A", "A/A", "A/B", "B", "B/C", "B/C/A", "A-1", "Ideas", "Ideas/Deep"];

@@ -25,13 +25,20 @@ pub use storage::{JsBackend, JsStorage};
 
 #[wasm_bindgen(typescript_custom_section)]
 const TREE_NODE: &str = r#"
-/** One node of the vault's tree: a folder, a note or another file. */
+/**
+ * One node of the vault's tree: a folder, a note or another file. What can be
+ * told without them is left out (`TreeNode` in `rocky-core`).
+ */
 export interface TreeNode {
   /** The file or folder name, with its extension; empty for the root. */
   name: string
-  /** Vault-relative, `/`-separated; empty for the root. */
-  path: string
-  kind: "folder" | "note" | "file"
+  /**
+   * Vault-relative, `/`-separated; empty for the root. Absent when it is the
+   * name in the node that lists it.
+   */
+  path?: string
+  /** Absent for a file. */
+  kind?: "folder" | "note"
   /** True for an extra position from `parents`; absent or false at home. */
   clone?: boolean
   /** The exact folder or note holding this clone; absent at home. */
@@ -51,8 +58,8 @@ export interface TreeNode {
    * that name are ambiguous; absent when the name is unique.
    */
   sameName?: string[]
-  /** Folders first, then files, each by name ignoring case. */
-  children: TreeNode[]
+  /** Folders first, then files, each by name ignoring case; absent for none. */
+  children?: TreeNode[]
 }
 
 /** What changed in the tree since a revision of it (`TreeChanges` in
@@ -463,6 +470,18 @@ fn header_format(document_type: Option<String>) -> HeaderFormat {
     document_type.map_or(HeaderFormat::Typst, |id| {
         HeaderFormat::of(&DocumentType::new(id))
     })
+}
+
+/// When `call`, a method of `@rocky/client`, gets its turn while a vault's notes
+/// are still being read: see `rocky_core::Turn`.
+#[wasm_bindgen(js_name = turnOf, unchecked_return_type = "\"files\" | \"notes\" | \"changes\"")]
+pub fn turn_of(call: &str) -> String {
+    match rocky_core::Turn::of(call) {
+        rocky_core::Turn::Files => "files",
+        rocky_core::Turn::Notes => "notes",
+        rocky_core::Turn::Changes => "changes",
+    }
+    .to_owned()
 }
 
 /// An open vault. Calls must not overlap: await each one before the next

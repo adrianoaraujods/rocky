@@ -63,6 +63,7 @@ import type { KeptAnswers } from "./kept-answers.ts"
 import { isDrawingPath, isMarkdownPath, isSpreadsheetPath } from "./paths.ts"
 import { keepCaretInPlace } from "./scroll-anchor.ts"
 import { messageOf } from "./tab-state.tsx"
+import { heldChanges } from "./use-pressed.ts"
 import { readVaultText } from "./vault-text.ts"
 
 export type MarkdownPreviewHost = {
@@ -215,8 +216,17 @@ class VaultWidget extends WidgetType {
     let alive = true
     const objectUrls: string[] = []
     let nested: EditorView | undefined
+    // What loads makes the embed taller, and pushes what is under it away. A
+    // link that is being pressed would lose its click.
+    const changes = heldChanges()
+    /** Shows what has loaded, if that is still wanted by then. */
+    const show = (change: () => void) =>
+      changes.run(() => {
+        if (alive) change()
+      })
     VaultWidget.disposers.set(container, () => {
       alive = false
+      changes.stop()
       nested?.destroy()
       for (const url of objectUrls) URL.revokeObjectURL(url)
     })
@@ -269,8 +279,8 @@ class VaultWidget extends WidgetType {
     /** Leaves the link, and says why there is no picture or table. */
     const linkOnly = (reason?: string) => {
       host.lastDrawn?.delete(last)
-      leadsTo = target
-      keepCaretInPlace(view, () => {
+      const change = () => {
+        leadsTo = target
         delete container.dataset.block
         chip.setAttribute("href", target)
         chip.textContent = label
@@ -280,15 +290,17 @@ class VaultWidget extends WidgetType {
         says.className = "rocky-embed-missing"
         says.textContent = ` ${reason}`
         container.append(says)
-      })
+      }
+      void show(() => keepCaretInPlace(view, change))
     }
     const draw = async (path: string, text: string) => {
       const picture = await host.drawing?.(text, path, () => alive)
       if (!alive) return
       if (!picture) return linkOnly()
       if (picture === "empty") return linkOnly("This drawing is empty")
-      if (picture !== before) keepCaretInPlace(view, () => showDrawing(picture))
       keep(picture)
+      if (picture !== before)
+        await show(() => keepCaretInPlace(view, () => showDrawing(picture)))
     }
     const tabulate = async (path: string) => {
       const answer = await host.table?.(path, rest.join("#"), () => alive)
@@ -301,8 +313,8 @@ class VaultWidget extends WidgetType {
       // Changed, it stays where the reader had scrolled it to.
       const { top = 0, left = 0 } = shown ?? {}
       const sheet = { path, table, top, left }
-      keepCaretInPlace(view, () => showSheet(sheet))
       keep(sheet)
+      await show(() => keepCaretInPlace(view, () => showSheet(sheet)))
     }
     const drawingFailed = (cause: unknown) => {
       if (alive)
@@ -339,8 +351,14 @@ class VaultWidget extends WidgetType {
           const bytes = await host.client.readFile(result.path)
           if (!alive) return
           if (!bytes) throw new Error("The image is missing")
-          chip.replaceChildren(image(new Uint8Array(bytes), type))
-          container.dataset.block = ""
+          const img = image(new Uint8Array(bytes), type)
+          // To have its size; one that cannot be shown says so itself.
+          await img.decode?.().catch(() => undefined)
+          await show(() => {
+            chip.replaceChildren(img)
+            container.dataset.block = ""
+            view.requestMeasure()
+          })
         } else if (
           result.path.toLowerCase().endsWith(".md") &&
           !ancestry.includes(result.path) &&
@@ -354,20 +372,23 @@ class VaultWidget extends WidgetType {
             return
           }
           if (before) linkOnly()
-          const body = doc.createElement("span")
-          body.className = "rocky-embedded-note"
-          container.append(body)
-          container.dataset.block = ""
           const part = embeddedPart(text, target, result)
-          if (part === null) {
-            body.classList.add("rocky-embed-missing")
-            body.textContent = `Nothing in this note matches “${target.slice(target.indexOf("#") + 1)}”`
-          } else {
-            nested = readOnlyPreview(body, part, host, [
-              ...ancestry,
-              result.path,
-            ])
-          }
+          await show(() => {
+            const body = doc.createElement("span")
+            body.className = "rocky-embedded-note"
+            container.append(body)
+            container.dataset.block = ""
+            if (part === null) {
+              body.classList.add("rocky-embed-missing")
+              body.textContent = `Nothing in this note matches “${target.slice(target.indexOf("#") + 1)}”`
+            } else {
+              nested = readOnlyPreview(body, part, host, [
+                ...ancestry,
+                result.path,
+              ])
+            }
+            view.requestMeasure()
+          })
         } else if (result.path.toLowerCase().endsWith(".txt")) {
           const text = await readVaultText(host.client, result.path)
           if (!alive) return
@@ -375,10 +396,12 @@ class VaultWidget extends WidgetType {
           preview.className = "rocky-embedded-text"
           preview.textContent =
             text.length > 400 ? `${text.slice(0, 400)}…` : text
-          container.append(preview)
-          container.dataset.block = ""
+          await show(() => {
+            container.append(preview)
+            container.dataset.block = ""
+            view.requestMeasure()
+          })
         }
-        view.requestMeasure()
       })
       .catch((cause: unknown) => {
         // The picture that shows is not that of the file any more.

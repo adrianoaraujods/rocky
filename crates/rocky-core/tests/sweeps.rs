@@ -364,6 +364,20 @@ async_test! {
         assert!(storage.reads().is_empty());
     }
 
+    // Most of a vault of code is never read, only its version kept.
+    async fn a_file_that_is_no_note_is_followed_from_the_first_sweep_on() {
+        let storage = Versioned::new(&[("Home.typ", ""), ("app/a.js", "a"), ("app/b.js", "b")]);
+        let mut vault = Vault::open_listed(storage.clone()).await.unwrap();
+        assert!(!vault.is_indexed());
+
+        assert_eq!(vault.rescan().await.unwrap(), None);
+        assert!(vault.is_indexed());
+        assert_eq!(storage.reads(), ["Home.typ"]);
+
+        storage.write(&path("app/a.js"), b"new").await.unwrap();
+        assert_eq!(vault.rescan().await.unwrap(), changed(&["app/a.js"]));
+    }
+
     // What is open in the app was read before the index looked at it.
     async fn an_edit_between_reading_and_indexing_is_reported() {
         let storage = Versioned::new(&[("A.typ", "a"), ("B.typ", "b"), ("c.png", "c"), ("d.png", "d")]);
