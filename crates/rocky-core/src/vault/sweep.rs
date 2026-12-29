@@ -275,12 +275,15 @@ impl<S: Storage> Vault<S> {
                 .entries()
                 .keys()
                 .filter(|entry| {
-                    !sweep.seen.contains(entry) && !newer(entry) && !holds_edits.contains(entry)
+                    !sweep.seen.contains(*entry) && !newer(entry) && !holds_edits.contains(*entry)
                 })
                 .cloned()
                 .collect(),
             ..IndexDelta::default()
         };
+        if delta.removed.len() + sweep.updates.len() > MANY {
+            self.index.many_changes();
+        }
         for path in &delta.removed {
             self.index.remove(path);
         }
@@ -515,6 +518,10 @@ const SHEETS_AT_ONCE: u64 = 32 * 1024 * 1024;
 
 /// Files whose bytes are in memory at once while the index is built.
 pub(super) const BATCH: usize = 1024;
+
+/// Changes in one sweep from which on the index does better to look names up
+/// anew.
+const MANY: usize = 10_000;
 
 /// How many of `behind` one step reads: up to `files`, and no more spreadsheets
 /// than are read at once, as calls wait for the step.

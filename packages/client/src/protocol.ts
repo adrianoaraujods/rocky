@@ -20,15 +20,16 @@ import type {
   SearchResult,
   Snippet,
   Trash,
-  TreeNode,
   VaultDelta,
   VaultRef,
   WorkspaceSettings,
 } from "./types.ts"
+import type { TreeChanges } from "./tree.ts"
 
 export type Calls = {
   openVault: { args: [vault: VaultRef]; result: string | undefined }
-  tree: { args: []; result: TreeNode }
+  /** What changed in the tree since the revision `since`, or all of it. */
+  tree: { args: [since?: string]; result: TreeChanges }
   readNote: { args: [path: string]; result: string }
   writeNote: { args: [path: string, text: string]; result: undefined }
   writeFile: { args: [path: string, text: string]; result: undefined }

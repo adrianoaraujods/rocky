@@ -7,10 +7,10 @@ import type * as Wasm from "../wasm/rocky_wasm.js"
 import { exportVaultZip } from "./export.ts"
 import type { Method, Port, Request, Response } from "./protocol.ts"
 import type { StorageBackend } from "./storage.ts"
+import type { TreeChanges } from "./tree.ts"
 import {
   ClientError,
   type ClientErrorCode,
-  type TreeNode,
   type VaultRef,
   type WorkspaceSettings,
 } from "./types.ts"
@@ -217,7 +217,7 @@ export function serveVault(port: Port, options: ServeOptions): void {
           .then(() => undefined, String)
       }
       case "tree":
-        return open().tree() as TreeNode
+        return open().tree(...request.args) as TreeChanges
       case "readNote":
         return open().readNote(...request.args)
       case "writeNote":

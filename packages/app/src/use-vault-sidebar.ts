@@ -345,7 +345,8 @@ export function useVaultSidebar({
 
   const refreshTree = useCallback(async () => {
     const tree = await client.tree()
-    setVault((open) => open && { ...open, tree })
+    // What other programs change is mostly what files hold, and not the tree.
+    setVault((open) => (!open || open.tree === tree ? open : { ...open, tree }))
     setTreeState("ready")
   }, [client])
 

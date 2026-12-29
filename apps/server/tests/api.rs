@@ -244,7 +244,7 @@ async fn the_tree_shows_the_vault_folder() {
     ])
     .await;
 
-    let tree = server.call("tree", json!({})).await.json();
+    let tree = server.call("tree", json!({})).await.json()["whole"].take();
 
     let children = |node: &Value| -> Vec<String> {
         node["children"]
@@ -278,7 +278,7 @@ async fn removing_a_clone_over_http_edits_parents_without_trashing_the_note() {
     ])
     .await;
 
-    let before = server.call("tree", json!({})).await.json();
+    let before = server.call("tree", json!({})).await.json()["whole"].take();
     let plain = before["children"]
         .as_array()
         .unwrap()
@@ -301,7 +301,7 @@ async fn removing_a_clone_over_http_edits_parents_without_trashing_the_note() {
     assert!(text.contains("title: Shared"));
     assert!(!text.contains("parents:"));
     assert!(text.ends_with("Body"));
-    let after = server.call("tree", json!({})).await.json();
+    let after = server.call("tree", json!({})).await.json()["whole"].take();
     let plain = after["children"]
         .as_array()
         .unwrap()
@@ -734,7 +734,7 @@ async fn reopening_the_vault_picks_up_changes_made_on_disk() {
     let vault = json!({ "kind": "server", "name": server.vault_name() });
 
     server.call("openVault", json!({ "vault": vault })).await;
-    let tree = server.call("tree", json!({})).await.json();
+    let tree = server.call("tree", json!({})).await.json()["whole"].take();
 
     assert_eq!(tree["children"][0]["path"], "Later.typ");
 }

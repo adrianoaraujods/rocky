@@ -35,6 +35,7 @@ mod resolve;
 mod search_index;
 mod sheets;
 mod sweep;
+mod tree_changes;
 
 use convert::converted_path;
 pub use convert::{DrawingConversion, PartLink};
@@ -45,6 +46,7 @@ use sweep::Sweep;
 pub(crate) use sweep::spread;
 pub(crate) use sweep::{LISTS, READS};
 pub use sweep::{SweepStep, sweep_pause};
+use tree_changes::Told;
 
 /// A note created under a parent by [`Vault::create_child_note`].
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -115,6 +117,8 @@ pub struct Vault<S> {
     /// The hashes of what was read of files before then, to notice when the
     /// index then finds something else in them.
     read_early: Mutex<HashMap<VaultPath, u64>>,
+    /// What those who show the tree were told of it.
+    told: Told,
 }
 
 impl<S: Storage> Vault<S> {
@@ -131,6 +135,7 @@ impl<S: Storage> Vault<S> {
     pub async fn open_with_document_types(storage: S, types: DocumentTypes) -> Result<Self> {
         let mut vault = Self::unlisted(storage, types).await?;
         vault.rescan().await?;
+        vault.index.forget_placed();
         Ok(vault)
     }
 
@@ -174,6 +179,7 @@ impl<S: Storage> Vault<S> {
                 }
             }
         }
+        vault.index.forget_placed();
         Ok(vault)
     }
 
@@ -198,6 +204,7 @@ impl<S: Storage> Vault<S> {
             sweep: None,
             indexed: false,
             read_early: Mutex::default(),
+            told: Told::new(),
         })
     }
 
@@ -270,6 +277,7 @@ impl<S: Storage> Vault<S> {
         if rescan {
             self.ignore = IgnoreRules::new(&self.settings.ignore);
             self.index = self.index.emptied();
+            self.told = Told::new();
             self.rescan().await?;
         }
         Ok(())
@@ -296,6 +304,11 @@ impl<S: Storage> Vault<S> {
     /// folder tree plus the extra note positions declared by `parents`.
     pub fn tree(&self) -> TreeNode {
         tree::build(self.index.entries(), &self.clone_edges(), &self.types)
+    }
+
+    /// What is at `path` in the index; `None` when nothing is.
+    pub fn kind(&self, path: &VaultPath) -> Option<NodeKind> {
+        self.index.kind(path)
     }
 
     /// The indexed file's document type: Typst for a Typst note, another

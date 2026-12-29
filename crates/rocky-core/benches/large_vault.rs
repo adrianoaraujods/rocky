@@ -156,6 +156,15 @@ mod native {
             assert_eq!(block_on(vault.rescan()).unwrap().unwrap().changed.len(), 1);
         });
         time("tree", 3, || vault.tree());
+        let mut revision = vault.tree_since(None).revision;
+        time("tree, one note added", 3, || {
+            edit += 1;
+            let added = VaultPath::new("Area 0").unwrap();
+            block_on(vault.create_note(&added, &format!("Added {edit}"))).unwrap();
+            let changes = vault.tree_since(Some(&revision));
+            assert!(changes.whole.is_none());
+            revision = changes.revision;
+        });
         time("resolve_link", 3, || vault.resolve_link(&middle, "Note 42"));
         time("list_notes", 3, || vault.list_notes());
         let every_line = time("search, one letter", 3, || {

@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use rocky_core::{
     FolderStorage, Heading, NodeKind, NoteSummary, ParentResolution, PluginFolder, ResolvedLink,
-    SearchResult, Settings, SheetBacklink, Snippet, SweepStep, TrashEntry, TreeNode,
+    SearchResult, Settings, SheetBacklink, Snippet, SweepStep, TrashEntry, TreeChanges,
     UnreadSpreadsheet, Vault, VaultPath, sweep_pause,
 };
 use serde::{Deserialize, Serialize};
@@ -177,10 +177,16 @@ pub async fn open_vault(
     Ok(recent.record(path).err().map(|error| error.to_string()))
 }
 
-/// The open vault's folder tree.
+/// The open vault's folder tree: what changed in it since the revision
+/// `since`, or all of it.
 #[tauri::command]
-pub async fn vault_tree(open: tauri::State<'_, OpenVault>) -> Result<TreeNode> {
-    Ok(opened(&*open.0.lock().await)?.tree())
+pub async fn vault_tree(
+    open: tauri::State<'_, OpenVault>,
+    since: Option<String>,
+) -> Result<TreeChanges> {
+    let mut vault = open.0.lock().await;
+    let vault = vault.as_mut().ok_or_else(no_vault)?;
+    Ok(vault.tree_since(since.as_deref()))
 }
 
 /// The text of the note at `path`.
@@ -567,7 +573,7 @@ pub async fn open_file(
     let full = {
         let vault = open.0.lock().await;
         let vault = opened(&vault)?;
-        if !contains_non_note_file(&vault.tree(), &path) {
+        if vault.kind(&path) != Some(NodeKind::File) {
             return Err(CommandError::new(
                 "NotFound",
                 format!("\"{path}\" is not an indexed non-note file"),
@@ -581,15 +587,6 @@ pub async fn open_file(
     app.opener()
         .open_path(full.to_string_lossy().into_owned(), None::<&str>)
         .map_err(|error| CommandError::new("Storage", format!("\"{path}\": {error}")))
-}
-
-fn contains_non_note_file(node: &TreeNode, path: &VaultPath) -> bool {
-    if node.path == *path {
-        return node.kind == NodeKind::File;
-    }
-    node.children
-        .iter()
-        .any(|child| contains_non_note_file(child, path))
 }
 
 /// A [`rocky_core::LinkRewrite`] over the wire (issue #67): camelCase, with

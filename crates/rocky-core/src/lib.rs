@@ -79,7 +79,7 @@ pub use settings::{LinkTargetStyle, MarkdownLinks, NameCollisions, Settings};
 pub use snippets::Snippet;
 pub use storage::{DirEntry, EntryKind, FileVersion, Stat, Storage, Watch};
 pub use trash::TrashEntry;
-pub use tree::{NodeKind, TreeNode};
+pub use tree::{NodeKind, TreeChanges, TreeNode};
 pub use vault::{
     ChildNote, DrawingConversion, IndexDelta, LinkRewrite, NoteSummary, PartLink, SheetBacklink,
     SweepStep, UnreadSpreadsheet, Vault, sweep_pause,

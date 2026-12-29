@@ -41,7 +41,7 @@ pub struct TreeNode {
 
 /// How many of the notes sharing a name each of them lists. A vault with a
 /// `README` in every folder would otherwise list them all in every one.
-const SAME_NAME_SHOWN: usize = 10;
+pub(crate) const SAME_NAME_SHOWN: usize = 10;
 
 /// The index's classification of a tree node (the glossary's Kind, plus
 /// folders).
@@ -54,6 +54,37 @@ pub enum NodeKind {
     /// Every other file.
     File,
 }
+
+/// What the page has to do to its tree to have the vault's as it is now
+/// ([`Vault::tree_since`](crate::Vault::tree_since)).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct TreeChanges {
+    /// Names the tree as it is now, to ask for what changes after it.
+    pub revision: String,
+    /// All of it: what was known before is not there to start from, or most of
+    /// it changed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub whole: Option<TreeNode>,
+    /// The folders that list something else than before, each with all it lists
+    /// now, outer ones first. The folders in them are given without what those
+    /// list: it is as it was, or they are here themselves.
+    pub folders: Vec<TreeNode>,
+}
+
+/// What a tree is built from: what is in the vault, by folder and by name, and
+/// `clones`, the notes (the values) under each extra parent (the key).
+pub(crate) struct Overlay<'a, Children, SameName> {
+    pub entries: &'a BTreeMap<VaultPath, NodeKind>,
+    /// What is directly in a folder.
+    pub children: Children,
+    /// The notes with the same note name as this one, itself included, in
+    /// order.
+    pub same_name: SameName,
+    pub clones: &'a BTreeMap<VaultPath, Vec<VaultPath>>,
+    pub document_types: &'a DocumentTypes,
+}
+
+type Entries<'a> = Vec<(&'a VaultPath, NodeKind)>;
 
 /// Builds the tree under the root from every indexed path and its kind, with
 /// `clones` adding each note (the value) under its extra parents (the key).
@@ -71,155 +102,157 @@ pub(crate) fn build(
                 .push(path);
         }
     }
-    let mut children: BTreeMap<VaultPath, Vec<(&VaultPath, NodeKind)>> = BTreeMap::new();
+    let mut children: BTreeMap<VaultPath, Entries<'_>> = BTreeMap::new();
     for (path, kind) in entries {
         if let Some(parent) = path.parent() {
             children.entry(parent).or_default().push((path, *kind));
         }
     }
-
-    type Children<'a> = BTreeMap<VaultPath, Vec<(&'a VaultPath, NodeKind)>>;
-    type ByName<'a> = BTreeMap<String, Vec<&'a VaultPath>>;
-    struct Overlay<'a> {
-        clones: &'a BTreeMap<VaultPath, Vec<VaultPath>>,
-        document_types: &'a DocumentTypes,
-    }
-
-    fn clone_nodes(
-        parent: &VaultPath,
-        children: &Children<'_>,
-        by_name: &ByName<'_>,
-        overlay: &Overlay<'_>,
-        lineage: &mut Vec<VaultPath>,
-    ) -> Vec<TreeNode> {
-        let mut nodes = Vec::new();
-        for note in overlay.clones.get(parent).into_iter().flatten() {
-            // A cycle declared in properties must not recurse forever. The
-            // cycle's repeated position is simply not injected.
-            if lineage.contains(note) {
-                continue;
-            }
-            nodes.push(node(
-                note,
-                NodeKind::Note,
-                Some(parent.clone()),
-                children,
-                by_name,
-                overlay,
-                lineage,
-            ));
-        }
-        nodes
-    }
-
-    fn node(
-        path: &VaultPath,
-        kind: NodeKind,
-        clone_parent: Option<VaultPath>,
-        children: &Children<'_>,
-        by_name: &ByName<'_>,
-        overlay: &Overlay<'_>,
-        lineage: &mut Vec<VaultPath>,
-    ) -> TreeNode {
-        let is_clone = clone_parent.is_some();
-        let folder_note = (kind == NodeKind::Folder && !path.is_root() && !is_clone)
-            .then(|| {
-                folder_note_of(path, overlay.document_types, |note| {
-                    children
-                        .get(path)
-                        .into_iter()
-                        .flatten()
-                        .any(|(child, kind)| *child == note && *kind == NodeKind::Note)
-                })
-            })
-            .flatten();
-        if kind == NodeKind::Note {
-            lineage.push(path.clone());
-        }
-        // Cloning a folder note does not clone its physical folder subtree;
-        // folder clones are outside the MVP. Its own clone children still
-        // belong under every position of the note.
-        let mut nodes: Vec<TreeNode> = if is_clone {
-            Vec::new()
-        } else {
-            children
-                .get(path)
+    let overlay = Overlay {
+        entries,
+        children: |folder: &VaultPath| children.get(folder).cloned().unwrap_or_default(),
+        same_name: |note: &VaultPath| {
+            by_name
+                .get(&name_key(note, document_types))
                 .into_iter()
                 .flatten()
-                .filter(|(child, _)| Some(*child) != folder_note.as_ref())
-                .map(|(child, kind)| node(child, *kind, None, children, by_name, overlay, lineage))
-                .collect()
-        };
-        nodes.extend(clone_nodes(path, children, by_name, overlay, lineage));
+                .copied()
+        },
+        clones,
+        document_types,
+    };
+    overlay.folder(&VaultPath::ROOT, true)
+}
+
+impl<'a, Children, SameName, Names> Overlay<'a, Children, SameName>
+where
+    Children: Fn(&VaultPath) -> Entries<'a>,
+    SameName: Fn(&VaultPath) -> Names,
+    Names: Iterator<Item = &'a VaultPath>,
+{
+    /// The folder at `path` with what it lists; also in the folders in it, at
+    /// any depth, when `deep`.
+    pub fn folder(&self, path: &VaultPath, deep: bool) -> TreeNode {
+        let folder_note = self.folder_note(path);
+        let mut nodes: Vec<TreeNode> = (self.children)(path)
+            .into_iter()
+            .filter(|(child, _)| Some(*child) != folder_note.as_ref())
+            .map(|(child, kind)| match kind {
+                NodeKind::Folder if deep => self.folder(child, deep),
+                NodeKind::Folder => TreeNode {
+                    folder_note: self.folder_note(child),
+                    ..self.node(child, kind)
+                },
+                _ => self.file(child, kind, None, &mut Vec::new()),
+            })
+            .collect();
+        nodes.extend(self.clone_nodes(path, &mut Vec::new()));
         if let Some(note) = &folder_note {
             // A folder stands for its folder note in the UI, so clones that
             // name the folder note appear under the folder too. The notes in
             // the folder are there already.
-            lineage.push(note.clone());
-            let clones = clone_nodes(note, children, by_name, overlay, lineage);
+            let clones = self.clone_nodes(note, &mut vec![note.clone()]);
             nodes.extend(
                 clones
                     .into_iter()
                     .filter(|clone| clone.path.parent().as_ref() != Some(path)),
             );
-            lineage.pop();
         }
+        sort(&mut nodes);
+        TreeNode {
+            folder_note,
+            children: nodes,
+            ..self.node(path, NodeKind::Folder)
+        }
+    }
+
+    fn folder_note(&self, folder: &VaultPath) -> Option<VaultPath> {
+        folder_note_of(folder, self.document_types, |note| {
+            self.entries.get(note) == Some(&NodeKind::Note)
+        })
+    }
+
+    /// The note or file at `path`, with the clones under it. `lineage` is the
+    /// notes that it is a clone under, at any depth.
+    fn file(
+        &self,
+        path: &VaultPath,
+        kind: NodeKind,
+        clone_parent: Option<VaultPath>,
+        lineage: &mut Vec<VaultPath>,
+    ) -> TreeNode {
+        let mut nodes = Vec::new();
         if kind == NodeKind::Note {
+            lineage.push(path.clone());
+            // Cloning a folder note does not clone its physical folder subtree;
+            // folder clones are outside the MVP. Its own clone children still
+            // belong under every position of the note.
+            nodes = self.clone_nodes(path, lineage);
             lineage.pop();
+            sort(&mut nodes);
         }
-        nodes.sort_by_cached_key(|node| {
-            (
-                node.kind != NodeKind::Folder,
-                node.name.to_lowercase(),
-                node.name.clone(),
-            )
-        });
+        TreeNode {
+            clone: clone_parent.is_some(),
+            clone_parent,
+            children: nodes,
+            ..self.node(path, kind)
+        }
+    }
+
+    fn clone_nodes(&self, parent: &VaultPath, lineage: &mut Vec<VaultPath>) -> Vec<TreeNode> {
+        let mut nodes = Vec::new();
+        for note in self.clones.get(parent).into_iter().flatten() {
+            // A cycle declared in properties must not recurse forever. The
+            // cycle's repeated position is simply not injected.
+            if !lineage.contains(note) {
+                nodes.push(self.file(note, NodeKind::Note, Some(parent.clone()), lineage));
+            }
+        }
+        nodes
+    }
+
+    /// What the entry at `path` says of itself, at home and without children.
+    fn node(&self, path: &VaultPath, kind: NodeKind) -> TreeNode {
         let name_problem = match kind {
             _ if path.is_root() => None,
             NodeKind::Folder => NameProblem::of(path.name()),
-            NodeKind::Note => overlay
+            NodeKind::Note => self
                 .document_types
                 .note_name(path)
                 .and_then(NameProblem::of),
             NodeKind::File => None,
         };
         let same_name = match kind {
-            NodeKind::Note => by_name
-                .get(&name_key(path, overlay.document_types))
-                .into_iter()
-                .flatten()
-                .filter(|other| **other != path)
+            NodeKind::Note => (self.same_name)(path)
+                .filter(|other| *other != path)
                 .take(SAME_NAME_SHOWN)
-                .map(|other| (*other).clone())
+                .cloned()
                 .collect(),
             _ => Vec::new(),
         };
         TreeNode {
-            name_problem,
-            same_name,
             name: path.name().to_owned(),
             path: path.clone(),
             kind,
-            clone: is_clone,
-            clone_parent,
-            folder_note,
-            children: nodes,
+            clone: false,
+            clone_parent: None,
+            name_problem,
+            folder_note: None,
+            same_name,
+            children: Vec::new(),
         }
     }
+}
 
-    let overlay = Overlay {
-        clones,
-        document_types,
-    };
-    node(
-        &VaultPath::ROOT,
-        NodeKind::Folder,
-        None,
-        &children,
-        &by_name,
-        &overlay,
-        &mut Vec::new(),
-    )
+/// Folders first, then by name.
+fn sort(nodes: &mut [TreeNode]) {
+    nodes.sort_by_cached_key(|node| {
+        (
+            node.kind != NodeKind::Folder,
+            node.name.to_lowercase(),
+            node.name.clone(),
+        )
+    });
 }
 
 /// What two notes' names must share to collide: the note name, ignoring

@@ -413,6 +413,7 @@ impl<S: Storage> Vault<S> {
             sweep: None,
             indexed: self.indexed,
             read_early: Mutex::default(),
+            told: Told::default(),
         }
     }
 

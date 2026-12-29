@@ -55,6 +55,14 @@ export interface TreeNode {
   children: TreeNode[]
 }
 
+/** What changed in the tree since a revision of it (`TreeChanges` in
+ * `rocky-core`). */
+export interface TreeChanges {
+  revision: string
+  whole?: TreeNode
+  folders: TreeNode[]
+}
+
 /**
  * A note made by `createChildNote`, where its parent is now, and the link
  * rewrites its parent's move calls for (see `applyLinkRewrites`).
@@ -477,11 +485,12 @@ impl Vault {
         })
     }
 
-    /// The vault's folder tree, rooted at the vault root.
-    #[wasm_bindgen(unchecked_return_type = "TreeNode")]
-    pub fn tree(&self) -> Result<JsValue, JsValue> {
-        let vault = self.inner.try_borrow().map_err(|_| busy())?;
-        serde_wasm_bindgen::to_value(&vault.tree()).map_err(JsValue::from)
+    /// The vault's folder tree, rooted at the vault root: what changed in it
+    /// since the revision `since`, or all of it.
+    #[wasm_bindgen(unchecked_return_type = "TreeChanges")]
+    pub fn tree(&self, since: Option<String>) -> Result<JsValue, JsValue> {
+        let mut vault = self.inner.try_borrow_mut().map_err(|_| busy())?;
+        serde_wasm_bindgen::to_value(&vault.tree_since(since.as_deref())).map_err(JsValue::from)
     }
 
     /// The workspace settings.

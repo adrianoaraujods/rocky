@@ -16,7 +16,7 @@ use axum::{Router, middleware};
 use base64::Engine as _;
 use rocky_core::{
     DocumentType, FolderStorage, Heading, NoteSummary, ParentResolution, PluginFolder,
-    ResolvedLink, SearchResult, Settings, SheetBacklink, Snippet, TrashEntry, TreeNode,
+    ResolvedLink, SearchResult, Settings, SheetBacklink, Snippet, TrashEntry, TreeChanges,
     UnreadSpreadsheet, Vault, VaultPath,
 };
 use serde::{Deserialize, Serialize};
@@ -187,8 +187,15 @@ async fn open_vault(Extract(state): Extract<State>, Json(args): Json<OpenVault>)
     Ok(Json(()))
 }
 
-async fn tree(Extract(state): Extract<State>) -> Result<TreeNode> {
-    Ok(Json(state.vault.lock().await.tree()))
+#[derive(Deserialize)]
+struct Tree {
+    /// The revision of the tree that the browser has.
+    since: Option<String>,
+}
+
+async fn tree(Extract(state): Extract<State>, Json(args): Json<Tree>) -> Result<TreeChanges> {
+    let mut vault = state.vault.lock().await;
+    Ok(Json(vault.tree_since(args.since.as_deref())))
 }
 
 #[derive(Deserialize)]
