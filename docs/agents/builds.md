@@ -49,6 +49,8 @@ libsoup-3.0-dev` on Ubuntu.
   open, as the last session left them; `--cold` with nothing in the disk cache.
 - `node tooling/perf/measure-changes.mjs <folder>` does the same while other programs change
   the vault: a checkout, an install, a log that grows, and `--idle <minutes>` of nothing.
+- `node tooling/perf/measure-use.mjs <folder>` times what a person does in it: opening files
+  of each kind, large ones too, quick open, search, and renaming, moving and deleting.
 
 ## Android
 

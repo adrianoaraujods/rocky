@@ -10,6 +10,7 @@
 //   checkout  as `git checkout`: 2,000 files change, 300 go and 300 come
 //   install   as `npm install`: 800 packages of 10 files, over about 4 s
 //   log       a log file of 20 MB grows every 100 ms, for 15 s
+//   shown     the same, with the log in the tab that is typed in
 //   idle      nothing happens, for `--idle` minutes
 // In all but the last a note is typed in and the tree is scrolled, by turns, 10
 // times a second. Reported, in ms unless it says otherwise:
@@ -84,7 +85,7 @@ const PAGE = `(() => {
     if (!m.on) return
     const from = due
     if (turn++ % 2) {
-      const view = document.querySelector(".cm-content")
+      const view = [...document.querySelectorAll(".cm-content")].find((one) => one.checkVisibility())
       view.focus()
       document.execCommand("insertText", false, turn % 100 === 1 ? "\\n" : "x")
       drawn(m.typing, from)
@@ -162,6 +163,12 @@ try {
     return result
   }
 
+  const growLog = async () => {
+    for (let n = 0; n < 150; n++) {
+      appendFileSync(join(own, "server.log"), `GET /page ${n} 200\n`)
+      await sleep(100)
+    }
+  }
   const scenes = {
     async one() {
       const all = []
@@ -211,13 +218,12 @@ try {
         join(own, "installed.js"),
         12_000,
       ),
-    log: () =>
-      scene("log", async () => {
-        for (let n = 0; n < 150; n++) {
-          appendFileSync(join(own, "server.log"), `GET /page ${n} 200\n`)
-          await sleep(100)
-        }
-      }),
+    log: () => scene("log", growLog),
+    async shown() {
+      await click(rowOf(join(own, "server.log")))
+      await sleep(3000)
+      await scene("shown", growLog)
+    },
   }
   for (const name of values.only.split(",").filter(Boolean))
     await scenes[name]()
