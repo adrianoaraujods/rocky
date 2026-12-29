@@ -6,6 +6,7 @@
 //! and `tags` are reserved properties; every other key is an attribute.
 
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::fmt;
 use std::ops::Range;
 
@@ -92,6 +93,37 @@ pub enum Value {
     Map(Vec<(String, Value)>),
 }
 
+/// Entries of which each key has one, also when there are thousands.
+#[derive(Default)]
+struct Unique {
+    entries: Vec<(String, Value)>,
+    /// Where each key is, once there are many.
+    places: HashMap<String, usize>,
+}
+
+impl Unique {
+    /// A repeated key keeps its first position and gets this value.
+    fn set(&mut self, key: String, value: Value) {
+        /// Looked through faster than a map is made.
+        const FEW: usize = 32;
+        let place = if self.entries.len() < FEW {
+            self.entries.iter().position(|(name, _)| *name == key)
+        } else {
+            if self.places.is_empty() {
+                let keys = self.entries.iter().map(|(name, _)| name.clone());
+                self.places = keys.zip(0..).collect();
+            }
+            let next = self.entries.len();
+            let place = *self.places.entry(key.clone()).or_insert(next);
+            (place < next).then_some(place)
+        };
+        match place {
+            Some(place) => self.entries[place].1 = value,
+            None => self.entries.push((key, value)),
+        }
+    }
+}
+
 /// A note's properties, in the order the header lists them.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Properties {
@@ -102,11 +134,13 @@ impl Properties {
     /// Properties from `(key, value)` pairs, in order. A repeated key keeps
     /// its first position and its last value.
     pub fn from_entries(entries: impl IntoIterator<Item = (String, Value)>) -> Self {
-        let mut properties = Self::default();
+        let mut unique = Unique::default();
         for (key, value) in entries {
-            properties.set(key, value);
+            unique.set(key, value);
         }
-        properties
+        Self {
+            entries: unique.entries,
+        }
     }
 
     /// Every property, reserved or not, in order.
@@ -722,7 +756,7 @@ impl<'de> Visitor<'de> for ValueVisitor {
     }
 
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Value, A::Error> {
-        let mut entries: Vec<(String, Value)> = Vec::new();
+        let mut unique = Unique::default();
         while let Some(key) = map.next_key::<Value>()? {
             let key = match key {
                 Value::String(key) => key,
@@ -734,12 +768,8 @@ impl<'de> Visitor<'de> for ValueVisitor {
                     return Err(de::Error::custom("a property key must be text"));
                 }
             };
-            let value = map.next_value()?;
-            match entries.iter_mut().find(|(name, _)| *name == key) {
-                Some(entry) => entry.1 = value,
-                None => entries.push((key, value)),
-            }
+            unique.set(key, map.next_value()?);
         }
-        Ok(Value::Map(entries))
+        Ok(Value::Map(unique.entries))
     }
 }
