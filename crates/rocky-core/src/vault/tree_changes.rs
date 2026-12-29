@@ -67,7 +67,7 @@ impl<S: Storage> Vault<S> {
             if !self.is_folder(&path) {
                 continue;
             }
-            let folder = overlay.folder(&path, false);
+            let folder = overlay.folder(&path);
             listed += folder.children.len();
             if listed > most {
                 return None;
