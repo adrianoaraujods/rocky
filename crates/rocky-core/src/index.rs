@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::ops::Bound;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 use crate::contain::contained;
 use crate::dependencies::resolve_dependency;
@@ -15,7 +15,7 @@ use crate::markdown::{extract_markdown_headings, extract_markdown_links};
 use crate::properties::header_span;
 use crate::property_links::{header_links, parent_links};
 use crate::source::read_source;
-use crate::spreadsheet::SheetLinks;
+use crate::spreadsheet::{LARGEST_FILE, SheetLinks, TOO_LARGE};
 use crate::storage::FileVersion;
 use crate::tree::NodeKind;
 use crate::{DocumentType, DocumentTypes, HeaderFormat, NoteHeader, VaultPath};
@@ -44,13 +44,17 @@ pub(crate) struct NoteIndex {
     pub paths: Vec<Link>,
     /// The note's whole text, for full-text search; of a drawing, the text
     /// drawn in it and its properties. `None` for a note that
-    /// did not fit in the index's text budget: a search reads it instead.
+    /// did not fit in the index's text budget: a search reads it instead,
+    /// unless it is too large to be read at all.
     pub text: Option<Box<str>>,
     /// What drawing it is, if one: an Obsidian drawing and the one it was
     /// converted to are told apart by it ([`Vault::one_drawing`]).
     ///
     /// [`Vault::one_drawing`]: crate::Vault
     pub drawing: Option<DrawingKind>,
+    /// Why nothing but its properties or its text could be read, to follow the
+    /// file's name.
+    pub unread: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,15 +72,27 @@ impl NoteIndex {
     /// parsed is still found by its name and its text, and leaves the rest of
     /// the vault alone, where panics unwind: everywhere but on wasm32.
     pub fn read(path: &VaultPath, text: &str, types: &DocumentTypes) -> Self {
-        contained(|| Self::parse(path, text, types)).unwrap_or_else(|| {
-            eprintln!(
-                "rocky: \"{path}\" could not be parsed; its links and properties are left out"
-            );
-            Self {
-                text: Some(text.into()),
-                ..Self::default()
-            }
+        if text.len() as u64 > LARGEST_FILE {
+            return Self::too_large();
+        }
+        contained(|| Self::parse(path, text, types)).unwrap_or_else(|| Self {
+            text: Some(text.into()),
+            unread: Some("could not be read, because of a bug in Rocky"),
+            ..Self::default()
         })
+    }
+
+    /// Whether not even its text is known, nor to be read.
+    pub fn is_too_large(&self) -> bool {
+        self.unread == Some(TOO_LARGE)
+    }
+
+    /// A note with too much in it to read.
+    pub fn too_large() -> Self {
+        Self {
+            unread: Some(TOO_LARGE),
+            ..Self::default()
+        }
     }
 
     fn parse(path: &VaultPath, text: &str, types: &DocumentTypes) -> Self {
@@ -90,6 +106,7 @@ impl NoteIndex {
         let header = NoteHeader::parse_as(text, format);
         let properties = header.properties();
         let owned = |texts: Vec<&str>| texts.into_iter().map(str::to_owned).collect();
+        let mut unread = None;
         let (headings, links, paths, dependencies) = if markdown {
             // Markdown has no imports: its notes never have dependencies
             // (ADR-0031).
@@ -101,6 +118,10 @@ impl NoteIndex {
             )
         } else {
             let read = read_source(text);
+            if read.is_none() {
+                unread = Some("is nested too deeply");
+            }
+            let read = read.unwrap_or_default();
             let mut dependencies: Vec<VaultPath> = read
                 .dependencies
                 .iter()
@@ -125,6 +146,7 @@ impl NoteIndex {
             text: Some(text.into()),
             drawing: (markdown && properties.get("excalidraw-plugin").is_some())
                 .then_some(DrawingKind::Obsidian),
+            unread,
         }
     }
 
@@ -193,6 +215,9 @@ pub(crate) struct Index {
     contents: BTreeMap<VaultPath, Content>,
     /// Built on first use after the names in the vault change.
     names: OnceLock<Names>,
+    /// What the names that many files share lead to, of those asked for since
+    /// the last change: see [`Index::known`].
+    led: Mutex<HashMap<String, Option<VaultPath>>>,
     /// The size of the note text kept, and how large it may get.
     text_size: usize,
     text_budget: usize,
@@ -234,6 +259,7 @@ impl Default for Index {
             sheets: BTreeMap::new(),
             contents: BTreeMap::new(),
             names: OnceLock::new(),
+            led: Mutex::default(),
             text_size: 0,
             text_budget: TEXT_BUDGET,
             edited: None,
@@ -426,6 +452,7 @@ impl Index {
             return;
         }
         self.placed.add(path);
+        self.forget_known();
         if let Some(names) = self.names.get_mut() {
             if let Some(kind) = was {
                 names.remove(path, kind);
@@ -440,18 +467,44 @@ impl Index {
     /// to `aliases`.
     fn set_aliases(&mut self, path: &VaultPath, aliases: &[String]) {
         let known = self.notes.get(path).map_or(&[][..], |note| &note.aliases);
-        if known != aliases
-            && let Some(names) = self.names.get_mut()
-        {
+        if known == aliases {
+            return;
+        }
+        if let Some(names) = self.names.get_mut() {
             names.remove_aliases(path, known);
             names.add_aliases(path, aliases);
         }
+        self.forget_known();
     }
 
     /// Lets go of what is only quicker to keep up to date when few things
     /// change; it is built again when it is asked for.
     pub fn many_changes(&mut self) {
         self.names.take();
+        self.forget_known();
+    }
+
+    /// What `target` leads to, which `find` tells and is remembered until a
+    /// name changes. A vault of code projects has thousands of files with one
+    /// name and a link to it in each, and looking through the first for each of
+    /// the second takes minutes.
+    pub fn known(
+        &self,
+        target: String,
+        find: impl FnOnce() -> Option<VaultPath>,
+    ) -> Option<VaultPath> {
+        let known = || self.led.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(path) = known().get(&target) {
+            return path.clone();
+        }
+        let path = find();
+        known().insert(target, path.clone());
+        path
+    }
+
+    fn forget_known(&mut self) {
+        let known = self.led.get_mut();
+        known.unwrap_or_else(PoisonError::into_inner).clear();
     }
 
     pub fn file_types(&self) -> &BTreeMap<VaultPath, Option<DocumentType>> {
@@ -566,6 +619,11 @@ impl Index {
             None => NodeKind::File,
         };
         self.place(&path, self.kind(&path), Some(kind));
+        // Of two files that are one drawing, a link leads to one.
+        let drawing = |note: Option<&NoteIndex>| note.and_then(|note| note.drawing);
+        if drawing(note.as_ref()) != drawing(self.notes.get(&path)) {
+            self.forget_known();
+        }
         self.set_aliases(
             &path,
             note.as_ref().map_or(&[], |note| note.aliases.as_slice()),

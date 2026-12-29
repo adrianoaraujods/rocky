@@ -65,7 +65,7 @@ export type SidebarActions = {
   /** Reads the tree again, after a file was made outside it. */
   refreshTree: () => Promise<void>
   /** Reads the tree again after a file became another with the links to it, and
-   * tells of the spreadsheets whose links could not be updated. */
+   * tells of the files whose links could not be updated. */
   showMoved: () => Promise<void>
   /** Opens the workspace settings dialog. */
   showSettings: () => void

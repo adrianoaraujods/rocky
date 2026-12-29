@@ -66,7 +66,7 @@ fn cells<S: Storage>(vault: &Vault<S>, target: &str) -> Vec<String> {
 }
 
 fn unread<S: Storage>(vault: &Vault<S>) -> Vec<String> {
-    let found = vault.unread_spreadsheets().into_iter();
+    let found = vault.unread_links().into_iter();
     found
         .map(|one| format!("{} {}", one.path, one.reason))
         .collect()
@@ -796,7 +796,8 @@ async_test! {
         storage.size.set(Some(1 << 32));
         let vault = Vault::open(storage.clone()).await.unwrap();
         assert_eq!(storage.sheets_read(), 0);
-        assert_eq!(unread(&vault), ["Costs.xlsx is too large"]);
+        let too_large = ["Costs.xlsx is too large", "Notes/Ideas.md is too large"];
+        assert_eq!(unread(&vault), too_large);
 
         let storage = Watched::new(&[NOTES, ("Costs.xlsx", WORKBOOK)]);
         storage.unreadable.set(true);

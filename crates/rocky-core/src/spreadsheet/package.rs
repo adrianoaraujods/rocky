@@ -15,7 +15,7 @@ pub(super) type Reason = &'static str;
 pub(super) type Read<T> = Result<T, Reason>;
 
 pub(super) const DAMAGED: Reason = "is damaged, or is not a workbook";
-pub(super) const TOO_LARGE: Reason = "is too large";
+pub(crate) const TOO_LARGE: Reason = "is too large";
 const ENCRYPTED: Reason = "is protected by a password";
 
 /// The most one part read as a whole may have: its relationships, or the list

@@ -6,8 +6,7 @@ use std::path::PathBuf;
 
 use rocky_core::{
     Heading, IndexDelta, NodeKind, NoteSummary, ParentResolution, PluginFolder, ResolvedLink,
-    SearchResult, Settings, SheetBacklink, Snippet, TrashEntry, UnreadSpreadsheet, Unreadable,
-    VaultPath,
+    SearchResult, Settings, SheetBacklink, Snippet, TrashEntry, UnreadLinks, Unreadable, VaultPath,
 };
 use serde::{Deserialize, Serialize};
 use tauri::Emitter as _;
@@ -407,12 +406,10 @@ pub async fn sheet_backlinks(
     Ok(vault.sheet_backlinks(&VaultPath::new(&path)?))
 }
 
-/// The spreadsheets whose links could not be read, and why.
+/// The spreadsheets and notes whose links could not be read, and why.
 #[tauri::command]
-pub async fn unread_spreadsheets(
-    open: tauri::State<'_, OpenVault>,
-) -> Result<Vec<UnreadSpreadsheet>> {
-    Ok(open.turn("unreadSpreadsheets").await?.unread_spreadsheets())
+pub async fn unread_links(open: tauri::State<'_, OpenVault>) -> Result<Vec<UnreadLinks>> {
+    Ok(open.turn("unreadLinks").await?.unread_links())
 }
 
 /// The folders and files that could not be read, and why.

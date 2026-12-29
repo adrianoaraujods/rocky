@@ -300,6 +300,38 @@ fn nanos(time: SystemTime) -> Option<u64> {
     u64::try_from(time.duration_since(UNIX_EPOCH).ok()?.as_nanos()).ok()
 }
 
+/// Whether moving what is at `full` to the system's trash may never end. The
+/// `trash` crate 5.4.0 tries again for ever, with one more empty file in the
+/// trash each time, when it has to copy a link to a folder to another disk.
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+fn loops_in_system_trash(full: &Path) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let Ok(link) = fs::symlink_metadata(full) else {
+            return false;
+        };
+        if !link.is_symlink() || !full.is_dir() {
+            return false;
+        }
+        let data = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from);
+        let data = data.filter(|data| data.is_absolute()).or_else(|| {
+            let home = std::env::home_dir()?;
+            Some(home.join(".local/share"))
+        });
+        // The trash may have yet to be made, in the closest folder there is.
+        let trash = data.map(|data| data.join("Trash"));
+        let known = trash.iter().flat_map(|trash| trash.ancestors());
+        let disk = known.filter_map(|at| fs::metadata(at).ok()).next();
+        disk.is_none_or(|disk| disk.dev() != link.dev())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = full;
+        false
+    }
+}
+
 impl Storage for FolderStorage {
     async fn read(&self, path: &VaultPath) -> Result<Option<Vec<u8>>> {
         self.read_now(path)
@@ -401,7 +433,7 @@ impl Storage for FolderStorage {
     /// to the fallback trash: it is never destroyed.
     async fn trash(&self, path: &VaultPath) -> Result<()> {
         #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
-        if self.system_trash {
+        if self.system_trash && !loops_in_system_trash(&self.resolve(path)) {
             if path.is_root() {
                 return Err(Error::InvalidPath(path.to_string()));
             }

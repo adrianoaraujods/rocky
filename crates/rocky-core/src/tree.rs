@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use serde::ser::SerializeStruct as _;
 use serde::{Serialize, Serializer};
@@ -34,6 +34,9 @@ pub struct TreeNode {
     /// that name are ambiguous: the first [`SAME_NAME_SHOWN`] of them. Empty
     /// for folders, files and notes whose name is unique.
     pub same_name: Vec<VaultPath>,
+    /// Whether there are more clones under this note than it lists: some would
+    /// be a clone of a clone too many times over.
+    pub cut_short: bool,
     /// Folders first, then files, each by name ignoring case. Empty for
     /// files. Notes have the clone children whose `parents` name them.
     pub children: Vec<TreeNode>,
@@ -51,7 +54,7 @@ struct Listed<'a>(&'a TreeNode, Option<&'a VaultPath>);
 impl Serialize for Listed<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let Self(node, lister) = self;
-        let mut map = serializer.serialize_struct("TreeNode", 9)?;
+        let mut map = serializer.serialize_struct("TreeNode", 10)?;
         map.serialize_field("name", &node.name)?;
         if !lister.is_some_and(|lister| node.is_in(lister)) {
             map.serialize_field("path", &node.path)?;
@@ -73,6 +76,9 @@ impl Serialize for Listed<'_> {
         }
         if !node.same_name.is_empty() {
             map.serialize_field("sameName", &node.same_name)?;
+        }
+        if node.cut_short {
+            map.serialize_field("cutShort", &true)?;
         }
         if !node.children.is_empty() {
             let children = node.children.iter();
@@ -100,6 +106,19 @@ impl TreeNode {
 /// How many of the notes sharing a name each of them lists. A vault with a
 /// `README` in every folder would otherwise list them all in every one.
 pub(crate) const SAME_NAME_SHOWN: usize = 10;
+
+/// How deep clones are listed under each other, and how many under the notes of
+/// one folder in all. Each note is listed with its own clones wherever it is
+/// one, so 12 notes that name each other would be a hundred million.
+const CLONES_DEEP: usize = 32;
+const CLONES_SHOWN: usize = 20_000;
+
+/// Where a list of clones is, and how many may still be listed.
+struct Clones {
+    /// The notes that it is under, at any depth.
+    lineage: Vec<VaultPath>,
+    room: usize,
+}
 
 /// The index's classification of a tree node (the glossary's Kind, plus
 /// folders).
@@ -179,7 +198,16 @@ pub(crate) fn build(
         clones,
         document_types,
     };
-    overlay.folder(&VaultPath::ROOT, true)
+    // The folders in a folder come after it, so that each is built once those
+    // in it are, however deep they go.
+    let mut built = HashMap::new();
+    for (path, kind) in entries.iter().rev() {
+        if *kind == NodeKind::Folder {
+            let folder = overlay.folder_with(path, |folder| built.remove(folder));
+            built.insert(path.clone(), folder);
+        }
+    }
+    overlay.folder_with(&VaultPath::ROOT, |folder| built.remove(folder))
 }
 
 impl<'a, Children, SameName, Names> Overlay<'a, Children, SameName>
@@ -188,30 +216,43 @@ where
     SameName: Fn(&VaultPath) -> Names,
     Names: Iterator<Item = &'a VaultPath>,
 {
-    /// The folder at `path` with what it lists; also in the folders in it, at
-    /// any depth, when `deep`.
-    pub fn folder(&self, path: &VaultPath, deep: bool) -> TreeNode {
+    /// The folder at `path` with what it lists, but not what the folders in it
+    /// do.
+    pub fn folder(&self, path: &VaultPath) -> TreeNode {
+        self.folder_with(path, |_| None)
+    }
+
+    /// [`folder`](Self::folder), with those of the folders in it that `built`
+    /// gives as they are.
+    fn folder_with(
+        &self,
+        path: &VaultPath,
+        mut built: impl FnMut(&VaultPath) -> Option<TreeNode>,
+    ) -> TreeNode {
         let folder_note = self.folder_note(path);
+        let mut clones = Clones {
+            lineage: Vec::new(),
+            room: CLONES_SHOWN,
+        };
         let mut nodes: Vec<TreeNode> = (self.children)(path)
             .into_iter()
             .filter(|(child, _)| Some(*child) != folder_note.as_ref())
             .map(|(child, kind)| match kind {
-                NodeKind::Folder if deep => self.folder(child, deep),
-                NodeKind::Folder => TreeNode {
+                NodeKind::Folder => built(child).unwrap_or_else(|| TreeNode {
                     folder_note: self.folder_note(child),
                     ..self.node(child, kind)
-                },
-                _ => self.file(child, kind, None, &mut Vec::new()),
+                }),
+                _ => self.file(child, kind, None, &mut clones),
             })
             .collect();
-        nodes.extend(self.clone_nodes(path, &mut Vec::new()));
+        nodes.extend(self.clone_nodes(path, &mut clones));
         if let Some(note) = &folder_note {
             // A folder stands for its folder note in the UI, so clones that
             // name the folder note appear under the folder too. The notes in
             // the folder are there already.
-            let clones = self.clone_nodes(note, &mut vec![note.clone()]);
+            clones.lineage.push(note.clone());
             nodes.extend(
-                clones
+                self.clone_nodes(note, &mut clones)
                     .into_iter()
                     .filter(|clone| clone.path.parent().as_ref() != Some(path)),
             );
@@ -230,43 +271,58 @@ where
         })
     }
 
-    /// The note or file at `path`, with the clones under it. `lineage` is the
-    /// notes that it is a clone under, at any depth.
+    /// The note or file at `path`, with the clones under it. `clones` is
+    /// where it is one itself.
     fn file(
         &self,
         path: &VaultPath,
         kind: NodeKind,
         clone_parent: Option<VaultPath>,
-        lineage: &mut Vec<VaultPath>,
+        clones: &mut Clones,
     ) -> TreeNode {
         let mut nodes = Vec::new();
-        if kind == NodeKind::Note {
-            lineage.push(path.clone());
+        let mut cut_short = false;
+        if kind == NodeKind::Note && self.clones.contains_key(path) {
+            clones.lineage.push(path.clone());
             // Cloning a folder note does not clone its physical folder subtree;
             // folder clones are outside the MVP. Its own clone children still
             // belong under every position of the note.
-            nodes = self.clone_nodes(path, lineage);
-            lineage.pop();
+            let under = self.clones_under(path, clones).count();
+            if under <= clones.room && clones.lineage.len() <= CLONES_DEEP {
+                clones.room -= under;
+                nodes = self.clone_nodes(path, clones);
+            } else {
+                cut_short = under > 0;
+            }
+            clones.lineage.pop();
             sort(&mut nodes);
         }
         TreeNode {
             clone: clone_parent.is_some(),
             clone_parent,
+            cut_short,
             children: nodes,
             ..self.node(path, kind)
         }
     }
 
-    fn clone_nodes(&self, parent: &VaultPath, lineage: &mut Vec<VaultPath>) -> Vec<TreeNode> {
-        let mut nodes = Vec::new();
-        for note in self.clones.get(parent).into_iter().flatten() {
-            // A cycle declared in properties must not recurse forever. The
-            // cycle's repeated position is simply not injected.
-            if !lineage.contains(note) {
-                nodes.push(self.file(note, NodeKind::Note, Some(parent.clone()), lineage));
-            }
-        }
-        nodes
+    /// The notes that are clones under `parent`. A cycle declared in properties
+    /// must not recurse forever: its repeated position is simply not there.
+    fn clones_under<'b>(
+        &'b self,
+        parent: &VaultPath,
+        clones: &Clones,
+    ) -> impl Iterator<Item = &'b VaultPath> {
+        let notes = self.clones.get(parent).into_iter().flatten();
+        notes.filter(|note| !clones.lineage.contains(note))
+    }
+
+    fn clone_nodes(&self, parent: &VaultPath, clones: &mut Clones) -> Vec<TreeNode> {
+        let notes: Vec<&VaultPath> = self.clones_under(parent, clones).collect();
+        notes
+            .into_iter()
+            .map(|note| self.file(note, NodeKind::Note, Some(parent.clone()), clones))
+            .collect()
     }
 
     /// What the entry at `path` says of itself, at home and without children.
@@ -297,6 +353,7 @@ where
             name_problem,
             folder_note: None,
             same_name,
+            cut_short: false,
             children: Vec::new(),
         }
     }

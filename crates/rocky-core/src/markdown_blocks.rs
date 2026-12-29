@@ -4,9 +4,11 @@
 //! in a quote, never goes on in the next, so links are looked for in one block
 //! at a time.
 
+use std::collections::HashSet;
 use std::ops::Range;
 
-use crate::markdown::{definition, math_block_end, run};
+use crate::look_ahead::{Ahead, title_closer};
+use crate::markdown::{DefinitionStart, blank_line_end, math_block_end, run, title_place};
 
 /// A part of a note that can hold links: its lines, without the quote marks
 /// and the indentation of what it is in, nor their line breaks.
@@ -40,7 +42,7 @@ pub(crate) fn blocks(text: &str, start: usize, in_html: bool) -> Blocks {
         text,
         in_html,
         found: Blocks::default(),
-        containers: Vec::new(),
+        containers: Containers::default(),
         open: Open::None,
     };
     let mut at = start;
@@ -64,11 +66,75 @@ enum Container {
     Footnote,
 }
 
+#[derive(Debug, Default)]
+struct Containers {
+    all: Vec<Container>,
+    /// Which of them are quotes, so that a blank line, which is in every item
+    /// but in no quote, does not go through them all.
+    quotes: Vec<usize>,
+}
+
+impl Containers {
+    fn push(&mut self, container: Container) {
+        if matches!(container, Container::Quote) {
+            self.quotes.push(self.all.len());
+        }
+        self.all.push(container);
+    }
+
+    fn truncate(&mut self, depth: usize) {
+        self.all.truncate(depth);
+        self.quotes
+            .truncate(self.quotes.partition_point(|at| *at < depth));
+    }
+
+    /// In how many of the first `limit` a blank line is that is in `depth`.
+    fn around_blank(&self, depth: usize, limit: usize) -> usize {
+        let quotes = &self.quotes[self.quotes.partition_point(|at| *at < depth)..];
+        let limit = quotes.first().map_or(limit, |quote| limit.min(*quote));
+        // Only the last can be empty.
+        match limit.checked_sub(1).map(|last| &self.all[last]) {
+            Some(Container::Item { empty: true, .. }) => depth.max(limit - 1),
+            _ => limit,
+        }
+    }
+
+    /// Goes over what the line at `start` repeats of the first `limit` of them,
+    /// and says in how many it is.
+    fn enter(&self, limit: usize, text: &str, start: usize, end: usize) -> (Cursor, usize) {
+        let mut cursor = Cursor::new(start);
+        for (depth, container) in self.all[..limit].iter().enumerate() {
+            let (next, indent) = cursor.indent(text, end);
+            if next == end {
+                return (cursor, self.around_blank(depth, limit));
+            }
+            let width = match container {
+                Container::Quote if indent < 4 && text[next..end].starts_with('>') => {
+                    cursor.go_to(next, indent, next + 1);
+                    cursor.skip_blanks(text, end, 1);
+                    continue;
+                }
+                Container::Quote => return (cursor, depth),
+                Container::Item { width, .. } => *width,
+                Container::Footnote => 4,
+            };
+            if indent < width {
+                return (cursor, depth);
+            }
+            cursor.skip_blanks(text, end, width);
+        }
+        (cursor, limit)
+    }
+}
+
 /// The block that the next line may go on.
 #[derive(Debug)]
 enum Open {
     None,
-    Paragraph(Vec<Range<usize>>),
+    Paragraph {
+        lines: Vec<Range<usize>>,
+        definitions: Definitions,
+    },
     Table,
     Fence {
         start: usize,
@@ -89,21 +155,38 @@ type HtmlEnd = Option<&'static [&'static str]>;
 struct Cursor {
     at: usize,
     column: usize,
+    /// Where the blanks here end, and in which column, once looked for: a line
+    /// can be deep in lists, each of which takes some of its indentation.
+    text: Option<(usize, usize)>,
 }
 
 impl Cursor {
+    fn new(at: usize) -> Self {
+        Self {
+            at,
+            column: 0,
+            text: None,
+        }
+    }
+
     /// Where the text after the blanks here starts, and how many columns the
     /// blanks take.
-    fn indent(self, text: &str, end: usize) -> (usize, usize) {
-        let (mut at, mut column) = (self.at, self.column);
-        for byte in text[self.at..end].bytes() {
-            match byte {
-                b' ' => column += 1,
-                b'\t' => column += 4 - column % 4,
-                _ => break,
+    fn indent(&mut self, text: &str, end: usize) -> (usize, usize) {
+        let (at, column) = match self.text.filter(|(at, _)| self.at <= *at) {
+            Some(known) => known,
+            None => {
+                let (mut at, mut column) = (self.at, self.column);
+                for byte in text[self.at..end].bytes() {
+                    match byte {
+                        b' ' => column += 1,
+                        b'\t' => column += 4 - column % 4,
+                        _ => break,
+                    }
+                    at += 1;
+                }
+                *self.text.insert((at, column))
             }
-            at += 1;
-        }
+        };
         (at, column - self.column)
     }
 
@@ -134,7 +217,7 @@ struct Parser<'a> {
     text: &'a str,
     in_html: bool,
     found: Blocks,
-    containers: Vec<Container>,
+    containers: Containers,
     open: Open,
 }
 
@@ -157,6 +240,13 @@ impl Parser<'_> {
             .map_or(self.text.len(), |n| at + n + 1)
     }
 
+    /// Goes over what the line at `start` repeats of what it is in, and says in
+    /// how many containers it is.
+    fn enter(&self, start: usize, end: usize) -> (Cursor, usize) {
+        let limit = self.containers.all.len();
+        self.containers.enter(limit, self.text, start, end)
+    }
+
     fn add(&mut self, kind: LeafKind, lines: Vec<Range<usize>>) {
         self.found.leaves.push(Leaf { kind, lines });
     }
@@ -164,7 +254,7 @@ impl Parser<'_> {
     /// Ends the open block.
     fn close(&mut self) {
         match std::mem::replace(&mut self.open, Open::None) {
-            Open::Paragraph(lines) => self.add(LeafKind::Paragraph, lines),
+            Open::Paragraph { lines, .. } => self.add(LeafKind::Paragraph, lines),
             Open::Html { lines, .. } => {
                 let last = lines.last().map_or(0, |line| line.end);
                 self.found.foreign.push(lines[0].start..last);
@@ -187,8 +277,8 @@ impl Parser<'_> {
         let end = self.line_end(start);
         let after = self.next_line(start);
         let text = self.text;
-        let (mut cursor, mut depth) = enter(&self.containers, text, start, end);
-        let inside = depth == self.containers.len();
+        let (mut cursor, mut depth) = self.enter(start, end);
+        let inside = depth == self.containers.all.len();
         let (next, indent) = cursor.indent(text, end);
         match &mut self.open {
             // Ends before the line that is not in its quote or list any more.
@@ -233,13 +323,13 @@ impl Parser<'_> {
                 self.leave(depth);
                 return after;
             }
-            if let Some(Container::Item { empty, .. }) = self.containers[..depth].last_mut() {
+            if let Some(Container::Item { empty, .. }) = self.containers.all[..depth].last_mut() {
                 *empty = false;
             }
-            let in_paragraph = matches!(self.open, Open::Paragraph(_));
-            let interrupts = in_paragraph && depth == self.containers.len();
+            let in_paragraph = matches!(self.open, Open::Paragraph { .. });
+            let interrupts = in_paragraph && depth == self.containers.all.len();
             if indent >= 4 {
-                if let Open::Paragraph(lines) = &mut self.open {
+                if let Open::Paragraph { lines, .. } = &mut self.open {
                     lines.push(next..end);
                 } else {
                     self.leave(depth);
@@ -289,12 +379,13 @@ impl Parser<'_> {
                 return after;
             }
             if interrupts && is_underline(line) {
-                match &mut self.open {
-                    // There is nothing to be a heading.
-                    Open::Paragraph(lines) if are_definitions(text, lines) => {
-                        lines.push(next..end);
-                    }
-                    _ => self.close(),
+                // Under definitions alone, there is nothing to be a heading.
+                if let Open::Paragraph { lines, definitions } = &mut self.open
+                    && definitions.are_all(text, lines)
+                {
+                    lines.push(next..end);
+                } else {
+                    self.close();
                 }
                 return after;
             }
@@ -337,8 +428,8 @@ impl Parser<'_> {
             }
             let starts_comment =
                 next == start && line.starts_with("%%") && !line[2..].contains("%%");
-            if let Open::Paragraph(lines) = &mut self.open
-                && !(starts_comment && are_definitions(text, lines))
+            if let Open::Paragraph { lines, definitions } = &mut self.open
+                && !(starts_comment && definitions.are_all(text, lines))
             {
                 lines.push(next..end);
                 return after;
@@ -359,13 +450,16 @@ impl Parser<'_> {
                 to = self.line_end(from);
                 if text[from..to].trim().is_empty() {
                     // It counts as a blank line.
-                    let (_, depth) = enter(&self.containers, text, to, to);
+                    let (_, depth) = self.enter(to, to);
                     self.leave(depth);
                     return self.next_line(from);
                 }
             }
             self.leave(depth);
-            self.open = Open::Paragraph(only(from..to));
+            self.open = Open::Paragraph {
+                lines: only(from..to),
+                definitions: Definitions::default(),
+            };
             return self.next_line(from);
         }
     }
@@ -377,7 +471,7 @@ impl Parser<'_> {
             return false;
         }
         let end = self.line_end(below);
-        let (cursor, inside) = enter(&self.containers[..depth], self.text, below, end);
+        let (mut cursor, inside) = self.containers.enter(depth, self.text, below, end);
         let (next, indent) = cursor.indent(self.text, end);
         let columns = delimited_columns(&self.text[next..end]);
         inside == depth && indent < 4 && columns > 0 && columns == cells(line).count()
@@ -388,17 +482,28 @@ impl Parser<'_> {
     /// the link that was meant: a rename would break it without a word.
     fn add_cells(&mut self, start: usize, end: usize) {
         let row = &self.text[start..end];
+        // Where the cells of one that is cut start, and the last `[[` in them.
         let mut cut: Option<usize> = None;
+        let mut opened: Option<usize> = None;
+        // The first `]]` after that, or the end of the row.
+        let mut close: Option<usize> = None;
         for cell in cells(row) {
-            let from = cut.take().unwrap_or(cell.start);
-            let opened = row[from..cell.end].rfind("[[").map(|at| from + at);
-            let is_cut = opened.is_some_and(|open| {
-                let close = row[open..].find("]]").map(|at| open + at);
-                close.is_some_and(|close| close > cell.end)
+            let from = cut.unwrap_or(cell.start);
+            opened = match row[cell.clone()].rfind("[[") {
+                Some(at) => Some(cell.start + at),
+                None => opened.filter(|_| cut.is_some()),
+            };
+            let close = opened.map(|open| match close {
+                Some(known) if known >= open => known,
+                _ => {
+                    let found = row[open..].find("]]").map_or(row.len(), |at| open + at);
+                    *close.insert(found)
+                }
             });
-            if is_cut {
+            if close.is_some_and(|close| close > cell.end && close < row.len()) {
                 cut = Some(from);
             } else {
+                cut = None;
                 self.add(LeafKind::Line, only(start + from..start + cell.end));
             }
         }
@@ -410,54 +515,127 @@ fn only(line: Range<usize>) -> Vec<Range<usize>> {
     std::iter::once(line).collect()
 }
 
-/// Goes over what the line at `start` repeats of the `containers` it is in,
-/// and says in how many it is.
-fn enter(containers: &[Container], text: &str, start: usize, end: usize) -> (Cursor, usize) {
-    let mut cursor = Cursor {
-        at: start,
-        column: 0,
-    };
-    for (depth, container) in containers.iter().enumerate() {
-        let (next, indent) = cursor.indent(text, end);
-        let blank = next == end;
-        let inside = match container {
-            Container::Quote => {
-                let quoted = indent < 4 && text[next..end].starts_with('>');
-                if quoted {
-                    cursor.go_to(next, indent, next + 1);
-                    cursor.skip_blanks(text, end, 1);
-                }
-                quoted
-            }
-            Container::Item { empty, .. } if blank => !empty,
-            Container::Footnote if blank => true,
-            Container::Item { .. } | Container::Footnote => {
-                let width = match container {
-                    Container::Item { width, .. } => *width,
-                    _ => 4,
-                };
-                if indent >= width {
-                    cursor.skip_blanks(text, end, width);
-                }
-                indent >= width
-            }
-        };
-        if !inside {
-            return (cursor, depth);
-        }
-    }
-    (cursor, containers.len())
+/// Whether a paragraph is only definitions so far, which can be asked after
+/// every line of it.
+#[derive(Debug, Default)]
+struct Definitions {
+    /// The paragraph, up to where it was last asked.
+    text: String,
+    lines: usize,
+    /// Where the first one starts that later lines may still change.
+    from: usize,
+    /// Its title, when that is still open.
+    title: Option<OpenTitle>,
+    /// Whether there is something else in it.
+    has_text: bool,
 }
 
-/// Whether `lines` are all definitions, so that no text goes on after them.
-fn are_definitions(text: &str, lines: &[Range<usize>]) -> bool {
-    let lines: Vec<&str> = lines.iter().map(|line| &text[line.clone()]).collect();
-    let paragraph = lines.join("\n");
-    let mut at = 0;
-    while let Some((_, _, end)) = definition(&paragraph, at) {
-        at = end;
+#[derive(Debug, Clone, Copy)]
+struct OpenTitle {
+    /// Where the destination before it ends.
+    after: usize,
+    closer: u8,
+    /// Where to look for its end from.
+    seen: usize,
+}
+
+impl Definitions {
+    /// Whether `lines` are all definitions, so that no text goes on after them.
+    fn are_all(&mut self, text: &str, lines: &[Range<usize>]) -> bool {
+        if self.has_text {
+            return false;
+        }
+        for line in &lines[self.lines..] {
+            if self.lines > 0 {
+                self.text.push('\n');
+            }
+            self.text.push_str(&text[line.clone()]);
+            self.lines += 1;
+        }
+        // One that a title could still be added to is read again next time.
+        let mut at = self.from;
+        while at < self.text.len() {
+            let Some(end) = self.one_from(at) else {
+                return false;
+            };
+            at = end;
+        }
+        true
     }
-    at == paragraph.len()
+
+    /// The end of the definition at `at`.
+    fn one_from(&mut self, at: usize) -> Option<usize> {
+        let text = &self.text;
+        let length = text.len();
+        let first = at == self.from;
+        let mut title = self.title.filter(|_| first);
+        if title.is_none() {
+            let Some(start) = DefinitionStart::at(text, at) else {
+                // A label goes on after a `\` at the end of a line.
+                self.has_text |= first && !text.ends_with('\\');
+                return None;
+            };
+            if start.destination == length {
+                return None;
+            }
+            let dest = Ahead::new(line_from(text, start.destination)).destination(0);
+            let dest =
+                dest.map(|dest| start.destination + dest.start..start.destination + dest.end);
+            let Some(after) = dest.and_then(|dest| start.after(text, &dest)) else {
+                self.has_text |= first;
+                return None;
+            };
+            let place = title_place(text, after);
+            let closer = place.and_then(|at| title_closer(*text.as_bytes().get(at)?));
+            title = place.zip(closer).map(|(place, closer)| OpenTitle {
+                after,
+                closer,
+                seen: place + 1,
+            });
+            if title.is_none() {
+                let end = blank_line_end(text, after);
+                self.has_text |= first && end.is_none();
+                // The next line, that is not there yet, may be its title.
+                let is_whole = place.unwrap_or(after) < length;
+                if first && let Some(end) = end.filter(|end| is_whole && *end < length) {
+                    self.from = end;
+                }
+                return end;
+            }
+        }
+        let mut open = title?;
+        while open.seen < length && text.as_bytes()[open.seen] != open.closer {
+            open.seen += if text.as_bytes()[open.seen] == b'\\' {
+                2
+            } else {
+                1
+            };
+        }
+        let without = blank_line_end(text, open.after);
+        if open.seen >= length {
+            // It may still be closed.
+            if first {
+                self.title = Some(open);
+            }
+            return without;
+        }
+        let end = blank_line_end(text, open.seen + 1).or(without);
+        if first {
+            self.has_text |= end.is_none();
+            // Where the next one starts is not known at the end of the text.
+            match end.filter(|end| *end < length) {
+                Some(end) => (self.from, self.title) = (end, None),
+                None => self.title = Some(open),
+            }
+        }
+        end
+    }
+}
+
+/// The rest of the line that `at` is in.
+fn line_from(text: &str, at: usize) -> &str {
+    let rest = &text[at..];
+    rest.find('\n').map_or(rest, |end| &rest[..end])
 }
 
 /// The mark and the length of the fence that `line` opens.
@@ -490,10 +668,15 @@ fn is_underline(line: &str) -> bool {
 
 /// Whether `line` is a rule: three or more `*`, `-` or `_`.
 fn is_rule(line: &str) -> bool {
-    let marks: Vec<u8> = line.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
-    marks.len() >= 3
-        && matches!(marks[0], b'*' | b'-' | b'_')
-        && marks.iter().all(|mark| *mark == marks[0])
+    let mut marks = line.bytes().filter(|b| !b.is_ascii_whitespace());
+    let Some(first @ (b'*' | b'-' | b'_')) = marks.next() else {
+        return false;
+    };
+    let mut others = 0;
+    marks.all(|mark| {
+        others += 1;
+        mark == first
+    }) && others >= 2
 }
 
 /// The length of the marker of the list item that `line` starts. Right under
@@ -661,7 +844,7 @@ fn html_block(line: &str, interrupts: bool) -> Option<HtmlEnd> {
     }
     let alone = !interrupts
         && (closes || !is_one_of(RAW))
-        && tag(line, 0).is_some_and(|tag| line[tag.end..].trim().is_empty());
+        && tag(line, 0, &mut HashSet::new()).is_some_and(|tag| line[tag.end..].trim().is_empty());
     alone.then_some(None)
 }
 
@@ -684,8 +867,24 @@ pub(crate) struct Tag {
     pub attributes: Vec<(Range<usize>, Range<usize>)>,
 }
 
-/// The tag that opens at `at`, as CommonMark reads one in a text.
-pub(crate) fn tag(text: &str, at: usize) -> Option<Tag> {
+/// The tag that opens at `at`, as CommonMark reads one in a text. No tag goes on
+/// with the attributes that start at `dead_ends`, which this adds to.
+pub(crate) fn tag(text: &str, at: usize, dead_ends: &mut HashSet<usize>) -> Option<Tag> {
+    let mut passed = Vec::new();
+    let tag = read_tag(text, at, dead_ends, &mut passed);
+    if tag.is_none() {
+        dead_ends.extend(passed);
+    }
+    tag
+}
+
+/// [`tag`], noting where each attribute it `passed` ends.
+fn read_tag(
+    text: &str,
+    at: usize,
+    dead_ends: &HashSet<usize>,
+    passed: &mut Vec<usize>,
+) -> Option<Tag> {
     let bytes = text.as_bytes();
     let blanks = |mut i: usize| {
         while matches!(bytes.get(i), Some(b' ' | b'\t' | b'\n' | b'\r')) {
@@ -750,28 +949,31 @@ pub(crate) fn tag(text: &str, at: usize) -> Option<Tag> {
             }
         };
         attributes.push((name, value));
+        if dead_ends.contains(&i) {
+            return None;
+        }
+        passed.push(i);
     }
 }
 
 /// Where the HTML in a text that opens at `at` ends: a tag, a comment, a
 /// declaration, an instruction or CDATA.
-pub(crate) fn inline_html_end(text: &str, at: usize) -> Option<usize> {
+pub(crate) fn inline_html_end(text: &str, at: usize, ahead: &mut Ahead) -> Option<usize> {
     let rest = &text[at..];
-    let to = |from: usize, mark: &str| Some(at + from + rest[from..].find(mark)? + mark.len());
     if rest.starts_with("<!--") {
         // `<!-->` and `<!--->` are whole comments.
-        return to(2, "-->");
+        return ahead.end_of("-->", at + 2);
     }
     if rest.starts_with("<?") {
-        return to(2, "?>");
+        return ahead.end_of("?>", at + 2);
     }
     if rest.starts_with("<![CDATA[") {
-        return to(9, "]]>");
+        return ahead.end_of("]]>", at + 9);
     }
     if let Some(name) = rest.strip_prefix("<!") {
         return name
             .starts_with(|c: char| c.is_ascii_alphabetic())
-            .then(|| to(2, ">"))?;
+            .then(|| ahead.end_of(">", at + 2))?;
     }
-    tag(text, at).map(|tag| tag.end)
+    tag(text, at, ahead.not_in_tags()).map(|tag| tag.end)
 }

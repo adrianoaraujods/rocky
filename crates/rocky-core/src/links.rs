@@ -94,16 +94,35 @@ pub(crate) fn link_call(node: &LinkedNode) -> Option<Link> {
     }
     Some(Link {
         target: target.to_string(),
-        range: inside_quotes(node, dest)?,
+        range: Strings::of(node).inside_quotes(dest)?,
         syntax: LinkSyntax::Typst,
     })
 }
 
-/// Where `string`, somewhere in `node`, is in the note: the whole literal
-/// inside the quotes, which a rename replaces.
-pub(crate) fn inside_quotes(node: &LinkedNode, string: ast::Str) -> Option<Range<usize>> {
-    let literal = node.find(string.span())?.range();
-    Some(literal.start + 1..literal.end.saturating_sub(1).max(literal.start + 1))
+/// Where the strings somewhere in a node are in the note. They are asked for in
+/// the order they are written in, so the node is gone through once.
+pub(crate) struct Strings<'a> {
+    left: Vec<LinkedNode<'a>>,
+}
+
+impl<'a> Strings<'a> {
+    pub fn of(node: &LinkedNode<'a>) -> Self {
+        Self {
+            left: vec![node.clone()],
+        }
+    }
+
+    /// The whole literal of `string` inside its quotes, which a rename replaces.
+    pub fn inside_quotes(&mut self, string: ast::Str<'a>) -> Option<Range<usize>> {
+        while let Some(node) = self.left.pop() {
+            if std::ptr::eq(node.get(), string.to_untyped()) {
+                let Range { start, end } = node.range();
+                return Some(start + 1..end.saturating_sub(1).max(start + 1));
+            }
+            self.left.extend(node.children().rev());
+        }
+        None
+    }
 }
 
 /// Whether `dest` begins with a URL scheme — a letter, then letters, digits,

@@ -15,7 +15,10 @@ mod csv;
 mod package;
 mod xlsx;
 
-/// The largest file that is read for its links, which is held whole.
+pub(crate) use package::TOO_LARGE;
+
+/// The largest file, spreadsheet or note, that is read for its links, which is
+/// held whole.
 pub(crate) const LARGEST_FILE: u64 = 64 * 1024 * 1024;
 
 /// A cell with a link.

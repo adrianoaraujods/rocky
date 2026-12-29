@@ -372,7 +372,7 @@ describe("the backlinks tool", () => {
         client={clientWith({
           backlinks: async () => ["A/Plan.typ", "B/Plan.typ"],
           sheetBacklinks: async () => [],
-          unreadSpreadsheets: async () => [],
+          unreadLinks: async () => [],
           unreadable: async () => [],
           usedBy: async () => [],
         })}

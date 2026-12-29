@@ -22,5 +22,6 @@
   ["# a\n    [[Hidden]]", []],
   ["a\n===\n    [[Hidden]]", []],
   ["a\n    [[Shown]]\n2. [[Too]]", ["Shown", "Too"]],
-  ["[^1]: a\n\n    [[Shown]]\n\n        [[Hidden]]", ["Shown"]]
+  ["[^1]: a\n\n    [[Shown]]\n\n        [[Hidden]]", ["Shown"]],
+  ["[a](Ideas\\\n.md) [[Shown]]", ["Shown"]]
 ]

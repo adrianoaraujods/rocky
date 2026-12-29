@@ -315,3 +315,50 @@ function freePort() {
     })
   })
 }
+
+function tally(counts, key) {
+  counts.set(key, (counts.get(key) ?? 0) + 1)
+}
+
+/** The most frequent of `counts`, one on a line. */
+function top(counts) {
+  return [...counts]
+    .toSorted((a, b) => b[1] - a[1])
+    .slice(0, 40)
+    .map(([name, count]) => `${String(count).padStart(7)}  ${name}`)
+    .join("\n")
+}
+
+/** Notes what `page` runs from now on, until `saveProfile`. */
+export const startProfile = (page) =>
+  page.send("ScriptProfiler.startTracking", { includeSamples: true })
+
+/**
+ * Writes to `file` where the page's time went, by function: its own, and with
+ * what it calls.
+ */
+export async function saveProfile(page, file) {
+  void page.send("ScriptProfiler.stopTracking")
+  let complete
+  for (let tries = 0; tries < 200 && !complete; tries++) {
+    await sleep(100)
+    complete = page.events.find(
+      ({ method }) => method === "ScriptProfiler.trackingComplete",
+    )
+  }
+  const own = new Map()
+  const whole = new Map()
+  const traces = complete?.params.samples?.stackTraces ?? []
+  for (const { stackFrames } of traces) {
+    const names = stackFrames.map(
+      (frame) =>
+        `${frame.name || "(anonymous)"} ${frame.url.split("/").at(-1)}:${frame.line}:${frame.column}`,
+    )
+    if (names[0]) tally(own, names[0])
+    for (const name of new Set(names)) tally(whole, name)
+  }
+  writeFileSync(
+    file,
+    `${traces.length} samples, about one a ms\n\nown time\n${top(own)}\n\nwith what it calls\n${top(whole)}\n`,
+  )
+}

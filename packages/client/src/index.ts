@@ -32,7 +32,7 @@ export {
   type NoteSummary,
   type SheetBacklink,
   type Unreadable,
-  type UnreadSpreadsheet,
+  type UnreadLinks,
   type PluginFolder,
   type Property,
   type PropertyValue,

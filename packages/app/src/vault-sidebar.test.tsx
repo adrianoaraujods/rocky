@@ -116,7 +116,7 @@ function fakeClient(): Client {
     clearText: async () => undefined,
     backlinks: unused,
     sheetBacklinks: async () => [],
-    unreadSpreadsheets: async () => [],
+    unreadLinks: async () => [],
     unreadable: async () => [],
     usedBy: unused,
     dependents: unused,
@@ -276,7 +276,7 @@ function moveFakeClient(
     clearText: async () => undefined,
     backlinks: unused,
     sheetBacklinks: async () => [],
-    unreadSpreadsheets: async () => [],
+    unreadLinks: async () => [],
     unreadable: async () => [],
     usedBy: unused,
     dependents: unused,
@@ -442,7 +442,7 @@ function linkFakeClient(
     clearText: async () => undefined,
     backlinks: unused,
     sheetBacklinks: async () => [],
-    unreadSpreadsheets: async () => [],
+    unreadLinks: async () => [],
     unreadable: async () => [],
     usedBy: unused,
     dependents: unused,
@@ -948,7 +948,7 @@ describe("Renaming previews the link rewrites (issue #67)", () => {
       const calls = { renamed: [] as string[], applied: [] as LinkRewrite[][] }
       const user = userEvent.setup()
       const client = linkFakeClient(calls, links)
-      client.unreadSpreadsheets = async () => [
+      client.unreadLinks = async () => [
         { path: "Work/Pay.xlsx", reason: "is protected by a password" },
       ]
       render(<App client={client} pickVault={picks()} />)
