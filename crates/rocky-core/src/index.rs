@@ -52,7 +52,8 @@ pub(crate) struct NoteIndex {
     ///
     /// [`Vault::one_drawing`]: crate::Vault
     pub drawing: Option<DrawingKind>,
-    /// Why nothing but its text could be read, to follow the file's name.
+    /// Why nothing but its properties or its text could be read, to follow the
+    /// file's name.
     pub unread: Option<&'static str>,
 }
 
@@ -74,16 +75,19 @@ impl NoteIndex {
         if text.len() as u64 > LARGEST_FILE {
             return Self::too_large();
         }
-        let read = contained(|| Self::parse(path, text, types));
-        read.unwrap_or(Err("could not be read, because of a bug in Rocky"))
-            .unwrap_or_else(|reason| Self {
-                text: Some(text.into()),
-                unread: Some(reason),
-                ..Self::default()
-            })
+        contained(|| Self::parse(path, text, types)).unwrap_or_else(|| Self {
+            text: Some(text.into()),
+            unread: Some("could not be read, because of a bug in Rocky"),
+            ..Self::default()
+        })
     }
 
-    /// A note with too much in it to read. Not even its text is kept.
+    /// Whether not even its text is known, nor to be read.
+    pub fn is_too_large(&self) -> bool {
+        self.unread == Some(TOO_LARGE)
+    }
+
+    /// A note with too much in it to read.
     pub fn too_large() -> Self {
         Self {
             unread: Some(TOO_LARGE),
@@ -91,18 +95,18 @@ impl NoteIndex {
         }
     }
 
-    /// Fails, saying why, for one that is only found by its text.
-    fn parse(path: &VaultPath, text: &str, types: &DocumentTypes) -> Result<Self, &'static str> {
+    fn parse(path: &VaultPath, text: &str, types: &DocumentTypes) -> Self {
         let format = types
             .document_type(path)
             .map_or(HeaderFormat::Typst, HeaderFormat::of);
         if format == HeaderFormat::Drawing {
-            return Ok(Self::read_drawing(text));
+            return Self::read_drawing(text);
         }
         let markdown = format == HeaderFormat::Markdown;
         let header = NoteHeader::parse_as(text, format);
         let properties = header.properties();
         let owned = |texts: Vec<&str>| texts.into_iter().map(str::to_owned).collect();
+        let mut unread = None;
         let (headings, links, paths, dependencies) = if markdown {
             // Markdown has no imports: its notes never have dependencies
             // (ADR-0031).
@@ -113,7 +117,11 @@ impl NoteIndex {
                 Vec::new(),
             )
         } else {
-            let read = read_source(text).ok_or("is nested too deeply")?;
+            let read = read_source(text);
+            if read.is_none() {
+                unread = Some("is nested too deeply");
+            }
+            let read = read.unwrap_or_default();
             let mut dependencies: Vec<VaultPath> = read
                 .dependencies
                 .iter()
@@ -125,7 +133,7 @@ impl NoteIndex {
             links.extend(read.links);
             (read.headings, links, read.paths, dependencies)
         };
-        Ok(Self {
+        Self {
             title: properties.title().map(str::to_owned),
             aliases: owned(properties.aliases()),
             parents: header_span(text, format)
@@ -138,8 +146,8 @@ impl NoteIndex {
             text: Some(text.into()),
             drawing: (markdown && properties.get("excalidraw-plugin").is_some())
                 .then_some(DrawingKind::Obsidian),
-            unread: None,
-        })
+            unread,
+        }
     }
 
     /// Reads `text`, a drawing. One that cannot be read says nothing.

@@ -50,13 +50,20 @@ pub(crate) fn walk(text: &str, visit: impl FnMut(&LinkedNode) + Send) -> bool {
     /// The stack that a level may take, which is several times what it does.
     const LEVEL: usize = if cfg!(debug_assertions) { 4096 } else { 1024 };
     const LARGEST_STACK: usize = 1 << 30;
+    /// The longest chain that a large note may have: far less than there is
+    /// room for, as [`longest_chain`] can be wrong.
+    const LONGEST_CHAIN: usize = 20_000;
     let depth = deepest(text);
     if depth <= SHALLOW {
         walk_here(text, visit);
         return true;
     }
     // Only what is used of it takes memory.
-    let stack = (depth * LEVEL).max(1 << 22);
+    let mut stack = (depth * LEVEL).max(1 << 22);
+    // Megabytes of numbers have a million marks and are not deep.
+    if stack > LARGEST_STACK && longest_chain(text) <= LONGEST_CHAIN {
+        stack = LARGEST_STACK;
+    }
     std::thread::scope(|scope| {
         let thread = std::thread::Builder::new().stack_size(stack);
         let walking = (stack <= LARGEST_STACK)
@@ -102,21 +109,30 @@ fn deepest(text: &str) -> usize {
 }
 
 /// How deep the tree of `text` is about, going by the longest chain in it: one
-/// ends at a comma or a semicolon, and outside parentheses with its line. It
-/// does not know of strings and comments, so that a bracket in one can mislead
-/// it.
-#[cfg(target_arch = "wasm32")]
+/// ends at a comma or a semicolon, and mostly with its line. It does not know
+/// of strings and comments, so that a bracket in one can mislead it.
 fn longest_chain(text: &str) -> usize {
     let bytes = text.as_bytes();
-    // What each bracket is in, and how long the chain there is.
+    // What each bracket, or the `$` of an equation, is in, and how long the
+    // chain there is.
     let mut open: Vec<(u8, usize)> = vec![(b'\n', 0)];
     let (mut depth, mut deepest) = (0, 0);
-    for (at, byte) in bytes.iter().enumerate() {
+    let mut at = 0;
+    while at < bytes.len() {
+        let byte = bytes[at];
         let Some((bracket, chain)) = open.last_mut() else {
             break;
         };
-        let ends = matches!(byte, b',' | b';') || (*byte == b'\n' && *bracket != b'(');
-        let closes = matches!(byte, b')' | b']' | b'}');
+        let line_ends = || {
+            let next = bytes[at + 1..].iter().find(|next| !b" \t\r".contains(next));
+            match *bracket {
+                b'(' => false,
+                b'$' => next == Some(&b'\n'),
+                _ => !has_to_go_on(&bytes[..at]) && !starts_with_dot(&bytes[at + 1..]),
+            }
+        };
+        let ends = matches!(byte, b',' | b';') || (byte == b'\n' && line_ends());
+        let closes = matches!(byte, b')' | b']' | b'}') || (byte == b'$' && *bracket == b'$');
         if ends || closes {
             depth -= std::mem::take(chain);
         } else if goes_on(bytes, at) {
@@ -124,13 +140,34 @@ fn longest_chain(text: &str) -> usize {
             depth += 1;
             deepest = deepest.max(depth);
         }
-        if matches!(byte, b'(' | b'[' | b'{') {
-            open.push((*byte, 0));
-        } else if closes && open.len() > 1 {
-            open.pop();
+        if closes {
+            if open.len() > 1 {
+                open.pop();
+            }
+        } else if matches!(byte, b'(' | b'[' | b'{' | b'$') {
+            open.push((byte, 0));
         }
+        // An escape is no bracket.
+        at += if byte == b'\\' { 2 } else { 1 };
     }
     deepest
+}
+
+/// Whether `line`, up to its end, ends in an operator.
+fn has_to_go_on(line: &[u8]) -> bool {
+    let line = line.trim_ascii_end();
+    let word = line
+        .iter()
+        .rev()
+        .take_while(|byte| byte.is_ascii_alphabetic());
+    let word = &line[line.len() - word.count()..];
+    matches!(word, b"in" | b"not" | b"and" | b"or")
+        || line.last().is_some_and(|byte| b"+-*/=<>".contains(byte))
+}
+
+/// Whether `rest`, from a line's start, goes on with a field of what is before.
+fn starts_with_dot(rest: &[u8]) -> bool {
+    rest.iter().find(|byte| !byte.is_ascii_whitespace()) == Some(&b'.')
 }
 
 /// Whether the character at `at` can make what is before it a part of
@@ -144,5 +181,30 @@ fn goes_on(bytes: &[u8], at: usize) -> bool {
                 && !(at > 0 && is_word(at - 1))
         }
         byte => b"([.+-*/=<>_^'!".contains(&byte),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_chain_is_as_long_as_what_goes_on() {
+        let long = 500;
+        for part in [".b", "(b)", " + b", " +\n b", "\n .b", " and\n b", "[b]"] {
+            let chain = part.repeat(long);
+            for text in [format!("#{{ a{chain} }}"), format!("#(a{chain})")] {
+                assert!(longest_chain(&text) >= long, "{text:.40}");
+            }
+        }
+        assert!(longest_chain(&format!("$ a{} $", "\n + b".repeat(long))) >= long);
+        for flat in [
+            "(1.25, -3.5),\n",
+            "#let a = b.c + 1\n",
+            "Costs $5. And more/less.\n\n",
+            "- a. \\(b\n",
+        ] {
+            assert!(longest_chain(&flat.repeat(long)) < 20, "{flat}");
+        }
     }
 }

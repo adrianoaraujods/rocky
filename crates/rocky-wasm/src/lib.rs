@@ -58,6 +58,11 @@ export interface TreeNode {
    * that name are ambiguous; absent when the name is unique.
    */
   sameName?: string[]
+  /**
+   * There are more clones under this note than `children` lists: some would be
+   * a clone of a clone too many times over.
+   */
+  cutShort?: boolean
   /** Folders first, then files, each by name ignoring case; absent for none. */
   children?: TreeNode[]
 }

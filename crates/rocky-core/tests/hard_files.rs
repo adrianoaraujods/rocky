@@ -85,7 +85,8 @@ async_test! {
     async fn a_typst_note_as_deep_as_it_is_long() {
         let link = "= Heading\n#link(\"Ideas\")\n";
         for chain in [".a", "+1", "(a)", "[a]", " and a", "!=a"] {
-            let text = format!("{link}#(a{})\n", chain.repeat(50_000));
+            let header = "/*---\ntitle: Deep down\naliases: [Below]\n---*/\n";
+            let text = format!("{header}{link}#(a{})\n", chain.repeat(50_000));
             let storage = vault_of(&[("Ideas.typ", ""), ("Deep.typ", &text)]);
             let vault = Vault::open(storage).await.unwrap();
             let [ideas, deep] = ["Ideas.typ", "Deep.typ"].map(|path| VaultPath::new(path).unwrap());
@@ -97,9 +98,11 @@ async_test! {
                 assert_eq!(vault.unreadable()[0].path, deep);
             } else {
                 assert!(unread.is_empty());
-                assert_eq!(vault.backlinks(&ideas).await.unwrap(), [deep]);
+                assert_eq!(vault.backlinks(&ideas).await.unwrap(), std::slice::from_ref(&deep));
             }
             assert_eq!(vault.search("heading").await.unwrap().len(), 1);
+            assert_eq!(vault.title(&deep).await.unwrap(), "Deep down");
+            assert!(vault.list_notes().iter().any(|note| note.aliases == ["Below"]));
         }
     }
 
@@ -170,5 +173,14 @@ async_test! {
         assert!(error.to_string().starts_with("1 link still"), "{error}");
         let links_to = vault.read_note(&VaultPath::new("Links.md").unwrap()).await.unwrap();
         assert_eq!(links_to.matches("Ideas").count(), 1);
+    }
+
+    async fn a_typst_note_with_megabytes_of_numbers() {
+        // More marks than a chain may be long, in a tree of a few levels.
+        let numbers = if cfg!(target_arch = "wasm32") { 5_000 } else { 100_000 };
+        let text = format!("#link(\"Ideas\")\n#let data = (\n{})\n", "  (1.25, -3.5),\n".repeat(numbers));
+        let vault = Vault::open(vault_of(&[("Ideas.typ", ""), ("Data.typ", &text)])).await.unwrap();
+        assert!(vault.unread_links().is_empty());
+        assert_eq!(vault.backlinks(&VaultPath::new("Ideas.typ").unwrap()).await.unwrap().len(), 1);
     }
 }

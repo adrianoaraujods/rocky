@@ -26,7 +26,7 @@ impl<S: Storage> Vault<S> {
         for (path, note) in self.index.notes() {
             match &note.text {
                 Some(text) => kept.push((path, text)),
-                None if self.unreadable.contains_key(path) || note.unread.is_some() => {}
+                None if self.unreadable.contains_key(path) || note.is_too_large() => {}
                 None => unkept.push(path),
             }
         }
