@@ -195,6 +195,35 @@ fn a_folder_or_link_that_takes_the_place_of_another_is_listed_with_all_inside() 
 }
 
 #[test]
+fn a_link_made_before_the_folder_it_leads_to_is_looked_at_once() {
+    let (root, storage, mut vault) = vault_in(&["node_modules/a.js"]);
+    let at = |path: &str| root.path().join(path);
+    symlink(at("store/package"), at("node_modules/package")).unwrap();
+    assert_eq!(sweep(&mut vault), None);
+
+    write(&at("store/package/One.typ"), "");
+    assert_eq!(
+        told(sweep(&mut vault))[0],
+        ["store", "store/package", "store/package/One.typ"]
+    );
+    storage.lists();
+    assert_eq!(sweep(&mut vault), None);
+    assert_eq!(storage.lists(), [""; 0]);
+}
+
+#[test]
+fn a_file_whose_name_no_path_can_have_is_left_out_alone() {
+    let (root, storage, mut vault) = vault_in(&["units/One.typ", "other/Two.typ"]);
+    storage.lists();
+    write(&root.path().join("units/disk\\x2duuid.swap"), "");
+    write(&root.path().join("units/Three.typ"), "");
+
+    assert_eq!(told(sweep(&mut vault))[0], ["units/Three.typ"]);
+    assert_eq!(storage.lists(), ["units"]);
+    assert_eq!(vault.unreadable(), []);
+}
+
+#[test]
 fn a_change_in_a_file_that_a_link_leads_to_is_found() {
     let (root, _, mut vault) = vault_in(&["a/One.typ"]);
     let elsewhere = tempfile::tempdir().unwrap();

@@ -268,13 +268,15 @@ impl Watching {
                 }
             }
         }
-        for (path, full) in &self.broken {
-            if fs::metadata(full).is_ok() {
+        self.broken.retain(|path, full| {
+            let broken = fs::metadata(full).is_err();
+            if !broken {
                 changed
                     .entry(path.parent().unwrap_or(VaultPath::ROOT))
                     .or_default();
             }
-        }
+            broken
+        });
         if everywhere {
             self.looked_everywhere = Instant::now();
             return Some(Changes::Anywhere);
@@ -314,7 +316,10 @@ impl Watching {
         let Some(name) = name else {
             return Ok(());
         };
-        let inside = path.join(name)?;
+        // Of another name, it is not in the vault.
+        let Ok(inside) = path.join(name) else {
+            return Ok(());
+        };
         let came = what.intersects(ReadFlags::CREATE | ReadFlags::MOVED_TO);
         if came || what.intersects(ReadFlags::DELETE | ReadFlags::MOVED_FROM) {
             self.forget(&inside);
