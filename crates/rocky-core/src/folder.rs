@@ -55,6 +55,20 @@ impl FolderStorage {
         path.segments()
             .fold(self.root.clone(), |full, segment| full.join(segment))
     }
+
+    /// The real folders that hold what is listed at `path`: the vault's, and
+    /// that of every linked folder on the way there.
+    fn real_folders(&self, path: &VaultPath) -> Vec<PathBuf> {
+        let mut full = self.root.clone();
+        let mut real = vec![fs::canonicalize(&full)];
+        for segment in path.segments() {
+            full.push(segment);
+            if fs::symlink_metadata(&full).is_ok_and(|found| found.is_symlink()) {
+                real.push(fs::canonicalize(&full));
+            }
+        }
+        real.into_iter().flatten().collect()
+    }
 }
 
 fn failed(path: &VaultPath, error: &io::Error) -> Error {
@@ -202,7 +216,10 @@ impl Storage for FolderStorage {
         self.system_trash
     }
 
-    /// Follows symbolic links; broken ones are left out.
+    /// Follows symbolic links; broken ones are left out, and so is one to a
+    /// folder that is in the vault already, or that holds it. Such a link gives
+    /// everything in the folder another path: the `node_modules` that pnpm
+    /// makes would count ten times over, or more with each package.
     async fn list(&self, path: &VaultPath) -> Result<Vec<DirEntry>> {
         let entries = match fs::read_dir(self.resolve(path)) {
             Ok(entries) => entries,
@@ -210,6 +227,7 @@ impl Storage for FolderStorage {
             Err(error) => return Err(failed(path, &error)),
         };
         let now = SystemTime::now();
+        let mut holding = None;
         let mut listed = Vec::new();
         for entry in entries {
             let entry = entry.map_err(|error| failed(path, &error))?;
@@ -222,6 +240,18 @@ impl Storage for FolderStorage {
             let Ok(metadata) = metadata else {
                 continue;
             };
+            if link && metadata.is_dir() {
+                let Ok(target) = fs::canonicalize(entry.path()) else {
+                    continue;
+                };
+                let listed_elsewhere = holding
+                    .get_or_insert_with(|| self.real_folders(path))
+                    .iter()
+                    .any(|folder| target.starts_with(folder) || folder.starts_with(&target));
+                if listed_elsewhere {
+                    continue;
+                }
+            }
             // Names that are not UTF-8 cannot be vault paths.
             let Ok(name) = entry.file_name().into_string() else {
                 continue;

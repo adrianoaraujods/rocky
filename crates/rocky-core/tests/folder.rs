@@ -205,3 +205,69 @@ fn a_folder_vault_can_be_used_from_any_thread() {
     let vault = std::thread::spawn(move || vault).join().unwrap();
     assert_eq!(vault.tree().children.len(), 1);
 }
+
+/// The path of every file in the tree.
+#[cfg(unix)]
+fn files(node: &TreeNode) -> Vec<String> {
+    let inside = node.children.iter().flat_map(files);
+    let own = (node.kind != NodeKind::Folder).then(|| node.path.to_string());
+    own.into_iter().chain(inside).collect()
+}
+
+#[cfg(unix)]
+#[test]
+fn a_linked_folder_is_listed_once_however_many_links_lead_to_it() {
+    use std::os::unix::fs::symlink;
+
+    // As pnpm links packages: each one uses all those before it, so the paths
+    // to their files double with every package.
+    let dir = folder(&[("packages/0/file.js", ""), ("Notes.typ", "= Notes")]);
+    let packages = dir.path().join("packages");
+    for package in 1..12 {
+        let uses = packages.join(format!("{package}/uses"));
+        fs::create_dir_all(&uses).unwrap();
+        fs::write(packages.join(format!("{package}/file.js")), "").unwrap();
+        for other in 0..package {
+            symlink(
+                packages.join(other.to_string()),
+                uses.join(other.to_string()),
+            )
+            .unwrap();
+        }
+    }
+    // Round in circles, and to a folder that has the vault in it.
+    symlink(dir.path(), dir.path().join("self")).unwrap();
+    symlink("/", dir.path().join("everything")).unwrap();
+    // A linked file is no more work than any other.
+    symlink("Notes.typ", dir.path().join("Linked.typ")).unwrap();
+
+    let mut found = files(&open(dir.path()).tree());
+    found.retain(|path| !path.starts_with("packages/"));
+    assert_eq!(found, ["Linked.typ", "Notes.typ"]);
+    assert_eq!(files(&open(dir.path()).tree()).len(), 12 + 2);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_linked_folder_from_elsewhere_is_in_the_vault() {
+    use std::os::unix::fs::symlink;
+
+    let elsewhere = folder(&[("app/main.js", ""), ("lib/deep/lib.js", "")]);
+    symlink("../lib", elsewhere.path().join("app/lib")).unwrap();
+    symlink("../../app", elsewhere.path().join("lib/deep/app")).unwrap();
+    let dir = folder(&[]);
+    symlink(elsewhere.path(), dir.path().join("Code")).unwrap();
+    symlink(elsewhere.path().join("app"), dir.path().join("App")).unwrap();
+
+    // Each link from the vault is followed. What it leads to is not listed
+    // again from inside, and `lib` is no part of `app`.
+    assert_eq!(
+        files(&open(dir.path()).tree()),
+        [
+            "App/lib/deep/lib.js",
+            "App/main.js",
+            "Code/app/main.js",
+            "Code/lib/deep/lib.js"
+        ]
+    );
+}
