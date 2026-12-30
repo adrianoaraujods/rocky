@@ -69,6 +69,7 @@ const TYPE_AHEAD_MS = 600
 
 /** An entry the tree goes to: made, renamed or moved, or asked for. */
 export type TreeTarget = {
+  /** "" is the top of the tree. */
   path: string
   /** Takes the focus from wherever it is, as the user asked for the entry. */
   focus?: boolean
@@ -116,6 +117,9 @@ function canRename(node: TreeNode): boolean {
   )
 }
 
+const rowOf = (rows: readonly TreeRow[], { path }: TreeTarget) =>
+  path ? rowShowing(rows, path) : rows[0]
+
 /** The vault's files and folders as a WAI-ARIA tree. */
 export function TreeView(props: TreeViewProps) {
   const { rows, root, draft, activePath, target } = props
@@ -130,7 +134,7 @@ export function TreeView(props: TreeViewProps) {
   const [soughtId, setSoughtId] = useState<string>()
   if (target && target !== reached && !draft) {
     setReached(target)
-    const row = rowShowing(rows, target.path)
+    const row = rowOf(rows, target)
     if (row) setCurrentAt({ id: row.id, index: rows.indexOf(row) })
     setSoughtId(target.focus ? row?.id : undefined)
   }
@@ -167,7 +171,7 @@ export function TreeView(props: TreeViewProps) {
   useLayoutEffect(() => {
     if (target?.focus && target !== followed.current && !draft) {
       followed.current = target
-      const row = rowShowing(rows, target.path)
+      const row = rowOf(rows, target)
       if (row) byId.get(row.id)?.focus()
       return
     }

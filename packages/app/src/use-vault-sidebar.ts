@@ -76,6 +76,14 @@ export function folderAt(tree: TreeNode, path: string): TreeNode | undefined {
   return undefined
 }
 
+/** What has the row of `path` in `tree`: its folder, for a folder note. */
+export function entryAt(tree: TreeNode, path: string): TreeNode | undefined {
+  if (!path) return tree
+  const folder = folderAt(tree, parentFolder(path))
+  if (folder?.folderNote === path) return folder
+  return folder?.children.find((node) => node.path === path)
+}
+
 function suggestedName(tree: TreeNode, draft: Draft): string | undefined {
   switch (draft.action) {
     case "note":
@@ -390,9 +398,15 @@ export function useVaultSidebar({
     }
   }, [client])
 
-  /** Goes to the entry at `path`, with the rows it is in open. */
-  const showEntry = useEffectEvent((path: string) => {
+  /**
+   * Goes to the entry at `asked`, with the rows it is in open. For one that is
+   * hidden, to the closest folder that is not ("" is the top of the vault).
+   */
+  const showEntry = useEffectEvent((asked: string) => {
     if (!shownTree) return
+    let path = asked
+    if (!showHidden && entryAt(shownTree, asked))
+      while (isHidden(path)) path = parentFolder(path)
     if (root && !path.startsWith(`${root}/`)) onRootChange?.("")
     const folder = folderAt(shownTree, path) ? path : parentFolder(path)
     const around: string[] = []

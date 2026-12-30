@@ -34,18 +34,13 @@ import { noteName } from "./paths.ts"
 import { ProfilePicker } from "./profile-picker.tsx"
 import type { InstalledPlugin } from "./third-party-plugins.ts"
 import type { ChangeOf } from "./text-merge.ts"
-import {
-  dropFolder,
-  parentFolder,
-  rowsWithin,
-  type TreeRow,
-  treeRows,
-} from "./tree-rows.ts"
+import { dropFolder, rowsWithin, type TreeRow, treeRows } from "./tree-rows.ts"
 import { TreeView } from "./tree-view.tsx"
 import { TrashView } from "./trash-view.tsx"
 import { useHeldWhilePressed } from "./use-pressed.ts"
 import {
   displayNameOf,
+  entryAt,
   folderAt,
   newDraft,
   useVaultSidebar,
@@ -295,12 +290,9 @@ export function VaultSidebar(props: VaultSidebarProps) {
   const rootFolder = vault ? folderAt(vault.tree, root) : undefined
   const treeNodes = root && !rootFolder ? [] : (rootFolder?.children ?? [])
   const rows = treeRows(treeNodes, { root, opened, visible })
-  /** Whether the tree has a row for `path`, its folder's for a folder note. */
   const isListed = (path: string) => {
-    const folder = vault && folderAt(vault.tree, parentFolder(path))
-    if (!folder) return false
-    if (folder.folderNote === path) return visible(folder)
-    return folder.children.some((node) => node.path === path && visible(node))
+    const node = vault && entryAt(vault.tree, path)
+    return node !== undefined && visible(node)
   }
   // What the tree was asked to go to and does not list, until it does.
   const [soughtTarget, setSoughtTarget] = useState<typeof target>()
@@ -340,9 +332,7 @@ export function VaultSidebar(props: VaultSidebarProps) {
       )}
       {vault && unlisted !== undefined && (
         <p role="alert" className="text-destructive px-2 py-1">
-          {!showHidden && isHidden(unlisted)
-            ? `${unlisted} is hidden, so it is not in the file tree.`
-            : `${unlisted} is not in the file tree.`}
+          {unlisted} is not in the file tree.
         </p>
       )}
       {vault ? (

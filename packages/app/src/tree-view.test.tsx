@@ -340,16 +340,40 @@ describe("Going to an entry from outside the tree", () => {
     expect(focused()).toBe("Work")
   })
 
-  it("says that a hidden file is not listed, until it is", async () => {
-    const { goTo, update } = await outside([...files, "Work/.drafts/"])
+  it("goes to the closest shown folder of what is hidden", async () => {
+    const { goTo, update } = await outside([
+      ...files,
+      "Work/.drafts/",
+      "Work/.drafts/Plan.typ",
+      ".private/",
+      ".private/Diary.typ",
+    ])
 
+    goTo("Work/.drafts/Plan.typ")
+    expect(focused()).toBe("Work")
+    expect(item("Work").getAttribute("aria-expanded")).toBe("true")
+    expect(screen.getByTitle("New folder in Work")).toBeTruthy()
+
+    // The folder the tree is rooted at has no row.
+    update({ root: "Work" })
+    expect(names()).not.toContain("Work")
     goTo("Work/.drafts")
     expect(focused()).toBe("Work")
+
+    // None around it: the top of the vault.
+    update({ root: "Work" })
+    goTo(".private/Diary.typ")
+    expect(focused()).toBe("Archive")
+    expect(screen.queryByRole("alert")).toBeNull()
+
+    goTo("Work/.gone")
     expect(screen.getByRole("alert").textContent).toBe(
-      "Work/.drafts is hidden, so it is not in the file tree.",
+      "Work/.gone is not in the file tree.",
     )
+
     update({ showHidden: true })
-    expect(item(".drafts")).toBeTruthy()
+    goTo("Work/.drafts/Plan.typ")
+    expect(focused()).toBe("Plan")
     expect(screen.queryByRole("alert")).toBeNull()
   })
 
