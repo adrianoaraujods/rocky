@@ -112,18 +112,23 @@ it("puts no link in place when it was closed while the link was made", async () 
 })
 
 it("moves through the files with keys that come all at once", async () => {
-  const { files, picker } = setup()
-  files.resolve(tree)
-  let picked: unknown
-  await act(async () => {
-    const { signal } = new AbortController()
-    void picker()
-      .pickFrameLink("Plan.csv", signal, (press) =>
-        setTimeout(() => ["ArrowDown", "Enter"].forEach(press)),
-      )
-      .then((link) => (picked = link))
-  })
-  await waitFor(() => expect(picked).toMatchObject({ path: "Ideas.typ" }))
+  for (const isListed of [true, false]) {
+    const { files, picker } = setup()
+    if (isListed) files.resolve(tree)
+    let press!: (key: string) => void
+    let picked: unknown
+    await act(async () => {
+      const { signal } = new AbortController()
+      void picker()
+        .pickFrameLink("Plan.csv", signal, (given) => (press = given))
+        .then((link) => (picked = link))
+    })
+    expect(screen.queryAllByRole("listitem")).toHaveLength(isListed ? 2 : 0)
+    act(() => ["ArrowDown", "Enter"].forEach((key) => press(key)))
+    await act(async () => files.resolve(tree))
+    await waitFor(() => expect(picked).toMatchObject({ path: "Ideas.typ" }))
+    cleanup()
+  }
 })
 
 it("takes the keys a page heard before it, and none once it is closed", async () => {
