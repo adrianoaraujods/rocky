@@ -52,6 +52,11 @@ pub struct Settings {
     /// The syntax the link picker writes in a Markdown note (ADR-0031).
     #[serde(rename = "markdown.links")]
     pub markdown_links: MarkdownLinks,
+    /// Whether the file tree lists hidden files.
+    pub show_hidden_files: bool,
+    /// Whether search, quick open and the link picker offer hidden files. The
+    /// file tree has a choice of its own.
+    pub include_hidden_in_search: bool,
     /// Keys this version of Rocky does not know, kept as they were.
     #[serde(flatten)]
     pub other: Map<String, Value>,
@@ -106,6 +111,8 @@ impl Default for Settings {
             allow_third_party_plugins: false,
             default_note_type: DocumentType::typst(),
             markdown_links: MarkdownLinks::default(),
+            show_hidden_files: false,
+            include_hidden_in_search: false,
             other: Map::new(),
         }
     }
@@ -132,6 +139,12 @@ impl<'de> Deserialize<'de> for Settings {
         );
         take(&mut map, "defaultNoteType", &mut settings.default_note_type);
         take(&mut map, "markdown.links", &mut settings.markdown_links);
+        take(&mut map, "showHiddenFiles", &mut settings.show_hidden_files);
+        take(
+            &mut map,
+            "includeHiddenInSearch",
+            &mut settings.include_hidden_in_search,
+        );
         settings.other = map;
         Ok(settings)
     }

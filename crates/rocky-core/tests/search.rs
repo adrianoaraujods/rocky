@@ -3,7 +3,7 @@
 
 mod support;
 
-use rocky_core::{MemoryStorage, Storage as _, Vault, VaultPath};
+use rocky_core::{MemoryStorage, Settings, Storage as _, Vault, VaultPath};
 use support::async_test;
 
 fn path(path: &str) -> VaultPath {
@@ -16,6 +16,16 @@ async fn vault(files: &[(&str, &str)]) -> Vault<MemoryStorage> {
     ))
     .await
     .unwrap()
+}
+
+async fn found(vault: &Vault<MemoryStorage>, query: &str) -> Vec<String> {
+    let results = vault.search(query).await.unwrap();
+    results.into_iter().map(|found| found.path.into()).collect()
+}
+
+fn listed(vault: &Vault<MemoryStorage>) -> Vec<String> {
+    let notes = vault.list_notes();
+    notes.into_iter().map(|note| note.path.into()).collect()
 }
 
 async_test! {
@@ -67,6 +77,60 @@ async_test! {
         assert!(vault.search("").await.unwrap().is_empty());
         assert!(vault.search("   ").await.unwrap().is_empty());
         assert!(vault.search("absent").await.unwrap().is_empty());
+    }
+
+    async fn hidden_notes_are_found_only_when_the_settings_include_them() {
+        let mut vault = vault(&[
+            ("Ideas.typ", "searchable\n"),
+            (".Secret.typ", "searchable\n"),
+            (".notes/Deep/Plan.typ", "searchable\n"),
+            ("Work/.old/Draft.typ", "searchable\n"),
+        ])
+        .await;
+        let shown = ["Ideas.typ"];
+        let all = [".Secret.typ", ".notes/Deep/Plan.typ", "Ideas.typ", "Work/.old/Draft.typ"];
+        assert_eq!(found(&vault, "searchable").await, shown);
+        assert_eq!(listed(&vault), shown);
+
+        // Showing them in the tree is a choice of its own.
+        let settings = Settings { show_hidden_files: true, ..Settings::default() };
+        vault.write_settings(settings).await.unwrap();
+        assert_eq!(found(&vault, "searchable").await, shown);
+        assert_eq!(listed(&vault), shown);
+
+        let settings = Settings { include_hidden_in_search: true, ..Settings::default() };
+        vault.write_settings(settings).await.unwrap();
+        assert_eq!(found(&vault, "searchable").await, all);
+        assert_eq!(listed(&vault), all);
+    }
+
+    async fn the_text_of_a_hidden_file_is_found_only_when_the_settings_include_it() {
+        let mut vault = vault(&[(".papers/Paper.pdf", "%PDF")]).await;
+        let paper = path(".papers/Paper.pdf");
+        let hash = vault.content_hash(&paper).await.unwrap().unwrap();
+        vault.set_text(&paper, vec!["searchable".into()], &hash).await.unwrap();
+        assert!(found(&vault, "searchable").await.is_empty());
+
+        let settings = Settings { include_hidden_in_search: true, ..Settings::default() };
+        vault.write_settings(settings).await.unwrap();
+        assert_eq!(found(&vault, "searchable").await, [".papers/Paper.pdf"]);
+    }
+
+    async fn links_with_a_hidden_note_work_and_follow_its_rename() {
+        let vault = vault(&[
+            ("Ideas.typ", "#link(\".Secret\")[secret]\n"),
+            (".Secret.typ", "hidden\n"),
+        ])
+        .await;
+        let backlinks = vault.backlinks(&path(".Secret.typ")).await.unwrap();
+        assert_eq!(backlinks.len(), 1);
+
+        let rewrites = vault
+            .rename_rewrites(&path(".Secret.typ"), ".Private")
+            .await
+            .unwrap();
+        assert_eq!(rewrites.len(), 1);
+        assert_eq!(rewrites[0].note, path("Ideas.typ"));
     }
 
     async fn search_follows_note_writes() {

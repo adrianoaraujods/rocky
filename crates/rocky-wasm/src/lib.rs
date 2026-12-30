@@ -131,6 +131,10 @@ export interface WorkspaceSettings {
   allowThirdPartyPlugins?: boolean
   /** The syntax the link picker writes in a Markdown note (ADR-0031). */
   "markdown.links"?: "wikilink" | "markdown"
+  /** Whether the file tree lists hidden files. */
+  showHiddenFiles?: boolean
+  /** Whether search, quick open and the link picker offer hidden files. */
+  includeHiddenInSearch?: boolean
   /** Keys Rocky does not know are kept as they are. */
   [key: string]: unknown
 }

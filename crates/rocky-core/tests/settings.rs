@@ -40,6 +40,28 @@ async_test! {
         assert_eq!(vault.settings().note_name_collisions, NameCollisions::Block);
     }
 
+    async fn the_choices_about_hidden_files_are_off_at_first_and_kept() {
+        let storage = MemoryStorage::new();
+        let mut vault = Vault::open(storage.clone()).await.unwrap();
+        assert!(!vault.settings().show_hidden_files);
+        assert!(!vault.settings().include_hidden_in_search);
+
+        let settings = Settings {
+            show_hidden_files: true,
+            include_hidden_in_search: true,
+            ..Settings::default()
+        };
+        vault.write_settings(settings).await.unwrap();
+
+        let written = storage.read(&path(".rocky/settings.json")).await.unwrap().unwrap();
+        let written = String::from_utf8(written).unwrap();
+        assert!(written.contains(r#""showHiddenFiles": true"#));
+        assert!(written.contains(r#""includeHiddenInSearch": true"#));
+        let reopened = Vault::open(storage).await.unwrap();
+        assert!(reopened.settings().show_hidden_files);
+        assert!(reopened.settings().include_hidden_in_search);
+    }
+
     async fn a_vault_without_settings_warns_on_name_collisions() {
         let vault = Vault::open(MemoryStorage::new()).await.unwrap();
 
@@ -97,6 +119,8 @@ async_test! {
             serde_json::json!({
                 "ignore": ["build"],
                 "noteNameCollisions": "warn",
+                "showHiddenFiles": false,
+                "includeHiddenInSearch": false,
                 "linkTarget": "shortest",
                 "doubleBracket": false,
                 "snippets": [],

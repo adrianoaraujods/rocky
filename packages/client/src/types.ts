@@ -589,7 +589,20 @@ export type WorkspaceSettings = {
   defaultNoteType?: string
   /** The syntax the link picker writes in a Markdown note (ADR-0031). */
   "markdown.links"?: MarkdownLinks
-  /** Sidebar shortcut overrides by command id, using plugin key syntax. */
+  /**
+   * Whether the file tree lists hidden files: those whose name, or that of a
+   * folder they are in, starts with a dot. Off by default.
+   */
+  showHiddenFiles?: boolean
+  /**
+   * Whether search, quick open and the link picker offer hidden files. Off by
+   * default.
+   */
+  includeHiddenInSearch?: boolean
+  /**
+   * The keys the user gave to commands, the sidebars' and others, by command
+   * id and in plugin key syntax.
+   */
   sidebarShortcuts?: Record<string, string>
   /** Keys this version of Rocky does not know, kept as they are. */
   [key: string]: unknown

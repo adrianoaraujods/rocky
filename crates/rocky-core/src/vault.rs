@@ -851,12 +851,14 @@ impl<S: Storage> Vault<S> {
             .unwrap_or_default()
     }
 
-    /// Every note with the names it can be found by, sorted by path: what
-    /// quick open and link completion list. It reads no files.
+    /// The notes with the names each can be found by, sorted by path: what
+    /// quick open and link completion list, so without the hidden ones unless
+    /// the workspace settings include them in search. It reads no files.
     pub fn list_notes(&self) -> Vec<NoteSummary> {
         self.index
             .notes()
             .iter()
+            .filter(|(path, _)| self.offers(path))
             .map(|(path, note)| NoteSummary {
                 path: path.clone(),
                 title: note.title.clone(),
