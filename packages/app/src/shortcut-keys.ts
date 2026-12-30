@@ -57,6 +57,9 @@ export function keyName(key: string, code: string, types: boolean): string {
   )
     return key.toUpperCase()
   if (types) return ""
+  // Ctrl++ is Ctrl+= wherever the keyboard has its plus, the numpad's too. A
+  // shortcut could not be written with it.
+  if (key === "+") return "="
   const place = /^(?:Key([A-Z])|Digit([0-9]))$/.exec(code)
   if (place) return place[1] || place[2]
   const signs: Record<string, string> = {

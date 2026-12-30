@@ -11,8 +11,16 @@ import {
   LoaderCircleIcon,
   RotateCwIcon,
 } from "lucide-react"
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
+import {
+  type FormEvent,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from "react"
 
+import { AppZoomContext } from "./app-zoom.tsx"
 import type { LayoutAction } from "./layout.ts"
 import { AfterDelay, messageOf, TabNotice } from "./tab-state.tsx"
 import { TabToolbar, ToolbarButton } from "./tab-toolbar.tsx"
@@ -50,9 +58,15 @@ function overlayOpen(): boolean {
   return document.querySelector(OVERLAYS) !== null
 }
 
-function measure(element: HTMLElement): WebPageBounds {
-  const box = element.getBoundingClientRect()
-  return { x: box.x, y: box.y, width: box.width, height: box.height }
+/** Where `element` is in the window, which the app's zoom does not scale. */
+function measure(element: HTMLElement, zoom: number): WebPageBounds {
+  const { x, y, width, height } = element.getBoundingClientRect()
+  return {
+    x: x * zoom,
+    y: y * zoom,
+    width: width * zoom,
+    height: height * zoom,
+  }
 }
 
 function same(a: WebPageBounds | undefined, b: WebPageBounds): boolean {
@@ -87,6 +101,8 @@ export function WebPageTab({
   const sent = useRef<{ bounds?: WebPageBounds; visible?: boolean }>({})
   // Whether the webview should show, read by the open call and the loop.
   const wanted = useRef(false)
+  const appZoom = useContext(AppZoomContext)?.zoom ?? 1
+  const zoom = useRef(appZoom)
   const [address, setAddress] = useState(url)
   const [navigation, setNavigation] = useState({
     canGoBack: false,
@@ -104,7 +120,8 @@ export function WebPageTab({
   useEffect(() => {
     latest.current = url
     wanted.current = active
-  }, [url, active])
+    zoom.current = appZoom
+  }, [url, active, appZoom])
 
   // The tab's life: its webview is closed with it.
   useEffect(() => {
@@ -172,7 +189,7 @@ export function WebPageTab({
       if (opening.current || !element) return
       opening.current = true
       const life = generation.current
-      const bounds = measure(element)
+      const bounds = measure(element, zoom.current)
       const visible =
         wanted.current &&
         bounds.width > 0 &&
@@ -232,7 +249,7 @@ export function WebPageTab({
       const live = session.current
       const element = area.current
       if (live && element) {
-        const bounds = measure(element)
+        const bounds = measure(element, zoom.current)
         const visible =
           active && bounds.width > 0 && bounds.height > 0 && !overlayOpen()
         if (visible && !same(sent.current.bounds, bounds)) {

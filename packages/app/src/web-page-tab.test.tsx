@@ -9,6 +9,7 @@ import { act, cleanup, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
+import { AppZoomContext } from "./app-zoom.tsx"
 import type { LayoutAction } from "./layout.ts"
 import { WebPageTab } from "./web-page-tab.tsx"
 
@@ -77,24 +78,33 @@ function place(rect: Partial<WebPageBounds>) {
 }
 
 function setup(
-  props: { url?: string; active?: boolean; delay?: boolean } = {},
+  props: {
+    url?: string
+    active?: boolean
+    delay?: boolean
+    zoom?: number
+  } = {},
 ) {
   const { host, opened } = fakeHost(props.delay)
   const dispatched: LayoutAction[] = []
   const newWindows: string[] = []
   const external: string[] = []
   const element = (next: typeof props) => (
-    <WebPageTab
-      tabId="web:1"
-      url={next.url ?? "https://example.com/"}
-      host={host}
-      active={next.active ?? true}
-      dispatch={(action) => dispatched.push(action)}
-      onNewWindow={(url) => newWindows.push(url)}
-      openExternal={(url) => {
-        external.push(url)
-      }}
-    />
+    <AppZoomContext
+      value={{ zoom: next.zoom ?? 1, canRun: () => true, run: () => {} }}
+    >
+      <WebPageTab
+        tabId="web:1"
+        url={next.url ?? "https://example.com/"}
+        host={host}
+        active={next.active ?? true}
+        dispatch={(action) => dispatched.push(action)}
+        onNewWindow={(url) => newWindows.push(url)}
+        openExternal={(url) => {
+          external.push(url)
+        }}
+      />
+    </AppZoomContext>
   )
   const view = render(element(props))
   return {
@@ -128,6 +138,16 @@ describe("a web page tab (issue #101)", () => {
     place({ x: 100, y: 40, width: 600, height: 400 })
     await waitFor(() => expect(page.calls).toContain("bounds 100,40 600x400"))
     await waitFor(() => expect(page.calls).toContain("visible true"))
+  })
+
+  it("stays over its area when the app is zoomed", async () => {
+    const t = setup({ zoom: 1.5 })
+    const page = await opening(t)
+    place({ x: 100, y: 40, width: 600, height: 400 })
+    await waitFor(() => expect(page.calls).toContain("bounds 150,60 900x600"))
+    // Another scale moves it, even where the area measures the same.
+    t.rerender({ zoom: 0.5 })
+    await waitFor(() => expect(page.calls).toContain("bounds 50,20 300x200"))
   })
 
   it("follows its area as the panel moves, resizes and collapses", async () => {

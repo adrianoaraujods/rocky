@@ -25,6 +25,19 @@ describe("the shortcut a key press is", () => {
     expect(press("Dead", { altKey: true, code: "KeyE" })).toBe("Alt+E")
   })
 
+  it("has = for a plus, wherever that is", () => {
+    const ctrl = { ctrlKey: true }
+    expect(press("=", { ...ctrl, code: "Equal" })).toBe("Mod+=")
+    expect(press("+", { ...ctrl, code: "NumpadAdd" })).toBe("Mod+=")
+    // As on a German keyboard.
+    expect(press("+", { ...ctrl, code: "BracketRight" })).toBe("Mod+=")
+    expect(press("+", { ...ctrl, shiftKey: true, code: "Equal" })).toBe(
+      "Mod+Shift+=",
+    )
+    expect(press("-", { ...ctrl, code: "NumpadSubtract" })).toBe("Mod+-")
+    expect(press("0", { ...ctrl, code: "Numpad0" })).toBe("Mod+0")
+  })
+
   it("is none for text, a character of AltGr and other keys", () => {
     expect(press("g")).toBeUndefined()
     expect(press("G", { shiftKey: true })).toBeUndefined()

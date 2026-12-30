@@ -5,8 +5,8 @@ import { createTauriWindow, type TauriWindow } from "./window.ts"
 async function setup() {
   const invoke = vi.fn<(command: string) => Promise<unknown>>(
     async (command) =>
-      command === "window_frame"
-        ? { current: "hidden", next: "hidden" }
+      command === "window_state"
+        ? { frame: "hidden", nextFrame: "hidden", zoom: 1.25 }
         : undefined,
   )
   const resized = new Set<() => void>()
@@ -46,6 +46,17 @@ describe("createTauriWindow", () => {
     invoke.mockRejectedValueOnce("read-only")
     await expect(host.chooseFrame("native")).rejects.toBe("read-only")
     expect(host.nextFrame).toBe("hidden")
+  })
+
+  it("starts at the saved zoom, and has another once the shell took it", async () => {
+    const { host, invoke } = await setup()
+    expect(host.zoom).toBe(1.25)
+    await host.setZoom(1.5)
+    expect(invoke).toHaveBeenCalledWith("set_zoom", { zoom: 1.5 })
+    expect(host.zoom).toBe(1.5)
+    invoke.mockRejectedValueOnce("read-only")
+    await expect(host.setZoom(2)).rejects.toBe("read-only")
+    expect(host.zoom).toBe(1.5)
   })
 
   it("stays open when asked to close, until the app closes it", async () => {

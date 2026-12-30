@@ -98,6 +98,10 @@ _Avoid_: Activity bar, toolbar, rail
 Who draws the desktop window's title bar and its minimise, maximise and close buttons: hidden (the buttons are at the end of the row of tabs), Rocky's own title bar, or the desktop's. Each device has its own choice, which takes effect when Rocky restarts (ADR-0033).
 _Avoid_: Frame on its own (a frame is the rendered output of a note block), chrome, decorations
 
+**Zoom**:
+The scale of the whole desktop app, web pages included, from 50% to 300%. Each device has its own, the same in every vault. A browser and Android have a zoom of their own, so there is none there (ADR-0033). A PDF or a drawing also has a zoom, of what it shows only.
+_Avoid_: UI scale, font size
+
 **Tool**:
 An app feature that works on the vault or on the open content, such as the file tree, backlinks, the outline or search. A tool opens in a tab like content does.
 _Avoid_: Widget, view

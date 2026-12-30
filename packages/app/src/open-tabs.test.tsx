@@ -2117,6 +2117,8 @@ function shellWindow() {
   const host = {
     frame: "hidden",
     nextFrame: "hidden",
+    zoom: 1,
+    setZoom: async () => {},
     chooseFrame: async () => {},
     restart: vi.fn<WindowHost["restart"]>(async () => {}),
     minimize: async () => {},

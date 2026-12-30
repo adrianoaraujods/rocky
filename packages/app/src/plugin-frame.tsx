@@ -40,7 +40,7 @@ import type { Theme } from "./theme.ts"
 import type { PickerRequest } from "./use-link-picker.ts"
 import { keyName } from "./shortcut-keys.ts"
 import {
-  FrameShortcuts,
+  useFrameShortcuts,
   Keybindings,
   linkKeyOf,
   pressShortcut,
@@ -663,7 +663,7 @@ export function PluginFrame({
   styleKey = "",
 }: PluginFrameProps) {
   const frame = useRef<HTMLIFrameElement>(null)
-  const appKeys = useContext(FrameShortcuts)
+  const appKeys = useFrameShortcuts(plugin.id)
   const linkKey = linkKeyOf(useContext(Keybindings)) ?? null
   // Ctrl+K stays what the page makes of it when that is no link.
   const pageLink = plugin.permissions.includes("link-picker")

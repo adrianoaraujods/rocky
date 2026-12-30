@@ -21,7 +21,7 @@ mod vault;
 #[cfg(desktop)]
 mod web_page;
 #[cfg(desktop)]
-mod window_frame;
+mod window_settings;
 
 use tauri::Manager as _;
 use tauri::{WebviewUrl, WebviewWindowBuilder};
@@ -165,9 +165,11 @@ pub fn run() {
             vault::last_vault,
             vault::pick_vault_folder,
             #[cfg(desktop)]
-            window_frame::window_frame,
+            window_settings::window_state,
             #[cfg(desktop)]
-            window_frame::choose_window_frame,
+            window_settings::choose_window_frame,
+            #[cfg(desktop)]
+            window_settings::set_zoom,
         ])
         .setup(move |app| {
             // A launch test leaves the user's recent vaults and window alone.
@@ -187,15 +189,18 @@ pub fn run() {
             let mut window = WebviewWindowBuilder::new(app, "main", WebviewUrl::default());
             #[cfg(desktop)]
             {
-                let frame = window_frame::WindowFrameSetting::new(
+                let settings = window_settings::WindowSettings::new(
                     data_dir.map(|dir| dir.join("window.json")),
                 );
                 window = window
                     .title("Rocky")
-                    .decorations(frame.decorated())
+                    .decorations(settings.decorated())
                     .inner_size(1000.0, 760.0)
-                    .min_inner_size(360.0, 480.0);
-                app.manage(frame);
+                    .min_inner_size(
+                        window_settings::SMALLEST.width,
+                        window_settings::SMALLEST.height,
+                    );
+                app.manage(settings);
             }
             if launch_test.enabled() {
                 window = window.initialization_script(launch_test.init_script());
@@ -203,7 +208,14 @@ pub fn run() {
             let window = window.build()?;
             #[cfg(target_os = "linux")]
             page_layer::prepare(window.as_ref())?;
-            #[cfg(not(target_os = "linux"))]
+            // Before the page draws anything, so that nothing jumps.
+            #[cfg(desktop)]
+            {
+                let zoom = app.state::<window_settings::WindowSettings>().zoom();
+                window.set_zoom(zoom)?;
+                window_settings::fit_window(&window.as_ref().window(), zoom)?;
+            }
+            #[cfg(not(desktop))]
             let _ = window;
 
             // AppImages and dev builds are not installed, so `rocky:` links

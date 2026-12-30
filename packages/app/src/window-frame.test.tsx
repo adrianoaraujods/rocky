@@ -14,8 +14,9 @@ import { App } from "./index.ts"
 
 afterEach(cleanup)
 
-function fakeWindow(frame: WindowFrame) {
+function fakeWindow(frame: WindowFrame, savedZoom = 1) {
   let next = frame
+  let zoom = savedZoom
   const watchers = new Set<(maximized: boolean) => void>()
   const host = {
     frame,
@@ -24,6 +25,12 @@ function fakeWindow(frame: WindowFrame) {
     },
     chooseFrame: vi.fn<WindowHost["chooseFrame"]>(async (chosen) => {
       next = chosen
+    }),
+    get zoom() {
+      return zoom
+    },
+    setZoom: vi.fn<WindowHost["setZoom"]>(async (chosen) => {
+      zoom = chosen
     }),
     restart: vi.fn<WindowHost["restart"]>(async () => {}),
     minimize: vi.fn<WindowHost["minimize"]>(async () => {}),
@@ -160,5 +167,85 @@ describe("the window's frame", () => {
   it("has no setting where the app has no window of its own", async () => {
     const { dialog } = await openAppearance()
     expect(dialog.queryByRole("tab", { name: "Appearance" })).toBeNull()
+  })
+})
+
+/** Presses Ctrl with `name` where the focus is. */
+function press(name: string, options: KeyboardEventInit = {}) {
+  const event = new KeyboardEvent("keydown", {
+    key: name,
+    ctrlKey: true,
+    bubbles: true,
+    cancelable: true,
+    ...options,
+  })
+  act(() => void (document.activeElement ?? document.body).dispatchEvent(event))
+  return event
+}
+
+describe("the app's zoom", () => {
+  it("goes in, out and back to 100% with its keys", async () => {
+    const { host } = fakeWindow("hidden")
+    render(<App initialTheme="light" platform="desktop" appWindow={host} />)
+    press("=")
+    await waitFor(() => expect(host.zoom).toBe(1.1))
+    press("+", { code: "NumpadAdd" })
+    await waitFor(() => expect(host.zoom).toBe(1.25))
+    press("+", { code: "Equal", shiftKey: true })
+    await waitFor(() => expect(host.zoom).toBe(1.5))
+    press("-")
+    await waitFor(() => expect(host.zoom).toBe(1.25))
+    press("0")
+    await waitFor(() => expect(host.zoom).toBe(1))
+    press("-")
+    await waitFor(() => expect(host.zoom).toBe(0.9))
+  })
+
+  it("goes on while its key is held, from the saved scale to 300%", async () => {
+    const { host } = fakeWindow("hidden", 2)
+    render(<App initialTheme="light" platform="desktop" appWindow={host} />)
+    press("=")
+    for (let more = 0; more < 5; more++) press("=", { repeat: true })
+    await waitFor(() => expect(host.zoom).toBe(3))
+    press("-")
+    await waitFor(() => expect(host.zoom).toBe(2.5))
+  })
+
+  it("is left to the browser, and to Android", () => {
+    render(<App initialTheme="light" />)
+    expect(press("=").defaultPrevented).toBe(false)
+    cleanup()
+    render(<App initialTheme="light" platform="android" />)
+    expect(press("0").defaultPrevented).toBe(false)
+  })
+
+  it("is in the settings, which follow its keys and stay open", async () => {
+    const { host } = fakeWindow("hidden")
+    const { user, dialog } = await openAppearance(host)
+    await user.click(dialog.getByRole("tab", { name: "Appearance" }))
+    const zoom = dialog.getByRole("status", { name: "Zoom" })
+    expect(zoom.textContent).toBe("100%")
+    expect(dialog.getByRole("button", { name: "Reset zoom" })).toHaveProperty(
+      "ariaDisabled",
+      "true",
+    )
+    await user.click(dialog.getByRole("button", { name: "Zoom in" }))
+    await waitFor(() => expect(zoom.textContent).toBe("110%"))
+    press("=")
+    await waitFor(() => expect(zoom.textContent).toBe("125%"))
+    await user.click(dialog.getByRole("button", { name: "Reset zoom" }))
+    await waitFor(() => expect(zoom.textContent).toBe("100%"))
+    expect(host.setZoom.mock.calls).toEqual([[1.1], [1.25], [1]])
+  })
+
+  it("says when it could not be changed, until it can", async () => {
+    const { host } = fakeWindow("hidden")
+    host.setZoom.mockRejectedValueOnce("disk full")
+    render(<App initialTheme="light" platform="desktop" appWindow={host} />)
+    press("=")
+    expect(await screen.findByText(/zoom could not .*disk full/)).toBeTruthy()
+    press("=")
+    await waitFor(() => expect(host.zoom).toBe(1.1))
+    await waitFor(() => expect(screen.queryByText(/disk full/)).toBeNull())
   })
 })

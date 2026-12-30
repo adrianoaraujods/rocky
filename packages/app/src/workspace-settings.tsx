@@ -9,6 +9,7 @@ import { Switch } from "@rocky/ui/components/switch"
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@rocky/ui/components/tabs"
 import { useEffect, useId, useState } from "react"
 
+import { ZoomSetting } from "./app-zoom.tsx"
 import {
   BUILT_IN_PLUGINS,
   CORE_PLUGIN_ID,
@@ -40,7 +41,7 @@ export type WorkspaceSettingsPanelProps = {
   installedPlugins?: readonly InstalledPlugin[]
   /** Where Rocky runs, which decides what a plugin can be turned on for. */
   platform?: PluginPlatform
-  /** The app's window, where the user can choose its frame (ADR-0033). */
+  /** The app's window, whose frame and zoom are the user's (ADR-0033). */
   appWindow?: AppWindow
   /** Whether this app has what a command runs; by default it has all. */
   offersCommand?: (runs: string) => boolean
@@ -148,7 +149,8 @@ export function WorkspaceSettingsPanel({
             />
           </TabsPanel>
           {appWindow && (
-            <TabsPanel value="Appearance">
+            <TabsPanel value="Appearance" className="flex flex-col gap-5">
+              <ZoomSetting />
               <WindowFrameSetting {...appWindow} />
             </TabsPanel>
           )}

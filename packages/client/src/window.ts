@@ -1,8 +1,8 @@
 /**
  * The app's own window, for a shell that lets the app draw its frame
- * (ADR-0033): the title bar and the buttons that minimise, maximise and close
- * it. Only the desktop shell has one
- * (`apps/tauri/src-tauri/src/window_frame.rs`; keep the two in step).
+ * (ADR-0033), the title bar and the buttons that minimise, maximise and close
+ * it, and zoom it. Only the desktop shell has one
+ * (`apps/tauri/src-tauri/src/window_settings.rs`; keep the two in step).
  */
 import { invoke as tauriInvoke } from "@tauri-apps/api/core"
 import { getCurrentWindow } from "@tauri-apps/api/window"
@@ -23,6 +23,10 @@ export interface WindowHost {
   readonly nextFrame: WindowFrame
   /** Saves the frame the next start uses. */
   chooseFrame(frame: WindowFrame): Promise<void>
+  /** The scale of the whole app: this device's choice. 1 is its own size. */
+  readonly zoom: number
+  /** Gives the app another scale, from 0.5 to 3, and saves it. */
+  setZoom(zoom: number): Promise<void>
   /** Quits the app and starts it again. */
   restart(): Promise<void>
   minimize(): Promise<void>
@@ -55,18 +59,27 @@ export async function createTauriWindow(
   invoke: Invoke = tauriInvoke,
   window: TauriWindow = getCurrentWindow(),
 ): Promise<WindowHost> {
-  const state = await invoke<{ current: WindowFrame; next: WindowFrame }>(
-    "window_frame",
-  )
-  let next = state.next
+  const state = await invoke<{
+    frame: WindowFrame
+    nextFrame: WindowFrame
+    zoom: number
+  }>("window_state")
+  let { nextFrame, zoom } = state
   return {
-    frame: state.current,
+    frame: state.frame,
     get nextFrame() {
-      return next
+      return nextFrame
     },
     async chooseFrame(frame) {
       await invoke("choose_window_frame", { frame })
-      next = frame
+      nextFrame = frame
+    },
+    get zoom() {
+      return zoom
+    },
+    async setZoom(chosen) {
+      await invoke("set_zoom", { zoom: chosen })
+      zoom = chosen
     },
     restart: () => invoke("plugin:process|restart"),
     minimize: () => window.minimize(),

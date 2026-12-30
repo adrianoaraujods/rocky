@@ -22,6 +22,7 @@ use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager as _, Url, Webview,
 
 #[cfg(target_os = "linux")]
 use crate::page_layer::place;
+use crate::window_settings::WindowSettings;
 
 /// The label of the window that holds the app's page and every web page.
 const MAIN: &str = "main";
@@ -79,7 +80,8 @@ fn navigation_allowed(url: &Url) -> bool {
     matches!(url.scheme(), "http" | "https") || url.as_str() == "about:blank"
 }
 
-/// Where and how large a page is, in CSS pixels from the window's top left.
+/// Where and how large a page is, in the window's pixels from its top left: the
+/// app's own, times its zoom.
 /// Refuses what no layout produces, so a bad call cannot place a webview
 /// somewhere odd.
 fn bounds(
@@ -134,6 +136,7 @@ pub async fn web_page_open(
     app: AppHandle,
     caller: Webview,
     pages: tauri::State<'_, WebPages>,
+    settings: tauri::State<'_, WindowSettings>,
     url: String,
     x: f64,
     y: f64,
@@ -184,6 +187,7 @@ pub async fn web_page_open(
     let webview = window.add_child(builder).map_err(failed)?;
     #[cfg(target_os = "linux")]
     place(&webview, position, size).map_err(failed)?;
+    webview.set_zoom(settings.zoom()).map_err(failed)?;
     if !visible {
         webview.hide().map_err(failed)?;
     }

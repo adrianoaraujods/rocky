@@ -3,6 +3,7 @@ import type {
   TerminalHost,
   TerminalOptions,
   VaultRef,
+  WindowHost,
   WorkspaceSettings,
 } from "@rocky/client"
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react"
@@ -163,6 +164,7 @@ type Options = {
   host?: TerminalHost
   vault?: VaultRef
   client?: Client
+  appWindow?: WindowHost
 }
 
 function renderApp({
@@ -170,12 +172,14 @@ function renderApp({
   host,
   vault = folder,
   client = fakeClient(),
+  appWindow,
 }: Options = {}) {
   return render(
     <App
       client={client}
       platform={platform}
       terminals={host}
+      appWindow={appWindow}
       pickVault={async () => vault}
     />,
   )
@@ -289,6 +293,32 @@ describe("terminal tabs in the app (issue #99)", () => {
       expect(press.defaultPrevented).toBe(false)
     }
     expect(screen.queryByRole("dialog", { name: /command/i })).toBeNull()
+  })
+
+  it("lets the zoom's keys through to the app", async () => {
+    const { host, shells } = fakeHost()
+    const user = userEvent.setup()
+    const setZoom = vi.fn<WindowHost["setZoom"]>(async () => {})
+    const appWindow = {
+      frame: "native",
+      zoom: 1,
+      setZoom,
+      watchClose: () => () => {},
+    } as Partial<WindowHost> as WindowHost
+    renderApp({ host, appWindow })
+    await openVault(user)
+    await runCommand(user, /New terminal(?! beside)/)
+    await waitFor(() => expect(shells).toHaveLength(1))
+
+    document.querySelector("[data-terminal]")?.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "-",
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    )
+    await waitFor(() => expect(setZoom).toHaveBeenCalledWith(0.9))
   })
 
   describe("where terminals are not offered", () => {

@@ -40,6 +40,7 @@ import {
 } from "react"
 
 import { AppContexts } from "./app-contexts.tsx"
+import { isZoomCommand, useAppZoom } from "./app-zoom.tsx"
 import { BacklinksPanel } from "./backlinks-panel.tsx"
 import { CodeTab } from "./code-tab.tsx"
 import { FileFrame, type OpenFrame } from "./file-frame.tsx"
@@ -308,6 +309,7 @@ export function App({
     [frameWrites, client],
   )
   const { theme, toggleTheme } = useTheme(initialTheme)
+  const appZoom = useAppZoom(appWindow)
   // The open vault's settings: the `[[` picker habit reaches the editor
   // through them (VaultSidebar reports them as they are read or changed).
   const [settings, setSettings] = useState<WorkspaceSettings>()
@@ -1728,6 +1730,8 @@ export function App({
     if (runs.startsWith(showToolPrefix) || runs.startsWith(newToolPrefix)) {
       return { disabled: !client }
     }
+    if (isZoomCommand(runs))
+      return appZoom && { disabled: !appZoom.canRun(runs) }
     const edge = sidebarCommandEdges.get(runs)
     if (edge) {
       const sidebar = layoutState.sidebars[edge]
@@ -1840,6 +1844,11 @@ export function App({
     if (event && edge && state?.disabled) return
     event?.preventDefault()
     if (event && ignoresKey(runs, event)) return
+    if (isZoomCommand(runs)) {
+      appZoom?.run(runs)
+      // Its keys leave the palette, or whatever else is open, as it is.
+      if (event) return
+    }
     extraToolCommand.current = runs.startsWith(newToolPrefix)
     fieldCommand.current = FIELD_COMMANDS.has(runs)
     setCommandsOpen(false)
@@ -2671,6 +2680,7 @@ export function App({
 
   return (
     <AppContexts
+      zoom={appZoom}
       history={history}
       frameShortcuts={frameShortcuts}
       keybindings={registry.keybindings}
