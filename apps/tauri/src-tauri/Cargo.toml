@@ -41,5 +41,9 @@ filedescriptor = "=0.8.3"
 portable-pty = "=0.9.0"
 tauri-plugin-single-instance = { version = "=3.0.0-alpha.3", features = ["deep-link"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# The version tauri-runtime-wry uses, to place web pages (`page_layer.rs`).
+gtk = "=0.18.2"
+
 [lints]
 workspace = true

@@ -20,6 +20,9 @@ use tauri::ipc::Channel;
 use tauri::webview::{NewWindowResponse, PageLoadEvent, WebviewBuilder};
 use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager as _, Url, Webview, WebviewUrl};
 
+#[cfg(target_os = "linux")]
+use crate::page_layer::place;
+
 /// The label of the window that holds the app's page and every web page.
 const MAIN: &str = "main";
 
@@ -93,6 +96,16 @@ fn bounds(
         LogicalPosition::new(x, y),
         LogicalSize::new(width.max(1.0), height.max(1.0)),
     ))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn place<R: tauri::Runtime>(
+    page: &Webview<R>,
+    position: LogicalPosition<f64>,
+    size: LogicalSize<f64>,
+) -> tauri::Result<()> {
+    page.set_position(position)?;
+    page.set_size(size)
 }
 
 /// Only the app's own page may drive web pages: not a page, not a frame.
@@ -169,6 +182,8 @@ pub async fn web_page_open(
         // A page cannot save files to disk without the user seeing it.
         .on_download(|_, _| false);
     let webview = window.add_child(builder).map_err(failed)?;
+    #[cfg(target_os = "linux")]
+    place(&webview, position, size).map_err(failed)?;
     if !visible {
         webview.hide().map_err(failed)?;
     }
@@ -189,8 +204,7 @@ pub fn web_page_set_bounds(
     require_main(caller.label())?;
     let (position, size) = bounds(x, y, width, height)?;
     let webview = page(&app, id)?;
-    webview.set_position(position).map_err(failed)?;
-    webview.set_size(size).map_err(failed)
+    place(&webview, position, size).map_err(failed)
 }
 
 /// Shows or hides page `id`, as its tab comes in front or goes behind.

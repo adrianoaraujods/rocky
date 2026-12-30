@@ -4789,6 +4789,7 @@ dependencies = [
  "base64 0.22.1",
  "filedescriptor",
  "fontdb 0.24.0",
+ "gtk",
  "portable-pty",
  "rocky-core",
  "rocky-folder-picker",

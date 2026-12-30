@@ -9,6 +9,8 @@ mod launch_test;
 #[cfg(target_os = "macos")]
 mod menu;
 mod open_vault;
+#[cfg(target_os = "linux")]
+mod page_layer;
 mod properties;
 mod recent;
 #[cfg(desktop)]
@@ -198,7 +200,11 @@ pub fn run() {
             if launch_test.enabled() {
                 window = window.initialization_script(launch_test.init_script());
             }
-            window.build()?;
+            let window = window.build()?;
+            #[cfg(target_os = "linux")]
+            page_layer::prepare(window.as_ref())?;
+            #[cfg(not(target_os = "linux"))]
+            let _ = window;
 
             // AppImages and dev builds are not installed, so `rocky:` links
             // are registered with the desktop at startup. A launch test
