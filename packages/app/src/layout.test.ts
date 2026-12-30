@@ -2,6 +2,7 @@ import type { OpenedNote } from "./vault-sidebar.tsx"
 import { describe, expect, it } from "vitest"
 
 import {
+  canAddPanel,
   isClosable,
   initialLayout as initialLayoutFor,
   layout,
@@ -42,6 +43,16 @@ function drawing(path: string) {
 /** Opens `opened` in the layout's focused panel, in a tab that stays. */
 function open(state: LayoutState, opened: OpenedNote): LayoutState {
   return layout(state, { type: "openNote", note: opened, keep: true })
+}
+
+/** The same, in a new panel right of the focused one. */
+function beside(state: LayoutState, path: string): LayoutState {
+  return layout(state, {
+    type: "openNote",
+    note: note(path),
+    keep: true,
+    beside: true,
+  })
 }
 
 function tabs(state: LayoutState): string[] {
@@ -320,6 +331,66 @@ describe("layout state", () => {
     expect(titles(layout(state, { type: "closeTab", tabId: tab.id }))).toEqual([
       ["Welcome to Rocky"],
     ])
+  })
+
+  describe("opening a file to the right", () => {
+    it("makes a panel right of the focused one, which keeps its tabs", () => {
+      let state = splitState()
+      const [first, second] = state.main.panels
+      state = layout(state, { type: "focusPanel", panelId: first.id })
+
+      state = beside(state, "D.typ")
+
+      expect(titles(state)).toEqual([["A", "B"], ["D"], ["C"]])
+      const [, fresh] = state.main.panels
+      expect(state.focusedPanelId).toBe(fresh.id)
+      expect(fresh.tabs[0].temporary).toBeUndefined()
+      expect(zoneTiling(state.main, "main")).toEqual({
+        axis: "row",
+        tiles: [
+          {
+            axis: "row",
+            tiles: [{ panelId: first.id }, { panelId: fresh.id }],
+          },
+          { panelId: second.id },
+        ],
+      })
+    })
+
+    it("does the same for a plugin's file", () => {
+      const state = layout(open(initialLayout(), note("A.typ")), {
+        ...drawing("Sketch.excalidraw"),
+        beside: true,
+      })
+      expect(titles(state)).toEqual([["A"], ["Sketch.excalidraw"]])
+    })
+
+    it("moves the tab of a file that is open there", () => {
+      const state = splitState()
+      const [first] = state.main.panels
+      expect(titles(beside(state, "A.typ"))).toEqual([["B"], ["C"], ["A"]])
+      expect(
+        titles(
+          beside(
+            layout(state, { type: "focusPanel", panelId: first.id }),
+            "B.typ",
+          ),
+        ),
+      ).toEqual([["A"], ["B"], ["C"]])
+    })
+
+    it("leaves a New tab where the file was all the panel had", () => {
+      const state = beside(open(initialLayout(), note("A.typ")), "A.typ")
+      expect(titles(state)).toEqual([["New tab"], ["A"]])
+      expect(state.focusedPanelId).toBe(state.main.panels[1].id)
+    })
+
+    it("has no room once the main zone has all its panels", () => {
+      let state = splitState()
+      expect(canAddPanel(state)).toBe(true)
+      state = beside(beside(state, "D.typ"), "E.typ")
+      expect(canAddPanel(state)).toBe(false)
+    })
   })
 
   it("tabs reorder within a panel, clamped to its bounds", () => {

@@ -7,10 +7,8 @@ import { EditorView } from "@codemirror/view"
 import {
   type Client,
   type SelectedFilesHost,
-  ClientError,
   type Snippet,
   type TerminalHost,
-  type TreeNode,
   type VaultRef,
   type WebPageHost,
   type WindowHost,
@@ -77,7 +75,6 @@ import {
 import {
   isInternetShortcut,
   parseInternetShortcut,
-  serializeInternetShortcut,
 } from "./internet-shortcut.ts"
 import { noteLinkText } from "./link-text.ts"
 import { LinkPickerDialog } from "./link-picker-dialog.tsx"
@@ -175,7 +172,10 @@ import { useAppHeight } from "./use-app-height.ts"
 import { useMediaQuery } from "./use-media-query.ts"
 import { useEmbedPlugins } from "./use-embed-plugins.ts"
 import { useSheetPlaces } from "./use-sheet-places.ts"
-import { offeredTree, useHiddenFiles } from "./hidden-files.ts"
+import { fileMenuActions } from "./file-menu.tsx"
+import type { NewTab } from "./new-tab-click.ts"
+import { useWebShortcut } from "./use-web-shortcut.ts"
+import { useHiddenFiles } from "./hidden-files.ts"
 import { useLinkPicker } from "./use-link-picker.ts"
 import { useOpenPath } from "./use-open-path.ts"
 import { usePhoneLayout } from "./use-phone-layout.ts"
@@ -393,10 +393,6 @@ export function App({
   }>()
   // The vault that quick open has listed in full: its notes have been read.
   const listedVault = useRef<VaultRef>(undefined)
-  const [shortcut, setShortcut] = useState<{
-    url: string
-    folders?: CommandDialogEntry[]
-  }>()
   const [commandsOpen, setCommandsOpen] = useState(false)
   // Extra-tool commands return focus to their new tab, not the old panel's
   // command trigger; restoring that trigger would move the layout focus back.
@@ -1426,6 +1422,9 @@ export function App({
       setNotice,
     })
 
+  const { shortcut, chooseShortcutFolder, saveShortcut, dropShortcut } =
+    useWebShortcut({ client, sidebarActions, setNotice })
+
   const conversion = useDrawingConversion({
     client,
     moving,
@@ -1449,6 +1448,9 @@ export function App({
     )
   }
 
+  /** Whether a tab can show the file at `path`. */
+  const opensHere = (path: string) => path.endsWith(".typ") || !!typeOf(path)
+
   /** Shows the picker instead of the vault Rocky is still starting on. */
   function leaveStart() {
     start.leave()
@@ -1465,7 +1467,7 @@ export function App({
     await flushLayout()
     restoreRun.current += 1
     layoutBaseline.current = undefined
-    setShortcut(undefined)
+    dropShortcut()
     setOpenVaultRef(undefined)
     setSettings(undefined)
     setSnippets([])
@@ -1474,60 +1476,6 @@ export function App({
     setToolsLeft([])
     setTrail({ paths: [], at: -1 })
     setLayoutState(initialLayout(buildRegistry(plugins, undefined).tools))
-  }
-
-  function chooseShortcutFolder(url: string) {
-    if (!client) return
-    const request = { url }
-    setShortcut(request)
-    setNotice(undefined)
-    void offeredTree(client).then(
-      (tree) => {
-        const folders: CommandDialogEntry[] = []
-        function addFolder(node: TreeNode) {
-          if (node.kind !== "folder") return
-          folders.push({ id: node.path, label: node.path || "Vault root" })
-          node.children.forEach(addFolder)
-        }
-        addFolder(tree)
-        setShortcut((current) =>
-          current === request ? { url, folders } : current,
-        )
-      },
-      (cause: unknown) => {
-        setShortcut((current) => (current === request ? undefined : current))
-        setNotice(`The vault folders could not be read: ${String(cause)}`)
-      },
-    )
-  }
-
-  async function saveShortcut(folder: string, url: string) {
-    setShortcut(undefined)
-    if (!client) return
-    const contents = serializeInternetShortcut(url)
-    if (!contents) return
-    const host = new URL(url).hostname
-      .replace(/[^a-z0-9.-]/gi, "_")
-      .slice(0, 120)
-    const stem = `Web page - ${host}`
-    try {
-      for (let attempt = 1; attempt <= 100; attempt++) {
-        const suffix = attempt === 1 ? "" : ` ${attempt}`
-        try {
-          await client.createFile(folder, `${stem}${suffix}.url`, contents)
-        } catch (cause) {
-          if (cause instanceof ClientError && cause.code === "AlreadyExists") {
-            continue
-          }
-          throw cause
-        }
-        await sidebarActions.current?.refreshTree()
-        return
-      }
-      setNotice("No available filename for the web shortcut")
-    } catch (cause) {
-      setNotice(`The web shortcut could not be saved: ${String(cause)}`)
-    }
   }
 
   /** Opens a vault shortcut from the tree, a path link or another tool. */
@@ -1562,7 +1510,7 @@ export function App({
    */
   async function openPath(
     path: string,
-    newTab = false,
+    newTab: NewTab = false,
     own = turn(newTab),
   ): Promise<boolean> {
     if (!client) return false
@@ -2685,6 +2633,15 @@ export function App({
       showInTree={(path) =>
         showTool("files", () => sidebarActions.current?.showEntry(path))
       }
+      fileMenu={fileMenuActions({
+        opensInTab: opensHere,
+        openPath,
+        turn,
+        focusAfter,
+        layout: layoutState,
+        narrow,
+        setNotice,
+      })}
       frameShortcuts={frameShortcuts}
       keybindings={registry.keybindings}
       client={client}
@@ -2886,7 +2843,7 @@ export function App({
               inputLabel="Filter folders"
               entries={shortcut.folders}
               emptyMessage="No folders match"
-              onOpenChange={(next) => !next && setShortcut(undefined)}
+              onOpenChange={(next) => !next && dropShortcut()}
               onPick={(entry) => void saveShortcut(entry.id, shortcut.url)}
             />
           )}

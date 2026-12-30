@@ -1,6 +1,6 @@
 import { Menu as MenuPrimitive } from "@base-ui/react/menu"
 import { CheckIcon } from "lucide-react"
-import type { ReactElement, ReactNode } from "react"
+import { Children, Fragment, type ReactElement, type ReactNode } from "react"
 
 import { cn } from "cn"
 import { useFinalFocus } from "../hooks/use-final-focus.ts"
@@ -132,11 +132,35 @@ export function ContextMenuSeparator() {
   return <MenuPrimitive.Separator className="bg-border -mx-1 my-1 h-px" />
 }
 
+/**
+ * Items in sections, with a line between two that have any: one whose items are
+ * all left out (`false`, `undefined`) leaves no line either.
+ */
+export function ContextMenuSections({
+  sections,
+}: {
+  sections: readonly ReactNode[]
+}) {
+  return sections
+    .map((section) => Children.toArray(section))
+    .filter((items) => items.length > 0)
+    .map((items, index) => (
+      // Sections keep their order while the menu is open.
+      // oxlint-disable-next-line react/no-array-index-key
+      <Fragment key={index}>
+        {index > 0 && <ContextMenuSeparator />}
+        {items}
+      </Fragment>
+    ))
+}
+
 export function ContextMenuItem({
   className,
   icon,
   shortcut,
   checked,
+  unavailable,
+  disabled,
   children,
   ...props
 }: MenuPrimitive.Item.Props & {
@@ -145,10 +169,14 @@ export function ContextMenuItem({
   shortcut?: string
   /** For one choice of several: whether it is the one in effect. */
   checked?: boolean
+  /** Why it cannot be used now, said on hover; it is disabled then. */
+  unavailable?: string
 }) {
   return (
     <MenuPrimitive.Item
       data-slot="context-menu-item"
+      disabled={disabled || unavailable !== undefined}
+      title={unavailable}
       {...(checked !== undefined && {
         role: "menuitemradio",
         "aria-checked": checked,

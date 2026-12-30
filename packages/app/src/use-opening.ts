@@ -15,6 +15,7 @@ import {
   pluginFileTabId,
   SAMPLE_TAB_ID,
 } from "./layout.ts"
+import type { NewTab } from "./new-tab-click.ts"
 import type { RegisteredDocumentType } from "./plugins.ts"
 import { messageOf } from "./tab-state.tsx"
 import { type Trail, withReturn, withVisit } from "./trail.ts"
@@ -32,6 +33,12 @@ export type Turn = {
   /** Tells that it shows. */
   shown: () => void
 }
+
+/** `newTab`, as the layout's actions have it. */
+const inTab = (newTab: NewTab) => ({
+  keep: newTab !== false,
+  beside: newTab === "beside",
+})
 
 const fileName = (path: string) => path.slice(path.lastIndexOf("/") + 1)
 
@@ -96,11 +103,11 @@ export function useOpening({
    * asked for later and shows already. `newTab` opens a tab that stays, which is
    * in no other's way.
    */
-  function turn(newTab = false): Turn {
+  function turn(newTab: NewTab = false): Turn {
     asked.current += 1
     const own = asked.current
     return {
-      wanted: () => newTab || own >= shownLast.current,
+      wanted: () => newTab !== false || own >= shownLast.current,
       shown: () => {
         if (!newTab) shownLast.current = Math.max(shownLast.current, own)
       },
@@ -177,7 +184,7 @@ export function useOpening({
       wanted,
       shown = () => {},
     }: {
-      newTab?: boolean
+      newTab?: NewTab
       ready?: () => void
       wanted: (path: string) => boolean
       shown?: () => void
@@ -206,9 +213,11 @@ export function useOpening({
           )
           // Never opened without its text, which the next save would lose: a tab
           // that was closed meanwhile stays closed.
-          return opening.text === undefined || editing(tabId)
-            ? { type: "activateTab", panelId: panel?.id ?? "", tabId }
-            : { type: "openNote", note: note(), keep: newTab }
+          if (opening.text === undefined || editing(tabId))
+            return newTab === "beside"
+              ? { type: "showBeside", tabId }
+              : { type: "activateTab", panelId: panel?.id ?? "", tabId }
+          return { type: "openNote", note: note(), ...inTab(newTab) }
         }
         const done = await layoutDispatch(action, () => {
           if (!dropped) shown()
@@ -227,7 +236,7 @@ export function useOpening({
    */
   async function open(
     next: NoteToOpen | undefined,
-    newTab = false,
+    newTab: NewTab = false,
     own = turn(newTab),
   ): Promise<boolean> {
     const ready = () => {
@@ -260,12 +269,12 @@ export function useOpening({
     file: OpenedPluginFile,
     pluginId: string,
     documentType: string,
-    newTab = false,
+    newTab: NewTab = false,
     own = turn(newTab),
   ): Promise<boolean> {
     const shown = await showPluginFile(
       file,
-      { pluginId, documentType, keep: newTab },
+      { pluginId, documentType, ...inTab(newTab) },
       own,
     )
     if (shown && !shown.outside)
@@ -286,6 +295,7 @@ export function useOpening({
       pluginId: string
       documentType: string
       keep?: boolean
+      beside?: boolean
       source?: boolean
     },
     own: Turn,

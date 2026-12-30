@@ -4,7 +4,7 @@ import {
   ContextMenu,
   ContextMenuGroup,
   ContextMenuItem,
-  ContextMenuSeparator,
+  ContextMenuSections,
 } from "@rocky/ui/components/context-menu"
 import { Input } from "@rocky/ui/components/input"
 import { cn } from "@rocky/ui/lib/utils"
@@ -39,6 +39,7 @@ import {
 } from "react"
 import { flushSync } from "react-dom"
 
+import { useOpenItems } from "./file-menu.tsx"
 import { isInternetShortcut } from "./internet-shortcut.ts"
 import { NewFileIcon, NewFileItems, placeOf } from "./new-file-menu.tsx"
 import type { NewFileType } from "./new-files.ts"
@@ -522,60 +523,67 @@ function RowMenu({
   const { label: deleteLabel } = useTreeKey("delete-file")
   const node = row?.node
   const folder = !node ? root : node.kind === "folder" ? node.path : undefined
+  const openItems = useOpenItems(
+    node?.kind === "folder" ? node.folderNote : node?.path,
+  )
   return (
-    <>
-      {folder !== undefined && (
-        <ContextMenuGroup label={`New ${placeOf(folder)}`}>
-          <NewFileItems
-            types={fileTypes}
-            onPick={(type) => onDraft(newDraft(type, folder))}
-          />
-          <ContextMenuItem
-            icon={<FolderIcon aria-hidden />}
-            onClick={() => onDraft(newDraft("folder", folder))}
-          >
-            Folder
-          </ContextMenuItem>
-        </ContextMenuGroup>
-      )}
-      {row && node?.kind === "note" && (
-        <ContextMenuItem
-          icon={<FileTextIcon aria-hidden />}
-          onClick={() =>
-            onDraft({ action: "child", parent: node.path, row: row.id })
-          }
-        >
-          New note inside
-        </ContextMenuItem>
-      )}
-      {row && node && (
-        <>
-          {node.kind !== "file" && <ContextMenuSeparator />}
-          {row.hasChildren && (
+    <ContextMenuSections
+      sections={[
+        folder !== undefined && (
+          <ContextMenuGroup label={`New ${placeOf(folder)}`}>
+            <NewFileItems
+              types={fileTypes}
+              onPick={(type) => onDraft(newDraft(type, folder))}
+            />
             <ContextMenuItem
+              icon={<FolderIcon aria-hidden />}
+              onClick={() => onDraft(newDraft("folder", folder))}
+            >
+              Folder
+            </ContextMenuItem>
+          </ContextMenuGroup>
+        ),
+        openItems,
+        row && node?.kind === "note" && (
+          <ContextMenuItem
+            icon={<FileTextIcon aria-hidden />}
+            onClick={() =>
+              onDraft({ action: "child", parent: node.path, row: row.id })
+            }
+          >
+            New note inside
+          </ContextMenuItem>
+        ),
+        row && node && canRename(node) && (
+          <ContextMenuItem
+            icon={<PencilIcon aria-hidden />}
+            shortcut={renameLabel}
+            onClick={() => onDraft({ action: "rename", node, row: row.id })}
+          >
+            Rename
+          </ContextMenuItem>
+        ),
+        [
+          row?.hasChildren && (
+            <ContextMenuItem
+              key="all"
               icon={<ToggleAllIcon open={row.expanded} />}
               onClick={() => onToggleAll(row)}
             >
               {toggleAllLabel(row)}
             </ContextMenuItem>
-          )}
-          {node.kind === "folder" && onRootChange && (
+          ),
+          node?.kind === "folder" && onRootChange && (
             <ContextMenuItem
+              key="root"
               icon={<FolderRootIcon aria-hidden />}
               onClick={() => onRootChange(node.path)}
             >
               Root file tree here
             </ContextMenuItem>
-          )}
-          {canRename(node) && (
-            <ContextMenuItem
-              icon={<PencilIcon aria-hidden />}
-              shortcut={renameLabel}
-              onClick={() => onDraft({ action: "rename", node, row: row.id })}
-            >
-              Rename
-            </ContextMenuItem>
-          )}
+          ),
+        ],
+        node && (
           <ContextMenuItem
             icon={
               node.clone ? (
@@ -589,9 +597,9 @@ function RowMenu({
           >
             {node.clone ? "Remove clone" : "Delete"}
           </ContextMenuItem>
-        </>
-      )}
-    </>
+        ),
+      ]}
+    />
   )
 }
 
@@ -784,9 +792,6 @@ const Row = memo(
       run: () => does().onTrash(node),
     })
 
-    // A file's menu has nothing its buttons don't do.
-    const hasMenuButton = node.kind !== "file"
-
     return (
       <li
         ref={(element) => {
@@ -814,17 +819,14 @@ const Row = memo(
         style={
           {
             "--actions": buttonsWidth(buttons.length, row),
-            "--touch-actions": buttonsWidth(
-              buttons.length + (hasMenuButton ? 1 : 0),
-              row,
-            ),
+            "--touch-actions": buttonsWidth(buttons.length + 1, row),
           } as CSSProperties
         }
         className={cn(
           "group/row focus-visible:ring-ring relative flex h-7 cursor-default items-center rounded-md pr-1 outline-none select-none focus-visible:ring-2 focus-visible:ring-inset",
           "data-sought:focus:ring-ring data-sought:focus:ring-2 data-sought:focus:ring-inset",
           "hover:pr-(--actions) focus-visible:pr-(--actions) has-focus-visible:pr-(--actions)",
-          // A finger's rows can have one button more, for the menu.
+          // A finger's rows have one button more, for the menu.
           "pointer-coarse:data-current:pr-(--touch-actions) pointer-coarse:focus-visible:pr-(--touch-actions) pointer-coarse:has-focus-visible:pr-(--touch-actions)",
           active
             ? "bg-foreground/8 before:bg-primary font-medium before:absolute before:inset-y-1 before:left-0 before:w-0.5 before:rounded-full"
@@ -921,20 +923,18 @@ const Row = memo(
           className="group-hover/row:opacity-100 group-focus-visible/row:opacity-100 group-has-focus-visible/row:opacity-100 pointer-coarse:pointer-events-none pointer-coarse:group-data-current/row:pointer-events-auto pointer-coarse:group-data-current/row:opacity-100 absolute inset-y-0 right-0 flex w-(--actions) px-0.5 flex-wrap content-start overflow-hidden opacity-0 *:my-0.5 *:focus-visible:ring-inset group-data-dragging/tree:invisible pointer-coarse:w-(--touch-actions)"
         >
           {/* A mouse has the right click and a keyboard Shift+F10. */}
-          {hasMenuButton && (
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              tabIndex={tabIndex}
-              aria-label={`More actions for ${name}`}
-              title={`More actions for ${name}`}
-              aria-haspopup="menu"
-              className="hidden pointer-coarse:inline-flex"
-              onClick={(event) => does().openMenu(row, event.currentTarget)}
-            >
-              <EllipsisIcon />
-            </Button>
-          )}
+          <Button
+            variant="ghost"
+            size="icon-xs"
+            tabIndex={tabIndex}
+            aria-label={`More actions for ${name}`}
+            title={`More actions for ${name}`}
+            aria-haspopup="menu"
+            className="hidden pointer-coarse:inline-flex"
+            onClick={(event) => does().openMenu(row, event.currentTarget)}
+          >
+            <EllipsisIcon />
+          </Button>
           {buttons.map((button) => (
             <Button
               key={button.key}

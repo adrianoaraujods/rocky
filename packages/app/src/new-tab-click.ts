@@ -1,6 +1,12 @@
 import type { MouseEvent } from "react"
 
 /**
+ * Whether a file opens in a tab of its own, which stays: "beside" puts that in a
+ * new panel, right of the focused one.
+ */
+export type NewTab = boolean | "beside"
+
+/**
  * Whether a click, or the Enter that stands for one, asks for a tab that stays:
  * with Ctrl, or Cmd on a Mac, or with the middle button.
  */

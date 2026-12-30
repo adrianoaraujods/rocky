@@ -443,4 +443,23 @@ test.describe("with a finger", () => {
       })
       .toBe(true)
   })
+  test("a file's menu opens it, with no panel to put to the right", async ({
+    page,
+  }) => {
+    await openVault(page)
+    // A row has its buttons once the finger was on it.
+    await sidebar(page).getByRole("treeitem", { name: "Gamma" }).tap()
+    // Out of sight: a tap while it slides would catch it.
+    await expect(page.locator('[data-drawer="left"]')).toBeHidden()
+    await page.getByRole("button", { name: "Open sidebar" }).tap()
+    await sidebar(page)
+      .getByRole("button", { name: "More actions for Gamma" })
+      .tap()
+    await expect(page.getByRole("menuitem", { name: /^Open/ })).toHaveText([
+      "Open in new tab",
+    ])
+    await page.getByRole("menuitem", { name: "Open in new tab" }).tap()
+    await expect(drawer(page, "Left")).toBeHidden()
+    await expect(article(page, "Gamma")).toBeVisible()
+  })
 })

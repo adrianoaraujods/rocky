@@ -15,6 +15,7 @@ import {
 import userEvent from "@testing-library/user-event"
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
+import { FileMenuContext } from "./file-menu.tsx"
 import { validatePluginManifest } from "./plugins.ts"
 import { OPEN_AFTER_MS } from "./use-tree-drag.ts"
 import {
@@ -1038,6 +1039,36 @@ describe("New file and New folder", () => {
   })
 })
 
+/** Opens a row's menu in an app with `panelRoom`, which opens notes only. */
+async function openItems(name: string, panelRoom?: boolean) {
+  const opened: unknown[] = []
+  const setup = memoryVault([...files, "Work/Work.typ", "Photo.png"])
+  const user = userEvent.setup()
+  render(
+    <FileMenuContext
+      value={{
+        opensInTab: (path) => path.endsWith(".typ"),
+        openInTab: (...asked) => void opened.push(asked),
+        panelRoom,
+      }}
+    >
+      <VaultSidebar
+        client={{ ...setup.client, openFile: async () => {} }}
+        initialVault={{ kind: "folder", path: "/home/me/Notes" }}
+        onOpenNote={() => {}}
+      />
+    </FileMenuContext>,
+  )
+  await screen.findByRole("tree")
+  fireEvent.contextMenu(item(name))
+  const items = await menuItems()
+  return {
+    user,
+    opened,
+    items: items.filter((each) => each?.startsWith("Open")),
+  }
+}
+
 describe("A row's menu", () => {
   it("makes things in its folder, from a right click", async () => {
     const { user, opened } = await show(memoryVault(files))
@@ -1045,9 +1076,9 @@ describe("A row's menu", () => {
     expect(await menuItems()).toEqual([
       "Typst note",
       "Folder",
+      "RenameF2",
       "Collapse all",
       "Root file tree here",
-      "RenameF2",
       "DeleteDelete",
     ])
     await user.click(screen.getByRole("menuitem", { name: "Typst note" }))
@@ -1090,6 +1121,42 @@ describe("A row's menu", () => {
       await screen.findByRole("menuitem", { name: "Typst note" }),
     )
     expect(screen.getByRole("menu", { name: "Work" })).toBeTruthy()
+  })
+
+  it("starts with the ways to open a file", async () => {
+    const { user, opened, items } = await openItems("Plain", true)
+    expect(items).toEqual(["Open in new tab", "Open to the right"])
+    expect((await menuItems())[0]).toBe("Open in new tab")
+    expect(screen.getByRole("menu").firstElementChild?.role).toBe("menuitem")
+    await user.click(screen.getByRole("menuitem", { name: "Open in new tab" }))
+    fireEvent.contextMenu(item("Plain"))
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Open to the right" }),
+    )
+    expect(opened).toEqual([
+      ["Plain.typ", true],
+      ["Plain.typ", "beside"],
+    ])
+  })
+
+  it("opens a folder's note, and offers nothing for a folder without one", async () => {
+    const { user, opened } = await openItems("Work", true)
+    await user.click(screen.getByRole("menuitem", { name: "Open in new tab" }))
+    expect(opened).toEqual([["Work/Work.typ", true]])
+    cleanup()
+    expect((await openItems("Archive", true)).items).toEqual([])
+  })
+
+  it("leaves out what the app cannot do, and says why it cannot now", async () => {
+    expect((await openItems("Photo.png", true)).items).toEqual([])
+    cleanup()
+    // One panel shows at a time.
+    expect((await openItems("Plain")).items).toEqual(["Open in new tab"])
+    cleanup()
+    await openItems("Plain", false)
+    const beside = screen.getByRole("menuitem", { name: "Open to the right" })
+    expect(beside.getAttribute("aria-disabled")).toBe("true")
+    expect(beside.title).toBe("There is no room for another panel")
   })
 
   it("deletes the row it is on", async () => {

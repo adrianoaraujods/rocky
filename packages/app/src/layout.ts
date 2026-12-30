@@ -36,6 +36,11 @@ export const NEW_TAB_TITLE = "New tab"
 /** The most panels the main zone may show side by side. */
 const MAX_PANELS = 4
 
+/** Whether the main zone has room for one more panel. */
+export function canAddPanel(state: LayoutState): boolean {
+  return state.main.panels.length < MAX_PANELS
+}
+
 /**
  * What the layout needs to know of a tool the plugins register (ADR-0029):
  * where its permanent instance starts, its title and whether it can have
@@ -195,6 +200,8 @@ export type LayoutAction =
       note: OpenedNote
       /** Open it in a tab that stays, replacing none (a Ctrl+click). */
       keep?: boolean
+      /** Open it in a fresh panel, right of the focused one (`showBeside`). */
+      beside?: boolean
     }
   | {
       type: "openPluginFile"
@@ -205,6 +212,8 @@ export type LayoutAction =
       source?: boolean
       /** Open it in a tab that stays, replacing none (a Ctrl+click). */
       keep?: boolean
+      /** Open it in a fresh panel, right of the focused one (`showBeside`). */
+      beside?: boolean
     }
   /** The tab is no longer temporary: its file was edited, or the user said so. */
   | { type: "keepTab"; tabId: string }
@@ -235,6 +244,8 @@ export type LayoutAction =
   /** Closes every web page tab, for a plugin that is off or unavailable. */
   | { type: "closeWebPages" }
   | { type: "activateTab"; panelId: string; tabId: string }
+  /** Moves an open tab to a fresh panel, right of the focused one. */
+  | { type: "showBeside"; tabId: string }
   | { type: "focusPanel"; panelId: string }
   /**
    * Not a tool's permanent instance, unless its plugin, `pluginOff`, is off, nor
@@ -810,22 +821,22 @@ function openMainTab(
               { ...tab.content, revision: open.content.revision }
             : tab.content,
     })
-    return {
-      ...replacePanel(state, {
-        ...holder.panel,
-        activeTabId: tab.id,
-        tabs: holder.panel.tabs.map((open) =>
-          open.id === tab.id ? showing(open) : open,
-        ),
-      }),
-      focusedPanelId: holder.panel.id,
-    }
+    const shown = replacePanel(state, {
+      ...holder.panel,
+      activeTabId: tab.id,
+      tabs: holder.panel.tabs.map((open) =>
+        open.id === tab.id ? showing(open) : open,
+      ),
+    })
+    return beside
+      ? showBeside(shown, tab.id)
+      : { ...shown, focusedPanelId: holder.panel.id }
   }
   tab = withOwnView(state, tab)
   // Beside: a fresh panel takes the tab, so the focused panel keeps its
   // tabs — the sample among them. At the cap the tab opens in the focused
   // panel instead, as a plain open would.
-  if (beside && state.main.panels.length < MAX_PANELS) {
+  if (beside && canAddPanel(state)) {
     return splitMain(state, newPanelWith(tab))
   }
   const target = focused(state.main.panels, state.focusedPanelId)
@@ -834,6 +845,21 @@ function openMainTab(
     ...replacePanel(state, withOpened(target, tab)),
     focusedPanelId: target.id,
   }
+}
+
+/**
+ * Moves an open tab to a fresh panel, right of the focused one, which gets a New
+ * tab when the tab was all it had.
+ */
+function showBeside(state: LayoutState, tabId: string): LayoutState {
+  const target = focused(state.main.panels, state.focusedPanelId)
+  const alone = target.tabs.length === 1 && target.tabs[0].id === tabId
+  return layout(
+    alone && canAddPanel(state)
+      ? replacePanel(state, { ...target, tabs: [...target.tabs, newNewTab()] })
+      : state,
+    { type: "moveTab", tabId, toPanelId: target.id, beside: true },
+  )
 }
 
 /** Opens an extra tool in the focused panel, wherever that panel lives. */
@@ -856,25 +882,35 @@ function openExtraTool(state: LayoutState, toolId: ExtraToolId): LayoutState {
 export function layout(state: LayoutState, action: LayoutAction): LayoutState {
   switch (action.type) {
     case "openNote":
-      return openMainTab(state, {
-        id: action.note.path,
-        content: { type: "note", note: action.note },
-        temporary: action.keep ? undefined : true,
-      })
-    case "openPluginFile":
-      return openMainTab(state, {
-        id: action.file.outside
-          ? `selected:${action.file.path}`
-          : pluginFileTabId(action.file.path, action.source),
-        content: {
-          type: "plugin-file",
-          pluginId: action.pluginId,
-          documentType: action.documentType,
-          file: action.file,
-          ...(action.source ? { source: true } : {}),
+      return openMainTab(
+        state,
+        {
+          id: action.note.path,
+          content: { type: "note", note: action.note },
+          temporary: action.keep ? undefined : true,
         },
-        temporary: action.keep ? undefined : true,
-      })
+        action.beside,
+      )
+    case "openPluginFile":
+      return openMainTab(
+        state,
+        {
+          id: action.file.outside
+            ? `selected:${action.file.path}`
+            : pluginFileTabId(action.file.path, action.source),
+          content: {
+            type: "plugin-file",
+            pluginId: action.pluginId,
+            documentType: action.documentType,
+            file: action.file,
+            ...(action.source ? { source: true } : {}),
+          },
+          temporary: action.keep ? undefined : true,
+        },
+        action.beside,
+      )
+    case "showBeside":
+      return showBeside(state, action.tabId)
     case "keepTab": {
       const holder = tabHolder(state, action.tabId)
       if (!holder?.tab.temporary) return state
@@ -1189,7 +1225,7 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
       }
     }
     case "splitPanel": {
-      if (state.main.panels.length >= MAX_PANELS) return state
+      if (!canAddPanel(state)) return state
       return splitMain(state, newPanelWith(newNewTab()))
     }
     case "reorderTab": {
