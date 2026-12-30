@@ -35,7 +35,10 @@ import {
 import { frameTheme } from "./frame-theme.ts"
 import type { OpenedPluginFile } from "./layout.ts"
 import { NoteScroller } from "./note-scroller.tsx"
-import { PropertiesPanel } from "./properties-panel.tsx"
+import {
+  PropertiesPanel,
+  type PropertiesPanelHandle,
+} from "./properties-panel.tsx"
 import { type PropertyLinks, useFollowedAfter } from "./property-links.ts"
 import {
   holdScrollAnchor,
@@ -342,11 +345,17 @@ export function NoteEditor({
   // The text at the top of the tab, read before the mode changes how the
   // note is laid out, and kept there while the new mode settles.
   const anchor = useRef<ScrollAnchor | undefined>(undefined)
+  const panel = useRef<PropertiesPanelHandle>(null)
   const changeMode = (next: ViewMode) => {
     if (next === mode) return
+    panel.current?.enter()
     anchor.current =
       view.current && scroller.current
-        ? readScrollAnchor(view.current, scroller.current)
+        ? readScrollAnchor(
+            view.current,
+            scroller.current,
+            header.read?.header?.to,
+          )
         : undefined
     setMode(next)
   }
@@ -435,9 +444,11 @@ export function NoteEditor({
         )}
         {header.read && (
           <PropertiesPanel
+            ref={panel}
             key={header.discarded}
             read={header.read}
             readOnly={mode === "read"}
+            inText={editorMode[mode] === "source"}
             writeError={header.writeError}
             links={panelLinks}
             onChange={(next, key) => {

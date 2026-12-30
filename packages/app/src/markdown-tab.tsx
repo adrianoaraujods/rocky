@@ -45,7 +45,10 @@ import type { FramePicture } from "./frame-pictures.ts"
 import { keptAnswers } from "./kept-answers.ts"
 import type { ShownSheet } from "./markdown-sheet.ts"
 import { isDrawingPath } from "./paths.ts"
-import { PropertiesPanel } from "./properties-panel.tsx"
+import {
+  PropertiesPanel,
+  type PropertiesPanelHandle,
+} from "./properties-panel.tsx"
 import {
   type PropertyLinksClient,
   useFollowedAfter,
@@ -152,7 +155,9 @@ export function MarkdownTab({
   }, [linkPicker, doubleBracket])
   const preview = useRef(new Compartment())
   const scroller = useRef<HTMLDivElement>(null)
+  const panel = useRef<PropertiesPanelHandle>(null)
   const [mode, setMode] = useState<MarkdownMode>("live")
+  const [read, setRead] = useState<NoteProperties>()
   // The editor is there once the file has been read.
   const [editing, setEditing] = useState(false)
   const sourceRef = useRef(false)
@@ -269,12 +274,13 @@ export function MarkdownTab({
 
   function changeMode(next: MarkdownMode) {
     if (next === mode) return
+    panel.current?.enter()
     sourceRef.current = next === "source"
     setMode(next)
     const editor = view.current
     if (!editor) return
     const place = scroller.current
-    const anchor = place && readScrollAnchor(editor, place)
+    const anchor = place && readScrollAnchor(editor, place, read?.header?.to)
     editor.dispatch({
       effects: preview.current.reconfigure(
         sourceRef.current ? [] : buildPreview(),
@@ -359,7 +365,6 @@ export function MarkdownTab({
     reparse(editor)
   }, [drawn, buildPreview])
 
-  const [read, setRead] = useState<NoteProperties>()
   // Frontmatter that cannot be read is left to the text.
   const [readable, setReadable] = useState(false)
   const [writeError, setWriteError] = useState<string>()
@@ -495,9 +500,11 @@ export function MarkdownTab({
           read &&
           ((read.header && readable) || read.error || writeError) && (
             <PropertiesPanel
+              ref={panel}
               key={discarded}
               read={read}
               readOnly={false}
+              inText={mode === "source"}
               writeError={writeError}
               links={propertyLinks}
               onChange={(next, key) =>

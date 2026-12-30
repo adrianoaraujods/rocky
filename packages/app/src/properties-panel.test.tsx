@@ -2,6 +2,7 @@ import type { NoteProperties, Property } from "@rocky/client"
 import {
   act,
   cleanup,
+  fireEvent,
   render,
   screen,
   waitFor,
@@ -54,7 +55,33 @@ function Note({
 const field = (name: string) =>
   screen.getByRole<HTMLInputElement>("textbox", { name })
 
+const panelWith = (inText: boolean, writeError?: string) => (
+  <PropertiesPanel
+    read={noteWith([{ key: "status", value: "draft" }])}
+    readOnly={false}
+    inText={inText}
+    writeError={writeError}
+    onChange={() => {}}
+  />
+)
+
 describe("the properties panel", () => {
+  it("beside the header's text, only tells of an edit that failed", () => {
+    const { rerender } = render(panelWith(true))
+    expect(screen.queryByRole("region", { name: "Properties" })).toBeNull()
+
+    rerender(panelWith(true, "disk full"))
+    expect(screen.getByRole("alert").textContent).toContain("disk full")
+    expect(screen.queryByRole("textbox")).toBeNull()
+
+    // What is typed and has no name to be added under waits for the panel.
+    rerender(panelWith(false))
+    fireEvent.change(field("New property value"), { target: { value: "5" } })
+    rerender(panelWith(true))
+    rerender(panelWith(false))
+    expect(field("New property value").value).toBe("5")
+  })
+
   it("saves on Enter without taking focus from the field", async () => {
     const user = userEvent.setup()
     const onSave = vi.fn<(properties: Property[]) => undefined>()

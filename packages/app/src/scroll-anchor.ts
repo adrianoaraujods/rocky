@@ -1,46 +1,63 @@
 import { EditorView } from "@codemirror/view"
 
-/** The place in the text at the top of what a scroller shows. */
-export type ScrollAnchor = { pos: number }
+/** A place in the text, and where a scroller shows it. */
+export type ScrollAnchor = {
+  pos: number
+  /** How far below the scroller's top it is. */
+  offset: number
+  /** The text's length then, as an edit of the header moves the place. */
+  length: number
+}
 
 /** How long a change of mode may keep moving the text (frames landing). */
 const SETTLE_MS = 1500
 
 /**
- * What `scroller` shows first of the editor's text, or undefined while the
- * text's own start is still in view, when there is no place to keep.
+ * What `scroller` shows first of the editor's text. While that is the note's
+ * header, which ends at `headerEnd`, or what is above the text, it is where the
+ * text after the header starts: modes show the header in their own way. At the
+ * top of the page there is no place to keep.
  */
 export function readScrollAnchor(
   view: EditorView,
   scroller: HTMLElement,
+  headerEnd?: number,
 ): ScrollAnchor | undefined {
+  const { length } = view.state.doc
   const above = scroller.getBoundingClientRect().top - view.documentTop
-  if (above <= 0) return undefined
+  const start = headerEnd === undefined ? 0 : Math.min(headerEnd + 1, length)
+  const offset = view.lineBlockAt(start).top - above
+  if (offset >= 0)
+    return scroller.scrollTop > 0 ? { pos: start, offset, length } : undefined
   const block = view.lineBlockAtHeight(above)
   // A rendered frame is one block over many lines: take the line at the same
   // share of its height.
   const share = block.height
     ? Math.min(Math.max((above - block.top) / block.height, 0), 1)
     : 0
-  return { pos: Math.round(block.from + share * (block.to - block.from)) }
+  const pos = Math.round(block.from + share * (block.to - block.from))
+  return { pos, offset: 0, length }
 }
 
-/** Scrolls so that the anchored text is first again. */
+/** Scrolls so that the anchored text is where it was again. */
 function restore(
   view: EditorView,
   scroller: HTMLElement,
-  { pos }: ScrollAnchor,
+  anchor: ScrollAnchor,
 ) {
-  const block = view.lineBlockAt(Math.min(pos, view.state.doc.length))
+  const { length } = view.state.doc
+  const moved = anchor.pos + length - anchor.length
+  const pos = Math.min(Math.max(moved, 0), length)
+  const block = view.lineBlockAt(pos)
   const share =
     block.to > block.from ? (pos - block.from) / (block.to - block.from) : 0
   const top = view.documentTop + block.top + share * block.height
-  const delta = top - scroller.getBoundingClientRect().top
+  const delta = top - scroller.getBoundingClientRect().top - anchor.offset
   if (Math.abs(delta) >= 1) scroller.scrollTop += delta
 }
 
 /**
- * Keeps the anchored text first while the editor changes how it shows it.
+ * Keeps the anchored text in its place while the editor changes how it shows it.
  * Heights off screen are estimates and frames land late, so it holds on for a
  * moment, and lets go as soon as the user does anything. Returns a function
  * that lets go now.

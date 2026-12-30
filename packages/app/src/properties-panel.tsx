@@ -11,9 +11,11 @@ import {
   type KeyboardEvent,
   type MouseEvent,
   type ReactNode,
+  type Ref,
   type RefObject,
   useEffect,
   useId,
+  useImperativeHandle,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -49,7 +51,14 @@ const FIELD =
 // The name over the value in a narrow panel, beside it otherwise.
 const ROW = "group/row grid grid-cols-1 items-start gap-x-2 @xs:grid-cols-4"
 
+/** What the note asks of its panel. */
+export type PropertiesPanelHandle = {
+  /** Makes the edits of what is typed in the fields and not entered yet. */
+  enter: () => void
+}
+
 export type PropertiesPanelProps = {
+  ref?: Ref<PropertiesPanelHandle>
   read: NoteProperties
   /** True in read mode: the properties are shown but cannot be changed. */
   readOnly: boolean
@@ -60,6 +69,11 @@ export type PropertiesPanelProps = {
    * A drawing has none.
    */
   source?: boolean
+  /**
+   * Whether the note's text shows the header now, as in source view. The panel
+   * then only tells of problems, and keeps what could not be entered.
+   */
+  inText?: boolean
   /** Shows, follows and makes the links in the properties. */
   links?: PropertyLinks
   /** Called with every property, in order, after an edit, which was to `key`. */
@@ -77,10 +91,12 @@ export type PropertiesPanelProps = {
  * writes into its header.
  */
 export function PropertiesPanel({
+  ref,
   read,
   readOnly,
   writeError,
   source = true,
+  inText = false,
   links,
   onChange,
   onTyped,
@@ -90,6 +106,18 @@ export function PropertiesPanel({
   const [edited, setEdited] = useState<string>()
   // The last property added, as typed, to give back when it is not saved.
   const [added, setAdded] = useState<{ name: string; value: string }>()
+  const enterField = useRef<() => void>(undefined)
+  const enterNew = useRef<() => void>(undefined)
+  useImperativeHandle(
+    ref,
+    () => ({
+      enter() {
+        enterField.current?.()
+        enterNew.current?.()
+      },
+    }),
+    [],
+  )
   // A header that could not be read in full is fixed in source view, so an
   // edit never overwrites what the panel could not show. Without that view, one
   // that was read, with a property of the wrong kind, is fixed here.
@@ -134,53 +162,60 @@ export function PropertiesPanel({
   return (
     <section
       aria-label="Properties"
+      hidden={inText && !error && !saveError}
       className="@container -mx-2 border-b pb-3 text-sm"
     >
       {error && (
         <p role="alert" className="text-destructive px-2 pb-1 break-words">
           The properties could not be read: {error.message}.
-          {source && " Fix them in source view."}
+          {source && !inText && " Fix them in source view."}
         </p>
       )}
-      {saveError && !beside && !failedAdd && (
+      {saveError && (inText || (!beside && !failedAdd)) && (
         <FieldError>{saveError}</FieldError>
       )}
-      {properties.length > 0 && (
-        <dl className="flex flex-col gap-0.5">
-          {properties.map(({ key, value }) => (
-            <div key={key} data-property="" className={ROW}>
-              <dt
-                title={key}
-                className="text-muted-foreground truncate px-2 pt-1 @xs:py-1.5"
-              >
-                {key}
-              </dt>
-              <PropertyField
-                name={key}
-                value={value}
-                readOnly={locked}
-                source={source}
-                error={key === edited ? saveError : undefined}
-                links={links}
-                onCommit={(next) => change(key, next)}
-                onRemove={(event) => remove(key, event)}
-                onTyped={onTyped}
-              />
-            </div>
-          ))}
-        </dl>
-      )}
-      {!locked && (
-        <NewProperty
-          taken={properties.map((property) => property.key)}
-          failed={failedAdd}
-          links={links}
-          onAdd={(name, text, picked) => {
-            setAdded({ name, value: text })
-            change(name, parse(name, text, undefined, picked))
-          }}
-        />
-      )}
+      <div hidden={inText}>
+        {properties.length > 0 && (
+          <dl className="flex flex-col gap-0.5">
+            {properties.map(({ key, value }) => (
+              <div key={key} data-property="" className={ROW}>
+                <dt
+                  title={key}
+                  className="text-muted-foreground truncate px-2 pt-1 @xs:py-1.5"
+                >
+                  {key}
+                </dt>
+                <PropertyField
+                  name={key}
+                  value={value}
+                  readOnly={locked}
+                  source={source}
+                  error={key === edited ? saveError : undefined}
+                  links={links}
+                  onCommit={(next) => change(key, next)}
+                  onRemove={(event) => remove(key, event)}
+                  onTyped={(enter) => {
+                    enterField.current = enter
+                    onTyped?.(enter)
+                  }}
+                />
+              </div>
+            ))}
+          </dl>
+        )}
+        {!locked && (
+          <NewProperty
+            enterRef={enterNew}
+            taken={properties.map((property) => property.key)}
+            failed={failedAdd}
+            links={links}
+            onAdd={(name, text, picked) => {
+              setAdded({ name, value: text })
+              change(name, parse(name, text, undefined, picked))
+            }}
+          />
+        )}
+      </div>
     </section>
   )
 }
@@ -558,11 +593,14 @@ function nameIn(link: string): string {
 
 /** A name and a value for a new property. */
 function NewProperty({
+  enterRef,
   taken,
   failed,
   links,
   onAdd,
 }: {
+  /** Receives what adds the property as it is typed, if it has a name. */
+  enterRef: RefObject<(() => void) | undefined>
   /** The names the note already has. */
   taken: readonly string[]
   /** The property last added, when it could not be saved. */
@@ -598,11 +636,9 @@ function NewProperty({
     }
   }
 
-  const submit = (event: FormEvent) => {
-    event.preventDefault()
+  const add = () => {
     const key = name.trim()
     if (!key && !value.trim()) return
-    nameField.current?.focus()
     if (!key) return setError("Give the property a name.")
     if (taken.includes(key))
       return setError(`This note already has “${key}”. Change it above.`)
@@ -615,6 +651,17 @@ function NewProperty({
     setPicked([])
     setName("")
     setValue("")
+  }
+  useLayoutEffect(() => {
+    enterRef.current = add
+    return () => {
+      enterRef.current = undefined
+    }
+  })
+  const submit = (event: FormEvent) => {
+    event.preventDefault()
+    if (name.trim() || value.trim()) nameField.current?.focus()
+    add()
   }
 
   const undo = (event: KeyboardEvent<HTMLInputElement>) => {

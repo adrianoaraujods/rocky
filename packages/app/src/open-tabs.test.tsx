@@ -2916,6 +2916,7 @@ describe("a property edited in the panel", () => {
       await waitFor(() =>
         expect(vault.files[path]).toBe("---\nstatus: done\n---\ntext"),
       )
+      await user.click(main().getByRole("button", { name: "Live preview" }))
       await waitFor(async () =>
         expect((await statusField()).value).toBe("done"),
       )
@@ -2937,6 +2938,7 @@ describe("a property edited in the panel", () => {
           userEvent: "delete",
         }),
       )
+      await user.click(main().getByRole("button", { name: "Live preview" }))
       await waitFor(() =>
         expect(main().queryByRole("textbox", { name: "status" })).toBeNull(),
       )
