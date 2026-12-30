@@ -260,9 +260,10 @@ describe("Markdown notes in the app (ADR-0031)", () => {
 
     const panel = await screen.findByRole("region", { name: "Properties" })
     expect(panel.textContent).toContain("title")
-    expect(
-      (screen.getByDisplayValue("Big Ideas") as HTMLInputElement).value,
-    ).toBe("Big Ideas")
+    const title = screen.getByRole<HTMLInputElement>("combobox", {
+      name: "title",
+    })
+    expect(title.value).toBe("Big Ideas")
   })
 
   it("writes a property edit into the frontmatter, as Markdown", async () => {
@@ -271,7 +272,7 @@ describe("Markdown notes in the app (ADR-0031)", () => {
     render(<App client={client} pickVault={picks()} />)
     await openVault(user)
     await user.click(screen.getByRole("button", { name: "Ideas" }))
-    const title = await screen.findByDisplayValue("Big Ideas")
+    const title = await screen.findByRole("combobox", { name: "title" })
 
     await user.clear(title)
     await user.type(title, "X{Enter}")
