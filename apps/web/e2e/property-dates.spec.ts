@@ -33,7 +33,7 @@ async function openHome(page: Page, file: string, text: string) {
 }
 
 const field = (page: Page, name: string) =>
-  page.getByRole("textbox", { name, exact: true })
+  page.getByLabel(name, { exact: true })
 const picker = (page: Page, name: string) =>
   page.getByRole("button", { name: `Pick a date for ${name}` })
 const calendar = (page: Page) =>

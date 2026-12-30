@@ -1,3 +1,4 @@
+import { focusQuietly } from "@rocky/ui/components/autocomplete"
 import { Button } from "@rocky/ui/components/button"
 import { Calendar } from "@rocky/ui/components/calendar"
 import { Input } from "@rocky/ui/components/input"
@@ -163,7 +164,7 @@ export function DatePicker({
               className="ml-auto"
               onClick={() => {
                 // Its button may go with the date.
-                field.current?.focus()
+                focusQuietly(field.current)
                 show(false)
                 onPick("")
               }}

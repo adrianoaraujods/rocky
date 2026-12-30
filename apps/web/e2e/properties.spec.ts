@@ -52,27 +52,31 @@ test("a note's properties show in a panel and edits are written back as YAML", a
   // The panel shows the properties; the editor does not show the header.
   // (Found from the page: renaming the note renames its article.)
   const panel = page.getByRole("region", { name: "Properties" })
-  await expect(panel.getByRole("textbox", { name: "title" })).toHaveValue(
+  await expect(panel.getByRole("combobox", { name: "title" })).toHaveValue(
     "C# tips",
   )
-  await expect(panel.getByRole("textbox", { name: "tags" })).toHaveValue("work")
-  await expect(panel.getByRole("textbox", { name: "status" })).toHaveValue(
+  await expect(panel.getByRole("combobox", { name: "tags" })).toHaveValue(
+    "work",
+  )
+  await expect(panel.getByRole("combobox", { name: "status" })).toHaveValue(
     "draft",
   )
   await expect(note.locator(".cm-content")).not.toContainText("/*---")
   await expect(note.locator(".cm-content")).not.toContainText("status")
 
   // Edits go back into the header.
-  const title = panel.getByRole("textbox", { name: "title" })
+  const title = panel.getByRole("combobox", { name: "title" })
   await title.fill("C# tips & tricks")
   await title.press("Enter")
   await expect(title).toBeFocused()
-  const tags = panel.getByRole("textbox", { name: "tags" })
+  const tags = panel.getByRole("combobox", { name: "tags" })
   await tags.fill("work, dotnet")
   await tags.press("Enter")
   await panel.getByRole("button", { name: "Remove status" }).click()
-  await panel.getByRole("textbox", { name: "New property name" }).fill("rating")
-  await panel.getByRole("textbox", { name: "New property value" }).fill("5")
+  await panel
+    .getByRole("combobox", { name: "New property name" })
+    .fill("rating")
+  await panel.getByRole("combobox", { name: "New property value" }).fill("5")
   await panel.getByRole("button", { name: "Add property" }).click()
 
   await expect(
@@ -91,7 +95,7 @@ test("a note's properties show in a panel and edits are written back as YAML", a
   await expect(
     reopened
       .getByRole("region", { name: "Properties" })
-      .getByRole("textbox", { name: "rating" }),
+      .getByRole("combobox", { name: "rating" }),
   ).toHaveValue("5")
 })
 
@@ -126,8 +130,8 @@ test("editing a property moves nothing, and a name already used is refused besid
   })
   const note = await openNote(page, "Tips")
   const panel = note.getByRole("region", { name: "Properties" })
-  const status = panel.getByRole("textbox", { name: "status" })
-  const rating = panel.getByRole("textbox", { name: "rating" })
+  const status = panel.getByRole("combobox", { name: "status" })
+  const rating = panel.getByRole("combobox", { name: "rating" })
   // Measured within the panel: the note's save status above it is not its own.
   const place = async () => {
     const outer = await panel.boundingBox()
@@ -142,7 +146,7 @@ test("editing a property moves nothing, and a name already used is refused besid
   await expect(status).toBeFocused()
   expect(await place()).toEqual(before)
 
-  const name = panel.getByRole("textbox", { name: "New property name" })
+  const name = panel.getByRole("combobox", { name: "New property name" })
   await name.fill("rating")
   await name.press("Enter")
   await expect(name).toHaveAccessibleDescription(/already has “rating”/)
@@ -159,7 +163,7 @@ test("a property edit keeps the comments, and the keyboard leaves the header who
   await seedBrowserVault(page, { "Tips.typ": `${commented("draft")}\nFirst\n` })
   const note = await openNote(page, "Tips")
   const saved = () => readBrowserVault(page, "Tips.typ")
-  const status = note.getByRole("textbox", { name: "status" })
+  const status = note.getByRole("combobox", { name: "status" })
   await status.fill("done")
   await status.press("Enter")
   await expect.poll(saved).toBe(`${commented("done")}\nFirst\n`)
@@ -188,7 +192,7 @@ test("a note of only properties has a line to write on", async ({ page }) => {
     .getByRole("button", { name: "Tips", exact: true })
     .click()
   const content = page.getByRole("article").locator(".cm-content")
-  await expect(page.getByRole("textbox", { name: "status" })).toBeVisible()
+  await expect(page.getByRole("combobox", { name: "status" })).toBeVisible()
   await expect(content).toHaveText("")
   await content.click()
   await page.keyboard.type("hello")

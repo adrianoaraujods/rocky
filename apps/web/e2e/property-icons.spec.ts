@@ -71,7 +71,7 @@ for (const [type, name, text] of [
     const file = type === "Typst" ? "Trip.typ" : "Trip.md"
     await open(page, { [file]: text }, name)
     const panel = page.getByRole("region", { name: "Properties" })
-    await expect(panel.getByRole("textbox", { name: "due" })).toBeVisible()
+    await expect(panel.getByRole("combobox", { name: "due" })).toBeVisible()
     expect(await iconsOf(panel)).toEqual(ICONS)
 
     for (const width of [1280, 300]) {
@@ -90,7 +90,7 @@ for (const [type, name, text] of [
       expect(await places(panel)).toEqual(before)
     }
 
-    const rating = panel.getByRole("textbox", { name: "rating" })
+    const rating = panel.getByRole("combobox", { name: "rating" })
     await rating.fill("high")
     await rating.press("Enter")
     await expect(panel.getByRole("img", { name: "Number" })).toHaveCount(0)
@@ -113,6 +113,6 @@ test("a drawing's properties have icons too", async ({ page }) => {
   await frame.getByTestId("main-menu-trigger").click()
   await frame.getByRole("button", { name: "Properties" }).click()
   const panel = page.getByRole("dialog", { name: "Drawing properties" })
-  await expect(panel.getByRole("textbox", { name: "due" })).toBeVisible()
+  await expect(panel.getByRole("combobox", { name: "due" })).toBeVisible()
   expect(await iconsOf(panel)).toEqual(["Tags", "Number", "Date"])
 })

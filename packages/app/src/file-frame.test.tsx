@@ -99,7 +99,7 @@ async function openPanel(properties: Record<string, unknown>) {
 }
 
 const edit = async (name: string, value: string) => {
-  const field = await screen.findByRole("textbox", { name })
+  const field = await screen.findByRole("combobox", { name })
   fireEvent.change(field, { target: { value } })
   fireEvent.blur(field)
 }
@@ -148,7 +148,7 @@ it("has a tab that closes try an edit again", async () => {
 
 it("enters what is typed in a field as its tab closes", async () => {
   const { saved, frame } = await openPanel({ status: "draft" })
-  const field = await screen.findByRole("textbox", { name: "status" })
+  const field = await screen.findByRole("combobox", { name: "status" })
   act(() => field.focus())
   fireEvent.change(field, { target: { value: "done" } })
   act(() => frame().enterField?.())

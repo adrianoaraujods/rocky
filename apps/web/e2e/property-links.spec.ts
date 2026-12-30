@@ -41,7 +41,7 @@ async function showHome(page: Page) {
 const properties = (page: Page) =>
   page.getByRole("region", { name: "Properties" })
 const field = (page: Page, name: string) =>
-  properties(page).getByRole("textbox", { name, exact: true })
+  properties(page).getByLabel(name, { exact: true })
 const link = (page: Page, name: string) =>
   properties(page).getByRole("link", { name, exact: true })
 

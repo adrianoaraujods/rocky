@@ -56,10 +56,10 @@ for (const { name, path, open, close } of FORMATS) {
     )
     // Both a new property and another's value are left as they were typed.
     await panel
-      .getByRole("textbox", { name: "New property name" })
+      .getByRole("combobox", { name: "New property name" })
       .fill("rating")
-    await panel.getByRole("textbox", { name: "New property value" }).fill("5")
-    await panel.getByRole("textbox", { name: "status" }).fill("done")
+    await panel.getByRole("combobox", { name: "New property value" }).fill("5")
+    await panel.getByRole("combobox", { name: "status" }).fill("done")
     await mode("Source").click()
 
     await expect(panel).toBeHidden()
@@ -76,14 +76,14 @@ for (const { name, path, open, close } of FORMATS) {
     }
 
     await mode("Live preview").click()
-    await expect(panel.getByRole("textbox", { name: "status" })).toHaveValue(
+    await expect(panel.getByRole("combobox", { name: "status" })).toHaveValue(
       "done",
     )
-    await expect(panel.getByRole("textbox", { name: "rating" })).toHaveValue(
+    await expect(panel.getByRole("combobox", { name: "rating" })).toHaveValue(
       "5",
     )
     await expect(
-      panel.getByRole("textbox", { name: "New property name" }),
+      panel.getByRole("combobox", { name: "New property name" }),
     ).toHaveValue("")
   })
 
@@ -97,7 +97,7 @@ for (const { name, path, open, close } of FORMATS) {
     )
     await mode("Source").click()
     await expect(panel.getByRole("alert")).toContainText("could not be read")
-    await expect(panel.getByRole("textbox")).toHaveCount(0)
+    await expect(panel.getByRole("combobox")).toHaveCount(0)
 
     await content.getByText("title: 2024").click()
     await page.keyboard.press("End")
@@ -143,7 +143,7 @@ test("switching modes keeps the reading place under a tall panel", async ({
 
   // The panel is above what is read, and an edit in it is on its way. The
   // line is just cut off, so that it is surely the first that shows.
-  await panel.getByRole("textbox", { name: "key13" }).fill("a longer value")
+  await panel.getByRole("combobox", { name: "key13" }).fill("a longer value")
   await scrollTo("Line 9 of the text", -3)
   await mode("Source").click()
   await isKept("Line 9 of the text", -3)

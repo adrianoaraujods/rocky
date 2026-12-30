@@ -53,7 +53,7 @@ function Note({
 }
 
 const field = (name: string) =>
-  screen.getByRole<HTMLInputElement>("textbox", { name })
+  screen.getByLabelText<HTMLInputElement>(name, { exact: true })
 
 const panelWith = (inText: boolean, writeError?: string) => (
   <PropertiesPanel
@@ -72,7 +72,7 @@ describe("the properties panel", () => {
 
     rerender(panelWith(true, "disk full"))
     expect(screen.getByRole("alert").textContent).toContain("disk full")
-    expect(screen.queryByRole("textbox")).toBeNull()
+    expect(screen.queryByRole("combobox")).toBeNull()
 
     // What is typed and has no name to be added under waits for the panel.
     rerender(panelWith(false))

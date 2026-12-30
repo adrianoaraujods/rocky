@@ -2,6 +2,7 @@ import "./link.css"
 
 import type { NoteProperties, Property, PropertyValue } from "@rocky/client"
 import { describeLinkState, type LinkChipState } from "@rocky/editor"
+import { focusQuietly } from "@rocky/ui/components/autocomplete"
 import { Button } from "@rocky/ui/components/button"
 import { Input } from "@rocky/ui/components/input"
 import { cn } from "@rocky/ui/lib/utils"
@@ -36,6 +37,7 @@ import {
   propertyPieces,
   propertyText as show,
 } from "./property-links.ts"
+import { KeySuggestions, ValueSuggestions } from "./property-suggestions.tsx"
 
 /** Reserved properties that hold a list of text (ADR-0020). */
 const LISTS: ReadonlySet<string> = new Set([
@@ -45,8 +47,11 @@ const LISTS: ReadonlySet<string> = new Set([
   "cssclasses",
 ])
 
-/** The note's icon, which the panel suggests. */
+/** The note's icon, which has suggestions of its own. */
 const ICON = "icon"
+
+/** Where the note is shown too: notes, which are chosen with the link picker. */
+const PARENTS = "parents"
 
 // A field reads as text until it is pointed at or edited. Its border is only
 // ever recoloured, so nothing moves when it is.
@@ -149,7 +154,7 @@ export function PropertiesPanel({
       row?.nextElementSibling ??
       row?.previousElementSibling ??
       row?.closest("section")?.querySelector("form")
-    next?.querySelector("input")?.focus()
+    focusQuietly(next?.querySelector("input"))
     setEdited(key)
     onChange(
       properties.filter((property) => property.key !== key),
@@ -238,6 +243,10 @@ function KindIcon({ name, value }: { name: string; value: PropertyValue }) {
     </span>
   )
 }
+
+/** Whether suggestions show under `field`, which Escape then puts away. */
+const suggests = (field: HTMLInputElement) =>
+  field.getAttribute("aria-expanded") === "true"
 
 /** What went wrong with a field, right under it. */
 function FieldError({ id, children }: { id?: string; children: ReactNode }) {
@@ -336,7 +345,7 @@ function usePickedLinks(
       },
       closed() {
         picking.current = false
-        input.current?.focus()
+        focusQuietly(input.current)
       },
     })
   }
@@ -452,16 +461,21 @@ function PropertyField({
 
   const input = useRef<HTMLInputElement>(null)
   const [focused, setFocused] = useState(false)
+  const [caret, setCaret] = useState(0)
   // What the picker put here, whose commas do not part items.
   const [picked, setPicked] = useState<readonly string[]>([])
 
-  const pieces = useMemo(() => {
-    if (!links || nested) return []
-    const items = isList(name, value)
-      ? listItems(shown, itemTexts(value), picked)
-      : undefined
-    return propertyPieces(name, shown, items)
-  }, [links, nested, name, value, shown, picked])
+  const items = useMemo(
+    () =>
+      !nested && isList(name, value)
+        ? listItems(shown, itemTexts(value), picked)
+        : undefined,
+    [nested, name, value, shown, picked],
+  )
+  const pieces = useMemo(
+    () => (!links || nested ? [] : propertyPieces(name, shown, items)),
+    [links, nested, name, shown, items],
+  )
   const linked = pieces.some((piece) => typeof piece !== "string")
   const editing = focused && !readOnly
   const dated =
@@ -483,6 +497,14 @@ function PropertyField({
     setDraft(text)
     setSent(text)
     onCommit(next)
+  }
+  const pickValue = (text: string, item: string, end: number) => {
+    const all = [...picked, item]
+    flushSync(() => {
+      setPicked(all)
+      save(text, all)
+    })
+    input.current?.setSelectionRange(end, end)
   }
   const { picking, typed } = usePickedLinks(
     links,
@@ -522,8 +544,10 @@ function PropertyField({
         linked && "absolute inset-0 h-full",
         linked && !editing && "text-transparent",
       )}
+      onSelect={(event) => setCaret(event.currentTarget.selectionStart ?? 0)}
       onChange={(event) => {
         setDraft(event.currentTarget.value)
+        setCaret(event.currentTarget.selectionStart ?? 0)
         typed(event)
       }}
       onFocus={() => setFocused(true)}
@@ -538,6 +562,7 @@ function PropertyField({
           if (!event.currentTarget.getAttribute("aria-activedescendant"))
             commit(true)
         } else if (event.key === "Escape") {
+          if (suggests(event.currentTarget)) return
           // What closes with Escape stays while there was something to undo.
           if (shown !== saved) event.preventDefault()
           setDraft(undefined)
@@ -575,7 +600,9 @@ function PropertyField({
               )}
             </div>
           )}
-          {name === ICON && !readOnly && !nested ? (
+          {readOnly || nested || name === PARENTS ? (
+            control
+          ) : name === ICON ? (
             <IconSuggestions
               value={shown}
               typed={draft !== undefined}
@@ -584,7 +611,16 @@ function PropertyField({
               {control}
             </IconSuggestions>
           ) : (
-            control
+            <ValueSuggestions
+              name={name}
+              value={shown}
+              typed={draft !== undefined && draft !== sent}
+              items={items}
+              caret={caret}
+              onPick={pickValue}
+            >
+              {control}
+            </ValueSuggestions>
           )}
         </div>
         {dated && (
@@ -647,6 +683,7 @@ function NewProperty({
   const nameField = useRef<HTMLInputElement>(null)
   const [name, setName] = useState("")
   const [value, setValue] = useState("")
+  const [caret, setCaret] = useState(0)
   const valueField = useRef<HTMLInputElement>(null)
   const [picked, setPicked] = useState<readonly string[]>([])
   const { typed } = usePickedLinks(
@@ -658,6 +695,11 @@ function NewProperty({
         setPicked([...picked, link])
         setValue(text)
       }),
+  )
+  const list = isList(name.trim(), undefined)
+  const items = useMemo(
+    () => (list ? listItems(value, [], picked) : undefined),
+    [list, value, picked],
   )
   const [error, setError] = useState<string>()
   const [seen, setSeen] = useState(failed?.error)
@@ -678,7 +720,7 @@ function NewProperty({
       return setError(`This note already has “${key}”. Change it above.`)
     // Picked before the property had a name: `parents` holds plain names.
     const names = (text: string) =>
-      key === "parents"
+      key === PARENTS
         ? picked.reduce((all, link) => all.replace(link, nameIn(link)), text)
         : text
     onAdd(key, names(value), picked.map(names))
@@ -694,12 +736,13 @@ function NewProperty({
   })
   const submit = (event: FormEvent) => {
     event.preventDefault()
-    if (name.trim() || value.trim()) nameField.current?.focus()
+    if (name.trim() || value.trim()) focusQuietly(nameField.current)
     add()
   }
 
   const undo = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key !== "Escape" || event.nativeEvent.isComposing) return
+    if (suggests(event.currentTarget)) return
     if (!name && !value) return
     event.preventDefault()
     setName("")
@@ -716,8 +759,10 @@ function NewProperty({
       value={value}
       className={FIELD}
       onKeyDown={undo}
+      onSelect={(event) => setCaret(event.currentTarget.selectionStart ?? 0)}
       onChange={(event) => {
         setValue(event.currentTarget.value)
+        setCaret(event.currentTarget.selectionStart ?? 0)
         typed(event)
       }}
     />
@@ -726,21 +771,30 @@ function NewProperty({
   return (
     <form className={ROW} onSubmit={submit}>
       <div className="min-w-0">
-        <Input
-          ref={nameField}
-          aria-label="New property name"
-          aria-invalid={error ? true : undefined}
-          aria-describedby={error ? errorId : undefined}
-          placeholder="Add property"
+        <KeySuggestions
           value={name}
-          // Its text starts where the names above do, past their icons.
-          className={cn(FIELD, "pl-7.25")}
-          onKeyDown={undo}
-          onChange={(event) => {
-            setName(event.currentTarget.value)
+          taken={taken}
+          onPick={(key) => {
+            setName(key)
             setError(undefined)
           }}
-        />
+        >
+          <Input
+            ref={nameField}
+            aria-label="New property name"
+            aria-invalid={error ? true : undefined}
+            aria-describedby={error ? errorId : undefined}
+            placeholder="Add property"
+            value={name}
+            // Its text starts where the names above do, past their icons.
+            className={cn(FIELD, "pl-7.25")}
+            onKeyDown={undo}
+            onChange={(event) => {
+              setName(event.currentTarget.value)
+              setError(undefined)
+            }}
+          />
+        </KeySuggestions>
         {error && <FieldError id={errorId}>{error}</FieldError>}
       </div>
       <div className="flex items-center gap-1 @xs:col-span-3">
@@ -748,8 +802,25 @@ function NewProperty({
           <IconSuggestions value={value} typed onPick={setValue}>
             {valueControl}
           </IconSuggestions>
-        ) : (
+        ) : name.trim() === PARENTS ? (
           valueControl
+        ) : (
+          <ValueSuggestions
+            name={name.trim()}
+            value={value}
+            typed
+            items={items}
+            caret={caret}
+            onPick={(text, item, end) => {
+              flushSync(() => {
+                setPicked([...picked, item])
+                setValue(text)
+              })
+              valueField.current?.setSelectionRange(end, end)
+            }}
+          >
+            {valueControl}
+          </ValueSuggestions>
         )}
         {!LISTS.has(name.trim()) &&
           name.trim() !== ICON &&

@@ -79,7 +79,7 @@ for (const path of ["Home.typ", "Home.md"]) {
     )
     const status = page
       .getByRole("region", { name: "Properties" })
-      .getByRole("textbox", { name: "status" })
+      .getByRole("combobox", { name: "status" })
     await status.fill("done")
     await page.keyboard.press("ControlOrMeta+e")
     await expect(mode("Source")).toHaveAttribute(...PRESSED)

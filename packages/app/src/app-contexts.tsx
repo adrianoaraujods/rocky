@@ -3,6 +3,7 @@ import type { ComponentProps, ReactNode } from "react"
 import { type AppZoom, AppZoomContext } from "./app-zoom.tsx"
 import { FileMenuContext } from "./file-menu.tsx"
 import { NoteIconsProvider } from "./note-icons.tsx"
+import { PropertyUsesProvider } from "./property-suggestions.tsx"
 import { NoteHistoryContext, ShowInTreeContext } from "./tab-toolbar.tsx"
 import { FrameShortcuts, Keybindings } from "./use-shortcuts.ts"
 
@@ -32,7 +33,11 @@ export function AppContexts({
           <Keybindings value={keybindings}>
             <ShowInTreeContext value={showInTree}>
               <FileMenuContext value={fileMenu}>
-                <NoteIconsProvider {...content}>{children}</NoteIconsProvider>
+                <NoteIconsProvider {...content}>
+                  <PropertyUsesProvider {...content}>
+                    {children}
+                  </PropertyUsesProvider>
+                </NoteIconsProvider>
               </FileMenuContext>
             </ShowInTreeContext>
           </Keybindings>

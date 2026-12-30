@@ -55,7 +55,7 @@ function Note({
 }
 
 const field = (name: string) =>
-  screen.getByRole<HTMLInputElement>("textbox", { name })
+  screen.getByLabelText<HTMLInputElement>(name, { exact: true })
 const pickerOf = (name: string) =>
   screen.queryByRole("button", { name: `Pick a date for ${name}` })
 
