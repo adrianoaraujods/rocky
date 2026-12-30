@@ -270,6 +270,13 @@ export interface Client {
   listNotes(): Promise<NoteSummary[]>
 
   /**
+   * Each property key with its values and how many notes use them, the most
+   * used first. It answers from the vault index, and leaves hidden notes out
+   * as `listNotes` does.
+   */
+  listProperties(): Promise<PropertyUse[]>
+
+  /**
    * Searches every note's content for `query`, case-insensitively (issue
    * #71). Matching notes are sorted by path and carry each matching line as
    * context. Other files are not searched; an empty query matches nothing.
@@ -716,6 +723,18 @@ export type NoteSummary = {
   /** Its `title` property; null when it has none. */
   title: string | null
   aliases: string[]
+}
+
+/** A property key that notes use. */
+export type PropertyUse = {
+  key: string
+  /** How many notes have it, whatever it holds. */
+  notes: number
+  /**
+   * Its values and the items of its lists, as text, the most used first.
+   * Those that do not fit in a field are left out.
+   */
+  values: { value: string; notes: number }[]
 }
 
 /** A note whose content matches a full-text search (issue #71). */

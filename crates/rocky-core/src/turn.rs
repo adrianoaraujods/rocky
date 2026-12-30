@@ -30,9 +30,10 @@ impl Turn {
             | "writeProperties" | "exportVault" | "recentVaults" | "removeRecentVault"
             | "lastVault" => Self::Files,
             "resolveLink" | "resolveParent" | "linkTarget" | "noteHeadings" | "listNotes"
-            | "search" | "pendingText" | "contentHash" | "setText" | "clearText" | "backlinks"
-            | "sheetBacklinks" | "unreadLinks" | "unreadable" | "usedBy" | "dependents"
-            | "trashed" | "renameRewrites" | "moveRewrites" | "drawingConversion" => Self::Notes,
+            | "listProperties" | "search" | "pendingText" | "contentHash" | "setText"
+            | "clearText" | "backlinks" | "sheetBacklinks" | "unreadLinks" | "unreadable"
+            | "usedBy" | "dependents" | "trashed" | "renameRewrites" | "moveRewrites"
+            | "drawingConversion" => Self::Notes,
             _ => Self::Changes,
         }
     }
@@ -44,7 +45,14 @@ mod tests {
 
     #[test]
     fn a_call_that_the_notes_answer_waits_for_them() {
-        for call in ["backlinks", "listNotes", "resolveLink", "search", "trashed"] {
+        for call in [
+            "backlinks",
+            "listNotes",
+            "listProperties",
+            "resolveLink",
+            "search",
+            "trashed",
+        ] {
             assert_eq!(Turn::of(call), Turn::Notes, "{call}");
         }
         for call in ["tree", "readNote", "writeNote", "readLayout"] {

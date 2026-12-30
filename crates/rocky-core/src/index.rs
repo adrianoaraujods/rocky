@@ -30,6 +30,9 @@ pub(crate) struct NoteIndex {
     pub aliases: Vec<String>,
     /// The `icon` property: a name, an emoji or characters.
     pub icon: Option<String>,
+    /// Every property's key, with the values in it that a field can hold, as
+    /// text and each once.
+    pub properties: Vec<(String, Vec<String>)>,
     /// The `parents` targets. They resolve against the current index
     /// whenever the tree is built, so moves and newly-created parents cannot
     /// leave a resolved clone edge stale (issue #69).
@@ -139,6 +142,7 @@ impl NoteIndex {
             title: properties.title().map(str::to_owned),
             aliases: owned(properties.aliases()),
             icon: properties.icon().map(str::to_owned),
+            properties: properties.field_texts(),
             parents: header_span(text, format)
                 .map(|span| parent_links(text, span.yaml, properties))
                 .unwrap_or_default(),
@@ -168,6 +172,7 @@ impl NoteIndex {
             title: properties.title().map(str::to_owned),
             aliases: aliases.into_iter().map(str::to_owned).collect(),
             icon: properties.icon().map(str::to_owned),
+            properties: properties.field_texts(),
             parents: drawing
                 .header()
                 .map(|span| parent_links(text, span.yaml, properties))

@@ -233,6 +233,37 @@ impl Properties {
         }
     }
 
+    /// Every key, in order, with the values it holds as text, each once: a
+    /// list's items, or its one value. What does not fit in a field is left
+    /// out: it is nested, blank, very long or has several lines.
+    pub(crate) fn field_texts(&self) -> Vec<(String, Vec<String>)> {
+        /// In bytes. Anything longer is prose, not a name to use again.
+        const LONGEST: usize = 200;
+        let text = |value: &Value| {
+            let text = match value {
+                Value::String(text) => text.clone(),
+                Value::Bool(value) => value.to_string(),
+                Value::Integer(value) => value.to_string(),
+                Value::Float(value) if value.is_finite() => value.to_string(),
+                _ => return None,
+            };
+            let fits = text.len() <= LONGEST && !text.contains(['\n', '\r']);
+            (fits && !text.trim().is_empty()).then_some(text)
+        };
+        self.entries()
+            .map(|(key, value)| {
+                let values = match value {
+                    Value::List(items) => items,
+                    one => std::slice::from_ref(one),
+                };
+                let mut texts: Vec<String> = values.iter().filter_map(text).collect();
+                texts.sort_unstable();
+                texts.dedup();
+                (key.to_owned(), texts)
+            })
+            .collect()
+    }
+
     /// `text` with its header holding these properties: added at the top
     /// when the note has none, removed when nothing is left in it. Only what
     /// changed is written: every other entry keeps its text and its place,

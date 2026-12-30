@@ -90,6 +90,7 @@ export function createWorkerClient(port: Port): Client {
     linkTarget: (from, path) => call("linkTarget", from, path),
     noteHeadings: (path) => call("noteHeadings", path),
     listNotes: () => call("listNotes"),
+    listProperties: () => call("listProperties"),
     search: (query) => call("search", query),
     pendingText: (documentType) => call("pendingText", documentType),
     contentHash: (path) => call("contentHash", path),

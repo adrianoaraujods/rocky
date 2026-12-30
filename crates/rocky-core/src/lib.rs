@@ -85,6 +85,6 @@ pub use trash::TrashEntry;
 pub use tree::{NodeKind, TreeChanges, TreeNode};
 pub use turn::Turn;
 pub use vault::{
-    ChildNote, DrawingConversion, IndexDelta, LinkRewrite, NoteSummary, PartLink, SheetBacklink,
-    SweepStep, UnreadLinks, Unreadable, Vault, sweep_pause,
+    ChildNote, DrawingConversion, IndexDelta, LinkRewrite, NoteSummary, PartLink, PropertyUse,
+    SheetBacklink, SweepStep, UnreadLinks, Unreadable, ValueUse, Vault, sweep_pause,
 };

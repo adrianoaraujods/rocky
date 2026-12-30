@@ -96,6 +96,7 @@ pub fn run() {
             vault::link_target,
             vault::note_headings,
             vault::list_notes,
+            vault::list_properties,
             vault::search,
             vault::pending_text,
             vault::content_hash,

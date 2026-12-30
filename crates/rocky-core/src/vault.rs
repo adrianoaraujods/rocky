@@ -31,6 +31,7 @@ use crate::{
 
 mod convert;
 mod moves;
+mod property_uses;
 mod resolve;
 mod search_index;
 mod sheets;
@@ -40,6 +41,7 @@ mod tree_changes;
 use convert::converted_path;
 pub use convert::{DrawingConversion, PartLink};
 use moves::{Importers, map_through_moves};
+pub use property_uses::{PropertyUse, ValueUse};
 use resolve::ends_with;
 pub use sheets::{SheetBacklink, UnreadLinks};
 pub(crate) use sweep::spread;

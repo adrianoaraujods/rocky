@@ -276,6 +276,15 @@ export interface NoteSummary {
   aliases: string[]
 }
 
+/** A property key that notes use. */
+export interface PropertyUse {
+  key: string
+  /** How many notes have it, whatever it holds. */
+  notes: number
+  /** Its values and the items of its lists, as text, the most used first. */
+  values: { value: string; notes: number }[]
+}
+
 /** A cell of a spreadsheet with a link. */
 export interface SheetBacklink {
   path: string;
@@ -1029,6 +1038,17 @@ impl Vault {
         let vault = self.inner.try_borrow().map_err(|_| busy())?;
         vault
             .list_notes()
+            .serialize(&serde_wasm_bindgen::Serializer::json_compatible())
+            .map_err(JsValue::from)
+    }
+
+    /// Each property key with its values and how many notes use them, the most
+    /// used first, from the index.
+    #[wasm_bindgen(js_name = listProperties, unchecked_return_type = "PropertyUse[]")]
+    pub fn list_properties(&self) -> Result<JsValue, JsValue> {
+        let vault = self.inner.try_borrow().map_err(|_| busy())?;
+        vault
+            .list_properties()
             .serialize(&serde_wasm_bindgen::Serializer::json_compatible())
             .map_err(JsValue::from)
     }

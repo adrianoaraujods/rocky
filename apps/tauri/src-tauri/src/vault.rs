@@ -6,8 +6,8 @@ use std::path::PathBuf;
 
 use rocky_core::{
     FolderStorage, Heading, IndexDelta, NodeKind, NoteSummary, ParentResolution, PluginFolder,
-    ResolvedLink, SearchResult, Settings, SheetBacklink, Snippet, TrashEntry, UnreadLinks,
-    Unreadable, Vault, VaultPath,
+    PropertyUse, ResolvedLink, SearchResult, Settings, SheetBacklink, Snippet, TrashEntry,
+    UnreadLinks, Unreadable, Vault, VaultPath,
 };
 use serde::{Deserialize, Serialize};
 use tauri::Emitter as _;
@@ -397,6 +397,12 @@ pub async fn clear_text(open: tauri::State<'_, OpenVault>, document_type: String
 #[tauri::command]
 pub async fn list_notes(open: tauri::State<'_, OpenVault>) -> Result<Vec<NoteSummary>> {
     Ok(open.turn("listNotes").await?.list_notes())
+}
+
+/// Each property key with its values and how many notes use them.
+#[tauri::command]
+pub async fn list_properties(open: tauri::State<'_, OpenVault>) -> Result<Vec<PropertyUse>> {
+    Ok(open.turn("listProperties").await?.list_properties())
 }
 
 /// The notes that link to the note at `path`, sorted by path (issue #65):

@@ -13,6 +13,7 @@ import type {
   LinkRewrite,
   NoteProperties,
   NoteSummary,
+  PropertyUse,
   SheetBacklink,
   Unreadable,
   UnreadLinks,
@@ -99,6 +100,7 @@ export type Calls = {
   linkTarget: { args: [from: string, path: string]; result: string }
   noteHeadings: { args: [path: string]; result: Heading[] }
   listNotes: { args: []; result: NoteSummary[] }
+  listProperties: { args: []; result: PropertyUse[] }
   search: { args: [query: string]; result: SearchResult[] }
   pendingText: { args: [documentType: string]; result: string[] }
   contentHash: { args: [path: string]; result: string | null }

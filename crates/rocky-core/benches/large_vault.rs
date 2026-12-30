@@ -130,6 +130,7 @@ mod native {
         let json = time("tree as JSON", 3, || serde_json::to_string(&tree).unwrap());
         println!("    which is {} MB", json.len() / 1_000_000);
         time("list_notes", 3, || vault.list_notes());
+        time("list_properties", 3, || vault.list_properties());
         time("search, no match", 3, || {
             block_on(vault.search("nothing like it")).unwrap()
         });
@@ -189,6 +190,7 @@ mod native {
         });
         time("resolve_link", 3, || vault.resolve_link(&middle, "Note 42"));
         time("list_notes", 3, || vault.list_notes());
+        time("list_properties", 3, || vault.list_properties());
         let every_line = time("search, one letter", 3, || {
             block_on(vault.search("e")).unwrap()
         });

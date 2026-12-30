@@ -83,6 +83,7 @@ function fakeClient(
     readLayout: unused,
     writeLayout: unused,
     readProperties: unused,
+    listProperties: async () => [],
     listNotes: unused,
     writeProperties: unused,
     trash: unused,

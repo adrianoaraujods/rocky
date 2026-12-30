@@ -95,6 +95,7 @@ function fakeClient(initial: WorkspaceSettings) {
     async listSnippets() {
       return []
     },
+    listProperties: async () => [],
     listNotes: async () => [],
     async readProperties() {
       return { properties: [], title: null, header: null, error: null }

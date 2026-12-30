@@ -15,7 +15,7 @@ use axum::routing::{get, post};
 use axum::{Router, middleware};
 use base64::Engine as _;
 use rocky_core::{
-    DocumentType, FolderStorage, Heading, NoteSummary, ParentResolution, PluginFolder,
+    DocumentType, FolderStorage, Heading, NoteSummary, ParentResolution, PluginFolder, PropertyUse,
     ResolvedLink, SearchResult, Settings, SheetBacklink, Snippet, TrashEntry, TreeChanges,
     UnreadLinks, Unreadable, Vault, VaultPath,
 };
@@ -130,6 +130,7 @@ pub fn router(state: State) -> Router {
         .route("/vault/linkTarget", post(link_target))
         .route("/vault/noteHeadings", post(note_headings))
         .route("/vault/listNotes", post(list_notes))
+        .route("/vault/listProperties", post(list_properties))
         .route("/vault/search", post(search))
         .route("/vault/pendingText", post(pending_text))
         .route("/vault/contentHash", post(content_hash))
@@ -473,6 +474,11 @@ async fn clear_text(
 /// Every note with its title and aliases, sorted by path, from the index.
 async fn list_notes(Extract(state): Extract<State>) -> Result<Vec<NoteSummary>> {
     Ok(Json(state.vault.lock().await.list_notes()))
+}
+
+/// Each property key with its values and how many notes use them.
+async fn list_properties(Extract(state): Extract<State>) -> Result<Vec<PropertyUse>> {
+    Ok(Json(state.vault.lock().await.list_properties()))
 }
 
 /// The notes that link to the note at `path`, sorted by path (issue #65).

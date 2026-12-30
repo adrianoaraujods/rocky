@@ -318,6 +318,7 @@ function memoryVault(files: Record<string, string>) {
       files[child] = ""
       return { path: child, parent, rewrites }
     },
+    listProperties: async () => [],
     listNotes: async () =>
       Object.keys(files)
         .filter(isNote)
@@ -2802,7 +2803,7 @@ describe("a temporary tab", () => {
 })
 
 const statusField = () =>
-  main().findByRole<HTMLInputElement>("textbox", { name: "status" })
+  main().findByRole<HTMLInputElement>("combobox", { name: "status" })
 
 describe("a property edited in the panel", () => {
   const NOTE = "---\nstatus: draft\n---\ntext"
@@ -2906,11 +2907,11 @@ describe("a property edited in the panel", () => {
       await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
       vault.before.writeProperties = undefined
       await user.type(
-        main().getByRole("textbox", { name: "New property name" }),
+        main().getByRole("combobox", { name: "New property name" }),
         "owner",
       )
       await user.type(
-        main().getByRole("textbox", { name: "New property value" }),
+        main().getByRole("combobox", { name: "New property value" }),
         "me{Enter}",
       )
       await answer()
@@ -2985,14 +2986,14 @@ describe("a property edited in the panel", () => {
       )
       await user.click(main().getByRole("button", { name: "Live preview" }))
       await waitFor(() =>
-        expect(main().queryByRole("textbox", { name: "status" })).toBeNull(),
+        expect(main().queryByRole("combobox", { name: "status" })).toBeNull(),
       )
       await user.type(
-        main().getByRole("textbox", { name: "New property name" }),
+        main().getByRole("combobox", { name: "New property name" }),
         "owner",
       )
       await user.type(
-        main().getByRole("textbox", { name: "New property value" }),
+        main().getByRole("combobox", { name: "New property value" }),
         "me{Enter}",
       )
       await waitFor(() =>
@@ -3014,11 +3015,11 @@ describe("a property edited in the panel", () => {
 
       vault.before.writeProperties = undefined
       await user.type(
-        main().getByRole("textbox", { name: "New property name" }),
+        main().getByRole("combobox", { name: "New property name" }),
         "owner",
       )
       await user.type(
-        main().getByRole("textbox", { name: "New property value" }),
+        main().getByRole("combobox", { name: "New property value" }),
         "me{Enter}",
       )
       await waitFor(() =>
@@ -3143,7 +3144,7 @@ describe("a property typed and not entered yet", () => {
       await within(await dialog()).findByText(/could not be saved: not a value/)
       expect(host.close).not.toHaveBeenCalled()
       expect(
-        main().getByRole<HTMLInputElement>("textbox", {
+        main().getByRole<HTMLInputElement>("combobox", {
           name: "status",
           hidden: true,
         }).value,

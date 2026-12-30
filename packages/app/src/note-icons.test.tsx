@@ -36,6 +36,7 @@ function vaultWith(icons: Record<string, string | undefined>) {
       return { name: "", path: "", kind: "folder", children }
     },
     readNote: async () => "= Note\n",
+    listProperties: async () => [],
     listNotes: async () =>
       paths.map((path) => ({ path, title: null, aliases: [] })),
     recentVaults: async () => [],

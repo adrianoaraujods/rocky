@@ -80,6 +80,7 @@ function fakeClient(): { client: Client; saved: WorkspaceSettings[] } {
       return null
     },
     async writeLayout() {},
+    listProperties: async () => [],
     listNotes: async () => [],
     async readProperties(): Promise<NoteProperties> {
       return {
