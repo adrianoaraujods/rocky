@@ -1,4 +1,4 @@
-import { isSelectedTypst, SelectedTypstTab } from "./selected-typst-tab.tsx"
+import { SelectedTypstTab } from "./selected-typst-tab.tsx"
 import { SelectedMarkdownTab } from "./selected-markdown-tab.tsx"
 import { writeSelectedText } from "./selected-text.ts"
 import { selectedFrameClient } from "./selected-frame-client.ts"
@@ -38,13 +38,13 @@ import {
 } from "react"
 
 import { AppContexts } from "./app-contexts.tsx"
-import { isZoomCommand, useAppZoom } from "./app-zoom.tsx"
+import { useAppZoom } from "./app-zoom.tsx"
 import { BacklinksPanel } from "./backlinks-panel.tsx"
 import { CodeTab } from "./code-tab.tsx"
 import { FileFrame, type OpenFrame } from "./file-frame.tsx"
 import { ImageTab } from "./image-tab.tsx"
 import { PdfTab } from "./pdf-tab.tsx"
-import { CommandDialog, type CommandDialogEntry } from "./command-dialog.tsx"
+import { CommandDialog } from "./command-dialog.tsx"
 import { openDependents } from "./dependents.ts"
 import { type LinkPlace, openDrawingLink } from "./drawing-link.ts"
 import { useSystemApps } from "./system-apps.ts"
@@ -57,12 +57,8 @@ import {
   type Tab,
   type ToolId,
   initialLayout,
-  hasViewModes,
-  isClosable,
-  isDrawingTab,
   layout,
   layoutPanels,
-  newTerminalTabId,
   notePathOf,
   noteNameOf,
   SAMPLE_PATH,
@@ -79,7 +75,7 @@ import {
 } from "./internet-shortcut.ts"
 import { noteLinkText } from "./link-text.ts"
 import { LinkPickerDialog } from "./link-picker-dialog.tsx"
-import { insertTable, writingEditor } from "./markdown-table.ts"
+import { writingEditor } from "./markdown-table.ts"
 import {
   restoreLayout,
   savedPaths,
@@ -115,7 +111,6 @@ import { type FrameSaves, PluginFrame } from "./plugin-frame.tsx"
 import {
   buildRegistry,
   type RegisteredTool,
-  FIELD_COMMANDS,
   sidebarCommandEdges,
 } from "./registry.ts"
 import { SearchPanel } from "./search-panel.tsx"
@@ -164,21 +159,18 @@ import { useLeavingPage } from "./use-leaving-page.ts"
 import { ModeToggles } from "./use-mode-toggle.ts"
 import { useOpening } from "./use-opening.ts"
 import { usePluginRegistry } from "./use-plugin-registry.ts"
-import { asksForLink, ignoresKey, useShortcuts } from "./use-shortcuts.ts"
+import { asksForLink } from "./use-shortcuts.ts"
 import { useStart } from "./use-start.ts"
 import { useTabSaves } from "./use-tab-saves.ts"
 import { useVaultMoves } from "./use-vault-moves.ts"
 import { useVaultOpening } from "./use-vault-opening.tsx"
 import { type Opening, updateOpenings, type VaultMove } from "./vault-moves.ts"
+import { useCommands } from "./use-commands.tsx"
 import { useAppHeight } from "./use-app-height.ts"
 import { useMediaQuery } from "./use-media-query.ts"
 import { useEmbedPlugins } from "./use-embed-plugins.ts"
 import { useSheetPlaces } from "./use-sheet-places.ts"
-import {
-  fileMenuActions,
-  isOpenFileCommand,
-  openFileAction,
-} from "./file-menu.tsx"
+import { fileMenuActions } from "./file-menu.tsx"
 import type { NewTab } from "./new-tab-click.ts"
 import { useWebShortcut } from "./use-web-shortcut.ts"
 import { useHiddenFiles } from "./hidden-files.ts"
@@ -399,13 +391,6 @@ export function App({
   }>()
   // The vault that quick open has listed in full: its notes have been read.
   const listedVault = useRef<VaultRef>(undefined)
-  const [commandsOpen, setCommandsOpen] = useState(false)
-  // Extra-tool commands return focus to their new tab, not the old panel's
-  // command trigger; restoring that trigger would move the layout focus back.
-  const extraToolCommand = useRef(false)
-  // A command that opens a field (a name in the tree, a formula) leaves focus
-  // there: restoring the palette's trigger would blur it, and cancel a name.
-  const fieldCommand = useRef(false)
   // Extra file trees join this already-open vault instead of opening another.
   const [openVaultRef, setOpenVaultRef] = useState<VaultRef>()
   const start = useStart(client)
@@ -699,7 +684,7 @@ export function App({
     } catch (cause) {
       setNotice(`The layout could not be saved: ${String(cause)}`)
     }
-  }, [client])
+  }, [client, setNotice])
 
   useEffect(() => {
     if (layoutBaseline.current === undefined) return
@@ -843,20 +828,6 @@ export function App({
       ?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
       ?.focus()
   }, [dropped, layoutState])
-
-  // Base UI closes the palette before React has rendered the new tool. Wait
-  // for that commit, then focus its tab without restoring the old trigger.
-  // `layoutState` is a trigger, not read: the effect reruns on every commit.
-  useEffect(() => {
-    if (commandsOpen || !extraToolCommand.current) return
-    extraToolCommand.current = false
-    document
-      .querySelector<HTMLElement>(
-        '[data-focused="true"] [role="tab"][aria-selected="true"]',
-      )
-      ?.focus()
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies
-  }, [commandsOpen, layoutState])
 
   // The focused note's path as it stands, for rendering: the sidebar's
   // backlinks tool reads it, so it follows the focused tab as it changes.
@@ -1305,7 +1276,6 @@ export function App({
 
   const showQuickOpen = useCallback(() => {
     if (!client) return
-    setCommandsOpen(false)
     closePicker()
     setCandidates(undefined)
     setNotice(undefined)
@@ -1327,30 +1297,14 @@ export function App({
       })
       setNotice(`The vault's notes could not be read: ${String(cause)}`)
     })
-  }, [client, openVaultRef, closePicker])
+  }, [client, openVaultRef, closePicker, setNotice, setQuickOpen])
 
-  const showCommands = useCallback(() => {
-    extraToolCommand.current = false
+  const closeOthers = useCallback(() => {
     setQuickOpen(undefined)
     closePicker()
     setCandidates(undefined)
-    fieldCommand.current = false
-    setCommandsOpen(true)
-  }, [closePicker])
-
-  const runCommandRef = useRef<(runs: string, event?: KeyboardEvent) => void>(
-    () => {},
-  )
-  useEffect(() => {
-    runCommandRef.current = runCommand
-  })
+  }, [closePicker, setQuickOpen])
   const focusAfter = useFocusAfter(layoutState)
-  const frameShortcuts = useShortcuts({
-    keybindings: registry.keybindings,
-    windowBody,
-    changingNow,
-    runCommand: runCommandRef,
-  })
 
   /** The save slot of `panelId`, made on first use. */
   const saves = useTabSaves({
@@ -1661,20 +1615,11 @@ export function App({
     else dispatch({ type: "setSidebarCollapsed", edge, collapsed: false })
   }
 
-  // The commands the plugins contribute (ADR-0029) name what each one runs;
-  // this is where Rocky's built-in actions are, by the name a manifest uses.
-  // Commands that need an open vault or a navigation destination stay visible
-  // but disabled, so the palette is a stable inventory of what Rocky can do.
   const terminalsOffered =
     terminals !== undefined &&
     client !== undefined &&
     openVaultRef !== undefined &&
     openVaultRef.kind !== "server"
-  const showToolPrefix = "show-tool:"
-  const newToolPrefix = "new-tool-instance:"
-
-  const currentWebUrl =
-    focusedTab?.content.type === "web-page" ? focusedTab.content.url : undefined
 
   const apps = useSystemApps({
     client,
@@ -1696,123 +1641,6 @@ export function App({
     setNotice,
   })
 
-  /**
-   * How the built-in command `runs` shows in the palette: whether it is
-   * disabled, a title that follows state, or hidden (the palette itself).
-   * Undefined for a command this version of Rocky cannot run.
-   */
-  function commandState(
-    runs: string,
-  ): { disabled?: boolean; title?: string; hidden?: boolean } | undefined {
-    if (runs.startsWith(showToolPrefix) || runs.startsWith(newToolPrefix)) {
-      return { disabled: !client }
-    }
-    if (isZoomCommand(runs))
-      return appZoom && { disabled: !appZoom.canRun(runs) }
-    if (isOpenFileCommand(runs))
-      return (
-        openFileAction(fileMenu, runs) && { disabled: !client || !openFilePath }
-      )
-    const edge = sidebarCommandEdges.get(runs)
-    if (edge) {
-      const sidebar = layoutState.sidebars[edge]
-      const expanded = narrow
-        ? phone.drawer === edge
-        : sidebar && !sidebar.collapsed
-      return {
-        title: `${expanded ? "Collapse" : "Expand"} ${edge} sidebar`,
-        disabled: !client || !sidebar,
-      }
-    }
-    switch (runs) {
-      case "quick-open":
-      case "new-note":
-      case "new-typst-note":
-      case "new-markdown-note":
-      case "new-folder":
-      case "new-drawing":
-      case "new-spreadsheet":
-      case "insert-link":
-      case "workspace-settings":
-      case "trash":
-      case "switch-vault":
-        return { disabled: !client }
-      case "open-file-in-system-app":
-        return selectedFiles ? {} : undefined
-      case "open-web-page":
-        return webPagesOn ? {} : undefined
-      case "save-web-page-shortcut":
-        return webPagesOn
-          ? { disabled: !openVaultRef || !currentWebUrl }
-          : undefined
-      case "copy-file":
-      case "move-file":
-        return { disabled: !client || openFilePath === undefined }
-      case "insert-table":
-        return { disabled: !client || !focusedMarkdown }
-      case "toggle-source":
-        return { disabled: !hasViewModes(focusedTab) }
-      case "toggle-hidden-files":
-        return {
-          title: `${hiddenFiles.shown ? "Hide" : "Show"} hidden files`,
-          disabled: !client || !openVaultRef || !settings,
-        }
-      case "insert-formula":
-        return { disabled: !client || !isDrawingTab(focusedTab) }
-      case "command-palette":
-      // The file tree runs these, on the row that has the focus.
-      case "rename-file":
-      case "delete-file":
-        return { hidden: true }
-      case "back":
-        return { disabled: trail.at < 1 }
-      case "forward":
-        return { disabled: trail.at >= trail.paths.length - 1 }
-      case "split-panel":
-        return {}
-      case "new-tab":
-        return {}
-      case "close-tab":
-        return {
-          disabled:
-            !focusedTab || !isClosable(focusedTab, layoutState.main.panels),
-        }
-      case "open-as-source":
-        return { disabled: !client || sourceTarget === undefined }
-      case "new-terminal":
-      case "new-terminal-beside":
-        // Never offered where there is no shell to run, nor on a server's
-        // vault (user story 37).
-        return terminalsOffered ? {} : undefined
-      case "export-vault":
-        return { disabled: !client?.exportVault }
-      case "toggle-theme":
-        return { title: `Switch to ${nextTheme} theme` }
-      default:
-        return undefined
-    }
-  }
-
-  const commandEntries: CommandDialogEntry[] = registry.commands.flatMap(
-    (command) => {
-      const state = commandState(command.runs)
-      if (!state || state.hidden) return []
-      return [
-        {
-          id: command.id,
-          // A command that aliases a built-in one keeps its own title.
-          label:
-            command.runs === command.id
-              ? (state.title ?? command.title)
-              : command.title,
-          keywords: command.keywords,
-          shortcut: command.shortcut,
-          disabled: state.disabled,
-        },
-      ]
-    },
-  )
-
   /** Opens a New tab, in the focused panel unless told which. */
   function openNewTab(panelId?: string) {
     closeCover()
@@ -1821,190 +1649,52 @@ export function App({
     )
   }
 
-  /** Runs a built-in command, closing the palette before opening its destination. */
-  function runCommand(runs: string, event?: KeyboardEvent) {
-    const state = commandState(runs)
-    const edge = sidebarCommandEdges.get(runs)
-    if (event && edge && state?.disabled) return
-    event?.preventDefault()
-    if (event && ignoresKey(runs, event)) return
-    if (isZoomCommand(runs)) {
-      appZoom?.run(runs)
-      // Its keys leave the palette, or whatever else is open, as it is.
-      if (event) return
-    }
-    if (isOpenFileCommand(runs) && openFilePath)
-      openFileAction(fileMenu, runs)?.(openFilePath)
-    extraToolCommand.current = runs.startsWith(newToolPrefix)
-    fieldCommand.current = FIELD_COMMANDS.has(runs)
-    setCommandsOpen(false)
-    if (!state || state.disabled) return
-    if (runs.startsWith(showToolPrefix)) {
-      showTool(runs.slice(showToolPrefix.length))
-      return
-    }
-    if (runs.startsWith(newToolPrefix)) {
-      closeCover()
-      layoutDispatch({
-        type: "openExtraTool",
-        toolId: runs.slice(newToolPrefix.length),
-      })
-      return
-    }
-    if (edge) {
-      toggleSidebar(edge)
-      return
-    }
-    switch (runs) {
-      case "open-file-in-system-app":
-        void (async () => {
-          if (!selectedFiles) return
-          const file = await selectedFiles.pick()
-          if (!file) return
-          if (isSelectedTypst(file.name)) {
-            await openPluginFile(
-              { path: file.id, name: file.name, outside: true },
-              "core",
-              "typst",
-            )
-            return
-          }
-          const type = documentTypeAt(plugins, file.name, (id) =>
-            pluginEnabled(settings?.enabledPlugins, id),
-          )
-          if (
-            !type ||
-            !["code", "markdown", "image", "pdf", FRAME_VIEW].includes(
-              type.view,
-            )
-          ) {
-            await selectedFiles.open(file.id)
-            return
-          }
-          await openPluginFile(
-            { path: file.id, name: file.name, outside: true },
-            type.pluginId,
-            type.id,
-          )
-        })().catch((cause) =>
-          setNotice(`File could not be opened: ${String(cause)}`),
-        )
-        break
-      case "quick-open":
-        showQuickOpen()
-        break
-      case "command-palette":
-        showCommands()
-        break
-      case "new-note":
-        showTool("files", () => sidebarActions.current?.newNote())
-        break
-      case "new-typst-note":
-        showTool("files", () => sidebarActions.current?.newFile("core/typst"))
-        break
-      case "new-markdown-note":
-        showTool("files", () =>
-          sidebarActions.current?.newFile("markdown/markdown"),
-        )
-        break
-      case "new-folder":
-        showTool("files", () => sidebarActions.current?.newFolder())
-        break
-      case "copy-file":
-        if (openFilePath)
-          showTool("files", () =>
-            sidebarActions.current?.makeCopy(openFilePath),
-          )
-        break
-      case "move-file":
-        if (openFilePath)
-          showTool("files", () =>
-            sidebarActions.current?.moveEntry(openFilePath),
-          )
-        break
-      case "new-drawing":
-        showTool("files", () =>
-          sidebarActions.current?.newFile("excalidraw/drawing"),
-        )
-        break
-      case "new-spreadsheet":
-        showTool("files", () =>
-          sidebarActions.current?.newFile("spreadsheet/spreadsheet"),
-        )
-        break
-      case "open-web-page":
-        closeCover()
-        layoutDispatch({ type: "openWebPage" })
-        break
-      case "save-web-page-shortcut":
-        if (currentWebUrl) chooseShortcutFolder(currentWebUrl)
-        break
-      case "insert-link":
-        insertLink()
-        break
-      case "insert-table":
-        withFocusedView(insertTable)
-        break
-      case "toggle-source":
-        if (focusedPanel) modeToggles.toggle(focusedPanel.id)
-        break
-      case "toggle-hidden-files":
-        hiddenFiles.toggle()
-        break
-      case "insert-formula":
-        frameSaves.current.get(focusedTab?.id ?? "")?.insertFormula?.()
-        break
-      case "back":
-        void go(-1)
-        break
-      case "forward":
-        void go(1)
-        break
-      case "split-panel":
-        dispatch({ type: "splitPanel" })
-        break
-      case "new-terminal":
-      case "new-terminal-beside":
-        closeCover()
-        layoutDispatch({
-          type: "openTerminal",
-          // Made here, not in the reducer: React may run an updater twice,
-          // and a tab id names a shell.
-          tabId: newTerminalTabId(),
-          beside: runs === "new-terminal-beside",
-        })
-        break
-      case "new-tab":
-        openNewTab()
-        break
-      case "close-tab":
-        if (focusedTab)
-          void layoutDispatch({ type: "closeTab", tabId: focusedTab.id }, () =>
-            focusAfter("close"),
-          )
-        break
-      case "open-as-source":
-        if (sourceTarget) void openSource(sourceTarget)
-        break
-      case "workspace-settings":
-        closeCover()
-        sidebarActions.current?.showSettings()
-        break
-      case "trash":
-        closeCover()
-        sidebarActions.current?.showTrash()
-        break
-      case "export-vault":
-        sidebarActions.current?.exportVault?.()
-        break
-      case "switch-vault":
-        sidebarActions.current?.switchVault()
-        break
-      case "toggle-theme":
-        toggleTheme()
-        break
-    }
-  }
+  const commands = useCommands({
+    client,
+    registry,
+    plugins,
+    settings,
+    layoutState,
+    trail,
+    openVaultRef,
+    openFilePath,
+    focusedPanel,
+    focusedTab,
+    focusedMarkdown,
+    sourceTarget,
+    narrow,
+    phone,
+    windowBody,
+    changingNow,
+    selectedFiles,
+    webPagesOn,
+    terminalsOffered,
+    appZoom,
+    fileMenu,
+    hiddenFiles,
+    modeToggles,
+    sidebarActions,
+    frameSaves,
+    nextTheme,
+    toggleTheme,
+    dispatch,
+    layoutDispatch,
+    focusAfter,
+    closeCover,
+    closeOthers,
+    showTool,
+    showQuickOpen,
+    toggleSidebar,
+    openNewTab,
+    openPluginFile,
+    openSource,
+    go,
+    chooseShortcutFolder,
+    insertLink,
+    withFocusedView,
+    setNotice,
+  })
+  const { commandState, runCommand, showCommands } = commands
 
   const snippetStyleKey = snippets
     .filter((snippet) => settings?.snippets.includes(snippet.name))
@@ -2688,7 +2378,7 @@ export function App({
         showTool("files", () => sidebarActions.current?.showEntry(path))
       }
       fileMenu={fileMenu}
-      frameShortcuts={frameShortcuts}
+      frameShortcuts={commands.frameShortcuts}
       keybindings={registry.keybindings}
       pdfPlaces={pdfPlaces}
       client={client}
@@ -2894,25 +2584,7 @@ export function App({
               onPick={(entry) => void saveShortcut(entry.id, shortcut.url)}
             />
           )}
-          {commandsOpen && (
-            <CommandDialog
-              open
-              title="Command palette"
-              inputLabel="Filter commands"
-              entries={commandEntries}
-              emptyMessage="No commands match"
-              finalFocus={() =>
-                !extraToolCommand.current && !fieldCommand.current
-              }
-              onOpenChange={setCommandsOpen}
-              onPick={(entry) =>
-                runCommand(
-                  registry.commands.find((command) => command.id === entry.id)
-                    ?.runs ?? entry.id,
-                )
-              }
-            />
-          )}
+          {commands.palette}
         </div>
         {narrow && (
           <TabSheet
