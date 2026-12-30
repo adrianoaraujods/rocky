@@ -2682,6 +2682,9 @@ export function App({
     <AppContexts
       zoom={appZoom}
       history={history}
+      showInTree={(path) =>
+        showTool("files", () => sidebarActions.current?.showEntry(path))
+      }
       frameShortcuts={frameShortcuts}
       keybindings={registry.keybindings}
       client={client}

@@ -13,11 +13,15 @@ import {
   waitFor,
 } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest"
 
 import { validatePluginManifest } from "./plugins.ts"
 import { OPEN_AFTER_MS } from "./use-tree-drag.ts"
-import { VaultSidebar, type VaultSidebarProps } from "./vault-sidebar.tsx"
+import {
+  type SidebarActions,
+  VaultSidebar,
+  type VaultSidebarProps,
+} from "./vault-sidebar.tsx"
 
 afterEach(() => {
   vi.useRealTimers()
@@ -263,6 +267,101 @@ describe("A tree of thousands of rows", () => {
     expect(focused()).toBe("Note 0000")
     fireEvent.scroll(document)
     expect(focused()).toBe("Note 0000")
+  })
+})
+
+/** A closed tree, and what asks it from a button that has the focus. */
+async function outside(paths: string[], root = "") {
+  const setup = memoryVault(paths)
+  const actionsRef: { current: SidebarActions | undefined } = {
+    current: undefined,
+  }
+  const shown = await show(
+    setup,
+    { actionsRef, root, onRootChange: (next) => update({ root: next }) },
+    { asItStarts: true },
+  )
+  const update = (next: Partial<VaultSidebarProps>) =>
+    shown.update({ actionsRef, ...next })
+  const button = document.body.appendChild(document.createElement("button"))
+  onTestFinished(() => button.remove())
+  return {
+    ...shown,
+    update,
+    setup,
+    goTo(path: string) {
+      button.focus()
+      act(() => actionsRef.current?.showEntry(path))
+    },
+  }
+}
+
+describe("Going to an entry from outside the tree", () => {
+  it("opens a folder with those around it, and focuses it", async () => {
+    const { goTo } = await outside(files)
+
+    goTo("Work/Clients")
+    expect(names()).toEqual([
+      "Archive",
+      "Work",
+      "Clients",
+      "Acme",
+      "Ideas",
+      "Plain",
+    ])
+    expect(focused()).toBe("Clients")
+    expect(screen.getByTitle("New folder in Clients")).toBeTruthy()
+
+    // Again, after the focus went elsewhere.
+    goTo("Work/Clients")
+    expect(focused()).toBe("Clients")
+  })
+
+  it("focuses a file, and the folder of a folder note", async () => {
+    const { goTo } = await outside([...files, "Work/Work.typ"])
+
+    goTo("Work/Clients/Acme.typ")
+    expect(focused()).toBe("Acme")
+    goTo("Work/Work.typ")
+    expect(focused()).toBe("Work")
+    expect(screen.queryByRole("alert")).toBeNull()
+  })
+
+  it("keeps the tree's root when the entry is in it, and else goes back to the vault's", async () => {
+    const { goTo } = await outside(files, "Work")
+
+    goTo("Work/Clients")
+    expect(names()).toEqual(["Clients", "Acme", "Ideas"])
+    expect(focused()).toBe("Clients")
+
+    // The root itself has no row.
+    goTo("Work")
+    expect(names()).toContain("Archive")
+    expect(focused()).toBe("Work")
+  })
+
+  it("says that a hidden file is not listed, until it is", async () => {
+    const { goTo, update } = await outside([...files, "Work/.drafts/"])
+
+    goTo("Work/.drafts")
+    expect(focused()).toBe("Work")
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Work/.drafts is hidden, so it is not in the file tree.",
+    )
+    update({ showHidden: true })
+    expect(item(".drafts")).toBeTruthy()
+    expect(screen.queryByRole("alert")).toBeNull()
+  })
+
+  it("says that an entry is no longer there", async () => {
+    const { goTo } = await outside(files)
+
+    goTo("Work/Gone")
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Work/Gone is not in the file tree.",
+    )
+    goTo("Work")
+    expect(screen.queryByRole("alert")).toBeNull()
   })
 })
 

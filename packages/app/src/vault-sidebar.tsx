@@ -16,7 +16,7 @@ import {
   FolderPlusIcon,
   TriangleAlertIcon,
 } from "lucide-react"
-import { type ReactNode, type RefObject } from "react"
+import { type ReactNode, type RefObject, useState } from "react"
 
 import { isHidden } from "./hidden-files.ts"
 import { isInternetShortcut } from "./internet-shortcut.ts"
@@ -34,7 +34,13 @@ import { noteName } from "./paths.ts"
 import { ProfilePicker } from "./profile-picker.tsx"
 import type { InstalledPlugin } from "./third-party-plugins.ts"
 import type { ChangeOf } from "./text-merge.ts"
-import { dropFolder, rowsWithin, type TreeRow, treeRows } from "./tree-rows.ts"
+import {
+  dropFolder,
+  parentFolder,
+  rowsWithin,
+  type TreeRow,
+  treeRows,
+} from "./tree-rows.ts"
 import { TreeView } from "./tree-view.tsx"
 import { TrashView } from "./trash-view.tsx"
 import { useHeldWhilePressed } from "./use-pressed.ts"
@@ -65,6 +71,8 @@ export type SidebarActions = {
   newFile: (key: string) => void
   /** Opens the new folder's name field in the tree. */
   newFolder: () => void
+  /** Goes to the file or folder at `path` in the tree, which takes the focus. */
+  showEntry: (path: string) => void
   /** Reads the tree again, after a file was made outside it. */
   refreshTree: () => Promise<void>
   /** Reads the tree again after a file became another with the links to it, and
@@ -287,6 +295,23 @@ export function VaultSidebar(props: VaultSidebarProps) {
   const rootFolder = vault ? folderAt(vault.tree, root) : undefined
   const treeNodes = root && !rootFolder ? [] : (rootFolder?.children ?? [])
   const rows = treeRows(treeNodes, { root, opened, visible })
+  /** Whether the tree has a row for `path`, its folder's for a folder note. */
+  const isListed = (path: string) => {
+    const folder = vault && folderAt(vault.tree, parentFolder(path))
+    if (!folder) return false
+    if (folder.folderNote === path) return visible(folder)
+    return folder.children.some((node) => node.path === path && visible(node))
+  }
+  // What the tree was asked to go to and does not list, until it does.
+  const [soughtTarget, setSoughtTarget] = useState<typeof target>()
+  const [unlisted, setUnlisted] = useState<string>()
+  if (target !== soughtTarget && treeState === "ready") {
+    setSoughtTarget(target)
+    setUnlisted(
+      target?.focus && !isListed(target.path) ? target.path : undefined,
+    )
+  } else if (unlisted !== undefined && isListed(unlisted))
+    setUnlisted(undefined)
   const anyOpen = rows.some((row) => row.expanded)
 
   /** The tree's rows as they are with every one open. */
@@ -311,6 +336,13 @@ export function VaultSidebar(props: VaultSidebarProps) {
       {error && (
         <p role="alert" className="text-destructive px-2 py-1">
           {error}
+        </p>
+      )}
+      {vault && unlisted !== undefined && (
+        <p role="alert" className="text-destructive px-2 py-1">
+          {!showHidden && isHidden(unlisted)
+            ? `${unlisted} is hidden, so it is not in the file tree.`
+            : `${unlisted} is not in the file tree.`}
         </p>
       )}
       {vault ? (

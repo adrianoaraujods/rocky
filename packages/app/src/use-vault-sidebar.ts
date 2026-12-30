@@ -35,6 +35,7 @@ import { movedIds, parentFolder } from "./tree-rows.ts"
 import { noteName } from "./paths.ts"
 import { applyProfile, type Profile } from "./profiles.ts"
 import sampleNote from "./sample-note.typ?raw"
+import type { TreeTarget } from "./tree-view.tsx"
 import type { VaultSidebarProps } from "./vault-sidebar.tsx"
 
 /** What the name field is open for. */
@@ -159,6 +160,7 @@ export function useVaultSidebar({
   onSettingsChanged,
   activePath,
   root = "",
+  onRootChange,
   plugins = BUILT_IN_PLUGINS,
   settings: givenSettings,
   showHidden = false,
@@ -188,8 +190,7 @@ export function useVaultSidebar({
   const toldUnread = useRef(new Set<string>())
   // The open rows; the rest of the tree is closed, as all of it starts.
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set())
-  // The entry the tree goes to after it was made, renamed or moved.
-  const [target, setTarget] = useState<{ path: string }>()
+  const [target, setTarget] = useState<TreeTarget>()
   // The folder the user last went to in the tree, until another file is opened.
   const [selected, setSelected] = useState<string>()
   const [followed, setFollowed] = useState(activePath)
@@ -322,6 +323,7 @@ export function useVaultSidebar({
       setDraft(undefined)
       setOpened(new Set())
       setSelected(undefined)
+      setTarget(undefined)
       setShowTrash(false)
       setError(undefined)
       setShowSettings(false)
@@ -388,6 +390,19 @@ export function useVaultSidebar({
     }
   }, [client])
 
+  /** Goes to the entry at `path`, with the rows it is in open. */
+  const showEntry = useEffectEvent((path: string) => {
+    if (!shownTree) return
+    if (root && !path.startsWith(`${root}/`)) onRootChange?.("")
+    const folder = folderAt(shownTree, path) ? path : parentFolder(path)
+    const around: string[] = []
+    for (let at = folder; at; at = parentFolder(at)) around.push(at)
+    toggleRows(around, true)
+    setDraft(undefined)
+    setSelected(folder)
+    setTarget({ path, focus: true })
+  })
+
   // Hands the actions to whoever asked for them while a vault is open.
   useEffect(() => {
     if (!actionsRef) return
@@ -402,6 +417,7 @@ export function useVaultSidebar({
             if (type) setDraft(newDraft(type, newIn))
           },
           newFolder: () => setDraft(newDraft("folder", newIn)),
+          showEntry: (path) => showEntry(path),
           refreshTree,
           showMoved: async () => {
             await refreshTree().catch(() => {})

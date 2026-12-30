@@ -67,6 +67,13 @@ import { useTreeKey } from "./use-shortcuts.ts"
 /** Letters typed closer together than this look for one name. */
 const TYPE_AHEAD_MS = 600
 
+/** An entry the tree goes to: made, renamed or moved, or asked for. */
+export type TreeTarget = {
+  path: string
+  /** Takes the focus from wherever it is, as the user asked for the entry. */
+  focus?: boolean
+}
+
 export type TreeViewProps = {
   /** The visible rows, from top to bottom (see `treeRows`). */
   rows: readonly TreeRow[]
@@ -81,8 +88,8 @@ export type TreeViewProps = {
   onSelectFolder: (folder: string) => void
   /** What is open in the focused tab, marked in the tree. */
   activePath?: string
-  /** The entry to go to after it was made, renamed or moved. */
-  target?: { path: string }
+  /** The entry to go to. */
+  target?: TreeTarget
   draft: Draft | undefined
   /** Applies the name typed for a draft; a rejection is shown at the field. */
   onSubmit: (draft: Draft, name: string) => Promise<void>
@@ -115,11 +122,17 @@ export function TreeView(props: TreeViewProps) {
   const byId = useMemo(() => new Map<string, HTMLElement>(), [])
   // The row the arrow keys are on: the tree's one tab stop.
   const [currentAt, setCurrentAt] = useState<{ id: string; index: number }>()
-  const [reached, setReached] = useState(target)
+  // The tree was not there yet when it was asked to take the focus.
+  const [before] = useState(target?.focus ? undefined : target)
+  const [reached, setReached] = useState(before)
+  // The row it took the focus to: marked, as after a click the browser does
+  // not show where the focus is.
+  const [soughtId, setSoughtId] = useState<string>()
   if (target && target !== reached && !draft) {
     setReached(target)
     const row = rowShowing(rows, target.path)
     if (row) setCurrentAt({ id: row.id, index: rows.indexOf(row) })
+    setSoughtId(target.focus ? row?.id : undefined)
   }
   const active = activePath ? rowShowing(rows, activePath) : undefined
   const isActive = (row: TreeRow) =>
@@ -150,8 +163,14 @@ export function TreeView(props: TreeViewProps) {
   // it, the tree keeps it: after a name field closes, or the focused row is
   // deleted or gets a new name. Focus elsewhere is never taken.
   const held = useRef(false)
-  const followed = useRef(target)
+  const followed = useRef(before)
   useLayoutEffect(() => {
+    if (target?.focus && target !== followed.current && !draft) {
+      followed.current = target
+      const row = rowShowing(rows, target.path)
+      if (row) byId.get(row.id)?.focus()
+      return
+    }
     // Elsewhere already: a new note's editor, say. The tree stays out of it.
     if (document.activeElement !== document.body) {
       followed.current = target
@@ -401,6 +420,7 @@ export function TreeView(props: TreeViewProps) {
           held.current = true
           const row = rowAt(event.target)
           if (row) setCurrentAt({ id: row.id, index: rows.indexOf(row) })
+          if (row?.id !== soughtId) setSoughtId(undefined)
         }}
         onBlur={() => {
           held.current = false
@@ -431,6 +451,7 @@ export function TreeView(props: TreeViewProps) {
                   row={row}
                   name={displayName(row.node)}
                   current={row === current}
+                  sought={row.id === soughtId}
                   active={isActive(row)}
                   dragged={dragging !== undefined && dragging === row.node.path}
                   drop={dropStateOf(row, drop, root)}
@@ -685,6 +706,8 @@ type RowProps = {
   name: string
   /** The tree's tab stop. */
   current: boolean
+  /** The tree was asked to go here: its focus always shows. */
+  sought: boolean
   /** Open in the focused tab. */
   active: boolean
   dragged: boolean
@@ -704,6 +727,7 @@ const Row = memo(
     row,
     name,
     current,
+    sought,
     active,
     dragged,
     drop,
@@ -780,6 +804,7 @@ const Row = memo(
         data-path={node.path}
         data-clone-parent={node.cloneParent}
         data-current={current || undefined}
+        data-sought={sought || undefined}
         data-drop={drop}
         draggable={!node.clone}
         style={
@@ -793,6 +818,7 @@ const Row = memo(
         }
         className={cn(
           "group/row focus-visible:ring-ring relative flex h-7 cursor-default items-center rounded-md pr-1 outline-none select-none focus-visible:ring-2 focus-visible:ring-inset",
+          "data-sought:focus:ring-ring data-sought:focus:ring-2 data-sought:focus:ring-inset",
           "hover:pr-(--actions) focus-visible:pr-(--actions) has-focus-visible:pr-(--actions)",
           // A finger's rows can have one button more, for the menu.
           "pointer-coarse:data-current:pr-(--touch-actions) pointer-coarse:focus-visible:pr-(--touch-actions) pointer-coarse:has-focus-visible:pr-(--touch-actions)",
@@ -926,6 +952,7 @@ const Row = memo(
     sameRow(before.row, after.row) &&
     before.name === after.name &&
     before.current === after.current &&
+    before.sought === after.sought &&
     before.active === after.active &&
     before.dragged === after.dragged &&
     before.drop === after.drop &&
