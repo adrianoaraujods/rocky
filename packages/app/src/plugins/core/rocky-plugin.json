@@ -61,6 +61,7 @@
       { "id": "back", "title": "Back" },
       { "id": "forward", "title": "Forward" },
       { "id": "split-panel", "title": "Split panel" },
+      { "id": "new-tab", "title": "New tab", "keywords": ["open"] },
       { "id": "close-tab", "title": "Close current tab" },
       { "id": "toggle-sidebar", "title": "Toggle left sidebar" },
       { "id": "toggle-right-sidebar", "title": "Toggle right sidebar" },
@@ -78,6 +79,11 @@
       { "command": "insert-link", "key": "Mod+K", "scope": "editor" },
       { "command": "toggle-source", "key": "Mod+E" },
       { "command": "toggle-hidden-files", "key": "Mod+H" },
+      {
+        "command": "new-tab",
+        "key": "Mod+T",
+        "platforms": ["desktop", "android"]
+      },
       {
         "command": "close-tab",
         "key": "Mod+W",

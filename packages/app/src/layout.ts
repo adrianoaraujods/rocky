@@ -19,7 +19,7 @@ export { folderNote, noteNameOf } from "./paths.ts"
  * persisted yet.
  */
 
-/** The tab showing the sample note, replaced by the first note opened. */
+/** The tab showing the sample note, there only while no vault is open. */
 export const SAMPLE_TAB_ID = "sample"
 /**
  * Where the engine has the sample note: in a folder no note of a vault is in,
@@ -29,6 +29,9 @@ export const SAMPLE_PATH = ".rocky/Welcome.typ"
 
 /** The title of the sample tab the layout starts with. */
 export const SAMPLE_TAB_TITLE = "Welcome to Rocky"
+
+/** The title of a tab that holds nothing yet. */
+export const NEW_TAB_TITLE = "New tab"
 
 /** The most panels the main zone may show side by side. */
 const MAX_PANELS = 4
@@ -115,6 +118,11 @@ export interface TerminalContent {
   cwd: string
 }
 
+/** Nothing yet: the ways to open something, which then takes the tab's place. */
+export interface NewTabContent {
+  type: "new-tab"
+}
+
 /** What a tab shows. */
 export type TabContent =
   | NoteContent
@@ -122,6 +130,7 @@ export type TabContent =
   | ToolContent
   | TerminalContent
   | WebPageContent
+  | NewTabContent
 
 /** One open item in a panel. */
 export interface Tab {
@@ -144,7 +153,7 @@ export interface Tab {
 export interface Panel {
   id: string
   tabs: Tab[]
-  /** The tab showing; undefined when the panel is empty. */
+  /** The tab showing; undefined only while a panel is being made. */
   activeTabId?: string
 }
 
@@ -209,6 +218,11 @@ export type LayoutAction =
       /** Open it in a fresh panel beside the focused one. */
       beside?: boolean
     }
+  | {
+      type: "openNewTab"
+      /** The main-zone panel to open it in; the focused one by default. */
+      panelId?: string
+    }
   /** Closes every terminal tab, for a vault that offers none. */
   | { type: "closeTerminals" }
   | {
@@ -222,7 +236,10 @@ export type LayoutAction =
   | { type: "closeWebPages" }
   | { type: "activateTab"; panelId: string; tabId: string }
   | { type: "focusPanel"; panelId: string }
-  /** Not a tool's permanent instance, unless its plugin, `pluginOff`, is off. */
+  /**
+   * Not a tool's permanent instance, unless its plugin, `pluginOff`, is off, nor
+   * a New tab that is all the main zone has.
+   */
   | { type: "closeTab"; tabId: string; pluginOff?: string }
   | { type: "closePath"; path: string }
   | { type: "renamePath"; from: string; to: string }
@@ -356,9 +373,29 @@ export function isDrawingTab(tab: Tab | undefined): boolean {
   )
 }
 
-/** Whether the user can close a tab: a permanent tool stays. */
-export function isClosable({ content }: Tab): boolean {
-  return !(content.type === "tool" && content.permanent)
+/**
+ * Whether the user can close a tab: a permanent tool stays, and so does a New
+ * tab that is all there is in `mainPanels`, the main zone's panels.
+ */
+export function isClosable(
+  { id, content }: Tab,
+  mainPanels: readonly Panel[],
+): boolean {
+  if (content.type === "tool") return !content.permanent
+  const only = lonelyTab(mainPanels)
+  return !(content.type === "new-tab" && only?.id === id)
+}
+
+/** The tab in `panels` when it is the only one. */
+function lonelyTab(panels: readonly Panel[]): Tab | undefined {
+  return panels.length === 1 && panels[0].tabs.length === 1
+    ? panels[0].tabs[0]
+    : undefined
+}
+
+/** Whether a New tab is all there is in `panels`. */
+export function onlyNewTab(panels: readonly Panel[]): boolean {
+  return lonelyTab(panels)?.content.type === "new-tab"
 }
 
 /** Whether a tab shows a note that has the modes live preview and source. */
@@ -391,6 +428,7 @@ export function tabTitle(
     return folder ? `Terminal: ${folder}` : "Terminal"
   }
   if (content.type === "web-page") return webPageTitle(content)
+  if (content.type === "new-tab") return NEW_TAB_TITLE
   return (
     tools.find((tool) => tool.id === content.toolId)?.name ?? content.toolId
   )
@@ -434,9 +472,21 @@ export function newWebPageTab(url = ""): Tab {
   }
 }
 
-/** A fresh, empty panel. */
+let nextNewTabId = 1
+
+/** Another New tab. */
+export function newNewTab(): Tab {
+  return { id: `new-tab:${nextNewTabId++}`, content: { type: "new-tab" } }
+}
+
+/** A fresh, empty panel, to put tabs in: one on screen always has a tab. */
 export function newPanel(): Panel {
   return { id: `panel-${nextPanelId++}`, tabs: [] }
+}
+
+/** A fresh panel that shows `tab`. */
+export function newPanelWith(tab: Tab): Panel {
+  return { ...newPanel(), tabs: [tab], activeTabId: tab.id }
 }
 
 /** A new non-permanent instance of a tool, copying `source`'s state. */
@@ -575,12 +625,15 @@ function mapPanels(
   }
 }
 
-/** Drops empty panels and sidebars, keeping one panel in the main zone. */
+/**
+ * Drops empty panels and sidebars. The main zone keeps one panel, with a New tab
+ * when it has no other.
+ */
 function pruneEmpty(state: LayoutState): LayoutState {
   const withTabs = state.main.panels.filter((panel) => panel.tabs.length > 0)
   const mainPanels = withTabs.length
     ? withTabs
-    : [state.main.panels[0] ?? newPanel()]
+    : [{ ...newPanelWith(newNewTab()), id: state.main.panels[0].id }]
   const sidebars = Object.fromEntries(
     Object.entries(state.sidebars).flatMap(([edge, sidebar]) => {
       if (!sidebar) return []
@@ -688,10 +741,54 @@ function kept(tab: Tab): Tab {
   return tab.temporary ? { ...tab, temporary: undefined } : tab
 }
 
+/** The tab that shows in `panel`. */
+function showingIn(panel: Panel): Tab | undefined {
+  return panel.tabs.find(({ id }) => id === panel.activeTabId)
+}
+
+/** Whether `open`, which shows, gives its place to `tab` as that opens. */
+function givesWay(open: Tab | undefined, tab: Tab): boolean {
+  if (!open || tab.content.type === "new-tab") return false
+  return (
+    open.content.type === "new-tab" ||
+    open.id === SAMPLE_TAB_ID ||
+    (open.temporary === true && tab.temporary === true)
+  )
+}
+
+/** `panel` with `tab` opened in it: last, or in the place of what gives way. */
+function withOpened(panel: Panel, tab: Tab): Panel {
+  const showing = showingIn(panel)
+  return {
+    ...panel,
+    tabs: givesWay(showing, tab)
+      ? panel.tabs.map((open) => (open === showing ? tab : open))
+      : [...panel.tabs, tab],
+    activeTabId: tab.id,
+  }
+}
+
+/**
+ * `panel` with `tab`, from another panel, put at `toIndex` or last. A New tab
+ * that shows there goes, unless it is another one that comes.
+ */
+function withMoved(panel: Panel, tab: Tab, toIndex?: number): Panel {
+  const showing = showingIn(panel)
+  const at = Math.max(0, toIndex ?? panel.tabs.length)
+  const tabs = panel.tabs.toSpliced(at, 0, tab)
+  const goes =
+    showing?.content.type === "new-tab" && tab.content.type !== "new-tab"
+  return {
+    ...panel,
+    tabs: goes ? tabs.filter((open) => open !== showing) : tabs,
+    activeTabId: tab.id,
+  }
+}
+
 /**
  * Shows a tab in the main zone: the open one with its id, wherever that is, or
- * else `tab`, in the focused panel. A temporary one takes the place of the tab
- * showing there when that is temporary too. `beside` puts it in a fresh panel.
+ * else `tab`, in the focused panel, where it can take the place of the tab that
+ * shows (`givesWay`). `beside` puts it in a fresh panel.
  */
 function openMainTab(
   state: LayoutState,
@@ -729,43 +826,22 @@ function openMainTab(
   // tabs — the sample among them. At the cap the tab opens in the focused
   // panel instead, as a plain open would.
   if (beside && state.main.panels.length < MAX_PANELS) {
-    const panel = newPanel()
-    panel.tabs = [tab]
-    panel.activeTabId = tab.id
-    return splitMain(state, panel)
+    return splitMain(state, newPanelWith(tab))
   }
   const target = focused(state.main.panels, state.focusedPanelId)
-  const showing = target.tabs.findIndex(({ id }) => id === target.activeTabId)
-  const tabs =
-    target.tabs.length === 1 && target.tabs[0].id === SAMPLE_TAB_ID
-      ? [tab]
-      : tab.temporary && target.tabs[showing]?.temporary
-        ? target.tabs.with(showing, tab)
-        : [...target.tabs, tab]
   // The focus may be in a sidebar: what was opened is what comes next.
-  return withMainPanels(
-    { ...state, focusedPanelId: target.id },
-    state.main.panels.map((panel) =>
-      panel.id === target.id ? { ...panel, tabs, activeTabId: tab.id } : panel,
-    ),
-  )
+  return {
+    ...replacePanel(state, withOpened(target, tab)),
+    focusedPanelId: target.id,
+  }
 }
 
 /** Opens an extra tool in the focused panel, wherever that panel lives. */
 function openExtraTool(state: LayoutState, toolId: ExtraToolId): LayoutState {
   const target = panelHolder(state, state.focusedPanelId)
   if (!target) return state
-  const tab = newExtraToolTab(toolId)
-  const tabs =
-    target.panel.tabs.length === 1 && target.panel.tabs[0].id === SAMPLE_TAB_ID
-      ? [tab]
-      : [...target.panel.tabs, tab]
   return {
-    ...replacePanel(state, {
-      ...target.panel,
-      tabs,
-      activeTabId: tab.id,
-    }),
+    ...replacePanel(state, withOpened(target.panel, newExtraToolTab(toolId))),
     focusedPanelId: target.panel.id,
   }
 }
@@ -774,8 +850,8 @@ function openExtraTool(state: LayoutState, toolId: ExtraToolId): LayoutState {
  * Applies one action to the layout state and returns the new state.
  * Opening a file that is already open focuses its tab wherever it is;
  * otherwise it opens in the focused panel, in a temporary tab. That takes the
- * place of the tab showing there when it is temporary too, or of the sample tab
- * when that is all the panel holds.
+ * place of the tab showing there when it is temporary too, a New tab or the
+ * sample tab.
  */
 export function layout(state: LayoutState, action: LayoutAction): LayoutState {
   switch (action.type) {
@@ -814,6 +890,11 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
         state,
         newTerminalTab(action.cwd, action.tabId),
         action.beside,
+      )
+    case "openNewTab":
+      return openMainTab(
+        action.panelId ? { ...state, focusedPanelId: action.panelId } : state,
+        newNewTab(),
       )
     case "closeTerminals":
       return pruneEmpty(
@@ -898,6 +979,11 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
       if (
         action.pluginOff === undefined &&
         holdsPermanentTool(state, action.tabId)
+      )
+        return state
+      if (
+        onlyNewTab(state.main.panels) &&
+        state.main.panels[0].tabs[0].id === action.tabId
       )
         return state
       return pruneEmpty(
@@ -1096,7 +1182,7 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
       )
     }
     case "closeAllTabs": {
-      const panel = newPanel()
+      const panel = newPanelWith(newNewTab())
       return {
         ...withMainPanels(state, [panel]),
         focusedPanelId: panel.id,
@@ -1104,7 +1190,7 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
     }
     case "splitPanel": {
       if (state.main.panels.length >= MAX_PANELS) return state
-      return splitMain(state, newPanel())
+      return splitMain(state, newPanelWith(newNewTab()))
     }
     case "reorderTab": {
       const holder = panelHolder(state, action.panelId)
@@ -1130,27 +1216,15 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
         if (!action.extraTools?.includes(toolId)) return state
         const tab = newExtraToolTab(toolId, from.tab.content)
         if (action.beside && to.zone.panels.length < MAX_PANELS) {
-          const fresh: Panel = {
-            ...newPanel(),
-            tabs: [tab],
-            activeTabId: tab.id,
-          }
           return splitPanel(
             state,
             action.toPanelId,
-            fresh,
+            newPanelWith(tab),
             action.side ?? "right",
           )
         }
-        const tabs = [...to.panel.tabs]
-        const wanted = action.toIndex ?? tabs.length
-        tabs.splice(Math.max(0, Math.min(wanted, tabs.length)), 0, tab)
         return {
-          ...replacePanel(state, {
-            ...to.panel,
-            tabs,
-            activeTabId: tab.id,
-          }),
+          ...replacePanel(state, withMoved(to.panel, tab, action.toIndex)),
           focusedPanelId: to.panel.id,
         }
       }
@@ -1183,12 +1257,8 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
         action.beside &&
         target.zone.panels.length - (emptied ? 1 : 0) < MAX_PANELS
       ) {
-        const fresh: Panel = {
-          ...newPanel(),
-          // Out of its panel, even when beside it.
-          tabs: [kept(from.tab)],
-          activeTabId: from.tab.id,
-        }
+        // Out of its panel, even when beside it.
+        const fresh = newPanelWith(kept(from.tab))
         return pruneEmpty(
           splitPanel(next, action.toPanelId, fresh, action.side ?? "right"),
         )
@@ -1197,20 +1267,20 @@ export function layout(state: LayoutState, action: LayoutAction): LayoutState {
       // Into a strip: the target takes the tab at `toIndex`, its place in
       // the strip before the move. Within one panel, removing the tab
       // shifts the tabs after it one place left.
-      const wanted = action.toIndex ?? target.panel.tabs.length
-      const insertAt =
-        from.panel.id === target.panel.id && fromIndex < wanted
-          ? wanted - 1
-          : wanted
-      const tabs = [
-        ...(from.panel.id === target.panel.id ? rest : target.panel.tabs),
-      ]
-      tabs.splice(Math.max(0, Math.min(insertAt, tabs.length)), 0, moved)
-      next = replacePanel(next, {
-        ...target.panel,
-        tabs,
-        activeTabId: from.tab.id,
-      })
+      if (from.panel.id === target.panel.id) {
+        const wanted = action.toIndex ?? rest.length
+        const at = Math.max(0, fromIndex < wanted ? wanted - 1 : wanted)
+        next = replacePanel(next, {
+          ...target.panel,
+          tabs: rest.toSpliced(at, 0, moved),
+          activeTabId: moved.id,
+        })
+      } else {
+        next = replacePanel(
+          next,
+          withMoved(target.panel, moved, action.toIndex),
+        )
+      }
       return pruneEmpty({ ...next, focusedPanelId: target.panel.id })
     }
     case "moveTabToEdge": {
@@ -1388,22 +1458,24 @@ export function permanentToolTab(toolId: ToolId): Tab {
   }
 }
 
+/** The tab of the sample note. */
+function sampleTab(): Tab {
+  return {
+    id: SAMPLE_TAB_ID,
+    content: { type: "note", note: { path: "", name: "", text: "" } },
+  }
+}
+
 /**
- * The layout the app starts with: one main panel on the sample note and, on
- * each edge a tool declares as its default, one expanded sidebar panel
+ * The layout the app starts with: one main panel on the sample note, or `first`
+ * for a vault, and, on each edge a tool declares as its default, one expanded sidebar panel
  * holding those tools' permanent instances (ADR-0028).
  */
-export function initialLayout(tools: readonly ToolDefault[]): LayoutState {
-  const panel: Panel = {
-    id: `panel-${nextPanelId++}`,
-    tabs: [
-      {
-        id: SAMPLE_TAB_ID,
-        content: { type: "note", note: { path: "", name: "", text: "" } },
-      },
-    ],
-    activeTabId: SAMPLE_TAB_ID,
-  }
+export function initialLayout(
+  tools: readonly ToolDefault[],
+  first: Tab = sampleTab(),
+): LayoutState {
+  const panel = newPanelWith(first)
   const sidebars: LayoutState["sidebars"] = {}
   for (const edge of SIDEBAR_EDGES) {
     const onEdge = tools.filter((tool) => tool.defaultEdge === edge)

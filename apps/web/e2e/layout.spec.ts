@@ -41,12 +41,13 @@ test("two notes open as tabs in one panel, and a split panel opens its own notes
   })
   await openBrowserVault(page)
 
-  // The first note opens as a tab, replacing the sample tab.
-  await openNote(page, "Alpha")
-  await expect(tab(page, 1, "Alpha")).toBeVisible()
+  // A vault never shows the welcome note. The first note takes the New tab's place.
   await expect(page.getByRole("tab", { name: "Welcome to Rocky" })).toHaveCount(
     0,
   )
+  await expect(panel(page, 1).getByRole("tab")).toHaveText(["New tab"])
+  await openNote(page, "Alpha")
+  await expect(panel(page, 1).getByRole("tab")).toHaveText(["Alpha"])
 
   // The second note opens beside it in the same panel.
   await openNote(page, "Beta")
@@ -63,7 +64,7 @@ test("two notes open as tabs in one panel, and a split panel opens its own notes
   await expect(panel(page, 2).getByRole("tab")).toHaveText(["Gamma", "Delta"])
 })
 
-test("closing tabs removes the panel they emptied; the last panel shows shortcuts", async ({
+test("closing tabs removes the panel they emptied; the last panel shows a New tab", async ({
   page,
 }) => {
   await page.goto("/")
@@ -87,12 +88,12 @@ test("closing tabs removes the panel they emptied; the last panel shows shortcut
   await expect(tab(page, 1, "Beta")).toHaveAttribute("aria-selected", "true")
 
   // Closing the first panel's tabs one by one empties it, but the main zone
-  // always keeps one panel, which shows its shortcuts.
+  // always keeps one panel, which shows a New tab.
   await page.getByRole("button", { name: "Close Beta" }).click()
   await expect(tab(page, 1, "Alpha")).toHaveAttribute("aria-selected", "true")
   await page.getByRole("button", { name: "Close Alpha" }).click()
   await expect(page.getByRole("region", { name: /^Panel / })).toHaveCount(1)
-  await expect(panel(page, 1).getByText("No note is open.")).toBeVisible()
+  await expect(tab(page, 1, "New tab")).toBeVisible()
   for (const name of ["New note", "Switch vault", "Quick open"]) {
     await expect(panel(page, 1).getByRole("button", { name })).toBeVisible()
   }

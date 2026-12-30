@@ -31,7 +31,7 @@ import {
 } from "./plugins.ts"
 import { dragTab, layOutWindow } from "./test-drag.ts"
 import { framePort } from "./test-frame.ts"
-import { openInNewTab, splitPanel } from "./test-tools.ts"
+import { openInNewTab, ribbon, splitPanel } from "./test-tools.ts"
 
 // What an open tab may do to the files of a vault that changes under it:
 // links updated by a rename, a folder that moves, a file written by another
@@ -1455,7 +1455,7 @@ describe("switching vaults", () => {
     expect(await screen.findByText("First")).toBeTruthy()
 
     await user.click(screen.getByRole("tab", { name: "Files" }))
-    await user.click(screen.getByRole("button", { name: "Switch vault" }))
+    await user.click(ribbon().getByRole("button", { name: "Switch vault" }))
     await user.click(
       await screen.findByRole("button", { name: "Open folder…" }),
     )
@@ -3065,7 +3065,7 @@ describe("a property typed and not entered yet", () => {
       const { vault, user } = await startTyping(path)
       await command(user, /^Close current tab/)
       await waitFor(() => expect(vault.files[path]).toBe(EDITED))
-      await waitFor(() => expect(main().queryByRole("tab")).toBeNull())
+      await waitFor(() => expect(mainTabs()).toEqual(["New tab"]))
     },
   )
 
@@ -3078,7 +3078,7 @@ describe("a property typed and not entered yet", () => {
           .getByRole("button", { name: /^Close Plan/, hidden: true })
           .click(),
       )
-      await waitFor(() => expect(main().queryByRole("tab")).toBeNull())
+      await waitFor(() => expect(mainTabs()).toEqual(["New tab"]))
       expect(vault.files[path]).toBe(EDITED)
     },
   )
@@ -3129,7 +3129,7 @@ describe("a property typed and not entered yet", () => {
       await user.type(await statusField(), "3")
       vault.before.writeProperties = undefined
       await act(async () => answer?.())
-      await waitFor(() => expect(main().queryByRole("tab")).toBeNull())
+      await waitFor(() => expect(mainTabs()).toEqual(["New tab"]))
       expect(vault.files[path]).toBe(EDITED.replace("2", "23"))
     },
   )
@@ -3170,7 +3170,7 @@ describe("Ctrl+W on the desktop", () => {
       main().getByRole("tab", { name: "Other.md" }),
     )
     await press(user)
-    await waitFor(() => expect(main().queryByRole("tab")).toBeNull())
+    await waitFor(() => expect(mainTabs()).toEqual(["New tab"]))
     const last = new KeyboardEvent("keydown", {
       key: "w",
       ctrlKey: true,
@@ -3180,6 +3180,8 @@ describe("Ctrl+W on the desktop", () => {
     act(() => void document.body.dispatchEvent(last))
     // Else the webview could take the key for its own.
     expect(last.defaultPrevented).toBe(true)
+    expect(mainTabs()).toEqual(["New tab"])
+    expect(main().queryByRole("button", { name: "Close New tab" })).toBeNull()
     expect(screen.getByRole("heading", { name: "Notes" })).toBeTruthy()
   })
 
@@ -3221,7 +3223,7 @@ describe("Ctrl+W on the desktop", () => {
     expect(heard).toHaveBeenCalledWith({
       rocky: 1,
       event: "shortcuts",
-      keys: ["Mod+W"],
+      keys: ["Mod+T", "Mod+W"],
     })
     // One the page was not given is not its to press.
     await ask({ rocky: 1, event: "shortcut", key: "Mod+P" })
@@ -3262,5 +3264,83 @@ describe("Ctrl+W on the desktop", () => {
       name: /^Close current tab/,
     })
     expect(entry.textContent).not.toContain("Ctrl")
+  })
+})
+
+const pressNew = (user: User) => user.keyboard("{Control>}t{/Control}")
+const newTabs = () => main().getAllByRole("tab", { name: "New tab" })
+
+describe("Ctrl+T on the desktop", () => {
+  it("opens a New tab each time, with the focus, and saves what it covers", async () => {
+    const vault = memoryVault({ "Plan.md": "text\n", "Other.md": "other\n" })
+    const user = await startDesktop(vault)
+    await openFromTree(user, "Plan")
+    const plan = await editorWith("text")
+    act(() => plan.focus())
+    act(() => typeAtEnd(plan, "typed"))
+
+    await pressNew(user)
+    await waitFor(() => expect(mainTabs()).toEqual(["Plan.md", "New tab"]))
+    expect(vault.files["Plan.md"]).toBe("text\ntyped")
+    await waitFor(() => expect(document.activeElement).toBe(newTabs()[0]))
+    await pressNew(user)
+    expect(mainTabs()).toEqual(["Plan.md", "New tab", "New tab"])
+    expect(document.activeElement).toBe(newTabs()[1])
+
+    // Held down, it opens one.
+    await user.keyboard("{Control>}{t>3/}{/Control}")
+    expect(newTabs()).toHaveLength(3)
+
+    await openFromTree(user, "Other")
+    await waitFor(() =>
+      expect(mainTabs()).toEqual(["Plan.md", "New tab", "New tab", "Other.md"]),
+    )
+  })
+
+  it("stays in the note when its save is refused", async () => {
+    const vault = memoryVault({ "Plan.md": "text\n" })
+    const user = await startDesktop(vault)
+    await openFromTree(user, "Plan")
+    const plan = await editorWith("text")
+    vault.failing.add("Plan.md")
+    act(() => typeAtEnd(plan, "typed"))
+    await pressNew(user)
+    expect((await screen.findAllByText(/disk full/)).length).toBeGreaterThan(0)
+    expect(mainTabs()).toEqual(["Plan.md"])
+    expect(plan.state.doc.toString()).toBe("text\ntyped")
+  })
+
+  it("opens one from a drawing that has the focus, once it is saved", async () => {
+    const vault = memoryVault({ [SKETCH]: "one" })
+    const user = await startDesktop(vault)
+    const { answer, ask } = await drawingPage(user, SKETCH)
+    await ask({ rocky: 1, event: "shortcut", key: "Mod+T" })
+    await answer()
+    await waitFor(() => expect(newTabs()).toHaveLength(1))
+    await waitFor(() => expect(document.activeElement).toBe(newTabs()[0]))
+  })
+
+  it("does nothing on the web, where the palette and a button open one", async () => {
+    const user = await start(memoryVault({ "Plan.md": "text\n" }))
+    await openFromTree(user, "Plan")
+    await pressNew(user)
+    expect(mainTabs()).toEqual(["Plan.md"])
+
+    await command(user, /^New tab$/)
+    await waitFor(() => expect(document.activeElement).toBe(newTabs()[0]))
+    const button = main().getByRole("button", { name: "New tab" })
+    expect(button.title).toBe("New tab")
+    await user.click(button)
+    expect(document.activeElement).toBe(newTabs()[1])
+  })
+
+  it("opens beside the welcome note when no vault is open", async () => {
+    const user = userEvent.setup()
+    render(<App platform="desktop" />)
+    await pressNew(user)
+    expect(mainTabs()).toEqual(["Welcome to Rocky", "New tab"])
+    await user.click(main().getByRole("tab", { name: "Welcome to Rocky" }))
+    await user.click(newTabs()[0])
+    expect(newTabs()[0].getAttribute("aria-selected")).toBe("true")
   })
 })

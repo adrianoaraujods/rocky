@@ -6,15 +6,17 @@ import type { RegisteredKeybinding } from "./registry.ts"
  * Commands whose keys also work while a plugin's page has the focus. A drawing
  * or a spreadsheet has its own use for most others, such as Ctrl+B.
  */
-const FRAME_COMMANDS = new Set(["close-tab"])
+const FRAME_COMMANDS = new Set(["new-tab", "close-tab"])
 
 /**
  * Commands that a key held down runs once, so that it does not make a note
- * or the file tree flicker, or close every tab, and that do nothing behind a dialog.
+ * or the file tree flicker, open tab after tab or close every one, and that do
+ * nothing behind a dialog.
  */
 const ONCE_COMMANDS = new Set([
   "toggle-source",
   "toggle-hidden-files",
+  "new-tab",
   "close-tab",
 ])
 

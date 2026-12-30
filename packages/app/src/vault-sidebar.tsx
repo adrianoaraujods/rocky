@@ -55,8 +55,8 @@ export type OpenedNote = { path: string; name: string; text: string }
 /** A note to open; without a text, it is read as it opens. */
 export type NoteToOpen = Omit<OpenedNote, "text"> & { text?: string }
 
-/** What the sidebar can be asked to do from outside, such as by the
- * empty main zone's shortcuts. */
+/** What the sidebar can be asked to do from outside, such as by a
+ * New tab. */
 export type SidebarActions = {
   /** Opens the name field in the tree of a new note of the vault's default
    * type (issue #98). */

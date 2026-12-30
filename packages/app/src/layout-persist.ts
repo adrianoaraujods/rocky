@@ -4,9 +4,12 @@ import {
   initialLayout,
   layoutPanels,
   newExtraToolTab,
+  newNewTab,
   newPanel,
+  newPanelWith,
   newTerminalTab,
   newWebPageTab,
+  onlyNewTab,
   permanentToolTab,
   pluginFileTabId,
   SIDEBAR_EDGES,
@@ -33,7 +36,8 @@ import type { OpenedNote } from "./vault-sidebar.tsx"
  * error, and tabs whose file is gone are dropped.
  *
  * A note tab is saved by its path only; its text is read from the vault on
- * restore. The sample tab is never saved.
+ * restore. The sample tab is never saved. A vault with nothing open is saved as
+ * one empty panel, which shows a New tab.
  */
 
 /** The version of the saved shape; a different one is not restored. */
@@ -60,6 +64,7 @@ type SavedTab =
     }
   | { type: "web-page"; url: string }
   | { type: "terminal"; cwd: string }
+  | { type: "new-tab" }
 
 type SavedPanel = {
   tabs: SavedTab[]
@@ -165,6 +170,8 @@ function savedTab(tab: Tab): SavedTab | undefined {
       return { type: "terminal", cwd: content.cwd }
     case "web-page":
       return { type: "web-page", url: content.url }
+    case "new-tab":
+      return { type: "new-tab" }
   }
 }
 
@@ -219,7 +226,9 @@ export function serializeLayout(state: LayoutState): string {
   }
   const saved: SavedLayout = {
     version: LAYOUT_VERSION,
-    main: savedZone(state.main, "main"),
+    main: onlyNewTab(state.main.panels)
+      ? { panels: [{ tabs: [] }] }
+      : savedZone(state.main, "main"),
     sidebars,
     ...(focus ? { focus } : {}),
   }
@@ -274,6 +283,7 @@ function readTab(value: unknown): SavedTab | undefined {
   if (value.type === "terminal" && typeof value.cwd === "string") {
     return { type: "terminal", cwd: value.cwd }
   }
+  if (value.type === "new-tab") return { type: "new-tab" }
   // A page address is kept only when it is a web one: the file is the
   // vault's, so it could name anything.
   if (value.type === "web-page" && typeof value.url === "string") {
@@ -512,6 +522,8 @@ function restoreTab(
       return context.pluginEnabled(WEB_PAGE_PLUGIN_ID)
         ? newWebPageTab(tab.url)
         : undefined
+    case "new-tab":
+      return newNewTab()
     case "tool": {
       // A tool whose plugin is off (or gone) loses its tabs.
       const tool = context.tools.find(
@@ -557,7 +569,8 @@ function restoreTiling(
 /**
  * The layout for a vault whose saved layout is `text` (null when it has
  * none): the saved zones and panels, minus tabs `context` no longer has;
- * else the default layout, each tool on its default edge. A tool missing
+ * else the default layout, each tool on its default edge. A main zone without
+ * tabs gets a New tab. A tool missing
  * from the saved layout gets its permanent instance on its default edge, so
  * no tool is ever lost (ADR-0028).
  */
@@ -567,7 +580,7 @@ export function restoreLayout(
 ): LayoutState {
   const { tools } = context
   const saved = parse(text)
-  if (!saved) return initialLayout(tools)
+  if (!saved) return initialLayout(tools, newNewTab())
 
   const placed = new Set<string>()
   const main: Panel[] = []
@@ -618,7 +631,7 @@ export function restoreLayout(
     }
   }
 
-  const mainPanels = main.length > 0 ? main : [newPanel()]
+  const mainPanels = main.length > 0 ? main : [newPanelWith(newNewTab())]
   const state: LayoutState = {
     main: {
       panels: mainPanels,

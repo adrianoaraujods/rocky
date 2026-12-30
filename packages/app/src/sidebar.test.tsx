@@ -371,7 +371,10 @@ describe("the sidebar on a narrow screen", () => {
     }
     expect(screen.queryByRole("button", { name: "Open sidebar" })).toBeNull()
 
-    await user.click(screen.getByRole("button", { name: "Command palette" }))
+    // Before the New tab's.
+    await user.click(
+      screen.getAllByRole("button", { name: "Command palette" })[0],
+    )
     await user.click(
       screen.getByRole("button", { name: /^Workspace settings/ }),
     )
@@ -382,7 +385,7 @@ describe("the sidebar on a narrow screen", () => {
     await user.keyboard("{Escape}")
 
     await user.click(
-      await screen.findByRole("button", { name: "Command palette" }),
+      (await screen.findAllByRole("button", { name: "Command palette" }))[0],
     )
     await user.click(screen.getByRole("button", { name: /^Switch vault/ }))
     await waitFor(() =>
@@ -496,7 +499,7 @@ describe("the sidebar on a narrow screen", () => {
     expect(within(sheet).getAllByRole("listitem")).toHaveLength(1)
     await user.click(within(sheet).getByRole("button", { name: "Close Ideas" }))
     expect(screen.queryByRole("dialog", { name: "Open tabs" })).toBeNull()
-    expect(screen.getByText("No note is open.")).toBeTruthy()
+    expect(screen.getByRole("tab", { name: "New tab" })).toBeTruthy()
   })
 
   it("keeps the main panel shown while a note in a drawer has the focus", async () => {

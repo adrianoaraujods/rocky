@@ -2,29 +2,19 @@ import { cleanup, render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-import { EmptyPanel } from "./empty-panel.tsx"
+import { NewTabPage } from "./new-tab-page.tsx"
 
 afterEach(cleanup)
 
-const nothing = {
-  onNewNote: () => {},
-  onQuickOpen: () => {},
-  onCommandPalette: () => {},
-  onSwitchVault: () => {},
-}
-
-describe("an empty panel", () => {
-  it("runs its shortcuts and shows the keybinds they have now", async () => {
+describe("a New tab's page", () => {
+  it("runs its commands and shows the keybinds they have now", async () => {
     const user = userEvent.setup()
-    const onCommandPalette = vi.fn<() => void>()
-    render(
-      <EmptyPanel
-        {...nothing}
-        hasVault
-        keybinds={{ quickOpen: "Ctrl+J", commandPalette: "Ctrl+P" }}
-        onCommandPalette={onCommandPalette}
-      />,
-    )
+    const onRun = vi.fn<(id: string) => void>()
+    const keys: Record<string, string> = {
+      "quick-open": "Ctrl+J",
+      "command-palette": "Ctrl+P",
+    }
+    render(<NewTabPage hasVault keybindOf={(id) => keys[id]} onRun={onRun} />)
     const quickOpen = screen.getByRole("button", { name: "Quick open" })
     expect(quickOpen.querySelector("kbd")?.textContent).toBe("Ctrl+J")
     expect(quickOpen.getAttribute("aria-keyshortcuts")).toBe("Control+J")
@@ -34,11 +24,17 @@ describe("an empty panel", () => {
     ).toBeNull()
 
     await user.click(screen.getByRole("button", { name: "Command palette" }))
-    expect(onCommandPalette).toHaveBeenCalledOnce()
+    expect(onRun.mock.calls).toEqual([["command-palette"]])
   })
 
   it("offers no quick open without a vault", () => {
-    render(<EmptyPanel {...nothing} hasVault={false} />)
+    render(
+      <NewTabPage
+        hasVault={false}
+        keybindOf={() => undefined}
+        onRun={() => {}}
+      />,
+    )
     expect(
       screen.getByRole<HTMLButtonElement>("button", { name: "Quick open" })
         .disabled,

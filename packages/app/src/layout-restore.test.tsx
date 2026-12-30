@@ -432,7 +432,7 @@ describe("restoring the layout per vault", () => {
     await openVault(user)
 
     expect(panels()).toHaveLength(1)
-    expect(tabNames(panels()[0])).toEqual(["Welcome to Rocky"])
+    expect(tabNames(panels()[0])).toEqual(["New tab"])
     expect(screen.getByRole("tab", { name: "Backlinks" })).toBeTruthy()
     await new Promise((resolve) => setTimeout(resolve, 600))
     expect(vault.layoutWrites).toEqual([])

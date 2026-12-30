@@ -184,7 +184,7 @@ describe("changes from outside Rocky", () => {
     remove("Ideas.typ")
     await changed({ added: [], removed: ["Ideas.typ"], changed: [] })
 
-    expect(await screen.findByText("No note is open.")).toBeTruthy()
+    expect(await screen.findByRole("tab", { name: "New tab" })).toBeTruthy()
     expect(screen.queryByRole("tab", { name: "Ideas" })).toBeNull()
   })
 })

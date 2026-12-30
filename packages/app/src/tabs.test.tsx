@@ -207,13 +207,13 @@ async function moveFromMenu(
 }
 
 describe("tabs in the main zone", () => {
-  it("starts with the sample tab in one panel", async () => {
+  it("a vault with no tabs starts with a New tab in one panel", async () => {
     const user = userEvent.setup()
     render(<App client={fakeClient()} pickVault={picks()} />)
     await openVault(user)
 
     expect(panels()).toHaveLength(1)
-    expect(tabNames(panels()[0])).toEqual(["Welcome to Rocky"])
+    expect(tabNames(panels()[0])).toEqual(["New tab"])
   })
 
   it("opening a note from the tree opens a tab in the focused panel", async () => {
@@ -256,7 +256,7 @@ describe("tabs in the main zone", () => {
     await openInNewTab(user, screen.getByRole("button", { name: "Ideas" }))
 
     expect(panels()).toHaveLength(2)
-    expect(tabNames(panels()[0])).toEqual(["Welcome to Rocky"])
+    expect(tabNames(panels()[0])).toEqual(["New tab"])
     expect(tabNames(panels()[1])).toEqual(["Ideas"])
   })
 
@@ -321,16 +321,11 @@ describe("tabs in the main zone", () => {
     expect(tabNames(panels()[0])).toEqual(["Plan", "Ideas", "Work"])
   })
 
-  it("an empty main zone shows shortcuts instead of a panel", async () => {
+  it("a New tab offers what to open", async () => {
     const user = userEvent.setup()
     render(<App client={fakeClient()} pickVault={picks()} />)
     await openVault(user)
 
-    await user.click(
-      screen.getByRole("button", { name: "Close Welcome to Rocky" }),
-    )
-
-    expect(within(screen.getByRole("main")).queryByRole("tab")).toBeNull()
     const main = within(screen.getByRole("main"))
     expect(main.getByRole("button", { name: "New note" })).toBeTruthy()
     expect(main.getByRole("button", { name: "Switch vault" })).toBeTruthy()
@@ -348,10 +343,6 @@ describe("tabs in the main zone", () => {
     render(<App client={fakeClient()} pickVault={picks()} />)
     await openVault(user)
     await user.click(
-      screen.getByRole("button", { name: "Close Welcome to Rocky" }),
-    )
-
-    await user.click(
       within(screen.getByRole("main")).getByRole("button", {
         name: "New note",
       }),
@@ -366,10 +357,6 @@ describe("tabs in the main zone", () => {
     const user = userEvent.setup()
     render(<App client={fakeClient()} pickVault={picks()} />)
     await openVault(user)
-    await user.click(
-      screen.getByRole("button", { name: "Close Welcome to Rocky" }),
-    )
-
     await user.click(
       within(screen.getByRole("main")).getByRole("button", {
         name: "Switch vault",
@@ -714,7 +701,7 @@ describe("edge sidebars", () => {
     expect(dropLabel()).toBe("Open another Search here")
     copied.drop()
     expect(tabNames(top)).toEqual(["Search"])
-    expect(tabNames(panels()[0])).toEqual(["Welcome to Rocky", "Search"])
+    expect(tabNames(panels()[0])).toEqual(["Search"])
     expect(document.activeElement).toBe(tabIn(panels()[0], "Search"))
 
     const refused = pickUp(screen.getByRole("tab", { name: "Backlinks" }))
@@ -722,7 +709,7 @@ describe("edge sidebars", () => {
     expect(preview()).toBeUndefined()
     expect(dropLabel()).toBe("Backlinks stays in a sidebar")
     refused.drop()
-    expect(tabNames(panels()[0])).toEqual(["Welcome to Rocky", "Search"])
+    expect(tabNames(panels()[0])).toEqual(["Search"])
     expect(screen.getByRole("tab", { name: "Backlinks" })).toBeTruthy()
   })
 })

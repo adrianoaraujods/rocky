@@ -87,8 +87,9 @@ test("the app stays in place while a vault opens, out of use, and a toast says s
   await expect(page.locator("[data-ribbon]")).toBeVisible()
   await expect(page.locator('section[data-edge="left"]')).toBeVisible()
   await expect(page.getByRole("button", { name: openVaultButton })).toBeHidden()
-  const tab = page.getByRole("tab", { name: "Welcome to Rocky" })
-  await expect(tab).toBeHidden()
+  const main = page.getByRole("main")
+  await expect(main.getByRole("tab")).toHaveCount(0)
+  await expect(main.getByRole("button", { name: "New tab" })).toBeHidden()
   await page.keyboard.press("ControlOrMeta+p")
   await expect(page.getByRole("dialog")).toHaveCount(0)
 
@@ -110,7 +111,7 @@ test("the app stays in place while a vault opens, out of use, and a toast says s
   ).toBeVisible()
   await expect(toast).toHaveCount(0)
   expect(await places(page)).toEqual(before)
-  await expect(tab).toBeVisible()
+  await expect(main.getByRole("tab")).toHaveText(["New tab"])
 })
 
 test.describe("on a phone", () => {

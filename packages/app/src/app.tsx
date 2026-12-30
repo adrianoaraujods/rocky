@@ -138,10 +138,11 @@ import {
   togglesWidth,
 } from "./sidebar-toggle.tsx"
 import { SidebarView } from "./sidebar-view.tsx"
-import { TabStrip, useFocusAfterClose } from "./tab-strip.tsx"
+import { TabStrip, useFocusAfter } from "./tab-strip.tsx"
 import { TabDragOverlay } from "./tab-drag-overlay.tsx"
 import { droppedTab } from "./tab-drop.ts"
-import { cornerPanel, tilesAcross, topPanels, zoneTiling } from "./tiling.ts"
+import { tilesAcross, zoneTiling } from "./tiling.ts"
+import { topRow } from "./top-row.ts"
 import type { TerminalController } from "./terminal-controller.ts"
 import { WebPageTab } from "./web-page-tab.tsx"
 import { type VaultFileReader } from "./vault-files.ts"
@@ -805,11 +806,15 @@ export function App({
     })
     const restoredText = serializeLayout(restored)
     layoutBaseline.current = restoredText
-    // A layout equal to the one showing keeps it, so a vault without a layout
-    // file does not remount the tools (and the tree that opened the vault).
-    if (restoredText !== serializeLayout(layoutRef.current)) {
-      setLayoutState(restored)
-    }
+    // The sample note is for when no vault is open. A layout equal to the rest of
+    // the one showing keeps it, so a vault without a layout file does not remount
+    // the tools (and the tree that opened the vault).
+    const leaveSample = { type: "closeTab", tabId: SAMPLE_TAB_ID } as const
+    if (
+      restoredText === serializeLayout(layout(layoutRef.current, leaveSample))
+    )
+      dispatch(leaveSample)
+    else setLayoutState(restored)
   }
 
   const tabDrag = useTabDrag({
@@ -1350,7 +1355,7 @@ export function App({
   useEffect(() => {
     runCommandRef.current = runCommand
   })
-  const keepFocus = useFocusAfterClose(layoutState)
+  const focusAfter = useFocusAfter(layoutState)
   const frameShortcuts = useShortcuts({
     keybindings: registry.keybindings,
     windowBody,
@@ -1789,8 +1794,13 @@ export function App({
         return { disabled: trail.at >= trail.paths.length - 1 }
       case "split-panel":
         return {}
+      case "new-tab":
+        return {}
       case "close-tab":
-        return { disabled: !focusedTab || !isClosable(focusedTab) }
+        return {
+          disabled:
+            !focusedTab || !isClosable(focusedTab, layoutState.main.panels),
+        }
       case "open-as-source":
         return { disabled: !client || sourceTarget === undefined }
       case "new-terminal":
@@ -1826,6 +1836,14 @@ export function App({
       ]
     },
   )
+
+  /** Opens a New tab, in the focused panel unless told which. */
+  function openNewTab(panelId?: string) {
+    closeCover()
+    void layoutDispatch({ type: "openNewTab", panelId }, () =>
+      focusAfter("open"),
+    )
+  }
 
   /** Runs a built-in command, closing the palette before opening its destination. */
   function runCommand(runs: string, event?: KeyboardEvent) {
@@ -1962,11 +1980,13 @@ export function App({
           beside: runs === "new-terminal-beside",
         })
         break
+      case "new-tab":
+        openNewTab()
+        break
       case "close-tab":
         if (focusedTab)
-          void layoutDispatch(
-            { type: "closeTab", tabId: focusedTab.id },
-            keepFocus,
+          void layoutDispatch({ type: "closeTab", tabId: focusedTab.id }, () =>
+            focusAfter("close"),
           )
         break
       case "open-as-source":
@@ -2480,30 +2500,7 @@ export function App({
         const sidebar = layoutState.sidebars[edge]
         return client && sidebar ? [{ edge, collapsed: sidebar.collapsed }] : []
       })
-  const cornerEdge = (["top", "right"] as const).find(
-    (edge) => layoutState.sidebars[edge]?.collapsed === false,
-  )
-  const cornerPanelId = cornerPanel(
-    zoneTiling(
-      (cornerEdge && layoutState.sidebars[cornerEdge]) ?? layoutState.main,
-      cornerEdge ?? "main",
-    ),
-  )
-
-  // The panels whose tab strips are the window's top row.
-  const topZones = (
-    layoutState.sidebars.top?.collapsed === false
-      ? (["top"] as const)
-      : (["left", "main", "right"] as const)
-  ).filter(
-    (key) => key === "main" || layoutState.sidebars[key]?.collapsed === false,
-  )
-  const topPanelIds = new Set(
-    topZones.flatMap((key) => {
-      const zone = key === "main" ? layoutState.main : layoutState.sidebars[key]
-      return zone ? topPanels(zoneTiling(zone, key)) : []
-    }),
-  )
+  const { cornerPanelId, topPanelIds } = topRow(layoutState)
 
   const leftSidebar = client ? layoutState.sidebars.left : undefined
   const ribbon = (
@@ -2538,6 +2535,7 @@ export function App({
         <TabStrip
           key={panel.id}
           panel={panel}
+          mainPanels={layoutState.main.panels}
           edge="left"
           label={index === 0 ? "Tools" : `Tabs of ${panelLabel(index, "left")}`}
           tools={shownTools}
@@ -2569,6 +2567,7 @@ export function App({
         key={panel.id}
         panel={panel}
         index={index}
+        mainPanels={layoutState.main.panels}
         edge={edge}
         renderTool={renderTool}
         renderTerminal={renderTerminal}
@@ -2609,17 +2608,10 @@ export function App({
         onFollowLink={(target, chip, newTab, sourcePath) =>
           follow(panel.id, target, chip, newTab, sourcePath)
         }
-        onNewNote={() => runCommand("new-note")}
-        onSwitchVault={() => runCommand("switch-vault")}
-        onQuickOpen={showQuickOpen}
-        onCommandPalette={() => runCommand("command-palette")}
+        onNewTab={openNewTab}
+        onRun={runCommand}
         modeToggles={modeToggles}
-        keybinds={{
-          newNote: keybindOf("new-note"),
-          quickOpen: keybindOf("quick-open"),
-          commandPalette: keybindOf("command-palette"),
-          switchVault: keybindOf("switch-vault"),
-        }}
+        keybindOf={keybindOf}
         linkPicker={linkPicker}
         onPickLink={openPicker}
         linkDropHost={linkDropHost}

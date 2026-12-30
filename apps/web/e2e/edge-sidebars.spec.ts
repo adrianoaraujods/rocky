@@ -74,7 +74,9 @@ test("a note dragged to a window edge stays editable and closing it removes the 
 
   await edge.getByRole("button", { name: "Close Alpha", exact: true }).click()
   await expect(edge).toHaveCount(0)
-  await expect(panel(page, 1).getByText("No note is open.")).toBeVisible()
+  await expect(
+    panel(page, 1).getByRole("tab", { name: "New tab" }),
+  ).toBeVisible()
 })
 
 test("a sidebar on a phone opens as a drawer from its edge", async ({

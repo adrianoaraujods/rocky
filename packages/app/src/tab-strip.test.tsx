@@ -39,6 +39,7 @@ function Harness({ tabs, edge }: { tabs: Tab[]; edge?: SidebarEdge }) {
     <section data-focused="true" tabIndex={-1} aria-label="Panel">
       <TabStrip
         panel={shown}
+        mainPanels={state.main.panels}
         edge={edge}
         label="Tabs"
         tools={tools}
@@ -150,9 +151,11 @@ describe("a tab strip from the keyboard", () => {
     expect(names()).toEqual(["Plan", "Work"])
     expect(document.activeElement?.textContent).toBe(selected())
     await user.keyboard("{Delete}{Delete}")
-    expect(document.activeElement).toBe(
-      screen.getByRole("region", { name: "Panel" }),
-    )
+    expect(names()).toEqual(["New tab"])
+    expect(document.activeElement).toBe(tab("New tab"))
+    // It is all that is left, so it stays.
+    await user.keyboard("{Delete}")
+    expect(document.activeElement).toBe(tab("New tab"))
   })
 })
 

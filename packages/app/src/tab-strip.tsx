@@ -2,7 +2,7 @@ import { Button } from "@rocky/ui/components/button"
 import { ContextMenu, ContextMenuItem } from "@rocky/ui/components/context-menu"
 import { Tooltip, TooltipProvider } from "@rocky/ui/components/tooltip"
 import { cn } from "@rocky/ui/lib/utils"
-import { XIcon } from "lucide-react"
+import { PlusIcon, XIcon } from "lucide-react"
 import {
   type CSSProperties,
   type KeyboardEvent,
@@ -22,6 +22,7 @@ import {
   type Panel,
   type SidebarEdge,
   isClosable,
+  NEW_TAB_TITLE,
   type Tab,
   tabTitle,
   type ToolDefault,
@@ -33,6 +34,8 @@ import { windowDrag } from "./window-frame.tsx"
 
 export type TabStripProps = {
   panel: Panel
+  /** The main zone's panels, whose last New tab cannot be closed. */
+  mainPanels: readonly Panel[]
   /** The sidebar edge the panel is on; omitted for the main zone. */
   edge?: SidebarEdge
   /** The tab list's accessible name. */
@@ -54,6 +57,10 @@ export type TabStripProps = {
   /** A press on a tab, which becomes a drag once the pointer moves. */
   onPressTab: (event: PointerEvent<HTMLElement>, tabId: string) => void
   onActivate: (panelId: string, tabId: string) => void
+  /** Opens a New tab, from a button after the tabs; without it there is none. */
+  onNewTab?: () => void
+  /** The keybind that does the same, as shown: `Ctrl+T`. */
+  newTabKeybind?: string
 }
 
 /** A little more than the space before the first tab and after the last. */
@@ -83,20 +90,24 @@ function focusCurrentPanel() {
 }
 
 /**
- * Gives a function to call as a tab closes: once the layout is without it, the
- * panel in use has the keyboard, if the tab had it.
+ * Gives a function to call as a tab opens or closes: once the layout shows it,
+ * the panel in use has the keyboard. After a close, only if the tab had it.
  */
-export function useFocusAfterClose(layout: LayoutState): () => void {
-  const isClosing = useRef(false)
+export function useFocusAfter(
+  layout: LayoutState,
+): (change: "open" | "close") => void {
+  const changing = useRef<"open" | "close">(undefined)
   useEffect(() => {
-    if (!isClosing.current) return
-    isClosing.current = false
-    if (document.activeElement === document.body) focusCurrentPanel()
+    const change = changing.current
+    if (!change) return
+    changing.current = undefined
+    if (change === "open" || document.activeElement === document.body)
+      focusCurrentPanel()
     // Looked at again whenever another layout shows.
     // oxlint-disable-next-line react/exhaustive-effect-dependencies
   }, [layout])
-  return useCallback(() => {
-    isClosing.current = true
+  return useCallback((change) => {
+    changing.current = change
   }, [])
 }
 
@@ -118,6 +129,7 @@ export const activeTabElementId = (panelId: string) => `panel-tab-${panelId}`
  */
 export function TabStrip({
   panel,
+  mainPanels,
   edge,
   label,
   tools,
@@ -130,6 +142,8 @@ export function TabStrip({
   dispatch,
   onPressTab,
   onActivate,
+  onNewTab,
+  newTabKeybind,
 }: TabStripProps) {
   const vertical = edge === "left"
   const { tabs, activeTabId: shownTabId } = panel
@@ -260,7 +274,7 @@ export function TabStrip({
   }
 
   function close(tab: Tab) {
-    if (!isClosable(tab)) return
+    if (!isClosable(tab, mainPanels)) return
     if (
       menu?.tabId === tab.id ||
       itemOf(tab.id)?.contains(document.activeElement)
@@ -353,7 +367,9 @@ export function TabStrip({
         <div
           ref={room}
           className={cn(
-            "relative flex min-h-0 min-w-0 flex-1",
+            "relative flex min-h-0 min-w-0",
+            // What follows the tabs stays next to the last one.
+            onNewTab ? "flex-initial" : "flex-1",
             vertical && "flex-col",
           )}
         >
@@ -397,7 +413,7 @@ export function TabStrip({
               const selected = tab.id === shownTabId
               // A collapsed sidebar shows none of its tabs.
               const lit = selected && !collapsed
-              const closable = isClosable(tab)
+              const closable = isClosable(tab, mainPanels)
               // A tool's icon is enough in the ribbon, and in the narrow right
               // sidebar until it shows; what the user opened needs its name,
               // as every note has the same icon.
@@ -590,6 +606,24 @@ export function TabStrip({
           )}
         </div>
       </TooltipProvider>
+      {onNewTab && (
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          aria-label={NEW_TAB_TITLE}
+          aria-keyshortcuts={newTabKeybind?.replace("Ctrl", "Control")}
+          title={
+            newTabKeybind
+              ? `${NEW_TAB_TITLE} (${newTabKeybind})`
+              : NEW_TAB_TITLE
+          }
+          onClick={onNewTab}
+          // The tabs before it hide too while a vault opens.
+          className="text-muted-foreground relative mt-1.5 mr-1.5 shrink-0 self-center in-data-vault-opening:invisible"
+        >
+          <PlusIcon aria-hidden />
+        </Button>
+      )}
       <ContextMenu
         open={menuTab !== undefined}
         onOpenChange={(open) => !open && setMenu(undefined)}
@@ -621,7 +655,7 @@ export function TabStrip({
             >
               {vertical ? "Move down" : "Move right"}
             </ContextMenuItem>
-            {isClosable(menuTab) && (
+            {isClosable(menuTab, mainPanels) && (
               <ContextMenuItem shortcut="Delete" onClick={() => close(menuTab)}>
                 Close
               </ContextMenuItem>

@@ -11,7 +11,6 @@ import {
 } from "react"
 
 import { CodeTab } from "./code-tab.tsx"
-import { EmptyPanel, type EmptyPanelKeybinds } from "./empty-panel.tsx"
 import { ImageTab } from "./image-tab.tsx"
 import type { PdfLoader } from "./pdf-document.ts"
 import { PdfTab } from "./pdf-tab.tsx"
@@ -30,6 +29,7 @@ import {
   SAMPLE_TAB_TITLE,
   tabTitle,
 } from "./layout.ts"
+import { NewTabPage } from "./new-tab-page.tsx"
 import { NoteEditor } from "./note-editor.tsx"
 import sampleNote from "./sample-note.typ?raw"
 import { tabHint } from "./tab-label.ts"
@@ -59,6 +59,8 @@ export type PanelViewProps = {
   panel: Panel
   /** The panel's place among its zone's panels, from the left. */
   index: number
+  /** The main zone's panels, whose last New tab cannot be closed. */
+  mainPanels: readonly Panel[]
   /** The sidebar edge this panel belongs to; omitted for the main zone. */
   edge?: SidebarEdge
   /** Renders one tool tab's content, kept mounted while another tab shows. */
@@ -122,18 +124,14 @@ export type PanelViewProps = {
   onOpenWebLink?: (url: string, system: boolean) => boolean
   /** Converts the Obsidian drawing at `path` to an `.excalidraw` file. */
   onConvertDrawing?: (path: string) => void
-  /** The empty panel's "New note" shortcut. */
-  onNewNote: () => void
-  /** The empty panel's "Switch vault" shortcut. */
-  onSwitchVault: () => void
-  /** The empty panel's "Quick open" shortcut (issue #70). */
-  onQuickOpen: () => void
-  /** The empty panel's "Command palette" shortcut. */
-  onCommandPalette: () => void
+  /** Opens a New tab in the panel; only for those of the main zone. */
+  onNewTab: (panelId: string) => void
+  /** Runs one of the commands a New tab offers. */
+  onRun: (commandId: string) => void
   /** Where the note shown registers what switches its mode. */
   modeToggles: ModeToggles
-  /** The keybinds of the empty panel's shortcuts, as they are set now. */
-  keybinds?: EmptyPanelKeybinds
+  /** The keybind a command has now, as shown: `Ctrl+O`. */
+  keybindOf: (commandId: string) => string | undefined
   /** Opens the link picker on Ctrl+K and `[[` (issue #62). */
   linkPicker?: LinkPickerController
   /** Opens the link picker for a link in a note's properties. */
@@ -180,6 +178,7 @@ export function panelLabel(index: number, edge?: SidebarEdge): string {
 export function PanelView({
   panel,
   index,
+  mainPanels,
   edge,
   renderTool,
   renderTerminal,
@@ -203,12 +202,10 @@ export function PanelView({
   onFollowLink,
   onOpenWebLink,
   onConvertDrawing,
-  onNewNote,
-  onSwitchVault,
-  onQuickOpen,
-  onCommandPalette,
+  onNewTab,
+  onRun,
   modeToggles,
-  keybinds,
+  keybindOf,
   linkPicker,
   onPickLink,
   linkDropHost,
@@ -258,6 +255,7 @@ export function PanelView({
       {!inRibbon && (
         <TabStrip
           panel={panel}
+          mainPanels={mainPanels}
           edge={edge}
           label={`Tabs of ${label}`}
           tools={tools}
@@ -269,6 +267,8 @@ export function PanelView({
           dispatch={dispatch}
           onPressTab={onPressTab}
           onActivate={onActivate}
+          onNewTab={edge ? undefined : () => onNewTab(panelId)}
+          newTabKeybind={keybindOf("new-tab")}
         />
       )}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -397,20 +397,17 @@ export function PanelView({
               ) : (
                 renderPluginFile?.(active)
               )
-            ) : active ? null : (
+            ) : active?.content.type === "new-tab" ? (
               <div className="flex h-full flex-col">
                 {/* Back still leads to the notes closed here. */}
                 <TabToolbar />
-                <EmptyPanel
+                <NewTabPage
                   hasVault={client !== undefined}
-                  keybinds={keybinds}
-                  onNewNote={onNewNote}
-                  onQuickOpen={onQuickOpen}
-                  onCommandPalette={onCommandPalette}
-                  onSwitchVault={onSwitchVault}
+                  keybindOf={keybindOf}
+                  onRun={onRun}
                 />
               </div>
-            )}
+            ) : null}
           </ModeToggleContext>
           {panel.tabs.map((tab) => {
             if (

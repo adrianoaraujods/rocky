@@ -59,8 +59,8 @@ export const changeableShortcuts: ReadonlyMap<string, string> = new Map([
 ])
 
 /**
- * Commands that put the focus in a field, such as a name in the file tree, or in
- * the note's text: the palette leaves it there as it closes.
+ * Commands that put the focus in a field, such as a name in the file tree, in
+ * the note's text or in a New tab: the palette leaves it there as it closes.
  */
 export const FIELD_COMMANDS = new Set([
   "new-note",
@@ -71,6 +71,7 @@ export const FIELD_COMMANDS = new Set([
   "new-spreadsheet",
   "insert-formula",
   "toggle-source",
+  "new-tab",
 ])
 
 /** `Mod+Shift+g` as shown to the user: `Ctrl+Shift+G`. */

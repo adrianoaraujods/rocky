@@ -3,7 +3,14 @@ import { cn } from "@rocky/ui/lib/utils"
 import { CheckIcon, ChevronDownIcon, XIcon } from "lucide-react"
 import { type ReactNode, useEffect, useRef } from "react"
 
-import { type Panel, type SidebarEdge, type Tab, tabTitle } from "./layout.ts"
+import {
+  isClosable,
+  onlyNewTab,
+  type Panel,
+  type SidebarEdge,
+  type Tab,
+  tabTitle,
+} from "./layout.ts"
 import { EDGE_ICONS } from "./sidebar-toggle.tsx"
 import { TabIcon } from "./tab-icon.tsx"
 import { useDrawer } from "./use-drawer.ts"
@@ -79,7 +86,6 @@ export function PhoneBar({
         aria-label={`Switch tab: ${title}, ${count} open`}
         aria-haspopup="dialog"
         aria-expanded={switcherOpen}
-        disabled={count === 0}
         onClick={onOpenSwitcher}
       >
         <span className={cn("truncate", tab?.temporary && "italic")}>
@@ -134,11 +140,13 @@ export function TabSheet({
     panel: sheet,
     scrim,
   })
-  const { count } = current(panels, shownPanelId)
   // Nothing is left to switch to once the last tab is closed.
+  const nothing = onlyNewTab(panels)
+  const hadTabs = useRef(!nothing)
   useEffect(() => {
-    if (open && count === 0) onClose()
-  }, [open, count, onClose])
+    if (open && nothing && hadTabs.current) onClose()
+    hadTabs.current = !nothing
+  }, [open, nothing, onClose])
   useEffect(() => {
     if (!open) return
     sheet.current
@@ -149,7 +157,6 @@ export function TabSheet({
   const row = (panel: Panel, tab: Tab) => {
     const title = tabTitle(tab, tools)
     const isCurrent = panel.id === shownPanelId && tab.id === panel.activeTabId
-    const { content } = tab
     return (
       <li key={tab.id} className="flex items-center gap-1">
         <Button
@@ -170,7 +177,7 @@ export function TabSheet({
             <CheckIcon className="ml-auto size-4 shrink-0" aria-hidden />
           )}
         </Button>
-        {!(content.type === "tool" && content.permanent) && (
+        {isClosable(tab, panels) && (
           <Button
             variant="ghost"
             className="text-muted-foreground size-11"

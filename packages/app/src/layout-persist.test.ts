@@ -60,6 +60,7 @@ function label(tab: Tab): string {
   if (content.type === "plugin-file") {
     return `file:${content.file.path}${content.source ? " (source)" : ""}`
   }
+  if (content.type === "new-tab") return "(new tab)"
   if (content.type === "terminal") return `terminal:${content.cwd}`
   if (content.type === "web-page") return `web:${content.url}`
   const extra = content.permanent ? "" : "+"
@@ -275,7 +276,7 @@ describe("saving and restoring the layout", () => {
     ).toEqual(["file:pic.png"])
     expect(
       outline(restoreLayout(saved, context([], ["pic.png"], []))).main[0].tabs,
-    ).toEqual([])
+    ).toEqual(["(new tab)"])
   })
 
   it("restores a note shown as source beside the note's own tab", () => {
@@ -354,16 +355,43 @@ describe("saving and restoring the layout", () => {
 
     const restored = restoreLayout(serializeLayout(state), context([]))
 
-    expect(outline(restored).main).toEqual([{ tabs: [], active: undefined }])
+    expect(outline(restored).main).toEqual([
+      { tabs: ["(new tab)"], active: "(new tab)" },
+    ])
     expect(restored.focusedPanelId).toBe(restored.main.panels[0].id)
   })
 
-  it("does not save the sample tab, and reopening a vault with only it shows an empty panel", () => {
-    const saved = serializeLayout(initialLayout())
+  it.each([
+    ["no layout file", null],
+    [
+      "a layout saved with the welcome tab",
+      '{"version":1,"main":{"panels":[{"tabs":[]}]},"sidebars":{}}',
+    ],
+    [
+      "a layout that names the welcome tab",
+      '{"version":1,"main":{"panels":[{"tabs":[{"type":"note","path":""}],"active":0}]},"sidebars":{}}',
+    ],
+    [
+      "the layout of a vault nothing was opened in",
+      serializeLayout(initialLayout()),
+    ],
+  ])("shows one New tab for %s", (_what, saved) => {
+    const restored = restoreLayout(saved, context([]))
+    expect(outline(restored).main).toEqual([
+      { tabs: ["(new tab)"], active: "(new tab)" },
+    ])
+    // As it was before anything was opened: nothing to write.
+    expect(serializeLayout(restored)).toBe(serializeLayout(initialLayout()))
+  })
 
-    expect(saved).not.toContain("sample")
-    expect(outline(restoreLayout(saved, context([]))).main).toEqual([
-      { tabs: [], active: undefined },
+  it("restores New tabs beside other tabs and in their own panel", () => {
+    let state = layout(open(initialLayout(), "A.typ"), { type: "openNewTab" })
+    state = layout(state, { type: "splitPanel" })
+    const restored = restoreLayout(serializeLayout(state), context(["A.typ"]))
+    expect(outline(restored)).toEqual(outline(state))
+    expect(outline(restored).main).toEqual([
+      { tabs: ["A.typ", "(new tab)"], active: "(new tab)" },
+      { tabs: ["(new tab)"], active: "(new tab)" },
     ])
   })
 
@@ -471,7 +499,7 @@ describe("tools whose plugin is off", () => {
 
     expect(
       restored.main.panels.flatMap((panel) => panel.tabs).map(label),
-    ).toEqual([])
+    ).toEqual(["(new tab)"])
   })
 
   it("restores a tool from another plugin when the registry has it", () => {
@@ -547,7 +575,10 @@ describe("sizes in the saved layout", () => {
 })
 
 describe("a vault without a usable layout", () => {
-  const defaults = outline(initialLayout())
+  const defaults = {
+    ...outline(initialLayout()),
+    main: [{ tabs: ["(new tab)"], active: "(new tab)" }],
+  }
 
   it("starts with every tool's permanent instance on its default edge", () => {
     const restored = restoreLayout(null, context([]))

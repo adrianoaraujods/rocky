@@ -7,6 +7,7 @@ import {
   ListTreeIcon,
   SearchIcon,
   ShapesIcon,
+  SquareDashedIcon,
   SquareTerminalIcon,
   WrenchIcon,
 } from "lucide-react"
@@ -31,6 +32,8 @@ function iconOf(tab: Tab) {
       return SquareTerminalIcon
     case "web-page":
       return GlobeIcon
+    case "new-tab":
+      return SquareDashedIcon
     case "tool":
       switch (tab.content.toolId) {
         case "files":

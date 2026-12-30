@@ -2,12 +2,14 @@ import type { OpenedNote } from "./vault-sidebar.tsx"
 import { describe, expect, it } from "vitest"
 
 import {
+  isClosable,
   initialLayout as initialLayoutFor,
   layout,
   layoutPanels,
   SAMPLE_TAB_ID,
   tabTitle,
   tabView,
+  type LayoutAction,
   type LayoutState,
   type Tab,
   type ToolDefault,
@@ -124,8 +126,7 @@ describe("layout state", () => {
 
     state = layout(state, { type: "closePluginTabs", pluginId: "image" })
 
-    expect(tabs(state)).toEqual([])
-    expect(activeTab(state)).toBeUndefined()
+    expect(titles(state)).toEqual([["New tab"]])
   })
 
   it("opens a note's raw source beside its note tab, as its own tab", () => {
@@ -181,11 +182,11 @@ describe("layout state", () => {
     )
 
     expect(
-      tabs(layout(state, { type: "closePath", path: "Archive/Ideas.typ" })),
-    ).toEqual([])
+      titles(layout(state, { type: "closePath", path: "Archive/Ideas.typ" })),
+    ).toEqual([["New tab"]])
     expect(
-      tabs(layout(state, { type: "closePluginTabs", pluginId: "code" })),
-    ).toEqual([])
+      titles(layout(state, { type: "closePluginTabs", pluginId: "code" })),
+    ).toEqual([["New tab"]])
   })
 
   it("reloads the plugin files at a path without moving focus", () => {
@@ -296,23 +297,29 @@ describe("layout state", () => {
     expect(state.focusedPanelId).toBe(state.main.panels[0].id)
   })
 
-  it("the main zone keeps one panel when its last tab closes, empty", () => {
+  it("the main zone's last tab gives way to a New tab, which cannot close", () => {
     const state = layout(initialLayout(), {
       type: "closeTab",
       tabId: SAMPLE_TAB_ID,
     })
 
-    expect(state.main.panels).toHaveLength(1)
-    expect(state.main.panels[0].tabs).toEqual([])
-    expect(state.main.panels[0].activeTabId).toBeUndefined()
+    expect(titles(state)).toEqual([["New tab"]])
+    const [tab] = state.main.panels[0].tabs
+    expect(activeTab(state)).toBe(tab.id)
+    expect(isClosable(tab, state.main.panels)).toBe(false)
+    expect(layout(state, { type: "closeTab", tabId: tab.id })).toBe(state)
   })
 
-  it("splitting opens an empty panel beside the focused one and focuses it", () => {
+  it("splitting opens a New tab beside the focused panel and focuses it", () => {
     const state = layout(initialLayout(), { type: "splitPanel" })
 
-    expect(state.main.panels).toHaveLength(2)
-    expect(state.main.panels[1].tabs).toEqual([])
+    expect(titles(state)).toEqual([["Welcome to Rocky"], ["New tab"]])
     expect(state.focusedPanelId).toBe(state.main.panels[1].id)
+    const [tab] = state.main.panels[1].tabs
+    expect(isClosable(tab, state.main.panels)).toBe(true)
+    expect(titles(layout(state, { type: "closeTab", tabId: tab.id }))).toEqual([
+      ["Welcome to Rocky"],
+    ])
   })
 
   it("tabs reorder within a panel, clamped to its bounds", () => {
@@ -478,15 +485,14 @@ describe("layout state", () => {
     expect(noteAt(state, 0).text).toBe("again")
   })
 
-  it("closeAllTabs empties the main zone to one panel", () => {
+  it("closeAllTabs leaves the main zone one New tab", () => {
     let state = open(initialLayout(), note("Ideas.typ"))
     state = layout(state, { type: "splitPanel" })
     state = open(state, note("Plan.typ"))
 
     state = layout(state, { type: "closeAllTabs" })
 
-    expect(state.main.panels).toHaveLength(1)
-    expect(state.main.panels[0].tabs).toEqual([])
+    expect(titles(state)).toEqual([["New tab"]])
     expect(state.focusedPanelId).toBe(state.main.panels[0].id)
   })
 
@@ -960,7 +966,7 @@ describe("layout state", () => {
         expect(state.sidebars[edge]?.panels[0].activeTabId).toBe("Ideas.typ")
         expect(state.focusedPanelId).toBe(state.sidebars[edge]?.panels[0].id)
         expect(state.main.panels).toHaveLength(1)
-        expect(state.main.panels[0].tabs).toEqual([])
+        expect(titles(state)).toEqual([["New tab"]])
       },
     )
 
@@ -1114,10 +1120,101 @@ describe("layout state", () => {
   })
 })
 
+/** The titles of the main zone's tabs, panel by panel. */
+const titles = (state: LayoutState) =>
+  state.main.panels.map((panel) => panel.tabs.map((tab) => tabTitle(tab)))
+
 const terminalTabs = (state: LayoutState) =>
   layoutPanels(state).flatMap((panel) =>
     panel.tabs.filter((tab) => tab.content.type === "terminal"),
   )
+
+const openNew = (state: LayoutState, panelId?: string) =>
+  layout(state, { type: "openNewTab", panelId })
+
+describe("a New tab", () => {
+  it("opens after the others, each time another one", () => {
+    let state = openNew(open(initialLayout(), note("A.typ")))
+    expect(titles(state)).toEqual([["A", "New tab"]])
+    state = openNew(state)
+    expect(titles(state)).toEqual([["A", "New tab", "New tab"]])
+    expect(new Set(tabs(state)).size).toBe(3)
+    expect(activeTab(state)).toBe(tabs(state)[2])
+  })
+
+  it("opens in the panel asked for, and else in the focused one", () => {
+    const split = layout(open(initialLayout(), note("A.typ")), {
+      type: "splitPanel",
+    })
+    expect(titles(openNew(split))).toEqual([["A"], ["New tab", "New tab"]])
+    const first = split.main.panels[0].id
+    const state = openNew(split, first)
+    expect(titles(state)).toEqual([["A", "New tab"], ["New tab"]])
+    expect(state.focusedPanelId).toBe(first)
+  })
+
+  it.each<[string, LayoutAction]>([
+    ["B", { type: "openNote", note: note("B.typ"), keep: true }],
+    ["B", { type: "openNote", note: note("B.typ") }],
+    ["Terminal", { type: "openTerminal" }],
+    ["New web page", { type: "openWebPage" }],
+    ["search", { type: "openExtraTool", toolId: "search" }],
+  ])("gives its place to %s while it shows", (title, action) => {
+    let state = openNew(open(initialLayout(), note("A.typ")))
+    state = open(state, note("C.typ"))
+    state = openNew(state)
+    // In the middle, so that its place can be told from the end.
+    state = layout(state, {
+      type: "reorderTab",
+      panelId: state.focusedPanelId,
+      tabId: activeTab(state)!,
+      toIndex: 1,
+    })
+    expect(titles(state)).toEqual([["A", "New tab", "C"]])
+    expect(titles(layout(state, action))).toEqual([["A", title, "C"]])
+  })
+
+  it("stays while another tab shows", () => {
+    let state = openNew(open(initialLayout(), note("A.typ")))
+    state = layout(state, {
+      type: "activateTab",
+      panelId: state.focusedPanelId,
+      tabId: "A.typ",
+    })
+    state = open(state, note("B.typ"))
+    expect(titles(state)).toEqual([["A", "New tab", "B"]])
+  })
+
+  it("gives its place to a tab moved to its panel", () => {
+    const split = layout(
+      open(open(initialLayout(), note("A.typ")), note("B.typ")),
+      { type: "splitPanel" },
+    )
+    const toPanelId = split.focusedPanelId
+    expect(
+      titles(layout(split, { type: "moveTab", tabId: "B.typ", toPanelId })),
+    ).toEqual([["A"], ["B"]])
+    expect(
+      titles(
+        layout(split, {
+          type: "moveTab",
+          tabId: "tool:search",
+          toPanelId,
+          extraTools: ["search"],
+        }),
+      ),
+    ).toEqual([["A", "B"], ["search"]])
+  })
+
+  it("is left in the main zone when its last tab moves to a sidebar", () => {
+    const state = layout(open(initialLayout(), note("A.typ")), {
+      type: "moveTabToEdge",
+      tabId: "A.typ",
+      edge: "right",
+    })
+    expect(titles(state)).toEqual([["New tab"]])
+  })
+})
 
 describe("terminal tabs (issue #99)", () => {
   it("opens a terminal tab in the focused panel, replacing the sample", () => {

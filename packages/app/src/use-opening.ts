@@ -329,19 +329,15 @@ export function useOpening({
     const move = moving.current
     if (move) await move.done
     const tabId = move ? tabIdAfter(move, clicked) : clicked
-    if (tabId === SAMPLE_TAB_ID) {
+    const tab = layoutPanels(layoutRef.current)
+      .find((panel) => panel.id === panelId)
+      ?.tabs.find((candidate) => candidate.id === tabId)
+    // Only a note of the vault is read again; the rest hold no vault text.
+    if (tabId === SAMPLE_TAB_ID || (tab && tab.content.type !== "note")) {
       layoutDispatch({ type: "activateTab", panelId, tabId }, own?.shown)
       return
     }
     if (!client) return
-    const tab = layoutPanels(layoutRef.current)
-      .find((panel) => panel.id === panelId)
-      ?.tabs.find((candidate) => candidate.id === tabId)
-    // Only a note tab is read again; the rest hold no vault text.
-    if (tab && tab.content.type !== "note") {
-      layoutDispatch({ type: "activateTab", panelId, tabId }, own?.shown)
-      return
-    }
     if (!(await settleSaves())) return
     await showNote(
       { path: tabId, name: noteNameOf(tabId) },

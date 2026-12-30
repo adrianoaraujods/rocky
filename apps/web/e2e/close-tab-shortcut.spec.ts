@@ -69,10 +69,12 @@ test("the shortcut closes the tab from the editor, saved", async ({ page }) => {
   await page.keyboard.press("ControlOrMeta+Home")
   await page.keyboard.type("typed ")
   await page.keyboard.press(KEY)
-  await expect(mainTabs(page)).toHaveCount(0)
+  await expect(mainTabs(page)).toHaveText(["New tab"])
   expect(await readBrowserVault(page, "Plan.md")).toBe("typed text\n")
+  await expect(mainTabs(page)).toBeFocused()
   await page.keyboard.press(KEY)
   await expect(sidebar(page)).toBeVisible()
+  await expect(mainTabs(page)).toHaveText(["New tab"])
 })
 
 test("the shortcut closes a drawing that has the focus, saved", async ({
@@ -123,6 +125,6 @@ test("the shortcut closes a spreadsheet while a cell is typed in, saved", async 
   ).toBeVisible()
   await page.keyboard.type("4275")
   await page.keyboard.press(KEY)
-  await expect(mainTabs(page)).toHaveCount(0)
+  await expect(mainTabs(page)).toHaveText(["New tab"])
   expect(await sheetXml(page, "Sums.xlsx")).toContain("<v>4275</v>")
 })
