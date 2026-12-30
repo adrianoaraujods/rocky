@@ -1714,6 +1714,7 @@ export function App({
           ? { disabled: !openVaultRef || !currentWebUrl }
           : undefined
       case "copy-file":
+      case "move-file":
         return { disabled: !client || openFilePath === undefined }
       case "insert-table":
         return { disabled: !client || !focusedMarkdown }
@@ -1879,6 +1880,12 @@ export function App({
         if (openFilePath)
           showTool("files", () =>
             sidebarActions.current?.makeCopy(openFilePath),
+          )
+        break
+      case "move-file":
+        if (openFilePath)
+          showTool("files", () =>
+            sidebarActions.current?.moveEntry(openFilePath),
           )
         break
       case "new-drawing":

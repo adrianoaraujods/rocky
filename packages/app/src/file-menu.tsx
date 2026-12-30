@@ -1,5 +1,10 @@
 import { ContextMenuItem } from "@rocky/ui/components/context-menu"
-import { Columns2Icon, CopyPlusIcon, SquarePlusIcon } from "lucide-react"
+import {
+  Columns2Icon,
+  CopyPlusIcon,
+  FolderInputIcon,
+  SquarePlusIcon,
+} from "lucide-react"
 import { createContext, type ReactNode, useContext } from "react"
 
 import { canAddPanel, type LayoutState } from "./layout.ts"
@@ -92,6 +97,31 @@ export function MakeCopyItem({ onClick }: { onClick: () => void }) {
   return (
     <ContextMenuItem icon={<CopyPlusIcon aria-hidden />} onClick={onClick}>
       Make a copy
+    </ContextMenuItem>
+  )
+}
+
+/** Moves a file or folder to one the user picks. */
+export function MoveToItem({
+  folder,
+  clone,
+  onClick,
+}: {
+  /** What it moves is a folder. */
+  folder: boolean
+  /** The item is a clone's, which stays where its settings put it. */
+  clone?: boolean
+  onClick: () => void
+}) {
+  return (
+    <ContextMenuItem
+      icon={<FolderInputIcon aria-hidden />}
+      unavailable={
+        clone ? "Only the file itself can be moved, not its clone" : undefined
+      }
+      onClick={onClick}
+    >
+      {folder ? "Move folder to…" : "Move file to…"}
     </ContextMenuItem>
   )
 }

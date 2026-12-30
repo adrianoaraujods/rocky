@@ -54,6 +54,11 @@
         "title": "Make a copy of the open file",
         "keywords": ["duplicate"]
       },
+      {
+        "id": "move-file",
+        "title": "Move the open file to…",
+        "keywords": ["folder"]
+      },
       { "id": "delete-file", "title": "Delete in the file tree" },
       {
         "id": "toggle-source",

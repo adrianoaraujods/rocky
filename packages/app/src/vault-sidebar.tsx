@@ -16,8 +16,9 @@ import {
   FolderPlusIcon,
   TriangleAlertIcon,
 } from "lucide-react"
-import { type ReactNode, type RefObject, useState } from "react"
+import { type ReactNode, type RefObject, useCallback, useState } from "react"
 
+import { FolderDialog } from "./folder-dialog.tsx"
 import { isHidden } from "./hidden-files.ts"
 import { isInternetShortcut } from "./internet-shortcut.ts"
 import type { OpenedPluginFile } from "./layout.ts"
@@ -34,11 +35,18 @@ import { noteName } from "./paths.ts"
 import { ProfilePicker } from "./profile-picker.tsx"
 import type { InstalledPlugin } from "./third-party-plugins.ts"
 import type { ChangeOf } from "./text-merge.ts"
-import { dropFolder, rowsWithin, type TreeRow, treeRows } from "./tree-rows.ts"
+import {
+  dropFolder,
+  dropVerdict,
+  rowsWithin,
+  type TreeRow,
+  treeRows,
+} from "./tree-rows.ts"
 import { TreeView } from "./tree-view.tsx"
 import { TrashView } from "./trash-view.tsx"
 import { useHeldWhilePressed } from "./use-pressed.ts"
 import {
+  displayName,
   displayNameOf,
   entryAt,
   folderAt,
@@ -70,6 +78,9 @@ export type SidebarActions = {
   showEntry: (path: string) => void
   /** Copies the file at `path` next to it, and opens the copy's name field. */
   makeCopy: (path: string) => void
+  /** Asks for the folder to move the file at `path` to; for a folder note, its
+   * folder moves. */
+  moveEntry: (path: string) => void
   /** Reads the tree again, after a file was made outside it. */
   refreshTree: () => Promise<void>
   /** Reads the tree again after a file became another with the links to it, and
@@ -256,6 +267,8 @@ export function VaultSidebar(props: VaultSidebarProps) {
     trash,
     makeCopy,
     moveNode,
+    moving,
+    setMoving,
     openVault,
     settingsSaved,
     openNote,
@@ -312,6 +325,11 @@ export function VaultSidebar(props: VaultSidebarProps) {
     )
   } else if (unlisted !== undefined && isListed(unlisted))
     setUnlisted(undefined)
+  const movingPath = moving?.node.path ?? ""
+  const canMoveTo = useCallback(
+    (folder: string) => dropVerdict(movingPath, folder) === "move",
+    [movingPath],
+  )
   const anyOpen = rows.some((row) => row.expanded)
 
   /** The tree's rows as they are with every one open. */
@@ -417,6 +435,25 @@ export function VaultSidebar(props: VaultSidebarProps) {
               }}
             />
           </AppDialog>
+          {moving && (
+            <FolderDialog
+              title={`Move ${displayName(moving.node)} to…`}
+              inputLabel={`Folder for ${displayName(moving.node)}`}
+              tree={vault.tree}
+              vaultName={vaultName(vault.ref)}
+              showHidden={showHidden}
+              offers={canMoveTo}
+              noneMessage="There is no other folder to move it to"
+              finalFocus={() =>
+                moving.opener?.isConnected ? moving.opener : true
+              }
+              onClose={() => setMoving(undefined)}
+              onPick={(folder) => {
+                setMoving(undefined)
+                void moveNode(moving.node.path, folder)
+              }}
+            />
+          )}
           <AppDialog
             open={pending !== undefined}
             onOpenChange={(open) => {
@@ -498,6 +535,7 @@ export function VaultSidebar(props: VaultSidebarProps) {
               onOpenFile={(node, newTab) => void openFile(node, newTab)}
               onTrash={(node) => void trash(node)}
               onCopy={(path) => void makeCopy(path)}
+              onMoveTo={(node, opener) => setMoving({ node, opener })}
               onMove={(path, folder) => void moveNode(path, folder)}
               empty={
                 root && !rootFolder ? (

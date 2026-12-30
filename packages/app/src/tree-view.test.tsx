@@ -1184,6 +1184,7 @@ describe("A row's menu", () => {
       "Typst note",
       "Folder",
       "RenameF2",
+      "Move folder to…",
       "Collapse all",
       "Root file tree here",
       "DeleteDelete",
@@ -1271,6 +1272,119 @@ describe("A row's menu", () => {
     const { user } = await show(setup)
     await chooseFrom(user, "Ideas", /Delete/)
     await waitFor(() => expect(setup.calls).toEqual(["trash Work/Ideas.typ"]))
+  })
+})
+
+/** The folders the dialog lists, each with its path. */
+const offered = () =>
+  screen.queryAllByRole("listitem").map((entry) => entry.textContent)
+const folderFilter = (name: string) =>
+  screen.findByRole("textbox", { name: `Folder for ${name}` })
+
+describe("Move file to…", () => {
+  it("finds folders by name and by path, and moves the file to the one picked", async () => {
+    const setup = memoryVault(files)
+    const { user } = await show(setup)
+    await chooseFrom(user, "Plain", "Move file to…")
+    const input = await folderFilter("Plain")
+    await waitFor(() => expect(document.activeElement).toBe(input))
+    expect(offered()).toEqual([
+      "ArchiveArchive",
+      "WorkWork",
+      "ClientsWork/Clients",
+    ])
+
+    await user.keyboard("work/c")
+    expect(offered()).toEqual(["ClientsWork/Clients"])
+    await user.clear(input)
+    await user.keyboard("clients{Enter}")
+    await waitFor(() =>
+      expect(setup.calls).toEqual(["move Plain.typ to Work/Clients"]),
+    )
+    await waitFor(() => expect(focused()).toBe("Plain"))
+    expect(item("Plain").dataset.path).toBe("Work/Clients/Plain.typ")
+  })
+
+  it("offers the top of the vault by the vault's name, and not where the file is", async () => {
+    const setup = memoryVault(files)
+    const { user } = await show(setup)
+    await chooseFrom(user, "Ideas", "Move file to…")
+    await folderFilter("Ideas")
+    expect(offered()).toEqual([
+      "NotesTop level",
+      "ArchiveArchive",
+      "ClientsWork/Clients",
+    ])
+    await user.keyboard("notes{Enter}")
+    await waitFor(() =>
+      expect(setup.calls).toEqual(["move Work/Ideas.typ to /"]),
+    )
+  })
+
+  it("leaves out a folder itself and all it holds, and says when none is left", async () => {
+    const setup = memoryVault([...files, "Work/Work.typ"])
+    const { user } = await show(setup)
+    await chooseFrom(user, "Work", "Move folder to…")
+    await folderFilter("Work")
+    expect(offered()).toEqual(["ArchiveArchive"])
+    cleanup()
+
+    const alone = memoryVault(["Work/", "Work/Clients/"])
+    const again = await show(alone)
+    await chooseFrom(again.user, "Work", "Move folder to…")
+    await folderFilter("Work")
+    expect(offered()).toEqual([])
+    screen.getByText("There is no other folder to move it to")
+  })
+
+  it("lists hidden folders only while the tree shows them", async () => {
+    const paths = [".drafts/", "Work/", "Plain.typ"]
+    const { user } = await show(memoryVault(paths))
+    await chooseFrom(user, "Plain", "Move file to…")
+    await folderFilter("Plain")
+    expect(offered()).toEqual(["WorkWork"])
+    cleanup()
+
+    const shown = await show(memoryVault(paths), { showHidden: true })
+    await chooseFrom(shown.user, "Plain", "Move file to…")
+    await folderFilter("Plain")
+    expect(offered()).toEqual([".drafts.drafts", "WorkWork"])
+  })
+
+  it("goes back to the row on Escape, with nothing moved", async () => {
+    const setup = memoryVault(files)
+    const { user } = await show(setup)
+    await chooseFrom(user, "Ideas", "Move file to…")
+    await folderFilter("Ideas")
+    await user.keyboard("{Escape}")
+    await waitFor(() => expect(focused()).toBe("Ideas"))
+    expect(screen.queryByRole("dialog")).toBeNull()
+    expect(setup.calls).toEqual([])
+  })
+
+  it("cannot move a clone, as dragging cannot", async () => {
+    await show(memoryVault(files, { clones: { "Work/Ideas.typ": "Archive" } }))
+    fireEvent.contextMenu(item("Ideas, clone"))
+    const move = await screen.findByRole("menuitem", { name: "Move file to…" })
+    expect(move.getAttribute("aria-disabled")).toBe("true")
+    expect(move.title).toBe("Only the file itself can be moved, not its clone")
+  })
+
+  it("moves a folder when asked for its folder note, from outside the tree", async () => {
+    const actionsRef: { current: SidebarActions | undefined } = {
+      current: undefined,
+    }
+    const setup = memoryVault([...files, "Work/Work.typ"])
+    const { user } = await show(setup, { actionsRef })
+    act(() => actionsRef.current?.moveEntry("Work/Work.typ"))
+    await folderFilter("Work")
+    await user.keyboard("{Enter}")
+    await waitFor(() => expect(setup.calls).toEqual(["move Work to Archive"]))
+
+    act(() => actionsRef.current?.moveEntry("Gone.typ"))
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Gone.typ is not in the file tree.",
+    )
   })
 })
 

@@ -142,6 +142,13 @@ type PendingRewrite = {
   from: string
 }
 
+/** What is to move to a folder the user is asked for. */
+type Moving = {
+  node: TreeNode
+  /** Takes the focus as the dialog closes; by default, what had it before. */
+  opener?: HTMLElement
+}
+
 /** Vault lifecycle and file-tree operations, separate from tree rendering. */
 export function useVaultSidebar({
   client,
@@ -225,6 +232,9 @@ export function useVaultSidebar({
   )
   // A rename or move waiting on the link-rewrite preview dialog (issue #67).
   const [pending, setPending] = useState<PendingRewrite>()
+
+  // What the folder dialog is open for.
+  const [moving, setMoving] = useState<Moving>()
 
   /** Opens or closes rows of the tree. */
   const toggleRows = useCallback((ids: readonly string[], open: boolean) => {
@@ -337,6 +347,7 @@ export function useVaultSidebar({
       setOpened(new Set())
       setSelected(undefined)
       setTarget(undefined)
+      setMoving(undefined)
       setShowTrash(false)
       setError(undefined)
       setShowSettings(false)
@@ -468,6 +479,13 @@ export function useVaultSidebar({
   }
   const copyEntry = useEffectEvent((path: string) => void makeCopy(path))
 
+  /** Asks for the folder to move what has the row of `path` to. */
+  const moveEntry = useEffectEvent((path: string) => {
+    const node = shownTree && entryAt(shownTree, path)
+    if (node) setMoving({ node })
+    else setError(`${path} is not in the file tree.`)
+  })
+
   // Hands the actions to whoever asked for them while a vault is open.
   useEffect(() => {
     if (!actionsRef) return
@@ -484,6 +502,7 @@ export function useVaultSidebar({
           newFolder: () => setDraft(newDraft("folder", newIn)),
           showEntry: (path) => showEntry(path),
           makeCopy: (path) => copyEntry(path),
+          moveEntry: (path) => moveEntry(path),
           refreshTree: async () => void (await refreshTree()),
           showMoved: async () => {
             await refreshTree().catch(() => {})
@@ -999,6 +1018,8 @@ export function useVaultSidebar({
     trash,
     makeCopy,
     moveNode,
+    moving,
+    setMoving,
     openVault,
     settingsSaved,
     openNote,

@@ -39,7 +39,7 @@ import {
 } from "react"
 import { flushSync } from "react-dom"
 
-import { MakeCopyItem, useOpenItems } from "./file-menu.tsx"
+import { MakeCopyItem, MoveToItem, useOpenItems } from "./file-menu.tsx"
 import { NewFileIcon, NewFileItems, placeOf } from "./new-file-menu.tsx"
 import type { NewFileType } from "./new-files.ts"
 import { NoteIcon } from "./note-icons.tsx"
@@ -105,6 +105,8 @@ export type TreeViewProps = {
   onCopy: (path: string) => void
   /** Moves the entry at `path` into the folder `folder`. */
   onMove: (path: string, folder: string) => void
+  /** Asks for the folder to move `node` to; the focus then goes to `opener`. */
+  onMoveTo: (node: TreeNode, opener?: HTMLElement) => void
   /** Shown instead of the rows when there are none. */
   empty: ReactNode
 }
@@ -258,6 +260,13 @@ export function TreeView(props: TreeViewProps) {
       ...next,
       opener: menuRow ? byId.get(menuRow.id) : undefined,
     })
+  }
+
+  function moveFromMenu(node: TreeNode) {
+    // The dialog has the focus from here on.
+    const opener = menuReturn.current && byId.get(menuReturn.current)
+    menuReturn.current = undefined
+    props.onMoveTo(node, opener || undefined)
   }
 
   const { key: renameKey } = useTreeKey("rename-file")
@@ -487,6 +496,7 @@ export function TreeView(props: TreeViewProps) {
           onRootChange={props.onRootChange}
           onDraft={draftFromMenu}
           onCopy={props.onCopy}
+          onMoveTo={moveFromMenu}
           onTrash={props.onTrash}
         />
       </ContextMenu>
@@ -503,6 +513,7 @@ function RowMenu({
   onRootChange,
   onDraft,
   onCopy,
+  onMoveTo,
   onTrash,
 }: {
   row?: TreeRow
@@ -512,6 +523,7 @@ function RowMenu({
   onRootChange?: (root: string) => void
   onDraft: (draft: Draft) => void
   onCopy: (path: string) => void
+  onMoveTo: (node: TreeNode) => void
   onTrash: (node: TreeNode) => void
 }) {
   const { label: renameLabel } = useTreeKey("rename-file")
@@ -562,6 +574,12 @@ function RowMenu({
             node.kind !== "folder" && (
               <MakeCopyItem key="copy" onClick={() => onCopy(node.path)} />
             ),
+            <MoveToItem
+              key="move"
+              folder={node.kind === "folder"}
+              clone={node.clone}
+              onClick={() => onMoveTo(node)}
+            />,
           ],
         [
           row?.hasChildren && (
