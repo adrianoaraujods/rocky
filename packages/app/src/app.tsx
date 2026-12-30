@@ -2146,6 +2146,7 @@ export function App({
               for (const path of paths) moving.current?.rewritten.set(path, of)
             }}
             onBeforeTrash={flushFor}
+            onRestored={() => setContentRevision((revision) => revision + 1)}
             onTrashed={(path) => {
               setTrail((current) => withoutTrashed(current, path))
               dispatch({ type: "closePath", path })
@@ -2681,7 +2682,13 @@ export function App({
   }
 
   return (
-    <AppContexts history={history} frameShortcuts={frameShortcuts}>
+    <AppContexts
+      history={history}
+      frameShortcuts={frameShortcuts}
+      client={client}
+      vault={openVaultRef}
+      revision={contentRevision}
+    >
       {/* Outside the shell, which is inert while a vault opens. */}
       {titleBar && (
         <TitleBar host={appWindow} title={windowTitle} onClose={closeWindow} />

@@ -1,5 +1,6 @@
 import type { ComponentProps, ReactNode } from "react"
 
+import { NoteIconsProvider } from "./note-icons.tsx"
 import { NoteHistoryContext } from "./tab-toolbar.tsx"
 import { FrameShortcuts } from "./use-shortcuts.ts"
 
@@ -8,14 +9,17 @@ export function AppContexts({
   history,
   frameShortcuts,
   children,
+  ...content
 }: {
   history: ComponentProps<typeof NoteHistoryContext>["value"]
   frameShortcuts: readonly string[]
   children: ReactNode
-}) {
+} & ComponentProps<typeof NoteIconsProvider>) {
   return (
     <NoteHistoryContext value={history}>
-      <FrameShortcuts value={frameShortcuts}>{children}</FrameShortcuts>
+      <FrameShortcuts value={frameShortcuts}>
+        <NoteIconsProvider {...content}>{children}</NoteIconsProvider>
+      </FrameShortcuts>
     </NoteHistoryContext>
   )
 }

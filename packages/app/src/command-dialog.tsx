@@ -23,6 +23,8 @@ export type CommandDialogEntry = {
   /** Extra text the filter matches, such as an alias or command category. */
   keywords?: string[]
   detail?: string
+  /** Shown before the label. */
+  icon?: ReactNode
   shortcut?: string
   disabled?: boolean
   /** Stays on the list whatever is typed, after the entries that match. */
@@ -296,7 +298,12 @@ export function CommandList({
                       "bg-accent text-accent-foreground ring-border ring-1 ring-inset",
                   )}
                 >
-                  <span className="min-w-0">
+                  {entry.icon && (
+                    <span className="mt-0.5 flex shrink-0 self-start">
+                      {entry.icon}
+                    </span>
+                  )}
+                  <span className="min-w-0 flex-1">
                     <span className="block truncate" title={entry.label}>
                       <Marked text={entry.label} ranges={match.label} />
                       {match.keyword && (

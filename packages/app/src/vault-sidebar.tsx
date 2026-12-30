@@ -177,6 +177,8 @@ export type VaultSidebarProps = {
   onBeforeTrash?: (path: string) => Promise<void>
   /** The note, file or folder at `path` went to the trash. */
   onTrashed?: (path: string) => void
+  /** Something came back from the trash. */
+  onRestored?: () => void
   /** Receives the sidebar's actions while a vault is open (see
    * `SidebarActions`), so shortcuts outside can invoke them. */
   actionsRef?: RefObject<SidebarActions | undefined>
@@ -374,7 +376,13 @@ export function VaultSidebar(props: VaultSidebarProps) {
             title="Trash"
             finalFocus={dialogFocus}
           >
-            <TrashView client={client} onRestored={() => void refreshTree()} />
+            <TrashView
+              client={client}
+              onRestored={() => {
+                props.onRestored?.()
+                void refreshTree()
+              }}
+            />
           </AppDialog>
           <AppDialog
             open={pending !== undefined}

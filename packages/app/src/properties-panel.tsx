@@ -24,6 +24,7 @@ import {
 import { flushSync } from "react-dom"
 
 import { DatePicker } from "./date-picker.tsx"
+import { IconSuggestions } from "./icon-suggestions.tsx"
 import { readIsoDate } from "./iso-date.ts"
 import { asksNewTab } from "./new-tab-click.ts"
 import {
@@ -42,6 +43,9 @@ const LISTS: ReadonlySet<string> = new Set([
   "parents",
   "cssclasses",
 ])
+
+/** The note's icon, which the panel suggests. */
+const ICON = "icon"
 
 // A field reads as text until it is pointed at or edited. Its border is only
 // ever recoloured, so nothing moves when it is.
@@ -268,7 +272,7 @@ function parse(
   if (trimmed === "" && (before === null || before === undefined || wasDate))
     return null
   // It is text even when it is all digits (ADR-0020).
-  if (key === "title") return text
+  if (key === "title" || key === ICON) return text
   const number = Number(trimmed)
   if (
     (typeof before === "number" || before === undefined) &&
@@ -489,6 +493,45 @@ function PropertyField({
     return () => onTyped?.(undefined)
   })
 
+  const control = (
+    <Input
+      ref={input}
+      aria-label={name}
+      aria-invalid={error ? true : undefined}
+      aria-describedby={error ? errorId : undefined}
+      title={nested && source ? "Edit this property in source view" : shown}
+      value={shown}
+      readOnly={readOnly || nested}
+      className={cn(
+        FIELD,
+        linked && "absolute inset-0 h-full",
+        linked && !editing && "text-transparent",
+      )}
+      onChange={(event) => {
+        setDraft(event.currentTarget.value)
+        typed(event)
+      }}
+      onFocus={() => setFocused(true)}
+      onBlur={() => {
+        setFocused(false)
+        if (!picking.current) commit(false)
+      }}
+      onKeyDown={(event: KeyboardEvent<HTMLInputElement>) => {
+        if (event.nativeEvent.isComposing) return
+        if (event.key === "Enter") {
+          // Else it takes the highlighted suggestion.
+          if (!event.currentTarget.getAttribute("aria-activedescendant"))
+            commit(true)
+        } else if (event.key === "Escape") {
+          // What closes with Escape stays while there was something to undo.
+          if (shown !== saved) event.preventDefault()
+          setDraft(undefined)
+          setSent(undefined)
+        }
+      }}
+    />
+  )
+
   return (
     <dd className="min-w-0 @xs:col-span-3">
       <div className="flex items-center gap-1">
@@ -517,41 +560,17 @@ function PropertyField({
               )}
             </div>
           )}
-          <Input
-            ref={input}
-            aria-label={name}
-            aria-invalid={error ? true : undefined}
-            aria-describedby={error ? errorId : undefined}
-            title={
-              nested && source ? "Edit this property in source view" : shown
-            }
-            value={shown}
-            readOnly={readOnly || nested}
-            className={cn(
-              FIELD,
-              linked && "absolute inset-0 h-full",
-              linked && !editing && "text-transparent",
-            )}
-            onChange={(event) => {
-              setDraft(event.currentTarget.value)
-              typed(event)
-            }}
-            onFocus={() => setFocused(true)}
-            onBlur={() => {
-              setFocused(false)
-              if (!picking.current) commit(false)
-            }}
-            onKeyDown={(event: KeyboardEvent<HTMLInputElement>) => {
-              if (event.nativeEvent.isComposing) return
-              if (event.key === "Enter") commit(true)
-              else if (event.key === "Escape") {
-                // What closes with Escape stays while there was something to undo.
-                if (shown !== saved) event.preventDefault()
-                setDraft(undefined)
-                setSent(undefined)
-              }
-            }}
-          />
+          {name === ICON && !readOnly && !nested ? (
+            <IconSuggestions
+              value={shown}
+              typed={draft !== undefined}
+              onPick={(icon) => save(icon, picked)}
+            >
+              {control}
+            </IconSuggestions>
+          ) : (
+            control
+          )}
         </div>
         {dated && (
           <DatePicker
@@ -674,6 +693,21 @@ function NewProperty({
     setError(undefined)
   }
 
+  const valueControl = (
+    <Input
+      ref={valueField}
+      aria-label="New property value"
+      placeholder="Value"
+      value={value}
+      className={FIELD}
+      onKeyDown={undo}
+      onChange={(event) => {
+        setValue(event.currentTarget.value)
+        typed(event)
+      }}
+    />
+  )
+
   return (
     <form className={ROW} onSubmit={submit}>
       <div className="min-w-0">
@@ -694,27 +728,24 @@ function NewProperty({
         {error && <FieldError id={errorId}>{error}</FieldError>}
       </div>
       <div className="flex items-center gap-1 @xs:col-span-3">
-        <Input
-          ref={valueField}
-          aria-label="New property value"
-          placeholder="Value"
-          value={value}
-          className={FIELD}
-          onKeyDown={undo}
-          onChange={(event) => {
-            setValue(event.currentTarget.value)
-            typed(event)
-          }}
-        />
-        {!LISTS.has(name.trim()) && (value === "" || readIsoDate(value)) && (
-          <DatePicker
-            name={name.trim() || "the new property"}
-            value={value}
-            field={valueField}
-            onPick={setValue}
-            onType={setValue}
-          />
+        {name.trim() === ICON ? (
+          <IconSuggestions value={value} typed onPick={setValue}>
+            {valueControl}
+          </IconSuggestions>
+        ) : (
+          valueControl
         )}
+        {!LISTS.has(name.trim()) &&
+          name.trim() !== ICON &&
+          (value === "" || readIsoDate(value)) && (
+            <DatePicker
+              name={name.trim() || "the new property"}
+              value={value}
+              field={valueField}
+              onPick={setValue}
+              onType={setValue}
+            />
+          )}
         <Button
           type="submit"
           variant="ghost"

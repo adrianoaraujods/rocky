@@ -18,7 +18,6 @@ import {
   count,
   fileNameOf,
   FileLabel,
-  folderOf,
   moveRowFocus,
   noteLabels,
   ToolError,
@@ -57,6 +56,10 @@ const NONE: SearchResult[] = []
 function placeOf(match: SearchMatch, query: string): MatchPlace | undefined {
   return match.page === undefined ? { line: match.line, query } : undefined
 }
+
+/** Whether it is a file with pages, such as a PDF, and no note. */
+const hasPages = ({ matches }: SearchResult) =>
+  matches.some((match) => match.page !== undefined)
 
 /** One full-text search tool instance. */
 export function SearchPanel({
@@ -208,9 +211,7 @@ export function SearchPanel({
               key={result.path}
               result={result}
               name={
-                result.matches.some((match) => match.page !== undefined)
-                  ? fileNameOf(result.path)
-                  : label(result.path)
+                hasPages(result) ? fileNameOf(result.path) : label(result.path)
               }
               query={trimmed}
               current={result.path === currentPath}
@@ -284,7 +285,7 @@ function Result({
         })}
       >
         <span className="block font-medium">
-          <FileLabel name={name} folder={folderOf(path)} />
+          <FileLabel path={path} file={hasPages(result)} name={name} />
         </span>{" "}
         {shown.map((match, index) => (
           <span

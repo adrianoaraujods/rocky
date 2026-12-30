@@ -5,6 +5,7 @@ import { useMemo } from "react"
 import { CommandDialog, type CommandDialogEntry } from "./command-dialog.tsx"
 import { offeredTree } from "./hidden-files.ts"
 import { noteNameOf } from "./layout.ts"
+import { NoteIcon } from "./note-icons.tsx"
 
 /** A note offered by quick open, with every display name it can be found by. */
 export type QuickOpenNote = {
@@ -107,6 +108,12 @@ function entryOf(note: QuickOpenNote): CommandDialogEntry {
   return {
     id: note.path,
     label: note.title ?? note.name,
+    icon: (
+      <NoteIcon
+        path={note.path}
+        className="text-muted-foreground size-4 shrink-0"
+      />
+    ),
     keywords: [note.name, note.path, ...note.aliases],
     detail: [
       note.title ? note.name : null,

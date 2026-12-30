@@ -14,14 +14,12 @@ import {
   ChevronsDownUpIcon,
   ChevronsUpDownIcon,
   EllipsisIcon,
-  FileIcon,
   FileTextIcon,
   FolderIcon,
   FolderInputIcon,
   FolderOpenIcon,
   FolderRootIcon,
   PencilIcon,
-  ShapesIcon,
   Trash2Icon,
   TriangleAlertIcon,
   UnlinkIcon,
@@ -45,7 +43,8 @@ import { isInternetShortcut } from "./internet-shortcut.ts"
 import { NewFileIcon, NewFileItems, placeOf } from "./new-file-menu.tsx"
 import type { NewFileType } from "./new-files.ts"
 import { imageMimeType } from "./image-tab.tsx"
-import { isDrawingPath, isSpreadsheetPath } from "./paths.ts"
+import { NoteIcon } from "./note-icons.tsx"
+import { isSpreadsheetPath } from "./paths.ts"
 import {
   dropFolder,
   rowShowing,
@@ -641,17 +640,17 @@ function Indent({ level }: { level: number }) {
 }
 
 function NodeIcon({ node, open }: { node: TreeNode; open?: boolean }) {
-  const Icon =
-    node.kind === "folder"
-      ? open
-        ? FolderOpenIcon
-        : FolderIcon
-      : node.kind === "file"
-        ? FileIcon
-        : isDrawingPath(node.path)
-          ? ShapesIcon
-          : FileTextIcon
-  return <Icon className="text-muted-foreground size-4 shrink-0" aria-hidden />
+  const className = "text-muted-foreground size-4 shrink-0"
+  if (node.kind !== "folder")
+    return (
+      <NoteIcon
+        path={node.path}
+        file={node.kind === "file"}
+        className={className}
+      />
+    )
+  const Icon = open ? FolderOpenIcon : FolderIcon
+  return <Icon className={className} aria-hidden />
 }
 
 type RowActions = TreeViewProps & {

@@ -13,7 +13,6 @@ import { opensOnClick } from "./new-tab-click.ts"
 import {
   FileLabel,
   fileNameOf,
-  folderOf,
   noteLabels,
   ToolError,
   ToolMessage,
@@ -169,7 +168,7 @@ function Notes({
                 title={entry}
                 {...opensOnClick((newTab) => onOpen(entry, newTab))}
               >
-                <FileLabel name={label(entry)} folder={folderOf(entry)} />
+                <FileLabel path={entry} name={label(entry)} />
               </ToolRow>
             </li>
           ))}
@@ -184,7 +183,12 @@ function Notes({
                     onOpenPlace?.(path, place, newTab),
                   )}
                 >
-                  <FileLabel name={fileNameOf(path)} folder={shown} />
+                  <FileLabel
+                    path={path}
+                    file
+                    name={fileNameOf(path)}
+                    detail={shown}
+                  />
                 </ToolRow>
               </li>
             )
