@@ -609,7 +609,7 @@ export function TabStrip({
       {onNewTab && (
         <Button
           variant="ghost"
-          size="icon-sm"
+          size="icon-xs"
           aria-label={NEW_TAB_TITLE}
           aria-keyshortcuts={newTabKeybind?.replace("Ctrl", "Control")}
           title={
@@ -619,7 +619,7 @@ export function TabStrip({
           }
           onClick={onNewTab}
           // The tabs before it hide too while a vault opens.
-          className="text-muted-foreground relative mt-1.5 mr-1.5 shrink-0 self-center in-data-vault-opening:invisible"
+          className="text-muted-foreground relative mt-1.5 mr-0.5 shrink-0 self-center in-data-vault-opening:invisible"
         >
           <PlusIcon aria-hidden />
         </Button>
