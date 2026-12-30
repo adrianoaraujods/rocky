@@ -39,7 +39,11 @@ import {
   type MarkdownPreviewHost,
   markdownPreview,
 } from "./markdown-preview.ts"
-import { insertTable, type TableMenuRequest } from "./markdown-table.ts"
+import {
+  insertTable,
+  leaveCell,
+  type TableMenuRequest,
+} from "./markdown-table.ts"
 import { TableMenu } from "./markdown-table-menu.tsx"
 import type { FramePicture } from "./frame-pictures.ts"
 import { keptAnswers } from "./kept-answers.ts"
@@ -63,6 +67,7 @@ import { UnwrittenProperties, withProperties } from "./unwritten-properties.ts"
 import type { PickerRequest } from "./use-link-picker.ts"
 import { readVaultText } from "./vault-text.ts"
 import { heldChanges } from "./use-pressed.ts"
+import { useModeToggle } from "./use-mode-toggle.ts"
 import type { VaultWrites } from "./vault-writes.ts"
 import { ViewModeSwitch } from "./view-mode-switch.tsx"
 
@@ -280,6 +285,7 @@ export function MarkdownTab({
     const editor = view.current
     if (!editor) return
     const place = scroller.current
+    leaveCell(editor)
     const anchor = place && readScrollAnchor(editor, place, read?.header?.to)
     editor.dispatch({
       effects: preview.current.reconfigure(
@@ -291,6 +297,11 @@ export function MarkdownTab({
     releaseScroll.current =
       place && anchor ? holdScrollAnchor(editor, place, anchor) : undefined
   }
+
+  const takeFocus = useModeToggle(mode, changeMode)
+  // Not in `changeMode`: a drawing still covers the text then.
+  // oxlint-disable-next-line react/exhaustive-effect-dependencies
+  useEffect(() => takeFocus(view.current), [mode, takeFocus])
 
   useEffect(() => {
     const changes = heldChanges()
@@ -460,6 +471,7 @@ export function MarkdownTab({
   const onText = useCallback(
     (text: string) => {
       setEditing(true)
+      takeFocus(view.current, true)
       refresh(text)
       const isDrawing = isDrawingNote(text)
       setDrawing(isDrawing ? text : undefined)
@@ -468,7 +480,7 @@ export function MarkdownTab({
       const shown = isDrawing && actions.current.drawings && !sourceRef.current
       if (view.current && !shown) onViewRef.current?.(view.current, file.path)
     },
-    [refresh, file.path, linkPicker, doubleBracket],
+    [refresh, file.path, linkPicker, doubleBracket, takeFocus],
   )
 
   return (

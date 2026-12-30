@@ -356,6 +356,18 @@ export function isDrawingTab(tab: Tab | undefined): boolean {
   )
 }
 
+/** Whether a tab shows a note that has the modes live preview and source. */
+export function hasViewModes(tab: Tab | undefined): boolean {
+  if (tab?.content.type === "note") return true
+  if (tab?.content.type !== "plugin-file" || tab.content.source) return false
+  const { pluginId, documentType } = tab.content
+  return (
+    (pluginId === "markdown" && documentType === "markdown") ||
+    // A Typst note opened from outside the vault.
+    (pluginId === "core" && documentType === "typst")
+  )
+}
+
 /** The title shown on a note or tool tab; `tools` names the tool tabs. */
 export function tabTitle(
   tab: Tab,

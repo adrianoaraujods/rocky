@@ -49,6 +49,21 @@ export const sidebarCommandEdges: ReadonlyMap<string, SidebarEdge> = new Map([
   ["toggle-bottom-sidebar", "bottom"],
 ])
 
+/**
+ * Commands that put the focus in a field, such as a name in the file tree, or in
+ * the note's text: the palette leaves it there as it closes.
+ */
+export const FIELD_COMMANDS = new Set([
+  "new-note",
+  "new-typst-note",
+  "new-markdown-note",
+  "new-folder",
+  "new-drawing",
+  "new-spreadsheet",
+  "insert-formula",
+  "toggle-source",
+])
+
 /** `Mod+Shift+g` as shown to the user: `Ctrl+Shift+G`. */
 export function shortcutLabel(key: string): string {
   return key

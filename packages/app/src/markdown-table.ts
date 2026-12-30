@@ -369,6 +369,11 @@ export function writingEditor(view: EditorView): EditorView {
   return activeCells.get(view)?.editor ?? view
 }
 
+/** Puts the note's cursor where it is in the open cell, if one is. */
+export function leaveCell(view: EditorView) {
+  activeCells.get(view)?.table.syncCursor()
+}
+
 /** Marks a cell's text that came from the note. */
 const fromNote = Annotation.define<boolean>()
 
@@ -798,8 +803,18 @@ class TableView {
       selection: { anchor: caret === "all" ? 0 : head, head },
     })
     editor.focus()
-    // The note's own cursor follows, so undo comes back to this cell.
-    const position = this.notePosition(row, column, editor)
+    this.syncCursor()
+    cell.dom.scrollIntoView?.({ block: "nearest", inline: "nearest" })
+    this.place()
+    return true
+  }
+
+  /** The note's own cursor follows, so undo comes back to the open cell. */
+  syncCursor() {
+    const { active } = this
+    const at = active && this.placeOf(active.cell)
+    if (!at) return
+    const position = this.notePosition(at.row, at.column, active.editor)
     if (
       position !== undefined &&
       this.view.state.selection.main.head !== position
@@ -808,9 +823,6 @@ class TableView {
         selection: { anchor: position },
         annotations: ownEdit.of(true),
       })
-    cell.dom.scrollIntoView?.({ block: "nearest", inline: "nearest" })
-    this.place()
-    return true
   }
 
   /** Draws the open cell again, as text. */

@@ -48,6 +48,11 @@
       { "id": "new-note", "title": "New note", "keywords": ["create"] },
       { "id": "new-folder", "title": "New folder", "keywords": ["create"] },
       { "id": "insert-link", "title": "Insert link" },
+      {
+        "id": "toggle-source",
+        "title": "Switch between live preview and source",
+        "keywords": ["mode", "view", "edit"]
+      },
       { "id": "back", "title": "Back" },
       { "id": "forward", "title": "Forward" },
       { "id": "split-panel", "title": "Split panel" },
@@ -66,6 +71,7 @@
       { "command": "quick-open", "key": "Mod+O" },
       { "command": "command-palette", "key": "Mod+P" },
       { "command": "insert-link", "key": "Mod+K", "scope": "editor" },
+      { "command": "toggle-source", "key": "Mod+E" },
       { "command": "toggle-sidebar", "key": "Mod+B" },
       { "command": "toggle-right-sidebar", "key": "Mod+Shift+Alt+R" },
       { "command": "toggle-top-sidebar", "key": "Mod+Shift+Alt+T" },

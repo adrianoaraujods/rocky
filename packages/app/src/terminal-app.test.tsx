@@ -278,15 +278,16 @@ describe("terminal tabs in the app (issue #99)", () => {
 
     const terminalArea = document.querySelector("[data-terminal]")
     expect(terminalArea).toBeTruthy()
-    const press = new KeyboardEvent("keydown", {
-      key: "p",
-      ctrlKey: true,
-      bubbles: true,
-      cancelable: true,
-    })
-    terminalArea?.dispatchEvent(press)
-
-    expect(press.defaultPrevented).toBe(false)
+    for (const key of ["p", "e"]) {
+      const press = new KeyboardEvent("keydown", {
+        key,
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      })
+      terminalArea?.dispatchEvent(press)
+      expect(press.defaultPrevented).toBe(false)
+    }
     expect(screen.queryByRole("dialog", { name: /command/i })).toBeNull()
   })
 

@@ -61,6 +61,7 @@ import { discardEdits, smallestChange } from "./text-change.ts"
 import type { Theme } from "./theme.ts"
 import { UnwrittenProperties, withProperties } from "./unwritten-properties.ts"
 import type { Autosave, SaveState } from "./use-autosave.ts"
+import { useModeToggle } from "./use-mode-toggle.ts"
 import { ViewModeSwitch } from "./view-mode-switch.tsx"
 import type { ViewMode } from "./view-mode.ts"
 
@@ -277,6 +278,25 @@ export function NoteEditor({
     }
   }, [engine, theme, styleKey, noteClassKey])
 
+  // The text at the top of the tab, read before the mode changes how the
+  // note is laid out, and kept there while the new mode settles.
+  const anchor = useRef<ScrollAnchor | undefined>(undefined)
+  const panel = useRef<PropertiesPanelHandle>(null)
+  const changeMode = (next: ViewMode) => {
+    if (next === mode) return
+    panel.current?.enter()
+    anchor.current =
+      view.current && scroller.current
+        ? readScrollAnchor(
+            view.current,
+            scroller.current,
+            header.read?.header?.to,
+          )
+        : undefined
+    setMode(next)
+  }
+  const takeFocus = useModeToggle(mode, changeMode)
+
   // The editor owns the text once it opens; whoever has it take another does so
   // through its view. Its edits reach the side-by-side preview, and so does
   // what has it compile again.
@@ -325,6 +345,7 @@ export function NoteEditor({
     linkPicker?.setDoubleBracket(editor, bracketed.current)
     reported.current?.(editor, path)
     readProperties.current(editor.state.doc.toString())
+    takeFocus(editor, true)
     return () => {
       view.current = null
       reported.current?.(null, path)
@@ -340,35 +361,20 @@ export function NoteEditor({
     linkPicker,
     linkDropHost,
     showRenderError,
+    takeFocus,
   ])
 
-  // The text at the top of the tab, read before the mode changes how the
-  // note is laid out, and kept there while the new mode settles.
-  const anchor = useRef<ScrollAnchor | undefined>(undefined)
-  const panel = useRef<PropertiesPanelHandle>(null)
-  const changeMode = (next: ViewMode) => {
-    if (next === mode) return
-    panel.current?.enter()
-    anchor.current =
-      view.current && scroller.current
-        ? readScrollAnchor(
-            view.current,
-            scroller.current,
-            header.read?.header?.to,
-          )
-        : undefined
-    setMode(next)
-  }
   useEffect(() => {
     modeRef.current = mode
     const editor = view.current
     if (!editor) return
     editor.dispatch({ effects: previewModeEffect.of(editorMode[mode]) })
+    takeFocus(editor)
     const kept = anchor.current
     anchor.current = undefined
     if (kept && scroller.current)
       return holdScrollAnchor(editor, scroller.current, kept)
-  }, [mode])
+  }, [mode, takeFocus])
 
   // Side-by-side mode adds a read-only preview of the editor's text.
   useEffect(() => {

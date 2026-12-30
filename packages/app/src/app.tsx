@@ -56,6 +56,7 @@ import {
   type Tab,
   type ToolId,
   initialLayout,
+  hasViewModes,
   isDrawingTab,
   layout,
   layoutPanels,
@@ -112,6 +113,7 @@ import { type FrameSaves, PluginFrame } from "./plugin-frame.tsx"
 import {
   buildRegistry,
   type RegisteredTool,
+  FIELD_COMMANDS,
   sidebarCommandEdges,
 } from "./registry.ts"
 import { SearchPanel } from "./search-panel.tsx"
@@ -157,6 +159,7 @@ import { inTime, type KeptTab, keptText } from "./tab-problems.ts"
 import { type Trail, withRename, withoutTrashed } from "./trail.ts"
 import { useLastVault } from "./use-last-vault.ts"
 import { useLeavingPage } from "./use-leaving-page.ts"
+import { ignoresModeKey, ModeToggles } from "./use-mode-toggle.ts"
 import { useOpening } from "./use-opening.ts"
 import { useStart } from "./use-start.ts"
 import { useTabSaves } from "./use-tab-saves.ts"
@@ -432,6 +435,7 @@ export function App({
   const windowBody = useRef<HTMLDivElement>(null)
   // The tab a drop has just moved, until the layout shows it in its place.
   const dropped = useRef<Tab | undefined>(undefined)
+  const [modeToggles] = useState(() => new ModeToggles())
   // Each panel's open text editor hands itself over through its own slot.
   const [saveSlots] = useState(
     () => new Map<string, { current: OpenEditor | undefined }>(),
@@ -1785,6 +1789,8 @@ export function App({
           : undefined
       case "insert-table":
         return { disabled: !client || !focusedMarkdown }
+      case "toggle-source":
+        return { disabled: !hasViewModes(focusedTab) }
       case "insert-formula":
         return { disabled: !client || !isDrawingTab(focusedTab) }
       case "command-palette":
@@ -1840,6 +1846,7 @@ export function App({
     if (event && edge && state?.disabled) return
     event?.preventDefault()
     if (edge && event?.repeat) return
+    if (event && runs === "toggle-source" && ignoresModeKey(event)) return
     extraToolCommand.current = runs.startsWith(newToolPrefix)
     fieldCommand.current = FIELD_COMMANDS.has(runs)
     setCommandsOpen(false)
@@ -1937,6 +1944,9 @@ export function App({
         break
       case "insert-table":
         withFocusedView(insertTable)
+        break
+      case "toggle-source":
+        if (focusedPanel) modeToggles.toggle(focusedPanel.id)
         break
       case "insert-formula":
         frameSaves.current.get(focusedTab?.id ?? "")?.insertFormula?.()
@@ -2608,6 +2618,7 @@ export function App({
         onSwitchVault={() => runCommand("switch-vault")}
         onQuickOpen={showQuickOpen}
         onCommandPalette={() => runCommand("command-palette")}
+        modeToggles={modeToggles}
         keybinds={{
           newNote: keybindOf("new-note"),
           quickOpen: keybindOf("quick-open"),
@@ -2937,14 +2948,3 @@ export function App({
     </NoteHistoryContext>
   )
 }
-
-/** Commands that open a field: one in the file tree, or the box of a formula. */
-const FIELD_COMMANDS = new Set([
-  "new-note",
-  "new-typst-note",
-  "new-markdown-note",
-  "new-folder",
-  "new-drawing",
-  "new-spreadsheet",
-  "insert-formula",
-])
