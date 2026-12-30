@@ -215,6 +215,63 @@ async_test! {
         );
     }
 
+    async fn a_note_is_listed_with_its_icon() {
+        let mut vault = Vault::open(storage(&[
+            (".rocky/settings.json", r#"{ "enabledPlugins": ["markdown", "excalidraw"] }"#),
+            ("Book.typ", "/*---\nicon: ' book-open '\n---*/\n"),
+            ("Flag.md", "---\nicon: \u{1f1e7}\u{1f1f7}\n---\n"),
+            (
+                "Plan.excalidraw",
+                r#"{ "properties": { "icon": "map" }, "type": "excalidraw", "elements": [] }"#,
+            ),
+            ("A/A.typ", "/*---\nicon: Hello World\n---*/\n"),
+            ("Empty.md", "---\nicon: ' '\n---\n"),
+            ("List.md", "---\nicon: [a]\n---\n"),
+            ("None.md", ""),
+            ("Number.md", "---\nicon: 5\n---\n"),
+        ]))
+        .await
+        .unwrap();
+
+        let sent = serde_json::to_value(vault.tree_since(None).whole).unwrap();
+
+        assert_eq!(
+            sent["children"],
+            serde_json::json!([
+                {
+                    "name": "A", "kind": "folder",
+                    "folderNote": "A/A.typ", "folderNoteIcon": "Hello World",
+                },
+                { "name": "Book.typ", "kind": "note", "icon": "book-open" },
+                { "name": "Empty.md", "kind": "note" },
+                { "name": "Flag.md", "kind": "note", "icon": "\u{1f1e7}\u{1f1f7}" },
+                { "name": "List.md", "kind": "note" },
+                { "name": "None.md", "kind": "note" },
+                { "name": "Number.md", "kind": "note" },
+                { "name": "Plan.excalidraw", "kind": "note", "icon": "map" },
+            ])
+        );
+    }
+
+    async fn a_changed_icon_sends_the_folders_that_list_the_note() {
+        let files: Vec<_> = (0..200).map(|n| format!("Area {}/{n}.js", n / 10)).collect();
+        let mut files: Vec<_> = files.iter().map(|file| (file.as_str(), "")).collect();
+        files.push(("Area 3/Ideas.typ", "/*---\nparents: [/Area 5]\n---*/\n"));
+        let mut vault = Vault::open(storage(&files)).await.unwrap();
+        let mut page = Page::new(&mut vault);
+        let ideas = path("Area 3/Ideas.typ");
+
+        let with_icon = "/*---\nparents: [/Area 5]\nicon: map\n---*/\n";
+        vault.write_note(&ideas, with_icon).await.unwrap();
+        let sent = page.update(&mut vault).unwrap();
+        assert!(["Area 3", "Area 5"].iter().all(|folder| sent.iter().any(|s| s == folder)));
+        assert!(sent.len() < 5, "{sent:?}");
+        assert_eq!(page.tree, vault.tree());
+
+        vault.write_note(&ideas, &format!("{with_icon}more")).await.unwrap();
+        assert_eq!(page.update(&mut vault), Some(vec![]));
+    }
+
     async fn the_changes_always_make_the_same_tree() {
         const FOLDERS: &[&str] =
             &["", "A", "A/A", "A/B", "B", "B/C", "B/C/A", "A-1", "Ideas", "Ideas/Deep"];
@@ -229,6 +286,8 @@ async_test! {
             "/*---\nparents: [C, /]\naliases: [other]\n---*/\n",
             "/*---\nparents: [other, ./B]\n---*/\n",
             "/*---\nparents: [Deep]\naliases: [A]\n---*/\n",
+            "/*---\nicon: map\n---*/\n",
+            "/*---\nparents: [A, /B]\nicon: hi\n---*/\n",
         ];
         let mut parts = 0;
         for seed in 1..=30 {

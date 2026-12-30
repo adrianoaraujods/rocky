@@ -18,7 +18,8 @@ use crate::markdown::{atx_title, with_line_feeds};
 use crate::{DocumentType, Error, Result, yaml_edit};
 
 /// The keys Rocky gives meaning to. Every other key is an attribute.
-pub const RESERVED_PROPERTIES: [&str; 5] = ["title", "aliases", "parents", "cssclasses", "tags"];
+pub const RESERVED_PROPERTIES: [&str; 6] =
+    ["title", "aliases", "icon", "parents", "cssclasses", "tags"];
 
 /// Where a note keeps its properties, by the note's document type.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -186,6 +187,15 @@ impl Properties {
     /// The `aliases` property's strings.
     pub fn aliases(&self) -> Vec<&str> {
         self.strings("aliases")
+    }
+
+    /// The `icon` property without the space around it, when it is a string
+    /// with anything in it.
+    pub fn icon(&self) -> Option<&str> {
+        match self.get("icon") {
+            Some(Value::String(icon)) => Some(icon.trim()).filter(|icon| !icon.is_empty()),
+            _ => None,
+        }
     }
 
     /// The `tags` property's strings.

@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, HashMap};
 use serde::ser::SerializeStruct as _;
 use serde::{Serialize, Serializer};
 
+use crate::index::NoteIndex;
 use crate::{DocumentTypes, NameProblem, VaultPath};
 
 /// One node of the vault's tree: a folder, a note or another file.
@@ -30,6 +31,11 @@ pub struct TreeNode {
     /// its name, `Projects/Projects.typ`, opened when the folder is opened.
     /// It is not listed among the folder's children.
     pub folder_note: Option<VaultPath>,
+    /// A note's `icon` property, when it is text. How it is shown is up to
+    /// the page (`note-icon.ts` in `@rocky/app`).
+    pub icon: Option<String>,
+    /// The same of a folder's folder note.
+    pub folder_note_icon: Option<String>,
     /// Other notes with this note's note name (ignoring case), so links to
     /// that name are ambiguous: the first [`SAME_NAME_SHOWN`] of them. Empty
     /// for folders, files and notes whose name is unique.
@@ -54,7 +60,7 @@ struct Listed<'a>(&'a TreeNode, Option<&'a VaultPath>);
 impl Serialize for Listed<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let Self(node, lister) = self;
-        let mut map = serializer.serialize_struct("TreeNode", 10)?;
+        let mut map = serializer.serialize_struct("TreeNode", 12)?;
         map.serialize_field("name", &node.name)?;
         if !lister.is_some_and(|lister| node.is_in(lister)) {
             map.serialize_field("path", &node.path)?;
@@ -73,6 +79,12 @@ impl Serialize for Listed<'_> {
         }
         if let Some(note) = &node.folder_note {
             map.serialize_field("folderNote", note)?;
+        }
+        if let Some(icon) = &node.icon {
+            map.serialize_field("icon", icon)?;
+        }
+        if let Some(icon) = &node.folder_note_icon {
+            map.serialize_field("folderNoteIcon", icon)?;
         }
         if !node.same_name.is_empty() {
             map.serialize_field("sameName", &node.same_name)?;
@@ -152,6 +164,7 @@ pub struct TreeChanges {
 /// `clones`, the notes (the values) under each extra parent (the key).
 pub(crate) struct Overlay<'a, Children, SameName> {
     pub entries: &'a BTreeMap<VaultPath, NodeKind>,
+    pub notes: &'a BTreeMap<VaultPath, NoteIndex>,
     /// What is directly in a folder.
     pub children: Children,
     /// The notes with the same note name as this one, itself included, in
@@ -167,6 +180,7 @@ type Entries<'a> = Vec<(&'a VaultPath, NodeKind)>;
 /// `clones` adding each note (the value) under its extra parents (the key).
 pub(crate) fn build(
     entries: &BTreeMap<VaultPath, NodeKind>,
+    notes: &BTreeMap<VaultPath, NoteIndex>,
     clones: &BTreeMap<VaultPath, Vec<VaultPath>>,
     document_types: &DocumentTypes,
 ) -> TreeNode {
@@ -187,6 +201,7 @@ pub(crate) fn build(
     }
     let overlay = Overlay {
         entries,
+        notes,
         children: |folder: &VaultPath| children.get(folder).cloned().unwrap_or_default(),
         same_name: |note: &VaultPath| {
             by_name
@@ -238,10 +253,7 @@ where
             .into_iter()
             .filter(|(child, _)| Some(*child) != folder_note.as_ref())
             .map(|(child, kind)| match kind {
-                NodeKind::Folder => built(child).unwrap_or_else(|| TreeNode {
-                    folder_note: self.folder_note(child),
-                    ..self.node(child, kind)
-                }),
+                NodeKind::Folder => built(child).unwrap_or_else(|| self.node(child, kind)),
                 _ => self.file(child, kind, None, &mut clones),
             })
             .collect();
@@ -259,7 +271,6 @@ where
         }
         sort(&mut nodes);
         TreeNode {
-            folder_note,
             children: nodes,
             ..self.node(path, NodeKind::Folder)
         }
@@ -325,6 +336,10 @@ where
             .collect()
     }
 
+    fn icon(&self, note: &VaultPath) -> Option<String> {
+        self.notes.get(note)?.icon.clone()
+    }
+
     /// What the entry at `path` says of itself, at home and without children.
     fn node(&self, path: &VaultPath, kind: NodeKind) -> TreeNode {
         let name_problem = match kind {
@@ -344,6 +359,10 @@ where
                 .collect(),
             _ => Vec::new(),
         };
+        let folder_note = match kind {
+            NodeKind::Folder => self.folder_note(path),
+            _ => None,
+        };
         TreeNode {
             name: path.name().to_owned(),
             path: path.clone(),
@@ -351,7 +370,9 @@ where
             clone: false,
             clone_parent: None,
             name_problem,
-            folder_note: None,
+            icon: self.icon(path),
+            folder_note_icon: folder_note.as_ref().and_then(|note| self.icon(note)),
+            folder_note,
             same_name,
             cut_short: false,
             children: Vec::new(),

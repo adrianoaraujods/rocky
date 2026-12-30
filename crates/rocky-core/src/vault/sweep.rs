@@ -485,13 +485,13 @@ impl<S: Storage> Vault<S> {
         self.unreadable = sweep.unreadable;
         delta.added.sort();
         delta.changed.sort();
-        let clones = first
+        let more_in_tree = first
             && self
                 .index
                 .notes()
                 .values()
-                .any(|note| !note.parents.is_empty());
-        (clones || !delta.is_empty()).then_some(delta)
+                .any(|note| !note.parents.is_empty() || note.icon.is_some());
+        (more_in_tree || !delta.is_empty()).then_some(delta)
     }
 
     /// What the index has that is not in storage any more, in order, after a

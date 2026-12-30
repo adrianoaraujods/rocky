@@ -162,11 +162,11 @@ impl<S: Storage> Vault<S> {
     ///
     /// [`Turn`]: crate::Turn
     ///
-    /// Until then the tree has every folder and file but no clones, files can
+    /// Until then the tree has every folder and file but no clones or icons, files can
     /// be read, written and created, and the vault does not know yet what the
     /// notes say: their titles, aliases, headings and links. The first sweep
     /// reports, besides what changed since the files were listed or read, a
-    /// delta without any paths when the tree got clones.
+    /// delta without any paths when the tree got clones or icons.
     pub async fn open_listed(storage: S) -> Result<Self> {
         let mut vault = Self::unlisted(storage, DocumentTypes::default()).await?;
         let mut folders = vec![VaultPath::ROOT];
@@ -353,7 +353,12 @@ impl<S: Storage> Vault<S> {
     /// The vault's tree overlay, rooted at the vault root: the physical
     /// folder tree plus the extra note positions declared by `parents`.
     pub fn tree(&self) -> TreeNode {
-        tree::build(self.index.entries(), &self.clone_edges(), &self.types)
+        tree::build(
+            self.index.entries(),
+            self.index.notes(),
+            &self.clone_edges(),
+            &self.types,
+        )
     }
 
     /// What is at `path` in the index; `None` when nothing is.

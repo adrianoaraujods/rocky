@@ -53,6 +53,10 @@ export interface TreeNode {
    * is opened and not listed in `children`.
    */
   folderNote?: string
+  /** The `icon` property of this note, when it is text. */
+  icon?: string
+  /** The `icon` property of `folderNote`, when it is text. */
+  folderNoteIcon?: string
   /**
    * Other notes with this note's name (ignoring case), at most 10, so links to
    * that name are ambiguous; absent when the name is unique.

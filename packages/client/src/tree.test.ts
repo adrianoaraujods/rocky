@@ -54,6 +54,21 @@ it("keeps what is in a folder when only the one around it was sent", () => {
   expect(next?.children[0]?.children).toBe(tree.children[0]?.children)
 })
 
+it("takes the new icon of a folder's note", () => {
+  const withIcon = {
+    ...node("a/"),
+    folderNote: "a/a.typ",
+    folderNoteIcon: "map",
+  }
+  const next = changed(tree, [node("", withIcon)])
+  const without = changed(next as TreeNode, [
+    node("", { ...node("a/"), folderNote: "a/a.typ" }),
+  ])
+
+  expect(next?.children[0]?.folderNoteIcon).toBe("map")
+  expect(without?.children[0]?.folderNoteIcon).toBeUndefined()
+})
+
 it("asks for what changed since the last time", async () => {
   const asked: (string | undefined)[] = []
   const answers: TreeChanges[] = [

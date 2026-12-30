@@ -28,6 +28,8 @@ pub(crate) struct NoteIndex {
     pub title: Option<String>,
     /// The `aliases` property: names links resolve to besides the note name.
     pub aliases: Vec<String>,
+    /// The `icon` property: a name, an emoji or characters.
+    pub icon: Option<String>,
     /// The `parents` targets. They resolve against the current index
     /// whenever the tree is built, so moves and newly-created parents cannot
     /// leave a resolved clone edge stale (issue #69).
@@ -136,6 +138,7 @@ impl NoteIndex {
         Self {
             title: properties.title().map(str::to_owned),
             aliases: owned(properties.aliases()),
+            icon: properties.icon().map(str::to_owned),
             parents: header_span(text, format)
                 .map(|span| parent_links(text, span.yaml, properties))
                 .unwrap_or_default(),
@@ -164,6 +167,7 @@ impl NoteIndex {
         Self {
             title: properties.title().map(str::to_owned),
             aliases: aliases.into_iter().map(str::to_owned).collect(),
+            icon: properties.icon().map(str::to_owned),
             parents: drawing
                 .header()
                 .map(|span| parent_links(text, span.yaml, properties))
@@ -227,8 +231,8 @@ pub(crate) struct Index {
     placed: Placed,
 }
 
-/// The last paths that something else is at than before: they came, went or
-/// became another kind. What the tree is made of, besides `parents`.
+/// The last paths that something else is at than before: they came, went,
+/// became another kind or got another icon. What the tree is made of, besides `parents`.
 #[derive(Default)]
 struct Placed {
     paths: VecDeque<VaultPath>,
@@ -623,6 +627,10 @@ impl Index {
         let drawing = |note: Option<&NoteIndex>| note.and_then(|note| note.drawing);
         if drawing(note.as_ref()) != drawing(self.notes.get(&path)) {
             self.forget_known();
+        }
+        let icon = |note: Option<&NoteIndex>| note.and_then(|note| note.icon.clone());
+        if icon(note.as_ref()) != icon(self.notes.get(&path)) {
+            self.touch(&path);
         }
         self.set_aliases(
             &path,

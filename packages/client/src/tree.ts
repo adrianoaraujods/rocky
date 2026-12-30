@@ -109,7 +109,8 @@ export function changed(
           child.kind === "folder" ? inside.get(child.path) : undefined
         if (!before) return child
         // Its name is its path's; a folder says little else of itself.
-        return before.folderNote === child.folderNote
+        return before.folderNote === child.folderNote &&
+          before.folderNoteIcon === child.folderNoteIcon
           ? before
           : { ...child, children: before.children }
       })

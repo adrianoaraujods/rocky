@@ -1,6 +1,7 @@
 //! Telling a page that shows the tree what changed in it, rather than sending
 //! a large vault's whole tree again after each change.
 
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::*;
@@ -55,6 +56,7 @@ impl<S: Storage> Vault<S> {
         let placed = self.index.placed_since(count.parse().ok()?)?;
         let overlay = Overlay {
             entries: self.index.entries(),
+            notes: self.index.notes(),
             children: |folder: &VaultPath| self.index.children(folder),
             same_name: |note: &VaultPath| self.notes_named_as(note),
             clones: &self.told.clones,
@@ -103,10 +105,12 @@ impl<S: Storage> Vault<S> {
             }
             folders.insert(parent);
         }
-        let mut cloned = false;
+        // A clone is listed with its icon and with those that have its name.
+        let clones: HashSet<_> = self.told.clones.values().flatten().collect();
+        let mut cloned = placed.iter().any(|path| clones.contains(path));
         for name in &names {
             for note in self.notes_with_key(name.clone()) {
-                cloned = cloned || self.told.clones.values().any(|notes| notes.contains(note));
+                cloned = cloned || clones.contains(note);
                 folders.extend(note.parent());
             }
         }
