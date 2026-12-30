@@ -57,6 +57,23 @@ export interface Client {
   copyFile(path: string): Promise<string>
 
   /**
+   * Creates a file named `name` (without its extension) in `folder` from the
+   * file at `template`, and resolves to its path. It is of the template's type
+   * and holds what that does, with each `{{ title }}`, `{{ today }}` and
+   * `{{ now }}` filled in: in the text and properties of a note, the text of a
+   * drawing, the cells of a spreadsheet. `now` is the user's local time,
+   * `2026-12-24T14:30:05`. Fails as `createNote` does, and with
+   * `InvalidTemplate` when the template asks for something else, saying what
+   * and on which line; then there is no new file.
+   */
+  createFromTemplate(
+    template: string,
+    folder: string,
+    name: string,
+    now: string,
+  ): Promise<string>
+
+  /**
    * Saves `bytes`, exactly, as the existing file at `path`, as `writeFile` does text:
    * for a plugin's binary files, such as a spreadsheet's `.xlsx`. Fails with
    * `NotFound` for a path that is not an indexed file, and for a note whose
@@ -628,6 +645,11 @@ export type WorkspaceSettings = {
    */
   includeHiddenInSearch?: boolean
   /**
+   * The folder whose files new ones can be made from, from the vault's root:
+   * `Templates` by default, none when it is blank.
+   */
+  "templates.folder"?: string
+  /**
    * The shortcuts the user chose, by command id and in plugin key syntax; null
    * for a command whose shortcut the user removed.
    */
@@ -833,6 +855,8 @@ export type ClientErrorCode =
    */
   | "DuplicateName"
   | "UnknownNoteType"
+  /** A template can't be filled in; the message says where and why. */
+  | "InvalidTemplate"
   /** Links that should follow a rename or move were left as they are. */
   | "LinksNotUpdated"
   /** The properties cannot be written into the note. */

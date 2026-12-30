@@ -88,6 +88,36 @@ it("copies a file through the native copy_file command", async () => {
   ])
 })
 
+it("makes a file from a template through the native command", async () => {
+  const calls: { command: string; args?: Record<string, unknown> }[] = []
+  const invoke = (async (command: string, args?: Record<string, unknown>) => {
+    calls.push({ command, args })
+    return "Work/Monday.typ"
+  }) as Invoke
+  const client = createTauriClient(invoke)
+  const now = "2026-03-07T14:05:09"
+
+  const path = await client.createFromTemplate(
+    "Templates/Day.typ",
+    "Work",
+    "Monday",
+    now,
+  )
+
+  expect(path).toBe("Work/Monday.typ")
+  expect(calls).toEqual([
+    {
+      command: "create_from_template",
+      args: {
+        template: "Templates/Day.typ",
+        folder: "Work",
+        name: "Monday",
+        now,
+      },
+    },
+  ])
+})
+
 it("saves a file's bytes through the native write_file_bytes command, as base64", async () => {
   const calls: { command: string; args?: Record<string, unknown> }[] = []
   const invoke = (async (command: string, args?: Record<string, unknown>) => {

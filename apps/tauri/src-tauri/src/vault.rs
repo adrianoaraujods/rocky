@@ -6,8 +6,8 @@ use std::path::PathBuf;
 
 use rocky_core::{
     FolderStorage, Heading, IndexDelta, NodeKind, NoteSummary, ParentResolution, PluginFolder,
-    PropertyUse, ResolvedLink, SearchResult, Settings, SheetBacklink, Snippet, TrashEntry,
-    UnreadLinks, Unreadable, Vault, VaultPath,
+    PropertyUse, ResolvedLink, SearchResult, Settings, SheetBacklink, Snippet, TemplateValues,
+    TrashEntry, UnreadLinks, Unreadable, Vault, VaultPath,
 };
 use serde::{Deserialize, Serialize};
 use tauri::Emitter as _;
@@ -63,6 +63,7 @@ impl From<rocky_core::Error> for CommandError {
             Error::AlreadyExists(_) => "AlreadyExists",
             Error::DuplicateName { .. } => "DuplicateName",
             Error::UnknownNoteType(_) => "UnknownNoteType",
+            Error::InvalidTemplate { .. } => "InvalidTemplate",
             Error::LinksNotUpdated { .. } => "LinksNotUpdated",
         };
         Self::new(code, error.to_string())
@@ -180,6 +181,24 @@ pub async fn copy_file(open: tauri::State<'_, OpenVault>, path: String) -> Resul
     let mut vault = open.turn("copyFile").await?;
     let copy = vault.copy_file(&VaultPath::new(&path)?).await?;
     Ok(copy.as_str().to_owned())
+}
+
+/// Creates a file named `name` (without its extension) in `folder` from the
+/// file `template`, its `{{ name }}` marks filled in; `now` is the user's local
+/// time, `2026-12-24T14:30:05`. Resolves to its path.
+#[tauri::command]
+pub async fn create_from_template(
+    open: tauri::State<'_, OpenVault>,
+    template: String,
+    folder: String,
+    name: String,
+    now: String,
+) -> Result<String> {
+    let mut vault = open.turn("createFromTemplate").await?;
+    let (template, folder) = (VaultPath::new(&template)?, VaultPath::new(&folder)?);
+    let values = TemplateValues::at(&now)?;
+    let made = vault.create_from_template(&template, &folder, &name, &values);
+    Ok(made.await?.as_str().to_owned())
 }
 
 /// Creates an empty note named `name` (without its extension) in `folder`,
@@ -923,6 +942,13 @@ mod tests {
             "InvalidProperties"
         );
         assert_eq!(code(Error::Storage("x".into())), "Storage");
+        assert_eq!(
+            code(Error::InvalidTemplate {
+                template: path.clone(),
+                problem: "line 1".into()
+            }),
+            "InvalidTemplate"
+        );
         let problem = NameProblem::of("a/b").unwrap();
         assert_eq!(
             code(Error::InvalidName {

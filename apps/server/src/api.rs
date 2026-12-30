@@ -16,8 +16,8 @@ use axum::{Router, middleware};
 use base64::Engine as _;
 use rocky_core::{
     DocumentType, FolderStorage, Heading, NoteSummary, ParentResolution, PluginFolder, PropertyUse,
-    ResolvedLink, SearchResult, Settings, SheetBacklink, Snippet, TrashEntry, TreeChanges,
-    UnreadLinks, Unreadable, Vault, VaultPath,
+    ResolvedLink, SearchResult, Settings, SheetBacklink, Snippet, TemplateValues, TrashEntry,
+    TreeChanges, UnreadLinks, Unreadable, Vault, VaultPath,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -73,6 +73,7 @@ impl From<rocky_core::Error> for ApiError {
             Error::AlreadyExists(_) => (StatusCode::CONFLICT, "AlreadyExists"),
             Error::DuplicateName { .. } => (StatusCode::CONFLICT, "DuplicateName"),
             Error::UnknownNoteType(_) => (StatusCode::BAD_REQUEST, "UnknownNoteType"),
+            Error::InvalidTemplate { .. } => (StatusCode::BAD_REQUEST, "InvalidTemplate"),
             Error::LinksNotUpdated { .. } => (StatusCode::CONFLICT, "LinksNotUpdated"),
         };
         Self::new(status, code, error.to_string())
@@ -124,6 +125,7 @@ pub fn router(state: State) -> Router {
         .route("/vault/createFile", post(create_file))
         .route("/vault/createNote", post(create_note))
         .route("/vault/copyFile", post(copy_file))
+        .route("/vault/createFromTemplate", post(create_from_template))
         .route("/vault/createFolder", post(create_folder))
         .route("/vault/resolveLink", post(resolve_link))
         .route("/vault/resolveParent", post(resolve_parent))
@@ -300,6 +302,29 @@ async fn copy_file(Extract(state): Extract<State>, Json(args): Json<PathArgs>) -
     let mut vault = state.vault.lock().await;
     let path = vault.copy_file(&VaultPath::new(&args.path)?).await?;
     Ok(Json(path.as_str().to_owned()))
+}
+
+#[derive(Deserialize)]
+struct CreateFromTemplate {
+    template: String,
+    folder: String,
+    name: String,
+    /// The user's local time, `2026-12-24T14:30:05`: the server can be in
+    /// another place.
+    now: String,
+}
+
+/// Creates a file from a template, its `{{ name }}` marks filled in.
+async fn create_from_template(
+    Extract(state): Extract<State>,
+    Json(args): Json<CreateFromTemplate>,
+) -> Result<String> {
+    let template = VaultPath::new(&args.template)?;
+    let folder = VaultPath::new(&args.folder)?;
+    let values = TemplateValues::at(&args.now)?;
+    let mut vault = state.vault.lock().await;
+    let made = vault.create_from_template(&template, &folder, &args.name, &values);
+    Ok(Json(made.await?.as_str().to_owned()))
 }
 
 #[derive(Deserialize)]

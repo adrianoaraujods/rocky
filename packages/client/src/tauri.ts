@@ -35,6 +35,7 @@ const CODES: ReadonlySet<string> = new Set<ClientErrorCode>([
   "AlreadyExists",
   "DuplicateName",
   "UnknownNoteType",
+  "InvalidTemplate",
   "LinksNotUpdated",
   // The shell's folder picker refuses when the user did not grant all-files
   // access (Android 11+); the code exists on every client (web.ts throws it).
@@ -70,6 +71,8 @@ export function createTauriClient(invoke: Invoke = tauriInvoke): Client {
     createFile: (folder, name, text) =>
       call("create_file", { folder, name, text }),
     copyFile: (path) => call("copy_file", { path }),
+    createFromTemplate: (template, folder, name, now) =>
+      call("create_from_template", { template, folder, name, now }),
     createFolder: (folder, name) => call("create_folder", { folder, name }),
     rename: (path, name) => call("rename", { path, name }),
     moveTo: (path, folder) => call("move_to", { path, folder }),

@@ -97,6 +97,7 @@ function fakeClient(): { client: Client; saved: WorkspaceSettings[] } {
     createNote: unused,
     createFile: unused,
     copyFile: unused,
+    createFromTemplate: unused,
     writeFileBytes: unused,
     createFolder: unused,
     rename: unused,

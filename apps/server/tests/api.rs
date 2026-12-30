@@ -570,6 +570,34 @@ async fn a_file_is_copied_next_to_it() {
 }
 
 #[tokio::test]
+async fn a_file_is_made_from_a_template() {
+    let mut server = Server::signed_in(&[
+        ("Templates/Day.typ", "= {{ title }}, {{ now }}"),
+        ("Templates/Bad.typ", "\n{{ author }}"),
+    ])
+    .await;
+    let args = |template: &str| {
+        let now = "2026-03-07T14:05:09";
+        json!({ "template": template, "folder": "Templates", "name": "Mon", "now": now })
+    };
+
+    let bad = server
+        .call("createFromTemplate", args("Templates/Bad.typ"))
+        .await;
+    let made = server
+        .call("createFromTemplate", args("Templates/Day.typ"))
+        .await;
+
+    assert_eq!(bad.json()["code"], "InvalidTemplate");
+    assert!(bad.json()["message"].as_str().unwrap().contains("line 2"));
+    assert_eq!(made.json(), "Templates/Mon.typ");
+    assert_eq!(
+        std::fs::read_to_string(server.vault.path().join("Templates/Mon.typ")).unwrap(),
+        "= Mon, 2026-03-07T14:05:09"
+    );
+}
+
+#[tokio::test]
 async fn a_note_is_created_in_the_default_or_the_named_note_type() {
     let mut server = Server::signed_in(&[(
         ".rocky/settings.json",

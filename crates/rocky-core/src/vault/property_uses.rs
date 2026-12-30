@@ -27,13 +27,13 @@ pub struct ValueUse {
 impl<S: Storage> Vault<S> {
     /// Each property key with its values and how many notes use them, the most
     /// used first, then by name. Hidden notes are left out as in
-    /// [`list_notes`](Self::list_notes), and so are values that do not fit in
+    /// [`list_notes`](Self::list_notes), templates too, and so are values that do not fit in
     /// a field: nested, empty, very long or of several lines. It reads no
     /// files.
     pub fn list_properties(&self) -> Vec<PropertyUse> {
         let mut keys: HashMap<&str, (usize, HashMap<&str, usize>)> = HashMap::new();
         let notes = self.index.notes().iter();
-        for (_, note) in notes.filter(|(path, _)| self.offers(path)) {
+        for (_, note) in notes.filter(|(path, _)| self.offers(path) && !self.is_template(path)) {
             for (key, values) in &note.properties {
                 let (uses, known) = keys.entry(key).or_default();
                 *uses += 1;

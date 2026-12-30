@@ -140,6 +140,7 @@ function fakeClient(current: WorkspaceSettings = settings) {
     createNote: unused,
     createFile: unused,
     copyFile: unused,
+    createFromTemplate: unused,
     writeFileBytes: unused,
     createFolder: unused,
     rename: unused,

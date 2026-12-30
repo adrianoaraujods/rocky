@@ -638,7 +638,7 @@ fn closed_span(text: &str, format: HeaderFormat) -> Option<HeaderSpan> {
 }
 
 /// The Typst comment delimiter `yaml` contains, if any.
-fn comment_delimiter(yaml: &str) -> Option<&'static str> {
+pub(crate) fn comment_delimiter(yaml: &str) -> Option<&'static str> {
     match (yaml.find("*/"), yaml.find("/*")) {
         (Some(close), Some(open)) if open < close => Some("/*"),
         (Some(_), _) => Some("*/"),

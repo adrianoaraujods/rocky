@@ -46,6 +46,7 @@ function fakeClient(): Client & { exports: number } {
     createNote: unused,
     createFile: unused,
     copyFile: unused,
+    createFromTemplate: unused,
     writeFileBytes: unused,
     createFolder: unused,
     rename: unused,

@@ -36,6 +36,7 @@ mod resolve;
 mod search_index;
 mod sheets;
 mod sweep;
+mod templates;
 mod tree_changes;
 
 use convert::converted_path;
@@ -932,8 +933,8 @@ impl<S: Storage> Vault<S> {
             .filter(|(path, _)| self.offers(path))
             .map(|(path, note)| NoteSummary {
                 path: path.clone(),
-                title: note.title.clone(),
-                aliases: note.aliases.clone(),
+                title: self.title_of(path, note),
+                aliases: self.aliases_of(path, note),
             })
             .collect()
     }

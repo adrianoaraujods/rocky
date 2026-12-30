@@ -22,6 +22,9 @@ pub(crate) fn settings_path() -> Result<VaultPath> {
     VaultPath::new(SETTINGS_PATH)
 }
 
+/// The plugin that templates are (ADR-0029).
+const TEMPLATES_PLUGIN: &str = "templates";
+
 /// The workspace settings of a vault.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -57,6 +60,10 @@ pub struct Settings {
     /// Whether search, quick open and the link picker offer hidden files. The
     /// file tree has a choice of its own.
     pub include_hidden_in_search: bool,
+    /// The folder whose files new ones can be made from, from the vault's root.
+    /// None when it is blank.
+    #[serde(rename = "templates.folder")]
+    pub templates_folder: String,
     /// Keys this version of Rocky does not know, kept as they were.
     #[serde(flatten)]
     pub other: Map<String, Value>,
@@ -107,12 +114,15 @@ impl Default for Settings {
             link_target: LinkTargetStyle::default(),
             double_bracket: false,
             snippets: Vec::new(),
-            enabled_plugins: vec!["image".to_owned(), "code".to_owned(), "pdf".to_owned()],
+            enabled_plugins: ["image", "code", "pdf", TEMPLATES_PLUGIN]
+                .map(str::to_owned)
+                .to_vec(),
             allow_third_party_plugins: false,
             default_note_type: DocumentType::typst(),
             markdown_links: MarkdownLinks::default(),
             show_hidden_files: false,
             include_hidden_in_search: false,
+            templates_folder: "Templates".to_owned(),
             other: Map::new(),
         }
     }
@@ -145,6 +155,7 @@ impl<'de> Deserialize<'de> for Settings {
             "includeHiddenInSearch",
             &mut settings.include_hidden_in_search,
         );
+        take(&mut map, "templates.folder", &mut settings.templates_folder);
         settings.other = map;
         Ok(settings)
     }
@@ -165,6 +176,13 @@ impl Settings {
     /// unreadable gives the defaults.
     pub(crate) fn from_json(bytes: &[u8]) -> Self {
         serde_json::from_slice(bytes).unwrap_or_default()
+    }
+
+    /// The folder of the templates, when the vault has them on.
+    pub(crate) fn templates(&self) -> Option<&str> {
+        let folder = self.templates_folder.trim().trim_matches('/');
+        let is_on = self.enabled_plugins.iter().any(|id| id == TEMPLATES_PLUGIN);
+        (is_on && !folder.is_empty()).then_some(folder)
     }
 
     /// The text of `.rocky/settings.json`: pretty JSON with a final newline.

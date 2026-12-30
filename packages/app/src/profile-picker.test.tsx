@@ -102,6 +102,7 @@ function fakeClient(initial: WorkspaceSettings, hasSaved: boolean) {
     writeLayout: unused,
     createFile: unused,
     copyFile: unused,
+    createFromTemplate: unused,
     writeFileBytes: unused,
     createFolder: unused,
     rename: unused,

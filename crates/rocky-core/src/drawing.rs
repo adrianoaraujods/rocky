@@ -95,6 +95,25 @@ impl<'a> Element<'a> {
     }
 }
 
+/// A string of a drawing: what it says, and where it is written, quotes and
+/// all.
+pub(crate) struct Said {
+    pub text: String,
+    pub place: Range<usize>,
+}
+
+/// The text of an element, as the user typed it.
+pub(crate) struct DrawnText {
+    pub said: Said,
+    /// Where it is again, with the line breaks of its box.
+    pub wrapped: Option<Range<usize>>,
+    /// The change that tells the drawing's page to give the element the size
+    /// of its text (`measure.ts` there), which only a page can tell.
+    pub unmeasured: (Range<usize>, String),
+}
+
+const UNMEASURED: &str = "\"rocky\":{\"unmeasured\":true}";
+
 /// A drawing's text, taken apart.
 pub(crate) struct Drawing<'a> {
     text: &'a str,
@@ -152,14 +171,103 @@ impl<'a> Drawing<'a> {
 
     /// The elements that are not deleted.
     fn elements(&self) -> Vec<Element<'a>> {
+        self.placed_elements()
+            .into_iter()
+            .map(|(_, one)| one)
+            .collect()
+    }
+
+    /// The same, each with its own JSON.
+    fn placed_elements(&self) -> Vec<(&'a RawValue, Element<'a>)> {
         let raw: Vec<&'a RawValue> = self
             .entries
             .get("elements")
             .and_then(|elements| serde_json::from_str(elements.get()).ok())
             .unwrap_or_default();
         raw.into_iter()
-            .filter_map(|element| serde_json::from_str::<Element>(element.get()).ok())
-            .filter(|element| element.is_deleted.is_none_or(|raw| raw.get() != "true"))
+            .filter_map(|raw| Some((raw, serde_json::from_str::<Element>(raw.get()).ok()?)))
+            .filter(|(_, element)| element.is_deleted.is_none_or(|raw| raw.get() != "true"))
+            .collect()
+    }
+
+    fn said(&self, raw: &RawValue) -> Option<Said> {
+        Some(Said {
+            text: string(raw)?,
+            place: self.range(raw),
+        })
+    }
+
+    /// The strings in the values of the properties, however deep.
+    pub fn property_values(&self) -> Vec<Said> {
+        self.property_strings().1
+    }
+
+    pub fn property_keys(&self) -> Vec<Said> {
+        self.property_strings().0
+    }
+
+    fn property_strings(&self) -> (Vec<Said>, Vec<Said>) {
+        let (mut keys, mut values) = (Vec::new(), Vec::new());
+        let mut left: Vec<&'a RawValue> = self.entries.get(KEY).into_iter().collect();
+        while let Some(raw) = left.pop() {
+            match raw.get().as_bytes().first() {
+                Some(b'"') => values.extend(self.said(raw)),
+                Some(b'[') => left.extend(
+                    serde_json::from_str::<Vec<&'a RawValue>>(raw.get()).unwrap_or_default(),
+                ),
+                Some(b'{') => {
+                    if let Ok(entries) = serde_json::from_str::<Entries<'a>>(raw.get()) {
+                        for (key, value) in entries.0 {
+                            keys.extend(self.said(key));
+                            left.push(value);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        (keys, values)
+    }
+
+    /// The names of the frames, and the link that each element can have.
+    pub fn names_and_links(&self) -> Vec<Said> {
+        let elements = self.elements().into_iter();
+        let raw = elements.flat_map(|element| [element.name, element.link]);
+        raw.flatten().filter_map(|raw| self.said(raw)).collect()
+    }
+
+    pub fn texts(&self) -> Vec<DrawnText> {
+        let elements = self.placed_elements().into_iter();
+        elements
+            .filter_map(|(raw, element)| {
+                let original = element.original_text.and_then(|raw| self.said(raw));
+                let text = element.text.and_then(|raw| self.said(raw));
+                let (said, wrapped) = match (original, text) {
+                    (Some(original), text) => (original, text.map(|text| text.place)),
+                    (None, text) => (text?, None),
+                };
+                let unmeasured = match element.custom_data {
+                    Some(data) if data.get().starts_with('{') => {
+                        let inside = self.range(data).start + 1;
+                        let comma = if data.get()[1..].trim_start().starts_with('}') {
+                            ""
+                        } else {
+                            ","
+                        };
+                        (inside..inside, format!("{UNMEASURED}{comma}"))
+                    }
+                    Some(data) => (self.range(data), format!("{{{UNMEASURED}}}")),
+                    None => {
+                        let inside = self.range(raw).start + 1;
+                        (inside..inside, format!("\"customData\":{{{UNMEASURED}}},"))
+                    }
+                };
+                Some(DrawnText {
+                    said,
+                    wrapped,
+                    unmeasured,
+                })
+            })
             .collect()
     }
 

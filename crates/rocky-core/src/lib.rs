@@ -21,6 +21,8 @@
 //!   including its `#heading` fragment (issue #63).
 //! - [`extract_headings`] reads a note's headings, and [`match_heading`]
 //!   finds the heading a `#fragment` points at: label first, then text.
+//! - [`Vault::create_from_template`] makes a file from another whose
+//!   `{{ name }}` marks [`TemplateValues`] fill in.
 //! - [`Settings`] are the workspace settings, in `.rocky/settings.json`.
 //! - [`Turn`] tells which calls a vault that is only listed can answer.
 //! - The window layout is kept as text in `.rocky/layout.json`
@@ -54,6 +56,7 @@ mod snippets;
 mod source;
 mod spreadsheet;
 mod storage;
+mod template;
 mod text;
 mod trash;
 mod tree;
@@ -81,6 +84,7 @@ pub use search::{SearchMatch, SearchResult};
 pub use settings::{LinkTargetStyle, MarkdownLinks, NameCollisions, Settings};
 pub use snippets::Snippet;
 pub use storage::{Changed, Changes, DirEntry, EntryKind, FileVersion, Stat, Storage};
+pub use template::TemplateValues;
 pub use trash::TrashEntry;
 pub use tree::{NodeKind, TreeChanges, TreeNode};
 pub use turn::Turn;

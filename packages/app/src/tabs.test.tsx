@@ -128,6 +128,7 @@ function fakeClient(): Client {
     },
     createFile: unused,
     copyFile: unused,
+    createFromTemplate: unused,
     writeFileBytes: unused,
     createFolder: unused,
     rename: unused,

@@ -109,6 +109,11 @@ export function vaultWrites(): VaultWrites {
           tell({ added: [path] })
           return path
         },
+        async createFromTemplate(...args) {
+          const path = await client.createFromTemplate(...args)
+          tell({ added: [path] })
+          return path
+        },
         async createChildNote(parent, name) {
           const child = await client.createChildNote(parent, name)
           moved(parent, child.parent)

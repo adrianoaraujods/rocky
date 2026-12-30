@@ -49,6 +49,7 @@ const CODES: ReadonlySet<string> = new Set<ClientErrorCode>([
   "AlreadyExists",
   "DuplicateName",
   "UnknownNoteType",
+  "InvalidTemplate",
   "LinksNotUpdated",
 ])
 
@@ -100,6 +101,7 @@ const ARGS: { [M in Method]: string[] } = {
   createNote: ["folder", "name", "documentType"],
   createFile: ["folder", "name", "text"],
   copyFile: ["path"],
+  createFromTemplate: ["template", "folder", "name", "now"],
   createFolder: ["folder", "name"],
   rename: ["path", "name"],
   moveTo: ["path", "folder"],
@@ -300,6 +302,8 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
     writeFileBytes: (path, bytes) => call("writeFileBytes", path, bytes),
     createFile: (folder, name, text) => call("createFile", folder, name, text),
     copyFile: (path) => call("copyFile", path),
+    createFromTemplate: (template, folder, name, now) =>
+      call("createFromTemplate", template, folder, name, now),
     createFolder: (folder, name) => call("createFolder", folder, name),
     rename: (path, name) => call("rename", path, name),
     moveTo: (path, folder) => call("moveTo", path, folder),

@@ -5,7 +5,7 @@
 //! Errors reach JS as `Error`s whose `name` is the `rocky_core::Error`
 //! variant (`NotFound`, `NotANote`, `InvalidPath`, `InvalidProperties`,
 //! `Storage`, `InvalidName`, `AlreadyExists`, `DuplicateName`,
-//! `UnknownNoteType`, `LinksNotUpdated`).
+//! `UnknownNoteType`, `InvalidTemplate`, `LinksNotUpdated`).
 //!
 //! [`read_properties`] and [`write_properties`] read and write a note's
 //! properties (ADR-0020) in text the editor holds, without a vault.
@@ -16,7 +16,9 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use js_sys::Promise;
-use rocky_core::{DocumentType, HeaderFormat, NoteHeader, Properties, Value, VaultPath};
+use rocky_core::{
+    DocumentType, HeaderFormat, NoteHeader, Properties, TemplateValues, Value, VaultPath,
+};
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::future_to_promise;
@@ -139,6 +141,8 @@ export interface WorkspaceSettings {
   showHiddenFiles?: boolean
   /** Whether search, quick open and the link picker offer hidden files. */
   includeHiddenInSearch?: boolean
+  /** The folder whose files new ones can be made from. */
+  "templates.folder"?: string
   /** Keys Rocky does not know are kept as they are. */
   [key: string]: unknown
 }
@@ -722,6 +726,28 @@ impl Vault {
         })
     }
 
+    /// Creates a file named `name` (without its extension) in `folder` from
+    /// the file `template`, its `{{ name }}` marks filled in; `now` is the
+    /// user's local time, `2026-12-24T14:30:05`. Resolves to its path.
+    #[wasm_bindgen(js_name = createFromTemplate, unchecked_return_type = "Promise<string>")]
+    pub fn create_from_template(
+        &self,
+        template: String,
+        folder: String,
+        name: String,
+        now: String,
+    ) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let template = VaultPath::new(&template).map_err(to_js)?;
+            let folder = VaultPath::new(&folder).map_err(to_js)?;
+            let values = TemplateValues::at(&now).map_err(to_js)?;
+            let mut vault = inner.try_borrow_mut().map_err(|_| busy())?;
+            let made = vault.create_from_template(&template, &folder, &name, &values);
+            Ok(JsValue::from_str(made.await.map_err(to_js)?.as_str()))
+        })
+    }
+
     /// Creates an empty note named `name` (without its extension) in
     /// `folder`, of the note type with id `document_type` or the vault's
     /// default; resolves to its path.
@@ -1220,6 +1246,7 @@ fn to_js(error: rocky_core::Error) -> JsValue {
         rocky_core::Error::AlreadyExists(_) => "AlreadyExists",
         rocky_core::Error::DuplicateName { .. } => "DuplicateName",
         rocky_core::Error::UnknownNoteType(_) => "UnknownNoteType",
+        rocky_core::Error::InvalidTemplate { .. } => "InvalidTemplate",
         rocky_core::Error::LinksNotUpdated { .. } => "LinksNotUpdated",
     };
     named_error(name, &error.to_string())

@@ -25,10 +25,10 @@ impl Turn {
         match call {
             "tree" | "readNote" | "readFile" | "openFile" | "showInExplorer" | "writeNote"
             | "writeFile" | "writeFileBytes" | "createNote" | "createFile" | "copyFile"
-            | "createFolder" | "readSettings" | "hasSettings" | "listSnippets" | "listPlugins"
-            | "readPluginFile" | "readLayout" | "writeLayout" | "readProperties"
-            | "writeProperties" | "exportVault" | "recentVaults" | "removeRecentVault"
-            | "lastVault" => Self::Files,
+            | "createFromTemplate" | "createFolder" | "readSettings" | "hasSettings"
+            | "listSnippets" | "listPlugins" | "readPluginFile" | "readLayout" | "writeLayout"
+            | "readProperties" | "writeProperties" | "exportVault" | "recentVaults"
+            | "removeRecentVault" | "lastVault" => Self::Files,
             "resolveLink" | "resolveParent" | "linkTarget" | "noteHeadings" | "listNotes"
             | "listProperties" | "search" | "pendingText" | "contentHash" | "setText"
             | "clearText" | "backlinks" | "sheetBacklinks" | "unreadLinks" | "unreadable"

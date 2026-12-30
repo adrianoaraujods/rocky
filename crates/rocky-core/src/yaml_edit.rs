@@ -444,9 +444,9 @@ fn steps<'a>(old: &[Value], new: &'a [Value]) -> Vec<Step<'a>> {
 }
 
 /// A piece of the text and what takes its place.
-type Cut = (Range<usize>, String);
+pub(crate) type Cut = (Range<usize>, String);
 
-fn apply(text: &str, mut cuts: Vec<Cut>) -> Option<String> {
+pub(crate) fn apply(text: &str, mut cuts: Vec<Cut>) -> Option<String> {
     cuts.sort_by_key(|(range, _)| (range.start, range.end));
     let mut edited = String::new();
     let mut from = 0;
@@ -512,7 +512,7 @@ fn next_line(text: &str, at: usize) -> usize {
 
 /// Whether `text` has the form of an ISO date (`2026-12-24`) or of a local date
 /// and time (`2026-12-24T14:30`, with or without seconds).
-fn is_date(text: &str) -> bool {
+pub(crate) fn is_date(text: &str) -> bool {
     const FORM: &[u8] = b"0000-00-00T00:00:00";
     matches!(text.len(), 10 | 16 | 19)
         && text.bytes().zip(FORM).all(|(byte, form)| match form {
@@ -550,7 +550,7 @@ fn value_text(value: &Value, indent: &str, eol: &str) -> Option<String> {
 }
 
 /// `value` as a list item, on one line and safe between `[` and `]`.
-fn item_text(value: &Value) -> Option<String> {
+pub(crate) fn item_text(value: &Value) -> Option<String> {
     let list = serde_saphyr::to_string(&FlowSeq(vec![value])).ok()?;
     let item = list.trim().strip_prefix('[')?.strip_suffix(']')?.trim();
     (!item.contains('\n')).then(|| item.to_owned())

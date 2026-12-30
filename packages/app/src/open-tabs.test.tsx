@@ -309,6 +309,7 @@ function memoryVault(files: Record<string, string>) {
       files[copy] = files[path]
       return copy
     },
+    createFromTemplate: unused,
     createFolder: unused,
     async createChildNote(path, name) {
       const parent = `${stem(path)}/${path}`

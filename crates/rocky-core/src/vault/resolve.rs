@@ -341,7 +341,11 @@ impl<S> Vault<S> {
         if !named.is_empty() || path.contains('/') {
             return self.resolution(named);
         }
-        let aliased = self.index.with_alias(path, &self.types);
+        let aliased = self.index.with_alias(path, &self.types).iter();
+        let aliased: Vec<VaultPath> = aliased
+            .filter(|note| !self.is_unfilled(note, path))
+            .cloned()
+            .collect();
         let exact: Vec<VaultPath> = aliased
             .iter()
             .filter(|note| {
@@ -350,11 +354,7 @@ impl<S> Vault<S> {
             })
             .cloned()
             .collect();
-        self.resolution(if exact.is_empty() {
-            aliased.to_vec()
-        } else {
-            exact
-        })
+        self.resolution(if exact.is_empty() { aliased } else { exact })
     }
 
     /// The notes and files with the name `path` ends in, in any case, whose

@@ -114,6 +114,7 @@ function fakeClient(
     writeFileBytes: unused,
     createFile: unused,
     copyFile: unused,
+    createFromTemplate: unused,
     createFolder: unused,
     rename: unused,
     moveTo: unused,

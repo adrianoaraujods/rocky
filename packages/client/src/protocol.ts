@@ -48,6 +48,10 @@ export type Calls = {
     result: string
   }
   copyFile: { args: [path: string]; result: string }
+  createFromTemplate: {
+    args: [template: string, folder: string, name: string, now: string]
+    result: string
+  }
   createFolder: { args: [folder: string, name: string]; result: string }
   rename: { args: [path: string, name: string]; result: string }
   moveTo: { args: [path: string, folder: string]; result: string }

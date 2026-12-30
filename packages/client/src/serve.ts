@@ -48,6 +48,7 @@ const CODES: ReadonlySet<string> = new Set<ClientErrorCode>([
   "AlreadyExists",
   "DuplicateName",
   "UnknownNoteType",
+  "InvalidTemplate",
   "LinksNotUpdated",
   "PermissionDenied",
 ])
@@ -182,6 +183,8 @@ export function serveVault(port: Port, options: ServeOptions): void {
         return open().createFile(...request.args)
       case "copyFile":
         return open().copyFile(...request.args)
+      case "createFromTemplate":
+        return open().createFromTemplate(...request.args)
       case "createFolder":
         return open().createFolder(...request.args)
       case "rename":

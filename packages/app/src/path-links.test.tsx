@@ -111,6 +111,7 @@ function fakeClient(opened: string[]): Client {
     createNote: unused,
     createFile: unused,
     copyFile: unused,
+    createFromTemplate: unused,
     writeFileBytes: unused,
     createFolder: unused,
     rename: unused,
