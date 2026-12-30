@@ -104,6 +104,20 @@ describe("link picker", () => {
     expect(host.requests).toHaveLength(1)
   })
 
+  it("a host with a key of its own takes that one, and not Ctrl+K", () => {
+    const host = {
+      ...recorder(),
+      isKey: ({ key }: KeyboardEvent) => key === "F4",
+    }
+    const view = editor([linkPicker(host)])
+    pressCtrlK(view)
+    expect(host.requests).toHaveLength(0)
+    const press = new KeyboardEvent("keydown", { key: "F4", cancelable: true })
+    view.contentDOM.dispatchEvent(press)
+    expect(host.requests).toHaveLength(1)
+    expect(press.defaultPrevented).toBe(true)
+  })
+
   it("the chosen link is inserted where the picker was opened", () => {
     const host = recorder()
     const view = editor([linkPicker(host)])

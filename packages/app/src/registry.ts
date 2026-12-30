@@ -8,9 +8,16 @@ import {
   type PluginManifest,
   type PluginSetting,
   type PluginTool,
-  isPluginShortcut,
   pluginEnabled,
 } from "./plugins.ts"
+import {
+  isShortcut,
+  ownShortcuts,
+  sameShortcut,
+  shortcutLabel,
+  type ShortcutScope,
+  type ShortcutSettings,
+} from "./shortcut-keys.ts"
 
 export type RegisteredTool = PluginTool & { pluginId: string }
 
@@ -25,7 +32,7 @@ export type RegisteredCommand = PluginCommand & {
 export type RegisteredKeybinding = PluginKeybinding & {
   pluginId: string
   runs: string
-  scope: "app" | "editor"
+  scope: ShortcutScope
 }
 
 export type RegisteredSetting = PluginSetting & { pluginId: string }
@@ -49,15 +56,6 @@ export const sidebarCommandEdges: ReadonlyMap<string, SidebarEdge> = new Map([
   ["toggle-bottom-sidebar", "bottom"],
 ])
 
-/** The commands whose keys the Shortcuts tab changes, as it names them. */
-export const changeableShortcuts: ReadonlyMap<string, string> = new Map([
-  ["toggle-sidebar", "Left sidebar"],
-  ["toggle-right-sidebar", "Right sidebar"],
-  ["toggle-top-sidebar", "Top sidebar"],
-  ["toggle-bottom-sidebar", "Bottom sidebar"],
-  ["toggle-hidden-files", "Hidden files"],
-])
-
 /**
  * Commands that put the focus in a field, such as a name in the file tree, in
  * the note's text or in a New tab: the palette leaves it there as it closes.
@@ -74,15 +72,6 @@ export const FIELD_COMMANDS = new Set([
   "new-tab",
 ])
 
-/** `Mod+Shift+g` as shown to the user: `Ctrl+Shift+G`. */
-export function shortcutLabel(key: string): string {
-  return key
-    .split("+")
-    .map((part) => (part === "Mod" ? "Ctrl" : part.toUpperCase()))
-    .map((part) => (part === "SHIFT" ? "Shift" : part === "ALT" ? "Alt" : part))
-    .join("+")
-}
-
 /**
  * Registers the contributions of the plugins that are on in a vault whose
  * `enabledPlugins` setting is `enabledPlugins`. The core plugin is always on;
@@ -90,11 +79,12 @@ export function shortcutLabel(key: string): string {
  * `trusted-worker` tier, contributes nothing. When
  * two contributions clash (same tool id, command id, setting key or key
  * combination) the first registered wins, so Rocky's own are never shadowed.
+ * `own` has the shortcuts the user chose, which win over all others.
  */
 export function buildRegistry(
   plugins: readonly PluginManifest[],
   enabledPlugins: readonly string[] | undefined,
-  sidebarShortcuts?: Record<string, string>,
+  own?: ShortcutSettings,
 ): PluginRegistry {
   const active = plugins.filter(
     (plugin) =>
@@ -106,7 +96,7 @@ export function buildRegistry(
   const tools: RegisteredTool[] = []
   const commands: RegisteredCommand[] = []
   const settings: RegisteredSetting[] = []
-  const rawKeybindings: { pluginId: string; binding: PluginKeybinding }[] = []
+  const rawKeybindings: PluginKeybinding[] = []
 
   const addCommand = (command: RegisteredCommand) => {
     if (!commands.some((existing) => existing.id === command.id)) {
@@ -160,48 +150,66 @@ export function buildRegistry(
       }
       settings.push({ ...setting, pluginId: plugin.id })
     }
-    for (const binding of contributes.keybindings ?? []) {
-      rawKeybindings.push({ pluginId: plugin.id, binding })
-    }
+    rawKeybindings.push(...(contributes.keybindings ?? []))
   }
 
-  const keybindings: RegisteredKeybinding[] = []
-  for (const { pluginId, binding } of rawKeybindings) {
-    const command = commands.find(
-      (candidate) => candidate.id === binding.command,
-    )
-    if (!command) continue
-    const override = sidebarShortcuts?.[command.id]
-    const key =
-      pluginId === CORE_PLUGIN_ID &&
-      changeableShortcuts.has(command.id) &&
-      isPluginShortcut(override) &&
-      !rawKeybindings.some(
-        ({ binding: other }) =>
-          other.command !== command.id &&
-          other.key.toLowerCase() === override.toLowerCase(),
-      ) &&
-      !keybindings.some(
-        (other) => other.key.toLowerCase() === override.toLowerCase(),
-      )
-        ? override
-        : binding.key
-    if (
-      keybindings.some(
-        (existing) => existing.key.toLowerCase() === key.toLowerCase(),
-      )
-    ) {
-      continue
-    }
-    keybindings.push({
+  const keybindings = resolveKeys(commands, rawKeybindings, own)
+  for (const command of commands) {
+    // A command shows its first key combination.
+    const first = keybindings.find((key) => key.command === command.id)
+    if (first) command.shortcut = shortcutLabel(first.key)
+  }
+  return { tools, commands, keybindings, settings }
+}
+
+/**
+ * The keys of `commands`: the user's own come before all that plugins
+ * contribute, and take the place of every one of the command's.
+ */
+function resolveKeys(
+  commands: readonly RegisteredCommand[],
+  contributed: readonly PluginKeybinding[],
+  settings: ShortcutSettings | undefined,
+): RegisteredKeybinding[] {
+  const own = ownShortcuts(settings)
+  const chosen: RegisteredKeybinding[] = []
+  const settled = new Set<string>()
+  const isTaken = (key: string) =>
+    chosen.some((binding) => sameShortcut(binding.key, key))
+  const add = (command: RegisteredCommand, binding: PluginKeybinding) => {
+    if (isTaken(binding.key)) return false
+    chosen.push({
       ...binding,
-      key,
-      pluginId,
+      pluginId: command.pluginId,
       runs: command.runs,
       scope: binding.scope ?? "app",
     })
-    // A command shows its first key combination.
-    command.shortcut ??= shortcutLabel(key)
+    return true
   }
-  return { tools, commands, keybindings, settings }
+  for (const command of commands) {
+    const key = own.get(command.id)
+    const scope = scopeOf(command.id, contributed)
+    if (key === null) settled.add(command.id)
+    // One that is no shortcut, or another command's too, does not count.
+    else if (
+      isShortcut(key, scope) &&
+      add(command, { command: command.id, key, scope })
+    )
+      settled.add(command.id)
+  }
+  for (const binding of contributed) {
+    const command = commands.find(({ id }) => id === binding.command)
+    if (command && !settled.has(command.id)) add(command, binding)
+  }
+  return chosen
+}
+
+/** Where the shortcut of a command is heard, also when it has none. */
+export function scopeOf(
+  command: string,
+  contributed: readonly PluginKeybinding[],
+): ShortcutScope {
+  return (
+    contributed.find((binding) => binding.command === command)?.scope ?? "app"
+  )
 }

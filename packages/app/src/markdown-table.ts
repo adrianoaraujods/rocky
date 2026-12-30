@@ -48,6 +48,7 @@ import {
   type TableEdit,
   type TableModel,
 } from "./markdown-table-model.ts"
+import { isMac } from "./shortcut-keys.ts"
 import { smallestChange } from "./text-change.ts"
 
 // Tables in a Markdown note's live preview (ADR-0034). A table is one widget
@@ -384,10 +385,6 @@ const HANDLE = {
 }
 
 const DRAG_START_PX = 4
-
-function isMac() {
-  return /Mac|iPhone|iPad/.test(navigator.platform)
-}
 
 function rowKey(row: DrawnRow) {
   return row.cells.map((cell) => cell.source).join("\n")

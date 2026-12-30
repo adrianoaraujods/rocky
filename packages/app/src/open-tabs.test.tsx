@@ -3224,6 +3224,7 @@ describe("Ctrl+W on the desktop", () => {
       rocky: 1,
       event: "shortcuts",
       keys: ["Mod+T", "Mod+W"],
+      link: "Mod+K",
     })
     // One the page was not given is not its to press.
     await ask({ rocky: 1, event: "shortcut", key: "Mod+P" })

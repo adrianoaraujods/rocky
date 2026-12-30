@@ -48,6 +48,8 @@
       { "id": "new-note", "title": "New note", "keywords": ["create"] },
       { "id": "new-folder", "title": "New folder", "keywords": ["create"] },
       { "id": "insert-link", "title": "Insert link" },
+      { "id": "rename-file", "title": "Rename in the file tree" },
+      { "id": "delete-file", "title": "Delete in the file tree" },
       {
         "id": "toggle-source",
         "title": "Switch between live preview and source",
@@ -77,6 +79,8 @@
       { "command": "quick-open", "key": "Mod+O" },
       { "command": "command-palette", "key": "Mod+P" },
       { "command": "insert-link", "key": "Mod+K", "scope": "editor" },
+      { "command": "rename-file", "key": "F2", "scope": "tree" },
+      { "command": "delete-file", "key": "Delete", "scope": "tree" },
       { "command": "toggle-source", "key": "Mod+E" },
       { "command": "toggle-hidden-files", "key": "Mod+H" },
       {

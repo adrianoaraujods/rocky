@@ -1,0 +1,48 @@
+import { describe, expect, it } from "vitest"
+
+import { isShortcut, pressedShortcut } from "./shortcut-keys.ts"
+
+const press = (key: string, options: KeyboardEventInit = {}) =>
+  pressedShortcut(new KeyboardEvent("keydown", { key, ...options }))
+
+describe("the shortcut a key press is", () => {
+  it("has the modifiers in one order, with Cmd as Ctrl", () => {
+    expect(press("g", { ctrlKey: true })).toBe("Mod+G")
+    expect(press("g", { metaKey: true })).toBe("Mod+G")
+    expect(press("G", { ctrlKey: true, shiftKey: true, altKey: true })).toBe(
+      "Mod+Shift+Alt+G",
+    )
+    expect(press("j", { altKey: true })).toBe("Alt+J")
+    expect(press("F2")).toBe("F2")
+    expect(press("Delete")).toBe("Delete")
+  })
+
+  it("is the key's place when it types something else", () => {
+    const held = { ctrlKey: true, shiftKey: true }
+    expect(press("!", { ...held, code: "Digit1" })).toBe("Mod+Shift+1")
+    expect(press("щ", { ctrlKey: true, code: "KeyO" })).toBe("Mod+O")
+    expect(press("ß", { altKey: true, code: "KeyS" })).toBe("Alt+S")
+    expect(press("Dead", { altKey: true, code: "KeyE" })).toBe("Alt+E")
+  })
+
+  it("is none for text, a character of AltGr and other keys", () => {
+    expect(press("g")).toBeUndefined()
+    expect(press("G", { shiftKey: true })).toBeUndefined()
+    expect(
+      press("@", {
+        ctrlKey: true,
+        altKey: true,
+        code: "KeyQ",
+        modifierAltGraph: true,
+      }),
+    ).toBeUndefined()
+    expect(press("Enter", { ctrlKey: true })).toBeUndefined()
+    expect(press("Control", { ctrlKey: true })).toBeUndefined()
+  })
+
+  it("can be Delete only in the file tree", () => {
+    expect(isShortcut("Delete", "tree")).toBe(true)
+    expect(isShortcut("Delete")).toBe(false)
+    expect(isShortcut("Mod+Delete", "editor")).toBe(false)
+  })
+})

@@ -1,6 +1,23 @@
-import { createContext, type RefObject, useEffect, useMemo } from "react"
+import {
+  createContext,
+  type RefObject,
+  useContext,
+  useEffect,
+  useMemo,
+} from "react"
 
-import type { RegisteredKeybinding } from "./registry.ts"
+import { BUILT_IN_PLUGINS, CORE_PLUGIN_ID } from "./plugins.ts"
+import {
+  buildRegistry,
+  type RegisteredKeybinding,
+  sidebarCommandEdges,
+} from "./registry.ts"
+import {
+  isMac,
+  pressedShortcut,
+  sameShortcut,
+  shortcutLabel,
+} from "./shortcut-keys.ts"
 
 /**
  * Commands whose keys also work while a plugin's page has the focus. A drawing
@@ -9,28 +26,82 @@ import type { RegisteredKeybinding } from "./registry.ts"
 const FRAME_COMMANDS = new Set(["new-tab", "close-tab"])
 
 /**
- * Commands that a key held down runs once, so that it does not make a note
- * or the file tree flicker, open tab after tab or close every one, and that do
- * nothing behind a dialog.
+ * Commands whose keys do nothing in a sidebar that is a drawer over the rest,
+ * as what they change is behind it.
  */
-const ONCE_COMMANDS = new Set([
+const COVERED_COMMANDS = new Set([
   "toggle-source",
   "toggle-hidden-files",
   "new-tab",
   "close-tab",
 ])
 
-/** Whether a key for the command `runs` is left alone. */
+/** Commands whose keys also work in a dialog, which they replace or leave. */
+const DIALOG_COMMANDS = new Set([
+  "quick-open",
+  "command-palette",
+  ...sidebarCommandEdges.keys(),
+])
+
+/**
+ * Whether a key for the command `runs` is left alone. A key held down runs a
+ * command once, so that it does not open tab after tab or close every one.
+ */
 export function ignoresKey(
   runs: string,
   { repeat, target }: KeyboardEvent,
 ): boolean {
-  return (
-    ONCE_COMMANDS.has(runs) &&
-    (repeat ||
-      (target instanceof Element && target.closest('[role="dialog"]') !== null))
-  )
+  if (repeat) return true
+  const dialog =
+    target instanceof Element ? target.closest('[role="dialog"]') : null
+  if (!dialog) return false
+  return dialog.matches("[data-zone]")
+    ? COVERED_COMMANDS.has(runs)
+    : !DIALOG_COMMANDS.has(runs)
 }
+
+/** The keybindings in the open vault: Rocky's own as they come, without one. */
+export const Keybindings = createContext<readonly RegisteredKeybinding[]>(
+  buildRegistry(
+    BUILT_IN_PLUGINS.filter(({ id }) => id === CORE_PLUGIN_ID),
+    [],
+  ).keybindings,
+)
+
+/** The key of the command `runs` of the file tree, and as it is shown. */
+export function useTreeKey(runs: "rename-file" | "delete-file") {
+  const key = useContext(Keybindings).find(
+    (binding) => binding.scope === "tree" && binding.runs === runs,
+  )?.key
+  return { key, label: key && shortcutLabel(key) }
+}
+
+/** The key that inserts a link in a note's text, if there is one. */
+export function linkKeyOf(
+  keybindings: readonly RegisteredKeybinding[],
+): string | undefined {
+  return keybindings.find(
+    ({ scope, runs }) => scope === "editor" && runs === "insert-link",
+  )?.key
+}
+
+/** Whether `event`, heard in a note's text, asks for a link. */
+export function asksForLink(
+  event: KeyboardEvent,
+  keybindings: readonly RegisteredKeybinding[],
+): boolean {
+  const key = linkKeyOf(keybindings)
+  const pressed = pressedShortcut(event)
+  if (!key || !pressed || !sameShortcut(key, pressed)) return false
+  // On macOS, Ctrl with a letter edits text: Ctrl+K cuts the rest of a line.
+  return !(isMac() && event.ctrlKey && !event.metaKey)
+}
+
+/**
+ * On a field that takes any key as text of its own, such as the one that
+ * records a shortcut.
+ */
+export const TAKES_SHORTCUTS = { "data-takes-shortcuts": "" }
 
 /** The key combinations a plugin's page hands over to the app. */
 export const FrameShortcuts = createContext<readonly string[]>([])
@@ -45,7 +116,7 @@ export function pressShortcut(
   target.dispatchEvent(
     new KeyboardEvent("keydown", {
       key: parts.at(-1),
-      ctrlKey: true,
+      ctrlKey: parts.includes("mod"),
       shiftKey: parts.includes("shift"),
       altKey: parts.includes("alt"),
       repeat,
@@ -61,7 +132,9 @@ export function pressShortcut(
  * open, Ctrl+P commands, Ctrl+B sidebar, with Cmd on macOS). Listening at the
  * window means they also work while CodeMirror has focus; preventing a match's
  * default keeps, for instance, the browser's Print dialog closed for Ctrl+P.
- * Editor-scoped keys are the editor's own.
+ * They are heard before what has the focus, which can use a key the user chose
+ * for something else: Ctrl+Shift+K deletes a line in an editor.
+ * Editor-scoped and tree-scoped keys are the editor's and the file tree's own.
  *
  * Gives the keys for `FrameShortcuts`.
  */
@@ -81,31 +154,27 @@ export function useShortcuts({
     const bindings = keybindings.filter((binding) => binding.scope === "app")
     function onKeyDown(event: KeyboardEvent) {
       if (changingNow.current) return
-      if (!(event.ctrlKey || event.metaKey)) return
+      const pressed = pressedShortcut(event)
+      if (!pressed || event.isComposing) return
       // Behind the sign-in screen, the app is out of use.
       if (windowBody.current?.closest("[inert]")) return
       // A shell in a terminal owns Ctrl+P, Ctrl+B and the rest; only the
-      // Shift combinations (which shells don't use) reach the app.
+      // Ctrl+Shift combinations (which shells don't use) reach the app.
       if (
-        !event.shiftKey &&
         event.target instanceof Element &&
-        event.target.closest("[data-terminal]")
+        (event.target.closest("[data-takes-shortcuts]") ||
+          (event.target.closest("[data-terminal]") &&
+            !pressed.startsWith("Mod+Shift+")))
       ) {
         return
       }
-      const key = event.key.toLowerCase()
-      const binding = bindings.find((candidate) => {
-        const parts = candidate.key.toLowerCase().split("+")
-        return (
-          parts.at(-1) === key &&
-          parts.includes("shift") === event.shiftKey &&
-          parts.includes("alt") === event.altKey
-        )
-      })
-      if (binding) runCommand.current(binding.runs, event)
+      const binding = bindings.find(({ key }) => sameShortcut(key, pressed))
+      if (!binding) return
+      runCommand.current(binding.runs, event)
+      if (event.defaultPrevented) event.stopPropagation()
     }
-    window.addEventListener("keydown", onKeyDown)
-    return () => window.removeEventListener("keydown", onKeyDown)
+    window.addEventListener("keydown", onKeyDown, true)
+    return () => window.removeEventListener("keydown", onKeyDown, true)
   }, [keybindings, windowBody, changingNow, runCommand])
 
   return useMemo(

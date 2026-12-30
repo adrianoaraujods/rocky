@@ -6,6 +6,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react"
@@ -37,7 +38,16 @@ import {
 } from "./tab-state.tsx"
 import type { Theme } from "./theme.ts"
 import type { PickerRequest } from "./use-link-picker.ts"
-import { FrameShortcuts, pressShortcut } from "./use-shortcuts.ts"
+import { keyName } from "./shortcut-keys.ts"
+import {
+  FrameShortcuts,
+  Keybindings,
+  linkKeyOf,
+  pressShortcut,
+} from "./use-shortcuts.ts"
+
+/** The key that the pages of plugins take for a link. */
+const PAGE_LINK_KEY = "Mod+K"
 
 /** What a frame was opened for. */
 export type FrameContext =
@@ -103,19 +113,47 @@ const BRIDGE = `(() => {
   // Keys of the app's own, such as Ctrl+W, that it hears while the page has the
   // focus. Only those the user pressed, as above.
   let shortcuts = []
+  // The user's key for a link; the page itself listens to Ctrl+K, or Cmd+K.
+  let link = "${PAGE_LINK_KEY}"
+  const isMac = /Mac/.test(navigator.platform)
+  const codeOf = keyboard("code")
   const withShift = keyboard("shiftKey")
   const withAlt = keyboard("altKey")
+  const keyName = ${keyName.toString()}
   addEventListener("keydown", (event) => {
-    if (!event.isTrusted || !(withCtrl(event) || withMeta(event))) return
-    const pressed = shortcuts.find((shortcut) => {
-      const parts = shortcut.toLowerCase().split("+")
+    if (!event.isTrusted || composes(event)) return
+    const types = apply(getModifierState, event, ["AltGraph"]) && !isMac
+    const name = keyName(keyOf(event), codeOf(event), types)
+    const isPressed = (shortcut) => {
+      const parts = shortcut.toUpperCase().split("+")
       return (
-        parts.at(-1) === keyOf(event).toLowerCase() &&
-        parts.includes("shift") === withShift(event) &&
-        parts.includes("alt") === withAlt(event)
+        parts.at(-1) === name &&
+        parts.includes("MOD") === (withCtrl(event) || withMeta(event)) &&
+        parts.includes("SHIFT") === withShift(event) &&
+        parts.includes("ALT") === withAlt(event)
       )
-    })
-    if (!pressed) return
+    }
+    const pressed = shortcuts.find(isPressed)
+    if (!pressed) {
+      if (link === "${PAGE_LINK_KEY}") return
+      const asksLink = link !== null && isPressed(link)
+      if (!asksLink && !isPressed("${PAGE_LINK_KEY}")) return
+      apply(preventDefault, event, [])
+      apply(stopImmediatePropagation, event, [])
+      if (asksLink)
+        event.target.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "k",
+            code: "KeyK",
+            ctrlKey: !isMac,
+            metaKey: isMac,
+            repeat: repeats(event),
+            bubbles: true,
+            cancelable: true,
+          }),
+        )
+      return
+    }
     apply(preventDefault, event, [])
     apply(stopImmediatePropagation, event, [])
     send({ rocky: ${FRAME_PROTOCOL}, event: "shortcut", key: pressed, repeat: repeats(event) })
@@ -154,6 +192,7 @@ const BRIDGE = `(() => {
     if (message.event === "scripts") return run(message.scripts)
     if (message.event === "shortcuts") {
       shortcuts = message.keys
+      link = message.link
       return
     }
     if (message.event) {
@@ -624,7 +663,16 @@ export function PluginFrame({
   styleKey = "",
 }: PluginFrameProps) {
   const frame = useRef<HTMLIFrameElement>(null)
-  const shortcuts = useContext(FrameShortcuts)
+  const appKeys = useContext(FrameShortcuts)
+  const linkKey = linkKeyOf(useContext(Keybindings)) ?? null
+  // Ctrl+K stays what the page makes of it when that is no link.
+  const pageLink = plugin.permissions.includes("link-picker")
+    ? linkKey
+    : PAGE_LINK_KEY
+  const shortcuts = useMemo(
+    () => ({ keys: appKeys, link: pageLink }),
+    [appKeys, pageLink],
+  )
   // Whether the page announced that it saves on request, and the requests
   // it has not answered yet.
   const flushable = useRef(false)
@@ -1018,7 +1066,8 @@ export function PluginFrame({
         return
       }
       if (data?.rocky === FRAME_PROTOCOL && data.event === "shortcut") {
-        if (!frame.current || !live.current.shortcuts.includes(data.key)) return
+        if (!frame.current || !live.current.shortcuts.keys.includes(data.key))
+          return
         // The command is for the panel that is in use by then.
         flushSync(pressed)
         pressShortcut(frame.current, data.key, data.repeat === true)
@@ -1069,12 +1118,9 @@ export function PluginFrame({
           theme: live.current.theme,
           linkColors: linkColors(frame.current),
         })
-        if (live.current.shortcuts.length > 0)
-          reply({
-            rocky: FRAME_PROTOCOL,
-            event: "shortcuts",
-            keys: live.current.shortcuts,
-          })
+        const own = live.current.shortcuts
+        if (own.keys.length > 0 || own.link !== PAGE_LINK_KEY)
+          reply({ rocky: FRAME_PROTOCOL, event: "shortcuts", ...own })
         if (live.current.place)
           reply({
             rocky: FRAME_PROTOCOL,
@@ -1191,7 +1237,7 @@ export function PluginFrame({
     sendToPage.current?.({
       rocky: FRAME_PROTOCOL,
       event: "shortcuts",
-      keys: shortcuts,
+      ...shortcuts,
     })
   }, [shortcuts])
 

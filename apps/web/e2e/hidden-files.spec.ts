@@ -120,7 +120,9 @@ test("the shortcut for hidden files can be changed", async ({ page }) => {
   await open(page)
   await page.getByRole("button", { name: "Workspace settings" }).click()
   await page.getByRole("tab", { name: "Shortcuts" }).click()
-  const shortcut = page.getByRole("textbox", { name: "Hidden files" })
+  const shortcut = page.getByRole("textbox", {
+    name: "Show or hide hidden files",
+  })
   await expect(shortcut).toHaveValue("Ctrl+H")
   await shortcut.press("Control+Shift+h")
   await expect(shortcut).toHaveValue("Ctrl+Shift+H")

@@ -198,6 +198,8 @@ export type VaultSidebarProps = {
    * here; `plugins` by default.
    */
   settingsPlugins?: readonly PluginManifest[]
+  /** Whether this app has what a command runs. */
+  offersCommand?: (runs: string) => boolean
   /** The folders of the vault's `.rocky/plugins/`, for the plugins tab. */
   installedPlugins?: readonly InstalledPlugin[]
   /** Where Rocky runs, for the plugins tab. */
@@ -366,6 +368,7 @@ export function VaultSidebar(props: VaultSidebarProps) {
               installedPlugins={props.installedPlugins}
               platform={props.platform}
               appWindow={props.appWindow}
+              offersCommand={props.offersCommand}
               onSaved={settingsSaved}
             />
           </AppDialog>

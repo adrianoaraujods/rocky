@@ -206,7 +206,7 @@ test("a sidebar shortcut can be reassigned and an absent edge does nothing", asy
 
   await page.getByRole("button", { name: "Workspace settings" }).click()
   await page.getByRole("tab", { name: "Shortcuts" }).click()
-  const shortcut = page.getByRole("textbox", { name: "Left sidebar" })
+  const shortcut = page.getByRole("textbox", { name: "Toggle left sidebar" })
   await expect(shortcut).toHaveValue("Ctrl+B")
   await shortcut.press("Control+p")
   await expect(page.getByRole("alert")).toContainText("already assigned")
@@ -230,7 +230,7 @@ test("a sidebar shortcut can be reassigned and an absent edge does nothing", asy
   await page.getByRole("button", { name: "Workspace settings" }).click()
   await page.getByRole("tab", { name: "Shortcuts" }).click()
   await page
-    .getByRole("button", { name: "Reset left sidebar shortcut" })
+    .getByRole("button", { name: "Reset shortcut: Toggle left sidebar" })
     .click()
   await expect(shortcut).toHaveValue("Ctrl+B")
   await page.keyboard.press("Escape")

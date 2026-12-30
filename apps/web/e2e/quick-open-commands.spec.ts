@@ -39,13 +39,19 @@ test("Ctrl+P overrides Print and runs an app command", async ({ page }) => {
   await page.goto("/")
   await openBrowserVault(page)
   await page.evaluate(() => {
-    window.addEventListener("keydown", (event) => {
-      if (event.key.toLowerCase() === "p" && event.ctrlKey) {
-        document.documentElement.dataset.printShortcutPrevented = String(
-          event.defaultPrevented,
-        )
-      }
-    })
+    // The app lets nothing after it hear its shortcuts.
+    window.addEventListener(
+      "keydown",
+      (event) => {
+        if (event.key.toLowerCase() !== "p" || !event.ctrlKey) return
+        setTimeout(() => {
+          document.documentElement.dataset.printShortcutPrevented = String(
+            event.defaultPrevented,
+          )
+        })
+      },
+      true,
+    )
   })
 
   await page.keyboard.press("Control+p")

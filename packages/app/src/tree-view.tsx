@@ -61,6 +61,8 @@ import {
   type Draft,
   newDraft,
 } from "./use-vault-sidebar.ts"
+import { pressedShortcut, sameShortcut } from "./shortcut-keys.ts"
+import { useTreeKey } from "./use-shortcuts.ts"
 
 /** Letters typed closer together than this look for one name. */
 const TYPE_AHEAD_MS = 600
@@ -243,11 +245,15 @@ export function TreeView(props: TreeViewProps) {
     })
   }
 
+  const { key: renameKey } = useTreeKey("rename-file")
+  const { key: deleteKey } = useTreeKey("delete-file")
+
   function onKeyDown(event: KeyboardEvent) {
     const element = event.target as HTMLElement
     const row = rowAt(element)
     if (!row || element.closest("form")) return
     const onRow = element === byId.get(row.id)
+    const pressed = pressedShortcut(event.nativeEvent)
     const plain = !event.ctrlKey && !event.metaKey && !event.altKey
     const move = plain ? treeMove(rows, row.id, event.key) : undefined
     const letter = plain && onRow && event.key.length === 1
@@ -255,17 +261,17 @@ export function TreeView(props: TreeViewProps) {
       performance.now() - typed.current.at < TYPE_AHEAD_MS
         ? typed.current.text
         : ""
-    if (event.key === "F10" && event.shiftKey && plain)
+    if (pressed && renameKey && sameShortcut(pressed, renameKey)) {
+      if (canRename(row.node))
+        props.onDraft({ action: "rename", node: row.node, row: row.id })
+    } else if (pressed && deleteKey && sameShortcut(pressed, deleteKey)) {
+      if (!event.repeat) props.onTrash(row.node)
+    } else if (event.key === "F10" && event.shiftKey && plain)
       openMenu(row, byId.get(row.id) ?? element)
     else if (move?.type === "focus") focusRow(move.id)
     else if (move) props.onToggle(move.id, move.type === "open")
     // The folder around a top-level row is the tree itself.
     else if (event.key === "ArrowLeft" && plain) props.onSelectFolder(root)
-    else if (event.key === "F2" && plain) {
-      if (canRename(row.node))
-        props.onDraft({ action: "rename", node: row.node, row: row.id })
-    } else if (event.key === "Delete" && plain && !event.repeat)
-      props.onTrash(row.node)
     else if (event.key === "Escape" && !onRow) focusRow(row.id)
     else if (
       onRow &&
@@ -487,6 +493,8 @@ function RowMenu({
   onDraft: (draft: Draft) => void
   onTrash: (node: TreeNode) => void
 }) {
+  const { label: renameLabel } = useTreeKey("rename-file")
+  const { label: deleteLabel } = useTreeKey("delete-file")
   const node = row?.node
   const folder = !node ? root : node.kind === "folder" ? node.path : undefined
   return (
@@ -537,7 +545,7 @@ function RowMenu({
           {canRename(node) && (
             <ContextMenuItem
               icon={<PencilIcon aria-hidden />}
-              shortcut="F2"
+              shortcut={renameLabel}
               onClick={() => onDraft({ action: "rename", node, row: row.id })}
             >
               Rename
@@ -551,7 +559,7 @@ function RowMenu({
                 <Trash2Icon aria-hidden />
               )
             }
-            shortcut="Delete"
+            shortcut={deleteLabel}
             onClick={() => onTrash(node)}
           >
             {node.clone ? "Remove clone" : "Delete"}

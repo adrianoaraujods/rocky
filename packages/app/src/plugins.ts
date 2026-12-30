@@ -7,6 +7,11 @@ import pdfManifest from "./plugins/pdf/rocky-plugin.json"
 import spreadsheetManifest from "./plugins/spreadsheet/rocky-plugin.json"
 import terminalManifest from "./plugins/terminal/rocky-plugin.json"
 import webPageManifest from "./plugins/web-page/rocky-plugin.json"
+import {
+  isShortcut,
+  SHORTCUT_SCOPES,
+  type ShortcutScope,
+} from "./shortcut-keys.ts"
 
 /** The plugin API version this version of Rocky implements. */
 export const PLUGIN_API_VERSION = 1
@@ -80,13 +85,14 @@ export type PluginCommand = {
 
 /**
  * A key combination for a command, written `Mod+Shift+Alt+key`, where `Mod`
- * is Ctrl (Cmd on macOS). `editor` keys are handled by the note editor; they
- * are listed in the palette but not by the app-wide listener.
+ * is Ctrl (Cmd on macOS). Alt alone is enough, and a function key needs
+ * neither. `editor` and `tree` keys are heard by the note editor and the file
+ * tree, not by the app-wide listener; only the tree's can be Delete.
  */
 export type PluginKeybinding = {
   command: string
   key: string
-  scope?: "app" | "editor"
+  scope?: ShortcutScope
   /** Where the key counts, when not on all of the plugin's platforms. */
   platforms?: PluginPlatform[]
 }
@@ -184,13 +190,6 @@ export const FRAME_VIEW = "frame"
 /** A `network:` permission's hosts: comma-separated, `*.` wildcards, ports. */
 const NETWORK_HOST_PATTERN =
   /^(?:\*\.)?[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::\d{1,5})?$/
-const KEY_PATTERN =
-  /^Mod\+(?:Shift\+)?(?:Alt\+)?(?:[A-Za-z0-9]|[,./;'[\]\\`=-])$/
-
-export function isPluginShortcut(key: unknown): key is string {
-  return typeof key === "string" && KEY_PATTERN.test(key)
-}
-
 function problem(source: string, path: string, message: string): never {
   throw new Error(`${source}: ${path} ${message}`)
 }
@@ -465,16 +464,20 @@ export function validatePluginManifest(
     const path = `contributes.keybindings[${index}]`
     const keybinding = object(item, source, path, KEYBINDING_KEYS)
     const key = string(keybinding.key, source, `${path}.key`)
-    if (!isPluginShortcut(key)) {
+    const scope = keybinding.scope as ShortcutScope | undefined
+    if (scope !== undefined && !SHORTCUT_SCOPES.includes(scope)) {
+      problem(
+        source,
+        `${path}.scope`,
+        `must be one of ${SHORTCUT_SCOPES.join(", ")}`,
+      )
+    }
+    if (!isShortcut(key, scope)) {
       problem(
         source,
         `${path}.key`,
-        "must look like Mod+Shift+Alt+key, with Mod and one key",
+        "must look like Mod+Shift+Alt+key, with Mod or Alt unless it is a function key",
       )
-    }
-    const scope = keybinding.scope
-    if (scope !== undefined && scope !== "app" && scope !== "editor") {
-      problem(source, `${path}.scope`, "must be app or editor")
     }
     return {
       command: string(keybinding.command, source, `${path}.command`),

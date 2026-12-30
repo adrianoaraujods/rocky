@@ -5,7 +5,8 @@ import {
   type PluginManifest,
   validatePluginManifest,
 } from "./plugins.ts"
-import { buildRegistry, shortcutLabel } from "./registry.ts"
+import { buildRegistry } from "./registry.ts"
+import { shortcutLabel } from "./shortcut-keys.ts"
 
 function plugin(
   id: string,
@@ -50,6 +51,18 @@ const outline = plugin("outline", {
     { key: "outline.deep", type: "boolean", title: "Deep", default: false },
   ],
 })
+
+const keysOf = (
+  own: Parameters<typeof buildRegistry>[2],
+  plugins = [core, outline],
+  enabled = ["outline"],
+) =>
+  Object.fromEntries(
+    buildRegistry(plugins, enabled, own).keybindings.map((binding) => [
+      binding.command,
+      binding.key,
+    ]),
+  )
 
 describe("plugin registry (ADR-0029)", () => {
   it("always registers the core plugin's contributions", () => {
@@ -169,6 +182,56 @@ describe("plugin registry (ADR-0029)", () => {
     expect(shortcutLabel("Mod+Shift+Alt+g")).toBe("Ctrl+Shift+Alt+G")
     const registry = buildRegistry([core], [])
     expect(registry.commands[0].shortcut).toBe("Ctrl+O")
+  })
+
+  describe("with the user's own shortcuts", () => {
+    it("gives any command a shortcut, also one that had none", () => {
+      expect(
+        keysOf({
+          shortcuts: { "quick-open": "Alt+J", "show-tool:files": "F6" },
+        }),
+      ).toEqual({
+        "quick-open": "Alt+J",
+        "show-tool:files": "F6",
+        "outline.focus": "Mod+Shift+O",
+      })
+    })
+
+    it("tells a removed shortcut from one that was not changed", () => {
+      const registry = buildRegistry([core], [], {
+        shortcuts: { "quick-open": null },
+      })
+      expect(registry.keybindings).toEqual([])
+      expect(registry.commands[0].shortcut).toBeUndefined()
+    })
+
+    it("keeps the choices of sidebarShortcuts, and lets shortcuts win", () => {
+      const older = { sidebarShortcuts: { "quick-open": "Mod+J" } }
+      expect(keysOf(older)["quick-open"]).toBe("Mod+J")
+      expect(
+        keysOf({ ...older, shortcuts: { "quick-open": "Mod+U" } })[
+          "quick-open"
+        ],
+      ).toBe("Mod+U")
+    })
+
+    it("puts the user's choice before what a plugin turned on later brings", () => {
+      const own = { shortcuts: { "quick-open": "Mod+Shift+O" } }
+      expect(keysOf(own)).toEqual({ "quick-open": "Mod+Shift+O" })
+      // And a shortcut of one that is off counts for nothing.
+      expect(
+        keysOf({ shortcuts: { "outline.focus": "Mod+O" } }, undefined, []),
+      ).toEqual({ "quick-open": "Mod+O" })
+    })
+
+    it("ignores what is no shortcut, and the second of two that are the same", () => {
+      expect(keysOf({ shortcuts: { "quick-open": "Delete" } })).toMatchObject({
+        "quick-open": "Mod+O",
+      })
+      expect(
+        keysOf({ shortcuts: { "quick-open": "F6", "outline.focus": "F6" } }),
+      ).toEqual({ "quick-open": "F6", "outline.focus": "Mod+Shift+O" })
+    })
   })
 
   it("offers a choice's options only while the plugin they require is on", () => {

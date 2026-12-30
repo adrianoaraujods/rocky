@@ -100,7 +100,6 @@ import {
   type PluginManifest,
   type PluginPlatform,
   pluginAvailability,
-  withKeysOf,
   pluginEnabled,
   TERMINAL_PLUGIN_ID,
   WEB_PAGE_PLUGIN_ID,
@@ -164,7 +163,8 @@ import { useLastVault } from "./use-last-vault.ts"
 import { useLeavingPage } from "./use-leaving-page.ts"
 import { ModeToggles } from "./use-mode-toggle.ts"
 import { useOpening } from "./use-opening.ts"
-import { ignoresKey, useShortcuts } from "./use-shortcuts.ts"
+import { usePluginRegistry } from "./use-plugin-registry.ts"
+import { asksForLink, ignoresKey, useShortcuts } from "./use-shortcuts.ts"
 import { useStart } from "./use-start.ts"
 import { useTabSaves } from "./use-tab-saves.ts"
 import { useVaultMoves } from "./use-vault-moves.ts"
@@ -314,32 +314,16 @@ export function App({
   // The folders of the vault's `.rocky/plugins/`, read once the vault allows
   // third-party plugins (ADR-0029); none before that.
   const [installed, setInstalled] = useState<InstalledPlugin[]>([])
-  // Every plugin Rocky knows in this vault, listed in the plugins tab; those
-  // that can run on this platform are the ones whose contributions count.
-  const knownPlugins = useMemo(
-    () =>
-      [
-        ...builtInPlugins,
-        ...installed.flatMap((plugin) => plugin.manifest ?? []),
-      ].map((plugin) => withKeysOf(plugin, platform)),
-    [builtInPlugins, installed, platform],
+  const { knownPlugins, plugins, registry } = usePluginRegistry(
+    builtInPlugins,
+    installed,
+    platform,
+    settings,
   )
-  const plugins = useMemo(
-    () =>
-      knownPlugins.filter((plugin) => pluginAvailability(plugin, platform).ok),
-    [knownPlugins, platform],
-  )
-  // What the plugins that are on in this vault contribute: its tools,
-  // commands, keybindings and settings (ADR-0029).
-  const registry = useMemo(
-    () =>
-      buildRegistry(
-        plugins,
-        settings?.enabledPlugins,
-        settings?.sidebarShortcuts,
-      ),
-    [plugins, settings?.enabledPlugins, settings?.sidebarShortcuts],
-  )
+  const keybindings = useRef(registry.keybindings)
+  useEffect(() => {
+    keybindings.current = registry.keybindings
+  }, [registry.keybindings])
   // Web pages (issue #101) need the plugin on here, and a shell that shows
   // them: only the desktop one does.
   const webPagesOn =
@@ -988,6 +972,7 @@ export function App({
   })
   const [embeds] = useState(sheetEmbeds)
   const [linkPickerHost] = useState<LinkPickerHost>(() => ({
+    isKey: (event) => asksForLink(event, keybindings.current),
     open: ({ selection, insert }) => {
       const from = focusedNotePath()
       openPicker({
@@ -1787,6 +1772,9 @@ export function App({
       case "insert-formula":
         return { disabled: !client || !isDrawingTab(focusedTab) }
       case "command-palette":
+      // The file tree runs these, on the row that has the focus.
+      case "rename-file":
+      case "delete-file":
         return { hidden: true }
       case "back":
         return { disabled: trail.at < 1 }
@@ -1851,7 +1839,6 @@ export function App({
     const edge = sidebarCommandEdges.get(runs)
     if (event && edge && state?.disabled) return
     event?.preventDefault()
-    if (edge && event?.repeat) return
     if (event && ignoresKey(runs, event)) return
     extraToolCommand.current = runs.startsWith(newToolPrefix)
     fieldCommand.current = FIELD_COMMANDS.has(runs)
@@ -2085,6 +2072,7 @@ export function App({
             settingsPlugins={knownPlugins}
             installedPlugins={installed}
             platform={platform}
+            offersCommand={(runs) => commandState(runs) !== undefined}
             appWindow={
               appWindow && {
                 host: appWindow,
@@ -2685,6 +2673,7 @@ export function App({
     <AppContexts
       history={history}
       frameShortcuts={frameShortcuts}
+      keybindings={registry.keybindings}
       client={client}
       vault={openVaultRef}
       revision={contentRevision}

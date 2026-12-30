@@ -604,9 +604,11 @@ export type WorkspaceSettings = {
    */
   includeHiddenInSearch?: boolean
   /**
-   * The keys the user gave to commands, the sidebars' and others, by command
-   * id and in plugin key syntax.
+   * The shortcuts the user chose, by command id and in plugin key syntax; null
+   * for a command whose shortcut the user removed.
    */
+  shortcuts?: Record<string, string | null>
+  /** Shortcuts chosen in an earlier version; those in `shortcuts` win. */
   sidebarShortcuts?: Record<string, string>
   /** Keys this version of Rocky does not know, kept as they are. */
   [key: string]: unknown
