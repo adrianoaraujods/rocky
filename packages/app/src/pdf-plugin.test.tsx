@@ -191,12 +191,14 @@ function fakeLoader() {
         return {
           size: { width: 600, height: 800 },
           getText: async () => "",
-          render(target) {
-            const span = target.textLayer.ownerDocument.createElement("span")
+          render: () => ({ done: Promise.resolve(), cancel() {} }),
+          renderText(layer) {
+            const span = layer.ownerDocument.createElement("span")
             span.textContent = `PDF of ${bytes.length} bytes`
-            target.textLayer.replaceChildren(span)
+            layer.replaceChildren(span)
             return { done: Promise.resolve(), cancel() {} }
           },
+          release() {},
         }
       },
       destroy: async () => {},

@@ -7,6 +7,9 @@
  */
 import type { PdfDocument, PdfPage } from "./pdf-document.ts"
 
+/** The most pixels a page is drawn with, as in pdf.js's own viewer. */
+const MAX_CANVAS_PIXELS = 2 ** 25
+
 function describeFailure(cause: unknown): string {
   if (cause instanceof Error) {
     if (cause.name === "PasswordException") {
@@ -53,38 +56,36 @@ export async function loadPdfjsDocument(
           }
           return text
         },
-        render({ canvas, textLayer }, scale, pixelRatio) {
+        render(canvas, scale, pixelRatio) {
           const viewport = page.getViewport({ scale })
-          canvas.width = Math.floor(viewport.width * pixelRatio)
-          canvas.height = Math.floor(viewport.height * pixelRatio)
-          canvas.style.width = `${Math.floor(viewport.width)}px`
-          canvas.style.height = `${Math.floor(viewport.height)}px`
-          textLayer.style.setProperty("--total-scale-factor", String(scale))
-          textLayer.style.setProperty("--scale-round-x", "1px")
-          textLayer.style.setProperty("--scale-round-y", "1px")
+          const width = Math.floor(viewport.width)
+          const height = Math.floor(viewport.height)
+          const ratio = Math.min(
+            pixelRatio,
+            Math.sqrt(MAX_CANVAS_PIXELS / (width * height)),
+          )
+          canvas.width = Math.floor(width * ratio)
+          canvas.height = Math.floor(height * ratio)
           const drawing = page.render({
             canvas,
             viewport,
-            transform:
-              pixelRatio === 1
-                ? undefined
-                : [pixelRatio, 0, 0, pixelRatio, 0, 0],
+            transform: ratio === 1 ? undefined : [ratio, 0, 0, ratio, 0, 0],
           })
+          return { done: drawing.promise, cancel: () => drawing.cancel() }
+        },
+        renderText(layer) {
+          layer.style.setProperty("--user-unit", String(page.userUnit))
           const text = new pdfjs.TextLayer({
             textContentSource: page.streamTextContent(),
-            container: textLayer,
-            viewport,
+            container: layer,
+            viewport: base,
           })
           return {
-            done: Promise.all([drawing.promise, text.render()]).then(
-              () => undefined,
-            ),
-            cancel() {
-              drawing.cancel()
-              text.cancel()
-            },
+            done: text.render().then(() => undefined),
+            cancel: () => text.cancel(),
           }
         },
+        release: () => void page.cleanup(),
       }
     },
     async destroy() {

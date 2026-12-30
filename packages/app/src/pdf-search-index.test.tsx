@@ -209,6 +209,8 @@ function fakeLoader() {
           size: { width: 600, height: 800 },
           getText: async () => `text of page ${number}`,
           render: () => ({ done: Promise.resolve(), cancel() {} }),
+          renderText: () => ({ done: Promise.resolve(), cancel() {} }),
+          release() {},
         }
       },
       destroy: async () => {},

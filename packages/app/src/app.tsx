@@ -104,6 +104,7 @@ import {
   WEB_PAGE_PLUGIN_ID,
 } from "./plugins.ts"
 import { loadWithPdfjs, type PdfLoader } from "./pdf-document.ts"
+import { usePdfPlaces } from "./pdf-places.ts"
 import { indexPdfText, PDF_DOCUMENT_TYPE } from "./pdf-text-index.ts"
 import { BUILT_IN_FRAME_PAGES, type FramePages } from "./built-in-frames.ts"
 import { LinkCandidates } from "./link-candidates.tsx"
@@ -1384,6 +1385,7 @@ export function App({
     settleSaves,
   } = saves
   const sheetPlaces = useSheetPlaces(openFrames, registerFrame)
+  const pdfPlaces = usePdfPlaces(layoutState)
   const { whileMoving } = useVaultMoves({
     client,
     engine,
@@ -1630,6 +1632,7 @@ export function App({
   function followRename(from: string, to: string) {
     if (!client) return
     setTrail((current) => withRename(current, from, to))
+    pdfPlaces.renamed(from, to)
     dispatch({ type: "renamePath", from, to })
   }
 
@@ -2197,10 +2200,12 @@ export function App({
             revision={contentRevision}
             currentPath={focusedPath}
             onOpen={(path, place, newTab) =>
-              void openAt(
-                path,
-                place && ((view) => showMatch(view, place)),
-                newTab,
+              void (
+                "page" in place
+                  ? pdfPlaces.openAt(path, place.page, () =>
+                      openPath(path, newTab),
+                    )
+                  : openAt(path, (view) => showMatch(view, place), newTab)
               ).catch((cause: unknown) => setNotice(String(cause)))
             }
           />
@@ -2685,6 +2690,7 @@ export function App({
       fileMenu={fileMenu}
       frameShortcuts={frameShortcuts}
       keybindings={registry.keybindings}
+      pdfPlaces={pdfPlaces}
       client={client}
       vault={openVaultRef}
       revision={contentRevision}

@@ -116,6 +116,9 @@ function matchRanges(line: string, query: string): [number, number][] {
 /** A match to show in its note: the one-based line it was found on. */
 export type MatchPlace = { line: number; query: string }
 
+/** A match to show in a file with pages: the one-based page it is on. */
+export type PagePlace = { page: number }
+
 /**
  * Where the match is in `doc`, the note as the editor has it. That can be
  * ahead of what was searched, by edits or by how it counts lines, so it is the

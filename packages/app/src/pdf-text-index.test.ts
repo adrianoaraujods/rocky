@@ -10,6 +10,8 @@ function document(pages: string[]): PdfDocument {
       return {
         size: { width: 1, height: 1 },
         render: () => ({ done: Promise.resolve(), cancel() {} }),
+        renderText: () => ({ done: Promise.resolve(), cancel() {} }),
+        release() {},
         getText: async () => pages[number - 1] ?? "",
       }
     },

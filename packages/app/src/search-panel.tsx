@@ -9,6 +9,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from "react"
 import {
   excerpt,
   type MatchPlace,
+  type PagePlace,
   type SearchAnswer,
   type SearchView,
   searchView,
@@ -39,8 +40,12 @@ export type SearchPanelProps = {
   revision?: number
   /** The focused note's path, marked among the results. */
   currentPath?: string
-  /** Opens the note at `path`, at a match in it; `newTab` in a tab that stays. */
-  onOpen: (path: string, place?: MatchPlace, newTab?: boolean) => void
+  /** Opens the file at `path`, at a match in it; `newTab` in a tab that stays. */
+  onOpen: (
+    path: string,
+    place: MatchPlace | PagePlace,
+    newTab?: boolean,
+  ) => void
 }
 
 /** How long typing pauses before the vault is searched. */
@@ -52,9 +57,11 @@ const LINES_SHOWN = 5
 
 const NONE: SearchResult[] = []
 
-/** The match to show in a note; a page of a PDF has no line to go to. */
-function placeOf(match: SearchMatch, query: string): MatchPlace | undefined {
-  return match.page === undefined ? { line: match.line, query } : undefined
+/** The match to show: its line in a note, its page in a PDF. */
+function placeOf(match: SearchMatch, query: string): MatchPlace | PagePlace {
+  return match.page === undefined
+    ? { line: match.line, query }
+    : { page: match.page }
 }
 
 /** Whether it is a file with pages, such as a PDF, and no note. */

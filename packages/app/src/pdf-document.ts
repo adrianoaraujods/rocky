@@ -5,15 +5,8 @@
  * fakes (pdf.js needs a real canvas and Worker, which jsdom does not have).
  */
 
-/** What a page draws into; the tab owns both elements. */
-export type PdfPageTarget = {
-  canvas: HTMLCanvasElement
-  /** An empty absolutely-positioned layer over the canvas for selectable text. */
-  textLayer: HTMLElement
-}
-
 export type PdfPageRender = {
-  /** Settles when the page and its text are drawn; rejects when cancelled. */
+  /** Settles when it is drawn; rejects when cancelled. */
   done: Promise<void>
   cancel(): void
 }
@@ -23,13 +16,21 @@ export type PdfPage = {
   size: { width: number; height: number }
   /**
    * Draws the page at `scale` (1 = 100%), sharp for `pixelRatio` device
-   * pixels per CSS pixel. Sets the canvas and text layer to the page's size.
+   * pixels per CSS pixel. Sets how many pixels the canvas has, not the size it
+   * shows at.
    */
   render(
-    target: PdfPageTarget,
+    canvas: HTMLCanvasElement,
     scale: number,
     pixelRatio: number,
   ): PdfPageRender
+  /**
+   * Fills an empty layer over the canvas with the page's selectable text. It
+   * follows the `--pdf-zoom` it inherits, so it fits every zoom.
+   */
+  renderText(layer: HTMLElement): PdfPageRender
+  /** Frees what drawing the page took; it can be drawn again. */
+  release(): void
   /**
    * The page's text for search (issue #94): its lines in reading order,
    * separated by `\n`. Empty for a page that is only an image.

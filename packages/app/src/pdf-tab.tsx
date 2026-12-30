@@ -7,22 +7,41 @@ import {
   MoveHorizontalIcon,
   PlusIcon,
 } from "lucide-react"
-import { type CSSProperties, useEffect, useRef, useState } from "react"
+import {
+  type CSSProperties,
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react"
 
 import type { OpenedPluginFile } from "./layout.ts"
+import {
+  layOutPages,
+  mostShown,
+  PAGE_GAP,
+  type PageSize,
+  pagesNear,
+  type PdfColumn,
+  placeAt,
+  pointOf,
+} from "./pdf-column.ts"
 import {
   loadWithPdfjs,
   type PdfDocument,
   type PdfLoader,
 } from "./pdf-document.ts"
+import { PdfPageView } from "./pdf-page.tsx"
+import { PdfPlacesContext, type PdfScale } from "./pdf-places.ts"
 import { messageOf, TabError, TabLoading } from "./tab-state.tsx"
 import { TabToolbar, ToolbarButton, ToolbarSeparator } from "./tab-toolbar.tsx"
 
 const ZOOM_STEPS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4] as const
 const MIN_ZOOM = ZOOM_STEPS[0]
 const MAX_ZOOM = ZOOM_STEPS[ZOOM_STEPS.length - 1]
-/** The page area's padding on each side, in CSS pixels (`p-4`). */
-const PAGE_MARGIN = 16
 
 /** The next zoom step above or below `zoom`. */
 function stepZoom(zoom: number, direction: 1 | -1): number {
@@ -36,39 +55,84 @@ function clampPage(page: number, pageCount: number): number {
   return Math.min(Math.max(Math.round(page), 1), pageCount)
 }
 
-/**
- * How big the page is drawn: a set zoom; as wide as the panel, whatever its
- * width becomes (`width`); or its own size unless the panel is narrower
- * (`shrink`), as a PDF opens.
- */
-type Scale = number | "width" | "shrink"
-
 function zoomFor(
-  scale: Scale,
+  scale: PdfScale,
   pageWidth: number | undefined,
   areaWidth: number | undefined,
 ): number {
   if (typeof scale === "number") return scale
   if (!pageWidth || !areaWidth) return 1
   const fit = Math.min(
-    Math.max((areaWidth - PAGE_MARGIN * 2) / pageWidth, MIN_ZOOM),
+    Math.max((areaWidth - PAGE_GAP * 2) / pageWidth, MIN_ZOOM),
     MAX_ZOOM,
   )
   return scale === "width" ? fit : Math.min(fit, 1)
+}
+
+type Opened = {
+  document: PdfDocument
+  /** Each page's size at zoom 1. */
+  sizes: readonly PageSize[]
 }
 
 type Loaded = {
   path: string
   /** Which try at opening the file this came from. */
   attempt: number
-  document?: PdfDocument
+  opened?: Opened
   error?: string
 }
 
+/** US Letter, for a document none of whose pages can be read. */
+const SOME_SIZE: PageSize = { width: 612, height: 792 }
+
 /**
- * A PDF from the vault: one page at a time with paging, zoom and selectable
- * text (issue #93). The bytes come through the same client on every platform;
- * pdf.js parses and draws them in a Web Worker (`load`).
+ * The size of every page, so that the scrollbar is right from the start. A
+ * page that cannot be read, which says so where it is, gets another's size.
+ */
+async function sizesOf(document: PdfDocument): Promise<PageSize[]> {
+  const read = await Promise.all(
+    Array.from({ length: document.pageCount }, (_, index) =>
+      document.getPage(index + 1).then(
+        (page) => page.size,
+        () => undefined,
+      ),
+    ),
+  )
+  const some = read.find((size) => size !== undefined) ?? SOME_SIZE
+  return read.map((size) => size ?? some)
+}
+
+type PageRange = { first: number; last: number }
+
+const sameRange = (a: PageRange | undefined, b: PageRange | undefined) =>
+  a?.first === b?.first && a?.last === b?.last
+
+/** The pages of `column` that the user's selection goes over. */
+function selectedPages(column: HTMLElement | null): PageRange | undefined {
+  const selection = window.getSelection()
+  if (!column || !selection?.rangeCount || selection.isCollapsed) return
+  const range = selection.getRangeAt(0)
+  if (!range.intersectsNode(column)) return
+  const pageOf = (node: Node) => {
+    const element = node instanceof Element ? node : node.parentElement
+    const page = element?.closest<HTMLElement>("[data-pdf-page]")
+    return page && column.contains(page)
+      ? Number(page.dataset.pdfPage)
+      : undefined
+  }
+  const start = pageOf(range.startContainer)
+  const end = pageOf(range.endContainer)
+  const first = start ?? end
+  const last = end ?? start
+  return first !== undefined && last !== undefined ? { first, last } : undefined
+}
+
+/**
+ * A PDF from the vault: its pages in one scrolling column, with zoom and
+ * selectable text (issues #93, #147). Only the pages near the view are drawn.
+ * The bytes come through the same client on every platform; pdf.js parses and
+ * draws them in a Web Worker (`load`).
  */
 export function PdfTab({
   file,
@@ -82,17 +146,35 @@ export function PdfTab({
   revision?: number
   load?: PdfLoader
 }) {
+  const places = useContext(PdfPlacesContext)
   const [loaded, setLoaded] = useState<Loaded>()
-  const [page, setPage] = useState(1)
-  const [scale, setScale] = useState<Scale>("shrink")
-  // The page area's width, followed as its panel is resized.
-  const [areaWidth, setAreaWidth] = useState<number>()
+  const [scale, setScale] = useState<PdfScale>(
+    () => places?.keptAt(file.path)?.scale ?? "shrink",
+  )
+  // The page area's size, followed as its panel is resized.
+  const [area, setArea] = useState<PageSize>()
   // Counts the tries at opening the file; a new one reads it again.
   const [attempt, setAttempt] = useState(0)
   const [pageBox, setPageBox] = useState<string>()
-  const [pageSize, setPageSize] = useState<{ width: number; height: number }>()
+  /** The page the toolbar shows, and those near enough to be drawn. */
+  const [shown, setShown] = useState<PageRange & { page: number }>()
+  /** Pages with selected text keep it while they are out of sight. */
+  const [selected, setSelected] = useState<PageRange>()
   const scroller = useRef<HTMLDivElement>(null)
-  const pageHost = useRef<HTMLDivElement>(null)
+  const pagesHost = useRef<HTMLDivElement>(null)
+  /** How far the column is scrolled, as last seen or set. */
+  const scrolled = useRef({ top: 0, left: 0 })
+  /** The column as last placed in the view, and the view's width then. */
+  const placed = useRef<{ path: string; column: PdfColumn; width: number }>(
+    undefined,
+  )
+  /** The point of the view that the next zoom keeps still; its top if unset. */
+  const still = useRef<{ x: number; y: number }>(undefined)
+  /**
+   * The page last gone to, and where that scrolled. It is the current one until
+   * the user scrolls, even if one before it takes more of the view.
+   */
+  const wentTo = useRef<{ page: number; top: number }>(undefined)
 
   useEffect(() => {
     let current = true
@@ -114,9 +196,12 @@ export function PdfTab({
           void document.destroy()
           return
         }
-        setLoaded({ path: file.path, attempt, document })
-        // A file that changed may have fewer pages.
-        setPage((now) => clampPage(now, document.pageCount))
+        const sizes = await sizesOf(document)
+        if (!current) {
+          void document.destroy()
+          return
+        }
+        setLoaded({ path: file.path, attempt, opened: { document, sizes } })
       } catch (cause) {
         if (current) {
           setLoaded({ path: file.path, attempt, error: messageOf(cause) })
@@ -130,119 +215,217 @@ export function PdfTab({
     // oxlint-disable-next-line react/exhaustive-effect-dependencies
   }, [file.path, file.name, readFile, load, attempt, revision])
 
-  const opened = loaded?.document
-  useEffect(() => () => void opened?.destroy(), [opened])
+  const latest = loaded?.opened?.document
+  useEffect(() => () => void latest?.destroy(), [latest])
 
   // A result for the previously-open file must not flash while this one loads.
   const displayed =
     loaded?.path === file.path && loaded.attempt === attempt
       ? loaded
       : undefined
-  const document = displayed?.document
+  const document = displayed?.opened?.document
+  const sizes = displayed?.opened?.sizes
   const pageCount = document?.pageCount ?? 0
-  const zoom = zoomFor(scale, pageSize?.width, areaWidth)
-  // The first draw waits for the page's size, which the zoom may depend on.
-  const measured = pageSize !== undefined
+  const widest = useMemo(
+    () => sizes?.reduce((most, { width }) => Math.max(most, width), 0),
+    [sizes],
+  )
+  const zoom = zoomFor(scale, widest, area?.width)
+  const column = useMemo(
+    () => (sizes?.length && area ? layOutPages(sizes, zoom) : undefined),
+    [sizes, zoom, area],
+  )
+  const page = shown?.page ?? 1
 
-  useEffect(() => {
-    const area = scroller.current
-    if (!area || !document) return
-    setAreaWidth(area.clientWidth)
+  useLayoutEffect(() => {
+    const element = scroller.current
+    if (!element || !document) return
+    const measure = () => {
+      const { clientWidth: width, clientHeight: height } = element
+      setArea((now) =>
+        now?.width === width && now.height === height ? now : { width, height },
+      )
+    }
+    measure()
     if (typeof ResizeObserver === "undefined") return
     let frame = 0
     const observer = new ResizeObserver(() => {
       cancelAnimationFrame(frame)
       frame = requestAnimationFrame(() => {
-        // A hidden tab has no width; the page keeps the one it had.
-        if (area.clientWidth > 0) setAreaWidth(area.clientWidth)
+        // A hidden tab has no width; the pages keep the size they had, and
+        // are scrolled back to where they were once it shows.
+        if (element.clientWidth === 0) return
+        const { top, left } = scrolled.current
+        if (Math.abs(element.scrollTop - top) >= 1) element.scrollTop = top
+        if (Math.abs(element.scrollLeft - left) >= 1) element.scrollLeft = left
+        measure()
       })
     })
-    observer.observe(area)
+    observer.observe(element)
     return () => {
       cancelAnimationFrame(frame)
       observer.disconnect()
     }
   }, [document])
 
-  useEffect(() => {
-    if (!document) return
-    let current = true
-    let rendering: { cancel(): void } | undefined
-    void document.getPage(page).then(async (pdfPage) => {
-      if (!current) return
-      setPageSize((size) =>
-        size?.width === pdfPage.size.width &&
-        size.height === pdfPage.size.height
-          ? size
-          : pdfPage.size,
-      )
-      if (!measured) return // drawn once its size has set the zoom
-      // A new canvas and text layer per draw: the page on screen stays until
-      // the new one is ready, and a cancelled draw never shares a canvas.
-      const canvas = window.document.createElement("canvas")
-      const textLayer = window.document.createElement("div")
-      textLayer.className = "textLayer"
-      const draw = pdfPage.render(
-        { canvas, textLayer },
-        zoom,
-        window.devicePixelRatio || 1,
-      )
-      rendering = draw
-      try {
-        await draw.done
-      } catch {
-        return // cancelled by a newer page or zoom
-      }
-      if (current) pageHost.current?.replaceChildren(canvas, textLayer)
-    })
-    return () => {
-      current = false
-      rendering?.cancel()
+  /** Takes the scroll position over, but for what the browser rounded off. */
+  function readScroll(element: HTMLElement) {
+    const { top, left } = scrolled.current
+    const { scrollTop, scrollLeft } = element
+    scrolled.current = {
+      top: Math.abs(scrollTop - top) < 1 ? top : scrollTop,
+      left: Math.abs(scrollLeft - left) < 1 ? left : scrollLeft,
     }
-  }, [document, page, zoom, measured])
+  }
 
-  // Keys and Ctrl + wheel (a trackpad pinch too) work on the page area. They
-  // are native listeners: the wheel one must not be passive to stop the
-  // browser zooming the whole window.
-  const turn = useRef({ page, pageCount, zoom })
+  function scrollTo(element: HTMLElement, top: number, left: number) {
+    element.scrollTop = top
+    element.scrollLeft = left
+    scrolled.current = { top, left }
+    // Past either end, the browser stops there.
+    readScroll(element)
+  }
+
+  /** Shows what is in the view now, and remembers where that is. */
+  function showPages(element: HTMLElement) {
+    if (!placed.current) return
+    const { column: now, width } = placed.current
+    const { top, left } = scrolled.current
+    const current =
+      wentTo.current?.page ?? mostShown(now, top, element.clientHeight)
+    const near = pagesNear(now, top, element.clientHeight)
+    const next = {
+      page: current,
+      first: Math.min(near.first, current),
+      last: Math.max(near.last, current),
+    }
+    setShown((was) =>
+      was?.page === next.page && sameRange(was, next) ? was : next,
+    )
+    places?.keep(file.path, {
+      place: placeAt(now, { x: left + width / 2, y: top }, width),
+      scale,
+    })
+  }
+
+  // Each time the pages change size, by a zoom, a resize or a new version of
+  // the file, one point stays where it was in the view.
+  const place = useEffectEvent(() => {
+    const element = scroller.current
+    if (!element || !column || !area) return
+    const { width } = area
+    const was = placed.current?.path === file.path ? placed.current : undefined
+    const kept = was ? undefined : places?.keptAt(file.path)?.place
+    const point = still.current
+    still.current = undefined
+    placed.current = { path: file.path, column, width }
+    const { top, left } = scrolled.current
+    const at = was
+      ? placeAt(
+          was.column,
+          { x: left + (point?.x ?? was.width / 2), y: top + (point?.y ?? 0) },
+          was.width,
+        )
+      : (kept ?? { page: 1, part: 0, past: -PAGE_GAP, across: 0 })
+    const to = pointOf(column, at, width)
+    wentTo.current = undefined
+    scrollTo(element, to.y - (point?.y ?? 0), to.x - (point?.x ?? width / 2))
+    showPages(element)
+  })
+  // What changes here is what can move the pages.
+  // oxlint-disable-next-line react/exhaustive-effect-dependencies
+  useLayoutEffect(() => place(), [column, area, scale])
+
+  const goTo = useEffectEvent((wanted: number) => {
+    setPageBox(undefined)
+    const element = scroller.current
+    if (!element || !placed.current) return
+    const { column: now, width } = placed.current
+    const next = clampPage(wanted, now.pages.length)
+    const { y } = pointOf(
+      now,
+      { page: next, part: 0, past: -PAGE_GAP, across: 0 },
+      width,
+    )
+    readScroll(element)
+    scrollTo(element, y, scrolled.current.left)
+    wentTo.current = { page: next, top: scrolled.current.top }
+    showPages(element)
+  })
+
+  // Takes the user to a page from elsewhere, once there are pages.
+  const ready = column !== undefined
+  useLayoutEffect(() => {
+    if (ready) return places?.register(file.path, (wanted) => goTo(wanted))
+  }, [ready, places, file.path])
+
+  function onScroll() {
+    const element = scroller.current
+    // One that is hidden is scrolled to its start, which says nothing.
+    if (!element || element.clientHeight === 0) return
+    readScroll(element)
+    const went = wentTo.current
+    if (went && Math.abs(scrolled.current.top - went.top) >= 1)
+      wentTo.current = undefined
+    showPages(element)
+  }
+
+  /** The zoom asked for last; several can come before a render. */
+  const wantedZoom = useRef(zoom)
   useEffect(() => {
-    turn.current = { page, pageCount, zoom }
-  }, [page, pageCount, zoom])
+    wantedZoom.current = zoom
+  }, [zoom])
+
+  /** Keeps `point` of the view where it is, its middle by default. */
+  function changeScale(next: PdfScale, point?: { x: number; y: number }) {
+    const element = scroller.current
+    if (!element || next === scale) return
+    readScroll(element)
+    still.current = point ?? {
+      x: element.clientWidth / 2,
+      y: element.clientHeight / 2,
+    }
+    if (typeof next === "number") wantedZoom.current = next
+    setScale(next)
+  }
+
+  // Ctrl + wheel, a trackpad pinch too. It is a native listener that is not
+  // passive, to stop the browser zooming the whole window.
+  const onWheel = useEffectEvent((event: WheelEvent) => {
+    const element = scroller.current
+    if (!event.ctrlKey || !element) return
+    event.preventDefault()
+    const view = element.getBoundingClientRect()
+    changeScale(stepZoom(wantedZoom.current, event.deltaY < 0 ? 1 : -1), {
+      x: event.clientX - view.left,
+      y: event.clientY - view.top,
+    })
+  })
   useEffect(() => {
-    const area = scroller.current
-    if (!area || !document) return
-    function onWheel(event: WheelEvent) {
-      if (!event.ctrlKey) return
-      event.preventDefault()
-      // Several wheel events can come before a render; each builds on the last.
-      turn.current.zoom = stepZoom(turn.current.zoom, event.deltaY < 0 ? 1 : -1)
-      setScale(turn.current.zoom)
-    }
-    function onKey(event: KeyboardEvent) {
-      if (event.target !== area) return
-      const { page: now, pageCount: count } = turn.current
-      if (event.key === "PageDown" || event.key === "ArrowRight") {
-        event.preventDefault()
-        setPage(clampPage(now + 1, count))
-      } else if (event.key === "PageUp" || event.key === "ArrowLeft") {
-        event.preventDefault()
-        setPage(clampPage(now - 1, count))
-      }
-    }
-    area.addEventListener("wheel", onWheel, { passive: false })
-    area.addEventListener("keydown", onKey)
-    return () => {
-      area.removeEventListener("wheel", onWheel)
-      area.removeEventListener("keydown", onKey)
-    }
+    const element = scroller.current
+    if (!element || !document) return
+    const listen = (event: WheelEvent) => onWheel(event)
+    element.addEventListener("wheel", listen, { passive: false })
+    return () => element.removeEventListener("wheel", listen)
   }, [document])
 
-  function goTo(next: number) {
-    if (!pageCount) return
-    setPage(clampPage(next, pageCount))
-    setPageBox(undefined)
-    scroller.current?.scrollTo?.({ top: 0 })
-  }
+  useEffect(() => {
+    const read = () => {
+      const next = selectedPages(pagesHost.current)
+      setSelected((was) => (sameRange(was, next) ? was : next))
+    }
+    window.document.addEventListener("selectionchange", read)
+    return () => window.document.removeEventListener("selectionchange", read)
+  }, [])
+
+  const isNear = (number: number) =>
+    shown !== undefined && number >= shown.first && number <= shown.last
+  const numbers = (column?.pages ?? []).flatMap((_, index) => {
+    const number = index + 1
+    const holdsSelection =
+      selected && number >= selected.first && number <= selected.last
+    return isNear(number) || holdsSelection ? [number] : []
+  })
 
   if (displayed?.error !== undefined) {
     return (
@@ -294,7 +477,7 @@ export function PdfTab({
           label="Zoom out"
           icon={MinusIcon}
           disabled={!document || zoom <= MIN_ZOOM}
-          onClick={() => setScale(stepZoom(zoom, -1))}
+          onClick={() => changeScale(stepZoom(zoom, -1))}
         />
         <span className="w-12 shrink-0 text-center tabular-nums @max-xs:hidden">
           {Math.round(zoom * 100)}%
@@ -303,14 +486,14 @@ export function PdfTab({
           label="Zoom in"
           icon={PlusIcon}
           disabled={!document || zoom >= MAX_ZOOM}
-          onClick={() => setScale(stepZoom(zoom, 1))}
+          onClick={() => changeScale(stepZoom(zoom, 1))}
         />
         <ToolbarButton
           label="Fit width"
           icon={MoveHorizontalIcon}
           pressed={scale === "width"}
           disabled={!document}
-          onClick={() => setScale("width")}
+          onClick={() => changeScale("width")}
         />
       </TabToolbar>
       <div className="relative flex min-h-0 flex-1 flex-col">
@@ -318,26 +501,42 @@ export function PdfTab({
           ref={scroller}
           role="document"
           aria-label={file.name}
-          // A scrolling area takes focus so the keyboard can turn its pages.
+          // A scrolling area takes focus so the keyboard can scroll it.
           // oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex
           tabIndex={0}
-          className="bg-muted/40 focus-visible:ring-ring/50 min-h-0 flex-1 overflow-auto p-4 outline-none focus-visible:ring-2 focus-visible:ring-inset"
+          onScroll={onScroll}
+          className="bg-muted/40 focus-visible:ring-ring/50 min-h-0 flex-1 overflow-auto outline-none focus-visible:ring-2 focus-visible:ring-inset"
         >
           {document && (
             <div
-              ref={pageHost}
-              data-pdf-page
-              hidden={!pageSize}
-              className="relative mx-auto h-(--pdf-page-height) w-(--pdf-page-width) bg-white shadow"
+              ref={pagesHost}
+              data-pdf-pages
+              className="relative h-(--pdf-height) min-w-(--pdf-width)"
               style={
-                pageSize
-                  ? ({
-                      "--pdf-page-width": `${pageSize.width * zoom}px`,
-                      "--pdf-page-height": `${pageSize.height * zoom}px`,
-                    } as CSSProperties)
-                  : undefined
+                {
+                  "--pdf-width": `${column?.width ?? 0}px`,
+                  "--pdf-height": `${column?.height ?? 0}px`,
+                } as CSSProperties
               }
-            />
+            >
+              {numbers.map((number) => {
+                const at = column?.pages[number - 1]
+                return (
+                  at && (
+                    <PdfPageView
+                      key={number}
+                      document={document}
+                      number={number}
+                      zoom={zoom}
+                      top={at.top}
+                      width={at.width}
+                      height={at.height}
+                      drawn={isNear(number)}
+                    />
+                  )
+                )
+              })}
+            </div>
           )}
         </div>
         {!document && <TabLoading />}

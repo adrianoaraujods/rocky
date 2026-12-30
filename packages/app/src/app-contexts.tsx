@@ -3,6 +3,7 @@ import type { ComponentProps, ReactNode } from "react"
 import { type AppZoom, AppZoomContext } from "./app-zoom.tsx"
 import { FileMenuContext } from "./file-menu.tsx"
 import { NoteIconsProvider } from "./note-icons.tsx"
+import { type PdfPlaces, PdfPlacesContext } from "./pdf-places.ts"
 import { PropertyUsesProvider } from "./property-suggestions.tsx"
 import { NoteHistoryContext, ShowInTreeContext } from "./tab-toolbar.tsx"
 import { FrameShortcuts, Keybindings } from "./use-shortcuts.ts"
@@ -15,6 +16,7 @@ export function AppContexts({
   fileMenu,
   frameShortcuts,
   keybindings,
+  pdfPlaces,
   children,
   ...content
 }: {
@@ -24,6 +26,7 @@ export function AppContexts({
   fileMenu: ComponentProps<typeof FileMenuContext>["value"]
   frameShortcuts: readonly string[]
   keybindings: ComponentProps<typeof Keybindings>["value"]
+  pdfPlaces: PdfPlaces
   children: ReactNode
 } & ComponentProps<typeof NoteIconsProvider>) {
   return (
@@ -35,7 +38,9 @@ export function AppContexts({
               <FileMenuContext value={fileMenu}>
                 <NoteIconsProvider {...content}>
                   <PropertyUsesProvider {...content}>
-                    {children}
+                    <PdfPlacesContext value={pdfPlaces}>
+                      {children}
+                    </PdfPlacesContext>
                   </PropertyUsesProvider>
                 </NoteIconsProvider>
               </FileMenuContext>

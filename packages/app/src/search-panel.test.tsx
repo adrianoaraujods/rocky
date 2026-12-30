@@ -223,15 +223,17 @@ describe("the full-text search tool", () => {
     ).toBe("true")
   })
 
-  it("finds the text of a PDF by page and opens the PDF", async () => {
+  it("finds the text of a PDF by page and opens the PDF at that page", async () => {
     const load = vi.fn<PdfLoader>(async () => {
       const document: PdfDocument = {
-        pageCount: 1,
+        pageCount: 5,
         async getPage() {
           return {
             size: { width: 600, height: 800 },
             getText: async () => "",
             render: () => ({ done: Promise.resolve(), cancel() {} }),
+            renderText: () => ({ done: Promise.resolve(), cancel() {} }),
+            release() {},
           }
         },
         destroy: async () => {},
@@ -256,7 +258,11 @@ describe("the full-text search tool", () => {
         "aria-selected",
       ),
     ).toBe("true")
-    expect(load).toHaveBeenCalled()
+    expect(await screen.findByText("of 5")).toBeTruthy()
+    expect(
+      (screen.getByRole("spinbutton", { name: "Page" }) as HTMLInputElement)
+        .value,
+    ).toBe("3")
   })
 
   it("reports when no note content matches", async () => {
