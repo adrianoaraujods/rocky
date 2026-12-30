@@ -24,7 +24,11 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 
 import { App } from "./index.ts"
 import { FRAME_FLUSH_TIMEOUT_MS } from "./plugin-frame.tsx"
-import { BUILT_IN_PLUGINS, validatePluginManifest } from "./plugins.ts"
+import {
+  BUILT_IN_PLUGINS,
+  type PluginPlatform,
+  validatePluginManifest,
+} from "./plugins.ts"
 import { dragTab, layOutWindow } from "./test-drag.ts"
 import { framePort } from "./test-frame.ts"
 import { openInNewTab, splitPanel } from "./test-tools.ts"
@@ -429,6 +433,7 @@ async function start(
   selectedFiles?: SelectedFilesHost,
   appWindow?: WindowHost,
   toolPlugins = [board],
+  platform?: PluginPlatform,
 ): Promise<User> {
   const user = userEvent.setup()
   render(
@@ -440,6 +445,7 @@ async function start(
       plugins={[...BUILT_IN_PLUGINS, ...toolPlugins]}
       selectedFiles={selectedFiles}
       appWindow={appWindow}
+      platform={platform}
     />,
   )
   await user.click(screen.getByRole("button", { name: "Open folder…" }))
@@ -1240,7 +1246,7 @@ async function page(title = /Excalidraw/, text = "the drawing page") {
   }
   await say({ event: "ready" }, [port.port])
   await ask({ rocky: 1, event: "loaded" })
-  return { frame, say, ask, call, post }
+  return { frame, say, ask, call, post, heard: port.heard }
 }
 
 describe("a drawing open in a tab", () => {
@@ -3133,5 +3139,128 @@ describe("a property typed and not entered yet", () => {
     expect(leavePage()).toBe(true)
     await waitFor(() => expect(vault.files["Plan.md"]).toBe(EDITED))
     await waitFor(() => expect(leavePage()).toBe(false))
+  })
+})
+
+const startDesktop = (vault: Vault) =>
+  start(vault, undefined, undefined, undefined, "desktop")
+const press = (user: User) => user.keyboard("{Control>}w{/Control}")
+
+/** The right sidebar's tabs, and whether each is the one that shows. */
+const rightTabs = () =>
+  within(screen.getByRole("region", { name: "Right sidebar panel" }))
+    .getAllByRole("tab")
+    .map((tab) => [tab.textContent, tab.getAttribute("aria-selected")])
+
+describe("Ctrl+W on the desktop", () => {
+  it("saves and closes the tabs one by one, and then does nothing", async () => {
+    const vault = memoryVault({ "Plan.md": "text\n", "Other.md": "other\n" })
+    const user = await startDesktop(vault)
+    await openFromTree(user, "Other")
+    await openFromTree(user, "Plan")
+    const plan = await editorWith("text")
+    act(() => plan.focus())
+    act(() => typeAtEnd(plan, "typed"))
+
+    await press(user)
+    await waitFor(() => expect(mainTabs()).toEqual(["Other.md"]))
+    expect(vault.files["Plan.md"]).toBe("text\ntyped")
+    // The keyboard goes on in the panel, not at the top of the page.
+    expect(document.activeElement).toBe(
+      main().getByRole("tab", { name: "Other.md" }),
+    )
+    await press(user)
+    await waitFor(() => expect(main().queryByRole("tab")).toBeNull())
+    const last = new KeyboardEvent("keydown", {
+      key: "w",
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+    })
+    act(() => void document.body.dispatchEvent(last))
+    // Else the webview could take the key for its own.
+    expect(last.defaultPrevented).toBe(true)
+    expect(screen.getByRole("heading", { name: "Notes" })).toBeTruthy()
+  })
+
+  it("keeps a tab whose save is refused, with its text", async () => {
+    const vault = memoryVault({ "Plan.md": "text\n" })
+    const user = await startDesktop(vault)
+    await openFromTree(user, "Plan")
+    const plan = await editorWith("text")
+    vault.failing.add("Plan.md")
+    act(() => typeAtEnd(plan, "typed"))
+    await press(user)
+    expect((await screen.findAllByText(/disk full/)).length).toBeGreaterThan(0)
+    expect(mainTabs()).toEqual(["Plan.md"])
+    expect(plan.state.doc.toString()).toBe("text\ntyped")
+  })
+
+  it("closes one tab for a key held down, and none behind a dialog", async () => {
+    const vault = memoryVault({ "Plan.md": "text\n", "Other.md": "other\n" })
+    const user = await startDesktop(vault)
+    await openFromTree(user, "Other")
+    await openFromTree(user, "Plan")
+    await user.keyboard("{Control>}p{/Control}")
+    await screen.findByRole("dialog", { name: "Command palette" })
+    await press(user)
+    expect(screen.getByRole("dialog", { name: "Command palette" })).toBeTruthy()
+    await user.keyboard("{Escape}")
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull())
+    expect(mainTabs()).toHaveLength(2)
+
+    await user.keyboard("{Control>}{w>3/}{/Control}")
+    await waitFor(() => expect(mainTabs()).toEqual(["Other.md"]))
+  })
+
+  it("closes a drawing that has the focus, once it is saved", async () => {
+    const vault = memoryVault({ [SKETCH]: "one", "Plan.md": "text\n" })
+    const user = await startDesktop(vault)
+    await openFromTree(user, "Plan")
+    const { answer, ask, heard } = await drawingPage(user, SKETCH)
+    expect(heard).toHaveBeenCalledWith({
+      rocky: 1,
+      event: "shortcuts",
+      keys: ["Mod+W"],
+    })
+    // One the page was not given is not its to press.
+    await ask({ rocky: 1, event: "shortcut", key: "Mod+P" })
+    expect(screen.queryByRole("dialog")).toBeNull()
+    await ask({ rocky: 1, event: "shortcut", key: "Mod+W" })
+    await answer()
+    await waitFor(() => expect(mainTabs()).toEqual(["Plan.md"]))
+  })
+
+  it("leaves a permanent tool where it is", async () => {
+    const user = await startDesktop(memoryVault({ "Plan.md": "text\n" }))
+    await openFromTree(user, "Plan")
+    // Next to a note, a tool can be what the panel in use shows.
+    dragTab(screen.getByRole("tab", { name: "Plan.md" }), { edge: "right" })
+    dragTab(screen.getByRole("tab", { name: "Backlinks" }), {
+      panel: screen.getByRole("region", { name: "Right sidebar panel" }),
+      at: "centre",
+    })
+    const before = rightTabs()
+    expect(before).toContainEqual(["Backlinks", "true"])
+    expect(before).toContainEqual(["Plan.md", "false"])
+    await press(user)
+    expect(rightTabs()).toEqual(before)
+    await user.keyboard("{Control>}p{/Control}")
+    const entry = await screen.findByRole("button", {
+      name: /^Close current tab/,
+    })
+    expect(entry).toHaveProperty("disabled", true)
+  })
+
+  it("does nothing on the web, where the palette shows no shortcut", async () => {
+    const user = await start(memoryVault({ "Plan.md": "text\n" }))
+    await openFromTree(user, "Plan")
+    await press(user)
+    expect(mainTabs()).toEqual(["Plan.md"])
+    await user.keyboard("{Control>}p{/Control}")
+    const entry = await screen.findByRole("button", {
+      name: /^Close current tab/,
+    })
+    expect(entry.textContent).not.toContain("Ctrl")
   })
 })

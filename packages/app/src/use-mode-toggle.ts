@@ -34,17 +34,6 @@ export const ModeToggleContext = createContext<
 >(undefined)
 
 /**
- * Whether a key for the command is left alone: one held down would have the
- * note flicker, and a dialog keeps the focus.
- */
-export function ignoresModeKey({ repeat, target }: KeyboardEvent): boolean {
-  return (
-    repeat ||
-    (target instanceof Element && target.closest('[role="dialog"]') !== null)
-  )
-}
-
-/**
  * Lets the command switch a note's mode: to source from live preview, and to
  * live preview from any other.
  *

@@ -18,8 +18,10 @@ import {
 
 import {
   type LayoutAction,
+  type LayoutState,
   type Panel,
   type SidebarEdge,
+  isClosable,
   type Tab,
   tabTitle,
   type ToolDefault,
@@ -68,10 +70,6 @@ type TabMenu = {
   anchor: { x: number; y: number } | Element
 }
 
-function isClosable(tab: Tab): boolean {
-  return !(tab.content.type === "tool" && tab.content.permanent)
-}
-
 /** Gives the keyboard to the panel that has the app's focus. */
 function focusCurrentPanel() {
   // A panel's strip says that it is focused too, as it may be in the ribbon.
@@ -82,6 +80,24 @@ function focusCurrentPanel() {
     'section[data-focused="true"]',
   )
   ;(tab ?? panel)?.focus()
+}
+
+/**
+ * Gives a function to call as a tab closes: once the layout is without it, the
+ * panel in use has the keyboard, if the tab had it.
+ */
+export function useFocusAfterClose(layout: LayoutState): () => void {
+  const isClosing = useRef(false)
+  useEffect(() => {
+    if (!isClosing.current) return
+    isClosing.current = false
+    if (document.activeElement === document.body) focusCurrentPanel()
+    // Looked at again whenever another layout shows.
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies
+  }, [layout])
+  return useCallback(() => {
+    isClosing.current = true
+  }, [])
 }
 
 /** The element id of the content a panel's active tab shows. */

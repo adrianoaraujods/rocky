@@ -278,7 +278,7 @@ describe("terminal tabs in the app (issue #99)", () => {
 
     const terminalArea = document.querySelector("[data-terminal]")
     expect(terminalArea).toBeTruthy()
-    for (const key of ["p", "e"]) {
+    for (const key of ["p", "e", "w"]) {
       const press = new KeyboardEvent("keydown", {
         key,
         ctrlKey: true,

@@ -39,6 +39,7 @@ import {
   useState,
 } from "react"
 
+import { AppContexts } from "./app-contexts.tsx"
 import { BacklinksPanel } from "./backlinks-panel.tsx"
 import { CodeTab } from "./code-tab.tsx"
 import { FileFrame, type OpenFrame } from "./file-frame.tsx"
@@ -57,6 +58,7 @@ import {
   type ToolId,
   initialLayout,
   hasViewModes,
+  isClosable,
   isDrawingTab,
   layout,
   layoutPanels,
@@ -98,6 +100,7 @@ import {
   type PluginManifest,
   type PluginPlatform,
   pluginAvailability,
+  withKeysOf,
   pluginEnabled,
   TERMINAL_PLUGIN_ID,
   WEB_PAGE_PLUGIN_ID,
@@ -135,8 +138,7 @@ import {
   togglesWidth,
 } from "./sidebar-toggle.tsx"
 import { SidebarView } from "./sidebar-view.tsx"
-import { TabStrip } from "./tab-strip.tsx"
-import { NoteHistoryContext } from "./tab-toolbar.tsx"
+import { TabStrip, useFocusAfterClose } from "./tab-strip.tsx"
 import { TabDragOverlay } from "./tab-drag-overlay.tsx"
 import { droppedTab } from "./tab-drop.ts"
 import { cornerPanel, tilesAcross, topPanels, zoneTiling } from "./tiling.ts"
@@ -159,8 +161,9 @@ import { inTime, type KeptTab, keptText } from "./tab-problems.ts"
 import { type Trail, withRename, withoutTrashed } from "./trail.ts"
 import { useLastVault } from "./use-last-vault.ts"
 import { useLeavingPage } from "./use-leaving-page.ts"
-import { ignoresModeKey, ModeToggles } from "./use-mode-toggle.ts"
+import { ModeToggles } from "./use-mode-toggle.ts"
 import { useOpening } from "./use-opening.ts"
+import { ignoresKey, useShortcuts } from "./use-shortcuts.ts"
 import { useStart } from "./use-start.ts"
 import { useTabSaves } from "./use-tab-saves.ts"
 import { useVaultMoves } from "./use-vault-moves.ts"
@@ -312,11 +315,12 @@ export function App({
   // Every plugin Rocky knows in this vault, listed in the plugins tab; those
   // that can run on this platform are the ones whose contributions count.
   const knownPlugins = useMemo(
-    () => [
-      ...builtInPlugins,
-      ...installed.flatMap((plugin) => plugin.manifest ?? []),
-    ],
-    [builtInPlugins, installed],
+    () =>
+      [
+        ...builtInPlugins,
+        ...installed.flatMap((plugin) => plugin.manifest ?? []),
+      ].map((plugin) => withKeysOf(plugin, platform)),
+    [builtInPlugins, installed, platform],
   )
   const plugins = useMemo(
     () =>
@@ -1331,49 +1335,19 @@ export function App({
     setCommandsOpen(true)
   }, [closePicker])
 
-  // Keybindings the plugins contribute (ADR-0029; Rocky's own are the core
-  // plugin's: Ctrl+O quick open, Ctrl+P commands, Ctrl+B sidebar, with Cmd on
-  // macOS). Listening at the window means they also work while CodeMirror has
-  // focus; preventing a match's default keeps, for instance, the browser's
-  // Print dialog closed for Ctrl+P. Editor-scoped keys are the editor's own.
   const runCommandRef = useRef<(runs: string, event?: KeyboardEvent) => void>(
     () => {},
   )
   useEffect(() => {
     runCommandRef.current = runCommand
   })
-  useEffect(() => {
-    const bindings = registry.keybindings.filter(
-      (binding) => binding.scope === "app",
-    )
-    function onKeyDown(event: KeyboardEvent) {
-      if (changingNow.current) return
-      if (!(event.ctrlKey || event.metaKey)) return
-      // Behind the sign-in screen, the app is out of use.
-      if (windowBody.current?.closest("[inert]")) return
-      // A shell in a terminal owns Ctrl+P, Ctrl+B and the rest; only the
-      // Shift combinations (which shells don't use) reach the app.
-      if (
-        !event.shiftKey &&
-        event.target instanceof Element &&
-        event.target.closest("[data-terminal]")
-      ) {
-        return
-      }
-      const key = event.key.toLowerCase()
-      const binding = bindings.find((candidate) => {
-        const parts = candidate.key.toLowerCase().split("+")
-        return (
-          parts.at(-1) === key &&
-          parts.includes("shift") === event.shiftKey &&
-          parts.includes("alt") === event.altKey
-        )
-      })
-      if (binding) runCommandRef.current(binding.runs, event)
-    }
-    window.addEventListener("keydown", onKeyDown)
-    return () => window.removeEventListener("keydown", onKeyDown)
-  }, [registry.keybindings, windowBody, changingNow])
+  const keepFocus = useFocusAfterClose(layoutState)
+  const frameShortcuts = useShortcuts({
+    keybindings: registry.keybindings,
+    windowBody,
+    changingNow,
+    runCommand: runCommandRef,
+  })
 
   /** The save slot of `panelId`, made on first use. */
   const saves = useTabSaves({
@@ -1802,7 +1776,7 @@ export function App({
       case "split-panel":
         return {}
       case "close-tab":
-        return { disabled: !focusedPanel?.activeTabId }
+        return { disabled: !focusedTab || !isClosable(focusedTab) }
       case "open-as-source":
         return { disabled: !client || sourceTarget === undefined }
       case "new-terminal":
@@ -1846,7 +1820,7 @@ export function App({
     if (event && edge && state?.disabled) return
     event?.preventDefault()
     if (edge && event?.repeat) return
-    if (event && runs === "toggle-source" && ignoresModeKey(event)) return
+    if (event && ignoresKey(runs, event)) return
     extraToolCommand.current = runs.startsWith(newToolPrefix)
     fieldCommand.current = FIELD_COMMANDS.has(runs)
     setCommandsOpen(false)
@@ -1972,9 +1946,11 @@ export function App({
         })
         break
       case "close-tab":
-        if (focusedPanel?.activeTabId) {
-          layoutDispatch({ type: "closeTab", tabId: focusedPanel.activeTabId })
-        }
+        if (focusedTab)
+          void layoutDispatch(
+            { type: "closeTab", tabId: focusedTab.id },
+            keepFocus,
+          )
         break
       case "open-as-source":
         if (sourceTarget) void openSource(sourceTarget)
@@ -2694,7 +2670,7 @@ export function App({
   }
 
   return (
-    <NoteHistoryContext value={history}>
+    <AppContexts history={history} frameShortcuts={frameShortcuts}>
       {/* Outside the shell, which is inert while a vault opens. */}
       {titleBar && (
         <TitleBar host={appWindow} title={windowTitle} onClose={closeWindow} />
@@ -2945,6 +2921,6 @@ export function App({
           tools={shownTools}
         />
       )}
-    </NoteHistoryContext>
+    </AppContexts>
   )
 }

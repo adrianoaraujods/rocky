@@ -226,6 +226,15 @@
         },
         "scope": {
           "enum": ["app", "editor"]
+        },
+        "platforms": {
+          "description": "Where the key counts, when not on all of the plugin's platforms.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "enum": ["desktop", "web", "android"]
+          }
         }
       },
       "additionalProperties": false

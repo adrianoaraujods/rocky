@@ -356,6 +356,11 @@ export function isDrawingTab(tab: Tab | undefined): boolean {
   )
 }
 
+/** Whether the user can close a tab: a permanent tool stays. */
+export function isClosable({ content }: Tab): boolean {
+  return !(content.type === "tool" && content.permanent)
+}
+
 /** Whether a tab shows a note that has the modes live preview and source. */
 export function hasViewModes(tab: Tab | undefined): boolean {
   if (tab?.content.type === "note") return true

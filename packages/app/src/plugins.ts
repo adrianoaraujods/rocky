@@ -87,6 +87,8 @@ export type PluginKeybinding = {
   command: string
   key: string
   scope?: "app" | "editor"
+  /** Where the key counts, when not on all of the plugin's platforms. */
+  platforms?: PluginPlatform[]
 }
 
 type SettingBase = { key: string; title: string }
@@ -175,7 +177,7 @@ const TOOL_KEYS = new Set([
   "extra",
 ])
 const COMMAND_KEYS = new Set(["id", "title", "description", "keywords", "runs"])
-const KEYBINDING_KEYS = new Set(["command", "key", "scope"])
+const KEYBINDING_KEYS = new Set(["command", "key", "scope", "platforms"])
 const SETTING_KEYS = new Set(["key", "type", "title", "default", "options"])
 /** The one view a `sandboxed-ui` plugin's tools and document types show. */
 export const FRAME_VIEW = "frame"
@@ -245,6 +247,20 @@ function strings(
   return result
 }
 
+function platformList(
+  value: unknown,
+  source: string,
+  path: string,
+): PluginPlatform[] {
+  const platforms = strings(value, source, path, (item, itemPath) => {
+    if (!PLATFORMS.includes(item as PluginPlatform)) {
+      problem(source, itemPath, `must be one of ${PLATFORMS.join(", ")}`)
+    }
+  }) as PluginPlatform[]
+  if (platforms.length === 0) problem(source, path, "must not be empty")
+  return platforms
+}
+
 /** Validates one parsed `rocky-plugin.json` before any contribution is used. */
 export function validatePluginManifest(
   input: unknown,
@@ -260,17 +276,7 @@ export function validatePluginManifest(
   ) {
     problem(source, "apiVersion", "must be a positive integer")
   }
-  const platforms = strings(
-    manifest.platforms,
-    source,
-    "platforms",
-    (item, path) => {
-      if (!PLATFORMS.includes(item as PluginPlatform)) {
-        problem(source, path, `must be one of ${PLATFORMS.join(", ")}`)
-      }
-    },
-  ) as PluginPlatform[]
-  if (platforms.length === 0) problem(source, "platforms", "must not be empty")
+  const platforms = platformList(manifest.platforms, source, "platforms")
   const tier = string(manifest.tier, source, "tier")
   if (!TIERS.includes(tier as PluginTier)) {
     problem(source, "tier", `must be one of ${TIERS.join(", ")}`)
@@ -474,6 +480,15 @@ export function validatePluginManifest(
       command: string(keybinding.command, source, `${path}.command`),
       key,
       ...(scope !== undefined ? { scope } : {}),
+      ...(keybinding.platforms !== undefined
+        ? {
+            platforms: platformList(
+              keybinding.platforms,
+              source,
+              `${path}.platforms`,
+            ),
+          }
+        : {}),
     }
   })
   const settings = optionalArray(contributes.settings, source, "settings")?.map(
@@ -653,6 +668,25 @@ export function pluginEnabled(
     pluginId === CORE_PLUGIN_ID ||
     (enabledPlugins ?? DEFAULT_ENABLED_PLUGINS).includes(pluginId)
   )
+}
+
+/** `plugin` with only the keys that count on `platform`. */
+export function withKeysOf(
+  plugin: PluginManifest,
+  platform: PluginPlatform,
+): PluginManifest {
+  const { contributes } = plugin
+  const { keybindings } = contributes
+  if (!keybindings?.some(({ platforms }) => platforms)) return plugin
+  return {
+    ...plugin,
+    contributes: {
+      ...contributes,
+      keybindings: keybindings.filter(
+        ({ platforms }) => platforms?.includes(platform) ?? true,
+      ),
+    },
+  }
 }
 
 /** Whether a plugin can be turned on, or why it cannot. */

@@ -72,6 +72,11 @@
       { "command": "command-palette", "key": "Mod+P" },
       { "command": "insert-link", "key": "Mod+K", "scope": "editor" },
       { "command": "toggle-source", "key": "Mod+E" },
+      {
+        "command": "close-tab",
+        "key": "Mod+W",
+        "platforms": ["desktop", "android"]
+      },
       { "command": "toggle-sidebar", "key": "Mod+B" },
       { "command": "toggle-right-sidebar", "key": "Mod+Shift+Alt+R" },
       { "command": "toggle-top-sidebar", "key": "Mod+Shift+Alt+T" },

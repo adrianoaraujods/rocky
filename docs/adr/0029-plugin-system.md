@@ -73,6 +73,8 @@ What stays open:
 
 - Image, code, PDF and Markdown notes are built-in plugins in the app's page. Drawings and spreadsheets are `sandboxed-ui` plugins.
 - Rocky's own tools (file tree, search, backlinks, outline), commands, keybindings and workspace settings are contributions of a built-in `core` plugin that is always on and has no switch, so there is no hard-coded tool or command list. A tool in a manifest names a built-in `view` to show (declarative tier); a command names the built-in command it `runs`.
+- A keybinding can name the `platforms` it counts on. Closing the tab has Ctrl+W only outside the web, where a browser keeps it for its own tab.
+- A page in a frame has the keyboard to itself, but for the keys of a few commands, such as closing the tab: the script Rocky puts ahead of the plugin's hands those to the app, only when the user pressed them.
 - The plugins tab replaces any per-feature toggles. A profile (CONTEXT.md) writes the enabled list once.
 - A malicious synced vault can turn on its own third-party plugins. A frame limits what they can reach, but on WebKit it can still freeze the window.
 - A registry and per-device consent can come later without changing the manifest.
