@@ -173,6 +173,7 @@ import { useAppHeight } from "./use-app-height.ts"
 import { useMediaQuery } from "./use-media-query.ts"
 import { useEmbedPlugins } from "./use-embed-plugins.ts"
 import { useSheetPlaces } from "./use-sheet-places.ts"
+import { offeredTree, useHiddenFiles } from "./hidden-files.ts"
 import { useLinkPicker } from "./use-link-picker.ts"
 import { useOpenPath } from "./use-open-path.ts"
 import { usePhoneLayout } from "./use-phone-layout.ts"
@@ -558,6 +559,10 @@ export function App({
     [dispatch],
   )
 
+  // Goes up when the vault's content changes, or what search finds in it, so
+  // the tools that list it read it again.
+  const [contentRevision, setContentRevision] = useState(0)
+
   /**
    * Applies vault settings: a plugin just turned on gets its tools on their
    * default edges, one just turned off loses its tools and views (ADR-0029),
@@ -565,6 +570,7 @@ export function App({
    */
   function settingsChanged(changed: WorkspaceSettings) {
     setSettings(changed)
+    setContentRevision((revision) => revision + 1)
     // Without the vault's leave, its plugins contribute nothing and lose
     // their tabs, whichever of them were on.
     const allowed = changed.allowThirdPartyPlugins === true
@@ -968,6 +974,13 @@ export function App({
     frameLinkStates,
     vaultFor,
   } = useLinkPicker(clientRef, writes, setNotice)
+  const hiddenFiles = useHiddenFiles({
+    client,
+    vault: openVaultRef,
+    settings,
+    setSettings,
+    setNotice,
+  })
   const [embeds] = useState(sheetEmbeds)
   const [linkPickerHost] = useState<LinkPickerHost>(() => ({
     open: ({ selection, insert }) => {
@@ -1101,10 +1114,6 @@ export function App({
       ),
     [writes, refreshDependents],
   )
-
-  // Goes up when the vault's content changes, so the tools that list it read
-  // it again.
-  const [contentRevision, setContentRevision] = useState(0)
 
   // A tab saved `text`: another one with the same file takes the change, and
   // keeps the edits it has yet to save.
@@ -1480,7 +1489,7 @@ export function App({
     const request = { url }
     setShortcut(request)
     setNotice(undefined)
-    void client.tree().then(
+    void offeredTree(client).then(
       (tree) => {
         const folders: CommandDialogEntry[] = []
         function addFolder(node: TreeNode) {
@@ -1765,6 +1774,11 @@ export function App({
         return { disabled: !client || !focusedMarkdown }
       case "toggle-source":
         return { disabled: !hasViewModes(focusedTab) }
+      case "toggle-hidden-files":
+        return {
+          title: `${hiddenFiles.shown ? "Hide" : "Show"} hidden files`,
+          disabled: !client || !openVaultRef || !settings,
+        }
       case "insert-formula":
         return { disabled: !client || !isDrawingTab(focusedTab) }
       case "command-palette":
@@ -1922,6 +1936,9 @@ export function App({
       case "toggle-source":
         if (focusedPanel) modeToggles.toggle(focusedPanel.id)
         break
+      case "toggle-hidden-files":
+        hiddenFiles.toggle()
+        break
       case "insert-formula":
         frameSaves.current.get(focusedTab?.id ?? "")?.insertFormula?.()
         break
@@ -2056,6 +2073,8 @@ export function App({
             }
             // The permanent tree reads and changes them; the others follow.
             settings={tab.content.permanent ? undefined : settings}
+            showHidden={hiddenFiles.shown}
+            onToggleHidden={settings && hiddenFiles.toggle}
             onVaultOpening={
               tab.content.permanent ? vaultOpening.changed : undefined
             }

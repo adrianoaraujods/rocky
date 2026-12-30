@@ -10,6 +10,7 @@ import type {
   PickedLink,
   PickLinkOptions,
 } from "./frame-api.ts"
+import { offeredTree } from "./hidden-files.ts"
 import { imageMimeType } from "./image-tab.tsx"
 import { flattenFiles, type LinkFile } from "./link-picker-dialog.tsx"
 import { noteName, relativePath } from "./paths.ts"
@@ -76,7 +77,7 @@ export function useLinkPicker(
           setPicker((prev) => (prev?.request === request ? { ...prev } : prev)),
         ),
       )
-      void current.tree().then(
+      void offeredTree(current).then(
         (tree) =>
           setPicker((prev) =>
             prev?.request === request

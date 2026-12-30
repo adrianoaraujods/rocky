@@ -1,5 +1,5 @@
 // The link picker of the window, over a vault that says its files late.
-import type { Client, TreeNode } from "@rocky/client"
+import type { Client, TreeNode, WorkspaceSettings } from "@rocky/client"
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { useRef } from "react"
@@ -40,6 +40,7 @@ function setup() {
   function Host() {
     const client = useRef({
       tree: () => files.promise,
+      readSettings: async () => ({}) as WorkspaceSettings,
       linkTarget: async (_from: string, path: string) => path,
     } as Partial<Client> as Client)
     picker = useLinkPicker(client, writes, setNotice)

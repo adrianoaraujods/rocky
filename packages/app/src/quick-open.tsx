@@ -3,6 +3,7 @@ import type { Client, TreeNode } from "@rocky/client"
 import { useMemo } from "react"
 
 import { CommandDialog, type CommandDialogEntry } from "./command-dialog.tsx"
+import { offeredTree } from "./hidden-files.ts"
 import { noteNameOf } from "./layout.ts"
 
 /** A note offered by quick open, with every display name it can be found by. */
@@ -26,7 +27,7 @@ export type QuickOpenList = {
  * them by name and path as soon as the tree says them.
  */
 export async function loadQuickOpenNotes(
-  client: Pick<Client, "listNotes" | "tree">,
+  client: Pick<Client, "listNotes" | "readSettings" | "tree">,
   show: (list: QuickOpenList) => void,
   namesFirst: boolean,
 ): Promise<void> {
@@ -35,7 +36,7 @@ export async function loadQuickOpenNotes(
   // ahead of the notes when they have to wait.
   const listing = client.listNotes()
   if (namesFirst)
-    client.tree().then(
+    offeredTree(client).then(
       (tree) => {
         if (!settled) show({ notes: notesOf(tree), titles: "loading" })
       },

@@ -17,6 +17,7 @@ import {
   useState,
 } from "react"
 
+import { isHidden } from "./hidden-files.ts"
 import { isInternetShortcut } from "./internet-shortcut.ts"
 import { BUILT_IN_PLUGINS, documentTypeAt, pluginEnabled } from "./plugins.ts"
 import {
@@ -160,6 +161,7 @@ export function useVaultSidebar({
   root = "",
   plugins = BUILT_IN_PLUGINS,
   settings: givenSettings,
+  showHidden = false,
 }: VaultSidebarProps) {
   const [vault, setVault] = useState<
     { ref: VaultRef; tree: TreeNode } | undefined
@@ -257,11 +259,13 @@ export function useVaultSidebar({
     const inRoot = (path: string) =>
       !root || path === root || path.startsWith(`${root}/`)
     const known = (path: string) =>
-      !path || !!(shownTree && folderAt(shownTree, path))
+      !path ||
+      ((showHidden || !isHidden(path)) &&
+        !!(shownTree && folderAt(shownTree, path)))
     let at = selected ?? parentFolder(activePath ?? "")
     while (!known(at)) at = parentFolder(at)
     return inRoot(at) ? at : root
-  }, [activePath, root, selected, shownTree])
+  }, [activePath, root, selected, showHidden, shownTree])
 
   /** The selected folder stays selected as it, or the open file, moves. */
   function followMove(from: string, to: string) {

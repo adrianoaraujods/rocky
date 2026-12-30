@@ -10,9 +10,13 @@ const FRAME_COMMANDS = new Set(["close-tab"])
 
 /**
  * Commands that a key held down runs once, so that it does not make a note
- * flicker or close every tab, and that do nothing behind a dialog.
+ * or the file tree flicker, or close every tab, and that do nothing behind a dialog.
  */
-const ONCE_COMMANDS = new Set(["toggle-source", "close-tab"])
+const ONCE_COMMANDS = new Set([
+  "toggle-source",
+  "toggle-hidden-files",
+  "close-tab",
+])
 
 /** Whether a key for the command `runs` is left alone. */
 export function ignoresKey(

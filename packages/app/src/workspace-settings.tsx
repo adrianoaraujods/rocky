@@ -22,9 +22,9 @@ import {
 } from "./plugins.ts"
 import {
   buildRegistry,
+  changeableShortcuts,
   type RegisteredSetting,
   shortcutLabel,
-  sidebarCommandEdges,
 } from "./registry.ts"
 import type { InstalledPlugin } from "./third-party-plugins.ts"
 import type { AppWindow } from "./window-frame.tsx"
@@ -96,12 +96,13 @@ export function WorkspaceSettingsPanel({
       setError(undefined)
       // Which files are notes follows the enabled plugins and the ignore
       // patterns, so the vault reindexes on the write: the app reads its tree
-      // again now that it has.
+      // again now that it has, and searches again.
       if (
         previous &&
         (JSON.stringify(previous.enabledPlugins) !==
           JSON.stringify(changed.enabledPlugins) ||
-          JSON.stringify(previous.ignore) !== JSON.stringify(changed.ignore))
+          JSON.stringify(previous.ignore) !== JSON.stringify(changed.ignore) ||
+          previous.includeHiddenInSearch !== changed.includeHiddenInSearch)
       ) {
         onSaved?.(changed)
       }
@@ -154,7 +155,7 @@ export function WorkspaceSettingsPanel({
             </TabsPanel>
           )}
           <TabsPanel value="Shortcuts">
-            <SidebarShortcuts
+            <Shortcuts
               plugins={plugins}
               settings={settings}
               onChange={change}
@@ -188,6 +189,8 @@ const SETTING_HELP: Record<string, string> = {
     "How Rocky writes a link it inserts. Shortest is the note's name, or a longer path when notes share it.",
   doubleBracket:
     "When off, the brackets are ordinary text. In properties they always open it.",
+  includeHiddenInSearch:
+    "Search, quick open and the link picker also find files and folders whose name starts with a dot. The file tree has its own button for them.",
   "pdf.indexText":
     "Search also finds words inside this vault's PDFs. Reading them takes a while the first time.",
 }
@@ -219,7 +222,7 @@ function Section({
   )
 }
 
-function SidebarShortcuts({
+function Shortcuts({
   plugins,
   settings,
   onChange,
@@ -260,20 +263,20 @@ function SidebarShortcuts({
 
   return (
     <Section
-      title="Sidebar shortcuts"
+      title="Shortcuts"
       help="Focus a shortcut and press Ctrl or Command plus a key. You can also hold Shift or Alt."
     >
       {defaults
-        .filter((binding) => sidebarCommandEdges.has(binding.command))
+        .filter((binding) => changeableShortcuts.has(binding.command))
         .map((binding) => {
-          const edge = sidebarCommandEdges.get(binding.command) ?? ""
+          const label = changeableShortcuts.get(binding.command) ?? ""
           const current = active.find(
             (candidate) => candidate.command === binding.command,
           )
           return (
             <div key={binding.command} className="flex items-center gap-2">
               <label className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-2">
-                {`${edge.charAt(0).toUpperCase()}${edge.slice(1)} sidebar`}
+                {label}
                 <Input
                   readOnly
                   value={shortcutLabel(current?.key ?? binding.key)}
@@ -291,7 +294,7 @@ function SidebarShortcuts({
               <Button
                 variant="ghost"
                 size="sm"
-                aria-label={`Reset ${edge} sidebar shortcut`}
+                aria-label={`Reset ${label.toLowerCase()} shortcut`}
                 disabled={!settings.sidebarShortcuts?.[binding.command]}
                 onClick={() => changeShortcut(binding.command)}
               >

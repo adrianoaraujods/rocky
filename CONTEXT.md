@@ -194,7 +194,7 @@ The tool that lists the headings of the focused note, or a PDF's own table of co
 _Avoid_: Contents, summary, table of contents (as the tool's name)
 
 **Hidden file**:
-A file or folder whose name starts with a dot, or that is inside such a folder. It is in the vault index, but the tree and search leave it out unless the user asks for it.
+A file or folder whose name starts with a dot, or that is inside such a folder. It is in the vault index, but the tree and search leave it out unless the user asks for it, with one choice for the tree and another for search, quick open and the link picker.
 _Avoid_: Ignored file (an ignore pattern takes a file out of the index)
 
 **Template**:

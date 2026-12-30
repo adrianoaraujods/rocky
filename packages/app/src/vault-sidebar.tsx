@@ -11,11 +11,14 @@ import {
   DownloadIcon,
   ChevronsDownUpIcon,
   ChevronsUpDownIcon,
+  EyeIcon,
+  EyeOffIcon,
   FolderPlusIcon,
   TriangleAlertIcon,
 } from "lucide-react"
 import { type ReactNode, type RefObject } from "react"
 
+import { isHidden } from "./hidden-files.ts"
 import { isInternetShortcut } from "./internet-shortcut.ts"
 import type { OpenedPluginFile } from "./layout.ts"
 import {
@@ -182,6 +185,10 @@ export type VaultSidebarProps = {
   onSettingsChanged?: (settings: WorkspaceSettings) => void
   /** The open vault's settings, when someone else keeps them up to date. */
   settings?: WorkspaceSettings
+  /** Whether the tree lists hidden files. */
+  showHidden?: boolean
+  /** Has every tree of the vault show or hide them. */
+  onToggleHidden?: () => void
   /** The plugins that can run here; the built-in ones by default. */
   plugins?: readonly PluginManifest[]
   /**
@@ -209,6 +216,7 @@ export function VaultSidebar(props: VaultSidebarProps) {
     offerBrowserVault,
     root = "",
     onRootChange,
+    onToggleHidden,
   } = props
   const {
     setError,
@@ -242,11 +250,21 @@ export function VaultSidebar(props: VaultSidebarProps) {
   } = useVaultSidebar(props)
   // What the rows and the place of the tree come from. All at once: the entry
   // to go to is in the tree that came with it.
-  const { vault, settings, error, draft, treeState, opened, target, plugins } =
-    useHeldWhilePressed({
-      ...current,
-      plugins: props.plugins ?? BUILT_IN_PLUGINS,
-    })
+  const {
+    vault,
+    settings,
+    error,
+    draft,
+    treeState,
+    opened,
+    target,
+    plugins,
+    showHidden,
+  } = useHeldWhilePressed({
+    ...current,
+    plugins: props.plugins ?? BUILT_IN_PLUGINS,
+    showHidden: props.showHidden ?? false,
+  })
 
   const fileTypes = newFileTypes(plugins, settings)
   const contributedType = (node: TreeNode) => {
@@ -254,12 +272,14 @@ export function VaultSidebar(props: VaultSidebarProps) {
       pluginEnabled(settings?.enabledPlugins, id),
     )
   }
-  // Whether an entry belongs in the tree on this transport and settings.
-  const visible = (node: TreeNode) =>
+  // Whether an entry can be shown on this transport and settings.
+  const showable = (node: TreeNode) =>
     node.kind !== "file" ||
     client.openFile !== undefined ||
     contributedType(node) !== undefined ||
     (!!props.onOpenInternetShortcut && isInternetShortcut(node.path))
+  const visible = (node: TreeNode) =>
+    (showHidden || !isHidden(node.path)) && showable(node)
   const rootFolder = vault ? folderAt(vault.tree, root) : undefined
   const treeNodes = root && !rootFolder ? [] : (rootFolder?.children ?? [])
   const rows = treeRows(treeNodes, { root, opened, visible })
@@ -313,6 +333,15 @@ export function VaultSidebar(props: VaultSidebarProps) {
               >
                 <FolderPlusIcon />
               </ActionButton>
+              {onToggleHidden && (
+                <ActionButton
+                  label="Show hidden files"
+                  pressed={showHidden}
+                  onClick={onToggleHidden}
+                >
+                  {showHidden ? <EyeIcon /> : <EyeOffIcon />}
+                </ActionButton>
+              )}
               <ActionButton
                 label={anyOpen ? "Collapse all" : "Expand all"}
                 disabled={!rows.some((row) => row.expandable)}
@@ -433,6 +462,17 @@ export function VaultSidebar(props: VaultSidebarProps) {
                   <TreeMessage>
                     This folder is no longer in the vault.
                   </TreeMessage>
+                ) : !showHidden && treeNodes.some(showable) ? (
+                  <TreeMessage
+                    action={
+                      onToggleHidden && {
+                        label: "Show hidden files",
+                        run: onToggleHidden,
+                      }
+                    }
+                  >
+                    All the files here are hidden.
+                  </TreeMessage>
                 ) : treeNodes.length > 0 ? (
                   <TreeMessage>
                     None of the files here can be shown. Plugins in the
@@ -517,6 +557,7 @@ function TreeMessage({
 function ActionButton({
   label,
   title = label,
+  pressed,
   disabled,
   onClick,
   children,
@@ -524,6 +565,8 @@ function ActionButton({
   label: string
   /** Its tooltip, which also describes it when it says more than `label`. */
   title?: string
+  /** Whether it is on, for one that turns something on and off. */
+  pressed?: boolean
   disabled?: boolean
   onClick: () => void
   children: ReactNode
@@ -534,6 +577,7 @@ function ActionButton({
       size="icon-sm"
       className="pointer-coarse:size-9"
       aria-label={label}
+      aria-pressed={pressed}
       title={title}
       disabled={disabled}
       onClick={onClick}

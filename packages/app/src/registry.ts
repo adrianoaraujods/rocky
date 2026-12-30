@@ -49,6 +49,15 @@ export const sidebarCommandEdges: ReadonlyMap<string, SidebarEdge> = new Map([
   ["toggle-bottom-sidebar", "bottom"],
 ])
 
+/** The commands whose keys the Shortcuts tab changes, as it names them. */
+export const changeableShortcuts: ReadonlyMap<string, string> = new Map([
+  ["toggle-sidebar", "Left sidebar"],
+  ["toggle-right-sidebar", "Right sidebar"],
+  ["toggle-top-sidebar", "Top sidebar"],
+  ["toggle-bottom-sidebar", "Bottom sidebar"],
+  ["toggle-hidden-files", "Hidden files"],
+])
+
 /**
  * Commands that put the focus in a field, such as a name in the file tree, or in
  * the note's text: the palette leaves it there as it closes.
@@ -164,7 +173,7 @@ export function buildRegistry(
     const override = sidebarShortcuts?.[command.id]
     const key =
       pluginId === CORE_PLUGIN_ID &&
-      sidebarCommandEdges.has(command.id) &&
+      changeableShortcuts.has(command.id) &&
       isPluginShortcut(override) &&
       !rawKeybindings.some(
         ({ binding: other }) =>
