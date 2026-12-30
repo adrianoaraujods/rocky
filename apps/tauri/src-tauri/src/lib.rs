@@ -6,6 +6,8 @@
 mod commands;
 pub mod fonts;
 mod launch_test;
+#[cfg(target_os = "macos")]
+mod menu;
 mod open_vault;
 mod properties;
 mod recent;
@@ -55,6 +57,11 @@ pub fn run() {
     {
         builder = builder.manage(web_page::WebPages::default());
         builder = builder.manage(selected_file::SelectedFiles::default());
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        builder = builder.menu(menu::app_menu);
     }
 
     #[allow(unused_mut)]
