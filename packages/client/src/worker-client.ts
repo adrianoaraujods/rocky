@@ -1,4 +1,5 @@
 import type { Calls, Event, Method, Port, Response } from "./protocol.ts"
+import { treeReader } from "./tree.ts"
 import { type Client, ClientError, type VaultDelta } from "./types.ts"
 
 /**
@@ -51,7 +52,7 @@ export function createWorkerClient(port: Port): Client {
 
   return {
     openVault: (vault) => call("openVault", vault),
-    tree: () => call("tree"),
+    tree: treeReader((since) => call("tree", since)),
     readNote: (path) => call("readNote", path),
     writeNote: (path, text) => call("writeNote", path, text),
     writeFile: (path, text) => call("writeFile", path, text),
@@ -95,7 +96,8 @@ export function createWorkerClient(port: Port): Client {
     clearText: (documentType) => call("clearText", documentType),
     backlinks: (path) => call("backlinks", path),
     sheetBacklinks: (path) => call("sheetBacklinks", path),
-    unreadSpreadsheets: () => call("unreadSpreadsheets"),
+    unreadLinks: () => call("unreadLinks"),
+    unreadable: () => call("unreadable"),
     usedBy: (path) => call("usedBy", path),
     dependents: (path) => call("dependents", path),
     readFile: (path) => call("readFile", path),

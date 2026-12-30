@@ -5,6 +5,9 @@
 //! half as many images, of `ROCKY_BENCH_IMAGE_KB` (default 50) each, and
 //! `ROCKY_BENCH_WORKBOOKS` (default 1,000) spreadsheets. The vault is made in a
 //! temporary folder and removed afterwards.
+//!
+//! `ROCKY_BENCH_VAULT` names a folder to open instead, such as one that
+//! `tooling/perf/make-vault.mjs` made. It is only read.
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -23,7 +26,7 @@ mod native {
     use std::time::{Duration, Instant};
 
     use pollster::block_on;
-    use rocky_core::{FileVersion, FolderStorage, Vault, VaultPath};
+    use rocky_core::{FileVersion, FolderStorage, SweepStep, Vault, VaultPath};
 
     /// Two sheets with links, a chart, a picture and comments.
     const WORKBOOK: &[u8] = include_bytes!("../tests/support/workbook.xlsx");
@@ -93,7 +96,49 @@ mod native {
         }
     }
 
+    /// What opening and watching the vault in `folder` costs.
+    fn existing(folder: &Path) {
+        let open = || block_on(Vault::open(FolderStorage::new(folder).unwrap())).unwrap();
+        time("open, listed only", 3, || {
+            block_on(Vault::open_listed(FolderStorage::new(folder).unwrap())).unwrap()
+        });
+        let storage = FolderStorage::new(folder).unwrap().watched();
+        let mut listed = block_on(Vault::open_listed(storage)).unwrap();
+        let mut longest = Duration::ZERO;
+        time("first sweep of one only listed", 1, || {
+            loop {
+                let start = Instant::now();
+                let step = block_on(listed.sweep_step()).unwrap();
+                longest = longest.max(start.elapsed());
+                if step != SweepStep::More {
+                    break;
+                }
+            }
+        });
+        println!("    its longest step took {} ms", longest.as_millis());
+        let mut vault = time("open", 3, open);
+        time("rescan", 3, || block_on(vault.rescan()).unwrap());
+        let storage = FolderStorage::new(folder).unwrap().watched();
+        let mut watched = block_on(Vault::open(storage)).unwrap();
+        time("first sweep, to watch", 1, || {
+            while block_on(watched.sweep_step()).unwrap() == SweepStep::More {}
+        });
+        time("sweep, watched", 3, || {
+            block_on(watched.sweep_step()).unwrap()
+        });
+        let tree = time("tree", 3, || vault.tree());
+        let json = time("tree as JSON", 3, || serde_json::to_string(&tree).unwrap());
+        println!("    which is {} MB", json.len() / 1_000_000);
+        time("list_notes", 3, || vault.list_notes());
+        time("search, no match", 3, || {
+            block_on(vault.search("nothing like it")).unwrap()
+        });
+    }
+
     pub fn run() {
+        if let Some(folder) = std::env::var_os("ROCKY_BENCH_VAULT") {
+            return existing(Path::new(&folder));
+        }
         let notes = setting("ROCKY_BENCH_NOTES", 10_000);
         let image = vec![7u8; setting("ROCKY_BENCH_IMAGE_KB", 50) * 1024];
         let folder = tempfile::tempdir().expect("a temporary folder");
@@ -133,6 +178,15 @@ mod native {
             assert_eq!(block_on(vault.rescan()).unwrap().unwrap().changed.len(), 1);
         });
         time("tree", 3, || vault.tree());
+        let mut revision = vault.tree_since(None).revision;
+        time("tree, one note added", 3, || {
+            edit += 1;
+            let added = VaultPath::new("Area 0").unwrap();
+            block_on(vault.create_note(&added, &format!("Added {edit}"))).unwrap();
+            let changes = vault.tree_since(Some(&revision));
+            assert!(changes.whole.is_none());
+            revision = changes.revision;
+        });
         time("resolve_link", 3, || vault.resolve_link(&middle, "Note 42"));
         time("list_notes", 3, || vault.list_notes());
         let every_line = time("search, one letter", 3, || {

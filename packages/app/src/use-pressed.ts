@@ -74,3 +74,43 @@ export function useHeldWhilePressed<T>(value: T): T {
   if (!held && kept) setKept(undefined)
   return held && kept ? kept.value : value
 }
+
+/** Makes changes that move what shows, but none under a press. */
+export type HeldChanges = {
+  /** Runs `change` now, or once the pointer is up and its click is handled;
+   * settles as it does. */
+  run(change: () => void): Promise<void>
+  /** Drops those still held. */
+  stop(): void
+}
+
+/** {@link useHeldWhilePressed} for what React does not draw. */
+export function heldChanges(): HeldChanges {
+  let held: (() => void)[] = []
+  const unsubscribe = subscribe(() => {
+    if (pressed) return
+    const now = held
+    held = []
+    for (const change of now) change()
+  })
+  return {
+    run(change) {
+      return new Promise((done, failed) => {
+        // One that fails does not keep the others from running.
+        const now = () => {
+          try {
+            done(change())
+          } catch (cause) {
+            failed(cause)
+          }
+        }
+        if (pressed) held.push(now)
+        else now()
+      })
+    },
+    stop() {
+      held = []
+      unsubscribe()
+    },
+  }
+}

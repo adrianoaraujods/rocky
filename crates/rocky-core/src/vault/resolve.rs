@@ -40,8 +40,15 @@ impl<S> Vault<S> {
     /// The path a note had before it became a folder note (`/X.typ` for
     /// `X/X.typ`) still names it, as its path without the extension does.
     pub(super) fn resolve_parent(&self, from: &VaultPath, target: &str) -> Option<VaultPath> {
-        let mut candidates = self.parent_candidates(from, target);
-        (candidates.len() == 1).then(|| candidates.remove(0))
+        let find = || {
+            let mut candidates = self.parent_candidates(from, target);
+            (candidates.len() == 1).then(|| candidates.remove(0))
+        };
+        // Told apart from what a link leads to, which may be another thing.
+        match is_from_anywhere(target) && self.is_crowded(target) {
+            true => self.index.known(format!("\0{target}"), find),
+            false => find(),
+        }
     }
 
     /// The folders and notes that `target` may name as a parent, sorted: it is
@@ -138,10 +145,38 @@ impl<S> Vault<S> {
         if matches!(link.syntax, LinkSyntax::Parent(_)) {
             return self.resolve_parent(from, &link.target);
         }
-        match self.resolve_target(from, &link.target) {
+        self.leads_to(from, &link.target)
+    }
+
+    /// The one thing that [`resolve_target`](Self::resolve_target) finds.
+    pub(super) fn leads_to(&self, from: &VaultPath, target: &str) -> Option<VaultPath> {
+        let path = Target::parse(target).path;
+        if is_from_anywhere(path) {
+            return self.one_named(path);
+        }
+        match self.resolve_target(from, target) {
             Resolution::Resolved(path) => Some(path),
             _ => None,
         }
+    }
+
+    /// The one thing that [`by_name_or_path`](Self::by_name_or_path) finds.
+    fn one_named(&self, path: &str) -> Option<VaultPath> {
+        let find = || match self.by_name_or_path(path) {
+            Resolution::Resolved(path) => Some(path),
+            _ => None,
+        };
+        match self.is_crowded(path) {
+            true => self.index.known(path.to_owned(), find),
+            false => find(),
+        }
+    }
+
+    /// Whether many files or notes have the name that `target` ends in.
+    fn is_crowded(&self, target: &str) -> bool {
+        const MANY: usize = 16;
+        let named = self.index.named(last_segment(target), &self.types).len();
+        named > MANY || named == 0 && self.index.with_alias(target, &self.types).len() > MANY
     }
 
     /// The `parents` target for the folder or note at `path`, written in the
@@ -190,6 +225,7 @@ impl<S> Vault<S> {
                 }
             }
         }
+        candidates.sort();
         self.one_drawing(&mut candidates);
         (candidates.len() == 1).then(|| candidates.remove(0))
     }
@@ -263,7 +299,9 @@ impl<S> Vault<S> {
         match self.exact(path) {
             Resolution::Missing => {
                 let path = path.as_str().to_lowercase();
-                self.resolution(self.files_named(&path, |entry| entry.to_lowercase() == path))
+                self.resolution(self.files_named(&path, |entry| {
+                    ends_with_folded(entry, &path) && entry.to_lowercase() == path
+                }))
             }
             found => found,
         }
@@ -299,7 +337,7 @@ impl<S> Vault<S> {
             return self.resolution(named);
         }
         let folded = path.to_lowercase();
-        let named = self.files_named(path, |entry| ends_with(&entry.to_lowercase(), &folded));
+        let named = self.files_named(path, |entry| ends_with_folded(entry, &folded));
         if !named.is_empty() || path.contains('/') {
             return self.resolution(named);
         }
@@ -307,7 +345,7 @@ impl<S> Vault<S> {
         let exact: Vec<VaultPath> = aliased
             .iter()
             .filter(|note| {
-                let note = self.index.notes().get(note);
+                let note = self.index.notes().get(*note);
                 note.is_some_and(|note| note.aliases.iter().any(|alias| alias == path))
             })
             .cloned()
@@ -325,13 +363,16 @@ impl<S> Vault<S> {
         self.index
             .named(last_segment(path), &self.types)
             .iter()
-            .filter(|entry| match self.index.kind(entry) {
-                None | Some(NodeKind::Folder) => false,
-                Some(NodeKind::Note) => {
-                    self.types.note_stem(entry.as_str()).is_some_and(&matches)
-                        || matches(entry.as_str())
-                }
-                Some(NodeKind::File) => matches(entry.as_str()),
+            .filter(|entry| {
+                let whole = matches(entry.as_str());
+                let stem = || self.types.note_stem(entry.as_str());
+                // The kind last: looking it up takes longer than the rest.
+                (whole || stem().is_some_and(&matches))
+                    && match self.index.kind(entry) {
+                        None | Some(NodeKind::Folder) => false,
+                        Some(NodeKind::Note) => true,
+                        Some(NodeKind::File) => whole,
+                    }
             })
             .cloned()
             .collect()
@@ -351,7 +392,7 @@ impl<S> Vault<S> {
 
     /// An Obsidian drawing and the `.excalidraw` file beside it that it
     /// converts to are one drawing (ADR-0038): of the two, the `.excalidraw`
-    /// file stays in `candidates`, once there is a drawing in it. So links work
+    /// file stays in `candidates`, which are sorted, once there is a drawing in it. So links work
     /// all through a conversion, however it ends, and after the original is
     /// restored from the trash.
     fn one_drawing(&self, candidates: &mut Vec<VaultPath>) {
@@ -359,15 +400,17 @@ impl<S> Vault<S> {
             return;
         }
         let kind = |path: &VaultPath| self.index.notes().get(path)?.drawing;
-        let mut same = Vec::new();
+        let mut same = BTreeSet::new();
         for path in candidates.iter() {
             if kind(path) != Some(DrawingKind::Obsidian) {
                 continue;
             }
-            let Some(drawing) = converted_path(path).filter(|to| candidates.contains(to)) else {
+            let Some(drawing) =
+                converted_path(path).filter(|to| candidates.binary_search(to).is_ok())
+            else {
                 continue;
             };
-            same.push(if kind(&drawing) == Some(DrawingKind::Excalidraw) {
+            same.insert(if kind(&drawing) == Some(DrawingKind::Excalidraw) {
                 path.clone()
             } else {
                 drawing
@@ -449,11 +492,7 @@ impl<S> Vault<S> {
     pub(super) fn without_md(&self, from: &VaultPath, path: &VaultPath, target: String) -> String {
         match target.strip_suffix(".md") {
             Some(bare)
-                if self.is_markdown(path)
-                    && matches!(
-                        self.resolve_target(from, bare),
-                        Resolution::Resolved(found) if found == *path
-                    ) =>
+                if self.is_markdown(path) && self.leads_to(from, bare).as_ref() == Some(path) =>
             {
                 bare.to_owned()
             }
@@ -515,14 +554,30 @@ impl<S> Vault<S> {
             .iter()
             .find(|candidate| {
                 // `Note: a` alone would be a link out of the vault.
-                !has_url_scheme(candidate)
-                    && matches!(
-                        self.by_name_or_path(candidate),
-                        Resolution::Resolved(found) if found == *path
-                    )
+                !has_url_scheme(candidate) && self.one_named(candidate).as_ref() == Some(path)
             })
             .map(|candidate| (*candidate).to_owned())
     }
+}
+
+/// Whether `target` names the same thing in every note, by a name or the end of
+/// a path.
+fn is_from_anywhere(target: &str) -> bool {
+    !target.is_empty()
+        && !["/", "./", "../"]
+            .iter()
+            .any(|start| target.starts_with(start))
+}
+
+/// Whether the path `entry` in lower case ends with `tail`, which is.
+fn ends_with_folded(entry: &str, tail: &str) -> bool {
+    if !entry.is_ascii() {
+        return ends_with(&entry.to_lowercase(), tail);
+    }
+    let (entry, tail) = (entry.as_bytes(), tail.as_bytes());
+    entry.len().checked_sub(tail.len()).is_some_and(|start| {
+        (start == 0 || entry[start - 1] == b'/') && entry[start..].eq_ignore_ascii_case(tail)
+    })
 }
 
 /// Whether the path `entry` is `tail` or ends with it at a folder boundary.
@@ -534,4 +589,104 @@ pub(super) fn ends_with(entry: &str, tail: &str) -> bool {
 
 pub(super) fn last_segment(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or_default()
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use crate::MemoryStorage;
+
+    /// What is remembered of names that many files share is what looking for
+    /// them finds, after every kind of change.
+    #[test]
+    fn a_crowded_name_leads_where_it_says() {
+        let path = |path: &str| VaultPath::new(path).unwrap();
+        let on = br#"{ "enabledPlugins": ["markdown", "excalidraw"] }"#;
+        let text = "---\naliases: [Same, same]\n---\n";
+        let mut files = vec![(".rocky/settings.json".to_owned(), on.to_vec())];
+        for at in 0..20 {
+            files.push((format!("p{at}/Readme.md"), text.into()));
+            files.push((format!("p{at}/LICENSE"), Vec::new()));
+        }
+        let files = files
+            .iter()
+            .map(|(path, bytes)| (path.as_str(), bytes.as_slice()));
+        pollster::block_on(async {
+            let mut vault = Vault::open(MemoryStorage::with_files(files)).await.unwrap();
+            let targets = [
+                "Readme",
+                "readme",
+                "p1/Readme",
+                "P1/readme",
+                "p1/Readme.md",
+                "q/Readme",
+                "LICENSE",
+                "p1/LICENSE",
+                "same",
+                "Same",
+                "SAME",
+                "p2",
+                "p1",
+                "Readme#a",
+                "./Readme",
+                "/p1/readme",
+            ];
+            let drawing = "---\nexcalidraw-plugin: parsed\n---\n";
+            let sketch = br#"{"type":"excalidraw","elements":[]}"#;
+            for step in 0..9 {
+                match step {
+                    1 => vault.write_note(&path("p1/Readme.md"), "").await.unwrap(),
+                    2 => _ = vault.rename(&path("p1/Readme.md"), "Other").await.unwrap(),
+                    3 => _ = vault.create_note(&path("p1"), "Readme").await.unwrap(),
+                    4 => vault.trash(&path("p2")).await.unwrap(),
+                    5 => {
+                        vault.create_folder(&VaultPath::ROOT, "q").await.unwrap();
+                        vault.create_folder(&path("q"), "Readme").await.unwrap();
+                    }
+                    6 => {
+                        for at in 3..19 {
+                            vault
+                                .trash(&path(&format!("p{at}/Readme.md")))
+                                .await
+                                .unwrap();
+                        }
+                    }
+                    7 => {
+                        vault
+                            .storage
+                            .write(&path("p1/Readme.excalidraw"), sketch)
+                            .await
+                            .unwrap();
+                        vault.rescan().await.unwrap();
+                    }
+                    8 => {
+                        let note = vault
+                            .index
+                            .notes()
+                            .keys()
+                            .find(|note| note.name() == "Readme.md");
+                        let note = note.unwrap().clone();
+                        vault.write_note(&note, drawing).await.unwrap();
+                    }
+                    _ => {}
+                }
+                for from in ["p1/x.md", "q/x.md"].map(path) {
+                    for target in targets {
+                        let found = match vault.resolve_target(&from, target) {
+                            Resolution::Resolved(path) => Some(path),
+                            _ => None,
+                        };
+                        assert_eq!(vault.leads_to(&from, target), found, "{target} at {step}");
+                        let mut parents = vault.parent_candidates(&from, target);
+                        let parent = (parents.len() == 1).then(|| parents.remove(0));
+                        assert_eq!(
+                            vault.resolve_parent(&from, target),
+                            parent,
+                            "{target} at {step}"
+                        );
+                    }
+                }
+            }
+        });
+    }
 }

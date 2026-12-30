@@ -411,8 +411,12 @@ impl<S: Storage> Vault<S> {
             saved_text: 0,
             unsaved_text: 0,
             sweep: None,
+            due: Due::Anywhere,
+            watched: false,
             indexed: self.indexed,
             read_early: Mutex::default(),
+            unreadable: BTreeMap::new(),
+            told: Told::default(),
         }
     }
 
@@ -524,12 +528,13 @@ impl<S: Storage> Vault<S> {
         // which stays the same.
         let mut done = vec![false; note.targets().count()];
         let mut applied = Vec::new();
-        // All at once, or, when that does not read back, those that do.
+        // All at once, or, when that does not read back, by halves: the note is
+        // read again for each, and it may have thousands of links.
         let mut tries = vec![current.as_slice()];
         while let Some(rewrites) = tries.pop() {
             let Some(rewritten) = self.rewritten(path, &text, &note, rewrites, importers) else {
                 if rewrites.len() > 1 {
-                    tries.extend(rewrites.chunks(1).rev());
+                    tries.extend(rewrites.chunks(rewrites.len().div_ceil(2)).rev());
                 }
                 continue;
             };
@@ -585,7 +590,9 @@ impl<S: Storage> Vault<S> {
         for notes in moved.chunks(READS) {
             let read = join_all(notes.iter().map(|note| self.storage.read(note))).await;
             for (note, bytes) in notes.iter().zip(read) {
-                if let Some(bytes) = bytes? {
+                // It is moved all the same. The next sweep tries one that could
+                // not be read again.
+                if let Ok(Some(bytes)) = bytes {
                     let text = text_of(&bytes);
                     let dependencies = NoteIndex::read(note, &text, &self.types).dependencies;
                     self.index.set_dependencies(note, dependencies);

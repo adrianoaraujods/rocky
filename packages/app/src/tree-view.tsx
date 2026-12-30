@@ -864,6 +864,12 @@ const Row = memo(
             label={`Other notes are also named "${name}" (${node.sameName.join(", ")}), so links to "${name}" are ambiguous`}
           />
         )}
+        {node.cutShort && (
+          <RowWarning
+            className="text-muted-foreground"
+            label={`The clones under "${name}" are not shown here, as there are too many clones under other clones`}
+          />
+        )}
         {/* Out of the flow, so the row keeps its shape when they show. With
             a finger they show on the current row only, and take no taps while
             they are invisible. */}

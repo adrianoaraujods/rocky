@@ -146,7 +146,8 @@ function fakeClient(
     },
     backlinks: unused,
     sheetBacklinks: async () => [],
-    unreadSpreadsheets: async () => [],
+    unreadLinks: async () => [],
+    unreadable: async () => [],
     usedBy: unused,
     dependents: unused,
     async readFile(path) {

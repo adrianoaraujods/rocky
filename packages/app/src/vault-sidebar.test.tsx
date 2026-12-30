@@ -116,7 +116,8 @@ function fakeClient(): Client {
     clearText: async () => undefined,
     backlinks: unused,
     sheetBacklinks: async () => [],
-    unreadSpreadsheets: async () => [],
+    unreadLinks: async () => [],
+    unreadable: async () => [],
     usedBy: unused,
     dependents: unused,
     readFile: unused,
@@ -275,7 +276,8 @@ function moveFakeClient(
     clearText: async () => undefined,
     backlinks: unused,
     sheetBacklinks: async () => [],
-    unreadSpreadsheets: async () => [],
+    unreadLinks: async () => [],
+    unreadable: async () => [],
     usedBy: unused,
     dependents: unused,
     readFile: unused,
@@ -440,7 +442,8 @@ function linkFakeClient(
     clearText: async () => undefined,
     backlinks: unused,
     sheetBacklinks: async () => [],
-    unreadSpreadsheets: async () => [],
+    unreadLinks: async () => [],
+    unreadable: async () => [],
     usedBy: unused,
     dependents: unused,
     readFile: unused,
@@ -921,12 +924,31 @@ describe("Renaming previews the link rewrites (issue #67)", () => {
     expect(calls.applied).toEqual([])
   })
 
+  it("opens a vault with folders it may not read, and tells which", async () => {
+    const user = userEvent.setup()
+    const client = linkFakeClient({ renamed: [], applied: [] }, [])
+    client.unreadable = async () =>
+      ["a", "b", "c", "d", "e"].map((name) => ({
+        path: `${name}/pgdata`,
+        reason: "Permission denied",
+      }))
+    render(<App client={client} pickVault={picks()} />)
+    await openVault(user)
+
+    expect(
+      await screen.findByText(
+        /a\/pgdata \(Permission denied\); .*c\/pgdata \(Permission denied\); and 2 more/,
+      ),
+    ).toBeTruthy()
+    expect(await screen.findByText("Ideas")).toBeTruthy()
+  })
+
   it("tells which spreadsheets it could not look into, with the rename done", async () => {
     for (const links of [rewrites, []]) {
       const calls = { renamed: [] as string[], applied: [] as LinkRewrite[][] }
       const user = userEvent.setup()
       const client = linkFakeClient(calls, links)
-      client.unreadSpreadsheets = async () => [
+      client.unreadLinks = async () => [
         { path: "Work/Pay.xlsx", reason: "is protected by a password" },
       ]
       render(<App client={client} pickVault={picks()} />)

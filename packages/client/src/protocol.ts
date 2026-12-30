@@ -14,21 +14,23 @@ import type {
   NoteProperties,
   NoteSummary,
   SheetBacklink,
-  UnreadSpreadsheet,
+  Unreadable,
+  UnreadLinks,
   PluginFolder,
   Property,
   SearchResult,
   Snippet,
   Trash,
-  TreeNode,
   VaultDelta,
   VaultRef,
   WorkspaceSettings,
 } from "./types.ts"
+import type { TreeChanges } from "./tree.ts"
 
 export type Calls = {
   openVault: { args: [vault: VaultRef]; result: string | undefined }
-  tree: { args: []; result: TreeNode }
+  /** What changed in the tree since the revision `since`, or all of it. */
+  tree: { args: [since?: string]; result: TreeChanges }
   readNote: { args: [path: string]; result: string }
   writeNote: { args: [path: string, text: string]; result: undefined }
   writeFile: { args: [path: string, text: string]; result: undefined }
@@ -106,7 +108,8 @@ export type Calls = {
   clearText: { args: [documentType: string]; result: undefined }
   backlinks: { args: [path: string]; result: string[] }
   sheetBacklinks: { args: [path: string]; result: SheetBacklink[] }
-  unreadSpreadsheets: { args: []; result: UnreadSpreadsheet[] }
+  unreadLinks: { args: []; result: UnreadLinks[] }
+  unreadable: { args: []; result: Unreadable[] }
   usedBy: { args: [path: string]; result: string[] }
   dependents: { args: [path: string]; result: string[] }
   readFile: { args: [path: string]; result: Uint8Array | null }

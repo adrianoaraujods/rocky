@@ -173,6 +173,7 @@ async function openVault() {
     readLayout: async () => null,
     listSnippets: async () => [],
     listPlugins: async () => [],
+    unreadable: async () => [],
     readSettings: async () => ({
       ignore: [],
       noteNameCollisions: "warn",

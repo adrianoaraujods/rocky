@@ -8,13 +8,17 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use crate::VaultPath;
+use crate::contain::contained;
 use crate::links::Link;
 
 mod csv;
 mod package;
 mod xlsx;
 
-/// The largest file that is read for its links, which is held whole.
+pub(crate) use package::TOO_LARGE;
+
+/// The largest file, spreadsheet or note, that is read for its links, which is
+/// held whole.
 pub(crate) const LARGEST_FILE: u64 = 64 * 1024 * 1024;
 
 /// A cell with a link.
@@ -75,8 +79,8 @@ impl SheetLinks {
             _ if bytes.len() as u64 > LARGEST_FILE => return Self::too_large(),
             // One just made, that its page has yet to write.
             _ if bytes.is_empty() => Ok(Vec::new()),
-            Some(Kind::Xlsx) => xlsx::links(bytes),
-            Some(Kind::Csv) => csv::links(bytes),
+            Some(Kind::Xlsx) => contained(|| xlsx::links(bytes)).unwrap_or(Err(package::DAMAGED)),
+            Some(Kind::Csv) => contained(|| csv::links(bytes)).unwrap_or(Err(package::DAMAGED)),
             None => Ok(Vec::new()),
         };
         match read {

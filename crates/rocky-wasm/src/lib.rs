@@ -25,13 +25,20 @@ pub use storage::{JsBackend, JsStorage};
 
 #[wasm_bindgen(typescript_custom_section)]
 const TREE_NODE: &str = r#"
-/** One node of the vault's tree: a folder, a note or another file. */
+/**
+ * One node of the vault's tree: a folder, a note or another file. What can be
+ * told without them is left out (`TreeNode` in `rocky-core`).
+ */
 export interface TreeNode {
   /** The file or folder name, with its extension; empty for the root. */
   name: string
-  /** Vault-relative, `/`-separated; empty for the root. */
-  path: string
-  kind: "folder" | "note" | "file"
+  /**
+   * Vault-relative, `/`-separated; empty for the root. Absent when it is the
+   * name in the node that lists it.
+   */
+  path?: string
+  /** Absent for a file. */
+  kind?: "folder" | "note"
   /** True for an extra position from `parents`; absent or false at home. */
   clone?: boolean
   /** The exact folder or note holding this clone; absent at home. */
@@ -51,8 +58,21 @@ export interface TreeNode {
    * that name are ambiguous; absent when the name is unique.
    */
   sameName?: string[]
-  /** Folders first, then files, each by name ignoring case. */
-  children: TreeNode[]
+  /**
+   * There are more clones under this note than `children` lists: some would be
+   * a clone of a clone too many times over.
+   */
+  cutShort?: boolean
+  /** Folders first, then files, each by name ignoring case; absent for none. */
+  children?: TreeNode[]
+}
+
+/** What changed in the tree since a revision of it (`TreeChanges` in
+ * `rocky-core`). */
+export interface TreeChanges {
+  revision: string
+  whole?: TreeNode
+  folders: TreeNode[]
 }
 
 /**
@@ -255,8 +275,14 @@ export interface SheetBacklink {
   cell: string;
 }
 
-/** A spreadsheet whose links could not be read. */
-export interface UnreadSpreadsheet {
+/** A folder or file that could not be read. */
+export interface Unreadable {
+  path: string;
+  reason: string;
+}
+
+/** A spreadsheet or note whose links could not be read. */
+export interface UnreadLinks {
   path: string;
   reason: string;
 }
@@ -451,6 +477,18 @@ fn header_format(document_type: Option<String>) -> HeaderFormat {
     })
 }
 
+/// When `call`, a method of `@rocky/client`, gets its turn while a vault's notes
+/// are still being read: see `rocky_core::Turn`.
+#[wasm_bindgen(js_name = turnOf, unchecked_return_type = "\"files\" | \"notes\" | \"changes\"")]
+pub fn turn_of(call: &str) -> String {
+    match rocky_core::Turn::of(call) {
+        rocky_core::Turn::Files => "files",
+        rocky_core::Turn::Notes => "notes",
+        rocky_core::Turn::Changes => "changes",
+    }
+    .to_owned()
+}
+
 /// An open vault. Calls must not overlap: await each one before the next
 /// (the worker queues them). An overlapping call fails with `Busy`.
 #[wasm_bindgen]
@@ -477,11 +515,12 @@ impl Vault {
         })
     }
 
-    /// The vault's folder tree, rooted at the vault root.
-    #[wasm_bindgen(unchecked_return_type = "TreeNode")]
-    pub fn tree(&self) -> Result<JsValue, JsValue> {
-        let vault = self.inner.try_borrow().map_err(|_| busy())?;
-        serde_wasm_bindgen::to_value(&vault.tree()).map_err(JsValue::from)
+    /// The vault's folder tree, rooted at the vault root: what changed in it
+    /// since the revision `since`, or all of it.
+    #[wasm_bindgen(unchecked_return_type = "TreeChanges")]
+    pub fn tree(&self, since: Option<String>) -> Result<JsValue, JsValue> {
+        let mut vault = self.inner.try_borrow_mut().map_err(|_| busy())?;
+        serde_wasm_bindgen::to_value(&vault.tree_since(since.as_deref())).map_err(JsValue::from)
     }
 
     /// The workspace settings.
@@ -999,11 +1038,18 @@ impl Vault {
             .map_err(JsValue::from)
     }
 
-    /// The spreadsheets whose links could not be read, and why.
-    #[wasm_bindgen(js_name = unreadSpreadsheets, unchecked_return_type = "UnreadSpreadsheet[]")]
-    pub fn unread_spreadsheets(&self) -> Result<JsValue, JsValue> {
+    /// The spreadsheets and notes whose links could not be read, and why.
+    #[wasm_bindgen(js_name = unreadLinks, unchecked_return_type = "UnreadLinks[]")]
+    pub fn unread_links(&self) -> Result<JsValue, JsValue> {
         let vault = self.inner.try_borrow().map_err(|_| busy())?;
-        serde_wasm_bindgen::to_value(&vault.unread_spreadsheets()).map_err(JsValue::from)
+        serde_wasm_bindgen::to_value(&vault.unread_links()).map_err(JsValue::from)
+    }
+
+    /// The folders and files that could not be read, and why.
+    #[wasm_bindgen(unchecked_return_type = "Unreadable[]")]
+    pub fn unreadable(&self) -> Result<JsValue, JsValue> {
+        let vault = self.inner.try_borrow().map_err(|_| busy())?;
+        serde_wasm_bindgen::to_value(&vault.unreadable()).map_err(JsValue::from)
     }
 
     /// The notes that import, include or embed `path` directly (ADR-0024,

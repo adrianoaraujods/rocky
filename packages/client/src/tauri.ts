@@ -8,6 +8,7 @@ import { Channel, invoke as tauriInvoke } from "@tauri-apps/api/core"
 import { listen } from "@tauri-apps/api/event"
 
 import { toBase64 } from "./base64.ts"
+import { treeReader } from "./tree.ts"
 import {
   type Client,
   ClientError,
@@ -58,7 +59,7 @@ export function createTauriClient(invoke: Invoke = tauriInvoke): Client {
 
   return {
     openVault: (vault) => call("open_vault", { vault }),
-    tree: () => call("vault_tree"),
+    tree: treeReader((since) => call("vault_tree", { since })),
     readNote: (path) => call("read_note", { path }),
     writeNote: (path, text) => call("write_note", { path, text }),
     writeFile: (path, text) => call("write_file", { path, text }),
@@ -105,7 +106,8 @@ export function createTauriClient(invoke: Invoke = tauriInvoke): Client {
     clearText: (documentType) => call("clear_text", { documentType }),
     backlinks: (path) => call("backlinks", { path }),
     sheetBacklinks: (path) => call("sheet_backlinks", { path }),
-    unreadSpreadsheets: () => call("unread_spreadsheets"),
+    unreadLinks: () => call("unread_links"),
+    unreadable: () => call("unreadable"),
     usedBy: (path) => call("used_by", { path }),
     dependents: (path) => call("dependents", { path }),
     readFile: async (path) => {

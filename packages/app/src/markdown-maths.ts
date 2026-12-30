@@ -56,7 +56,7 @@ const TWO_WORDS = /\p{L}{4}|\p{L}{2,}[\s,]+\p{L}{2,}/u
 const THREE_WORDS = /\p{L}{2,}[\s,]+\p{L}{2,}[\s,]+\p{L}{2,}/u
 
 /** Whether a line is the note's own text, not a formula's. */
-function isNoteText(line: string): boolean {
+export function isNoteText(line: string): boolean {
   if (/[\\{}]/.test(line)) return false
   return (
     NOTE_BLOCK.test(line) ||

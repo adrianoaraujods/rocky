@@ -313,10 +313,16 @@ export interface Client {
   sheetBacklinks(path: string): Promise<SheetBacklink[]>
 
   /**
-   * The spreadsheets whose links cannot be read, sorted by path. Renaming or
+   * The spreadsheets and notes whose links cannot be read, sorted by path. Renaming or
    * moving what they link to leaves them as they are.
    */
-  unreadSpreadsheets(): Promise<UnreadSpreadsheet[]>
+  unreadLinks(): Promise<UnreadLinks[]>
+
+  /**
+   * The folders and files that could not be read when they were last looked
+   * at, sorted by path. They are in the tree, without what is in them.
+   */
+  unreadable(): Promise<Unreadable[]>
 
   /**
    * The notes that import, include or read `path` directly (ADR-0024, issue
@@ -487,6 +493,11 @@ export type TreeNode = {
    * that name are ambiguous; absent when the name is unique.
    */
   sameName?: string[]
+  /**
+   * There are more clones under this note than `children` lists: some would be
+   * a clone of a clone too many times over.
+   */
+  cutShort?: boolean
   /** Folders first, then files, each by name ignoring case. */
   children: TreeNode[]
 }
@@ -710,8 +721,18 @@ export type SheetBacklink = {
   cell: string
 }
 
-/** A spreadsheet whose links cannot be read (`Client.unreadSpreadsheets`). */
-export type UnreadSpreadsheet = {
+/** A folder or file that cannot be read (`Client.unreadable`). */
+export type Unreadable = {
+  path: string
+  /**
+   * Why, in the storage's own words, `Permission denied (os error 13)`, or what
+   * is wrong with a note: `is too large`.
+   */
+  reason: string
+}
+
+/** A spreadsheet or note whose links cannot be read (`Client.unreadLinks`). */
+export type UnreadLinks = {
   path: string
   /** Why, to follow its name: `is protected by a password`. */
   reason: string

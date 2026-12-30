@@ -2,9 +2,11 @@
 //! itself, and what each file's content was when it was last looked at. All
 //! changes go through [`Index`]'s methods, which keep its parts in step.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::sync::OnceLock;
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::ops::Bound;
+use std::sync::{Mutex, OnceLock, PoisonError};
 
+use crate::contain::contained;
 use crate::dependencies::resolve_dependency;
 use crate::drawing::Drawing;
 use crate::headings::Heading;
@@ -13,7 +15,7 @@ use crate::markdown::{extract_markdown_headings, extract_markdown_links};
 use crate::properties::header_span;
 use crate::property_links::{header_links, parent_links};
 use crate::source::read_source;
-use crate::spreadsheet::SheetLinks;
+use crate::spreadsheet::{LARGEST_FILE, SheetLinks, TOO_LARGE};
 use crate::storage::FileVersion;
 use crate::tree::NodeKind;
 use crate::{DocumentType, DocumentTypes, HeaderFormat, NoteHeader, VaultPath};
@@ -42,13 +44,17 @@ pub(crate) struct NoteIndex {
     pub paths: Vec<Link>,
     /// The note's whole text, for full-text search; of a drawing, the text
     /// drawn in it and its properties. `None` for a note that
-    /// did not fit in the index's text budget: a search reads it instead.
+    /// did not fit in the index's text budget: a search reads it instead,
+    /// unless it is too large to be read at all.
     pub text: Option<Box<str>>,
     /// What drawing it is, if one: an Obsidian drawing and the one it was
     /// converted to are told apart by it ([`Vault::one_drawing`]).
     ///
     /// [`Vault::one_drawing`]: crate::Vault
     pub drawing: Option<DrawingKind>,
+    /// Why nothing but its properties or its text could be read, to follow the
+    /// file's name.
+    pub unread: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,7 +67,35 @@ pub(crate) enum DrawingKind {
 
 impl NoteIndex {
     /// Reads `text`, the note at `path`, parsing it once.
+    ///
+    /// A vault holds files from anywhere. One that a bug keeps from being
+    /// parsed is still found by its name and its text, and leaves the rest of
+    /// the vault alone, where panics unwind: everywhere but on wasm32.
     pub fn read(path: &VaultPath, text: &str, types: &DocumentTypes) -> Self {
+        if text.len() as u64 > LARGEST_FILE {
+            return Self::too_large();
+        }
+        contained(|| Self::parse(path, text, types)).unwrap_or_else(|| Self {
+            text: Some(text.into()),
+            unread: Some("could not be read, because of a bug in Rocky"),
+            ..Self::default()
+        })
+    }
+
+    /// Whether not even its text is known, nor to be read.
+    pub fn is_too_large(&self) -> bool {
+        self.unread == Some(TOO_LARGE)
+    }
+
+    /// A note with too much in it to read.
+    pub fn too_large() -> Self {
+        Self {
+            unread: Some(TOO_LARGE),
+            ..Self::default()
+        }
+    }
+
+    fn parse(path: &VaultPath, text: &str, types: &DocumentTypes) -> Self {
         let format = types
             .document_type(path)
             .map_or(HeaderFormat::Typst, HeaderFormat::of);
@@ -72,6 +106,7 @@ impl NoteIndex {
         let header = NoteHeader::parse_as(text, format);
         let properties = header.properties();
         let owned = |texts: Vec<&str>| texts.into_iter().map(str::to_owned).collect();
+        let mut unread = None;
         let (headings, links, paths, dependencies) = if markdown {
             // Markdown has no imports: its notes never have dependencies
             // (ADR-0031).
@@ -83,6 +118,10 @@ impl NoteIndex {
             )
         } else {
             let read = read_source(text);
+            if read.is_none() {
+                unread = Some("is nested too deeply");
+            }
+            let read = read.unwrap_or_default();
             let mut dependencies: Vec<VaultPath> = read
                 .dependencies
                 .iter()
@@ -107,6 +146,7 @@ impl NoteIndex {
             text: Some(text.into()),
             drawing: (markdown && properties.get("excalidraw-plugin").is_some())
                 .then_some(DrawingKind::Obsidian),
+            unread,
         }
     }
 
@@ -175,12 +215,39 @@ pub(crate) struct Index {
     contents: BTreeMap<VaultPath, Content>,
     /// Built on first use after the names in the vault change.
     names: OnceLock<Names>,
+    /// What the names that many files share lead to, of those asked for since
+    /// the last change: see [`Index::known`].
+    led: Mutex<HashMap<String, Option<VaultPath>>>,
     /// The size of the note text kept, and how large it may get.
     text_size: usize,
     text_budget: usize,
     /// The paths changed since [`Index::track_edits`], while a sweep is under
     /// way.
     edited: Option<BTreeSet<VaultPath>>,
+    placed: Placed,
+}
+
+/// The last paths that something else is at than before: they came, went or
+/// became another kind. What the tree is made of, besides `parents`.
+#[derive(Default)]
+struct Placed {
+    paths: VecDeque<VaultPath>,
+    /// How many were forgotten.
+    forgotten: usize,
+}
+
+/// How many [`Placed`] paths are remembered: enough for what a program does to
+/// the vault between two looks at the tree, and small beside the index.
+const PLACED: usize = 50_000;
+
+impl Placed {
+    fn add(&mut self, path: &VaultPath) {
+        if self.paths.len() == PLACED {
+            self.paths.pop_front();
+            self.forgotten += 1;
+        }
+        self.paths.push_back(path.clone());
+    }
 }
 
 impl Default for Index {
@@ -192,23 +259,126 @@ impl Default for Index {
             sheets: BTreeMap::new(),
             contents: BTreeMap::new(),
             names: OnceLock::new(),
+            led: Mutex::default(),
             text_size: 0,
             text_budget: TEXT_BUDGET,
             edited: None,
+            placed: Placed::default(),
         }
     }
 }
 
 /// Where each name occurs, so resolving a link does not go through the vault.
-/// Names are in lower case: links find a name in another case too.
-#[derive(Default)]
+/// Names are in lower case: links find a name in another case too. The paths of each are in order.
 struct Names {
     /// Paths by their last segment and, for notes, also by their note name.
     paths: HashMap<String, Vec<VaultPath>>,
     aliases: HashMap<String, Vec<VaultPath>>,
+    types: DocumentTypes,
+}
+
+impl Names {
+    fn new(types: &DocumentTypes) -> Self {
+        Self {
+            paths: HashMap::new(),
+            aliases: HashMap::new(),
+            types: types.clone(),
+        }
+    }
+
+    /// Adds the entry at `path`, a `kind`.
+    fn add(&mut self, path: &VaultPath, kind: NodeKind) {
+        for name in names_of(path, kind, &self.types) {
+            add_to(&mut self.paths, name, path);
+        }
+    }
+
+    fn remove(&mut self, path: &VaultPath, kind: NodeKind) {
+        for name in names_of(path, kind, &self.types) {
+            remove_from(&mut self.paths, &name, path);
+        }
+    }
+
+    fn add_aliases(&mut self, path: &VaultPath, aliases: &[String]) {
+        for alias in aliases {
+            add_to(&mut self.aliases, alias.to_lowercase(), path);
+        }
+    }
+
+    fn remove_aliases(&mut self, path: &VaultPath, aliases: &[String]) {
+        for alias in aliases {
+            remove_from(&mut self.aliases, &alias.to_lowercase(), path);
+        }
+    }
+}
+
+/// The names the entry at `path` is found by, besides aliases.
+fn names_of(
+    path: &VaultPath,
+    kind: NodeKind,
+    types: &DocumentTypes,
+) -> impl Iterator<Item = String> {
+    let name = (kind == NodeKind::Note)
+        .then(|| types.note_name(path))
+        .flatten();
+    [Some(path.name()), name]
+        .into_iter()
+        .flatten()
+        .map(str::to_lowercase)
+}
+
+/// Adds `path` to those named `name`. Two aliases of a note may differ only in
+/// case: it is there once.
+fn add_to(names: &mut HashMap<String, Vec<VaultPath>>, name: String, path: &VaultPath) {
+    let paths = names.entry(name).or_default();
+    // They come in order when all are added.
+    if paths.last().is_none_or(|last| last < path) {
+        paths.push(path.clone());
+    } else if let Err(at) = paths.binary_search(path) {
+        paths.insert(at, path.clone());
+    }
+}
+
+fn remove_from(names: &mut HashMap<String, Vec<VaultPath>>, name: &str, path: &VaultPath) {
+    let Some(paths) = names.get_mut(name) else {
+        return;
+    };
+    if let Ok(at) = paths.binary_search(path) {
+        paths.remove(at);
+    }
+    if paths.is_empty() {
+        names.remove(name);
+    }
 }
 
 impl Index {
+    /// An index of what is in the vault, before any of it was read: all at once,
+    /// which takes far less than one after the other.
+    pub fn listed(entries: Vec<(VaultPath, NodeKind, Option<DocumentType>)>) -> Self {
+        let mut entries = entries;
+        entries.sort_unstable_by(|(one, ..), (other, ..)| one.cmp(other));
+        let mut index = Self::default();
+        let files = || {
+            let files = entries.iter();
+            files.filter(|(_, kind, _)| *kind != NodeKind::Folder)
+        };
+        index.contents = files()
+            .map(|(path, ..)| (path.clone(), Content::default()))
+            .collect();
+        index.notes = files()
+            .filter(|(_, kind, _)| *kind == NodeKind::Note)
+            .map(|(path, ..)| (path.clone(), NoteIndex::default()))
+            .collect();
+        index.file_types = files()
+            .map(|(path, _, document_type)| (path.clone(), document_type.clone()))
+            .collect();
+        index.entries = entries
+            .into_iter()
+            .map(|(path, kind, _)| (path, kind))
+            .collect();
+        index
+    }
+
     /// An index without anything in it, which keeps as much text as this one.
     pub fn emptied(&self) -> Self {
         Self {
@@ -223,6 +393,118 @@ impl Index {
 
     pub fn kind(&self, path: &VaultPath) -> Option<NodeKind> {
         self.entries.get(path).copied()
+    }
+
+    /// What is directly in `folder`, in order. What is deeper is stepped over.
+    pub fn children(&self, folder: &VaultPath) -> Vec<(&VaultPath, NodeKind)> {
+        let prefix = match folder.is_root() {
+            true => String::new(),
+            false => format!("{folder}/"),
+        };
+        let from = |start: &str| {
+            self.entries
+                .range::<str, _>((Bound::Included(start), Bound::Unbounded))
+        };
+        let mut children = Vec::new();
+        let mut entries = from(&prefix);
+        while let Some((path, kind)) = entries.next() {
+            let Some(rest) = path.as_str().strip_prefix(&prefix) else {
+                break;
+            };
+            match rest.split_once('/') {
+                None => children.push((path, *kind)),
+                // `0` is what comes after `/`.
+                Some((inner, _)) => entries = from(&format!("{prefix}{inner}0")),
+            }
+        }
+        children
+    }
+
+    /// Names what is where now, for [`Index::placed_since`].
+    pub fn place_count(&self) -> usize {
+        self.placed.forgotten + self.placed.paths.len()
+    }
+
+    /// The paths that something else is at than when `count` was the
+    /// [`Index::place_count`]; `None` when that is not known any more.
+    pub fn placed_since(&self, count: usize) -> Option<BTreeSet<&VaultPath>> {
+        let skipped = count.checked_sub(self.placed.forgotten)?;
+        (skipped <= self.placed.paths.len())
+            .then(|| self.placed.paths.iter().skip(skipped).collect())
+    }
+
+    /// Has `path` be one of [`Index::placed_since`], for what is shown there
+    /// besides the entry itself.
+    pub fn touch(&mut self, path: &VaultPath) {
+        self.placed.add(path);
+    }
+
+    /// Forgets what came while the vault was opened: nobody asks for the
+    /// changes since then.
+    pub fn forget_placed(&mut self) {
+        self.placed.forgotten += self.placed.paths.len();
+        self.placed.paths = VecDeque::new();
+    }
+
+    /// The entry at `path` came, went (`was` is then what it was) or changed.
+    fn place(&mut self, path: &VaultPath, was: Option<NodeKind>, is: Option<NodeKind>) {
+        if was == is {
+            return;
+        }
+        self.placed.add(path);
+        self.forget_known();
+        if let Some(names) = self.names.get_mut() {
+            if let Some(kind) = was {
+                names.remove(path, kind);
+            }
+            if let Some(kind) = is {
+                names.add(path, kind);
+            }
+        }
+    }
+
+    /// The aliases of the note at `path` are about to change from those it has
+    /// to `aliases`.
+    fn set_aliases(&mut self, path: &VaultPath, aliases: &[String]) {
+        let known = self.notes.get(path).map_or(&[][..], |note| &note.aliases);
+        if known == aliases {
+            return;
+        }
+        if let Some(names) = self.names.get_mut() {
+            names.remove_aliases(path, known);
+            names.add_aliases(path, aliases);
+        }
+        self.forget_known();
+    }
+
+    /// Lets go of what is only quicker to keep up to date when few things
+    /// change; it is built again when it is asked for.
+    pub fn many_changes(&mut self) {
+        self.names.take();
+        self.forget_known();
+    }
+
+    /// What `target` leads to, which `find` tells and is remembered until a
+    /// name changes. A vault of code projects has thousands of files with one
+    /// name and a link to it in each, and looking through the first for each of
+    /// the second takes minutes.
+    pub fn known(
+        &self,
+        target: String,
+        find: impl FnOnce() -> Option<VaultPath>,
+    ) -> Option<VaultPath> {
+        let known = || self.led.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(path) = known().get(&target) {
+            return path.clone();
+        }
+        let path = find();
+        known().insert(target, path.clone());
+        path
+    }
+
+    fn forget_known(&mut self) {
+        let known = self.led.get_mut();
+        known.unwrap_or_else(PoisonError::into_inner).clear();
     }
 
     pub fn file_types(&self) -> &BTreeMap<VaultPath, Option<DocumentType>> {
@@ -310,6 +592,7 @@ impl Index {
     pub fn insert_folder(&mut self, path: VaultPath) {
         if self.kind(&path) != Some(NodeKind::Folder) {
             self.remove(&path);
+            self.place(&path, None, Some(NodeKind::Folder));
             self.entries.insert(path, NodeKind::Folder);
         }
     }
@@ -335,13 +618,16 @@ impl Index {
             Some(_) => NodeKind::Note,
             None => NodeKind::File,
         };
-        // Saving a note leaves the names alone unless its aliases change.
-        let same_names = self.kind(&path) == Some(kind)
-            && self.notes.get(&path).map(|note| &note.aliases)
-                == note.as_ref().map(|note| &note.aliases);
-        if !same_names {
-            self.names.take();
+        self.place(&path, self.kind(&path), Some(kind));
+        // Of two files that are one drawing, a link leads to one.
+        let drawing = |note: Option<&NoteIndex>| note.and_then(|note| note.drawing);
+        if drawing(note.as_ref()) != drawing(self.notes.get(&path)) {
+            self.forget_known();
         }
+        self.set_aliases(
+            &path,
+            note.as_ref().map_or(&[], |note| note.aliases.as_slice()),
+        );
         self.entries.insert(path.clone(), kind);
         self.file_types.insert(path.clone(), document_type);
         self.contents.insert(path.clone(), content);
@@ -352,6 +638,21 @@ impl Index {
         };
     }
 
+    /// Notes storage's version of the file at `path`, of which nothing is known
+    /// but that it is there; false when that is not so. This is no edit.
+    pub fn set_first_version(&mut self, path: &VaultPath, version: Option<FileVersion>) -> bool {
+        match self.contents.get_mut(path) {
+            Some(Content {
+                hash: None,
+                version: known @ None,
+            }) => {
+                *known = version;
+                true
+            }
+            _ => false,
+        }
+    }
+
     pub fn set_content(&mut self, path: VaultPath, content: Content) {
         self.note_edit(&path);
         self.contents.insert(path, content);
@@ -360,9 +661,9 @@ impl Index {
     /// Drops the one entry at `path`.
     pub fn remove(&mut self, path: &VaultPath) {
         self.note_edit(path);
-        if self.entries.remove(path).is_some() {
-            self.names.take();
-        }
+        self.set_aliases(path, &[]);
+        let was = self.entries.remove(path);
+        self.place(path, was, None);
         self.file_types.remove(path);
         if let Some(note) = self.notes.remove(path) {
             self.text_size -= note.text_size();
@@ -390,9 +691,15 @@ impl Index {
         };
         self.note_edit(from);
         self.note_edit(&to);
-        self.names.take();
+        self.place(from, Some(kind), None);
+        self.place(&to, self.kind(&to), Some(kind));
         if let Some(document_type) = self.file_types.remove(from) {
             self.file_types.insert(to.clone(), document_type);
+        }
+        if let Some(note) = self.notes.get(from) {
+            let aliases = note.aliases.clone();
+            self.set_aliases(from, &[]);
+            self.set_aliases(&to, &aliases);
         }
         if let Some(note) = self.notes.remove(from) {
             self.notes.insert(to.clone(), note);
@@ -467,30 +774,12 @@ impl Index {
 
     fn names(&self, types: &DocumentTypes) -> &Names {
         self.names.get_or_init(|| {
-            let mut names = Names::default();
+            let mut names = Names::new(types);
             for (path, kind) in &self.entries {
-                let mut add = |name: &str| {
-                    names
-                        .paths
-                        .entry(name.to_lowercase())
-                        .or_default()
-                        .push(path.clone());
-                };
-                add(path.name());
-                if *kind == NodeKind::Note
-                    && let Some(name) = types.note_name(path)
-                {
-                    add(name);
-                }
+                names.add(path, *kind);
             }
             for (path, note) in &self.notes {
-                for alias in &note.aliases {
-                    let notes = names.aliases.entry(alias.to_lowercase()).or_default();
-                    // Two of its aliases may differ only in case.
-                    if notes.last() != Some(path) {
-                        notes.push(path.clone());
-                    }
-                }
+                names.add_aliases(path, &note.aliases);
             }
             names
         })

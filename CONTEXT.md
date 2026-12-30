@@ -7,7 +7,7 @@ The glossary as it stood in the Markdown era is in [docs/archive/CONTEXT-markdow
 ## Language
 
 **Vault**:
-A root directory opened in Rocky. The folder tree on disk IS the hierarchy. A vault can be a broad folder (projects, documents, media, code), so notes can link to almost anything on the filesystem.
+A root directory opened in Rocky. The folder tree on disk IS the hierarchy. A vault can be a broad folder (projects, documents, media, code), so notes can link to almost anything on the filesystem. A symbolic link to a folder is followed only when it leads out of the vault: one to a folder that is in the vault already is left out, as everything in it would be listed twice.
 _Avoid_: Workspace, project, database
 
 **Note**:
@@ -35,7 +35,7 @@ The app's view of the vault: the real folder tree with clone edges injected as e
 _Avoid_: Virtual tree
 
 **Vault index**:
-A derived, rebuildable catalog in `.rocky/`: every file keyed by vault-relative path with its document type, plus what Rocky reads from inside notes (names, properties, links, dependencies). Of a spreadsheet (`.xlsx`, `.csv`) it reads only which cells link into the vault, again when the file changes, so that they are listed with a note's backlinks and follow renames and moves; a spreadsheet is no note for that. Other files are listed but not read, unless their plugin opts in to make them searchable: it extracts the file's text (the PDF plugin does, page by page) and the index keeps it in `.rocky/search-text.json`, keyed by the file's content so an edit makes it stale. In memory it also holds the text of the notes (up to 64 MB of it; the rest is read when searched), so full-text search does not read the vault again. On the web a vault opens as soon as its files are listed: its notes are read right after, on every opening, and what needs to know what they say (search, links, backlinks, the titles and aliases in quick open, clone positions in the tree) waits for that. Until then quick open lists the notes by name and path. The filesystem stays the source of truth; the index can be regenerated at any time.
+A derived, rebuildable catalog in `.rocky/`: every file keyed by vault-relative path with its document type, plus what Rocky reads from inside notes (names, properties, links, dependencies). Of a spreadsheet (`.xlsx`, `.csv`) it reads only which cells link into the vault, again when the file changes, so that they are listed with a note's backlinks and follow renames and moves; a spreadsheet is no note for that. Other files are listed but not read, unless their plugin opts in to make them searchable: it extracts the file's text (the PDF plugin does, page by page) and the index keeps it in `.rocky/search-text.json`, keyed by the file's content so an edit makes it stale. In memory it also holds the text of the notes (up to 64 MB of it; the rest is read when searched), so full-text search does not read the vault again. On the web and in the desktop and Android app a vault opens as soon as its files are listed: its notes are read right after, on every opening, and what needs to know what they say (search, links, backlinks, the titles and aliases in quick open, clone positions in the tree) waits for that. Until then quick open lists the notes by name and path. The filesystem stays the source of truth; the index can be regenerated at any time.
 _Avoid_: Database, store, cache
 
 **Kind**:

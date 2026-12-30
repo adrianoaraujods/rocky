@@ -14,10 +14,10 @@ pub struct SheetBacklink {
     pub cell: String,
 }
 
-/// A spreadsheet whose links could not be read
-/// ([`Vault::unread_spreadsheets`]).
+/// A spreadsheet or note whose links could not be read
+/// ([`Vault::unread_links`]).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-pub struct UnreadSpreadsheet {
+pub struct UnreadLinks {
     pub path: VaultPath,
     /// Why, to follow its name: `is protected by a password`.
     pub reason: String,
@@ -46,18 +46,23 @@ impl<S: Storage> Vault<S> {
         found
     }
 
-    /// The spreadsheets whose links could not be read, sorted by path. A rename
-    /// leaves them alone, so the links in them may lead nowhere after it.
-    pub fn unread_spreadsheets(&self) -> Vec<UnreadSpreadsheet> {
+    /// The spreadsheets and notes whose links could not be read, sorted by
+    /// path. A rename leaves them alone, so the links in them may lead nowhere
+    /// after it.
+    pub fn unread_links(&self) -> Vec<UnreadLinks> {
         let sheets = self.index.sheets().iter();
-        sheets
-            .filter_map(|(path, sheet)| {
-                Some(UnreadSpreadsheet {
+        let sheets = sheets.map(|(path, sheet)| (path, sheet.unread));
+        let mut unread: Vec<UnreadLinks> = sheets
+            .chain(self.unread_notes().map(|(path, why)| (path, Some(why))))
+            .filter_map(|(path, reason)| {
+                Some(UnreadLinks {
                     path: path.clone(),
-                    reason: sheet.unread?.to_owned(),
+                    reason: reason?.to_owned(),
                 })
             })
-            .collect()
+            .collect();
+        unread.sort_by(|one, other| one.path.cmp(&other.path));
+        unread
     }
 
     /// As [`broken_links`](Self::broken_links), for the spreadsheet at `source`.
