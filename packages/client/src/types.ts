@@ -8,8 +8,11 @@ export interface Client {
    * Opens `vault` and builds its index, replacing the vault that was open.
    * Every other call works on the open vault and fails with `NoVault`
    * before one is opened.
+   *
+   * Resolves to why this device could not save that `vault` was opened, for
+   * `recentVaults` and `lastVault`; to nothing when it could.
    */
-  openVault(vault: VaultRef): Promise<void>
+  openVault(vault: VaultRef): Promise<string | null | undefined>
 
   /** The open vault's folder tree, rooted at the vault root. */
   tree(): Promise<TreeNode>
@@ -148,24 +151,44 @@ export interface Client {
   createChildNote(parent: string, name: string): Promise<ChildNote>
 
   /**
-   * The properties in a note's `text` (ADR-0020): the YAML header at the top
-   * of the note, inside a Typst block comment. With `markdown`, the header is
-   * a Markdown note's frontmatter between `---` lines instead (ADR-0031).
-   * Needs no open vault.
+   * What converting the Obsidian drawing at `path` to `drawing`, the text of an
+   * `.excalidraw` file, would do (ADR-0038): planned, with nothing written.
+   * Fails as `convertDrawing` does.
    */
-  readProperties(text: string, markdown?: boolean): Promise<NoteProperties>
+  drawingConversion(path: string, drawing: string): Promise<DrawingConversion>
+
+  /**
+   * Converts the Obsidian drawing at `path` to `drawing`, and resolves to the
+   * path of the `.excalidraw` file made beside it. The links to it are updated,
+   * and the original goes to the trash, last. `hash` is the original's
+   * `contentHash` from before `drawing` was made of it. Fails with
+   * `AlreadyExists` or `DuplicateName` when the name is taken, `NotANote` when
+   * it is no Obsidian drawing, and also when a step fails or the original
+   * changed: it stays then, and what was done is undone.
+   */
+  convertDrawing(path: string, hash: string, drawing: string): Promise<string>
+
+  /**
+   * The properties in a note's `text` (ADR-0020): the YAML header at the top
+   * of the note, inside a Typst block comment. The note's `documentType` says
+   * where they are otherwise: in the frontmatter of a `markdown` note
+   * (ADR-0031), or the `properties` entry of the JSON of a `drawing`
+   * (ADR-0038). Needs no open vault.
+   */
+  readProperties(text: string, documentType?: string): Promise<NoteProperties>
 
   /**
    * `text` with its properties replaced by `properties`, in that order: the
    * header is added when there is none and removed when `properties` is
    * empty; the rest of the text is kept as it is. Fails with
    * `InvalidProperties` when the header is never closed, or a value would
-   * break the Typst comment around the header. Needs no open vault.
+   * break the Typst comment around the header, or a drawing's JSON cannot be
+   * read. Needs no open vault.
    */
   writeProperties(
     text: string,
     properties: Property[],
-    markdown?: boolean,
+    documentType?: string,
   ): Promise<string>
 
   /**
@@ -205,6 +228,12 @@ export interface Client {
    * ambiguous, never resolved silently.
    */
   resolveLink(from: string, target: string): Promise<LinkResolution>
+
+  /**
+   * What `target`, an entry of the `parents` property of the note at `from`,
+   * leads to (ADR-0025). Unlike a link, it can name a folder.
+   */
+  resolveParent(from: string, target: string): Promise<ParentResolution>
 
   /**
    * The target a new link to `path`, written in the note at `from`, should
@@ -278,6 +307,24 @@ export interface Client {
   backlinks(path: string): Promise<string[]>
 
   /**
+   * The cells of spreadsheets that link to the note or file at `path`, by
+   * spreadsheet: links of `.xlsx` cells, and `[[Ideas]]` alone in a `.csv` cell.
+   */
+  sheetBacklinks(path: string): Promise<SheetBacklink[]>
+
+  /**
+   * The spreadsheets and notes whose links cannot be read, sorted by path. Renaming or
+   * moving what they link to leaves them as they are.
+   */
+  unreadLinks(): Promise<UnreadLinks[]>
+
+  /**
+   * The folders and files that could not be read when they were last looked
+   * at, sorted by path. They are in the tree, without what is in them.
+   */
+  unreadable(): Promise<Unreadable[]>
+
+  /**
    * The notes that import, include or read `path` directly (ADR-0024, issue
    * #68), sorted by path: every note whose `#import`, `#include` or call such
    * as `image()` or `csv()` resolves to `path`. Empty when none do.
@@ -335,6 +382,21 @@ export interface Client {
 
   /** The vaults opened recently, most recent first. */
   recentVaults(): Promise<VaultRef[]>
+
+  /**
+   * Takes `vault` off `recentVaults`, and `lastVault` no longer gives it. Its
+   * files stay as they are, and `openVault` lists it again. Undefined on
+   * transports that always have the one vault.
+   */
+  removeRecentVault?(vault: VaultRef): Promise<void>
+
+  /**
+   * The vault to start in: the one opened last on this device, or the one that
+   * the server has. Null when there is none, when it was taken off the recent
+   * vaults, or when opening it takes a click, as a browser asks for access to a
+   * folder. Without this call, Rocky starts on the picker.
+   */
+  lastVault?(): Promise<VaultRef | null>
 
   /**
    * The open vault as a zip (its bytes), for the browser to download: every
@@ -422,8 +484,8 @@ export type TreeNode = {
    */
   nameProblem?: string
   /**
-   * A folder's folder note (ADR-0022), `Projects/Projects.typ`: opened when
-   * the folder is opened, and not listed in `children`.
+   * A folder's folder note (ADR-0022), `Projects/Projects.typ`: opened from
+   * the folder's name in the tree, and not listed in `children`.
    */
   folderNote?: string
   /**
@@ -431,6 +493,11 @@ export type TreeNode = {
    * that name are ambiguous; absent when the name is unique.
    */
   sameName?: string[]
+  /**
+   * There are more clones under this note than `children` lists: some would be
+   * a clone of a clone too many times over.
+   */
+  cutShort?: boolean
   /** Folders first, then files, each by name ignoring case. */
   children: TreeNode[]
 }
@@ -467,6 +534,20 @@ export type ChildNote = {
    * applied — `applyLinkRewrites` applies them. Empty when it stays.
    */
   rewrites: LinkRewrite[]
+}
+
+/** What `convertDrawing` would do. */
+export type DrawingConversion = {
+  /** The `.excalidraw` file it makes. */
+  path: string
+  /** The links it updates, those in the new drawing included. */
+  rewrites: LinkRewrite[]
+  /**
+   * The links to a part of the drawing, such as `Plan#^frame=a1`, which Rocky
+   * cannot show: they go on leading to the drawing. `note` is the note or
+   * spreadsheet with the link.
+   */
+  parts: { note: string; target: string }[]
 }
 
 /**
@@ -582,6 +663,16 @@ export type LinkResolution =
   | { status: "missing"; heading: Heading | null }
   | { status: "ambiguous"; candidates: string[]; heading: Heading | null }
 
+/**
+ * What an entry of `parents` leads to: a note, which is the folder note when
+ * the entry names a folder with one, or a folder that has nothing to open.
+ */
+export type ParentResolution =
+  | { status: "resolved"; path: string }
+  | { status: "folder"; path: string }
+  | { status: "missing" }
+  | { status: "ambiguous"; candidates: string[] }
+
 /** A note and the names it can be found by. */
 export type NoteSummary = {
   path: string
@@ -620,15 +711,42 @@ export type SearchMatch = {
  */
 export type Heading = { text: string; offset: number; label: string | null }
 
+/** A cell of a spreadsheet with a link (`Client.sheetBacklinks`). */
+export type SheetBacklink = {
+  /** The spreadsheet. */
+  path: string
+  /** The name of the cell's sheet; null in a `.csv` file, which has one. */
+  sheet: string | null
+  /** The cell, or the range that shares the link: `B4`, `B4:C5`. */
+  cell: string
+}
+
+/** A folder or file that cannot be read (`Client.unreadable`). */
+export type Unreadable = {
+  path: string
+  /**
+   * Why, in the storage's own words, `Permission denied (os error 13)`, or what
+   * is wrong with a note: `is too large`.
+   */
+  reason: string
+}
+
+/** A spreadsheet or note whose links cannot be read (`Client.unreadLinks`). */
+export type UnreadLinks = {
+  path: string
+  /** Why, to follow its name: `is protected by a password`. */
+  reason: string
+}
+
 /**
  * A link rewrite a rename or move would make (issue #67): the link in the
  * note at `note` — at its path after the operation — whose target text at
  * `from..to` changes from `oldTarget` to `newTarget`. The range is bytes,
  * as the link extractor reports it: the whole string literal inside the
- * quotes.
+ * quotes. In a spreadsheet, it is which of its links this is.
  */
 export type LinkRewrite = {
-  /** The note holding the link, at its path after the operation. */
+  /** The note or spreadsheet holding the link, at its path after the operation. */
   note: string
   /** The byte range of the target inside the note's text: `from..to`. */
   from: number

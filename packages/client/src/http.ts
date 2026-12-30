@@ -9,6 +9,7 @@
  */
 import { toBase64 } from "./base64.ts"
 import type { Calls, Method } from "./protocol.ts"
+import { treeReader } from "./tree.ts"
 import {
   type Client,
   ClientError,
@@ -21,14 +22,18 @@ import { vaultEvents } from "./vault-events.ts"
 export type HttpClientOptions = {
   /** Where the server's API is; `/api` of the page's own origin by default. */
   api?: string
-  /** Runs when the server says the browser is not signed in (any more). */
+  /**
+   * Runs when the server says the browser is not signed in (any more), unless
+   * it was asked before the last `reconnect`.
+   */
   onSignedOut?: () => void
 }
 
 export type HttpClient = Client & {
   /**
-   * Opens the connection for the vault's changes anew, and has all that may
-   * have been missed read again: for after signing in.
+   * For right after signing in: opens the connection for the vault's changes
+   * anew, and has all that may have been missed read again. What was asked
+   * before says nothing about the new session.
    */
   reconnect(): void
 }
@@ -87,7 +92,7 @@ export async function signOut(api = "/api"): Promise<void> {
 /** Argument names of each call, as the server reads them. */
 const ARGS: { [M in Method]: string[] } = {
   openVault: ["vault"],
-  tree: [],
+  tree: ["since"],
   readNote: ["path"],
   writeNote: ["path", "text"],
   writeFile: ["path", "text"],
@@ -102,6 +107,8 @@ const ARGS: { [M in Method]: string[] } = {
   trashed: [],
   restore: ["path"],
   createChildNote: ["parent", "name"],
+  drawingConversion: ["path", "drawing"],
+  convertDrawing: ["path", "hash", "drawing"],
   readSettings: [],
   hasSettings: [],
   writeSettings: ["settings"],
@@ -110,9 +117,10 @@ const ARGS: { [M in Method]: string[] } = {
   readPluginFile: ["id", "path"],
   readLayout: [],
   writeLayout: ["layout"],
-  readProperties: ["text", "markdown"],
-  writeProperties: ["text", "properties", "markdown"],
+  readProperties: ["text", "documentType"],
+  writeProperties: ["text", "properties", "documentType"],
   resolveLink: ["from", "target"],
+  resolveParent: ["from", "target"],
   linkTarget: ["from", "path"],
   noteHeadings: ["path"],
   listNotes: [],
@@ -122,6 +130,9 @@ const ARGS: { [M in Method]: string[] } = {
   setText: ["path", "pages", "hash"],
   clearText: ["documentType"],
   backlinks: ["path"],
+  sheetBacklinks: ["path"],
+  unreadLinks: [],
+  unreadable: [],
   usedBy: ["path"],
   dependents: ["path"],
   // Sent as raw bytes rather than read as JSON (see `sendBytes`).
@@ -130,6 +141,10 @@ const ARGS: { [M in Method]: string[] } = {
   moveRewrites: ["path", "folder"],
   applyLinkRewrites: ["rewrites"],
   recentVaults: [],
+  // The server has one vault, so nothing is taken off the list, and the one to
+  // start in is the one listed: this client never sends these.
+  removeRecentVault: ["vault"],
+  lastVault: [],
   // The server's vault is its own file on the server; exporting it is not a
   // server call, so this client never sends one (and offers none).
   exportVault: [],
@@ -145,6 +160,16 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
   const connectionWatchers = new Set<(connected: boolean) => void>()
   // The call under way, for as long as its answer can come.
   let underWay: AbortController | undefined
+  // Counts the sign-ins: an answer is about the session it was asked in.
+  let session = 0
+
+  /** What to do with an answer about the session, unless a newer one began. */
+  function inThisSession<T>(act: (answer: T) => void): (answer: T) => void {
+    const asked = session
+    return (answer) => {
+      if (session === asked) act(answer)
+    }
+  }
 
   const events = vaultEvents({
     url() {
@@ -165,19 +190,34 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
     // A server that was started again does not know its sessions any more.
     onRefused() {
       isSignedIn(api).then(
-        (signedIn) => {
+        inThisSession((signedIn) => {
           if (!signedIn && watchers.size > 0) options.onSignedOut?.()
-        },
+        }),
         () => {},
       )
     },
   })
+
+  /**
+   * After a call was refused: the session ended, unless another tab signed in
+   * since the call was made. Then what the refusal kept back can go on.
+   */
+  function askAgain() {
+    isSignedIn(api).then(
+      inThisSession((signedIn) => {
+        if (signedIn) events.reopen()
+        else options.onSignedOut?.()
+      }),
+      inThisSession(() => options.onSignedOut?.()),
+    )
+  }
 
   /** The answer to `method`; fails as `Unreachable` when none comes. */
   async function post(method: string, body: unknown): Promise<Response> {
     if (disposed) throw new ClientError("Unknown", "The client was disposed")
     const ending = new AbortController()
     underWay = ending
+    const refused = inThisSession(askAgain)
     try {
       const response = await fetch(`${api}/vault/${method}`, {
         method: "POST",
@@ -189,12 +229,12 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
       // From a proxy in front of a server that is not there.
       if ([502, 503, 504].includes(response.status))
         throw new Error(`a proxy answered ${response.status}`)
-      if (response.status === 401) options.onSignedOut?.()
+      if (response.status === 401) refused(response)
       // Read here: the connection may still go before the end of it.
       return new Response(await response.arrayBuffer(), response)
     } catch (cause) {
       // One call may fail by itself, such as one a proxy finds too slow.
-      isSignedIn(api).catch(() => events.lost())
+      isSignedIn(api).catch(inThisSession(() => events.lost()))
       throw new ClientError(
         "Unreachable",
         `The server is unreachable: ${cause}`,
@@ -249,7 +289,7 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
       // What is read from now on is then kept up to date.
       if (watchers.size > 0) await events.settled()
     },
-    tree: () => call("tree"),
+    tree: treeReader((since) => call("tree", since)),
     readNote: (path) => call("readNote", path),
     writeNote: (path, text) => call("writeNote", path, text),
     writeFile: (path, text) => call("writeFile", path, text),
@@ -265,6 +305,10 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
     trashed: () => call("trashed"),
     restore: (path) => call("restore", path),
     createChildNote: (parent, name) => call("createChildNote", parent, name),
+    drawingConversion: (path, drawing) =>
+      call("drawingConversion", path, drawing),
+    convertDrawing: (path, hash, drawing) =>
+      call("convertDrawing", path, hash, drawing),
     readSettings: () => call("readSettings"),
     hasSettings: () => call("hasSettings"),
     writeSettings: (settings) => call("writeSettings", settings),
@@ -273,10 +317,12 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
     readPluginFile: (id, path) => call("readPluginFile", id, path),
     readLayout: () => call("readLayout"),
     writeLayout: (layout) => call("writeLayout", layout),
-    readProperties: (text, markdown) => call("readProperties", text, markdown),
-    writeProperties: (text, properties, markdown) =>
-      call("writeProperties", text, properties, markdown),
+    readProperties: (text, documentType) =>
+      call("readProperties", text, documentType),
+    writeProperties: (text, properties, documentType) =>
+      call("writeProperties", text, properties, documentType),
     resolveLink: (from, target) => call("resolveLink", from, target),
+    resolveParent: (from, target) => call("resolveParent", from, target),
     linkTarget: (from, path) => call("linkTarget", from, path),
     noteHeadings: (path) => call("noteHeadings", path),
     listNotes: () => call("listNotes"),
@@ -286,6 +332,9 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
     setText: (path, pages, hash) => call("setText", path, pages, hash),
     clearText: (documentType) => call("clearText", documentType),
     backlinks: (path) => call("backlinks", path),
+    sheetBacklinks: (path) => call("sheetBacklinks", path),
+    unreadLinks: () => call("unreadLinks"),
+    unreadable: () => call("unreadable"),
     usedBy: (path) => call("usedBy", path),
     dependents: (path) => call("dependents", path),
     readFile: (path) => {
@@ -297,6 +346,10 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
     moveRewrites: (path, folder) => call("moveRewrites", path, folder),
     applyLinkRewrites: (rewrites) => call("applyLinkRewrites", rewrites),
     recentVaults: () => call("recentVaults"),
+    async lastVault() {
+      const [vault] = await call("recentVaults")
+      return vault ?? null
+    },
     watchVault(onDelta) {
       if (disposed) return () => {}
       watchers.add(onDelta)
@@ -315,7 +368,10 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
         connectionWatchers.delete(onChange)
       }
     },
-    reconnect: () => events.reopen(),
+    reconnect() {
+      session += 1
+      events.reopen()
+    },
     dispose() {
       disposed = true
       watchers.clear()

@@ -2,9 +2,15 @@
 
 use super::*;
 
+/// The files that are renamed though they are no notes: Internet Shortcuts,
+/// spreadsheets and images.
+const RENAMED: [&str; 12] = [
+    "url", "xlsx", "csv", "png", "jpg", "jpeg", "gif", "webp", "svg", "avif", "bmp", "ico",
+];
+
 impl<S: Storage> Vault<S> {
-    /// Renames a note, folder, or Internet Shortcut, returning its new path.
-    /// Notes and shortcuts take a name without their extension. A folder and
+    /// Renames a note, folder, Internet Shortcut, spreadsheet or image,
+    /// returning its new path. All but folders take a name without their extension. A folder and
     /// its folder note (ADR-0022) are renamed together.
     pub async fn rename(&mut self, path: &VaultPath, name: &str) -> Result<VaultPath> {
         let moves = self.rename_moves(path, name).await?;
@@ -38,7 +44,10 @@ impl<S: Storage> Vault<S> {
             let Some((stem, extension)) = path.name().rsplit_once('.') else {
                 return Err(Error::NotANote(path.clone()));
             };
-            if !extension.eq_ignore_ascii_case("url") {
+            if !RENAMED
+                .iter()
+                .any(|one| extension.eq_ignore_ascii_case(one))
+            {
                 return Err(Error::NotANote(path.clone()));
             }
             check_name(name)?;
@@ -241,6 +250,18 @@ impl<S: Storage> Vault<S> {
                 }
             }
         }
+        for (source, sheet) in self.index.sheets() {
+            let broken = self.broken_sheet_links(source, sheet, moves, after, &wanted);
+            if broken.is_empty() {
+                continue;
+            }
+            match self.changed_sheet(source).await {
+                Some(sheet) => {
+                    rewrites.extend(self.broken_sheet_links(source, &sheet, moves, after, &wanted));
+                }
+                None => rewrites.extend(broken),
+            }
+        }
         Ok(rewrites)
     }
 
@@ -263,46 +284,55 @@ impl<S: Storage> Vault<S> {
         after: &Vault<()>,
         wanted: &dyn Fn(&VaultPath, &Link, &VaultPath) -> bool,
     ) -> Vec<LinkRewrite> {
-        let mut rewrites = Vec::new();
         let source_after = map_through_moves(moves, source);
-        for link in note.targets() {
-            if link.syntax == LinkSyntax::TypstPath {
-                rewrites.extend(self.broken_path(source, &source_after, link, moves, wanted));
-                continue;
-            }
-            let Some(old) = self.follow(source, link) else {
-                continue;
-            };
-            if !wanted(source, link, &old) {
-                continue;
-            }
-            let mut old_after = map_through_moves(moves, &old);
-            if matches!(link.syntax, LinkSyntax::Parent(_)) {
-                old_after = after.place(old_after);
-            }
-            if after.follow(&source_after, link).as_ref() == Some(&old_after)
-                && !self.loses_name(link, &old, &old_after)
-            {
-                continue;
-            }
-            let new_target = if matches!(link.syntax, LinkSyntax::Parent(_)) {
-                after.parent_target(&source_after, &old_after)
-            } else {
-                let mut target = after.link_target_as(&source_after, &old_after, link.syntax);
-                if let Some((_, fragment)) = link.target.split_once('#') {
-                    target.push('#');
-                    target.push_str(fragment);
-                }
-                target
-            };
-            rewrites.push(LinkRewrite {
-                note: source_after.clone(),
-                range: link.range.clone(),
-                old_target: link.target.clone(),
-                new_target,
-            });
+        note.targets()
+            .filter_map(|link| self.broken_link(source, &source_after, link, moves, after, wanted))
+            .collect()
+    }
+
+    /// The rewrite of `link`, in the note or spreadsheet at `source`, when it
+    /// is `wanted` and `moves` break it.
+    pub(super) fn broken_link(
+        &self,
+        source: &VaultPath,
+        source_after: &VaultPath,
+        link: &Link,
+        moves: &[(VaultPath, VaultPath)],
+        after: &Vault<()>,
+        wanted: &dyn Fn(&VaultPath, &Link, &VaultPath) -> bool,
+    ) -> Option<LinkRewrite> {
+        if link.syntax == LinkSyntax::TypstPath {
+            return self.broken_path(source, source_after, link, moves, wanted);
         }
-        rewrites
+        let old = self.follow(source, link)?;
+        if !wanted(source, link, &old) {
+            return None;
+        }
+        let mut old_after = map_through_moves(moves, &old);
+        if matches!(link.syntax, LinkSyntax::Parent(_)) {
+            old_after = after.place(old_after);
+        }
+        if after.follow(source_after, link).as_ref() == Some(&old_after)
+            && !self.loses_name(link, &old, &old_after)
+        {
+            return None;
+        }
+        let new_target = if matches!(link.syntax, LinkSyntax::Parent(_)) {
+            after.parent_target(source_after, &old_after)
+        } else {
+            let mut target = after.link_target_as(source_after, &old_after, link.syntax);
+            if let Some((_, fragment)) = link.target.split_once('#') {
+                target.push('#');
+                target.push_str(fragment);
+            }
+            target
+        };
+        Some(LinkRewrite {
+            note: source_after.clone(),
+            range: link.range.clone(),
+            old_target: link.target.clone(),
+            new_target,
+        })
     }
 
     /// The rewrite of `link`, a file that the Typst note at `source` names by
@@ -381,8 +411,12 @@ impl<S: Storage> Vault<S> {
             saved_text: 0,
             unsaved_text: 0,
             sweep: None,
+            due: Due::Anywhere,
+            watched: false,
             indexed: self.indexed,
             read_early: Mutex::default(),
+            unreadable: BTreeMap::new(),
+            told: Told::default(),
         }
     }
 
@@ -403,9 +437,22 @@ impl<S: Storage> Vault<S> {
         for rewrite in rewrites {
             by_note.entry(&rewrite.note).or_default().push(rewrite);
         }
-        let by_note: Vec<_> = by_note.into_iter().collect();
+        let (by_sheet, by_note): (Vec<_>, Vec<_>) = by_note
+            .into_iter()
+            .partition(|(path, _)| is_spreadsheet(path) && !self.types.is_note(path));
         let importers = self.importers();
         let (mut links, mut notes, mut cause) = (0, Vec::new(), None);
+        // One at a time, as each is held whole.
+        for (path, rewrites) in by_sheet {
+            let (left, error) = self.rewrite_sheet(path, &rewrites).await;
+            if let Some(error) = error {
+                cause.get_or_insert_with(|| error.to_string());
+            }
+            if left > 0 {
+                links += left;
+                notes.push(path.clone());
+            }
+        }
         for by_note in by_note.chunks(READS) {
             let done = join_all(
                 by_note
@@ -481,12 +528,13 @@ impl<S: Storage> Vault<S> {
         // which stays the same.
         let mut done = vec![false; note.targets().count()];
         let mut applied = Vec::new();
-        // All at once, or, when that does not read back, those that do.
+        // All at once, or, when that does not read back, by halves: the note is
+        // read again for each, and it may have thousands of links.
         let mut tries = vec![current.as_slice()];
         while let Some(rewrites) = tries.pop() {
             let Some(rewritten) = self.rewritten(path, &text, &note, rewrites, importers) else {
                 if rewrites.len() > 1 {
-                    tries.extend(rewrites.chunks(1).rev());
+                    tries.extend(rewrites.chunks(rewrites.len().div_ceil(2)).rev());
                 }
                 continue;
             };
@@ -532,15 +580,19 @@ impl<S: Storage> Vault<S> {
             self.index.rename(&entry, moved_to.clone());
             // A moved note's own relative dependencies are textually the same
             // but resolve elsewhere now, so re-resolve them from the new
-            // location. Markdown notes have none (ADR-0031).
-            if self.index.kind(&moved_to) == Some(NodeKind::Note) && !self.is_markdown(&moved_to) {
+            // location. Only Typst notes have any.
+            if self.index.kind(&moved_to) == Some(NodeKind::Note)
+                && self.header_format(&moved_to) == HeaderFormat::Typst
+            {
                 moved.push(moved_to);
             }
         }
         for notes in moved.chunks(READS) {
             let read = join_all(notes.iter().map(|note| self.storage.read(note))).await;
             for (note, bytes) in notes.iter().zip(read) {
-                if let Some(bytes) = bytes? {
+                // It is moved all the same. The next sweep tries one that could
+                // not be read again.
+                if let Ok(Some(bytes)) = bytes {
                     let text = text_of(&bytes);
                     let dependencies = NoteIndex::read(note, &text, &self.types).dependencies;
                     self.index.set_dependencies(note, dependencies);
@@ -567,10 +619,25 @@ impl<S> Vault<S> {
         let mut text = text.to_owned();
         for rewrite in rewrites {
             let link = note.targets().find(|link| link.range == rewrite.range)?;
+            // It would end, or open, the Typst comment around the properties.
+            if matches!(link.syntax, LinkSyntax::Property(_) | LinkSyntax::Parent(_))
+                && self.header_format(path) == HeaderFormat::Typst
+                && ["/*", "*/"]
+                    .iter()
+                    .any(|found| rewrite.new_target.contains(found))
+            {
+                return None;
+            }
             let new = match link.syntax {
                 LinkSyntax::Typst | LinkSyntax::TypstPath => escape_target(&rewrite.new_target),
+                // Not in a note.
+                LinkSyntax::Hyperlink | LinkSyntax::CellWikilink => return None,
                 LinkSyntax::Markdown => percent_encode(&rewrite.new_target),
                 LinkSyntax::Wikilink => rewrite.new_target.clone(),
+                LinkSyntax::ElementWikilink | LinkSyntax::ElementFile => {
+                    escape(&rewrite.new_target)
+                }
+                LinkSyntax::ElementPath => escape(&percent_encode(&rewrite.new_target)),
                 LinkSyntax::Html => {
                     let quote = written[..rewrite.range.start].chars().next_back();
                     let quote = quote.filter(|quote| matches!(quote, '"' | '\''));
@@ -579,11 +646,6 @@ impl<S> Vault<S> {
                 LinkSyntax::Property(quote) => quote.escape(&rewrite.new_target),
                 LinkSyntax::Parent(quote) => {
                     let target = &rewrite.new_target;
-                    // It would end, or open, the Typst comment around it.
-                    let breaks_comment = ["/*", "*/"].iter().any(|found| target.contains(found));
-                    if breaks_comment && !self.is_markdown(path) {
-                        return None;
-                    }
                     // No target tells a folder from a note beside it with its
                     // name.
                     self.resolve_parent(path, target)?;

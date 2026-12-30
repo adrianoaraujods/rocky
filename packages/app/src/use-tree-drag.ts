@@ -1,7 +1,14 @@
 import { ROCKY_DRAG_PATH_TYPE } from "@rocky/editor"
-import { type DragEvent, useEffect, useRef, useState } from "react"
+import {
+  type DragEvent,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react"
 
 import {
+  carriedFiles,
   dragScrollStep,
   dropFolder,
   type DropVerdict,
@@ -13,10 +20,47 @@ import {
 export const OPEN_AFTER_MS = 600
 
 /**
- * The path being dragged, from whichever tree picked it up: browsers hide a
+ * What is being dragged, from whichever tree picked it up: browsers hide a
  * drag's data until the drop, and it can cross from one tree to another.
  */
-let draggedPath: string | undefined
+let dragged: { path: string; files: readonly string[] } | undefined
+const NONE: readonly string[] = []
+
+const listeners = new Set<() => void>()
+function setDragged(next: typeof dragged) {
+  dragged = next
+  for (const listener of listeners) listener()
+}
+function subscribe(listener: () => void) {
+  listeners.add(listener)
+  return () => {
+    listeners.delete(listener)
+  }
+}
+
+/** The files that the drag from a tree carries, while there is one. */
+export const useDraggedFiles = () =>
+  useSyncExternalStore(subscribe, () => dragged?.files ?? NONE)
+
+/**
+ * Keeps the moves of a press on a row from the pages of plugins until it is a
+ * drag or over: in Firefox, one whose first move is over a frame never starts.
+ */
+function letMovesThrough() {
+  const { dataset } = document.documentElement
+  dataset.treePress = ""
+  const over = new AbortController()
+  const end = ({ type, target }: Event) => {
+    // The row loses the focus to the press itself; only the window's counts.
+    if (type === "blur" && target !== window) return
+    delete dataset.treePress
+    over.abort()
+  }
+  const { signal } = over
+  // A drag that starts cancels the pointer.
+  for (const name of ["pointerup", "pointercancel", "dragend", "blur"])
+    window.addEventListener(name, end, { signal, capture: true })
+}
 
 /** Where a drag would drop, and whether that would move anything. */
 export type TreeDrop = {
@@ -104,6 +148,7 @@ export function useTreeDrag({
     dragging,
     drop,
     handlers: {
+      onPointerDown: letMovesThrough,
       onDragStart(event: DragEvent) {
         const row = rowAt(event.target)
         if (!row || row.node.clone) return
@@ -117,14 +162,14 @@ export function useTreeDrag({
           "[data-drag-image]",
         )
         if (image) event.dataTransfer.setDragImage?.(image, -12, 12)
-        draggedPath = path
+        setDragged({ path, files: carriedFiles(row.node) })
         setDragging(path)
         // On the row itself: its `dragend` no longer reaches React when the
         // row left the tree during the drag.
         event.target.addEventListener(
           "dragend",
           () => {
-            draggedPath = undefined
+            setDragged(undefined)
             setDragging(undefined)
             leave()
           },
@@ -132,7 +177,7 @@ export function useTreeDrag({
         )
       },
       onDragOver(event: DragEvent) {
-        const path = draggedPath
+        const path = dragged?.path
         if (path === undefined) return
         if (!event.dataTransfer.types.includes(ROCKY_DRAG_PATH_TYPE)) return
         event.preventDefault()
@@ -163,7 +208,7 @@ export function useTreeDrag({
         event.preventDefault()
         const row = rowAt(event.target)
         const folder = row ? dropFolder(row) : root
-        draggedPath = undefined
+        setDragged(undefined)
         setDragging(undefined)
         leave()
         if (dropVerdict(path, folder) === "move") onMove(path, folder)

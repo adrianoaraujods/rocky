@@ -8,8 +8,8 @@ type Session = "checking" | "signed-out" | "signed-in"
 
 /**
  * The web app served by a Rocky server (`apps/server`): sign in, then the
- * app on the server's vault over the HTTP transport (ADR-0019). The sign-in
- * screen comes back, over the app, when the session ends.
+ * app, which starts in the server's vault, over the HTTP transport (ADR-0019).
+ * The sign-in screen comes back, over the app, when the session ends.
  */
 export function ServerApp({
   engine,
@@ -31,10 +31,20 @@ export function ServerApp({
   }, [])
 
   useEffect(() => {
+    let current = true
     isSignedIn().then(
-      (signedIn) => (signedIn ? enter() : setSession("signed-out")),
-      () => setSession("signed-out"),
+      (signedIn) => {
+        if (!current) return
+        if (signedIn) enter()
+        else setSession("signed-out")
+      },
+      () => {
+        if (current) setSession("signed-out")
+      },
     )
+    return () => {
+      current = false
+    }
   }, [enter])
 
   /** The server's one vault. */

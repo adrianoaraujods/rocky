@@ -134,8 +134,8 @@ export function directoryStorage(
       reads++
       try {
         const parent = await sharedFolder(parts.join("/"))
-        const file = await (await parent?.getFileHandle(name))?.getFile()
-        return file ? new Uint8Array(await file.arrayBuffer()) : null
+        const handle = await parent?.getFileHandle(name)
+        return handle ? await contentOf(handle) : null
       } catch (error) {
         if (isMissing(error)) return null
         throw error
@@ -225,6 +225,32 @@ export function directoryStorage(
       const file = await handle.getFile()
       return { kind: "file", size: file.size, modified: file.lastModified }
     },
+  }
+}
+
+/** How often a file is asked for again that is replaced as it is read. */
+const READS = 20
+
+/**
+ * What the file holds. A write, in another tab or by another program, replaces
+ * the file, and what `getFile` gave before it can't be read any more: Chromium
+ * then says that it can't be read, or even that it is not there. It is, with
+ * its new content.
+ */
+async function contentOf(handle: FileSystemFileHandle): Promise<Uint8Array> {
+  for (let read = 1; ; read++) {
+    // A file that is gone fails here.
+    const file = await handle.getFile()
+    try {
+      return new Uint8Array(await file.arrayBuffer())
+    } catch (error) {
+      const replaced =
+        error instanceof DOMException &&
+        (error.name === "NotFoundError" || error.name === "NotReadableError")
+      if (!replaced) throw error
+      if (read === READS)
+        throw new DOMException("The file could not be read", "NotReadableError")
+    }
   }
 }
 

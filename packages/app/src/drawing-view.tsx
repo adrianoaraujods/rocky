@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from "react"
 
 import { type LinkPlace, openDrawingLink } from "./drawing-link.ts"
 import { drawingFile } from "./drawing-note.ts"
-import type { FramePicture } from "./frame-pictures.ts"
+import type { DrawPicture } from "./frame-pictures.ts"
 import { type FramePageFiles, PluginFrame } from "./plugin-frame.tsx"
 import type { PluginManifest } from "./plugins.ts"
 import { messageOf, TabError, TabLoading } from "./tab-state.tsx"
@@ -15,7 +15,7 @@ export type Drawings = {
   pageFiles?: () => Promise<FramePageFiles>
   theme: Theme
   /** Draws the text of an `.excalidraw` file. */
-  picture: (text: string) => Promise<FramePicture>
+  picture: DrawPicture
 }
 
 const refuse = async () => {
@@ -45,7 +45,7 @@ export function DrawingView({
   onFollowLink: (
     target: string,
     place: LinkPlace,
-    beside: boolean,
+    newTab: boolean,
     from: string,
   ) => void
   onOpenWebLink?: (url: string, system: boolean) => boolean
@@ -87,8 +87,8 @@ export function DrawingView({
       pageFiles={drawings.pageFiles}
       onOpenLink={(link) =>
         openDrawingLink(link, {
-          follow: (target, place, beside) =>
-            onFollowLink(target, place, beside, path),
+          follow: (target, place, newTab) =>
+            onFollowLink(target, place, newTab, path),
           openWeb: onOpenWebLink,
         })
       }

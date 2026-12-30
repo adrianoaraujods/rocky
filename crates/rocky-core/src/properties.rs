@@ -1,18 +1,21 @@
 //! Properties (ADR-0020): a note's YAML header, written at the very top of
 //! the file between a first line `/*---` and a closing line `---*/`, so the
 //! file stays valid Typst. A Markdown note (ADR-0031) keeps the same YAML
-//! between `---` lines instead. `title`, `aliases`, `parents`, `cssclasses`
+//! between `---` lines instead, and a drawing (ADR-0038) JSON in a `properties`
+//! entry. `title`, `aliases`, `parents`, `cssclasses`
 //! and `tags` are reserved properties; every other key is an attribute.
 
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::fmt;
 use std::ops::Range;
 
 use serde::de::{self, Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde::ser::{Serialize, SerializeMap, SerializeSeq, Serializer};
 
+use crate::drawing::{Drawing, EMPTY_DRAWING};
 use crate::markdown::{atx_title, with_line_feeds};
-use crate::{Error, Result, yaml_edit};
+use crate::{DocumentType, Error, Result, yaml_edit};
 
 /// The keys Rocky gives meaning to. Every other key is an attribute.
 pub const RESERVED_PROPERTIES: [&str; 5] = ["title", "aliases", "parents", "cssclasses", "tags"];
@@ -25,14 +28,29 @@ pub enum HeaderFormat {
     Typst,
     /// A Markdown note: frontmatter between `---` lines (ADR-0031).
     Markdown,
+    /// A drawing: the `properties` entry of its JSON, written as JSON
+    /// (ADR-0038). It has no lines of its own around it.
+    Drawing,
 }
 
 impl HeaderFormat {
+    /// Where a note of `document_type` keeps its properties.
+    pub fn of(document_type: &DocumentType) -> Self {
+        if *document_type == DocumentType::markdown() {
+            Self::Markdown
+        } else if *document_type == DocumentType::drawing() {
+            Self::Drawing
+        } else {
+            Self::Typst
+        }
+    }
+
     /// The first line of a header.
     fn open(self) -> &'static str {
         match self {
             Self::Typst => "/*---",
             Self::Markdown => "---",
+            Self::Drawing => "",
         }
     }
 
@@ -41,6 +59,7 @@ impl HeaderFormat {
         match self {
             Self::Typst => line == "---*/",
             Self::Markdown => line == "---" || line == "...",
+            Self::Drawing => false,
         }
     }
 
@@ -49,6 +68,7 @@ impl HeaderFormat {
         match self {
             Self::Typst => "---*/",
             Self::Markdown => "---",
+            Self::Drawing => "",
         }
     }
 
@@ -56,6 +76,7 @@ impl HeaderFormat {
         match self {
             Self::Typst => "the properties header is never closed with `---*/`".into(),
             Self::Markdown => "the properties frontmatter is never closed with `---`".into(),
+            Self::Drawing => String::new(),
         }
     }
 }
@@ -72,6 +93,37 @@ pub enum Value {
     Map(Vec<(String, Value)>),
 }
 
+/// Entries of which each key has one, also when there are thousands.
+#[derive(Default)]
+struct Unique {
+    entries: Vec<(String, Value)>,
+    /// Where each key is, once there are many.
+    places: HashMap<String, usize>,
+}
+
+impl Unique {
+    /// A repeated key keeps its first position and gets this value.
+    fn set(&mut self, key: String, value: Value) {
+        /// Looked through faster than a map is made.
+        const FEW: usize = 32;
+        let place = if self.entries.len() < FEW {
+            self.entries.iter().position(|(name, _)| *name == key)
+        } else {
+            if self.places.is_empty() {
+                let keys = self.entries.iter().map(|(name, _)| name.clone());
+                self.places = keys.zip(0..).collect();
+            }
+            let next = self.entries.len();
+            let place = *self.places.entry(key.clone()).or_insert(next);
+            (place < next).then_some(place)
+        };
+        match place {
+            Some(place) => self.entries[place].1 = value,
+            None => self.entries.push((key, value)),
+        }
+    }
+}
+
 /// A note's properties, in the order the header lists them.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Properties {
@@ -82,11 +134,13 @@ impl Properties {
     /// Properties from `(key, value)` pairs, in order. A repeated key keeps
     /// its first position and its last value.
     pub fn from_entries(entries: impl IntoIterator<Item = (String, Value)>) -> Self {
-        let mut properties = Self::default();
+        let mut unique = Unique::default();
         for (key, value) in entries {
-            properties.set(key, value);
+            unique.set(key, value);
         }
-        properties
+        Self {
+            entries: unique.entries,
+        }
     }
 
     /// Every property, reserved or not, in order.
@@ -190,6 +244,9 @@ impl Properties {
     /// Markdown note's frontmatter may hold comment delimiters, so only
     /// Typst notes refuse them.
     pub fn write_as(&self, text: &str, format: HeaderFormat) -> Result<String> {
+        if format == HeaderFormat::Drawing {
+            return self.write_drawing(text);
+        }
         let Some(span) = header_span(text, format) else {
             if unclosed_line_end(text, format).is_some() {
                 return Err(Error::InvalidProperties(format.never_closed()));
@@ -220,6 +277,22 @@ impl Properties {
         Ok([&text[..span.yaml.start], &yaml, &text[span.yaml.end..]].concat())
     }
 
+    /// [`write_as`](Self::write_as) for a drawing.
+    fn write_drawing(&self, text: &str) -> Result<String> {
+        if text.trim().is_empty() && self.is_empty() {
+            return Ok(text.to_owned());
+        }
+        let refused = Error::InvalidProperties;
+        let drawing = match Drawing::parse(text).map_err(refused)? {
+            Some(drawing) => Some(drawing),
+            None => Drawing::parse(EMPTY_DRAWING).map_err(refused)?,
+        };
+        match drawing.filter(|drawing| drawing.properties().is_some()) {
+            Some(drawing) => Ok(drawing.with_properties(self)),
+            None => Err(refused(NOT_JSON_KEYS_AND_VALUES.into())),
+        }
+    }
+
     /// A header's `yaml` with these properties in place of its own.
     fn edit_yaml(&self, yaml: &str, format: HeaderFormat, eol: &str) -> Result<String> {
         let refused = |why: String| Err(Error::InvalidProperties(why));
@@ -245,6 +318,9 @@ impl Properties {
         Ok(edited)
     }
 }
+
+const NOT_JSON_KEYS_AND_VALUES: &str =
+    "`properties` must be a JSON object, such as `{ \"title\": \"Ideas\" }`";
 
 const NOT_KEYS_AND_VALUES: &str = "properties must be YAML keys and values, such as `title: Ideas`";
 
@@ -293,6 +369,19 @@ impl NoteHeader {
 
     /// [`parse`](Self::parse) for a note of any [`HeaderFormat`].
     pub fn parse_as(text: &str, format: HeaderFormat) -> Self {
+        if format == HeaderFormat::Drawing {
+            return match Drawing::parse(text) {
+                Ok(Some(drawing)) => Self::of_drawing(text, &drawing),
+                Ok(None) => Self::default(),
+                Err(message) => Self {
+                    error: Some(PropertiesError {
+                        message,
+                        range: 0..text.len(),
+                    }),
+                    ..Self::default()
+                },
+            };
+        }
         let Some(span) = header_span(text, format) else {
             return match unclosed_line_end(text, format) {
                 Some(end) => Self {
@@ -342,6 +431,26 @@ impl NoteHeader {
         header
     }
 
+    /// The header of `drawing`, whose text is `text`.
+    pub(crate) fn of_drawing(text: &str, drawing: &Drawing) -> Self {
+        let Some(span) = drawing.header() else {
+            return Self::default();
+        };
+        let properties = drawing.properties();
+        let mut header = Self {
+            range: Some(span.whole),
+            error: properties.is_none().then(|| PropertiesError {
+                message: NOT_JSON_KEYS_AND_VALUES.into(),
+                range: span.yaml.clone(),
+            }),
+            properties: properties.unwrap_or_default(),
+        };
+        if header.error.is_none() {
+            header.error = header.check_reserved(&text[span.yaml.clone()], span.yaml.start);
+        }
+        header
+    }
+
     pub fn properties(&self) -> &Properties {
         &self.properties
     }
@@ -350,7 +459,8 @@ impl NoteHeader {
         self.properties
     }
 
-    /// Byte range of the header, from `/*---` to the end of `---*/`.
+    /// Byte range of the header, from `/*---` to the end of `---*/`, or of a
+    /// drawing's `properties` entry.
     pub fn range(&self) -> Option<Range<usize>> {
         self.range.clone()
     }
@@ -402,7 +512,7 @@ impl NoteHeader {
 pub(crate) struct HeaderSpan {
     /// From the opening line to the end of the closing one.
     pub whole: Range<usize>,
-    /// The YAML between those lines.
+    /// The YAML between those lines. A drawing's JSON is YAML too.
     pub yaml: Range<usize>,
 }
 
@@ -454,6 +564,9 @@ fn is_headings(yaml: &str) -> bool {
 
 /// Where a note's header and its YAML are, when it has one.
 pub(crate) fn header_span(text: &str, format: HeaderFormat) -> Option<HeaderSpan> {
+    if format == HeaderFormat::Drawing {
+        return Drawing::parse(text).ok()??.header();
+    }
     closed_span(text, format)
         .filter(|span| format == HeaderFormat::Typst || !is_headings(&text[span.yaml.clone()]))
 }
@@ -643,7 +756,7 @@ impl<'de> Visitor<'de> for ValueVisitor {
     }
 
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Value, A::Error> {
-        let mut entries: Vec<(String, Value)> = Vec::new();
+        let mut unique = Unique::default();
         while let Some(key) = map.next_key::<Value>()? {
             let key = match key {
                 Value::String(key) => key,
@@ -655,12 +768,8 @@ impl<'de> Visitor<'de> for ValueVisitor {
                     return Err(de::Error::custom("a property key must be text"));
                 }
             };
-            let value = map.next_value()?;
-            match entries.iter_mut().find(|(name, _)| *name == key) {
-                Some(entry) => entry.1 = value,
-                None => entries.push((key, value)),
-            }
+            unique.set(key, map.next_value()?);
         }
-        Ok(Value::Map(entries))
+        Ok(Value::Map(unique.entries))
     }
 }

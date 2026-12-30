@@ -1,8 +1,10 @@
-import type { Page } from "@playwright/test"
+import type { Locator, Page } from "@playwright/test"
 
 import {
+  expandTree,
   openBrowserVault,
   readBrowserVault,
+  removeBrowserVault,
   rowAction,
   seedBrowserVault,
   sidebar,
@@ -36,6 +38,7 @@ test("a folder opens its folder note, and the pair is renamed together", async (
     "Projects/Rocky.typ": "= Rocky\n",
   })
   await openBrowserVault(page)
+  await expandTree(page)
   const tree = sidebar(page)
 
   // The folder note is the folder's own page, not one of its children.
@@ -121,32 +124,174 @@ test("a child of a plain note turns it into a folder note", async ({
   ).toBeVisible()
 })
 
-test("a closed folder opens with its folder note, which the tree marks", async ({
+/** The button that is the name of the row `name`. */
+const nameOf = (page: Page, name: string) =>
+  sidebar(page).getByRole("button", { name, exact: true })
+
+const rowOf = (page: Page, name: string) =>
+  sidebar(page).getByRole("treeitem", { name, exact: true })
+
+async function boxOf(target: Locator) {
+  const box = await target.boundingBox()
+  if (!box) throw new Error("The element has no box")
+  return box
+}
+
+const UNDERLINED = /underline/
+
+test("the underlined name opens the folder note, and the rest of the row the folder", async ({
   page,
 }) => {
   await page.goto("/")
   await seedBrowserVault(page, {
     "Projects/Projects.typ": "= All projects\n",
     "Projects/Rocky.typ": "= Rocky\n",
+    "Plain/Garden.typ": "= Garden\n",
   })
   await openBrowserVault(page)
-  const tree = sidebar(page)
-  const rocky = tree.getByRole("treeitem", { name: "Rocky", exact: true })
+  const name = nameOf(page, "Projects")
+  const row = rowOf(page, "Projects")
+  const rocky = rowOf(page, "Rocky")
+  const article = page.getByRole("article", { name: "Projects", exact: true })
 
-  // The chevron only folds; the name opens the note.
-  await expect(rocky).toHaveCount(0)
-  await tree.getByRole("button", { name: "Open folder Projects" }).click()
-  await expect(rocky).toBeVisible()
-  await tree.getByRole("button", { name: "Close folder Projects" }).click()
-  await expect(rocky).toHaveCount(0)
-  await expect(page.getByRole("article", { name: "Projects" })).toHaveCount(0)
+  await expect(name).toHaveCSS("text-decoration-line", UNDERLINED)
+  await expect(name).toHaveCSS("cursor", "pointer")
+  await expect(row).toHaveCSS("cursor", "default")
 
-  await tree.getByRole("button", { name: "Projects", exact: true }).click()
-  await expect(
-    page.getByRole("article", { name: "Projects", exact: true }),
-  ).toBeVisible()
+  // The empty space of the row, then its icon.
+  const { height, width } = await boxOf(row)
+  await row.click({ position: { x: width / 2, y: height / 2 } })
   await expect(rocky).toBeVisible()
-  await expect(
-    tree.getByRole("treeitem", { name: "Projects", exact: true }),
-  ).toHaveAttribute("aria-selected", "true")
+  await row.click({ position: { x: 32, y: height / 2 } })
+  await expect(rocky).toHaveCount(0)
+  await expect(page.getByRole("tab", { name: "Projects" })).toHaveCount(0)
+
+  // The name leaves the folder closed, then open.
+  await name.click()
+  await expect(article).toBeVisible()
+  await expect(row).toHaveAttribute("aria-selected", "true")
+  await expect(name).toHaveCSS("text-decoration-line", UNDERLINED)
+  await expect(rocky).toHaveCount(0)
+  await row.click({ position: { x: 32, y: height / 2 } })
+  await expect(rocky).toBeVisible()
+  await name.click()
+  await expect(rocky).toBeVisible()
+
+  // Without a folder note, the name is like the rest of the row.
+  const plain = nameOf(page, "Plain")
+  await expect(plain).toHaveCSS("text-decoration-line", "none")
+  await expect(plain).toHaveCSS("cursor", "default")
+  await plain.click()
+  await expect(rowOf(page, "Garden")).toBeVisible()
+  await expect(nameOf(page, "Garden")).toHaveCSS("text-decoration-line", "none")
+})
+
+test("a name is underlined for as long as the folder has a folder note", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await seedBrowserVault(page, { "Work/Draft.typ": "= Draft\n" })
+  await openBrowserVault(page)
+  await expandTree(page)
+  const work = nameOf(page, "Work")
+  await expect(work).toHaveCSS("text-decoration-line", "none")
+
+  // A note renamed to its folder's name becomes the folder note.
+  await rowAction(page, "Draft", "Rename")
+  await enterName(page, "New name for Draft", "Work")
+  await expect(work).toHaveCSS("text-decoration-line", UNDERLINED)
+
+  // So does a new one, after another program deleted that.
+  await removeBrowserVault(page, "Work/Work.typ")
+  await expect(work).toHaveCSS("text-decoration-line", "none")
+  await rowOf(page, "Work").click({ button: "right" })
+  await page
+    .getByRole("menu", { name: "Work", exact: true })
+    .getByRole("menuitem", { name: /^Typst note/ })
+    .click()
+  await enterName(page, "Typst note name", "Work")
+  await expect(work).toHaveCSS("text-decoration-line", UNDERLINED)
+})
+
+test("a drag that starts on the name of a folder note moves the folder", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    "Projects/Projects.typ": "= All projects\n",
+    "Shelf/Shelf.typ": "= Shelf\n",
+  })
+  await openBrowserVault(page)
+
+  await nameOf(page, "Projects").dragTo(nameOf(page, "Shelf"))
+
+  await expect
+    .poll(() => readBrowserVault(page, "Shelf/Projects/Projects.typ"))
+    .toBe("= All projects\n")
+  await expect(page.getByRole("tab", { name: "Projects" })).toHaveCount(0)
+})
+
+test("Ctrl+click and middle-click on the name open the folder note in a kept tab", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    "Home.typ": "= Home\n",
+    "Projects/Projects.typ": "= All projects\n",
+    "Projects/Rocky.typ": "= Rocky\n",
+  })
+  await openBrowserVault(page)
+  await nameOf(page, "Home").click()
+  const tab = page.getByRole("tab", { name: "Projects", exact: true })
+  for (const ask of [
+    { modifiers: ["ControlOrMeta" as const] },
+    { button: "middle" as const },
+  ]) {
+    await nameOf(page, "Projects").click(ask)
+    await expect(tab).toBeVisible()
+    await expect(tab).not.toHaveAccessibleDescription("Temporary tab")
+    await expect(
+      page.getByRole("tab", { name: "Home", exact: true }),
+    ).toBeVisible()
+    await expect(rowOf(page, "Rocky")).toHaveCount(0)
+    await page.getByRole("button", { name: "Close Projects" }).click()
+    await expect(tab).toHaveCount(0)
+  }
+})
+
+test("the name can still be clicked in the narrowest sidebar", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    "Projects/Projects.typ": "= All projects\n",
+    "Projects/Reading/Reading.typ": "= Reading\n",
+    "Projects/Reading/Library/Library.typ": "= Library\n",
+    "Projects/Reading/Library/Rocky.typ": "= Rocky\n",
+  })
+  await openBrowserVault(page)
+  await expandTree(page)
+  const line = page.getByRole("separator", { name: "Resize left sidebar" })
+  const at = await boxOf(line)
+  await page.mouse.move(at.x + at.width / 2, at.y + 200)
+  await page.mouse.down()
+  await page.mouse.move(2, at.y + 200, { steps: 4 })
+  await page.mouse.up()
+
+  for (const name of ["Projects", "Reading", "Library"]) {
+    await rowOf(page, name).hover()
+    const { x, y, width, height } = await boxOf(nameOf(page, name))
+    expect(width).toBeGreaterThanOrEqual(40)
+    await page.mouse.click(x + width - 4, y + height / 2)
+    await expect(page.getByRole("article", { name, exact: true })).toBeVisible()
+  }
+
+  // The buttons that don't fit are reached with Tab.
+  const library = rowOf(page, "Library")
+  await library.focus()
+  const remove = library.getByRole("button", { name: "Delete Library" })
+  await remove.focus()
+  await expect(remove).toBeInViewport({ ratio: 0.9 })
+  await page.keyboard.press("Enter")
+  await expect(library).toHaveCount(0)
 })

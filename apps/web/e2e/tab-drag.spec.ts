@@ -2,9 +2,10 @@ import type { Locator, Page } from "@playwright/test"
 
 import {
   openBrowserVault,
+  openKept,
   readBrowserVault,
+  reloadVault,
   seedBrowserVault,
-  sidebar,
 } from "./browser-vault.ts"
 import { expect, test } from "./fixtures.ts"
 import {
@@ -14,6 +15,7 @@ import {
   dropPreview,
   holdTab,
   settledPreview,
+  splitWithTab,
 } from "./tab-drag.ts"
 
 // The first compile loads the engine's WASM and fonts in a worker.
@@ -45,13 +47,11 @@ async function twoPanels(page: Page): Promise<void> {
     "Gamma.typ": "= Gamma\n",
   })
   await openBrowserVault(page)
-  const open = (name: string) =>
-    sidebar(page).getByRole("button", { name, exact: true }).click()
+  const open = (name: string) => openKept(page, name)
   await open("Alpha")
   await open("Beta")
-  await page.getByRole("button", { name: "Split panel" }).click()
   await open("Gamma")
-  await expect(tab(panel(page, 2), "Gamma")).toBeVisible()
+  await splitWithTab(page, "Gamma")
 }
 
 /** The preview shows the panel's real box; borders round to a pixel. */
@@ -355,7 +355,7 @@ test("a strip scrolls under a tab held near its end", async ({ page }) => {
   })
   await openBrowserVault(page)
   for (const name of names) {
-    await sidebar(page).getByRole("button", { name, exact: true }).click()
+    await openKept(page, name)
     await expect(tab(panel(page, 1), name)).toHaveAttribute(
       "aria-selected",
       "true",
@@ -393,8 +393,7 @@ test("panels split both ways come back after a reload", async ({ page }) => {
     .poll(() => readBrowserVault(page, ".rocky/layout.json"))
     .toContain("column")
 
-  await page.reload()
-  await openBrowserVault(page)
+  await reloadVault(page)
   await expect(tab(panel(page, 3), "Beta")).toBeVisible()
   expectSameBox(before, await boxOf(panel(page, 3)))
 })

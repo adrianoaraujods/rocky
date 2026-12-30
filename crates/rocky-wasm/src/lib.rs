@@ -16,7 +16,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use js_sys::Promise;
-use rocky_core::{HeaderFormat, NoteHeader, Properties, Value, VaultPath};
+use rocky_core::{DocumentType, HeaderFormat, NoteHeader, Properties, Value, VaultPath};
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::future_to_promise;
@@ -25,13 +25,20 @@ pub use storage::{JsBackend, JsStorage};
 
 #[wasm_bindgen(typescript_custom_section)]
 const TREE_NODE: &str = r#"
-/** One node of the vault's tree: a folder, a note or another file. */
+/**
+ * One node of the vault's tree: a folder, a note or another file. What can be
+ * told without them is left out (`TreeNode` in `rocky-core`).
+ */
 export interface TreeNode {
   /** The file or folder name, with its extension; empty for the root. */
   name: string
-  /** Vault-relative, `/`-separated; empty for the root. */
-  path: string
-  kind: "folder" | "note" | "file"
+  /**
+   * Vault-relative, `/`-separated; empty for the root. Absent when it is the
+   * name in the node that lists it.
+   */
+  path?: string
+  /** Absent for a file. */
+  kind?: "folder" | "note"
   /** True for an extra position from `parents`; absent or false at home. */
   clone?: boolean
   /** The exact folder or note holding this clone; absent at home. */
@@ -51,8 +58,21 @@ export interface TreeNode {
    * that name are ambiguous; absent when the name is unique.
    */
   sameName?: string[]
-  /** Folders first, then files, each by name ignoring case. */
-  children: TreeNode[]
+  /**
+   * There are more clones under this note than `children` lists: some would be
+   * a clone of a clone too many times over.
+   */
+  cutShort?: boolean
+  /** Folders first, then files, each by name ignoring case; absent for none. */
+  children?: TreeNode[]
+}
+
+/** What changed in the tree since a revision of it (`TreeChanges` in
+ * `rocky-core`). */
+export interface TreeChanges {
+  revision: string
+  whole?: TreeNode
+  folders: TreeNode[]
 }
 
 /**
@@ -63,6 +83,13 @@ export interface ChildNote {
   path: string
   parent: string
   rewrites: LinkRewrite[]
+}
+
+/** What `convertDrawing` would do, from `drawingConversion`. */
+export interface DrawingConversion {
+  path: string
+  rewrites: LinkRewrite[]
+  parts: { note: string; target: string }[]
 }
 "#;
 
@@ -174,6 +201,13 @@ export interface Heading {
   label: string | null
 }
 
+/** What an entry of `parents` leads to (ADR-0025). */
+export type ParentResolution =
+  | { status: "resolved"; path: string }
+  | { status: "folder"; path: string }
+  | { status: "missing" }
+  | { status: "ambiguous"; candidates: string[] }
+
 /** What a link target points at (ADR-0021). */
 export type LinkResolution =
   | { status: "resolved"; path: string; heading: Heading | null }
@@ -232,6 +266,25 @@ export interface NoteSummary {
   /** Its `title` property; null when it has none. */
   title: string | null
   aliases: string[]
+}
+
+/** A cell of a spreadsheet with a link. */
+export interface SheetBacklink {
+  path: string;
+  sheet: string | null;
+  cell: string;
+}
+
+/** A folder or file that could not be read. */
+export interface Unreadable {
+  path: string;
+  reason: string;
+}
+
+/** A spreadsheet or note whose links could not be read. */
+export interface UnreadLinks {
+  path: string;
+  reason: string;
 }
 "#;
 
@@ -337,6 +390,28 @@ impl From<rocky_core::ChildNote> for ChildNoteDto {
     }
 }
 
+/// A [`rocky_core::DrawingConversion`] over the wire.
+#[derive(Serialize)]
+struct DrawingConversionDto {
+    path: String,
+    rewrites: Vec<LinkRewriteDto>,
+    parts: Vec<rocky_core::PartLink>,
+}
+
+impl From<rocky_core::DrawingConversion> for DrawingConversionDto {
+    fn from(conversion: rocky_core::DrawingConversion) -> Self {
+        Self {
+            path: conversion.path.to_string(),
+            rewrites: conversion
+                .rewrites
+                .iter()
+                .map(LinkRewriteDto::out)
+                .collect(),
+            parts: conversion.parts,
+        }
+    }
+}
+
 /// The targets of the links in a Markdown note's `text`, in source order. The app's
 /// tests compare them with the links the live preview draws.
 #[wasm_bindgen(js_name = markdownLinkTargets)]
@@ -347,10 +422,13 @@ pub fn markdown_link_targets(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// The properties in a note's `text`.
+/// The properties in the `text` of a note of `document_type`, Typst unless given.
 #[wasm_bindgen(js_name = readProperties, unchecked_return_type = "NoteProperties")]
-pub fn read_properties(text: &str, markdown: Option<bool>) -> Result<JsValue, JsValue> {
-    let header = NoteHeader::parse_as(text, header_format(markdown));
+pub fn read_properties(
+    text: &str,
+    #[wasm_bindgen(js_name = documentType)] document_type: Option<String>,
+) -> Result<JsValue, JsValue> {
+    let header = NoteHeader::parse_as(text, header_format(document_type));
     let utf16 = |byte: usize| text[..byte].encode_utf16().count();
     let read = NoteProperties {
         title: header.properties().title().map(str::to_owned),
@@ -382,24 +460,33 @@ pub fn read_properties(text: &str, markdown: Option<bool>) -> Result<JsValue, Js
 pub fn write_properties(
     text: &str,
     #[wasm_bindgen(unchecked_param_type = "Property[]")] properties: JsValue,
-    markdown: Option<bool>,
+    #[wasm_bindgen(js_name = documentType)] document_type: Option<String>,
 ) -> Result<String, JsValue> {
     let entries: Vec<Entry> = serde_wasm_bindgen::from_value(properties).map_err(|error| {
         named_error("InvalidProperties", &format!("invalid properties: {error}"))
     })?;
     Properties::from_entries(entries.into_iter().map(|entry| (entry.key, entry.value)))
-        .write_as(text, header_format(markdown))
+        .write_as(text, header_format(document_type))
         .map_err(to_js)
 }
 
-/// Where a note keeps its properties: a Markdown note's frontmatter or a Typst
-/// note's comment header (ADR-0031).
-fn header_format(markdown: Option<bool>) -> HeaderFormat {
-    if markdown.unwrap_or(false) {
-        HeaderFormat::Markdown
-    } else {
-        HeaderFormat::Typst
+/// Where a note of `document_type` keeps its properties.
+fn header_format(document_type: Option<String>) -> HeaderFormat {
+    document_type.map_or(HeaderFormat::Typst, |id| {
+        HeaderFormat::of(&DocumentType::new(id))
+    })
+}
+
+/// When `call`, a method of `@rocky/client`, gets its turn while a vault's notes
+/// are still being read: see `rocky_core::Turn`.
+#[wasm_bindgen(js_name = turnOf, unchecked_return_type = "\"files\" | \"notes\" | \"changes\"")]
+pub fn turn_of(call: &str) -> String {
+    match rocky_core::Turn::of(call) {
+        rocky_core::Turn::Files => "files",
+        rocky_core::Turn::Notes => "notes",
+        rocky_core::Turn::Changes => "changes",
     }
+    .to_owned()
 }
 
 /// An open vault. Calls must not overlap: await each one before the next
@@ -428,11 +515,12 @@ impl Vault {
         })
     }
 
-    /// The vault's folder tree, rooted at the vault root.
-    #[wasm_bindgen(unchecked_return_type = "TreeNode")]
-    pub fn tree(&self) -> Result<JsValue, JsValue> {
-        let vault = self.inner.try_borrow().map_err(|_| busy())?;
-        serde_wasm_bindgen::to_value(&vault.tree()).map_err(JsValue::from)
+    /// The vault's folder tree, rooted at the vault root: what changed in it
+    /// since the revision `since`, or all of it.
+    #[wasm_bindgen(unchecked_return_type = "TreeChanges")]
+    pub fn tree(&self, since: Option<String>) -> Result<JsValue, JsValue> {
+        let mut vault = self.inner.try_borrow_mut().map_err(|_| busy())?;
+        serde_wasm_bindgen::to_value(&vault.tree_since(since.as_deref())).map_err(JsValue::from)
     }
 
     /// The workspace settings.
@@ -689,6 +777,39 @@ impl Vault {
         })
     }
 
+    /// What converting the Obsidian drawing at `path` to `drawing`, the text
+    /// of an `.excalidraw` file, would do (ADR-0038).
+    #[wasm_bindgen(js_name = drawingConversion, unchecked_return_type = "Promise<DrawingConversion>")]
+    pub fn drawing_conversion(&self, path: String, drawing: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let path = VaultPath::new(&path).map_err(to_js)?;
+            let vault = inner.try_borrow().map_err(|_| busy())?;
+            let conversion = vault
+                .drawing_conversion(&path, &drawing)
+                .await
+                .map_err(to_js)?;
+            serde_wasm_bindgen::to_value(&DrawingConversionDto::from(conversion))
+                .map_err(JsValue::from)
+        })
+    }
+
+    /// Converts the Obsidian drawing at `path`, whose content hash is `hash`,
+    /// to `drawing`; resolves to the new file's path.
+    #[wasm_bindgen(js_name = convertDrawing, unchecked_return_type = "Promise<string>")]
+    pub fn convert_drawing(&self, path: String, hash: String, drawing: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let path = VaultPath::new(&path).map_err(to_js)?;
+            let mut vault = inner.try_borrow_mut().map_err(|_| busy())?;
+            let made = vault
+                .convert_drawing(&path, &hash, &drawing)
+                .await
+                .map_err(to_js)?;
+            Ok(JsValue::from(made.as_str()))
+        })
+    }
+
     /// Moves the note, file or folder at `path` to the trash.
     #[wasm_bindgen(unchecked_return_type = "Promise<void>")]
     pub fn trash(&self, path: String) -> Promise {
@@ -793,6 +914,17 @@ impl Vault {
             .map_err(JsValue::from)
     }
 
+    /// What `target`, an entry of `parents` in the note at `from`, leads to.
+    #[wasm_bindgen(js_name = resolveParent, unchecked_return_type = "ParentResolution")]
+    pub fn resolve_parent(&self, from: String, target: String) -> Result<JsValue, JsValue> {
+        let from = VaultPath::new(&from).map_err(to_js)?;
+        let vault = self.inner.try_borrow().map_err(|_| busy())?;
+        vault
+            .resolve_parent_link(&from, &target)
+            .serialize(&serde_wasm_bindgen::Serializer::json_compatible())
+            .map_err(JsValue::from)
+    }
+
     /// The target a new link to `path`, written in the note at `from`, should
     /// carry, in the workspace setting's style (ADR-0021).
     #[wasm_bindgen(js_name = linkTarget)]
@@ -893,6 +1025,31 @@ impl Vault {
             serde_wasm_bindgen::to_value(&vault.backlinks(&path).await.map_err(to_js)?)
                 .map_err(JsValue::from)
         })
+    }
+
+    /// The cells of spreadsheets that link to the note or file at `path`.
+    #[wasm_bindgen(js_name = sheetBacklinks, unchecked_return_type = "SheetBacklink[]")]
+    pub fn sheet_backlinks(&self, path: String) -> Result<JsValue, JsValue> {
+        let path = VaultPath::new(&path).map_err(to_js)?;
+        let vault = self.inner.try_borrow().map_err(|_| busy())?;
+        vault
+            .sheet_backlinks(&path)
+            .serialize(&serde_wasm_bindgen::Serializer::json_compatible())
+            .map_err(JsValue::from)
+    }
+
+    /// The spreadsheets and notes whose links could not be read, and why.
+    #[wasm_bindgen(js_name = unreadLinks, unchecked_return_type = "UnreadLinks[]")]
+    pub fn unread_links(&self) -> Result<JsValue, JsValue> {
+        let vault = self.inner.try_borrow().map_err(|_| busy())?;
+        serde_wasm_bindgen::to_value(&vault.unread_links()).map_err(JsValue::from)
+    }
+
+    /// The folders and files that could not be read, and why.
+    #[wasm_bindgen(unchecked_return_type = "Unreadable[]")]
+    pub fn unreadable(&self) -> Result<JsValue, JsValue> {
+        let vault = self.inner.try_borrow().map_err(|_| busy())?;
+        serde_wasm_bindgen::to_value(&vault.unreadable()).map_err(JsValue::from)
     }
 
     /// The notes that import, include or embed `path` directly (ADR-0024,

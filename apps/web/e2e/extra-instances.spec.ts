@@ -2,7 +2,7 @@ import type { Locator, Page } from "@playwright/test"
 
 import { openBrowserVault, seedBrowserVault } from "./browser-vault.ts"
 import { expect, test } from "./fixtures.ts"
-import { boxOf, dropLabel, holdTab } from "./tab-drag.ts"
+import { boxOf, dropLabel, holdTab, splitWithTab } from "./tab-drag.ts"
 
 // The first compile loads the engine's WASM and fonts in a worker.
 test.setTimeout(120_000)
@@ -45,10 +45,11 @@ test("extra tools open in the focused panel with independent queries, roots and 
     "Projects/Rocky.typ": "A different note\n",
   })
   await openBrowserVault(page)
-  await page.getByRole("button", { name: "Split panel" }).click()
+  await runCommand(page, "New file tree")
+  await runCommand(page, "New search")
+  await splitWithTab(page, "Search")
   const focused = panel(page, 2)
 
-  await runCommand(page, "New search")
   await runCommand(page, "New search")
   const searchTabs = focused.getByRole("tab", {
     name: "Search",

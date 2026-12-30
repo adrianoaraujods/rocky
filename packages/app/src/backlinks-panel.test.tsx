@@ -3,7 +3,12 @@
 // The backlinks tool (issue #65): the sidebar tab listing the notes that
 // link to the focused one, opening the note on click.
 
-import type { Client, TreeNode, WorkspaceSettings } from "@rocky/client"
+import type {
+  Client,
+  SheetBacklink,
+  TreeNode,
+  WorkspaceSettings,
+} from "@rocky/client"
 import { cleanup, render, screen, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, describe, expect, it } from "vitest"
@@ -37,6 +42,14 @@ function picks(): () => Promise<{ kind: "folder"; path: string }> {
 /** The notes linking to each note, as the vault's index sees them. */
 const backlinkIndex: Record<string, string[]> = {
   "Ideas.typ": ["Plan.typ"],
+}
+
+/** The cells linking to each note, as the vault's index sees them. */
+const sheetBacklinkIndex: Record<string, SheetBacklink[]> = {
+  "Ideas.typ": [
+    { path: "Money/Costs.xlsx", sheet: "My sheet", cell: "B4" },
+    { path: "Costs.csv", sheet: null, cell: "A1" },
+  ],
 }
 
 /** The notes using each note, as the vault's index sees them (issue #68). */
@@ -105,12 +118,19 @@ function fakeClient(): Client {
     async backlinks(path) {
       return backlinkIndex[path] ?? []
     },
+    async sheetBacklinks(path) {
+      return sheetBacklinkIndex[path] ?? []
+    },
+    unreadLinks: async () => [],
+    unreadable: async () => [],
     async usedBy(path) {
       return usedByIndex[path] ?? []
     },
     renameRewrites: unused,
     moveRewrites: unused,
     applyLinkRewrites: unused,
+    drawingConversion: unused,
+    convertDrawing: unused,
     createFile: unused,
     writeFileBytes: unused,
     createFolder: unused,
@@ -123,6 +143,7 @@ function fakeClient(): Client {
     trash: unused,
     removeClone: unused,
     resolveLink: unused,
+    resolveParent: unused,
     linkTarget: unused,
     noteHeadings: unused,
     dependents: unused,
@@ -214,6 +235,26 @@ describe("the backlinks tool", () => {
     await user.click(listed)
     // The using note opens as a tab, as following a link does.
     expect(await screen.findByRole("tab", { name: "Work" })).toBeTruthy()
+  })
+
+  it("lists the cells of spreadsheets that link to the focused note", async () => {
+    const user = userEvent.setup()
+    render(<App client={fakeClient()} pickVault={picks()} />)
+    await openVault(user)
+    await openNote(user, "Ideas")
+
+    await user.click(within(rail()).getByRole("tab", { name: "Backlinks" }))
+
+    const list = await screen.findByRole("list", { name: "Links here" })
+    const rows = within(list).getAllByRole("button")
+    expect(rows.map((row) => row.getAttribute("title"))).toEqual([
+      "Plan.typ",
+      "Money/Costs.xlsx: My sheet B4",
+      "Costs.csv: A1",
+    ])
+    expect(
+      within(list).getByRole("button", { name: "Costs.xlsx My sheet B4" }),
+    ).toBeTruthy()
   })
 
   it("asks for a note when none is open", async () => {

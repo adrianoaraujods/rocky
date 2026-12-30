@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { createSaver, linkIn, parseDrawing } from "./drawing.ts"
+import { createSaver, parseDrawing } from "./drawing.ts"
 
 describe("parseDrawing", () => {
   it("reads nothing from an empty file, a new drawing", () => {
@@ -29,21 +29,6 @@ describe("parseDrawing", () => {
     expect(() => parseDrawing("not json")).toThrow(/not JSON/)
     expect(() => parseDrawing('{"hello": 1}')).toThrow(/not an Excalidraw/)
     expect(() => parseDrawing("[]")).toThrow(/not an Excalidraw/)
-  })
-})
-
-describe("linkIn", () => {
-  it("is the link as the file has it", () => {
-    const scene = {
-      elements: [
-        { id: "a", link: "[[A]]" },
-        { id: "b", link: null },
-      ],
-    }
-    expect(linkIn(scene, "a")).toBe("[[A]]")
-    expect(linkIn(scene, "b")).toBeUndefined()
-    expect(linkIn(scene, "c")).toBeUndefined()
-    expect(linkIn(undefined, "a")).toBeUndefined()
   })
 })
 
@@ -257,6 +242,36 @@ describe("createSaver", () => {
     finish()
     await flushed
     expect(write.mock.calls.map(([text]) => text)).toEqual(["one", "loaded"])
+  })
+})
+
+describe("a change that is no edit", () => {
+  beforeEach(() => void vi.useFakeTimers())
+  afterEach(() => void vi.useRealTimers())
+
+  it("is not saved by itself, but with the next edit", async () => {
+    const write = vi.fn<(text: string) => Promise<void>>(async () => {})
+    const saver = createSaver({ write, delayMs: 100 })
+    saver.change(() => "loaded", "1")
+    saver.adopt("1", "2")
+    saver.change(() => "loaded, new picture", "2")
+    await vi.advanceTimersByTimeAsync(200)
+    await saver.flush()
+    expect(write).not.toHaveBeenCalled()
+    saver.change(() => "edited, new picture", "3")
+    await vi.advanceTimersByTimeAsync(100)
+    expect(write.mock.calls).toEqual([["edited, new picture"]])
+  })
+
+  it("does not hide an edit made just before", async () => {
+    const write = vi.fn<(text: string) => Promise<void>>(async () => {})
+    const saver = createSaver({ write, delayMs: 100 })
+    saver.change(() => "loaded", "1")
+    // The edit made it "2", which was not told yet.
+    saver.adopt("2", "3")
+    saver.change(() => "edited, new picture", "3")
+    await vi.advanceTimersByTimeAsync(100)
+    expect(write.mock.calls).toEqual([["edited, new picture"]])
   })
 })
 

@@ -9,8 +9,11 @@ import type {
 import type { Engine } from "@rocky/engine"
 import { type RefObject, useCallback, useEffect, useRef } from "react"
 
+import type { LinkPlace } from "./drawing-link.ts"
 import { noteNameOf } from "./layout.ts"
 import { NoteEditor } from "./note-editor.tsx"
+import { isDrawingPath } from "./paths.ts"
+import { usePropertyLinks } from "./property-links.ts"
 import type { Theme } from "./theme.ts"
 import { mergeFileText, takeFileText } from "./text-change.ts"
 import type { ChangeOf } from "./text-merge.ts"
@@ -20,7 +23,9 @@ import {
   useAutosave,
   useOpenEditor,
 } from "./use-autosave.ts"
+import type { PickerRequest } from "./use-link-picker.ts"
 import type { OpenedNote } from "./vault-sidebar.tsx"
+import type { VaultWrites } from "./vault-writes.ts"
 
 export type VaultNoteProps = {
   client: Client
@@ -35,11 +40,10 @@ export type VaultNoteProps = {
   /** Receives what the app can ask of the open editor. */
   saveRef?: RefObject<OpenEditor | undefined>
   /**
-   * Follows a vault link clicked in a frame of the note. `beside` is true
-   * when the click held Ctrl (Cmd on macOS), asking for a panel beside this
-   * one (#66).
+   * Follows a vault link clicked in a frame of the note. `newTab` is true for a
+   * Ctrl+click (Cmd on macOS) or a middle-click, which ask for a tab that stays.
    */
-  onFollowLink?: (target: string, chip: Element, beside: boolean) => void
+  onFollowLink?: (target: string, chip: LinkPlace, newTab: boolean) => void
   /**
    * An `http(s)` link was clicked (issue #101). `system` is true for a click
    * that held Ctrl, Cmd or Shift. True when handled; false leaves the link
@@ -48,6 +52,10 @@ export type VaultNoteProps = {
   onOpenWebLink?: (url: string, system: boolean) => boolean
   /** Opens the link picker on Ctrl+K and `[[` (issue #62). */
   linkPicker?: LinkPickerController
+  /** Opens the link picker for a link in the properties. */
+  onPickLink?: (request: PickerRequest) => void
+  /** What Rocky does to the files of the vault, which links may lead to. */
+  writes?: Pick<VaultWrites, "subscribe">
   /** Builds the link a tree item dropped into the editor becomes (issue #64). */
   linkDropHost?: LinkDropHost
   /** Typing `[[` opens the picker, the workspace's setting (ADR-0021). */
@@ -56,6 +64,8 @@ export type VaultNoteProps = {
   styleKey?: string
   /** Reports the note's editor view as it opens and closes. */
   onView?: (view: EditorView | null, path: string) => void
+  /** Called with every edit. */
+  onEdit?: () => void
   /** Called with the note's path and text after a save landed (issue #68). */
   onSaved?: (path: string, text: string) => void
   /** Called with what is still to be saved as the note leaves the screen. */
@@ -77,23 +87,37 @@ export function VaultNote({
   onFollowLink,
   onOpenWebLink,
   linkPicker,
+  onPickLink,
+  writes,
   linkDropHost,
   doubleBracket,
   styleKey,
   onView,
+  onEdit,
   onSaved,
   onLeave,
 }: VaultNoteProps) {
   const links: RockyLinks = {
     resolve: async (target) =>
       (await client.resolveLink(note.path, target)).status,
-    follow: (target, chip, beside) => onFollowLink?.(target, chip, beside),
+    follow: (target, chip, newTab) => onFollowLink?.(target, chip, newTab),
     openWeb: (url, system) => onOpenWebLink?.(url, system) ?? false,
     preview: async (target) => {
       const r = await client.resolveLink(note.path, target)
-      return r.status === "resolved" ? client.readNote(r.path) : null
+      // A drawing's text is not Typst.
+      return r.status === "resolved" && !isDrawingPath(r.path)
+        ? client.readNote(r.path)
+        : null
     },
   }
+  const propertyLinks = usePropertyLinks({
+    client,
+    path: note.path,
+    writes,
+    onFollowLink,
+    onOpenWebLink,
+    onPickLink,
+  })
   // Completions inside link destinations (issue #63): note names while a
   // name is typed, the note's headings once the target carries a `#`.
   const completions = useCallback<RockyCompletionSource>(
@@ -126,6 +150,7 @@ export function VaultNote({
   const save = useAutosave({
     path: note.path,
     write: (path, text) => client.writeNote(path, text),
+    onEdit,
     onSaved,
     onLeave,
   })
@@ -186,6 +211,7 @@ export function VaultNote({
       file={note}
       properties={client}
       links={links}
+      propertyLinks={propertyLinks}
       completions={completions}
       linkPicker={linkPicker}
       linkDropHost={linkDropHost}

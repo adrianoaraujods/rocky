@@ -1,13 +1,18 @@
 import type { Page } from "@playwright/test"
 
-import { openBrowserVault, seedBrowserVault, sidebar } from "./browser-vault.ts"
+import {
+  openBrowserVault,
+  openKept,
+  seedBrowserVault,
+} from "./browser-vault.ts"
 import { expect, test } from "./fixtures.ts"
+import { splitWithTab } from "./tab-drag.ts"
 
 // The first compile loads the engine's WASM and fonts in a worker.
 test.setTimeout(120_000)
 
 async function openNote(page: Page, name: string): Promise<void> {
-  await sidebar(page).getByRole("button", { name, exact: true }).click()
+  await openKept(page, name)
 }
 
 test("rooted imports and relative includes and images render, and the import appears under Used by", async ({
@@ -62,10 +67,11 @@ test("saving a dependency redraws its open dependent", async ({ page }) => {
   const home = page.getByRole("article", { name: "Home", exact: true })
   const embedded = home.getByRole("figure", { name: "Rendered Typst" })
   await expect(embedded).toHaveCount(1, { timeout: 60_000 })
-  const before = await embedded.innerHTML()
 
-  await page.getByRole("button", { name: "Split panel" }).click()
   await openNote(page, "Dependency")
+  await splitWithTab(page, "Dependency")
+  await expect(embedded).toHaveCount(1)
+  const before = await embedded.innerHTML()
   const source = page.getByRole("textbox", { name: "Dependency source" })
   await source.fill("After the edit.\n")
   await expect(page.getByText("Saved", { exact: true })).toBeVisible()

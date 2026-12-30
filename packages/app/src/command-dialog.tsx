@@ -14,6 +14,7 @@ import {
 } from "react"
 
 import { type EntryMatch, matchEntry, type Range } from "./entry-match.ts"
+import { asksNewTab, opensOnClick } from "./new-tab-click.ts"
 
 /** One keyboard-reachable action or destination in a `CommandDialog`. */
 export type CommandDialogEntry = {
@@ -38,6 +39,10 @@ export type CommandListProps = {
   loading?: boolean
   /** Said meanwhile: in place of the results, or quietly under them. */
   loadingMessage?: string
+  /** An entry for the text typed itself, which comes first. */
+  entryFor?: (query: string) => CommandDialogEntry | undefined
+  /** Shown in the empty filter, in place of its label. */
+  placeholder?: string
   /** Said when nothing matches, followed by what was typed. */
   emptyMessage: string
   /** What to try when nothing matches. */
@@ -46,7 +51,8 @@ export type CommandListProps = {
   inputRef?: RefObject<HTMLInputElement | null>
   /** Shown between the filter and the results. */
   children?: ReactNode
-  onPick: (entry: CommandDialogEntry) => void
+  /** `newTab`: with Ctrl, Cmd on a Mac, or the middle button. */
+  onPick: (entry: CommandDialogEntry, newTab: boolean) => void
 }
 
 export type CommandDialogProps = Omit<
@@ -93,17 +99,30 @@ export function CommandDialog({
 /** The dialog around a `CommandList`: at once, in one place, ready to type in. */
 export function CommandDialogFrame({
   input,
+  onReady,
   ...props
 }: Pick<
   AppDialogProps,
   "open" | "title" | "finalFocus" | "onOpenChange" | "children"
-> & { input: RefObject<HTMLInputElement | null> }) {
+> & {
+  input: RefObject<HTMLInputElement | null>
+  /** The filter has the keyboard; it may be said more than once. */
+  onReady?: () => void
+}) {
+  // Base UI gives the focus in the next frame, and the keys pressed before that
+  // would go to what is behind the dialog. It asks where to already now.
+  const focusNow = () => {
+    if (!input.current) return true
+    input.current.focus()
+    onReady?.()
+    return false
+  }
   return (
     <AppDialog
       {...props}
       instant
       placement="top"
-      initialFocus={input}
+      initialFocus={focusNow}
       className="max-w-lg"
     />
   )
@@ -112,7 +131,8 @@ export function CommandDialogFrame({
 /**
  * A filter and its results. The filter keeps focus: arrows move through the
  * enabled entries, wrapping at the ends, and Enter picks the highlighted one,
- * which is the best match until the user moves.
+ * which is the best match until the user moves. Pressed while there is nothing
+ * to pick yet, Enter waits for it, unless the user goes on typing.
  */
 export function CommandList({
   inputLabel,
@@ -123,6 +143,8 @@ export function CommandList({
   emptyHint,
   loadingMessage = "Loading…",
   inputRef,
+  entryFor,
+  placeholder = `${inputLabel}…`,
   children,
   onPick,
 }: CommandListProps) {
@@ -134,11 +156,14 @@ export function CommandList({
   const [held, setHeld] = useState<Held>()
   const listId = useId()
   const list = useRef<HTMLUListElement>(null)
+  // An Enter that came before there was anything to pick.
+  const early = useRef<{ newTab: boolean }>(undefined)
 
-  const matches = useMemo(
-    () => hold(rank(listed ?? [], query), held),
-    [listed, query, held],
-  )
+  const matches = useMemo(() => {
+    const found = hold(rank(listed ?? [], query), held)
+    const own = entryFor?.(query)
+    return own ? [{ entry: own, match: UNMARKED }, ...found] : found
+  }, [listed, query, held, entryFor])
   const shown = matches.slice(0, SHOWN)
   const enabled = shown.filter(({ entry }) => !entry.disabled)
   const current = Math.max(
@@ -160,8 +185,15 @@ export function CommandList({
     // jsdom has no layout, and no scrollIntoView.
     list.current?.children[activeIndex]?.scrollIntoView?.({ block: "nearest" })
   }, [activeIndex])
+  useEffect(() => {
+    const enter = early.current
+    if (!enter || (!active && loading)) return
+    early.current = undefined
+    if (active) onPick(active, enter.newTab)
+  })
 
   function move(to: number) {
+    early.current = undefined
     setChosen(enabled[to]?.entry.id)
   }
 
@@ -183,7 +215,10 @@ export function CommandList({
         move(Math.max(current - PAGE, 0))
         break
       case "Enter":
-        if (active) onPick(active)
+        if (active) onPick(active, asksNewTab(event))
+        // Not the Enter that opened the dialog, still held down.
+        else if (loading && !event.repeat)
+          early.current = { newTab: asksNewTab(event) }
         break
       default:
         return
@@ -200,10 +235,11 @@ export function CommandList({
         aria-activedescendant={active && `${listId}-${activeIndex}`}
         autoComplete="off"
         spellCheck={false}
-        placeholder={`${inputLabel}…`}
+        placeholder={placeholder}
         value={query}
         className="shrink-0"
         onChange={(event) => {
+          early.current = undefined
           setQuery(event.target.value)
           setChosen(undefined)
           setHeld(undefined)
@@ -251,9 +287,9 @@ export function CommandList({
                     if (event.movementX === 0 && event.movementY === 0) return
                     if (!entry.disabled) setChosen(entry.id)
                   }}
+                  {...opensOnClick((newTab) => onPick(entry, newTab))}
                   // Keep focus, and with it the keyboard, in the filter.
                   onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => onPick(entry)}
                   className={cn(
                     "flex w-full cursor-pointer items-center justify-between gap-3 rounded-sm px-2 py-1 text-left text-sm disabled:cursor-default disabled:opacity-50",
                     highlighted &&
@@ -303,6 +339,9 @@ export function CommandList({
 
 type Match = { entry: CommandDialogEntry; match: EntryMatch }
 
+/** For an entry shown whatever it matches. */
+const UNMARKED: EntryMatch = { score: 0, label: [], detail: [] }
+
 /** An entry and the row it keeps. */
 type Held = { id: string; index: number }
 
@@ -322,7 +361,7 @@ function rank(entries: CommandDialogEntry[], query: string): Match[] {
     const match = matchEntry(entry, query)
     if (match) matches.push({ entry, match })
     else if (entry.always) {
-      rest.push({ entry, match: { score: 0, label: [], detail: [] } })
+      rest.push({ entry, match: UNMARKED })
     }
   }
   if (query.trim()) {

@@ -36,18 +36,6 @@ export function parseDrawing(text: string): SceneData | undefined {
   return { elements, appState, files }
 }
 
-/** The link the element `id` has in a drawing's file. */
-export function linkIn(
-  scene: SceneData | undefined,
-  id: string,
-): string | undefined {
-  const element = scene?.elements?.find(
-    (one) => (one as { id?: unknown }).id === id,
-  )
-  const link = (element as { link?: unknown } | undefined)?.link
-  return typeof link === "string" ? link : undefined
-}
-
 /** Saves a drawing a little after the last change, never the same text twice. */
 export type Saver = {
   /**
@@ -57,6 +45,12 @@ export type Saver = {
    * drawing is as it was, and there is nothing to save.
    */
   change(read: () => string, version?: string): void
+  /**
+   * Something that is no edit made the drawing go from the version `before` to
+   * `after`: it is not saved for that, only with the next edit. An edit not
+   * heard of yet is still one.
+   */
+  adopt(before: string, after: string): void
   /** Saves now what is waiting, if anything. */
   flush(): Promise<void>
 }
@@ -133,6 +127,9 @@ export function createSaver(options: {
       onUnsaved?.(true)
       if (timer !== undefined) clearTimeout(timer)
       timer = setTimeout(() => void save().catch(() => {}), delayMs)
+    },
+    adopt(before, after) {
+      if (seen === before) seen = after
     },
     flush: save,
   }

@@ -96,39 +96,54 @@ describe("compile", () => {
   })
 })
 
-describe("vault links", () => {
-  it("draws scheme-less links as chips that keep their target, links with a URL scheme as they are", async () => {
-    const text = [
-      '#link("Work/Ideas#intro")[Ideas]',
-      "",
-      '#link("https://typst.app")[Typst]',
-      "",
-      '#link("rocky:Ideas")[the retired scheme]',
-      "",
-    ].join("\n")
-    const result = await engine().compile({ path: "l.typ", text, width: 600 })
+/** The SVG of the frame that renders exactly `source`. */
+const compileLink = async (text: string, source: string) => {
+  const result = await engine().compile({ path: "l.typ", text, width: 600 })
+  expect(result.diagnostics).toEqual([])
+  return frameOf(text, result, source).svg ?? ""
+}
 
-    const chip = frameOf(text, result, '#link("Work/Ideas#intro")[Ideas]')
-    const web = frameOf(text, result, '#link("https://typst.app")[Typst]')
-    const retired = frameOf(
-      text,
-      result,
-      '#link("rocky:Ideas")[the retired scheme]',
+/** How many paths a frame draws: its own outline is a path without a width. */
+function drawnLines(svg: string): number {
+  return [...svg.matchAll(/<path(?![^>]* stroke-width="0")/g)].length
+}
+
+describe("links", () => {
+  it.each(["Work/Ideas#intro", "https://typst.app"])(
+    "draws a link to %s as text in the accent colour, and keeps its target",
+    async (target) => {
+      const svg = await compileLink(
+        `#link("${target}")[Ideas]\n`,
+        `#link("${target}")[Ideas]`,
+      )
+      expect(svg).toContain(`href="${target}"`)
+      const fills = [...svg.matchAll(/<use[^>]* fill="([^"]+)"/g)]
+      expect(new Set(fills.map(([, fill]) => fill))).toEqual(
+        new Set([lightTheme.accent]),
+      )
+      expect(drawnLines(svg)).toBe(0)
+    },
+  )
+
+  it("lets a show rule in the note change the look", async () => {
+    const link = '#link("Ideas")[Ideas]'
+    const svg = await compileLink(
+      `#show link: set text(fill: rgb("#123456"))\n#show link: underline\n\n${link}\n`,
+      link,
     )
-    expect(chip.svg).toContain('href="Work/Ideas#intro"')
-    expect(web.svg).toContain('href="https://typst.app"')
-    expect(retired.svg).toContain('href="rocky:Ideas"')
-    // The chip is a translucent fill (an 8-digit hex colour) behind the
-    // text; links with a URL scheme — including the retired `rocky:` scheme
-    // (ADR-0030) — stay ordinary links.
-    expect(chip.svg).toMatch(/<path fill="#[0-9a-f]{6}[0-9a-f]{2}" fill-rule/)
-    expect(web.svg).not.toMatch(
-      /<path fill="#[0-9a-f]{6}[0-9a-f]{2}" fill-rule/,
-    )
-    expect(retired.svg).not.toMatch(
-      /<path fill="#[0-9a-f]{6}[0-9a-f]{2}" fill-rule/,
-    )
-    expect(result.diagnostics).toEqual([])
+    expect(svg).toContain('fill="#123456"')
+    expect(svg).not.toContain(lightTheme.accent)
+    expect(drawnLines(svg)).toBe(1)
+  })
+
+  it("marks the text of a link in the source", async () => {
+    const text = '#link("Ideas")[to ideas] and #link("Plan")\n'
+    const tokens = await engine().highlight({ path: "l.typ", text })
+    expect(
+      tokens
+        .filter(({ tag }) => tag === "typ-link")
+        .map(({ from, to }) => text.slice(from, to)),
+    ).toEqual(["to ideas", "Plan"])
   })
 })
 

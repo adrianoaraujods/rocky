@@ -2,6 +2,7 @@
 
 use std::{
     collections::{HashSet, VecDeque},
+    fmt::Write,
     hash::BuildHasher,
     ops::Range,
 };
@@ -12,7 +13,7 @@ use rustc_hash::FxBuildHasher;
 use serde::{Deserialize, Serialize};
 use tsify::Tsify;
 use typst::{
-    layout::{Abs, Frame, Point, Size},
+    layout::{Abs, Frame, FrameItem, Point, Size},
     model::LateLinkResolver,
 };
 use typst_svg::svg_in_html;
@@ -459,6 +460,46 @@ fn geometry_key(length: Abs) -> i64 {
     (length.to_pt() * 1000.0).round() as i64
 }
 
+/// Rocky: gives the texts of a frame that has links their font size and width,
+/// as `data-size` and `data-width`. The app underlines links by them, and the
+/// SVG has only outlines.
+fn with_text_sizes(svg: String, frame: &Frame) -> String {
+    /// How the exporter starts a text; it writes them in the frame's order.
+    const TEXT: &str = "<g transform=\"matrix(";
+
+    fn collect(frame: &Frame, sizes: &mut Vec<(f64, f64)>) {
+        for (_, item) in frame.items() {
+            match item {
+                FrameItem::Group(group) => collect(&group.frame, sizes),
+                FrameItem::Text(text) => sizes.push((text.size.to_pt(), text.width().to_pt())),
+                _ => {}
+            }
+        }
+    }
+
+    if !svg.contains("<a ") {
+        return svg;
+    }
+
+    let mut sizes = Vec::new();
+    collect(frame, &mut sizes);
+    // A rotated box that clips starts the same way. The app then estimates.
+    if svg.matches(TEXT).count() != sizes.len() {
+        return svg;
+    }
+
+    let mut parts = svg.split(TEXT);
+    let mut out = String::with_capacity(svg.len() + sizes.len() * 40);
+    out.push_str(parts.next().unwrap_or_default());
+    for (part, (size, width)) in parts.zip(sizes) {
+        let _ = write!(out, "<g data-size=\"{size:.3}\" data-width=\"{width:.3}\"");
+        out.push_str(&TEXT[2..]);
+        out.push_str(part);
+    }
+
+    out
+}
+
 /// Renders a single SVG frame from a set of frame items and metadata.
 #[allow(clippy::too_many_arguments)]
 #[comemo::memoize]
@@ -486,8 +527,8 @@ fn render_svg(
         (point, block.item)
     }));
 
-    let svg: EcoString =
-        svg_in_html(&frame, Abs::pt(1.0), false, None, "", &[], link_resolver).into();
+    let svg = svg_in_html(&frame, Abs::pt(1.0), false, None, "", &[], link_resolver);
+    let svg: EcoString = with_text_sizes(svg, &frame).into();
     let defs = frame_defs(&svg);
 
     // Rocky: the hash is of the markup the frame draws, not of its layout

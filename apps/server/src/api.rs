@@ -15,8 +15,9 @@ use axum::routing::{get, post};
 use axum::{Router, middleware};
 use base64::Engine as _;
 use rocky_core::{
-    FolderStorage, Heading, NoteSummary, PluginFolder, ResolvedLink, SearchResult, Settings,
-    Snippet, TrashEntry, TreeNode, Vault, VaultPath,
+    DocumentType, FolderStorage, Heading, NoteSummary, ParentResolution, PluginFolder,
+    ResolvedLink, SearchResult, Settings, SheetBacklink, Snippet, TrashEntry, TreeChanges,
+    UnreadLinks, Unreadable, Vault, VaultPath,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -124,6 +125,7 @@ pub fn router(state: State) -> Router {
         .route("/vault/createNote", post(create_note))
         .route("/vault/createFolder", post(create_folder))
         .route("/vault/resolveLink", post(resolve_link))
+        .route("/vault/resolveParent", post(resolve_parent))
         .route("/vault/linkTarget", post(link_target))
         .route("/vault/noteHeadings", post(note_headings))
         .route("/vault/listNotes", post(list_notes))
@@ -133,6 +135,9 @@ pub fn router(state: State) -> Router {
         .route("/vault/setText", post(set_text))
         .route("/vault/clearText", post(clear_text))
         .route("/vault/backlinks", post(backlinks))
+        .route("/vault/sheetBacklinks", post(sheet_backlinks))
+        .route("/vault/unreadLinks", post(unread_links))
+        .route("/vault/unreadable", post(unreadable))
         .route("/vault/usedBy", post(used_by))
         .route("/vault/dependents", post(dependents))
         .route("/vault/readFile", post(read_file))
@@ -146,6 +151,8 @@ pub fn router(state: State) -> Router {
         .route("/vault/trashed", post(trashed))
         .route("/vault/restore", post(restore))
         .route("/vault/createChildNote", post(create_child_note))
+        .route("/vault/drawingConversion", post(drawing_conversion))
+        .route("/vault/convertDrawing", post(convert_drawing))
         .route("/vault/readSettings", post(read_settings))
         .route("/vault/hasSettings", post(has_settings))
         .route("/vault/writeSettings", post(write_settings))
@@ -176,13 +183,20 @@ async fn open_vault(Extract(state): Extract<State>, Json(args): Json<OpenVault>)
             "This server only has its own vault",
         ));
     }
-    let reopened = Vault::open(FolderStorage::new(&state.root)?).await?;
+    let reopened = Vault::open(FolderStorage::new(&state.root)?.watched()).await?;
     *state.vault.lock().await = reopened;
     Ok(Json(()))
 }
 
-async fn tree(Extract(state): Extract<State>) -> Result<TreeNode> {
-    Ok(Json(state.vault.lock().await.tree()))
+#[derive(Deserialize)]
+struct Tree {
+    /// The revision of the tree that the browser has.
+    since: Option<String>,
+}
+
+async fn tree(Extract(state): Extract<State>, Json(args): Json<Tree>) -> Result<TreeChanges> {
+    let mut vault = state.vault.lock().await;
+    Ok(Json(vault.tree_since(args.since.as_deref())))
 }
 
 #[derive(Deserialize)]
@@ -330,6 +344,19 @@ async fn resolve_link(
     ))
 }
 
+/// What `target`, an entry of `parents` in the note `from`, leads to
+/// (ADR-0025).
+async fn resolve_parent(
+    Extract(state): Extract<State>,
+    Json(args): Json<ResolveLink>,
+) -> Result<ParentResolution> {
+    let vault = state.vault.lock().await;
+    Ok(Json(vault.resolve_parent_link(
+        &VaultPath::new(&args.from)?,
+        &args.target,
+    )))
+}
+
 #[derive(Deserialize)]
 struct LinkTarget {
     from: String,
@@ -453,6 +480,25 @@ async fn backlinks(
     Ok(Json(vault.backlinks(&VaultPath::new(&args.path)?).await?))
 }
 
+/// The cells of spreadsheets that link to the note or file at `path`.
+async fn sheet_backlinks(
+    Extract(state): Extract<State>,
+    Json(args): Json<PathArgs>,
+) -> Result<Vec<SheetBacklink>> {
+    let vault = state.vault.lock().await;
+    Ok(Json(vault.sheet_backlinks(&VaultPath::new(&args.path)?)))
+}
+
+/// The spreadsheets and notes whose links could not be read, and why.
+async fn unread_links(Extract(state): Extract<State>) -> Result<Vec<UnreadLinks>> {
+    Ok(Json(state.vault.lock().await.unread_links()))
+}
+
+/// The folders and files that could not be read, and why.
+async fn unreadable(Extract(state): Extract<State>) -> Result<Vec<Unreadable>> {
+    Ok(Json(state.vault.lock().await.unreadable()))
+}
+
 /// The notes that import, include or embed `path` directly (ADR-0024,
 /// issue #68), sorted by path. Empty when none do.
 async fn used_by(
@@ -551,6 +597,24 @@ impl From<rocky_core::ChildNote> for ChildNoteDto {
             path: child.path.to_string(),
             parent: child.parent.to_string(),
             rewrites: child.rewrites.iter().map(RewriteDto::from).collect(),
+        }
+    }
+}
+
+/// A [`rocky_core::DrawingConversion`] over the wire.
+#[derive(Serialize)]
+struct DrawingConversionDto {
+    path: String,
+    rewrites: Vec<RewriteDto>,
+    parts: Vec<rocky_core::PartLink>,
+}
+
+impl From<rocky_core::DrawingConversion> for DrawingConversionDto {
+    fn from(conversion: rocky_core::DrawingConversion) -> Self {
+        Self {
+            path: conversion.path.to_string(),
+            rewrites: conversion.rewrites.iter().map(RewriteDto::from).collect(),
+            parts: conversion.parts,
         }
     }
 }
@@ -706,6 +770,42 @@ async fn create_child_note(
     Ok(Json(child.into()))
 }
 
+#[derive(Deserialize)]
+struct PlanConversion {
+    path: String,
+    drawing: String,
+}
+
+/// What converting an Obsidian drawing would do (ADR-0038).
+async fn drawing_conversion(
+    Extract(state): Extract<State>,
+    Json(args): Json<PlanConversion>,
+) -> Result<DrawingConversionDto> {
+    let vault = state.vault.lock().await;
+    let conversion = vault
+        .drawing_conversion(&VaultPath::new(&args.path)?, &args.drawing)
+        .await?;
+    Ok(Json(conversion.into()))
+}
+
+#[derive(Deserialize)]
+struct ConvertDrawing {
+    path: String,
+    hash: String,
+    drawing: String,
+}
+
+async fn convert_drawing(
+    Extract(state): Extract<State>,
+    Json(args): Json<ConvertDrawing>,
+) -> Result<String> {
+    let mut vault = state.vault.lock().await;
+    let made = vault
+        .convert_drawing(&VaultPath::new(&args.path)?, &args.hash, &args.drawing)
+        .await?;
+    Ok(Json(made.as_str().to_owned()))
+}
+
 async fn read_settings(Extract(state): Extract<State>) -> Result<Settings> {
     Ok(Json(state.vault.lock().await.settings().clone()))
 }
@@ -780,30 +880,32 @@ async fn write_layout(Extract(state): Extract<State>, Json(args): Json<WriteLayo
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct ReadProperties {
     text: String,
-    /// A Markdown note's frontmatter instead of a Typst header (ADR-0031).
-    #[serde(default)]
-    markdown: bool,
+    /// The note's, which says where its properties are.
+    #[serde(default = "DocumentType::typst")]
+    document_type: DocumentType,
 }
 
 async fn read_properties(Json(args): Json<ReadProperties>) -> Json<NoteProperties> {
-    Json(properties::read(&args.text, args.markdown))
+    Json(properties::read(&args.text, &args.document_type))
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct WriteProperties {
     text: String,
     properties: Vec<Entry>,
-    #[serde(default)]
-    markdown: bool,
+    #[serde(default = "DocumentType::typst")]
+    document_type: DocumentType,
 }
 
 async fn write_properties(Json(args): Json<WriteProperties>) -> Result<String> {
     Ok(Json(properties::write(
         &args.text,
         args.properties,
-        args.markdown,
+        &args.document_type,
     )?))
 }
 

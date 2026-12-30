@@ -1,8 +1,13 @@
 import type { Locator, Page } from "@playwright/test"
 
-import { openBrowserVault, seedBrowserVault, sidebar } from "./browser-vault.ts"
+import {
+  openBrowserVault,
+  openKept,
+  seedBrowserVault,
+  sidebar,
+} from "./browser-vault.ts"
 import { expect, test } from "./fixtures.ts"
-import { boxOf, dropLabel, holdTab } from "./tab-drag.ts"
+import { boxOf, dropLabel, holdTab, splitWithTab } from "./tab-drag.ts"
 
 // The first compile loads the engine's WASM and fonts in a worker.
 test.setTimeout(120_000)
@@ -21,10 +26,10 @@ function tab(page: Page, number: number, name: string): Locator {
 
 /** Opens the note `name` from the vault's file tree. */
 async function openNote(page: Page, name: string): Promise<void> {
-  await sidebar(page).getByRole("button", { name, exact: true }).click()
+  await openKept(page, name)
 }
 
-test("two notes open as tabs in one panel, and a split panel opens its own note", async ({
+test("two notes open as tabs in one panel, and a split panel opens its own notes", async ({
   page,
 }) => {
   await page.goto("/")
@@ -32,6 +37,7 @@ test("two notes open as tabs in one panel, and a split panel opens its own note"
     "Alpha.typ": "= Alpha\n",
     "Beta.typ": "= Beta\n",
     "Gamma.typ": "= Gamma\n",
+    "Delta.typ": "= Delta\n",
   })
   await openBrowserVault(page)
 
@@ -46,25 +52,15 @@ test("two notes open as tabs in one panel, and a split panel opens its own note"
   await openNote(page, "Beta")
   await expect(tab(page, 1, "Beta")).toHaveAttribute("aria-selected", "true")
 
-  // A split adds an empty panel, focused for new notes; an empty panel shows
-  // its shortcuts instead of a note.
-  await page.getByRole("button", { name: "Split panel" }).click()
-  await expect(panel(page, 2).getByText("No note is open.")).toBeVisible()
-  await expect(
-    panel(page, 2).getByRole("button", { name: "New note" }),
-  ).toBeVisible()
-  await expect(
-    panel(page, 2).getByRole("button", { name: "Switch vault" }),
-  ).toBeVisible()
-  await expect(
-    panel(page, 2).getByRole("button", { name: "Quick open" }),
-  ).toBeVisible()
-  await expect(tab(page, 1, "Alpha")).toBeVisible()
-  await expect(tab(page, 1, "Beta")).toBeVisible()
+  // Dragging a tab to the panel's side makes a panel of it.
+  await openNote(page, "Gamma")
+  await splitWithTab(page, "Gamma")
+  await expect(panel(page, 1).getByRole("tab")).toHaveText(["Alpha", "Beta"])
+  await expect(tab(page, 2, "Gamma")).toHaveAttribute("aria-selected", "true")
 
   // A note opened now lands in the split panel, as its own tab.
-  await openNote(page, "Gamma")
-  await expect(tab(page, 2, "Gamma")).toHaveAttribute("aria-selected", "true")
+  await openNote(page, "Delta")
+  await expect(panel(page, 2).getByRole("tab")).toHaveText(["Gamma", "Delta"])
 })
 
 test("closing tabs removes the panel they emptied; the last panel shows shortcuts", async ({
@@ -80,8 +76,8 @@ test("closing tabs removes the panel they emptied; the last panel shows shortcut
 
   await openNote(page, "Alpha")
   await openNote(page, "Beta")
-  await page.getByRole("button", { name: "Split panel" }).click()
   await openNote(page, "Gamma")
+  await splitWithTab(page, "Gamma")
   await expect(tab(page, 2, "Gamma")).toHaveAttribute("aria-selected", "true")
 
   // Closing the split panel's only tab removes the panel; focus stays where
@@ -97,6 +93,9 @@ test("closing tabs removes the panel they emptied; the last panel shows shortcut
   await page.getByRole("button", { name: "Close Alpha" }).click()
   await expect(page.getByRole("region", { name: /^Panel / })).toHaveCount(1)
   await expect(panel(page, 1).getByText("No note is open.")).toBeVisible()
+  for (const name of ["New note", "Switch vault", "Quick open"]) {
+    await expect(panel(page, 1).getByRole("button", { name })).toBeVisible()
+  }
 })
 
 test("a tab dragged onto another panel's strip moves there, emptying its panel", async ({
@@ -112,8 +111,8 @@ test("a tab dragged onto another panel's strip moves there, emptying its panel",
 
   // Alpha opens alone in the first panel; the split panel holds Gamma and Beta.
   await openNote(page, "Alpha")
-  await page.getByRole("button", { name: "Split panel" }).click()
   await openNote(page, "Gamma")
+  await splitWithTab(page, "Gamma")
   await openNote(page, "Beta")
   await expect(panel(page, 2).getByRole("tab")).toHaveText(["Gamma", "Beta"])
 
@@ -152,8 +151,8 @@ test("dropping a tab on a panel's side makes a fresh panel beside it", async ({
   // The first panel holds Alpha and Beta; the split panel holds Gamma.
   await openNote(page, "Alpha")
   await openNote(page, "Beta")
-  await page.getByRole("button", { name: "Split panel" }).click()
   await openNote(page, "Gamma")
+  await splitWithTab(page, "Gamma")
 
   // Dropping on the split panel's right side makes a third panel with Beta.
   const target = await boxOf(panel(page, 2))

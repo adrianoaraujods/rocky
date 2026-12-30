@@ -78,10 +78,13 @@ export function TabError({
 export function TabNotice({
   children,
   onRetry,
+  retry = "Try again",
   onDiscard,
 }: {
   children: ReactNode
   onRetry?: () => void
+  /** What `onRetry` does. */
+  retry?: string
   onDiscard?: () => void
 }) {
   return (
@@ -91,7 +94,7 @@ export function TabNotice({
       </p>
       {onRetry && (
         <Button type="button" variant="outline" size="xs" onClick={onRetry}>
-          Try again
+          {retry}
         </Button>
       )}
       {onDiscard && (
@@ -110,16 +113,38 @@ export function TabNotice({
 export function SaveFailure({
   save,
   onRetry,
+  retry,
   onDiscard,
 }: {
   save: SaveState
   onRetry: () => void
+  retry?: string
   onDiscard: () => void
 }) {
   if (save.status !== "failed") return null
   return (
-    <TabNotice onRetry={onRetry} onDiscard={onDiscard}>
+    <TabNotice onRetry={onRetry} retry={retry} onDiscard={onDiscard}>
       {describeSave(save)}. Your edits are still in this tab.
+    </TabNotice>
+  )
+}
+
+/**
+ * Why an edit in the properties panel is not in the note. It keeps its tab too,
+ * until it is made again or discarded.
+ */
+export function RefusedProperties({
+  reason,
+  onDiscard,
+}: {
+  reason: string | undefined
+  onDiscard: () => void
+}) {
+  if (reason === undefined) return null
+  return (
+    <TabNotice onDiscard={onDiscard}>
+      An edit to the properties could not be saved: {reason}. Try it again
+      below, or discard it.
     </TabNotice>
   )
 }

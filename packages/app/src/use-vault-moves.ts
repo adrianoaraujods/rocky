@@ -21,7 +21,7 @@ import {
 } from "./layout.ts"
 import { vaultPaths } from "./layout-persist.ts"
 import type { missedChanges } from "./missed-changes.ts"
-import { mapRenamedPath } from "./paths.ts"
+import { isSpreadsheetPath, mapRenamedPath } from "./paths.ts"
 import type { KeptTab } from "./tab-problems.ts"
 import { messageOf } from "./tab-state.tsx"
 import type { ChangeOf } from "./text-merge.ts"
@@ -118,8 +118,16 @@ export function useVaultMoves({
     movingRef.current = move
     // What shows the files looks at them again once the tabs have followed.
     writes.hold()
-    const { editors, frames } = affectedBy(path)
-    const tabs = [...editors, ...frames.map(([, frame]) => frame)]
+    const { editors, frames, linked } = affectedBy(path)
+    const pages = [...frames, ...linked].map(([, frame]) => frame)
+    const tabs = [...editors, ...pages]
+    // A page cannot merge a new link into what is drawn or typed meanwhile, nor
+    // can a spreadsheet that moves, whose links are relative. When all is read
+    // again no link changes, and one goes on.
+    const moved = frames.filter(([, frame]) => isSpreadsheetPath(frame.path()))
+    const blocked =
+      path === "" ? [] : [...linked, ...moved].map(([, frame]) => frame)
+    for (const page of blocked) page.block(true)
     try {
       await Promise.all(tabs.map((tab) => tab.hold()))
       return await run()
@@ -128,6 +136,7 @@ export function useVaultMoves({
         await followMove(move, tabs)
       } finally {
         for (const tab of tabs) tab.release()
+        for (const page of blocked) page.block(false)
         movingRef.current = undefined
         writes.release()
         finish?.()
@@ -164,7 +173,8 @@ export function useVaultMoves({
     const texts = new Map<string, string>()
     await Promise.all(
       [...rewritten.keys()]
-        .filter((path) => shown.has(path))
+        // A workbook is no text, and only a page shows it.
+        .filter((path) => shown.has(path) && !/\.xlsx$/i.test(path))
         .map(async (path) => {
           try {
             texts.set(
@@ -191,6 +201,15 @@ export function useVaultMoves({
     moveOpenings(openings.current, now, texts)
     // What opens a tab anew reads its file: the edits go there before that.
     for (const tab of held) tab.release()
+    // A page cannot take a link in place: it is opened anew with it.
+    const reopened = [...tabs].map(async (tab) => {
+      if (!("readAgain" in tab) || !rewritten.has(tab.path())) return
+      try {
+        await tab.readAgain()
+      } catch (cause) {
+        setNotice(`${tab.path()} could not be read again: ${String(cause)}`)
+      }
+    })
     // At once: nothing may be typed or closed between the old tabs and the new.
     flushSync(() => {
       for (const { from, to } of renames) followRename(from, to)
@@ -210,7 +229,9 @@ export function useVaultMoves({
             : { type: "noteRewritten", path, text, of: changeOf(path) },
         )
     })
-    if (rewritten.size > 0) setContentRevision((revision) => revision + 1)
+    if (rewritten.size > 0 || renames.length > 0)
+      setContentRevision((revision) => revision + 1)
+    await Promise.all(reopened)
   }
 
   /**
@@ -222,7 +243,7 @@ export function useVaultMoves({
   async function readAgain(): Promise<Set<string>> {
     let unread = new Set<string>()
     if (!client) return unread
-    const visited = trail.notes.map(({ path }) => path)
+    const visited = trail.paths
     const gone = new Set<string>()
     const others = new Set<string>()
     const pages = [...openFrames.current.values()]

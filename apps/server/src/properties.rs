@@ -3,7 +3,7 @@
 //! `writeProperties` in `@rocky/client`. Mirrors the Tauri shell's
 //! `properties.rs` and `rocky-wasm`, so every transport answers alike.
 
-use rocky_core::{HeaderFormat, NoteHeader, Properties, Value};
+use rocky_core::{DocumentType, HeaderFormat, NoteHeader, Properties, Value};
 use serde::{Deserialize, Serialize};
 
 /// `Property` in `@rocky/client`.
@@ -36,9 +36,9 @@ pub struct NoteProperties {
     error: Option<ErrorAt>,
 }
 
-/// The properties in a note's `text`.
-pub fn read(text: &str, markdown: bool) -> NoteProperties {
-    let header = NoteHeader::parse_as(text, format(markdown));
+/// The properties in the `text` of a note of `document_type`.
+pub fn read(text: &str, document_type: &DocumentType) -> NoteProperties {
+    let header = NoteHeader::parse_as(text, HeaderFormat::of(document_type));
     let utf16 = |byte: usize| text[..byte].encode_utf16().count();
     NoteProperties {
         title: header.properties().title().map(str::to_owned),
@@ -64,16 +64,11 @@ pub fn read(text: &str, markdown: bool) -> NoteProperties {
 
 /// `text` with its properties replaced by `properties` (see
 /// `rocky_core::Properties::write_to`).
-pub fn write(text: &str, properties: Vec<Entry>, markdown: bool) -> rocky_core::Result<String> {
+pub fn write(
+    text: &str,
+    properties: Vec<Entry>,
+    document_type: &DocumentType,
+) -> rocky_core::Result<String> {
     Properties::from_entries(properties.into_iter().map(|entry| (entry.key, entry.value)))
-        .write_as(text, format(markdown))
-}
-
-/// Where the note keeps its properties: Markdown frontmatter or a Typst header.
-fn format(markdown: bool) -> HeaderFormat {
-    if markdown {
-        HeaderFormat::Markdown
-    } else {
-        HeaderFormat::Typst
-    }
+        .write_as(text, HeaderFormat::of(document_type))
 }

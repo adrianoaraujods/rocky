@@ -1,5 +1,6 @@
 import {
   Excalidraw,
+  MainMenu,
   hashElementsVersion,
   serializeAsJSON,
 } from "@excalidraw/excalidraw"
@@ -15,8 +16,11 @@ import {
 } from "react"
 import { createRoot } from "react-dom/client"
 
-import { createSaver, linkIn, parseDrawing, type SceneData } from "./drawing.ts"
+import { createSaver, parseDrawing, type SceneData } from "./drawing.ts"
+import { serveLinks } from "./element-links.ts"
 import { servePictures } from "./export.ts"
+import { openFormula, serveFormulas } from "./formulas.ts"
+import { pickPicture, serveVaultPictures } from "./vault-pictures.ts"
 import {
   announceFlushable,
   handleFlushMessage,
@@ -59,6 +63,97 @@ function openLink(link: string, { nativeEvent }: LinkEvent["detail"]) {
       y: clientY,
     },
     "*",
+  )
+}
+
+// A middle click on the link that Excalidraw shows over an element is left to
+// the browser, which opens nothing from here: it asks for a new tab, as a click
+// with Ctrl does. On the canvas the middle button moves the view.
+document.addEventListener("auxclick", (event) => {
+  const link =
+    event.button === 1 &&
+    event.target instanceof Element &&
+    event.target.closest("a.excalidraw-hyperlinkContainer-link")
+  if (!link) return
+  event.preventDefault()
+  const { clientX, clientY } = event
+  link.dispatchEvent(
+    new MouseEvent("click", {
+      bubbles: true,
+      cancelable: true,
+      ctrlKey: true,
+      clientX,
+      clientY,
+    }),
+  )
+})
+
+/**
+ * Excalidraw's own menu, for what a drawing in Rocky has of it, with the
+ * drawing's properties, the box for a formula and the choice of an image, which
+ * the host shows. Images are only chosen where there is a vault.
+ */
+function DrawingMenu({ hasVault }: { hasVault: boolean }) {
+  return (
+    <MainMenu>
+      <MainMenu.Item
+        icon={<PropertiesIcon />}
+        onSelect={() =>
+          window.parent.postMessage({ rocky: 1, event: "properties.open" }, "*")
+        }
+      >
+        Properties
+      </MainMenu.Item>
+      <MainMenu.Item icon={<FormulaIcon />} onSelect={() => openFormula()}>
+        Insert formula
+      </MainMenu.Item>
+      {hasVault && (
+        <MainMenu.Item icon={<PictureIcon />} onSelect={pickPicture}>
+          Insert image from vault
+        </MainMenu.Item>
+      )}
+      <MainMenu.DefaultItems.SearchMenu />
+      <MainMenu.DefaultItems.Help />
+      <MainMenu.DefaultItems.ClearCanvas />
+      <MainMenu.Separator />
+      <MainMenu.Group title="Excalidraw links">
+        <MainMenu.DefaultItems.Socials />
+      </MainMenu.Group>
+      <MainMenu.Separator />
+      <MainMenu.DefaultItems.ChangeCanvasBackground />
+    </MainMenu>
+  )
+}
+
+/** A list. */
+const PropertiesIcon = () => (
+  <MenuIcon d="M4 6h3M4 12h3M4 18h3M11 6h9M11 12h9M11 18h9" />
+)
+
+/** A square root. */
+const FormulaIcon = () => (
+  <MenuIcon d="M3 13h2.5l3 6L12 5h9M13.5 11l5 7M18.5 11l-5 7" />
+)
+
+/** Hills under a sun, in a frame. */
+const PictureIcon = () => (
+  <MenuIcon d="M4 5h16v14H4zM4 16l4.5-5 4 4.5 2.5-2.5 5 5M15.5 9h.01" />
+)
+
+/** A path in the strokes of Excalidraw's icons. */
+function MenuIcon({ d }: { d: string }) {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d={d} />
+    </svg>
   )
 }
 
@@ -134,6 +229,34 @@ function Drawing({
       flush()
     }
   }, [saver])
+  const [api, setApi] = useState<ExcalidrawImperativeAPI>()
+  const [hasVault, setHasVault] = useState(false)
+  useEffect(
+    () => (api && !readOnly ? serveFormulas(api) : undefined),
+    [api, readOnly],
+  )
+  useEffect(
+    () => (api && !readOnly ? serveLinks(api) : undefined),
+    [api, readOnly],
+  )
+  useEffect(() => {
+    if (!api || readOnly) return undefined
+    const version = () =>
+      versionOf(
+        api.getSceneElementsIncludingDeleted(),
+        api.getAppState(),
+        api.getFiles(),
+      )
+    return serveVaultPictures(
+      api,
+      (change) => {
+        const before = version()
+        change()
+        saver.adopt(before, version())
+      },
+      () => setHasVault(true),
+    )
+  }, [api, readOnly, saver])
   const initialData = useMemo(
     () => (scene ? { ...scene, scrollToContent: true } : undefined),
     [scene],
@@ -147,12 +270,9 @@ function Drawing({
         viewModeEnabled={readOnly || undefined}
         onLinkOpen={(element, event) => {
           event.preventDefault()
-          // Excalidraw rewrites the links it loads; the file has them whole.
-          const written = readOnly && linkIn(scene, element.id)
-          const loaded = element.link?.replaceAll("&quot;", '"') ?? ""
-          openLink(written || loaded, event.detail)
+          openLink(element.link ?? "", event.detail)
         }}
-        excalidrawAPI={readOnly ? showAll : undefined}
+        excalidrawAPI={readOnly ? showAll : setApi}
         onChange={
           readOnly
             ? undefined
@@ -171,7 +291,9 @@ function Drawing({
             toggleTheme: false,
           },
         }}
-      />
+      >
+        {!readOnly && <DrawingMenu hasVault={hasVault} />}
+      </Excalidraw>
     </div>
   )
 }

@@ -18,6 +18,7 @@ import { afterEach, beforeAll, describe, expect, it } from "vitest"
 
 import { App } from "./index.ts"
 import { dragTab, layOutWindow } from "./test-drag.ts"
+import { openInNewTab, splitPanel } from "./test-tools.ts"
 
 beforeAll(() => layOutWindow())
 
@@ -115,6 +116,7 @@ function fakeClient(): Client {
     trash: unused,
     removeClone: unused,
     resolveLink: unused,
+    resolveParent: unused,
     linkTarget: unused,
     noteHeadings: unused,
     search: unused,
@@ -123,6 +125,9 @@ function fakeClient(): Client {
     setText: async () => undefined,
     clearText: async () => undefined,
     backlinks: unused,
+    sheetBacklinks: async () => [],
+    unreadLinks: async () => [],
+    unreadable: async () => [],
     usedBy: unused,
     dependents: unused,
     readFile: unused,
@@ -132,6 +137,8 @@ function fakeClient(): Client {
     renameRewrites: unused,
     moveRewrites: unused,
     applyLinkRewrites: unused,
+    drawingConversion: unused,
+    convertDrawing: unused,
     dispose() {},
   }
 }
@@ -266,7 +273,20 @@ describe("the sidebar's tools", () => {
       "Trash",
       "Switch to dark theme",
       "Workspace settings",
+      "Switch vault",
     ])
+    const tree = within(screen.getByRole("navigation", { name: "Vault" }))
+    expect(tree.queryByRole("button", { name: "Switch vault" })).toBeNull()
+
+    await user.hover(ribbon.getByRole("button", { name: "Switch vault" }))
+    expect((await screen.findByRole("tooltip")).textContent).toBe(
+      "Switch vault",
+    )
+    await user.click(ribbon.getByRole("button", { name: "Switch vault" }))
+    expect(
+      await screen.findByRole("button", { name: "Open folder…" }),
+    ).toBeTruthy()
+    expect(names()).toEqual(["Collapse sidebar", "Switch to dark theme"])
   })
 
   it("collapses and expands with Ctrl+B and Cmd+B", () => {
@@ -292,7 +312,7 @@ describe("the sidebar on a narrow screen", () => {
       const user = userEvent.setup()
       render(<App client={fakeClient()} pickVault={picks()} />)
       await openVaultFromDrawer(user)
-      await user.click(screen.getByRole("button", { name: "Ideas" }))
+      await openInNewTab(user, screen.getByRole("button", { name: "Ideas" }))
       dragTab(screen.getByRole("tab", { name: "Ideas" }), { edge })
       const edgeName = `${edge[0].toUpperCase()}${edge.slice(1)}`
       const openLabel =
@@ -330,7 +350,7 @@ describe("the sidebar on a narrow screen", () => {
     await user.click(screen.getByRole("button", { name: "Open folder…" }))
     expect(await screen.findByRole("heading", { name: "Notes" })).toBeTruthy()
 
-    await user.click(screen.getByRole("button", { name: "Ideas" }))
+    await openInNewTab(user, screen.getByRole("button", { name: "Ideas" }))
 
     expect(screen.queryByRole("heading", { name: "Notes" })).toBeNull()
     expect(screen.getByRole("tab", { name: "Ideas" })).toBeTruthy()
@@ -359,6 +379,33 @@ describe("the sidebar on a narrow screen", () => {
     expect(
       await screen.findByRole("dialog", { name: "Workspace settings" }),
     ).toBeTruthy()
+    await user.keyboard("{Escape}")
+
+    await user.click(
+      await screen.findByRole("button", { name: "Command palette" }),
+    )
+    await user.click(screen.getByRole("button", { name: /^Switch vault/ }))
+    await waitFor(() =>
+      expect(screen.queryByRole("tab", { name: "Files" })).toBeNull(),
+    )
+    await user.click(screen.getByRole("button", { name: /^Open.*sidebar$/ }))
+    expect(
+      await screen.findByRole("button", { name: "Open folder…" }),
+    ).toBeTruthy()
+  })
+
+  it("has Switch vault in the ribbon inside the left drawer", async () => {
+    mockNarrowViewport()
+    const user = userEvent.setup()
+    render(<App client={fakeClient()} pickVault={picks()} />)
+    await openVaultFromDrawer(user)
+    const drawer = within(screen.getByRole("dialog", { name: "Left sidebar" }))
+    const ribbon = within(drawer.getByRole("region", { name: "Ribbon" }))
+
+    await user.click(ribbon.getByRole("button", { name: "Switch vault" }))
+    expect(
+      await screen.findByRole("button", { name: "Open folder…" }),
+    ).toBeTruthy()
   })
 
   it("toggles its drawer with the keybind", () => {
@@ -378,13 +425,13 @@ describe("the sidebar on a narrow screen", () => {
     render(<App client={fakeClient()} pickVault={picks()} />)
     await openVaultFromDrawer(user)
 
-    await user.click(screen.getByRole("button", { name: "Ideas" }))
+    await openInNewTab(user, screen.getByRole("button", { name: "Ideas" }))
     expect(panels()).toHaveLength(1)
     expect(tabNames(panels()[0])).toEqual(["Ideas"])
 
-    await user.click(screen.getByRole("button", { name: "Split panel" }))
+    await splitPanel(user)
     await user.click(screen.getByRole("button", { name: "Open sidebar" }))
-    await user.click(screen.getByRole("button", { name: "Plan" }))
+    await openInNewTab(user, screen.getByRole("button", { name: "Plan" }))
 
     expect(panels()).toHaveLength(1)
     expect(tabNames(panels()[0])).toEqual(["Plan"])
@@ -396,10 +443,10 @@ describe("the sidebar on a narrow screen", () => {
     render(<App client={fakeClient()} pickVault={picks()} />)
     await openVaultFromDrawer(user)
 
-    await user.click(screen.getByRole("button", { name: "Ideas" }))
-    await user.click(screen.getByRole("button", { name: "Split panel" }))
+    await openInNewTab(user, screen.getByRole("button", { name: "Ideas" }))
+    await splitPanel(user)
     await user.click(screen.getByRole("button", { name: "Open sidebar" }))
-    await user.click(screen.getByRole("button", { name: "Plan" }))
+    await openInNewTab(user, screen.getByRole("button", { name: "Plan" }))
     expect(tabNames(panels()[0])).toEqual(["Plan"])
 
     // Two taps: the switcher, then the tab. Plan's panel is the one shown.
@@ -437,9 +484,9 @@ describe("the sidebar on a narrow screen", () => {
     const user = userEvent.setup()
     render(<App client={fakeClient()} pickVault={picks()} />)
     await openVaultFromDrawer(user)
-    await user.click(screen.getByRole("button", { name: "Ideas" }))
+    await openInNewTab(user, screen.getByRole("button", { name: "Ideas" }))
     await user.click(screen.getByRole("button", { name: "Open sidebar" }))
-    await user.click(screen.getByRole("button", { name: "Plan" }))
+    await openInNewTab(user, screen.getByRole("button", { name: "Plan" }))
 
     await user.click(
       screen.getByRole("button", { name: "Switch tab: Plan, 2 open" }),
@@ -457,11 +504,11 @@ describe("the sidebar on a narrow screen", () => {
     const user = userEvent.setup()
     render(<App client={fakeClient()} pickVault={picks()} />)
     await openVaultFromDrawer(user)
-    await user.click(screen.getByRole("button", { name: "Ideas" }))
-    await user.click(screen.getByRole("button", { name: "Split panel" }))
+    await openInNewTab(user, screen.getByRole("button", { name: "Ideas" }))
+    await splitPanel(user)
     for (const name of ["Work", "Plan"]) {
       await user.click(screen.getByRole("button", { name: "Open sidebar" }))
-      await user.click(screen.getByRole("button", { name }))
+      await openInNewTab(user, screen.getByRole("button", { name }))
     }
     // Work goes to a drawer and takes the focus with it.
     dragTab(screen.getByRole("tab", { name: "Work" }), { edge: "right" })

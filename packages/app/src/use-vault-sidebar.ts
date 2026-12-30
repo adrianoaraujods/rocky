@@ -2,11 +2,20 @@ import {
   ClientError,
   type LinkRewrite,
   type TreeNode,
+  type Unreadable,
+  type UnreadLinks,
   type VaultRef,
   type WorkspaceSettings,
   vaultName,
 } from "@rocky/client"
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useMemo,
+  useRef,
+  useState,
+} from "react"
 
 import { isInternetShortcut } from "./internet-shortcut.ts"
 import { BUILT_IN_PLUGINS, documentTypeAt, pluginEnabled } from "./plugins.ts"
@@ -17,10 +26,12 @@ import {
   isBlank,
   type NewFileType,
   newFileTypes,
+  newNoteName,
   nextFreeName,
   textOf,
 } from "./new-files.ts"
 import { movedIds, parentFolder } from "./tree-rows.ts"
+import { noteName } from "./paths.ts"
 import { applyProfile, type Profile } from "./profiles.ts"
 import sampleNote from "./sample-note.typ?raw"
 import type { VaultSidebarProps } from "./vault-sidebar.tsx"
@@ -83,6 +94,27 @@ function suggestedName(tree: TreeNode, draft: Draft): string | undefined {
 const linksNotUpdated = (path: string, cause: unknown) =>
   `Links to ${displayNameOf(path)} could not all be updated: ${String(cause)}`
 
+/** How many a message about what could not be read names. */
+const UNREAD_NAMED = 3
+
+const keyOf = (one: UnreadLinks) => `${one.path}\n${one.reason}`
+
+/** The first of `all`, each as `say` says it, and how many more there are. */
+function firstOf<T>(all: readonly T[], say: (one: T) => string): string {
+  const named = all.slice(0, UNREAD_NAMED).map(say)
+  const more = all.length - named.length
+  if (more > 0) named.push(`and ${more} more`)
+  return named.join("; ")
+}
+
+/** What a rename could not look into, for the user to look after. */
+const unreadLinks = (unread: readonly UnreadLinks[]) =>
+  `Links in these files are not updated, as they could not be read: ${firstOf(unread, ({ path, reason }) => `${path} ${reason}`)}`
+
+/** What an opened vault is shown without. */
+const notRead = (unreadable: readonly Unreadable[]) =>
+  `These could not be read, so what is in them is missing: ${firstOf(unreadable, ({ path, reason }) => `${path} (${reason})`)}`
+
 /** A rename or move whose links would break (issue #67): the rewrites were
  * fetched before the operation and are previewed in a dialog, which waits
  * for the user's choice before the operation runs. */
@@ -103,6 +135,11 @@ export function useVaultSidebar({
   initialVault,
   onVaultOpen,
   onVaultOpening,
+  onVaultFailed,
+  onVaultRemembered,
+  starting = false,
+  startLeft,
+  onStarted,
   offerProfile: offered,
   onOfferProfile,
   onOpenNote,
@@ -111,6 +148,7 @@ export function useVaultSidebar({
   onOpenPluginFile,
   onBeforeRename,
   onBeforeMove,
+  onBeforeRewrite,
   whileMoving = (_, run) => run(),
   onMoved,
   onRewritten,
@@ -142,6 +180,10 @@ export function useVaultSidebar({
   const [error, setError] = useState<string>()
   const [draft, setOpenDraft] = useState<Draft>()
   const openings = useRef(0)
+  /** Counts the vaults opened and closed. */
+  const vaults = useRef(0)
+  /** The spreadsheets that `tellUnread` told of. */
+  const toldUnread = useRef(new Set<string>())
   // The open rows; the rest of the tree is closed, as all of it starts.
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set())
   // The entry the tree goes to after it was made, renamed or moved.
@@ -168,16 +210,22 @@ export function useVaultSidebar({
   // A rename or move waiting on the link-rewrite preview dialog (issue #67).
   const [pending, setPending] = useState<PendingRewrite>()
 
-  /** Opens or closes a row of the tree. */
-  const toggleRow = useCallback((id: string, open: boolean) => {
+  /** Opens or closes rows of the tree. */
+  const toggleRows = useCallback((ids: readonly string[], open: boolean) => {
     setOpened((current) => {
-      if (current.has(id) === open) return current
+      if (ids.every((id) => current.has(id) === open)) return current
       const next = new Set(current)
-      if (open) next.add(id)
-      else next.delete(id)
+      for (const id of ids) {
+        if (open) next.add(id)
+        else next.delete(id)
+      }
       return next
     })
   }, [])
+  const toggleRow = useCallback(
+    (id: string, open: boolean) => toggleRows([id], open),
+    [toggleRows],
+  )
 
   const shownTree = vault?.tree
   /** Opens a name field, and the rows it is in; undefined closes it. */
@@ -264,6 +312,7 @@ export function useVaultSidebar({
     try {
       // One that cannot be saved keeps the whole vault open.
       if ((await onOpenNote(undefined)) === false) return
+      vaults.current++
       setVault(undefined)
       setVaultSettings(undefined)
       setDraft(undefined)
@@ -306,7 +355,8 @@ export function useVaultSidebar({
 
   const refreshTree = useCallback(async () => {
     const tree = await client.tree()
-    setVault((open) => open && { ...open, tree })
+    // What other programs change is mostly what files hold, and not the tree.
+    setVault((open) => (!open || open.tree === tree ? open : { ...open, tree }))
     setTreeState("ready")
   }, [client])
 
@@ -315,6 +365,24 @@ export function useVaultSidebar({
     setTreeState("loading")
     refreshTree().catch(() => setTreeState("failed"))
   }, [refreshTree])
+
+  /**
+   * Tells of the files that a rename or move left as they are, because
+   * their links cannot be read: once of each, as it is so for all to come.
+   */
+  const tellUnread = useCallback(async () => {
+    try {
+      const said = toldUnread.current
+      const unread = (await client.unreadLinks()).filter(
+        (one) => !said.has(keyOf(one)),
+      )
+      if (unread.length === 0) return
+      for (const one of unread.slice(0, UNREAD_NAMED)) said.add(keyOf(one))
+      setError(unreadLinks(unread))
+    } catch (cause) {
+      setError(`What links could not be updated is not known: ${String(cause)}`)
+    }
+  }, [client])
 
   // Hands the actions to whoever asked for them while a vault is open.
   useEffect(() => {
@@ -331,6 +399,10 @@ export function useVaultSidebar({
           },
           newFolder: () => setDraft(newDraft("folder", newIn)),
           refreshTree,
+          showMoved: async () => {
+            await refreshTree().catch(() => {})
+            await tellUnread()
+          },
           showSettings: () => {
             dialogOpener.current = document.activeElement
             setShowSettings(true)
@@ -355,6 +427,7 @@ export function useVaultSidebar({
     client,
     exportVault,
     refreshTree,
+    tellUnread,
     newIn,
     plugins,
     setDraft,
@@ -409,6 +482,8 @@ export function useVaultSidebar({
     if (!action) return
     const done: { landed?: string } = {}
     try {
+      if (updateLinks)
+        await onBeforeRewrite?.(action.rewrites.map(({ note }) => note))
       await whileMoving(action.from, async () => {
         const rewrites = updateLinks ? await action.plan() : []
         done.landed = await action.run()
@@ -418,6 +493,7 @@ export function useVaultSidebar({
         await client.applyLinkRewrites(rewrites)
       })
       setError(undefined)
+      if (updateLinks) await tellUnread()
     } catch (cause) {
       const name = displayNameOf(action.from)
       setError(
@@ -486,6 +562,7 @@ export function useVaultSidebar({
         return to
       })
       setError(undefined)
+      if (landed !== path) await tellUnread()
     } catch (cause) {
       const name = path.slice(path.lastIndexOf("/") + 1)
       setError(`${name} could not be moved: ${String(cause)}`)
@@ -494,12 +571,24 @@ export function useVaultSidebar({
     if (landed !== undefined) entryMoved(path, landed)
   }
 
-  async function openVault(ref: VaultRef) {
-    onVaultOpening?.(true)
+  /**
+   * Opens the vault `ref`; false when it cannot be, which the user is told. Once
+   * `left` is true, what is still to come of it is dropped.
+   */
+  async function openVault(
+    ref: VaultRef,
+    {
+      atStart = false,
+      left = () => false,
+    }: { atStart?: boolean; left?: () => boolean } = {},
+  ): Promise<boolean> {
+    onVaultOpening?.(true, ref)
     try {
-      await client.openVault(ref)
+      const unsaved = await client.openVault(ref)
+      if (left()) return false
+      onVaultRemembered?.(ref, unsaved ?? undefined)
       let tree = await client.tree()
-      if (tree.children.length === 0 && ref.kind === "browser") {
+      if (!atStart && tree.children.length === 0 && ref.kind === "browser") {
         // A new browser vault starts with a note to try the editor on.
         // Folders on the device are left as they are.
         await client.writeNote("Welcome.typ", sampleNote)
@@ -511,23 +600,69 @@ export function useVaultSidebar({
       // failure stays non-fatal, as it was when this read happened in the
       // background.
       const settings = await client.readSettings().catch(() => undefined)
+      if (left()) return false
       if (settings) {
         setVaultSettings(settings)
         onSettingsChanged?.(settings)
       }
       // A vault without saved settings is being opened for the first time.
       const fresh = !(await client.hasSettings().catch(() => true))
+      if (left()) return false
       await onVaultOpen?.(ref, settings)
+      if (left()) return false
+      toldUnread.current.clear()
       setVault({ ref, tree })
       setTreeState("ready")
       setOfferProfile(fresh)
       setError(undefined)
+      // Not waited for: the notes of a large vault may still be being read.
+      const count = ++vaults.current
+      client.unreadable().then(
+        (unreadable) => {
+          if (vaults.current !== count || unreadable.length === 0) return
+          // What went wrong meanwhile matters more.
+          setError((shown) => shown ?? notRead(unreadable))
+        },
+        () => {
+          // The vault is open all the same.
+        },
+      )
+      return true
     } catch (cause) {
-      setError(`The vault could not be opened: ${String(cause)}`)
+      if (left()) return false
+      const message = `${vaultName(ref)} could not be opened: ${String(cause)}`
+      setError(onVaultFailed ? undefined : message)
+      onVaultFailed?.(message)
+      return false
     } finally {
-      onVaultOpening?.(false)
+      if (!left()) onVaultOpening?.(false)
     }
   }
+
+  /** Rocky starts on `last`, the vault opened last. */
+  const startOn = useEffectEvent(async (last: VaultRef | null) => {
+    const left = () => startLeft?.() ?? false
+    const failed =
+      last !== null && !(await openVault(last, { atStart: true, left }))
+    if (!left()) onStarted?.({ failed })
+  })
+  const startWithout = useEffectEvent((cause: unknown) => {
+    setError(`The vault opened last could not be found: ${String(cause)}`)
+    onStarted?.({ failed: true })
+  })
+  useEffect(() => {
+    // A restored layout mounts the tree anew, in the vault just opened.
+    if (!starting || initialVault) return
+    let current = true
+    const asked = client.lastVault?.() ?? Promise.resolve(null)
+    asked.then(
+      (last) => current && void startOn(last),
+      (cause: unknown) => current && startWithout(cause),
+    )
+    return () => {
+      current = false
+    }
+  }, [client, starting, initialVault])
 
   /** Applies saved settings to the editor and refreshes name warnings. */
   async function settingsSaved(settings: WorkspaceSettings) {
@@ -556,7 +691,7 @@ export function useVaultSidebar({
 
   /** Opens the note at `path` in its plugin's editor when it is not a Typst
    * note (a Markdown note, say); false when it is one. */
-  function openInPlugin(path: string): boolean {
+  function openInPlugin(path: string, keep: boolean): boolean {
     const documentType = documentTypeAt(BUILT_IN_PLUGINS, path)
     if (
       documentType?.note &&
@@ -567,6 +702,7 @@ export function useVaultSidebar({
         { path, name: path.slice(path.lastIndexOf("/") + 1) },
         documentType.pluginId,
         documentType.id,
+        keep,
       )
       return true
     }
@@ -574,22 +710,22 @@ export function useVaultSidebar({
   }
 
   /** Opens a note, or a folder's folder note (ADR-0022). */
-  async function openNote(node: TreeNode) {
+  async function openNote(node: TreeNode, newTab: boolean) {
     const path = node.folderNote ?? node.path
-    if (openInPlugin(path)) {
+    if (openInPlugin(path, newTab)) {
       setError(undefined)
       return
     }
     try {
       // Read by what opens it: only that knows of edits still to be saved.
-      await onOpenNote({ path, name: noteName(node.name) })
+      await onOpenNote({ path, name: noteName(node.name) }, newTab)
     } catch (cause) {
       setError(`The note could not be opened: ${String(cause)}`)
     }
   }
 
   /** Opens a non-note file in its enabled plugin view or system application. */
-  async function openFile(node: TreeNode) {
+  async function openFile(node: TreeNode, newTab: boolean) {
     if (onOpenInternetShortcut && isInternetShortcut(node.path)) {
       setError(undefined)
       await onOpenInternetShortcut(node.path)
@@ -603,6 +739,7 @@ export function useVaultSidebar({
         { path: node.path, name: node.name },
         documentType.pluginId,
         documentType.id,
+        newTab,
       )
       setError(undefined)
       return
@@ -640,9 +777,11 @@ export function useVaultSidebar({
     let made: { from?: string; to: string } | undefined
     switch (asked.action) {
       case "note": {
-        const path = await client.createNote(asked.folder, name, asked.type?.id)
+        const note = newNoteName(asked.type, name)
+        const path = await client.createNote(asked.folder, note, asked.type?.id)
         onNoteCreated?.(path)
-        if (!openInPlugin(path)) onOpenNote({ path, name, text: "" })
+        if (!openInPlugin(path, true))
+          onOpenNote({ path, name: note, text: "" }, true)
         made = { to: path }
         break
       }
@@ -654,7 +793,7 @@ export function useVaultSidebar({
           file,
           textOf(asked.type, file),
         )
-        onOpenPluginFile?.({ path, name: file }, pluginId, id)
+        onOpenPluginFile?.({ path, name: file }, pluginId, id, true)
         made = { to: path }
         break
       }
@@ -664,11 +803,16 @@ export function useVaultSidebar({
         break
       case "child": {
         // The parent may move (`X.typ` to `X/X.typ`): save its edits first.
+        // The links to it follow, in notes only known once it has moved.
         await onBeforeRename?.(asked.parent)
+        await onBeforeRewrite?.()
+        let failure: string | undefined
+        let parentMoved = false
         const path = await whileMoving(asked.parent, async () => {
           const child = await client.createChildNote(asked.parent, name)
           const { parent, rewrites } = child
           if (parent === asked.parent) return child.path
+          parentMoved = true
           moved(asked.parent, parent)
           // Its own `parents` may be written anew for its new place.
           onRewritten?.([parent, ...rewrites.map(({ note }) => note)])
@@ -676,14 +820,17 @@ export function useVaultSidebar({
             if (rewrites.length > 0) await client.applyLinkRewrites(rewrites)
           } catch (cause) {
             // The child is made all the same.
-            setError(linksNotUpdated(asked.parent, cause))
+            failure = linksNotUpdated(asked.parent, cause)
           }
           return child.path
         })
+        if (failure !== undefined) setError(failure)
+        else if (parentMoved) await tellUnread()
         // The parent's row may now be its folder's, which starts closed.
         toggleRow(parentFolder(path), true)
         onNoteCreated?.(path)
-        if (!openInPlugin(path)) onOpenNote({ path, name, text: "" })
+        if (!openInPlugin(path, true))
+          onOpenNote({ path, name, text: "" }, true)
         made = { to: path }
         break
       }
@@ -697,13 +844,14 @@ export function useVaultSidebar({
           const to = await client.rename(from, name)
           if (to === from) return to
           moved(from, to)
-          // The tabs know that a Typst folder note takes its folder's name; a
-          // Markdown one is that only when the folder has no other.
+          // The tabs know that a Typst folder note takes its folder's name;
+          // another is that only when the folder has no such note.
           const note = asked.node.folderNote
-          if (note?.endsWith(".md"))
+          const extension = note && /\.(md|excalidraw)$/.exec(note)?.[0]
+          if (extension)
             moved(
               `${to}/${note.slice(note.lastIndexOf("/") + 1)}`,
-              `${to}/${to.slice(to.lastIndexOf("/") + 1)}.md`,
+              `${to}/${to.slice(to.lastIndexOf("/") + 1)}${extension}`,
             )
           return to
         }
@@ -718,6 +866,8 @@ export function useVaultSidebar({
           break
         }
         const to = await whileMoving(from, run)
+        setError(undefined)
+        if (to !== from) await tellUnread()
         made = { from, to }
         break
       }
@@ -752,11 +902,11 @@ export function useVaultSidebar({
     opened,
     setOpened,
     toggleRow,
+    toggleRows,
     target,
     pending,
     setPending,
     dialogFocus,
-    closeVault,
     exportVault,
     refreshTree,
     finishPending,
@@ -768,10 +918,6 @@ export function useVaultSidebar({
     openFile,
     submit,
   }
-}
-
-export function noteName(fileName: string): string {
-  return fileName.replace(/\.(typ|md)$/, "")
 }
 
 /** An entry by its path: a note by its note name, anything else by its

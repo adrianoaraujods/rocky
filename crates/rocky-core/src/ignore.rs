@@ -52,26 +52,20 @@ impl IgnoreRules {
 
     /// Whether `path`, or a folder above it, is ignored.
     pub(crate) fn is_ignored(&self, path: &VaultPath) -> bool {
-        if path
-            .segments()
-            .any(|segment| ALWAYS_IGNORED.contains(&segment))
-        {
-            return true;
+        std::iter::successors(Some(path.clone()), VaultPath::parent)
+            .any(|path| self.ignores_entry(&path))
+    }
+
+    /// Whether `path` itself is ignored, where the folder it is in is not.
+    pub(crate) fn ignores_entry(&self, path: &VaultPath) -> bool {
+        let name = path.name();
+        if path.is_root() {
+            return false;
         }
-        let mut current = Some(path.clone());
-        while let Some(item) = current.filter(|item| !item.is_root()) {
-            if self.rules.iter().any(|rule| {
-                let subject = if rule.anchored {
-                    item.as_str()
-                } else {
-                    item.name()
-                };
+        ALWAYS_IGNORED.contains(&name)
+            || self.rules.iter().any(|rule| {
+                let subject = if rule.anchored { path.as_str() } else { name };
                 rule.pattern.matches_with(subject, OPTIONS)
-            }) {
-                return true;
-            }
-            current = item.parent();
-        }
-        false
+            })
     }
 }

@@ -170,6 +170,37 @@ async fn signing_in_with_the_password_opens_the_vault_for_the_session() {
     assert_eq!(note.json(), "= Ideas\n");
 }
 
+/// The answer may come after the one that signed the browser in: it must not
+/// take the new cookie away.
+#[tokio::test]
+async fn an_answer_to_an_unknown_session_leaves_the_cookie_alone() {
+    let cookie = Server::signed_in(&[]).await.cookie;
+    // Started again, a server does not know its sessions any more.
+    let mut server = Server::start(&[]).await;
+
+    for (method, uri) in [
+        ("POST", "/api/vault/tree"),
+        ("GET", "/api/vault/events"),
+        ("GET", "/api/session"),
+        ("GET", "/"),
+    ] {
+        server.cookie.clone_from(&cookie);
+        server.request(method, uri, Some(json!({}))).await;
+        assert_eq!(server.cookie, cookie, "{method} {uri}");
+    }
+
+    let wrong = server.sign_in("hunter2").await;
+    assert_eq!(wrong.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(server.cookie, cookie);
+
+    assert_eq!(
+        server.sign_in(PASSWORD).await.status,
+        StatusCode::NO_CONTENT
+    );
+    assert_ne!(server.cookie, cookie);
+    assert_eq!(server.call("tree", json!({})).await.status, StatusCode::OK);
+}
+
 #[tokio::test]
 async fn signing_out_ends_the_session() {
     let mut server = Server::signed_in(&[("Ideas.typ", "= Ideas\n")]).await;
@@ -180,6 +211,7 @@ async fn signing_out_ends_the_session() {
         .await;
 
     assert_eq!(out.status, StatusCode::NO_CONTENT);
+    assert_eq!(server.cookie.as_deref(), Some("rocky.sid="));
     assert_eq!(note.status, StatusCode::UNAUTHORIZED);
 }
 
@@ -212,7 +244,7 @@ async fn the_tree_shows_the_vault_folder() {
     ])
     .await;
 
-    let tree = server.call("tree", json!({})).await.json();
+    let tree = server.call("tree", json!({})).await.json()["whole"].take();
 
     let children = |node: &Value| -> Vec<String> {
         node["children"]
@@ -222,8 +254,8 @@ async fn the_tree_shows_the_vault_folder() {
             .map(|child| {
                 format!(
                     "{} {}",
-                    child["kind"].as_str().unwrap(),
-                    child["path"].as_str().unwrap()
+                    child["kind"].as_str().unwrap_or("file"),
+                    child["name"].as_str().unwrap()
                 )
             })
             .collect()
@@ -231,7 +263,7 @@ async fn the_tree_shows_the_vault_folder() {
     assert_eq!(children(&tree), ["folder Projects", "note Ideas.typ"]);
     assert_eq!(
         children(&tree["children"][0]),
-        ["file Projects/plan.pdf", "note Projects/Rocky.typ"]
+        ["file plan.pdf", "note Rocky.typ"]
     );
 }
 
@@ -246,12 +278,12 @@ async fn removing_a_clone_over_http_edits_parents_without_trashing_the_note() {
     ])
     .await;
 
-    let before = server.call("tree", json!({})).await.json();
+    let before = server.call("tree", json!({})).await.json()["whole"].take();
     let plain = before["children"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|node| node["path"] == "Plain.typ")
+        .find(|node| node["name"] == "Plain.typ")
         .unwrap();
     assert_eq!(plain["children"][0]["path"], "Shared.typ");
     assert_eq!(plain["children"][0]["clone"], true);
@@ -269,14 +301,14 @@ async fn removing_a_clone_over_http_edits_parents_without_trashing_the_note() {
     assert!(text.contains("title: Shared"));
     assert!(!text.contains("parents:"));
     assert!(text.ends_with("Body"));
-    let after = server.call("tree", json!({})).await.json();
+    let after = server.call("tree", json!({})).await.json()["whole"].take();
     let plain = after["children"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|node| node["path"] == "Plain.typ")
+        .find(|node| node["name"] == "Plain.typ")
         .unwrap();
-    assert_eq!(plain["children"], json!([]));
+    assert_eq!(plain["children"], Value::Null);
 }
 
 #[tokio::test]
@@ -702,9 +734,9 @@ async fn reopening_the_vault_picks_up_changes_made_on_disk() {
     let vault = json!({ "kind": "server", "name": server.vault_name() });
 
     server.call("openVault", json!({ "vault": vault })).await;
-    let tree = server.call("tree", json!({})).await.json();
+    let tree = server.call("tree", json!({})).await.json()["whole"].take();
 
-    assert_eq!(tree["children"][0]["path"], "Later.typ");
+    assert_eq!(tree["children"][0]["name"], "Later.typ");
 }
 
 #[tokio::test]
@@ -815,6 +847,53 @@ async fn move_plans_link_rewrites_and_applying_them_rewrites_the_links() {
     assert_eq!(moved.json(), "B/Note.typ");
     let read = server.call("readNote", json!({ "path": "Home.typ" })).await;
     assert_eq!(read.json(), "#link(\"/B/Note.typ\")[link]\n");
+}
+
+#[tokio::test]
+async fn a_vault_with_nothing_it_may_not_read_says_so() {
+    let mut server = Server::signed_in(&[("Ideas.typ", "")]).await;
+    let unreadable = server.call("unreadable", json!({})).await;
+    assert_eq!(unreadable.json(), json!([]));
+}
+
+#[tokio::test]
+async fn links_in_spreadsheets_are_listed_and_follow_a_rename() {
+    let mut server = Server::signed_in(&[
+        ("Ideas.typ", ""),
+        ("Costs.csv", "Tea;[[Ideas]]\r\n"),
+        ("Pay.xlsx", "not a workbook"),
+    ])
+    .await;
+
+    let cells = server
+        .call("sheetBacklinks", json!({ "path": "Ideas.typ" }))
+        .await;
+    assert_eq!(
+        cells.json(),
+        json!([{ "path": "Costs.csv", "sheet": null, "cell": "B1" }])
+    );
+    let unread = server.call("unreadLinks", json!({})).await;
+    assert_eq!(
+        unread.json(),
+        json!([{ "path": "Pay.xlsx", "reason": "is damaged, or is not a workbook" }])
+    );
+
+    let planned = server
+        .call(
+            "renameRewrites",
+            json!({ "path": "Ideas.typ", "name": "Plans" }),
+        )
+        .await;
+    server
+        .call("rename", json!({ "path": "Ideas.typ", "name": "Plans" }))
+        .await;
+    server
+        .call("applyLinkRewrites", json!({ "rewrites": planned.json() }))
+        .await;
+    let file = server
+        .call("readFile", json!({ "path": "Costs.csv" }))
+        .await;
+    assert_eq!(file.text(), "Tea;[[Plans]]\r\n");
 }
 
 #[tokio::test]
@@ -992,6 +1071,69 @@ async fn a_first_child_comes_with_the_rewrites_of_its_parents_links() {
     assert_eq!(applied.status, StatusCode::OK);
     let home = std::fs::read_to_string(server.vault.path().join("Home.typ")).unwrap();
     assert_eq!(home, "#link(\"Hub\")[link]\n");
+}
+
+#[tokio::test]
+async fn an_obsidian_drawing_is_converted() {
+    let original = "---\nexcalidraw-plugin: parsed\n---\n";
+    let mut server = Server::signed_in(&[
+        (
+            ".rocky/settings.json",
+            "{\"enabledPlugins\":[\"markdown\",\"excalidraw\"]}",
+        ),
+        ("Plan.md", original),
+        ("Uses.md", "[plan](Plan.md#roof)\n"),
+    ])
+    .await;
+    let drawing = "{\"type\":\"excalidraw\",\"elements\":[]}";
+    let planned = server
+        .call(
+            "drawingConversion",
+            json!({ "path": "Plan.md", "drawing": drawing }),
+        )
+        .await
+        .json();
+    assert_eq!(
+        planned,
+        json!({
+            "path": "Plan.excalidraw",
+            "rewrites": [{
+                "note": "Uses.md",
+                "from": 7,
+                "to": 19,
+                "oldTarget": "Plan.md#roof",
+                "newTarget": "Plan.excalidraw#roof"
+            }],
+            "parts": [{ "note": "Uses.md", "target": "Plan.md#roof" }]
+        })
+    );
+    let hash = server
+        .call("contentHash", json!({ "path": "Plan.md" }))
+        .await
+        .json();
+    let refused = server
+        .call(
+            "convertDrawing",
+            json!({ "path": "Plan.md", "hash": "0", "drawing": drawing }),
+        )
+        .await;
+    assert_ne!(refused.status, StatusCode::OK);
+    let made = server
+        .call(
+            "convertDrawing",
+            json!({ "path": "Plan.md", "hash": hash, "drawing": drawing }),
+        )
+        .await
+        .json();
+    assert_eq!(made, json!("Plan.excalidraw"));
+    let read = |at: &str| std::fs::read_to_string(server.vault.path().join(at)).ok();
+    assert_eq!(read("Plan.excalidraw").as_deref(), Some(drawing));
+    assert_eq!(
+        read("Uses.md").as_deref(),
+        Some("[plan](Plan.excalidraw#roof)\n")
+    );
+    assert_eq!(read("Plan.md"), None);
+    assert_eq!(read(".rocky/trash/Plan.md").as_deref(), Some(original));
 }
 
 /// Text of more than axum's own limit of 2 MB: a drawing with pictures, a

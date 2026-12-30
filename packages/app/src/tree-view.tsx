@@ -11,6 +11,8 @@ import { cn } from "@rocky/ui/lib/utils"
 import {
   BanIcon,
   ChevronRightIcon,
+  ChevronsDownUpIcon,
+  ChevronsUpDownIcon,
   EllipsisIcon,
   FileIcon,
   FileTextIcon,
@@ -19,6 +21,7 @@ import {
   FolderOpenIcon,
   FolderRootIcon,
   PencilIcon,
+  ShapesIcon,
   Trash2Icon,
   TriangleAlertIcon,
   UnlinkIcon,
@@ -41,6 +44,8 @@ import { flushSync } from "react-dom"
 import { isInternetShortcut } from "./internet-shortcut.ts"
 import { NewFileIcon, NewFileItems, placeOf } from "./new-file-menu.tsx"
 import type { NewFileType } from "./new-files.ts"
+import { imageMimeType } from "./image-tab.tsx"
+import { isDrawingPath, isSpreadsheetPath } from "./paths.ts"
 import {
   dropFolder,
   rowShowing,
@@ -48,6 +53,7 @@ import {
   type TreeRow,
   typeAhead,
 } from "./tree-rows.ts"
+import { asksNewTab, opensOnClick } from "./new-tab-click.ts"
 import { ROW_REM, useRowWindow } from "./use-row-window.ts"
 import { type TreeDrop, useTreeDrag } from "./use-tree-drag.ts"
 import {
@@ -66,6 +72,8 @@ export type TreeViewProps = {
   /** The folder the tree lists ("" is the vault root). */
   root: string
   onToggle: (id: string, open: boolean) => void
+  /** Closes an open row, or opens a closed one, with everything under it. */
+  onToggleAll: (row: TreeRow) => void
   /** The types of file a folder's menu can make. */
   fileTypes: readonly NewFileType[]
   /** The user went to a row in this folder, or to the space below the rows. */
@@ -80,10 +88,10 @@ export type TreeViewProps = {
   onDraft: (draft: Draft | undefined) => void
   /** Roots this file-tree instance at a folder. */
   onRootChange?: (root: string) => void
-  /** Opens a note, or a folder's folder note. */
-  onOpenNote: (node: TreeNode) => void
+  /** Opens a note, or a folder's folder note; `newTab` in a tab that stays. */
+  onOpenNote: (node: TreeNode, newTab: boolean) => void
   /** Opens a non-note file in its plugin view or system application. */
-  onOpenFile: (node: TreeNode) => void
+  onOpenFile: (node: TreeNode, newTab: boolean) => void
   onTrash: (node: TreeNode) => void
   /** Moves the entry at `path` into the folder `folder`. */
   onMove: (path: string, folder: string) => void
@@ -92,7 +100,12 @@ export type TreeViewProps = {
 }
 
 function canRename(node: TreeNode): boolean {
-  return node.kind !== "file" || isInternetShortcut(node.path)
+  return (
+    node.kind !== "file" ||
+    isInternetShortcut(node.path) ||
+    isSpreadsheetPath(node.path) ||
+    imageMimeType(node.path) !== undefined
+  )
 }
 
 /** The vault's files and folders as a WAI-ARIA tree. */
@@ -162,14 +175,19 @@ export function TreeView(props: TreeViewProps) {
     byId.get(id)?.focus()
   }
 
-  function activate(row: TreeRow) {
-    if (row.node.kind === "file") return props.onOpenFile(row.node)
+  /** What Enter does on a row, and a click on one that is not a folder. */
+  function activate(row: TreeRow, newTab: boolean) {
+    if (row.node.kind === "file") return props.onOpenFile(row.node, newTab)
     if (row.node.kind === "folder" && !row.node.folderNote)
       return props.onToggle(row.id, !row.expanded)
     if (row.node.kind === "folder" && !row.expanded)
       props.onToggle(row.id, true)
-    props.onOpenNote(row.node)
+    props.onOpenNote(row.node, newTab)
   }
+
+  // Whether the pointer went down on a folder note's name. The row's buttons
+  // can take that place before it goes up, and the click is then the row's.
+  const [pressedName, setPressedName] = useState(false)
 
   // The menu of a row, or of the space below the rows.
   const [menu, setMenu] = useState<{
@@ -254,7 +272,7 @@ export function TreeView(props: TreeViewProps) {
       onRow &&
       (event.key === "Enter" || (event.key === " " && !continued))
     )
-      activate(row)
+      activate(row, asksNewTab(event))
     else if (letter) {
       typed.current = { text: continued + event.key, at: performance.now() }
       const found = typeAhead(rows, row.id, typed.current.text)
@@ -283,7 +301,7 @@ export function TreeView(props: TreeViewProps) {
       initial={
         made.action === "rename"
           ? made.node.kind === "file"
-            ? made.node.name.slice(0, -4)
+            ? made.node.name.replace(/\.[^.]*$/, "")
             : displayName(made.node)
           : ""
       }
@@ -356,13 +374,24 @@ export function TreeView(props: TreeViewProps) {
         aria-label="Files"
         className="flex flex-col"
         onKeyDown={onKeyDown}
-        onClick={(event) => {
+        onPointerDown={(event) => {
           const from = event.target as Element
+          setPressedName(from.closest("[data-folder-note]") !== null)
+        }}
+        onPointerCancel={() => setPressedName(false)}
+        {...opensOnClick((newTab, event) => {
+          const from = event.target as Element
+          const onName =
+            pressedName || from.closest("[data-folder-note]") !== null
+          setPressedName(false)
           const row = rowAt(from)
           if (!row || from.closest("[data-row-control]")) return
           focusRow(row.id)
-          activate(row)
-        }}
+          const { node } = row
+          if (node.kind !== "folder") activate(row, newTab)
+          else if (onName) props.onOpenNote(node, newTab)
+          else props.onToggle(row.id, !row.expanded)
+        })}
         onFocus={(event) => {
           held.current = true
           const row = rowAt(event.target)
@@ -420,13 +449,19 @@ export function TreeView(props: TreeViewProps) {
         label={menuRow ? displayName(menuRow.node) : "Files"}
         anchor={menu?.anchor}
         finalFocus={() =>
-          (menuReturn.current && byId.get(menuReturn.current)) || false
+          // The row is gone when the tree was rooted at it.
+          (menuReturn.current &&
+            (byId.get(menuReturn.current) ??
+              (current && byId.get(current.id)))) ||
+          false
         }
       >
         <RowMenu
           row={menuRow}
           root={root}
           fileTypes={props.fileTypes}
+          onToggleAll={props.onToggleAll}
+          onRootChange={props.onRootChange}
           onDraft={draftFromMenu}
           onTrash={props.onTrash}
         />
@@ -440,12 +475,16 @@ function RowMenu({
   row,
   root,
   fileTypes,
+  onToggleAll,
+  onRootChange,
   onDraft,
   onTrash,
 }: {
   row?: TreeRow
   root: string
   fileTypes: readonly NewFileType[]
+  onToggleAll: (row: TreeRow) => void
+  onRootChange?: (root: string) => void
   onDraft: (draft: Draft) => void
   onTrash: (node: TreeNode) => void
 }) {
@@ -480,6 +519,22 @@ function RowMenu({
       {row && node && (
         <>
           {node.kind !== "file" && <ContextMenuSeparator />}
+          {row.hasChildren && (
+            <ContextMenuItem
+              icon={<ToggleAllIcon open={row.expanded} />}
+              onClick={() => onToggleAll(row)}
+            >
+              {toggleAllLabel(row)}
+            </ContextMenuItem>
+          )}
+          {node.kind === "folder" && onRootChange && (
+            <ContextMenuItem
+              icon={<FolderRootIcon aria-hidden />}
+              onClick={() => onRootChange(node.path)}
+            >
+              Root file tree here
+            </ContextMenuItem>
+          )}
           {canRename(node) && (
             <ContextMenuItem
               icon={<PencilIcon aria-hidden />}
@@ -506,6 +561,15 @@ function RowMenu({
       )}
     </>
   )
+}
+
+function toggleAllLabel(row: TreeRow): string {
+  return row.expanded ? "Collapse all" : "Expand all"
+}
+
+function ToggleAllIcon({ open }: { open: boolean }) {
+  const Icon = open ? ChevronsDownUpIcon : ChevronsUpDownIcon
+  return <Icon aria-hidden />
 }
 
 function fieldLabel(draft: Draft): string {
@@ -584,13 +648,29 @@ function NodeIcon({ node, open }: { node: TreeNode; open?: boolean }) {
         : FolderIcon
       : node.kind === "file"
         ? FileIcon
-        : FileTextIcon
+        : isDrawingPath(node.path)
+          ? ShapesIcon
+          : FileTextIcon
   return <Icon className="text-muted-foreground size-4 shrink-0" aria-hidden />
 }
 
 type RowActions = TreeViewProps & {
   focusRow: (id: string) => void
   openMenu: (row: TreeRow, anchor: Element) => void
+}
+
+/**
+ * The width of `count` row buttons, with 0.25rem around them. Where the name is a link, only as many
+ * show as leave 3rem of it to click; the rest wrap out of sight, where Tab
+ * still reaches them, and the row's menu does what they do.
+ */
+function buttonsWidth(count: number, { node, level }: TreeRow): string {
+  const all = `${count * 1.5}rem`
+  if (!node.folderNote) return `calc(${all} + 0.25rem)`
+  // The lines of the levels above, the chevron, the icon, a warning and 3rem.
+  const warning = node.nameProblem ? 1.375 : 0
+  const taken = `${(level - 1) * 0.75 + 1.5 + 1.375 + warning + 3 + 0.25}rem`
+  return `calc(min(${all}, max(1.5rem, round(down, 100% - ${taken}, 1.5rem))) + 0.25rem)`
 }
 
 type RowProps = {
@@ -627,10 +707,29 @@ const Row = memo(
     const { id, node } = row
     const tabIndex = current ? 0 : -1
     const does = () => actions.current
-    const buttons: { label: string; icon: ReactNode; run: () => void }[] = []
+    const buttons: {
+      /** Unlike the label, the same for as long as the button is there. */
+      key: string
+      label: string
+      icon: ReactNode
+      run: (button: HTMLElement) => void
+    }[] = []
+    if (row.hasChildren)
+      buttons.push({
+        key: "all",
+        label: `${toggleAllLabel(row)} in ${name}`,
+        icon: <ToggleAllIcon open={row.expanded} />,
+        run: (button) => {
+          // The row the keyboard was on may close, and a click does not focus
+          // a button in every browser.
+          button.focus()
+          does().onToggleAll(row)
+        },
+      })
     if (node.kind === "folder") {
       if (canRoot)
         buttons.push({
+          key: "root",
           label: `Root file tree at ${name}`,
           icon: <FolderRootIcon />,
           run: () => does().onRootChange?.(node.path),
@@ -638,11 +737,13 @@ const Row = memo(
     }
     if (canRename(node))
       buttons.push({
+        key: "rename",
         label: `Rename ${name}`,
         icon: <PencilIcon />,
         run: () => does().onDraft({ action: "rename", node, row: id }),
       })
     buttons.push({
+      key: "delete",
       label: node.clone ? `Remove clone ${name}` : `Delete ${name}`,
       icon: node.clone ? <UnlinkIcon /> : <Trash2Icon />,
       run: () => does().onTrash(node),
@@ -676,8 +777,11 @@ const Row = memo(
         draggable={!node.clone}
         style={
           {
-            "--actions": `${buttons.length * 1.5 + 0.25}rem`,
-            "--touch-actions": `${(buttons.length + (hasMenuButton ? 1 : 0)) * 1.5 + 0.25}rem`,
+            "--actions": buttonsWidth(buttons.length, row),
+            "--touch-actions": buttonsWidth(
+              buttons.length + (hasMenuButton ? 1 : 0),
+              row,
+            ),
           } as CSSProperties
         }
         className={cn(
@@ -717,17 +821,27 @@ const Row = memo(
         ) : (
           <span className="w-6 shrink-0" />
         )}
-        {/* A click on it is the row's click. */}
-        <button
-          type="button"
-          tabIndex={-1}
+        <span
           data-drag-image
           title={node.path}
-          className="flex h-7 min-w-0 cursor-default items-center gap-1.5 text-left"
+          className="flex h-7 min-w-0 items-center gap-1.5"
         >
           <NodeIcon node={node} open={row.expanded} />
-          <span className="truncate">{name}</span>
-        </button>
+          {/* The row takes its clicks, and tells a folder note's name apart. */}
+          <button
+            type="button"
+            tabIndex={-1}
+            data-folder-note={node.folderNote}
+            className={cn(
+              "flex h-7 min-w-0 items-center text-left",
+              node.folderNote
+                ? "hover:text-primary cursor-pointer underline underline-offset-3"
+                : "cursor-default",
+            )}
+          >
+            <span className="truncate">{name}</span>
+          </button>
+        </span>
         {node.clone && (
           <span
             className="border-border text-muted-foreground ml-1.5 shrink-0 rounded border px-1 text-xs font-normal"
@@ -750,12 +864,24 @@ const Row = memo(
             label={`Other notes are also named "${name}" (${node.sameName.join(", ")}), so links to "${name}" are ambiguous`}
           />
         )}
+        {node.cutShort && (
+          <RowWarning
+            className="text-muted-foreground"
+            label={`The clones under "${name}" are not shown here, as there are too many clones under other clones`}
+          />
+        )}
         {/* Out of the flow, so the row keeps its shape when they show. With
             a finger they show on the current row only, and take no taps while
             they are invisible. */}
         <div
           data-row-control
-          className="group-hover/row:opacity-100 group-focus-visible/row:opacity-100 group-has-focus-visible/row:opacity-100 pointer-coarse:pointer-events-none pointer-coarse:group-data-current/row:pointer-events-auto pointer-coarse:group-data-current/row:opacity-100 absolute inset-y-0 right-0.5 flex items-center opacity-0 group-data-dragging/tree:invisible"
+          // Tab scrolled to a button that had no room.
+          onBlur={(event) => {
+            // Another window took the focus, which comes back to the button.
+            if (document.activeElement === event.target) return
+            event.currentTarget.scrollTop = 0
+          }}
+          className="group-hover/row:opacity-100 group-focus-visible/row:opacity-100 group-has-focus-visible/row:opacity-100 pointer-coarse:pointer-events-none pointer-coarse:group-data-current/row:pointer-events-auto pointer-coarse:group-data-current/row:opacity-100 absolute inset-y-0 right-0 flex w-(--actions) px-0.5 flex-wrap content-start overflow-hidden opacity-0 *:my-0.5 *:focus-visible:ring-inset group-data-dragging/tree:invisible pointer-coarse:w-(--touch-actions)"
         >
           {/* A mouse has the right click and a keyboard Shift+F10. */}
           {hasMenuButton && (
@@ -774,13 +900,13 @@ const Row = memo(
           )}
           {buttons.map((button) => (
             <Button
-              key={button.label}
+              key={button.key}
               variant="ghost"
               size="icon-xs"
               tabIndex={tabIndex}
               aria-label={button.label}
               title={button.label}
-              onClick={button.run}
+              onClick={(event) => button.run(event.currentTarget)}
             >
               {button.icon}
             </Button>

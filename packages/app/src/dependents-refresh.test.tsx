@@ -150,6 +150,7 @@ function fakeClient(saved: string | null = null): {
     trash: unused,
     removeClone: unused,
     resolveLink: unused,
+    resolveParent: unused,
     linkTarget: unused,
     noteHeadings: unused,
     search: unused,
@@ -158,6 +159,9 @@ function fakeClient(saved: string | null = null): {
     setText: async () => undefined,
     clearText: async () => undefined,
     backlinks: unused,
+    sheetBacklinks: async () => [],
+    unreadLinks: async () => [],
+    unreadable: async () => [],
     usedBy: unused,
     readFile: unused,
     writeFile: unused,
@@ -166,6 +170,8 @@ function fakeClient(saved: string | null = null): {
     renameRewrites: unused,
     moveRewrites: unused,
     applyLinkRewrites: unused,
+    drawingConversion: unused,
+    convertDrawing: unused,
     dispose() {},
   }
   return {

@@ -1,6 +1,7 @@
 import "remark-obsidian-md/styles.css"
 import "remark-obsidian-md/styles/dark-class.css"
 import "katex/dist/katex.min.css"
+import "./link.css"
 import "./markdown-preview.css"
 
 import { syntaxHighlighting } from "@codemirror/language"
@@ -8,6 +9,7 @@ import {
   EditorState,
   type Extension,
   Prec,
+  type Range,
   StateEffect,
   StateField,
 } from "@codemirror/state"
@@ -15,6 +17,7 @@ import { Decoration, EditorView, WidgetType } from "@codemirror/view"
 import { classHighlighter } from "@lezer/highlight"
 import type { Client, LinkResolution } from "@rocky/client"
 import { documentText, hasUrlScheme, markChips } from "@rocky/editor"
+import type { TableAnswer } from "@rocky/spreadsheet-frame"
 import {
   type Construct,
   type ConstructProvider,
@@ -29,10 +32,10 @@ import { parseWikiLink } from "remark-obsidian-md/syntax"
 import { markdownLanguage } from "./code-languages.ts"
 import { isDrawingNote } from "./drawing-note.ts"
 import type { LinkPlace } from "./drawing-link.ts"
-import type { FramePicture } from "./frame-pictures.ts"
+import type { DrawPicture, FramePicture } from "./frame-pictures.ts"
 import { frontmatterLength } from "./frontmatter.ts"
 import { imageMimeType } from "./image-tab.tsx"
-import { decodeMarkdownDestination } from "./link-text.ts"
+import { decodeMarkdownDestination, wikiLinkLabel } from "./link-text.ts"
 import { markdownBoxes } from "./markdown-boxes.ts"
 import { markdownQuotes, quoteProvider } from "./markdown-callouts.ts"
 import { codeProvider, markdownCode, ruleProvider } from "./markdown-code.ts"
@@ -54,16 +57,44 @@ import {
   sourceOf,
 } from "./markdown-parse.ts"
 import { markdownTables, type TableMenuRequest } from "./markdown-table.ts"
+import { drawSheet, noTable, type ShownSheet } from "./markdown-sheet.ts"
+import { asksNewTab } from "./new-tab-click.ts"
+import type { KeptAnswers } from "./kept-answers.ts"
+import { isDrawingPath, isMarkdownPath, isSpreadsheetPath } from "./paths.ts"
+import { keepCaretInPlace } from "./scroll-anchor.ts"
+import { messageOf } from "./tab-state.tsx"
+import { heldChanges } from "./use-pressed.ts"
 import { readVaultText } from "./vault-text.ts"
 
 export type MarkdownPreviewHost = {
   client: Pick<Client, "readFile" | "resolveLink">
-  follow(target: string, chip: LinkPlace, beside: boolean, from: string): void
+  follow(target: string, chip: LinkPlace, newTab: boolean, from: string): void
   openWeb(url: string, system: boolean): boolean
-  /** Draws the drawing in a note; none when nothing here shows drawings. */
-  drawing?(text: string, path: string): Promise<FramePicture> | undefined
+  /**
+   * Draws a drawing, or the one in a note, if it is still `wanted` when its
+   * turn comes; none when nothing here shows drawings.
+   */
+  drawing?(
+    text: string,
+    path: string,
+    wanted: () => boolean,
+  ): ReturnType<DrawPicture> | undefined
+  /**
+   * Reads what `place`, the part of a link after `#`, names in a spreadsheet, if
+   * it is still `wanted` when its turn comes. Without it, embedded spreadsheets
+   * are links.
+   */
+  table?(
+    path: string,
+    place: string,
+    wanted: () => boolean,
+  ): Promise<TableAnswer>
+  /** What each embed showed last, which stays until the next one is there. */
+  lastDrawn?: KeptAnswers<FramePicture | ShownSheet>
   /** Opens the menu of a table's row or column. */
   openTableMenu?(request: TableMenuRequest): void
+  /** Extensions whose keys go before those of a table's cell. */
+  cellWriting?(): Extension
   /** More extensions for the editor of a table's cell. */
   cellExtensions?(): Extension
   /** A cell's editor was made, and does not have the focus yet. */
@@ -93,6 +124,15 @@ function linkLabel(node: Construct["node"]): string {
   return children
     .map((child, index) => (tags.has(index) ? "" : linkLabel(child)))
     .join("")
+}
+
+/** The size a picture says it has. */
+function pictureSize(svg: string) {
+  const tag = /<svg[^>]*>/.exec(svg)?.[0] ?? ""
+  const side = (name: string) =>
+    Number(new RegExp(`\\s${name}="([\\d.]+)`).exec(tag)?.[1])
+  const [width, height] = [side("width"), side("height")]
+  return width > 0 && height > 0 ? { width, height } : undefined
 }
 
 type VaultWidgetOptions = {
@@ -130,6 +170,8 @@ class VaultWidget extends WidgetType {
     const container = doc.createElement("span")
     const chip = doc.createElement("a")
     const from = ancestry[ancestry.length - 1] ?? ""
+    // Where it leads, which a spreadsheet's embed tells more of once it is read.
+    let leadsTo = target
     const external = hasUrlScheme(target)
     chip.textContent = label
     if (external) {
@@ -137,23 +179,27 @@ class VaultWidget extends WidgetType {
         chip.href = target
         chip.target = "_blank"
         chip.rel = "noopener noreferrer"
-        chip.className = "external-link"
+        chip.className = "rocky-link"
       }
     } else {
       chip.setAttribute("href", target)
-      chip.addEventListener("auxclick", (event) => event.preventDefault())
+      chip.addEventListener("auxclick", (event) => {
+        event.preventDefault()
+        if (event.button === 1) host.follow(leadsTo, chip, true, from)
+      })
     }
     chip.addEventListener("mousedown", (event) => {
-      if (event.button === 0) event.preventDefault()
+      if (event.button === 0 || (event.button === 1 && !external))
+        event.preventDefault()
     })
     chip.addEventListener("click", (event) => {
-      const beside = event.ctrlKey || event.metaKey
+      const newTab = asksNewTab(event)
       if (!external) {
         event.preventDefault()
-        host.follow(target, chip, beside, from)
+        host.follow(leadsTo, chip, newTab, from)
       } else if (
         /^https?:/i.test(target) &&
-        host.openWeb(target, beside || event.shiftKey)
+        host.openWeb(target, newTab || event.shiftKey)
       ) {
         event.preventDefault()
       }
@@ -170,8 +216,17 @@ class VaultWidget extends WidgetType {
     let alive = true
     const objectUrls: string[] = []
     let nested: EditorView | undefined
+    // What loads makes the embed taller, and pushes what is under it away. A
+    // link that is being pressed would lose its click.
+    const changes = heldChanges()
+    /** Shows what has loaded, if that is still wanted by then. */
+    const show = (change: () => void) =>
+      changes.run(() => {
+        if (alive) change()
+      })
     VaultWidget.disposers.set(container, () => {
       alive = false
+      changes.stop()
       nested?.destroy()
       for (const url of objectUrls) URL.revokeObjectURL(url)
     })
@@ -182,21 +237,128 @@ class VaultWidget extends WidgetType {
       img.src = url
       img.alt = label
       if (size?.[1]) img.width = Number(size[1])
-      if (size?.[2]) img.height = Number(size[2])
+      // One too wide for the note keeps its shape. The app's styles take the
+      // height of images from their width.
+      if (size?.[2]) img.style.aspectRatio = `${size[1]} / ${size[2]}`
       img.addEventListener("load", () => view.requestMeasure(), { once: true })
       return img
     }
     container.className = "rocky-markdown-embed"
+    // Pictures of drawings take their room before they have loaded, so that
+    // the note does not jump.
+    const drawn = (svg: string, className: string) => {
+      const img = image(svg, "image/svg+xml")
+      const natural = pictureSize(svg)
+      if (natural && !size?.[2]) {
+        if (!size?.[1]) img.width = natural.width
+        img.style.aspectRatio = `${natural.width} / ${natural.height}`
+      }
+      img.className = className
+      return img
+    }
+    const showDrawing = ({ light, dark }: FramePicture) => {
+      chip.replaceChildren(
+        drawn(light, "rocky-drawing-light"),
+        drawn(dark, "rocky-drawing-dark"),
+      )
+      container.dataset.block = ""
+    }
+    const [file = "", ...rest] = target.split("#")
+    const showSheet = (sheet: ShownSheet) => {
+      container.replaceChildren(drawSheet(chip, sheet))
+      leadsTo = `${file}#${sheet.table.place}`
+      chip.setAttribute("href", leadsTo)
+      container.dataset.block = ""
+    }
+    const last = `${from}\0${target}`
+    const before = host.lastDrawn?.get(last)
+    if (before && "table" in before) showSheet(before)
+    else if (before) showDrawing(before)
+    const keep = (shown: FramePicture | ShownSheet) =>
+      host.lastDrawn?.set(last, shown)
+    /** Leaves the link, and says why there is no picture or table. */
+    const linkOnly = (reason?: string) => {
+      host.lastDrawn?.delete(last)
+      const change = () => {
+        leadsTo = target
+        delete container.dataset.block
+        chip.setAttribute("href", target)
+        chip.textContent = label
+        container.replaceChildren(chip)
+        if (!reason) return
+        const says = doc.createElement("span")
+        says.className = "rocky-embed-missing"
+        says.textContent = ` ${reason}`
+        container.append(says)
+      }
+      void show(() => keepCaretInPlace(view, change))
+    }
+    const draw = async (path: string, text: string) => {
+      const picture = await host.drawing?.(text, path, () => alive)
+      if (!alive) return
+      if (!picture) return linkOnly()
+      if (picture === "empty") return linkOnly("This drawing is empty")
+      keep(picture)
+      if (picture !== before)
+        await show(() => keepCaretInPlace(view, () => showDrawing(picture)))
+    }
+    const tabulate = async (path: string) => {
+      const answer = await host.table?.(path, rest.join("#"), () => alive)
+      if (!alive) return
+      if (!answer) return linkOnly()
+      if (!("table" in answer)) return linkOnly(noTable(answer, path))
+      const { table } = answer
+      const shown = before && "table" in before ? before : undefined
+      if (shown?.table === table && shown.path === path) return keep(shown)
+      // Changed, it stays where the reader had scrolled it to.
+      const { top = 0, left = 0 } = shown ?? {}
+      const sheet = { path, table, top, left }
+      keep(sheet)
+      await show(() => keepCaretInPlace(view, () => showSheet(sheet)))
+    }
+    const drawingFailed = (cause: unknown) => {
+      if (alive)
+        linkOnly(`This drawing could not be shown: ${messageOf(cause)}`)
+    }
+    const sheetFailed = (cause: unknown) => {
+      if (alive)
+        linkOnly(`This spreadsheet could not be shown: ${messageOf(cause)}`)
+    }
     void resolution
       .then(async (result) => {
-        if (!alive || result.status !== "resolved") return
+        if (!alive) return
+        if (result.status !== "resolved") {
+          const isMissing = result.status === "missing"
+          if (isMissing && host.table && isSpreadsheetPath(file))
+            linkOnly(`There is no file “${file}”`)
+          else if (before) linkOnly()
+          return
+        }
+        if (isSpreadsheetPath(result.path)) {
+          await tabulate(result.path).catch(sheetFailed)
+          return
+        }
+        if (isDrawingPath(result.path)) {
+          await readVaultText(host.client, result.path)
+            .then((text) => (alive ? draw(result.path, text) : undefined))
+            .catch(drawingFailed)
+          return
+        }
+        // A Markdown note may be a drawing too: its text tells.
+        if (before && !isMarkdownPath(result.path)) linkOnly()
         const type = imageMimeType(result.path)
         if (type) {
           const bytes = await host.client.readFile(result.path)
           if (!alive) return
           if (!bytes) throw new Error("The image is missing")
-          chip.replaceChildren(image(new Uint8Array(bytes), type))
-          container.dataset.block = ""
+          const img = image(new Uint8Array(bytes), type)
+          // To have its size; one that cannot be shown says so itself.
+          await img.decode?.().catch(() => undefined)
+          await show(() => {
+            chip.replaceChildren(img)
+            container.dataset.block = ""
+            view.requestMeasure()
+          })
         } else if (
           result.path.toLowerCase().endsWith(".md") &&
           !ancestry.includes(result.path) &&
@@ -206,30 +368,27 @@ class VaultWidget extends WidgetType {
           if (!alive) return
           if (isDrawingNote(text)) {
             // Without what draws it, its text says nothing: it is a link.
-            const picture = await host.drawing?.(text, result.path)
-            if (!alive || !picture) return
-            const light = image(picture.light, "image/svg+xml")
-            const dark = image(picture.dark, "image/svg+xml")
-            light.className = "rocky-drawing-light"
-            dark.className = "rocky-drawing-dark"
-            chip.replaceChildren(light, dark)
-            container.dataset.block = ""
+            await draw(result.path, text).catch(drawingFailed)
             return
           }
-          const body = doc.createElement("span")
-          body.className = "rocky-embedded-note"
-          container.append(body)
-          container.dataset.block = ""
+          if (before) linkOnly()
           const part = embeddedPart(text, target, result)
-          if (part === null) {
-            body.classList.add("rocky-embed-missing")
-            body.textContent = `Nothing in this note matches “${target.slice(target.indexOf("#") + 1)}”`
-          } else {
-            nested = readOnlyPreview(body, part, host, [
-              ...ancestry,
-              result.path,
-            ])
-          }
+          await show(() => {
+            const body = doc.createElement("span")
+            body.className = "rocky-embedded-note"
+            container.append(body)
+            container.dataset.block = ""
+            if (part === null) {
+              body.classList.add("rocky-embed-missing")
+              body.textContent = `Nothing in this note matches “${target.slice(target.indexOf("#") + 1)}”`
+            } else {
+              nested = readOnlyPreview(body, part, host, [
+                ...ancestry,
+                result.path,
+              ])
+            }
+            view.requestMeasure()
+          })
         } else if (result.path.toLowerCase().endsWith(".txt")) {
           const text = await readVaultText(host.client, result.path)
           if (!alive) return
@@ -237,13 +396,19 @@ class VaultWidget extends WidgetType {
           preview.className = "rocky-embedded-text"
           preview.textContent =
             text.length > 400 ? `${text.slice(0, 400)}…` : text
-          container.append(preview)
-          container.dataset.block = ""
+          await show(() => {
+            container.append(preview)
+            container.dataset.block = ""
+            view.requestMeasure()
+          })
         }
-        view.requestMeasure()
       })
-      .catch(() => {
-        if (alive) {
+      .catch((cause: unknown) => {
+        // The picture that shows is not that of the file any more.
+        const shown = host.lastDrawn?.get(last)
+        if (shown && "table" in shown) sheetFailed(cause)
+        else if (shown) drawingFailed(cause)
+        else if (alive) {
           chip.setAttribute("data-link-state", "missing")
           chip.setAttribute(
             "aria-description",
@@ -420,9 +585,7 @@ function vaultWidget(
       ? linkLabel(node)
       : size
         ? null
-        : wiki?.alias) ||
-    // As Obsidian writes a part of a note.
-    (wiki ? target.replace(/^#/, "").replaceAll("#", " > ") : target)
+        : wiki?.alias) || (wiki ? wikiLinkLabel(target) : target)
   return new VaultWidget({ host, ancestry, target, label, embed, size })
 }
 
@@ -507,6 +670,7 @@ function tables(
           obsidianMd(text, { parser: parseCell }),
           textPreview(host, ancestry, false),
         ],
+    cellWriting: host.cellWriting,
     onCellOpen: host.onCellOpen,
     openMenu: host.openTableMenu,
   })
@@ -524,6 +688,13 @@ export function markdownPreview(
     markdownCode,
     tables(host, ancestry, embedded),
   ]
+}
+
+/** A mark goes around the widgets at its ends too, such as a link's. */
+function aroundWidgets({ from, to, value }: Range<Decoration>) {
+  return value.point
+    ? value.range(from, to)
+    : Decoration.mark({ ...value.spec, inclusive: true }).range(from, to)
 }
 
 function textPreview(
@@ -571,14 +742,16 @@ function textPreview(
     ...providers.map((provider) =>
       constructProviders.of({
         ...provider,
-        decorate: (construct, context) =>
-          provider.decorate(construct, {
+        decorate(construct, context) {
+          const drawn = provider.decorate(construct, {
             ...context,
             revealed:
               !embedded &&
               context.state.field(previewFocus) &&
               context.revealed,
-          }),
+          })
+          return drawn && [drawn].flat().map(aroundWidgets)
+        },
       }),
     ),
   ]

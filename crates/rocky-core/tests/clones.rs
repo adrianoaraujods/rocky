@@ -4,7 +4,10 @@
 
 mod support;
 
-use rocky_core::{Error, MemoryStorage, NodeKind, NoteHeader, Storage, TreeNode, Vault, VaultPath};
+use rocky_core::{
+    Error, MemoryStorage, NodeKind, NoteHeader, ParentResolution, Storage, TreeNode, Vault,
+    VaultPath,
+};
 use support::async_test;
 
 fn path(path: &str) -> VaultPath {
@@ -95,6 +98,40 @@ async_test! {
             .filter_map(|node| node.clone_parent.clone())
             .collect();
         assert_eq!(parents, [path("archive")]);
+    }
+
+    async fn an_entry_of_parents_leads_to_the_note_of_the_place_it_names() {
+        let vault = Vault::open(storage(&[
+            ("Work/Work.typ", ""),
+            ("Work/Trip.typ", ""),
+            ("Archive/Old.typ", ""),
+            ("Archive/data.csv", ""),
+            ("A/Twin.typ", ""),
+            ("B/Twin.typ", ""),
+            ("A/Rome.typ", ""),
+            ("B/Rome/Map.typ", ""),
+        ]))
+        .await
+        .unwrap();
+        let entry = |target| vault.resolve_parent_link(&path("Work/Trip.typ"), target);
+        let resolved = |note| ParentResolution::Resolved { path: path(note) };
+
+        for work in ["Work", "/Work", "/Work.typ", "../Work", "./Work"] {
+            assert_eq!(entry(work), resolved("Work/Work.typ"), "{work}");
+        }
+        assert_eq!(entry("Old"), resolved("Archive/Old.typ"));
+        assert_eq!(entry("Archive"), ParentResolution::Folder { path: path("Archive") });
+        assert_eq!(entry("data.csv"), ParentResolution::Missing);
+        assert_eq!(entry("Nowhere"), ParentResolution::Missing);
+        let candidates = vec![path("A/Twin.typ"), path("B/Twin.typ")];
+        assert_eq!(entry("Twin"), ParentResolution::Ambiguous { candidates });
+        // The tree takes neither the note nor the folder.
+        let candidates = vec![path("A/Rome.typ"), path("B/Rome")];
+        assert_eq!(entry("Rome"), ParentResolution::Ambiguous { candidates });
+        assert_eq!(
+            serde_json::to_value(entry("Archive")).unwrap(),
+            serde_json::json!({ "status": "folder", "path": "Archive" })
+        );
     }
 
     async fn removing_a_clone_only_edits_its_parents_property() {

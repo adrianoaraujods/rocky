@@ -40,7 +40,7 @@ import type { OpenedNote } from "./vault-sidebar.tsx"
 export const LAYOUT_VERSION = 1
 
 type SavedTab =
-  | { type: "note"; path: string }
+  | { type: "note"; path: string; temporary?: true }
   | {
       type: "plugin-file"
       pluginId: string
@@ -48,6 +48,8 @@ type SavedTab =
       path: string
       /** A Typst note shown as its raw source (issue #92). */
       source?: boolean
+      /** Absent from layouts saved before there were temporary tabs. */
+      temporary?: true
     }
   | {
       type: "tool"
@@ -124,13 +126,22 @@ export type RestoreContext = {
   tools: readonly ToolDefault[]
 }
 
+/** `temporary` to spread into a saved or restored tab, if it is that. */
+function temporarily(temporary: unknown): { temporary?: true } {
+  return temporary === true ? { temporary } : {}
+}
+
 function savedTab(tab: Tab): SavedTab | undefined {
   const { content } = tab
   switch (content.type) {
     case "note":
       // The sample tab has no file behind it.
       return content.note.path
-        ? { type: "note", path: content.note.path }
+        ? {
+            type: "note",
+            path: content.note.path,
+            ...temporarily(tab.temporary),
+          }
         : undefined
     case "plugin-file":
       if (content.file.outside) return undefined
@@ -140,6 +151,7 @@ function savedTab(tab: Tab): SavedTab | undefined {
         documentType: content.documentType,
         path: content.file.path,
         ...(content.source ? { source: true } : {}),
+        ...temporarily(tab.temporary),
       }
     case "tool":
       return {
@@ -225,7 +237,11 @@ function isTool(value: unknown): value is ToolId {
 function readTab(value: unknown): SavedTab | undefined {
   if (!isRecord(value)) return undefined
   if (value.type === "note" && typeof value.path === "string") {
-    return { type: "note", path: value.path }
+    return {
+      type: "note",
+      path: value.path,
+      ...temporarily(value.temporary),
+    }
   }
   if (
     value.type === "plugin-file" &&
@@ -239,6 +255,7 @@ function readTab(value: unknown): SavedTab | undefined {
       documentType: value.documentType,
       path: value.path,
       ...(value.source === true ? { source: true } : {}),
+      ...temporarily(value.temporary),
     }
   }
   if (
@@ -455,6 +472,7 @@ function restoreTab(
       if (!note || placed.has(tab.path)) return undefined
       return {
         id: tab.path,
+        ...temporarily(tab.temporary),
         content: {
           type: "note",
           note: { ...note, name: note.name || noteNameOf(tab.path) },
@@ -472,6 +490,7 @@ function restoreTab(
       }
       return {
         id,
+        ...temporarily(tab.temporary),
         content: {
           type: "plugin-file",
           pluginId: tab.pluginId,

@@ -1,5 +1,7 @@
 import type { Client } from "@rocky/client"
-import { useCallback, useEffect, useRef, useState } from "react"
+import type { FormulaPicture } from "@rocky/excalidraw-frame/formula"
+import type { VaultPicture } from "@rocky/excalidraw-frame/picture-file"
+import { type RefObject, useCallback, useEffect, useRef, useState } from "react"
 
 import {
   FRAME_PROTOCOL,
@@ -7,8 +9,16 @@ import {
   type FrameHost,
   frameCsp,
   handleFrameCall,
+  type LinkState,
   parseFrameRequest,
+  type PickedAddress,
+  type PickedLink,
+  type PickLinkOptions,
 } from "./frame-api.ts"
+import type { VaultItem } from "./drawing-files.ts"
+import { createFrameKeys } from "./frame-keys.ts"
+import { joinedWrites } from "./joined-writes.ts"
+import { tokenColor } from "./frame-theme.ts"
 import type { PluginManifest } from "./plugins.ts"
 import {
   messageOf,
@@ -18,6 +28,7 @@ import {
   TabNotice,
 } from "./tab-state.tsx"
 import type { Theme } from "./theme.ts"
+import type { PickerRequest } from "./use-link-picker.ts"
 
 /** What a frame was opened for. */
 export type FrameContext =
@@ -45,9 +56,9 @@ const BRIDGE = `(() => {
   }
   const dataOf = reader("data")
   const sourceOf = reader("source")
-  const { stopImmediatePropagation } = Event.prototype
+  const { preventDefault, stopImmediatePropagation } = Event.prototype
   const pending = new Map()
-  const handlers = { init: [], theme: [] }
+  const handlers = { init: [], theme: [], vault: [], place: [] }
   const last = {}
   let next = 0
   const call = (method, params) =>
@@ -56,6 +67,49 @@ const BRIDGE = `(() => {
       pending.set(id, { resolve, reject })
       send({ rocky: ${FRAME_PROTOCOL}, id, method, params })
     })
+  // The keys pressed from when the page asks for the link picker until that has
+  // the focus are the picker's. Only those the user pressed: a page that could
+  // press them itself would choose files on its own.
+  let asking
+  const keyboard = (name) => {
+    const { get } = getOwnPropertyDescriptor(KeyboardEvent.prototype, name)
+    return (event) => apply(get, event, [])
+  }
+  const keyOf = keyboard("key")
+  const withCtrl = keyboard("ctrlKey")
+  const withMeta = keyboard("metaKey")
+  const composes = keyboard("isComposing")
+  const repeats = keyboard("repeat")
+  const { getModifierState } = KeyboardEvent.prototype
+  addEventListener("keydown", (event) => {
+    if (!asking || !event.isTrusted || composes(event)) return
+    apply(preventDefault, event, [])
+    apply(stopImmediatePropagation, event, [])
+    const types = apply(getModifierState, event, ["AltGraph"])
+    if ((withCtrl(event) || withMeta(event)) && !types) return
+    // One held down since before is not meant for the picker.
+    if (keyOf(event) === "Enter" && repeats(event)) return
+    send({ rocky: ${FRAME_PROTOCOL}, event: "key", key: keyOf(event) })
+  }, true)
+  const asked = () => {
+    if (!asking) return
+    asking = undefined
+    send({ rocky: ${FRAME_PROTOCOL}, event: "asked" })
+  }
+  addEventListener("blur", (event) => {
+    if (event.target === window) asked()
+  }, true)
+  const pick = async (ready, options) => {
+    const mine = (asking = {})
+    send({ rocky: ${FRAME_PROTOCOL}, event: "asking" })
+    // Without the focus, the page hears no keys.
+    if (!document.hasFocus()) asked()
+    try {
+      return (await ready) === false ? null : await call("links.pick", { addresses: options?.addresses === true })
+    } finally {
+      if (asking === mine) asked()
+    }
+  }
   // The scripts of a plugin that ships with Rocky.
   const run = (scripts) => {
     for (const text of scripts) {
@@ -107,8 +161,15 @@ const BRIDGE = `(() => {
     },
     clipboard: { writeText: (text) => call("clipboard.writeText", { text }) },
     shell: { openExternal: (url) => call("shell.openExternal", { url }) },
-    // "init" ({ context, theme }) and "theme" ({ theme }); a handler added
-    // late still hears the last message of its kind.
+    links: {
+      pick,
+      states: (links) => call("links.states", { links }),
+      embed: (place) => call("links.embed", { place }),
+    },
+    // "init" ({ context, theme, linkColors }), "theme" ({ theme, linkColors }),
+    // "vault" (files may have changed) and "place" ({ place }, where in the file
+    // a followed link leads, as after its #); a handler added late still hears
+    // the last message of its kind.
     on(event, handler) {
       if (!handlers[event]) return
       handlers[event].push(handler)
@@ -276,6 +337,13 @@ export type FrameSaves = {
   flush: () => Promise<void>
   /** Whether the page is known to have edits that are not in its file. */
   unsaved: () => boolean
+  /**
+   * Makes an edit of what is typed in a field beside the page, and not entered
+   * yet, before the page goes away.
+   */
+  enterField?: () => void
+  /** Opens the box for a new formula, in a drawing that can be edited. */
+  insertFormula?: () => void
 }
 
 /**
@@ -293,6 +361,8 @@ export const FRAME_LOADED_TIMEOUT_MS = 2000
  *
  * With `drawing.saves` a page says whether it holds edits that are not in its
  * file (`unsaved`), and why the last save failed (`error`), as either changes.
+ * Those keep a temporary tab, unless it says that they may be none of the
+ * user's (`edited: false`).
  */
 const FLUSHABLE_EVENT = "drawing.flushable"
 const FLUSH_EVENT = "drawing.flush"
@@ -305,10 +375,66 @@ const SAVES_EVENT = "drawing.saves"
  */
 const LINK_EVENT = "link.open"
 
+/**
+ * A page tells where the user is in its file, in words of its own (`view`, a
+ * string). A page opened anew for the same file gets that with `init`.
+ */
+const VIEW_EVENT = "page.view"
+
+/**
+ * A page with a menu announces that the user asked there for the properties of
+ * its file. Only a host that passes `onOpenProperties` hears of it.
+ */
+const PROPERTIES_EVENT = "properties.open"
+
+/**
+ * A page that can hold formulas says so once it takes them (`formula.ready`),
+ * and asks for the box to write one in with `formula.open`: for a new one, or
+ * with the `element` it is in now and its `source`. The app sends the picture
+ * of what was written with `formula.place`, which the page answers with
+ * `formula.placed` (with `error` when it could not).
+ */
+const FORMULA_READY_EVENT = "formula.ready"
+const FORMULA_OPEN_EVENT = "formula.open"
+const FORMULA_PLACE_EVENT = "formula.place"
+const FORMULA_PLACED_EVENT = "formula.placed"
+
+/** A formula to write: a new one, or the one in `element`. */
+export type FormulaRequest = { element?: string; source: string }
+
+/**
+ * The page of a drawing that can hold files of the vault says so once it takes
+ * them (`files.ready`), is told if there is a vault (`files.vault`), and asks with `picture.pick` for the user to choose an
+ * image. The app sends files to put in the drawing with `files.place`, answered
+ * as formulas are, and with `pictures.show` those in it as they are now.
+ */
+const FILES_READY_EVENT = "files.ready"
+const FILES_VAULT_EVENT = "files.vault"
+const PICTURE_PICK_EVENT = "picture.pick"
+const FILES_PLACE_EVENT = "files.place"
+const FILES_PLACED_EVENT = "files.placed"
+const PICTURES_SHOW_EVENT = "pictures.show"
+
+/** The page of a drawing, as the app puts things in it. */
+export type DrawingPage = {
+  /** Puts a formula in the drawing; done once it is there. */
+  placeFormula(
+    picture: FormulaPicture,
+    element: string | undefined,
+  ): Promise<void>
+  /** Puts files in the drawing, around `at` in the frame or in its middle. */
+  placeFiles(
+    items: readonly VaultItem[],
+    at: { x: number; y: number } | undefined,
+  ): Promise<void>
+  /** Has the drawing show pictures of the vault as they are now. */
+  showPictures(pictures: readonly VaultPicture[]): void
+}
+
 /** A link pressed in a frame, exactly as the page has it: nothing is checked. */
 export type FrameLink = {
   link: string
-  /** Held with Ctrl or Cmd. */
+  /** Held with Ctrl or Cmd, or of the middle button: a new tab is asked for. */
   beside: boolean
   /** Held with Shift. */
   system: boolean
@@ -338,6 +464,21 @@ function readSaveError({ error }: Record<string, unknown>): string | undefined {
   return typeof error === "string" ? error : "The page did not say why."
 }
 
+/** The colours links have in the app, as `#rrggbb`. */
+function linkColors(element: Element) {
+  const color = (token: `--${string}`) =>
+    tokenColor(
+      element,
+      token,
+      tokenColor(element, "--background", "#ffffff") ?? "#ffffff",
+    )
+  return {
+    resolved: color("--primary"),
+    missing: color("--destructive"),
+    ambiguous: color("--warning"),
+  }
+}
+
 /** The files of a built-in plugin's page, by path inside its folder. */
 export type FramePageFiles = Readonly<Record<string, string>>
 
@@ -348,6 +489,10 @@ export type PluginFrameProps = {
     "readFile" | "writeFile" | "writeFileBytes" | "readPluginFile"
   >
   context: FrameContext
+  /** Where in its file the page goes; each new object is a place to go to. */
+  place?: { place: string }
+  /** Keeps where the user is, for the page that takes this one's place. */
+  view?: RefObject<string | undefined>
   theme: Theme
   /**
    * Where the page comes from when the plugin ships inside Rocky and so has
@@ -360,6 +505,11 @@ export type PluginFrameProps = {
   /** The frame wrote the vault file at `path`. */
   onVaultWrite?: (path: string) => void
   /**
+   * The user edited the file the frame was opened for: the page says that it
+   * holds edits, or saves the file.
+   */
+  onEdit?: () => void
+  /**
    * Hands over the frame's saves. When one fails, or takes too long, the frame
    * offers to drop its edits, so that a page that cannot save does not keep its
    * tab open for good. The flush of a frame that does not take part, or whose
@@ -368,8 +518,42 @@ export type PluginFrameProps = {
    * place until the caller removes this component.
    */
   registerSaves?: (saves: FrameSaves | undefined) => void
+  /**
+   * There while the page cannot save because another program changed its file:
+   * has its next save replace that.
+   */
+  onSaveOver?: () => Promise<void>
+  /** The page says that it holds no edits, any more or yet. */
+  onNoEdits?: () => void
   /** Opens a link the user pressed in the page, once it is found safe. */
   onOpenLink?: (link: FrameLink) => void
+  /** Shows the properties of the file, which the page's menu was asked for. */
+  onOpenProperties?: () => void
+  /** Opens the box to write a formula in, which the page asked for. */
+  onOpenFormula?: (request: FormulaRequest) => void
+  /** Is given what puts things in the page's drawing, until it is gone. */
+  registerDrawing?: (page: DrawingPage | undefined) => void
+  /** The page is there to be sent the pictures of the vault in its drawing. */
+  onFilesReady?: () => void
+  /** Has the user choose an image of the vault to put in the drawing. */
+  onPickPicture?: () => void
+  /**
+   * Has the user choose a file for the page to link to; `null` when they choose
+   * none. `signal` tells when the page is gone.
+   */
+  onPickLink?: (
+    signal: AbortSignal,
+    ready: PickerRequest["ready"],
+    options: PickLinkOptions,
+  ) => Promise<PickedLink | PickedAddress | null>
+  /** Tells what the links of the page lead to. */
+  onLinkStates?: (links: string[]) => Promise<LinkState[]>
+  /** Tells what a Markdown note says to embed a place in the page's file. */
+  onEmbedText?: (place: string) => Promise<string>
+  /** Changes when files of the vault may have, which the page is told. */
+  vaultRevision?: number
+  /** Changes when the app's colours may have, besides the theme. */
+  styleKey?: string
 }
 
 /**
@@ -384,12 +568,27 @@ export function PluginFrame({
   plugin,
   client,
   context,
+  place,
+  view,
   theme,
   pageFiles,
   openExternal,
   onVaultWrite,
+  onEdit,
   registerSaves,
+  onSaveOver,
+  onNoEdits,
   onOpenLink,
+  onOpenProperties,
+  onOpenFormula,
+  registerDrawing,
+  onFilesReady,
+  onPickPicture,
+  onPickLink,
+  onLinkStates,
+  onEmbedText,
+  vaultRevision = 0,
+  styleKey = "",
 }: PluginFrameProps) {
   const frame = useRef<HTMLIFrameElement>(null)
   // Whether the page announced that it saves on request, and the requests
@@ -399,6 +598,10 @@ export function PluginFrame({
   const flushing = useRef(
     new Map<string, { settle: (error?: string) => void }>(),
   )
+  // Whether the page takes formulas and files, and those it has not answered
+  // for yet.
+  const takesThings = useRef(false)
+  const placing = useRef(new Map<string, (error?: string) => void>())
   // Whether one of them has been waited for in vain.
   const [stalled, setStalled] = useState(false)
   // Why the page could not save, while its edits are still only there.
@@ -431,23 +634,45 @@ export function PluginFrame({
   const live = useRef({
     client,
     context,
+    place,
+    view,
     theme,
     pageFiles,
     openExternal,
     onVaultWrite,
+    onEdit,
     registerSaves,
+    onNoEdits,
     onOpenLink,
+    onOpenProperties,
+    onOpenFormula,
+    onFilesReady,
+    onPickPicture,
+    onPickLink,
+    onLinkStates,
+    onEmbedText,
   })
   useEffect(() => {
     live.current = {
       client,
       context,
+      place,
+      view,
       theme,
       pageFiles,
       openExternal,
       onVaultWrite,
+      onEdit,
       registerSaves,
+      onNoEdits,
       onOpenLink,
+      onOpenProperties,
+      onOpenFormula,
+      onFilesReady,
+      onPickPicture,
+      onPickLink,
+      onLinkStates,
+      onEmbedText,
     }
   })
 
@@ -519,6 +744,41 @@ export function PluginFrame({
     }
   }, [recovered, failed])
 
+  useEffect(() => {
+    const requests = placing.current
+    const ask = async (event: string, what: object) => {
+      const target = frame.current?.contentWindow
+      if (!takesThings.current || !target)
+        throw new Error("The drawing is still opening. Try again in a moment.")
+      const requestId = `place-${++nextFlush.current}`
+      await new Promise<void>((resolve, reject) => {
+        requests.set(requestId, (error) => {
+          requests.delete(requestId)
+          if (error === undefined) resolve()
+          else reject(new Error(error))
+        })
+        target.postMessage(
+          { rocky: FRAME_PROTOCOL, event, requestId, ...what },
+          "*",
+        )
+      })
+    }
+    registerDrawing?.({
+      placeFormula: (picture, element) =>
+        ask(FORMULA_PLACE_EVENT, { picture, element }),
+      placeFiles: (items, at) => ask(FILES_PLACE_EVENT, { items, at }),
+      showPictures(pictures) {
+        // One that is not ready asks for them once it is.
+        if (!takesThings.current) return
+        frame.current?.contentWindow?.postMessage(
+          { rocky: FRAME_PROTOCOL, event: PICTURES_SHOW_EVENT, pictures },
+          "*",
+        )
+      },
+    })
+    return () => registerDrawing?.(undefined)
+  }, [registerDrawing])
+
   const { id, entry = "index.html", permissions } = plugin
   const permissionsKey = permissions.join("\0")
   const pageKey = `${id}\0${entry}\0${permissionsKey}\0${attempt}`
@@ -560,15 +820,37 @@ export function PluginFrame({
   }, [id, entry, permissionsKey, pageKey])
 
   useEffect(() => {
+    // The page's own file is told apart by who shows it (`frameFile`).
+    const filesFor = (path: string) => {
+      const shown = live.current.context
+      return shown.kind === "file" && shown.path === path
+        ? live.current.client
+        : pageWrites
+    }
+    const newWrites = () =>
+      joinedWrites({
+        readFile: (path) => live.current.client.readFile(path),
+        writeFile: (path, text) => live.current.client.writeFile(path, text),
+        writeFileBytes: (path, bytes) =>
+          live.current.client.writeFileBytes(path, bytes),
+      })
+    let pageWrites = newWrites()
+    let page = new AbortController()
+    const writing = (path: string) => {
+      const { context: opened, onEdit: edited } = live.current
+      if (opened.kind === "file" && opened.path === path) edited?.()
+    }
     const host: FrameHost = {
       permissions: permissionsKey ? permissionsKey.split("\0") : [],
-      readFile: (path) => live.current.client.readFile(path),
+      readFile: (path) => filesFor(path).readFile(path),
       async writeFile(path, text) {
-        await live.current.client.writeFile(path, text)
+        writing(path)
+        await filesFor(path).writeFile(path, text)
         live.current.onVaultWrite?.(path)
       },
       async writeFileBytes(path, bytes) {
-        await live.current.client.writeFileBytes(path, bytes)
+        writing(path)
+        await filesFor(path).writeFileBytes(path, bytes)
         live.current.onVaultWrite?.(path)
       },
       writeClipboard: (text) => navigator.clipboard.writeText(text),
@@ -577,8 +859,33 @@ export function PluginFrame({
         if (open) await open(url)
         else window.open(url, "_blank", "noopener,noreferrer")
       },
+      async pickLink(options) {
+        const pick = live.current.onPickLink
+        if (!pick) throw new Error("There is no vault here to link to")
+        const { signal } = page
+        const mine = keys
+        const picked = await pick(signal, mine.ready, options).finally(
+          mine.over,
+        )
+        // The user goes on where they were.
+        if (!signal.aborted) frame.current?.focus()
+        return picked
+      },
+      async linkStates(links) {
+        const statesOf = live.current.onLinkStates
+        if (!statesOf) throw new Error("There is no vault here to look in")
+        return statesOf(links)
+      },
+      async embedText(at) {
+        const textOf = live.current.onEmbedText
+        if (!textOf) throw new Error("There is no vault here to embed it from")
+        return textOf(at)
+      },
     }
     const requests = flushing.current
+    const placings = placing.current
+    // Keys the user pressed in the page for the link picker it asked for.
+    let keys = createFrameKeys()
     let port: MessagePort | undefined
     let confirmed = false
     let over = false
@@ -603,9 +910,16 @@ export function PluginFrame({
     }
     /** The page that was there is gone, and answers nothing more. */
     const forgetPage = () => {
+      pageWrites = newWrites()
+      keys.over()
+      page.abort()
+      page = new AbortController()
       flushable.current = false
       holding.current = false
       for (const request of requests.values()) request.settle()
+      takesThings.current = false
+      for (const settle of placings.values())
+        settle("The drawing was opened again meanwhile. Try again.")
       recovered()
     }
     const disconnect = () => {
@@ -649,6 +963,20 @@ export function PluginFrame({
         setLoadedPage(pageKey)
         return
       }
+      if (data?.rocky === FRAME_PROTOCOL && data.event === "asking") {
+        // An earlier picker keeps its own: it may only be closing now.
+        keys = createFrameKeys()
+        keys.asked()
+        return
+      }
+      if (data?.rocky === FRAME_PROTOCOL && data.event === "key") {
+        if (typeof data.key === "string") keys.heard(data.key)
+        return
+      }
+      if (data?.rocky === FRAME_PROTOCOL && data.event === "asked") {
+        keys.sent()
+        return
+      }
       const request = parseFrameRequest(data)
       if (!request) return
       handleFrameCall(request.method, request.params, host).then(
@@ -690,8 +1018,16 @@ export function PluginFrame({
           rocky: FRAME_PROTOCOL,
           event: "init",
           context: live.current.context,
+          view: live.current.view?.current,
           theme: live.current.theme,
+          linkColors: linkColors(frame.current),
         })
+        if (live.current.place)
+          reply({
+            rocky: FRAME_PROTOCOL,
+            event: "place",
+            place: live.current.place.place,
+          })
         return
       }
       if (announced?.event === FLUSHABLE_EVENT) {
@@ -708,22 +1044,80 @@ export function PluginFrame({
       }
       if (announced?.event === SAVES_EVENT) {
         holding.current = announced.unsaved === true
+        if (holding.current && announced.edited !== false)
+          live.current.onEdit?.()
         const error = readSaveError(announced)
         if (error === undefined) recovered()
         else failed(error)
+        if (!holding.current && !failing.current) live.current.onNoEdits?.()
         return
       }
+      if (announced?.event === VIEW_EVENT) {
+        const { view: keeps } = live.current
+        if (keeps && typeof announced.view === "string")
+          keeps.current = announced.view
+        return
+      }
+      // A press in the frame gives the app no focus event of its own, so its
+      // panel does not know it is the one in use, where the link opens.
+      const pressed = () =>
+        frame.current?.dispatchEvent(
+          new FocusEvent("focusin", { bubbles: true }),
+        )
       if (announced?.event === LINK_EVENT) {
         const link = readFrameLink(announced, frame.current)
         const open = live.current.onOpenLink
         if (!link || !open) return
-        // A press in the frame gives the app no focus event of its own, so its
-        // panel does not know it is the one in use, where the link opens.
-        frame.current.dispatchEvent(
-          new FocusEvent("focusin", { bubbles: true }),
-        )
+        pressed()
         open(link)
+        return
       }
+      if (announced?.event === PROPERTIES_EVENT) {
+        const open = live.current.onOpenProperties
+        if (!open) return
+        pressed()
+        open()
+        return
+      }
+      if (announced?.event === FORMULA_READY_EVENT) {
+        takesThings.current = true
+        return
+      }
+      if (announced?.event === FILES_READY_EVENT) {
+        takesThings.current = true
+        if (live.current.onPickPicture)
+          frame.current?.contentWindow?.postMessage(
+            { rocky: FRAME_PROTOCOL, event: FILES_VAULT_EVENT },
+            "*",
+          )
+        live.current.onFilesReady?.()
+        return
+      }
+      if (announced?.event === PICTURE_PICK_EVENT) {
+        const pick = live.current.onPickPicture
+        if (!pick) return
+        pressed()
+        pick()
+        return
+      }
+      if (announced?.event === FORMULA_OPEN_EVENT) {
+        const open = live.current.onOpenFormula
+        if (!open) return
+        const { element, source } = announced
+        pressed()
+        open({
+          source: typeof source === "string" ? source : "",
+          ...(typeof element === "string" ? { element } : {}),
+        })
+        return
+      }
+      if (
+        announced?.event === FORMULA_PLACED_EVENT ||
+        announced?.event === FILES_PLACED_EVENT
+      )
+        placing.current.get(String(announced.requestId))?.(
+          readSaveError(announced),
+        )
     }
     window.addEventListener("message", onMessage)
     return () => {
@@ -733,10 +1127,32 @@ export function PluginFrame({
     }
   }, [permissionsKey, pageKey, recovered, failed])
 
-  // The page is told when the theme changes.
+  // The page is told when the colours change.
   useEffect(() => {
-    sendToPage.current?.({ rocky: FRAME_PROTOCOL, event: "theme", theme })
-  }, [theme])
+    if (!frame.current) return
+    sendToPage.current?.({
+      rocky: FRAME_PROTOCOL,
+      event: "theme",
+      theme,
+      linkColors: linkColors(frame.current),
+    })
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies
+  }, [theme, styleKey])
+
+  useEffect(() => {
+    sendToPage.current?.({ rocky: FRAME_PROTOCOL, event: "vault" })
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies
+  }, [vaultRevision])
+
+  // One that is not ready yet is told as it is.
+  useEffect(() => {
+    if (place)
+      sendToPage.current?.({
+        rocky: FRAME_PROTOCOL,
+        event: "place",
+        place: place.place,
+      })
+  }, [place])
 
   /**
    * Drops what the page has yet to hand over: it opens anew, from the file. The
@@ -778,7 +1194,16 @@ export function PluginFrame({
           <SaveFailure
             save={{ status: "failed", error: failure }}
             // What comes of it is shown here.
-            onRetry={() => void flush.current().catch(() => {})}
+            onRetry={
+              onSaveOver
+                ? () =>
+                    void onSaveOver().then(
+                      () => flush.current().catch(() => {}),
+                      (cause: unknown) => failed(messageOf(cause)),
+                    )
+                : () => void flush.current().catch(() => {})
+            }
+            retry={onSaveOver && "Save over it"}
             onDiscard={discard}
           />
         )

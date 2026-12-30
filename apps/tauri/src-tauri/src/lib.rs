@@ -6,6 +6,7 @@
 mod commands;
 pub mod fonts;
 mod launch_test;
+mod open_vault;
 mod properties;
 mod recent;
 #[cfg(desktop)]
@@ -65,7 +66,7 @@ pub fn run() {
         .plugin(rocky_folder_picker::init())
         .manage(commands::FontIndex::default())
         .manage(launch_test.clone())
-        .manage(vault::OpenVault::default())
+        .manage(open_vault::OpenVault::default())
         .invoke_handler(tauri::generate_handler![
             commands::system_font_family,
             launch_test::launch_test_report,
@@ -79,6 +80,7 @@ pub fn run() {
             vault::create_file,
             vault::create_folder,
             vault::resolve_link,
+            vault::resolve_parent,
             vault::link_target,
             vault::note_headings,
             vault::list_notes,
@@ -88,6 +90,9 @@ pub fn run() {
             vault::set_text,
             vault::clear_text,
             vault::backlinks,
+            vault::sheet_backlinks,
+            vault::unread_links,
+            vault::unreadable,
             vault::used_by,
             vault::dependents,
             vault::read_file,
@@ -110,6 +115,8 @@ pub fn run() {
             vault::trashed,
             vault::restore,
             vault::create_child_note,
+            vault::drawing_conversion,
+            vault::convert_drawing,
             vault::read_settings,
             vault::has_settings,
             vault::write_settings,
@@ -145,6 +152,8 @@ pub fn run() {
             properties::read_properties,
             properties::write_properties,
             vault::recent_vaults,
+            vault::remove_recent_vault,
+            vault::last_vault,
             vault::pick_vault_folder,
             #[cfg(desktop)]
             window_frame::window_frame,
@@ -158,9 +167,13 @@ pub fn run() {
             } else {
                 app.path().app_data_dir().ok()
             };
-            app.manage(recent::RecentVaults::new(
-                data_dir.as_ref().map(|dir| dir.join("recent-vaults.json")),
-            ));
+            let recent = recent::RecentVaults::new(data_dir.clone());
+            // The webview will ask for it.
+            if let Some(last) = recent.last() {
+                app.state::<open_vault::OpenVault>()
+                    .start(last, vault::teller(app.handle().clone()));
+            }
+            app.manage(recent);
 
             let mut window = WebviewWindowBuilder::new(app, "main", WebviewUrl::default());
             #[cfg(desktop)]

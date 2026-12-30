@@ -107,6 +107,10 @@ The note view maps the `--typst-color-*` tokens to the app tokens. Snippets may 
 | Source leading | `--typst-leading-none`, `--typst-leading-tight`, `--typst-leading-normal` |
 | Motion and stacking | `--typst-motion-fast`, `--typst-z-menu`, `--typst-z-tooltip` |
 
+## Links
+
+Links have the class `rocky-link`, in Markdown notes, in the properties of any note and around the links in a frame. One into the vault has `data-link-state`: `resolved`, `missing` or `ambiguous`. Their colour is `--primary` in Markdown notes and properties, and `--typst-color-accent` in Typst notes, `--destructive` or `--typst-color-danger` when missing, and `--warning` or `--typst-color-warning` when ambiguous. A link in the app's own pages takes the look from the same class (`packages/app/src/link.css`).
+
 ## Frame boundary
 
 `[data-typst-frame]` (also `.typst-render`) is the stable selector for the box around a compiled frame. Style its background, border, radius, padding and margins through that box and the tokens above. Do not target elements inside its SVG: their structure and Typst's typesetting are not a CSS API. Typst remains responsible for layout and glyphs inside the frame; Rocky only supplies the documented theme colours to the engine.

@@ -8,6 +8,7 @@ import { Channel, invoke as tauriInvoke } from "@tauri-apps/api/core"
 import { listen } from "@tauri-apps/api/event"
 
 import { toBase64 } from "./base64.ts"
+import { treeReader } from "./tree.ts"
 import {
   type Client,
   ClientError,
@@ -58,7 +59,7 @@ export function createTauriClient(invoke: Invoke = tauriInvoke): Client {
 
   return {
     openVault: (vault) => call("open_vault", { vault }),
-    tree: () => call("vault_tree"),
+    tree: treeReader((since) => call("vault_tree", { since })),
     readNote: (path) => call("read_note", { path }),
     writeNote: (path, text) => call("write_note", { path, text }),
     writeFile: (path, text) => call("write_file", { path, text }),
@@ -73,6 +74,10 @@ export function createTauriClient(invoke: Invoke = tauriInvoke): Client {
     moveTo: (path, folder) => call("move_to", { path, folder }),
     createChildNote: (parent, name) =>
       call("create_child_note", { parent, name }),
+    drawingConversion: (path, drawing) =>
+      call("drawing_conversion", { path, drawing }),
+    convertDrawing: (path, hash, drawing) =>
+      call("convert_drawing", { path, hash, drawing }),
     readSettings: () => call("read_settings"),
     hasSettings: () => call("has_settings"),
     writeSettings: (settings) => call("write_settings", { settings }),
@@ -81,15 +86,16 @@ export function createTauriClient(invoke: Invoke = tauriInvoke): Client {
     readPluginFile: (id, path) => call("read_plugin_file", { id, path }),
     readLayout: () => call("read_layout"),
     writeLayout: (layout) => call("write_layout", { layout }),
-    readProperties: (text, markdown) =>
-      call("read_properties", { text, markdown }),
-    writeProperties: (text, properties, markdown) =>
-      call("write_properties", { text, properties, markdown }),
+    readProperties: (text, documentType) =>
+      call("read_properties", { text, documentType }),
+    writeProperties: (text, properties, documentType) =>
+      call("write_properties", { text, properties, documentType }),
     trash: (path) => call("trash", { path }),
     removeClone: (path, parent) => call("remove_clone", { path, parent }),
     trashed: () => call("trashed"),
     restore: (path) => call("restore", { path }),
     resolveLink: (from, target) => call("resolve_link", { from, target }),
+    resolveParent: (from, target) => call("resolve_parent", { from, target }),
     linkTarget: (from, path) => call("link_target", { from, path }),
     noteHeadings: (path) => call("note_headings", { path }),
     listNotes: () => call("list_notes"),
@@ -99,6 +105,9 @@ export function createTauriClient(invoke: Invoke = tauriInvoke): Client {
     setText: (path, pages, hash) => call("set_text", { path, pages, hash }),
     clearText: (documentType) => call("clear_text", { documentType }),
     backlinks: (path) => call("backlinks", { path }),
+    sheetBacklinks: (path) => call("sheet_backlinks", { path }),
+    unreadLinks: () => call("unread_links"),
+    unreadable: () => call("unreadable"),
     usedBy: (path) => call("used_by", { path }),
     dependents: (path) => call("dependents", { path }),
     readFile: async (path) => {
@@ -119,6 +128,8 @@ export function createTauriClient(invoke: Invoke = tauriInvoke): Client {
     moveRewrites: (path, folder) => call("move_rewrites", { path, folder }),
     applyLinkRewrites: (rewrites) => call("apply_link_rewrites", { rewrites }),
     recentVaults: () => call("recent_vaults"),
+    removeRecentVault: (vault) => call("remove_recent_vault", { vault }),
+    lastVault: () => call("last_vault"),
     watchVault(onDelta) {
       // The shell watches the vault's folder and emits `vault-changed`
       // with each index delta (issue #60); this listens for them.

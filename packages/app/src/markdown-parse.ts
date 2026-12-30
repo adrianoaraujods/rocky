@@ -20,6 +20,12 @@ import {
 } from "./markdown-html.ts"
 import { longHighlights, placeInHighlight } from "./markdown-highlights.ts"
 import { obsidianMaths, readingMathsOf } from "./markdown-maths.ts"
+import {
+  nextNote,
+  PIECES,
+  type PieceSizes,
+  readInPieces,
+} from "./markdown-pieces.ts"
 
 /** Adds what Rocky reads itself to the library's syntax. */
 function useSyntax(this: Processor, ...syntaxes: object[]) {
@@ -434,13 +440,41 @@ const HOLDS_BLOCKS = new Set(["blockquote", "footnoteDefinition", "listItem"])
 type Place = ReturnType<typeof placeInHighlight>
 const asWritten: Place = ({ offset = 0 }) => offset
 
+type Read = {
+  constructs: Construct[]
+  /** The place that the nodes of the construct at a place count from. */
+  baseAt: (place: number) => number
+}
+
 /** The constructs of `text` from `offset` on, those in table cells if asked. */
 function readConstructs(
   text: string,
   offset: number,
-  inTables = false,
-): Construct[] {
+  inTables: boolean,
+  { long, piece }: PieceSizes,
+): Read {
   const body = text.slice(offset)
+  // The parser does not count a mark at the start.
+  if (inTables || body.length < long || body.startsWith("\uFEFF"))
+    return {
+      constructs: readAll(body, offset, inTables).constructs,
+      baseAt: () => offset,
+    }
+  const { constructs, baseAt } = readInPieces(body, piece, (part) =>
+    readAll(part),
+  )
+  return {
+    constructs: constructs.map((construct) => ({
+      ...construct,
+      from: construct.from + offset,
+      to: construct.to + offset,
+    })),
+    baseAt: (place) => baseAt(place - offset) + offset,
+  }
+}
+
+/** The constructs of `body`, which is at `offset` in the note. */
+function readAll(body: string, offset = 0, inTables = false) {
   const constructs: Construct[] = []
   const walk = (node: Construct["node"], place: Place) => {
     if (node.position) {
@@ -448,7 +482,9 @@ function readConstructs(
       const to = place(node.position.end) + offset
       constructs.push({ type: node.type, from, to, node })
       if (node.type === "text")
-        for (const { index } of text.slice(from, to).matchAll(ESCAPE))
+        for (const { index } of body
+          .slice(from - offset, to - offset)
+          .matchAll(ESCAPE))
           constructs.push({
             type: "escape",
             from: from + index,
@@ -476,8 +512,9 @@ function readConstructs(
       walk(child, inside)
     }
   }
-  for (const node of parse(body).children) walk(node, asWritten)
-  return constructs
+  const { children } = parse(body)
+  for (const node of children) walk(node, asWritten)
+  return { constructs, last: children.at(-1) }
 }
 
 /**
@@ -485,17 +522,27 @@ function readConstructs(
  * `%%…%%` that starts a line can go over blocks of any kind, which the parser
  * would read, so they are blanked out for it. The text after one is a paragraph.
  */
-function readBlocks(text: string, offset: number, inTables = false) {
+function readBlocks(
+  text: string,
+  offset: number,
+  inTables = false,
+  sizes = PIECES,
+) {
   const comments: Construct[] = []
   for (let source = text; ; ) {
-    const constructs = readConstructs(source, offset, inTables)
+    const { constructs, baseAt } = readConstructs(
+      source,
+      offset,
+      inTables,
+      sizes,
+    )
     let end = 0
     let next = ""
     for (const { node, from: start } of constructs) {
       if (node.type !== "paragraph" && node.type !== "heading") continue
       // The definitions right above a heading count as part of it.
       const first = node.children[0]?.position?.start.offset
-      const from = first === undefined ? start : first + offset
+      const from = first === undefined ? start : first + baseAt(start)
       if (from < end || !source.startsWith("%%", from)) continue
       if (from > 0 && source[from - 1] !== "\n") continue
       const close = source.indexOf("%%", from + 2)
@@ -521,7 +568,8 @@ function readBlocks(text: string, offset: number, inTables = false) {
       )
         break
     }
-    if (end === 0) return { constructs: [...constructs, ...comments], source }
+    if (end === 0)
+      return { constructs: [...constructs, ...comments], source, baseAt }
     source = next + source.slice(end)
   }
 }
@@ -530,16 +578,18 @@ function readBlocks(text: string, offset: number, inTables = false) {
  * Every construct of a note, in the order they start. `codemirror-obsidian-md`
  * 0.3.0 has the same pipeline, but drops tables, code, maths and footnotes.
  */
-function parseConstructs(text: string): Construct[] {
+function parseConstructs(text: string, sizes: PieceSizes): Construct[] {
   let constructs: Construct[]
   try {
     // Frontmatter would read as a rule and a heading.
     const offset = frontmatterLength(text)
-    const read = readBlocks(text, offset)
+    if (text.length >= sizes.long) nextNote()
+    const read = readBlocks(text, offset, false, sizes)
     constructs = read.constructs
     const inHtml = htmlReader(read.source, constructs)
-    for (const { node } of constructs)
-      if (node.type === "table") linkCells(text, offset, node, inHtml)
+    for (const { node, from } of constructs)
+      if (node.type === "table")
+        linkCells(text, read.baseAt(from), node, inHtml)
     constructs.push(...linksInHtml(constructs, inHtml))
   } catch {
     return []
@@ -549,7 +599,11 @@ function parseConstructs(text: string): Construct[] {
   return all
 }
 
-export const parseMarkdownPreview: NoteParser = blockIdParser(parseConstructs)
+/** Parses a note, a long one in pieces of about the `sizes` given. */
+export const previewParser = (sizes: PieceSizes): NoteParser =>
+  blockIdParser((text) => parseConstructs(text, sizes))
+
+export const parseMarkdownPreview: NoteParser = previewParser(PIECES)
 
 /** Parses a part of a note, whose text may name the note's definitions. */
 export function partParser(definitions: string): NoteParser {

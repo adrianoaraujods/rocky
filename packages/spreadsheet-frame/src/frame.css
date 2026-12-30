@@ -20,6 +20,11 @@ body {
   position: relative;
 }
 
+/* The pointer is on the text of a linked cell. Univer sets a cursor itself. */
+:root[data-on-link] [data-editor] canvas {
+  cursor: pointer !important;
+}
+
 /*
  * While the file is read, and until Univer shows an outline of the sheet. The
  * app says the same until the page has started. `--loading-delay` is how long

@@ -1,91 +1,19 @@
 //! The vault core, running natively (ADR-0016): `rocky-core` on a folder on
 //! the device, served to the webview as commands. `@rocky/client/tauri` is
 //! the other side of these commands; keep the two in step.
-//!
-//! The open vault sits behind an async mutex, so calls run one at a time, in
-//! the order they arrive, as the Worker transport runs them on the web.
 
 use std::path::PathBuf;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant};
 
 use rocky_core::{
-    FolderStorage, Heading, NodeKind, NoteSummary, PluginFolder, ResolvedLink, SearchResult,
-    Settings, Snippet, SweepStep, TrashEntry, TreeNode, Vault, VaultPath, sweep_pause,
+    Heading, IndexDelta, NodeKind, NoteSummary, ParentResolution, PluginFolder, ResolvedLink,
+    SearchResult, Settings, SheetBacklink, Snippet, TrashEntry, UnreadLinks, Unreadable, VaultPath,
 };
 use serde::{Deserialize, Serialize};
 use tauri::Emitter as _;
-use tauri::async_runtime::Mutex;
 use tauri_plugin_opener::OpenerExt as _;
 
+use crate::open_vault::{OpenVault, Tell};
 use crate::recent::RecentVaults;
-
-/// The vault the webview has open, if any. Cloneable, so the watcher's
-/// sweep task (issue #60) can hold the same state; the second field counts
-/// opens, and a sweep for an earlier generation stops itself. The third
-/// field is the vault's folder, which a terminal starts in (issue #99).
-#[derive(Clone, Default)]
-pub struct OpenVault(
-    Arc<Mutex<Option<Vault<FolderStorage>>>>,
-    Arc<AtomicU64>,
-    Arc<std::sync::Mutex<Option<PathBuf>>>,
-);
-
-impl OpenVault {
-    /// The open vault's folder on the device, if a vault is open.
-    pub fn root(&self) -> Option<PathBuf> {
-        self.2.lock().unwrap_or_else(|e| e.into_inner()).clone()
-    }
-}
-
-/// Spawns the watcher's sweep for this open (issue #60): every second, or
-/// less often when sweeps are slow ([`sweep_pause`]), it reconciles the index
-/// with the folder (`Vault::sweep_step`) and emits
-/// `vault-changed` with what changed outside Rocky, as index deltas —
-/// paths, never file bytes. Every open bumps the generation, so a sweep
-/// for a vault that was replaced or closed stops itself, and tasks never
-/// pile up.
-fn spawn_watcher(app: tauri::AppHandle, open: OpenVault) {
-    let generation = open.1.fetch_add(1, Ordering::SeqCst) + 1;
-    tauri::async_runtime::spawn(async move {
-        let mut pause = sweep_pause(Duration::ZERO);
-        loop {
-            tokio::time::sleep(pause).await;
-            if open.1.load(Ordering::SeqCst) != generation {
-                break;
-            }
-            // Calls that wait for the vault get it between two steps.
-            let mut busy = Duration::ZERO;
-            let swept = loop {
-                let mut vault = open.0.lock().await;
-                // Replaced or closed since the last step.
-                if open.1.load(Ordering::SeqCst) != generation {
-                    return;
-                }
-                let Some(vault) = vault.as_mut() else {
-                    break Ok(None);
-                };
-                let started = Instant::now();
-                let step = vault.sweep_step().await;
-                busy += started.elapsed();
-                match step {
-                    Ok(SweepStep::More) => {}
-                    Ok(SweepStep::Done(delta)) => break Ok(delta),
-                    Err(error) => break Err(error),
-                }
-            };
-            pause = sweep_pause(busy);
-            // Busy or a storage hiccup: the next sweep reconciles.
-            if let Ok(Some(delta)) = swept {
-                // A window that is gone takes this sweep with it.
-                if app.emit("vault-changed", &delta).is_err() {
-                    break;
-                }
-            }
-        }
-    });
-}
 
 /// Which vault to open: `VaultRef` in `@rocky/client`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -106,11 +34,17 @@ pub struct CommandError {
 }
 
 impl CommandError {
-    fn new(code: &'static str, message: impl Into<String>) -> Self {
+    pub fn new(code: &'static str, message: impl Into<String>) -> Self {
         Self {
             code,
             message: message.into(),
         }
+    }
+}
+
+impl std::fmt::Display for CommandError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
     }
 }
 
@@ -133,48 +67,50 @@ impl From<rocky_core::Error> for CommandError {
     }
 }
 
-type Result<T> = std::result::Result<T, CommandError>;
+pub type Result<T> = std::result::Result<T, CommandError>;
+
+/// Emits `vault-changed` with what changes in the vault outside Rocky; whether
+/// there is still a window for it.
+pub fn teller(app: tauri::AppHandle) -> impl Tell {
+    move |delta: &IndexDelta| app.emit("vault-changed", delta).is_ok()
+}
 
 /// Opens the vault in `vault`'s folder, replacing the open one, and puts it
-/// at the top of the recent vaults.
+/// at the top of the recent vaults, as the last vault too. Gives why that
+/// could not be saved, if it could not: the vault is open all the same.
 #[tauri::command]
 pub async fn open_vault(
     app: tauri::AppHandle,
     open: tauri::State<'_, OpenVault>,
     recent: tauri::State<'_, RecentVaults>,
     vault: VaultRef,
-) -> Result<()> {
+) -> Result<Option<String>> {
     let VaultRef::Folder { path } = vault else {
         return Err(CommandError::new(
             "InvalidPath",
             "Browser vaults are not available in the desktop app",
         ));
     };
-    // One spelling per folder, so the recent list never repeats it.
-    let path = std::fs::canonicalize(&path).map_err(|error| {
-        CommandError::new("Storage", format!("\"{}\": {error}", path.display()))
-    })?;
-    let opened = Vault::open(storage(&path)?).await?;
-    *open.2.lock().unwrap_or_else(|e| e.into_inner()) = Some(path.clone());
-    *open.0.lock().await = Some(opened);
-    spawn_watcher(app, open.inner().clone());
-    if let Err(error) = recent.record(path) {
-        eprintln!("rocky: could not save the recent vaults: {error}");
-    }
-    Ok(())
+    let path = open.open(&path, teller(app)).await?;
+    Ok(recent.record(path).err().map(|error| error.to_string()))
 }
 
-/// The open vault's folder tree.
+/// The open vault's folder tree: what changed in it since the revision
+/// `since`, or all of it.
 #[tauri::command]
-pub async fn vault_tree(open: tauri::State<'_, OpenVault>) -> Result<TreeNode> {
-    Ok(opened(&*open.0.lock().await)?.tree())
+pub async fn vault_tree(
+    open: tauri::State<'_, OpenVault>,
+    since: Option<String>,
+) -> Result<tauri::ipc::Response> {
+    let changes = open.tree(since.as_deref()).await?;
+    Ok(tauri::ipc::Response::new(changes))
 }
 
 /// The text of the note at `path`.
 #[tauri::command]
 pub async fn read_note(open: tauri::State<'_, OpenVault>, path: String) -> Result<String> {
-    let vault = open.0.lock().await;
-    Ok(opened(&vault)?.read_note(&VaultPath::new(&path)?).await?)
+    let vault = open.turn("readNote").await?;
+    Ok(vault.read_note(&VaultPath::new(&path)?).await?)
 }
 
 /// Saves `text` as the note at `path`, creating it when needed.
@@ -184,8 +120,7 @@ pub async fn write_note(
     path: String,
     text: String,
 ) -> Result<()> {
-    let mut vault = open.0.lock().await;
-    let vault = vault.as_mut().ok_or_else(no_vault)?;
+    let mut vault = open.turn("writeNote").await?;
     Ok(vault.write_note(&VaultPath::new(&path)?, &text).await?)
 }
 
@@ -197,8 +132,7 @@ pub async fn write_file(
     path: String,
     text: String,
 ) -> Result<()> {
-    let mut vault = open.0.lock().await;
-    let vault = vault.as_mut().ok_or_else(no_vault)?;
+    let mut vault = open.turn("writeFile").await?;
     Ok(vault.write_text(&VaultPath::new(&path)?, &text).await?)
 }
 
@@ -217,8 +151,7 @@ pub async fn write_file_bytes(
         .map_err(|error| {
             CommandError::new("Unknown", format!("The bytes are not base64: {error}"))
         })?;
-    let mut vault = open.0.lock().await;
-    let vault = vault.as_mut().ok_or_else(no_vault)?;
+    let mut vault = open.turn("writeFileBytes").await?;
     Ok(vault.write_file(&VaultPath::new(&path)?, &bytes).await?)
 }
 
@@ -231,8 +164,7 @@ pub async fn create_file(
     name: String,
     text: String,
 ) -> Result<String> {
-    let mut vault = open.0.lock().await;
-    let vault = vault.as_mut().ok_or_else(no_vault)?;
+    let mut vault = open.turn("createFile").await?;
     let path = vault
         .create_file(&VaultPath::new(&folder)?, &name, text.as_bytes())
         .await?;
@@ -249,8 +181,7 @@ pub async fn create_note(
     name: String,
     document_type: Option<String>,
 ) -> Result<String> {
-    let mut vault = open.0.lock().await;
-    let vault = vault.as_mut().ok_or_else(no_vault)?;
+    let mut vault = open.turn("createNote").await?;
     let folder = VaultPath::new(&folder)?;
     let path = match document_type {
         Some(id) => {
@@ -270,8 +201,7 @@ pub async fn create_folder(
     folder: String,
     name: String,
 ) -> Result<String> {
-    let mut vault = open.0.lock().await;
-    let vault = vault.as_mut().ok_or_else(no_vault)?;
+    let mut vault = open.turn("createFolder").await?;
     let path = vault
         .create_folder(&VaultPath::new(&folder)?, &name)
         .await?;
@@ -286,8 +216,7 @@ pub async fn rename(
     path: String,
     name: String,
 ) -> Result<String> {
-    let mut vault = open.0.lock().await;
-    let vault = vault.as_mut().ok_or_else(no_vault)?;
+    let mut vault = open.turn("rename").await?;
     let renamed = vault.rename(&VaultPath::new(&path)?, &name).await?;
     Ok(renamed.as_str().to_owned())
 }
@@ -300,28 +229,17 @@ pub async fn move_to(
     path: String,
     folder: String,
 ) -> Result<String> {
-    let mut vault = open.0.lock().await;
-    let vault = vault.as_mut().ok_or_else(no_vault)?;
+    let mut vault = open.turn("moveTo").await?;
     let moved = vault
         .move_to(&VaultPath::new(&path)?, &VaultPath::new(&folder)?)
         .await?;
     Ok(moved.as_str().to_owned())
 }
 
-/// A device folder's storage. Desktop deletes go to the operating system's
-/// trash; Android has none, so they go to the vault's fallback trash.
-fn storage(path: &std::path::Path) -> Result<FolderStorage> {
-    let storage = FolderStorage::new(path)?;
-    #[cfg(desktop)]
-    let storage = storage.with_system_trash();
-    Ok(storage)
-}
-
 /// Moves the note, file or folder at `path` to the trash.
 #[tauri::command]
 pub async fn trash(open: tauri::State<'_, OpenVault>, path: String) -> Result<()> {
-    let mut vault = open.0.lock().await;
-    let vault = vault.as_mut().ok_or_else(no_vault)?;
+    let mut vault = open.turn("trash").await?;
     Ok(vault.trash(&VaultPath::new(&path)?).await?)
 }
 
@@ -332,8 +250,7 @@ pub async fn remove_clone(
     path: String,
     parent: String,
 ) -> Result<()> {
-    let mut vault = open.0.lock().await;
-    let vault = vault.as_mut().ok_or_else(no_vault)?;
+    let mut vault = open.turn("removeClone").await?;
     Ok(vault
         .remove_clone(&VaultPath::new(&path)?, &VaultPath::new(&parent)?)
         .await?)
@@ -350,8 +267,7 @@ pub struct Trash {
 /// what the fallback trash holds.
 #[tauri::command]
 pub async fn trashed(open: tauri::State<'_, OpenVault>) -> Result<Trash> {
-    let vault = open.0.lock().await;
-    let vault = opened(&vault)?;
+    let vault = open.turn("trashed").await?;
     Ok(Trash {
         system: vault.uses_system_trash(),
         entries: vault.trashed().await?,
@@ -362,8 +278,7 @@ pub async fn trashed(open: tauri::State<'_, OpenVault>) -> Result<Trash> {
 /// resolves to that path.
 #[tauri::command]
 pub async fn restore(open: tauri::State<'_, OpenVault>, path: String) -> Result<String> {
-    let mut vault = open.0.lock().await;
-    let vault = vault.as_mut().ok_or_else(no_vault)?;
+    let mut vault = open.turn("restore").await?;
     let restored = vault.restore(&VaultPath::new(&path)?).await?;
     Ok(restored.as_str().to_owned())
 }
@@ -376,8 +291,20 @@ pub async fn resolve_link(
     from: String,
     target: String,
 ) -> Result<ResolvedLink> {
-    let vault = open.0.lock().await;
-    Ok(opened(&vault)?.resolve_link(&VaultPath::new(&from)?, &target))
+    let vault = open.turn("resolveLink").await?;
+    Ok(vault.resolve_link(&VaultPath::new(&from)?, &target))
+}
+
+/// What `target`, an entry of `parents` in the note at `from`, leads to
+/// (ADR-0025).
+#[tauri::command]
+pub async fn resolve_parent(
+    open: tauri::State<'_, OpenVault>,
+    from: String,
+    target: String,
+) -> Result<ParentResolution> {
+    let vault = open.turn("resolveParent").await?;
+    Ok(vault.resolve_parent_link(&VaultPath::new(&from)?, &target))
 }
 
 /// The target a new link to `path`, written in the note at `from`, should
@@ -388,8 +315,8 @@ pub async fn link_target(
     from: String,
     path: String,
 ) -> Result<String> {
-    let vault = open.0.lock().await;
-    Ok(opened(&vault)?.link_target(&VaultPath::new(&from)?, &VaultPath::new(&path)?))
+    let vault = open.turn("linkTarget").await?;
+    Ok(vault.link_target(&VaultPath::new(&from)?, &VaultPath::new(&path)?))
 }
 
 /// The headings in the note at `path`: each `=` heading, with its text and,
@@ -399,16 +326,16 @@ pub async fn note_headings(
     open: tauri::State<'_, OpenVault>,
     path: String,
 ) -> Result<Vec<Heading>> {
-    let vault = open.0.lock().await;
-    Ok(opened(&vault)?.note_headings(&VaultPath::new(&path)?))
+    let vault = open.turn("noteHeadings").await?;
+    Ok(vault.note_headings(&VaultPath::new(&path)?))
 }
 
 /// Searches every note's content for `query`, case-insensitively (issue
 /// #71). Matching notes carry each matching line as context.
 #[tauri::command]
 pub async fn search(open: tauri::State<'_, OpenVault>, query: String) -> Result<Vec<SearchResult>> {
-    let vault = open.0.lock().await;
-    Ok(opened(&vault)?.search(&query).await?)
+    let vault = open.turn("search").await?;
+    Ok(vault.search(&query).await?)
 }
 
 /// The files of `document_type` whose text a plugin has yet to extract for
@@ -418,8 +345,8 @@ pub async fn pending_text(
     open: tauri::State<'_, OpenVault>,
     document_type: String,
 ) -> Result<Vec<VaultPath>> {
-    let vault = open.0.lock().await;
-    Ok(opened(&vault)?.pending_text(&document_type))
+    let vault = open.turn("pendingText").await?;
+    Ok(vault.pending_text(&document_type))
 }
 
 /// What tells the content the file at `path` has now from any other, for
@@ -429,10 +356,8 @@ pub async fn content_hash(
     open: tauri::State<'_, OpenVault>,
     path: String,
 ) -> Result<Option<String>> {
-    let vault = open.0.lock().await;
-    Ok(opened(&vault)?
-        .content_hash(&VaultPath::new(&path)?)
-        .await?)
+    let vault = open.turn("contentHash").await?;
+    Ok(vault.content_hash(&VaultPath::new(&path)?).await?)
 }
 
 /// Keeps `pages` as the searchable text of the file at `path` (issue #94),
@@ -444,8 +369,7 @@ pub async fn set_text(
     pages: Vec<String>,
     hash: String,
 ) -> Result<()> {
-    let mut vault = open.0.lock().await;
-    let vault = vault.as_mut().ok_or_else(no_vault)?;
+    let mut vault = open.turn("setText").await?;
     Ok(vault
         .set_text(&VaultPath::new(&path)?, pages, &hash)
         .await?)
@@ -454,31 +378,52 @@ pub async fn set_text(
 /// Drops everything extracted for `document_type` (issue #94).
 #[tauri::command]
 pub async fn clear_text(open: tauri::State<'_, OpenVault>, document_type: String) -> Result<()> {
-    let mut vault = open.0.lock().await;
-    let vault = vault.as_mut().ok_or_else(no_vault)?;
+    let mut vault = open.turn("clearText").await?;
     Ok(vault.clear_text(&document_type).await?)
 }
 
 /// Every note with its title and aliases, sorted by path, from the index.
 #[tauri::command]
 pub async fn list_notes(open: tauri::State<'_, OpenVault>) -> Result<Vec<NoteSummary>> {
-    Ok(opened(&*open.0.lock().await)?.list_notes())
+    Ok(open.turn("listNotes").await?.list_notes())
 }
 
 /// The notes that link to the note at `path`, sorted by path (issue #65):
 /// every note whose links resolve to it.
 #[tauri::command]
 pub async fn backlinks(open: tauri::State<'_, OpenVault>, path: String) -> Result<Vec<VaultPath>> {
-    let vault = open.0.lock().await;
-    Ok(opened(&vault)?.backlinks(&VaultPath::new(&path)?).await?)
+    let vault = open.turn("backlinks").await?;
+    Ok(vault.backlinks(&VaultPath::new(&path)?).await?)
+}
+
+/// The cells of spreadsheets that link to the note or file at `path`.
+#[tauri::command]
+pub async fn sheet_backlinks(
+    open: tauri::State<'_, OpenVault>,
+    path: String,
+) -> Result<Vec<SheetBacklink>> {
+    let vault = open.turn("sheetBacklinks").await?;
+    Ok(vault.sheet_backlinks(&VaultPath::new(&path)?))
+}
+
+/// The spreadsheets and notes whose links could not be read, and why.
+#[tauri::command]
+pub async fn unread_links(open: tauri::State<'_, OpenVault>) -> Result<Vec<UnreadLinks>> {
+    Ok(open.turn("unreadLinks").await?.unread_links())
+}
+
+/// The folders and files that could not be read, and why.
+#[tauri::command]
+pub async fn unreadable(open: tauri::State<'_, OpenVault>) -> Result<Vec<Unreadable>> {
+    Ok(open.turn("unreadable").await?.unreadable())
 }
 
 /// The notes that import, include or embed `path` directly (ADR-0024,
 /// issue #68), sorted by path. Empty when none do.
 #[tauri::command]
 pub async fn used_by(open: tauri::State<'_, OpenVault>, path: String) -> Result<Vec<VaultPath>> {
-    let vault = open.0.lock().await;
-    Ok(opened(&vault)?.used_by(&VaultPath::new(&path)?))
+    let vault = open.turn("usedBy").await?;
+    Ok(vault.used_by(&VaultPath::new(&path)?))
 }
 
 /// Every note that depends on `path` directly or transitively (issue #68,
@@ -486,8 +431,8 @@ pub async fn used_by(open: tauri::State<'_, OpenVault>, path: String) -> Result<
 /// `path` itself.
 #[tauri::command]
 pub async fn dependents(open: tauri::State<'_, OpenVault>, path: String) -> Result<Vec<VaultPath>> {
-    let vault = open.0.lock().await;
-    Ok(opened(&vault)?.dependents(&VaultPath::new(&path)?))
+    let vault = open.turn("dependents").await?;
+    Ok(vault.dependents(&VaultPath::new(&path)?))
 }
 
 /// The bytes of the file at `path` (issue #68): any indexed note or file,
@@ -501,8 +446,8 @@ pub async fn read_file(
     open: tauri::State<'_, OpenVault>,
     path: String,
 ) -> Result<tauri::ipc::Response> {
-    let vault = open.0.lock().await;
-    match opened(&vault)?.read_file(&VaultPath::new(&path)?).await? {
+    let vault = open.turn("readFile").await?;
+    match vault.read_file(&VaultPath::new(&path)?).await? {
         Some(bytes) => Ok(tauri::ipc::Response::new(bytes)),
         None => Err(CommandError::new(
             "NotFound",
@@ -522,9 +467,8 @@ pub async fn open_file(
 ) -> Result<()> {
     let path = VaultPath::new(&path)?;
     let full = {
-        let vault = open.0.lock().await;
-        let vault = opened(&vault)?;
-        if !contains_non_note_file(&vault.tree(), &path) {
+        let vault = open.turn("openFile").await?;
+        if vault.kind(&path) != Some(NodeKind::File) {
             return Err(CommandError::new(
                 "NotFound",
                 format!("\"{path}\" is not an indexed non-note file"),
@@ -538,15 +482,6 @@ pub async fn open_file(
     app.opener()
         .open_path(full.to_string_lossy().into_owned(), None::<&str>)
         .map_err(|error| CommandError::new("Storage", format!("\"{path}\": {error}")))
-}
-
-fn contains_non_note_file(node: &TreeNode, path: &VaultPath) -> bool {
-    if node.path == *path {
-        return node.kind == NodeKind::File;
-    }
-    node.children
-        .iter()
-        .any(|child| contains_non_note_file(child, path))
 }
 
 /// A [`rocky_core::LinkRewrite`] over the wire (issue #67): camelCase, with
@@ -604,6 +539,24 @@ impl From<rocky_core::ChildNote> for ChildNoteDto {
     }
 }
 
+/// A [`rocky_core::DrawingConversion`] over the wire.
+#[derive(Serialize)]
+pub struct DrawingConversionDto {
+    path: String,
+    rewrites: Vec<RewriteDto>,
+    parts: Vec<rocky_core::PartLink>,
+}
+
+impl From<rocky_core::DrawingConversion> for DrawingConversionDto {
+    fn from(conversion: rocky_core::DrawingConversion) -> Self {
+        Self {
+            path: conversion.path.to_string(),
+            rewrites: conversion.rewrites.iter().map(RewriteDto::from).collect(),
+            parts: conversion.parts,
+        }
+    }
+}
+
 /// The link rewrites renaming the note at `path` to `name` would make
 /// (issue #67): planned, not applied — see `apply_link_rewrites`.
 #[tauri::command]
@@ -612,8 +565,8 @@ pub async fn rename_rewrites(
     path: String,
     name: String,
 ) -> Result<Vec<RewriteDto>> {
-    let vault = open.0.lock().await;
-    let rewrites = opened(&vault)?
+    let vault = open.turn("renameRewrites").await?;
+    let rewrites = vault
         .rename_rewrites(&VaultPath::new(&path)?, &name)
         .await?;
     Ok(rewrites.iter().map(RewriteDto::from).collect())
@@ -628,8 +581,8 @@ pub async fn move_rewrites(
     path: String,
     folder: String,
 ) -> Result<Vec<RewriteDto>> {
-    let vault = open.0.lock().await;
-    let rewrites = opened(&vault)?
+    let vault = open.turn("moveRewrites").await?;
+    let rewrites = vault
         .move_rewrites(&VaultPath::new(&path)?, &VaultPath::new(&folder)?)
         .await?;
     Ok(rewrites.iter().map(RewriteDto::from).collect())
@@ -642,8 +595,7 @@ pub async fn apply_link_rewrites(
     open: tauri::State<'_, OpenVault>,
     rewrites: Vec<RewriteDto>,
 ) -> Result<()> {
-    let mut vault = open.0.lock().await;
-    let vault = vault.as_mut().ok_or_else(no_vault)?;
+    let mut vault = open.turn("applyLinkRewrites").await?;
     let rewrites: Vec<rocky_core::LinkRewrite> = rewrites
         .into_iter()
         .map(rocky_core::LinkRewrite::try_from)
@@ -661,48 +613,77 @@ pub async fn create_child_note(
     parent: String,
     name: String,
 ) -> Result<ChildNoteDto> {
-    let mut vault = open.0.lock().await;
-    let vault = vault.as_mut().ok_or_else(no_vault)?;
+    let mut vault = open.turn("createChildNote").await?;
     Ok(vault
         .create_child_note(&VaultPath::new(&parent)?, &name)
         .await?
         .into())
 }
 
+/// What converting the Obsidian drawing at `path` to `drawing` would do
+/// (ADR-0038).
+#[tauri::command]
+pub async fn drawing_conversion(
+    open: tauri::State<'_, OpenVault>,
+    path: String,
+    drawing: String,
+) -> Result<DrawingConversionDto> {
+    let vault = open.turn("drawingConversion").await?;
+    Ok(vault
+        .drawing_conversion(&VaultPath::new(&path)?, &drawing)
+        .await?
+        .into())
+}
+
+/// Converts the Obsidian drawing at `path`, whose content hash is `hash`, to
+/// `drawing`; resolves to the new file's path.
+#[tauri::command]
+pub async fn convert_drawing(
+    open: tauri::State<'_, OpenVault>,
+    path: String,
+    hash: String,
+    drawing: String,
+) -> Result<String> {
+    let mut vault = open.turn("convertDrawing").await?;
+    let made = vault
+        .convert_drawing(&VaultPath::new(&path)?, &hash, &drawing)
+        .await?;
+    Ok(made.as_str().to_owned())
+}
+
 /// The open vault's workspace settings.
 #[tauri::command]
 pub async fn read_settings(open: tauri::State<'_, OpenVault>) -> Result<Settings> {
-    Ok(opened(&*open.0.lock().await)?.settings().clone())
+    Ok(open.turn("readSettings").await?.settings().clone())
 }
 
 /// Whether the open vault has saved settings; a vault without them is being
 /// opened for the first time (issue #106).
 #[tauri::command]
 pub async fn has_settings(open: tauri::State<'_, OpenVault>) -> Result<bool> {
-    Ok(opened(&*open.0.lock().await)?.has_settings())
+    Ok(open.turn("hasSettings").await?.has_settings())
 }
 
 /// Saves and applies the open vault's workspace settings.
 #[tauri::command]
 pub async fn write_settings(open: tauri::State<'_, OpenVault>, settings: Settings) -> Result<()> {
-    let mut vault = open.0.lock().await;
-    let vault = vault.as_mut().ok_or_else(no_vault)?;
+    let mut vault = open.turn("writeSettings").await?;
     Ok(vault.write_settings(settings).await?)
 }
 
 /// The CSS files in `.rocky/snippets/`, sorted by name (issue #72).
 #[tauri::command]
 pub async fn list_snippets(open: tauri::State<'_, OpenVault>) -> Result<Vec<Snippet>> {
-    let vault = open.0.lock().await;
-    Ok(opened(&vault)?.list_snippets().await?)
+    let vault = open.turn("listSnippets").await?;
+    Ok(vault.list_snippets().await?)
 }
 
 /// The folders in `.rocky/plugins/` (issue #91); empty until the vault allows
 /// third-party plugins.
 #[tauri::command]
 pub async fn list_plugins(open: tauri::State<'_, OpenVault>) -> Result<Vec<PluginFolder>> {
-    let vault = open.0.lock().await;
-    Ok(opened(&vault)?.list_plugins().await?)
+    let vault = open.turn("listPlugins").await?;
+    Ok(vault.list_plugins().await?)
 }
 
 /// The text of a file in a third-party plugin's folder (issue #91), if any.
@@ -712,22 +693,22 @@ pub async fn read_plugin_file(
     id: String,
     path: String,
 ) -> Result<Option<String>> {
-    let vault = open.0.lock().await;
-    Ok(opened(&vault)?.read_plugin_file(&id, &path).await?)
+    let vault = open.turn("readPluginFile").await?;
+    Ok(vault.read_plugin_file(&id, &path).await?)
 }
 
 /// The window layout kept in `.rocky/layout.json` (issue #87), if any.
 #[tauri::command]
 pub async fn read_layout(open: tauri::State<'_, OpenVault>) -> Result<Option<String>> {
-    let vault = open.0.lock().await;
-    Ok(opened(&vault)?.read_layout().await?)
+    let vault = open.turn("readLayout").await?;
+    Ok(vault.read_layout().await?)
 }
 
 /// Saves the window layout in `.rocky/layout.json`.
 #[tauri::command]
 pub async fn write_layout(open: tauri::State<'_, OpenVault>, layout: String) -> Result<()> {
-    let vault = open.0.lock().await;
-    Ok(opened(&vault)?.write_layout(&layout).await?)
+    let vault = open.turn("writeLayout").await?;
+    Ok(vault.write_layout(&layout).await?)
 }
 
 /// The recently opened vaults, most recent first.
@@ -738,6 +719,32 @@ pub fn recent_vaults(recent: tauri::State<'_, RecentVaults>) -> Vec<VaultRef> {
         .into_iter()
         .map(|path| VaultRef::Folder { path })
         .collect()
+}
+
+/// Takes `vault` off the recent vaults and leaves its files alone. One the user
+/// left while it was opening no longer opens, which would list it again.
+#[tauri::command]
+pub fn remove_recent_vault(
+    open: tauri::State<'_, OpenVault>,
+    recent: tauri::State<'_, RecentVaults>,
+    vault: VaultRef,
+) -> Result<()> {
+    let VaultRef::Folder { path } = vault else {
+        return Err(CommandError::new(
+            "InvalidPath",
+            "Browser vaults are not available in the desktop app",
+        ));
+    };
+    open.ask();
+    recent
+        .remove(&path)
+        .map_err(|error| CommandError::new("Storage", error.to_string()))
+}
+
+/// The vault to start in: the one opened last, if any.
+#[tauri::command]
+pub fn last_vault(recent: tauri::State<'_, RecentVaults>) -> Option<VaultRef> {
+    recent.last().map(|path| VaultRef::Folder { path })
 }
 
 /// Asks the user for a folder with the system dialog; `None` when they
@@ -760,6 +767,9 @@ pub async fn pick_vault_folder(app: tauri::AppHandle) -> Result<Option<VaultRef>
             .map(|folder| {
                 folder
                     .into_path()
+                    // Spelled as the recent vaults list it, so the app can
+                    // tell that both are one vault. Opening says what is wrong.
+                    .map(|path| std::fs::canonicalize(&path).unwrap_or(path))
                     .map(|path| VaultRef::Folder { path })
                     .map_err(|error| CommandError::new("Storage", error.to_string()))
             })
@@ -796,11 +806,7 @@ fn pick_error_code(error: &rocky_folder_picker::PickError) -> &'static str {
     }
 }
 
-fn opened(vault: &Option<Vault<FolderStorage>>) -> Result<&Vault<FolderStorage>> {
-    vault.as_ref().ok_or_else(no_vault)
-}
-
-fn no_vault() -> CommandError {
+pub fn no_vault() -> CommandError {
     CommandError::new("NoVault", "No vault is open")
 }
 

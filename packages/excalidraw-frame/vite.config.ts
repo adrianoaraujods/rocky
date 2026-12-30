@@ -46,6 +46,9 @@ export default defineConfig(({ command }) => ({
       : {},
   resolve: {
     alias: {
+      "@braintree/sanitize-url": fileURLToPath(
+        new URL("./src/sanitize-url.ts", import.meta.url),
+      ),
       "@excalidraw/mermaid-to-excalidraw": fileURLToPath(
         new URL("./src/mermaid-stub.ts", import.meta.url),
       ),

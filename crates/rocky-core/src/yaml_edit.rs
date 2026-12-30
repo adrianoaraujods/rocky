@@ -51,7 +51,7 @@ pub(crate) fn edit(yaml: &str, old: &Properties, new: &Properties, eol: &str) ->
 /// Whether two values are one to the panel, which holds numbers as
 /// JavaScript does: `4.0` is 4, large numbers are rounded, and a
 /// mapping's number-like keys come first.
-fn same(a: &Value, b: &Value) -> bool {
+pub(crate) fn same(a: &Value, b: &Value) -> bool {
     #[allow(clippy::cast_precision_loss)]
     fn number(value: &Value) -> Option<f64> {
         match value {
@@ -264,12 +264,21 @@ impl Layout {
             // What is before the value, such as extra spaces, stays; the
             // comments inside a block scalar's first line do not fit after.
             if !self.comments.iter().any(|c| range.contains(&c.start)) {
-                let text = if range.start == at.colon {
-                    text.as_str()
-                } else {
-                    text.trim_start()
+                // A tag or an anchor before the value is not cut with it.
+                let before = &yaml[at.colon..range.start];
+                if matches!(value, Value::Null) && before.trim().is_empty() {
+                    return Some(vec![(at.colon..range.end, String::new())]);
+                }
+                let quote = match value {
+                    Value::String(date) if is_date(date) => yaml[range.clone()]
+                        .get(..1)
+                        .filter(|quote| matches!(*quote, "'" | "\""))
+                        .unwrap_or_default(),
+                    _ => "",
                 };
-                return Some(vec![(range.clone(), text.to_owned())]);
+                let space = if range.start == at.colon { " " } else { "" };
+                let text = format!("{space}{quote}{}{quote}", text.trim_start());
+                return Some(vec![(range.clone(), text)]);
             }
         }
         let mut replaced = at.colon..range.end;
@@ -501,10 +510,28 @@ fn next_line(text: &str, at: usize) -> usize {
         .map_or(text.len(), |found| at + found + 1)
 }
 
+/// Whether `text` has the form of an ISO date (`2026-12-24`) or of a local date
+/// and time (`2026-12-24T14:30`, with or without seconds).
+fn is_date(text: &str) -> bool {
+    const FORM: &[u8] = b"0000-00-00T00:00:00";
+    matches!(text.len(), 10 | 16 | 19)
+        && text.bytes().zip(FORM).all(|(byte, form)| match form {
+            b'0' => byte.is_ascii_digit(),
+            _ => byte == *form,
+        })
+}
+
 /// `key: value` as new YAML lines.
 fn entry(key: &str, value: &Value, indent: &str, eol: &str) -> Option<String> {
     let one = Properties::from_entries([(key.to_owned(), value.clone())]);
-    let yaml = serde_saphyr::to_string(&one).ok()?;
+    let mut yaml = serde_saphyr::to_string(&one).ok()?;
+    if let Value::String(date) = value
+        && is_date(date)
+    {
+        // The library quotes dates, as YAML once had a type for them. They are
+        // text here either way, and written as people and other apps do.
+        yaml = yaml.replace(&format!(": \"{date}\""), &format!(": {date}"));
+    }
     Some(
         yaml.lines()
             .map(|line| {

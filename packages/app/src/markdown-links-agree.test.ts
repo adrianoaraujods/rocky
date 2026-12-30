@@ -19,7 +19,11 @@ import { expect, it } from "vitest"
 
 import * as core from "../../client/wasm/rocky_wasm.js"
 import { decodeMarkdownDestination } from "./link-text.ts"
-import { parseMarkdownPreview } from "./markdown-parse.ts"
+import {
+  footnoteOf,
+  parseMarkdownPreview,
+  previewParser,
+} from "./markdown-parse.ts"
 
 const SEED = Number(process.env.ROCKY_LINK_SEED ?? 4)
 const NOTES = Number(process.env.ROCKY_LINK_NOTES ?? 1500)
@@ -209,6 +213,86 @@ it.each([
     const different = Array.from({ length: NOTES }, note).filter(difference)
     expect(
       different.slice(0, 5).map(shortest),
+      `${different.length} notes`,
+    ).toEqual([])
+  },
+  600_000,
+)
+
+/** What holds blocks, each of which is a construct too. */
+const HOLDERS = new Set([
+  "blockquote",
+  "footnoteDefinition",
+  "list",
+  "listItem",
+])
+
+/** What a parser finds in `text`, to compare. */
+function foundBy(parse: typeof parseMarkdownPreview, text: string) {
+  const plain = (node: Node): unknown => {
+    const {
+      position: _,
+      children,
+      ...rest
+    } = node as Node & {
+      position?: unknown
+    }
+    return {
+      ...rest,
+      ...(!HOLDERS.has(node.type) &&
+        children && { children: children.map(plain) }),
+    }
+  }
+  return parse(text)
+    .map(({ type, from, to, node }) =>
+      JSON.stringify([type, from, to, plain(node), footnoteOf(node)]),
+    )
+    .join("\n")
+}
+
+// A long note is read in pieces, which has to find what reading it at once does.
+it.each([
+  { html: false, references: false },
+  { html: true, references: true },
+])(
+  "a note read in pieces is as it is read at once with %o",
+  (kinds) => {
+    const note = noteMaker(SEED, kinds)
+    const atOnce = previewParser({ long: Infinity, piece: 0 })
+    const inPieces = previewParser({ long: 0, piece: 0 })
+    const fillers = ["A line of plain text", "# Heading", "Text [^1] here [r2]"]
+    const more = [
+      "[^1]: Said here",
+      "[r2]: E.md",
+      "$$\nx",
+      "```\nx\n```",
+      "%%\n[[H]]",
+    ]
+    const differ = (text: string) =>
+      foundBy(atOnce, text) !== foundBy(inPieces, text)
+    const different: string[] = []
+    for (let count = 0; count < NOTES; count += 1) {
+      const text = [
+        note(),
+        fillers[count % 3],
+        note(),
+        more[count % 7] ?? "",
+        fillers[(count >> 2) % 3],
+        note(),
+      ].join("\n\n")
+      // The second time some pieces are known, and what is around them is not.
+      if (differ(text) || differ(`${fillers[0]}\n\n${text}`))
+        different.push(text)
+    }
+    const shorter = (text: string): string => {
+      const lines = text.split("\n")
+      const next = lines
+        .map((_, left) => lines.toSpliced(left, 1).join("\n"))
+        .find(differ)
+      return next === undefined ? text : shorter(next)
+    }
+    expect(
+      different.slice(0, 5).map(shorter),
       `${different.length} notes`,
     ).toEqual([])
   },

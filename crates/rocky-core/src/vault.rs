@@ -7,17 +7,19 @@ use std::time::Duration;
 use futures_util::future::join_all;
 
 use crate::dependencies::{module_name_to_keep, path_like, resolve_dependency};
+use crate::drawing::{Drawing, escape};
 use crate::headings::{Heading, match_heading};
 use crate::ignore::IgnoreRules;
-use crate::index::{Content, Index, NoteIndex};
+use crate::index::{Content, DrawingKind, Index, NoteIndex};
 use crate::links::{
-    Link, LinkSyntax, Resolution, ResolvedLink, Target, extract_links, has_url_scheme,
-    join_relative, relative_target,
+    Link, LinkSyntax, ParentResolution, Resolution, ResolvedLink, Target, extract_links,
+    has_url_scheme, join_relative, relative_target,
 };
 use crate::markdown::{address, extract_markdown_links, match_markdown_heading, percent_encode};
 use crate::search::{SearchResult, search_note, search_pages};
 use crate::search_text::{SearchText, hash_key};
 use crate::settings::{LinkTargetStyle, MarkdownLinks, settings_path};
+use crate::spreadsheet::{self, LARGEST_FILE, SheetLinks, is_spreadsheet};
 use crate::text::{bytes_of, is_marked, text_of};
 use crate::trash::{self, TrashEntry};
 use crate::tree::{self, NodeKind, TreeNode, name_key, note_name_key};
@@ -27,16 +29,24 @@ use crate::{
     VaultPath,
 };
 
+mod convert;
 mod moves;
 mod resolve;
 mod search_index;
+mod sheets;
 mod sweep;
+mod tree_changes;
 
+use convert::converted_path;
+pub use convert::{DrawingConversion, PartLink};
 use moves::{Importers, map_through_moves};
 use resolve::ends_with;
-pub(crate) use sweep::READS;
-use sweep::{Sweep, spread};
+pub use sheets::{SheetBacklink, UnreadLinks};
+pub(crate) use sweep::spread;
+use sweep::{Due, FOLDERS, Sweep, indexable};
+pub(crate) use sweep::{LISTS, READS};
 pub use sweep::{SweepStep, sweep_pause};
+use tree_changes::Told;
 
 /// A note created under a parent by [`Vault::create_child_note`].
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -51,9 +61,21 @@ pub struct ChildNote {
     pub rewrites: Vec<LinkRewrite>,
 }
 
+/// A folder or file of the vault that Rocky may not or cannot read
+/// ([`Vault::unreadable`]).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct Unreadable {
+    pub path: VaultPath,
+    /// The storage's own words, `Permission denied (os error 13)`, or what is
+    /// wrong with a note: `is too large`.
+    pub reason: String,
+}
+
 /// A link rewrite a rename or move would make (issue #67): the link in the
 /// note at `note` — at its path AFTER the operation — whose target text at
-/// `range` changes from `old_target` to `new_target`. An entry of the note's
+/// `range` changes from `old_target` to `new_target`. The link may also be in a
+/// spreadsheet, which is no note and has no text: its `range` is then its place
+/// among the links there. An entry of the note's
 /// `parents` (ADR-0025) counts as one, and so does a path in a Typst note's
 /// `#import`, `image("…")` or the like (ADR-0024).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -100,11 +122,19 @@ pub struct Vault<S> {
     unsaved_text: usize,
     /// The sweep under way, between two of its steps.
     sweep: Option<Sweep>,
+    /// Where the next sweep has to look, whatever storage says.
+    due: Due,
+    /// Whether storage tells what other programs change.
+    watched: bool,
     /// Whether the notes were read since the vault was listed.
     indexed: bool,
     /// The hashes of what was read of files before then, to notice when the
     /// index then finds something else in them.
     read_early: Mutex<HashMap<VaultPath, u64>>,
+    /// What the last sweep could not read, and why.
+    unreadable: BTreeMap<VaultPath, String>,
+    /// What those who show the tree were told of it.
+    told: Told,
 }
 
 impl<S: Storage> Vault<S> {
@@ -121,12 +151,16 @@ impl<S: Storage> Vault<S> {
     pub async fn open_with_document_types(storage: S, types: DocumentTypes) -> Result<Self> {
         let mut vault = Self::unlisted(storage, types).await?;
         vault.rescan().await?;
+        vault.index.forget_placed();
         Ok(vault)
     }
 
     /// Opens the vault kept in `storage` without reading its notes yet, which
     /// is most of the work where storage is slow, as in a browser. The first
-    /// sweep reads them: call [`Vault::sweep_step`] until it is done.
+    /// sweep reads them: call [`Vault::sweep_step`] until it is done. [`Turn`]
+    /// tells which calls can be answered before that.
+    ///
+    /// [`Turn`]: crate::Turn
     ///
     /// Until then the tree has every folder and file but no clones, files can
     /// be read, written and created, and the vault does not know yet what the
@@ -136,34 +170,41 @@ impl<S: Storage> Vault<S> {
     pub async fn open_listed(storage: S) -> Result<Self> {
         let mut vault = Self::unlisted(storage, DocumentTypes::default()).await?;
         let mut folders = vec![VaultPath::ROOT];
+        let (mut listed, mut gone) = (Vec::new(), Vec::new());
         while !folders.is_empty() {
-            let now = folders.split_off(folders.len().saturating_sub(READS));
-            let listings = join_all(now.iter().map(|folder| vault.storage.list_names(folder)));
-            for (folder, listing) in now.iter().zip(listings.await) {
-                let listing = match listing {
+            let now = folders.split_off(folders.len().saturating_sub(FOLDERS));
+            let listings = vault.storage.list_all_names(&now).await;
+            let listings: Vec<_> = now.into_iter().zip(listings).collect();
+            let (ignore, types) = (&vault.ignore, &vault.types);
+            let inside = spread(&listings, |(folder, listing)| {
+                let entries = listing.as_ref().ok()?;
+                Some(indexable(ignore, types, folder, entries))
+            });
+            for ((folder, listing), inside) in listings.into_iter().zip(inside) {
+                match listing {
                     // Deleted since its parent was listed.
                     Err(Error::NotFound(_)) if !folder.is_root() => {
-                        vault.index.remove(folder);
-                        continue;
+                        gone.push(folder);
                     }
-                    listing => listing?,
-                };
-                for found in vault.indexable(folder, listing)? {
+                    Err(error) if !folder.is_root() => {
+                        let reason = sweep::reason(&folder, error);
+                        vault.unreadable.insert(folder, reason);
+                    }
+                    listing => drop(listing?),
+                }
+                for found in inside.into_iter().flatten() {
                     if found.kind == NodeKind::Folder {
                         folders.push(found.path.clone());
-                        vault.index.insert_folder(found.path);
-                        continue;
                     }
-                    let note = (found.kind == NodeKind::Note).then(NoteIndex::default);
-                    vault.index.insert_file(
-                        found.path,
-                        found.document_type,
-                        Content::default(),
-                        note,
-                    );
+                    listed.push((found.path, found.kind, found.document_type));
                 }
             }
         }
+        vault.index = Index::listed(listed);
+        for folder in gone {
+            vault.index.remove(&folder);
+        }
+        vault.index.forget_placed();
         Ok(vault)
     }
 
@@ -186,9 +227,43 @@ impl<S: Storage> Vault<S> {
             saved_text: 0,
             unsaved_text: 0,
             sweep: None,
+            due: Due::Anywhere,
+            watched: false,
             indexed: false,
             read_early: Mutex::default(),
+            unreadable: BTreeMap::new(),
+            told: Told::new(),
         })
+    }
+
+    /// Whether the vault knows what its notes say: false from
+    /// [`Vault::open_listed`] until the first sweep is done.
+    pub fn is_indexed(&self) -> bool {
+        self.indexed
+    }
+
+    /// The folders and files that could not be read when they were last looked
+    /// at, sorted by path. They are in the tree, but what is in them is not
+    /// known. A vault of projects may have some that belong to another user,
+    /// such as what a container made.
+    pub fn unreadable(&self) -> Vec<Unreadable> {
+        let mut unreadable = self.unreadable.clone();
+        for (path, reason) in self.unread_notes() {
+            unreadable
+                .entry(path.clone())
+                .or_insert_with(|| reason.to_owned());
+        }
+        unreadable
+            .into_iter()
+            .map(|(path, reason)| Unreadable { path, reason })
+            .collect()
+    }
+
+    /// The notes that only their name, and mostly their text, is known of, and
+    /// why.
+    fn unread_notes(&self) -> impl Iterator<Item = (&VaultPath, &'static str)> {
+        let notes = self.index.notes().iter();
+        notes.filter_map(|(path, note)| Some((path, note.unread?)))
     }
 
     /// The storage behind the open vault.
@@ -253,24 +328,17 @@ impl<S: Storage> Vault<S> {
             .write(&settings_path()?, &settings.to_json())
             .await?;
         let rescan = settings.ignore != self.settings.ignore
-            || markdown_enabled(&settings) != markdown_enabled(&self.settings);
+            || note_plugins(&settings) != note_plugins(&self.settings);
         self.settings = settings;
         self.has_settings = true;
         apply_plugin_types(&mut self.types, &self.settings);
         if rescan {
             self.ignore = IgnoreRules::new(&self.settings.ignore);
             self.index = self.index.emptied();
+            self.told = Told::new();
             self.rescan().await?;
         }
         Ok(())
-    }
-
-    fn file_kind(&self, path: &VaultPath) -> NodeKind {
-        if self.types.is_note(path) {
-            NodeKind::Note
-        } else {
-            NodeKind::File
-        }
     }
 
     /// Records the folders `path` is in.
@@ -286,6 +354,11 @@ impl<S: Storage> Vault<S> {
     /// folder tree plus the extra note positions declared by `parents`.
     pub fn tree(&self) -> TreeNode {
         tree::build(self.index.entries(), &self.clone_edges(), &self.types)
+    }
+
+    /// What is at `path` in the index; `None` when nothing is.
+    pub fn kind(&self, path: &VaultPath) -> Option<NodeKind> {
+        self.index.kind(path)
     }
 
     /// The indexed file's document type: Typst for a Typst note, another
@@ -429,8 +502,9 @@ impl<S: Storage> Vault<S> {
             .to_owned();
         let path = self.new_child(folder, name, &extension).await?;
         self.check_unique(name, None)?;
-        self.storage.write(&path, b"").await?;
-        self.index_file(&path, b"");
+        let bytes = document_type.new_note().as_bytes();
+        self.storage.write(&path, bytes).await?;
+        self.index_file(&path, bytes);
         Ok(path)
     }
 
@@ -618,25 +692,48 @@ impl<S: Storage> Vault<S> {
                     self.index.make_folder(original.clone());
                     let mut folders = vec![original.clone()];
                     while let Some(folder) = folders.pop() {
-                        for found in self.listing(&folder).await? {
+                        let listing = match self.listing(&folder).await {
+                            Ok(listing) => listing,
+                            // It is back all the same.
+                            Err(error) => {
+                                let reason = sweep::reason(&folder, error);
+                                self.unreadable.insert(folder, reason);
+                                continue;
+                            }
+                        };
+                        for found in listing {
                             if found.kind == NodeKind::Folder {
                                 folders.push(found.path.clone());
                                 self.index.insert_folder(found.path);
-                            } else if let Some(bytes) = self.storage.read(&found.path).await? {
-                                self.index_file(&found.path, &bytes);
+                            } else {
+                                self.index_restored(&found.path).await;
                             }
                         }
                     }
                 }
-                Some(EntryKind::File) => {
-                    if let Some(bytes) = self.storage.read(&original).await? {
-                        self.index_file(&original, &bytes);
-                    }
-                }
+                Some(EntryKind::File) => self.index_restored(&original).await,
                 None => {}
             }
         }
         Ok(original)
+    }
+
+    /// Indexes the file at `path`, which was put back. One that may not be read
+    /// is there without its content, for a sweep to try again.
+    async fn index_restored(&mut self, path: &VaultPath) {
+        match self.storage.read(path).await {
+            Ok(Some(bytes)) => self.index_file(path, &bytes),
+            Ok(None) => {}
+            Err(error) => {
+                let reason = sweep::reason(path, error);
+                self.unreadable.insert(path.clone(), reason);
+                self.index_file(path, &[]);
+                if is_spreadsheet(path) {
+                    self.index.set_sheet(path.clone(), SheetLinks::refused());
+                }
+                self.index.set_content(path.clone(), Content::default());
+            }
+        }
     }
 
     /// The path for a new `name` + `extension` in `folder`, checking that
@@ -860,12 +957,8 @@ impl<S: Storage> Vault<S> {
             .iter()
             .filter(|(source, _)| *source != path)
             .filter(|(source, note)| {
-                note.links.iter().any(|link| {
-                    matches!(
-                        self.resolve_target(source, &link.target),
-                        Resolution::Resolved(found) if found == *path
-                    )
-                })
+                let mut links = note.links.iter();
+                links.any(|link| self.leads_to(source, &link.target).as_ref() == Some(path))
             })
             .map(|(source, _)| source.clone())
             .collect())
@@ -900,6 +993,10 @@ impl<S> Vault<S> {
             },
             note,
         );
+        if is_spreadsheet(path) {
+            self.index
+                .set_sheet(path.clone(), SheetLinks::read(path, bytes));
+        }
     }
 
     /// The folder note of `folder` (`X/X.typ` for folder `X`), when it has
@@ -919,25 +1016,24 @@ impl<S> Vault<S> {
     }
 
     /// The vault links in `text`, the note at `path`: Typst `#link` calls in a
-    /// Typst note; Markdown links and wikilinks, those in properties too, in a
-    /// Markdown note.
+    /// Typst note; Markdown links and wikilinks in a Markdown note; the links of
+    /// the elements in a drawing; and the wikilinks in the properties of each.
     fn links_in(&self, path: &VaultPath, text: &str) -> Vec<Link> {
-        if self.is_markdown(path) {
-            extract_markdown_links(text)
-        } else {
-            extract_links(text)
+        match self.header_format(path) {
+            HeaderFormat::Markdown => extract_markdown_links(text),
+            HeaderFormat::Drawing => match Drawing::parse(text) {
+                Ok(Some(drawing)) => drawing.links(),
+                _ => Vec::new(),
+            },
+            HeaderFormat::Typst => extract_links(text),
         }
     }
 
-    /// Where the note at `path` keeps its properties: Markdown notes in
-    /// frontmatter, every other note in a Typst comment header.
+    /// Where the note at `path` keeps its properties.
     fn header_format(&self, path: &VaultPath) -> HeaderFormat {
-        match self.types.document_type(path) {
-            Some(document_type) if *document_type == DocumentType::markdown() => {
-                HeaderFormat::Markdown
-            }
-            _ => HeaderFormat::Typst,
-        }
+        self.types
+            .document_type(path)
+            .map_or(HeaderFormat::Typst, HeaderFormat::of)
     }
 }
 
@@ -950,13 +1046,14 @@ struct StoredNote {
     hash: u64,
 }
 
-/// Whether the vault's settings turn the Markdown plugin on (ADR-0031).
-fn markdown_enabled(settings: &Settings) -> bool {
-    settings.enabled_plugins.iter().any(|id| id == "markdown")
+/// The plugins with a note type, and whether the vault's settings turn each on:
+/// Markdown (ADR-0031) and Excalidraw (ADR-0038).
+fn note_plugins(settings: &Settings) -> [bool; 2] {
+    ["markdown", "excalidraw"].map(|id| settings.enabled_plugins.iter().any(|on| on == id))
 }
 
 /// Registers the note types of the plugins the settings turn on: Markdown
-/// notes are notes only while their plugin is on (ADR-0029, ADR-0031).
+/// notes and drawings are notes only while their plugin is on (ADR-0029).
 fn apply_plugin_types(types: &mut DocumentTypes, settings: &Settings) {
     // The default note type is the first one and is never unregistered:
     // Markdown gives the place back to Typst before it can leave, and the
@@ -964,12 +1061,21 @@ fn apply_plugin_types(types: &mut DocumentTypes, settings: &Settings) {
     if *types.default_note_type() == DocumentType::markdown() {
         types.set_default_note_type(&DocumentType::typst());
     }
-    if markdown_enabled(settings) {
-        types.register_note_type(DocumentType::markdown(), ".md");
-    } else {
-        types.unregister_note_type(&DocumentType::markdown());
+    // Anew, so that a drawing always comes last: a folder with both has the
+    // Markdown note as its folder note.
+    let note_types = [
+        (DocumentType::markdown(), ".md"),
+        (DocumentType::drawing(), ".excalidraw"),
+    ];
+    for ((document_type, extension), on) in note_types.into_iter().zip(note_plugins(settings)) {
+        types.unregister_note_type(&document_type);
+        if on {
+            types.register_note_type(document_type, extension);
+        }
     }
-    if settings.default_note_type != DocumentType::typst() {
+    // A drawing is made on purpose, never as the default.
+    let default = &settings.default_note_type;
+    if *default != DocumentType::typst() && *default != DocumentType::drawing() {
         types.set_default_note_type(&settings.default_note_type);
     }
 }

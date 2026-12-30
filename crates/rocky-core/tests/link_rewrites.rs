@@ -173,6 +173,26 @@ async_test! {
     }
 
     // A bare, unique name still resolves after the move: no rewrite.
+    async fn a_link_to_a_spreadsheet_keeps_its_sheet_range() {
+        let mut vault = markdown_vault(&[
+            (
+                "Home.md",
+                "![[Costs.xlsx]] ![[Costs.xlsx#'A#1!B2'!A1:C3|x]] [[Costs.xlsx#Wow!!A1]]\n\n\
+                 ![](Costs.xlsx#'My%20#1'!A1) [[#A1]]\n",
+            ),
+            ("Work/Costs.xlsx", ""),
+        ])
+        .await;
+        rename(&mut vault, "Work/Costs.xlsx", "Spent")
+            .await
+            .unwrap();
+        assert_eq!(
+            read(&vault, "Home.md").await,
+            "![[Spent.xlsx]] ![[Spent.xlsx#'A#1!B2'!A1:C3|x]] [[Spent.xlsx#Wow!!A1]]\n\n\
+             ![](Spent.xlsx#'My%20#1'!A1) [[#A1]]\n",
+        );
+    }
+
     async fn a_link_that_still_resolves_after_a_move_is_not_rewritten() {
         let mut vault = vault(&[("Home.typ", &home_link("Ideas")), ("Ideas.typ", "")]).await;
         vault
@@ -212,6 +232,49 @@ async_test! {
             vault.read_note(&path("Home.typ")).await.unwrap(),
             home_link("Other")
         );
+    }
+
+    // ADR-0037: a wikilink in a Typst note's properties is a link, as in a
+    // Markdown note's. One in its body, in a comment or without quotes is not.
+    async fn wikilinks_in_typst_properties_are_backlinks_and_follow_a_rename() {
+        let trip = "/*---\r\nup:   \"[[Rome]]\"  # [[Rome]]\r\nrelated: [ '[[Rome#History|R]]', b ]\r\nnote: plain [[Rome]]\r\n---*/\r\n[[Rome]] /* [[Rome]] */ #link(\"Rome\")[Rome]\r\n";
+        let mut vault = markdown_vault(&[
+            ("Rome.typ", ""),
+            ("Trip.typ", trip),
+            ("Body.typ", "[[Rome]]\n"),
+            ("List.typ", "/*---\nup: [[Rome]]\n---*/\n"),
+            ("Open.typ", "/*---\nup: \"[[Rome]]\"\n"),
+        ])
+        .await;
+        assert_eq!(vault.backlinks(&path("Rome.typ")).await.unwrap(), [path("Trip.typ")]);
+
+        rename(&mut vault, "Rome.typ", "Ana's Rome").await.unwrap();
+
+        assert_eq!(
+            read(&vault, "Trip.typ").await,
+            "/*---\r\nup:   \"[[Ana's Rome]]\"  # [[Rome]]\r\nrelated: [ '[[Ana''s Rome#History|R]]', b ]\r\nnote: plain [[Ana's Rome]]\r\n---*/\r\n[[Rome]] /* [[Rome]] */ #link(\"Ana's Rome\")[Rome]\r\n"
+        );
+        assert_eq!(read(&vault, "Body.typ").await, "[[Rome]]\n");
+        assert_eq!(read(&vault, "List.typ").await, "/*---\nup: [[Rome]]\n---*/\n");
+        assert_eq!(vault.backlinks(&path("Ana's Rome.typ")).await.unwrap(), [path("Trip.typ")]);
+    }
+
+    // A folder from elsewhere may have a name that would end the comment.
+    async fn a_property_link_that_would_break_the_typst_comment_is_kept_and_reported() {
+        let trip = "/*---\nup: \"[[Old/Rome]]\"\n---*/\n";
+        let mut vault = vault(&[
+            ("Old/Rome.typ", ""),
+            ("New*/Milan.typ", ""),
+            ("Trip.typ", trip),
+            (".rocky/settings.json", r#"{ "linkTarget": "vault-root" }"#),
+        ])
+        .await;
+
+        assert_eq!(
+            move_to(&mut vault, "Old/Rome.typ", "New*").await,
+            Err(Error::LinksNotUpdated { links: 1, notes: vec![path("Trip.typ")], cause: None })
+        );
+        assert_eq!(read(&vault, "Trip.typ").await, trip);
     }
 
     // `parents` entries follow a rename, whatever their quotes and layout,

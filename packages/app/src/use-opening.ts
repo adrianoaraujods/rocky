@@ -1,5 +1,10 @@
 import type { Client } from "@rocky/client"
-import type { Dispatch, RefObject, SetStateAction } from "react"
+import {
+  type Dispatch,
+  type RefObject,
+  type SetStateAction,
+  useRef,
+} from "react"
 
 import {
   type LayoutAction,
@@ -10,10 +15,25 @@ import {
   pluginFileTabId,
   SAMPLE_TAB_ID,
 } from "./layout.ts"
-import type { Trail } from "./trail.ts"
+import type { RegisteredDocumentType } from "./plugins.ts"
+import { messageOf } from "./tab-state.tsx"
+import { type Trail, withReturn, withVisit } from "./trail.ts"
 import type { TabSaves } from "./use-tab-saves.ts"
 import { type Opening, tabIdAfter, type VaultMove } from "./vault-moves.ts"
 import type { NoteToOpen, OpenedNote } from "./vault-sidebar.tsx"
+
+/** Changes nothing: for an opening that something newer has replaced. */
+const NOTHING: LayoutAction = { type: "keepTab", tabId: "" }
+
+/** The place in line of a file that was asked for: see `turn`. */
+export type Turn = {
+  /** Whether nothing asked for later shows already. */
+  wanted: () => boolean
+  /** Tells that it shows. */
+  shown: () => void
+}
+
+const fileName = (path: string) => path.slice(path.lastIndexOf("/") + 1)
 
 /**
  * Opening files in tabs, and going back and forth between them. The edits of
@@ -33,8 +53,10 @@ export function useOpening({
   setTrail,
   saves,
   closeCover,
-  forgetVault,
+  closeVault,
   clearMessages,
+  typeOf,
+  setNotice,
 }: {
   client: Client | undefined
   layoutRef: RefObject<LayoutState>
@@ -47,9 +69,12 @@ export function useOpening({
   /** Closes what covers a phone's screen. */
   closeCover: () => void
   /** Leaves the vault, once every tab is saved. */
-  forgetVault: () => Promise<void>
+  closeVault: () => Promise<void>
   /** Takes away the notice and the link candidates on screen. */
   clearMessages: () => void
+  /** What the plugins that are on open the file at `path` as. */
+  typeOf: (path: string) => RegisteredDocumentType | undefined
+  setNotice: (notice: string) => void
 }) {
   const {
     editorsOf,
@@ -60,6 +85,27 @@ export function useOpening({
     saveAll,
     settleSaves,
   } = saves
+
+  // Counts what is asked to show, and which of that showed last.
+  const asked = useRef(0)
+  const shownLast = useRef(0)
+
+  /**
+   * The turn of a file asked for now, before anything is waited for. Each takes
+   * the place of the one before, so one that is slower must not undo what was
+   * asked for later and shows already. `newTab` opens a tab that stays, which is
+   * in no other's way.
+   */
+  function turn(newTab = false): Turn {
+    asked.current += 1
+    const own = asked.current
+    return {
+      wanted: () => newTab || own >= shownLast.current,
+      shown: () => {
+        if (!newTab) shownLast.current = Math.max(shownLast.current, own)
+      },
+    }
+  }
 
   /**
    * Runs `show`, which opens the file at `path` in the tab `tabId(path)`, with
@@ -120,26 +166,41 @@ export function useOpening({
   /**
    * Shows a note in its tab, or in a new one, with the newest text there is;
    * `ready` runs once that is known. Undefined when an edit that cannot be
-   * saved kept it from showing; throws when the note cannot be read.
+   * saved kept it from showing, or `wanted` says that it is no longer; throws
+   * when the note cannot be read. `shown` runs as it shows.
    */
   function showNote(
-    { path: asked, name, text }: NoteToOpen,
-    { beside = false, ready = () => {} } = {},
+    { path: from, name, text }: NoteToOpen,
+    {
+      newTab = false,
+      ready = () => {},
+      wanted,
+      shown = () => {},
+    }: {
+      newTab?: boolean
+      ready?: () => void
+      wanted: (path: string) => boolean
+      shown?: () => void
+    },
   ): Promise<OpenedNote | undefined> {
     return whileOpening(
-      { path: asked, text },
+      { path: from, text },
       (path) => path,
       async (opening) => {
         // An editor with edits of its own has the newest text already.
         if (!editing(opening.path)) await readOpening(opening)
+        if (!wanted(opening.path)) return undefined
         ready()
         const note = (): OpenedNote => ({
           path: opening.path,
-          name: opening.path === asked ? name : noteNameOf(opening.path),
+          name: opening.path === from ? name : noteNameOf(opening.path),
           text: opening.text ?? "",
         })
-        const shown = await layoutDispatch(() => {
+        let dropped = false
+        const action = (): LayoutAction => {
           const { path: tabId } = opening
+          dropped = !wanted(tabId)
+          if (dropped) return NOTHING
           const panel = layoutPanels(layoutRef.current).find(({ tabs }) =>
             tabs.some((tab) => tab.id === tabId),
           )
@@ -147,22 +208,27 @@ export function useOpening({
           // that was closed meanwhile stays closed.
           return opening.text === undefined || editing(tabId)
             ? { type: "activateTab", panelId: panel?.id ?? "", tabId }
-            : { type: "openNote", note: note(), beside }
+            : { type: "openNote", note: note(), keep: newTab }
+        }
+        const done = await layoutDispatch(action, () => {
+          if (!dropped) shown()
         })
-        return shown ? note() : undefined
+        return done && !dropped ? note() : undefined
       },
     )
   }
 
   /**
    * Opens `next` as a tab in the focused panel, or closes them all
-   * (undefined). With `beside`, the tab opens in a fresh panel beside the
-   * focused one (#66). False when an edit that cannot be saved kept it from
-   * doing so.
+   * (undefined). `newTab` opens it in a tab of its own, which stays. False when
+   * an edit that cannot be saved kept it from doing so, or something else was
+   * asked for later shows already. `own` is its turn, when it was asked for
+   * before this call.
    */
   async function open(
     next: NoteToOpen | undefined,
-    beside = false,
+    newTab = false,
+    own = turn(newTab),
   ): Promise<boolean> {
     const ready = () => {
       if (next) closeCover()
@@ -173,15 +239,16 @@ export function useOpening({
       const stuck = await saveAll()
       keep(stuck)
       if (stuck.length > 0) return false
-      await forgetVault()
+      await closeVault()
       return true
     }
-    const shown = await showNote(next, { beside, ready })
-    if (!shown) return false
-    setTrail((current) => {
-      const kept = current.notes.slice(0, current.at + 1)
-      return { notes: [...kept, shown], at: kept.length }
+    const shown = await showNote(next, {
+      newTab,
+      ready,
+      ...own,
     })
+    if (!shown) return false
+    setTrail((current) => withVisit(current, shown.path))
     return true
   }
 
@@ -193,39 +260,77 @@ export function useOpening({
     file: OpenedPluginFile,
     pluginId: string,
     documentType: string,
-    beside = false,
-    source = false,
+    newTab = false,
+    own = turn(newTab),
   ): Promise<boolean> {
+    const shown = await showPluginFile(
+      file,
+      { pluginId, documentType, keep: newTab },
+      own,
+    )
+    if (shown && !shown.outside)
+      setTrail((current) => withVisit(current, shown.path))
+    return shown !== undefined
+  }
+
+  /** Opens the text of a note in a tab of its own, beside the note's. */
+  async function openSource(file: OpenedPluginFile) {
+    const as = { pluginId: "code", documentType: "code" }
+    await showPluginFile(file, { ...as, keep: true, source: true }, turn(true))
+  }
+
+  /** Gives the file as it was shown, wherever it is by then. */
+  async function showPluginFile(
+    file: OpenedPluginFile,
+    as: {
+      pluginId: string
+      documentType: string
+      keep?: boolean
+      source?: boolean
+    },
+    own: Turn,
+  ): Promise<OpenedPluginFile | undefined> {
     closeCover()
     clearMessages()
-    const action = (shown: OpenedPluginFile): LayoutAction => ({
-      type: "openPluginFile",
-      file: shown,
-      pluginId,
-      documentType,
-      beside,
-      source,
-    })
-    if (file.outside) return layoutDispatch(action(file))
+    if (file.outside) {
+      const action: LayoutAction = { type: "openPluginFile", file, ...as }
+      return (await layoutDispatch(action, own.shown)) ? file : undefined
+    }
     return whileOpening(
       { path: file.path },
-      (path) => pluginFileTabId(path, source),
-      (opening) =>
-        layoutDispatch(() => {
+      (path) => pluginFileTabId(path, as.source),
+      async (opening) => {
+        const now = (): OpenedPluginFile => {
           const { path } = opening
-          const name = path.slice(path.lastIndexOf("/") + 1)
-          return action(path === file.path ? file : { path, name })
-        }),
+          return path === file.path ? file : { path, name: fileName(path) }
+        }
+        let dropped = false
+        const action = (): LayoutAction => {
+          dropped = !own.wanted()
+          return dropped
+            ? NOTHING
+            : { type: "openPluginFile", file: now(), ...as }
+        }
+        const done = await layoutDispatch(action, () => {
+          if (!dropped) own.shown()
+        })
+        return done && !dropped ? now() : undefined
+      },
     )
   }
 
   /** Shows `tabId` in the panel, re-reading its note so its text is current. */
-  async function activateTab(panelId: string, asked: string) {
+  async function activateTab(panelId: string, clicked: string) {
+    // A file still on its way from before takes no place in the main zone once
+    // this tab shows there. It opens in none of the sidebars.
+    const own = layoutRef.current.main.panels.some(({ id }) => id === panelId)
+      ? turn()
+      : undefined
     const move = moving.current
     if (move) await move.done
-    const tabId = move ? tabIdAfter(move, asked) : asked
+    const tabId = move ? tabIdAfter(move, clicked) : clicked
     if (tabId === SAMPLE_TAB_ID) {
-      layoutDispatch({ type: "activateTab", panelId, tabId })
+      layoutDispatch({ type: "activateTab", panelId, tabId }, own?.shown)
       return
     }
     if (!client) return
@@ -234,28 +339,62 @@ export function useOpening({
       ?.tabs.find((candidate) => candidate.id === tabId)
     // Only a note tab is read again; the rest hold no vault text.
     if (tab && tab.content.type !== "note") {
-      layoutDispatch({ type: "activateTab", panelId, tabId })
+      layoutDispatch({ type: "activateTab", panelId, tabId }, own?.shown)
       return
     }
     if (!(await settleSaves())) return
-    await showNote({ path: tabId, name: noteNameOf(tabId) })
+    await showNote(
+      { path: tabId, name: noteNameOf(tabId) },
+      {
+        shown: own?.shown,
+        // Not when another file has taken the tab's place meanwhile, or shows
+        // since it was asked for.
+        wanted: (path) =>
+          (own?.wanted() ?? true) &&
+          layoutPanels(layoutRef.current).some(({ tabs }) =>
+            tabs.some(({ id }) => id === path),
+          ),
+      },
+    )
   }
 
-  /** Goes `step` entries through the history, re-reading the note. */
-  async function go(step: number) {
+  /**
+   * Goes to the next file of the history that can be opened, back or forward by
+   * `step`, re-reading it. One whose plugin was turned off since is passed over.
+   */
+  async function go(step: -1 | 1) {
     if (!client) return
-    const target = trail.notes[trail.at + step]
-    if (!target) return
-    if (!(await settleSaves())) return
-    clearMessages()
-    const note = await showNote({ path: target.path, name: target.name })
-    if (!note) return
-    setTrail((current) => {
-      const notes = [...current.notes]
-      notes[current.at + step] = note
-      return { notes, at: current.at + step }
-    })
+    let at = trail.at + step
+    while (at in trail.paths && !opens(trail.paths[at])) at += step
+    const target = trail.paths[at]
+    if (target === undefined) {
+      const next = trail.paths[trail.at + step]
+      if (next) setNotice(`${next} is not a note; it cannot be opened here`)
+      return
+    }
+    const own = turn()
+    try {
+      if (!(await settleSaves())) return
+      clearMessages()
+      const shown = await showVisited(target, own)
+      if (shown)
+        setTrail((current) => withReturn(current, at, target, shown.path))
+    } catch (cause) {
+      setNotice(`${target} could not be opened: ${messageOf(cause)}`)
+    }
   }
 
-  return { activateTab, go, open, openPluginFile }
+  const opens = (path: string) => path.endsWith(".typ") || !!typeOf(path)
+
+  function showVisited(
+    path: string,
+    own: Turn,
+  ): Promise<{ path: string } | undefined> {
+    const type = typeOf(path)
+    if (!type) return showNote({ path, name: noteNameOf(path) }, own)
+    const as = { pluginId: type.pluginId, documentType: type.id }
+    return showPluginFile({ path, name: fileName(path) }, as, own)
+  }
+
+  return { activateTab, go, open, openPluginFile, openSource, turn }
 }

@@ -64,6 +64,7 @@ function fakeClient(): Client & { exports: number } {
     trashed: unused,
     restore: unused,
     resolveLink: unused,
+    resolveParent: unused,
     linkTarget: unused,
     noteHeadings: unused,
     search: unused,
@@ -72,6 +73,9 @@ function fakeClient(): Client & { exports: number } {
     setText: async () => undefined,
     clearText: async () => undefined,
     backlinks: unused,
+    sheetBacklinks: async () => [],
+    unreadLinks: async () => [],
+    unreadable: async () => [],
     usedBy: unused,
     dependents: unused,
     readFile: unused,
@@ -81,6 +85,8 @@ function fakeClient(): Client & { exports: number } {
     renameRewrites: unused,
     moveRewrites: unused,
     applyLinkRewrites: unused,
+    drawingConversion: unused,
+    convertDrawing: unused,
     dispose() {},
   }
   return client

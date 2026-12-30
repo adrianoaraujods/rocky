@@ -1,4 +1,5 @@
 import type { Calls, Event, Method, Port, Response } from "./protocol.ts"
+import { treeReader } from "./tree.ts"
 import { type Client, ClientError, type VaultDelta } from "./types.ts"
 
 /**
@@ -51,7 +52,7 @@ export function createWorkerClient(port: Port): Client {
 
   return {
     openVault: (vault) => call("openVault", vault),
-    tree: () => call("tree"),
+    tree: treeReader((since) => call("tree", since)),
     readNote: (path) => call("readNote", path),
     writeNote: (path, text) => call("writeNote", path, text),
     writeFile: (path, text) => call("writeFile", path, text),
@@ -63,6 +64,10 @@ export function createWorkerClient(port: Port): Client {
     rename: (path, name) => call("rename", path, name),
     moveTo: (path, folder) => call("moveTo", path, folder),
     createChildNote: (parent, name) => call("createChildNote", parent, name),
+    drawingConversion: (path, drawing) =>
+      call("drawingConversion", path, drawing),
+    convertDrawing: (path, hash, drawing) =>
+      call("convertDrawing", path, hash, drawing),
     readSettings: () => call("readSettings"),
     hasSettings: () => call("hasSettings"),
     writeSettings: (settings) => call("writeSettings", settings),
@@ -71,14 +76,16 @@ export function createWorkerClient(port: Port): Client {
     readPluginFile: (id, path) => call("readPluginFile", id, path),
     readLayout: () => call("readLayout"),
     writeLayout: (layout) => call("writeLayout", layout),
-    readProperties: (text, markdown) => call("readProperties", text, markdown),
-    writeProperties: (text, properties, markdown) =>
-      call("writeProperties", text, properties, markdown),
+    readProperties: (text, documentType) =>
+      call("readProperties", text, documentType),
+    writeProperties: (text, properties, documentType) =>
+      call("writeProperties", text, properties, documentType),
     trash: (path) => call("trash", path),
     removeClone: (path, parent) => call("removeClone", path, parent),
     trashed: () => call("trashed"),
     restore: (path) => call("restore", path),
     resolveLink: (from, target) => call("resolveLink", from, target),
+    resolveParent: (from, target) => call("resolveParent", from, target),
     linkTarget: (from, path) => call("linkTarget", from, path),
     noteHeadings: (path) => call("noteHeadings", path),
     listNotes: () => call("listNotes"),
@@ -88,6 +95,9 @@ export function createWorkerClient(port: Port): Client {
     setText: (path, pages, hash) => call("setText", path, pages, hash),
     clearText: (documentType) => call("clearText", documentType),
     backlinks: (path) => call("backlinks", path),
+    sheetBacklinks: (path) => call("sheetBacklinks", path),
+    unreadLinks: () => call("unreadLinks"),
+    unreadable: () => call("unreadable"),
     usedBy: (path) => call("usedBy", path),
     dependents: (path) => call("dependents", path),
     readFile: (path) => call("readFile", path),
@@ -95,6 +105,8 @@ export function createWorkerClient(port: Port): Client {
     moveRewrites: (path, folder) => call("moveRewrites", path, folder),
     applyLinkRewrites: (rewrites) => call("applyLinkRewrites", rewrites),
     recentVaults: () => call("recentVaults"),
+    removeRecentVault: (vault) => call("removeRecentVault", vault),
+    lastVault: () => call("lastVault"),
     exportVault: () => call("exportVault"),
     watchVault(onDelta) {
       watchers.add(onDelta)

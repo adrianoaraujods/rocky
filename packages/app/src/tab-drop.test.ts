@@ -93,6 +93,7 @@ function open(...names: string[]): LayoutAction[] {
   return names.map((name) => ({
     type: "openNote",
     note: { path: `${name}.typ`, name, text: "" },
+    keep: true,
   }))
 }
 

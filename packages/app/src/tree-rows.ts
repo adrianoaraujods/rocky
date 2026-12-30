@@ -10,12 +10,26 @@ export type TreeRow = {
   parentId?: string
   /** The folder this row is listed in ("" is the vault root). */
   folder: string
+  /** Whether something is listed under it; an empty folder has nothing. */
+  hasChildren: boolean
   /** Whether it can be opened and closed. */
   expandable: boolean
   expanded: boolean
   /** Its place among its siblings, from 1, and how many there are. */
   position: number
   siblings: number
+}
+
+/**
+ * The files a row stands for where files are dropped: a folder's note, or else
+ * the files directly in it.
+ */
+export function carriedFiles(node: TreeNode): string[] {
+  if (node.kind !== "folder") return [node.path]
+  if (node.folderNote) return [node.folderNote]
+  return node.children
+    .filter(({ kind, clone }) => kind !== "folder" && !clone)
+    .map(({ path }) => path)
 }
 
 /** The folder holding `path` ("" for the vault root). */
@@ -48,7 +62,8 @@ export function treeRows(
       // A clone shares its path with its home, so its place names it.
       const id = node.clone ? `${parentId ?? ""}>${node.path}` : node.path
       const isFolder = node.kind === "folder"
-      const expandable = isFolder || node.children.some(options.visible)
+      const hasChildren = node.children.some(options.visible)
+      const expandable = isFolder || hasChildren
       const expanded =
         expandable && (options.opened === "all" || options.opened.has(id))
       rows.push({
@@ -57,6 +72,7 @@ export function treeRows(
         level,
         parentId,
         folder,
+        hasChildren,
         expandable,
         expanded,
         position: index + 1,
@@ -68,6 +84,17 @@ export function treeRows(
   }
   add(nodes, 1, options.root)
   return rows
+}
+
+/** The row `id` of `rows` and those under it, at any depth. */
+export function rowsWithin(rows: readonly TreeRow[], id: string): TreeRow[] {
+  const at = rows.findIndex((row) => row.id === id)
+  const top = rows[at]
+  if (!top) return []
+  const end = rows.findIndex(
+    (row, index) => index > at && row.level <= top.level,
+  )
+  return rows.slice(at, end === -1 ? undefined : end)
 }
 
 /** The row showing `path`, or the closest visible folder above it. */

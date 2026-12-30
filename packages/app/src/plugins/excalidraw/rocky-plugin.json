@@ -6,19 +6,16 @@
   "apiVersion": 1,
   "platforms": ["desktop", "web", "android"],
   "tier": "sandboxed-ui",
-  "permissions": ["vault:read", "vault:write"],
+  "permissions": ["vault:read", "vault:write", "link-picker"],
   "contributes": {
     "documentTypes": [
       {
         "id": "drawing",
         "name": "Drawing",
         "extensions": [".excalidraw"],
-        "note": false,
+        "note": true,
         "view": "frame",
-        "create": {
-          "icon": "shapes",
-          "text": "{\n  \"type\": \"excalidraw\",\n  \"version\": 2,\n  \"source\": \"rocky\",\n  \"elements\": [],\n  \"appState\": {},\n  \"files\": {}\n}\n"
-        }
+        "create": { "icon": "shapes" }
       }
     ],
     "tools": [],
@@ -29,6 +26,13 @@
         "runs": "new-drawing",
         "keywords": ["excalidraw", "sketch", "diagram", "whiteboard"],
         "description": "Names a new Excalidraw drawing in the file tree, in the selected folder or the open file's, and opens it."
+      },
+      {
+        "id": "excalidraw.insert-formula",
+        "title": "Insert formula",
+        "runs": "insert-formula",
+        "keywords": ["latex", "maths", "equation", "drawing"],
+        "description": "Writes a LaTeX formula into the drawing in use, with a preview."
       }
     ],
     "keybindings": [],

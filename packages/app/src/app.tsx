@@ -8,7 +8,6 @@ import {
   type Client,
   type SelectedFilesHost,
   ClientError,
-  type Heading,
   type Snippet,
   type TerminalHost,
   type TreeNode,
@@ -21,7 +20,6 @@ import {
   type LinkDropHost,
   type LinkPickerHost,
   type LinkPickerController,
-  type LinkPickerRequest,
   linkPickerController,
   openLinkPicker,
   recompileEffect,
@@ -30,6 +28,7 @@ import {
 import type { Engine } from "@rocky/engine"
 import { Button } from "@rocky/ui/components/button"
 import { SnippetStyles } from "@rocky/ui/components/snippet-styles"
+import { Toaster } from "@rocky/ui/components/sonner"
 import { CommandIcon, LinkIcon } from "lucide-react"
 import {
   type CSSProperties,
@@ -48,7 +47,6 @@ import { PdfTab } from "./pdf-tab.tsx"
 import { CommandDialog, type CommandDialogEntry } from "./command-dialog.tsx"
 import { openDependents } from "./dependents.ts"
 import { type LinkPlace, openDrawingLink } from "./drawing-link.ts"
-import { framePictures } from "./frame-pictures.ts"
 import { TocPanel } from "./toc-panel.tsx"
 import {
   type LayoutAction,
@@ -58,6 +56,7 @@ import {
   type Tab,
   type ToolId,
   initialLayout,
+  isDrawingTab,
   layout,
   layoutPanels,
   newTerminalTabId,
@@ -77,11 +76,7 @@ import {
   serializeInternetShortcut,
 } from "./internet-shortcut.ts"
 import { noteLinkText } from "./link-text.ts"
-import {
-  flattenFiles,
-  type LinkFile,
-  LinkPickerDialog,
-} from "./link-picker-dialog.tsx"
+import { LinkPickerDialog } from "./link-picker-dialog.tsx"
 import { insertTable, writingEditor } from "./markdown-table.ts"
 import {
   restoreLayout,
@@ -94,7 +89,7 @@ import { measureWindow } from "./measure-window.ts"
 import { missedChanges } from "./missed-changes.ts"
 import { PanelView, panelLabel } from "./panel-view.tsx"
 import { tabDetails } from "./tab-label.ts"
-import { mapRenamedPath } from "./paths.ts"
+import { isDrawingPath, isSpreadsheetPath } from "./paths.ts"
 import {
   BUILT_IN_PLUGINS,
   documentTypeAt,
@@ -109,6 +104,9 @@ import {
 import { loadWithPdfjs, type PdfLoader } from "./pdf-document.ts"
 import { indexPdfText, PDF_DOCUMENT_TYPE } from "./pdf-text-index.ts"
 import { BUILT_IN_FRAME_PAGES, type FramePages } from "./built-in-frames.ts"
+import { LinkCandidates } from "./link-candidates.tsx"
+import { ConvertDrawingDialog } from "./convert-drawing-dialog.tsx"
+import { useDrawingConversion } from "./use-drawing-conversion.ts"
 import { CloseWindowDialog } from "./close-window-dialog.tsx"
 import { type FrameSaves, PluginFrame } from "./plugin-frame.tsx"
 import {
@@ -117,6 +115,7 @@ import {
   sidebarCommandEdges,
 } from "./registry.ts"
 import { SearchPanel } from "./search-panel.tsx"
+import { sheetEmbeds } from "./sheet-embeds.ts"
 import {
   loadQuickOpenNotes,
   QuickOpenDialog,
@@ -155,13 +154,20 @@ import {
   typingElsewhere,
 } from "./jumps.ts"
 import { inTime, type KeptTab, keptText } from "./tab-problems.ts"
-import { type Trail, withoutTrashed } from "./trail.ts"
+import { type Trail, withRename, withoutTrashed } from "./trail.ts"
+import { useLastVault } from "./use-last-vault.ts"
+import { useLeavingPage } from "./use-leaving-page.ts"
 import { useOpening } from "./use-opening.ts"
+import { useStart } from "./use-start.ts"
 import { useTabSaves } from "./use-tab-saves.ts"
 import { useVaultMoves } from "./use-vault-moves.ts"
+import { useVaultOpening } from "./use-vault-opening.tsx"
 import { type Opening, updateOpenings, type VaultMove } from "./vault-moves.ts"
 import { useAppHeight } from "./use-app-height.ts"
 import { useMediaQuery } from "./use-media-query.ts"
+import { useEmbedPlugins } from "./use-embed-plugins.ts"
+import { useSheetPlaces } from "./use-sheet-places.ts"
+import { useLinkPicker } from "./use-link-picker.ts"
 import { useOpenPath } from "./use-open-path.ts"
 import { usePhoneLayout } from "./use-phone-layout.ts"
 import { useTabDrag } from "./use-tab-drag.ts"
@@ -259,6 +265,9 @@ const LAYOUT_SAVE_DELAY_MS = 300
 const MANY_CHANGES = 50
 const nothing = () => {}
 
+/** The built-in plugins whose pages hold links that Rocky opens. */
+const PAGES_WITH_LINKS = new Set(["excalidraw", "spreadsheet"])
+
 /** The Rocky app shell, shared by every entry point (web, Tauri). */
 export function App({
   initialTheme = systemTheme(),
@@ -328,36 +337,23 @@ export function App({
     webPages !== undefined &&
     pluginEnabled(settings?.enabledPlugins, WEB_PAGE_PLUGIN_ID) &&
     plugins.some((plugin) => plugin.id === WEB_PAGE_PLUGIN_ID)
-  // Obsidian keeps drawings in Markdown notes: the drawing plugin shows them.
-  const drawingPages = framePages.excalidraw
-  const drawingPicture = useMemo(
-    () => drawingPages && framePictures(drawingPages),
-    [drawingPages],
-  )
-  const drawingPlugin = pluginEnabled(settings?.enabledPlugins, "excalidraw")
-    ? plugins.find((plugin) => plugin.id === "excalidraw")
-    : undefined
-  const drawings = useMemo(
-    () =>
-      drawingPlugin && drawingPicture
-        ? {
-            plugin: drawingPlugin,
-            pageFiles: drawingPages,
-            picture: drawingPicture,
-            theme,
-          }
-        : undefined,
-    [drawingPlugin, drawingPicture, drawingPages, theme],
+  const { drawings, tables } = useEmbedPlugins(
+    framePages,
+    plugins,
+    settings,
+    theme,
   )
   const [layoutState, setLayoutState] = useState(() =>
     initialLayout(buildRegistry(plugins, undefined).tools),
   )
   const [trail, setTrail] = useState<Trail>({
-    notes: [],
+    paths: [],
     at: -1,
   })
   const [candidates, setCandidates] = useState<{
     paths: string[]
+    /** The link was clicked for a new tab. */
+    newTab: boolean
     x: number
     y: number
   }>()
@@ -410,13 +406,19 @@ export function App({
   // Extra-tool commands return focus to their new tab, not the old panel's
   // command trigger; restoring that trigger would move the layout focus back.
   const extraToolCommand = useRef(false)
-  // A command that opens a name field in the tree must leave focus there:
-  // restoring the palette's trigger would blur the field, which cancels it.
-  const nameFieldCommand = useRef(false)
+  // A command that opens a field (a name in the tree, a formula) leaves focus
+  // there: restoring the palette's trigger would blur it, and cancel a name.
+  const fieldCommand = useRef(false)
   // Extra file trees join this already-open vault instead of opening another.
   const [openVaultRef, setOpenVaultRef] = useState<VaultRef>()
-  const [vaultOpening, setVaultOpening] = useState(false)
-  const vaultOpeningRef = useRef(false)
+  const start = useStart(client)
+  const vaultOpening = useVaultOpening({
+    open: openVaultRef,
+    start,
+    onLeave: () => leaveStart(),
+  })
+  const { changing, changingNow, outOfUse } = vaultOpening
+  const lastVault = useLastVault()
   // The server the vault is on cannot be reached now.
   const [disconnected, setDisconnected] = useState(false)
   // Kept here, not in the file tree: restoring a layout mounts the tree anew,
@@ -439,18 +441,6 @@ export function App({
   const frameSaves = useRef(new Map<string, FrameSaves>())
   // The same frames that show a vault file, by tab id too.
   const openFrames = useRef(new Map<string, OpenFrame>())
-  const registerFrame = useCallback(
-    (tabId: string, frame: OpenFrame | undefined) => {
-      if (frame) {
-        openFrames.current.set(tabId, frame)
-        frameSaves.current.set(tabId, frame)
-      } else {
-        openFrames.current.delete(tabId)
-        frameSaves.current.delete(tabId)
-      }
-    },
-    [],
-  )
   // Files of the vault are moving, or their links are being updated: what
   // saves or replaces a tab waits for it.
   const moving = useRef<VaultMove>(undefined)
@@ -958,26 +948,34 @@ export function App({
     })
   }
 
-  const [picker, setPicker] = useState<{
-    request: LinkPickerRequest
-    from: string
-    files?: LinkFile[]
-  }>()
+  const {
+    picker,
+    openPicker,
+    closePicker,
+    pickLink,
+    pickAddress,
+    pickerHeadings,
+    pickerReady,
+    pickFrameLink,
+    frameLinkStates,
+    vaultFor,
+  } = useLinkPicker(clientRef, writes, setNotice)
+  const [embeds] = useState(sheetEmbeds)
   const [linkPickerHost] = useState<LinkPickerHost>(() => ({
-    open: (request) => {
-      const current = clientRef.current
-      if (!current) return
-      setPicker({ request, from: focusedNotePath() })
-      void current.tree().then(
-        (tree) =>
-          setPicker((prev) => prev && { ...prev, files: flattenFiles(tree) }),
-        (cause: unknown) => {
-          setPicker(undefined)
-          setNotice(`The vault's files could not be read: ${String(cause)}`)
+    open: ({ selection, insert }) => {
+      const from = focusedNotePath()
+      openPicker({
+        async pick(path, heading) {
+          // When they picked a heading (issue #63), the target carries its
+          // link form: its label when it has one, else its text.
+          const fragment = heading ? `#${heading.label ?? heading.text}` : ""
+          const text = await buildLinkText(from, path, selection, fragment)
+          return () => insert(text)
         },
-      )
+      })
     },
   }))
+
   // The link drop (issue #64): a tree item dropped into the editor becomes a
   // link built the same way as one the picker chose. The host is stable, so
   // the editor reads the layout and the client as they are at the drop.
@@ -1164,25 +1162,6 @@ export function App({
     [frameWrites, dispatch, shareSaved],
   )
 
-  /** The user picked a file in the link picker: build the link and insert it.
-   * When they picked a heading in it (issue #63), the target carries the
-   * heading's link form — its label when it has one, else its text. */
-  async function pickLink(path: string, heading?: Heading) {
-    const opened = picker
-    if (!opened) return
-    const { request, from } = opened
-    try {
-      const fragment = heading ? `#${heading.label ?? heading.text}` : ""
-      request.insert(
-        await buildLinkText(from, path, request.selection, fragment),
-      )
-    } catch (cause) {
-      setNotice(`The link could not be made: ${String(cause)}`)
-    } finally {
-      setPicker(undefined)
-    }
-  }
-
   /** Has the tab of the note at `path`, if any, take its text as it is now. */
   const rereadNote = useCallback(
     async (path: string) => {
@@ -1197,7 +1176,7 @@ export function App({
   // The watcher's sweep (issue #60): an open note that changed outside
   // Rocky takes the new text; a note that was deleted closes, as trashed
   // ones do. The tree refreshes itself in `VaultSidebar`.
-  const watching = openVaultRef !== undefined || vaultOpening
+  const watching = openVaultRef !== undefined || changing
   const catchUpRef = useRef<() => Promise<void>>(async () => {})
   useEffect(() => {
     // From before the vault is read, so that no change after that is missed.
@@ -1289,8 +1268,10 @@ export function App({
     return views.current.get(focusedPath || SAMPLE_PATH)
   }
 
-  /** Whether the focused panel shows a note, or is about to. */
-  const showsNote = focusedPath !== "" || focusedTab?.id === SAMPLE_TAB_ID
+  /** Whether the focused panel shows a note to write in, or is about to. */
+  const showsNote =
+    (focusedPath !== "" && !isDrawingPath(focusedPath)) ||
+    focusedTab?.id === SAMPLE_TAB_ID
 
   /** Runs `act` on the focused note's editor, once it is there. */
   function withFocusedView(act: (view: EditorView) => void) {
@@ -1314,7 +1295,7 @@ export function App({
   const showQuickOpen = useCallback(() => {
     if (!client) return
     setCommandsOpen(false)
-    setPicker(undefined)
+    closePicker()
     setCandidates(undefined)
     setNotice(undefined)
     const opening = Symbol("quick open")
@@ -1335,16 +1316,16 @@ export function App({
       })
       setNotice(`The vault's notes could not be read: ${String(cause)}`)
     })
-  }, [client, openVaultRef, setPicker])
+  }, [client, openVaultRef, closePicker])
 
   const showCommands = useCallback(() => {
     extraToolCommand.current = false
     setQuickOpen(undefined)
-    setPicker(undefined)
+    closePicker()
     setCandidates(undefined)
-    nameFieldCommand.current = false
+    fieldCommand.current = false
     setCommandsOpen(true)
-  }, [setPicker])
+  }, [closePicker])
 
   // Keybindings the plugins contribute (ADR-0029; Rocky's own are the core
   // plugin's: Ctrl+O quick open, Ctrl+P commands, Ctrl+B sidebar, with Cmd on
@@ -1362,7 +1343,7 @@ export function App({
       (binding) => binding.scope === "app",
     )
     function onKeyDown(event: KeyboardEvent) {
-      if (vaultOpeningRef.current) return
+      if (changingNow.current) return
       if (!(event.ctrlKey || event.metaKey)) return
       // Behind the sign-in screen, the app is out of use.
       if (windowBody.current?.closest("[inert]")) return
@@ -1388,7 +1369,7 @@ export function App({
     }
     window.addEventListener("keydown", onKeyDown)
     return () => window.removeEventListener("keydown", onKeyDown)
-  }, [registry.keybindings, windowBody])
+  }, [registry.keybindings, windowBody, changingNow])
 
   /** The save slot of `panelId`, made on first use. */
   const saves = useTabSaves({
@@ -1409,14 +1390,19 @@ export function App({
   })
   const {
     anyUnsaved,
+    enterFields,
+    flushPages,
     flushFor,
     keep,
     layoutDispatch,
+    registerFrame,
     registerFrameSaves,
+    registerSelectedFrame,
     saveAll,
     saveSlot,
     settleSaves,
   } = saves
+  const sheetPlaces = useSheetPlaces(openFrames, registerFrame)
   const { whileMoving } = useVaultMoves({
     client,
     engine,
@@ -1441,25 +1427,60 @@ export function App({
     syncPdfText: () => syncPdfText(settingsRef.current),
     saves,
   })
-  const { activateTab, go, open, openPluginFile } = useOpening({
+  const { activateTab, go, open, openPluginFile, openSource, turn } =
+    useOpening({
+      client,
+      layoutRef,
+      moving,
+      openings,
+      leavings,
+      trail,
+      setTrail,
+      saves,
+      closeCover,
+      closeVault,
+      clearMessages: () => {
+        setCandidates(undefined)
+        setNotice(undefined)
+      },
+      typeOf,
+      setNotice,
+    })
+
+  const conversion = useDrawingConversion({
     client,
-    layoutRef,
     moving,
-    openings,
-    leavings,
-    trail,
-    setTrail,
     saves,
-    closeCover,
-    forgetVault,
-    clearMessages: () => {
-      setCandidates(undefined)
-      setNotice(undefined)
+    whileMoving,
+    async onConverted(from, to) {
+      // First, so that it takes the panel of the original.
+      if (!(await openPath(to, true).catch(() => false)))
+        setNotice(`The drawing is now ${to}, which could not be opened.`)
+      dispatch({ type: "closePath", path: from })
+      setTrail((current) => withoutTrashed(current, from))
+      setContentRevision((revision) => revision + 1)
+      await sidebarActions.current?.showMoved()
     },
   })
 
+  /** What the plugins that are on open the file at `path` as. */
+  function typeOf(path: string) {
+    return documentTypeAt(plugins, path, (id) =>
+      pluginEnabled(settings?.enabledPlugins, id),
+    )
+  }
+
+  /** Shows the picker instead of the vault Rocky is still starting on. */
+  function leaveStart() {
+    start.leave()
+    restoreRun.current += 1
+    layoutBaseline.current = undefined
+    vaultOpening.changed(false)
+    if (narrow) showTool("files")
+  }
+
   /** Leaves the open vault, whose tabs are saved, for the start page. */
-  async function forgetVault() {
+  async function closeVault() {
     // The closing vault keeps the layout it was left with; the next one
     // starts from the default until its own is restored.
     await flushLayout()
@@ -1472,7 +1493,7 @@ export function App({
     setKept(() => [])
     setDisallowed([])
     setToolsLeft([])
-    setTrail({ notes: [], at: -1 })
+    setTrail({ paths: [], at: -1 })
     setLayoutState(initialLayout(buildRegistry(plugins, undefined).tools))
   }
 
@@ -1531,7 +1552,7 @@ export function App({
   }
 
   /** Opens a vault shortcut from the tree, a path link or another tool. */
-  async function openShortcut(path: string, beside = false) {
+  async function openShortcut(path: string) {
     if (!client) return
     setCandidates(undefined)
     setNotice(undefined)
@@ -1544,7 +1565,7 @@ export function App({
       }
       if (webPagesOn) {
         closeCover()
-        layoutDispatch({ type: "openWebPage", url, beside })
+        layoutDispatch({ type: "openWebPage", url })
       } else if (openExternal) {
         await openExternal(url)
       } else {
@@ -1557,18 +1578,20 @@ export function App({
 
   /**
    * Opens the note at vault path `path`, as a link to it was followed.
-   * `beside` opens it in a panel beside the focused one (#66). False when no
-   * tab here shows it now.
+   * `newTab` opens it in a tab of its own, which stays. False when no tab here
+   * shows it now.
    */
-  async function openPath(path: string, beside = false): Promise<boolean> {
+  async function openPath(
+    path: string,
+    newTab = false,
+    own = turn(newTab),
+  ): Promise<boolean> {
     if (!client) return false
     if (isInternetShortcut(path)) {
-      await openShortcut(path, beside)
+      await openShortcut(path)
       return false
     }
-    const documentType = documentTypeAt(plugins, path, (id) =>
-      pluginEnabled(settings?.enabledPlugins, id),
-    )
+    const documentType = typeOf(path)
     if (documentType) {
       return openPluginFile(
         {
@@ -1577,7 +1600,8 @@ export function App({
         },
         documentType.pluginId,
         documentType.id,
-        beside,
+        newTab,
+        own,
       )
     }
     if (!path.endsWith(".typ")) {
@@ -1591,14 +1615,15 @@ export function App({
     }
     if (!(await settleSaves())) return false
     const name = noteNameOf(path)
-    return open({ path, name }, beside)
+    return open({ path, name }, newTab, own)
   }
 
   /** Opens the note at `path` and goes to a place in it, when given one. */
   async function openAt(
     path: string,
     visit?: Jump["visit"] | null,
-    beside = false,
+    newTab = false,
+    own = turn(newTab),
   ) {
     // Nothing opens while an edit cannot be saved, so nothing may wait for it.
     if (!(await settleSaves())) return
@@ -1608,7 +1633,7 @@ export function App({
       if (pendingJump.current === jump) pendingJump.current = undefined
     }
     try {
-      if (!(await openPath(path, beside))) drop()
+      if (!(await openPath(path, newTab, own))) drop()
     } catch (cause) {
       drop()
       throw cause
@@ -1624,14 +1649,13 @@ export function App({
 
   /**
    * Follows a clicked vault link: opens it, or lists its candidates.
-   * `beside` (a Ctrl+click) opens it in a panel beside the current one;
-   * when it is already open, that panel is focused instead.
+   * `newTab` (a Ctrl+click or a middle-click) opens it in a tab that stays.
    */
   async function followLink(
     panelId: string,
     target: string,
     chip: LinkPlace,
-    beside: boolean,
+    newTab: boolean,
     sourcePath?: string,
   ) {
     if (!client) return
@@ -1639,23 +1663,30 @@ export function App({
     const activeTab = panel?.tabs.find((tab) => tab.id === panel.activeTabId)
     const from = sourcePath ?? (activeTab && notePathOf(activeTab))
     if (!from) return
+    const own = turn(newTab)
     setNotice(undefined)
     setCandidates(undefined)
     const link = await client.resolveLink(from, target)
     if (link.status === "resolved") {
       const { heading } = link
+      const hash = target.indexOf("#")
+      if (hash >= 0 && isSpreadsheetPath(link.path) && typeOf(link.path))
+        return sheetPlaces.openAt(link.path, target.slice(hash + 1), () =>
+          openPath(link.path, newTab, own),
+        )
       return openAt(
         link.path,
         heading && ((view) => scrollToHeading(view, heading.offset)),
-        beside,
+        newTab,
+        own,
       )
     }
     if (link.status === "missing") {
       setCandidates(undefined)
       return setNotice(`Nothing in the vault matches "${target}"`)
     }
-    const box = chip.getBoundingClientRect()
-    setCandidates({ paths: link.candidates, x: box.left, y: box.bottom })
+    const { left: x, bottom: y } = chip.getBoundingClientRect()
+    setCandidates({ paths: link.candidates, newTab, x, y })
   }
 
   function follow(...link: Parameters<typeof followLink>) {
@@ -1665,19 +1696,7 @@ export function App({
   /** Follows a rename of `from` to `to` through the history and the tabs. */
   function followRename(from: string, to: string) {
     if (!client) return
-    setTrail((current) => ({
-      ...current,
-      notes: current.notes.map((entry) => {
-        const renamed = mapRenamedPath(entry.path, from, to)
-        return renamed
-          ? {
-              ...entry,
-              path: renamed.path,
-              name: noteNameOf(renamed.path),
-            }
-          : entry
-      }),
-    }))
+    setTrail((current) => withRename(current, from, to))
     dispatch({ type: "renamePath", from, to })
   }
 
@@ -1766,12 +1785,14 @@ export function App({
           : undefined
       case "insert-table":
         return { disabled: !client || !focusedMarkdown }
+      case "insert-formula":
+        return { disabled: !client || !isDrawingTab(focusedTab) }
       case "command-palette":
         return { hidden: true }
       case "back":
         return { disabled: trail.at < 1 }
       case "forward":
-        return { disabled: trail.at >= trail.notes.length - 1 }
+        return { disabled: trail.at >= trail.paths.length - 1 }
       case "split-panel":
         return {}
       case "close-tab":
@@ -1820,7 +1841,7 @@ export function App({
     event?.preventDefault()
     if (edge && event?.repeat) return
     extraToolCommand.current = runs.startsWith(newToolPrefix)
-    nameFieldCommand.current = NAME_FIELD_COMMANDS.has(runs)
+    fieldCommand.current = FIELD_COMMANDS.has(runs)
     setCommandsOpen(false)
     if (!state || state.disabled) return
     if (runs.startsWith(showToolPrefix)) {
@@ -1917,6 +1938,9 @@ export function App({
       case "insert-table":
         withFocusedView(insertTable)
         break
+      case "insert-formula":
+        frameSaves.current.get(focusedTab?.id ?? "")?.insertFormula?.()
+        break
       case "back":
         void go(-1)
         break
@@ -1943,9 +1967,7 @@ export function App({
         }
         break
       case "open-as-source":
-        if (sourceTarget) {
-          void openPluginFile(sourceTarget, "code", "code", false, true)
-        }
+        if (sourceTarget) void openSource(sourceTarget)
         break
       case "workspace-settings":
         closeCover()
@@ -1985,6 +2007,7 @@ export function App({
       // What was edited meanwhile, in a tab that was done sooner. A page that
       // goes on saying it has edits, though it saved each time, is not heard.
       for (let more = 0; more < 3; more++) {
+        enterFields()
         if (stuck.length > 0 || !anyUnsaved()) break
         stuck = await saveAll()
       }
@@ -2007,42 +2030,20 @@ export function App({
 
   const closeWindow = () => void leave(async () => appWindow?.close())
   const closeWindowRef = useRef<() => void>(nothing)
-  const anyUnsavedRef = useRef<() => boolean>(() => false)
   useEffect(() => {
     closeWindowRef.current = closeWindow
-    anyUnsavedRef.current = anyUnsaved
   })
   useEffect(
     () => appWindow?.watchClose(() => closeWindowRef.current()),
     [appWindow, closeWindowRef],
   )
-  useEffect(() => {
-    const save = () => {
-      for (const { current } of saveSlots.values()) void current?.flush()
-      void flushLayout()
-    }
-    // The browser asks the user, in words of its own.
-    const ask = (event: BeforeUnloadEvent) => {
-      if (!anyUnsavedRef.current()) return
-      event.preventDefault()
-      save()
-      for (const frame of frameSaves.current.values())
-        frame.flush().catch(() => {})
-    }
-    // A phone may end an app in the background without another word. The pages
-    // in frames see to theirs.
-    const hidden = () => {
-      if (document.visibilityState === "hidden") save()
-    }
-    window.addEventListener("beforeunload", ask)
-    window.addEventListener("pagehide", save)
-    document.addEventListener("visibilitychange", hidden)
-    return () => {
-      window.removeEventListener("beforeunload", ask)
-      window.removeEventListener("pagehide", save)
-      document.removeEventListener("visibilitychange", hidden)
-    }
-  }, [flushLayout, saveSlots, anyUnsavedRef])
+  useLeavingPage({
+    anyUnsaved,
+    enterFields,
+    flushLayout,
+    frameSaves,
+    saveSlots,
+  })
 
   /** One tool's content. PanelView keeps inactive tools mounted and hidden. */
   function renderTool(tab: Tab, active: boolean) {
@@ -2067,22 +2068,29 @@ export function App({
                 restart: () => leave(() => appWindow.restart()),
               }
             }
-            permanent={tab.content.permanent}
             // The permanent tree reads and changes them; the others follow.
             settings={tab.content.permanent ? undefined : settings}
             onVaultOpening={
-              tab.content.permanent
-                ? (opening) => {
-                    vaultOpeningRef.current = opening
-                    setVaultOpening(opening)
-                  }
-                : undefined
+              tab.content.permanent ? vaultOpening.changed : undefined
             }
+            onVaultFailed={vaultOpening.failed}
+            starting={tab.content.permanent && start.starting}
+            startLeft={start.left}
+            onVaultRemembered={lastVault.opened}
+            onVaultRemoved={lastVault.removed}
+            onStarted={({ failed }) => {
+              start.end()
+              // On a phone the picker, and why it is there, is in a drawer.
+              if (failed && narrow) showTool(toolId)
+            }}
             offerProfile={tab.content.permanent && offerProfile}
             onOfferProfile={tab.content.permanent ? setOfferProfile : undefined}
             onVaultOpen={async (ref, vaultSettings) => {
               if (tab.content.type === "tool" && tab.content.permanent) {
+                const run = restoreRun.current + 1
                 await restoreVaultLayout(ref, vaultSettings)
+                // Left meanwhile, or another one is opening.
+                if (run !== restoreRun.current) return
               }
               setOpenVaultRef(ref)
               listedVault.current = undefined
@@ -2098,13 +2106,15 @@ export function App({
             onOpenNote={open}
             onNoteCreated={(path) => {
               createdNote.current = path
+              setContentRevision((revision) => revision + 1)
             }}
             onOpenInternetShortcut={openShortcut}
-            onOpenPluginFile={(file, pluginId, documentType) =>
-              void openPluginFile(file, pluginId, documentType)
+            onOpenPluginFile={(file, pluginId, documentType, newTab) =>
+              void openPluginFile(file, pluginId, documentType, newTab)
             }
             onBeforeRename={flushFor}
             onBeforeMove={flushFor}
+            onBeforeRewrite={flushPages}
             whileMoving={whileMoving}
             onMoved={(from, to) => moving.current?.renames.push({ from, to })}
             onRewritten={(paths, of = "links") => {
@@ -2114,6 +2124,7 @@ export function App({
             onTrashed={(path) => {
               setTrail((current) => withoutTrashed(current, path))
               dispatch({ type: "closePath", path })
+              setContentRevision((revision) => revision + 1)
             }}
             actionsRef={tab.content.permanent ? sidebarActions : undefined}
             onSettingsChanged={
@@ -2139,6 +2150,10 @@ export function App({
               dispatch({ type: "reloadPluginFile", path })
             }
             registerSaves={registerFrameSaves(tab.id)}
+            onPickLink={(...asked) => pickFrameLink("", ...asked)}
+            onLinkStates={(links) => frameLinkStates("", links)}
+            vaultRevision={contentRevision}
+            styleKey={snippetStyleKey}
           />
         )
       }
@@ -2161,10 +2176,11 @@ export function App({
             active={active}
             revision={contentRevision}
             currentPath={focusedPath}
-            onOpen={(path, place) =>
+            onOpen={(path, place, newTab) =>
               void openAt(
                 path,
                 place && ((view) => showMatch(view, place)),
+                newTab,
               ).catch((cause: unknown) => setNotice(String(cause)))
             }
           />
@@ -2176,7 +2192,16 @@ export function App({
             path={focusedPath}
             active={active}
             revision={contentRevision}
-            onOpen={(path) => void openPath(path)}
+            onOpen={(path, newTab) => void openPath(path, newTab)}
+            onOpenPlace={(path, place, newTab) =>
+              void (
+                typeOf(path)
+                  ? sheetPlaces.openAt(path, place, () =>
+                      openPath(path, newTab),
+                    )
+                  : openPath(path, newTab)
+              ).catch((cause: unknown) => setNotice(String(cause)))
+            }
           />
         )
       case "toc":
@@ -2205,6 +2230,9 @@ export function App({
   function renderPluginFile(tab: Tab, panelId: string) {
     if (tab.content.type !== "plugin-file") return null
     const { pluginId, documentType, file } = tab.content
+    const onEdit = tab.temporary
+      ? () => layoutDispatch({ type: "keepTab", tabId: tab.id })
+      : undefined
     if (file.outside && selectedFiles) {
       if (pluginId === "core" && documentType === "typst" && engine)
         return (
@@ -2215,6 +2243,7 @@ export function App({
             engine={engine}
             theme={theme}
             saveRef={saveSlot(panelId)}
+            onEdit={onEdit}
             onOpenWebLink={openWebLink}
           />
         )
@@ -2229,6 +2258,7 @@ export function App({
             selected={selectedFiles}
             file={file}
             saveRef={saveSlot(panelId)}
+            onEdit={onEdit}
             onOpenWebLink={openWebLink}
           />
         )
@@ -2249,8 +2279,11 @@ export function App({
         const plugin = plugins.find((p) => p.id === pluginId)
         if (!plugin) return null
         return (
-          <PluginFrame
+          <FileFrame
             key={tab.id}
+            tabId={tab.id}
+            path={file.name}
+            register={registerSelectedFrame}
             plugin={plugin}
             client={selectedFrameClient(
               client,
@@ -2258,14 +2291,15 @@ export function App({
               file.path,
               file.name,
             )}
-            context={{ kind: "file", path: file.name }}
+            propertiesHost={pluginId === "excalidraw" ? client : undefined}
+            propertyLinks={{ onOpenWebLink: openWebLink }}
             theme={theme}
             pageFiles={framePages[plugin.id]}
             openExternal={openExternal}
-            registerSaves={registerFrameSaves(tab.id)}
+            onEdit={onEdit}
             // A file on its own has no vault to look for notes in.
             onOpenLink={
-              pluginId === "excalidraw"
+              PAGES_WITH_LINKS.has(pluginId)
                 ? (link) =>
                     openDrawingLink(link, {
                       follow: () => {},
@@ -2281,6 +2315,7 @@ export function App({
           key={tab.id}
           file={file}
           saveRef={saveSlot(panelId)}
+          onEdit={onEdit}
           read={async (id) =>
             editableText(await selectedFiles.read(id), file.name)
           }
@@ -2288,7 +2323,7 @@ export function App({
         />
       )
     }
-    if (!frameClient) return null
+    if (!client || !frameClient) return null
     const plugin = [...plugins, ...disallowed].find(
       (candidate) => candidate.id === pluginId,
     )
@@ -2296,25 +2331,49 @@ export function App({
       (candidate) => candidate.id === documentType,
     )?.view
     if (!plugin || view !== FRAME_VIEW) return null
+    const isDrawing = pluginId === "excalidraw"
     return (
       <FileFrame
         key={tabView(tab)}
         tabId={tab.id}
         path={file.path}
         revision={tab.content.revision}
-        register={registerFrame}
+        register={sheetPlaces.register}
         plugin={plugin}
         client={frameClient}
+        propertiesHost={isDrawing ? frameClient : undefined}
+        propertyLinks={{
+          client,
+          writes,
+          onFollowLink: (target, place, newTab) =>
+            follow(panelId, target, place, newTab, file.path),
+          onOpenWebLink: openWebLink,
+          onPickLink: openPicker,
+        }}
+        drawingVault={isDrawing ? vaultFor(client, file.path) : undefined}
         theme={theme}
         pageFiles={framePages[plugin.id]}
         openExternal={openExternal}
         onVaultWrite={(path) => dispatch({ type: "reloadPluginFile", path })}
+        onPickLink={(...asked) => pickFrameLink(file.path, ...asked)}
+        onLinkStates={(links) => frameLinkStates(file.path, links)}
+        onEmbedText={(place) =>
+          embeds.textFor({
+            client,
+            syntax: settings?.["markdown.links"],
+            path: file.path,
+            place,
+          })
+        }
+        vaultRevision={contentRevision}
+        styleKey={snippetStyleKey}
+        onEdit={onEdit}
         onOpenLink={
-          pluginId === "excalidraw"
+          PAGES_WITH_LINKS.has(pluginId)
             ? (link) =>
                 openDrawingLink(link, {
-                  follow: (target, place, beside) =>
-                    follow(panelId, target, place, beside, file.path),
+                  follow: (target, place, newTab) =>
+                    follow(panelId, target, place, newTab, file.path),
                   openWeb: openWebLink,
                 })
             : undefined
@@ -2460,11 +2519,14 @@ export function App({
       disconnected={disconnected}
       theme={theme}
       onToggleTheme={toggleTheme}
-      {...(openVaultRef && {
+      // There while a vault opens, so that the others don't move as it is ready.
+      {...((openVaultRef || changing) && {
         onCommandPalette: showCommands,
         commandPaletteKeybind: keybindOf("command-palette"),
         onTrash: () => runCommand("trash"),
         onSettings: () => runCommand("workspace-settings"),
+        onSwitchVault: () => runCommand("switch-vault"),
+        switchVaultKeybind: keybindOf("switch-vault"),
       })}
     >
       {leftSidebar?.panels.map((panel, index) => (
@@ -2492,7 +2554,7 @@ export function App({
 
   const history = client && {
     canGoBack: trail.at > 0,
-    canGoForward: trail.at < trail.notes.length - 1,
+    canGoForward: trail.at < trail.paths.length - 1,
     go: (step: -1 | 1) => void go(step),
   }
 
@@ -2517,6 +2579,8 @@ export function App({
         }
         tools={shownTools}
         drawings={drawings}
+        pasted={embeds.pasted}
+        tables={tables}
         writes={writes}
         tabDetails={sameNameDetails}
         focused={panel.id === layoutState.focusedPanelId}
@@ -2536,8 +2600,9 @@ export function App({
         onPressTab={tabDrag.press}
         onActivate={activateTab}
         onOpenWebLink={openWebLink}
-        onFollowLink={(target, chip, beside, sourcePath) =>
-          follow(panel.id, target, chip, beside, sourcePath)
+        onConvertDrawing={(path) => void conversion.ask(path)}
+        onFollowLink={(target, chip, newTab, sourcePath) =>
+          follow(panel.id, target, chip, newTab, sourcePath)
         }
         onNewNote={() => runCommand("new-note")}
         onSwitchVault={() => runCommand("switch-vault")}
@@ -2550,6 +2615,7 @@ export function App({
           switchVault: keybindOf("switch-vault"),
         }}
         linkPicker={linkPicker}
+        onPickLink={openPicker}
         linkDropHost={linkDropHost}
         doubleBracket={settings?.doubleBracket ?? false}
         styleKey={snippetStyleKey}
@@ -2618,7 +2684,7 @@ export function App({
 
   return (
     <NoteHistoryContext value={history}>
-      {/* Outside the shell, which hides while a vault opens. */}
+      {/* Outside the shell, which is inert while a vault opens. */}
       {titleBar && (
         <TitleBar host={appWindow} title={windowTitle} onClose={closeWindow} />
       )}
@@ -2629,15 +2695,20 @@ export function App({
           className="fixed top-0 right-0 z-30"
         />
       )}
-      {vaultOpening && (
-        <output className={titleBar ? "block pt-9" : undefined}>
-          Opening vault…
-        </output>
-      )}
+      <Toaster theme={theme} />
       <div
         data-shell
+        // What the panels hold hides until the vault is there. At the start it
+        // is first unknown whether there is one, which decides the ribbon's end.
+        data-vault-opening={
+          outOfUse && !openVaultRef
+            ? changing
+              ? "known"
+              : "unknown"
+            : undefined
+        }
         data-phone={narrow || undefined}
-        className={`bg-chrome flex h-(--app-height) overflow-hidden pt-(--safe-top) pr-(--safe-right) pb-(--safe-bottom) pl-(--safe-left) ${vaultOpening ? "invisible" : ""}`}
+        className="bg-chrome flex h-(--app-height) overflow-hidden pt-(--safe-top) pr-(--safe-right) pb-(--safe-bottom) pl-(--safe-left)"
         // What keeps clear of a phone's notch keeps clear of the title bar too.
         style={
           (titleBar
@@ -2646,8 +2717,8 @@ export function App({
               }
             : {}) as CSSProperties
         }
-        inert={vaultOpening}
-        aria-busy={vaultOpening}
+        inert={outOfUse}
+        aria-busy={outOfUse}
       >
         <SnippetStyles snippets={snippets} enabled={settings?.snippets ?? []} />
         {!narrow && ribbon}
@@ -2751,9 +2822,10 @@ export function App({
               >
                 {(panel, index) => renderPanel(panel, index)}
               </ZoneView>
-              {(notice || keptShown.length > 0) && (
+              {(notice || lastVault.problem || keptShown.length > 0) && (
                 <output className="text-muted-foreground mx-auto max-w-3xl shrink-0 px-6 text-sm">
                   {notice && <p>{notice}</p>}
+                  {lastVault.problem && <p>{lastVault.problem}</p>}
                   {keptShown.map((tab) => (
                     <p key={tab.tabId}>
                       {keptText(
@@ -2769,48 +2841,32 @@ export function App({
           </div>
           {renderSidebar("bottom")}
           {candidates && (
-            <ul
-              aria-label="Link candidates"
-              data-covers-web-pages
-              className="bg-popover text-popover-foreground fixed top-(--y) left-(--x) z-50 min-w-48 rounded-md border p-1 shadow-md"
-              style={
-                {
-                  "--x": `${candidates.x}px`,
-                  "--y": `${candidates.y}px`,
-                } as CSSProperties
+            <LinkCandidates
+              {...candidates}
+              onOpen={(path, newTab) =>
+                void openPath(path, newTab || candidates.newTab)
               }
-            >
-              {candidates.paths.map((path) => (
-                <li key={path}>
-                  <button
-                    type="button"
-                    className="hover:bg-accent w-full rounded px-2 py-1 text-left text-sm"
-                    onClick={() => void openPath(path)}
-                  >
-                    {path}
-                  </button>
-                </li>
-              ))}
-            </ul>
+            />
           )}
           {picker && (
             <LinkPickerDialog
               open
-              onOpenChange={(next) => !next && setPicker(undefined)}
+              onOpenChange={(next) => !next && closePicker()}
               files={picker.files}
-              loadHeadings={(path) =>
-                clientRef.current?.noteHeadings(path) ?? Promise.resolve([])
-              }
+              loadHeadings={pickerHeadings}
+              title={picker.request.title}
               onPick={(path, heading) => void pickLink(path, heading)}
+              onPickAddress={picker.request.pickAddress && pickAddress}
+              onReady={pickerReady}
             />
           )}
           {quickOpen && (
             <QuickOpenDialog
               list={quickOpen.list}
               onOpenChange={(next) => !next && setQuickOpen(undefined)}
-              onPick={(path) => {
+              onPick={(path, newTab) => {
                 setQuickOpen(undefined)
-                void openPath(path).catch((cause: unknown) => {
+                void openPath(path, newTab).catch((cause: unknown) => {
                   setNotice(`The note could not be opened: ${String(cause)}`)
                 })
               }}
@@ -2835,7 +2891,7 @@ export function App({
               entries={commandEntries}
               emptyMessage="No commands match"
               finalFocus={() =>
-                !extraToolCommand.current && !nameFieldCommand.current
+                !extraToolCommand.current && !fieldCommand.current
               }
               onOpenChange={setCommandsOpen}
               onPick={(entry) =>
@@ -2862,6 +2918,7 @@ export function App({
           />
         )}
       </div>
+      <ConvertDrawingDialog {...conversion} />
       <CloseWindowDialog
         reasons={closing?.reasons}
         onKeepOpen={() => setClosing(undefined)}
@@ -2881,12 +2938,13 @@ export function App({
   )
 }
 
-/** Commands that open a name field in the file tree. */
-const NAME_FIELD_COMMANDS = new Set([
+/** Commands that open a field: one in the file tree, or the box of a formula. */
+const FIELD_COMMANDS = new Set([
   "new-note",
   "new-typst-note",
   "new-markdown-note",
   "new-folder",
   "new-drawing",
   "new-spreadsheet",
+  "insert-formula",
 ])

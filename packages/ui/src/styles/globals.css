@@ -41,6 +41,8 @@
   --color-input: var(--input);
   --color-border: var(--border);
   --color-destructive: var(--destructive);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
   --color-info: var(--info);
   --color-accent-foreground: var(--accent-foreground);
   --color-accent: var(--accent);
@@ -107,7 +109,7 @@
      headings, callouts and syntax. */
   --red: oklch(0.577 0.245 27.325);
   --orange: oklch(0.646 0.222 41.116);
-  --yellow: oklch(0.554 0.135 66.442);
+  --yellow: oklch(0.54 0.135 66.442);
   --green: oklch(0.527 0.154 150.069);
   --cyan: oklch(0.52 0.105 223.128);
   --blue: oklch(0.546 0.245 262.881);
@@ -197,6 +199,14 @@
     &::-webkit-scrollbar {
       display: none;
     }
+  }
+  /* The tabs of the main zone belong to a vault, which is still opening. */
+  [data-vault-opening] [data-strip]:not([data-edge]) [role="tablist"] {
+    visibility: hidden;
+  }
+  /* A press in the file tree that may become a drag (use-tree-drag.ts). */
+  html[data-tree-press] iframe {
+    pointer-events: none;
   }
   /* While a tab is dragged (ADR-0028) the pointer says so wherever it is, and
      nothing it passes over gets selected. */

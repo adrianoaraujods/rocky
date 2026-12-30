@@ -6,25 +6,31 @@
 import type {
   ChildNote,
   ClientErrorCode,
+  DrawingConversion,
   Heading,
   LinkResolution,
+  ParentResolution,
   LinkRewrite,
   NoteProperties,
   NoteSummary,
+  SheetBacklink,
+  Unreadable,
+  UnreadLinks,
   PluginFolder,
   Property,
   SearchResult,
   Snippet,
   Trash,
-  TreeNode,
   VaultDelta,
   VaultRef,
   WorkspaceSettings,
 } from "./types.ts"
+import type { TreeChanges } from "./tree.ts"
 
 export type Calls = {
-  openVault: { args: [vault: VaultRef]; result: undefined }
-  tree: { args: []; result: TreeNode }
+  openVault: { args: [vault: VaultRef]; result: string | undefined }
+  /** What changed in the tree since the revision `since`, or all of it. */
+  tree: { args: [since?: string]; result: TreeChanges }
   readNote: { args: [path: string]; result: string }
   writeNote: { args: [path: string, text: string]; result: undefined }
   writeFile: { args: [path: string, text: string]; result: undefined }
@@ -47,6 +53,14 @@ export type Calls = {
     args: [parent: string, name: string]
     result: ChildNote
   }
+  drawingConversion: {
+    args: [path: string, drawing: string]
+    result: DrawingConversion
+  }
+  convertDrawing: {
+    args: [path: string, hash: string, drawing: string]
+    result: string
+  }
   readSettings: { args: []; result: WorkspaceSettings }
   hasSettings: { args: []; result: boolean }
   writeSettings: { args: [settings: WorkspaceSettings]; result: undefined }
@@ -59,11 +73,11 @@ export type Calls = {
   readLayout: { args: []; result: string | null }
   writeLayout: { args: [layout: string]; result: undefined }
   readProperties: {
-    args: [text: string, markdown?: boolean]
+    args: [text: string, documentType?: string]
     result: NoteProperties
   }
   writeProperties: {
-    args: [text: string, properties: Property[], markdown?: boolean]
+    args: [text: string, properties: Property[], documentType?: string]
     result: string
   }
   trash: { args: [path: string]; result: undefined }
@@ -77,6 +91,10 @@ export type Calls = {
     args: [from: string, target: string]
     result: LinkResolution
   }
+  resolveParent: {
+    args: [from: string, target: string]
+    result: ParentResolution
+  }
   linkTarget: { args: [from: string, path: string]; result: string }
   noteHeadings: { args: [path: string]; result: Heading[] }
   listNotes: { args: []; result: NoteSummary[] }
@@ -89,6 +107,9 @@ export type Calls = {
   }
   clearText: { args: [documentType: string]; result: undefined }
   backlinks: { args: [path: string]; result: string[] }
+  sheetBacklinks: { args: [path: string]; result: SheetBacklink[] }
+  unreadLinks: { args: []; result: UnreadLinks[] }
+  unreadable: { args: []; result: Unreadable[] }
   usedBy: { args: [path: string]; result: string[] }
   dependents: { args: [path: string]; result: string[] }
   readFile: { args: [path: string]; result: Uint8Array | null }
@@ -102,6 +123,8 @@ export type Calls = {
   }
   applyLinkRewrites: { args: [rewrites: LinkRewrite[]]; result: undefined }
   recentVaults: { args: []; result: VaultRef[] }
+  removeRecentVault: { args: [vault: VaultRef]; result: undefined }
+  lastVault: { args: []; result: VaultRef | null }
   exportVault: { args: []; result: Uint8Array }
 }
 

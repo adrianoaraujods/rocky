@@ -3,7 +3,8 @@ import type { Client, VaultDelta } from "@rocky/client"
 /**
  * What Rocky itself did to the vault's files. `watchVault` only reports what
  * other programs did, so what shows files listens to both. A folder in a delta
- * stands for everything in it, and "" for the whole vault: another was opened.
+ * stands for everything in it, and "" for the whole vault: another was opened,
+ * or its settings changed what its files are.
  */
 export type VaultWrites = {
   /** Calls `listener` after each write; the result stops it. */
@@ -71,9 +72,15 @@ export function vaultWrites(): VaultWrites {
     through(client) {
       const writes: Partial<Client> = {
         async openVault(vault) {
-          await client.openVault(vault)
+          const unsaved = await client.openVault(vault)
           // What has files by their path has those of the vault before.
           tell({ removed: [""] })
+          return unsaved
+        },
+        async writeSettings(settings) {
+          await client.writeSettings(settings)
+          // Which files are notes, and so what a name leads to, follows them.
+          tell({ added: [""] })
         },
         async writeNote(path, text) {
           await client.writeNote(path, text)
@@ -116,6 +123,19 @@ export function vaultWrites(): VaultWrites {
         async removeClone(path, parent) {
           await client.removeClone(path, parent)
           tell({ changed: [path] })
+        },
+        async convertDrawing(path, hash, drawing) {
+          try {
+            const plan = await client.drawingConversion(path, drawing)
+            const made = await client.convertDrawing(path, hash, drawing)
+            const changed = plan.rewrites.map(({ note }) => note)
+            tell({ removed: [path], added: [made], changed })
+            return made
+          } catch (cause) {
+            // It undid what it had done, as far as it could.
+            tell({ added: [""] })
+            throw cause
+          }
         },
         async trash(path) {
           await client.trash(path)

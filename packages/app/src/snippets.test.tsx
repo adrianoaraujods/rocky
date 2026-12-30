@@ -105,6 +105,7 @@ function fakeClient(): { client: Client; saved: WorkspaceSettings[] } {
     trashed: unused,
     restore: unused,
     resolveLink: unused,
+    resolveParent: unused,
     linkTarget: unused,
     noteHeadings: unused,
     search: unused,
@@ -113,6 +114,9 @@ function fakeClient(): { client: Client; saved: WorkspaceSettings[] } {
     setText: async () => undefined,
     clearText: async () => undefined,
     backlinks: unused,
+    sheetBacklinks: async () => [],
+    unreadLinks: async () => [],
+    unreadable: async () => [],
     usedBy: unused,
     dependents: unused,
     readFile: unused,
@@ -122,6 +126,8 @@ function fakeClient(): { client: Client; saved: WorkspaceSettings[] } {
     renameRewrites: unused,
     moveRewrites: unused,
     applyLinkRewrites: unused,
+    drawingConversion: unused,
+    convertDrawing: unused,
     dispose() {},
   }
   return { client, saved }

@@ -12,6 +12,7 @@ import userEvent from "@testing-library/user-event"
 import { afterEach, describe, expect, it } from "vitest"
 
 import { App } from "./index.ts"
+import { openInNewTab } from "./test-tools.ts"
 
 afterEach(cleanup)
 
@@ -111,6 +112,7 @@ function fakeClient() {
     trash: unused,
     removeClone: unused,
     resolveLink: unused,
+    resolveParent: unused,
     linkTarget: unused,
     noteHeadings: unused,
     search: unused,
@@ -119,11 +121,16 @@ function fakeClient() {
     setText: async () => undefined,
     clearText: async () => undefined,
     backlinks: unused,
+    sheetBacklinks: async () => [],
+    unreadLinks: async () => [],
+    unreadable: async () => [],
     usedBy: unused,
     dependents: async () => [],
     renameRewrites: unused,
     moveRewrites: unused,
     applyLinkRewrites: unused,
+    drawingConversion: unused,
+    convertDrawing: unused,
     watchVault(onDelta) {
       watchers.add(onDelta)
       return () => {
@@ -244,7 +251,7 @@ describe("the Code plugin in the app", () => {
     const user = userEvent.setup()
     render(<App client={client} pickVault={picks()} />)
     await openVault(user)
-    await user.click(screen.getByRole("button", { name: "Ideas" }))
+    await openInNewTab(user, screen.getByRole("button", { name: "Ideas" }))
     await user.keyboard("{Control>}p{/Control}")
     await user.click(
       await screen.findByRole("button", { name: /Open note as source/ }),

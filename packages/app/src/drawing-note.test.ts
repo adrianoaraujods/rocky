@@ -4,6 +4,14 @@ import { describe, expect, it, vi } from "vitest"
 
 import { drawingFile, isDrawingNote } from "./drawing-note.ts"
 
+// Drawn from where the browser puts the letters, which jsdom does not tell: the
+// browser tests look at the picture.
+vi.mock("./formula-picture.ts", () => ({
+  formulaPicture: async (source: string, _doc: unknown, options: object) => ({
+    dataURL: `data:image/svg+xml;base64,${btoa(JSON.stringify([source, options]))}`,
+  }),
+}))
+
 const FORMULA = "a".repeat(40)
 const IMAGE = "b".repeat(40)
 const GONE = "c".repeat(40)
@@ -89,8 +97,13 @@ describe("the notes of Obsidian's Excalidraw plugin", () => {
         })
         const [head, data] = file.files[FORMULA].dataURL.split(",")
         expect(head).toBe("data:image/svg+xml;base64")
-        expect(atob(data)).toContain('width="40" height="20"')
-        expect(atob(data)).toContain("<math")
+        const [source, options] = JSON.parse(atob(data))
+        expect(source.split(/\r?\n/)).toEqual([
+          "\\begin{cases}",
+          "x \\\\ y",
+          "\\end{cases}",
+        ])
+        expect(options.shape).toMatchObject({ width: 40, height: 20 })
       }
     },
   )

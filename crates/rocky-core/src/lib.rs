@@ -22,11 +22,14 @@
 //! - [`extract_headings`] reads a note's headings, and [`match_heading`]
 //!   finds the heading a `#fragment` points at: label first, then text.
 //! - [`Settings`] are the workspace settings, in `.rocky/settings.json`.
+//! - [`Turn`] tells which calls a vault that is only listed can answer.
 //! - The window layout is kept as text in `.rocky/layout.json`
 //!   ([`Vault::read_layout`], [`Vault::write_layout`]).
 
+mod contain;
 mod dependencies;
 mod document;
+mod drawing;
 mod error;
 #[cfg(not(target_arch = "wasm32"))]
 mod folder;
@@ -35,6 +38,7 @@ mod ignore;
 mod index;
 mod layout;
 mod links;
+mod look_ahead;
 mod markdown;
 mod markdown_blocks;
 mod memory;
@@ -48,10 +52,12 @@ mod search_text;
 mod settings;
 mod snippets;
 mod source;
+mod spreadsheet;
 mod storage;
 mod text;
 mod trash;
 mod tree;
+mod turn;
 mod vault;
 mod yaml_edit;
 
@@ -61,7 +67,7 @@ pub use error::{Error, Result};
 #[cfg(not(target_arch = "wasm32"))]
 pub use folder::FolderStorage;
 pub use headings::{Heading, extract_headings, match_heading};
-pub use links::{Link, LinkSyntax, Resolution, ResolvedLink, extract_links};
+pub use links::{Link, LinkSyntax, ParentResolution, Resolution, ResolvedLink, extract_links};
 pub use markdown::{extract_markdown_headings, extract_markdown_links, match_markdown_heading};
 pub use memory::MemoryStorage;
 pub use name::NameProblem;
@@ -74,7 +80,11 @@ pub use property_links::YamlQuote;
 pub use search::{SearchMatch, SearchResult};
 pub use settings::{LinkTargetStyle, MarkdownLinks, NameCollisions, Settings};
 pub use snippets::Snippet;
-pub use storage::{DirEntry, EntryKind, FileVersion, Stat, Storage, Watch};
+pub use storage::{Changed, Changes, DirEntry, EntryKind, FileVersion, Stat, Storage};
 pub use trash::TrashEntry;
-pub use tree::{NodeKind, TreeNode};
-pub use vault::{ChildNote, IndexDelta, LinkRewrite, NoteSummary, SweepStep, Vault, sweep_pause};
+pub use tree::{NodeKind, TreeChanges, TreeNode};
+pub use turn::Turn;
+pub use vault::{
+    ChildNote, DrawingConversion, IndexDelta, LinkRewrite, NoteSummary, PartLink, SheetBacklink,
+    SweepStep, UnreadLinks, Unreadable, Vault, sweep_pause,
+};

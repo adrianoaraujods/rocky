@@ -9,7 +9,6 @@ import { Button } from "@rocky/ui/components/button"
 import { AppDialog } from "@rocky/ui/components/dialog"
 import {
   DownloadIcon,
-  ArrowLeftRightIcon,
   ChevronsDownUpIcon,
   ChevronsUpDownIcon,
   FolderPlusIcon,
@@ -28,10 +27,11 @@ import {
 } from "./plugins.ts"
 import { NewFileButton, placeOf } from "./new-file-menu.tsx"
 import { newFileTypes } from "./new-files.ts"
+import { noteName } from "./paths.ts"
 import { ProfilePicker } from "./profile-picker.tsx"
 import type { InstalledPlugin } from "./third-party-plugins.ts"
 import type { ChangeOf } from "./text-merge.ts"
-import { treeRows } from "./tree-rows.ts"
+import { dropFolder, rowsWithin, type TreeRow, treeRows } from "./tree-rows.ts"
 import { TreeView } from "./tree-view.tsx"
 import { TrashView } from "./trash-view.tsx"
 import { useHeldWhilePressed } from "./use-pressed.ts"
@@ -39,9 +39,9 @@ import {
   displayNameOf,
   folderAt,
   newDraft,
-  noteName,
   useVaultSidebar,
 } from "./use-vault-sidebar.ts"
+import { LinkList } from "./link-list.tsx"
 import { VaultPicker } from "./vault-picker.tsx"
 import type { AppWindow } from "./window-frame.tsx"
 import { WorkspaceSettingsPanel } from "./workspace-settings.tsx"
@@ -64,6 +64,9 @@ export type SidebarActions = {
   newFolder: () => void
   /** Reads the tree again, after a file was made outside it. */
   refreshTree: () => Promise<void>
+  /** Reads the tree again after a file became another with the links to it, and
+   * tells of the files whose links could not be updated. */
+  showMoved: () => Promise<void>
   /** Opens the workspace settings dialog. */
   showSettings: () => void
   /** Opens the Trash dialog. */
@@ -78,17 +81,28 @@ export type VaultSidebarProps = {
   client: Client
   /** The already-open vault this tree joins, rather than showing a picker. */
   initialVault?: VaultRef
-  /**
-   * This is the tool's permanent instance, which can switch the vault even
-   * when it joined an open one (a restored layout mounts it anew).
-   */
-  permanent?: boolean
   /** Reports a vault opened through this tree's picker. */
   onVaultOpen?: (
     ref: VaultRef,
     settings: WorkspaceSettings | undefined,
   ) => Promise<void> | void
-  onVaultOpening?: (opening: boolean) => void
+  /** `vault` is the one that is opening. */
+  onVaultOpening?: (opening: boolean, vault?: VaultRef) => void
+  /** `message` is why a vault could not be opened; else this tree says it. */
+  onVaultFailed?: (message: string) => void
+  /** `vault` opened; `unsaved` is why the device could not save that. */
+  onVaultRemembered?: (vault: VaultRef, unsaved: string | undefined) => void
+  /** The user took `vault` off the recent vaults. */
+  onVaultRemoved?: (vault: VaultRef) => void
+  /**
+   * Rocky has just started: this tree opens the vault opened last, then calls
+   * `onStarted`. Until then it shows nothing.
+   */
+  starting?: boolean
+  /** Whether the user gave up on that vault, which was slow to open. */
+  startLeft?: () => boolean
+  /** `failed`: there was such a vault, or may have been, and it isn't open. */
+  onStarted?: (result: { failed: boolean }) => void
   /**
    * Whether the vault is being offered a profile (issue #106). Whoever can
    * mount this tree anew (a restored layout does) keeps it; else the tree does.
@@ -109,9 +123,11 @@ export type VaultSidebarProps = {
   /**
    * Opens a note, or closes the open ones (undefined). False when an edit that
    * cannot be saved keeps them open. Rejects when the note cannot be read.
+   * `newTab` asks for a tab that stays.
    */
   onOpenNote: (
     note: NoteToOpen | undefined,
+    newTab?: boolean,
   ) => boolean | void | Promise<boolean | void>
   /** A note was made at `path` and is about to open, to be written in. */
   onNoteCreated?: (path: string) => void
@@ -121,6 +137,7 @@ export type VaultSidebarProps = {
     file: OpenedPluginFile,
     pluginId: string,
     documentType: string,
+    newTab?: boolean,
   ) => void
   /**
    * Runs before the note, file or folder at `path` is renamed, so what is open
@@ -132,6 +149,12 @@ export type VaultSidebarProps = {
    * reason.
    */
   onBeforeMove?: (path: string) => Promise<void>
+  /**
+   * Runs before the links in the notes at `paths`, or in any, are updated, so
+   * what cannot take them with its edits saves those first. Fails when it
+   * cannot.
+   */
+  onBeforeRewrite?: (paths?: readonly string[]) => Promise<void>
   /**
    * Runs what renames, moves or changes `path` or updates the links to it, which
    * `onMoved` and `onRewritten` tell of meanwhile, and has the open tabs follow.
@@ -174,6 +197,9 @@ export type VaultSidebarProps = {
   appWindow?: AppWindow
 }
 
+const expandableIds = (rows: readonly TreeRow[]) =>
+  rows.filter((row) => row.expandable).map(({ id }) => id)
+
 /** The open vault's folder tree, or a way to open a vault. */
 export function VaultSidebar(props: VaultSidebarProps) {
   const {
@@ -199,9 +225,9 @@ export function VaultSidebar(props: VaultSidebarProps) {
     retryTree,
     setOpened,
     toggleRow,
+    toggleRows,
     pending,
     setPending,
-    closeVault,
     exportVault,
     refreshTree,
     finishPending,
@@ -239,12 +265,18 @@ export function VaultSidebar(props: VaultSidebarProps) {
   const rows = treeRows(treeNodes, { root, opened, visible })
   const anyOpen = rows.some((row) => row.expanded)
 
+  /** The tree's rows as they are with every one open. */
+  const allRows = () => treeRows(treeNodes, { root, opened: "all", visible })
+
   /** Closes every row or, when none is open, opens every one. */
   function toggleAll() {
-    const all = anyOpen
-      ? []
-      : treeRows(treeNodes, { root, opened: "all", visible })
-    setOpened(new Set(all.filter((row) => row.expandable).map(({ id }) => id)))
+    setOpened(new Set(anyOpen ? [] : expandableIds(allRows())))
+  }
+
+  /** The same for a row and those under it, which goes to that row. */
+  function toggleAllIn(row: TreeRow) {
+    setSelected(dropFolder(row))
+    toggleRows(expandableIds(rowsWithin(allRows(), row.id)), !row.expanded)
   }
 
   return (
@@ -288,14 +320,6 @@ export function VaultSidebar(props: VaultSidebarProps) {
               >
                 {anyOpen ? <ChevronsDownUpIcon /> : <ChevronsUpDownIcon />}
               </ActionButton>
-              {(!props.initialVault || props.permanent) && (
-                <ActionButton
-                  label="Switch vault"
-                  onClick={() => void closeVault()}
-                >
-                  <ArrowLeftRightIcon />
-                </ActionButton>
-              )}
             </div>
           </div>
           <AppDialog
@@ -338,13 +362,12 @@ export function VaultSidebar(props: VaultSidebarProps) {
                   These links point at {displayNameOf(pending.from)}, which is
                   being renamed or moved:
                 </p>
-                <ul className="max-h-40 list-disc overflow-y-auto pl-5">
-                  {pending.rewrites.map((rewrite, index) => (
-                    <li key={index}>
-                      {`${noteName(rewrite.note)}: ${rewrite.oldTarget} → ${rewrite.newTarget}`}
-                    </li>
-                  ))}
-                </ul>
+                <LinkList>
+                  {pending.rewrites.map(
+                    ({ note, oldTarget, newTarget }) =>
+                      `${noteName(note)}: ${oldTarget} → ${newTarget}`,
+                  )}
+                </LinkList>
                 <div className="flex justify-end gap-2">
                   <Button
                     variant="outline"
@@ -392,6 +415,7 @@ export function VaultSidebar(props: VaultSidebarProps) {
               rows={rows}
               root={root}
               onToggle={toggleRow}
+              onToggleAll={toggleAllIn}
               fileTypes={fileTypes}
               onSelectFolder={setSelected}
               activePath={props.activePath}
@@ -400,8 +424,8 @@ export function VaultSidebar(props: VaultSidebarProps) {
               onSubmit={submit}
               onDraft={setDraft}
               onRootChange={onRootChange}
-              onOpenNote={(node) => void openNote(node)}
-              onOpenFile={(node) => void openFile(node)}
+              onOpenNote={(node, newTab) => void openNote(node, newTab)}
+              onOpenFile={(node, newTab) => void openFile(node, newTab)}
               onTrash={(node) => void trash(node)}
               onMove={(path, folder) => void moveNode(path, folder)}
               empty={
@@ -455,13 +479,14 @@ export function VaultSidebar(props: VaultSidebarProps) {
             </div>
           )}
         </>
-      ) : (
+      ) : props.starting ? null : (
         <VaultPicker
           client={client}
           pickVault={pickVault}
           pickVaultLabel={pickVaultLabel}
           offerBrowserVault={offerBrowserVault}
           onOpen={(ref) => void openVault(ref)}
+          onRemoved={props.onVaultRemoved}
           onError={setError}
         />
       )}

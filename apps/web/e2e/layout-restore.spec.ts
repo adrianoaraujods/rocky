@@ -2,12 +2,14 @@ import type { Locator, Page } from "@playwright/test"
 
 import {
   openBrowserVault,
+  openKept,
   readBrowserVault,
+  reloadVault,
   removeBrowserVault,
   seedBrowserVault,
-  sidebar,
 } from "./browser-vault.ts"
 import { expect, test } from "./fixtures.ts"
+import { splitWithTab } from "./tab-drag.ts"
 
 // The first compile loads the engine's WASM and fonts in a worker.
 test.setTimeout(120_000)
@@ -17,7 +19,7 @@ function panel(page: Page, number: number): Locator {
 }
 
 async function openNote(page: Page, name: string): Promise<void> {
-  await sidebar(page).getByRole("button", { name, exact: true }).click()
+  await openKept(page, name)
 }
 
 test("a reopened vault gets its panels and tabs back; a deleted note's tab is dropped", async ({
@@ -36,20 +38,22 @@ test("a reopened vault gets its panels and tabs back; a deleted note's tab is dr
   // Alpha and Beta share the first panel; Gamma sits in a split panel.
   await openNote(page, "Alpha")
   await openNote(page, "Beta")
-  await page.getByRole("button", { name: "Split panel" }).click()
   await openNote(page, "Gamma")
+  await splitWithTab(page, "Gamma")
   await expect(panel(page, 2).getByRole("tab")).toHaveText(["Gamma"])
 
   // The layout is saved in its own file; the settings file is left alone.
   await expect
-    .poll(() => readBrowserVault(page, ".rocky/layout.json"))
-    .toContain("Gamma.typ")
+    .poll(async () => {
+      const saved = await readBrowserVault(page, ".rocky/layout.json")
+      return saved && JSON.parse(saved).main.panels.length
+    })
+    .toBe(2)
   expect(await readBrowserVault(page, ".rocky/settings.json")).toBe(settings)
 
   // Beta is deleted from outside while the app is closed.
   await removeBrowserVault(page, "Beta.typ")
-  await page.reload()
-  await openBrowserVault(page)
+  await reloadVault(page)
 
   await expect(panel(page, 1).getByRole("tab")).toHaveText(["Alpha"])
   await expect(panel(page, 2).getByRole("tab")).toHaveText(["Gamma"])

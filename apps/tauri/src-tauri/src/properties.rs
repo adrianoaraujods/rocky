@@ -3,7 +3,7 @@
 //! `writeProperties` in `@rocky/client`. Mirrors `rocky-wasm`'s
 //! `readProperties` and `writeProperties`, so both transports answer alike.
 
-use rocky_core::{HeaderFormat, NoteHeader, Properties, Value};
+use rocky_core::{DocumentType, HeaderFormat, NoteHeader, Properties, Value};
 use serde::{Deserialize, Serialize};
 
 use crate::vault::CommandError;
@@ -38,10 +38,10 @@ pub struct NoteProperties {
     error: Option<ErrorAt>,
 }
 
-/// The properties in a note's `text`.
+/// The properties in the `text` of a note of `document_type`, Typst unless given.
 #[tauri::command]
-pub fn read_properties(text: String, markdown: Option<bool>) -> NoteProperties {
-    read(&text, markdown.unwrap_or(false))
+pub fn read_properties(text: String, document_type: Option<DocumentType>) -> NoteProperties {
+    read(&text, format(document_type))
 }
 
 /// `text` with its properties replaced by `properties` (see
@@ -50,13 +50,13 @@ pub fn read_properties(text: String, markdown: Option<bool>) -> NoteProperties {
 pub fn write_properties(
     text: String,
     properties: Vec<Entry>,
-    markdown: Option<bool>,
+    document_type: Option<DocumentType>,
 ) -> Result<String, CommandError> {
-    Ok(write(&text, properties, markdown.unwrap_or(false))?)
+    Ok(write(&text, properties, format(document_type))?)
 }
 
-fn read(text: &str, markdown: bool) -> NoteProperties {
-    let header = NoteHeader::parse_as(text, format(markdown));
+fn read(text: &str, format: HeaderFormat) -> NoteProperties {
+    let header = NoteHeader::parse_as(text, format);
     let utf16 = |byte: usize| text[..byte].encode_utf16().count();
     NoteProperties {
         title: header.properties().title().map(str::to_owned),
@@ -80,17 +80,13 @@ fn read(text: &str, markdown: bool) -> NoteProperties {
     }
 }
 
-fn write(text: &str, properties: Vec<Entry>, markdown: bool) -> rocky_core::Result<String> {
+fn write(text: &str, properties: Vec<Entry>, format: HeaderFormat) -> rocky_core::Result<String> {
     Properties::from_entries(properties.into_iter().map(|entry| (entry.key, entry.value)))
-        .write_as(text, format(markdown))
+        .write_as(text, format)
 }
 
-fn format(markdown: bool) -> HeaderFormat {
-    if markdown {
-        HeaderFormat::Markdown
-    } else {
-        HeaderFormat::Typst
-    }
+fn format(document_type: Option<DocumentType>) -> HeaderFormat {
+    document_type.map_or(HeaderFormat::Typst, |given| HeaderFormat::of(&given))
 }
 
 #[cfg(test)]
@@ -103,7 +99,7 @@ mod tests {
     fn properties_reach_the_webview_as_the_client_types_them() {
         let text = "/*---\ntitle: Café\ntags: [a, b]\n---*/\n= Body\n";
 
-        let read = serde_json::to_value(read(text, false)).unwrap();
+        let read = serde_json::to_value(read(text, HeaderFormat::Typst)).unwrap();
 
         // UTF-16 offsets, as JS strings count them: "é" is two bytes but one
         // UTF-16 unit.
@@ -131,9 +127,12 @@ mod tests {
         ]))
         .unwrap();
 
-        let text = write("= Body\n", properties, false).unwrap();
+        let text = write("= Body\n", properties, HeaderFormat::Typst).unwrap();
 
-        assert_eq!(read(&text, false).title.as_deref(), Some("Plans"));
+        assert_eq!(
+            read(&text, HeaderFormat::Typst).title.as_deref(),
+            Some("Plans")
+        );
         assert!(text.ends_with("= Body\n"));
     }
 
@@ -141,7 +140,7 @@ mod tests {
     fn properties_that_cannot_be_written_fail_as_invalid_properties() {
         let unclosed = "/*---\ntitle: Open\n= Body\n";
 
-        let error = write(unclosed, vec![], false).unwrap_err();
+        let error = write(unclosed, vec![], HeaderFormat::Typst).unwrap_err();
 
         assert!(matches!(error, rocky_core::Error::InvalidProperties(_)));
         let error = serde_json::to_value(CommandError::from(error)).unwrap();

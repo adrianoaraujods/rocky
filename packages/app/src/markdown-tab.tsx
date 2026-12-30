@@ -9,7 +9,7 @@ import type {
 } from "@rocky/client"
 import type { LinkPickerController } from "@rocky/editor"
 import { obsidianMd, reparse } from "codemirror-obsidian-md/editor"
-import { TableIcon } from "lucide-react"
+import { FilePenIcon, TableIcon } from "lucide-react"
 import {
   type RefObject,
   useCallback,
@@ -19,10 +19,14 @@ import {
   useState,
 } from "react"
 
-import { CodeTab } from "./code-tab.tsx"
+import { CodeTab, type HeaderSave } from "./code-tab.tsx"
 import { drawingFile, isDrawingNote } from "./drawing-note.ts"
+import { picturesOf } from "./drawing-files.ts"
+import { drawnText } from "./drawing-text.ts"
 import { type Drawings, DrawingView } from "./drawing-view.tsx"
+import type { Tables } from "./frame-tables.ts"
 import type { OpenedPluginFile } from "./layout.ts"
+import { linkCompletions, placesIn } from "./markdown-completion.ts"
 import { markupEnter } from "./markdown-enter.ts"
 import {
   frontmatterPanel,
@@ -37,18 +41,35 @@ import {
 } from "./markdown-preview.ts"
 import { insertTable, type TableMenuRequest } from "./markdown-table.ts"
 import { TableMenu } from "./markdown-table-menu.tsx"
+import type { FramePicture } from "./frame-pictures.ts"
+import { keptAnswers } from "./kept-answers.ts"
+import type { ShownSheet } from "./markdown-sheet.ts"
+import { isDrawingPath } from "./paths.ts"
 import { PropertiesPanel } from "./properties-panel.tsx"
+import {
+  type PropertyLinksClient,
+  useFollowedAfter,
+  usePropertyLinks,
+} from "./property-links.ts"
 import { holdScrollAnchor, readScrollAnchor } from "./scroll-anchor.ts"
+import { messageOf } from "./tab-state.tsx"
 import { ToolbarButton } from "./tab-toolbar.tsx"
 import { smallestChange } from "./text-change.ts"
 import type { OpenEditor } from "./use-autosave.ts"
+import { UnwrittenProperties, withProperties } from "./unwritten-properties.ts"
+import type { PickerRequest } from "./use-link-picker.ts"
 import { readVaultText } from "./vault-text.ts"
+import { heldChanges } from "./use-pressed.ts"
 import type { VaultWrites } from "./vault-writes.ts"
 import { ViewModeSwitch } from "./view-mode-switch.tsx"
 
 /** Markdown notes have the modes their one editor can show. */
 const MODES = ["live", "source"] as const
 type MarkdownMode = (typeof MODES)[number]
+
+/** What `answer` comes to, to compare with another. */
+const asText = (answer: Promise<unknown>): Promise<string> =>
+  answer.then(JSON.stringify, String)
 
 /** The Markdown language binds Enter too; Rocky's goes first. */
 const listKeys = [
@@ -69,18 +90,30 @@ export type MarkdownTabProps = {
     | "writeProperties"
     | "resolveLink"
     | "watchVault"
-  >
+  > &
+    PropertyLinksClient &
+    Partial<Pick<Client, "noteHeadings">>
   file: OpenedPluginFile
   revision?: number
   onFollowLink: MarkdownPreviewHost["follow"]
   onOpenWebLink?: MarkdownPreviewHost["openWeb"]
   saveRef?: RefObject<OpenEditor | undefined>
+  /** Called with every edit. */
+  onEdit?: () => void
   onSaved?: (path: string, text: string) => void
   /** The link picker's keys (Ctrl+K), when the app has a picker. */
   linkPicker?: LinkPickerController
+  /** Opens the link picker for a link in the properties. */
+  onPickLink?: (request: PickerRequest) => void
   doubleBracket?: boolean
+  /** What to put in the note at `path` when `text` is pasted there. */
+  pasted?: (text: string, path: string) => string
   /** Shows the notes that are drawings, and draws them in other notes. */
   drawings?: Drawings
+  /** Reads the spreadsheets that the note embeds, while their plugin is on. */
+  tables?: Tables
+  /** Converts the Obsidian drawing at `path` to one Rocky can edit. */
+  onConvertDrawing?: (path: string) => void
   /** What Rocky does to the files of the vault, some of which the note shows. */
   writes?: Pick<VaultWrites, "subscribe">
   /**
@@ -101,10 +134,15 @@ export function MarkdownTab({
   onFollowLink,
   onOpenWebLink,
   saveRef,
+  onEdit,
   onSaved,
   linkPicker,
+  onPickLink,
   doubleBracket,
+  pasted,
   drawings,
+  tables,
+  onConvertDrawing,
   writes,
   onView,
 }: MarkdownTabProps) {
@@ -118,10 +156,26 @@ export function MarkdownTab({
   // The editor is there once the file has been read.
   const [editing, setEditing] = useState(false)
   const sourceRef = useRef(false)
-  const actions = useRef({ onFollowLink, onOpenWebLink, drawings })
+  const actions = useRef({
+    onFollowLink,
+    onOpenWebLink,
+    drawings,
+    tables,
+    pasted,
+  })
   useEffect(() => {
-    actions.current = { onFollowLink, onOpenWebLink, drawings }
-  }, [onFollowLink, onOpenWebLink, drawings])
+    actions.current = { onFollowLink, onOpenWebLink, drawings, tables, pasted }
+  }, [onFollowLink, onOpenWebLink, drawings, tables, pasted])
+  const vaultLinks = usePropertyLinks({
+    client,
+    path: file.path,
+    writes,
+    onFollowLink: (target, place, newTab) =>
+      onFollowLink(target, place, newTab, file.path),
+    onOpenWebLink,
+    onPickLink,
+  })
+  const { links: propertyLinks, track } = useFollowedAfter(vaultLinks)
   // The note's text while it is a drawing.
   const [drawing, setDrawing] = useState<string>()
   const covered = drawings && mode === "live" ? drawing : undefined
@@ -133,17 +187,36 @@ export function MarkdownTab({
   }, [linkPicker, doubleBracket])
   // The files the note shows, and what reads them for it.
   const [filesShown] = useState(() => new Set<string>())
+  // Where the links and embeds that show were found to lead, as text.
+  const [found] = useState(() => new Map<string, Promise<string>>())
   const shownFiles = useMemo(
     () => ({
       readFile: (path: string) => {
         filesShown.add(path)
         return client.readFile(path)
       },
-      resolveLink: (from: string, target: string) =>
-        client.resolveLink(from, target),
+      resolveLink: (from: string, target: string) => {
+        const answer = client.resolveLink(from, target)
+        found.set(JSON.stringify([from, target]), asText(answer))
+        return answer
+      },
     }),
-    [client, filesShown],
+    [client, filesShown, found],
   )
+  // What the note's text and the cells of its tables are written with.
+  const writing = useCallback(
+    () => [
+      linkCompletions((target) =>
+        placesIn(client, file.path, target, actions.current.tables),
+      ),
+      EditorView.clipboardInputFilter.of(
+        (text) => actions.current.pasted?.(text, file.path) ?? text,
+      ),
+    ],
+    [client, file.path],
+  )
+  // Shown while what the note shows is read again, so that it does not blink.
+  const [lastDrawn] = useState(() => keptAnswers<FramePicture | ShownSheet>())
   // Goes up when a picture in the drawing the note is may have changed.
   const [drawingRevision, setDrawingRevision] = useState(0)
   const buildPreview = useCallback(
@@ -154,14 +227,29 @@ export function MarkdownTab({
           follow: (...args) => actions.current.onFollowLink(...args),
           openWeb: (...args) =>
             actions.current.onOpenWebLink?.(...args) ?? false,
-          drawing: (text, path) => {
-            const shown = actions.current.drawings
-            return (
-              shown &&
-              drawingFile(text, path, shownFiles, document).then(shown.picture)
+          drawing: (text, path, wanted) => {
+            const picture = actions.current.drawings?.picture
+            if (!picture) return undefined
+            if (isDrawingPath(path))
+              return picturesOf(text, path, shownFiles).then((pictures) =>
+                picture({ text: drawnText(text), pictures }, wanted),
+              )
+            return drawingFile(text, path, shownFiles, document).then((drawn) =>
+              picture({ text: drawn }, wanted),
             )
           },
+          table:
+            actions.current.tables &&
+            (async (path, place, wanted) => {
+              const bytes = await shownFiles.readFile(path)
+              if (!bytes) throw new Error("the file is missing")
+              const { tables: reader } = actions.current
+              if (!reader) throw new Error("the spreadsheet plugin is off")
+              return reader.read({ path, bytes, place }, wanted)
+            }),
+          lastDrawn,
           openTableMenu: setTableMenu,
+          cellWriting: writing,
           cellExtensions: () => cellLinks.current.linkPicker?.extensions ?? [],
           onCellOpen: (cell) => {
             const { linkPicker: picker, doubleBracket: brackets } =
@@ -173,7 +261,7 @@ export function MarkdownTab({
       ),
       hideFrontmatter,
     ],
-    [shownFiles, file.path],
+    [shownFiles, lastDrawn, writing, file.path],
   )
 
   const releaseScroll = useRef<(() => void) | undefined>(undefined)
@@ -199,36 +287,68 @@ export function MarkdownTab({
   }
 
   useEffect(() => {
-    /** Shows the files again, when `isShown` for one that changed. */
-    const follow =
-      (isShown: (path: string) => boolean) =>
-      ({ added, changed, removed }: VaultDelta) => {
-        const others = changed.filter((path) => path !== file.path)
-        // A path may now lead to another file, or to one at last.
-        const moved = added.length > 0 || removed.length > 0
-        if (moved || others.some((path) => filesShown.has(path)))
-          setDrawingRevision((current) => current + 1)
-        if (!moved && !others.some(isShown)) return
+    const changes = heldChanges()
+    /** How often the preview was drawn again. */
+    let drawn = 0
+    let stopped = false
+    /** Shows the files again; not under a press, whose link would be replaced. */
+    const redraw = () =>
+      void changes.run(() => {
         const editor = view.current
         if (!editor || sourceRef.current) return
+        drawn++
+        found.clear()
         editor.dispatch({
           effects: preview.current.reconfigure(buildPreview()),
         })
         reparse(editor)
-      }
+      })
+    /** Whether a link or an embed leads elsewhere than when it was drawn. */
+    const leadsElsewhere = async () => {
+      const links = [...found].map(async ([link, before]) => {
+        const [from, target] = JSON.parse(link) as [string, string]
+        const now = asText(client.resolveLink(from, target))
+        return (await now) !== (await before)
+      })
+      return (await Promise.all(links)).includes(true)
+    }
+    // Most changes, such as those of a build, are to files that this note has
+    // nothing to do with.
+    const follow = ({ added, changed, removed }: VaultDelta) => {
+      const isShown = changed.some(
+        (path) => path !== file.path && filesShown.has(path),
+      )
+      if (isShown || added.length > 0 || removed.length > 0)
+        setDrawingRevision((current) => current + 1)
+      if (isShown) return redraw()
+      if (sourceRef.current) return
+      const before = drawn
+      void leadsElsewhere().then((elsewhere) => {
+        if (elsewhere && !stopped && drawn === before) redraw()
+      })
+    }
     const stops = [
-      client.watchVault?.(follow(() => true)),
-      // Rocky saves as the user types elsewhere, mostly in files that this note
-      // does not show.
-      writes?.subscribe(follow((path) => filesShown.has(path))),
+      client.watchVault?.(follow),
+      writes?.subscribe((delta) => {
+        // Rocky saves as the user types elsewhere.
+        const { added, changed, removed } = delta
+        if (
+          added.length > 0 ||
+          removed.length > 0 ||
+          changed.some((path) => filesShown.has(path))
+        )
+          follow(delta)
+      }),
     ]
     return () => {
+      stopped = true
+      changes.stop()
       for (const stop of stops) stop?.()
     }
-  }, [client, writes, file.path, filesShown, buildPreview])
+  }, [client, writes, file.path, filesShown, found, buildPreview])
 
-  // The drawings in the note follow the plugin that shows them.
-  const drawn = drawings !== undefined
+  // The drawings and spreadsheets in the note follow the plugins that show them.
+  const drawn = `${drawings !== undefined} ${tables !== undefined}`
   const drawnBefore = useRef(drawn)
   useEffect(() => {
     if (drawnBefore.current === drawn) return
@@ -243,17 +363,20 @@ export function MarkdownTab({
   // Frontmatter that cannot be read is left to the text.
   const [readable, setReadable] = useState(false)
   const [writeError, setWriteError] = useState<string>()
+  const headerSave = useRef<HeaderSave>(undefined)
+  // Goes up as an edit is given up: a new panel has nothing typed in it.
+  const [discarded, setDiscarded] = useState(0)
+  const [unwritten] = useState(() => new UnwrittenProperties("markdown"))
   const latestRead = useRef(0)
-  const latestWrite = useRef(0)
 
   const refresh = useCallback(
     (text: string) => {
       const request = ++latestRead.current
-      client.readProperties(text, true).then(
+      client.readProperties(text, "markdown").then(
         (result) => {
           if (request !== latestRead.current) return
           const inPanel = panelShows(result)
-          setRead(result)
+          setRead(unwritten.shown(text, result))
           setReadable(inPanel)
           if (view.current) setFrontmatterInPanel(view.current, inPanel)
         },
@@ -264,47 +387,41 @@ export function MarkdownTab({
         },
       )
     },
-    [client],
+    [client, unwritten],
   )
 
   const write = useCallback(
-    (properties: Property[]) => {
+    async (properties: Property[], key: string) => {
       const editor = view.current
       if (!editor) return
-      const before = editor.state.doc.toString()
-      const request = ++latestWrite.current
       // Show the edit at once; the next click builds on it.
-      latestRead.current++
-      setRead((current) => {
-        if (!current) return current
-        const title = properties.find((property) => property.key === "title")
-        return {
-          ...current,
-          properties,
-          title: typeof title?.value === "string" ? title.value : null,
-        }
-      })
-      client.writeProperties(before, properties, true).then(
-        (after) => {
-          if (request !== latestWrite.current) return
-          setWriteError(undefined)
-          if (view.current !== editor) return
-          const current = editor.state.doc.toString()
-          // An edit typed meanwhile wins; the panel follows it.
-          if (current !== before) return refresh(current)
-          editor.dispatch({
-            changes: smallestChange(before, after),
-            userEvent: "input.properties",
-          })
-        },
-        (cause: unknown) => {
-          if (request !== latestWrite.current) return
-          setWriteError(cause instanceof Error ? cause.message : String(cause))
-          refresh(before)
-        },
-      )
+      setRead((current) => current && withProperties(current, properties))
+      const done = unwritten
+        .write(
+          client,
+          () =>
+            view.current === editor ? editor.state.doc.toString() : undefined,
+          key,
+          properties.find((property) => property.key === key)?.value,
+        )
+        .then(
+          (written) => {
+            if (!written) return
+            setWriteError(undefined)
+            editor.dispatch({
+              changes: smallestChange(written.before, written.after),
+              userEvent: "input.properties",
+            })
+          },
+          (cause: unknown) => {
+            setWriteError(messageOf(cause))
+            throw cause
+          },
+        )
+      track(done)
+      return done
     },
-    [client, refresh],
+    [client, unwritten, track],
   )
 
   const onViewRef = useRef(onView)
@@ -364,6 +481,13 @@ export function MarkdownTab({
                 onClick={() => view.current && insertTable(view.current)}
               />
             )}
+            {covered !== undefined && onConvertDrawing && (
+              <ToolbarButton
+                label="Convert to .excalidraw"
+                icon={FilePenIcon}
+                onClick={() => onConvertDrawing(file.path)}
+              />
+            )}
             <ViewModeSwitch mode={mode} modes={MODES} onChange={changeMode} />
           </>
         }
@@ -371,13 +495,25 @@ export function MarkdownTab({
           read &&
           ((read.header && readable) || read.error || writeError) && (
             <PropertiesPanel
+              key={discarded}
               read={read}
               readOnly={false}
               writeError={writeError}
-              onChange={write}
+              links={propertyLinks}
+              onChange={(next, key) =>
+                headerSave.current?.upcoming(write(next, key))
+              }
+              onTyped={(enter) => headerSave.current?.fieldTyped(enter)}
             />
           )
         }
+        headerSaveRef={headerSave}
+        onDropRefused={() => {
+          unwritten.dropRefused()
+          if (view.current) refresh(view.current.state.doc.toString())
+          setWriteError(undefined)
+          setDiscarded((count) => count + 1)
+        }}
         cover={
           drawings &&
           covered !== undefined && (
@@ -397,11 +533,13 @@ export function MarkdownTab({
         read={(path) => readVaultText(client, path, file.name)}
         write={(path, text) => client.writeFile(path, text)}
         saveRef={saveRef}
+        onEdit={onEdit}
         onSaved={onSaved}
         viewRef={view}
         onText={onText}
         extensions={extensions}
         documentExtensions={(text) => [
+          writing(),
           obsidianMd(text, { parser: parseMarkdownPreview }),
           frontmatterPanel,
           listKeys,

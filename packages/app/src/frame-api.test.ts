@@ -31,6 +31,9 @@ function host(permissions: string[], overrides: Partial<FrameHost> = {}) {
     openExternal: async (url) => {
       opened.push(url)
     },
+    pickLink: async () => null,
+    linkStates: async (links) => links.map(() => "missing"),
+    embedText: async (place) => `![[Costs.xlsx#${place}]]`,
     ...overrides,
   }
   return { host: value, written, writtenBytes, copied, opened }
@@ -115,6 +118,87 @@ describe("the frame's message API (ADR-0029)", () => {
       ),
     ).rejects.toMatchObject({ code: "permission-denied" })
     expect(denied.writtenBytes).toEqual([])
+  })
+
+  it("opens the link picker only with link-picker, and answers with nothing but the pick", async () => {
+    const picked = {
+      target: "Ideas",
+      path: "../Notes/Ideas.md",
+      heading: "Next",
+      name: "Ideas",
+    }
+    const pickLink = vi.fn<FrameHost["pickLink"]>(async () => ({
+      ...picked,
+      files: ["Secret.md"],
+    }))
+    const allowed = host(["link-picker"], { pickLink })
+    expect(
+      await handleFrameCall("links.pick", { files: true }, allowed.host),
+    ).toEqual(picked)
+
+    pickLink.mockClear()
+    const denied = host(["vault:read", "vault:write"], { pickLink })
+    await expect(
+      handleFrameCall("links.pick", undefined, denied.host),
+    ).rejects.toMatchObject({
+      code: "permission-denied",
+      message: expect.stringContaining("link-picker"),
+    })
+    expect(pickLink).not.toHaveBeenCalled()
+  })
+
+  it("takes a web address only for a page that asks for them", async () => {
+    const pickLink = vi.fn<FrameHost["pickLink"]>(async () => ({
+      address: "https://example.com",
+    }))
+    const { host: value } = host(["link-picker"], { pickLink })
+    expect(
+      await handleFrameCall("links.pick", { addresses: true }, value),
+    ).toEqual({ address: "https://example.com" })
+    await handleFrameCall("links.pick", undefined, value)
+    expect(pickLink.mock.calls).toEqual([
+      [{ addresses: true }],
+      [{ addresses: false }],
+    ])
+  })
+
+  it("answers null when the picker is cancelled", async () => {
+    const { host: value } = host(["link-picker"])
+    expect(await handleFrameCall("links.pick", undefined, value)).toBeNull()
+  })
+
+  it("tells what became of links only with vault:read", async () => {
+    const allowed = host(["vault:read"])
+    expect(
+      await handleFrameCall("links.states", { links: ["[[A]]"] }, allowed.host),
+    ).toEqual(["missing"])
+    await expect(
+      handleFrameCall("links.states", { links: ["[[A]]", 1] }, allowed.host),
+    ).rejects.toMatchObject({ code: "invalid-params" })
+    await expect(
+      handleFrameCall(
+        "links.states",
+        { links: ["[[A]]"] },
+        host(["link-picker"]).host,
+      ),
+    ).rejects.toMatchObject({ code: "permission-denied" })
+  })
+
+  it("tells what embeds a place in the page's file only with vault:read", async () => {
+    const allowed = host(["vault:read"]).host
+    expect(
+      await handleFrameCall("links.embed", { place: "Budget!A1" }, allowed),
+    ).toBe("![[Costs.xlsx#Budget!A1]]")
+    await expect(
+      handleFrameCall("links.embed", {}, allowed),
+    ).rejects.toMatchObject({ code: "invalid-params" })
+    await expect(
+      handleFrameCall(
+        "links.embed",
+        { place: "Budget!A1" },
+        host(["link-picker", "clipboard"]).host,
+      ),
+    ).rejects.toMatchObject({ code: "permission-denied" })
   })
 
   it("copies to the clipboard only with the clipboard permission", async () => {

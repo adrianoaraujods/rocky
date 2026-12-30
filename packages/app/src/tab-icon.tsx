@@ -6,6 +6,7 @@ import {
   LinkIcon,
   ListTreeIcon,
   SearchIcon,
+  ShapesIcon,
   SquareTerminalIcon,
   WrenchIcon,
 } from "lucide-react"
@@ -23,6 +24,8 @@ function iconOf(tab: Tab) {
     case "note":
       return FileTextIcon
     case "plugin-file":
+      if (tab.content.documentType === "drawing" && !tab.content.source)
+        return ShapesIcon
       return notePathOf(tab) ? FileTextIcon : FileIcon
     case "terminal":
       return SquareTerminalIcon

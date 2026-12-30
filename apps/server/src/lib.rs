@@ -102,9 +102,13 @@ pub async fn app(config: Config) -> Result<Router, String> {
             config.vault.display()
         )
     })?;
-    let opened = Vault::open(FolderStorage::new(&vault).map_err(|error| error.to_string())?)
-        .await
-        .map_err(|error| error.to_string())?;
+    let opened = Vault::open(
+        FolderStorage::new(&vault)
+            .map_err(|error| error.to_string())?
+            .watched(),
+    )
+    .await
+    .map_err(|error| error.to_string())?;
     let web = web::Web::new(&config.web_dir)?;
 
     let sessions = SessionManagerLayer::new(MemoryStore::default())
@@ -126,5 +130,6 @@ pub async fn app(config: Config) -> Result<Router, String> {
     Ok(Router::new()
         .nest("/api", auth::router().merge(api).fallback(api::not_found))
         .merge(web.router())
-        .layer(auth))
+        .layer(auth)
+        .layer(axum::middleware::from_fn(auth::keep_newer_cookie)))
 }

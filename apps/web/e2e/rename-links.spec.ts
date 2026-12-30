@@ -4,6 +4,7 @@ import {
   expandTree,
   openBrowserVault,
   readBrowserVault,
+  reloadVault,
   seedBrowserVault,
   sidebar,
 } from "./browser-vault.ts"
@@ -62,7 +63,7 @@ test("a note stays under a parent that is renamed", async ({ page }) => {
   const tree = sidebar(page)
   const trips = tree.getByRole("button", { name: "Trip", exact: true })
 
-  await tree.getByRole("button", { name: "Expand all" }).click()
+  await tree.getByRole("button", { name: "Expand all", exact: true }).click()
   await expect(trips).toHaveCount(2)
   await tree.getByRole("button", { name: "Rename Rome" }).click()
   await enterName(page, "New name for Rome", "Rome, 2024")
@@ -186,8 +187,7 @@ test("a note still compiles after the module it uses by name and the files it na
 
   // Compiled from the files as they are now, the notes have no errors. One
   // typed in shows that errors would be seen.
-  await page.reload()
-  await openBrowserVault(page)
+  await reloadVault(page)
   for (const name of ["Trip", "Day"]) {
     await tree.getByRole("button", { name, exact: true }).click()
     const note = page.getByRole("article", { name, exact: true })

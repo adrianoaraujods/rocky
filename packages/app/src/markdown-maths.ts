@@ -13,6 +13,7 @@ import { render as renderMath } from "katex"
 import { htmlFlow } from "micromark-core-commonmark"
 import type { Data } from "unified"
 
+import { LATEX_LIMITS } from "./latex-limits.ts"
 import { isDiagram } from "./markdown-diagrams.ts"
 
 // Maths in a Markdown note. Obsidian takes `$$…$$` as display maths wherever
@@ -55,7 +56,7 @@ const TWO_WORDS = /\p{L}{4}|\p{L}{2,}[\s,]+\p{L}{2,}/u
 const THREE_WORDS = /\p{L}{2,}[\s,]+\p{L}{2,}[\s,]+\p{L}{2,}/u
 
 /** Whether a line is the note's own text, not a formula's. */
-function isNoteText(line: string): boolean {
+export function isNoteText(line: string): boolean {
   if (/[\\{}]/.test(line)) return false
   return (
     NOTE_BLOCK.test(line) ||
@@ -388,11 +389,9 @@ export class MathWidget extends WidgetType {
     const element = view.dom.ownerDocument.createElement("span")
     if (this.display) element.className = "rocky-display-math"
     renderMath(this.value, element, {
+      ...LATEX_LIMITS,
       displayMode: this.display,
       throwOnError: false,
-      trust: false,
-      maxExpand: 1000,
-      maxSize: 20,
     })
     return element
   }

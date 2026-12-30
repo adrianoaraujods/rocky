@@ -6,8 +6,17 @@ import { expect, it } from "vitest"
 import type { Port } from "./protocol.ts"
 import { serveVault, type ServeOptions } from "./serve.ts"
 
+/** When the calls these tests make get their turn, as the core says it. */
+const TURNS: Record<string, "files" | "notes"> = {
+  tree: "files",
+  readNote: "files",
+  writeNote: "files",
+  listNotes: "notes",
+  clearText: "notes",
+}
+
 /** Serves a vault whose first sweep ends when the test says so. */
-function openedVault() {
+function openedVault(options: Partial<ServeOptions> = {}) {
   const ran: string[] = []
   const events: unknown[] = []
   let ending: { failure?: Error } | undefined
@@ -48,8 +57,12 @@ function openedVault() {
     },
   }
   serveVault(port, {
-    load: async () => ({ Vault: { open: async () => vault } }),
+    load: async () => ({
+      Vault: { open: async () => vault },
+      turnOf: (call: string) => TURNS[call] ?? "changes",
+    }),
     openStorage: async () => ({}),
+    ...options,
   } as unknown as ServeOptions)
   let id = 0
   const call = (method: string, ...args: unknown[]) =>
@@ -149,4 +162,19 @@ it("opens another vault after the calls that wait for the first", async () => {
   end()
   await secondNotes
   expect(ran).toEqual(["listNotes", "listNotes"])
+})
+
+it("opens a vault that could not be remembered, and says why it was not", async () => {
+  const { call, open, end } = openedVault({
+    rememberVault: async () => {
+      throw new Error("the disk is full")
+    },
+  })
+
+  expect(await open()).toEqual({
+    ok: true,
+    value: expect.stringContaining("the disk is full"),
+  })
+  expect(await call("tree")).toEqual({ ok: true, value: "tree" })
+  end()
 })

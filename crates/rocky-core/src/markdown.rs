@@ -12,14 +12,16 @@
 //! `\r\n` or a lone `\r`.
 
 use std::borrow::Cow;
-use std::collections::{HashMap, VecDeque};
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap, VecDeque};
 use std::ops::Range;
 
 use crate::headings::Heading;
 use crate::links::{Link, LinkSyntax, has_url_scheme};
+use crate::look_ahead::{Ahead, title_closer};
 use crate::markdown_blocks::{LeafKind, Tag, blocks, inline_html_end, tag};
 use crate::properties::{HeaderFormat, HeaderSpan, header_span};
-use crate::property_links::property_links;
+use crate::property_links::header_links;
 
 /// Every vault link in a Markdown note's `text`, in source order. A link's
 /// `range` covers its target as written: a Markdown link's destination (inside
@@ -27,21 +29,26 @@ use crate::property_links::property_links;
 /// value of an attribute. Its `target` is that text with `%XX` escapes decoded
 /// for Markdown links and attributes.
 pub fn extract_markdown_links(text: &str) -> Vec<Link> {
-    let header = header_span(text, HeaderFormat::Markdown);
-    let mut links = header.map_or_else(Vec::new, |header| property_links(text, header.yaml));
+    let mut links = header_links(text, HeaderFormat::Markdown);
     let text = &*with_line_feeds(text);
-    links.extend(links_in_blocks(
-        text,
-        body_start(text),
-        None,
-        &Definitions::new(),
-    ));
+    links.extend(links_in_blocks(text, body_start(text), None, None));
     links
 }
 
 /// What each `[name]: Ideas.md` of a note names: none for the web. The first of
-/// a name counts.
-type Definitions = HashMap<String, Option<Link>>;
+/// a name counts, and those `around` some HTML go before its own.
+#[derive(Default)]
+struct Definitions<'a> {
+    around: Option<&'a Definitions<'a>>,
+    own: HashMap<String, Option<Link>>,
+}
+
+impl Definitions<'_> {
+    fn get(&self, name: &str) -> Option<&Option<Link>> {
+        let around = self.around.and_then(|around| around.get(name));
+        around.or_else(|| self.own.get(name))
+    }
+}
 
 /// The links in the blocks of `text` from `start` on: a note, or some HTML
 /// `within` one. What the note defines, which is `around` the HTML, goes before
@@ -50,17 +57,21 @@ fn links_in_blocks(
     text: &str,
     start: usize,
     within: Option<(&Part, usize)>,
-    around: &Definitions,
+    around: Option<&Definitions>,
 ) -> Vec<Link> {
     let mut texts = Vec::new();
-    let mut definitions = Cow::Borrowed(around);
+    let mut definitions = Definitions {
+        around,
+        ..Definitions::default()
+    };
     for leaf in blocks(text, start, within.is_some()).leaves {
         let part = Part::new(text, &leaf.lines, within);
         let mut from = 0;
         if leaf.kind == LeafKind::Paragraph {
-            while let Some((name, link, end)) = definition(&part.text, from) {
+            let mut ahead = Ahead::new(&part.text);
+            while let Some((name, link, end)) = definition(&mut ahead, &part.text, from) {
                 let link = link.map(|link| part.placed(link));
-                definitions.to_mut().entry(name).or_insert(link);
+                definitions.own.entry(name).or_insert(link);
                 from = end;
             }
         }
@@ -90,25 +101,29 @@ fn html_links(part: &Part, range: Range<usize>, definitions: &Definitions) -> Ve
     let second = (first.len() + 1).min(html.len());
     let defines = || {
         let line = line_at(html, second);
-        definition(html, second + line.len() - line.trim_start().len()).is_some()
+        let at = second + line.len() - line.trim_start().len();
+        definition(&mut Ahead::new(html), html, at).is_some()
     };
     let start = if first.trim_end() == "<!--" && defines() {
         second
     } else {
         0
     };
-    links_in_blocks(html, start, Some((part, range.start)), definitions)
+    links_in_blocks(html, start, Some((part, range.start)), Some(definitions))
 }
 
 /// `html` with each tag on one line, so that a `>` at the start of one never
 /// reads as a quote. Every offset stays the same.
 fn with_whole_tags(html: &str) -> Cow<'_, str> {
     let mut out = Cow::Borrowed(html);
+    let mut ahead = Ahead::new(html);
     let mut at = 0;
     while let Some(open) = html[at..].find('<') {
         let open = at + open;
         at = open + 1;
-        let Some(tag) = tag(html, open) else { continue };
+        let Some(tag) = tag(html, open, ahead.not_in_tags()) else {
+            continue;
+        };
         let source = &html[open..tag.end];
         at = tag.end;
         if source.contains('\n') && !source.lines().any(|line| line.trim().is_empty()) {
@@ -176,6 +191,7 @@ impl<'a> Part<'a> {
 fn scan(part: &Part, mut i: usize, definitions: &Definitions, links: &mut Vec<Link>) {
     let text = &*part.text;
     let bytes = text.as_bytes();
+    let mut ahead = Ahead::new(text);
     let mut dead = Dead::default();
     let mut addresses = VecDeque::new();
     let mut tag_end = 0;
@@ -195,24 +211,23 @@ fn scan(part: &Part, mut i: usize, definitions: &Definitions, links: &mut Vec<Li
         }
         match bytes[i] {
             b'\\' => i += 2,
-            b'`' => i = skip_code_span(bytes, i).unwrap_or_else(|| i + run(bytes, i, b'`')),
+            b'`' => i = ahead.code_end(i),
             // One left open hides the rest of its line.
             b'%' if bytes.get(i + 1) == Some(&b'%') => {
-                let line = line_at(text, i + 2);
-                i += 2 + line.find("%%").map_or(line.len(), |at| at + 2);
+                i = comment_end(bytes, i + 2);
             }
-            b'$' if bytes.get(i + 1) == Some(&b'$') => i = display_math_end(bytes, i),
+            b'$' if bytes.get(i + 1) == Some(&b'$') => i = ahead.display_math_end(i),
             b'$' => i = inline_math_end(bytes, i).unwrap_or(i + 1),
             b'<' if part.within.is_some() => {
                 if i >= tag_end
-                    && let Some(tag) = tag(text, i)
+                    && let Some(tag) = tag(text, i, ahead.not_in_tags())
                 {
                     tag_end = tag.end;
                     addresses.extend(addresses_in(text, &tag));
                 }
                 i += 1;
             }
-            b'<' => match inline_html_end(text, i) {
+            b'<' => match inline_html_end(text, i, &mut ahead) {
                 Some(end) => {
                     links.extend(html_links(part, i..end, definitions));
                     i = end;
@@ -226,14 +241,16 @@ fn scan(part: &Part, mut i: usize, definitions: &Definitions, links: &mut Vec<Li
                 links.push(part.placed(link));
                 i = end;
             }
-            b'[' => match markdown_link(text, i) {
+            b'[' => match markdown_link(&mut ahead, text, i) {
                 Some((link, dest, end)) => {
                     links.extend(link.map(|link| part.placed(link)));
                     dead.add(dest.start..end);
                     i += 1;
                 }
                 // In HTML a definition can be right under text.
-                None if part.within.is_some() && definition(text, i).is_some() => i += 1,
+                None if part.within.is_some() && definition(&mut ahead, text, i).is_some() => {
+                    i += 1;
+                }
                 None => match reference(text, i, definitions) {
                     Some((link, end)) => {
                         links.extend(link.cloned());
@@ -270,54 +287,82 @@ fn reference<'a>(
 
 /// The definition at `at` in a paragraph, `[name]: Ideas.md "title"`: its name,
 /// its link, none for the web, and where the text after it starts.
-pub(crate) fn definition(text: &str, at: usize) -> Option<(String, Option<Link>, usize)> {
-    if !text[at..].starts_with('[') {
-        return None;
-    }
-    let close = closing_bracket(text, at)?;
-    let label = &text[at + 1..close];
-    if label.trim().is_empty() || !text[close + 1..].starts_with(':') {
-        return None;
-    }
-    let (blank, bytes) = (
-        |b: &u8| matches!(b, b' ' | b'\t' | b'\r' | b'\n'),
-        text.as_bytes(),
-    );
-    let skip = |from: usize| from + bytes[from..].iter().take_while(|b| blank(b)).count();
-    let dest_start = skip(close + 2);
-    let dest = destination(text, dest_start)?;
-    let after = dest.end + usize::from(bytes.get(dest_start) == Some(&b'<'));
-    if dest.is_empty() && after == dest.end {
-        return None;
-    }
-    let line_end = |from: usize| {
-        let line = line_at(text, from);
-        line.trim()
-            .is_empty()
-            .then(|| (from + line.len() + 1).min(text.len()))
-    };
-    let title = skip(after);
-    let titled = (title > after)
-        .then(|| title_end(text, title))
-        .flatten()
-        .and_then(line_end);
-    let end = titled.or_else(|| line_end(after))?;
-    Some((normalize_label(label), vault_link(text, dest), end))
+fn definition(ahead: &mut Ahead, text: &str, at: usize) -> Option<(String, Option<Link>, usize)> {
+    let start = DefinitionStart::at(text, at)?;
+    let dest = ahead.destination(start.destination)?;
+    let after = start.after(text, &dest)?;
+    let titled = title_place(text, after)
+        .and_then(|title| ahead.title_end(title))
+        .and_then(|end| blank_line_end(text, end));
+    let end = titled.or_else(|| blank_line_end(text, after))?;
+    Some((
+        normalize_label(&text[start.label]),
+        vault_link(text, dest),
+        end,
+    ))
 }
 
-/// The index after the title that opens at `at`: `"…"`, `'…'` or `(…)`.
-fn title_end(text: &str, at: usize) -> Option<usize> {
-    let bytes = text.as_bytes();
-    let closer = match bytes.get(at)? {
-        b'(' => b')',
-        quote @ (b'"' | b'\'') => *quote,
-        _ => return None,
-    };
-    let mut i = at + 1;
-    while bytes.get(i)? != &closer {
-        i += if bytes[i] == b'\\' { 2 } else { 1 };
+/// What a definition starts with, `[name]:`, and where its destination is.
+pub(crate) struct DefinitionStart {
+    label: Range<usize>,
+    pub destination: usize,
+}
+
+impl DefinitionStart {
+    pub fn at(text: &str, at: usize) -> Option<Self> {
+        if !text[at..].starts_with('[') {
+            return None;
+        }
+        let close = closing_bracket(text, at)?;
+        let label = at + 1..close;
+        if text[label.clone()].trim().is_empty() || !text[close + 1..].starts_with(':') {
+            return None;
+        }
+        Some(Self {
+            label,
+            destination: after_blanks(text, close + 2),
+        })
     }
-    Some(i + 1)
+
+    /// The index after its destination `dest`. Only one in `<…>` may be empty.
+    pub fn after(&self, text: &str, dest: &Range<usize>) -> Option<usize> {
+        let angled = text.as_bytes().get(self.destination) == Some(&b'<');
+        (angled || !dest.is_empty()).then(|| dest.end + usize::from(angled))
+    }
+}
+
+/// Where the title of a definition can be, whose destination ends at `after`.
+pub(crate) fn title_place(text: &str, after: usize) -> Option<usize> {
+    let title = after_blanks(text, after);
+    (title > after).then_some(title)
+}
+
+/// The start of the next line, when nothing but blanks is in this one from
+/// `from` on.
+pub(crate) fn blank_line_end(text: &str, from: usize) -> Option<usize> {
+    let line = line_at(text, from);
+    let is_blank = line.trim().is_empty();
+    is_blank.then(|| (from + line.len() + 1).min(text.len()))
+}
+
+fn after_blanks(text: &str, from: usize) -> usize {
+    let rest = &text.as_bytes()[from..];
+    let blanks = rest
+        .iter()
+        .take_while(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'));
+    from + blanks.count()
+}
+
+/// The index after the comment whose text starts at `at`: after its `%%`, or at
+/// the end of the line, the rest of which one left open hides.
+fn comment_end(bytes: &[u8], at: usize) -> usize {
+    let rest = &bytes[at..];
+    let mut marks = memchr::memchr2_iter(b'%', b'\n', rest);
+    let end = marks.find(|mark| rest[*mark] == b'\n' || rest.get(mark + 1) == Some(&b'%'));
+    match end {
+        Some(end) if rest[end] == b'%' => at + end + 2,
+        end => at + end.unwrap_or(rest.len()),
+    }
 }
 
 /// The index after the `<https://…>` at `at`, whose address is no other link.
@@ -442,26 +487,26 @@ pub(crate) fn address(target: &str, written: &str, quote: Option<char>) -> Strin
 /// links already found.
 #[derive(Default)]
 struct Dead {
-    ranges: Vec<Range<usize>>,
-    /// Where the first range that has not ended yet starts.
-    next: Option<usize>,
+    /// Those not reached yet, by where they start.
+    ranges: BinaryHeap<Reverse<(usize, usize)>>,
+    /// Where those that were reached all end.
+    end: usize,
 }
 
 impl Dead {
     fn add(&mut self, range: Range<usize>) {
-        self.next = Some(self.next.map_or(range.start, |next| next.min(range.start)));
-        self.ranges.push(range);
+        self.ranges.push(Reverse((range.start, range.end)));
     }
 
     /// The end of the range `at` is in. `at` never goes back.
     fn end_at(&mut self, at: usize) -> Option<usize> {
-        if self.next.is_none_or(|next| at < next) {
-            return None;
+        while let Some(Reverse((start, end))) = self.ranges.peek()
+            && *start <= at
+        {
+            self.end = self.end.max(*end);
+            self.ranges.pop();
         }
-        self.ranges.retain(|range| at < range.end);
-        self.next = self.ranges.iter().map(|range| range.start).min();
-        let found = self.ranges.iter().find(|range| range.contains(&at))?;
-        Some(found.end)
+        (at < self.end).then_some(self.end)
     }
 }
 
@@ -511,22 +556,6 @@ fn inline_math_end(bytes: &[u8], at: usize) -> Option<usize> {
         j += 1;
     }
     None
-}
-
-/// The index after the display math `$$…$$` opening at `at` in a text, or after
-/// its `$$` alone when nothing closes it, which makes it text.
-fn display_math_end(bytes: &[u8], at: usize) -> usize {
-    let size = run(bytes, at, b'$');
-    let open = at + size;
-    let mut j = open;
-    while j < bytes.len() {
-        let count = run(bytes, j, b'$');
-        if count == size {
-            return j + count;
-        }
-        j += count.max(1);
-    }
-    open
 }
 
 /// The index after the block of display math that opens at `at`, by the rule
@@ -690,15 +719,18 @@ fn line_start(text: &str, at: usize) -> usize {
 }
 
 /// The line that starts at `start`, without its line break.
-fn line_at(text: &str, start: usize) -> &str {
+pub(crate) fn line_at(text: &str, start: usize) -> &str {
     let rest = &text[start.min(text.len())..];
     rest.find('\n').map_or(rest, |end| &rest[..end])
 }
 
+/// The `]` of the label that opens at `open`, which has no brackets in it.
 fn closing_bracket(text: &str, open: usize) -> Option<usize> {
+    /// No label is as long, by CommonMark (999 characters).
+    const TOO_LONG: usize = 4000;
     let bytes = text.as_bytes();
     let mut i = open + 1;
-    while i < bytes.len() {
+    while i < bytes.len().min(open + TOO_LONG) {
         match bytes[i] {
             b'\\' => i += 2,
             b']' => return Some(i),
@@ -740,35 +772,16 @@ pub(crate) fn run(bytes: &[u8], at: usize, byte: u8) -> usize {
     bytes[at..].iter().take_while(|b| **b == byte).count()
 }
 
-/// The index after the code span that opens at `at` (a run of backticks and
-/// the next run of the same length), when it closes.
-fn skip_code_span(bytes: &[u8], at: usize) -> Option<usize> {
-    let n = run(bytes, at, b'`');
-    let mut j = at + n;
-    while j < bytes.len() {
-        if bytes[j] == b'`' {
-            let m = run(bytes, j, b'`');
-            if m == n {
-                return Some(j + m);
-            }
-            j += m;
-        } else {
-            j += 1;
-        }
-    }
-    None
-}
-
 /// The wikilink opening at `at`, when `[[` is there, and the index after it.
-fn wikilink(text: &str, at: usize) -> Option<(Link, usize)> {
+pub(crate) fn wikilink(text: &str, at: usize) -> Option<(Link, usize)> {
     let rest = text[at..].strip_prefix("[[")?;
     let inner_start = at + 2;
-    let close = rest.find("]]")?;
-    let inner = &rest[..close];
+    let bytes = rest.as_bytes();
     // A `[[` inside opens a link of its own.
-    if inner.contains('\n') || inner.contains("[[") {
-        return None;
-    }
+    let close = memchr::memchr3_iter(b'[', b']', b'\n', bytes)
+        .find(|end| bytes[*end] == b'\n' || bytes.get(end + 1) == Some(&bytes[*end]))
+        .filter(|end| bytes[*end] == b']')?;
+    let inner = &rest[..close];
     // The target ends at the first `|`; in a table cell the pipe is escaped.
     let mut target = inner.split_once('|').map_or(inner, |(target, _)| target);
     target = target.strip_suffix('\\').unwrap_or(target);
@@ -791,89 +804,29 @@ fn wikilink(text: &str, at: usize) -> Option<(Link, usize)> {
 /// The Markdown link `[text](destination)` opening at `at`: its link when the
 /// destination is a vault link (`None` for an external one), the raw
 /// destination range, and the index after the closing parenthesis.
-fn markdown_link(text: &str, at: usize) -> Option<(Option<Link>, Range<usize>, usize)> {
+fn markdown_link(
+    ahead: &mut Ahead,
+    text: &str,
+    at: usize,
+) -> Option<(Option<Link>, Range<usize>, usize)> {
     let bytes = text.as_bytes();
-    // The closing bracket of the link text.
-    let mut depth = 0usize;
-    let mut j = at;
-    let close = loop {
-        match *bytes.get(j)? {
-            b'\\' => j += 1,
-            b'`' => {
-                if let Some(end) = skip_code_span(bytes, j) {
-                    j = end - 1;
-                }
-            }
-            b'\n' => {
-                let rest = &text[j + 1..];
-                let next = rest.find('\n').map_or(rest, |end| &rest[..end]);
-                if next.trim().is_empty() {
-                    return None;
-                }
-            }
-            b'[' => depth += 1,
-            b']' => {
-                depth -= 1;
-                if depth == 0 {
-                    break j;
-                }
-            }
-            _ => {}
-        }
-        j += 1;
-    };
+    let close = ahead.closing_bracket(at)?;
     if bytes.get(close + 1) != Some(&b'(') {
         return None;
     }
-    let mut k = close + 2;
-    while matches!(bytes.get(k), Some(b' ' | b'\t' | b'\n')) {
-        k += 1;
-    }
-    let dest = destination(text, k)?;
+    let k = ahead.after_blanks(close + 2);
+    let dest = ahead.destination(k)?;
     // An optional title, then the closing parenthesis.
-    let mut m = if bytes.get(k) == Some(&b'<') {
-        dest.end + 1
-    } else {
-        dest.end
-    };
-    while matches!(bytes.get(m), Some(b' ' | b'\t' | b'\n')) {
-        m += 1;
-    }
-    if let Some(&quote @ (b'"' | b'\'' | b'(')) = bytes.get(m) {
-        let closer = if quote == b'(' { b')' } else { quote };
-        m += 1 + text[m + 1..].bytes().position(|b| b == closer)? + 1;
-        while matches!(bytes.get(m), Some(b' ' | b'\t' | b'\n')) {
-            m += 1;
-        }
+    let angled = bytes.get(k) == Some(&b'<');
+    let mut m = ahead.after_blanks(dest.end + usize::from(angled));
+    if let Some(closer) = bytes.get(m).and_then(|byte| title_closer(*byte)) {
+        let end = ahead.next_byte(closer, m + 1)?;
+        m = ahead.after_blanks(end + 1);
     }
     if bytes.get(m) != Some(&b')') {
         return None;
     }
     Some((vault_link(text, dest.clone()), dest, m + 1))
-}
-
-/// Where the destination that starts at `at` is, inside its `<…>` if it has
-/// them. It may be empty.
-fn destination(text: &str, at: usize) -> Option<Range<usize>> {
-    let bytes = text.as_bytes();
-    if bytes.get(at) == Some(&b'<') {
-        let end = at + 1 + text[at + 1..].find(['>', '\n'])?;
-        return (bytes[end] == b'>').then_some(at + 1..end);
-    }
-    let mut parens = 0usize;
-    let mut end = at;
-    while let Some(&b) = bytes.get(end) {
-        match b {
-            b'\\' => end += 1,
-            b'(' => parens += 1,
-            b')' if parens == 0 => break,
-            b')' => parens -= 1,
-            b' ' | b'\t' | b'\n' => break,
-            _ => {}
-        }
-        end += 1;
-    }
-    Some(at..end.min(bytes.len()))
 }
 
 /// The link to the destination at `dest`; none when it is empty or on the web.
@@ -946,8 +899,8 @@ pub fn extract_markdown_headings(text: &str) -> Vec<Heading> {
             .find('\n')
             .map_or(text.len(), |at| offset + at);
         if let Some(part) = foreign.next_if(|part| part.start <= end) {
-            // From the line after it.
-            let after = part.end.max(offset + 1) - 1;
+            // From the line after it: it ends with that line's feed, or in it.
+            let after = text.floor_char_boundary(part.end.max(offset + 1) - 1);
             offset = text[after..]
                 .find('\n')
                 .map_or(text.len(), |at| after + at + 1);
@@ -1054,26 +1007,27 @@ fn split_attribute(title: &str) -> (&str, Option<String>) {
 /// and no emphasis, code or highlight marks.
 fn plain_text(title: &str) -> String {
     let mut out = String::new();
+    let mut ahead = Ahead::new(title);
     let mut chars = title.char_indices().peekable();
     while let Some((at, ch)) = chars.next() {
         match ch {
             '[' => {
                 // `[text](dest)` and `[[Note|text]]` show their text.
                 if title[at..].starts_with("[[")
-                    && let Some(close) = title[at + 2..].find("]]")
+                    && let Some(end) = ahead.end_of("]]", at + 2)
                 {
-                    let inner = &title[at + 2..at + 2 + close];
+                    let inner = &title[at + 2..end - 2];
                     out.push_str(inner.rsplit_once('|').map_or(inner, |(_, alias)| alias));
-                    while chars.next_if(|(i, _)| *i < at + 2 + close + 2).is_some() {}
+                    while chars.next_if(|(i, _)| *i < end).is_some() {}
                 } else {
                     continue;
                 }
             }
             ']' => {
                 if title[at..].starts_with("](")
-                    && let Some(close) = title[at..].find(')')
+                    && let Some(end) = ahead.end_of(")", at)
                 {
-                    while chars.next_if(|(i, _)| *i <= at + close).is_some() {}
+                    while chars.next_if(|(i, _)| *i < end).is_some() {}
                 }
             }
             '*' | '`' => {}
@@ -1089,7 +1043,7 @@ fn plain_text(title: &str) -> String {
 /// GitHub's heading anchors for `headings`, in order: lower-case, spaces to
 /// hyphens, punctuation dropped, repeats suffixed `-1`, `-2`, ….
 pub(crate) fn github_slugs(headings: &[Heading]) -> Vec<String> {
-    let mut seen: Vec<(String, usize)> = Vec::new();
+    let mut seen: HashMap<String, usize> = HashMap::new();
     headings
         .iter()
         .map(|heading| {
@@ -1104,13 +1058,13 @@ pub(crate) fn github_slugs(headings: &[Heading]) -> Vec<String> {
                     _ => None,
                 })
                 .collect();
-            match seen.iter_mut().find(|(slug, _)| *slug == base) {
-                Some((_, count)) => {
+            match seen.get_mut(&base) {
+                Some(count) => {
                     *count += 1;
                     format!("{base}-{count}")
                 }
                 None => {
-                    seen.push((base.clone(), 0));
+                    seen.insert(base.clone(), 0);
                     base
                 }
             }

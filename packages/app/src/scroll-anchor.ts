@@ -107,4 +107,49 @@ export function holdInView(view: EditorView, pos: number): void {
   })
 }
 
+/** Where the caret of an editor was before what changes in this frame. */
+type CaretBefore = { head: number; top: number; scrollTop: number }
+const caretBefore = new WeakMap<EditorView, CaretBefore>()
+
+/**
+ * Runs `change`, which makes something in the text taller or lower, such as an
+ * embed that has loaded. The line being written, if it is in view, stays where
+ * it is on the screen.
+ */
+export function keepCaretInPlace(view: EditorView, change: () => void): void {
+  const scroller = scrollerOf(view)
+  const { head } = view.state.selection.main
+  if (scroller && view.hasFocus && !caretBefore.has(view)) {
+    const caret = view.coordsAtPos(head)
+    const { top, bottom } = scroller.getBoundingClientRect()
+    if (caret && caret.top >= top && caret.bottom <= bottom)
+      caretBefore.set(view, {
+        head,
+        top: caret.top,
+        scrollTop: scroller.scrollTop,
+      })
+  }
+  change()
+  view.requestMeasure({
+    key: caretBefore,
+    read: () => {
+      // What it is scrolled by until now, the user did.
+      const before = caretBefore.get(view)
+      if (!before || !scroller) return
+      before.top -= scroller.scrollTop - before.scrollTop
+      before.scrollTop = scroller.scrollTop
+    },
+  })
+  // After the editor has measured, and moved the text for what is above it.
+  requestAnimationFrame(() => {
+    const before = caretBefore.get(view)
+    caretBefore.delete(view)
+    if (!before || !scroller || !view.dom.isConnected) return
+    if (view.state.selection.main.head !== before.head) return
+    const now = view.coordsAtPos(before.head)
+    const moved = (now?.top ?? before.top) - before.top
+    if (Math.abs(moved) >= 1) scroller.scrollTop += moved
+  })
+}
+
 const INPUTS = ["wheel", "pointerdown", "touchstart", "keydown"] as const

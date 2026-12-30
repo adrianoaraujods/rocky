@@ -10,7 +10,13 @@ import { hasAccess } from "./folder-access.ts"
 import { serveVault } from "./serve.ts"
 import { browserVaultStorage, directoryStorage } from "./storage.ts"
 import { ClientError } from "./types.ts"
-import { pickedFolder, recentVaults, rememberVault } from "./vault-store.ts"
+import {
+  lastVault,
+  pickedFolder,
+  recentVaults,
+  rememberVault,
+  removeRecentVault,
+} from "./vault-store.ts"
 
 serveVault(self, {
   load: async () => {
@@ -45,5 +51,7 @@ serveVault(self, {
     return browserVaultStorage(name)
   },
   recentVaults,
+  removeRecentVault,
   rememberVault,
+  lastVault,
 })

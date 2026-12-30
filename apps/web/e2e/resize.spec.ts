@@ -3,6 +3,7 @@ import type { Locator, Page } from "@playwright/test"
 import {
   openBrowserVault,
   readBrowserVault,
+  reloadVault,
   seedBrowserVault,
   sidebar,
 } from "./browser-vault.ts"
@@ -13,7 +14,21 @@ test.setTimeout(120_000)
 
 type Box = { x: number; y: number; width: number; height: number }
 
+/** Waits until the page has drawn what changed so far. */
+const nextDrawing = (page: Page) =>
+  page.evaluate(
+    () =>
+      new Promise((done) =>
+        requestAnimationFrame(() => requestAnimationFrame(done)),
+      ),
+  )
+
+/**
+ * Where an element is on screen. Panels are put in their places as a frame is
+ * drawn (`ZoneView`), so one asked for before that is where it was.
+ */
 async function box(target: Locator): Promise<Box> {
+  await nextDrawing(target.page())
   const found = await target.boundingBox()
   if (!found) throw new Error("The element has no box")
   return found
@@ -73,12 +88,7 @@ async function resizeWindow(
 ): Promise<void> {
   await page.setViewportSize({ width, height })
   await page.waitForFunction((now) => innerWidth === now, width)
-  await page.evaluate(
-    () =>
-      new Promise((done) =>
-        requestAnimationFrame(() => requestAnimationFrame(done)),
-      ),
-  )
+  await nextDrawing(page)
 }
 
 async function savedLayout(page: Page) {
@@ -143,8 +153,7 @@ test("every sidebar follows its divider 1:1, and its size survives a reopen", as
   await expect
     .poll(async () => (await savedLayout(page)).sidebars.bottom.size)
     .toBeCloseTo(sizes.Bottom, 0)
-  await page.reload()
-  await openBrowserVault(page)
+  await reloadVault(page)
   await expect(region(page, "Panel 2")).toBeVisible()
   for (const [edge, size] of Object.entries(sizes)) {
     const after = await box(region(page, `${edge} sidebar panel`))
@@ -221,8 +230,7 @@ test("panels side by side resize, reset, and come back as they were", async ({
   await expect
     .poll(async () => (await savedLayout(page)).main.tiling?.tiles[0].size)
     .toBeGreaterThan(1)
-  await page.reload()
-  await openBrowserVault(page)
+  await reloadVault(page)
   await expect(second).toBeVisible()
   expect((await box(first)).width).toBeCloseTo(after, 0)
 
@@ -282,7 +290,7 @@ test("a drag crosses a sandboxed frame without losing the divider", async ({
     [note("Alpha.typ")],
   )
   await sidebar(page)
-    .getByRole("button", { name: "Sketch.excalidraw", exact: true })
+    .getByRole("button", { name: "Sketch", exact: true })
     .click()
   const frame = page.locator("iframe")
   await expect(frame).toBeVisible()

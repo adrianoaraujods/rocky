@@ -142,7 +142,7 @@ describe("QuickOpenDialog", () => {
     expect(screen.getByText(loading)).toBeTruthy()
     const filter = screen.getByLabelText<HTMLInputElement>("Filter notes")
     await user.type(filter, "zoo{Enter}")
-    expect(onPick).toHaveBeenLastCalledWith("Zoo.md")
+    expect(onPick).toHaveBeenLastCalledWith("Zoo.md", false)
 
     await user.clear(filter)
     await user.type(filter, "brainstorm")
@@ -151,7 +151,7 @@ describe("QuickOpenDialog", () => {
     expect(filter.value).toBe("brainstorm")
     expect(screen.queryByText(loading)).toBeNull()
     await user.keyboard("{Enter}")
-    expect(onPick).toHaveBeenLastCalledWith("Ideas.typ")
+    expect(onPick).toHaveBeenLastCalledWith("Ideas.typ", false)
   })
 })
 
@@ -168,10 +168,12 @@ async function openVault() {
     watchVault: () => () => {},
     watchConnection: () => () => {},
     recentVaults: async () => [],
+    lastVault: undefined,
     hasSettings: async () => true,
     readLayout: async () => null,
     listSnippets: async () => [],
     listPlugins: async () => [],
+    unreadable: async () => [],
     readSettings: async () => ({
       ignore: [],
       noteNameCollisions: "warn",

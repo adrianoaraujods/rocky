@@ -5,8 +5,16 @@ import {
   UniverSheetsCorePreset,
 } from "@univerjs/preset-sheets-core"
 import sheetsCoreEnUS from "@univerjs/preset-sheets-core/locales/en-US"
-import { LocaleType, createUniver, mergeLocales } from "@univerjs/presets"
+import {
+  type FUniver,
+  LifecycleStages,
+  LocaleType,
+  createUniver,
+  mergeLocales,
+} from "@univerjs/presets"
 
+import { goTo, installCellLinks } from "./cell-links.ts"
+import { installCopyEmbed } from "./copy-embed.ts"
 import {
   type FileKind,
   WARNINGS,
@@ -22,6 +30,7 @@ import {
 } from "./flush-message.ts"
 import { waitForUserToFocus } from "./focus.ts"
 import { createSaver, saveUntilNothingLeft } from "./saver.ts"
+import { serveTables } from "./serve-tables.ts"
 import { withPlainText } from "./typed-text.ts"
 import {
   type CellMove,
@@ -34,6 +43,7 @@ import {
   toUniver,
   withMove,
 } from "./univer-data.ts"
+import { reportView, restoreView } from "./view.ts"
 import type { Workbook } from "./workbook.ts"
 import "./frame.css"
 
@@ -91,7 +101,26 @@ function describe(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause)
 }
 
-async function start(path: string, kind: FileKind, dark: boolean) {
+/** Runs `then` once the sheet has been drawn, which going to a cell needs. */
+function whenSheetShows(univerAPI: FUniver, then: () => unknown) {
+  if (univerAPI.getCurrentLifecycleStage() >= LifecycleStages.Rendered)
+    return then()
+  const waiting = univerAPI.addEvent(
+    univerAPI.Event.LifeCycleChanged,
+    ({ stage }) => {
+      if (stage < LifecycleStages.Rendered) return
+      waiting.dispose()
+      then()
+    },
+  )
+}
+
+async function start(
+  path: string,
+  kind: FileKind,
+  colors: RockyColors,
+  view: string | undefined,
+) {
   const { workbook, isNew, format } = await openWorkbook(
     window.rocky.vault,
     path,
@@ -110,21 +139,35 @@ async function start(path: string, kind: FileKind, dark: boolean) {
   const { univer, univerAPI } = createUniver({
     locale: LocaleType.EN_US,
     locales: { [LocaleType.EN_US]: mergeLocales(sheetsCoreEnUS) },
-    darkMode: dark,
+    darkMode: colors.theme === "dark",
     // No worker: the frame's policy allows none, so formulas run on the page.
     presets: [UniverSheetsCorePreset({ container: editor })],
   })
   univerAPI.createWorkbook(toUniver(workbook, name))
+  // oxlint-disable-next-line no-underscore-dangle -- Univer's own way in.
+  const injector = univer.__getInjector()
   // There only once there is a workbook.
-  univer
-    // oxlint-disable-next-line no-underscore-dangle -- Univer's own way in.
-    .__getInjector()
+  injector
     .get(SheetInterceptorService)
     .writeCellInterceptor.intercept(AFTER_CELL_EDIT, {
       // Before Univer looks for numbers and dates in the text.
       priority: 1000,
       handler: (cell, _location, next) => next(cell && withPlainText(cell)),
     })
+  const complaint = document.createElement("div")
+  banner.append(complaint)
+  const say = (message: string) => {
+    const said = notice(message, "alert", true)
+    complaint.replaceChildren(said)
+    return () => said.remove()
+  }
+  const setLinkColors = installCellLinks({
+    injector,
+    univerAPI,
+    kind,
+    colors,
+    say,
+  })
   // Univer works out no formula that has a result, so it is told what the array
   // formulas filled.
   let arrays = arraysToUniver(workbook)
@@ -135,6 +178,7 @@ async function start(path: string, kind: FileKind, dark: boolean) {
     const current = univerAPI.getActiveWorkbook()
     return current ? fromUniver(current.save(), arrays, moves) : undefined
   }
+  installCopyEmbed({ injector, univerAPI, kind, read: snapshot, say })
   // What has yet to reach the file: text being typed in a cell, an edit not
   // read from the editor yet (`pending`), and what the saver holds.
   const report = savesReporter(window.parent)
@@ -142,7 +186,12 @@ async function start(path: string, kind: FileKind, dark: boolean) {
   let pending: ReturnType<typeof setTimeout> | undefined
   let saving = false
   const reportUnsaved = () =>
-    report({ unsaved: typing || pending !== undefined || saving })
+    report({
+      unsaved: typing || pending !== undefined || saving,
+      // Univer works out formulas and row heights with commands like those of an
+      // edit, so what is `pending` may be none.
+      edited: typing || saving,
+    })
   const saver = createSaver<Workbook>({
     key: (document) => fileKey(document, kind, format),
     write: (document) =>
@@ -171,6 +220,7 @@ async function start(path: string, kind: FileKind, dark: boolean) {
     pending = undefined
     const current = snapshot()
     if (current) saver.change(current)
+    reportUnsaved()
   }
   univerAPI.addEvent(univerAPI.Event.CommandExecuted, (command) => {
     if (command.type !== MUTATION) return
@@ -197,7 +247,9 @@ async function start(path: string, kind: FileKind, dark: boolean) {
     return saver.flush()
   }
   // The frame is about to go away: what is still being typed in a cell counts.
+  let tellView: (() => void) | undefined
   const saveAll = () => {
+    tellView?.()
     const asked = performance.now()
     const current = univerAPI.getActiveWorkbook()
     const calculated = (timeout: number) =>
@@ -210,7 +262,12 @@ async function start(path: string, kind: FileKind, dark: boolean) {
         )
     return saveUntilNothingLeft({
       async save() {
+        // Ending an edit goes on to the next cell, as Enter does.
+        const edited = current?.isCellEditing()
+          ? current.getActiveCell()
+          : undefined
         await current?.endEditingAsync(true)
+        edited?.activate()
         // A formula just typed has no result yet.
         const complete =
           pending === undefined || (await calculated(CALCULATION_TIMEOUT_MS))
@@ -234,17 +291,37 @@ async function start(path: string, kind: FileKind, dark: boolean) {
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") flush()
   })
-  window.rocky.on("theme", ({ theme }) => {
-    univerAPI.toggleDarkMode(theme === "dark")
-    document.documentElement.dataset.theme = theme
+  window.rocky.on("theme", (next) => {
+    univerAPI.toggleDarkMode(next.theme === "dark")
+    document.documentElement.dataset.theme = next.theme
+    setLinkColors(next)
+  })
+  whenSheetShows(univerAPI, async () => {
+    // A view that cannot be gone to is no reason to say anything.
+    if (view !== undefined) await restoreView(univerAPI, view).catch(() => {})
+    tellView = reportView(univerAPI, window.parent)
+    // The last link followed here, before the sheet was there too.
+    window.rocky.on("place", ({ place }) => {
+      complaint.replaceChildren()
+      const problem = goTo(univerAPI, place, "first")
+      if (problem) say(problem)
+    })
   })
 }
+
+// The browser refuses the page the clipboard, so nothing was copied. Without it,
+// Univer copies as pages did before, which is allowed.
+Object.defineProperty(navigator, "clipboard", { value: undefined })
 
 sayLoading(root)
 waitForUserToFocus(window)
 
-window.rocky.on("init", ({ context, theme }) => {
+window.rocky.on("init", ({ context, theme, linkColors, view }) => {
   document.documentElement.dataset.theme = theme
+  if (context.kind === "export") {
+    serveTables(window.parent)
+    return
+  }
   if (context.kind !== "file") {
     fail("Open a .xlsx or .csv file to edit.")
     return
@@ -254,7 +331,7 @@ window.rocky.on("init", ({ context, theme }) => {
     fail("Only .xlsx and .csv files can be edited here.")
     return
   }
-  start(context.path, kind, theme === "dark").catch((cause: unknown) =>
-    fail(describe(cause)),
+  start(context.path, kind, { theme, linkColors }, view).catch(
+    (cause: unknown) => fail(describe(cause)),
   )
 })

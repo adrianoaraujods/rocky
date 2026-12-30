@@ -1,8 +1,8 @@
-// Rocky: link chips (ADR-0021, scheme-less per ADR-0030). The engine's
-// prelude draws every vault link — a `#link` whose destination has no URL
-// scheme — as a chip, and the frame's SVG keeps it as an `<a href="…">`.
-// Here the editor marks each chip with what its target resolves to, and
-// hands clicks on it to the host, which opens the target.
+// Rocky: links in rendered notes (ADR-0021, scheme-less per ADR-0030). A
+// frame's SVG has each link as an `<a href="…">`. A chip, in this code, is the
+// element of a link into the vault: a `#link` whose destination has no URL
+// scheme. Here the editor marks each chip with what its target resolves to,
+// and hands clicks on it to the host, which opens the target.
 
 import { type Extension, Facet } from "@codemirror/state"
 
@@ -25,12 +25,12 @@ export type RockyLinks = {
   /** The state of a link to `target` (the destination string). */
   resolve(target: string): Promise<LinkChipState>
   /**
-   * The user clicked a chip linking to `target`. `chip` is its element, to
-   * place a popup next to (an ambiguous link's candidates). `beside` is true
-   * when the click also held Ctrl (Cmd on macOS), asking the host to open
-   * the target in a panel beside the current one (#66).
+   * The user clicked a chip linking to `target`. `chip` is where it is, to
+   * place a popup next to (an ambiguous link's candidates). `newTab` is true
+   * for a click that also held Ctrl (Cmd on macOS), or of the middle button:
+   * they ask the host to open the target in a new tab.
    */
-  follow(target: string, chip: Element, beside: boolean): void
+  follow(target: string, chip: Element, newTab: boolean): void
   /**
    * The user clicked a link to an `http(s)` address. Returns true when the
    * host took it (opened a web page tab, or the system browser when
@@ -99,14 +99,26 @@ export function webLinkOf(event: Event): string | null {
   }
 }
 
+/**
+ * Where the link of `event` is on the page, to place a popup next to it: the
+ * line of it under the pointer, when it takes several.
+ */
+export function linkPlaceOf(event: Event, chip: Element): Element {
+  const { target } = event
+  return target instanceof Element && target.localName === "rect"
+    ? target
+    : chip
+}
+
 /** The target of a chip found by `chipOf`: its whole href. */
 export function chipTarget(chip: Element): string {
   return chip.getAttribute("href") ?? ""
 }
 
 /**
- * Names each vault-link chip in a frame's DOM after its target, and marks it
- * with its state once `links` resolves it (`data-link-state`).
+ * Gives every link in `container` the look of a link (`rocky-link`). Names each
+ * chip after its target, and marks it with its state once `links` resolves it
+ * (`data-link-state`).
  */
 export function markChips(
   container: Element,
@@ -114,8 +126,12 @@ export function markChips(
 ): void {
   for (const chip of container.querySelectorAll("a[href]")) {
     const target = chipTarget(chip)
-    if (hasUrlScheme(target)) continue
     chip.classList.add("rocky-link")
+    if (hasUrlScheme(target)) {
+      // The text of a frame is drawn, so nothing else names its links.
+      if (!chip.textContent) chip.setAttribute("aria-label", target)
+      continue
+    }
     chip.setAttribute("role", "link")
     chip.setAttribute("aria-label", target)
     if (!links) continue
@@ -123,14 +139,15 @@ export function markChips(
       (state) => {
         chip.setAttribute("data-link-state", state)
         if (state === "resolved") chip.removeAttribute("aria-description")
-        else chip.setAttribute("aria-description", describe(state))
+        else chip.setAttribute("aria-description", describeLinkState(state))
       },
       () => chip.setAttribute("data-link-state", "missing"),
     )
   }
 }
 
-function describe(state: LinkChipState): string {
+/** What a link that leads to no one place says of itself. */
+export function describeLinkState(state: LinkChipState): string {
   return state === "missing"
     ? "Nothing in the vault matches this link"
     : "Several notes match this link"

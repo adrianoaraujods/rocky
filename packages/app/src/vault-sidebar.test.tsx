@@ -106,6 +106,7 @@ function fakeClient(): Client {
     trash: unused,
     removeClone: unused,
     resolveLink: unused,
+    resolveParent: unused,
     linkTarget: unused,
     noteHeadings: unused,
     search: unused,
@@ -114,6 +115,9 @@ function fakeClient(): Client {
     setText: async () => undefined,
     clearText: async () => undefined,
     backlinks: unused,
+    sheetBacklinks: async () => [],
+    unreadLinks: async () => [],
+    unreadable: async () => [],
     usedBy: unused,
     dependents: unused,
     readFile: unused,
@@ -123,6 +127,8 @@ function fakeClient(): Client {
     renameRewrites: unused,
     moveRewrites: unused,
     applyLinkRewrites: unused,
+    drawingConversion: unused,
+    convertDrawing: unused,
     dispose() {},
   }
 }
@@ -260,6 +266,7 @@ function moveFakeClient(
     trash: unused,
     removeClone: unused,
     resolveLink: unused,
+    resolveParent: unused,
     linkTarget: unused,
     noteHeadings: unused,
     search: unused,
@@ -268,6 +275,9 @@ function moveFakeClient(
     setText: async () => undefined,
     clearText: async () => undefined,
     backlinks: unused,
+    sheetBacklinks: async () => [],
+    unreadLinks: async () => [],
+    unreadable: async () => [],
     usedBy: unused,
     dependents: unused,
     readFile: unused,
@@ -276,6 +286,8 @@ function moveFakeClient(
     readPluginFile: unused,
     renameRewrites: unused,
     applyLinkRewrites: unused,
+    drawingConversion: unused,
+    convertDrawing: unused,
     dispose() {},
   }
 }
@@ -403,6 +415,8 @@ function linkFakeClient(
     async renameRewrites() {
       return planned
     },
+    drawingConversion: unused,
+    convertDrawing: unused,
     async applyLinkRewrites(list) {
       calls.applied.push(list)
     },
@@ -418,6 +432,7 @@ function linkFakeClient(
     trash: unused,
     removeClone: unused,
     resolveLink: unused,
+    resolveParent: unused,
     linkTarget: unused,
     noteHeadings: unused,
     search: unused,
@@ -426,6 +441,9 @@ function linkFakeClient(
     setText: async () => undefined,
     clearText: async () => undefined,
     backlinks: unused,
+    sheetBacklinks: async () => [],
+    unreadLinks: async () => [],
+    unreadable: async () => [],
     usedBy: unused,
     dependents: unused,
     readFile: unused,
@@ -904,6 +922,50 @@ describe("Renaming previews the link rewrites (issue #67)", () => {
     )
     expect(calls.renamed).toEqual([])
     expect(calls.applied).toEqual([])
+  })
+
+  it("opens a vault with folders it may not read, and tells which", async () => {
+    const user = userEvent.setup()
+    const client = linkFakeClient({ renamed: [], applied: [] }, [])
+    client.unreadable = async () =>
+      ["a", "b", "c", "d", "e"].map((name) => ({
+        path: `${name}/pgdata`,
+        reason: "Permission denied",
+      }))
+    render(<App client={client} pickVault={picks()} />)
+    await openVault(user)
+
+    expect(
+      await screen.findByText(
+        /a\/pgdata \(Permission denied\); .*c\/pgdata \(Permission denied\); and 2 more/,
+      ),
+    ).toBeTruthy()
+    expect(await screen.findByText("Ideas")).toBeTruthy()
+  })
+
+  it("tells which spreadsheets it could not look into, with the rename done", async () => {
+    for (const links of [rewrites, []]) {
+      const calls = { renamed: [] as string[], applied: [] as LinkRewrite[][] }
+      const user = userEvent.setup()
+      const client = linkFakeClient(calls, links)
+      client.unreadLinks = async () => [
+        { path: "Work/Pay.xlsx", reason: "is protected by a password" },
+      ]
+      render(<App client={client} pickVault={picks()} />)
+      await openVault(user)
+      await renameIdeas(user)
+      if (links.length > 0)
+        await user.click(
+          await screen.findByRole("button", { name: "Update links" }),
+        )
+
+      expect(
+        await screen.findByText(/Work\/Pay\.xlsx is protected by a password/),
+      ).toBeTruthy()
+      expect(calls.renamed).toEqual(["Ideas.typ"])
+      expect(calls.applied).toEqual(links.length > 0 ? [links] : [])
+      cleanup()
+    }
   })
 
   it("renames straight away when no links break", async () => {

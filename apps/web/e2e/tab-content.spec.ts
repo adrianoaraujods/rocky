@@ -1,7 +1,12 @@
 import type { Locator, Page } from "@playwright/test"
 
-import { openBrowserVault, seedBrowserVault, sidebar } from "./browser-vault.ts"
+import {
+  openBrowserVault,
+  openKept,
+  seedBrowserVault,
+} from "./browser-vault.ts"
 import { expect, test } from "./fixtures.ts"
+import { splitWithTab } from "./tab-drag.ts"
 
 // What every document type shares inside its tab: a toolbar that stays, its
 // own scrolling, clear problems and colours that follow the theme.
@@ -41,8 +46,7 @@ async function start(page: Page, files: Record<string, string>) {
   await openBrowserVault(page)
 }
 
-const open = (page: Page, name: string) =>
-  sidebar(page).getByRole("button", { name, exact: true }).click()
+const open = (page: Page, name: string) => openKept(page, name)
 
 const mode = (page: Page, name: string) =>
   page.getByRole("group", { name: "View" }).getByRole("button", { name })
@@ -106,14 +110,15 @@ test("toolbars stay one row and inside a narrow panel, and a PDF fits it as it i
     "Mark.md": "# Mark",
     "code.rs": "fn main() {}",
     "paper.pdf": emptyPdf(),
+    "Beside.typ": "= Beside",
   })
   await open(page, "paper.pdf")
   const pdfPage = page.locator("[data-pdf-page]")
   await expect(pdfPage.locator("canvas")).toBeVisible()
   const wide = await box(page.locator("[data-tab-toolbar]"))
 
-  await page.getByRole("button", { name: "Split panel" }).first().click()
-  await page.getByRole("button", { name: "Split panel" }).first().click()
+  await open(page, "Beside")
+  await splitWithTab(page, "Beside")
   await page.setViewportSize({ width: 850, height: 700 })
   await open(page, "paper.pdf")
   const panel = page.getByRole("region", { name: "Panel 1" })
@@ -180,7 +185,7 @@ test("code selection and a drawing's frame are dark in dark mode", async ({
   expect(await lightness(selection, "background-color")).toBeLessThan(110)
 
   // A notice in the frame is light text on the app's dark page.
-  await open(page, "bad.excalidraw")
+  await open(page, "bad")
   const notice = page
     .frameLocator('iframe[title="Drawing (Excalidraw)"]')
     .getByRole("alert")

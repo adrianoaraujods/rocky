@@ -4,6 +4,7 @@
  * from `@rocky/client/web`, Tauri apps the commands transport from
  * `@rocky/client/tauri`.
  */
+export { toBase64 } from "./base64.ts"
 export type { Port } from "./protocol.ts"
 export { createWorkerClient } from "./worker-client.ts"
 export type {
@@ -20,13 +21,18 @@ export {
   ClientError,
   type Heading,
   type LinkResolution,
+  type ParentResolution,
   type LinkRewrite,
   type LinkTargetStyle,
   type MarkdownLinks,
   type ClientErrorCode,
+  type DrawingConversion,
   type NameCollisions,
   type NoteProperties,
   type NoteSummary,
+  type SheetBacklink,
+  type Unreadable,
+  type UnreadLinks,
   type PluginFolder,
   type Property,
   type PropertyValue,

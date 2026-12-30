@@ -1,15 +1,15 @@
 import type { MarkdownLinks } from "@rocky/client"
 
-import { isMarkdownPath } from "./paths.ts"
+import { isMarkdownPath, noteName } from "./paths.ts"
 
 /**
  * A link destination written for a Markdown link: spaces and the characters
  * that would end or confuse it are `%XX`-escaped, as Obsidian writes them
- * (`My%20Note.md`). The `#` of a heading fragment stays.
+ * (`My%20Note.md`), and so is `|`, which would end a table's cell. The `#` of a heading fragment stays.
  */
 export function encodeMarkdownDestination(target: string): string {
   return target.replace(
-    /[ %()<>[\]\\]/g,
+    /[ %()<>[\]\\|]/g,
     (char) =>
       `%${char.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")}`,
   )
@@ -22,6 +22,11 @@ export function decodeMarkdownDestination(destination: string): string {
   } catch {
     return destination
   }
+}
+
+/** What a wikilink shows: its alias, or its target as Obsidian writes it. */
+export function wikiLinkLabel(target: string, alias?: string): string {
+  return alias || target.replace(/^#/, "").replaceAll("#", " > ")
 }
 
 export type NoteLinkRequest = {
@@ -47,11 +52,11 @@ export type NoteLinkRequest = {
 export function noteLinkText(request: NoteLinkRequest): string {
   const { from, target, fragment, selection, name } = request
   if (!isMarkdownPath(from)) {
-    const text = selection || name.replace(/\.(typ|md)$/, "")
+    const text = selection || noteName(name)
     return `#link("${target}${fragment}")[${text}]`
   }
   if (request.syntax === "markdown") {
-    const text = selection || name.replace(/\.(typ|md)$/, "")
+    const text = selection || noteName(name)
     return `[${text}](${encodeMarkdownDestination(`${target}${fragment}`)})`
   }
   return selection

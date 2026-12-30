@@ -67,6 +67,19 @@ describe("vaultWrites", () => {
     expect(told).toEqual([delta({ changed: ["A.typ", "B.typ"] })])
   })
 
+  it("tells of a converted drawing and the notes whose links it updated", async () => {
+    const rewrites = [{ note: "A.typ" }]
+    const { client, told } = setup({
+      drawingConversion: async () =>
+        ({ path: "P.excalidraw", rewrites, parts: [] }) as never,
+      convertDrawing: async () => "P.excalidraw",
+    })
+    await client.convertDrawing("P.md", "h1", "{}")
+    expect(told).toEqual([
+      delta({ removed: ["P.md"], added: ["P.excalidraw"], changed: ["A.typ"] }),
+    ])
+  })
+
   it("tells of what was written while held as one, on release", async () => {
     const { client, told, writes } = setup({
       writeNote: async () => {},
