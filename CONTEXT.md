@@ -27,7 +27,7 @@ An Excalidraw drawing, kept as an `.excalidraw` file. It is a note: it has a not
 _Avoid_: Sketch, canvas, whiteboard
 
 **Clone**:
-A note that appears in more than one place in the tree: its home plus zero or more clone positions. A clone is not a copy: one identity, one file. Clone positions exist only in the tree overlay; a note declares them in its `parents` property, whose entries follow a rename or move as links do. Any note can be a parent, not only folders and folder notes. A folder and its folder note are one parent, whichever of the two an entry names.
+A file or folder that appears in more than one place in the tree: its home plus one or more clone positions. A clone is not a copy: one identity, one file. Clone positions exist only in the tree overlay, and are recorded in the settings of the folder that shows them, where they follow a rename or move as links do. A folder is never shown inside itself. Any note can hold clones: a plain one becomes a folder note first ([ADR-0043](docs/adr/0043-folder-settings-in-the-folder.md)).
 _Avoid_: Symlink, copy, duplicate
 
 **Tree overlay**:
@@ -57,6 +57,10 @@ _Avoid_: Frame on its own (a frame is the rendered output of a note block), widg
 **Tab**:
 One open item in a panel: a file (in the vault), a web page, a terminal or a tool. A tab never holds an app screen; settings and the Trash are dialogs.
 _Avoid_: Document
+
+**New tab**:
+A tab that holds nothing yet and offers what to open. The next thing opened in its panel takes its place. The last tab of a window gives way to one.
+_Avoid_: Empty panel, empty page, welcome tab
 
 **Temporary tab**:
 A tab whose file has not been edited since it opened: the next file opened in its panel takes its place. Its title is in italics. Editing the file or double-clicking the tab keeps it, for good. Only tabs of files can be temporary.
@@ -95,7 +99,7 @@ Who draws the desktop window's title bar and its minimise, maximise and close bu
 _Avoid_: Frame on its own (a frame is the rendered output of a note block), chrome, decorations
 
 **Tool**:
-An app feature that works on the vault or on the open content, such as the file tree, backlinks, the table of contents or search. A tool opens in a tab like content does.
+An app feature that works on the vault or on the open content, such as the file tree, backlinks, the outline or search. A tool opens in a tab like content does.
 _Avoid_: Widget, view
 
 **Ignore pattern**:
@@ -135,7 +139,7 @@ A note's YAML header, written at the very top of the file between `/*---` and `-
 _Avoid_: Frontmatter (implies bare `---`, which is not valid Typst), metadata
 
 **Reserved property**:
-A property key Rocky gives meaning to: `title`, `aliases`, `parents`, `cssclasses`, `tags`. Every other key is a free-form attribute.
+A property key Rocky gives meaning to: `title`, `aliases`, `icon`, `cssclasses`, `tags`. Every other key is a free-form attribute.
 _Avoid_: System property
 
 **Title**:
@@ -178,8 +182,32 @@ _Avoid_: Transclusion
 Where deleted files go: the operating system's trash where one exists, otherwise `.rocky/trash/` in the vault. Rocky never destroys files.
 
 **Folder note**:
-A note that belongs to a folder and shares its name, stored inside it: `Projects/Projects.typ`. In the tree, the folder's name is underlined and opens this note; the rest of its row opens and closes the folder.
+A note that belongs to a folder and shares its name, stored inside it: `Projects/Projects.typ`. In the tree, the folder's name is underlined and opens this note; the rest of its row opens and closes the folder. A folder can name another note in it as its folder note, in its folder settings; that note keeps its own name when the folder is renamed.
 _Avoid_: Index note, main file
+
+**Folder settings**:
+What the user chose for one folder, such as its display title, its icon, its folder note, and the order of what is in it with its clones, kept in the folder as `.rocky.json`. It goes where the folder goes, and exists only once something was chosen.
+_Avoid_: Metadata file, meta file, workspace setting (that is the whole vault's)
+
+**Outline**:
+The tool that lists the headings of the focused note, or a PDF's own table of contents.
+_Avoid_: Contents, summary, table of contents (as the tool's name)
+
+**Hidden file**:
+A file or folder whose name starts with a dot, or that is inside such a folder. It is in the vault index, but the tree and search leave it out unless the user asks for it.
+_Avoid_: Ignored file (an ignore pattern takes a file out of the index)
+
+**Template**:
+Any file in the vault's templates folder, used to start a new file or to fill in part of a note. It stays what it is: a template that is a note is still a note.
+_Avoid_: Profile, Typst template (a Typst file that notes import)
+
+**Template script**:
+A program next to a template, with its name, that works out values for it. It runs on the desktop only, once the user has approved it on that device ([ADR-0042](docs/adr/0042-template-scripts-are-programs-of-the-device.md)).
+_Avoid_: Macro, plugin
+
+**Property type**:
+What a property key holds in the whole vault: checkbox, date, date and time, list, number or text. It is worked out from the notes unless the user chose it, and it never changes what is in a note.
+_Avoid_: Kind, format
 
 ## Architecture
 

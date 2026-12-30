@@ -1,0 +1,24 @@
+---
+status: accepted
+---
+
+# A folder's settings, order and clones are in a file inside it
+
+What the user chooses for a folder (display title, icon, folder note, templates, and the order of its items with separators, links and clones) is in `.rocky.json` inside that folder. It goes along when the folder is moved, copied or synced, and works without a central list to keep right. The idea is Fumadocs' `meta.json`.
+
+**Clones are entries there too, and the `parents` property goes away.** An order needs to say where a clone is among its siblings, so the folder's file has to name it anyway; with `parents` as well, the two would have to be kept the same through every rename. It also lets files without properties, and folders, be cloned.
+
+## Considered Options
+
+- **`meta.json`, as Fumadocs has it:** a vault can hold code projects that already have one, and Rocky would write in it. Publishing with Fumadocs is no longer planned (ADR-0022).
+- **One file in `.rocky/` for the vault:** loses a folder's settings when it is moved outside Rocky, and every change on two devices conflicts.
+- **Keeping `parents`, alone or kept the same as the folder's file:** alone, it has no place in the order and works only for notes; both is two truths.
+- **Ordering by dragging in the tree:** dragging there moves files. A small slip would do the other thing.
+
+## Consequences
+
+- Items that the file does not list are shown after those it does, so that a new file is never hidden. Fumadocs hides them.
+- A note no longer says where its clones are. A clone is only an entry, with the path of the real file. When that file is moved or renamed outside Rocky, the entry leads nowhere until the user points it to the file again.
+- A plain note has no folder to hold clones, so giving it one turns it into a folder note first, as its first real child does (ADR-0025).
+- The folder note can be any note in the folder; the one with the folder's name stays the default (ADR-0022).
+- Until the ticket that removes `parents` is done, ADR-0025 describes the code.

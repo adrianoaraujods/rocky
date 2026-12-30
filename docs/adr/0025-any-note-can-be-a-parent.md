@@ -2,6 +2,8 @@
 status: accepted
 ---
 
+> [ADR-0043](0043-folder-settings-in-the-folder.md) moves clones to the folder's settings and removes the `parents` property.
+
 # Any note can be a parent
 
 As in Trilium, **any note can have children** in the tree, not only folders and folder notes. A note can list a plain note in its `parents` property, and it then appears under that note in the tree overlay as a clone. When the user creates a **real** child (a new file) under a plain note `X.typ`, Rocky first converts `X.typ` into a folder note: the file moves to `X/X.typ` and the child is created inside `X/`. Links survive because note links resolve by name, and the name doesn't change.
