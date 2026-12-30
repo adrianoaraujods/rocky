@@ -125,6 +125,7 @@ export function createTauriClient(invoke: Invoke = tauriInvoke): Client {
       }
     },
     openFile: (path) => call("open_file", { path }),
+    showInExplorer: (path) => call("show_in_explorer", { path }),
     renameRewrites: (path, name) => call("rename_rewrites", { path, name }),
     moveRewrites: (path, folder) => call("move_rewrites", { path, folder }),
     applyLinkRewrites: (rewrites) => call("apply_link_rewrites", { rewrites }),

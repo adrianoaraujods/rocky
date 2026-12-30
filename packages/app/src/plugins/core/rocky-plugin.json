@@ -69,6 +69,16 @@
         "title": "Copy the open file's path from the system root",
         "keywords": ["clipboard", "absolute", "full"]
       },
+      {
+        "id": "open-in-app",
+        "title": "Open the open file in its default app",
+        "keywords": ["system", "external", "program"]
+      },
+      {
+        "id": "show-in-explorer",
+        "title": "Show the open file in the system explorer",
+        "keywords": ["file manager", "folder", "reveal"]
+      },
       { "id": "delete-file", "title": "Delete in the file tree" },
       {
         "id": "toggle-source",

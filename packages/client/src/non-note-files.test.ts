@@ -23,6 +23,20 @@ it("opens a non-note file through the native command and named path argument", a
   ])
 })
 
+it("shows a file or folder through the native show_in_explorer command", async () => {
+  const calls: { command: string; args?: Record<string, unknown> }[] = []
+  const invoke = (async (command: string, args?: Record<string, unknown>) => {
+    calls.push({ command, args })
+    return undefined
+  }) as Invoke
+
+  await createTauriClient(invoke).showInExplorer?.("Assets")
+
+  expect(calls).toEqual([
+    { command: "show_in_explorer", args: { path: "Assets" } },
+  ])
+})
+
 it("saves a non-note file's text through the native write_file command", async () => {
   const calls: { command: string; args?: Record<string, unknown> }[] = []
   const invoke = (async (command: string, args?: Record<string, unknown>) => {

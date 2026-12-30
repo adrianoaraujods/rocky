@@ -358,12 +358,19 @@ export interface Client {
   readFile(path: string): Promise<Uint8Array | null>
 
   /**
-   * Opens the indexed non-note file at `path` in its system application
-   * (issue #78). Only transports running on the device provide it; where it
+   * Opens the note or file at `path` in its system application (issues #78
+   * and #144). Fails when the system has none for it. Only transports running on the device provide it; where it
    * is undefined, such as on the web, the tree hides non-note files while
    * the vault index still includes them for links and embeds.
    */
   openFile?(path: string): Promise<void>
+
+  /**
+   * Opens the system's file manager on the folder that holds the note, file or
+   * folder at `path`, with it selected where the file manager can (issue #144).
+   * Only the desktop provides it.
+   */
+  showInExplorer?(path: string): Promise<void>
 
   /**
    * The link rewrites renaming the note at `path` to `name` would make

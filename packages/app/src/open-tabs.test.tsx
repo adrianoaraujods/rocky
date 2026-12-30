@@ -3466,3 +3466,123 @@ describe("Copy path", () => {
     ).toBeTruthy()
   })
 })
+
+const menuOf = async (name: string) => {
+  fireEvent.contextMenu(tree().getByRole("treeitem", { name }))
+  return within(await screen.findByRole("menu"))
+}
+
+const pick = async (user: User, name: string, item: string) =>
+  user.click((await menuOf(name)).getByRole("menuitem", { name: item }))
+
+describe("Open in default app, and Show in system explorer", () => {
+  /** A vault on a shell that can do both, and what it was asked to do. */
+  const outside = (files: Record<string, string>) => {
+    const vault = memoryVault(files)
+    const asked: string[] = []
+    const failing: { why?: string } = {}
+    const ask = (what: string) => async (path: string) => {
+      asked.push(`${what} ${path}: ${files[path] ?? "folder"}`)
+      if (failing.why) throw new Error(failing.why)
+    }
+    vault.client.openFile = ask("open")
+    vault.client.showInExplorer = ask("show")
+    return { ...vault, asked, noApp: failing }
+  }
+  const APP = "Open in default app"
+  const EXPLORER = "Show in system explorer"
+
+  it("opens a note in its app, and shows files and folders", async () => {
+    const vault = outside(ideas())
+    const user = await startDesktop(vault)
+    await pick(user, "My ideas", APP)
+    await pick(user, "My ideas", EXPLORER)
+    await pick(user, "Work", EXPLORER)
+    await waitFor(() =>
+      expect(vault.asked).toEqual([
+        "open Work/My ideas.typ: ideas",
+        "show Work/My ideas.typ: ideas",
+        "show Work: folder",
+      ]),
+    )
+    expect((await menuOf("Work")).queryByText(APP)).toBeNull()
+  })
+
+  it("does both to the open file with commands", async () => {
+    const vault = outside(ideas())
+    const user = await startDesktop(vault)
+    await openFromTree(user, "Plan")
+    await command(user, /^Open the open file in its default app/)
+    await command(user, /^Show the open file in the system explorer/)
+    await waitFor(() =>
+      expect(vault.asked).toEqual([
+        "open Plan.typ: plan",
+        "show Plan.typ: plan",
+      ]),
+    )
+  })
+
+  it("saves what was typed before the app reads the file", async () => {
+    const vault = outside({ "Plan.md": "text\n" })
+    const user = await startDesktop(vault)
+    await openFromTree(user, "Plan")
+    const plan = await editorWith("text")
+    act(() => typeAtEnd(plan, "typed"))
+    await pick(user, "Plan", APP)
+    await waitFor(() =>
+      expect(vault.asked).toEqual(["open Plan.md: text\ntyped"]),
+    )
+  })
+
+  it("opens nothing when the edits cannot be saved, and says so", async () => {
+    const vault = outside({ "Plan.md": "text\n" })
+    const user = await startDesktop(vault)
+    await openFromTree(user, "Plan")
+    const plan = await editorWith("text")
+    vault.failing.add("Plan.md")
+    act(() => typeAtEnd(plan, "typed"))
+    await pick(user, "Plan", APP)
+    expect(
+      await screen.findByText(
+        /^Plan\.md could not be opened in its default app: .*disk full/s,
+      ),
+    ).toBeTruthy()
+    expect(vault.asked).toEqual([])
+  })
+
+  it.each([
+    [APP, "Plan.typ could not be opened in its default app: no app"],
+    [EXPLORER, "Plan.typ could not be shown in the system explorer: no app"],
+  ])("says why %s failed, until it works", async (item, message) => {
+    const vault = outside(ideas())
+    const user = await startDesktop(vault)
+    vault.noApp.why = "no app"
+    await pick(user, "Plan", item)
+    expect(await screen.findByText(message)).toBeTruthy()
+    // Another file's success does not make this one's failure go away.
+    vault.noApp.why = undefined
+    await pick(user, "My ideas", item)
+    await waitFor(() => expect(vault.asked).toHaveLength(2))
+    expect(screen.getByText(message)).toBeTruthy()
+    await pick(user, "Plan", item)
+    await waitFor(() => expect(screen.queryByText(message)).toBeNull())
+  })
+
+  it.each([
+    ["a browser", undefined, memoryVault],
+    ["Android, which opens files too", "android", outside],
+    ["a shell that can do neither", "desktop", memoryVault],
+  ] as const)("is not there in %s", async (_, platform, make) => {
+    const vault = make(ideas())
+    const user = await start(vault, undefined, undefined, undefined, platform)
+    const menu = await menuOf("Plan")
+    expect(menu.getByText("Copy path")).toBeTruthy()
+    expect(menu.queryByText(APP)).toBeNull()
+    expect(menu.queryByText(EXPLORER)).toBeNull()
+    await user.keyboard("{Escape}{Control>}p{/Control}")
+    await screen.findByRole("button", { name: /path from the vault folder/ })
+    expect(
+      screen.queryByRole("button", { name: /default app|system explorer/ }),
+    ).toBeNull()
+  })
+})

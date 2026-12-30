@@ -44,6 +44,8 @@ tauri-plugin-single-instance = { version = "=3.0.0-alpha.3", features = ["deep-l
 [target.'cfg(target_os = "linux")'.dependencies]
 # The version tauri-runtime-wry uses, to place web pages (`page_layer.rs`).
 gtk = "=0.18.2"
+# The version tauri-plugin-opener uses.
+open = "=5.4.5"
 
 [lints]
 workspace = true

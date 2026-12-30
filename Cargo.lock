@@ -4790,6 +4790,7 @@ dependencies = [
  "filedescriptor",
  "fontdb 0.24.0",
  "gtk",
+ "open",
  "portable-pty",
  "rocky-core",
  "rocky-folder-picker",

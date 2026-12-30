@@ -47,6 +47,7 @@ import { PdfTab } from "./pdf-tab.tsx"
 import { CommandDialog, type CommandDialogEntry } from "./command-dialog.tsx"
 import { openDependents } from "./dependents.ts"
 import { type LinkPlace, openDrawingLink } from "./drawing-link.ts"
+import { useSystemApps } from "./system-apps.ts"
 import { TocPanel } from "./toc-panel.tsx"
 import {
   type LayoutAction,
@@ -172,7 +173,11 @@ import { useAppHeight } from "./use-app-height.ts"
 import { useMediaQuery } from "./use-media-query.ts"
 import { useEmbedPlugins } from "./use-embed-plugins.ts"
 import { useSheetPlaces } from "./use-sheet-places.ts"
-import { fileMenuActions } from "./file-menu.tsx"
+import {
+  fileMenuActions,
+  isOpenFileCommand,
+  openFileAction,
+} from "./file-menu.tsx"
 import type { NewTab } from "./new-tab-click.ts"
 import { useWebShortcut } from "./use-web-shortcut.ts"
 import { useHiddenFiles } from "./hidden-files.ts"
@@ -1668,6 +1673,13 @@ export function App({
   const currentWebUrl =
     focusedTab?.content.type === "web-page" ? focusedTab.content.url : undefined
 
+  const apps = useSystemApps({
+    client,
+    platform,
+    saveFile: flushToCopy,
+    visit: restoreRun,
+    setNotice,
+  })
   const fileMenu = fileMenuActions({
     opensInTab: opensHere,
     openPath,
@@ -1677,6 +1689,7 @@ export function App({
     narrow,
     vault: openVaultRef,
     platform,
+    apps,
     setNotice,
   })
 
@@ -1693,6 +1706,10 @@ export function App({
     }
     if (isZoomCommand(runs))
       return appZoom && { disabled: !appZoom.canRun(runs) }
+    if (isOpenFileCommand(runs))
+      return (
+        openFileAction(fileMenu, runs) && { disabled: !client || !openFilePath }
+      )
     const edge = sidebarCommandEdges.get(runs)
     if (edge) {
       const sidebar = layoutState.sidebars[edge]
@@ -1727,10 +1744,7 @@ export function App({
           : undefined
       case "copy-file":
       case "move-file":
-      case "copy-vault-path":
         return { disabled: !client || openFilePath === undefined }
-      case "copy-system-path":
-        return fileMenu.copySystemPath && { disabled: !openFilePath }
       case "insert-table":
         return { disabled: !client || !focusedMarkdown }
       case "toggle-source":
@@ -1816,6 +1830,8 @@ export function App({
       // Its keys leave the palette, or whatever else is open, as it is.
       if (event) return
     }
+    if (isOpenFileCommand(runs) && openFilePath)
+      openFileAction(fileMenu, runs)?.(openFilePath)
     extraToolCommand.current = runs.startsWith(newToolPrefix)
     fieldCommand.current = FIELD_COMMANDS.has(runs)
     setCommandsOpen(false)
@@ -1902,12 +1918,6 @@ export function App({
           showTool("files", () =>
             sidebarActions.current?.moveEntry(openFilePath),
           )
-        break
-      case "copy-vault-path":
-        if (openFilePath) fileMenu.copyVaultPath(openFilePath)
-        break
-      case "copy-system-path":
-        if (openFilePath) fileMenu.copySystemPath?.(openFilePath)
         break
       case "new-drawing":
         showTool("files", () =>

@@ -23,9 +23,9 @@ impl Turn {
     /// known waits, and keeps the others waiting: that is never wrong.
     pub fn of(call: &str) -> Self {
         match call {
-            "tree" | "readNote" | "readFile" | "openFile" | "writeNote" | "writeFile"
-            | "writeFileBytes" | "createNote" | "createFile" | "copyFile" | "createFolder"
-            | "readSettings" | "hasSettings" | "listSnippets" | "listPlugins"
+            "tree" | "readNote" | "readFile" | "openFile" | "showInExplorer" | "writeNote"
+            | "writeFile" | "writeFileBytes" | "createNote" | "createFile" | "copyFile"
+            | "createFolder" | "readSettings" | "hasSettings" | "listSnippets" | "listPlugins"
             | "readPluginFile" | "readLayout" | "writeLayout" | "readProperties"
             | "writeProperties" | "exportVault" | "recentVaults" | "removeRecentVault"
             | "lastVault" => Self::Files,

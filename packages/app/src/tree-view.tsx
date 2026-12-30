@@ -44,6 +44,7 @@ import {
   MakeCopyItem,
   MoveToItem,
   useOpenItems,
+  useSystemItems,
 } from "./file-menu.tsx"
 import { NewFileIcon, NewFileItems, placeOf } from "./new-file-menu.tsx"
 import type { NewFileType } from "./new-files.ts"
@@ -538,6 +539,7 @@ function RowMenu({
   const openItems = useOpenItems(
     node?.kind === "folder" ? node.folderNote : node?.path,
   )
+  const systemItems = useSystemItems(node?.path, node?.kind === "folder")
   return (
     <ContextMenuSections
       sections={[
@@ -587,6 +589,7 @@ function RowMenu({
             />,
           ],
         node && <CopyPathItem path={node.path} />,
+        systemItems,
         [
           row?.hasChildren && (
             <ContextMenuItem

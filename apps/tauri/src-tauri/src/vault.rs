@@ -5,11 +5,13 @@
 use std::path::PathBuf;
 
 use rocky_core::{
-    Heading, IndexDelta, NodeKind, NoteSummary, ParentResolution, PluginFolder, ResolvedLink,
-    SearchResult, Settings, SheetBacklink, Snippet, TrashEntry, UnreadLinks, Unreadable, VaultPath,
+    FolderStorage, Heading, IndexDelta, NodeKind, NoteSummary, ParentResolution, PluginFolder,
+    ResolvedLink, SearchResult, Settings, SheetBacklink, Snippet, TrashEntry, UnreadLinks,
+    Unreadable, Vault, VaultPath,
 };
 use serde::{Deserialize, Serialize};
 use tauri::Emitter as _;
+#[cfg(mobile)]
 use tauri_plugin_opener::OpenerExt as _;
 
 use crate::open_vault::{OpenVault, Tell};
@@ -465,9 +467,7 @@ pub async fn read_file(
     }
 }
 
-/// Opens an indexed non-note file in its system application (issue #78).
-/// Resolving the path through the open vault keeps ignored paths and paths
-/// outside the vault from reaching the opener.
+/// Opens an indexed note or file in its system application (issues #78, #144).
 #[tauri::command]
 pub async fn open_file(
     app: tauri::AppHandle,
@@ -477,20 +477,58 @@ pub async fn open_file(
     let path = VaultPath::new(&path)?;
     let full = {
         let vault = open.turn("openFile").await?;
-        if vault.kind(&path) != Some(NodeKind::File) {
+        if vault.kind(&path) == Some(NodeKind::Folder) {
             return Err(CommandError::new(
                 "NotFound",
-                format!("\"{path}\" is not an indexed non-note file"),
+                format!("\"{path}\" is a folder"),
             ));
         }
-        path.segments()
-            .fold(vault.storage().root().to_path_buf(), |full, segment| {
-                full.join(segment)
-            })
+        on_device(&vault, &path)?
     };
-    app.opener()
+    #[cfg(mobile)]
+    return app
+        .opener()
         .open_path(full.to_string_lossy().into_owned(), None::<&str>)
-        .map_err(|error| CommandError::new("Storage", format!("\"{path}\": {error}")))
+        .map_err(|error| CommandError::new("Storage", format!("\"{path}\": {error}")));
+    #[cfg(desktop)]
+    {
+        let _ = app;
+        off_thread(move || crate::system_apps::open(&full)).await
+    }
+}
+
+/// Shows an indexed note, file or folder in the system's file manager (issue
+/// #144).
+#[cfg(desktop)]
+#[tauri::command]
+pub async fn show_in_explorer(open: tauri::State<'_, OpenVault>, path: String) -> Result<()> {
+    let path = VaultPath::new(&path)?;
+    let full = on_device(&*open.turn("showInExplorer").await?, &path)?;
+    off_thread(move || crate::system_apps::show(&full)).await
+}
+
+/// Where what is at `path` is on the device. Only what the open vault lists:
+/// ignored paths and paths outside the vault never reach the system's programs.
+fn on_device(vault: &Vault<FolderStorage>, path: &VaultPath) -> Result<PathBuf> {
+    if vault.kind(path).is_none() {
+        return Err(CommandError::new(
+            "NotFound",
+            format!("\"{path}\" is not in the vault"),
+        ));
+    }
+    let root = vault.storage().root().to_path_buf();
+    Ok(path.segments().fold(root, |full, name| full.join(name)))
+}
+
+/// Runs `ask`, which waits for the system, where nothing else waits for it.
+#[cfg(desktop)]
+async fn off_thread(
+    ask: impl FnOnce() -> std::result::Result<(), String> + Send + 'static,
+) -> Result<()> {
+    tauri::async_runtime::spawn_blocking(ask)
+        .await
+        .map_err(|error| CommandError::new("Unknown", error.to_string()))?
+        .map_err(|message| CommandError::new("Storage", message))
 }
 
 /// A [`rocky_core::LinkRewrite`] over the wire (issue #67): camelCase, with
@@ -821,9 +859,9 @@ pub fn no_vault() -> CommandError {
 
 #[cfg(test)]
 mod tests {
-    use rocky_core::{Error, NameProblem, VaultPath};
+    use rocky_core::{Error, FolderStorage, NameProblem, Vault, VaultPath};
 
-    use super::{CommandError, pick_error_code};
+    use super::{CommandError, on_device, pick_error_code};
 
     fn code(error: Error) -> &'static str {
         CommandError::from(error).code
@@ -845,6 +883,27 @@ mod tests {
             pick_error_code(&rocky_folder_picker::PickError::Unavailable("x".into())),
             "Unknown"
         );
+    }
+
+    #[test]
+    fn the_systems_programs_get_only_what_the_vault_lists() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("Work/.git")).unwrap();
+        for file in ["Work/Ideas.typ", "Work/Budget.pdf", "Work/.git/config"] {
+            std::fs::write(dir.path().join(file), "").unwrap();
+        }
+        let vault =
+            tauri::async_runtime::block_on(Vault::open(FolderStorage::new(dir.path()).unwrap()))
+                .unwrap();
+        let at = |path: &str| on_device(&vault, &VaultPath::new(path).unwrap());
+
+        for path in ["Work", "Work/Ideas.typ", "Work/Budget.pdf"] {
+            assert_eq!(at(path).unwrap(), dir.path().join(path));
+        }
+        for path in ["Work/.git/config", ".rocky", "Gone.pdf"] {
+            assert_eq!(at(path).unwrap_err().code, "NotFound", "{path}");
+        }
+        assert!(VaultPath::new("../outside.pdf").is_err());
     }
 
     #[test]

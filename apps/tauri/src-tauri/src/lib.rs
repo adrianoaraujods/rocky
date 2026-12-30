@@ -16,6 +16,8 @@ mod recent;
 #[cfg(desktop)]
 mod selected_file;
 #[cfg(desktop)]
+mod system_apps;
+#[cfg(desktop)]
 mod terminal;
 mod vault;
 #[cfg(desktop)]
@@ -107,6 +109,8 @@ pub fn run() {
             vault::dependents,
             vault::read_file,
             vault::open_file,
+            #[cfg(desktop)]
+            vault::show_in_explorer,
             #[cfg(desktop)]
             selected_file::pick_file,
             #[cfg(desktop)]

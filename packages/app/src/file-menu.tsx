@@ -4,10 +4,12 @@ import {
   ContextSubmenu,
 } from "@rocky/ui/components/context-menu"
 import {
+  AppWindowIcon,
   ClipboardCopyIcon,
   Columns2Icon,
   CopyPlusIcon,
   FolderInputIcon,
+  FolderSearchIcon,
   SquarePlusIcon,
 } from "lucide-react"
 import { createContext, type ReactNode, useContext } from "react"
@@ -16,11 +18,12 @@ import { copyPath, systemPaths } from "./copy-path.ts"
 import { canAddPanel, type LayoutState } from "./layout.ts"
 import type { NewTab } from "./new-tab-click.ts"
 import type { PluginPlatform } from "./plugins.ts"
+import type { SystemApps } from "./system-apps.ts"
 import { messageOf } from "./tab-state.tsx"
 import type { Turn } from "./use-opening.ts"
 
 /** What the app does with a file for any menu that has the file's items. */
-export type FileMenuActions = {
+export type FileMenuActions = SystemApps & {
   /** Whether the file at `path` can show in a tab. */
   opensInTab: (path: string) => boolean
   /** Opens it in a tab that stays, which gets the focus. */
@@ -37,6 +40,28 @@ export const FileMenuContext = createContext<FileMenuActions | undefined>(
   undefined,
 )
 
+/** The commands that do one of these actions to the open file. */
+const OPEN_FILE_COMMANDS = {
+  "copy-vault-path": "copyVaultPath",
+  "copy-system-path": "copySystemPath",
+  "open-in-app": "openInApp",
+  "show-in-explorer": "showInExplorer",
+} as const satisfies Record<string, keyof FileMenuActions>
+
+export function isOpenFileCommand(
+  runs: string,
+): runs is keyof typeof OPEN_FILE_COMMANDS {
+  return Object.hasOwn(OPEN_FILE_COMMANDS, runs)
+}
+
+/** What the command `runs` does to a file; undefined where the app cannot. */
+export function openFileAction(
+  actions: FileMenuActions,
+  runs: keyof typeof OPEN_FILE_COMMANDS,
+): ((path: string) => void) | undefined {
+  return actions[OPEN_FILE_COMMANDS[runs]]
+}
+
 export function fileMenuActions({
   opensInTab,
   openPath,
@@ -46,6 +71,7 @@ export function fileMenuActions({
   narrow,
   vault,
   platform,
+  apps,
   setNotice,
 }: {
   opensInTab: (path: string) => boolean
@@ -57,10 +83,12 @@ export function fileMenuActions({
   narrow: boolean
   vault: VaultRef | undefined
   platform: PluginPlatform
+  apps: SystemApps
   setNotice: Parameters<typeof copyPath>[2]
 }): FileMenuActions {
   const systemPath = systemPaths(vault, platform)
   return {
+    ...apps,
     opensInTab,
     openInTab(path, where) {
       const own = turn(where)
@@ -163,4 +191,37 @@ export function CopyPathItem({ path }: { path: string }) {
       )}
     </ContextSubmenu>
   )
+}
+
+/**
+ * The items that hand what is at `path` to the system's programs, one section
+ * of a menu: none in a shell that cannot, and no app to open a folder in.
+ */
+export function useSystemItems(
+  path: string | undefined,
+  folder: boolean,
+): ReactNode[] {
+  const actions = useContext(FileMenuContext)
+  if (!actions || path === undefined) return []
+  const { openInApp, showInExplorer } = actions
+  return [
+    openInApp && !folder && (
+      <ContextMenuItem
+        key="app"
+        icon={<AppWindowIcon aria-hidden />}
+        onClick={() => openInApp(path)}
+      >
+        Open in default app
+      </ContextMenuItem>
+    ),
+    showInExplorer && (
+      <ContextMenuItem
+        key="explorer"
+        icon={<FolderSearchIcon aria-hidden />}
+        onClick={() => showInExplorer(path)}
+      >
+        Show in system explorer
+      </ContextMenuItem>
+    ),
+  ]
 }
