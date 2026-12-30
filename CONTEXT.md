@@ -139,7 +139,7 @@ A CSS class a note declares in its own properties. It is applied only while that
 _Avoid_: cssclass (the Obsidian key name), tag
 
 **Properties**:
-A note's YAML header, written at the very top of the file between `/*---` and `---*/` so the file stays valid Typst. The app shows it as a properties panel, or as text where the source shows, never both.
+A note's YAML header, written at the very top of the file between `/*---` and `---*/` so the file stays valid Typst. The app shows it as a properties panel, or as text where the source shows, never both. In the panel an icon before each key says what its value holds, or that the property is a reserved one.
 _Avoid_: Frontmatter (implies bare `---`, which is not valid Typst), metadata
 
 **Reserved property**:

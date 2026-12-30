@@ -27,6 +27,7 @@ import { DatePicker } from "./date-picker.tsx"
 import { IconSuggestions } from "./icon-suggestions.tsx"
 import { readIsoDate } from "./iso-date.ts"
 import { asksNewTab } from "./new-tab-click.ts"
+import { propertyKind } from "./property-kind.ts"
 import {
   isScalar,
   listItems,
@@ -183,11 +184,11 @@ export function PropertiesPanel({
           <dl className="flex flex-col gap-0.5">
             {properties.map(({ key, value }) => (
               <div key={key} data-property="" className={ROW}>
-                <dt
-                  title={key}
-                  className="text-muted-foreground truncate px-2 pt-1 @xs:py-1.5"
-                >
-                  {key}
+                <dt className="text-muted-foreground flex min-w-0 items-center gap-1.5 px-2 pt-1 @xs:py-1.5">
+                  <KindIcon name={key} value={value} />
+                  <span title={key} className="truncate">
+                    {key}
+                  </span>
                 </dt>
                 <PropertyField
                   name={key}
@@ -221,6 +222,20 @@ export function PropertiesPanel({
         )}
       </div>
     </section>
+  )
+}
+
+/** What the property `name` holds, as an icon before its name. */
+function KindIcon({ name, value }: { name: string; value: PropertyValue }) {
+  const kind = propertyKind(name, value)
+  return (
+    <span title={kind.name} className="shrink-0">
+      <kind.Icon
+        className="size-4"
+        aria-hidden={false}
+        aria-label={kind.name}
+      />
+    </span>
   )
 }
 
@@ -718,7 +733,8 @@ function NewProperty({
           aria-describedby={error ? errorId : undefined}
           placeholder="Add property"
           value={name}
-          className={FIELD}
+          // Its text starts where the names above do, past their icons.
+          className={cn(FIELD, "pl-7.25")}
           onKeyDown={undo}
           onChange={(event) => {
             setName(event.currentTarget.value)

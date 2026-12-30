@@ -82,6 +82,47 @@ describe("the properties panel", () => {
     expect(field("New property value").value).toBe("5")
   })
 
+  it.each<[string, Property]>([
+    ["Text", { key: "status", value: "draft" }],
+    ["Text", { key: "status", value: null }],
+    ["Text", { key: "status", value: "" }],
+    // Quoted in the YAML, so it is text.
+    ["Text", { key: "code", value: "5" }],
+    ["Text", { key: "done", value: "true" }],
+    ["Text", { key: "due", value: "2026-02-30" }],
+    ["Text", { key: "about", value: "See [[Ideas]] first" }],
+    ["Number", { key: "rating", value: 0 }],
+    ["Checkbox", { key: "done", value: false }],
+    ["Date", { key: "due", value: "2026-12-30" }],
+    ["Date & time", { key: "due", value: "2026-12-30T14:30" }],
+    ["Link", { key: "up", value: "[[Ideas|My ideas]]" }],
+    ["Link", { key: "site", value: "https://example.com/a" }],
+    ["List", { key: "people", value: ["Ana", "[[Bo]]"] }],
+    ["List", { key: "people", value: [] }],
+    ["Nested values", { key: "size", value: { width: 5 } }],
+    ["Nested values", { key: "up", value: [["Ideas"]] }],
+    ["Title", { key: "title", value: 5 }],
+    ["Aliases", { key: "aliases", value: "Tips" }],
+    ["Icon", { key: "icon", value: "book" }],
+    ["CSS classes", { key: "cssclasses", value: null }],
+    ["Tags", { key: "tags", value: ["work"] }],
+  ])("shows the icon “%s” for %j", (name, property) => {
+    render(<Note initial={[property]} />)
+    const icon = screen.getByLabelText(name)
+    expect(icon.closest("[title]")?.getAttribute("title")).toBe(name)
+    expect(icon.closest("dt")?.textContent).toBe(property.key)
+  })
+
+  it("changes the icon once a value of another type is saved", async () => {
+    const user = userEvent.setup()
+    render(<Note initial={[{ key: "due", value: "soon" }]} />)
+    await user.clear(field("due"))
+    await user.type(field("due"), "2026-12-30")
+    expect(screen.getByLabelText("Text")).toBeTruthy()
+    await user.keyboard("{Enter}")
+    expect(screen.getByLabelText("Date")).toBeTruthy()
+  })
+
   it("saves on Enter without taking focus from the field", async () => {
     const user = userEvent.setup()
     const onSave = vi.fn<(properties: Property[]) => undefined>()
