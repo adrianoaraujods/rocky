@@ -1668,6 +1668,18 @@ export function App({
   const currentWebUrl =
     focusedTab?.content.type === "web-page" ? focusedTab.content.url : undefined
 
+  const fileMenu = fileMenuActions({
+    opensInTab: opensHere,
+    openPath,
+    turn,
+    focusAfter,
+    layout: layoutState,
+    narrow,
+    vault: openVaultRef,
+    platform,
+    setNotice,
+  })
+
   /**
    * How the built-in command `runs` shows in the palette: whether it is
    * disabled, a title that follows state, or hidden (the palette itself).
@@ -1715,7 +1727,10 @@ export function App({
           : undefined
       case "copy-file":
       case "move-file":
+      case "copy-vault-path":
         return { disabled: !client || openFilePath === undefined }
+      case "copy-system-path":
+        return fileMenu.copySystemPath && { disabled: !openFilePath }
       case "insert-table":
         return { disabled: !client || !focusedMarkdown }
       case "toggle-source":
@@ -1887,6 +1902,12 @@ export function App({
           showTool("files", () =>
             sidebarActions.current?.moveEntry(openFilePath),
           )
+        break
+      case "copy-vault-path":
+        if (openFilePath) fileMenu.copyVaultPath(openFilePath)
+        break
+      case "copy-system-path":
+        if (openFilePath) fileMenu.copySystemPath?.(openFilePath)
         break
       case "new-drawing":
         showTool("files", () =>
@@ -2651,15 +2672,7 @@ export function App({
       showInTree={(path) =>
         showTool("files", () => sidebarActions.current?.showEntry(path))
       }
-      fileMenu={fileMenuActions({
-        opensInTab: opensHere,
-        openPath,
-        turn,
-        focusAfter,
-        layout: layoutState,
-        narrow,
-        setNotice,
-      })}
+      fileMenu={fileMenu}
       frameShortcuts={frameShortcuts}
       keybindings={registry.keybindings}
       client={client}

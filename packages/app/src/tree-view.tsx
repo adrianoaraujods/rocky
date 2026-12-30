@@ -39,7 +39,12 @@ import {
 } from "react"
 import { flushSync } from "react-dom"
 
-import { MakeCopyItem, MoveToItem, useOpenItems } from "./file-menu.tsx"
+import {
+  CopyPathItem,
+  MakeCopyItem,
+  MoveToItem,
+  useOpenItems,
+} from "./file-menu.tsx"
 import { NewFileIcon, NewFileItems, placeOf } from "./new-file-menu.tsx"
 import type { NewFileType } from "./new-files.ts"
 import { NoteIcon } from "./note-icons.tsx"
@@ -581,6 +586,7 @@ function RowMenu({
               onClick={() => onMoveTo(node)}
             />,
           ],
+        node && <CopyPathItem path={node.path} />,
         [
           row?.hasChildren && (
             <ContextMenuItem

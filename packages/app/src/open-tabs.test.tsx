@@ -20,7 +20,15 @@ import {
   within,
 } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
+import {
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest"
 
 import { App } from "./index.ts"
 import { FRAME_FLUSH_TIMEOUT_MS } from "./plugin-frame.tsx"
@@ -3374,5 +3382,87 @@ describe("Ctrl+T on the desktop", () => {
     await user.click(main().getByRole("tab", { name: "Welcome to Rocky" }))
     await user.click(newTabs()[0])
     expect(newTabs()[0].getAttribute("aria-selected")).toBe("true")
+  })
+})
+
+/** With the keyboard: a pointer's way into a submenu needs a layout. */
+const openSubmenu = async (user: User, name: string) => {
+  fireEvent.contextMenu(tree().getByRole("treeitem", { name }))
+  const item = await screen.findByRole("menuitem", { name: "Copy path" })
+  act(() => item.focus())
+  await user.keyboard("{ArrowRight}")
+  return within(await screen.findByRole("menu", { name: "Copy path" }))
+}
+const pickPath = async (user: User, name: string, from: string) => {
+  const menu = await openSubmenu(user, name)
+  act(() => menu.getByRole("menuitem", { name: from }).focus())
+  await user.keyboard("{Enter}")
+  await waitFor(() => expect(screen.queryByRole("menu")).toBeNull())
+}
+const copied = () => navigator.clipboard.readText()
+const ideas = () => ({ "Work/My ideas.typ": "ideas", "Plan.typ": "plan" })
+
+describe("Copy path", () => {
+  it("puts exactly the path of a file or folder on the clipboard", async () => {
+    const user = await startDesktop(memoryVault(ideas()))
+    await pickPath(user, "My ideas", "From vault folder")
+    expect(await copied()).toBe("Work/My ideas.typ")
+    await pickPath(user, "My ideas", "From system root")
+    expect(await copied()).toBe("/home/me/Notes/Work/My ideas.typ")
+    await pickPath(user, "Work", "From vault folder")
+    expect(await copied()).toBe("Work")
+    await pickPath(user, "Work", "From system root")
+    expect(await copied()).toBe("/home/me/Notes/Work")
+  })
+
+  it("copies the open file's with commands", async () => {
+    const user = await startDesktop(memoryVault(ideas()))
+    await openFromTree(user, "My ideas")
+    await command(user, /^Copy the open file's path from the vault folder/)
+    expect(await copied()).toBe("Work/My ideas.typ")
+    await command(user, /^Copy the open file's path from the system root/)
+    expect(await copied()).toBe("/home/me/Notes/Work/My ideas.typ")
+  })
+
+  it("offers only the path in the vault where the system's is not known", async () => {
+    const user = await start(memoryVault(ideas()))
+    const menu = await openSubmenu(user, "Plan")
+    expect(
+      menu.getAllByRole("menuitem").map((each) => each.textContent),
+    ).toEqual(["From vault folder"])
+    await user.keyboard("{Escape}{Escape}{Control>}p{/Control}")
+    expect(
+      await screen.findByRole("button", { name: /path from the vault folder/ }),
+    ).toBeTruthy()
+    expect(
+      screen.queryByRole("button", { name: /path from the system root/ }),
+    ).toBeNull()
+  })
+
+  it("says when nothing was copied, until a copy works", async () => {
+    const user = await start(memoryVault(ideas()))
+    const write = vi
+      .spyOn(navigator.clipboard, "writeText")
+      .mockRejectedValueOnce(new Error("not allowed"))
+    await pickPath(user, "Plan", "From vault folder")
+    const failed = "The path of Plan.typ could not be copied: not allowed"
+    expect(await screen.findByText(failed)).toBeTruthy()
+    write.mockRestore()
+    await pickPath(user, "Work", "From vault folder")
+    await waitFor(() => expect(screen.queryByText(failed)).toBeNull())
+  })
+
+  it("says so in a page that has no clipboard", async () => {
+    const user = await start(memoryVault(ideas()))
+    vi.spyOn(navigator, "clipboard", "get").mockReturnValue(
+      undefined as unknown as Clipboard,
+    )
+    onTestFinished(() => void vi.restoreAllMocks())
+    await pickPath(user, "Plan", "From vault folder")
+    expect(
+      await screen.findByText(
+        /^The path of Plan\.typ could not be copied: .*HTTPS/,
+      ),
+    ).toBeTruthy()
   })
 })

@@ -1,5 +1,5 @@
 import { Menu as MenuPrimitive } from "@base-ui/react/menu"
-import { CheckIcon } from "lucide-react"
+import { CheckIcon, ChevronRightIcon } from "lucide-react"
 import { Children, Fragment, type ReactElement, type ReactNode } from "react"
 
 import { cn } from "cn"
@@ -30,6 +30,9 @@ export type DropdownMenuProps = {
   finalFocus?: MenuPrimitive.Popup.Props["finalFocus"]
   children: ReactNode
 }
+
+const ITEM =
+  "data-highlighted:bg-accent data-highlighted:text-accent-foreground flex min-h-7 cursor-default items-center gap-2 rounded-sm px-2 py-1 text-sm outline-none select-none data-disabled:opacity-50 pointer-coarse:min-h-10 [&>svg]:text-muted-foreground [&>svg]:size-4 [&>svg]:shrink-0"
 
 const POPUP =
   "bg-popover text-popover-foreground max-h-(--available-height) max-w-(--available-width) min-w-48 overflow-y-auto rounded-md border p-1 shadow-md outline-none"
@@ -181,10 +184,7 @@ export function ContextMenuItem({
         role: "menuitemradio",
         "aria-checked": checked,
       })}
-      className={cn(
-        "data-highlighted:bg-accent data-highlighted:text-accent-foreground flex min-h-7 cursor-default items-center gap-2 rounded-sm px-2 py-1 text-sm outline-none select-none data-disabled:opacity-50 pointer-coarse:min-h-10 [&>svg]:text-muted-foreground [&>svg]:size-4 [&>svg]:shrink-0",
-        className,
-      )}
+      className={cn(ITEM, className)}
       {...props}
     >
       {icon}
@@ -196,5 +196,52 @@ export function ContextMenuItem({
       )}
       {checked && <CheckIcon aria-hidden />}
     </MenuPrimitive.Item>
+  )
+}
+
+/**
+ * An item that opens more items beside it: on hover, with the right arrow key,
+ * Enter or a tap.
+ */
+export function ContextSubmenu({
+  icon,
+  label,
+  children,
+}: {
+  icon?: ReactNode
+  /** What the item says, and the submenu's accessible name. */
+  label: string
+  children: ReactNode
+}) {
+  return (
+    <MenuPrimitive.SubmenuRoot>
+      <MenuPrimitive.SubmenuTrigger
+        data-slot="context-submenu-trigger"
+        className={cn(
+          ITEM,
+          "data-popup-open:bg-accent data-popup-open:text-accent-foreground",
+        )}
+      >
+        {icon}
+        <span className="min-w-0 flex-1">{label}</span>
+        <ChevronRightIcon aria-hidden />
+      </MenuPrimitive.SubmenuTrigger>
+      <MenuPrimitive.Portal>
+        <MenuPrimitive.Positioner
+          // Its first item is level with the one that opened it.
+          alignOffset={-5}
+          collisionPadding={8}
+          className="z-50 outline-none"
+        >
+          <MenuPrimitive.Popup
+            aria-label={label}
+            data-slot="context-submenu"
+            className={POPUP}
+          >
+            {children}
+          </MenuPrimitive.Popup>
+        </MenuPrimitive.Positioner>
+      </MenuPrimitive.Portal>
+    </MenuPrimitive.SubmenuRoot>
   )
 }

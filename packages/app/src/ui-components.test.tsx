@@ -2,6 +2,7 @@
 import {
   ContextMenu,
   ContextMenuItem,
+  ContextSubmenu,
   DropdownMenu,
 } from "@rocky/ui/components/context-menu"
 import { AppDialog, type AppDialogProps } from "@rocky/ui/components/dialog"
@@ -101,8 +102,11 @@ describe("AppDialog", () => {
 function MenuHost({
   kind,
   onClosing,
+  onPick,
 }: {
   kind: "context" | "dropdown"
+  /** Called when the item of the submenu is picked. */
+  onPick?: () => void
   /** Called once the menu is closing, before it has left the page. */
   onClosing?: () => void
 }) {
@@ -115,7 +119,14 @@ function MenuHost({
       // React renders the change in a microtask of its own first.
       if (!next && onClosing) queueMicrotask(onClosing)
     },
-    children: <ContextMenuItem>Rename</ContextMenuItem>,
+    children: (
+      <>
+        <ContextMenuItem>Rename</ContextMenuItem>
+        <ContextSubmenu label="Copy path">
+          <ContextMenuItem onClick={onPick}>From vault folder</ContextMenuItem>
+        </ContextSubmenu>
+      </>
+    ),
   }
   return (
     <>
@@ -143,6 +154,8 @@ function MenuHost({
   )
 }
 
+const focused = () => document.activeElement?.textContent
+
 describe.each(["context", "dropdown"] as const)("a %s menu", (kind) => {
   async function openAndClose(onClosing?: () => void) {
     // As for the dialog: a menu stays at least until the next frame.
@@ -167,6 +180,30 @@ describe.each(["context", "dropdown"] as const)("a %s menu", (kind) => {
     expect(document.activeElement).toBe(
       screen.getByRole("button", { name: "Open" }),
     )
+  })
+
+  it("has submenus that work with only the keyboard, and gives focus back after them", async () => {
+    const onPick = vi.fn<() => void>()
+    const user = userEvent.setup()
+    render(<MenuHost kind={kind} onPick={onPick} />)
+    const button = screen.getByRole("button", { name: "Open" })
+    await user.click(button)
+    await screen.findByRole("menu")
+    await user.keyboard("{ArrowDown}")
+    await waitFor(() => expect(focused()).toBe("Rename"))
+    await user.keyboard("{ArrowDown}{ArrowRight}")
+    await screen.findByRole("menu", { name: "Copy path" })
+    await waitFor(() => expect(focused()).toBe("From vault folder"))
+    await user.keyboard("{ArrowLeft}")
+    await waitFor(() => expect(focused()).toBe("Copy path"))
+    expect(screen.getAllByRole("menu")).toHaveLength(1)
+
+    await user.keyboard("{ArrowRight}")
+    await waitFor(() => expect(focused()).toBe("From vault folder"))
+    await user.keyboard("{Enter}")
+    expect(onPick).toHaveBeenCalledOnce()
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull())
+    await waitFor(() => expect(document.activeElement).toBe(button))
   })
 
   it("leaves focus where the user took it while closing", async () => {

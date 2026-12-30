@@ -1,5 +1,10 @@
-import { ContextMenuItem } from "@rocky/ui/components/context-menu"
+import type { VaultRef } from "@rocky/client"
 import {
+  ContextMenuItem,
+  ContextSubmenu,
+} from "@rocky/ui/components/context-menu"
+import {
+  ClipboardCopyIcon,
   Columns2Icon,
   CopyPlusIcon,
   FolderInputIcon,
@@ -7,8 +12,10 @@ import {
 } from "lucide-react"
 import { createContext, type ReactNode, useContext } from "react"
 
+import { copyPath, systemPaths } from "./copy-path.ts"
 import { canAddPanel, type LayoutState } from "./layout.ts"
 import type { NewTab } from "./new-tab-click.ts"
+import type { PluginPlatform } from "./plugins.ts"
 import { messageOf } from "./tab-state.tsx"
 import type { Turn } from "./use-opening.ts"
 
@@ -20,6 +27,10 @@ export type FileMenuActions = {
   openInTab: (path: string, where: Exclude<NewTab, false>) => void
   /** Whether there is one more panel's room; undefined where one shows at a time. */
   panelRoom?: boolean
+  /** Copies the path of a file or folder, as seen from the vault's folder. */
+  copyVaultPath: (path: string) => void
+  /** Copies its path in the system; undefined where the app does not know it. */
+  copySystemPath?: (path: string) => void
 }
 
 export const FileMenuContext = createContext<FileMenuActions | undefined>(
@@ -33,6 +44,8 @@ export function fileMenuActions({
   focusAfter,
   layout,
   narrow,
+  vault,
+  platform,
   setNotice,
 }: {
   opensInTab: (path: string) => boolean
@@ -42,8 +55,11 @@ export function fileMenuActions({
   layout: LayoutState
   /** One panel shows at a time, as on a phone. */
   narrow: boolean
-  setNotice: (notice: string) => void
+  vault: VaultRef | undefined
+  platform: PluginPlatform
+  setNotice: Parameters<typeof copyPath>[2]
 }): FileMenuActions {
+  const systemPath = systemPaths(vault, platform)
   return {
     opensInTab,
     openInTab(path, where) {
@@ -57,6 +73,10 @@ export function fileMenuActions({
       )
     },
     panelRoom: narrow ? undefined : canAddPanel(layout),
+    copyVaultPath: (path) => void copyPath(path, path, setNotice),
+    copySystemPath:
+      systemPath &&
+      ((path) => void copyPath(path, systemPath(path), setNotice)),
   }
 }
 
@@ -123,5 +143,24 @@ export function MoveToItem({
     >
       {folder ? "Move folder to…" : "Move file to…"}
     </ContextMenuItem>
+  )
+}
+
+/** Copies the path of the file or folder at `path`: from the vault or the system. */
+export function CopyPathItem({ path }: { path: string }) {
+  const actions = useContext(FileMenuContext)
+  if (!actions) return null
+  const { copyVaultPath, copySystemPath } = actions
+  return (
+    <ContextSubmenu icon={<ClipboardCopyIcon aria-hidden />} label="Copy path">
+      <ContextMenuItem onClick={() => copyVaultPath(path)}>
+        From vault folder
+      </ContextMenuItem>
+      {copySystemPath && (
+        <ContextMenuItem onClick={() => copySystemPath(path)}>
+          From system root
+        </ContextMenuItem>
+      )}
+    </ContextSubmenu>
   )
 }

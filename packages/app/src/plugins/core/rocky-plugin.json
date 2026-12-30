@@ -59,6 +59,16 @@
         "title": "Move the open file to…",
         "keywords": ["folder"]
       },
+      {
+        "id": "copy-vault-path",
+        "title": "Copy the open file's path from the vault folder",
+        "keywords": ["clipboard"]
+      },
+      {
+        "id": "copy-system-path",
+        "title": "Copy the open file's path from the system root",
+        "keywords": ["clipboard", "absolute", "full"]
+      },
       { "id": "delete-file", "title": "Delete in the file tree" },
       {
         "id": "toggle-source",
