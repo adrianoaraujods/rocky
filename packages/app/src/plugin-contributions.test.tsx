@@ -16,9 +16,9 @@ import { buildRegistry } from "./registry.ts"
 afterEach(cleanup)
 
 /** A plugin that contributes every kind of contribution this ticket adds. */
-const outline = validatePluginManifest({
-  id: "outline",
-  name: "Outline",
+const gallery = validatePluginManifest({
+  id: "gallery",
+  name: "Gallery",
   version: "1.0.0",
   apiVersion: 1,
   platforms: ["desktop", "web", "android"],
@@ -28,32 +28,32 @@ const outline = validatePluginManifest({
     documentTypes: [],
     tools: [
       {
-        id: "outline",
-        name: "Outline",
+        id: "gallery",
+        name: "Gallery",
         defaultEdge: "right",
         view: "toc",
-        extra: { title: "New outline" },
+        extra: { title: "New gallery" },
       },
     ],
     commands: [
       {
-        id: "outline.theme",
-        title: "Flip the theme from the outline",
+        id: "gallery.theme",
+        title: "Flip the theme from the gallery",
         runs: "toggle-theme",
       },
     ],
-    keybindings: [{ command: "outline.theme", key: "Mod+Shift+L" }],
+    keybindings: [{ command: "gallery.theme", key: "Mod+Shift+L" }],
     settings: [
       {
-        key: "outline.compact",
+        key: "gallery.compact",
         type: "boolean",
-        title: "Compact outline",
+        title: "Compact gallery",
         default: false,
       },
     ],
   },
 })
-const plugins: PluginManifest[] = [...BUILT_IN_PLUGINS, outline]
+const plugins: PluginManifest[] = [...BUILT_IN_PLUGINS, gallery]
 
 const base: WorkspaceSettings = {
   ignore: [],
@@ -177,10 +177,10 @@ describe("plugin contributions in the app (ADR-0029)", () => {
     render(<App client={client} plugins={plugins} pickVault={picks()} />)
     await openVault(user)
 
-    for (const name of ["Files", "Search", "Backlinks", "Contents"]) {
+    for (const name of ["Files", "Search", "Backlinks", "Outline"]) {
       expect(screen.getByRole("tab", { name })).toBeTruthy()
     }
-    expect(screen.queryByRole("tab", { name: "Outline" })).toBeNull()
+    expect(screen.queryByRole("tab", { name: "Gallery" })).toBeNull()
   })
 
   it("places a plugin's tool on its default edge when the plugin is turned on, and removes it when turned off", async () => {
@@ -191,40 +191,40 @@ describe("plugin contributions in the app (ADR-0029)", () => {
     )
     await openVault(user)
 
-    await switchPlugin(user, "Outline")
+    await switchPlugin(user, "Gallery")
 
-    const tab = await screen.findByRole("tab", { name: "Outline" })
+    const tab = await screen.findByRole("tab", { name: "Gallery" })
     expect(tab.closest("[data-edge]")?.getAttribute("data-edge")).toBe("right")
     expect(container.querySelector("[data-edge=right]")).not.toBeNull()
     // It has no close button: a permanent instance.
-    expect(screen.queryByRole("button", { name: "Close Outline" })).toBeNull()
+    expect(screen.queryByRole("button", { name: "Close Gallery" })).toBeNull()
 
-    await switchPlugin(user, "Outline")
+    await switchPlugin(user, "Gallery")
 
     await waitFor(() =>
-      expect(screen.queryByRole("tab", { name: "Outline" })).toBeNull(),
+      expect(screen.queryByRole("tab", { name: "Gallery" })).toBeNull(),
     )
     expect(container.querySelector("[data-edge=right]")).toBeNull()
   })
 
   it("removes the plugin's extra instances with it", async () => {
-    const { client } = fakeClient({ enabled: ["image", "code", "outline"] })
+    const { client } = fakeClient({ enabled: ["image", "code", "gallery"] })
     const user = userEvent.setup()
     render(<App client={client} plugins={plugins} pickVault={picks()} />)
     await openVault(user)
     await user.keyboard("{Control>}p{/Control}")
-    await user.click(await screen.findByRole("button", { name: /New outline/ }))
-    expect(screen.getAllByRole("tab", { name: "Outline" })).toHaveLength(2)
+    await user.click(await screen.findByRole("button", { name: /New gallery/ }))
+    expect(screen.getAllByRole("tab", { name: "Gallery" })).toHaveLength(2)
 
-    await switchPlugin(user, "Outline")
+    await switchPlugin(user, "Gallery")
 
     await waitFor(() =>
-      expect(screen.queryByRole("tab", { name: "Outline" })).toBeNull(),
+      expect(screen.queryByRole("tab", { name: "Gallery" })).toBeNull(),
     )
   })
 
   it("lists the plugin's commands only while it is on, and runs the built-in one it names", async () => {
-    const { client } = fakeClient({ enabled: ["image", "code", "outline"] })
+    const { client } = fakeClient({ enabled: ["image", "code", "gallery"] })
     const user = userEvent.setup()
     render(
       <App
@@ -237,25 +237,25 @@ describe("plugin contributions in the app (ADR-0029)", () => {
     await openVault(user)
     await user.keyboard("{Control>}p{/Control}")
     expect(
-      await screen.findByRole("button", { name: /Show Outline/ }),
+      await screen.findByRole("button", { name: /Show Gallery/ }),
     ).toBeTruthy()
     await user.click(
-      screen.getByRole("button", { name: /Flip the theme from the outline/ }),
+      screen.getByRole("button", { name: /Flip the theme from the gallery/ }),
     )
 
     expect(
       await screen.findByRole("button", { name: "Switch to light theme" }),
     ).toBeTruthy()
 
-    await switchPlugin(user, "Outline")
+    await switchPlugin(user, "Gallery")
     await user.keyboard("{Control>}p{/Control}")
     await screen.findByRole("button", { name: /Quick open/ })
-    expect(screen.queryByRole("button", { name: /Show Outline/ })).toBeNull()
+    expect(screen.queryByRole("button", { name: /Show Gallery/ })).toBeNull()
     expect(screen.queryByRole("button", { name: /Flip the theme/ })).toBeNull()
   })
 
   it("shows a plugin's key combination in the palette and runs its command with it", async () => {
-    const { client } = fakeClient({ enabled: ["image", "code", "outline"] })
+    const { client } = fakeClient({ enabled: ["image", "code", "gallery"] })
     const user = userEvent.setup()
     render(
       <App
@@ -274,13 +274,13 @@ describe("plugin contributions in the app (ADR-0029)", () => {
     ).toBeTruthy()
     await user.keyboard("{Control>}p{/Control}")
     const entry = await screen.findByRole("button", {
-      name: /Flip the theme from the outline/,
+      name: /Flip the theme from the gallery/,
     })
     expect(entry.textContent).toContain("Ctrl+Shift+L")
   })
 
   it("stops listening for a key whose plugin is turned off", async () => {
-    const { client } = fakeClient({ enabled: ["image", "code", "outline"] })
+    const { client } = fakeClient({ enabled: ["image", "code", "gallery"] })
     const user = userEvent.setup()
     render(
       <App
@@ -291,7 +291,7 @@ describe("plugin contributions in the app (ADR-0029)", () => {
       />,
     )
     await openVault(user)
-    await switchPlugin(user, "Outline")
+    await switchPlugin(user, "Gallery")
 
     await user.keyboard("{Control>}{Shift>}l{/Shift}{/Control}")
 
@@ -302,7 +302,7 @@ describe("plugin contributions in the app (ADR-0029)", () => {
 
   it("shows a plugin's settings in the settings dialog and keeps them in the vault's settings", async () => {
     const { client, written } = fakeClient({
-      enabled: ["image", "code", "outline"],
+      enabled: ["image", "code", "gallery"],
     })
     const user = userEvent.setup()
     render(<App client={client} plugins={plugins} pickVault={picks()} />)
@@ -311,10 +311,10 @@ describe("plugin contributions in the app (ADR-0029)", () => {
 
     // Rocky's own settings are the core plugin's.
     expect(await screen.findByText("Notes with the same name")).toBeTruthy()
-    await user.click(screen.getByRole("checkbox", { name: "Compact outline" }))
+    await user.click(screen.getByRole("checkbox", { name: "Compact gallery" }))
 
     await waitFor(() =>
-      expect(written.at(-1)).toMatchObject({ "outline.compact": true }),
+      expect(written.at(-1)).toMatchObject({ "gallery.compact": true }),
     )
   })
 
@@ -327,20 +327,20 @@ describe("plugin contributions in the app (ADR-0029)", () => {
 
     await screen.findByText("Notes with the same name")
     expect(
-      screen.queryByRole("checkbox", { name: "Compact outline" }),
+      screen.queryByRole("checkbox", { name: "Compact gallery" }),
     ).toBeNull()
     await user.click(screen.getByRole("tab", { name: "Plugins" }))
     expect(screen.queryByRole("switch", { name: "Rocky" })).toBeNull()
-    expect(screen.getByRole("switch", { name: "Outline" })).toBeTruthy()
+    expect(screen.getByRole("switch", { name: "Gallery" })).toBeTruthy()
   })
 
   it("restores a saved tool tab only while its plugin is on", async () => {
     const saved = serializeLayout(
-      initialLayout(buildRegistry(plugins, ["outline"]).tools),
+      initialLayout(buildRegistry(plugins, ["gallery"]).tools),
     )
 
     for (const [enabled, shown] of [
-      [["image", "code", "outline"], true],
+      [["image", "code", "gallery"], true],
       [["image", "code"], false],
     ] as const) {
       const { client } = fakeClient({ enabled: [...enabled], layout: saved })
@@ -351,7 +351,7 @@ describe("plugin contributions in the app (ADR-0029)", () => {
       await openVault(user)
 
       await waitFor(() =>
-        expect(screen.queryByRole("tab", { name: "Outline" }) !== null).toBe(
+        expect(screen.queryByRole("tab", { name: "Gallery" }) !== null).toBe(
           shown,
         ),
       )

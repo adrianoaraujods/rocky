@@ -18,7 +18,7 @@ function longNote(): string {
   ].join("\n")
 }
 
-test("the contents tool lists the focused note's headings and jumps to them", async ({
+test("the Outline tool lists the focused note's headings and jumps to them", async ({
   page,
 }) => {
   await page.goto("/")
@@ -37,8 +37,8 @@ test("the contents tool lists the focused note's headings and jumps to them", as
 
   // The tool is a tab in the sidebar's tool rail; picking it lists the
   // focused note's headings.
-  await page.getByRole("tab", { name: "Contents" }).click()
-  const tool = page.getByRole("region", { name: "Contents" })
+  await page.getByRole("tab", { name: "Outline" }).click()
+  const tool = page.getByRole("region", { name: "Outline" })
   await expect(tool.getByRole("button", { name: "Top" })).toBeVisible()
   await expect(tool.getByRole("button", { name: "Target" })).toBeVisible()
 
@@ -63,4 +63,38 @@ test("the contents tool lists the focused note's headings and jumps to them", as
   // A heading typed in the note joins the list once it is saved.
   await page.keyboard.type("= Before\n\n")
   await expect(tool.getByRole("button", { name: "Before" })).toBeVisible()
+})
+
+/** An open sidebar with these tools in one panel, as a layout saves it. */
+const tools = (...ids: string[]) => ({
+  collapsed: false,
+  panels: [
+    {
+      tabs: ids.map((toolId) => ({ type: "tool", toolId, permanent: true })),
+    },
+  ],
+})
+
+test("a layout saved when the tool was called Contents keeps the Outline in its place", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await seedBrowserVault(page, {
+    ".rocky/settings.json": "{}",
+    ".rocky/layout.json": JSON.stringify({
+      version: 1,
+      main: { panels: [] },
+      sidebars: {
+        left: tools("files", "search"),
+        right: tools("toc", "backlinks"),
+      },
+    }),
+  })
+  await openBrowserVault(page)
+
+  await expect(
+    page
+      .getByRole("region", { name: "Right sidebar panel", exact: true })
+      .getByRole("tab"),
+  ).toHaveText(["Outline", "Backlinks"])
 })

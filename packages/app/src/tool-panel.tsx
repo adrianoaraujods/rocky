@@ -1,4 +1,4 @@
-// The parts the sidebar tools share (search, backlinks, contents, bookmarks),
+// The parts the sidebar tools share (search, backlinks, outline, bookmarks),
 // so they read as one family and fit any panel: header, rows and messages.
 
 import "./tool-panel.css"

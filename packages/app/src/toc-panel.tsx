@@ -1,6 +1,6 @@
 // Added by Rocky (not from Typbase).
 //
-// The table-of-contents tool (issue #65): the focused note's headings,
+// The Outline tool (issue #65): the focused note's headings,
 // listed in the sidebar; picking one moves the editor's caret to it.
 
 import type { Client, Heading } from "@rocky/client"
@@ -126,7 +126,7 @@ export function TocPanel({
 
   return (
     <ToolPanel
-      label="Contents"
+      label="Outline"
       busy={Boolean(path) && !own}
       subject={path && noteNameOf(path)}
       detail={headings?.length ? count(headings.length, "heading") : undefined}

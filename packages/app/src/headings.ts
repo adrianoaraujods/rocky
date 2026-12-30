@@ -1,4 +1,4 @@
-// The shape of a note's headings, for the contents tool.
+// The shape of a note's headings, for the Outline tool.
 
 import type { Heading } from "@rocky/client"
 

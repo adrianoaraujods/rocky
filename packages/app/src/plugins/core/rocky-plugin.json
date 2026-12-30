@@ -35,7 +35,7 @@
       },
       {
         "id": "toc",
-        "name": "Contents",
+        "name": "Outline",
         "icon": "heading",
         "defaultEdge": "left",
         "view": "toc"

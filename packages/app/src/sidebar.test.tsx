@@ -213,7 +213,7 @@ describe("the sidebar's tools", () => {
     ).toBe("false")
     expect(
       within(rail)
-        .getByRole("tab", { name: "Contents" })
+        .getByRole("tab", { name: "Outline" })
         .getAttribute("aria-selected"),
     ).toBe("false")
     expect(within(rail).getAllByRole("tab")).toHaveLength(4)
@@ -361,7 +361,7 @@ describe("the sidebar on a narrow screen", () => {
     const user = userEvent.setup()
     render(<App client={fakeClient()} pickVault={picks()} />)
     await openVaultFromDrawer(user)
-    for (const name of ["Search", "Backlinks", "Contents", "Files"]) {
+    for (const name of ["Search", "Backlinks", "Outline", "Files"]) {
       if (!screen.queryByRole("tab", { name })) {
         await user.click(screen.getByRole("button", { name: "Open sidebar" }))
       }

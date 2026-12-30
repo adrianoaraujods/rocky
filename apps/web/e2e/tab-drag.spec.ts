@@ -262,7 +262,7 @@ test("a side sidebar's strip marks the place between its stacked tabs", async ({
     "Beta",
     "Search",
     "Backlinks",
-    "Contents",
+    "Outline",
   ])
 })
 

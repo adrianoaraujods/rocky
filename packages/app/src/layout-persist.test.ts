@@ -570,7 +570,7 @@ describe("a vault without a usable layout", () => {
     let state = initialLayout()
     state = open(state, "A.typ")
     const saved = JSON.parse(serializeLayout(state))
-    // An older layout, from before the contents tool existed.
+    // An older layout, from before the Outline tool existed.
     for (const sidebar of Object.values<{
       panels: { tabs: { id: string }[] }[]
     }>(saved.sidebars)) {
