@@ -139,6 +139,7 @@ function fakeClient(saved: string | null = null): {
       }
     },
     createFile: unused,
+    copyFile: unused,
     writeFileBytes: unused,
     createFolder: unused,
     rename: unused,

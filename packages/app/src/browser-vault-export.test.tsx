@@ -45,6 +45,7 @@ function fakeClient(): Client & { exports: number } {
     // The export journey never creates, renames, or reads properties.
     createNote: unused,
     createFile: unused,
+    copyFile: unused,
     writeFileBytes: unused,
     createFolder: unused,
     rename: unused,

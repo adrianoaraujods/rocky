@@ -101,6 +101,7 @@ function fakeClient(): Client {
       return headingIndex[path] ?? []
     },
     createFile: unused,
+    copyFile: unused,
     writeFileBytes: unused,
     createFolder: unused,
     rename: unused,

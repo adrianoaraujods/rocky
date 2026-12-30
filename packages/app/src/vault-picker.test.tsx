@@ -70,6 +70,7 @@ function fakeClient(
     // The picker never creates, renames, or reads properties or settings.
     createNote: unused,
     createFile: unused,
+    copyFile: unused,
     writeFileBytes: unused,
     createFolder: unused,
     rename: unused,

@@ -132,6 +132,7 @@ function fakeClient(): Client {
     drawingConversion: unused,
     convertDrawing: unused,
     createFile: unused,
+    copyFile: unused,
     writeFileBytes: unused,
     createFolder: unused,
     rename: unused,

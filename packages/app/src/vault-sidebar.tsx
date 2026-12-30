@@ -68,6 +68,8 @@ export type SidebarActions = {
   newFolder: () => void
   /** Goes to the file or folder at `path` in the tree, which takes the focus. */
   showEntry: (path: string) => void
+  /** Copies the file at `path` next to it, and opens the copy's name field. */
+  makeCopy: (path: string) => void
   /** Reads the tree again, after a file was made outside it. */
   refreshTree: () => Promise<void>
   /** Reads the tree again after a file became another with the links to it, and
@@ -173,6 +175,11 @@ export type VaultSidebarProps = {
    * `parents`, for a clone unlinked.
    */
   onRewritten?: (paths: readonly string[], of?: ChangeOf) => void
+  /** Saves the edits of the file at `path` before it is copied; fails when it
+   * cannot, and nothing is copied then. */
+  onBeforeCopy?: (path: string) => Promise<void>
+  /** A copy of a file was made. */
+  onCopied?: () => void
   /**
    * Runs before what is at `path` is deleted, so what is open from there saves
    * its edits before they go to the trash with it.
@@ -247,6 +254,7 @@ export function VaultSidebar(props: VaultSidebarProps) {
     refreshTree,
     finishPending,
     trash,
+    makeCopy,
     moveNode,
     openVault,
     settingsSaved,
@@ -489,6 +497,7 @@ export function VaultSidebar(props: VaultSidebarProps) {
               onOpenNote={(node, newTab) => void openNote(node, newTab)}
               onOpenFile={(node, newTab) => void openFile(node, newTab)}
               onTrash={(node) => void trash(node)}
+              onCopy={(path) => void makeCopy(path)}
               onMove={(path, folder) => void moveNode(path, folder)}
               empty={
                 root && !rootFolder ? (

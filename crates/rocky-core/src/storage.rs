@@ -89,6 +89,28 @@ pub trait Storage {
         move_by_copy(self, from, to).await
     }
 
+    /// Copies the file at `from` to `to`, byte for byte, in a folder that exists.
+    /// Fails with [`Error::AlreadyExists`] when anything is at `to`, and with
+    /// [`Error::NotFound`] when no file is at `from`. A copy that fails is
+    /// removed again. Backends that can copy without holding all of it in
+    /// memory override this.
+    async fn copy(&self, from: &VaultPath, to: &VaultPath) -> Result<()> {
+        let bytes = self
+            .read(from)
+            .await?
+            .ok_or_else(|| Error::NotFound(from.clone()))?;
+        if self.stat(to).await?.is_some() {
+            return Err(Error::AlreadyExists(to.clone()));
+        }
+        match self.write(to, &bytes).await {
+            Ok(()) => Ok(()),
+            Err(error) => Err(match self.delete(to).await {
+                Ok(()) => error,
+                Err(left) => Error::Storage(format!("{error}; part of a copy is left: {left}")),
+            }),
+        }
+    }
+
     /// Moves the file or folder at `from` to `to` in the vault's fallback trash,
     /// where nothing is yet, in a folder that exists: whole or, when it fails,
     /// not at all. As [`Storage::rename`], but `to` may be on another disk.

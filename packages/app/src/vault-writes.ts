@@ -104,6 +104,11 @@ export function vaultWrites(): VaultWrites {
           tell({ added: [path] })
           return path
         },
+        async copyFile(from) {
+          const path = await client.copyFile(from)
+          tell({ added: [path] })
+          return path
+        },
         async createChildNote(parent, name) {
           const child = await client.createChildNote(parent, name)
           moved(parent, child.parent)

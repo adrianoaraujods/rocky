@@ -483,6 +483,70 @@ impl<S: Storage> Vault<S> {
         Ok(path)
     }
 
+    /// Copies the note or file at `path`, byte for byte, in the same folder, and
+    /// returns the copy's path. Its name is the original's with the first number
+    /// that is free, from 1, in place of the one it may end in: `Ideas 2.typ` for
+    /// `Ideas 1.typ`. For a note, whose name is its identity, that is one no note
+    /// in the vault has, nor its folder, whose note it would become. Nothing is
+    /// ever written over.
+    pub async fn copy_file(&mut self, path: &VaultPath) -> Result<VaultPath> {
+        let is_note = match self.index.kind(path) {
+            Some(NodeKind::Note) => true,
+            Some(NodeKind::File) => false,
+            Some(NodeKind::Folder) => {
+                return Err(Error::Storage(format!("\"{path}\" is a folder")));
+            }
+            None => return Err(Error::NotFound(path.clone())),
+        };
+        let folder = path.parent().unwrap_or(VaultPath::ROOT);
+        let (name, extension) = match self.types.note_name(path) {
+            Some(name) => (name, self.types.extension(path).unwrap_or_default()),
+            None => split_extension(path.name()),
+        };
+        if is_note {
+            check_name(name)?;
+        }
+        let mut taken: BTreeSet<String> = BTreeSet::new();
+        if is_note {
+            let notes = self.index.entries().iter();
+            let notes = notes.filter(|(_, kind)| **kind == NodeKind::Note);
+            taken.extend(notes.map(|(note, _)| name_key(note, &self.types)));
+            taken.insert(note_name_key(folder.name()));
+        }
+        let base = without_number(name);
+        let mut number = 1_u64;
+        let copy = loop {
+            let name = format!("{base} {number}");
+            let copy = folder.join(&format!("{name}{extension}"))?;
+            number += 1;
+            if taken.contains(&note_name_key(&name)) || self.index.kind(&copy).is_some() {
+                continue;
+            }
+            match self.storage.copy(path, &copy).await {
+                // Something the vault does not show.
+                Err(Error::AlreadyExists(at)) if at == copy => {}
+                Err(error) => return Err(error),
+                Ok(()) => break copy,
+            }
+        };
+        self.index_unread(&copy).await;
+        Ok(copy)
+    }
+
+    /// Indexes the file at `path`, of which nothing is known. One too large to be
+    /// read is there without its content.
+    async fn index_unread(&mut self, path: &VaultPath) {
+        let size = self.storage.stat(path).await.ok().flatten();
+        if size.is_some_and(|stat| stat.size <= LARGEST_FILE) {
+            return self.index_put(path).await;
+        }
+        self.index_file(path, &[]);
+        if is_spreadsheet(path) {
+            self.index.set_sheet(path.clone(), SheetLinks::too_large());
+        }
+        self.index.set_content(path.clone(), Content::default());
+    }
+
     /// Creates an empty note named `name` (a note name, without its document
     /// type's extension) in `folder`, of the vault's default note type
     /// (`defaultNoteType`, Typst while that type's plugin is off), and
@@ -711,21 +775,21 @@ impl<S: Storage> Vault<S> {
                                 folders.push(found.path.clone());
                                 self.index.insert_folder(found.path);
                             } else {
-                                self.index_restored(&found.path).await;
+                                self.index_put(&found.path).await;
                             }
                         }
                     }
                 }
-                Some(EntryKind::File) => self.index_restored(&original).await,
+                Some(EntryKind::File) => self.index_put(&original).await,
                 None => {}
             }
         }
         Ok(original)
     }
 
-    /// Indexes the file at `path`, which was put back. One that may not be read
+    /// Indexes the file at `path`, which was put there whole. One that may not be read
     /// is there without its content, for a sweep to try again.
-    async fn index_restored(&mut self, path: &VaultPath) {
+    async fn index_put(&mut self, path: &VaultPath) {
         match self.storage.read(path).await {
             Ok(Some(bytes)) => self.index_file(path, &bytes),
             Ok(None) => {}
@@ -1099,6 +1163,29 @@ fn escape_target(target: &str) -> String {
         }
     }
     escaped
+}
+
+/// The name of a file that is no note without its extension, and that: `.env`
+/// and `Makefile` have none.
+fn split_extension(name: &str) -> (&str, &str) {
+    match name.rfind('.') {
+        Some(dot) if dot > 0 => name.split_at(dot),
+        _ => (name, ""),
+    }
+}
+
+/// `name` without the number it ends in, after a space: `Ideas` for `Ideas 2`.
+fn without_number(name: &str) -> &str {
+    match name.rsplit_once(' ') {
+        Some((base, number))
+            if !base.trim().is_empty()
+                && !number.is_empty()
+                && number.bytes().all(|byte| byte.is_ascii_digit()) =>
+        {
+            base
+        }
+        _ => name,
+    }
 }
 
 /// Fails with [`Error::InvalidName`] when `name` breaks the note-name rules.

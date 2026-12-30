@@ -47,6 +47,16 @@ export interface Client {
   createFile(folder: string, name: string, text: string): Promise<string>
 
   /**
+   * Copies the note or file at `path`, byte for byte, in the same folder, and
+   * resolves to the copy's path. Its name has the first free number, from 1:
+   * `Ideas 2.typ` for `Ideas 1.typ`; for a note, one that no note in the vault
+   * has. Never writes over a file. Fails with `NotFound` for a path that is not
+   * in the vault, `InvalidName` for a note whose name breaks the rules, and also
+   * for a folder.
+   */
+  copyFile(path: string): Promise<string>
+
+  /**
    * Saves `bytes`, exactly, as the existing file at `path`, as `writeFile` does text:
    * for a plugin's binary files, such as a spreadsheet's `.xlsx`. Fails with
    * `NotFound` for a path that is not an indexed file, and for a note whose
@@ -74,8 +84,8 @@ export interface Client {
   createFolder(folder: string, name: string): Promise<string>
 
   /**
-   * Renames the note, folder or Internet Shortcut at `path` and resolves to
-   * its new path. Notes and shortcuts take a name without their extension.
+   * Renames the note, file or folder at `path` and resolves to its new path.
+   * Notes and files take a name without their extension, which stays.
    * Fails like `createNote`, keeping the old name.
    */
   rename(path: string, name: string): Promise<string>

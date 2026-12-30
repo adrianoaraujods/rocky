@@ -24,10 +24,11 @@ impl Turn {
     pub fn of(call: &str) -> Self {
         match call {
             "tree" | "readNote" | "readFile" | "openFile" | "writeNote" | "writeFile"
-            | "writeFileBytes" | "createNote" | "createFile" | "createFolder" | "readSettings"
-            | "hasSettings" | "listSnippets" | "listPlugins" | "readPluginFile" | "readLayout"
-            | "writeLayout" | "readProperties" | "writeProperties" | "exportVault"
-            | "recentVaults" | "removeRecentVault" | "lastVault" => Self::Files,
+            | "writeFileBytes" | "createNote" | "createFile" | "copyFile" | "createFolder"
+            | "readSettings" | "hasSettings" | "listSnippets" | "listPlugins"
+            | "readPluginFile" | "readLayout" | "writeLayout" | "readProperties"
+            | "writeProperties" | "exportVault" | "recentVaults" | "removeRecentVault"
+            | "lastVault" => Self::Files,
             "resolveLink" | "resolveParent" | "linkTarget" | "noteHeadings" | "listNotes"
             | "search" | "pendingText" | "contentHash" | "setText" | "clearText" | "backlinks"
             | "sheetBacklinks" | "unreadLinks" | "unreadable" | "usedBy" | "dependents"

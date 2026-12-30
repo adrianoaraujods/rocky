@@ -60,6 +60,20 @@ it("makes a plugin's file through the native create_file command", async () => {
   ])
 })
 
+it("copies a file through the native copy_file command", async () => {
+  const calls: { command: string; args?: Record<string, unknown> }[] = []
+  const invoke = (async (command: string, args?: Record<string, unknown>) => {
+    calls.push({ command, args })
+    return "Assets/report 1.pdf"
+  }) as Invoke
+  const client = createTauriClient(invoke)
+
+  expect(await client.copyFile("Assets/report.pdf")).toBe("Assets/report 1.pdf")
+  expect(calls).toEqual([
+    { command: "copy_file", args: { path: "Assets/report.pdf" } },
+  ])
+})
+
 it("saves a file's bytes through the native write_file_bytes command, as base64", async () => {
   const calls: { command: string; args?: Record<string, unknown> }[] = []
   const invoke = (async (command: string, args?: Record<string, unknown>) => {

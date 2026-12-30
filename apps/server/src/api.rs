@@ -123,6 +123,7 @@ pub fn router(state: State) -> Router {
         .route("/vault/writeFileBytes", post(write_file_bytes))
         .route("/vault/createFile", post(create_file))
         .route("/vault/createNote", post(create_note))
+        .route("/vault/copyFile", post(copy_file))
         .route("/vault/createFolder", post(create_folder))
         .route("/vault/resolveLink", post(resolve_link))
         .route("/vault/resolveParent", post(resolve_parent))
@@ -289,6 +290,14 @@ async fn create_file(
             args.text.as_bytes(),
         )
         .await?;
+    Ok(Json(path.as_str().to_owned()))
+}
+
+/// Copies the note or file at `path` next to it, under the first free numbered
+/// name.
+async fn copy_file(Extract(state): Extract<State>, Json(args): Json<PathArgs>) -> Result<String> {
+    let mut vault = state.vault.lock().await;
+    let path = vault.copy_file(&VaultPath::new(&args.path)?).await?;
     Ok(Json(path.as_str().to_owned()))
 }
 

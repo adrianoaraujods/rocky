@@ -9,6 +9,11 @@ export function noteName(fileName: string): string {
   return fileName.replace(/\.(typ|md|excalidraw)$/, "")
 }
 
+/** The name of a file without its extension; `.env` and `Makefile` have none. */
+export function stemOf(fileName: string): string {
+  return fileName.replace(/(?<=.)\.[^.]*$/, "")
+}
+
 /** The note that represents a folder: the file inside it named after it. */
 export function folderNote(folder: string): string {
   return `${folder}/${noteNameOf(folder)}.typ`

@@ -67,6 +67,7 @@ function fakeClient(
     async readFile(path) {
       return paths.has(path) ? new TextEncoder().encode(SHEET) : null
     },
+    copyFile: unused,
     async createFile(folderPath, name, text) {
       const path = folderPath ? `${folderPath}/${name}` : name
       if (paths.has(path) || options.taken?.includes(path)) {

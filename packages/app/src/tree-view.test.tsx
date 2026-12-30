@@ -122,6 +122,12 @@ function memoryVault(
       vault.paths = [...vault.paths, path]
       return path
     },
+    async copyFile(path: string) {
+      calls.push(`copy ${path}`)
+      const copy = path.replace(/(?<=[^/])(\.[^./]*)?$/, " 1$1")
+      vault.paths = [...vault.paths, copy]
+      return copy
+    },
     async createFolder(folder: string, name: string) {
       vault.paths = [...vault.paths, `${join(folder, name)}/`]
       return join(folder, name)
@@ -1068,6 +1074,107 @@ async function openItems(name: string, panelRoom?: boolean) {
     items: items.filter((each) => each?.startsWith("Open")),
   }
 }
+
+const nameField = (name: string) =>
+  screen.findByRole<HTMLInputElement>("textbox", {
+    name: `New name for ${name}`,
+  })
+
+const opensOutside = async () => {}
+
+describe("Make a copy", () => {
+  it("copies the file, goes to the copy and lets its name be typed over", async () => {
+    const setup = memoryVault(files)
+    const { user } = await show(setup)
+    await chooseFrom(user, "Ideas", "Make a copy")
+
+    const input = await nameField("Ideas 1")
+    await waitFor(() => expect(document.activeElement).toBe(input))
+    expect(setup.calls).toEqual(["copy Work/Ideas.typ"])
+    expect([input.selectionStart, input.selectionEnd]).toEqual([0, 7])
+
+    await user.keyboard("Thoughts{Enter}")
+    await waitFor(() => expect(focused()).toBe("Thoughts"))
+    expect(names()).toContain("Ideas")
+  })
+
+  it("keeps the copy's name and goes to it on Escape", async () => {
+    const setup = memoryVault(files)
+    const { user } = await show(setup)
+    await chooseFrom(user, "Ideas", "Make a copy")
+    await nameField("Ideas 1")
+    await user.keyboard("{Escape}")
+    await waitFor(() => expect(focused()).toBe("Ideas 1"))
+    expect(setup.calls).toEqual(["copy Work/Ideas.typ"])
+  })
+
+  it("works for files Rocky cannot open, and for names with no extension", async () => {
+    const setup = memoryVault(["disk.iso", ".env"])
+    const { user } = await show(
+      { ...setup, client: { ...setup.client, openFile: opensOutside } },
+      { showHidden: true },
+    )
+    await chooseFrom(user, "disk.iso", "Make a copy")
+    expect((await nameField("disk 1.iso")).value).toBe("disk 1")
+    await user.keyboard("{Escape}")
+    act(() => item(".env").focus())
+    await user.keyboard("{F2}")
+    expect((await nameField(".env")).value).toBe(".env")
+  })
+
+  it("shows a clone's copy next to its home, in a closed folder", async () => {
+    const setup = memoryVault(files, {
+      clones: { "Work/Ideas.typ": "Archive" },
+    })
+    const { user } = await show(setup, {}, { asItStarts: true })
+    await user.click(
+      screen.getByRole("button", { name: "Open folder Archive" }),
+    )
+    await chooseFrom(user, "Ideas, clone", "Make a copy")
+    await nameField("Ideas 1")
+    await user.keyboard("{Escape}")
+    await waitFor(() => expect(focused()).toBe("Ideas 1"))
+    expect(item("Ideas 1").dataset.path).toBe("Work/Ideas 1.typ")
+  })
+
+  it("copies nothing when the file's edits cannot be saved, and says so", async () => {
+    const setup = memoryVault(files)
+    const { user } = await show(setup, {
+      onBeforeCopy: async () => {
+        throw new Error("no room on the disk")
+      },
+    })
+    await chooseFrom(user, "Ideas", "Make a copy")
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Ideas could not be copied: no room on the disk",
+    )
+    expect(setup.calls).toEqual([])
+    expect(screen.queryByRole("textbox")).toBeNull()
+  })
+
+  it("leaves alone who types elsewhere by the time a copy is made", async () => {
+    const setup = memoryVault(files)
+    let saved: (() => void) | undefined
+    const saving = new Promise<void>((done) => {
+      saved = done
+    })
+    const { user } = await show(setup, { onBeforeCopy: () => saving })
+    const elsewhere = document.body.appendChild(document.createElement("input"))
+    onTestFinished(() => elsewhere.remove())
+    await chooseFrom(user, "Ideas", "Make a copy")
+    await user.click(elsewhere)
+    saved?.()
+    await waitFor(() => expect(names()).toContain("Ideas 1"))
+    expect(document.activeElement).toBe(elsewhere)
+    expect(screen.getAllByRole("textbox")).toEqual([elsewhere])
+  })
+
+  it("is not in a folder's menu", async () => {
+    await show(memoryVault(files))
+    fireEvent.contextMenu(item("Work"))
+    expect(await menuItems()).not.toContain("Make a copy")
+  })
+})
 
 describe("A row's menu", () => {
   it("makes things in its folder, from a right click", async () => {

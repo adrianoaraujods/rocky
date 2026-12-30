@@ -39,13 +39,11 @@ import {
 } from "react"
 import { flushSync } from "react-dom"
 
-import { useOpenItems } from "./file-menu.tsx"
-import { isInternetShortcut } from "./internet-shortcut.ts"
+import { MakeCopyItem, useOpenItems } from "./file-menu.tsx"
 import { NewFileIcon, NewFileItems, placeOf } from "./new-file-menu.tsx"
 import type { NewFileType } from "./new-files.ts"
-import { imageMimeType } from "./image-tab.tsx"
 import { NoteIcon } from "./note-icons.tsx"
-import { isSpreadsheetPath } from "./paths.ts"
+import { stemOf } from "./paths.ts"
 import {
   dropFolder,
   rowShowing,
@@ -103,19 +101,12 @@ export type TreeViewProps = {
   /** Opens a non-note file in its plugin view or system application. */
   onOpenFile: (node: TreeNode, newTab: boolean) => void
   onTrash: (node: TreeNode) => void
+  /** Copies the note or file at `path`, next to it. */
+  onCopy: (path: string) => void
   /** Moves the entry at `path` into the folder `folder`. */
   onMove: (path: string, folder: string) => void
   /** Shown instead of the rows when there are none. */
   empty: ReactNode
-}
-
-function canRename(node: TreeNode): boolean {
-  return (
-    node.kind !== "file" ||
-    isInternetShortcut(node.path) ||
-    isSpreadsheetPath(node.path) ||
-    imageMimeType(node.path) !== undefined
-  )
 }
 
 const rowOf = (rows: readonly TreeRow[], { path }: TreeTarget) =>
@@ -286,8 +277,7 @@ export function TreeView(props: TreeViewProps) {
         ? typed.current.text
         : ""
     if (pressed && renameKey && sameShortcut(pressed, renameKey)) {
-      if (canRename(row.node))
-        props.onDraft({ action: "rename", node: row.node, row: row.id })
+      props.onDraft({ action: "rename", node: row.node, row: row.id })
     } else if (pressed && deleteKey && sameShortcut(pressed, deleteKey)) {
       if (!event.repeat) props.onTrash(row.node)
     } else if (event.key === "F10" && event.shiftKey && plain)
@@ -330,7 +320,7 @@ export function TreeView(props: TreeViewProps) {
       initial={
         made.action === "rename"
           ? made.node.kind === "file"
-            ? made.node.name.replace(/\.[^.]*$/, "")
+            ? stemOf(made.node.name)
             : displayName(made.node)
           : ""
       }
@@ -480,8 +470,10 @@ export function TreeView(props: TreeViewProps) {
         label={menuRow ? displayName(menuRow.node) : "Files"}
         anchor={menu?.anchor}
         finalFocus={() =>
-          // The row is gone when the tree was rooted at it.
-          (menuReturn.current &&
+          // The name field of a copy is there already, and keeps it.
+          (!draft &&
+            menuReturn.current &&
+            // The row is gone when the tree was rooted at it.
             (byId.get(menuReturn.current) ??
               (current && byId.get(current.id)))) ||
           false
@@ -494,6 +486,7 @@ export function TreeView(props: TreeViewProps) {
           onToggleAll={props.onToggleAll}
           onRootChange={props.onRootChange}
           onDraft={draftFromMenu}
+          onCopy={props.onCopy}
           onTrash={props.onTrash}
         />
       </ContextMenu>
@@ -509,6 +502,7 @@ function RowMenu({
   onToggleAll,
   onRootChange,
   onDraft,
+  onCopy,
   onTrash,
 }: {
   row?: TreeRow
@@ -517,6 +511,7 @@ function RowMenu({
   onToggleAll: (row: TreeRow) => void
   onRootChange?: (root: string) => void
   onDraft: (draft: Draft) => void
+  onCopy: (path: string) => void
   onTrash: (node: TreeNode) => void
 }) {
   const { label: renameLabel } = useTreeKey("rename-file")
@@ -554,15 +549,20 @@ function RowMenu({
             New note inside
           </ContextMenuItem>
         ),
-        row && node && canRename(node) && (
-          <ContextMenuItem
-            icon={<PencilIcon aria-hidden />}
-            shortcut={renameLabel}
-            onClick={() => onDraft({ action: "rename", node, row: row.id })}
-          >
-            Rename
-          </ContextMenuItem>
-        ),
+        row &&
+          node && [
+            <ContextMenuItem
+              key="rename"
+              icon={<PencilIcon aria-hidden />}
+              shortcut={renameLabel}
+              onClick={() => onDraft({ action: "rename", node, row: row.id })}
+            >
+              Rename
+            </ContextMenuItem>,
+            node.kind !== "folder" && (
+              <MakeCopyItem key="copy" onClick={() => onCopy(node.path)} />
+            ),
+          ],
         [
           row?.hasChildren && (
             <ContextMenuItem
@@ -778,19 +778,20 @@ const Row = memo(
           run: () => does().onRootChange?.(node.path),
         })
     }
-    if (canRename(node))
-      buttons.push({
+    buttons.push(
+      {
         key: "rename",
         label: `Rename ${name}`,
         icon: <PencilIcon />,
         run: () => does().onDraft({ action: "rename", node, row: id }),
-      })
-    buttons.push({
-      key: "delete",
-      label: node.clone ? `Remove clone ${name}` : `Delete ${name}`,
-      icon: node.clone ? <UnlinkIcon /> : <Trash2Icon />,
-      run: () => does().onTrash(node),
-    })
+      },
+      {
+        key: "delete",
+        label: node.clone ? `Remove clone ${name}` : `Delete ${name}`,
+        icon: node.clone ? <UnlinkIcon /> : <Trash2Icon />,
+        run: () => does().onTrash(node),
+      },
+    )
 
     return (
       <li

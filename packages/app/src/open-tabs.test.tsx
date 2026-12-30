@@ -296,6 +296,11 @@ function memoryVault(files: Record<string, string>) {
     restore: unused,
     createNote: unused,
     createFile: unused,
+    async copyFile(path) {
+      const copy = path.replace(/\.[^.]*$/, " 1$&")
+      files[copy] = files[path]
+      return copy
+    },
     createFolder: unused,
     async createChildNote(path, name) {
       const parent = `${stem(path)}/${path}`
@@ -1587,6 +1592,30 @@ describe.each(["Plan.typ", "Plan.md", "plan.rs"])(
       await done()
       expect(vault.files[path]).toBe("text\ntyped")
       expect(screen.queryByText(/could not be saved/)).toBeNull()
+    })
+
+    it("is not left out of a copy: none is made until it is saved", async () => {
+      const { vault, user } = await failedEdit()
+      const copy = path.replace(".", " 1.")
+      const makeCopy = async () => {
+        fireEvent.contextMenu(tree().getByRole("treeitem", { name }))
+        await user.click(
+          await screen.findByRole("menuitem", { name: "Make a copy" }),
+        )
+      }
+
+      await makeCopy()
+      expect(
+        await tree().findByText(/lan.* could not be copied: .*disk full/),
+      ).toBeTruthy()
+      expect(vault.files).not.toHaveProperty([copy])
+
+      vault.failing.clear()
+      await makeCopy()
+      await waitFor(() => expect(vault.files[copy]).toBe("text\ntyped"))
+      await waitFor(() =>
+        expect(tree().queryByText(/could not be copied/)).toBeNull(),
+      )
     })
 
     it("stays when its save was still under way", async () => {

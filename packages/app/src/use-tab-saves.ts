@@ -191,6 +191,35 @@ export function useTabSaves({
   }
 
   /**
+   * Has what is at `path` saved before the file is copied. Fails when an edit is
+   * still only here: unlike a move, a copy does not take that along.
+   */
+  async function flushToCopy(path: string) {
+    await flushFor(path)
+    const leaving = await Promise.all(
+      [...lastSaves.current].map((last) =>
+        last.path === path ? last.saved : undefined,
+      ),
+    )
+    const open = openEditors().map((editor) =>
+      editor.path() === path ? editor.saveError() : undefined,
+    )
+    const covered = layoutPanels(layoutRef.current).flatMap((panel) =>
+      panel.tabs.map(({ id, content }) =>
+        content.type === "note" &&
+        content.note.path === path &&
+        id !== panel.activeTabId
+          ? content.unsaved?.error
+          : undefined,
+      ),
+    )
+    const error = [...leaving, ...open, ...covered].find(
+      (each) => each !== undefined,
+    )
+    if (error !== undefined) throw new Error(notSaved(noteNameOf(path), error))
+  }
+
+  /**
    * Has the open drawings and spreadsheets among `paths`, or all of them, saved
    * before their links are updated: a page then reads its file anew. Fails when
    * one cannot save, or not yet.
@@ -525,6 +554,7 @@ export function useTabSaves({
     enterFields,
     flushPages,
     flushFor,
+    flushToCopy,
     flushLeaving,
     keep,
     layoutDispatch,

@@ -72,6 +72,7 @@ function fakeClient(options: { enabled?: string[]; layout?: string } = {}) {
     readPluginFile: unused,
     createNote: unused,
     createFile: unused,
+    copyFile: unused,
     writeFileBytes: unused,
     createFolder: unused,
     rename: unused,

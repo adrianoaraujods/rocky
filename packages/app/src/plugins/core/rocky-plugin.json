@@ -49,6 +49,11 @@
       { "id": "new-folder", "title": "New folder", "keywords": ["create"] },
       { "id": "insert-link", "title": "Insert link" },
       { "id": "rename-file", "title": "Rename in the file tree" },
+      {
+        "id": "copy-file",
+        "title": "Make a copy of the open file",
+        "keywords": ["duplicate"]
+      },
       { "id": "delete-file", "title": "Delete in the file tree" },
       {
         "id": "toggle-source",

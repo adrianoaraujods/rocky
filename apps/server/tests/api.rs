@@ -551,6 +551,25 @@ async fn a_plugin_file_is_created_in_the_vault_folder_and_never_over_another() {
 }
 
 #[tokio::test]
+async fn a_file_is_copied_next_to_it() {
+    let mut server = Server::signed_in(&[("Work/Data.bin", "\0\r\n")]).await;
+
+    let copied = server
+        .call("copyFile", json!({ "path": "Work/Data.bin" }))
+        .await;
+    let missing = server
+        .call("copyFile", json!({ "path": "Missing.bin" }))
+        .await;
+
+    assert_eq!(copied.json(), "Work/Data 1.bin");
+    assert_eq!(
+        std::fs::read(server.vault.path().join("Work/Data 1.bin")).unwrap(),
+        b"\0\r\n"
+    );
+    assert_eq!(missing.json()["code"], "NotFound");
+}
+
+#[tokio::test]
 async fn a_note_is_created_in_the_default_or_the_named_note_type() {
     let mut server = Server::signed_in(&[(
         ".rocky/settings.json",

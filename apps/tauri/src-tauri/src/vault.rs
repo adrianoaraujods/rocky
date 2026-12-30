@@ -171,6 +171,15 @@ pub async fn create_file(
     Ok(path.as_str().to_owned())
 }
 
+/// Copies the note or file at `path` next to it, under the first free numbered
+/// name; resolves to the copy's path.
+#[tauri::command]
+pub async fn copy_file(open: tauri::State<'_, OpenVault>, path: String) -> Result<String> {
+    let mut vault = open.turn("copyFile").await?;
+    let copy = vault.copy_file(&VaultPath::new(&path)?).await?;
+    Ok(copy.as_str().to_owned())
+}
+
 /// Creates an empty note named `name` (without its extension) in `folder`,
 /// of the note type `document_type` or the vault's default; resolves to its
 /// path.
@@ -208,8 +217,8 @@ pub async fn create_folder(
     Ok(path.as_str().to_owned())
 }
 
-/// Renames a note, folder or Internet Shortcut, returning its new path.
-/// Notes and shortcuts take a name without their extension.
+/// Renames a note, file or folder, returning its new path. Notes and files take
+/// a name without their extension.
 #[tauri::command]
 pub async fn rename(
     open: tauri::State<'_, OpenVault>,

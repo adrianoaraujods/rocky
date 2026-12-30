@@ -60,6 +60,7 @@ export function createWorkerClient(port: Port): Client {
       call("createNote", folder, name, documentType),
     writeFileBytes: (path, bytes) => call("writeFileBytes", path, bytes),
     createFile: (folder, name, text) => call("createFile", folder, name, text),
+    copyFile: (path) => call("copyFile", path),
     createFolder: (folder, name) => call("createFolder", folder, name),
     rename: (path, name) => call("rename", path, name),
     moveTo: (path, folder) => call("moveTo", path, folder),

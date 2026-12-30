@@ -2,21 +2,19 @@
 
 use super::*;
 
-/// The files that are renamed though they are no notes: Internet Shortcuts,
-/// spreadsheets and images.
-const RENAMED: [&str; 12] = [
-    "url", "xlsx", "csv", "png", "jpg", "jpeg", "gif", "webp", "svg", "avif", "bmp", "ico",
-];
-
 impl<S: Storage> Vault<S> {
-    /// Renames a note, folder, Internet Shortcut, spreadsheet or image,
-    /// returning its new path. All but folders take a name without their extension. A folder and
-    /// its folder note (ADR-0022) are renamed together.
+    /// Renames a note, file or folder, returning its new path. All but folders
+    /// take a name without their extension, which stays. A folder and its folder
+    /// note (ADR-0022) are renamed together.
     pub async fn rename(&mut self, path: &VaultPath, name: &str) -> Result<VaultPath> {
         let moves = self.rename_moves(path, name).await?;
         let kind = self.index.kind(path);
         for (from, to) in &moves {
             self.move_entry(from, to).await?;
+            // The name typed for a file without an extension can give it one.
+            if kind == Some(NodeKind::File) && split_extension(from.name()).1.is_empty() {
+                self.index_unread(to).await;
+            }
         }
         Ok(match (kind, moves.first(), moves.last()) {
             // A folder's new path is its own move's destination; a note's
@@ -41,23 +39,16 @@ impl<S: Storage> Vault<S> {
             None => return Err(Error::NotFound(path.clone())),
         };
         if kind == NodeKind::File {
-            let Some((stem, extension)) = path.name().rsplit_once('.') else {
-                return Err(Error::NotANote(path.clone()));
-            };
-            if !RENAMED
-                .iter()
-                .any(|one| extension.eq_ignore_ascii_case(one))
-            {
-                return Err(Error::NotANote(path.clone()));
-            }
+            let (stem, extension) = split_extension(path.name());
             check_name(name)?;
             if stem == name {
                 return Ok(Vec::new());
             }
             let parent = path.parent().unwrap_or(VaultPath::ROOT);
-            let target = self
-                .new_child(&parent, name, &format!(".{extension}"))
-                .await?;
+            let target = self.new_child(&parent, name, extension).await?;
+            if let Some(name) = self.types.note_name(&target) {
+                self.check_unique(name, None)?;
+            }
             return Ok(vec![(path.clone(), target)]);
         }
         check_name(name)?;

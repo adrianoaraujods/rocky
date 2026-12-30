@@ -16,8 +16,10 @@ import {
   useRef,
   useState,
 } from "react"
+import { flushSync } from "react-dom"
 
 import { isHidden } from "./hidden-files.ts"
+import { typingElsewhere } from "./jumps.ts"
 import { isInternetShortcut } from "./internet-shortcut.ts"
 import { BUILT_IN_PLUGINS, documentTypeAt, pluginEnabled } from "./plugins.ts"
 import {
@@ -35,6 +37,7 @@ import { movedIds, parentFolder } from "./tree-rows.ts"
 import { noteName } from "./paths.ts"
 import { applyProfile, type Profile } from "./profiles.ts"
 import sampleNote from "./sample-note.typ?raw"
+import { messageOf } from "./tab-state.tsx"
 import type { TreeTarget } from "./tree-view.tsx"
 import type { VaultSidebarProps } from "./vault-sidebar.tsx"
 
@@ -162,6 +165,8 @@ export function useVaultSidebar({
   whileMoving = (_, run) => run(),
   onMoved,
   onRewritten,
+  onBeforeCopy,
+  onCopied,
   onBeforeTrash,
   onTrashed,
   actionsRef,
@@ -372,6 +377,7 @@ export function useVaultSidebar({
     // What other programs change is mostly what files hold, and not the tree.
     setVault((open) => (!open || open.tree === tree ? open : { ...open, tree }))
     setTreeState("ready")
+    return tree
   }, [client])
 
   /** Reads the tree again after it could not be read. */
@@ -402,20 +408,65 @@ export function useVaultSidebar({
    * Goes to the entry at `asked`, with the rows it is in open. For one that is
    * hidden, to the closest folder that is not ("" is the top of the vault).
    */
-  const showEntry = useEffectEvent((asked: string) => {
-    if (!shownTree) return
+  function goTo(asked: string, tree = shownTree) {
+    if (!tree) return
     let path = asked
-    if (!showHidden && entryAt(shownTree, asked))
+    if (!showHidden && entryAt(tree, asked))
       while (isHidden(path)) path = parentFolder(path)
     if (root && !path.startsWith(`${root}/`)) onRootChange?.("")
-    const folder = folderAt(shownTree, path) ? path : parentFolder(path)
+    const folder = folderAt(tree, path) ? path : parentFolder(path)
     const around: string[] = []
     for (let at = folder; at; at = parentFolder(at)) around.push(at)
     toggleRows(around, true)
     setDraft(undefined)
     setSelected(folder)
     setTarget({ path, focus: true })
-  })
+  }
+  const showEntry = useEffectEvent(goTo)
+
+  /**
+   * Copies the file at `path` next to it, then goes to the copy, with its name
+   * open to be typed over.
+   */
+  async function makeCopy(path: string) {
+    const count = vaults.current
+    const fields = openings.current
+    const focus = document.activeElement
+    let copy: string
+    try {
+      await onBeforeCopy?.(path)
+      // It was in the vault that was open then.
+      if (vaults.current !== count) return
+      copy = await client.copyFile(path)
+      onCopied?.()
+      setError(undefined)
+    } catch (cause) {
+      setError(
+        `${displayNameOf(path)} could not be copied: ${messageOf(cause)}`,
+      )
+      return
+    }
+    let tree: TreeNode
+    try {
+      tree = await refreshTree()
+    } catch (cause) {
+      setError(
+        `${copy} was made, but the file tree could not be read again: ${messageOf(cause)}`,
+      )
+      return
+    }
+    const node = entryAt(tree, copy)
+    // A large file takes a while: whoever types elsewhere by now goes on there.
+    const busy =
+      openings.current !== fields ||
+      (typingElsewhere() && document.activeElement !== focus)
+    if (vaults.current !== count || !node || busy) return
+    // First, so that the row has the focus back once the name field closes.
+    flushSync(() => goTo(copy, tree))
+    if (showHidden || !isHidden(copy))
+      setDraft({ action: "rename", node, row: copy })
+  }
+  const copyEntry = useEffectEvent((path: string) => void makeCopy(path))
 
   // Hands the actions to whoever asked for them while a vault is open.
   useEffect(() => {
@@ -432,7 +483,8 @@ export function useVaultSidebar({
           },
           newFolder: () => setDraft(newDraft("folder", newIn)),
           showEntry: (path) => showEntry(path),
-          refreshTree,
+          makeCopy: (path) => copyEntry(path),
+          refreshTree: async () => void (await refreshTree()),
           showMoved: async () => {
             await refreshTree().catch(() => {})
             await tellUnread()
@@ -945,6 +997,7 @@ export function useVaultSidebar({
     refreshTree,
     finishPending,
     trash,
+    makeCopy,
     moveNode,
     openVault,
     settingsSaved,

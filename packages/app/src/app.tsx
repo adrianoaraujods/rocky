@@ -1368,6 +1368,7 @@ export function App({
     enterFields,
     flushPages,
     flushFor,
+    flushToCopy,
     keep,
     layoutDispatch,
     registerFrame,
@@ -1712,6 +1713,8 @@ export function App({
         return webPagesOn
           ? { disabled: !openVaultRef || !currentWebUrl }
           : undefined
+      case "copy-file":
+        return { disabled: !client || openFilePath === undefined }
       case "insert-table":
         return { disabled: !client || !focusedMarkdown }
       case "toggle-source":
@@ -1871,6 +1874,12 @@ export function App({
         break
       case "new-folder":
         showTool("files", () => sidebarActions.current?.newFolder())
+        break
+      case "copy-file":
+        if (openFilePath)
+          showTool("files", () =>
+            sidebarActions.current?.makeCopy(openFilePath),
+          )
         break
       case "new-drawing":
         showTool("files", () =>
@@ -2090,6 +2099,8 @@ export function App({
             onRewritten={(paths, of = "links") => {
               for (const path of paths) moving.current?.rewritten.set(path, of)
             }}
+            onBeforeCopy={flushToCopy}
+            onCopied={() => setContentRevision((revision) => revision + 1)}
             onBeforeTrash={flushFor}
             onRestored={() => setContentRevision((revision) => revision + 1)}
             onTrashed={(path) => {

@@ -700,6 +700,19 @@ impl Vault {
         })
     }
 
+    /// Copies the note or file at `path` next to it, under the first free
+    /// numbered name; resolves to the copy's path.
+    #[wasm_bindgen(js_name = copyFile, unchecked_return_type = "Promise<string>")]
+    pub fn copy_file(&self, path: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let path = VaultPath::new(&path).map_err(to_js)?;
+            let mut vault = inner.try_borrow_mut().map_err(|_| busy())?;
+            let copy = vault.copy_file(&path).await.map_err(to_js)?;
+            Ok(JsValue::from_str(copy.as_str()))
+        })
+    }
+
     /// Creates an empty note named `name` (without its extension) in
     /// `folder`, of the note type with id `document_type` or the vault's
     /// default; resolves to its path.
@@ -740,8 +753,8 @@ impl Vault {
         })
     }
 
-    /// Renames a note, folder or Internet Shortcut, returning its new path.
-    /// Notes and shortcuts take a name without their extension.
+    /// Renames a note, file or folder, returning its new path. Notes and files
+    /// take a name without their extension.
     #[wasm_bindgen(unchecked_return_type = "Promise<string>")]
     pub fn rename(&self, path: String, name: String) -> Promise {
         let inner = Rc::clone(&self.inner);

@@ -154,6 +154,7 @@ function fakeClient(
       return path === "report.pdf" ? new Uint8Array([37, 80, 68, 70]) : null
     },
     createFile: unused,
+    copyFile: unused,
     writeFile: unused,
     writeFileBytes: unused,
     listPlugins: async () => [],

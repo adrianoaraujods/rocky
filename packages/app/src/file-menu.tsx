@@ -1,5 +1,5 @@
 import { ContextMenuItem } from "@rocky/ui/components/context-menu"
-import { Columns2Icon, SquarePlusIcon } from "lucide-react"
+import { Columns2Icon, CopyPlusIcon, SquarePlusIcon } from "lucide-react"
 import { createContext, type ReactNode, useContext } from "react"
 
 import { canAddPanel, type LayoutState } from "./layout.ts"
@@ -85,4 +85,13 @@ export function useOpenItems(path: string | undefined): ReactNode[] {
       </ContextMenuItem>
     ),
   ]
+}
+
+/** Copies the file next to it: for files only, so a folder's menu has none. */
+export function MakeCopyItem({ onClick }: { onClick: () => void }) {
+  return (
+    <ContextMenuItem icon={<CopyPlusIcon aria-hidden />} onClick={onClick}>
+      Make a copy
+    </ContextMenuItem>
+  )
 }

@@ -101,6 +101,7 @@ function fakeClient() {
     },
     createNote: unused,
     createFile: unused,
+    copyFile: unused,
     writeFileBytes: unused,
     createFolder: unused,
     rename: unused,

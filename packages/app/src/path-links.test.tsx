@@ -109,6 +109,7 @@ function fakeClient(opened: string[]): Client {
     },
     createNote: unused,
     createFile: unused,
+    copyFile: unused,
     writeFileBytes: unused,
     createFolder: unused,
     rename: unused,
