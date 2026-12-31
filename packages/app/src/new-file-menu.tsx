@@ -9,6 +9,7 @@ import {
   FilePlusIcon,
   FileTextIcon,
   FileTypeIcon,
+  LayoutTemplateIcon,
   type LucideIcon,
   SheetIcon,
   ShapesIcon,
@@ -16,6 +17,7 @@ import {
 import { createElement, useRef, useState } from "react"
 
 import type { NewFileType } from "./new-files.ts"
+import { NEW_FROM_TEMPLATE } from "./templates.ts"
 
 /** The icons a plugin can name for the files it makes. */
 const ICONS: Readonly<Record<string, LucideIcon>> = {
@@ -67,16 +69,31 @@ export function NewFileItems({
   ))
 }
 
+/** Asks for a template to make a file from. */
+export function TemplateItem({ onClick }: { onClick: () => void }) {
+  return (
+    <ContextMenuItem
+      icon={<LayoutTemplateIcon aria-hidden />}
+      onClick={onClick}
+    >
+      {NEW_FROM_TEMPLATE}
+    </ContextMenuItem>
+  )
+}
+
 /** The file tree's New file button, with the types of file it can make. */
 export function NewFileButton({
   folder,
   types,
   onPick,
+  onTemplate,
 }: {
   /** The folder the file goes in ("" is the vault root). */
   folder: string
   types: readonly NewFileType[]
   onPick: (type: NewFileType, opener: HTMLElement | null) => void
+  /** Asks for a template; none are offered without it. */
+  onTemplate?: (opener: HTMLElement | null) => void
 }) {
   const [open, setOpen] = useState(false)
   const button = useRef<HTMLButtonElement>(null)
@@ -111,6 +128,14 @@ export function NewFileButton({
             onPick(type, button.current)
           }}
         />
+        {onTemplate && (
+          <TemplateItem
+            onClick={() => {
+              picked.current = true
+              onTemplate(button.current)
+            }}
+          />
+        )}
       </ContextMenuGroup>
     </DropdownMenu>
   )

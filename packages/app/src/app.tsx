@@ -2300,6 +2300,9 @@ export function App({
         }
         onNewTab={openNewTab}
         onRun={runCommand}
+        offersCommand={(id) =>
+          registry.commands.some((command) => command.id === id)
+        }
         modeToggles={modeToggles}
         keybindOf={keybindOf}
         linkPicker={linkPicker}

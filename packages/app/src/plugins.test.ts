@@ -47,6 +47,7 @@ describe("plugin manifests (ADR-0029)", () => {
       "markdown",
       "excalidraw",
       "spreadsheet",
+      "templates",
       "terminal",
       "web-page",
     ])
@@ -270,6 +271,12 @@ describe("plugin manifests (ADR-0029)", () => {
                 { value: "b", label: "B" },
               ],
             },
+            {
+              key: "demo.place",
+              type: "text",
+              title: "Place",
+              default: "Here",
+            },
           ],
         }),
       )
@@ -277,7 +284,7 @@ describe("plugin manifests (ADR-0029)", () => {
         { id: "demo.go", title: "Go", keywords: ["jump"], runs: "quick-open" },
       ])
       expect(parsed.contributes.keybindings).toHaveLength(2)
-      expect(parsed.contributes.settings).toHaveLength(2)
+      expect(parsed.contributes.settings).toHaveLength(3)
     })
 
     it("gives each platform only the keys that count there", () => {

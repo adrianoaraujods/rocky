@@ -5,6 +5,7 @@ import type {
   WorkspaceSettings,
 } from "@rocky/client"
 import { Button } from "@rocky/ui/components/button"
+import { Input } from "@rocky/ui/components/input"
 import { Switch } from "@rocky/ui/components/switch"
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@rocky/ui/components/tabs"
 import { useEffect, useId, useState } from "react"
@@ -194,6 +195,8 @@ const SETTING_HELP: Record<string, string> = {
     "When off, the brackets are ordinary text. In properties they always open it.",
   includeHiddenInSearch:
     "Search, quick open and the link picker also find files and folders whose name starts with a dot. The file tree has its own button for them.",
+  "templates.folder":
+    "New from template offers the files in this folder. In a new file, {{ title }}, {{ today }} and {{ now }} are filled in.",
   "pdf.indexText":
     "Search also finds words inside this vault's PDFs. Reading them takes a while the first time.",
 }
@@ -495,6 +498,20 @@ function SettingField({
       </div>
     )
   }
+  if (setting.type === "text") {
+    return (
+      <TextSetting
+        title={setting.title}
+        help={help}
+        saved={
+          typeof stored === "string" && stored.trim() ? stored : setting.default
+        }
+        onSave={(text) =>
+          onChange({ ...settings, [setting.key]: text || setting.default })
+        }
+      />
+    )
+  }
   return (
     <Choice
       legend={setting.title}
@@ -503,6 +520,50 @@ function SettingField({
       options={setting.options}
       onChange={(value) => onChange({ ...settings, [setting.key]: value })}
     />
+  )
+}
+
+/** A line of text, saved as the user leaves the field or presses Enter. */
+function TextSetting({
+  title,
+  help,
+  saved,
+  onSave,
+}: {
+  title: string
+  help?: string
+  saved: string
+  onSave: (text: string) => void
+}) {
+  const id = useId()
+  const [typed, setTyped] = useState<string>()
+  function save() {
+    if (typed === undefined) return
+    setTyped(undefined)
+    if (typed.trim() !== saved) onSave(typed.trim())
+  }
+  return (
+    <div className="flex flex-col gap-1">
+      <label htmlFor={id} className="font-medium">
+        {title}
+      </label>
+      <Input
+        id={id}
+        aria-describedby={help && `${id}-help`}
+        className="max-w-xs"
+        value={typed ?? saved}
+        onChange={(event) => setTyped(event.target.value)}
+        onBlur={save}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") save()
+        }}
+      />
+      {help && (
+        <p id={`${id}-help`} className="text-muted-foreground text-xs">
+          {help}
+        </p>
+      )}
+    </div>
   )
 }
 

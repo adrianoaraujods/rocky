@@ -34,6 +34,12 @@ import { newFileTypes } from "./new-files.ts"
 import { noteName } from "./paths.ts"
 import { ProfilePicker } from "./profile-picker.tsx"
 import type { InstalledPlugin } from "./third-party-plugins.ts"
+import { TemplateDialog } from "./template-dialog.tsx"
+import {
+  offersTemplates,
+  templatesFolder,
+  typeOfTemplate,
+} from "./templates.ts"
 import type { ChangeOf } from "./text-merge.ts"
 import {
   dropFolder,
@@ -74,6 +80,8 @@ export type SidebarActions = {
   newFile: (key: string) => void
   /** Opens the new folder's name field in the tree. */
   newFolder: () => void
+  /** Asks for a template, and makes a file from it in the open file's folder. */
+  newFromTemplate: () => void
   /** Goes to the file or folder at `path` in the tree, which takes the focus. */
   showEntry: (path: string) => void
   /** Copies the file at `path` next to it, and opens the copy's name field. */
@@ -269,6 +277,9 @@ export function VaultSidebar(props: VaultSidebarProps) {
     moveNode,
     moving,
     setMoving,
+    templating,
+    setTemplating,
+    draftFrom,
     openVault,
     settingsSaved,
     openNote,
@@ -295,6 +306,7 @@ export function VaultSidebar(props: VaultSidebarProps) {
   })
 
   const fileTypes = newFileTypes(plugins, settings)
+  const hasTemplates = offersTemplates(plugins, settings)
   const contributedType = (node: TreeNode) => {
     return documentTypeAt(plugins, node.path, (id) =>
       pluginEnabled(settings?.enabledPlugins, id),
@@ -377,6 +389,11 @@ export function VaultSidebar(props: VaultSidebarProps) {
                 onPick={(type, opener) =>
                   setDraft({ ...newDraft(type, newIn), opener })
                 }
+                onTemplate={
+                  hasTemplates
+                    ? (opener) => setTemplating({ folder: newIn, opener })
+                    : undefined
+                }
               />
               <ActionButton
                 label="New folder"
@@ -452,6 +469,18 @@ export function VaultSidebar(props: VaultSidebarProps) {
                 setMoving(undefined)
                 void moveNode(moving.node.path, folder)
               }}
+            />
+          )}
+          {templating && (
+            <TemplateDialog
+              tree={vault.tree}
+              folder={templatesFolder(settings)}
+              typeOf={(template) => typeOfTemplate(template, plugins, settings)}
+              finalFocus={() =>
+                templating.opener?.isConnected ? templating.opener : true
+              }
+              onClose={() => setTemplating(undefined)}
+              onPick={draftFrom}
             />
           )}
           <AppDialog
@@ -536,6 +565,11 @@ export function VaultSidebar(props: VaultSidebarProps) {
               onTrash={(node) => void trash(node)}
               onCopy={(path) => void makeCopy(path)}
               onMoveTo={(node, opener) => setMoving({ node, opener })}
+              onTemplate={
+                hasTemplates
+                  ? (folder, opener) => setTemplating({ folder, opener })
+                  : undefined
+              }
               onMove={(path, folder) => void moveNode(path, folder)}
               empty={
                 root && !rootFolder ? (

@@ -46,7 +46,12 @@ import {
   useOpenItems,
   useSystemItems,
 } from "./file-menu.tsx"
-import { NewFileIcon, NewFileItems, placeOf } from "./new-file-menu.tsx"
+import {
+  NewFileIcon,
+  NewFileItems,
+  placeOf,
+  TemplateItem,
+} from "./new-file-menu.tsx"
 import type { NewFileType } from "./new-files.ts"
 import { NoteIcon } from "./note-icons.tsx"
 import { stemOf } from "./paths.ts"
@@ -113,6 +118,9 @@ export type TreeViewProps = {
   onMove: (path: string, folder: string) => void
   /** Asks for the folder to move `node` to; the focus then goes to `opener`. */
   onMoveTo: (node: TreeNode, opener?: HTMLElement) => void
+  /** Asks for a template to make a file from in `folder`; the focus then goes to
+   * `opener`. Without it none are offered. */
+  onTemplate?: (folder: string, opener?: HTMLElement) => void
   /** Shown instead of the rows when there are none. */
   empty: ReactNode
 }
@@ -268,11 +276,12 @@ export function TreeView(props: TreeViewProps) {
     })
   }
 
-  function moveFromMenu(node: TreeNode) {
-    // The dialog has the focus from here on.
+  /** Runs `ask`, whose dialog has the focus from here on, with what has it
+   * after that. */
+  function askFromMenu(ask: (opener?: HTMLElement) => void) {
     const opener = menuReturn.current && byId.get(menuReturn.current)
     menuReturn.current = undefined
-    props.onMoveTo(node, opener || undefined)
+    ask(opener || undefined)
   }
 
   const { key: renameKey } = useTreeKey("rename-file")
@@ -502,7 +511,14 @@ export function TreeView(props: TreeViewProps) {
           onRootChange={props.onRootChange}
           onDraft={draftFromMenu}
           onCopy={props.onCopy}
-          onMoveTo={moveFromMenu}
+          onMoveTo={(node) =>
+            askFromMenu((opener) => props.onMoveTo(node, opener))
+          }
+          onTemplate={
+            props.onTemplate &&
+            ((folder) =>
+              askFromMenu((opener) => props.onTemplate?.(folder, opener)))
+          }
           onTrash={props.onTrash}
         />
       </ContextMenu>
@@ -520,6 +536,7 @@ function RowMenu({
   onDraft,
   onCopy,
   onMoveTo,
+  onTemplate,
   onTrash,
 }: {
   row?: TreeRow
@@ -530,6 +547,7 @@ function RowMenu({
   onDraft: (draft: Draft) => void
   onCopy: (path: string) => void
   onMoveTo: (node: TreeNode) => void
+  onTemplate?: (folder: string) => void
   onTrash: (node: TreeNode) => void
 }) {
   const { label: renameLabel } = useTreeKey("rename-file")
@@ -555,6 +573,7 @@ function RowMenu({
             >
               Folder
             </ContextMenuItem>
+            {onTemplate && <TemplateItem onClick={() => onTemplate(folder)} />}
           </ContextMenuGroup>
         ),
         openItems,
@@ -645,6 +664,8 @@ function fieldLabel(draft: Draft): string {
       return draft.type ? `${draft.type.name} name` : "Note name"
     case "file":
       return `${draft.type.name} name`
+    case "template":
+      return `Name of the new file from ${displayNameOf(draft.template)}`
     case "child":
       return "Note name"
     case "folder":

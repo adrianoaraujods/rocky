@@ -128,6 +128,8 @@ export type PanelViewProps = {
   onNewTab: (panelId: string) => void
   /** Runs one of the commands a New tab offers. */
   onRun: (commandId: string) => void
+  /** Whether an enabled plugin has this command. */
+  offersCommand: (commandId: string) => boolean
   /** Where the note shown registers what switches its mode. */
   modeToggles: ModeToggles
   /** The keybind a command has now, as shown: `Ctrl+O`. */
@@ -204,6 +206,7 @@ export function PanelView({
   onConvertDrawing,
   onNewTab,
   onRun,
+  offersCommand,
   modeToggles,
   keybindOf,
   linkPicker,
@@ -403,6 +406,7 @@ export function PanelView({
                 <TabToolbar />
                 <NewTabPage
                   hasVault={client !== undefined}
+                  offers={offersCommand}
                   keybindOf={keybindOf}
                   onRun={onRun}
                 />

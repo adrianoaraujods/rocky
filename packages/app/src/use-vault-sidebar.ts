@@ -8,14 +8,7 @@ import {
   type WorkspaceSettings,
   vaultName,
 } from "@rocky/client"
-import {
-  useCallback,
-  useEffect,
-  useEffectEvent,
-  useMemo,
-  useRef,
-  useState,
-} from "react"
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react"
 import { flushSync } from "react-dom"
 
 import { isHidden } from "./hidden-files.ts"
@@ -35,6 +28,7 @@ import {
 } from "./new-files.ts"
 import { movedIds, parentFolder } from "./tree-rows.ts"
 import { noteName } from "./paths.ts"
+import { localTime, type Template, typeOfTemplate } from "./templates.ts"
 import { applyProfile, type Profile } from "./profiles.ts"
 import sampleNote from "./sample-note.typ?raw"
 import { messageOf } from "./tab-state.tsx"
@@ -55,6 +49,8 @@ export type Draft = {
   | { action: "note"; folder: string; type?: NewFileType }
   /** A file of a type that is not a note, such as a drawing. */
   | { action: "file"; folder: string; type: NewFileType }
+  /** A file made from the one at `template`, of whose type it is. */
+  | { action: "template"; folder: string; type: NewFileType; template: string }
   /** A child note under a note (ADR-0025). */
   | { action: "child"; parent: string; row: string }
   /** `row` is the tree row it opens at: a clone shares its path with its home. */
@@ -97,6 +93,10 @@ function suggestedName(tree: TreeNode, draft: Draft): string | undefined {
         folderAt(tree, draft.folder),
         draft.type.extensions[0],
       )
+    case "template":
+      return draft.type.note
+        ? freeNoteName(tree)
+        : freeFileName(folderAt(tree, draft.folder), draft.type.extensions[0])
     case "folder":
       return freeFileName(folderAt(tree, draft.folder))
     case "rename":
@@ -147,6 +147,13 @@ type Moving = {
   node: TreeNode
   /** Takes the focus as the dialog closes; by default, what had it before. */
   opener?: HTMLElement
+}
+
+/** What a template is asked for: a file in `folder`. */
+type Templating = {
+  folder: string
+  /** As in `Moving`. */
+  opener?: HTMLElement | null
 }
 
 /** Vault lifecycle and file-tree operations, separate from tree rendering. */
@@ -236,6 +243,9 @@ export function useVaultSidebar({
   // What the folder dialog is open for.
   const [moving, setMoving] = useState<Moving>()
 
+  // What the template dialog is open for.
+  const [templating, setTemplating] = useState<Templating>()
+
   /** Opens or closes rows of the tree. */
   const toggleRows = useCallback((ids: readonly string[], open: boolean) => {
     setOpened((current) => {
@@ -277,19 +287,43 @@ export function useVaultSidebar({
     [toggleRow, shownTree],
   )
 
+  const inRoot = (path: string) =>
+    !root || path === root || path.startsWith(`${root}/`)
+  /** The folder at `path`, or the closest one above it that this tree has. */
+  const closest = useCallback(
+    (path: string) => {
+      const known = (at: string) =>
+        !at ||
+        ((showHidden || !isHidden(at)) &&
+          !!(shownTree && folderAt(shownTree, at)))
+      let at = path
+      while (!known(at)) at = parentFolder(at)
+      return at
+    },
+    [showHidden, shownTree],
+  )
   // Where New file and New folder make things: the selected folder, or else
-  // the open file's, or the closest one above it that this tree has.
-  const newIn = useMemo(() => {
-    const inRoot = (path: string) =>
-      !root || path === root || path.startsWith(`${root}/`)
-    const known = (path: string) =>
-      !path ||
-      ((showHidden || !isHidden(path)) &&
-        !!(shownTree && folderAt(shownTree, path)))
-    let at = selected ?? parentFolder(activePath ?? "")
-    while (!known(at)) at = parentFolder(at)
-    return inRoot(at) ? at : root
-  }, [activePath, root, selected, showHidden, shownTree])
+  // the open file's.
+  const openIn = closest(parentFolder(activePath ?? ""))
+  const wanted = selected === undefined ? openIn : closest(selected)
+  const newIn = inRoot(wanted) ? wanted : root
+
+  /** Asks for the name of the file to make from `template`. */
+  function draftFrom(template: Template) {
+    if (!templating) return
+    const { folder, opener } = templating
+    // Its name field is a row of the tree.
+    if (!inRoot(folder)) onRootChange?.("")
+    const type = typeOfTemplate(template, plugins, vaultSettings)
+    setTemplating(undefined)
+    setDraft({
+      action: "template",
+      folder,
+      type,
+      template: template.path,
+      opener,
+    })
+  }
 
   /** The selected folder stays selected as it, or the open file, moves. */
   function followMove(from: string, to: string) {
@@ -348,6 +382,7 @@ export function useVaultSidebar({
       setSelected(undefined)
       setTarget(undefined)
       setMoving(undefined)
+      setTemplating(undefined)
       setShowTrash(false)
       setError(undefined)
       setShowSettings(false)
@@ -500,6 +535,7 @@ export function useVaultSidebar({
             if (type) setDraft(newDraft(type, newIn))
           },
           newFolder: () => setDraft(newDraft("folder", newIn)),
+          newFromTemplate: () => setTemplating({ folder: openIn }),
           showEntry: (path) => showEntry(path),
           makeCopy: (path) => copyEntry(path),
           moveEntry: (path) => moveEntry(path),
@@ -534,6 +570,7 @@ export function useVaultSidebar({
     refreshTree,
     tellUnread,
     newIn,
+    openIn,
     plugins,
     setDraft,
     vaultSettings,
@@ -829,6 +866,24 @@ export function useVaultSidebar({
     }
   }
 
+  /** Opens a file made from a template, when Rocky can show it. */
+  function openMade(path: string, note: boolean) {
+    const name = path.slice(path.lastIndexOf("/") + 1)
+    if (!note) {
+      const type = documentTypeAt(plugins, path, (id) =>
+        pluginEnabled(vaultSettings?.enabledPlugins, id),
+      )
+      if (type) onOpenPluginFile?.({ path, name }, type.pluginId, type.id, true)
+      return
+    }
+    if (openInPlugin(path, true)) return
+    // Without its text, which has more in it than an empty note's.
+    Promise.resolve(onOpenNote({ path, name: noteName(name) }, true)).catch(
+      (cause: unknown) =>
+        setError(`The note could not be opened: ${String(cause)}`),
+    )
+  }
+
   /** Opens a non-note file in its enabled plugin view or system application. */
   async function openFile(node: TreeNode, newTab: boolean) {
     if (onOpenInternetShortcut && isInternetShortcut(node.path)) {
@@ -899,6 +954,25 @@ export function useVaultSidebar({
           textOf(asked.type, file),
         )
         onOpenPluginFile?.({ path, name: file }, pluginId, id, true)
+        made = { to: path }
+        break
+      }
+      case "template": {
+        const { template, type } = asked
+        const count = vaults.current
+        await onBeforeCopy?.(template)
+        // It was in the vault that was open then.
+        if (vaults.current !== count) return
+        const path = await client.createFromTemplate(
+          template,
+          asked.folder,
+          newNoteName(type, name),
+          localTime(new Date()),
+        )
+        if (type.note) onNoteCreated?.(path)
+        onCopied?.()
+        setError(undefined)
+        openMade(path, type.note)
         made = { to: path }
         break
       }
@@ -1020,6 +1094,9 @@ export function useVaultSidebar({
     moveNode,
     moving,
     setMoving,
+    templating,
+    setTemplating,
+    draftFrom,
     openVault,
     settingsSaved,
     openNote,

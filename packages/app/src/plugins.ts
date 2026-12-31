@@ -5,6 +5,9 @@ import imageManifest from "./plugins/image/rocky-plugin.json"
 import markdownManifest from "./plugins/markdown/rocky-plugin.json"
 import pdfManifest from "./plugins/pdf/rocky-plugin.json"
 import spreadsheetManifest from "./plugins/spreadsheet/rocky-plugin.json"
+import templatesManifest from "./plugins/templates/rocky-plugin.json" with {
+  type: "json",
+}
 import terminalManifest from "./plugins/terminal/rocky-plugin.json"
 import webPageManifest from "./plugins/web-page/rocky-plugin.json"
 import {
@@ -28,7 +31,12 @@ export const TERMINAL_PLUGIN_ID = "terminal"
 export const WEB_PAGE_PLUGIN_ID = "web-page"
 
 /** Plugins enabled when a vault has no `enabledPlugins` setting yet. */
-export const DEFAULT_ENABLED_PLUGINS = ["image", "code", "pdf"] as const
+export const DEFAULT_ENABLED_PLUGINS = [
+  "image",
+  "code",
+  "pdf",
+  "templates",
+] as const
 
 export type PluginTier =
   | "data"
@@ -102,6 +110,8 @@ type SettingBase = { key: string; title: string }
 /** A setting kept in the vault's `settings.json` under `key`. */
 export type PluginSetting =
   | (SettingBase & { type: "boolean"; default: boolean })
+  /** One line of text, which is `default` when the user leaves it blank. */
+  | (SettingBase & { type: "text"; default: string })
   | (SettingBase & {
       type: "choice"
       default: string
@@ -510,8 +520,12 @@ export function validatePluginManifest(
         }
         return { key, title, type, default: setting.default }
       }
+      if (type === "text") {
+        const fallback = string(setting.default, source, `${path}.default`)
+        return { key, title, type, default: fallback }
+      }
       if (type !== "choice") {
-        problem(source, `${path}.type`, "must be one of boolean, choice")
+        problem(source, `${path}.type`, "must be one of boolean, text, choice")
       }
       if (!Array.isArray(setting.options) || setting.options.length === 0) {
         problem(source, `${path}.options`, "must be a non-empty array")
@@ -658,6 +672,7 @@ export const BUILT_IN_PLUGINS: readonly PluginManifest[] = [
   validatePluginManifest(markdownManifest),
   validatePluginManifest(excalidrawManifest),
   validatePluginManifest(spreadsheetManifest),
+  validatePluginManifest(templatesManifest),
   validatePluginManifest(terminalManifest),
   validatePluginManifest(webPageManifest),
 ]

@@ -25,8 +25,11 @@ import {
 } from "./vault-sidebar.tsx"
 
 afterEach(() => {
-  vi.useRealTimers()
   cleanup()
+  // Base UI has one frame at a time for all its parts: when a faked one never
+  // comes, no menu opens in the tests after it.
+  if (vi.isFakeTimers()) vi.runOnlyPendingTimers()
+  vi.useRealTimers()
 })
 
 const settings: WorkspaceSettings = {
@@ -127,6 +130,21 @@ function memoryVault(
       const copy = path.replace(/(?<=[^/])(\.[^./]*)?$/, " 1$1")
       vault.paths = [...vault.paths, copy]
       return copy
+    },
+    async createFromTemplate(
+      template: string,
+      folder: string,
+      name: string,
+      now: string,
+    ) {
+      if (name === "Broken")
+        throw new ClientError("InvalidTemplate", `line 3: "x" is not known`)
+      const path = join(folder, name + /\.[^.]*$/.exec(template)?.[0])
+      if (vault.paths.includes(path))
+        throw new ClientError("AlreadyExists", `${path} already exists`)
+      calls.push(`${template} makes ${path} on ${now}`)
+      vault.paths = [...vault.paths, path]
+      return path
     },
     async createFolder(folder: string, name: string) {
       vault.paths = [...vault.paths, `${join(folder, name)}/`]
@@ -1568,5 +1586,151 @@ describe("A tree with nothing to show", () => {
     await user.click(screen.getByRole("button", { name: "Try again" }))
 
     expect(await screen.findByRole("treeitem", { name: "Work" })).toBeTruthy()
+  })
+})
+
+describe("New from template", () => {
+  const paths = [
+    ...files,
+    "Templates/",
+    "Templates/Meeting.typ",
+    "Templates/Office/",
+    "Templates/Office/Budget.xlsx",
+    "Templates/.draft.typ",
+  ]
+  const on = { ...settings, enabledPlugins: ["templates", "spreadsheet"] }
+  const command = "New from template…"
+  async function choose(user: User, template: RegExp) {
+    await screen.findByRole("dialog", { name: command })
+    await user.click(screen.getByRole("button", { name: template }))
+  }
+
+  it("lists the templates, and makes a file of the same type in the folder", async () => {
+    const setup = memoryVault(paths)
+    const steps = setup.calls
+    const { user, opened } = await show(setup, {
+      settings: on,
+      onBeforeCopy: async (path) => void steps.push(`save ${path}`),
+      onNoteCreated: (path) => void steps.push(`made ${path}`),
+    })
+    await chooseFrom(user, "Work", command)
+    await screen.findByRole("dialog", { name: command })
+    expect(
+      screen.getAllByRole("listitem").map((entry) => entry.textContent),
+    ).toEqual(["MeetingMeeting.typ", "Budget.xlsxOffice/Budget.xlsx"])
+    await choose(user, /^Meeting/)
+
+    const newName = screen.getByRole("textbox", {
+      name: "Name of the new file from Meeting",
+    })
+    expect(document.activeElement).toBe(newName)
+    await user.type(newName, "Monday.typ{Enter}")
+
+    await waitFor(() => expect(opened).toEqual(["Work/Monday.typ"]))
+    expect(steps).toEqual([
+      "save Templates/Meeting.typ",
+      expect.stringMatching(
+        /^Templates\/Meeting\.typ makes Work\/Monday\.typ on \d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$/,
+      ),
+      "made Work/Monday.typ",
+    ])
+    await waitFor(() => expect(names()).toContain("Monday"))
+  })
+
+  it("makes a file that is not a note, and opens it in its plugin", async () => {
+    const setup = memoryVault([...paths, "Untitled.xlsx"])
+    const shown: string[] = []
+    const { user } = await show(setup, {
+      settings: on,
+      onOpenPluginFile: (file, plugin) =>
+        void shown.push(`${plugin} ${file.path}`),
+    })
+    await newFile(user, command)
+    await choose(user, /^Budget/)
+    await user.keyboard("{Enter}")
+
+    await waitFor(() => expect(shown).toEqual(["spreadsheet Untitled 2.xlsx"]))
+  })
+
+  it("says at the name what is wrong with the template", async () => {
+    const setup = memoryVault(paths)
+    const { user, opened } = await show(setup, { settings: on })
+    await newFile(user, command)
+    await choose(user, /^Meeting/)
+    await user.keyboard("Broken{Enter}")
+
+    expect((await screen.findByRole("alert")).textContent).toContain("line 3")
+    expect(setup.calls).toEqual([])
+    expect(opened).toEqual([])
+  })
+
+  it("goes in the folder of the open file when asked from outside", async () => {
+    const setup = memoryVault(paths)
+    const actionsRef: { current: SidebarActions | undefined } = {
+      current: undefined,
+    }
+    const roots: string[] = []
+    const { user } = await show(setup, {
+      settings: on,
+      actionsRef,
+      activePath: "Work/Clients/Acme.typ",
+      onRootChange: (root) => void roots.push(root),
+    })
+    // Another folder has the selection.
+    await user.click(item("Archive"))
+    act(() => actionsRef.current?.newFromTemplate())
+    await choose(user, /^Meeting/)
+    await user.keyboard("Call{Enter}")
+
+    await waitFor(() =>
+      expect(setup.calls[0]).toContain("Work/Clients/Call.typ"),
+    )
+    expect(roots).toEqual([])
+  })
+
+  it("shows the whole vault when the tree does not have the folder", async () => {
+    const setup = memoryVault(paths)
+    const actionsRef: { current: SidebarActions | undefined } = {
+      current: undefined,
+    }
+    const { user, update } = await show(setup, {
+      settings: on,
+      actionsRef,
+      root: "Work",
+      activePath: "Plain.typ",
+      onRootChange: (root) => update({ root }),
+    })
+    act(() => actionsRef.current?.newFromTemplate())
+    await choose(user, /^Meeting/)
+    await user.keyboard("Call{Enter}")
+
+    await waitFor(() => expect(setup.calls[0]).toContain("makes Call.typ"))
+    expect(names()).toContain("Archive")
+  })
+
+  it("says how to make a template when there are none", async () => {
+    const { user } = await show(memoryVault(files), {
+      settings: { ...on, "templates.folder": "/Forms/" },
+    })
+    await chooseFrom(user, "Work", command)
+    const dialog = await screen.findByRole("dialog", { name: command })
+
+    expect(dialog.textContent).toContain("There are no templates")
+    expect(dialog.textContent).toContain(
+      "Put a file in a folder called “Forms”",
+    )
+    await user.keyboard("{Escape}")
+    await waitFor(() => expect(focused()).toBe("Work"))
+  })
+
+  it("is not offered while its plugin is off", async () => {
+    const { user } = await show(memoryVault(paths), { settings })
+    await user.click(screen.getByRole("button", { name: "New file" }))
+    await screen.findByRole("menuitem", { name: "Typst note" })
+    expect(screen.queryByRole("menuitem", { name: command })).toBeNull()
+    await user.keyboard("{Escape}")
+    fireEvent.contextMenu(item("Work"))
+    await screen.findByRole("menuitem", { name: "Folder" })
+    expect(screen.queryByRole("menuitem", { name: command })).toBeNull()
   })
 })

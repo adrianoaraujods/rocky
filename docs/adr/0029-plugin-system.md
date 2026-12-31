@@ -71,7 +71,9 @@ What stays open:
 
 ## Consequences
 
-- Image, code, PDF and Markdown notes are built-in plugins in the app's page. Drawings and spreadsheets are `sandboxed-ui` plugins.
+- Image, code, PDF, Markdown notes and templates are built-in plugins in the app's page. Image, code, PDF and templates are on in a new vault. A vault that has a saved list of enabled plugins keeps it, so a later built-in is off there until the user turns it on.
+- A setting in a manifest is a `boolean`, a `choice` or a line of `text`, which is its default when left blank.
+- The core itself fills in a template's marks (`crates/rocky-core/src/template.rs`), as it alone knows how each format holds text. The templates plugin contributes the command and the folder setting. Drawings and spreadsheets are `sandboxed-ui` plugins.
 - Rocky's own tools (file tree, search, backlinks, outline), commands, keybindings and workspace settings are contributions of a built-in `core` plugin that is always on and has no switch, so there is no hard-coded tool or command list. A tool in a manifest names a built-in `view` to show (declarative tier); a command names the built-in command it `runs`.
 - A keybinding can name the `platforms` it counts on. Ctrl+T and Ctrl+W open and close a tab only outside the web, where a browser keeps them for its own tabs. The zoom's count on the desktop only.
 - The user can change, remove or reset the shortcut of any command, in the Shortcuts tab of the settings. The choices are in `.rocky/settings.json` under `shortcuts`, by command id, with `null` for a removed one; `sidebarShortcuts`, from before, is still read. They win over every key that plugins contribute, and are heard before what has the focus. A keybinding has a `scope`: `app`, `editor` (a note's text) or `tree` (a row of the file tree).

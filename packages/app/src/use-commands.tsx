@@ -245,6 +245,7 @@ export function useCommands({
       case "new-folder":
       case "new-drawing":
       case "new-spreadsheet":
+      case "new-from-template":
       case "insert-link":
       case "workspace-settings":
       case "trash":
@@ -436,6 +437,9 @@ export function useCommands({
         showTool("files", () =>
           sidebarActions.current?.newFile("spreadsheet/spreadsheet"),
         )
+        break
+      case "new-from-template":
+        showTool("files", () => sidebarActions.current?.newFromTemplate())
         break
       case "open-web-page":
         closeCover()
