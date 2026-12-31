@@ -8,6 +8,9 @@ import { MAIN, type Moved, type WindowMessage } from "./messages.ts"
 /** How long a window may take to save all it has before it counts as stuck. */
 const ANSWER_TIMEOUT_MS = 8000
 
+/** The turn of the window `name` as it joins. */
+const joining = (name: string) => `join:${name}`
+
 /** The other windows, as one of them sees them. */
 export type Peers = ReturnType<typeof windowPeers>
 
@@ -31,10 +34,21 @@ export function windowPeers(host: WindowsHost) {
   const turns = new Map<string, { owner: string; end: () => void }>()
   /** Resolves once those who asked for the turn before `id` are done. */
   function turn(id: string, owner: string): Promise<void> {
-    const before = last
+    const before = Promise.all([last, ...joins]).then(() => {})
     const over = new Promise<void>((end) => turns.set(id, { owner, end }))
     last = before.then(() => over)
     return before
+  }
+  // Windows that join, any number at once: files wait for them, as they do for
+  // the files that move already.
+  const joins = new Set<Promise<void>>()
+  function joinTurn(name: string): Promise<void> {
+    const over = new Promise<void>((end) =>
+      turns.set(joining(name), { owner: name, end }),
+    )
+    joins.add(over)
+    void over.then(() => joins.delete(over))
+    return last
   }
   function endTurn(id: string) {
     turns.get(id)?.end()
@@ -63,6 +77,9 @@ export function windowPeers(host: WindowsHost) {
     askAll,
     turn,
     endTurn,
+    /** Resolves once no files move, and then none do until `joined`. */
+    joinTurn,
+    joined: (name: string) => endTurn(joining(name)),
     /** Resolves to what `owner` tells of its move `id`, once it is done. */
     moved: (id: string, owner: string) =>
       new Promise<Moved>((end) => moves.set(id, { owner, end })),

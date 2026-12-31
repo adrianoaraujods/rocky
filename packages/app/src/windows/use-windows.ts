@@ -15,6 +15,7 @@ import {
 
 import {
   fileWindow,
+  renamedPath,
   type SavedWindow,
   windowLayout,
 } from "../layout-persist.ts"
@@ -209,19 +210,25 @@ export function useWindows({
       )
   }
 
-  function answerJoin(name: string): Joined | undefined {
+  /** What the window `name` shows, as it is by now. */
+  const joinedNow = useEffectEvent((name: string): Joined | undefined => {
     const record = records.now().find((one) => one.name === name)
     if (!vault || !record) return undefined
     const { window, takes } = record
     return { vault, settings, theme, layout: windowLayout(window), takes }
-  }
+  })
 
   const answer = useEffectEvent(
     (message: WindowMessage, from: string): unknown => {
       if (!peers) return undefined
       switch (message.type) {
         case "join":
-          return answerJoin(from)
+          // It follows no files before it shows its tabs.
+          return peers.joinTurn(from).then(() => {
+            const joins = joinedNow(from)
+            if (!joins) peers.joined(from)
+            return joins
+          })
         case "changed":
           return peers.changed(message.delta, async () => {
             while (moving.current) await moving.current.done
@@ -251,11 +258,13 @@ export function useWindows({
           })
         }
         case "moved":
+          records.renamed(message.renames)
           return peers.endMove(message.id, message)
         case "leave":
           return saveForLeaving()
         case "layout":
-          return records.update(from, message.text, message.place)
+          records.update(from, message.text, message.place)
+          return peers.joined(from)
         case "open":
           return openNew(message.window, message.takes)
         case "give-tab":
@@ -325,10 +334,16 @@ export function useWindows({
       vault &&
       ((path: string) => {
         const opening = async () => {
-          await saves.flushToCopy(path)
-          const type = typeOf(path)
+          // It is where a move under way takes it.
+          let at = path
+          for (let move = moving.current; move; move = moving.current) {
+            await move.done
+            at = renamedPath(at, move.renames)
+          }
+          await saves.flushToCopy(at)
+          const type = typeOf(at)
           const as = type && { pluginId: type.pluginId, documentType: type.id }
-          const window = fileWindow(path, as)
+          const window = fileWindow(at, as)
           if (isMain) await openNew(window)
           else await peers.ask({ type: "open", window }, MAIN)
         }
@@ -354,11 +369,13 @@ export function useWindows({
               try {
                 return await run()
               } finally {
-                if (move)
+                if (move) {
+                  records.renamed(move.renames)
                   report({
                     renames: move.renames,
                     rewritten: [...move.rewritten],
                   })
+                }
               }
             }),
           )

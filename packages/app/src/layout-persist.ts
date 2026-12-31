@@ -23,7 +23,7 @@ import {
   type Zone,
 } from "./layout.ts"
 import { readSize } from "./layout-size.ts"
-import { noteNameOf } from "./paths.ts"
+import { mapRenamedPath, noteNameOf } from "./paths.ts"
 import { TERMINAL_PLUGIN_ID, WEB_PAGE_PLUGIN_ID } from "./plugins.ts"
 import { type Tile, type ZoneKey, zoneTiling } from "./tiling.ts"
 import { isWebUrl } from "./web-address.ts"
@@ -304,6 +304,26 @@ export function fileWindow(
     ? { type: "plugin-file", ...type, path }
     : { type: "note", path }
   return { main: { panels: [{ tabs: [tab], active: 0 }] } }
+}
+
+type Renames = readonly { from: string; to: string }[]
+
+/** Where the file at `path` is after `renames`. */
+export const renamedPath = (path: string, renames: Renames): string =>
+  renames.reduce(
+    (at, { from, to }) => mapRenamedPath(at, from, to)?.path ?? at,
+    path,
+  )
+
+/** `window` after `renames`, with its files where they are then. */
+export function movedWindow(window: SavedWindow, renames: Renames) {
+  const panels = window.main.panels.map((panel) => ({
+    ...panel,
+    tabs: panel.tabs.map((tab) =>
+      "path" in tab ? { ...tab, path: renamedPath(tab.path, renames) } : tab,
+    ),
+  }))
+  return { ...window, main: { ...window.main, panels } }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

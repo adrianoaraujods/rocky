@@ -1,7 +1,7 @@
 import type { WindowPlace } from "@rocky/client"
 import { useMemo, useRef, useState } from "react"
 
-import { type SavedWindow, windowOf } from "../layout-persist.ts"
+import { movedWindow, type SavedWindow, windowOf } from "../layout-persist.ts"
 import type { TabElsewhere } from "./messages.ts"
 
 /** A name that the shell takes for one of the app's windows. */
@@ -13,6 +13,8 @@ export type WindowRecord = {
   window: SavedWindow
   /** Restored with the vault, and yet to be opened. */
   waiting?: boolean
+  /** It tells its layout itself by now, with the files where they are. */
+  told?: boolean
   /** The tab it was opened for. */
   takes?: TabElsewhere
 }
@@ -33,6 +35,8 @@ export type WindowRecords = {
   opened: (name: string) => void
   /** The window `name` tells what its layout is. */
   update: (name: string, text: string, place: WindowPlace | undefined) => void
+  /** Files were renamed or moved: those yet to show theirs find them there. */
+  renamed: (renames: readonly { from: string; to: string }[]) => void
   remove: (name: string) => void
 }
 
@@ -74,8 +78,20 @@ export function useWindowRecords(): WindowRecords {
       update: (name: string, text: string, place: WindowPlace | undefined) =>
         edit(name, (record) => ({
           ...record,
+          told: true,
           window: windowOf(text, place) ?? record.window,
         })),
+      renamed(renames: readonly { from: string; to: string }[]) {
+        if (renames.length === 0 || now.current.every(({ told }) => told))
+          return
+        change(
+          now.current.map((record) =>
+            record.told
+              ? record
+              : { ...record, window: movedWindow(record.window, renames) },
+          ),
+        )
+      },
       remove: (name: string) => edit(name, () => undefined),
     }
   }, [])

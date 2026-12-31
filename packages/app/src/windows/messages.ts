@@ -44,7 +44,10 @@ export type Moved = {
 export type SidebarAction = keyof SidebarActions
 
 export type WindowMessage =
-  /** Asked of the main window by one that opened: `Joined`, or nothing. */
+  /**
+   * Asked of the main window by one that opened: `Joined`, or nothing. No files
+   * move from then on until the one that asked tells its layout.
+   */
   | { type: "join" }
   /** Files were written in this window. */
   | { type: "changed"; delta: VaultDelta }
@@ -103,6 +106,15 @@ export async function joinMain(
 ): Promise<AppWindows | undefined> {
   if (host.name === MAIN) return { host }
   const message: WindowMessage = { type: "join" }
-  const joined = (await host.ask(message, MAIN)) as Joined | undefined
-  return joined && { host, joined }
+  // Until then it has nothing to save or move, and a move that waits for its
+  // answer is waited for by the main window.
+  const stop = host.listen((asked) =>
+    (asked as WindowMessage).type === "leave" ? [] : undefined,
+  )
+  try {
+    const joined = (await host.ask(message, MAIN)) as Joined | undefined
+    return joined && { host, joined }
+  } finally {
+    stop()
+  }
 }

@@ -79,6 +79,15 @@ function shells() {
   return { all, host }
 }
 
+/** What waits for `open` goes on after `let`. */
+function gate() {
+  let go!: () => void
+  const open = new Promise<void>((resolve) => {
+    go = resolve
+  })
+  return { open, let: () => go() }
+}
+
 /** How far apart the windows are; each is 1280 pixels wide. */
 const APART = 1280
 
@@ -111,6 +120,8 @@ function desktop(vault: Vault, terminals?: TerminalHost) {
   const listening = new Set<string>()
   const focused = vi.fn<(name: string) => void>()
   const opened: { name: string; place?: WindowPlace }[] = []
+  /** What a new window waits for as it runs that command. */
+  const slow = new Map<string, Promise<void>>()
 
   async function gone(name: string) {
     const page = pages.get(name)
@@ -127,6 +138,7 @@ function desktop(vault: Vault, terminals?: TerminalHost) {
     const heard: (() => void)[] = []
     const host = await createTauriWindows(
       (async (command: string, args?: Record<string, unknown>) => {
+        if (name !== "main") await slow.get(command)
         switch (command) {
           case "window_listens":
             listening.add(name)
@@ -221,6 +233,7 @@ function desktop(vault: Vault, terminals?: TerminalHost) {
   return {
     focused,
     opened,
+    slow,
     beside,
     startMain: () => open("main"),
     page(name: string) {
@@ -367,6 +380,67 @@ describe("a file opened in a new window", () => {
       () => expect(vault.files).toEqual({ "Ideas.md": "one typed\n" }),
       { timeout: 5000 },
     )
+  })
+
+  it.each([
+    { when: "before it listens", command: "window_listens" },
+    { when: "before it has joined", command: "drags_by_desktop" },
+  ])(
+    "shows the file where a rename made $when took it",
+    async ({ command }) => {
+      const vault = memoryVault({ "Plan.md": "one\n" })
+      const { shell, user } = await start(vault)
+      const opens = gate()
+      const renames = gate()
+      shell.slow.set(command, opens.open)
+      vault.before.rename = () => renames.open
+      const row = tree(shell).getByRole("button", { name: "Plan" })
+      await openInWindow(user, row)
+      await waitFor(() => expect(shell.opened).toHaveLength(1))
+      await user.click(tree(shell).getByRole("button", { name: "Rename Plan" }))
+      const field = tree(shell).getByRole("textbox", { name: /New name/ })
+      await user.clear(field)
+      await user.type(field, "Ideas{Enter}")
+      // It joins while the file moves.
+      await act(async () => opens.let())
+      await act(async () => {})
+      await act(async () => renames.let())
+      const [beside] = await shell.windows(1)
+      const view = await editorIn(beside, "one")
+      expect(tabsIn(beside)).toEqual(["Ideas.md"])
+      insert(view, 3, " typed")
+      await waitFor(
+        () => expect(vault.files).toEqual({ "Ideas.md": "one typed\n" }),
+        { timeout: 5000 },
+      )
+      // The next move has its turn.
+      await user.click(
+        await tree(shell).findByRole("button", { name: "Rename Ideas" }),
+      )
+      await user.type(
+        tree(shell).getByRole("textbox", { name: /New name/ }),
+        " 2{Enter}",
+      )
+      await waitFor(() => expect(tabsIn(beside)).toEqual(["Ideas 2.md"]))
+    },
+  )
+
+  it("opens where a rename under way takes the file", async () => {
+    const vault = memoryVault({ "Work/Plan.md": "one\n" })
+    const { shell, user } = await start(vault)
+    const renames = gate()
+    vault.before.rename = () => renames.open
+    await user.click(tree(shell).getByRole("button", { name: "Work" }))
+    const row = await tree(shell).findByRole("button", { name: "Plan" })
+    await user.click(tree(shell).getByRole("button", { name: "Rename Work" }))
+    const field = tree(shell).getByRole("textbox", { name: /New name/ })
+    await user.clear(field)
+    await user.type(field, "Home{Enter}")
+    await openInWindow(user, row)
+    await act(async () => renames.let())
+    const [beside] = await shell.windows(1)
+    await editorIn(beside, "one")
+    expect(vault.files).toEqual({ "Home/Plan.md": "one\n" })
   })
 
   it("follows its links itself, and has the main one show it in the tree", async () => {
