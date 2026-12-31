@@ -16,6 +16,8 @@ function rectOf(element: Element): Rect {
 export function measureWindow(
   body: HTMLElement,
   phone?: { drawer?: SidebarEdge; shown?: string },
+  /** The window gets no sidebars. */
+  mainOnly = false,
 ): DropGeometry {
   const zone = body.querySelector('[data-tiles="main"]')
   const main = zone?.closest("main")
@@ -60,5 +62,6 @@ export function measureWindow(
     drawer: phone?.drawer,
     shown: phone?.shown,
     strips,
+    mainOnly,
   }
 }

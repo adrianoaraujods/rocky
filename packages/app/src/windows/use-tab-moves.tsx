@@ -98,11 +98,12 @@ export function whyItStays({ id, content }: Tab): string | undefined {
   return undefined
 }
 
-/** `content` without the text, which the other window reads itself. */
-function withoutText(content: GivenTab["content"]): GivenTab["content"] {
-  if (content.type !== "note") return content
-  const { path, name } = content.note
-  return { type: "note", note: { path, name, text: "" } }
+/** `tab` without its text, which another window reads itself. */
+export function withoutText<T extends Pick<Tab, "content">>(tab: T): T {
+  if (tab.content.type !== "note") return tab
+  const { path, name } = tab.content.note
+  const content = { type: "note", note: { path, name, text: "" } } as const
+  return { ...tab, content }
 }
 
 /**
@@ -209,7 +210,7 @@ export function useTabMoves({
           ? pdfPlaces.keptAt(content.file.path)
           : undefined
       return {
-        content: withoutText(content),
+        ...withoutText({ content }),
         view: { ...views.read(own.tabId), ...(pdf && { pdf }) },
         terminal,
       }
@@ -355,6 +356,8 @@ export function useTabMoves({
       },
     },
     take,
+    /** Moves a tab to a window of its own, at `place`. */
+    sendToNew,
     /** Has a window that has just opened take the tab it is there for. */
     takeFirst: ({ from, tabId }: TabElsewhere): Promise<boolean> =>
       take(from, tabId, "next").catch(() => false),

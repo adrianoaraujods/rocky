@@ -8,6 +8,7 @@ import type {
 } from "@rocky/client"
 
 import type { SavedWindow } from "../layout-persist.ts"
+import type { Tab } from "../layout.ts"
 import type { ChangeOf } from "../text-merge.ts"
 import type { Theme } from "../theme.ts"
 import type { SidebarActions } from "../vault-sidebar.tsx"
@@ -72,6 +73,14 @@ export type WindowMessage =
   | { type: "tab-taken"; tabId: string }
   /** The tab did not open here after all. */
   | { type: "tab-kept"; tabId: string; reason: string }
+  /** `tab`, dragged from this window, is at that place of the one told. */
+  | { type: "tab-over"; tab: Tab; x: number; y: number }
+  /** It is not there any more. */
+  | { type: "tab-out" }
+  /** It is dropped there. */
+  | { type: "tab-drop"; tab: Tab; x: number; y: number }
+  /** The desktop drags `tab` of this window; without one, no more. */
+  | { type: "tab-drag"; tab?: Tab }
   /** Asked of the main window: it takes the tab from this one. */
   | { type: "take-tab"; tabId: string }
   /** What only the main window can do, which comes forward for it. */

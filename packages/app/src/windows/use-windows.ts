@@ -38,6 +38,7 @@ import {
   type WindowMessage,
 } from "./messages.ts"
 import { type Peers, windowPeers } from "./peers.ts"
+import type { TabAcross } from "./use-tab-across.ts"
 import type { TabMoveAnswers } from "./use-tab-moves.tsx"
 import type { WindowRecord, WindowRecords } from "./window-records.ts"
 
@@ -117,6 +118,7 @@ export function useWindows({
   toggleHiddenFiles,
   saveForLeaving,
   onTabMove,
+  onTabDrag,
   setNotice,
 }: {
   peers: Peers | undefined
@@ -144,6 +146,8 @@ export function useWindows({
   saveForLeaving: () => Promise<string[]>
   /** Answers another window about a tab that moves. */
   onTabMove: TabMoveAnswers
+  /** Follows a tab that is dragged from another one. */
+  onTabDrag: TabAcross["hear"]
   setNotice: (notice: string) => void
 }) {
   const isMain = joined === undefined
@@ -244,6 +248,11 @@ export function useWindows({
         case "tab-kept":
         case "take-tab":
           return onTabMove(message, from)
+        case "tab-over":
+        case "tab-out":
+        case "tab-drop":
+        case "tab-drag":
+          return onTabDrag(message, from)
         case "sidebar":
           if (!QUIET.has(message.action)) focus()
           return runSidebar(message.action, message.args)

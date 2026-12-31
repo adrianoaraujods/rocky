@@ -522,6 +522,23 @@ const phone = (
   drawer?: SidebarEdge,
 ) => drop(state, tabId, x, y, undefined, { ...PHONE, drawer })
 
+describe("in a window beside the main one", () => {
+  it("makes no sidebar at its edges", () => {
+    const state = twoPanels()
+    const geometry = { ...geometryOf(state, DESKTOP), mainOnly: true }
+    const at = (x: number, y: number) =>
+      resolveDrop({
+        point: { x, y },
+        geometry,
+        state,
+        tabId: "A.typ",
+        tools: TOOLS,
+      }).target?.label
+    expect(at(1278, 400)).toBe("Split right")
+    expect(at(1000, 718)).toBe("Split down")
+  })
+})
+
 describe("on a phone", () => {
   it("shows an edge drop as the drawer it opens", () => {
     const result = phone(onePanel(), "A.typ", 495, 400)

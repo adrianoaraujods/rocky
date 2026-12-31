@@ -25,6 +25,11 @@ export type PointerDrag = {
    * rests. False ends the drag.
    */
   tick: () => boolean
+  /**
+   * Whether the drag goes on as the window loses the focus, which it can by the
+   * pointer leaving it.
+   */
+  outlastsBlur?: () => boolean
   /** The drag is over, dropped or not; what it showed goes. */
   end: () => void
   /**
@@ -140,7 +145,13 @@ export function watchPress(
     },
     listen,
   )
-  window.addEventListener("blur", finish, { signal: listeners.signal })
+  window.addEventListener(
+    "blur",
+    () => {
+      if (!dragging || !drag.outlastsBlur?.()) finish()
+    },
+    { signal: listeners.signal },
+  )
   window.addEventListener(
     "keydown",
     (key) => {

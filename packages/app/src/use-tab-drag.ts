@@ -38,6 +38,17 @@ export interface TabDrag {
   result: DropResult
 }
 
+/** What has a tab that is dragged out of the window. */
+export interface TabDragAcross {
+  /** Whether `tab` can go to another window. */
+  takes: (tab: Tab) => boolean
+  /** `tab` is at `point`, outside. False when the page has the drag no more. */
+  over: (tab: Tab, point: Point) => boolean
+  /** It came back, or the drag is over: a `drop` may follow. */
+  out: () => void
+  drop: (tab: Tab, point: Point) => void
+}
+
 export interface TabDragOptions {
   state: LayoutState
   tools: readonly ToolDefault[]
@@ -45,6 +56,8 @@ export interface TabDragOptions {
   measure: () => DropGeometry | undefined
   /** The tab was let go over a target. */
   onDrop: (target: DropTarget, tab: Tab) => void
+  /** Without it, a tab stays in the window. */
+  across?: TabDragAcross
 }
 
 export interface TabDragHandle {
@@ -109,6 +122,9 @@ export function placeCard(
   card.style.top = `${flipY ? -GHOST_GAP - card.offsetHeight : gap}px`
 }
 
+const isOutside = ({ x, y }: Point) =>
+  x < 0 || y < 0 || x >= window.innerWidth || y >= window.innerHeight
+
 export function useTabDrag(options: TabDragOptions): TabDragHandle {
   const latest = useRef(options)
   useEffect(() => {
@@ -134,24 +150,33 @@ export function useTabDrag(options: TabDragOptions): TabDragHandle {
       let result: DropResult = {}
       let resolvedFor: LayoutState | undefined
       let dragged: Tab | undefined
+      let outside = false
       pointer.current = { x: event.clientX, y: event.clientY }
 
       /** Finds the target under the pointer; false when the tab is gone. */
       const resolve = (): boolean => {
-        const { state, tools, measure } = latest.current
+        const { state, tools, measure, across } = latest.current
         const tab = layoutPanels(state)
           .flatMap((panel) => panel.tabs)
           .find((candidate) => candidate.id === tabId)
         const geometry = measure()
         if (!tab || !geometry) return false
-        const next = resolveDrop({
-          point: pointer.current,
-          geometry,
-          state,
-          tabId,
-          tools,
-          previous: result.region,
-        })
+        const wasOutside = outside
+        outside =
+          across !== undefined &&
+          across.takes(tab) &&
+          isOutside(pointer.current)
+        if (wasOutside && !outside) across?.out()
+        const next = outside
+          ? {}
+          : resolveDrop({
+              point: pointer.current,
+              geometry,
+              state,
+              tabId,
+              tools,
+              previous: result.region,
+            })
         if (!resolvedFor || !sameDrop(result, next))
           setDrag({ tab, result: next })
         result = next
@@ -163,9 +188,13 @@ export function useTabDrag(options: TabDragOptions): TabDragHandle {
         placeGhost()
         return true
       }
+      const moveOut = () =>
+        !outside ||
+        !dragged ||
+        (latest.current.across?.over(dragged, pointer.current) ?? true)
       const moveTo = (point: Point) => {
         pointer.current = point
-        return resolve()
+        return resolve() && moveOut()
       }
 
       end.current = watchPress(
@@ -182,7 +211,11 @@ export function useTabDrag(options: TabDragOptions): TabDragHandle {
               ? resolve()
               : true
           },
+          outlastsBlur: () =>
+            dragged !== undefined &&
+            (latest.current.across?.takes(dragged) ?? false),
           end() {
+            if (outside) latest.current.across?.out()
             delete document.documentElement.dataset.tabDrag
             setDrag(undefined)
           },
@@ -198,6 +231,8 @@ export function useTabDrag(options: TabDragOptions): TabDragHandle {
                   clientY: at.y,
                 }),
               )
+            else if (dragged && outside)
+              latest.current.across?.drop(dragged, at)
             else if (dragged && result.target)
               latest.current.onDrop(result.target, dragged)
           },

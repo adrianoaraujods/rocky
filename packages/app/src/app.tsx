@@ -140,7 +140,7 @@ import {
 import { SidebarView } from "./sidebar-view.tsx"
 import { TabStrip, useFocusAfter } from "./tab-strip.tsx"
 import { TabDragOverlay } from "./tab-drag-overlay.tsx"
-import { droppedTab } from "./tab-drop.ts"
+import { droppedTab, type DropTarget } from "./tab-drop.ts"
 import { tilesAcross, zoneTiling } from "./tiling.ts"
 import { topRow } from "./top-row.ts"
 import { WebPageTab } from "./web-page-tab.tsx"
@@ -202,6 +202,7 @@ import {
 import { ZoneView } from "./zone-view.tsx"
 import { CarriedViews } from "./windows/carried-views.ts"
 import { type AppWindows, MAIN } from "./windows/messages.ts"
+import { useTabAcross } from "./windows/use-tab-across.ts"
 import { useTabMoves } from "./windows/use-tab-moves.tsx"
 import {
   sidebarElsewhere,
@@ -815,24 +816,9 @@ export function App({
           narrow
             ? { drawer: phone.drawer, shown: phone.shownPanelId }
             : undefined,
+          !isMain,
         )
       : undefined
-  const tabDrag = useTabDrag({
-    state: layoutState,
-    tools: shownTools,
-    measure: measureNow,
-    onDrop: (target, tab) => {
-      dropped.current = tab
-      // The drop's preview was already in the drawer's place.
-      if (narrow && target.drawer) phone.openDrawer(target.drawer, true)
-      else phone.close()
-      void Promise.resolve(layoutDispatch(target.action)).then((moved) => {
-        // Kept where it is, so there is nothing to focus.
-        if (!moved && dropped.current === tab) dropped.current = undefined
-      })
-    },
-  })
-  const draggedTabId = tabDrag.drag?.tab.id
   const treeDrop = useTreeDrop({
     state: layoutState,
     tools: shownTools,
@@ -1449,6 +1435,7 @@ export function App({
     saveForLeaving: async () =>
       (await closing.saveWindow()).map(({ text }) => text),
     onTabMove: (message, from) => tabMoves.answer(message, from),
+    onTabDrag: (message, from) => tabAcross.hear(message, from),
     setNotice,
   })
   // What changes files has the tabs of every window save and follow.
@@ -1489,6 +1476,39 @@ export function App({
     focusAfter,
     setNotice,
   })
+  const onDropTab = (target: DropTarget, tab: Tab) => {
+    dropped.current = tab
+    // The drop's preview was already in the drawer's place.
+    if (narrow && target.drawer) phone.openDrawer(target.drawer, true)
+    else phone.close()
+    void Promise.resolve(layoutDispatch(target.action)).then((moved) => {
+      // Kept where it is, so there is nothing to focus.
+      if (!moved && dropped.current === tab) dropped.current = undefined
+    })
+  }
+  const tabAcross = useTabAcross({
+    peers,
+    state: layoutState,
+    tools: shownTools,
+    zoom: appZoom?.zoom ?? 1,
+    measure: measureNow,
+    windowBody,
+    tabMoves,
+    onOwnDrop: onDropTab,
+    onArrive: (target, arrived) => {
+      if (!arrived) closeCover()
+      else if (target.drawer) phone.openDrawer(target.drawer, true)
+    },
+    setNotice,
+  })
+  const tabDrag = useTabDrag({
+    state: layoutState,
+    tools: shownTools,
+    measure: measureNow,
+    onDrop: onDropTab,
+    across: tabAcross.across,
+  })
+  const draggedTabId = tabDrag.drag?.tab.id
 
   const { shortcut, chooseShortcutFolder, saveShortcut, dropShortcut } =
     useWebShortcut({ client, sidebarActions, setNotice })
@@ -2817,6 +2837,13 @@ export function App({
         <TabDragOverlay
           drag={{ result: treeDrop.result }}
           handle={treeDrop}
+          tools={shownTools}
+        />
+      )}
+      {tabAcross.drag && (
+        <TabDragOverlay
+          drag={tabAcross.drag}
+          handle={tabAcross}
           tools={shownTools}
         />
       )}

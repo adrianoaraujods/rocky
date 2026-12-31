@@ -23,9 +23,10 @@ function windowBody(): Rect {
   }
 }
 
-/** What a sidebar takes of the window, and its size. */
-function sidebarOf(edge: SidebarEdge) {
-  const zone = document.querySelector<HTMLElement>(`[data-zone="${edge}"]`)
+/** What a sidebar takes of the window that `element` is in, and its size. */
+function sidebarOf(edge: SidebarEdge, element: Element) {
+  const shell = element.closest("[data-shell]") ?? document
+  const zone = shell.querySelector<HTMLElement>(`[data-zone="${edge}"]`)
   if (!zone) return { chrome: 0, size: 0 }
   const showing = zone.closest("[hidden]") === null
   if (isNarrow()) return { chrome: 0, size: 0 }
@@ -37,11 +38,11 @@ function sidebarOf(edge: SidebarEdge) {
     : { chrome: 0, size: 0 }
 }
 
-function zoneRect(key: string): Rect {
+function zoneRect(key: string, element: Element): Rect {
   const body = windowBody()
   const [left, right, top, bottom] = (
     ["left", "right", "top", "bottom"] as const
-  ).map(sidebarOf)
+  ).map((edge) => sidebarOf(edge, element))
   const middle = {
     y: body.y + top.chrome + top.size,
     height: body.height - top.chrome - top.size - bottom.chrome - bottom.size,
@@ -78,6 +79,7 @@ export function panelRect(element: Element): Rect {
   const tile = element.closest<HTMLElement>("[data-panel-tile]")!
   const area = zoneRect(
     tile.closest("[data-tiles]")!.getAttribute("data-tiles")!,
+    tile,
   )
   const part = (name: string) => parseFloat(tile.style.getPropertyValue(name))
   return {
@@ -92,10 +94,10 @@ function rectOf(element: Element): Rect | undefined {
   // A tooltip may still measure a tab that has moved elsewhere.
   if (!element.isConnected) return undefined
   if (element.matches("[data-window-body]")) return windowBody()
-  if (element.matches("main")) return zoneRect("main")
+  if (element.matches("main")) return zoneRect("main", element)
   const zone =
     element.getAttribute("data-tiles") ?? element.getAttribute("data-zone")
-  if (zone) return zoneRect(zone)
+  if (zone) return zoneRect(zone, element)
   const strip = element.closest("[data-strip]")
   if (!strip) return undefined
   const empty = { x: 0, y: 0, width: 0, height: 0 }

@@ -11,6 +11,8 @@ import { createTauriWindows, type TauriEvents } from "@rocky/client/windows"
 import {
   act,
   cleanup,
+  createEvent,
+  fireEvent,
   render,
   screen,
   waitFor,
@@ -20,7 +22,7 @@ import userEvent from "@testing-library/user-event"
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest"
 
 import { savedWindows } from "../layout-persist.ts"
-import { layOutWindow } from "../test-drag.ts"
+import { dragTab, layOutWindow, pickUp, pointOf } from "../test-drag.ts"
 import { openInNewTab } from "../test-tools.ts"
 import { memoryVault } from "../test-vault.ts"
 import { FakeTerminal } from "../test-xterm.ts"
@@ -77,8 +79,16 @@ function shells() {
   return { all, host }
 }
 
+/** How far apart the windows are; each is 1280 pixels wide. */
+const APART = 1280
+
 /** The desktop shell, with each of the app's windows in one test page. */
 function desktop(vault: Vault, terminals?: TerminalHost) {
+  /** Whether the desktop itself drags what leaves a window, as on Wayland. */
+  let wayland = false
+  let endDrag: ((outcome: "taken" | "outside") => void) | undefined
+  /** The names of all windows, which are side by side, `APART` from each other. */
+  const row: string[] = []
   const handlers = new Map<string, Set<(event: { payload: unknown }) => void>>()
   const events: TauriEvents = {
     async emit(event, payload) {
@@ -113,6 +123,7 @@ function desktop(vault: Vault, terminals?: TerminalHost) {
   }
 
   async function open(name: string) {
+    row.push(name)
     const heard: (() => void)[] = []
     const host = await createTauriWindows(
       (async (command: string, args?: Record<string, unknown>) => {
@@ -133,7 +144,20 @@ function desktop(vault: Vault, terminals?: TerminalHost) {
           case "show_window":
             return focused(name)
           case "drags_by_desktop":
-            return false
+            return wayland
+          case "drag_tab":
+            return new Promise((resolve) => {
+              endDrag = resolve
+            })
+          case "pointed_at": {
+            const x = row.indexOf(name) * APART + (args?.x as number)
+            const y = args?.y as number
+            const at = Math.floor(x / APART)
+            const there = pages.has(row[at]) && y < window.innerHeight
+            return there
+              ? { window: row[at], x: x - at * APART, y }
+              : { window: null, x, y }
+          }
           case "window_place":
             return { width: 700, height: 500, maximized: false }
         }
@@ -214,6 +238,13 @@ function desktop(vault: Vault, terminals?: TerminalHost) {
       })
     },
     isOpen: () => pages.has("main"),
+    onWayland: () => (wayland = true),
+    /** Whether the desktop drags something; `endDrag` lets go of it. */
+    drags: () => endDrag !== undefined,
+    async endDrag(outcome: "taken" | "outside") {
+      await act(async () => endDrag?.(outcome))
+      endDrag = undefined
+    },
   }
 }
 
@@ -223,8 +254,11 @@ const main = (shell: Desktop) => shell.page("main")
 const tree = (shell: Desktop) =>
   within(main(shell).getByRole("navigation", { name: "Vault" }))
 
-async function start(vault: Vault, terminals?: TerminalHost) {
-  const shell = desktop(vault, terminals)
+async function start(
+  vault: Vault,
+  terminals?: TerminalHost,
+  shell = desktop(vault, terminals),
+) {
   const user = userEvent.setup()
   await shell.startMain()
   await user.click(screen.getByRole("button", { name: "Open folder…" }))
@@ -398,8 +432,8 @@ describe("a file opened in a new window", () => {
 
 const files = () => ({ "Plan.md": "one\n", "Home.md": "home\n" })
 
-async function withTwo(vault: Vault) {
-  const { shell, user } = await start(vault)
+async function withTwo(vault: Vault, on = desktop(vault)) {
+  const { shell, user } = await start(vault, undefined, on)
   for (const name of ["Plan", "Home"])
     await openInWindow(user, tree(shell).getByRole("button", { name }))
   const windows = await shell.windows(2)
@@ -588,5 +622,153 @@ describe("a tab moved to another window", () => {
       screen.queryByRole("menuitem", { name: "Move to main window" }),
     ).toBeNull()
     await reasonFor("Move to new window")
+  })
+})
+
+/** A point of `page`, as the window before it, or `by` further, counts it. */
+const from = ({ x, y }: { x: number; y: number }, by = 1) => ({
+  x: x + by * APART,
+  y,
+})
+const panelOf = (page: Page) => page.getByRole("region", { name: "Panel 1" })
+const drawn = ({ container }: Page) =>
+  container.querySelector("[data-tab-drop-label]")?.textContent
+const tabIn = (page: Page, name: RegExp) => page.getByRole("tab", { name })
+
+describe("a tab dragged to another window", () => {
+  it("lands on a strip, or on the side of a panel", async () => {
+    const vault = memoryVault({ ...files(), "Third.md": "third\n" })
+    const { shell, user, windows } = await withTwo(vault)
+    const [plan, home] = windows
+    const row = tree(shell).getByRole("button", { name: "Third" })
+    await openInNewTab(user, row)
+    await editorIn(main(shell), "third")
+
+    const strip = panelOf(plan).querySelector<HTMLElement>("[data-strip]")!
+    let held = pickUp(tabIn(main(shell), /Third/))
+    let at = from(pointOf({ strip, index: 0 }))
+    held.move(at.x, at.y)
+    await waitFor(() => expect(drawn(plan)).toBe("Move here"))
+    held.drop()
+    await waitFor(() => expect(tabsIn(plan)).toEqual(["Third.md", "Plan.md"]))
+    await waitFor(() => expect(tabsIn(main(shell))).not.toContain("Third.md"))
+    expect(drawn(plan)).toBeUndefined()
+    expect(shell.focused).toHaveBeenLastCalledWith(plan.name)
+
+    held = pickUp(tabIn(plan, /Third/))
+    at = from(pointOf({ panel: panelOf(home), at: "right" }))
+    held.move(at.x, at.y)
+    await waitFor(() => expect(drawn(home)).toBe("Split right"))
+    held.drop()
+    const second = await home.findByRole("region", { name: "Panel 2" })
+    expect(tabsIn(within(second))).toEqual(["Third.md"])
+    await waitFor(() => expect(tabsIn(plan)).toEqual(["Plan.md"]))
+  })
+
+  it("gets a window of its own outside all of them", async () => {
+    const vault = memoryVault(files())
+    const { shell, user } = await start(vault)
+    await openInNewTab(user, tree(shell).getByRole("button", { name: "Plan" }))
+    const held = pickUp(tabIn(main(shell), /Plan/))
+    held.move(300, 900)
+    // The window loses the focus as the pointer leaves it.
+    fireEvent.blur(window)
+    held.drop()
+    const [beside] = await shell.windows(1)
+    await waitFor(() => expect(tabsIn(beside)).toEqual(["Plan.md"]))
+    expect(shell.opened[0].place).toMatchObject({ x: 220, y: 880 })
+    // The only tab of a window has one already.
+    const alone = pickUp(tabIn(beside, /Plan/))
+    alone.move(300, 900)
+    alone.drop()
+    await act(async () => {})
+    expect(shell.opened).toHaveLength(1)
+    expect(tabsIn(beside)).toEqual(["Plan.md"])
+  })
+
+  it("stays when the drag is cancelled there, as a tool always does", async () => {
+    const vault = memoryVault(files())
+    const { shell, windows } = await withTwo(vault)
+    const [plan, home] = windows
+    const held = pickUp(tabIn(plan, /Plan/))
+    const at = from(pointOf({ panel: panelOf(home), at: "centre" }))
+    held.move(at.x, at.y)
+    await waitFor(() => expect(drawn(home)).toBe("Move here"))
+    fireEvent.keyDown(window, { key: "Escape" })
+    await waitFor(() => expect(drawn(home)).toBeUndefined())
+    held.drop()
+
+    const tool = pickUp(tabIn(main(shell), /Files/))
+    tool.move(300, 900)
+    tool.drop()
+    await act(async () => {})
+    expect(windows.map(tabsIn)).toEqual([["Plan.md"], ["Home.md"]])
+    expect(shell.beside()).toHaveLength(2)
+  })
+
+  it("makes no sidebar in a window without them", async () => {
+    const vault = memoryVault(files())
+    const { windows } = await withTwo(vault)
+    const [plan] = windows
+    dragTab(tabIn(plan, /Plan/), { edge: "right" })
+    expect(plan.container.querySelector('[data-zone="right"]')).toBeNull()
+  })
+})
+
+/** What the desktop tells the page it is over. */
+function pointer(
+  type: "dragOver" | "drop",
+  page: Page,
+  { x, y }: { x: number; y: number },
+) {
+  const event = createEvent[type](panelOf(page))
+  Object.defineProperties(event, {
+    clientX: { value: x },
+    clientY: { value: y },
+  })
+  fireEvent(panelOf(page), event)
+  return event.defaultPrevented
+}
+async function dragging() {
+  const vault = memoryVault(files())
+  const on = desktop(vault)
+  on.onWayland()
+  const { shell, windows } = await withTwo(vault, on)
+  const [plan, home] = windows
+  const held = pickUp(tabIn(plan, /Plan/))
+  expect(shell.drags()).toBe(false)
+  held.move(-5, 300)
+  await waitFor(() => expect(shell.drags()).toBe(true))
+  await waitFor(() =>
+    expect(
+      home.container.querySelector("[data-tab-drag-overlay]"),
+    ).toBeTruthy(),
+  )
+  return { shell, plan, home, windows }
+}
+
+describe("a tab dragged by the desktop, on Wayland", () => {
+  it("lands where the window under the pointer shows it", async () => {
+    const { shell, home } = await dragging()
+    const at = pointOf({ panel: panelOf(home), at: "left" })
+    expect(pointer("dragOver", home, at)).toBe(true)
+    await waitFor(() => expect(drawn(home)).toBe("Split left"))
+    // The shell may hear of the end first.
+    await shell.endDrag("taken")
+    pointer("drop", home, at)
+    await waitFor(() => expect(tabsIn(home)).toEqual(["Plan.md", "Home.md"]))
+    // It was the last tab of its window.
+    await shell.windows(1)
+    expect(drawn(home)).toBeUndefined()
+  })
+
+  it("stays when it comes back, or is let go where it was", async () => {
+    const { shell, plan, windows } = await dragging()
+    const at = pointOf({ panel: panelOf(plan), at: "centre" })
+    pointer("dragOver", plan, at)
+    pointer("drop", plan, at)
+    await shell.endDrag("taken")
+    expect(windows.map(tabsIn)).toEqual([["Plan.md"], ["Home.md"]])
+    expect(shell.beside()).toHaveLength(2)
   })
 })

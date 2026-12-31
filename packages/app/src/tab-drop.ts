@@ -48,6 +48,8 @@ export interface StripGeometry {
 /** Everything a drag measures on screen. */
 export interface DropGeometry extends WindowFrame {
   strips: StripGeometry[]
+  /** The window has a main zone alone, and gets no sidebars. */
+  mainOnly?: boolean
 }
 
 /** The part of the window under the pointer, whether or not it takes the tab. */
@@ -74,7 +76,7 @@ export interface DropTarget {
   drawer?: SidebarEdge
 }
 
-/** What is dragged from the file tree, which opens where it is dropped. */
+/** What comes from outside the layout, and opens where it is dropped. */
 export interface DragOpens {
   /** The layout action that opens it at a place. */
   action: (at: TabPlace) => LayoutAction
@@ -83,6 +85,8 @@ export interface DragOpens {
    * Undefined when the content takes none, so that it opens there.
    */
   taken: (panelId: string) => string | undefined
+  /** It is a tab, which comes from another window. */
+  moves?: boolean
 }
 
 export interface DropResult {
@@ -364,9 +368,10 @@ export function resolveDrop({
       target: {
         region,
         action,
-        label: opens
-          ? openLabel(region, state)
-          : dropLabel(region, state, copies ? title : undefined),
+        label:
+          opens && !opens.moves
+            ? openLabel(region, state)
+            : dropLabel(region, state, copies ? title : undefined),
         preview: strip?.rect ?? place,
         line:
           strip && region.kind === "strip"
@@ -391,6 +396,7 @@ export function resolveDrop({
 
   /** The bands along the window's edges, the nearest first. */
   const edges = (among: readonly SidebarEdge[]): SidebarEdge[] => {
+    if (geometry.mainOnly) return []
     const { body } = geometry
     const depths: Record<SidebarEdge, number> = {
       left: point.x - body.x,
