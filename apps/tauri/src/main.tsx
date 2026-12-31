@@ -3,6 +3,7 @@ import "@rocky/ui/globals.css"
 import { App, vaultFileReader } from "@rocky/app"
 import {
   createTauriClient,
+  createTauriPagePrinter,
   createTauriSelectedFiles,
   createTauriTerminals,
   pickFolderVault,
@@ -82,6 +83,7 @@ createRoot(root).render(
     <App
       engine={engine}
       makePdf={makePdf}
+      pagePrinter={createTauriPagePrinter()}
       spelling={spelling}
       client={client}
       pickVault={pickFolderVault}

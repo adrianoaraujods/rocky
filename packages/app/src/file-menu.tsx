@@ -20,7 +20,7 @@ import { createContext, type ReactNode, useContext } from "react"
 import type { IconActions } from "./change-icon.tsx"
 import { copyPath, systemPaths } from "./copy-path.ts"
 import { canAddPanel, type LayoutState, type Tab } from "./layout.ts"
-import { typstNoteOf } from "./export-pdf.ts"
+import type { PdfExports } from "./export-pdf.ts"
 import type { NewTab } from "./new-tab-click.ts"
 import type { PluginPlatform } from "./plugins.ts"
 import type { SystemApps } from "./system-apps.ts"
@@ -41,7 +41,7 @@ export type FileMenuActions = SystemApps &
     /** Copies its path in the system; undefined where the app does not know it. */
     copySystemPath?: (path: string) => void
     /** Saves the Typst note in a tab as a PDF; undefined where the app cannot. */
-    exportPdf?: (tab: Tab) => void
+    exportPdf?: PdfExports
   }
 
 export const FileMenuContext = createContext<FileMenuActions | undefined>(
@@ -287,14 +287,14 @@ export function useSystemItems(
   ]
 }
 
-/** Saves the note in `tab` as a PDF: for Typst notes only. */
+/** Saves the note in `tab` as a PDF: only where it can be. */
 export function ExportPdfItem({ tab }: { tab: Tab }) {
   const exportPdf = useContext(FileMenuContext)?.exportPdf
-  if (!exportPdf || !typstNoteOf(tab)) return null
+  if (exportPdf?.noteIn(tab) === undefined) return null
   return (
     <ContextMenuItem
       icon={<FileDownIcon aria-hidden />}
-      onClick={() => exportPdf(tab)}
+      onClick={() => exportPdf.run(tab)}
     >
       Export to PDF…
     </ContextMenuItem>

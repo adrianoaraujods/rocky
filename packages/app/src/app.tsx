@@ -6,6 +6,7 @@ import { BookmarksPanel } from "./bookmarks-panel.tsx"
 import { EditorView } from "@codemirror/view"
 import {
   type Client,
+  type PagePrinter,
   type SelectedFilesHost,
   type Snippet,
   type TerminalHost,
@@ -209,6 +210,11 @@ export type AppProps = {
   engine?: Engine
   /** Makes a Typst note a PDF; without it none can be exported. */
   makePdf?: PdfExporter
+  /**
+   * How Markdown notes become PDFs. Without it, a browser's own dialog does,
+   * and elsewhere none can be exported.
+   */
+  pagePrinter?: PagePrinter
   /** Checks the spelling of notes; without it nothing is underlined. */
   spelling?: Spelling
   /**
@@ -294,6 +300,7 @@ export function App({
   initialTheme = systemTheme(),
   engine,
   makePdf,
+  pagePrinter,
   spelling,
   client: vaultClient,
   pickVault,
@@ -1719,6 +1726,9 @@ export function App({
   })
   const exportPdf = useExportPdf({
     makePdf,
+    pagePrinter,
+    client,
+    embeds: { drawings, tables },
     selectedFiles,
     platform,
     textOf: (tab) =>

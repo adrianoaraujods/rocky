@@ -73,7 +73,7 @@ const PAGE = `<!doctype html>
 </html>
 `
 
-const diagramPicture = framePictures(async () => ({
+export const diagramPicture = framePictures(async () => ({
   "index.html": PAGE,
   "mermaid.js": (await import("mermaid/dist/mermaid.min.js?raw")).default,
   "page.js": PAGE_SCRIPT,

@@ -136,7 +136,7 @@ function linkLabel(node: Construct["node"]): string {
 }
 
 /** The size a picture says it has. */
-function pictureSize(svg: string) {
+export function pictureSize(svg: string) {
   const tag = /<svg[^>]*>/.exec(svg)?.[0] ?? ""
   const side = (name: string) =>
     Number(new RegExp(`\\s${name}="([\\d.]+)`).exec(tag)?.[1])
@@ -144,13 +144,9 @@ function pictureSize(svg: string) {
   return width > 0 && height > 0 ? { width, height } : undefined
 }
 
-type VaultWidgetOptions = {
+type VaultWidgetOptions = ShownLink & {
   host: MarkdownPreviewHost
   ancestry: readonly string[]
-  target: string
-  label: string
-  embed: boolean
-  size: RegExpMatchArray | null
 }
 
 class VaultWidget extends WidgetType {
@@ -445,7 +441,7 @@ class VaultWidget extends WidgetType {
 }
 
 /** A note or a part of one, with the definitions the rest of it has. */
-type NotePart = { source: string; definitions: string }
+export type NotePart = { source: string; definitions: string }
 
 /** A note, or a part of one, that is only read. */
 function readOnlyPreview(
@@ -483,7 +479,7 @@ function readOnlyPreview(
 }
 
 /** What an embed shows of a note, or null when it has no such part. */
-function embeddedPart(
+export function embeddedPart(
   file: string,
   target: string,
   result: Extract<LinkResolution, { status: "resolved" }>,
@@ -562,12 +558,17 @@ function blockSource(
   return block ? sourceOf(text, block) : null
 }
 
-/** The widget of a link or an embed; none for another node. */
-function vaultWidget(
-  node: Construct["node"],
-  host: MarkdownPreviewHost,
-  ancestry: readonly string[],
-): VaultWidget | undefined {
+/** Where a link or an embed leads, and what is shown for it. */
+export type ShownLink = {
+  target: string
+  label: string
+  embed: boolean
+  /** The width and height that an embed asks for, second and third. */
+  size: RegExpMatchArray | null
+}
+
+/** What is shown for a link or an embed; none for another node. */
+export function shownLink(node: Construct["node"]): ShownLink | undefined {
   // In a table the pipe before the alias is escaped.
   const wiki =
     node.type === "wikiLink" || node.type === "embed"
@@ -595,7 +596,17 @@ function vaultWidget(
       : size
         ? null
         : wiki?.alias) || (wiki ? wikiLinkLabel(target) : target)
-  return new VaultWidget({ host, ancestry, target, label, embed, size })
+  return { target, label, embed, size }
+}
+
+/** The widget of a link or an embed; none for another node. */
+function vaultWidget(
+  node: Construct["node"],
+  host: MarkdownPreviewHost,
+  ancestry: readonly string[],
+): VaultWidget | undefined {
+  const link = shownLink(node)
+  return link && new VaultWidget({ host, ancestry, ...link })
 }
 
 function vaultLinks(

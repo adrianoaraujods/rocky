@@ -311,14 +311,12 @@ function drawRows(
   }
 }
 
-/**
- * Draws a spreadsheet's embed: `link`, which opens the spreadsheet, as the bar
- * that names it, and the table in a box of its own. All text of the file is
- * put in as text, and of its colours and sizes only what is one.
- */
-export function drawSheet(link: HTMLElement, shown: ShownSheet): HTMLElement {
+/** The box of a spreadsheet's embed, with the bar that names it. */
+function drawBox(
+  link: HTMLElement,
+  { path, table }: Pick<ShownSheet, "path" | "table">,
+): HTMLElement {
   const doc = link.ownerDocument
-  const { table, path } = shown
   const box = doc.createElement("span")
   box.className = "rocky-sheet"
 
@@ -337,6 +335,19 @@ export function drawSheet(link: HTMLElement, shown: ShownSheet): HTMLElement {
     note.textContent = part
     bar.append(note)
   }
+  box.append(bar)
+  return box
+}
+
+/**
+ * Draws a spreadsheet's embed: `link`, which opens the spreadsheet, as the bar
+ * that names it, and the table in a box of its own. All text of the file is
+ * put in as text, and of its colours and sizes only what is one.
+ */
+export function drawSheet(link: HTMLElement, shown: ShownSheet): HTMLElement {
+  const doc = link.ownerDocument
+  const { table } = shown
+  const box = drawBox(link, shown)
 
   const scroller = doc.createElement("div")
   scroller.className = "rocky-sheet-scroll"
@@ -390,6 +401,26 @@ export function drawSheet(link: HTMLElement, shown: ShownSheet): HTMLElement {
     scroller.scrollTo({ top: drawAt(top), left, behavior: "instant" })
     drawAt(scroller.scrollTop)
   }).observe(scroller)
-  box.append(bar, scroller)
+  box.append(scroller)
+  return box
+}
+
+/**
+ * Draws a spreadsheet's embed for paper: all of its rows, no wider than the
+ * page. `link` names it, as in `drawSheet`.
+ */
+export function drawWholeSheet(
+  link: HTMLElement,
+  shown: Pick<ShownSheet, "path" | "table">,
+): HTMLElement {
+  const doc = link.ownerDocument
+  const { table } = shown
+  const box = drawBox(link, shown)
+  const element = doc.createElement("table")
+  const { group, width } = drawColumns(doc, table)
+  element.style.width = width
+  const rows = { start: 0, end: table.rows.length, carried: new Map() }
+  element.append(group, drawGroup(doc, table, rows))
+  box.append(element)
   return box
 }

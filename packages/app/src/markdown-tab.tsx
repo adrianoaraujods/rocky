@@ -21,13 +21,12 @@ import {
 } from "react"
 
 import { CodeTab, type HeaderSave } from "./code-tab.tsx"
-import { drawingFile, isDrawingNote } from "./drawing-note.ts"
-import { picturesOf } from "./drawing-files.ts"
-import { drawnText } from "./drawing-text.ts"
+import { isDrawingNote } from "./drawing-note.ts"
 import { type Drawings, DrawingView } from "./drawing-view.tsx"
 import type { Tables } from "./frame-tables.ts"
 import type { OpenedPluginFile } from "./layout.ts"
 import { linkCompletions, placesIn } from "./markdown-completion.ts"
+import { embedReaders } from "./markdown-embeds.ts"
 import { markupEnter } from "./markdown-enter.ts"
 import {
   frontmatterPanel,
@@ -47,7 +46,6 @@ import { TableMenu } from "./markdown-table-menu.tsx"
 import type { FramePicture } from "./frame-pictures.ts"
 import { keptAnswers } from "./kept-answers.ts"
 import type { ShownSheet } from "./markdown-sheet.ts"
-import { isDrawingPath } from "./paths.ts"
 import {
   PropertiesPanel,
   type PropertiesPanelHandle,
@@ -242,26 +240,7 @@ export function MarkdownTab({
           follow: (...args) => actions.current.onFollowLink(...args),
           openWeb: (...args) =>
             actions.current.onOpenWebLink?.(...args) ?? false,
-          drawing: (text, path, wanted) => {
-            const picture = actions.current.drawings?.picture
-            if (!picture) return undefined
-            if (isDrawingPath(path))
-              return picturesOf(text, path, shownFiles).then((pictures) =>
-                picture({ text: drawnText(text), pictures }, wanted),
-              )
-            return drawingFile(text, path, shownFiles, document).then((drawn) =>
-              picture({ text: drawn }, wanted),
-            )
-          },
-          table:
-            actions.current.tables &&
-            (async (path, place, wanted) => {
-              const bytes = await shownFiles.readFile(path)
-              if (!bytes) throw new Error("the file is missing")
-              const { tables: reader } = actions.current
-              if (!reader) throw new Error("the spreadsheet plugin is off")
-              return reader.read({ path, bytes, place }, wanted)
-            }),
+          ...embedReaders(shownFiles, () => actions.current),
           lastDrawn,
           openTableMenu: setTableMenu,
           cellWriting: writing,

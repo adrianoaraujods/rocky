@@ -10,7 +10,7 @@ const ALIASES: Record<string, string> = {
 }
 
 /** The language of a code block, by what follows its fence. */
-function languageOf(info: string): LanguageDescription | null {
+export function languageOf(info: string): LanguageDescription | null {
   const name = /^[^\s{]+/.exec(info)?.[0]?.toLowerCase()
   if (!name) return null
   return LanguageDescription.matchLanguageName(

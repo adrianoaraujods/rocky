@@ -4,6 +4,7 @@ import {
   type Client,
   ClientError,
   type LinkRewrite,
+  type PagePrinter,
   type SelectedFilesHost,
   type TreeNode,
   type VaultDelta,
@@ -470,6 +471,7 @@ async function start(
   toolPlugins = [board],
   platform?: PluginPlatform,
   makePdf?: PdfExporter,
+  pagePrinter?: PagePrinter,
 ): Promise<User> {
   const user = userEvent.setup()
   render(
@@ -483,6 +485,7 @@ async function start(
       appWindow={appWindow}
       platform={platform}
       makePdf={makePdf}
+      pagePrinter={pagePrinter}
     />,
   )
   await user.click(screen.getByRole("button", { name: "Open folder…" }))
@@ -3623,6 +3626,7 @@ describe("Export to PDF…", () => {
     saveAs = vi.fn<SaveAs>(async () => true),
     platform = "desktop" as PluginPlatform,
     disk = { text: "outside", full: false },
+    pagePrinter = undefined as PagePrinter | undefined,
   } = {}) {
     const user = await start(
       vault,
@@ -3633,6 +3637,7 @@ describe("Export to PDF…", () => {
       undefined,
       platform,
       makePdf,
+      pagePrinter,
     )
     return { user, vault, makePdf, saveAs }
   }
@@ -3732,7 +3737,27 @@ describe("Export to PDF…", () => {
     expect(saveAs).toHaveBeenCalledOnce()
   })
 
-  it("is for Typst notes only, and not there on Android", async () => {
+  it("prints a Markdown note with what is typed, and saves that", async () => {
+    const pagePrinter = vi.fn<(page: Document) => Promise<Uint8Array>>(
+      async () => PDF,
+    )
+    const { user, vault, makePdf, saveAs } = await startExporting({
+      pagePrinter,
+    })
+    await openFromTree(user, "Ideas")
+    const editor = await editorWith("ideas")
+    vault.failing.add("Ideas.md")
+    act(() => typeAtEnd(editor, " **typed**"))
+    await exportFrom(user, "Ideas.md")
+    await waitFor(() => expect(saveAs.mock.calls).toEqual([["Ideas.pdf", PDF]]))
+    const [printed] = pagePrinter.mock.calls[0] ?? []
+    expect(printed?.title).toBe("Ideas")
+    expect(printed?.body.textContent).toBe("ideas typed")
+    expect(printed?.querySelector("strong")?.textContent).toBe("typed")
+    expect(makePdf).not.toHaveBeenCalled()
+  })
+
+  it("is not there for what this app cannot make a PDF of", async () => {
     const { user } = await startExporting()
     await openFromTree(user, "Ideas")
     await editorWith("ideas")

@@ -267,7 +267,7 @@
       {
         "id": "export-pdf",
         "title": "Export to PDF…",
-        "keywords": ["save", "print", "typst"]
+        "keywords": ["save", "print", "typst", "markdown"]
       },
       { "id": "delete-file", "title": "Delete in the file tree" },
       {

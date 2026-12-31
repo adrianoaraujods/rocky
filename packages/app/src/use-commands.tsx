@@ -15,7 +15,6 @@ import {
 
 import { isZoomCommand, type useAppZoom } from "./app-zoom.tsx"
 import { CommandDialog, type CommandDialogEntry } from "./command-dialog.tsx"
-import { typstNoteOf } from "./export-pdf.ts"
 import {
   type FileMenuActions,
   isOpenFileCommand,
@@ -221,15 +220,15 @@ export function useCommands({
     runCommand: runCommandRef,
   })
   // Of the open file, when what has the focus is a tool.
-  const typstTab = [
+  const exportedTab = [
     focusedTab,
     ...layoutPanels(layoutState).map((panel) =>
       panel.tabs.find(({ id }) => id === panel.activeTabId),
     ),
   ].find(
     (tab) =>
-      typstNoteOf(tab) &&
-      (tab === focusedTab || typstNoteOf(tab)?.path === openFilePath),
+      fileMenu.exportPdf?.noteIn(tab) !== undefined &&
+      (tab === focusedTab || fileMenu.exportPdf.noteIn(tab) === openFilePath),
   )
   const currentWebUrl =
     focusedTab?.content.type === "web-page" ? focusedTab.content.url : undefined
@@ -297,7 +296,7 @@ export function useCommands({
           ? { disabled: !openVaultRef || !currentWebUrl }
           : undefined
       case "export-pdf":
-        return fileMenu.exportPdf && { disabled: !typstTab }
+        return fileMenu.exportPdf && { disabled: !exportedTab }
       case "copy-file":
       case "move-file":
       case "show-also-in":
@@ -469,7 +468,7 @@ export function useCommands({
         showTool("files", () => sidebarActions.current?.newFolder())
         break
       case "export-pdf":
-        if (typstTab) fileMenu.exportPdf?.(typstTab)
+        if (exportedTab) fileMenu.exportPdf?.run(exportedTab)
         break
       case "copy-file":
         if (openFilePath)
