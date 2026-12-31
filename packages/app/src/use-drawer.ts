@@ -251,20 +251,25 @@ function tabStops(root: Element): HTMLElement[] {
   )
 }
 
-/** Keeps Tab inside `root` and the toasts, which lie over it. */
+/**
+ * Keeps Tab inside `root` and the toasts, which lie over it. A toast that is
+ * leaving stays in the page for a moment, and would take the focus with it.
+ */
 function trapTab(root: HTMLElement, event: KeyboardEvent) {
   const toasts = document.querySelector("[data-sonner-toaster]")
-  const groups = [tabStops(root), toasts ? tabStops(toasts) : []].filter(
-    (stops) => stops.length > 0,
-  )
+  const staying = toasts
+    ? tabStops(toasts).filter((stop) => !stop.closest('[data-removed="true"]'))
+    : []
+  const groups = [tabStops(root), staying].filter((stops) => stops.length > 0)
   const [first] = groups
   if (!first) return
   const at = document.activeElement as HTMLElement
   const group = groups.findIndex((stops) => stops.includes(at))
   if (group === -1) {
-    if (!event.shiftKey) return
+    // From the panel itself, the browser knows what comes next.
+    if (!event.shiftKey && root.contains(at)) return
     event.preventDefault()
-    first.at(-1)?.focus()
+    first.at(event.shiftKey ? -1 : 0)?.focus()
     return
   }
   const step = event.shiftKey ? -1 : 1
