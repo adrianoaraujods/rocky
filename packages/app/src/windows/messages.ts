@@ -50,6 +50,8 @@ export type WindowMessage =
   | { type: "changed"; delta: VaultDelta }
   | { type: "settings"; settings: WorkspaceSettings }
   | { type: "theme"; theme: Theme }
+  /** The commands of template scripts were changed on this device. */
+  | { type: "script-commands" }
   /** Asked: the window saves what it has of the files. Fails when it cannot. */
   | ({ type: "save" } & SaveRequest)
   /** Asked of the main window: resolves once no other window moves files. */

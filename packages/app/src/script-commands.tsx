@@ -1,23 +1,44 @@
 import { Button } from "@rocky/ui/components/button"
 import { Input } from "@rocky/ui/components/input"
-import { type FormEvent, use, useId, useState } from "react"
+import { type FormEvent, use, useId, useRef, useState } from "react"
 
 import { Section } from "./settings-section.tsx"
 import { messageOf } from "./tab-state.tsx"
-import { TemplateScriptsContext } from "./template-scripts.tsx"
+import {
+  type ChangeCommands,
+  TemplateScriptsContext,
+} from "./template-scripts.tsx"
 
 /** The program that runs the scripts of each extension on this device. */
 export function ScriptCommandsSetting() {
-  const { commands, setCommands } = use(TemplateScriptsContext)
+  const { commands, problem, readCommands, changeCommands } = use(
+    TemplateScriptsContext,
+  )
   const id = useId()
   const [extension, setExtension] = useState("")
   const [command, setCommand] = useState("")
   const [error, setError] = useState<string>()
+  if (problem !== undefined)
+    return (
+      <Section title="Template scripts">
+        <p role="alert" className="text-destructive text-xs wrap-anywhere">
+          The commands could not be read: {problem}
+        </p>
+        <Button
+          variant="outline"
+          size="sm"
+          className="self-start"
+          onClick={readCommands}
+        >
+          Try again
+        </Button>
+      </Section>
+    )
   if (!commands) return null
 
-  async function save(next: Record<string, string>): Promise<boolean> {
+  async function save(change: ChangeCommands): Promise<boolean> {
     try {
-      await setCommands(next)
+      await changeCommands(change)
       setError(undefined)
       return true
     } catch (cause) {
@@ -32,9 +53,10 @@ export function ScriptCommandsSetting() {
       .trim()
       .replace(/^\*?\./, "")
       .toLowerCase()}`
-    if (await save({ ...commands, [key]: command.trim() })) {
-      setExtension("")
-      setCommand("")
+    if (await save((now) => ({ ...now, [key]: command.trim() }))) {
+      // What was typed meanwhile is for the next one.
+      setExtension((now) => (now === extension ? "" : now))
+      setCommand((now) => (now === command ? "" : now))
     }
   }
 
@@ -50,20 +72,21 @@ export function ScriptCommandsSetting() {
             <li key={key} className="flex items-center gap-2">
               <span className="w-16 shrink-0 truncate font-mono">{key}</span>
               <CommandField
-                // What could not be saved shows as it was.
-                key={`${value} ${error}`}
                 label={`Command for ${key}`}
                 saved={value}
-                onSave={(typed) => void save({ ...commands, [key]: typed })}
+                onSave={(typed) => save((now) => ({ ...now, [key]: typed }))}
               />
               <Button
                 variant="ghost"
                 size="sm"
                 aria-label={`Remove ${key}`}
-                onClick={() => {
-                  const { [key]: _, ...others } = commands
-                  void save(others)
-                }}
+                onClick={() =>
+                  void save((now) =>
+                    Object.fromEntries(
+                      Object.entries(now).filter(([one]) => one !== key),
+                    ),
+                  )
+                }
               >
                 Remove
               </Button>
@@ -110,7 +133,10 @@ export function ScriptCommandsSetting() {
   )
 }
 
-/** A command, saved as the user leaves the field or presses Enter. */
+/**
+ * A command, saved as the user leaves the field or presses Enter. What could not
+ * be saved shows as it was.
+ */
 function CommandField({
   label,
   saved,
@@ -118,13 +144,24 @@ function CommandField({
 }: {
   label: string
   saved: string
-  onSave: (typed: string) => void
+  onSave: (typed: string) => Promise<boolean>
 }) {
-  const [typed, setTyped] = useState(saved)
-  function save() {
+  // What is typed, until it is saved or refused.
+  const [typed, setTyped] = useState<string>()
+  // The command being saved last.
+  const saving = useRef<string>(undefined)
+  async function save() {
+    if (typed === undefined) return
     const command = typed.trim()
-    if (!command) setTyped(saved)
-    else if (command !== saved) onSave(command)
+    if (command === saving.current) return
+    if (command && command !== (saving.current ?? saved)) {
+      saving.current = command
+      await onSave(command)
+      // One typed after it is still to be saved.
+      if (saving.current !== command) return
+      saving.current = undefined
+    }
+    setTyped((now) => (now === typed ? undefined : now))
   }
   return (
     <Input
@@ -132,11 +169,11 @@ function CommandField({
       className="flex-1 font-mono"
       autoCapitalize="none"
       spellCheck={false}
-      value={typed}
+      value={typed ?? saved}
       onChange={(event) => setTyped(event.target.value)}
-      onBlur={save}
+      onBlur={() => void save()}
       onKeyDown={(event) => {
-        if (event.key === "Enter") save()
+        if (event.key === "Enter") void save()
       }}
     />
   )

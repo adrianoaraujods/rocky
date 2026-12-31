@@ -225,7 +225,11 @@ async function show(
     onRootChange: () => {},
     ...props,
   }
-  const scripts = { valuesFor, setCommands: async () => {} }
+  const scripts = {
+    valuesFor,
+    readCommands: () => {},
+    changeCommands: async () => {},
+  }
   const view = render(<VaultSidebar {...all} />, {
     wrapper: ({ children }) => (
       <TemplateScriptsContext value={scripts}>

@@ -1453,6 +1453,7 @@ export function App({
     sidebarActions,
     setTheme,
     onSettings: settingsChanged,
+    onScriptCommands: () => scripts.readCommands(),
     typeOf,
     showTool,
     newTool: (toolId) => void layoutDispatch({ type: "openExtraTool", toolId }),
@@ -1816,6 +1817,7 @@ export function App({
     plugins,
     host: templateScripts,
     saveFile: flushToCopy,
+    onCommandsSaved: () => peers?.tell({ type: "script-commands" }),
   })
   const templateInserter = useInsertTemplate({
     scripts,

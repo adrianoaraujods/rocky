@@ -119,6 +119,7 @@ export function useWindows({
   sidebarActions,
   setTheme,
   onSettings,
+  onScriptCommands,
   typeOf,
   showTool,
   newTool,
@@ -144,6 +145,8 @@ export function useWindows({
   setTheme: (theme: Theme) => void
   /** The settings are these now, as the main window has them. */
   onSettings: (settings: WorkspaceSettings) => void
+  /** Another window changed the commands of template scripts. */
+  onScriptCommands: () => void
   /** What the plugins that are on open the file at `path` as. */
   typeOf: (path: string) => RegisteredDocumentType | undefined
   showTool: (toolId: string, then?: () => void) => void
@@ -227,6 +230,8 @@ export function useWindows({
           return onSettings(message.settings)
         case "theme":
           return setTheme(message.theme)
+        case "script-commands":
+          return onScriptCommands()
         case "save":
           return save(message)
         case "turn":

@@ -8,6 +8,7 @@ import type {
 import {
   createContext,
   type ReactNode,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -21,6 +22,7 @@ import {
   scriptsOf,
   TEMPLATE_SCRIPTS_PLUGIN_ID,
 } from "./script-files.ts"
+import { messageOf } from "./tab-state.tsx"
 import { localTime, typeOfTemplate } from "./templates.ts"
 
 /** What a template is filled in with, besides the file's name. */
@@ -53,8 +55,19 @@ export type TemplateScripts = {
   valuesFor(template: string, file: FileToFill): Promise<FilledWith>
   /** The command for each extension on this device; none where none can run. */
   commands?: Readonly<Record<string, string>>
-  setCommands(commands: Record<string, string>): Promise<void>
+  /** Why the commands could not be read, while they could not. */
+  problem?: string
+  readCommands(): void
+  /**
+   * Saves the commands as `change` makes them out of those there are once the
+   * changes asked for before are done.
+   */
+  changeCommands(change: ChangeCommands): Promise<void>
 }
+
+export type ChangeCommands = (
+  now: Readonly<Record<string, string>>,
+) => Record<string, string>
 
 export const plainValues = async (): Promise<FilledWith> => ({
   now: localTime(new Date()),
@@ -62,7 +75,8 @@ export const plainValues = async (): Promise<FilledWith> => ({
 
 export const TemplateScriptsContext = createContext<TemplateScripts>({
   valuesFor: plainValues,
-  setCommands: async () => {},
+  readCommands: () => {},
+  changeCommands: async () => {},
 })
 
 /** How long a script runs before the user is told that it does. */
@@ -80,6 +94,8 @@ export function useTemplateScripts(given: {
   host: TemplateScriptHost | undefined
   /** Saves the edits to the file at a path; fails when it cannot. */
   saveFile: (path: string) => Promise<void>
+  /** Called once this window saved other commands. */
+  onCommandsSaved?: () => void
 }): { scripts: TemplateScripts; scriptDialog: ReactNode } {
   const { host, settings } = given
   const latest = useRef(given)
@@ -87,21 +103,29 @@ export function useTemplateScripts(given: {
     latest.current = given
   })
   const [commands, setCommands] = useState<Record<string, string>>()
+  const [problem, setProblem] = useState<string>()
   const [shown, setShown] = useState<ScriptShown>()
   /** One at a time: each may need its dialog. */
   const running = useRef(false)
 
-  useEffect(() => {
-    let current = true
-    host?.commands().then(
-      (known) => current && setCommands(known),
-      // Asked for again as a script is to run, which then says why.
-      () => {},
+  /** The last thing done with the commands: one at a time. */
+  const lastChange = useRef<Promise<unknown>>(Promise.resolve())
+  const inTurn = useCallback(<T,>(run: () => Promise<T>): Promise<T> => {
+    const done = lastChange.current.then(run)
+    lastChange.current = done.catch(() => {})
+    return done
+  }, [])
+  const readCommands = useCallback(() => {
+    if (!host) return
+    inTurn(() => host.commands()).then(
+      (known) => {
+        setCommands(known)
+        setProblem(undefined)
+      },
+      (cause: unknown) => setProblem(messageOf(cause)),
     )
-    return () => {
-      current = false
-    }
-  }, [host])
+  }, [host, inTurn])
+  useEffect(readCommands, [readCommands])
 
   const isOn = isEnabled(settings)
   const scripts = useMemo((): TemplateScripts => {
@@ -233,12 +257,20 @@ export function useTemplateScripts(given: {
       extensions: isOn ? scriptExtensions(commands) : undefined,
       valuesFor,
       commands: isOn ? commands : undefined,
-      async setCommands(next) {
-        await host?.setCommands(next)
-        setCommands(next)
+      problem: isOn ? problem : undefined,
+      readCommands,
+      changeCommands: async (change) => {
+        if (!host) return
+        await inTurn(async () => {
+          const next = change(await host.commands())
+          await host.setCommands(next)
+          setCommands(next)
+          setProblem(undefined)
+        })
+        latest.current.onCommandsSaved?.()
       },
     }
-  }, [host, isOn, commands])
+  }, [host, isOn, commands, problem, readCommands, inTurn])
 
   return {
     scripts,

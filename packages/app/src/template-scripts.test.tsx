@@ -9,7 +9,7 @@ import type {
 } from "@rocky/client"
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { BUILT_IN_PLUGINS } from "./plugins.ts"
 import { ScriptCommandsSetting } from "./script-commands.tsx"
@@ -56,6 +56,10 @@ function device(files: Record<string, string>) {
     until?: Promise<ScriptOutcome>
     /** Has the script that runs ask; gives what withdraws the question. */
     ask?: (question: ScriptQuestion) => () => void
+    /** What a change of the commands waits for. */
+    saving?: Promise<void>
+    /** Whether the commands cannot be read. */
+    unreadable?: boolean
     /** Whether the answers do not get there. */
     refuses?: boolean
   } = {}
@@ -64,8 +68,12 @@ function device(files: Record<string, string>) {
     if (given.refuses) throw new Error("the window is gone")
   }
   const host: TemplateScriptHost = {
-    commands: async () => commands,
+    async commands() {
+      if (given.unreadable) throw new Error("scripts.json is cut")
+      return commands
+    },
     async setCommands(next) {
+      await given.saving
       if (Object.keys(next).some((key) => key.includes("/")))
         throw new Error("that is not an extension")
       commands = next
@@ -118,12 +126,15 @@ function setup({
   files = { ...FILES } as Record<string, string>,
   settings = ON,
   desktop = true,
+  unreadable = false,
 }: {
+  unreadable?: boolean
   files?: Record<string, string>
   settings?: WorkspaceSettings
   desktop?: boolean
 } = {}) {
   const shell = device(files)
+  shell.given.unreadable = unreadable
   const client = {
     tree: async () => treeOf(Object.keys(files)),
   } as unknown as Client
@@ -135,6 +146,7 @@ function setup({
     plugins: BUILT_IN_PLUGINS,
     host: desktop ? shell.host : undefined,
     saveFile: async (path: string) => void shell.log.push(`saved ${path}`),
+    onCommandsSaved: vi.fn<() => void>(),
   }
   function Harness() {
     const made = useTemplateScripts(given)
@@ -157,7 +169,17 @@ function setup({
     })
     return { answer }
   }
-  return { ...shell, files, ask, user: userEvent.setup() }
+  return {
+    ...shell,
+    files,
+    ask,
+    user: userEvent.setup(),
+    commandsSaved: given.onCommandsSaved,
+    scripts() {
+      if (!scripts) throw new Error("not shown yet")
+      return scripts
+    },
+  }
 }
 
 const allow = async () => {
@@ -419,4 +441,62 @@ it("the commands are set for this device", async () => {
   expect((await screen.findByRole("alert")).textContent).toContain(
     "not an extension",
   )
+})
+
+it("commands changed at the same moment are all saved", async () => {
+  const { user, commands, given } = setup()
+  let land!: () => void
+  given.saving = new Promise((resolve) => {
+    land = resolve
+  })
+  const node = await screen.findByLabelText("Command for .js")
+  await user.clear(node)
+  await user.type(node, "deno{Enter}")
+  await user.type(screen.getByLabelText("Extension to add"), "py")
+  await user.type(screen.getByLabelText("Its command"), "python3{Enter}")
+  await act(async () => land())
+  await waitFor(() =>
+    expect(commands()).toEqual({ ".js": "deno", ".py": "python3" }),
+  )
+})
+
+it("a command that is refused leaves what is typed in the others", async () => {
+  const { user, host, given, scripts } = setup()
+  await act(() => host.setCommands({ ".js": "node", ".py": "python3" }))
+  act(() => scripts().readCommands())
+  let refuse!: (why: Error) => void
+  given.saving = new Promise((_, reject) => {
+    refuse = reject
+  })
+  const python = await screen.findByLabelText("Command for .py")
+  const node = screen.getByLabelText("Command for .js")
+  await user.type(node, " --x")
+  await user.click(python)
+  await user.type(python, " -u")
+  await act(async () => refuse(new Error("disk full")))
+  expect((await screen.findByRole("alert")).textContent).toContain("disk full")
+  expect(node).toHaveProperty("value", "node")
+  expect(python).toHaveProperty("value", "python3 -u")
+  expect(document.activeElement).toBe(python)
+})
+
+it("commands that cannot be read are told of, and read again", async () => {
+  const { user, given } = setup({ unreadable: true })
+  expect((await screen.findByRole("alert")).textContent).toContain(
+    "scripts.json is cut",
+  )
+  given.unreadable = false
+  await user.click(screen.getByRole("button", { name: "Try again" }))
+  await screen.findByLabelText("Command for .js")
+})
+
+it("tells the other windows of changed commands, which read them again", async () => {
+  const { user, commandsSaved, host, scripts } = setup()
+  await user.type(await screen.findByLabelText("Extension to add"), "tcl")
+  await user.type(screen.getByLabelText("Its command"), "tclsh{Enter}")
+  await waitFor(() => expect(commandsSaved).toHaveBeenCalledOnce())
+  // As another window does when it is told.
+  await act(() => host.setCommands({ ".rb": "ruby" }))
+  act(() => scripts().readCommands())
+  await waitFor(() => expect(scripts().extensions?.has(".rb")).toBe(true))
 })
