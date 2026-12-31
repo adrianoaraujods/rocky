@@ -9,7 +9,13 @@ import {
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import type { PdfDocument, PdfLoader, PdfPage } from "./pdf-document.ts"
+import type {
+  PdfDocument,
+  PdfLoader,
+  PdfOutlineEntry,
+  PdfPage,
+} from "./pdf-document.ts"
+import { PdfOutline } from "./pdf-outline.tsx"
 import { PdfPlaces, PdfPlacesContext } from "./pdf-places.ts"
 import { PdfTab } from "./pdf-tab.tsx"
 
@@ -23,7 +29,7 @@ type Size = { width: number; height: number }
 const PAPER: Size = { width: 600, height: 800 }
 
 /** A document of pages that records what was drawn, stopped and freed. */
-function fakeDocument(pages: number | Size[]) {
+function fakeDocument(pages: number | Size[], outline: PdfOutlineEntry[] = []) {
   const sizes =
     typeof pages === "number"
       ? Array.from({ length: pages }, () => PAPER)
@@ -55,6 +61,7 @@ function fakeDocument(pages: number | Size[]) {
         release: () => released.push(number),
       }
     },
+    getOutline: async () => outline,
     destroy,
   }
   return { document, drawn, cancelled, released, destroy }
@@ -85,6 +92,12 @@ const pagesThere = () =>
   [...document.querySelectorAll<HTMLElement>("[data-pdf-page]")].map((page) =>
     Number(page.dataset.pdfPage),
   )
+
+const someBytes = async () => new Uint8Array([1])
+/** An entry of the Outline tool. */
+const entry = (name: string) => screen.findByRole("button", { name })
+const marked = () =>
+  document.querySelector('[aria-current="location"]')?.textContent
 
 /** Scrolls as the user does. */
 function scrollTo(top: number) {
@@ -470,6 +483,137 @@ describe("PdfTab", () => {
       await act(() => places.openAt(file.path, 7, async () => true))
       expect(await screen.findByText("Text of page 7")).toBeTruthy()
       expect(pageArea().scrollTop).toBe(816 * 6)
+    })
+
+    describe("its outline in the Outline tool", () => {
+      const OUTLINE: PdfOutlineEntry[] = [
+        { title: "Start", depth: 0, target: { page: 1, part: 0 } },
+        { title: "Method", depth: 0, target: { page: 3, part: 0 } },
+        { title: "Data", depth: 1, target: { page: 3, part: 0.25 } },
+        { title: "Model", depth: 1, target: { page: 3, part: 0.5 } },
+        { title: "Results", depth: 0, target: { page: 6, part: 0 } },
+        { title: "Website", depth: 0, target: { url: "https://a.example/" } },
+        { title: "Broken", depth: 0 },
+      ]
+      const openWeb = vi.fn<(url: string, system: boolean) => void>()
+
+      /** The PDF's tab with the tool beside it. */
+      function openBoth(outline = OUTLINE, pages = 10) {
+        width = 632
+        height = 800
+        const fake = fakeDocument(pages, outline)
+        const places = new PdfPlaces()
+        const load = vi.fn<PdfLoader>().mockResolvedValue(fake.document)
+        const both = (revision: number) => (
+          <PdfPlacesContext value={places}>
+            <PdfTab
+              file={file}
+              readFile={someBytes}
+              load={load}
+              revision={revision}
+            />
+            <PdfOutline file={file} active onOpenWeb={openWeb} />
+          </PdfPlacesContext>
+        )
+        const view = render(both(0))
+        return {
+          load,
+          change: (revision: number) => view.rerender(both(revision)),
+        }
+      }
+
+      it("lists the entries, and scrolls to the place of the one picked", async () => {
+        openBoth()
+        await userEvent.click(await entry("Model"))
+        // Page 3 starts at 1648 and is 800 high; some room stays above.
+        expect(pageArea().scrollTop).toBe(1648 + 400 - 16)
+        expect(pageBox().value).toBe("3")
+        await waitFor(() => expect(marked()).toBe("Model"))
+
+        await userEvent.click(await entry("Results"))
+        expect(pageArea().scrollTop).toBe(816 * 5)
+        await waitFor(() => expect(marked()).toBe("Results"))
+      })
+
+      it("marks the entry of the page in view, as it scrolls", async () => {
+        openBoth()
+        await entry("Start")
+        await waitFor(() => expect(marked()).toBe("Start"))
+        scrollTo(816 * 2)
+        await waitFor(() => expect(marked()).toBe("Method"))
+        scrollTo(816 * 2 + 210)
+        await waitFor(() => expect(marked()).toBe("Data"))
+        // A page with no entry of its own is under the last one before it.
+        scrollTo(816 * 4)
+        await waitFor(() => expect(marked()).toBe("Model"))
+        scrollTo(816 * 7)
+        await waitFor(() => expect(marked()).toBe("Results"))
+      })
+
+      it("marks the entry that starts further down the page in view", async () => {
+        openBoth([
+          { title: "One", depth: 0, target: { page: 1, part: 0 } },
+          { title: "Two", depth: 0, target: { page: 2, part: 0.6 } },
+        ])
+        await entry("One")
+        scrollTo(816)
+        await waitFor(() => expect(marked()).toBe("Two"))
+      })
+
+      it("marks the one picked of two that lead to the same place", async () => {
+        openBoth([
+          { title: "Part", depth: 0, target: { page: 4, part: 0 } },
+          { title: "Chapter", depth: 1, target: { page: 4, part: 0 } },
+        ])
+        await userEvent.click(await entry("Part"))
+        await waitFor(() => expect(marked()).toBe("Part"))
+        await userEvent.click(await entry("Chapter"))
+        await waitFor(() => expect(marked()).toBe("Chapter"))
+      })
+
+      it("opens an entry that leads to the web, and none that leads nowhere", async () => {
+        openBoth()
+        await userEvent.click(await entry("Website"))
+        expect(openWeb).toHaveBeenCalledExactlyOnceWith(
+          "https://a.example/",
+          false,
+        )
+        const broken = await entry("Broken")
+        expect(broken.getAttribute("aria-disabled")).toBe("true")
+        await userEvent.click(broken)
+        expect(pageArea().scrollTop).toBe(0)
+        await waitFor(() => expect(marked()).toBe("Start"))
+      })
+
+      it("says so when the PDF has no outline", async () => {
+        openBoth([])
+        expect(await screen.findByText("This PDF has no outline.")).toBeTruthy()
+      })
+
+      it("says why when the PDF could not be opened", async () => {
+        const { load, change } = openBoth()
+        await entry("Start")
+        load.mockRejectedValue(new Error("Invalid PDF structure."))
+        change(1)
+        expect(
+          await screen.findByText(
+            "The outline could not be read: Invalid PDF structure.",
+          ),
+        ).toBeTruthy()
+      })
+
+      it("lists the entries of the file as it is now", async () => {
+        const { load, change } = openBoth()
+        await entry("Start")
+        load.mockResolvedValue(
+          fakeDocument(10, [
+            { title: "New", depth: 0, target: { page: 1, part: 0 } },
+          ]).document,
+        )
+        change(1)
+        expect(await entry("New")).toBeTruthy()
+        expect(screen.queryByRole("button", { name: "Start" })).toBeNull()
+      })
     })
 
     it("keeps the text of the pages a selection goes over", async () => {

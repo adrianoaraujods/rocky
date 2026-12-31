@@ -15,6 +15,7 @@ function document(pages: string[]): PdfDocument {
         getText: async () => pages[number - 1] ?? "",
       }
     },
+    getOutline: async () => [],
     destroy: vi.fn<() => Promise<void>>(async () => {}),
   }
 }

@@ -3,21 +3,18 @@
 // The Outline tool (issue #65): the focused note's headings,
 // listed in the sidebar; picking one moves the editor's caret to it.
 
-import type { Client, Heading } from "@rocky/client"
-import { useEffect, useRef, useState } from "react"
+import type { Client } from "@rocky/client"
+import { useCallback, useMemo } from "react"
 
 import { currentHeading, headingDepths, headingLevel } from "./headings.ts"
 import { noteNameOf } from "./layout.ts"
-import { isDrawingPath, isMarkdownPath } from "./paths.ts"
 import {
-  count,
-  ToolError,
-  ToolMessage,
-  ToolPanel,
-  ToolRow,
-  ToolWaiting,
-} from "./tool-panel.tsx"
-import { useHeldWhilePressed } from "./use-pressed.ts"
+  type OutlineEntry,
+  type OutlineMark,
+  OutlinePanel,
+} from "./outline-panel.tsx"
+import { isDrawingPath, isMarkdownPath } from "./paths.ts"
+import { count, ToolMessage, ToolPanel } from "./tool-panel.tsx"
 
 export type TocPanelProps = {
   client: Client
@@ -33,13 +30,7 @@ export type TocPanelProps = {
   onJump: (offset: number) => void
 }
 
-/** What was read, and for which note. */
-type Read = { path: string } & (
-  | { headings: Heading[]; depths: number[] }
-  | { error: string }
-)
-
-const INDENT = ["pl-2", "pl-5", "pl-8", "pl-11", "pl-14", "pl-17"] as const
+type HeadingEntry = OutlineEntry & { offset: number }
 
 /**
  * The focused note's headings, nested as they are in the note, with the one
@@ -55,89 +46,60 @@ export function TocPanel({
   getCaret,
   onJump,
 }: TocPanelProps) {
-  const [read, setRead] = useState<Read>()
-  const held = useHeldWhilePressed(read)
-  const [caret, setCaret] = useState<number>()
-  const list = useRef<HTMLUListElement>(null)
+  const read = useCallback(async (): Promise<HeadingEntry[]> => {
+    try {
+      const [headings, text] = await Promise.all([
+        client.noteHeadings(path),
+        // Only the nesting needs the text; without it the list is flat.
+        client.readNote(path).catch(() => ""),
+      ])
+      const depths = headingDepths(
+        headings.map(({ offset }) => headingLevel(text, offset)),
+      )
+      return headings.map(({ text: title, label, offset }, index) => ({
+        key: `${offset}:${title}`,
+        text: title,
+        hint: label ?? undefined,
+        depth: depths[index],
+        offset,
+      }))
+    } catch (cause) {
+      throw new Error(`The headings could not be read: ${String(cause)}`, {
+        cause,
+      })
+    }
+  }, [client, path])
 
-  useEffect(() => {
-    if (!active || !path) return
-    let stale = false
-    Promise.all([
-      client.noteHeadings(path),
-      // Only the nesting needs the text; without it the list is flat.
-      client.readNote(path).catch(() => ""),
-    ]).then(
-      ([headings, text]) => {
-        if (stale) return
-        const depths = headingDepths(
-          headings.map(({ offset }) => headingLevel(text, offset)),
-        )
-        setRead({ path, headings, depths })
+  const mark = useMemo<OutlineMark<HeadingEntry> | undefined>(
+    () =>
+      getCaret && {
+        current: (entries) => currentHeading(entries, getCaret()),
+        // The editor moves the page's selection with its caret.
+        follow(changed) {
+          document.addEventListener("selectionchange", changed)
+          return () => document.removeEventListener("selectionchange", changed)
+        },
       },
-      (cause: unknown) => {
-        if (!stale)
-          setRead({
-            path,
-            error: `The headings could not be read: ${String(cause)}`,
-          })
-      },
+    [getCaret],
+  )
+
+  if (!path)
+    return (
+      <ToolPanel label="Outline">
+        <ToolMessage>Open a note or a PDF to see its outline.</ToolMessage>
+      </ToolPanel>
     )
-    return () => {
-      stale = true
-    }
-    // A new revision means the vault changed, so what was read may be old.
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies
-  }, [client, active, path, revision])
-
-  // Another note's headings are never shown as this one's.
-  const own = held?.path === path ? held : undefined
-  const headings = own && "headings" in own ? own.headings : undefined
-
-  // The editor moves the page's selection with its caret.
-  useEffect(() => {
-    if (!active || !headings || !getCaret) return
-    let frame = 0
-    const update = () => {
-      cancelAnimationFrame(frame)
-      frame = requestAnimationFrame(() => setCaret(getCaret()))
-    }
-    update()
-    document.addEventListener("selectionchange", update)
-    return () => {
-      cancelAnimationFrame(frame)
-      document.removeEventListener("selectionchange", update)
-    }
-  }, [active, headings, getCaret])
-
-  const current = headings ? currentHeading(headings, caret) : -1
-
-  // Scrolls this list only: scrollIntoView would move the page as well.
-  useEffect(() => {
-    const row = list.current?.children[current]
-    const scroller = row?.closest("[data-tool-scroll]")
-    if (!row || !scroller) return
-    const box = row.getBoundingClientRect()
-    const view = scroller.getBoundingClientRect()
-    if (box.top < view.top) scroller.scrollTop -= view.top - box.top
-    else if (box.bottom > view.bottom)
-      scroller.scrollTop += box.bottom - view.bottom
-  }, [current])
-
   return (
-    <ToolPanel
-      label="Outline"
-      busy={Boolean(path) && !own}
-      subject={path && noteNameOf(path)}
-      detail={headings?.length ? count(headings.length, "heading") : undefined}
-    >
-      {!path ? (
-        <ToolMessage>Open a note to see its headings.</ToolMessage>
-      ) : !own ? (
-        <ToolWaiting>Reading…</ToolWaiting>
-      ) : "error" in own ? (
-        <ToolError>{own.error}</ToolError>
-      ) : own.headings.length === 0 ? (
+    <OutlinePanel
+      path={path}
+      name={noteNameOf(path)}
+      active={active}
+      read={read}
+      revision={revision}
+      mark={mark}
+      countOf={(amount) => count(amount, "heading")}
+      label="Headings"
+      empty={
         <ToolMessage
           hint={
             isDrawingPath(path)
@@ -149,24 +111,8 @@ export function TocPanel({
             ? "A drawing has no headings."
             : "This note has no headings."}
         </ToolMessage>
-      ) : (
-        <ul ref={list} aria-label="Headings">
-          {own.headings.map((heading, index) => (
-            <li key={`${heading.offset}:${heading.text}`}>
-              <ToolRow
-                title={heading.label ?? heading.text}
-                aria-current={index === current ? "location" : undefined}
-                onClick={() => onJump(heading.offset)}
-                className={
-                  INDENT[Math.min(own.depths[index], INDENT.length - 1)]
-                }
-              >
-                <span className="block truncate">{heading.text}</span>
-              </ToolRow>
-            </li>
-          ))}
-        </ul>
-      )}
-    </ToolPanel>
+      }
+      onPick={({ offset }) => onJump(offset)}
+    />
   )
 }

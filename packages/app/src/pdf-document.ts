@@ -38,8 +38,30 @@ export type PdfPage = {
   getText(): Promise<string>
 }
 
+/** Where an entry of a PDF's outline leads. */
+export type PdfTarget =
+  | {
+      /** 1-based. */
+      page: number
+      /** How far down the page as it shows, from 0 to 1. */
+      part: number
+    }
+  /** An `http` or `https` address. */
+  | { url: string }
+
+export type PdfOutlineEntry = {
+  /** "" when the PDF gives it none. */
+  title: string
+  /** How many entries it is nested in. */
+  depth: number
+  /** Undefined for one that leads nowhere. */
+  target?: PdfTarget
+}
+
 export type PdfDocument = {
   pageCount: number
+  /** The document's own outline, each entry before those in it. */
+  getOutline(): Promise<PdfOutlineEntry[]>
   /** `number` is 1-based. */
   getPage(number: number): Promise<PdfPage>
   /** Stops the worker and frees the document. */

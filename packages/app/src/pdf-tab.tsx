@@ -35,7 +35,7 @@ import {
   type PdfLoader,
 } from "./pdf-document.ts"
 import { PdfPageView } from "./pdf-page.tsx"
-import { PdfPlacesContext, type PdfScale } from "./pdf-places.ts"
+import { PdfPlacesContext, type PdfPoint, type PdfScale } from "./pdf-places.ts"
 import { messageOf, TabError, TabLoading } from "./tab-state.tsx"
 import { TabToolbar, ToolbarButton, ToolbarSeparator } from "./tab-toolbar.tsx"
 
@@ -174,7 +174,9 @@ export function PdfTab({
    * The page last gone to, and where that scrolled. It is the current one until
    * the user scrolls, even if one before it takes more of the view.
    */
-  const wentTo = useRef<{ page: number; top: number }>(undefined)
+  const wentTo = useRef<{ point: PdfPoint; top: number }>(undefined)
+  /** Called as the place in the document changes. */
+  const followers = useRef(new Set<() => void>())
 
   useEffect(() => {
     let current = true
@@ -292,7 +294,7 @@ export function PdfTab({
     const { column: now, width } = placed.current
     const { top, left } = scrolled.current
     const current =
-      wentTo.current?.page ?? mostShown(now, top, element.clientHeight)
+      wentTo.current?.point.page ?? mostShown(now, top, element.clientHeight)
     const near = pagesNear(now, top, element.clientHeight)
     const next = {
       page: current,
@@ -306,6 +308,7 @@ export function PdfTab({
       place: placeAt(now, { x: left + width / 2, y: top }, width),
       scale,
     })
+    for (const changed of followers.current) changed()
   }
 
   // Each time the pages change size, by a zoom, a resize or a new version of
@@ -336,28 +339,72 @@ export function PdfTab({
   // oxlint-disable-next-line react/exhaustive-effect-dependencies
   useLayoutEffect(() => place(), [column, area, scale])
 
-  const goTo = useEffectEvent((wanted: number) => {
+  function goToPage(wanted: number) {
+    goTo({ page: wanted, part: 0 })
+  }
+
+  const goTo = useEffectEvent((point: PdfPoint) => {
     setPageBox(undefined)
     const element = scroller.current
     if (!element || !placed.current) return
     const { column: now, width } = placed.current
-    const next = clampPage(wanted, now.pages.length)
+    const next = clampPage(point.page, now.pages.length)
     const { y } = pointOf(
       now,
-      { page: next, part: 0, past: -PAGE_GAP, across: 0 },
+      { page: next, part: point.part, past: -PAGE_GAP, across: 0 },
       width,
     )
     readScroll(element)
     scrollTo(element, y, scrolled.current.left)
-    wentTo.current = { page: next, top: scrolled.current.top }
+    wentTo.current = {
+      point: point.page === next ? point : { ...point, page: next },
+      top: scrolled.current.top,
+    }
     showPages(element)
   })
 
   // Takes the user to a page from elsewhere, once there are pages.
   const ready = column !== undefined
   useLayoutEffect(() => {
-    if (ready) return places?.register(file.path, (wanted) => goTo(wanted))
+    if (ready)
+      return places?.register(file.path, (wanted) =>
+        goTo({ page: wanted, part: 0 }),
+      )
   }, [ready, places, file.path])
+
+  const position = useEffectEvent(() => {
+    const element = scroller.current
+    if (!element || !placed.current) return
+    const { column: now } = placed.current
+    const went = wentTo.current?.point
+    if (went) return { ...went, wentTo: went }
+    const { top } = scrolled.current
+    const current = mostShown(now, top, element.clientHeight)
+    const { top: pageTop, height } = now.pages[current - 1]
+    // As much below the top as `goTo` leaves, and what the browser rounds off.
+    const part = (top + PAGE_GAP + 1 - pageTop) / height
+    return { page: current, part: Math.min(Math.max(part, 0), 1) }
+  })
+
+  // The Outline tool lists and marks what this tab has open.
+  const failure = displayed?.error
+  useLayoutEffect(() => {
+    if (!places || (!document && failure === undefined)) return
+    let outline: ReturnType<PdfDocument["getOutline"]> | undefined
+    return places.show(file.path, {
+      outline: () =>
+        (outline ??= document
+          ? document.getOutline()
+          : Promise.reject(new Error(failure))),
+      position: () => position(),
+      follow(changed) {
+        const { current } = followers
+        current.add(changed)
+        return () => current.delete(changed)
+      },
+      goTo: (point) => goTo(point),
+    })
+  }, [places, file.path, document, failure])
 
   function onScroll() {
     const element = scroller.current
@@ -444,7 +491,7 @@ export function PdfTab({
           label="Previous page"
           icon={ChevronLeftIcon}
           disabled={!document || page <= 1}
-          onClick={() => goTo(page - 1)}
+          onClick={() => goToPage(page - 1)}
         />
         <input
           type="number"
@@ -455,11 +502,11 @@ export function PdfTab({
           value={pageBox ?? String(page)}
           onChange={(event) => setPageBox(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === "Enter") goTo(Number(pageBox ?? page) || page)
+            if (event.key === "Enter") goToPage(Number(pageBox ?? page) || page)
             if (event.key === "Escape") setPageBox(undefined)
           }}
           onBlur={() => {
-            if (pageBox !== undefined) goTo(Number(pageBox) || page)
+            if (pageBox !== undefined) goToPage(Number(pageBox) || page)
           }}
           className="border-input bg-background focus-visible:border-ring focus-visible:ring-ring/50 h-7 w-12 shrink-0 rounded-md border px-1 text-center tabular-nums outline-none focus-visible:ring-2 @max-3xs:hidden"
         />
@@ -470,7 +517,7 @@ export function PdfTab({
           label="Next page"
           icon={ChevronRightIcon}
           disabled={!document || page >= pageCount}
-          onClick={() => goTo(page + 1)}
+          onClick={() => goToPage(page + 1)}
         />
         <ToolbarSeparator />
         <ToolbarButton

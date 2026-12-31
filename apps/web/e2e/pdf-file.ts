@@ -1,11 +1,25 @@
 /** What a page of a made-up PDF has; US Letter, not rotated, by default. */
 type Page = string | { text: string; box?: [number, number]; rotate?: number }
 
+/** An entry of a made-up PDF's outline: `to` is what a destination holds after
+ * its page, `/Fit` by default. */
+export type OutlineItem = {
+  title: string
+  /** 1-based; none leads nowhere. */
+  page?: number
+  to?: string
+  url?: string
+  items?: OutlineItem[]
+}
+
 /**
  * A valid PDF with one line of Helvetica text per page, an inch from the left
  * and 92 points from the top of the page as it is before it is rotated.
  */
-export function pdfWithPages(lines: Page[]): string {
+export function pdfWithPages(
+  lines: Page[],
+  outline: OutlineItem[] = [],
+): string {
   const objects: string[] = []
   const pageIds = lines.map((_, index) => 4 + index * 2)
   objects[1] = "<< /Type /Catalog /Pages 2 0 R >>"
@@ -20,6 +34,28 @@ export function pdfWithPages(lines: Page[]): string {
     objects[5 + index * 2] =
       `<< /Length ${content.length} >>\nstream\n${content}\nendstream`
   })
+  /** Writes `items` as the children of `parent`; gives the first and last. */
+  const addItems = (items: OutlineItem[], parent: number): string => {
+    const ids = items.map(() => objects.push("") - 1)
+    items.forEach(({ title, page, to = "/Fit", url, items: inside }, index) => {
+      const id = ids[index]
+      const links = [
+        index > 0 ? `/Prev ${ids[index - 1]} 0 R` : "",
+        index < ids.length - 1 ? `/Next ${ids[index + 1]} 0 R` : "",
+        page ? `/Dest [${pageIds[page - 1]} 0 R ${to}]` : "",
+        url ? `/A << /S /URI /URI (${url}) >>` : "",
+        inside ? addItems(inside, id) : "",
+      ]
+      objects[id] =
+        `<< /Title (${title}) /Parent ${parent} 0 R ${links.join(" ")} >>`
+    })
+    return `/First ${ids[0]} 0 R /Last ${ids.at(-1)} 0 R /Count ${ids.length}`
+  }
+  if (outline.length > 0) {
+    const root = objects.push("") - 1
+    objects[root] = `<< /Type /Outlines ${addItems(outline, root)} >>`
+    objects[1] = `<< /Type /Catalog /Pages 2 0 R /Outlines ${root} 0 R >>`
+  }
   let out = "%PDF-1.4\n"
   const offsets: number[] = []
   for (let id = 1; id < objects.length; id++) {

@@ -3,6 +3,7 @@ import { createContext, useEffect, useState } from "react"
 import { type LayoutState, layoutPanels } from "./layout.ts"
 import { mapRenamedPath } from "./paths.ts"
 import type { PdfPlace } from "./pdf-column.ts"
+import type { PdfOutlineEntry } from "./pdf-document.ts"
 
 /**
  * How big the pages are drawn: a set zoom; as wide as the panel, whatever its
@@ -14,14 +15,57 @@ export type PdfScale = number | "width" | "shrink"
 /** What a PDF's tab showed last. */
 export type KeptPdf = { place: PdfPlace; scale: PdfScale }
 
+/** A place in a PDF to go to: `part` is how far down its page, from 0 to 1. */
+export type PdfPoint = { page: number; part: number }
+
+/** Where the user is in a PDF, and the point they were just taken to, if so. */
+export type PdfPosition = PdfPoint & { wentTo?: PdfPoint }
+
+/** A PDF on screen, for what is about it but outside its tab. */
+export type ShownPdf = {
+  /** Rejects when the PDF could not be opened. */
+  outline(): Promise<PdfOutlineEntry[]>
+  /** Undefined before its pages are there. */
+  position(): PdfPosition | undefined
+  /** Calls `changed` as the position does, until the returned call. */
+  follow(changed: () => void): () => void
+  goTo(point: PdfPoint): void
+}
+
 /**
  * Where each open PDF was left, by path: its tab is only there while it shows.
- * Also takes the user to a page of a PDF, now or once its tab has it.
+ * Also takes the user to a page of a PDF, now or once its tab has it, and has
+ * the PDFs on screen for the Outline tool.
  */
 export class PdfPlaces {
   private kept = new Map<string, KeptPdf>()
   private readonly shown = new Map<string, (page: number) => void>()
   private pending: { path: string; page: number; opened: boolean } | undefined
+
+  private readonly onScreen = new Map<string, ShownPdf>()
+  private readonly listeners = new Set<() => void>()
+
+  /** The PDF at `path`, while a tab shows it and has read it. */
+  shownAt(path: string): ShownPdf | undefined {
+    return this.onScreen.get(path)
+  }
+
+  /** Calls `changed` when a PDF comes on screen, changes or goes. */
+  onShownChange(changed: () => void): () => void {
+    this.listeners.add(changed)
+    return () => this.listeners.delete(changed)
+  }
+
+  /** A tab shows `pdf` at `path` from now until the returned call. */
+  show(path: string, pdf: ShownPdf): () => void {
+    this.onScreen.set(path, pdf)
+    for (const changed of this.listeners) changed()
+    return () => {
+      if (this.onScreen.get(path) !== pdf) return
+      this.onScreen.delete(path)
+      for (const changed of this.listeners) changed()
+    }
+  }
 
   keptAt(path: string): KeptPdf | undefined {
     return this.kept.get(path)

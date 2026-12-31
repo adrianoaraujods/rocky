@@ -44,6 +44,7 @@ import { BacklinksPanel } from "./backlinks-panel.tsx"
 import { CodeTab } from "./code-tab.tsx"
 import { FileFrame, type OpenFrame } from "./file-frame.tsx"
 import { ImageTab } from "./image-tab.tsx"
+import { PdfOutline } from "./pdf-outline.tsx"
 import { PdfTab } from "./pdf-tab.tsx"
 import { CommandDialog } from "./command-dialog.tsx"
 import { openDependents } from "./dependents.ts"
@@ -87,7 +88,7 @@ import {
 import { middleComfort, middleMinimum, minimumCss } from "./layout-size.ts"
 import { measureWindow } from "./measure-window.ts"
 import { missedChanges } from "./missed-changes.ts"
-import { PanelView, panelLabel } from "./panel-view.tsx"
+import { PanelView, panelLabel, pluginFileView } from "./panel-view.tsx"
 import { tabDetails } from "./tab-label.ts"
 import { isDrawingPath, isSpreadsheetPath } from "./paths.ts"
 import {
@@ -869,6 +870,13 @@ export function App({
     (tab) => tab.id === focusedPanel.activeTabId,
   )
   const focusedPath = (focusedTab ? notePathOf(focusedTab) : undefined) ?? ""
+  /** The view a plugin declares for one of its document types. */
+  const documentView = (pluginId: string, documentType: string) =>
+    plugins
+      .find((plugin) => plugin.id === pluginId)
+      ?.contributes.documentTypes.find(
+        (candidate) => candidate.id === documentType,
+      )?.view
   const focusedMarkdown =
     focusedTab?.content.type === "plugin-file" &&
     focusedTab.content.documentType === "markdown"
@@ -1981,6 +1989,22 @@ export function App({
           />
         )
       case "toc":
+        if (
+          focusedTab?.content.type === "plugin-file" &&
+          pluginFileView(focusedTab.content, documentView) === "pdf"
+        )
+          return (
+            <PdfOutline
+              file={focusedTab.content.file}
+              active={active}
+              onOpenWeb={(url, system) => {
+                if (openWebLink(url, system)) return
+                if (openExternal) void openInBrowser(url)
+                else window.open(url, "_blank", "noopener,noreferrer")
+              }}
+              onWent={closeCover}
+            />
+          )
         return (
           <TocPanel
             client={client}
@@ -2175,6 +2199,15 @@ export function App({
     return <terminalKit.TerminalTab controller={controller} active={active} />
   }
 
+  /** Opens an address in the system's browser, and says so when it fails. */
+  async function openInBrowser(url: string) {
+    try {
+      await openExternal?.(url)
+    } catch (cause) {
+      setNotice(`${url} could not be opened: ${String(cause)}`)
+    }
+  }
+
   /**
    * An `http(s)` link was clicked in a note (issue #101). With the web page
    * plugin on, it opens a Rocky tab, or the system browser when Ctrl, Cmd or
@@ -2184,7 +2217,7 @@ export function App({
     if (!webPagesOn) return false
     if (system) {
       if (!openExternal) return false
-      void openExternal(url)
+      void openInBrowser(url)
       return true
     }
     closeCover()
@@ -2325,13 +2358,7 @@ export function App({
         renderPluginFile={(tab) => renderPluginFile(tab, panel.id)}
         renderWebPage={renderWebPage}
         pdfLoader={pdfLoader}
-        documentView={(pluginId, documentType) =>
-          plugins
-            .find((plugin) => plugin.id === pluginId)
-            ?.contributes.documentTypes.find(
-              (candidate) => candidate.id === documentType,
-            )?.view
-        }
+        documentView={documentView}
         tools={shownTools}
         drawings={drawings}
         pasted={embeds.pasted}

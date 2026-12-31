@@ -45,7 +45,7 @@ import type { VaultWrites } from "./vault-writes.ts"
 import { windowDrag } from "./window-frame.tsx"
 
 /** The view a file tab shows: its document type's, as its plugin declared. */
-function pluginFileView(
+export function pluginFileView(
   content: { pluginId: string; documentType: string },
   documentView: PanelViewProps["documentView"],
 ): string {

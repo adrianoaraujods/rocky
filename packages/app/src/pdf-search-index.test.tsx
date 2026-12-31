@@ -215,6 +215,7 @@ function fakeLoader() {
           release() {},
         }
       },
+      getOutline: async () => [],
       destroy: async () => {},
     }
     return document

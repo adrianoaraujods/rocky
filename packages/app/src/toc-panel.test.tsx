@@ -224,7 +224,9 @@ describe("the Outline tool", () => {
       />,
     )
 
-    expect(screen.getByText("Open a note to see its headings.")).toBeTruthy()
+    expect(
+      screen.getByText("Open a note or a PDF to see its outline."),
+    ).toBeTruthy()
   })
 
   it("is a tab in the sidebar's tool rail, listing the focused note's headings", async () => {

@@ -237,6 +237,7 @@ describe("the full-text search tool", () => {
             release() {},
           }
         },
+        getOutline: async () => [],
         destroy: async () => {},
       }
       return document
