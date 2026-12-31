@@ -163,7 +163,11 @@ impl<'de> Deserialize<'de> for Settings {
 
 /// Moves `key` out of `map` into `field` when its value is valid for it;
 /// an invalid value is dropped and `field` keeps its default.
-fn take<T: for<'de> Deserialize<'de>>(map: &mut Map<String, Value>, key: &str, field: &mut T) {
+pub(crate) fn take<T: for<'de> Deserialize<'de>>(
+    map: &mut Map<String, Value>,
+    key: &str,
+    field: &mut T,
+) {
     if let Some(value) = map.remove(key)
         && let Ok(value) = serde_json::from_value(value)
     {

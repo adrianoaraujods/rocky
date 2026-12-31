@@ -9,6 +9,7 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 use crate::contain::contained;
 use crate::dependencies::resolve_dependency;
 use crate::drawing::Drawing;
+use crate::folder_settings::{FOLDER_FILE, FolderSettings};
 use crate::headings::Heading;
 use crate::links::Link;
 use crate::markdown::{extract_markdown_headings, extract_markdown_links};
@@ -220,6 +221,8 @@ pub(crate) struct Index {
     notes: BTreeMap<VaultPath, NoteIndex>,
     /// The links in spreadsheets, of those that have any or cannot be read.
     sheets: BTreeMap<VaultPath, SheetLinks>,
+    /// What the settings of each folder say, of those that say anything.
+    folders: BTreeMap<VaultPath, FolderSettings>,
     contents: BTreeMap<VaultPath, Content>,
     /// Built on first use after the names in the vault change.
     names: OnceLock<Names>,
@@ -236,7 +239,8 @@ pub(crate) struct Index {
 }
 
 /// The last paths that something else is at than before: they came, went,
-/// became another kind or got another icon. What the tree is made of, besides `parents`.
+/// became another kind, got another icon or are a folder's settings that say
+/// something else. What the tree is made of, besides `parents`.
 #[derive(Default)]
 struct Placed {
     paths: VecDeque<VaultPath>,
@@ -265,6 +269,7 @@ impl Default for Index {
             file_types: BTreeMap::new(),
             notes: BTreeMap::new(),
             sheets: BTreeMap::new(),
+            folders: BTreeMap::new(),
             contents: BTreeMap::new(),
             names: OnceLock::new(),
             led: Mutex::default(),
@@ -536,6 +541,25 @@ impl Index {
         }
     }
 
+    pub fn folders(&self) -> &BTreeMap<VaultPath, FolderSettings> {
+        &self.folders
+    }
+
+    /// Records what the settings at `path`, a folder's file, say.
+    pub fn set_folder(&mut self, path: &VaultPath, settings: FolderSettings) {
+        let Some(folder) = path.parent() else {
+            return;
+        };
+        let new = (settings != FolderSettings::default()).then_some(settings);
+        let old = match new.clone() {
+            Some(settings) => self.folders.insert(folder, settings),
+            None => self.folders.remove(&folder),
+        };
+        if old != new {
+            self.touch(path);
+        }
+    }
+
     pub fn content(&self, path: &VaultPath) -> Content {
         self.contents.get(path).copied().unwrap_or_default()
     }
@@ -682,6 +706,9 @@ impl Index {
         }
         self.contents.remove(path);
         self.sheets.remove(path);
+        if path.name() == FOLDER_FILE {
+            self.set_folder(path, FolderSettings::default());
+        }
     }
 
     /// `path` and everything inside it, in order.
@@ -718,6 +745,12 @@ impl Index {
         }
         if let Some(sheet) = self.sheets.remove(from) {
             self.sheets.insert(to.clone(), sheet);
+        }
+        if from.name() == FOLDER_FILE
+            && let Some(settings) = from.parent().and_then(|at| self.folders.remove(&at))
+            && to.name() == FOLDER_FILE
+        {
+            self.set_folder(&to, settings);
         }
         if let Some(Content { hash, .. }) = self.contents.remove(from) {
             self.contents.insert(
@@ -761,6 +794,22 @@ impl Index {
                             ..NoteIndex::default()
                         },
                     )
+                })
+                .collect(),
+            // Which note is the folder's tells where a parent is.
+            folders: self
+                .folders
+                .iter()
+                .filter_map(|(folder, settings)| {
+                    let note = map(&folder.join(settings.index.as_ref()?).ok()?);
+                    let folder = map(folder);
+                    let index =
+                        (note.parent().as_ref() == Some(&folder)).then(|| note.name().to_owned());
+                    let settings = FolderSettings {
+                        index,
+                        ..FolderSettings::default()
+                    };
+                    Some((folder, settings))
                 })
                 .collect(),
             ..Self::default()

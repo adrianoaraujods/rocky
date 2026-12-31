@@ -69,6 +69,19 @@ it("takes the new icon of a folder's note", () => {
   expect(without?.children[0]?.folderNoteIcon).toBeUndefined()
 })
 
+it("takes the new settings of a folder", () => {
+  const known = tree.children[0] as TreeNode
+  for (const settings of [
+    { title: "Mine" },
+    { icon: "map" },
+    { open: true },
+    { folderNoteChosen: true },
+  ]) {
+    const next = changed(tree, [node("", { ...node("a/"), ...settings })])
+    expect(next?.children[0]).toEqual({ ...known, ...settings })
+  }
+})
+
 it("asks for what changed since the last time", async () => {
   const asked: (string | undefined)[] = []
   const answers: TreeChanges[] = [

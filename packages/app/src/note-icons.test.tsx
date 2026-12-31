@@ -40,6 +40,12 @@ function vaultWith(icons: Record<string, string | undefined>) {
     propertyTypes: async () => [],
     setPropertyType: async () => {},
     setPropertyHidden: async () => {},
+    newNoteTemplate: async () => null,
+    folderSettings: async () => ({
+      settings: { templates: {} },
+      inherited: {},
+    }),
+    changeFolderSettings: async () => {},
     listNotes: async () =>
       paths.map((path) => ({ path, title: null, aliases: [] })),
     recentVaults: async () => [],

@@ -8,6 +8,7 @@ use futures_util::future::join_all;
 
 use crate::dependencies::{module_name_to_keep, path_like, resolve_dependency};
 use crate::drawing::{Drawing, escape};
+use crate::folder_settings::{FOLDER_FILE, FolderSettings};
 use crate::headings::{Heading, match_heading};
 use crate::ignore::IgnoreRules;
 use crate::index::{Content, DrawingKind, Index, NoteIndex};
@@ -25,11 +26,12 @@ use crate::trash::{self, TrashEntry};
 use crate::tree::{self, NodeKind, TreeNode, name_key, note_name_key};
 use crate::{
     DirEntry, DocumentType, DocumentTypes, EntryKind, Error, FileVersion, HeaderFormat,
-    NameCollisions, NameProblem, NoteHeader, Properties, Result, Settings, Storage, Value,
-    VaultPath,
+    NameCollisions, NameProblem, NoteHeader, Properties, Result, Settings, Storage, TemplateValues,
+    Value, VaultPath,
 };
 
 mod convert;
+mod folders;
 mod moves;
 mod property_types;
 mod property_uses;
@@ -42,6 +44,7 @@ mod tree_changes;
 
 use convert::converted_path;
 pub use convert::{DrawingConversion, PartLink};
+pub use folders::{FolderDetails, InheritedTemplate};
 use moves::{Importers, map_through_moves};
 pub use property_types::PropertyTypes;
 pub use property_uses::{PropertyUse, ValueUse};
@@ -361,6 +364,7 @@ impl<S: Storage> Vault<S> {
         tree::build(
             self.index.entries(),
             self.index.notes(),
+            self.index.folders(),
             &self.clone_edges(),
             &self.types,
         )
@@ -589,6 +593,17 @@ impl<S: Storage> Vault<S> {
     /// the child can't be created. The parent's own `parents` follow its move;
     /// the links to it and in it are for [`Vault::apply_link_rewrites`].
     pub async fn create_child_note(&mut self, parent: &VaultPath, name: &str) -> Result<ChildNote> {
+        self.create_child_note_from(parent, name, None).await
+    }
+
+    /// [`Vault::create_child_note`], made from a template with its values as
+    /// [`Vault::create_from_template`] does, when one is given.
+    pub async fn create_child_note_from(
+        &mut self,
+        parent: &VaultPath,
+        name: &str,
+        template: Option<(&VaultPath, &TemplateValues)>,
+    ) -> Result<ChildNote> {
         let folder = match self.index.kind(parent) {
             Some(NodeKind::Folder) => parent.clone(),
             Some(NodeKind::Note) if self.is_folder_note(parent) => {
@@ -597,13 +612,15 @@ impl<S: Storage> Vault<S> {
             Some(NodeKind::Note) => {
                 let stem = self.types.note_name(parent).unwrap_or(parent.name());
                 let folder = parent.parent().unwrap_or(VaultPath::ROOT).join(stem)?;
-                return self.create_child_of_plain_note(parent, folder, name).await;
+                return self
+                    .create_child_of_plain_note(parent, folder, name, template)
+                    .await;
             }
             Some(NodeKind::File) => return Err(Error::NotANote(parent.clone())),
             None if parent.is_root() => VaultPath::ROOT,
             None => return Err(Error::NotFound(parent.clone())),
         };
-        let path = self.create_note(&folder, name).await?;
+        let path = self.create_child(&folder, name, template).await?;
         Ok(ChildNote {
             path,
             parent: parent.clone(),
@@ -611,15 +628,33 @@ impl<S: Storage> Vault<S> {
         })
     }
 
+    async fn create_child(
+        &mut self,
+        folder: &VaultPath,
+        name: &str,
+        template: Option<(&VaultPath, &TemplateValues)>,
+    ) -> Result<VaultPath> {
+        match template {
+            Some((template, values)) => {
+                self.create_from_template(template, folder, name, values)
+                    .await
+            }
+            None => self.create_note(folder, name).await,
+        }
+    }
+
     async fn create_child_of_plain_note(
         &mut self,
         parent: &VaultPath,
         folder: VaultPath,
         name: &str,
+        template: Option<(&VaultPath, &TemplateValues)>,
     ) -> Result<ChildNote> {
         check_name(name)?;
         let moved = folder.join(parent.name())?;
-        let path = folder.join(&format!("{name}{}", self.types.default_extension()))?;
+        let extension = template.and_then(|(template, _)| self.types.extension(template));
+        let extension = extension.unwrap_or(self.types.default_extension());
+        let path = folder.join(&format!("{name}{extension}"))?;
         for taken in [&moved, &path] {
             if self.storage.stat(taken).await?.is_some() {
                 return Err(Error::AlreadyExists(taken.clone()));
@@ -640,7 +675,9 @@ impl<S: Storage> Vault<S> {
                 !matches!(link.syntax, LinkSyntax::Parent(_)) && (source == parent || old == parent)
             })
             .await?;
-        match self.storage.stat(&folder).await? {
+        let there = self.storage.stat(&folder).await?;
+        let is_new = there.is_none();
+        match there {
             None => {
                 self.storage.create_folder(&folder).await?;
                 self.index.make_folder(folder.clone());
@@ -649,7 +686,17 @@ impl<S: Storage> Vault<S> {
             Some(_) => return Err(Error::AlreadyExists(folder)),
         }
         // First, so that nothing has moved when there is no room for it.
-        let path = self.create_note(&folder, name).await?;
+        let path = match self.create_child(&folder, name, template).await {
+            Ok(path) => path,
+            Err(error) => {
+                let listed = self.storage.list(&folder).await;
+                if is_new && listed.is_ok_and(|inside| inside.is_empty()) {
+                    self.storage.delete(&folder).await?;
+                    self.index.remove(&folder);
+                }
+                return Err(error);
+            }
+        };
         self.move_entry(parent, &moved).await?;
         if let Some((text, ranges)) = rehomed {
             if let Err(error) = self.write_note(&moved, &text).await {
@@ -713,13 +760,6 @@ impl<S: Storage> Vault<S> {
         self.storage.create_folder(&path).await?;
         self.index.make_folder(path.clone());
         Ok(path)
-    }
-
-    /// Whether the note at `path` is its folder's folder note.
-    fn is_folder_note(&self, path: &VaultPath) -> bool {
-        path.parent()
-            .and_then(|folder| self.folder_note(&folder))
-            .is_some_and(|note| note == *path)
     }
 
     /// Moves the note, file or folder at `path` (with its contents) to the
@@ -1073,17 +1113,9 @@ impl<S> Vault<S> {
             self.index
                 .set_sheet(path.clone(), SheetLinks::read(path, bytes));
         }
-    }
-
-    /// The folder note of `folder` (`X/X.typ` for folder `X`), when it has
-    /// one.
-    pub fn folder_note(&self, folder: &VaultPath) -> Option<VaultPath> {
-        if self.index.kind(folder) != Some(NodeKind::Folder) {
-            return None;
+        if path.name() == FOLDER_FILE {
+            self.index.set_folder(path, FolderSettings::read(bytes));
         }
-        tree::folder_note_of(folder, &self.types, |note| {
-            self.index.kind(note) == Some(NodeKind::Note)
-        })
     }
 
     /// Whether the note at `path` is a Markdown note (ADR-0031).

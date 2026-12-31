@@ -15,10 +15,10 @@ use axum::routing::{get, post};
 use axum::{Router, middleware};
 use base64::Engine as _;
 use rocky_core::{
-    DocumentType, FolderStorage, Heading, NoteSummary, ParentResolution, PluginFolder,
-    PropertyHiding, PropertyType, PropertyTypes, PropertyUse, ResolvedLink, SearchResult, Settings,
-    SheetBacklink, Snippet, TemplateValues, TrashEntry, TreeChanges, UnreadLinks, Unreadable,
-    Vault, VaultPath,
+    DocumentType, FolderChanges, FolderDetails, FolderStorage, Heading, NoteSummary,
+    ParentResolution, PluginFolder, PropertyHiding, PropertyType, PropertyTypes, PropertyUse,
+    ResolvedLink, SearchResult, Settings, SheetBacklink, Snippet, TemplateValues, TrashEntry,
+    TreeChanges, UnreadLinks, Unreadable, Vault, VaultPath,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -127,6 +127,9 @@ pub fn router(state: State) -> Router {
         .route("/vault/createNote", post(create_note))
         .route("/vault/copyFile", post(copy_file))
         .route("/vault/createFromTemplate", post(create_from_template))
+        .route("/vault/newNoteTemplate", post(new_note_template))
+        .route("/vault/folderSettings", post(folder_settings))
+        .route("/vault/changeFolderSettings", post(change_folder_settings))
         .route("/vault/createFolder", post(create_folder))
         .route("/vault/resolveLink", post(resolve_link))
         .route("/vault/resolveParent", post(resolve_parent))
@@ -329,6 +332,56 @@ async fn create_from_template(
     let mut vault = state.vault.lock().await;
     let made = vault.create_from_template(&template, &folder, &args.name, &values);
     Ok(Json(made.await?.as_str().to_owned()))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct NewNoteTemplate {
+    place: String,
+    document_type: Option<String>,
+}
+
+/// The template that a new note starts from, by the folders' settings
+/// (ADR-0043).
+async fn new_note_template(
+    Extract(state): Extract<State>,
+    Json(args): Json<NewNoteTemplate>,
+) -> Result<Option<String>> {
+    let place = VaultPath::new(&args.place)?;
+    let of = args.document_type.map(DocumentType::new);
+    let vault = state.vault.lock().await;
+    let template = vault.new_note_template(&place, of.as_ref()).await?;
+    Ok(Json(template.map(|path| path.as_str().to_owned())))
+}
+
+#[derive(Deserialize)]
+struct FolderArgs {
+    folder: String,
+}
+
+async fn folder_settings(
+    Extract(state): Extract<State>,
+    Json(args): Json<FolderArgs>,
+) -> Result<FolderDetails> {
+    let folder = VaultPath::new(&args.folder)?;
+    let vault = state.vault.lock().await;
+    Ok(Json(vault.folder_settings(&folder).await?))
+}
+
+#[derive(Deserialize)]
+struct ChangeFolderSettings {
+    folder: String,
+    changes: FolderChanges,
+}
+
+async fn change_folder_settings(
+    Extract(state): Extract<State>,
+    Json(args): Json<ChangeFolderSettings>,
+) -> Result<()> {
+    let folder = VaultPath::new(&args.folder)?;
+    let mut vault = state.vault.lock().await;
+    vault.change_folder_settings(&folder, &args.changes).await?;
+    Ok(Json(()))
 }
 
 #[derive(Deserialize)]
@@ -838,15 +891,27 @@ async fn restore(Extract(state): Extract<State>, Json(args): Json<PathArgs>) -> 
 struct CreateChildNote {
     parent: String,
     name: String,
+    /// What it is made from, as [`CreateFromTemplate`] with `now`.
+    template: Option<String>,
+    now: Option<String>,
 }
 
 async fn create_child_note(
     Extract(state): Extract<State>,
     Json(args): Json<CreateChildNote>,
 ) -> Result<ChildNoteDto> {
+    let parent = VaultPath::new(&args.parent)?;
+    let template = match &args.template {
+        Some(template) => Some((
+            VaultPath::new(template)?,
+            TemplateValues::at(args.now.as_deref().unwrap_or_default())?,
+        )),
+        None => None,
+    };
+    let template = template.as_ref().map(|(path, values)| (path, values));
     let mut vault = state.vault.lock().await;
     let child = vault
-        .create_child_note(&VaultPath::new(&args.parent)?, &args.name)
+        .create_child_note_from(&parent, &args.name, template)
         .await?;
     Ok(Json(child.into()))
 }

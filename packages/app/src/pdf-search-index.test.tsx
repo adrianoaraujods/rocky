@@ -119,6 +119,12 @@ function fakeClient(
     propertyTypes: async () => [],
     setPropertyType: async () => {},
     setPropertyHidden: async () => {},
+    newNoteTemplate: async () => null,
+    folderSettings: async () => ({
+      settings: { templates: {} },
+      inherited: {},
+    }),
+    changeFolderSettings: async () => {},
     listNotes: async () => [],
     async readProperties() {
       return { properties: [], title: null, header: null, error: null }

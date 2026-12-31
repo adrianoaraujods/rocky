@@ -24,6 +24,8 @@
 //! - [`Vault::create_from_template`] makes a file from another whose
 //!   `{{ name }}` marks [`TemplateValues`] fill in.
 //! - [`Settings`] are the workspace settings, in `.rocky/settings.json`.
+//! - [`FolderSettings`] are what the user chose for a folder, in its
+//!   `.rocky.json` (ADR-0043).
 //! - [`Turn`] tells which calls a vault that is only listed can answer.
 //! - The window layout is kept as text in `.rocky/layout.json`
 //!   ([`Vault::read_layout`], [`Vault::write_layout`]).
@@ -35,9 +37,11 @@ mod drawing;
 mod error;
 #[cfg(not(target_arch = "wasm32"))]
 mod folder;
+mod folder_settings;
 mod headings;
 mod ignore;
 mod index;
+mod json_edit;
 mod layout;
 mod links;
 mod look_ahead;
@@ -70,6 +74,7 @@ pub use document::{DocumentType, DocumentTypes};
 pub use error::{Error, Result};
 #[cfg(not(target_arch = "wasm32"))]
 pub use folder::FolderStorage;
+pub use folder_settings::{FolderChanges, FolderSettings, FolderTemplate};
 pub use headings::{Heading, extract_headings, match_heading};
 pub use links::{Link, LinkSyntax, ParentResolution, Resolution, ResolvedLink, extract_links};
 pub use markdown::{extract_markdown_headings, extract_markdown_links, match_markdown_heading};
@@ -91,6 +96,7 @@ pub use trash::TrashEntry;
 pub use tree::{NodeKind, TreeChanges, TreeNode};
 pub use turn::Turn;
 pub use vault::{
-    ChildNote, DrawingConversion, IndexDelta, LinkRewrite, NoteSummary, PartLink, PropertyTypes,
-    PropertyUse, SheetBacklink, SweepStep, UnreadLinks, Unreadable, ValueUse, Vault, sweep_pause,
+    ChildNote, DrawingConversion, FolderDetails, IndexDelta, InheritedTemplate, LinkRewrite,
+    NoteSummary, PartLink, PropertyTypes, PropertyUse, SheetBacklink, SweepStep, UnreadLinks,
+    Unreadable, ValueUse, Vault, sweep_pause,
 };

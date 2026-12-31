@@ -109,7 +109,10 @@ const ARGS: { [M in Method]: string[] } = {
   removeClone: ["path", "parent"],
   trashed: [],
   restore: ["path"],
-  createChildNote: ["parent", "name"],
+  newNoteTemplate: ["place", "documentType"],
+  folderSettings: ["folder"],
+  changeFolderSettings: ["folder", "changes"],
+  createChildNote: ["parent", "name", "template", "now"],
   drawingConversion: ["path", "drawing"],
   convertDrawing: ["path", "hash", "drawing"],
   readSettings: [],
@@ -314,7 +317,13 @@ export function createHttpClient(options: HttpClientOptions = {}): HttpClient {
     removeClone: (path, parent) => call("removeClone", path, parent),
     trashed: () => call("trashed"),
     restore: (path) => call("restore", path),
-    createChildNote: (parent, name) => call("createChildNote", parent, name),
+    newNoteTemplate: (place, documentType) =>
+      call("newNoteTemplate", place, documentType),
+    folderSettings: (folder) => call("folderSettings", folder),
+    changeFolderSettings: (folder, changes) =>
+      call("changeFolderSettings", folder, changes),
+    createChildNote: (parent, name, template, now) =>
+      call("createChildNote", parent, name, template, now),
     drawingConversion: (path, drawing) =>
       call("drawingConversion", path, drawing),
     convertDrawing: (path, hash, drawing) =>

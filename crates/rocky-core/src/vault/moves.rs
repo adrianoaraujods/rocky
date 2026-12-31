@@ -4,15 +4,18 @@ use super::*;
 
 impl<S: Storage> Vault<S> {
     /// Renames a note, file or folder, returning its new path. All but folders
-    /// take a name without their extension, which stays. A folder and its folder
-    /// note (ADR-0022) are renamed together.
+    /// take a name without their extension, which stays. A folder and the note with
+    /// its name (ADR-0022) are renamed together, but one that was chosen as the
+    /// folder note keeps its own name (ADR-0043).
     pub async fn rename(&mut self, path: &VaultPath, name: &str) -> Result<VaultPath> {
         let moves = self.rename_moves(path, name).await?;
         let kind = self.index.kind(path);
         for (from, to) in &moves {
             self.move_entry(from, to).await?;
             // The name typed for a file without an extension can give it one.
-            if kind == Some(NodeKind::File) && split_extension(from.name()).1.is_empty() {
+            if kind == Some(NodeKind::File)
+                && (split_extension(from.name()).1.is_empty() || to.name() == FOLDER_FILE)
+            {
                 self.index_unread(to).await;
             }
         }
@@ -54,7 +57,7 @@ impl<S: Storage> Vault<S> {
         check_name(name)?;
         let folder = match kind {
             NodeKind::Folder => Some(path.clone()),
-            _ if self.is_folder_note(path) => path.parent(),
+            _ if self.goes_with_folder(path) => path.parent(),
             _ => None,
         };
         let Some(folder) = folder else {
@@ -74,7 +77,9 @@ impl<S: Storage> Vault<S> {
         if folder.name() == name {
             return Ok(Vec::new());
         }
-        let note = self.folder_note(&folder);
+        let note = self
+            .folder_note(&folder)
+            .filter(|note| self.goes_with_folder(note));
         let parent = folder.parent().unwrap_or(VaultPath::ROOT);
         let target = self.new_child(&parent, name, "").await?;
         if let Some(note) = &note {
@@ -104,8 +109,9 @@ impl<S: Storage> Vault<S> {
 
     /// Moves the note, file or folder at `path` into `folder`, and returns
     /// its new path. A note keeps its name, so its file keeps its name too.
-    /// A folder and its folder note (ADR-0022) move together, whichever of
-    /// the two is moved. Fails with [`Error::InvalidPath`] for the root or a
+    /// A folder and the note with its name (ADR-0022) move together, whichever
+    /// of the two is moved; one that was chosen as its folder note leaves it.
+    /// Fails with [`Error::InvalidPath`] for the root or a
     /// folder moved into itself or inside it, [`Error::NotFound`] when the
     /// entry or the folder is not in the tree, and
     /// [`Error::AlreadyExists`] when the move would land on a taken path.
@@ -113,7 +119,7 @@ impl<S: Storage> Vault<S> {
     pub async fn move_to(&mut self, path: &VaultPath, folder: &VaultPath) -> Result<VaultPath> {
         let moves = self.move_moves(path, folder).await?;
         let kind = self.index.kind(path);
-        let pair = matches!(kind, Some(NodeKind::Folder)) || self.is_folder_note(path);
+        let pair = matches!(kind, Some(NodeKind::Folder)) || self.goes_with_folder(path);
         for (from, to) in &moves {
             self.move_entry(from, to).await?;
         }
@@ -148,7 +154,7 @@ impl<S: Storage> Vault<S> {
         }
         // A folder and its folder note (ADR-0022) move together, whichever
         // of the two is moved: the pair never splits.
-        let pair = matches!(kind, NodeKind::Folder) || self.is_folder_note(path);
+        let pair = matches!(kind, NodeKind::Folder) || self.goes_with_folder(path);
         let moved = if pair && kind == NodeKind::Note {
             path.parent().unwrap_or(VaultPath::ROOT)
         } else {
@@ -561,9 +567,13 @@ impl<S: Storage> Vault<S> {
     }
 
     /// Moves the file or folder at `from` to `to` in storage and in the
-    /// index.
+    /// index. The settings of folders that name it do so where it is then.
     pub(super) async fn move_entry(&mut self, from: &VaultPath, to: &VaultPath) -> Result<()> {
-        self.storage.rename(from, to).await?;
+        // First: a failure then leaves all as it was.
+        let written = self.follow_in_folders(from, to).await?;
+        if let Err(error) = self.storage.rename(from, to).await {
+            return Err(self.restored(written, error).await);
+        }
         let mut moved = Vec::new();
         for entry in self.index.inside(from) {
             let rest = &entry.as_str()[from.as_str().len()..];

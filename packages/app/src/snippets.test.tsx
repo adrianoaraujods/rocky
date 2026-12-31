@@ -84,6 +84,12 @@ function fakeClient(): { client: Client; saved: WorkspaceSettings[] } {
     propertyTypes: async () => [],
     setPropertyType: async () => {},
     setPropertyHidden: async () => {},
+    newNoteTemplate: async () => null,
+    folderSettings: async () => ({
+      settings: { templates: {} },
+      inherited: {},
+    }),
+    changeFolderSettings: async () => {},
     listNotes: async () => [],
     async readProperties(): Promise<NoteProperties> {
       return {

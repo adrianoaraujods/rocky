@@ -7,6 +7,8 @@ import type {
   ChildNote,
   ClientErrorCode,
   DrawingConversion,
+  FolderChanges,
+  FolderDetails,
   Heading,
   LinkResolution,
   ParentResolution,
@@ -58,8 +60,17 @@ export type Calls = {
   createFolder: { args: [folder: string, name: string]; result: string }
   rename: { args: [path: string, name: string]; result: string }
   moveTo: { args: [path: string, folder: string]; result: string }
+  newNoteTemplate: {
+    args: [place: string, documentType?: string]
+    result: string | null
+  }
+  folderSettings: { args: [folder: string]; result: FolderDetails }
+  changeFolderSettings: {
+    args: [folder: string, changes: FolderChanges]
+    result: undefined
+  }
   createChildNote: {
-    args: [parent: string, name: string]
+    args: [parent: string, name: string, template?: string, now?: string]
     result: ChildNote
   }
   drawingConversion: {

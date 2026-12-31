@@ -76,8 +76,13 @@ export function createTauriClient(invoke: Invoke = tauriInvoke): Client {
     createFolder: (folder, name) => call("create_folder", { folder, name }),
     rename: (path, name) => call("rename", { path, name }),
     moveTo: (path, folder) => call("move_to", { path, folder }),
-    createChildNote: (parent, name) =>
-      call("create_child_note", { parent, name }),
+    newNoteTemplate: (place, documentType) =>
+      call("new_note_template", { place, documentType }),
+    folderSettings: (folder) => call("folder_settings", { folder }),
+    changeFolderSettings: (folder, changes) =>
+      call("change_folder_settings", { folder, changes }),
+    createChildNote: (parent, name, template, now) =>
+      call("create_child_note", { parent, name, template, now }),
     drawingConversion: (path, drawing) =>
       call("drawing_conversion", { path, drawing }),
     convertDrawing: (path, hash, drawing) =>

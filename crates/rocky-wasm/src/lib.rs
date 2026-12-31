@@ -17,7 +17,8 @@ use std::rc::Rc;
 
 use js_sys::Promise;
 use rocky_core::{
-    DocumentType, HeaderFormat, NoteHeader, Properties, TemplateValues, Value, VaultPath,
+    DocumentType, FolderChanges, HeaderFormat, NoteHeader, Properties, TemplateValues, Value,
+    VaultPath,
 };
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
@@ -55,7 +56,19 @@ export interface TreeNode {
    * is opened and not listed in `children`.
    */
   folderNote?: string
-  /** The `icon` property of this note, when it is text. */
+  /**
+   * Whether the folder's settings choose it: the two are not renamed or moved
+   * together then.
+   */
+  folderNoteChosen?: boolean
+  /** What to show instead of a folder's name, from its settings (ADR-0043). */
+  title?: string
+  /** Whether a folder starts open, from its settings. */
+  open?: boolean
+  /**
+   * The `icon` property of this note, when it is text, or this folder's own
+   * icon, from its settings.
+   */
   icon?: string
   /** The `icon` property of `folderNote`, when it is text. */
   folderNoteIcon?: string
@@ -89,6 +102,31 @@ export interface ChildNote {
   path: string
   parent: string
   rewrites: LinkRewrite[]
+}
+
+/** The settings of a folder, in its `.rocky.json` (ADR-0043). */
+export interface FolderSettings {
+  title?: string
+  icon?: string
+  index?: string
+  open?: boolean
+  templates: Record<string, string | false>
+}
+
+/** What `changeFolderSettings` changes; `null` takes a choice back. */
+export interface FolderChanges {
+  title?: string | null
+  icon?: string | null
+  index?: string | null
+  open?: boolean | null
+  templates?: Record<string, string | false | null>
+}
+
+/** A folder's settings and what it has from the folders around it. */
+export interface FolderDetails {
+  settings: FolderSettings
+  inherited: Record<string, { template: string | false; folder: string }>
+  problem?: string
 }
 
 /** What `convertDrawing` would do, from `drawingConversion`. */
@@ -778,6 +816,60 @@ impl Vault {
         })
     }
 
+    /// The template for a new note of `document_type`, or of the vault's default
+    /// type, in the folder at `place` or inside the note there, by the folders'
+    /// settings (ADR-0043); resolves to null when there is none.
+    #[wasm_bindgen(js_name = newNoteTemplate, unchecked_return_type = "Promise<string | null>")]
+    pub fn new_note_template(&self, place: String, document_type: Option<String>) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let place = VaultPath::new(&place).map_err(to_js)?;
+            let of = document_type.map(DocumentType::new);
+            let vault = inner.try_borrow().map_err(|_| busy())?;
+            let template = vault.new_note_template(&place, of.as_ref()).await;
+            Ok(match template.map_err(to_js)? {
+                Some(template) => JsValue::from_str(template.as_str()),
+                None => JsValue::NULL,
+            })
+        })
+    }
+
+    /// The settings of `folder` (ADR-0043), as its file is now.
+    #[wasm_bindgen(js_name = folderSettings, unchecked_return_type = "Promise<FolderDetails>")]
+    pub fn folder_settings(&self, folder: String) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let folder = VaultPath::new(&folder).map_err(to_js)?;
+            let vault = inner.try_borrow().map_err(|_| busy())?;
+            let details = vault.folder_settings(&folder).await.map_err(to_js)?;
+            details
+                .serialize(&serde_wasm_bindgen::Serializer::json_compatible())
+                .map_err(JsValue::from)
+        })
+    }
+
+    /// Changes the settings of `folder` and leaves the rest of its file as it
+    /// is.
+    #[wasm_bindgen(js_name = changeFolderSettings, unchecked_return_type = "Promise<void>")]
+    pub fn change_folder_settings(
+        &self,
+        folder: String,
+        #[wasm_bindgen(unchecked_param_type = "FolderChanges")] changes: JsValue,
+    ) -> Promise {
+        let inner = Rc::clone(&self.inner);
+        future_to_promise(async move {
+            let folder = VaultPath::new(&folder).map_err(to_js)?;
+            let changes: FolderChanges =
+                serde_wasm_bindgen::from_value(changes).map_err(|error| {
+                    named_error("Storage", &format!("not a folder's settings: {error}"))
+                })?;
+            let mut vault = inner.try_borrow_mut().map_err(|_| busy())?;
+            let changed = vault.change_folder_settings(&folder, &changes);
+            changed.await.map_err(to_js)?;
+            Ok(JsValue::UNDEFINED)
+        })
+    }
+
     /// Creates an empty note named `name` (without its extension) in
     /// `folder`, of the note type with id `document_type` or the vault's
     /// default; resolves to its path.
@@ -848,15 +940,30 @@ impl Vault {
     /// Creates an empty note named `name` as a child of `parent`, a folder
     /// or any note (a plain note `X.typ` first becomes `X/X.typ`); resolves
     /// to the new note, where the parent is now and the link rewrites its
-    /// move calls for.
+    /// move calls for. With `template`, the note is made from that as
+    /// `createFromTemplate` does with `now`.
     #[wasm_bindgen(js_name = createChildNote, unchecked_return_type = "Promise<ChildNote>")]
-    pub fn create_child_note(&self, parent: String, name: String) -> Promise {
+    pub fn create_child_note(
+        &self,
+        parent: String,
+        name: String,
+        template: Option<String>,
+        now: Option<String>,
+    ) -> Promise {
         let inner = Rc::clone(&self.inner);
         future_to_promise(async move {
             let parent = VaultPath::new(&parent).map_err(to_js)?;
+            let template = match template {
+                Some(template) => Some((
+                    VaultPath::new(&template).map_err(to_js)?,
+                    TemplateValues::at(&now.unwrap_or_default()).map_err(to_js)?,
+                )),
+                None => None,
+            };
+            let template = template.as_ref().map(|(path, values)| (path, values));
             let mut vault = inner.try_borrow_mut().map_err(|_| busy())?;
             let child = vault
-                .create_child_note(&parent, &name)
+                .create_child_note_from(&parent, &name, template)
                 .await
                 .map_err(to_js)?;
             serde_wasm_bindgen::to_value(&ChildNoteDto::from(child)).map_err(JsValue::from)

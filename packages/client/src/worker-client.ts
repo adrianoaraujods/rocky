@@ -66,7 +66,13 @@ export function createWorkerClient(port: Port): Client {
     createFolder: (folder, name) => call("createFolder", folder, name),
     rename: (path, name) => call("rename", path, name),
     moveTo: (path, folder) => call("moveTo", path, folder),
-    createChildNote: (parent, name) => call("createChildNote", parent, name),
+    newNoteTemplate: (place, documentType) =>
+      call("newNoteTemplate", place, documentType),
+    folderSettings: (folder) => call("folderSettings", folder),
+    changeFolderSettings: (folder, changes) =>
+      call("changeFolderSettings", folder, changes),
+    createChildNote: (parent, name, template, now) =>
+      call("createChildNote", parent, name, template, now),
     drawingConversion: (path, drawing) =>
       call("drawingConversion", path, drawing),
     convertDrawing: (path, hash, drawing) =>

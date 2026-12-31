@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, HashMap};
 use serde::ser::SerializeStruct as _;
 use serde::{Serialize, Serializer};
 
+use crate::folder_settings::FolderSettings;
 use crate::index::NoteIndex;
 use crate::{DocumentTypes, NameProblem, VaultPath};
 
@@ -27,14 +28,23 @@ pub struct TreeNode {
     /// note-name rules (a file made outside Rocky), so it can be flagged.
     /// Serialized as the explanation.
     pub name_problem: Option<NameProblem>,
-    /// A folder's folder note (ADR-0022): the note inside it that shares
-    /// its name, `Projects/Projects.typ`, opened when the folder is opened.
-    /// It is not listed among the folder's children.
+    /// What to show instead of a folder's name, from its settings (ADR-0043).
+    pub title: Option<String>,
+    /// Whether a folder starts open, from its settings.
+    pub open: bool,
+    /// A folder's folder note (ADR-0022): the note inside it that its settings
+    /// name, or else the one that shares its name, `Projects/Projects.typ`,
+    /// opened when the folder is opened. It is not listed among the folder's
+    /// children.
     pub folder_note: Option<VaultPath>,
-    /// A note's `icon` property, when it is text. How it is shown is up to
-    /// the page (`note-icon.ts` in `@rocky/app`).
+    /// Whether that is so by the folder's settings: it is then renamed and moved
+    /// without the folder, and the folder without it.
+    pub folder_note_chosen: bool,
+    /// A note's `icon` property, when it is text, or a folder's own icon, from
+    /// its settings. How it is shown is up to the page (`note-icon.ts` in
+    /// `@rocky/app`).
     pub icon: Option<String>,
-    /// The same of a folder's folder note.
+    /// The `icon` property of a folder's folder note.
     pub folder_note_icon: Option<String>,
     /// Other notes with this note's note name (ignoring case), so links to
     /// that name are ambiguous: the first [`SAME_NAME_SHOWN`] of them. Empty
@@ -60,7 +70,7 @@ struct Listed<'a>(&'a TreeNode, Option<&'a VaultPath>);
 impl Serialize for Listed<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let Self(node, lister) = self;
-        let mut map = serializer.serialize_struct("TreeNode", 12)?;
+        let mut map = serializer.serialize_struct("TreeNode", 15)?;
         map.serialize_field("name", &node.name)?;
         if !lister.is_some_and(|lister| node.is_in(lister)) {
             map.serialize_field("path", &node.path)?;
@@ -77,8 +87,17 @@ impl Serialize for Listed<'_> {
         if let Some(problem) = &node.name_problem {
             map.serialize_field("nameProblem", &problem.to_string())?;
         }
+        if let Some(title) = &node.title {
+            map.serialize_field("title", title)?;
+        }
+        if node.open {
+            map.serialize_field("open", &true)?;
+        }
         if let Some(note) = &node.folder_note {
             map.serialize_field("folderNote", note)?;
+        }
+        if node.folder_note_chosen {
+            map.serialize_field("folderNoteChosen", &true)?;
         }
         if let Some(icon) = &node.icon {
             map.serialize_field("icon", icon)?;
@@ -165,6 +184,8 @@ pub struct TreeChanges {
 pub(crate) struct Overlay<'a, Children, SameName> {
     pub entries: &'a BTreeMap<VaultPath, NodeKind>,
     pub notes: &'a BTreeMap<VaultPath, NoteIndex>,
+    /// The settings of the folders that have any.
+    pub folders: &'a BTreeMap<VaultPath, FolderSettings>,
     /// What is directly in a folder.
     pub children: Children,
     /// The notes with the same note name as this one, itself included, in
@@ -181,6 +202,7 @@ type Entries<'a> = Vec<(&'a VaultPath, NodeKind)>;
 pub(crate) fn build(
     entries: &BTreeMap<VaultPath, NodeKind>,
     notes: &BTreeMap<VaultPath, NoteIndex>,
+    folders: &BTreeMap<VaultPath, FolderSettings>,
     clones: &BTreeMap<VaultPath, Vec<VaultPath>>,
     document_types: &DocumentTypes,
 ) -> TreeNode {
@@ -202,6 +224,7 @@ pub(crate) fn build(
     let overlay = Overlay {
         entries,
         notes,
+        folders,
         children: |folder: &VaultPath| children.get(folder).cloned().unwrap_or_default(),
         same_name: |note: &VaultPath| {
             by_name
@@ -276,10 +299,17 @@ where
         }
     }
 
+    fn chosen_note(&self, folder: &VaultPath) -> Option<VaultPath> {
+        chosen_note_of(folder, self.folders, |note| self.is_note(note))
+    }
+
     fn folder_note(&self, folder: &VaultPath) -> Option<VaultPath> {
-        folder_note_of(folder, self.document_types, |note| {
-            self.entries.get(note) == Some(&NodeKind::Note)
-        })
+        self.chosen_note(folder)
+            .or_else(|| note_named_as(folder, self.document_types, |note| self.is_note(note)))
+    }
+
+    fn is_note(&self, path: &VaultPath) -> bool {
+        self.entries.get(path) == Some(&NodeKind::Note)
     }
 
     /// The note or file at `path`, with the clones under it. `clones` is
@@ -363,6 +393,8 @@ where
             NodeKind::Folder => self.folder_note(path),
             _ => None,
         };
+        let is_folder = kind == NodeKind::Folder && !path.is_root();
+        let settings = is_folder.then(|| self.folders.get(path)).flatten();
         TreeNode {
             name: path.name().to_owned(),
             path: path.clone(),
@@ -370,7 +402,13 @@ where
             clone: false,
             clone_parent: None,
             name_problem,
-            icon: self.icon(path),
+            title: settings.and_then(|settings| settings.title.clone()),
+            open: settings.is_some_and(|settings| settings.open == Some(true)),
+            icon: match settings {
+                Some(settings) => settings.icon.clone(),
+                None => self.icon(path),
+            },
+            folder_note_chosen: is_folder && self.chosen_note(path).is_some(),
             folder_note_icon: folder_note.as_ref().and_then(|note| self.icon(note)),
             folder_note,
             same_name,
@@ -404,7 +442,7 @@ pub(crate) fn note_name_key(name: &str) -> String {
 
 /// The note inside `folder` that shares its name, trying the default note
 /// type first and then every other registered note type.
-pub(crate) fn folder_note_of(
+pub(crate) fn note_named_as(
     folder: &VaultPath,
     document_types: &DocumentTypes,
     is_note: impl Fn(&VaultPath) -> bool,
@@ -416,4 +454,18 @@ pub(crate) fn folder_note_of(
         .note_extensions()
         .filter_map(|extension| folder.join(&format!("{}{extension}", folder.name())).ok())
         .find(|note| is_note(note))
+}
+
+/// The note inside `folder` that its settings in `folders` name as its folder
+/// note, when it is there. The vault itself has none.
+pub(crate) fn chosen_note_of(
+    folder: &VaultPath,
+    folders: &BTreeMap<VaultPath, FolderSettings>,
+    is_note: impl Fn(&VaultPath) -> bool,
+) -> Option<VaultPath> {
+    if folder.is_root() {
+        return None;
+    }
+    let index = folders.get(folder)?.index.as_ref()?;
+    folder.join(index).ok().filter(is_note)
 }

@@ -57,6 +57,7 @@ impl<S: Storage> Vault<S> {
         let overlay = Overlay {
             entries: self.index.entries(),
             notes: self.index.notes(),
+            folders: self.index.folders(),
             children: |folder: &VaultPath| self.index.children(folder),
             same_name: |note: &VaultPath| self.notes_named_as(note),
             clones: &self.told.clones,
@@ -89,9 +90,15 @@ impl<S: Storage> Vault<S> {
             let Some(parent) = path.parent() else {
                 continue;
             };
+            // The folder is listed with what its settings say.
+            if path.name() == FOLDER_FILE {
+                folders.extend(parent.parent());
+            }
             if let Some(name) = self.types.note_name(path) {
                 // The folder is listed with its folder note.
-                if name == parent.name() {
+                let settings = self.index.folders().get(&parent);
+                let chosen = settings.and_then(|settings| settings.index.as_deref());
+                if name == parent.name() || chosen == Some(path.name()) {
                     folders.extend(parent.parent());
                 }
                 // Each note says which others have its name, the first few.

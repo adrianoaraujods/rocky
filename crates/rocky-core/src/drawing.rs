@@ -2,14 +2,13 @@
 //! properties in a `properties` entry. What Rocky changes in one is changed in
 //! the text, so that the rest of the file stays as it was written.
 
-use std::borrow::Cow;
 use std::ops::Range;
 
 use serde::Deserialize;
-use serde::de::{Deserializer, MapAccess, Visitor};
 use serde::ser::Serialize;
 use serde_json::value::RawValue;
 
+use crate::json_edit::{Entries, is_string, place};
 use crate::links::{Link, LinkSyntax, has_url_scheme};
 use crate::markdown::{percent_decode, wikilink};
 use crate::properties::{HeaderSpan, Properties, Value};
@@ -20,44 +19,6 @@ use crate::yaml_edit::same;
 pub(crate) const EMPTY_DRAWING: &str = "{\n  \"type\": \"excalidraw\",\n  \"version\": 2,\n  \"source\": \"rocky\",\n  \"elements\": [],\n  \"appState\": {},\n  \"files\": {}\n}\n";
 
 const KEY: &str = "properties";
-
-/// The entries of a JSON object, in order, each key and value as written.
-struct Entries<'a>(Vec<(&'a RawValue, &'a RawValue)>);
-
-impl<'de> Deserialize<'de> for Entries<'de> {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct EntriesVisitor;
-
-        impl<'de> Visitor<'de> for EntriesVisitor {
-            type Value = Entries<'de>;
-
-            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                f.write_str("a JSON object")
-            }
-
-            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Entries<'de>, A::Error> {
-                let mut entries = Vec::new();
-                while let Some(entry) = map.next_entry()? {
-                    entries.push(entry);
-                }
-                Ok(Entries(entries))
-            }
-        }
-
-        deserializer.deserialize_map(EntriesVisitor)
-    }
-}
-
-impl<'a> Entries<'a> {
-    /// Where the value of `key` is among them: the last one, as JSON has it.
-    fn position(&self, key: &str) -> Option<usize> {
-        self.0.iter().rposition(|(name, _)| is_string(name, key))
-    }
-
-    fn get(&self, key: &str) -> Option<&'a RawValue> {
-        self.position(key).map(|at| self.0[at].1)
-    }
-}
 
 /// What Rocky reads of an element.
 #[derive(Deserialize)]
@@ -143,8 +104,7 @@ impl<'a> Drawing<'a> {
 
     /// Where `raw`, a part of the drawing, is in its text.
     fn range(&self, raw: &RawValue) -> Range<usize> {
-        let start = raw.get().as_ptr() as usize - self.text.as_ptr() as usize;
-        start..start + raw.get().len()
+        place(self.text, raw)
     }
 
     /// Where the properties are: their entry, and the object in it.
@@ -435,10 +395,6 @@ fn plain(value: &Value) -> String {
 /// The text of `raw`, when it is a string.
 fn string(raw: &RawValue) -> Option<String> {
     serde_json::from_str(raw.get()).ok()
-}
-
-fn is_string(raw: &RawValue, text: &str) -> bool {
-    serde_json::from_str::<Cow<str>>(raw.get()).is_ok_and(|read| read == text)
 }
 
 /// `text` as it is written inside the quotes of a JSON string.

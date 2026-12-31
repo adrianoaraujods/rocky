@@ -5,9 +5,10 @@
 use std::path::PathBuf;
 
 use rocky_core::{
-    FolderStorage, Heading, IndexDelta, NodeKind, NoteSummary, ParentResolution, PluginFolder,
-    PropertyHiding, PropertyType, PropertyTypes, PropertyUse, ResolvedLink, SearchResult, Settings,
-    SheetBacklink, Snippet, TemplateValues, TrashEntry, UnreadLinks, Unreadable, Vault, VaultPath,
+    FolderChanges, FolderDetails, FolderStorage, Heading, IndexDelta, NodeKind, NoteSummary,
+    ParentResolution, PluginFolder, PropertyHiding, PropertyType, PropertyTypes, PropertyUse,
+    ResolvedLink, SearchResult, Settings, SheetBacklink, Snippet, TemplateValues, TrashEntry,
+    UnreadLinks, Unreadable, Vault, VaultPath,
 };
 use serde::{Deserialize, Serialize};
 use tauri::Emitter as _;
@@ -199,6 +200,43 @@ pub async fn create_from_template(
     let values = TemplateValues::at(&now)?;
     let made = vault.create_from_template(&template, &folder, &name, &values);
     Ok(made.await?.as_str().to_owned())
+}
+
+/// The template that a new note in the folder at `place`, or inside the note
+/// there, starts from, by the folders' settings (ADR-0043).
+#[tauri::command]
+pub async fn new_note_template(
+    open: tauri::State<'_, OpenVault>,
+    place: String,
+    document_type: Option<String>,
+) -> Result<Option<String>> {
+    let vault = open.turn("newNoteTemplate").await?;
+    let of = document_type.map(rocky_core::DocumentType::new);
+    let place = VaultPath::new(&place)?;
+    let template = vault.new_note_template(&place, of.as_ref()).await?;
+    Ok(template.map(|path| path.as_str().to_owned()))
+}
+
+/// The settings of `folder` (ADR-0043), as its file is now.
+#[tauri::command]
+pub async fn folder_settings(
+    open: tauri::State<'_, OpenVault>,
+    folder: String,
+) -> Result<FolderDetails> {
+    let vault = open.turn("folderSettings").await?;
+    Ok(vault.folder_settings(&VaultPath::new(&folder)?).await?)
+}
+
+/// Changes the settings of `folder` and leaves the rest of its file as it is.
+#[tauri::command]
+pub async fn change_folder_settings(
+    open: tauri::State<'_, OpenVault>,
+    folder: String,
+    changes: FolderChanges,
+) -> Result<()> {
+    let mut vault = open.turn("changeFolderSettings").await?;
+    let folder = VaultPath::new(&folder)?;
+    Ok(vault.change_folder_settings(&folder, &changes).await?)
 }
 
 /// Creates an empty note named `name` (without its extension) in `folder`,
@@ -707,15 +745,27 @@ pub async fn apply_link_rewrites(
 /// Creates an empty note named `name` as a child of `parent`, a folder or
 /// any note (a plain note `X.typ` first becomes `X/X.typ`); resolves to the
 /// new note, where the parent is now and the link rewrites its move calls for.
+/// With `template`, the note is made from that, as `create_from_template` does.
 #[tauri::command]
 pub async fn create_child_note(
     open: tauri::State<'_, OpenVault>,
     parent: String,
     name: String,
+    template: Option<String>,
+    now: Option<String>,
 ) -> Result<ChildNoteDto> {
     let mut vault = open.turn("createChildNote").await?;
+    let parent = VaultPath::new(&parent)?;
+    let template = match template {
+        Some(template) => Some((
+            VaultPath::new(&template)?,
+            TemplateValues::at(&now.unwrap_or_default())?,
+        )),
+        None => None,
+    };
+    let template = template.as_ref().map(|(path, values)| (path, values));
     Ok(vault
-        .create_child_note(&VaultPath::new(&parent)?, &name)
+        .create_child_note_from(&parent, &name, template)
         .await?
         .into())
 }

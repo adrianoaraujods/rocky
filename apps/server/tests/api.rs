@@ -1039,6 +1039,43 @@ async fn a_property_is_hidden_until_it_is_shown_again() {
 }
 
 #[tokio::test]
+async fn a_folder_is_given_settings_and_new_notes_start_from_its_template() {
+    let mut server = Server::signed_in(&[
+        ("Work/Sub/A.typ", ""),
+        ("Templates/T.typ", "= {{ title }}\n"),
+    ])
+    .await;
+    let changes = json!({ "title": "Mine", "open": true, "templates": { "typst": "/Templates/T.typ", "markdown": false } });
+    let args = json!({ "folder": "Work", "changes": changes });
+    let set = server.call("changeFolderSettings", args).await;
+    assert_eq!(set.status, StatusCode::OK);
+
+    let own = server
+        .call("folderSettings", json!({ "folder": "Work" }))
+        .await;
+    assert_eq!(own.json(), json!({ "settings": changes, "inherited": {} }));
+    let inside = server
+        .call("folderSettings", json!({ "folder": "Work/Sub" }))
+        .await;
+    assert_eq!(
+        inside.json()["inherited"],
+        json!({
+            "typst": { "template": "/Templates/T.typ", "folder": "Work" },
+            "markdown": { "template": false, "folder": "Work" },
+        })
+    );
+    let args = json!({ "place": "Work/Sub/A.typ", "documentType": "typst" });
+    let template = server.call("newNoteTemplate", args).await;
+    assert_eq!(template.json(), json!("Templates/T.typ"));
+
+    let args = json!({ "parent": "Work/Sub/A.typ", "name": "Kid", "template": "Templates/T.typ", "now": "2026-12-24T14:30:05" });
+    let child = server.call("createChildNote", args).await;
+    assert_eq!(child.json()["path"], "Work/Sub/A/Kid.typ");
+    let text = std::fs::read_to_string(server.vault.path().join("Work/Sub/A/Kid.typ")).unwrap();
+    assert_eq!(text, "= Kid\n");
+}
+
+#[tokio::test]
 async fn the_layout_is_saved_in_its_own_file_and_read_back() {
     let settings = "{ \"snippets\": [\"wide.css\"] }";
     let mut server = Server::signed_in(&[(".rocky/settings.json", settings)]).await;

@@ -191,6 +191,12 @@ export function serveVault(port: Port, options: ServeOptions): void {
         return open().rename(...request.args)
       case "moveTo":
         return open().moveTo(...request.args)
+      case "newNoteTemplate":
+        return open().newNoteTemplate(...request.args)
+      case "folderSettings":
+        return open().folderSettings(...request.args)
+      case "changeFolderSettings":
+        return open().changeFolderSettings(...request.args)
       case "createChildNote":
         return open().createChildNote(...request.args)
       case "drawingConversion":

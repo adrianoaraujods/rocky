@@ -232,6 +232,8 @@ impl<S: Storage> Vault<S> {
 
         self.rewrite_undoably(&links, undo).await?;
 
+        undo.files.extend(self.follow_in_folders(path, to).await?);
+
         self.check_written(to, bytes).await?;
         self.check_unchanged(path, hash).await?;
         if let Err(error) = self.storage.trash(path).await {

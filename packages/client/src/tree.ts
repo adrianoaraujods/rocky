@@ -108,9 +108,7 @@ export function changed(
         const before =
           child.kind === "folder" ? inside.get(child.path) : undefined
         if (!before) return child
-        // Its name is its path's; a folder says little else of itself.
-        return before.folderNote === child.folderNote &&
-          before.folderNoteIcon === child.folderNoteIcon
+        return OF_ITSELF.every((key) => before[key] === child[key])
           ? before
           : { ...child, children: before.children }
       })
@@ -125,6 +123,16 @@ export function changed(
   const taken = take(tree)
   return sent.size === 0 ? taken : undefined
 }
+
+/** What a folder says of itself, besides its name, which is its path's. */
+const OF_ITSELF = [
+  "title",
+  "icon",
+  "open",
+  "folderNote",
+  "folderNoteChosen",
+  "folderNoteIcon",
+] as const satisfies readonly (keyof TreeNode)[]
 
 function holder(path: string): string {
   return path.slice(0, Math.max(path.lastIndexOf("/"), 0))

@@ -323,6 +323,12 @@ function memoryVault(files: Record<string, string>) {
     propertyTypes: async () => [],
     setPropertyType: async () => {},
     setPropertyHidden: async () => {},
+    newNoteTemplate: async () => null,
+    folderSettings: async () => ({
+      settings: { templates: {} },
+      inherited: {},
+    }),
+    changeFolderSettings: async () => {},
     listNotes: async () =>
       Object.keys(files)
         .filter(isNote)

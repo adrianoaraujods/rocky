@@ -172,10 +172,34 @@ export interface Client {
    * Creates an empty note named `name` as a child of `parent`: a folder or
    * any note (ADR-0025). A plain note `X.typ` first becomes the folder note
    * `X/X.typ` and the child goes in `X/`; a folder note's child goes in its
-   * folder. Resolves to the new note and where the parent is now. Fails like
-   * `createNote`, moving nothing.
+   * folder. Resolves to the new note and where the parent is now. With
+   * `template`, the note is made from that as `createFromTemplate` does, `now`
+   * included. Fails like `createNote`, moving nothing.
    */
-  createChildNote(parent: string, name: string): Promise<ChildNote>
+  createChildNote(
+    parent: string,
+    name: string,
+    template?: string,
+    now?: string,
+  ): Promise<ChildNote>
+
+  /**
+   * The template that a new note of `documentType`, or of the default type,
+   * starts from in the folder at `place`, or inside the note there: the one of
+   * the closest folder whose settings say one (ADR-0043). Null when there is
+   * none, or it is not there any more, or templates are off.
+   */
+  newNoteTemplate(place: string, documentType?: string): Promise<string | null>
+
+  /** The settings of `folder`, "" for the vault itself, as its file is now. */
+  folderSettings(folder: string): Promise<FolderDetails>
+
+  /**
+   * Changes the settings of `folder` in its `.rocky.json`; the rest of the file
+   * stays as it is, and there is no file when nothing is left in it. Fails, and
+   * writes nothing, when the file is not valid JSON.
+   */
+  changeFolderSettings(folder: string, changes: FolderChanges): Promise<void>
 
   /**
    * What converting the Obsidian drawing at `path` to `drawing`, the text of an
@@ -545,11 +569,24 @@ export type TreeNode = {
    */
   nameProblem?: string
   /**
-   * A folder's folder note (ADR-0022), `Projects/Projects.typ`: opened from
-   * the folder's name in the tree, and not listed in `children`.
+   * A folder's folder note (ADR-0022), `Projects/Projects.typ` or the one its
+   * settings choose: opened from the folder's name in the tree, and not listed
+   * in `children`.
    */
   folderNote?: string
-  /** The `icon` property of this note, when it is text. */
+  /**
+   * Whether the folder's settings choose it: the two are not renamed or moved
+   * together then.
+   */
+  folderNoteChosen?: boolean
+  /** What to show instead of a folder's name, from its settings (ADR-0043). */
+  title?: string
+  /** Whether a folder starts open, from its settings. */
+  open?: boolean
+  /**
+   * The `icon` property of this note, when it is text, or this folder's own
+   * icon, from its settings.
+   */
   icon?: string
   /** The `icon` property of `folderNote`, when it is text. */
   folderNoteIcon?: string
@@ -586,6 +623,49 @@ export type TrashEntry = {
   /** The path it was deleted from, and is restored to. */
   original: string
   kind: "folder" | "note" | "file"
+}
+
+/** The settings of a folder, in its `.rocky.json` (ADR-0043). */
+export type FolderSettings = {
+  /** What the tree shows instead of its name. */
+  title?: string
+  /** As a note's `icon` property. */
+  icon?: string
+  /** The file name of the note in it that is its folder note. */
+  index?: string
+  /** Whether the tree starts with it open. */
+  open?: boolean
+  /**
+   * What new notes in it, and in the folders inside it, start from, by document
+   * type: a path with a `/` before it, or false for an empty note.
+   */
+  templates: Record<string, string | false>
+}
+
+/**
+ * What `changeFolderSettings` changes. What is not there stays, and null takes a
+ * choice back.
+ */
+export type FolderChanges = {
+  title?: string | null
+  icon?: string | null
+  index?: string | null
+  open?: boolean | null
+  templates?: Record<string, string | false | null>
+}
+
+export type FolderDetails = {
+  settings: FolderSettings
+  /**
+   * What the closest folder around it says, of the document types that it says
+   * nothing of itself.
+   */
+  inherited: Record<string, { template: string | false; folder: string }>
+  /**
+   * Why its file cannot be read. It has no settings then, and none can be
+   * written.
+   */
+  problem?: string
 }
 
 /** A note made by `createChildNote`. */

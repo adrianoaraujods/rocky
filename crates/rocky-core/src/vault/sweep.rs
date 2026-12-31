@@ -271,6 +271,7 @@ impl<S: Storage> Vault<S> {
                         file,
                         hash: None,
                         sheet: None,
+                        folder: None,
                     });
                 }
             }
@@ -349,6 +350,7 @@ impl<S: Storage> Vault<S> {
                     hash,
                     note: None,
                     sheet: Some(sheet),
+                    folder: None,
                 });
             }
         }
@@ -425,6 +427,7 @@ impl<S: Storage> Vault<S> {
             hash,
             note,
             sheet,
+            folder,
         } in updates
         {
             let path = &file.path;
@@ -462,6 +465,9 @@ impl<S: Storage> Vault<S> {
                     let path = file.path.clone();
                     self.index
                         .insert_file(file.path, file.document_type, content, note);
+                    if let Some(folder) = folder {
+                        self.index.set_folder(&path, folder);
+                    }
                     if let Some(sheet) = sheet {
                         self.index.set_sheet(path, sheet);
                     }
@@ -486,11 +492,12 @@ impl<S: Storage> Vault<S> {
         delta.added.sort();
         delta.changed.sort();
         let more_in_tree = first
-            && self
-                .index
-                .notes()
-                .values()
-                .any(|note| !note.parents.is_empty() || note.icon.is_some());
+            && (!self.index.folders().is_empty()
+                || self
+                    .index
+                    .notes()
+                    .values()
+                    .any(|note| !note.parents.is_empty() || note.icon.is_some()));
         (more_in_tree || !delta.is_empty()).then_some(delta)
     }
 
@@ -553,6 +560,7 @@ impl<S: Storage> Vault<S> {
         match file.kind {
             NodeKind::Folder => false,
             NodeKind::Note => !is_too_large(file),
+            NodeKind::File if file.path.name() == FOLDER_FILE => !is_too_large(file),
             NodeKind::File => {
                 // A film being copied or recorded into the vault changes until
                 // it is done, and does not fit in memory.
@@ -645,6 +653,8 @@ pub(super) struct Update {
     pub(super) note: Option<NoteIndex>,
     /// The links in it, when it is a spreadsheet.
     pub(super) sheet: Option<SheetLinks>,
+    /// What it says of its folder, when it is a folder's settings.
+    pub(super) folder: Option<FolderSettings>,
 }
 
 /// A sweep under way: what is left to look at, and what it learned so far.
@@ -818,16 +828,19 @@ pub(super) fn read_files(
             Some(bytes) => NoteIndex::read(&file.path, &text_of(bytes), types),
             None => NoteIndex::too_large(),
         });
-        (hash, note)
+        let folder = (file.kind == NodeKind::File && file.path.name() == FOLDER_FILE)
+            .then(|| FolderSettings::read(bytes.as_deref().unwrap_or_default()));
+        (hash, note, folder)
     });
     files
         .into_iter()
         .zip(read)
-        .map(|((file, _), (hash, note))| Update {
+        .map(|((file, _), (hash, note, folder))| Update {
             file,
             hash,
             note,
             sheet: None,
+            folder,
         })
         .collect()
 }
