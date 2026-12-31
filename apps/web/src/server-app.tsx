@@ -1,7 +1,7 @@
 import { App, SignIn, type VaultFileReader } from "@rocky/app"
 import type { VaultRef } from "@rocky/client"
 import { createHttpClient, isSignedIn, signIn } from "@rocky/client/http"
-import type { Engine } from "@rocky/engine"
+import type { Engine, PdfExporter } from "@rocky/engine"
 import { useCallback, useEffect, useState } from "react"
 
 type Session = "checking" | "signed-out" | "signed-in"
@@ -13,9 +13,11 @@ type Session = "checking" | "signed-out" | "signed-in"
  */
 export function ServerApp({
   engine,
+  makePdf,
   vaultFiles,
 }: {
   engine: Engine
+  makePdf: PdfExporter
   vaultFiles: VaultFileReader
 }) {
   const [session, setSession] = useState<Session>("checking")
@@ -61,6 +63,7 @@ export function ServerApp({
         <div inert={signedOut} className="contents">
           <App
             engine={engine}
+            makePdf={makePdf}
             client={client}
             pickVault={serverVault}
             pickVaultLabel="Open server vault"

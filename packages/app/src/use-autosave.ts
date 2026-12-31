@@ -47,6 +47,8 @@ export type OpenEditor = {
   flush: () => Promise<void>
   /** Why the last save failed, while its edits are still only here. */
   saveError(): string | undefined
+  /** The text now, with edits that are not in the file; undefined before it has one. */
+  text(): string | undefined
   /** Whether it has edits that are not in the file, or not yet. */
   unsaved(): boolean
   /**
@@ -377,6 +379,12 @@ export function useAutosave({
     [outside],
   )
 
+  const textNow = useCallback(
+    () =>
+      pending.current ??
+      (writes.current > 0 ? lastWritten.current : file.current),
+    [],
+  )
   const unsaved = useCallback(
     () => pending.current !== undefined || writes.current > 0 || outside(),
     [outside],
@@ -415,6 +423,7 @@ export function useAutosave({
     saveLanded,
     fileText,
     saveError,
+    text: textNow,
     unsaved,
     outsideText,
     settled,
@@ -437,6 +446,7 @@ export function useOpenEditor(
     path,
     flush,
     saveError,
+    text,
     unsaved,
     enterField,
     outsideText,
@@ -453,6 +463,7 @@ export function useOpenEditor(
       name,
       flush,
       saveError,
+      text,
       unsaved,
       enterField,
       outsideText,
@@ -473,6 +484,7 @@ export function useOpenEditor(
     path,
     flush,
     saveError,
+    text,
     unsaved,
     enterField,
     outsideText,

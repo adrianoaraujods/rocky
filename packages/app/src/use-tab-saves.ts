@@ -220,6 +220,33 @@ export function useTabSaves({
   }
 
   /**
+   * The text in the tab of a text file, with the edits that are not saved: from
+   * its editor, from what that left behind, or as `read` from the file.
+   */
+  async function textOf(
+    tab: Tab,
+    read: (path: string, name: string) => Promise<string>,
+  ): Promise<string> {
+    const editing = () => shownTabs().get(tab.id)?.editor?.text()
+    const typed = editing()
+    if (typed !== undefined) return typed
+    const { content } = tab
+    if (content.type !== "note" && content.type !== "plugin-file")
+      throw new Error("it has no text")
+    const { path, name } = content.type === "note" ? content.note : content.file
+    await Promise.all(
+      [...lastSaves.current].map((last) =>
+        last.path === path ? last.saved : undefined,
+      ),
+    )
+    const now = layoutPanels(layoutRef.current)
+      .flatMap((panel) => panel.tabs)
+      .find(({ id }) => id === tab.id)?.content
+    const left = now?.type === "note" ? now.unsaved?.text : undefined
+    return editing() ?? left ?? read(path, name)
+  }
+
+  /**
    * Has the open drawings and spreadsheets among `paths`, or all of them, saved
    * before their links are updated: a page then reads its file anew. Fails when
    * one cannot save, or not yet.
@@ -548,6 +575,7 @@ export function useTabSaves({
   }
 
   return {
+    textOf,
     affectedBy,
     anyUnsaved,
     editorsOf,

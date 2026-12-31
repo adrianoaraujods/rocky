@@ -16,6 +16,7 @@ import {
   useState,
 } from "react"
 
+import { ExportPdfItem } from "./file-menu.tsx"
 import {
   type LayoutAction,
   type LayoutState,
@@ -655,6 +656,7 @@ export function TabStrip({
             >
               {vertical ? "Move down" : "Move right"}
             </ContextMenuItem>
+            <ExportPdfItem tab={menuTab} />
             {isClosable(menuTab, mainPanels) && (
               <ContextMenuItem shortcut="Delete" onClick={() => close(menuTab)}>
                 Close

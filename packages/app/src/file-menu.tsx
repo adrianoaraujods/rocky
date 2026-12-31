@@ -9,13 +9,15 @@ import {
   Columns2Icon,
   CopyPlusIcon,
   FolderInputIcon,
+  FileDownIcon,
   FolderSearchIcon,
   SquarePlusIcon,
 } from "lucide-react"
 import { createContext, type ReactNode, useContext } from "react"
 
 import { copyPath, systemPaths } from "./copy-path.ts"
-import { canAddPanel, type LayoutState } from "./layout.ts"
+import { canAddPanel, type LayoutState, type Tab } from "./layout.ts"
+import { typstNoteOf } from "./export-pdf.ts"
 import type { NewTab } from "./new-tab-click.ts"
 import type { PluginPlatform } from "./plugins.ts"
 import type { SystemApps } from "./system-apps.ts"
@@ -34,6 +36,8 @@ export type FileMenuActions = SystemApps & {
   copyVaultPath: (path: string) => void
   /** Copies its path in the system; undefined where the app does not know it. */
   copySystemPath?: (path: string) => void
+  /** Saves the Typst note in a tab as a PDF; undefined where the app cannot. */
+  exportPdf?: (tab: Tab) => void
 }
 
 export const FileMenuContext = createContext<FileMenuActions | undefined>(
@@ -72,6 +76,7 @@ export function fileMenuActions({
   vault,
   platform,
   apps,
+  exportPdf,
   setNotice,
 }: {
   opensInTab: (path: string) => boolean
@@ -84,11 +89,13 @@ export function fileMenuActions({
   vault: VaultRef | undefined
   platform: PluginPlatform
   apps: SystemApps
+  exportPdf: FileMenuActions["exportPdf"]
   setNotice: Parameters<typeof copyPath>[2]
 }): FileMenuActions {
   const systemPath = systemPaths(vault, platform)
   return {
     ...apps,
+    exportPdf,
     opensInTab,
     openInTab(path, where) {
       const own = turn(where)
@@ -224,4 +231,18 @@ export function useSystemItems(
       </ContextMenuItem>
     ),
   ]
+}
+
+/** Saves the note in `tab` as a PDF: for Typst notes only. */
+export function ExportPdfItem({ tab }: { tab: Tab }) {
+  const exportPdf = useContext(FileMenuContext)?.exportPdf
+  if (!exportPdf || !typstNoteOf(tab)) return null
+  return (
+    <ContextMenuItem
+      icon={<FileDownIcon aria-hidden />}
+      onClick={() => exportPdf(tab)}
+    >
+      Export to PDF…
+    </ContextMenuItem>
+  )
 }

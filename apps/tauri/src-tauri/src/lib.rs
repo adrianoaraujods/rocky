@@ -116,6 +116,8 @@ pub fn run() {
             #[cfg(desktop)]
             selected_file::pick_file,
             #[cfg(desktop)]
+            selected_file::save_file_as,
+            #[cfg(desktop)]
             selected_file::read_selected_file,
             #[cfg(desktop)]
             selected_file::write_selected_file,

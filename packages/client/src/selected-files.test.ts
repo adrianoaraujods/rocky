@@ -23,6 +23,19 @@ describe("selected files", () => {
     ])
   })
 
+  it("asks where a new file goes, and tells whether it was saved", async () => {
+    const invoke = vi.fn<
+      (command: string, args?: Record<string, unknown>) => Promise<unknown>
+    >(async () => false)
+    const host = createTauriSelectedFiles(invoke as Invoke)
+    expect(await host.saveAs?.("Plan.pdf", new Uint8Array([0, 255]))).toBe(
+      false,
+    )
+    expect(invoke.mock.calls).toEqual([
+      ["save_file_as", { name: "Plan.pdf", bytes: "AP8=" }],
+    ])
+  })
+
   it("serializes writes to a handle even after a failed write", async () => {
     let rejectFirst!: (reason: Error) => void
     const first = new Promise<void>((_, reject) => {

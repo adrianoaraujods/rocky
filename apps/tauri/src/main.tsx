@@ -9,8 +9,12 @@ import {
 } from "@rocky/client/tauri"
 import { createTauriWebPages } from "@rocky/client/web-pages"
 import { createTauriWindow } from "@rocky/client/window"
-import { createPackageReader } from "@rocky/engine"
-import { browserPackageCache, createWebEngine } from "@rocky/engine/web"
+import { createPackageReader, type EngineOptions } from "@rocky/engine"
+import {
+  browserPackageCache,
+  createWebEngine,
+  createWebPdfExporter,
+} from "@rocky/engine/web"
 import { invoke } from "@tauri-apps/api/core"
 import { StrictMode } from "react"
 import { createRoot } from "react-dom/client"
@@ -28,7 +32,7 @@ if (!root) throw new Error("#root element is missing from index.html")
 // holder below (issue #68), which `App` points at the client as it changes.
 const readPackage = createPackageReader({ cache: browserPackageCache() })
 const vaultFiles = vaultFileReader()
-const webEngine = createWebEngine({
+const engineOptions: EngineOptions = {
   readFile: async (request) => {
     switch (request.kind) {
       case "package":
@@ -42,7 +46,9 @@ const webEngine = createWebEngine({
         return null
     }
   },
-})
+}
+const webEngine = createWebEngine(engineOptions)
+const makePdf = createWebPdfExporter(engineOptions)
 
 // Under a launch test, every compile the app asks for is timed.
 const launchTest = window.rockyLaunchTest
@@ -73,6 +79,7 @@ createRoot(root).render(
   <StrictMode>
     <App
       engine={engine}
+      makePdf={makePdf}
       client={client}
       pickVault={pickFolderVault}
       selectedFiles={

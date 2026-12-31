@@ -267,5 +267,7 @@ export function createTauriSelectedFiles(
       return next
     },
     open: (id) => invoke("open_selected_file", { id }),
+    saveAs: (name, bytes) =>
+      invoke("save_file_as", { name, bytes: toBase64(bytes) }),
   }
 }

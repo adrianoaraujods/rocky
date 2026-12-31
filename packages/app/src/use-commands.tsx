@@ -16,6 +16,7 @@ import {
 
 import { isZoomCommand, type useAppZoom } from "./app-zoom.tsx"
 import { CommandDialog, type CommandDialogEntry } from "./command-dialog.tsx"
+import { typstNoteOf } from "./export-pdf.ts"
 import {
   type FileMenuActions,
   isOpenFileCommand,
@@ -27,6 +28,7 @@ import {
   isClosable,
   isDrawingTab,
   type LayoutAction,
+  layoutPanels,
   type LayoutState,
   newTerminalTabId,
   type OpenedPluginFile,
@@ -208,6 +210,17 @@ export function useCommands({
     changingNow,
     runCommand: runCommandRef,
   })
+  // Of the open file, when what has the focus is a tool.
+  const typstTab = [
+    focusedTab,
+    ...layoutPanels(layoutState).map((panel) =>
+      panel.tabs.find(({ id }) => id === panel.activeTabId),
+    ),
+  ].find(
+    (tab) =>
+      typstNoteOf(tab) &&
+      (tab === focusedTab || typstNoteOf(tab)?.path === openFilePath),
+  )
   const currentWebUrl =
     focusedTab?.content.type === "web-page" ? focusedTab.content.url : undefined
 
@@ -259,6 +272,8 @@ export function useCommands({
         return webPagesOn
           ? { disabled: !openVaultRef || !currentWebUrl }
           : undefined
+      case "export-pdf":
+        return fileMenu.exportPdf && { disabled: !typstTab }
       case "copy-file":
       case "move-file":
         return { disabled: !client || openFilePath === undefined }
@@ -415,6 +430,9 @@ export function useCommands({
         break
       case "new-folder":
         showTool("files", () => sidebarActions.current?.newFolder())
+        break
+      case "export-pdf":
+        if (typstTab) fileMenu.exportPdf?.(typstTab)
         break
       case "copy-file":
         if (openFilePath)

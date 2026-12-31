@@ -9,7 +9,7 @@ import {
   type VaultDelta,
   type WindowHost,
 } from "@rocky/client"
-import type { Engine } from "@rocky/engine"
+import type { Engine, PdfExporter, PdfResult } from "@rocky/engine"
 import {
   act,
   cleanup,
@@ -449,6 +449,7 @@ async function start(
   appWindow?: WindowHost,
   toolPlugins = [board],
   platform?: PluginPlatform,
+  makePdf?: PdfExporter,
 ): Promise<User> {
   const user = userEvent.setup()
   render(
@@ -461,6 +462,7 @@ async function start(
       selectedFiles={selectedFiles}
       appWindow={appWindow}
       platform={platform}
+      makePdf={makePdf}
     />,
   )
   await user.click(screen.getByRole("button", { name: "Open folder…" }))
@@ -3586,5 +3588,149 @@ describe("Open in default app, and Show in system explorer", () => {
     expect(
       screen.queryByRole("button", { name: /default app|system explorer/ }),
     ).toBeNull()
+  })
+})
+
+const tabMenu = async (name: string) => {
+  fireEvent.contextMenu(screen.getByRole("tab", { name }))
+  return within(await screen.findByRole("menu"))
+}
+
+describe("Export to PDF…", () => {
+  const PDF = new Uint8Array([1, 2, 3])
+  const EXPORT = { name: "Export to PDF…" }
+  type SaveAs = NonNullable<SelectedFilesHost["saveAs"]>
+
+  async function startExporting({
+    vault = memoryVault({ "Work/Plan.typ": "plan", "Ideas.md": "ideas" }),
+    makePdf = vi.fn<PdfExporter>(async () => ({ pdf: PDF })),
+    saveAs = vi.fn<SaveAs>(async () => true),
+    platform = "desktop" as PluginPlatform,
+    disk = { text: "outside", full: false },
+  } = {}) {
+    const user = await start(
+      vault,
+      platform === "desktop"
+        ? { ...outsideHost("Loose.typ", disk), saveAs }
+        : undefined,
+      undefined,
+      undefined,
+      platform,
+      makePdf,
+    )
+    return { user, vault, makePdf, saveAs }
+  }
+  const exportFrom = async (user: User, name: string) =>
+    user.click((await tabMenu(name)).getByRole("menuitem", EXPORT))
+
+  it("saves what is typed, saved or not, under the note's name", async () => {
+    const { user, vault, makePdf, saveAs } = await startExporting()
+    await openFromTree(user, "Plan")
+    const plan = await editorWith("plan")
+    vault.failing.add("Work/Plan.typ")
+    act(() => typeAtEnd(plan, " typed"))
+    await exportFrom(user, "Plan")
+    await waitFor(() => expect(saveAs.mock.calls).toEqual([["Plan.pdf", PDF]]))
+    expect(makePdf.mock.calls).toEqual([
+      [{ path: "Work/Plan.typ", text: "plan typed" }],
+    ])
+    await waitFor(() => expect(screen.queryByText(/^Exporting/)).toBeNull())
+  })
+
+  it("is a command, for the open note while a tool has the focus too", async () => {
+    const { user, saveAs } = await startExporting()
+    await openFromTree(user, "Plan")
+    await editorWith("plan")
+    await user.click(tree().getByRole("treeitem", { name: "Work" }))
+    await command(user, /^Export to PDF/)
+    await waitFor(() => expect(saveAs).toHaveBeenCalledOnce())
+  })
+
+  it("exports a tab that is behind another, and a file from outside", async () => {
+    const { user, makePdf } = await startExporting()
+    await openFromTree(user, "Plan")
+    await editorWith("plan")
+    await command(user, /^Open file…/)
+    await editorWith("outside")
+    await exportFrom(user, "Plan")
+    await waitFor(() => expect(makePdf).toHaveBeenCalledTimes(1))
+    await exportFrom(user, "Loose.typ (outside vault)")
+    await waitFor(() => expect(makePdf).toHaveBeenCalledTimes(2))
+    expect(makePdf.mock.calls.map(([{ text }]) => text)).toEqual([
+      "plan",
+      "outside",
+    ])
+  })
+
+  it("saves nothing of a note with errors, and shows them until it works", async () => {
+    const results: PdfResult[] = [
+      {
+        errors: [
+          { message: "unclosed delimiter", line: 3 },
+          { message: "unknown variable: x", file: "/parts.typ", line: 2 },
+          { message: "third" },
+          { message: "fourth" },
+        ],
+      },
+      { pdf: PDF },
+    ]
+    const { user, saveAs } = await startExporting({
+      makePdf: vi.fn<PdfExporter>(async () => results.shift()!),
+    })
+    await openFromTree(user, "Plan")
+    await editorWith("plan")
+    await exportFrom(user, "Plan")
+    const shown =
+      "Plan could not be exported to PDF: unclosed delimiter (line 3); unknown variable: x (line 2 of parts.typ); third; and 1 more"
+    expect(await screen.findByText(shown)).toBeTruthy()
+    expect(saveAs).not.toHaveBeenCalled()
+    await exportFrom(user, "Plan")
+    await waitFor(() => expect(saveAs).toHaveBeenCalledOnce())
+    await waitFor(() => expect(screen.queryByText(shown)).toBeNull())
+  })
+
+  it("says that it is under way, while the note can be edited", async () => {
+    let finish!: (result: PdfResult) => void
+    const pdf = new Promise<PdfResult>((resolve) => {
+      finish = resolve
+    })
+    const { user, makePdf, saveAs } = await startExporting({
+      makePdf: vi.fn<PdfExporter>(() => pdf),
+      saveAs: vi.fn<SaveAs>(async () => {
+        throw new Error("disk full")
+      }),
+    })
+    await openFromTree(user, "Plan")
+    const plan = await editorWith("plan")
+    await exportFrom(user, "Plan")
+    expect(await screen.findByText("Exporting Plan to PDF…")).toBeTruthy()
+    // Once is enough.
+    await exportFrom(user, "Plan")
+    act(() => typeAtEnd(plan, " typed"))
+    expect(plan.state.doc.toString()).toBe("plan typed")
+    finish({ pdf: PDF })
+    expect(
+      await screen.findByText("Plan could not be exported to PDF: disk full"),
+    ).toBeTruthy()
+    expect(makePdf).toHaveBeenCalledOnce()
+    expect(saveAs).toHaveBeenCalledOnce()
+  })
+
+  it("is for Typst notes only, and not there on Android", async () => {
+    const { user } = await startExporting()
+    await openFromTree(user, "Ideas")
+    await editorWith("ideas")
+    expect(
+      (await tabMenu("Ideas.md")).queryByRole("menuitem", EXPORT),
+    ).toBeNull()
+    await user.keyboard("{Escape}{Control>}p{/Control}")
+    const item = await screen.findByRole("button", { name: /^Export to PDF/ })
+    expect((item as HTMLButtonElement).disabled).toBe(true)
+
+    cleanup()
+    const android = await startExporting({ platform: "android" })
+    await openFromTree(android.user, "Plan")
+    await editorWith("plan")
+    expect((await tabMenu("Plan")).queryByRole("menuitem", EXPORT)).toBeNull()
   })
 })

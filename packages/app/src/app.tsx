@@ -23,7 +23,7 @@ import {
   recompileEffect,
   toFileOffset,
 } from "@rocky/editor"
-import type { Engine } from "@rocky/engine"
+import type { Engine, PdfExporter } from "@rocky/engine"
 import { Button } from "@rocky/ui/components/button"
 import { SnippetStyles } from "@rocky/ui/components/snippet-styles"
 import { Toaster } from "@rocky/ui/components/sonner"
@@ -140,7 +140,7 @@ import { topRow } from "./top-row.ts"
 import type { TerminalController } from "./terminal-controller.ts"
 import { WebPageTab } from "./web-page-tab.tsx"
 import { type VaultFileReader } from "./vault-files.ts"
-import { editableText, textWrites } from "./vault-text.ts"
+import { editableText, readVaultText, textWrites } from "./vault-text.ts"
 import { vaultWrites } from "./vault-writes.ts"
 import { PhoneBar, TabSheet } from "./phone-bar.tsx"
 import type { OpenEditor } from "./use-autosave.ts"
@@ -170,6 +170,7 @@ import { useAppHeight } from "./use-app-height.ts"
 import { useMediaQuery } from "./use-media-query.ts"
 import { useEmbedPlugins } from "./use-embed-plugins.ts"
 import { useSheetPlaces } from "./use-sheet-places.ts"
+import { useExportPdf } from "./export-pdf.ts"
 import { fileMenuActions } from "./file-menu.tsx"
 import type { NewTab } from "./new-tab-click.ts"
 import { useWebShortcut } from "./use-web-shortcut.ts"
@@ -197,6 +198,8 @@ export type AppProps = {
    * Without one, no note is rendered.
    */
   engine?: Engine
+  /** Makes a Typst note a PDF; without it none can be exported. */
+  makePdf?: PdfExporter
   /**
    * The vault core, behind the transport each shell picks (the web app's
    * runs in a Web Worker). Without one, only the sample note is shown.
@@ -279,6 +282,7 @@ const PAGES_WITH_LINKS = new Set(["excalidraw", "spreadsheet"])
 export function App({
   initialTheme = systemTheme(),
   engine,
+  makePdf,
   client: vaultClient,
   pickVault,
   selectedFiles,
@@ -1628,6 +1632,23 @@ export function App({
     visit: restoreRun,
     setNotice,
   })
+  const exportPdf = useExportPdf({
+    makePdf,
+    selectedFiles,
+    platform,
+    textOf: (tab) =>
+      saves.textOf(tab, async (path, name) => {
+        const { content } = tab
+        if (content.type === "plugin-file" && content.file.outside) {
+          if (!selectedFiles) throw new Error("it cannot be read")
+          return editableText(await selectedFiles.read(path), name)
+        }
+        if (!client) throw new Error("no vault is open")
+        return readVaultText(client, path, name)
+      }),
+    visit: restoreRun,
+    setNotice,
+  })
   const fileMenu = fileMenuActions({
     opensInTab: opensHere,
     openPath,
@@ -1638,6 +1659,7 @@ export function App({
     vault: openVaultRef,
     platform,
     apps,
+    exportPdf,
     setNotice,
   })
 

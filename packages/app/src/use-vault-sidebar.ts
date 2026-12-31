@@ -11,6 +11,7 @@ import {
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react"
 import { flushSync } from "react-dom"
 
+import { download } from "./download.ts"
 import { isHidden } from "./hidden-files.ts"
 import { typingElsewhere } from "./jumps.ts"
 import { isInternetShortcut } from "./internet-shortcut.ts"
@@ -398,18 +399,7 @@ export function useVaultSidebar({
       try {
         const bytes = await client.exportVault?.()
         if (!bytes) return
-        // A copy on a plain ArrayBuffer: a worker's bytes may be a view of
-        // shared or WASM memory, which `Blob` does not take.
-        const url = URL.createObjectURL(
-          new Blob([new Uint8Array(bytes)], { type: "application/zip" }),
-        )
-        const link = document.createElement("a")
-        link.href = url
-        link.download = `${vaultName(ref)}.zip`
-        document.body.append(link)
-        link.click()
-        link.remove()
-        URL.revokeObjectURL(url)
+        download(`${vaultName(ref)}.zip`, bytes, "application/zip")
         setError(undefined)
       } catch (cause) {
         setError(`The vault could not be exported: ${String(cause)}`)

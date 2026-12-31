@@ -79,6 +79,11 @@
         "title": "Show the open file in the system explorer",
         "keywords": ["file manager", "folder", "reveal"]
       },
+      {
+        "id": "export-pdf",
+        "title": "Export to PDF…",
+        "keywords": ["save", "print", "typst"]
+      },
       { "id": "delete-file", "title": "Delete in the file tree" },
       {
         "id": "toggle-source",
