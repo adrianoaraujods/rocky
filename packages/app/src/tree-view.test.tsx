@@ -145,6 +145,11 @@ function memoryVault(
       vault.paths = [...vault.paths, copy]
       return copy
     },
+    async checkFromTemplate(template: string, place: string, name: string) {
+      const path = join(place, name + /\.[^.]*$/.exec(template)?.[0])
+      if (vault.paths.includes(path))
+        throw new ClientError("AlreadyExists", `${path} already exists`)
+    },
     async createFromTemplate(
       template: string,
       folder: string,
@@ -1806,6 +1811,33 @@ describe("New from template", () => {
     await waitFor(() => expect(screen.queryByRole("textbox")).toBeNull())
     expect(screen.queryByRole("alert")).toBeNull()
     expect(setup.calls).toEqual([made])
+  })
+
+  it("runs its script once, for a name that is free", async () => {
+    const setup = memoryVault([...paths, "Untitled.typ", "Untitled 2.typ"])
+    const asked: string[] = []
+    const { user } = await show(
+      setup,
+      { settings: on },
+      {
+        valuesFor: async (_, { path }) => {
+          asked.push(path)
+          return { now: "now" }
+        },
+      },
+    )
+    await newFile(user, command)
+    await choose(user, /^Meeting/)
+    await user.keyboard("Plain{Enter}")
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "Plain.typ already exists",
+    )
+    expect(asked).toEqual([])
+
+    await user.clear(screen.getByRole("textbox"))
+    await user.keyboard("{Enter}")
+    await waitFor(() => expect(asked).toEqual(["Untitled 3.typ"]))
+    await waitFor(() => expect(names()).toContain("Untitled 3"))
   })
 
   it("goes in the folder of the open file when asked from outside", async () => {

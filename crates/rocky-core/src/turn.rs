@@ -25,12 +25,12 @@ impl Turn {
         match call {
             "tree" | "readNote" | "readFile" | "openFile" | "showInExplorer" | "writeNote"
             | "writeFile" | "writeFileBytes" | "createNote" | "createFile" | "copyFile"
-            | "createFromTemplate" | "insertTemplate" | "newNoteTemplate" | "runTemplateScript"
-            | "folderSettings" | "createFolder" | "readDictionary" | "addWord" | "removeWord"
-            | "readSettings" | "hasSettings" | "listSnippets" | "listPlugins"
-            | "readPluginFile" | "readLayout" | "writeLayout" | "readProperties"
-            | "writeProperties" | "exportVault" | "recentVaults" | "removeRecentVault"
-            | "lastVault" => Self::Files,
+            | "createFromTemplate" | "checkFromTemplate" | "insertTemplate" | "newNoteTemplate"
+            | "runTemplateScript" | "folderSettings" | "createFolder" | "readDictionary"
+            | "addWord" | "removeWord" | "readSettings" | "hasSettings" | "listSnippets"
+            | "listPlugins" | "readPluginFile" | "readLayout" | "writeLayout"
+            | "readProperties" | "writeProperties" | "exportVault" | "recentVaults"
+            | "removeRecentVault" | "lastVault" => Self::Files,
             "resolveLink" | "resolveParent" | "linkTarget" | "noteHeadings" | "listNotes"
             | "listProperties" | "propertyTypes" | "search" | "pendingText" | "contentHash"
             | "setText" | "clearText" | "backlinks" | "sheetBacklinks" | "unreadLinks"

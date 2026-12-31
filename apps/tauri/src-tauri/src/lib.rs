@@ -103,6 +103,7 @@ pub fn run() {
             vault::create_file,
             vault::copy_file,
             vault::create_from_template,
+            vault::check_from_template,
             vault::insert_template,
             vault::create_folder,
             vault::resolve_link,

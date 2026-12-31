@@ -63,16 +63,7 @@ impl<S: Storage> Vault<S> {
         name: &str,
         values: &TemplateValues,
     ) -> Result<MadeFile> {
-        self.check_template(template)?;
-        let is_note = self.types.is_note(template);
-        let extension = match self.types.extension(template) {
-            Some(extension) if is_note => extension,
-            _ => split_extension(template.name()).1,
-        };
-        let path = self.new_child(folder, name, extension).await?;
-        if is_note {
-            self.check_unique(name, None)?;
-        }
+        let path = self.new_from_template(template, folder, name).await?;
         if !template::has_marks(template) {
             self.storage.copy(template, &path).await?;
             self.index_unread(&path).await;
@@ -88,6 +79,55 @@ impl<S: Storage> Vault<S> {
         self.storage.write(&path, &filled).await?;
         self.index_file(&path, &filled);
         Ok(MadeFile { path, cursor })
+    }
+
+    /// Fails as [`Vault::create_from_template`] would for the name, or
+    /// [`Vault::create_child_note_from`] when `place` is a note. For what is
+    /// asked of the user before the file is made.
+    pub async fn check_from_template(
+        &self,
+        template: &VaultPath,
+        place: &VaultPath,
+        name: &str,
+    ) -> Result<()> {
+        let folder = match self.folder_inside(place)? {
+            FolderInside::There(folder) => folder,
+            FolderInside::New(folder) => {
+                check_name(name)?;
+                let path = folder.join(&format!("{name}{}", self.extension_from(template)))?;
+                if path.name() == place.name() || self.storage.stat(&path).await?.is_some() {
+                    return Err(Error::AlreadyExists(path));
+                }
+                return self.check_unique(name, None);
+            }
+        };
+        self.new_from_template(template, &folder, name).await?;
+        Ok(())
+    }
+
+    /// The path of a new file called `name` in `folder`, of the type of
+    /// `template`, all checked.
+    async fn new_from_template(
+        &self,
+        template: &VaultPath,
+        folder: &VaultPath,
+        name: &str,
+    ) -> Result<VaultPath> {
+        self.check_template(template)?;
+        let extension = self.extension_from(template);
+        let path = self.new_child(folder, name, extension).await?;
+        if self.types.is_note(template) {
+            self.check_unique(name, None)?;
+        }
+        Ok(path)
+    }
+
+    /// The extension of what is made from `template`.
+    fn extension_from<'a>(&'a self, template: &'a VaultPath) -> &'a str {
+        match self.types.extension(template) {
+            Some(extension) if self.types.is_note(template) => extension,
+            _ => split_extension(template.name()).1,
+        }
     }
 
     /// What puts the note `template` in the one being edited: its text in place

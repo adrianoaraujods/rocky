@@ -272,6 +272,20 @@ pub async fn create_from_template(
     Ok(made.await?)
 }
 
+/// Fails as making the file `name` from `template` in `place`, a folder or a
+/// note, would for its name: before the template's script asks anything.
+#[tauri::command]
+pub async fn check_from_template(
+    open: tauri::State<'_, OpenVault>,
+    template: String,
+    place: String,
+    name: String,
+) -> Result<()> {
+    let vault = open.turn("checkFromTemplate").await?;
+    let (template, place) = (VaultPath::new(&template)?, VaultPath::new(&place)?);
+    Ok(vault.check_from_template(&template, &place, &name).await?)
+}
+
 fn template_values(now: &str, printed: Option<&str>) -> Result<TemplateValues> {
     let values = TemplateValues::at(now)?;
     Ok(match printed {

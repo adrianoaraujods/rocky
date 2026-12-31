@@ -1079,8 +1079,17 @@ export function useVaultSidebar({
     return template
   }
 
-  /** What `template` is filled in with for a file called `title` in `folder`. */
-  function filledWith(template: string, folder: string, title: string) {
+  /**
+   * What `template` is filled in with for a file called `title` in `folder`,
+   * made at `place`. Its script may ask the user, so the name is checked first.
+   */
+  async function filledWith(
+    template: string,
+    folder: string,
+    title: string,
+    place = folder,
+  ) {
+    await client.checkFromTemplate?.(template, place, title)
     const name = template.slice(template.lastIndexOf("/") + 1)
     const file = `${title}${name.slice(stemOf(name).length)}`
     const path = folder ? `${folder}/${file}` : file
@@ -1247,7 +1256,12 @@ export function useVaultSidebar({
         // Its script can take a while, so it goes before the edits are saved.
         const filled =
           template !== null
-            ? await filledWith(template, inside(asked.parent), name)
+            ? await filledWith(
+                template,
+                inside(asked.parent),
+                name,
+                asked.parent,
+              )
             : undefined
         if (vaults.current !== count) return
         // The parent may move (`X.typ` to `X/X.typ`): save its edits first.

@@ -86,6 +86,17 @@ export interface Client {
   ): Promise<MadeFile>
 
   /**
+   * Fails as `createFromTemplate` would for the name, or `createChildNote` when
+   * `place` is a note, and makes nothing: for before a template's script runs.
+   * Only the desktop has it, as only the desktop runs scripts.
+   */
+  checkFromTemplate?(
+    template: string,
+    place: string,
+    name: string,
+  ): Promise<void>
+
+  /**
    * What puts the note at `template` in `note`, which is being edited: its text
    * in place of the selected text, and its properties merged with the note's,
    * whose own values win. `{{ title }}` is the note's title, and `values` as for

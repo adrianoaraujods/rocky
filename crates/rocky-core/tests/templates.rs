@@ -121,6 +121,34 @@ async_test! {
         assert!(matches!(make("a/b").await, Error::InvalidName { .. }));
     }
 
+    async fn a_name_can_be_checked_before_the_file_is_made() {
+        let vault = vault(&[
+            ("Templates/T.typ", b""),
+            ("Plan.typ", b"mine"),
+            ("Trip.typ", b"plain"),
+            ("Work/Work.typ", b""),
+            ("Work/Day.typ", b""),
+        ])
+        .await;
+        let check = async |place: &str, name: &str| {
+            let place = if place.is_empty() { VaultPath::ROOT } else { path(place) };
+            vault.check_from_template(&path("Templates/T.typ"), &place, name).await
+        };
+
+        assert_eq!(check("", "Plan").await, Err(Error::AlreadyExists(path("Plan.typ"))));
+        assert!(matches!(check("", "a/b").await, Err(Error::InvalidName { .. })));
+        assert_eq!(check("", "Plan 1").await, Ok(()));
+        // Inside a note that is alone, and one that has its folder.
+        assert_eq!(check("Trip.typ", "Plan 1").await, Ok(()));
+        assert_eq!(check("Trip.typ", "Trip").await, Err(Error::AlreadyExists(path("Trip/Trip.typ"))));
+        assert!(matches!(check("Trip.typ", "a/b").await, Err(Error::InvalidName { .. })));
+        assert_eq!(
+            check("Work/Work.typ", "Day").await,
+            Err(Error::AlreadyExists(path("Work/Day.typ")))
+        );
+        assert_eq!(vault.kind(&path("Plan 1.typ")), None);
+    }
+
     async fn a_format_says_how_a_date_is_written() {
         assert_eq!(
             filled("typ", r#"{{ today("DD/MM/YYYY") }} {{ now("D.M.YY [at] H[h]mm, hh:mm:ss A") }} {{ now("YYYY-MM-DDTHH:mm") }}"#).await,
